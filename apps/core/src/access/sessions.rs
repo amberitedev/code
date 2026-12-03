@@ -5,7 +5,7 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use contracts::{
     ApiError, ErrorCode,
-    core::{Action, CoreSession, CoreUser, SignedIn},
+    core::{Action, ActionUser, CoreSession, CoreUser, SignedIn},
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
@@ -105,7 +105,9 @@ pub async fn sign_in(
     .await.map_err(internal)?;
     activity::record(
         &mut tx,
-        Some(&claims.sub),
+        ActionUser::User {
+            user_id: claims.sub.clone(),
+        },
         None,
         &Action::SignedIn {
             session_id: id.clone(),

@@ -35,6 +35,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use contracts::core::{Action, ActionUser};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tokio::sync::{Notify, broadcast};
@@ -47,7 +48,7 @@ use engine::{
 };
 
 use crate::{
-    access::now,
+    access::{activity, now},
     api::events::{BackupState, BackupTask, CoreEvent},
     daemon::paths::Paths,
     servers::{Phase, ServerError, Servers, console},
@@ -442,10 +443,24 @@ impl Backups {
                 warn!(server = %operation.server_id, backup = %operation.backup_id, kind = ?operation.kind, %error, "backup operation failed")
             }
         }
-        if operation.kind == OpKind::Create && error.is_some() {
+        if operation.kind == OpKind::Create
+            && let Some(error) = &error
+        {
             let _ = std::fs::remove_file(
                 self.file(&operation.server_id, &operation.backup_id),
             );
+            if let Ok(id) = Uuid::parse_str(&operation.backup_id) {
+                activity::log(
+                    &self.db,
+                    ActionUser::Core,
+                    Some(&operation.server_id),
+                    Action::BackupFailed {
+                        id,
+                        error: error.clone(),
+                    },
+                )
+                .await;
+            }
         }
         if let Err(error) =
             records::finish(&self.db, &operation, error.as_deref()).await
@@ -735,13 +750,23 @@ impl Backups {
                     due.anchor.is_none_or(|anchor| ended > anchor)
                 });
             if phase == Some(Phase::Running) || ran_since {
-                self.create(
-                    &server_id,
-                    "Scheduled backup",
-                    Kind::Scheduled,
-                    None,
-                )
-                .await?;
+                let (id, _) = self
+                    .create(
+                        &server_id,
+                        "Scheduled backup",
+                        Kind::Scheduled,
+                        None,
+                    )
+                    .await?;
+                if let Ok(id) = Uuid::parse_str(&id) {
+                    activity::log(
+                        &self.db,
+                        ActionUser::Schedule,
+                        Some(&server_id),
+                        Action::BackupCreated { id },
+                    )
+                    .await;
+                }
             } else {
                 records::set_skipped(&self.db, &server_id, now).await?;
             }

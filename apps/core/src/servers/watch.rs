@@ -11,12 +11,13 @@ use std::{
     time::Duration,
 };
 
+use contracts::core::{Action, ActionUser};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use super::{
     Lifecycle, Phase, ServerError, Servers, console,
-    insight::{self, Insight},
+    insight::{self, Insight, Line},
     restarts,
     shim::Message,
 };
@@ -253,7 +254,14 @@ impl Servers {
                         return;
                     };
                     let was_ready = this.insight.ready;
-                    this.insight.read(&line, now());
+                    let action = match this.insight.read(&line, now()) {
+                        Line::Joined(name) => Some(Action::PlayerJoined { name }),
+                        Line::Left(name) => Some(Action::PlayerLeft { name }),
+                        _ => None,
+                    };
+                    if let Some(action) = action {
+                        self.recorder.note(ActionUser::Core, Some(&id), action);
+                    }
                     !was_ready && this.insight.ready
                 }
                 _ = check.tick() => {
@@ -265,6 +273,7 @@ impl Servers {
                     this.insight.check_frozen(now());
                     if this.insight.frozen && !was_frozen {
                         warn!(server = %id, "stopped answering; marked frozen");
+                        self.recorder.note(ActionUser::Core, Some(&id), Action::ServerFrozen);
                     }
                     this.insight.ready
                 }

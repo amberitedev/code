@@ -109,7 +109,7 @@ pub async fn remove(
         leave_account(&state).await?;
     }
     let mut tx = state.db.begin().await.map_err(internal)?;
-    activity::record(&mut tx, caller.user_id(), None, &Action::CoreRemoved)
+    activity::record(&mut tx, &caller, None, &Action::CoreRemoved)
         .await
         .map_err(internal)?;
     sync::unpair(&mut tx).await.map_err(internal)?;

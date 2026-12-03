@@ -125,6 +125,16 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
 
     let db = db::open(&paths.database()).await?;
     let core_id = db::core_id(&db).await?;
+    access::activity::log(
+        &db,
+        contracts::core::ActionUser::Core,
+        None,
+        contracts::core::Action::CoreStarted {
+            version: env!("CARGO_PKG_VERSION").into(),
+        },
+    )
+    .await;
+    tokio::spawn(access::activity::prune_daily(db.clone()));
     let identity = Identity::load_or_create(&paths)?;
     let http = crate::network::http()
         .user_agent(USER_AGENT)

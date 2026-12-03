@@ -53,24 +53,27 @@ pub enum Line {
 }
 
 impl Insight {
-    /// Take in one console line, read at unix seconds `now`.
-    pub fn read(&mut self, line: &str, now: i64) {
-        match classify(line) {
+    /// Take in one console line, read at unix seconds `now`, and say what it was.
+    pub fn read(&mut self, line: &str, now: i64) -> Line {
+        let line = classify(line);
+        match &line {
             Line::Ready => self.ready = true,
             Line::Joined(name) if self.players.len() < MAX_PLAYERS => {
-                self.players.insert(name);
+                self.players.insert(name.clone());
             }
             Line::Left(name) => {
-                self.players.remove(&name);
+                self.players.remove(name);
             }
             Line::Checked(names) => {
-                self.players = names.into_iter().take(MAX_PLAYERS).collect();
+                self.players =
+                    names.iter().take(MAX_PLAYERS).cloned().collect();
                 self.players_checked = true;
                 self.answered_at = Some(now);
                 self.frozen = false;
             }
             _ => {}
         }
+        line
     }
 
     /// Mark the server frozen when it answered before and not since `FROZEN_AFTER`.

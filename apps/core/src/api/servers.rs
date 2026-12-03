@@ -626,14 +626,9 @@ async fn remove_server(
     )
     .await
     .map_err(internal)?;
-    activity::record(
-        &mut tx,
-        caller.user_id(),
-        Some(id),
-        &Action::ServerDeleted,
-    )
-    .await
-    .map_err(internal)?;
+    activity::record(&mut tx, caller, Some(id), &Action::ServerDeleted)
+        .await
+        .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
     if let Some(share_id) = own_share
         && let Err(error) =

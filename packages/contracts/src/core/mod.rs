@@ -72,8 +72,10 @@ crate::endpoints! {
     SignOut: Delete "/sessions/current", Session, (), (), Empty => Empty;
     /// End another device's session.
     RevokeSession: Delete "/sessions/{id}", Session, SessionId, (), Empty => Empty, dangerous;
-    /// The activity log, filtered and paged as the query asks.
+    /// What a user or the CLI did, filtered and paged as the query asks.
     ListActivity: Get "/activity", Session, (), ActivityQuery, Empty => Json<ActionLogResponse>;
+    /// Everything that happened on this Core in the last 90 days, whoever caused it.
+    ListEventLog: Get "/event-log", Session, (), EventLogQuery, Empty => Json<EventLogPage>;
     /// Whether this Core is paired, and the code it shows while it is not.
     GetPairing: Get "/pairing", Session, (), (), Empty => Json<PairingStatus>;
     /// Drop the code shown and get another, within 20 seconds, while unpaired.
@@ -100,7 +102,7 @@ crate::endpoints! {
     GetEula: Get "/eula", Session, (), (), Empty => Json<Eula>;
     /// Accept the Minecraft EULA for every server on this Core.
     AcceptEula: Post "/eula", Session, (), (), Empty => Json<Eula>;
-    /// The end of the Core's own log.
+    /// The end of the Core's own log, or its lines in a time range.
     GetLogs: Get "/logs", Session, (), LogsQuery, Empty => Json<CoreLogs>;
     /// The machine the Core runs on.
     GetMachine: Get "/machine", Session, (), (), Empty => Json<Machine>;

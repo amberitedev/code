@@ -365,8 +365,9 @@ function actionSearchParts(action: string, ...extra: unknown[]): unknown[] {
 }
 
 function actorFromEntry(actor: ActionUser, users: Record<string, UserResp>): AuditActor {
-	// The Core's own CLI, which only its owner runs on the Core's machine.
-	if (actor.type === 'cli') return { id: 'cli', username: 'Core CLI' }
+	// The Core's own CLI, which only its owner runs on the Core's machine. ListActivity lists
+	// no other actor besides users.
+	if (actor.type !== 'user') return { id: actor.type, username: 'Core CLI' }
 
 	const user = users[actor.user_id]
 	return {

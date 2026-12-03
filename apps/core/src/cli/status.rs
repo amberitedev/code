@@ -338,7 +338,10 @@ pub async fn logs(
     let folder: PathBuf =
         Paths::new(config::data_dir()).logs().components().collect();
     let count = count.unwrap_or(if since.is_some() { 1000 } else { 100 });
-    let query = LogsQuery { lines: Some(count) };
+    let query = LogsQuery {
+        lines: Some(count),
+        ..LogsQuery::default()
+    };
     let (lines, from_core) = match call::<GetLogs>(client, &(), &query, Empty)
         .await
     {
@@ -416,6 +419,7 @@ pub async fn logs(
             tokio::time::sleep(Duration::from_secs(1)).await;
             let query = LogsQuery {
                 lines: Some(FOLLOW_WINDOW),
+                ..LogsQuery::default()
             };
             let next = if from_core {
                 // A Core that restarts does not answer for a moment.

@@ -20,7 +20,7 @@ use std::{
     time::Duration,
 };
 
-use contracts::core::{Channel, UpdateStatus};
+use contracts::core::{Action, ActionUser, Channel, UpdateStatus};
 use semver::Version;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
@@ -363,8 +363,19 @@ impl Updater {
                     // `update_available` is false for a release that failed its trial here.
                     if status.auto_update && status.update_available {
                         servers.settle(SETTLE_TIMEOUT).await;
-                        if let Err(error) = self.apply(false, false).await {
-                            warn!(%error, "could not update");
+                        match self.apply(false, false).await {
+                            Ok(version) => {
+                                crate::access::activity::log(
+                                    &self.db,
+                                    ActionUser::Core,
+                                    None,
+                                    Action::CoreUpdated {
+                                        version: version.to_string(),
+                                    },
+                                )
+                                .await;
+                            }
+                            Err(error) => warn!(%error, "could not update"),
                         }
                     }
                 }

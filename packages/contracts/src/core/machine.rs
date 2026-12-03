@@ -138,12 +138,19 @@ pub struct Eula {
     pub accepted_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct LogsQuery {
-    /// At most 1000. 100 when left out.
+    /// The most lines, keeping the newest. At most 5000. 100 when left out.
     #[cfg_attr(feature = "export-ts", ts(optional))]
     pub lines: Option<usize>,
+    /// Lines at or after this time, from every daily log Core keeps. Without `from` or `to`,
+    /// the end of the newest log.
+    #[cfg_attr(feature = "export-ts", ts(optional))]
+    pub from: Option<DateTime<Utc>>,
+    /// Lines before this time.
+    #[cfg_attr(feature = "export-ts", ts(optional))]
+    pub to: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +158,8 @@ pub struct LogsQuery {
 pub struct CoreLogs {
     /// Oldest first.
     pub lines: Vec<String>,
+    /// Older lines were left out to keep to `lines`.
+    pub more: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -1054,7 +1054,10 @@ async fn full_report(client: &Client, found: &Found, summary: &str) -> String {
 /// The last warnings and errors in Core's log: from Core, or from the file when it does not
 /// answer.
 async fn trouble(client: &Client) -> Vec<String> {
-    let query = LogsQuery { lines: Some(1000) };
+    let query = LogsQuery {
+        lines: Some(1000),
+        ..LogsQuery::default()
+    };
     let lines = match call::<GetLogs>(client, &(), &query, Empty).await {
         Ok(logs) => logs.lines,
         Err(_) => {

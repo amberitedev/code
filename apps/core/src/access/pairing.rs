@@ -17,6 +17,7 @@ use contracts::{
         WaitForSignIn,
     },
     client::{CallError, Remote, call},
+    core::{Action, ActionUser},
 };
 use futures::{SinkExt, StreamExt};
 use reqwest::{
@@ -274,6 +275,15 @@ async fn set_owner(
     .bind(&owner.id)
     .bind(&owner.username)
     .execute(&mut *tx)
+    .await?;
+    super::activity::record(
+        &mut tx,
+        ActionUser::User {
+            user_id: owner.id.clone(),
+        },
+        None,
+        &Action::CorePaired,
+    )
     .await?;
     tx.commit().await
 }

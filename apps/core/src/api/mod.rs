@@ -140,6 +140,7 @@ fn timed_routes<M: Mount<Shared>>(mount: M) -> M {
         .endpoint::<SignOut, _, _>(sessions::sign_out)
         .endpoint::<RevokeSession, _, _>(sessions::revoke)
         .endpoint::<ListActivity, _, _>(activity::list)
+        .endpoint::<ListEventLog, _, _>(activity::events)
         .endpoint::<GetPairing, _, _>(pairing::get)
         .endpoint::<RequestPairingCode, _, _>(pairing::new_code)
         .endpoint::<Unpair, _, _>(pairing::remove)

@@ -107,15 +107,75 @@ users: { [key in string]: UserResp }, };
 
 export type UserResp = { username: string, avatar_url: string | null, };
 
-export type ActionEntry = { actor: ActionUser, action: Action, 
+export type ActionEntry = { 
+/**
+ * Larger for later entries.
+ */
+id: number, actor: ActionUser, action: Action, level: EventLevel, 
 /**
  * Null for actions on the Core itself.
  */
 server_id: string | null, timestamp: string, };
 
-export type ActionUser = { "type": "user", user_id: string, } | { "type": "cli" };
+export type ActionUser = { "type": "user", user_id: string, } | { "type": "cli" } | { "type": "schedule" } | { "type": "crash_restart" } | { "type": "core" };
 
-export type Action = { "action": "signed_in", "metadata": { session_id: string, device_name: string, } } | { "action": "session_revoked", "metadata": { session_id: string, } } | { "action": "server_created" } | { "action": "server_deleted" } | { "action": "server_started" } | { "action": "server_stopped" } | { "action": "server_restarted" } | { "action": "server_killed" } | { "action": "console_command_executed", "metadata": { command: string, } } | { "action": "settings_changed" } | { "action": "content_changed" } | { "action": "backup_created", "metadata": { id: string, } } | { "action": "backup_restored", "metadata": { id: string, } } | { "action": "backup_deleted", "metadata": { id: string, } } | { "action": "backup_renamed", "metadata": { id: string, } } | { "action": "backup_downloaded", "metadata": { id: string, } } | { "action": "world_downloaded" } | { "action": "eula_accepted" } | { "action": "core_updated", "metadata": { version: string, } } | { "action": "core_removed" };
+export type EventLevel = "info" | "warning" | "problem";
+
+export type EventLogQuery = { 
+/**
+ * Entries at or after this time.
+ */
+from?: string, 
+/**
+ * Entries before this time.
+ */
+to?: string, 
+/**
+ * Only this server's entries.
+ */
+server_id?: string, 
+/**
+ * Only entries at the problem level.
+ */
+problems_only?: boolean, 
+/**
+ * At most 1000. 100 when left out.
+ */
+limit?: number, 
+/**
+ * Newest first when left out.
+ */
+order?: SortOrder, 
+/**
+ * The previous page's `next`: the entries after it, in `order`.
+ */
+cursor?: number, };
+
+export type EventLogPage = { 
+/**
+ * By time, in the order the query asked.
+ */
+data: Array<ActionEntry>, 
+/**
+ * Pass as `cursor` for the next page. Null on the last page.
+ */
+next: number | null, 
+/**
+ * Every user `data` names, by id.
+ */
+users: { [key in string]: UserResp }, };
+
+export type Action = { "action": "signed_in", "metadata": { session_id: string, device_name: string, } } | { "action": "session_revoked", "metadata": { session_id: string, } } | { "action": "server_created" } | { "action": "server_deleted" } | { "action": "server_started" } | { "action": "server_stopped" } | { "action": "server_restarted" } | { "action": "server_killed" } | { "action": "console_command_executed", "metadata": { command: string, } } | { "action": "settings_changed" } | { "action": "content_changed" } | { "action": "backup_created", "metadata": { id: string, } } | { "action": "backup_restored", "metadata": { id: string, } } | { "action": "backup_deleted", "metadata": { id: string, } } | { "action": "backup_renamed", "metadata": { id: string, } } | { "action": "backup_downloaded", "metadata": { id: string, } } | { "action": "world_downloaded" } | { "action": "eula_accepted" } | { "action": "core_updated", "metadata": { version: string, } } | { "action": "core_rolled_back", "metadata": { version: string, } } | { "action": "core_paired" } | { "action": "core_removed" } | { "action": "core_started", "metadata": { version: string, } } | { "action": "server_crashed", "metadata": { exit_code: number | null, 
+/**
+ * Null when Core cannot tell.
+ */
+cause: CrashCause | null, 
+/**
+ * The memory the server had. Null when the server is gone.
+ */
+memory_mb: number | null, } } | { "action": "server_frozen" } | { "action": "player_joined", "metadata": { name: string, } } | { "action": "player_left", "metadata": { name: string, } } | { "action": "backup_failed", "metadata": { id: string, error: string, } } | { "action": "connection_lost", "metadata": { problem: string, } } | { "action": "connection_restored" };
+
+export type CrashCause = "out_of_memory" | "killed" | "did_not_start";
 
 export type PairingStatus = { paired: boolean, 
 /**
@@ -555,15 +615,28 @@ accepted_at: string | null, };
 
 export type LogsQuery = { 
 /**
- * At most 1000. 100 when left out.
+ * The most lines, keeping the newest. At most 5000. 100 when left out.
  */
-lines?: number, };
+lines?: number, 
+/**
+ * Lines at or after this time, from every daily log Core keeps. Without `from` or `to`,
+ * the end of the newest log.
+ */
+from?: string, 
+/**
+ * Lines before this time.
+ */
+to?: string, };
 
 export type CoreLogs = { 
 /**
  * Oldest first.
  */
-lines: Array<string>, };
+lines: Array<string>, 
+/**
+ * Older lines were left out to keep to `lines`.
+ */
+more: boolean, };
 
 export type Machine = { 
 /**
@@ -793,6 +866,7 @@ export const core = {
 	SignOut: { method: "DELETE", path: "/sessions/current", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, null, void, void>,
 	RevokeSession: { method: "DELETE", path: "/sessions/{id}", auth: "session", dangerous: true, untimed: false, body: "empty", response: "empty" } as Endpoint<SessionId, null, void, void>,
 	ListActivity: { method: "GET", path: "/activity", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, ActivityQuery, void, ActionLogResponse>,
+	ListEventLog: { method: "GET", path: "/event-log", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, EventLogQuery, void, EventLogPage>,
 	GetPairing: { method: "GET", path: "/pairing", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, PairingStatus>,
 	RequestPairingCode: { method: "POST", path: "/pairing/code", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, PairingStatus>,
 	Unpair: { method: "DELETE", path: "/pairing", auth: "session", dangerous: true, untimed: false, body: "empty", response: "empty" } as Endpoint<null, null, void, void>,
