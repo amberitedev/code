@@ -1,7 +1,7 @@
 {
 	"$schema": "https://unpkg.com/knip@6/schema.json",
-	// Commands from Windows.
-	"ignoreBinaries": ["tasklist"],
+	// Commands the OS provides.
+	"ignoreBinaries": ["tasklist", "x-terminal-emulator"],
 	"workspaces": {
 		".": {
 			// Run by path: from package.json, t3.json, CI and one another. CodeRabbit reads its

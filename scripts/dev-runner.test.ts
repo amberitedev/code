@@ -16,6 +16,7 @@ import {
 	fixtureTurn,
 	isBrowserAllowedPort,
 	parseInput,
+	terminalCommand,
 	portsForOffset,
 	programKey,
 	readStackShape,
@@ -166,16 +167,36 @@ describe('dev runner stack', () => {
 	})
 
 	it('reads the fixture and options of dev', () => {
-		expect(parseInput([])).toEqual({ fixture: undefined, held: false, hideWindows: false })
-		expect(parseInput(['backend', '--hide-windows'])).toEqual({
+		expect(parseInput([])).toEqual({
+			fixture: undefined,
+			held: false,
+			hideWindows: false,
+			openTabs: false,
+			noApps: false,
+			noCores: false,
+		})
+		expect(parseInput(['--hide-windows', '--open-tabs', 'backend'])).toEqual({
 			fixture: 'backend',
 			held: false,
 			hideWindows: true,
+			openTabs: true,
+			noApps: false,
+			noCores: false,
 		})
+		expect(parseInput(['--no-apps', '--no-cores'])).toMatchObject({ noApps: true, noCores: true })
 		expect(parseInput(['--held', '--hide-windows'])).toMatchObject({ held: true })
 		expect(() => parseInput(['--nope'])).toThrow('Unknown option --nope')
 		expect(() => parseInput(['default', 'backend'])).toThrow('one fixture')
 		expect(() => parseInput(['--held', 'default'])).toThrow('takes no fixture')
+	})
+
+	it('keeps a fixture path with spaces as one argument in the opened terminal', () => {
+		expect(terminalCommand('C:/code', ['C:/my fixtures/a.ts', '--no-apps'], 'win32').command).toBe(
+			'vp run dev "C:/my fixtures/a.ts" --no-apps',
+		)
+		expect(terminalCommand("/home/o'neil/code", ['/my fixtures/a.ts'], 'darwin').shell).toBe(
+			String.raw`cd '/home/o'\''neil/code' && vp run dev '/my fixtures/a.ts'`,
+		)
 	})
 
 	it('keeps each App at its local address across starts, by name', async () => {
