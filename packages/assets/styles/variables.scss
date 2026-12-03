@@ -1,11 +1,11 @@
 .light-properties {
-	--surface-1: #f3eee5;
-	--surface-1-5: #f7f1e8;
-	--surface-2: #fbf6ee;
-	--surface-2-5: #f1e7dc;
-	--surface-3: #fffaf2;
-	--surface-4: #fffdf8;
-	--surface-5: #d8cec1;
+	--surface-1: #f4f2ee;
+	--surface-1-5: #f2f0ec;
+	--surface-2: #f0eeea;
+	--surface-2-5: #e9e6e1;
+	--surface-3: #fbfaf8;
+	--surface-4: #ffffff;
+	--surface-5: #d9d5cf;
 
 	--color-red-50: #fff1f1;
 	--color-red-100: #ffe1e1;
@@ -87,9 +87,9 @@
 	--color-gray-950: #252627;
 	--color-gray: var(--color-gray-600);
 
-	--color-text-primary: #1a202c;
-	--color-text-default: #2c2e31;
-	--color-text-tertiary: #484d54;
+	--color-text-primary: #1c1a18;
+	--color-text-default: #3a3734;
+	--color-text-tertiary: #77736d;
 
 	// ===
 
@@ -104,12 +104,12 @@
 	--color-left-nav-button-bg-hover: var(--surface-2-5);
 	--color-sidebar-button-bg-hover: var(--surface-2-5);
 	--color-sidebar-accent-border: var(--surface-5);
-	--color-button-border: rgba(122, 100, 75, 0.28);
-	--color-scrollbar: #a8947e;
+	--color-button-border: rgba(40, 30, 20, 0.12);
+	--color-scrollbar: var(--surface-5);
 
-	--color-divider: var(--surface-5);
-	--color-divider-dark: var(--surface-5);
-	--color-chrome: var(--surface-3);
+	--color-divider: rgba(40, 30, 20, 0.1);
+	--color-divider-dark: rgba(40, 30, 20, 0.18);
+	--color-chrome: #ebe8e3;
 
 	--color-base: var(--color-text-default);
 	--color-secondary: var(--color-text-tertiary);
@@ -117,7 +117,7 @@
 	--color-accent-contrast: #ffffff;
 
 	--color-red-highlight: rgba(203, 34, 69, 0.25);
-	--color-orange-highlight: var(--color-orange-100);
+	--color-orange-highlight: rgba(40, 30, 20, 0.07);
 	--color-warning-highlight: rgba(255, 138, 31, 0.34);
 	--color-green-highlight: var(--color-orange-highlight);
 	--color-blue-highlight: rgba(31, 104, 192, 0.25);
@@ -150,26 +150,26 @@
 
 	--shadow-card: rgba(50, 50, 100, 0.1) 0px 2px 4px 0px;
 
-	--brand-gradient-bg: linear-gradient(0deg, var(--surface-2) 0%, var(--surface-2) 100%);
+	--brand-gradient-bg: linear-gradient(0deg, var(--color-chrome) 0%, var(--color-chrome) 100%);
 	--brand-gradient-strong-bg: linear-gradient(270deg, var(--surface-2) 0%, var(--surface-2) 100%);
 	--brand-gradient-button: var(--surface-4);
 	--brand-gradient-border: var(--surface-5);
 	--brand-gradient-fade-out-color: linear-gradient(
 		to bottom,
 		transparent 0%,
-		var(--surface-2) 100%
+		var(--color-chrome) 100%
 	);
 
-	--color-button-bg-selected: var(--color-brand);
-	--color-button-text-selected: var(--color-accent-contrast);
+	--color-button-bg-selected: #e2dfda;
+	--color-button-text-selected: var(--color-text-primary);
 
-	--color-gradient-button-bg: linear-gradient(180deg, #fffaf2 0%, #e6d9ca 100%);
+	--color-gradient-button-bg: linear-gradient(180deg, var(--surface-4) 0%, var(--surface-4) 100%);
 
 	--loading-bar-gradient: linear-gradient(to right, var(--color-brand) 0%, var(--color-brand) 100%);
 
-	--splash-tint-top: rgba(255, 180, 135, 0.465);
-	--splash-tint-bottom: rgba(255, 215, 183, 0.563);
-	--splash-overlay: rgba(255, 200, 165, 0.315);
+	--splash-tint-top: rgba(235, 232, 227, 0.465);
+	--splash-tint-bottom: rgba(244, 242, 238, 0.563);
+	--splash-overlay: rgba(235, 232, 227, 0.315);
 	--splash-cube-opacity: 0.4;
 	--splash-cube-blend: multiply;
 
@@ -435,27 +435,16 @@ html {
 
 .oled-mode {
 	@extend .dark-mode;
+	// Graphite on true black: the page and chrome are #000, panels and controls stay warm grey.
 	--surface-1: #000000;
-	--surface-1-5: #050505;
-	--surface-2: #080808;
-	--surface-2-5: #0d0d0d;
-	--surface-3: #111111;
-	--surface-4: #1a1a1a;
-	--surface-5: #2a2a2a;
-	--color-text-primary: #ffffff;
-	--color-text-default: #e7e7e7;
-	--color-text-tertiary: #a8a8a8;
-	--color-divider: var(--surface-5);
-	--color-divider-dark: #454545;
-	--color-button-border: var(--surface-5);
-	--color-chrome: var(--surface-3);
-	--color-button-bg-selected: var(--color-brand);
-	--color-button-text-selected: var(--color-accent-contrast);
-	--brand-gradient-fade-out-color: linear-gradient(
-		to bottom,
-		transparent 0%,
-		var(--surface-2) 100%
-	);
+	--surface-1-5: #050404;
+	--surface-2: #080706;
+	--surface-2-5: #0c0b0a;
+	--surface-3: #121110;
+	--surface-4: #1d1b19;
+	--surface-5: #282624;
+	--color-chrome: #000000;
+	--color-button-bg-selected: #33312e;
 	--color-clear-button-bg-hover: var(--color-button-bg);
 	--color-orange-accent-button-bg-hover: var(--surface-5);
 	--color-left-nav-button-bg-hover: var(--surface-4);
@@ -463,7 +452,6 @@ html {
 
 	--color-ad: #0d1828;
 
-	--brand-gradient-bg: linear-gradient(0deg, var(--surface-2) 0%, var(--surface-2) 100%);
 	--brand-gradient-strong-bg: linear-gradient(270deg, var(--surface-1) 0%, var(--surface-1) 100%);
 
 	--color-gradient-button-bg: linear-gradient(180deg, var(--surface-4) 0%, var(--surface-4) 100%);
