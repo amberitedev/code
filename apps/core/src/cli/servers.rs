@@ -141,9 +141,9 @@ fn dot(state: ServerPower) -> String {
         ServerPower::Running => ui::green(on),
         ServerPower::Starting | ServerPower::Stopping => ui::yellow(on),
         ServerPower::Crashed => ui::red(ui::glyph("✖", "x")),
-        // The same dot, dim: a hollow one is what a list to pick from marks its rows with.
+        // The same dot, faint: a hollow one is what a list to pick from marks its rows with.
         ServerPower::Stopped | ServerPower::Killed => {
-            ui::dim(ui::glyph("●", "-"))
+            ui::paint(ui::glyph("●", "-"), Tone::Faint)
         }
     }
 }
@@ -159,8 +159,7 @@ pub async fn start(
     ui.begin();
     let servers = all(client).await?;
     if servers.is_empty() {
-        ui.outro(NO_SERVERS);
-        return Ok(Done::failed(&servers));
+        bail!(NO_SERVERS);
     }
     let server = match server {
         Some(query) => pick(servers, &query)?,
@@ -171,7 +170,7 @@ pub async fn start(
                 .collect();
             if stopped.is_empty() {
                 ui.outro("Every server is already running.");
-                return Ok(Done::ok(&stopped));
+                return Ok(Done::ok(&None::<Server>));
             }
             choose(ui, "Which server do you want to start?", stopped, "start")?
         }
@@ -267,7 +266,10 @@ pub async fn start(
 
 /// `Join at 192.168.1.5:25565 on this network, 203.0.113.4:25565 from the internet`.
 fn join_at(server: &Server) -> String {
-    let at = super::status::addresses(server, super::status::lan_ip());
+    let at = super::status::addresses(
+        server,
+        crate::network::public_ip::local_ipv4(),
+    );
     if at.is_empty() {
         return format!("Join on port {}", server.net.game_port);
     }
@@ -319,6 +321,15 @@ pub async fn stop(
             .filter(|server| is_up(server.power_state))
             .collect()
     };
+    // `--all` is answered with the servers it stopped, one server named or picked with that
+    // server as it is now.
+    let answer = |stopped: &[Server], kept: &[Server]| {
+        if every {
+            Done::ok(&stopped)
+        } else {
+            Done::ok(&stopped.first().or(kept.first()))
+        }
+    };
     let chosen = match server {
         Some(query) => {
             let server = pick(servers, &query)?;
@@ -335,7 +346,7 @@ pub async fn stop(
             let running = running(servers);
             if running.is_empty() {
                 ui.outro("No server is running.");
-                return Ok(Done::ok(&running));
+                return Ok(answer(&[], &[]));
             }
             if every {
                 running
@@ -377,7 +388,6 @@ pub async fn stop(
         }
         confirmed.push(server);
     }
-    let mut stopped = Vec::new();
     if confirmed.is_empty() {
         ui.outro(match chosen.as_slice() {
             [server] => {
@@ -385,12 +395,14 @@ pub async fn stop(
             }
             _ => "Nothing was stopped.".to_owned(),
         });
-        return Ok(Done::ok(&stopped));
+        return Ok(answer(&[], &chosen));
     }
+    let mut stopped = Vec::new();
+    // Left running because someone joined while the others were asked about.
+    let mut joined = Vec::new();
     for server in confirmed {
         let name = super::safe(&server.name);
-        // Someone may have joined while the others were asked about: nobody is thrown out
-        // that nobody was asked about. It is left running, and said so below.
+        // Nobody is thrown out that nobody was asked about.
         let asked = server
             .players
             .as_deref()
@@ -398,7 +410,12 @@ pub async fn stop(
         if !yes && !asked {
             let now =
                 call::<GetServer>(client, &id(server), &(), Empty).await?;
-            if now.players.is_some_and(|players| !players.is_empty()) {
+            if now
+                .players
+                .as_ref()
+                .is_some_and(|players| !players.is_empty())
+            {
+                joined.push(now);
                 continue;
             }
         }
@@ -415,26 +432,43 @@ pub async fn stop(
         // No time limit, so no world is lost: one that takes long is told the way out.
         let offline = wait_while(client, server, is_up);
         tokio::pin!(offline);
-        let waited = tokio::select! {
-            waited = &mut offline => waited,
-            () = tokio::time::sleep(Duration::from_secs(30)), if !kill => {
-                let command = format!("copal stop {} --kill", argument(&name));
-                let hint = |command: String| {
-                    format!("Still stopping {name}. Taking long? End it without saving with: {command}")
-                };
-                if ui.terminal() {
-                    spinner.message(hint(ui::paint(command, Tone::Accent)));
-                } else {
-                    ui.say(Mark::Info, hint(command));
+        let slow = tokio::time::sleep(Duration::from_secs(30));
+        tokio::pin!(slow);
+        let mut hinted = kill;
+        let waited = loop {
+            tokio::select! {
+                waited = &mut offline => break Some(waited),
+                () = &mut slow, if !hinted => {
+                    hinted = true;
+                    let command = format!("copal stop {} --kill", argument(&name));
+                    let hint = |command: String| {
+                        format!("Still stopping {name}. To end it now: {command}")
+                    };
+                    if ui.terminal() {
+                        spinner.message(hint(ui::paint(command, Tone::Accent)));
+                    } else {
+                        ui.say(Mark::Info, hint(command));
+                    }
                 }
-                offline.await
+                _ = tokio::signal::ctrl_c() => break None,
             }
         };
         let now = match waited {
-            Ok(now) => now,
-            Err(error) => {
+            Some(Ok(now)) => now,
+            Some(Err(error)) => {
                 spinner.clear();
                 return Err(error);
+            }
+            None => {
+                spinner.clear();
+                ui.outro(format!(
+                    "Stopped waiting. {name} is still stopping. Check on it with: copal status"
+                ));
+                let now = call::<GetServer>(client, &id(server), &(), Empty)
+                    .await
+                    .unwrap_or_else(|_| server.clone());
+                stopped.push(now);
+                return Ok(answer(&stopped, &[]));
             }
         };
         spinner.done(if kill {
@@ -444,24 +478,65 @@ pub async fn stop(
         });
         stopped.push(now);
     }
-    let kept: Vec<String> = chosen
-        .iter()
+    let names = |servers: &[Server]| -> String {
+        servers
+            .iter()
+            .map(|server| super::safe(&server.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if stopped.is_empty() {
+        let (keeps, them, again) = match joined.as_slice() {
+            [server] => (
+                "keeps",
+                "it",
+                format!("copal stop {}", argument(&super::safe(&server.name))),
+            ),
+            _ => ("keep", "them", "copal stop --all".to_owned()),
+        };
+        ui.outro(format!(
+            "{} {keeps} running: someone joined. Stop {them} anyway with: {again} --yes",
+            names(&joined)
+        ));
+        return Ok(Done {
+            exit: 1,
+            ..answer(&[], &joined)
+        });
+    }
+    // The ones the person said no to, and the ones someone joined.
+    let declined: Vec<Server> = chosen
+        .into_iter()
         .filter(|server| {
             !stopped
                 .iter()
-                .any(|stopped: &Server| stopped.server_id == server.server_id)
+                .chain(&joined)
+                .any(|done| done.server_id == server.server_id)
         })
-        .map(|server| super::safe(&server.name))
         .collect();
-    if !kept.is_empty() {
-        ui.say(Mark::Info, format!("Still running: {}", kept.join(", ")));
+    if !declined.is_empty() {
+        ui.say(Mark::Info, format!("Still running: {}", names(&declined)));
+    }
+    if !joined.is_empty() {
+        ui.say(
+            Mark::Warning,
+            format!(
+                "Still running, because someone joined: {}",
+                names(&joined)
+            ),
+        );
     }
     if ui.terminal() {
-        ui.outro("Start it again with: copal start");
+        ui.outro(if stopped.len() == 1 {
+            "Start it again with: copal start"
+        } else {
+            "Start them again with: copal start"
+        });
     }
-    Ok(match (every, stopped.as_slice()) {
-        (false, [server]) => Done::ok(server),
-        _ => Done::ok(&stopped),
+    let done = answer(&stopped, &[]);
+    Ok(if joined.is_empty() {
+        done
+    } else {
+        Done { exit: 1, ..done }
     })
 }
 
@@ -534,6 +609,10 @@ pub async fn all(client: &Client) -> Result<Vec<Server>> {
 
 /// The server `query` names: its name, its id, or the unique start of its id.
 fn pick(servers: Vec<Server>, query: &str) -> Result<Server> {
+    // An empty start of an id would name every server.
+    if query.trim().is_empty() {
+        bail!("the server name is empty. See copal list");
+    }
     let query_lower = query.to_lowercase();
     let mut matches: Vec<Server> = servers
         .into_iter()
@@ -655,6 +734,7 @@ pub mod tests {
         assert_eq!(pick(servers(), "creative").unwrap().name, "Creative");
         assert!(pick(servers(), "a1b2").is_err(), "ambiguous");
         assert!(pick(servers(), "nope").is_err());
+        assert!(pick(servers()[..1].to_vec(), " ").is_err(), "empty");
     }
 
     #[test]

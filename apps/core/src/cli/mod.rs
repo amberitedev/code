@@ -179,9 +179,8 @@ pub enum Command {
 
 /// How a command ended, after it showed its output through [`Ui`].
 pub struct Done {
-    /// What `--json` prints. Null prints nothing, for a command that printed its JSON as it
-    /// went.
-    pub json: Value,
+    /// What `--json` prints. `None` for a command that printed its JSON as it went.
+    pub json: Option<Value>,
     /// The process's exit code: 0 when it did what was asked, 1 when it did not.
     pub exit: u8,
 }
@@ -189,7 +188,15 @@ pub struct Done {
 impl Done {
     pub fn ok(json: &impl Serialize) -> Self {
         Self {
-            json: serde_json::to_value(json).expect("answers serialize"),
+            json: Some(serde_json::to_value(json).expect("answers serialize")),
+            exit: 0,
+        }
+    }
+
+    /// It worked, and printed its JSON as it went.
+    pub fn printed() -> Self {
+        Self {
+            json: None,
             exit: 0,
         }
     }
@@ -249,8 +256,8 @@ pub fn json_for(error: &color_eyre::Report) -> Value {
 pub fn finish(ui: &Ui, json: bool, result: Result<Done>) -> u8 {
     match result {
         Ok(done) => {
-            if json && !done.json.is_null() {
-                let text = serde_json::to_string_pretty(&done.json)
+            if json && let Some(value) = &done.json {
+                let text = serde_json::to_string_pretty(value)
                     .expect("JSON values print");
                 println!("{text}");
             }

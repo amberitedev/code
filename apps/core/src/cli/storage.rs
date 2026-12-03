@@ -87,18 +87,23 @@ pub async fn run(ui: &Ui, client: &Client, all: bool) -> Result<Done> {
         }));
         ui.say(Mark::Done, rows.join("\n"));
         if !usage.servers.is_empty() {
+            // Each server beside the biggest, so they compare at a glance, where the kinds
+            // above are each a share of all Amberite Core uses.
+            let most = servers
+                .first()
+                .map_or(0, |server| server.files + server.backups);
             let mut rows = vec!["Servers, biggest first".to_owned()];
             for server in &servers {
                 rows.push(format!(
                     "{}  {}",
                     ui::bold(format!("{:<width$}", fit(&server.name))),
-                    sized(server.files + server.backups, core)
+                    sized(server.files + server.backups, most)
                 ));
                 // Under the server, its sizes in the column of its own.
                 let inner = width - 2;
                 rows.push(ui::dim(format!(
                     "  {:<inner$}  {:>9}",
-                    "World and files",
+                    "Files",
                     size(server.files)
                 )));
                 rows.push(ui::dim(match server.backup_count {
@@ -128,7 +133,7 @@ pub async fn run(ui: &Ui, client: &Client, all: bool) -> Result<Done> {
                 count => format!("{} {}", backups(count), size(server.backups)),
             };
             format!(
-                "Server {}: {}, world and files {}, {backups}",
+                "Server {}: {}, files {}, {backups}",
                 super::safe(&server.name),
                 size(server.files + server.backups),
                 size(server.files),
@@ -154,7 +159,7 @@ fn kinds(usage: &DiskUsage) -> Vec<(&'static str, u64)> {
         usage.servers.iter().map(bytes).sum::<u64>()
     };
     let mut kinds = vec![
-        ("Server worlds", sum(|server| server.files)),
+        ("Server files", sum(|server| server.files)),
         ("Backups", sum(|server| server.backups)),
         ("Minecraft and Java", usage.game_files),
         ("Shared files", usage.shared),
@@ -267,7 +272,7 @@ mod tests {
             kinds,
             [
                 "Backups",
-                "Server worlds",
+                "Server files",
                 "Minecraft and Java",
                 "Shared files"
             ]

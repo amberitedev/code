@@ -94,10 +94,14 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
                 }
             };
             spinner.done(format!(
-                "No Amberite Core release on the {} channel yet",
-                channel(&status)
+                "No Amberite Core release on the {} channel yet. You have {}",
+                channel(&status),
+                status.version
             ));
-            ui.outro(settings(&status));
+            ui.outro(format!(
+                "Automatic updates: {}.",
+                on_off(status.auto_update)
+            ));
             return Ok(Done::ok(&status));
         }
         Err(error) => {
@@ -278,7 +282,7 @@ pub enum RestartOutcome {
 async fn restarted(
     ui: &Ui,
     client: &Client,
-    spinner: super::ui::Spinner,
+    spinner: super::ui::Spinner<'_>,
     requested: String,
     done: &str,
 ) -> Done {

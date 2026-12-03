@@ -158,7 +158,9 @@ pub fn setup(
     let created = accounts::create()?;
     ui.say(
         Mark::Done,
-        format!("Accounts: {CORE} and {SERVERS}, which nobody can sign in to"),
+        format!(
+            "Users on this computer: {CORE}, {SERVERS}, which nobody can sign in to"
+        ),
     );
     let owner = match owner {
         Some(name) => accounts::id_of(name)?,
@@ -281,28 +283,39 @@ pub fn uninstall(
     }
 
     #[cfg(unix)]
-    for path in [SUDOERS, HELPER] {
-        crate::util::if_present(std::fs::remove_file(path))
-            .wrap_err_with(|| format!("could not remove {path}"))?;
+    {
+        for path in [SUDOERS, HELPER] {
+            crate::util::if_present(std::fs::remove_file(path))
+                .wrap_err_with(|| format!("could not remove {path}"))?;
+        }
+        ui.say(
+            Mark::Done,
+            format!("sudoers: removed {SUDOERS} and {HELPER}"),
+        );
     }
     let program = program_path();
     if let Some(dir) = program.parent()
         && dir.exists()
-        && let Err(error) = std::fs::remove_dir_all(dir)
     {
-        ui.say(
-            Mark::Warning,
-            format!(
-                "Program: could not remove {} ({error}). Delete it by hand.",
-                dir.display()
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => ui.say(
+                Mark::Done,
+                format!("Program: removed {}", dir.display()),
             ),
-        );
+            Err(error) => ui.say(
+                Mark::Warning,
+                format!(
+                    "Program: could not remove {} ({error}). Delete it by hand.",
+                    dir.display()
+                ),
+            ),
+        }
     }
 
     accounts::remove()?;
     ui.say(
         Mark::Done,
-        format!("Accounts: removed {CORE} and {SERVERS}"),
+        format!("Users on this computer: removed {CORE}, {SERVERS}"),
     );
 
     if remove_data {
@@ -316,7 +329,7 @@ pub fn uninstall(
         match left {
             Some(true) => ui.say(
                 Mark::Done,
-                "Amberite: this Amberite Core was removed from its account",
+                "Amberite account: this Amberite Core is removed from it",
             ),
             Some(false) => ui.say(
                 Mark::Warning,
@@ -352,15 +365,19 @@ fn removes(remove_data: bool, port: u16, folder: &str) -> String {
             firewall::SERVER_PORTS.start(),
             firewall::SERVER_PORTS.end()
         ),
-        format!("  Accounts: {CORE} and {SERVERS}"),
+        format!("  Users on this computer: {CORE}, {SERVERS}"),
         format!("  Program: {}", program.display()),
     ];
     #[cfg(unix)]
-    lines.push(format!("  sudoers: {SUDOERS}"));
+    lines.push(format!("  sudoers: {SUDOERS} and its helper {HELPER}"));
     if remove_data {
-        lines.push(format!(
-            "  Data folder: {folder}, with every server, world and backup"
-        ));
+        lines.extend([
+            format!(
+                "  Data folder: {folder}, with every server, world and backup"
+            ),
+            "  Amberite account: this Amberite Core is removed from it"
+                .to_owned(),
+        ]);
     } else {
         lines.extend([
             format!("It keeps the data folder, {folder}."),
@@ -574,9 +591,18 @@ mod tests {
             kept.ends_with("until you remove it there or set it up again.")
         );
         let deleted = removes(true, 16662, "data");
-        assert!(deleted.ends_with(
-            "Data folder: data, with every server, world and backup"
-        ));
+        assert!(
+            deleted.contains(
+                "Data folder: data, with every server, world and backup"
+            ),
+            "{deleted}"
+        );
+        assert!(
+            deleted.ends_with(
+                "Amberite account: this Amberite Core is removed from it"
+            ),
+            "{deleted}"
+        );
         assert!(!deleted.contains("account until"), "{deleted}");
     }
 

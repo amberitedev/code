@@ -5,7 +5,7 @@
 
 use std::{cell::Cell, fmt::Display, io::IsTerminal};
 
-use cliclack::ThemeState;
+use cliclack::{Theme, ThemeState};
 use color_eyre::eyre::{Result, bail};
 use console::{Style, style};
 
@@ -20,6 +20,8 @@ pub struct Ui {
     mode: Mode,
     /// A command began drawing and nothing closed its frame yet.
     open: Cell<bool>,
+    /// Something stays on the screen inside the open frame, so its last line has a rail to end.
+    drawn: Cell<bool>,
 }
 
 /// The person left a prompt with Esc or Ctrl+C. The screen already says so.
@@ -58,6 +60,7 @@ impl Ui {
         Self {
             mode,
             open: Cell::new(false),
+            drawn: Cell::new(false),
         }
     }
 
@@ -91,6 +94,7 @@ impl Ui {
     pub fn say(&self, mark: Mark, text: impl Display) {
         match self.mode {
             Mode::Terminal => {
+                self.drawn.set(true);
                 let text = wrapped(text);
                 let _ = match mark {
                     Mark::Done => cliclack::log::step(text),
@@ -108,6 +112,7 @@ impl Ui {
     pub fn note(&self, title: &str, body: impl Display) {
         match self.mode {
             Mode::Terminal => {
+                self.drawn.set(true);
                 let _ = cliclack::note(title, body);
             }
             Mode::Plain => println!("{title}\n{body}"),
@@ -115,11 +120,17 @@ impl Ui {
         }
     }
 
-    /// The bottom of the frame: what to do next, or that it is done.
+    /// The bottom of the frame: what to do next, or that it is done. When it is all the command
+    /// says, it is one step line, with no rail above it to end.
     pub fn outro(&self, text: impl Display) {
         match self.mode {
             Mode::Terminal => {
-                let _ = cliclack::outro(under_the_corner(text));
+                let text = under_the_corner(text);
+                let _ = if self.drawn.replace(false) {
+                    cliclack::outro(text)
+                } else {
+                    lone(&Amber.submit_symbol(), &text)
+                };
                 self.open.set(false);
             }
             Mode::Plain => println!("{text}"),
@@ -134,17 +145,23 @@ impl Ui {
         if !self.open.replace(false) {
             return false;
         }
+        let drawn = self.drawn.replace(false);
         let _ = match next {
             Some(next) => cliclack::log::error(wrapped(error))
                 .and_then(|()| cliclack::outro(under_the_corner(next))),
-            None => cliclack::outro_cancel(under_the_corner(error)),
+            None if drawn => cliclack::outro_cancel(under_the_corner(error)),
+            None => lone(
+                &Amber.error_symbol(),
+                &style(under_the_corner(error)).red().to_string(),
+            ),
         };
         true
     }
 
     /// Show that something is happening until it is stopped. Nothing shows outside a terminal.
-    pub fn spinner(&self, text: impl Display) -> Spinner {
+    pub fn spinner(&self, text: impl Display) -> Spinner<'_> {
         Spinner {
+            drawn: &self.drawn,
             bar: self.terminal().then(|| {
                 let bar = cliclack::spinner();
                 bar.start(text);
@@ -155,8 +172,9 @@ impl Ui {
     }
 
     /// A bar that fills over `steps` steps.
-    pub fn progress(&self, steps: u64, text: impl Display) -> Spinner {
+    pub fn progress(&self, steps: u64, text: impl Display) -> Spinner<'_> {
         Spinner {
+            drawn: &self.drawn,
             bar: self.terminal().then(|| {
                 let bar = cliclack::progress_bar(steps);
                 bar.start(text);
@@ -182,6 +200,7 @@ impl Ui {
                 "this asks \"{question}\" and there is no terminal to ask in. Pass {flag} to say yes"
             );
         }
+        self.drawn.set(true);
         self.asked(
             cliclack::confirm(question)
                 .initial_value(leaning)
@@ -202,6 +221,7 @@ impl Ui {
                 "this asks \"{question}\" and there is no terminal to ask in. {how}"
             );
         }
+        self.drawn.set(true);
         self.asked(cliclack::select(question).items(items).interact())
     }
 
@@ -218,6 +238,7 @@ impl Ui {
             );
         }
         let all = items.iter().map(|(value, ..)| value.clone()).collect();
+        self.drawn.set(true);
         self.asked(
             cliclack::multiselect(question)
                 .items(items)
@@ -241,12 +262,14 @@ impl Ui {
 }
 
 /// A spinner or a progress bar in a terminal, and nothing elsewhere but its last line.
-pub struct Spinner {
+pub struct Spinner<'a> {
     bar: Option<cliclack::ProgressBar>,
     plain: bool,
+    /// The frame's: a spinner that leaves a line is something drawn.
+    drawn: &'a Cell<bool>,
 }
 
-impl Spinner {
+impl Spinner<'_> {
     /// Say what is happening now.
     pub fn message(&self, text: impl Display) {
         if let Some(bar) = &self.bar {
@@ -264,7 +287,10 @@ impl Spinner {
     /// It worked: leave `text` in its place.
     pub fn done(self, text: impl Display) {
         match self.bar {
-            Some(bar) => bar.stop(text),
+            Some(bar) => {
+                self.drawn.set(true);
+                bar.stop(text);
+            }
             None if self.plain => println!("{text}"),
             None => {}
         }
@@ -273,7 +299,10 @@ impl Spinner {
     /// It did not work: leave `text` in its place, marked as an error.
     pub fn failed(self, text: impl Display) {
         match self.bar {
-            Some(bar) => bar.cancel(text),
+            Some(bar) => {
+                self.drawn.set(true);
+                bar.cancel(text);
+            }
             None if self.plain => eprintln!("{text}"),
             None => {}
         }
@@ -311,6 +340,12 @@ pub fn folded(line: &str) -> String {
 /// draws the frame's bar there.
 fn under_the_corner(text: impl Display) -> String {
     wrapped(text).replace('\n', "\n   ")
+}
+
+/// A frame of one line: `text` after `symbol`, with no rail to end.
+fn lone(symbol: &str, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    writeln!(std::io::stderr(), "{symbol}  {text}")
 }
 
 /// `text` beginning with a capital, as a sentence shown to a person does.
@@ -444,9 +479,10 @@ pub fn glyph(fancy: &str, plain: &str) -> String {
     console::Emoji(fancy, plain).to_string()
 }
 
-/// Dim text, for what matters less. Unstyled outside a terminal.
+/// Grey text, for what matters less. Unstyled outside a terminal. Not the terminal's faint
+/// style, which some terminals, such as the old Windows console, show as bright as the rest.
 pub fn dim(text: impl Display) -> String {
-    style(text).dim().to_string()
+    paint(text, Tone::Grey)
 }
 
 pub fn bold(text: impl Display) -> String {

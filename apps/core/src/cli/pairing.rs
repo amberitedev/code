@@ -14,7 +14,7 @@ use super::{
     status::paired_with,
     ui::{self, Mark, Ui},
 };
-use crate::access::pairing::instructions;
+use crate::access::pairing::{instructions, time_left};
 
 /// Under every pairing code: whoever enters it owns this Core.
 const ONLY_YOURS: &str =
@@ -43,22 +43,27 @@ pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
             }
         }
     }
+    // Approved while it asked for a code.
+    if status.paired {
+        ui.say(Mark::Done, paired_with(&status));
+        ui.outro("This Amberite Core appears in Amberite.");
+        return Ok(Done::ok(&status));
+    }
     loop {
         if let (Some(code), Some(expires_at)) =
             (&status.code, status.expires_at)
         {
             if ui.terminal() {
-                let minutes = (expires_at - chrono::Utc::now()).num_minutes();
                 ui.note(
                     "Pairing code",
                     format!(
                         "{}\n\n\
                          1. Open Amberite.\n\
                          2. Go to Settings > Cores > Add Core.\n\
-                         3. Enter the code. It works for {} more minutes.\n\n\
+                         3. Enter the code. It works for {}.\n\n\
                          {}\n{}",
                         ui::bold(ui::paint(code, ui::Tone::Accent)),
-                        minutes.max(1),
+                        time_left(expires_at.timestamp()),
                         ui::dim(format!(
                             "Or, on the computer with Amberite, open amberite://approve/{code}"
                         )),
@@ -147,7 +152,7 @@ pub async fn unpair(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
         if ui.terminal() {
             ui.say(
                 Mark::Warning,
-                "Nobody can reach it from Amberite, and its shares stop.\n\
+                "Amberite can no longer reach this Core, and its shares stop.\n\
                  Servers, worlds and backups stay on this computer.",
             );
         }
@@ -175,7 +180,10 @@ pub async fn unpair(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
             )
         });
     }
-    spinner.done("This Amberite Core is no longer paired");
+    spinner.done(match &status.owner {
+        Some(owner) => format!("Unpaired from {}", super::safe(owner)),
+        None => "This Amberite Core is no longer paired".to_owned(),
+    });
     ui.outro("Pair it again with: copal pair");
     // It worked whatever Core says next, so what it says next cannot fail it.
     let status = call::<GetPairing>(client, &(), &(), Empty).await.unwrap_or(

@@ -8,7 +8,7 @@ use contracts::{
     core::{Channel, CheckState},
 };
 
-use super::{Cli, Client, Command, ui::Ui, update::UpdateArgs};
+use super::{Cli, Client, Command, Done, ui::Ui, update::UpdateArgs};
 use crate::{
     access::CoreAccess,
     api::{self, CoreState},
@@ -25,6 +25,13 @@ fn parse(args: &str) -> Result<Cli, clap::Error> {
 /// A test is no terminal: commands print nothing here and never ask.
 fn ui() -> Ui {
     Ui::new(true)
+}
+
+/// What `--json` prints for `done`.
+fn json(done: &Done) -> &serde_json::Value {
+    done.json
+        .as_ref()
+        .expect("a command that prints its answer at the end")
 }
 
 #[test]
@@ -237,15 +244,15 @@ async fn status_and_update_settings_round_trip() {
     )
     .await
     .unwrap();
-    assert_eq!(settings.json["channel"], "alpha");
+    assert_eq!(json(&settings)["channel"], "alpha");
     let status = super::status::run(&ui, &client).await.unwrap();
-    assert_eq!(status.json["update"]["channel"], "alpha");
-    assert_eq!(status.json["state"], "not_paired");
-    assert_eq!(status.json["pairing"]["paired"], false);
-    assert_eq!(status.json["servers"], serde_json::json!([]));
+    assert_eq!(json(&status)["update"]["channel"], "alpha");
+    assert_eq!(json(&status)["state"], "not_paired");
+    assert_eq!(json(&status)["pairing"]["paired"], false);
+    assert_eq!(json(&status)["servers"], serde_json::json!([]));
     let home = super::home::run(&ui, &client).await.unwrap();
-    assert_eq!(home.json["state"], "not_paired");
-    assert_eq!(home.json["next"], "copal pair");
+    assert_eq!(json(&home)["state"], "not_paired");
+    assert_eq!(json(&home)["next"], "copal pair");
 }
 
 fn no_update_flags() -> UpdateArgs {
@@ -285,11 +292,11 @@ async fn pairing_shows_the_code_then_who_it_is_paired_with() {
         show_code(&loop_state.db, "abcd2345").await;
     });
     let pair = super::pairing::pair(&ui, &client, false).await.unwrap();
-    assert_eq!(pair.json["code"], "ABCD-2345");
+    assert_eq!(json(&pair)["code"], "ABCD-2345");
     pairing_loop.await.unwrap();
     // A code that still works is shown again rather than replaced.
     let pair = super::pairing::pair(&ui, &client, true).await.unwrap();
-    assert_eq!(pair.json["code"], "ABCD-2345");
+    assert_eq!(json(&pair)["code"], "ABCD-2345");
 
     sqlx::query(
         "UPDATE core SET owner_user_id = 'owner', backend_key = 'amc_test'",
@@ -304,11 +311,11 @@ async fn pairing_shows_the_code_then_who_it_is_paired_with() {
     .await
     .unwrap();
     let pair = super::pairing::pair(&ui, &client, false).await.unwrap();
-    assert_eq!(pair.json["paired"], true);
-    assert_eq!(pair.json["owner"], "ilai");
+    assert_eq!(json(&pair)["paired"], true);
+    assert_eq!(json(&pair)["owner"], "ilai");
     assert_eq!(pair.exit, 0);
     let home = super::home::run(&ui, &client).await.unwrap();
-    assert_eq!(home.json["state"], "running");
+    assert_eq!(json(&home)["state"], "running");
 
     // The way out asks first, and with nobody to ask it names the flag.
     let error = super::pairing::unpair(&ui, &client, false)
@@ -317,7 +324,7 @@ async fn pairing_shows_the_code_then_who_it_is_paired_with() {
         .unwrap();
     assert!(error.to_string().contains("--yes"), "{error}");
     let unpaired = super::pairing::unpair(&ui, &client, true).await.unwrap();
-    assert_eq!(unpaired.json["paired"], false);
+    assert_eq!(json(&unpaired)["paired"], false);
     // In Core itself too, not only in what the command printed.
     let owned: bool = sqlx::query_scalar(
         "SELECT owner_user_id IS NOT NULL FROM core WHERE id = 1",
@@ -332,9 +339,22 @@ async fn pairing_shows_the_code_then_who_it_is_paired_with() {
 async fn servers_are_listed_started_and_stopped_by_name() {
     let (_dir, state, client) = core().await;
     let ui = ui();
+    // Nothing to start is said, not answered with an empty list.
+    let error = super::servers::start(&ui, &client, None, false, false)
+        .await
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("No servers yet"), "{error}");
     state.servers.create("Survival").await.unwrap();
+    // An empty name names no server, even when there is only one.
+    let error =
+        super::servers::start(&ui, &client, Some(" ".into()), false, false)
+            .await
+            .err()
+            .unwrap();
+    assert!(error.to_string().contains("empty"), "{error}");
     let list = super::servers::list(&ui, &client).await.unwrap();
-    assert_eq!(list.json[0]["name"], "Survival");
+    assert_eq!(json(&list)[0]["name"], "Survival");
     // With nobody to pick from a list, the answer names the servers.
     let error = super::servers::start(&ui, &client, None, false, false)
         .await
@@ -359,7 +379,7 @@ async fn servers_are_listed_started_and_stopped_by_name() {
     assert!(error.to_string().contains("--accept-eula"), "{error}");
     // Refusing the start left it stopped.
     let list = super::servers::list(&ui, &client).await.unwrap();
-    assert_eq!(list.json[0]["power_state"], "stopped");
+    assert_eq!(json(&list)[0]["power_state"], "stopped");
     let stopped = super::servers::stop(
         &ui,
         &client,
@@ -370,11 +390,11 @@ async fn servers_are_listed_started_and_stopped_by_name() {
     )
     .await
     .unwrap();
-    assert_eq!(stopped.json["power_state"], "stopped");
+    assert_eq!(json(&stopped)["power_state"], "stopped");
     let none = super::servers::stop(&ui, &client, None, true, false, false)
         .await
         .unwrap();
-    assert_eq!(none.json, serde_json::json!([]));
+    assert_eq!(*json(&none), serde_json::json!([]));
 }
 
 #[tokio::test]
@@ -383,14 +403,14 @@ async fn storage_and_doctor_report_what_core_measured() {
     let ui = ui();
     state.servers.create("Survival").await.unwrap();
     let storage = super::storage::run(&ui, &client, false).await.unwrap();
-    assert_eq!(storage.json["servers"][0]["name"], "Survival");
-    assert!(storage.json["total"].as_u64().unwrap() > 0);
+    assert_eq!(json(&storage)["servers"][0]["name"], "Survival");
+    assert!(json(&storage)["total"].as_u64().unwrap() > 0);
 
     let doctor = super::doctor::run(&ui, &client, false, false)
         .await
         .unwrap();
     let state_of = |name: &str| {
-        doctor.json["checks"]
+        json(&doctor)["checks"]
             .as_array()
             .unwrap()
             .iter()
@@ -407,5 +427,5 @@ async fn storage_and_doctor_report_what_core_measured() {
         state_of("pairing"),
         serde_json::to_value(CheckState::Skip).unwrap()
     );
-    assert_eq!(doctor.json["checks"][0]["group"], "computer");
+    assert_eq!(json(&doctor)["checks"][0]["group"], "computer");
 }

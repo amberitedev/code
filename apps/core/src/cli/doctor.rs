@@ -295,8 +295,9 @@ async fn examine(ui: &Ui, client: &Client, admin: bool) -> Vec<Check> {
     progress.message("Asking Amberite Core, the router and the backend");
     let core = async {
         let doctor = call::<GetDoctor>(client, &(), &(), Empty).await?;
-        // What the last check found: doctor does not wait on the release server.
-        let update = call::<GetUpdate>(client, &(), &(), Empty).await?;
+        // What the last check found: doctor does not wait on the release server. Not knowing
+        // it leaves out the version alone.
+        let update = call::<GetUpdate>(client, &(), &(), Empty).await.ok();
         color_eyre::eyre::Ok((doctor, update))
     }
     .await;
@@ -339,7 +340,7 @@ async fn examine(ui: &Ui, client: &Client, admin: bool) -> Vec<Check> {
 /// Every check in the order it is shown, from what was found.
 fn checks(
     service: service::State,
-    core: Result<(Doctor, UpdateStatus), Silent>,
+    core: Result<(Doctor, Option<UpdateStatus>), Silent>,
     rules: firewall::Rules,
     disk: DoctorCheck,
     port: u16,
@@ -504,7 +505,7 @@ fn checks(
             checks.extend(
                 doctor.checks.into_iter().map(|check| wrap(check, None)),
             );
-            checks.push(wrap(version(&update), None));
+            checks.extend(update.map(|update| wrap(version(&update), None)));
         }
         Err(silent) => {
             // Root is whom the firewall is read as, and whom Core does not answer: the rest
@@ -531,11 +532,17 @@ fn checks(
     checks
 }
 
-/// The running version, and a newer release when the last check found one. A release that is
-/// not there, or a check that failed, is not this Core's problem.
+/// The running version, and a newer release when the last check found one: a warning only
+/// when it does not install by itself. A release that is not there, or a check that failed, is
+/// not this Core's problem.
 fn version(update: &UpdateStatus) -> DoctorCheck {
     let UpdateStatus { version, .. } = update;
     let (state, summary, fix) = match &update.latest {
+        Some(latest) if update.update_available && update.auto_update => (
+            CheckState::Ok,
+            format!("{latest} is available, it installs by itself"),
+            vec![],
+        ),
         Some(latest) if update.update_available => (
             CheckState::Warn,
             format!("{latest} is available (current {version})"),
@@ -786,13 +793,13 @@ fn row(check: &DoctorCheck, drawn: bool) -> String {
 mod tests {
     use super::*;
 
-    fn core(checks: Vec<DoctorCheck>) -> (Doctor, UpdateStatus) {
+    fn core(checks: Vec<DoctorCheck>) -> (Doctor, Option<UpdateStatus>) {
         let doctor = Doctor {
             port: 16662,
             installed: true,
             checks,
         };
-        (doctor, update(None))
+        (doctor, Some(update(None)))
     }
 
     /// The running 0.1.0, and `latest` as the last check found it.
@@ -859,18 +866,33 @@ mod tests {
         );
     }
 
-    /// A newer release is a warning with its fix, said once, above the groups.
+    /// A newer release that waits for someone is a warning with its fix, said once, above the
+    /// groups. One that installs by itself is fine.
     #[test]
     fn an_available_update_is_a_warning_shown_once() {
-        let (doctor, _) = core(vec![]);
-        let checks = checks(
-            service::State::Running,
-            Ok((doctor, update(Some("0.2.0")))),
-            firewall::Rules::Open,
-            disk(),
-            16662,
-            true,
+        let with = |auto_update| {
+            let (doctor, _) = core(vec![]);
+            let update = UpdateStatus {
+                auto_update,
+                ..update(Some("0.2.0"))
+            };
+            checks(
+                service::State::Running,
+                Ok((doctor, Some(update))),
+                firewall::Rules::Open,
+                disk(),
+                16662,
+                true,
+            )
+        };
+        let automatic = plain(&with(true), false);
+        assert!(
+            automatic.contains(
+                "ok   version: 0.2.0 is available, it installs by itself"
+            ),
+            "{automatic}"
         );
+        let checks = with(false);
         let report = plain(&checks, false);
         assert!(
             report.starts_with(

@@ -61,9 +61,18 @@ pub struct Shown {
 /// What the owner does with `code`, shown until `expires_at`.
 pub fn instructions(code: &str, expires_at: i64) -> String {
     format!(
-        "Open Amberite, go to Settings > Cores > Add Core, and enter {code}.\nOr open amberite://approve/{code} on a computer with Amberite.\nThe code works for {} minutes.",
-        ((expires_at - now()).max(0) + 59) / 60
+        "Open Amberite, go to Settings > Cores > Add Core, and enter {code}.\nOr open amberite://approve/{code} on a computer with Amberite.\nThe code works for {}.",
+        time_left(expires_at)
     )
+}
+
+/// `5 more minutes` until `expires_at`, rounded up: a code is never said to run out sooner
+/// than it does.
+pub fn time_left(expires_at: i64) -> String {
+    match ((expires_at - now()).max(0) + 59) / 60 {
+        0 | 1 => "1 more minute".to_owned(),
+        minutes => format!("{minutes} more minutes"),
+    }
 }
 
 /// The code this Core shows now, `None` while it has none.

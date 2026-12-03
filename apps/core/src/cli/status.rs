@@ -1,7 +1,7 @@
 //! `copal status` and `copal logs`: Core as it is now.
 
 use std::{
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
     time::Duration,
 };
@@ -33,8 +33,6 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
     struct Status {
         /// As `copal` alone says it.
         state: Place,
-        /// Where players on this network join, with each server's game port.
-        lan_ip: Option<IpAddr>,
         health: Health,
         update: UpdateStatus,
         machine: Machine,
@@ -75,21 +73,13 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
         Some((false, text)) => ui.say(Mark::Info, text),
         None => {}
     }
-    let lan_ip = lan_ip();
-    let joins: Vec<String> = servers
-        .iter()
-        .filter_map(|server| join(server, lan_ip))
-        .collect();
     if !servers.is_empty() {
         let mut lines = vec![
             servers::count(&servers),
             // Drawn for a reader either way: `copal list` is the one for scripts.
             servers::table(&servers, true),
         ];
-        // A terminal ends on them, unless something needs saying more.
-        if !ui.terminal() {
-            lines.extend(joins.iter().cloned());
-        }
+        lines.extend(servers.iter().filter_map(join));
         ui.say(Mark::Done, lines.join("\n"));
     } else if !ui.terminal() {
         ui.say(Mark::Info, servers::NO_SERVERS);
@@ -128,9 +118,14 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
             None if warned => {
                 "Something not working? Find out with: copal doctor".to_owned()
             }
-            None if !joins.is_empty() => joins.join("\n"),
             None if servers.is_empty() => servers::NO_SERVERS.to_owned(),
-            None => "Start one with: copal start".to_owned(),
+            None if !servers
+                .iter()
+                .any(|server| servers::is_up(server.power_state)) =>
+            {
+                "Start one with: copal start".to_owned()
+            }
+            None => "Nothing needs your attention.".to_owned(),
         });
     }
     Ok(Done::ok(&Status {
@@ -139,7 +134,6 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
         } else {
             Place::NotPaired
         },
-        lan_ip,
         health,
         update,
         machine,
@@ -148,45 +142,60 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
     }))
 }
 
-/// Where players on this network join this computer: the address Core listens on, or this
-/// computer's own when it listens on all of them.
-pub(super) fn lan_ip() -> Option<IpAddr> {
-    let bind = config::Config::load().ok()?.bind;
-    if bind.is_unspecified() {
-        crate::network::public_ip::local_ipv4().map(IpAddr::V4)
-    } else {
-        Some(bind)
-    }
-}
-
 /// `Join Survival at 192.168.1.5:25565 on this network, 203.0.113.4:25565 from the internet`,
 /// for a server that runs.
-fn join(server: &Server, lan_ip: Option<IpAddr>) -> Option<String> {
+fn join(server: &Server) -> Option<String> {
     if server.power_state != ServerPower::Running {
         return None;
     }
-    let at = addresses(server, lan_ip);
+    let at = addresses(server, crate::network::public_ip::local_ipv4());
     (!at.is_empty()).then(|| {
         format!("Join {} at {}", super::safe(&server.name), at.join(", "))
     })
 }
 
-/// Where players join `server`: on this network, and from the internet when it is reachable
-/// from there.
+/// Where players join `server`: on this computer when Core only listens there, otherwise on
+/// this network, and from the internet when it is reachable from there. `this_computer` is
+/// this computer's address on its network.
 pub(super) fn addresses(
     server: &Server,
-    lan_ip: Option<IpAddr>,
+    this_computer: Option<Ipv4Addr>,
 ) -> Vec<String> {
-    let lan = lan_ip.map(|ip| {
-        format!(
+    // Core's join address: its own when it listens on one, otherwise its public one, which
+    // is no address on this network.
+    let ip = server
+        .net
+        .ip
+        .as_deref()
+        .and_then(|ip| ip.parse::<IpAddr>().ok());
+    let lan = match ip {
+        Some(ip) if ip.is_loopback() => Some(format!(
+            "{} on this computer",
+            SocketAddr::new(ip, server.net.game_port)
+        )),
+        Some(ip) if on_a_network(ip) => Some(format!(
             "{} on this network",
             SocketAddr::new(ip, server.net.game_port)
-        )
-    });
+        )),
+        _ => this_computer.map(|ip| {
+            format!(
+                "{} on this network",
+                SocketAddr::new(IpAddr::V4(ip), server.net.game_port)
+            )
+        }),
+    };
     let outside = server.net.outside.as_ref().map(|outside| {
         format!("{}:{} from the internet", outside.ip, outside.port)
     });
     lan.into_iter().chain(outside).collect()
+}
+
+/// An address that only reaches this network: a private or link-local one.
+fn on_a_network(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local(),
+    }
 }
 
 /// `Paired with ilai`, or that it is not paired.
@@ -226,7 +235,9 @@ pub async fn logs(
         lines: Vec<String>,
         folder: PathBuf,
     }
-    let folder = Paths::new(config::data_dir()).logs();
+    // Through its parts, so the separators are this OS's own.
+    let folder: PathBuf =
+        Paths::new(config::data_dir()).logs().components().collect();
     let query = LogsQuery { lines: Some(count) };
     let (lines, from_core) = match call::<GetLogs>(client, &(), &query, Empty)
         .await
@@ -282,9 +293,10 @@ pub async fn logs(
     lines.iter().for_each(|line| show(line));
     if !follow {
         if ui.terminal() {
-            // Through its parts, so the separators are this OS's own.
-            let folder: PathBuf = folder.components().collect();
-            println!("{}", ui::dim(format!("Log files: {}", folder.display())));
+            println!(
+                "\n{}",
+                ui::dim(format!("Log files: {}", folder.display()))
+            );
         }
         return Ok(Done::ok(&Logs { lines, folder }));
     }
@@ -316,7 +328,7 @@ pub async fn logs(
         _ = tokio::signal::ctrl_c() => {}
     }
     // Every line is already printed, in `--json` too.
-    Ok(Done::ok(&()))
+    Ok(Done::printed())
 }
 
 /// The lines of `next` after where `seen` ends in it. Both are the end of the same log, `next`
@@ -334,32 +346,34 @@ fn unseen<'a>(seen: &[String], next: &'a [String]) -> &'a [String] {
 
 /// A log line for a terminal: its time as this computer's own, and its level standing out.
 fn coloured(line: &str) -> String {
-    let line = match line.split_once(' ') {
-        Some((time, rest)) => {
-            match time.parse::<chrono::DateTime<chrono::Utc>>() {
-                Ok(time) => format!(
-                    "{} {rest}",
-                    time.with_timezone(&chrono::Local).format("%b %d %H:%M:%S")
-                ),
-                Err(_) => line.to_owned(),
-            }
-        }
-        None => line.to_owned(),
+    let Some((time, gap, level, message)) = parts(line) else {
+        return line.to_owned();
     };
-    if let Some((before, after)) = line.split_once(" ERROR ") {
-        format!("{}{}{after}", ui::dim(before), ui::red(" ERROR "))
-    } else if let Some((before, after)) = line.split_once(" WARN ") {
-        format!("{}{}{after}", ui::dim(before), ui::yellow(" WARN "))
-    } else if let Some((before, after)) = line.split_once(" INFO ") {
-        format!("{}{after}", ui::dim(format!("{before} INFO ")))
-    } else {
-        line
+    let time = time.with_timezone(&chrono::Local).format("%b %d %H:%M:%S");
+    let head = ui::dim(format!("{time} {gap}"));
+    match level {
+        "ERROR" => format!("{head}{} {message}", ui::red(level)),
+        "WARN" => format!("{head}{} {message}", ui::yellow(level)),
+        _ => format!("{} {message}", ui::dim(format!("{time} {gap}{level}"))),
     }
+}
+
+/// A log line's time, the gap that lines its level up, its level, and its message, as Core
+/// writes them: `2026-01-02T03:04:05Z  INFO copal: started`.
+fn parts(
+    line: &str,
+) -> Option<(chrono::DateTime<chrono::Utc>, &str, &str, &str)> {
+    let (time, rest) = line.split_once(' ')?;
+    let time = time.parse().ok()?;
+    let level = rest.trim_start();
+    let gap = &rest[..rest.len() - level.len()];
+    let (level, message) = level.split_once(' ').unwrap_or((level, ""));
+    Some((time, gap, level, message))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::unseen;
+    use super::{parts, unseen};
 
     fn lines(text: &str) -> Vec<String> {
         text.split(' ').map(str::to_owned).collect()
@@ -379,5 +393,16 @@ mod tests {
         assert_eq!(unseen(&lines("c d"), &lines("b c d e")), lines("e"));
         // Nothing seen yet.
         assert_eq!(unseen(&[], &lines("a")), lines("a"));
+    }
+
+    #[test]
+    fn a_line_has_its_level_after_its_time_whatever_its_message_says() {
+        let (_, gap, level, message) =
+            parts("2026-01-02T03:04:05Z  INFO copal: saw ERROR here").unwrap();
+        assert_eq!(
+            (gap, level, message),
+            (" ", "INFO", "copal: saw ERROR here")
+        );
+        assert!(parts("not a log line").is_none());
     }
 }
