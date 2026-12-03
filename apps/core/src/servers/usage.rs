@@ -162,7 +162,9 @@ impl Servers {
     fn javas(&self) -> HashMap<String, u32> {
         self.phases()
             .into_iter()
-            .filter(|(_, phase)| matches!(phase, Phase::Running | Phase::Stopping))
+            .filter(|(_, phase)| {
+                matches!(phase, Phase::Running | Phase::Stopping)
+            })
             .filter_map(|(id, _)| {
                 let record: RunRecord =
                     shim::read_versioned(&self.paths.run_record(&id)).ok()?;
@@ -197,10 +199,8 @@ mod tests {
         assert!(a.memory_mb > 0);
         assert_eq!(a.cpu_percent, None);
 
-        let second = sampler.sample(HashMap::from([
-            ("a".into(), me),
-            ("b".into(), u32::MAX),
-        ]));
+        let second = sampler
+            .sample(HashMap::from([("a".into(), me), ("b".into(), u32::MAX)]));
         assert!(second.machine.cpu_percent.is_some());
         assert!(second.servers["a"].cpu_percent.is_some());
         assert!(!second.servers.contains_key("b"));
