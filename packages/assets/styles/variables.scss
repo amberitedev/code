@@ -207,9 +207,10 @@ html {
 	--gap-lg: 1rem;
 	--gap-xl: 1.5rem;
 
-	// Corners: controls (buttons, inputs, menus) and panels (cards, modals). Pills stay round.
-	--radius-control: 6px;
-	--radius-panel: 8px;
+	// Corners: controls (buttons, inputs, menus) and panels (cards, modals). Switches, tab bars and
+	// chips are pills.
+	--radius-control: 8px;
+	--radius-panel: 12px;
 	--radius-xs: 4px;
 	--radius-sm: var(--radius-control);
 	--radius-md: var(--radius-control);

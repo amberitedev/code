@@ -5,7 +5,7 @@
 		:role="indeterminate ? 'checkbox' : 'switch'"
 		:aria-checked="indeterminate ? 'mixed' : modelValue"
 		:disabled="disabled"
-		class="group inline-flex shrink-0 touch-manipulation items-center rounded m-0 p-1 transition-[background-color,border-color,opacity] duration-200 cursor-pointer border border-solid"
+		class="group inline-flex shrink-0 touch-manipulation items-center rounded-full m-0 p-1 transition-[background-color,border-color,opacity] duration-200 cursor-pointer border border-solid"
 		:class="[
 			small ? 'h-5 !w-[40px]' : 'h-6 !w-[48px]',
 			indeterminate || modelValue ? 'bg-brand border-brand' : 'bg-button-bg border-surface-5',
@@ -14,7 +14,7 @@
 		@click="toggle"
 	>
 		<span
-			class="rounded-sm transition-[transform,background-color,width,height,margin] duration-200"
+			class="rounded-full transition-[transform,background-color,width,height,margin] duration-200"
 			:class="[
 				indeterminate
 					? small
