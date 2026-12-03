@@ -47,7 +47,7 @@
 	--color-green-800: #1b5e3b;
 	--color-green-900: #174d32;
 	--color-green-950: #082b1a;
-	--color-green: var(--color-green-600);
+	--color-green: var(--color-green-700);
 
 	--color-blue-50: #f2f7fd;
 	--color-blue-100: #e4ecfa;
@@ -115,7 +115,7 @@
 	--color-base: var(--color-text-default);
 	--color-secondary: var(--color-text-tertiary);
 	--color-contrast: var(--color-text-primary);
-	--color-accent-contrast: #ffffff;
+	--color-accent-contrast: #1b0d04;
 
 	--color-red-highlight: rgba(203, 34, 69, 0.25);
 	--color-orange-highlight: rgba(40, 30, 20, 0.07);
@@ -357,7 +357,7 @@ html {
 	--color-base: var(--color-text-default);
 	--color-secondary: var(--color-text-tertiary);
 	--color-contrast: var(--color-text-primary);
-	--color-accent-contrast: #ffffff;
+	--color-accent-contrast: #1b0d04;
 
 	--color-red-highlight: rgba(255, 59, 59, 0.25);
 	--color-orange-highlight: rgba(255, 255, 255, 0.08);

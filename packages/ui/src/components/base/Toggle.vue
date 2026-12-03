@@ -25,8 +25,8 @@
 							? 'h-3 w-3 translate-x-[20px] bg-white'
 							: 'h-4 w-4 translate-x-[24px] bg-white'
 						: small
-							? 'h-3 w-3 bg-gray'
-							: 'h-4 w-4 bg-gray',
+							? 'h-3 w-3 bg-[--color-secondary]'
+							: 'h-4 w-4 bg-[--color-secondary]',
 				disabled
 					? ''
 					: indeterminate

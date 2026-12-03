@@ -307,7 +307,7 @@ const messages = defineMessages({
 				@keyup.esc="search = ''"
 			/>
 		</template>
-		<h3 v-else class="w-full text-base text-primary font-medium m-0">
+		<h3 v-else class="w-full text-base text-contrast font-semibold m-0">
 			{{ formatMessage(messages.friends) }}
 		</h3>
 		<IconButton
@@ -329,7 +329,7 @@ const messages = defineMessages({
 		</IconButton>
 	</div>
 	<div class="flex flex-col gap-3">
-		<h3 v-if="loading" class="text-base text-primary font-medium m-0">
+		<h3 v-if="loading" class="text-base text-contrast font-semibold m-0">
 			{{ formatMessage(messages.friends) }}
 		</h3>
 		<template v-if="loading">

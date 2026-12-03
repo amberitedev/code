@@ -129,7 +129,7 @@ function tabClasses(tab: Tab, index: number) {
 			: 'bg-transparent text-orange hover:bg-highlight-orange'
 	}
 	return isSelected
-		? 'bg-brand-highlight font-semibold text-contrast'
+		? 'bg-button-bgSelected font-semibold text-button-textSelected'
 		: 'bg-transparent text-primary hover:bg-surface-4 hover:text-contrast'
 }
 

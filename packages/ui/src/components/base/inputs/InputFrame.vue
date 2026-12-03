@@ -54,7 +54,7 @@ const appearanceClass = computed(() => {
 	if (props.invalid) return 'border-red bg-highlight-red'
 	if (props.appearance === 'transparent') return 'border-transparent bg-transparent'
 	if (props.appearance === 'button') return 'border-transparent bg-button-bg'
-	return 'border-surface-5 bg-surface-4'
+	return 'border-surface-5 bg-surface-2'
 })
 </script>
 <style scoped>

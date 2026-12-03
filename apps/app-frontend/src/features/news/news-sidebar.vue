@@ -39,7 +39,7 @@ watch(error, (error) => {
 	<div v-if="news && news.length > 0" class="sidebar-news contents">
 		<button
 			type="button"
-			class="-mt-px flex w-full shrink-0 cursor-pointer items-center justify-between border-0 border-t-[1px] border-solid border-[--brand-gradient-border] bg-transparent px-4 py-3 text-base font-medium text-primary hover:text-contrast"
+			class="-mt-px flex w-full shrink-0 cursor-pointer items-center justify-between border-0 border-t-[1px] border-solid border-[--brand-gradient-border] bg-transparent px-4 py-3 text-base font-semibold text-contrast"
 			:aria-expanded="!collapsed"
 			@click="collapsed = !collapsed"
 		>
