@@ -30,7 +30,7 @@ const { element: versionLabel, tooltip } = useUpdateAllTruncatedTooltip(
 function channelClasses(channel: UpdateAllVersion['version_type']) {
 	return {
 		'!bg-brand-highlight !text-brand': channel === 'release',
-		'!bg-highlight-orange !text-orange': channel === 'beta',
+		'!bg-highlight-blue !text-blue': channel === 'beta',
 		'!bg-highlight-red !text-red': channel === 'alpha',
 	}
 }

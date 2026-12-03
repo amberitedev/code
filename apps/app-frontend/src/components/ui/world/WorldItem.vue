@@ -628,11 +628,17 @@ function openContextMenu(event: MouseEvent) {
 									aria-hidden="true"
 								/>
 								<template v-else>
-									<SignalIcon
-										v-tooltip="outsideWarning ?? `${serverStatus.ping}ms`"
+									<IssuesIcon
+										v-if="outsideWarning"
+										v-tooltip="outsideWarning"
+										class="shrink-0 text-orange cursor-help smart-clickable:allow-pointer-events"
 										aria-hidden="true"
-										:class="{ 'cursor-help': outsideWarning }"
-										:style="`--_signal-${getPingLevel(serverStatus.ping ?? 0)}: var(${outsideWarning ? '--color-warning' : '--color-brand'})`"
+									/>
+									<SignalIcon
+										v-else
+										v-tooltip="`${serverStatus.ping}ms`"
+										aria-hidden="true"
+										:style="`--_signal-${getPingLevel(serverStatus.ping ?? 0)}: var(--color-brand)`"
 										stroke-width="3px"
 										class="shrink-0 smart-clickable:allow-pointer-events"
 									/>
