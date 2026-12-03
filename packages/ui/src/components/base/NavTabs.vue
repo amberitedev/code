@@ -9,9 +9,9 @@
 		>
 			<nav
 				ref="scrollContainer"
-				class="relative flex w-fit rounded bg-bg-raised p-1 text-xs sm:text-sm font-bold"
+				class="relative flex w-fit rounded bg-bg-raised p-1 text-xs sm:text-sm font-medium"
 				:class="{
-					'card-shadow border border-solid border-surface-4': mode === 'navigation',
+					'card-shadow border border-solid border-divider': mode === 'navigation',
 				}"
 				v-bind="pageNav ? {} : $attrs"
 			>
@@ -177,7 +177,7 @@ function getIconClasses(index: number) {
 
 function getLabelClasses(index: number) {
 	return {
-		'text-button-textSelected': isActiveAndNotSubpage.value(index),
+		'font-semibold text-button-textSelected': isActiveAndNotSubpage.value(index),
 		'text-secondary': !isActiveAndNotSubpage.value(index),
 	}
 }

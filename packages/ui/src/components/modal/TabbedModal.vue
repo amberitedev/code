@@ -129,7 +129,7 @@ function tabClasses(tab: Tab, index: number) {
 			: 'bg-transparent text-orange hover:bg-highlight-orange'
 	}
 	return isSelected
-		? 'bg-brand-highlight text-contrast'
+		? 'bg-brand-highlight font-semibold text-contrast'
 		: 'bg-transparent text-primary hover:bg-surface-4 hover:text-contrast'
 }
 
@@ -200,7 +200,7 @@ defineExpose({ show, hide, selectedTab, setTab })
 								:target="tab.href ? '_blank' : undefined"
 								:rel="tab.href ? 'noopener noreferrer' : undefined"
 								:class="[
-									'flex min-w-0 shrink-0 gap-2 items-center text-left rounded-lg px-4 py-2.5 border-none text-base leading-5 font-semibold cursor-pointer active:scale-[0.97] transition-all no-underline',
+									'flex min-w-0 shrink-0 gap-2 items-center text-left rounded-lg px-4 py-2.5 border-none text-base leading-5 font-medium cursor-pointer active:scale-[0.97] transition-all no-underline',
 									{ 'no-click-animation subpixel-antialiased will-change-auto': tab.href },
 									tabClasses(tab, index),
 								]"
@@ -245,7 +245,7 @@ defineExpose({ show, hide, selectedTab, setTab })
 					>
 						<div
 							v-if="showSidebarBottomFade"
-							class="pointer-events-none absolute bottom-0 left-0 right-0 z-10 h-14 bg-gradient-to-t from-surface-3 via-surface-3 via-20% to-transparent"
+							class="pointer-events-none absolute bottom-0 left-0 right-0 z-10 h-6 bg-gradient-to-t from-surface-3 to-transparent"
 						/>
 					</Transition>
 				</div>
@@ -300,7 +300,7 @@ defineExpose({ show, hide, selectedTab, setTab })
 				>
 					<div
 						v-if="showBottomFade"
-						class="pointer-events-none absolute bottom-0 left-0 right-0 z-10 h-14 bg-gradient-to-t from-surface-2 to-transparent"
+						class="pointer-events-none absolute bottom-0 left-0 right-0 z-10 h-6 bg-gradient-to-t from-surface-2 to-transparent"
 					/>
 				</Transition>
 

@@ -346,7 +346,7 @@ const messages = defineMessages({
 				<div v-if="!userCredentials">
 					<IntlFormatted :message-id="messages.signInToAddFriends">
 						<template #link="{ children }">
-							<span class="font-semibold text-brand cursor-pointer" @click="signIn">
+							<span class="font-semibold text-link cursor-pointer hover:underline" @click="signIn">
 								<component :is="() => children" />
 							</span>
 						</template>
@@ -355,7 +355,10 @@ const messages = defineMessages({
 				<div v-else>
 					<IntlFormatted :message-id="messages.addFriendsToShare">
 						<template #link="{ children }">
-							<span class="font-semibold text-brand cursor-pointer" @click="addFriendModal.show">
+							<span
+								class="font-semibold text-link cursor-pointer hover:underline"
+								@click="addFriendModal.show"
+							>
 								<component :is="() => children" />
 							</span>
 						</template>

@@ -112,7 +112,7 @@ onUnmounted(() => clearTimeout(collapseTimer))
 				class="flex h-10 w-full items-center gap-2 rounded-xl border border-solid border-button-border bg-button-bg px-4 py-2.5 text-left text-primary shadow-[0_1px_0.5px_rgb(0_0_0_/_12%)] transition-[filter]"
 				:class="
 					step.complete
-						? '!cursor-default opacity-50'
+						? '!cursor-default border-transparent bg-transparent shadow-none'
 						: 'cursor-pointer hover:brightness-110 active:brightness-90'
 				"
 				:disabled="step.complete"
@@ -120,14 +120,14 @@ onUnmounted(() => clearTimeout(collapseTimer))
 			>
 				<span
 					v-if="step.complete"
-					class="flex size-[18px] items-center justify-center rounded-full bg-primary mr-0.5 relative left-px"
+					class="flex size-[18px] items-center justify-center rounded-full bg-green mr-0.5 relative left-px"
 				>
-					<CheckIcon class="size-3 invert [stroke-width:3] top-px" />
+					<CheckIcon class="size-3 text-white [stroke-width:3] top-px" />
 				</span>
 				<RadioButtonIcon v-else class="size-5 shrink-0" />
 				<span
 					class="min-w-0 truncate font-medium leading-5"
-					:class="{ 'text-secondary line-through': step.complete }"
+					:class="{ 'text-secondary': step.complete }"
 				>
 					{{ step.label }}
 				</span>

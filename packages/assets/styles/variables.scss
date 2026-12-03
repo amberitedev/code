@@ -108,7 +108,7 @@
 	--color-button-border: rgba(40, 30, 20, 0.12);
 	--color-scrollbar: var(--surface-5);
 
-	--color-divider: rgba(40, 30, 20, 0.1);
+	--color-divider: rgba(40, 30, 20, 0.12);
 	--color-divider-dark: rgba(40, 30, 20, 0.18);
 	--color-chrome: #ebe8e3;
 
@@ -161,7 +161,7 @@
 		var(--color-chrome) 100%
 	);
 
-	--color-button-bg-selected: #e2dfda;
+	--color-button-bg-selected: #d9d5cf;
 	--color-button-text-selected: var(--color-text-primary);
 
 	--color-gradient-button-bg: linear-gradient(180deg, var(--surface-4) 0%, var(--surface-4) 100%);

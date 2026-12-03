@@ -397,7 +397,7 @@ function rememberTransparentCorners(source: string, transparent: boolean) {
 	}
 
 	&.tint {
-		background-color: color-mix(in oklch, var(--color-button-bg) 86%, var(--_tint) 14%);
+		background-color: color-mix(in oklch, var(--color-button-bg) 96%, var(--_tint) 4%);
 	}
 }
 </style>

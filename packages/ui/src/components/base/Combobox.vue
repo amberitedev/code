@@ -175,8 +175,12 @@
 													/>
 													<div class="flex flex-col gap-1.5">
 														<span
-															class="font-semibold leading-tight"
-															:class="item.value === modelValue ? 'text-contrast' : 'text-primary'"
+															class="leading-tight"
+															:class="
+																item.value === modelValue
+																	? 'font-semibold text-contrast'
+																	: 'font-medium text-primary'
+															"
 														>
 															{{ item.label }}
 														</span>
@@ -192,6 +196,11 @@
 													</div>
 												</div>
 												<slot name="option-suffix" :item="item"></slot>
+												<CheckIcon
+													v-if="listbox && item.value === modelValue"
+													aria-hidden="true"
+													class="size-4 shrink-0 text-brand"
+												/>
 											</div>
 										</slot>
 									</component>
@@ -214,7 +223,7 @@
 <script setup lang="ts" generic="T">
 import 'overlayscrollbars/overlayscrollbars.css'
 
-import { ChevronLeftIcon, SearchIcon } from '@modrinth/assets'
+import { CheckIcon, ChevronLeftIcon, SearchIcon } from '@modrinth/assets'
 import { onClickOutside } from '@vueuse/core'
 import { OverlayScrollbars, type PartialOptions } from 'overlayscrollbars'
 import {
@@ -515,7 +524,7 @@ function getOptionClasses(item: ComboboxOption<T> & { key: string }, _index: num
 		item.class,
 		{
 			'bg-surface-4 text-contrast hover:brightness-[115%] focus:brightness-[115%]': !isSelected,
-			'bg-brand-highlight font-semibold text-contrast hover:bg-brand-highlight focus:bg-brand-highlight':
+			'bg-button-bgSelected text-button-textSelected hover:bg-button-bgSelected focus:bg-button-bgSelected':
 				isSelected,
 			'cursor-not-allowed opacity-50 pointer-events-none': item.disabled,
 		},

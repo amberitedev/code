@@ -153,7 +153,7 @@ const layout = computed(() => {
 		titleWidth: Math.max(0, expandedWidth - controlsWidth - 49 - rateSlotWidth),
 		width: idle.value ? idleSize : props.selectedJob ? expandedWidth : controlsWidth + 2,
 		height: idle.value ? idleSize : 32,
-		borderRadius: idle.value ? idleSize / 2 : 12,
+		borderRadius: 6,
 		controlsPadding: idle.value ? (idleSize - 18) / 2 : 12,
 	}
 })

@@ -41,7 +41,7 @@ const messages = defineMessages({
 				<IconButton
 					type="outlined"
 					:label="formatMessage(messages.goBack)"
-					class="!h-7 !min-w-7 !w-7 !border !border-surface-4 !p-0 !opacity-100"
+					class="!h-7 !min-w-7 !w-7 !border !border-divider !p-0 !opacity-100"
 					:disabled="!canNavigateBack"
 					@click="router.back()"
 				>
@@ -53,7 +53,7 @@ const messages = defineMessages({
 				<IconButton
 					type="outlined"
 					:label="formatMessage(messages.goForward)"
-					class="!h-7 !min-w-7 !w-7 !border !border-surface-4 !p-0 !opacity-100"
+					class="!h-7 !min-w-7 !w-7 !border !border-divider !p-0 !opacity-100"
 					:disabled="!canNavigateForward"
 					@click="router.forward()"
 				>

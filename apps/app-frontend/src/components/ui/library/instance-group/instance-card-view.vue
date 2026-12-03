@@ -62,7 +62,7 @@ function measureTruncation() {
 			'flex-col items-start justify-end gap-3 rounded-xl p-3': !compactMode,
 			'[border-color:color-mix(in_srgb,var(--color-text-primary)_40%,transparent)] brightness-110':
 				selected,
-			'border-surface-4': !selected,
+			'border-divider': !selected,
 		}"
 		@mouseenter="measureTruncation"
 	>
