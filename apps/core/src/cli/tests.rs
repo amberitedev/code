@@ -91,6 +91,7 @@ fn arguments_parse_into_commands() {
     let Some(Command::Start {
         server,
         accept_eula,
+        no_wait: false,
     }) = parse("start survival --accept-eula").unwrap().command
     else {
         panic!("not start");
@@ -239,6 +240,7 @@ async fn status_and_update_settings_round_trip() {
     assert_eq!(settings.json["channel"], "alpha");
     let status = super::status::run(&ui, &client).await.unwrap();
     assert_eq!(status.json["update"]["channel"], "alpha");
+    assert_eq!(status.json["state"], "not_paired");
     assert_eq!(status.json["pairing"]["paired"], false);
     assert_eq!(status.json["servers"], serde_json::json!([]));
     let home = super::home::run(&ui, &client).await.unwrap();
@@ -304,7 +306,7 @@ async fn pairing_shows_the_code_then_who_it_is_paired_with() {
     let pair = super::pairing::pair(&ui, &client, false).await.unwrap();
     assert_eq!(pair.json["paired"], true);
     assert_eq!(pair.json["owner"], "ilai");
-    assert!(!pair.failed);
+    assert_eq!(pair.exit, 0);
     let home = super::home::run(&ui, &client).await.unwrap();
     assert_eq!(home.json["state"], "running");
 
@@ -334,7 +336,7 @@ async fn servers_are_listed_started_and_stopped_by_name() {
     let list = super::servers::list(&ui, &client).await.unwrap();
     assert_eq!(list.json[0]["name"], "Survival");
     // With nobody to pick from a list, the answer names the servers.
-    let error = super::servers::start(&ui, &client, None, false)
+    let error = super::servers::start(&ui, &client, None, false, false)
         .await
         .err()
         .unwrap();
@@ -344,11 +346,16 @@ async fn servers_are_listed_started_and_stopped_by_name() {
         "{error}"
     );
     // No server starts before the EULA is accepted, and the flag that accepts it is named.
-    let error =
-        super::servers::start(&ui, &client, Some("survival".into()), false)
-            .await
-            .err()
-            .unwrap();
+    let error = super::servers::start(
+        &ui,
+        &client,
+        Some("survival".into()),
+        false,
+        false,
+    )
+    .await
+    .err()
+    .unwrap();
     assert!(error.to_string().contains("--accept-eula"), "{error}");
     // Refusing the start left it stopped.
     let list = super::servers::list(&ui, &client).await.unwrap();

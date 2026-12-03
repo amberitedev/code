@@ -15,7 +15,7 @@ use contracts::{
 use super::{
     Client, Done,
     call::call,
-    ui::{self, Mark, Ui},
+    ui::{self, Mark, Tone, Ui},
 };
 
 /// `copal list`.
@@ -154,6 +154,7 @@ pub async fn start(
     client: &Client,
     server: Option<String>,
     accept_eula: bool,
+    no_wait: bool,
 ) -> Result<Done> {
     ui.begin();
     let servers = all(client).await?;
@@ -181,36 +182,96 @@ pub async fn start(
             super::safe(&server.name)
         );
     }
-    if is_up(server.power_state) {
-        ui.outro(format!(
-            "{} is already {}.",
-            super::safe(&server.name),
-            state_name(server.power_state)
-        ));
+    let name = super::safe(&server.name);
+    if server.power_state == ServerPower::Running {
+        ui.outro(format!("{name} is already running. {}", join_at(&server)));
         return Ok(Done::ok(&server));
     }
-    if !server.eula_accepted {
-        accept(ui, client, accept_eula).await?;
-    }
-    let name = super::safe(&server.name);
-    let spinner = ui.spinner(format!("Starting {name}"));
-    if let Err(error) = power(client, &server, PowerAction::Start).await {
-        spinner.clear();
-        return Err(error.wrap_err(format!("{name} did not start")));
-    }
-    let server = match call::<GetServer>(client, &id(&server), &(), Empty).await
-    {
-        Ok(server) => server,
+    let loading = format!("Loading {name}'s world");
+    // One that is already starting is waited for like one this started.
+    let spinner = if server.power_state == ServerPower::Starting {
+        if no_wait {
+            ui.outro(format!("{name} is already starting."));
+            return Ok(Done::ok(&server));
+        }
+        ui.spinner(&loading)
+    } else {
+        if !server.eula_accepted {
+            accept(ui, client, accept_eula).await?;
+        }
+        let spinner = ui.spinner(format!("Starting {name}"));
+        if let Err(error) = power(client, &server, PowerAction::Start).await {
+            spinner.clear();
+            return Err(error.wrap_err(format!("{name} did not start")));
+        }
+        if no_wait {
+            let server =
+                match call::<GetServer>(client, &id(&server), &(), Empty).await
+                {
+                    Ok(server) => server,
+                    Err(error) => {
+                        spinner.clear();
+                        return Err(error);
+                    }
+                };
+            spinner.done(format!("{name} is starting"));
+            if ui.terminal() {
+                ui.outro("Check on it with: copal status");
+            }
+            return Ok(Done::ok(&server));
+        }
+        spinner.message(&loading);
+        spinner
+    };
+    // No time limit: a modded world can take minutes to load.
+    let waited = tokio::select! {
+        waited = wait_while(client, &server, |state| state == ServerPower::Starting) => waited,
+        _ = tokio::signal::ctrl_c() => {
+            spinner.clear();
+            ui.outro(format!(
+                "Stopped waiting. {name} is still starting. Check on it with: copal status"
+            ));
+            let now = call::<GetServer>(client, &id(&server), &(), Empty).await;
+            return Ok(Done::ok(&now.unwrap_or(server)));
+        }
+    };
+    let now = match waited {
+        Ok(now) => now,
         Err(error) => {
             spinner.clear();
             return Err(error);
         }
     };
-    spinner.done(format!("Started {name} on port {}", server.net.game_port));
-    if ui.terminal() {
-        ui.outro("Its world is still loading. Check on it with: copal status");
+    let next = match now.power_state {
+        ServerPower::Running => {
+            spinner.done(format!("{name} is running"));
+            ui.outro(join_at(&now));
+            return Ok(Done::ok(&now));
+        }
+        ServerPower::Crashed => {
+            spinner.failed(format!("{name} crashed while starting"));
+            "See why in Amberite."
+        }
+        ServerPower::Killed => {
+            spinner.failed(format!("{name} was ended before it was ready"));
+            "Start it again with: copal start"
+        }
+        _ => {
+            spinner.failed(format!("{name} stopped before it was ready"));
+            "See why in Amberite."
+        }
+    };
+    ui.outro(next);
+    Ok(Done::failed(&now))
+}
+
+/// `Join at 192.168.1.5:25565 on this network, 203.0.113.4:25565 from the internet`.
+fn join_at(server: &Server) -> String {
+    let at = super::status::addresses(server, super::status::lan_ip());
+    if at.is_empty() {
+        return format!("Join on port {}", server.net.game_port);
     }
-    Ok(Done::ok(&server))
+    format!("Join at {}", at.join(", "))
 }
 
 /// No server starts before the owner accepts the Minecraft EULA, once for every server.
@@ -346,11 +407,30 @@ pub async fn stop(
         } else {
             format!("Saving and stopping {name}")
         });
+        let began = std::time::Instant::now();
         if let Err(error) = power(client, server, action).await {
             spinner.clear();
             return Err(error.wrap_err(format!("{name} did not stop")));
         }
-        let now = match wait_offline(client, server).await {
+        // No time limit, so no world is lost: one that takes long is told the way out.
+        let offline = wait_while(client, server, is_up);
+        tokio::pin!(offline);
+        let waited = tokio::select! {
+            waited = &mut offline => waited,
+            () = tokio::time::sleep(Duration::from_secs(30)), if !kill => {
+                let command = format!("copal stop {} --kill", argument(&name));
+                let hint = |command: String| {
+                    format!("Still stopping {name}. Taking long? End it without saving with: {command}")
+                };
+                if ui.terminal() {
+                    spinner.message(hint(ui::paint(command, Tone::Accent)));
+                } else {
+                    ui.say(Mark::Info, hint(command));
+                }
+                offline.await
+            }
+        };
+        let now = match waited {
             Ok(now) => now,
             Err(error) => {
                 spinner.clear();
@@ -360,7 +440,7 @@ pub async fn stop(
         spinner.done(if kill {
             format!("Ended {name} without saving")
         } else {
-            format!("Stopped {name}")
+            format!("Stopped {name} in {}", took(began.elapsed()))
         });
         stopped.push(now);
     }
@@ -507,14 +587,40 @@ async fn power(
         .await
 }
 
-/// Wait, with no time limit, until the server's Java has exited.
-async fn wait_offline(client: &Client, server: &Server) -> Result<Server> {
+/// Wait, with no time limit, while the server's state is `still`.
+async fn wait_while(
+    client: &Client,
+    server: &Server,
+    still: fn(ServerPower) -> bool,
+) -> Result<Server> {
     loop {
         let now = call::<GetServer>(client, &id(server), &(), Empty).await?;
-        if !is_up(now.power_state) {
+        if !still(now.power_state) {
             return Ok(now);
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// `name` as the command line takes it: quoted when it is more than one plain word.
+fn argument(name: &str) -> String {
+    if !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+    {
+        name.to_owned()
+    } else {
+        format!("\"{name}\"")
+    }
+}
+
+/// How long something took, to the second: `12s`, `2m 5s`.
+fn took(elapsed: Duration) -> String {
+    let seconds = elapsed.as_secs_f64().round().max(1.0) as u64;
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        _ => format!("{}m {}s", seconds / 60, seconds % 60),
     }
 }
 
@@ -568,5 +674,14 @@ pub mod tests {
              Mini\tstopped\tnot set up\t25565\t\tffff0000-0000-4000-8000-000000000002"
         );
         assert_eq!(count(&servers), "2 servers, 1 running");
+    }
+
+    #[test]
+    fn a_hint_names_the_server_as_the_command_line_takes_it() {
+        assert_eq!(argument("Survival"), "Survival");
+        assert_eq!(argument("My World"), "\"My World\"");
+        assert_eq!(took(Duration::from_millis(200)), "1s");
+        assert_eq!(took(Duration::from_secs(12)), "12s");
+        assert_eq!(took(Duration::from_secs(125)), "2m 5s");
     }
 }

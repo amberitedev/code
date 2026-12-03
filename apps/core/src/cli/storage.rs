@@ -5,6 +5,7 @@ use contracts::{
     Empty,
     core::{DiskUsage, GetDiskUsage, ServerUsage},
 };
+use serde::Serialize;
 use sharing_client::disk::label;
 
 use super::{
@@ -16,13 +17,22 @@ use super::{
 /// How many servers are named without `--all`.
 const BIGGEST: usize = 5;
 /// The width of a bar, in cells.
-const BAR: usize = 48;
+const BAR: usize = 24;
+/// The most of a server's name a row shows.
+const NAME: usize = 24;
+const MB: u64 = 1024 * 1024;
 
-/// One part of a whole, with the colour it is drawn in.
-struct Part {
-    name: &'static str,
-    bytes: u64,
-    tone: Tone,
+/// What `--json` prints: Core's measure, with the totals the text shows.
+#[derive(Serialize)]
+struct Storage<'a> {
+    #[serde(flatten)]
+    usage: &'a DiskUsage,
+    /// What Amberite Core keeps.
+    core: u64,
+    /// What everything else on the disk takes.
+    other: u64,
+    /// The data folder.
+    folder: String,
 }
 
 /// `copal storage`.
@@ -38,115 +48,119 @@ pub async fn run(ui: &Ui, client: &Client, all: bool) -> Result<Done> {
     };
     spinner.clear();
     let kinds = kinds(&usage);
-    let core: u64 = kinds.iter().map(|kind| kind.bytes).sum();
-    let used = usage.total.saturating_sub(usage.free);
-    let disk = [
-        Part {
-            name: "Amberite Core",
-            bytes: core.min(used),
-            tone: Tone::Accent,
-        },
-        Part {
-            name: "Everything else",
-            bytes: used.saturating_sub(core),
-            tone: Tone::Grey,
-        },
-        Part {
-            name: "Free",
-            bytes: usage.free,
-            tone: Tone::Faint,
-        },
-    ];
-    // Through its parts, so the separators are this OS's own.
-    let folder: std::path::PathBuf =
-        crate::daemon::config::data_dir().components().collect();
-    let folder = folder.display().to_string();
+    let core: u64 = kinds.iter().map(|(_, bytes)| bytes).sum();
+    let other = usage.total.saturating_sub(usage.free).saturating_sub(core);
     let servers = biggest(&usage, all);
     let more = usage.servers.len() - servers.len();
+    let free = format!("{} free of {}", size(usage.free), size(usage.total));
+    let smaller = (more > 0).then(|| {
+        let what = if servers.is_empty() {
+            format!(
+                "{more} server{} under 1 MB",
+                if more == 1 { "" } else { "s" }
+            )
+        } else {
+            format!("and {more} smaller")
+        };
+        format!("{what}. List them with: copal storage --all")
+    });
 
     if ui.terminal() {
-        ui.say(
-            Mark::Done,
-            format!(
-                "Disk {}\n{}",
-                ui::dim(size(usage.total)),
-                breakdown(&disk, usage.total)
-            ),
-        );
-        ui.say(
-            Mark::Done,
-            format!(
-                "Amberite Core {}\n{}\n{} {folder}",
-                ui::dim(size(core)),
-                breakdown(&kinds, core),
-                // The path is left plain, so a long one can be folded.
-                ui::dim("in"),
-            ),
-        );
-        if !servers.is_empty() {
-            let mut rows = table(&servers);
-            if more > 0 {
+        // One column of names for the whole screen, so every bar starts in the same place.
+        let width = kinds
+            .iter()
+            .map(|(name, _)| name.len())
+            .chain(
+                servers
+                    .iter()
+                    .map(|server| fit(&server.name).chars().count()),
+            )
+            .max()
+            .unwrap_or(0);
+        let mut rows = vec![format!(
+            "Amberite Core uses {} {}",
+            size(core),
+            ui::dim(format!("{} {free}", ui::glyph("·", "-")))
+        )];
+        rows.extend(kinds.iter().map(|(name, bytes)| {
+            format!("{name:<width$}  {}", sized(*bytes, core))
+        }));
+        ui.say(Mark::Done, rows.join("\n"));
+        if !usage.servers.is_empty() {
+            let mut rows = vec!["Servers, biggest first".to_owned()];
+            for server in &servers {
+                rows.push(format!(
+                    "{}  {}",
+                    ui::bold(format!("{:<width$}", fit(&server.name))),
+                    sized(server.files + server.backups, core)
+                ));
+                // Under the server, its sizes in the column of its own.
+                let inner = width - 2;
                 rows.push(ui::dim(format!(
-                    "and {more} smaller, with: copal storage --all"
+                    "  {:<inner$}  {:>9}",
+                    "World and files",
+                    size(server.files)
                 )));
+                rows.push(ui::dim(match server.backup_count {
+                    0 => "  No backups".to_owned(),
+                    count => format!(
+                        "  {:<inner$}  {:>9}",
+                        backups(count),
+                        size(server.backups)
+                    ),
+                }));
             }
+            rows.extend(smaller.map(ui::dim));
             ui.say(Mark::Done, rows.join("\n"));
         }
         ui.outro("Free space by deleting backups or servers in Amberite.");
     } else {
-        let mut lines = vec![format!(
-            "Disk: {} used of {}, {} free",
-            size(used),
-            size(usage.total),
-            size(usage.free)
-        )];
-        lines.push(format!("Amberite Core uses {}", size(core)));
+        let mut lines =
+            vec![format!("Amberite Core uses {}, {free}", size(core))];
         lines.extend(
             kinds
                 .iter()
-                .map(|kind| format!("{}: {}", kind.name, size(kind.bytes))),
+                .map(|(name, bytes)| format!("{name}: {}", size(*bytes))),
         );
-        lines.push(format!("Data folder: {folder}"));
         lines.extend(servers.iter().map(|server| {
             let backups = match server.backup_count {
                 0 => "no backups".to_owned(),
-                1 => format!("1 backup of {}", size(server.backups)),
-                count => format!("{count} backups of {}", size(server.backups)),
+                count => format!("{} {}", backups(count), size(server.backups)),
             };
             format!(
-                "{}: {} (files {}, {backups})",
+                "Server {}: {}, world and files {}, {backups}",
                 super::safe(&server.name),
                 size(server.files + server.backups),
                 size(server.files),
             )
         }));
-        if more > 0 {
-            lines.push(format!("and {more} smaller: copal storage --all"));
-        }
+        lines.extend(smaller);
         ui.say(Mark::Done, lines.join("\n"));
     }
-    Ok(Done::ok(&usage))
+    // Through its parts, so the separators are this OS's own.
+    let folder: std::path::PathBuf =
+        crate::daemon::config::data_dir().components().collect();
+    Ok(Done::ok(&Storage {
+        usage: &usage,
+        core,
+        other,
+        folder: folder.display().to_string(),
+    }))
 }
 
 /// What Core keeps, by kind, biggest first.
-fn kinds(usage: &DiskUsage) -> Vec<Part> {
+fn kinds(usage: &DiskUsage) -> Vec<(&'static str, u64)> {
     let sum = |bytes: fn(&ServerUsage) -> u64| {
         usage.servers.iter().map(bytes).sum::<u64>()
     };
-    let mut kinds = [
-        ("Servers", sum(|server| server.files)),
+    let mut kinds = vec![
+        ("Server worlds", sum(|server| server.files)),
         ("Backups", sum(|server| server.backups)),
         ("Minecraft and Java", usage.game_files),
         ("Shared files", usage.shared),
     ];
     kinds.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
-    // The biggest is the brand's own colour, and each one after it a shade further off.
-    let tones = [Tone::Accent, Tone::Soft, Tone::Pale, Tone::Grey];
     kinds
-        .into_iter()
-        .zip(tones)
-        .map(|((name, bytes), tone)| Part { name, bytes, tone })
-        .collect()
 }
 
 /// The servers that take the most, biggest first: all of them with `all`, otherwise the
@@ -156,119 +170,63 @@ fn biggest(usage: &DiskUsage, all: bool) -> Vec<&ServerUsage> {
     servers
         .sort_by_key(|server| std::cmp::Reverse(server.files + server.backups));
     if !all {
-        servers.retain(|server| server.files + server.backups >= 1024 * 1024);
+        servers.retain(|server| server.files + server.backups >= MB);
         servers.truncate(BIGGEST);
     }
     servers
 }
 
-/// One bar for the whole, then each part under it with its colour, its size and its share.
-fn breakdown(parts: &[Part], whole: u64) -> String {
-    let sizes: Vec<u64> = parts.iter().map(|part| part.bytes).collect();
-    let bar: String = parts
-        .iter()
-        .zip(cells(&sizes, whole, BAR))
-        .map(|(part, cells)| {
-            ui::paint(ui::glyph("━", "=").repeat(cells), part.tone)
-        })
-        .collect();
-    let width = parts.iter().map(|part| part.name.len()).max().unwrap_or(0);
-    let mut lines = vec![bar];
-    lines.extend(parts.iter().map(|part| {
-        let share = if whole == 0 {
-            0.0
-        } else {
-            part.bytes as f64 / whole as f64 * 100.0
-        };
-        format!(
-            "{} {:<width$}  {:>10}  {}",
-            ui::paint(ui::glyph("■", "#"), part.tone),
-            part.name,
-            size(part.bytes),
-            ui::dim(if part.bytes > 0 && share < 1.0 {
-                " <1%".to_owned()
-            } else {
-                format!("{share:>3.0}%")
-            })
-        )
-    }));
-    lines.join("\n")
+/// A server's name, made safe and cut to fit its column.
+fn fit(name: &str) -> String {
+    let name = super::safe(name);
+    if name.chars().count() <= NAME {
+        return name;
+    }
+    let cut: String = name.chars().take(NAME - 1).collect();
+    format!("{cut}…")
 }
 
-/// A row per server: what its files take, what its backups take, and both.
-fn table(servers: &[&ServerUsage]) -> Vec<String> {
-    let names: Vec<String> = servers
-        .iter()
-        .map(|server| super::safe(&server.name))
-        .collect();
-    let width = names
-        .iter()
-        .map(|name| name.chars().count())
-        .chain(["Servers".len()])
-        .max()
-        .unwrap_or(0);
-    let mut rows = vec![format!(
-        "{:<width$}  {}",
-        "Servers",
-        ui::dim(format!(
-            "{:>10}  {:>16}  {:>10}",
-            "FILES", "BACKUPS", "TOTAL"
-        ))
-    )];
-    rows.extend(servers.iter().zip(names).map(|(server, name)| {
-        let backups = match server.backup_count {
-            0 => ui::dim(format!("{:>16}", "none")),
-            count => {
-                format!("{:>16}", format!("{} ({count})", size(server.backups)))
-            }
-        };
-        format!(
-            "{name:<width$}  {:>10}  {backups}  {:>10}",
-            size(server.files),
-            size(server.files + server.backups),
-        )
-    }));
-    rows
+fn backups(count: u32) -> String {
+    match count {
+        1 => "1 backup".to_owned(),
+        count => format!("{count} backups"),
+    }
+}
+
+/// `bytes` as a size, then a bar of how much of `whole` it is.
+fn sized(bytes: u64, whole: u64) -> String {
+    let filled = filled(bytes, whole, BAR);
+    format!(
+        "{:>9}  {}{}",
+        size(bytes),
+        ui::paint(ui::glyph("█", "#").repeat(filled), Tone::Accent),
+        ui::paint(ui::glyph("░", ".").repeat(BAR - filled), Tone::Faint)
+    )
 }
 
 /// A size as a person reads it. `label` alone rounds everything under a megabyte up to one.
 fn size(bytes: u64) -> String {
     match bytes {
-        0 => "nothing".into(),
-        bytes if bytes < 1024 * 1024 => "under 1 MB".into(),
+        0 => "0 B".into(),
+        bytes if bytes < MB => "<1 MB".into(),
         bytes => label(bytes),
     }
 }
 
-/// How many of `width` cells each of `parts` of `whole` fills. Anything worth a megabyte gets
-/// at least one, and together they never fill more than the bar.
-fn cells(parts: &[u64], whole: u64, width: usize) -> Vec<usize> {
-    let mut cells: Vec<usize> = parts
-        .iter()
-        .map(|&part| {
-            if part < 1024 * 1024 || whole == 0 {
-                return 0;
-            }
-            let share = part as f64 / whole as f64 * width as f64;
-            (share.round() as usize).clamp(1, width)
-        })
-        .collect();
-    // Rounding up the small ones can overflow: the biggest gives the cells back.
-    while cells.iter().sum::<usize>() > width {
-        let biggest = cells
-            .iter_mut()
-            .max_by_key(|cells| **cells)
-            .expect("an overflow has cells");
-        *biggest -= 1;
+/// How many of `width` cells `part` of `whole` fills. Anything worth a megabyte gets at least
+/// one.
+fn filled(part: u64, whole: u64, width: usize) -> usize {
+    if part < MB || whole == 0 {
+        return 0;
     }
-    cells
+    let share = part as f64 / whole as f64 * width as f64;
+    (share.round() as usize).clamp(1, width)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const MB: u64 = 1024 * 1024;
     const GB: u64 = 1024 * MB;
 
     fn usage() -> DiskUsage {
@@ -304,26 +262,37 @@ mod tests {
         assert_eq!(named(false), ["Survival", "Creative"]);
         assert_eq!(named(true), ["Survival", "Creative", "Empty"]);
         let kinds: Vec<&str> =
-            kinds(&usage).iter().map(|kind| kind.name).collect();
+            kinds(&usage).iter().map(|(name, _)| *name).collect();
         assert_eq!(
             kinds,
-            ["Backups", "Servers", "Minecraft and Java", "Shared files"]
+            [
+                "Backups",
+                "Server worlds",
+                "Minecraft and Java",
+                "Shared files"
+            ]
         );
     }
 
     #[test]
     fn a_size_is_never_rounded_up_to_a_megabyte() {
-        assert_eq!(size(0), "nothing");
-        assert_eq!(size(165), "under 1 MB");
+        assert_eq!(size(0), "0 B");
+        assert_eq!(size(165), "<1 MB");
         assert_eq!(size(74 * MB), "74 MB");
         assert_eq!(size(1024 * GB), "1.0 TB");
     }
 
     #[test]
-    fn a_bar_shows_anything_worth_showing_and_never_overflows() {
-        assert_eq!(cells(&[0, 165, 50 * MB], 100 * MB, 10), [0, 0, 5]);
-        // Three slivers and the rest: each sliver shows, and the bar is still ten wide.
-        assert_eq!(cells(&[MB, MB, MB, 997 * MB], 1000 * MB, 10), [1, 1, 1, 7]);
-        assert_eq!(cells(&[200 * MB], 100 * MB, 10), [10]);
+    fn a_bar_shows_anything_worth_a_megabyte() {
+        assert_eq!(filled(165, 100 * MB, 10), 0);
+        assert_eq!(filled(MB, 1000 * MB, 10), 1);
+        assert_eq!(filled(50 * MB, 100 * MB, 10), 5);
+        assert_eq!(filled(200 * MB, 100 * MB, 10), 10);
+    }
+
+    #[test]
+    fn a_long_name_is_cut_to_its_column() {
+        assert_eq!(fit("Survival"), "Survival");
+        assert_eq!(fit(&"a".repeat(30)).chars().count(), NAME);
     }
 }

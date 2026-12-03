@@ -46,8 +46,7 @@ fn main() -> ExitCode {
     };
     let _ = color_eyre::install();
     match run(cli) {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::FAILURE,
+        Ok(code) => ExitCode::from(code),
         Err(error) => {
             if json {
                 println!("{}", cli::json_for(&error));
@@ -61,8 +60,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// Run a command. False when it printed that it failed.
-fn run(Cli { json, command }: Cli) -> color_eyre::Result<bool> {
+/// Run a command, and return its exit code once it printed how it ended.
+fn run(Cli { json, command }: Cli) -> color_eyre::Result<u8> {
     let small_runtime = || {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -88,14 +87,14 @@ fn run(Cli { json, command }: Cli) -> color_eyre::Result<bool> {
                 daemon::install::uninstall(&ui, remove_data, keep_data, yes);
             Ok(cli::finish(&ui, json, done))
         }
-        Some(Command::Run { service }) => daemon::run(service).map(|()| true),
-        Some(Command::Core) => daemon::core().map(|()| true),
+        Some(Command::Run { service }) => daemon::run(service).map(|()| 0),
+        Some(Command::Core) => daemon::core().map(|()| 0),
         Some(Command::Shim { data_dir, server }) => small_runtime()?
             .block_on(servers::shim::main(data_dir, server))
-            .map(|()| true),
+            .map(|()| 0),
         Some(Command::Store(args)) => tokio::runtime::Runtime::new()?
             .block_on(sharing_storage::main(args))
-            .map(|()| true),
+            .map(|()| 0),
         command => Ok(small_runtime()?.block_on(cli::run(command, json))),
     }
 }

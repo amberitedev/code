@@ -16,6 +16,10 @@ use super::{
 };
 use crate::access::pairing::instructions;
 
+/// Under every pairing code: whoever enters it owns this Core.
+const ONLY_YOURS: &str =
+    "Only enter this code in Amberite if you started this pairing.";
+
 /// `copal pair`: show the code, then wait until it is approved in the App. Outside a terminal,
 /// and with `no_wait`, it shows the code and leaves: `copal status` says when it is approved.
 pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
@@ -52,17 +56,21 @@ pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
                          1. Open Amberite.\n\
                          2. Go to Settings > Cores > Add Core.\n\
                          3. Enter the code. It works for {} more minutes.\n\n\
-                         {}",
+                         {}\n{}",
                         ui::bold(ui::paint(code, ui::Tone::Accent)),
                         minutes.max(1),
                         ui::dim(format!(
                             "Or, on the computer with Amberite, open amberite://approve/{code}"
                         )),
+                        ui::dim(ONLY_YOURS),
                     ),
                 );
             } else {
                 let steps = instructions(code, expires_at.timestamp());
-                ui.say(Mark::Info, format!("Pairing code: {code}\n{steps}"));
+                ui.say(
+                    Mark::Info,
+                    format!("Pairing code: {code}\n{steps}\n{ONLY_YOURS}"),
+                );
             }
         }
         if no_wait || !ui.terminal() {
@@ -90,15 +98,7 @@ pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
         };
         if status.paired {
             spinner.done(paired_with(&status));
-            // A Core paired again may have servers already.
-            let empty = super::servers::all(client)
-                .await
-                .is_ok_and(|servers| servers.is_empty());
-            ui.outro(if empty {
-                "This Amberite Core now appears in Amberite. Create its first server there."
-            } else {
-                "This Amberite Core now appears in Amberite."
-            });
+            ui.outro("This Amberite Core now appears in Amberite.");
             return Ok(Done::ok(&status));
         }
         if status.code.is_none() {
@@ -147,15 +147,18 @@ pub async fn unpair(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
         if ui.terminal() {
             ui.say(
                 Mark::Warning,
-                format!(
-                    "{}. Unpairing removes this Core from that account:\n\
-                     nobody can reach it from Amberite, and what its servers share stops being shared.\n\
-                     Servers, worlds and backups stay on this computer.",
-                    paired_with(&status)
-                ),
+                "Nobody can reach it from Amberite, and its shares stop.\n\
+                 Servers, worlds and backups stay on this computer.",
             );
         }
-        if !ui.confirm("Unpair this Amberite Core?", "--yes")? {
+        let question = match &status.owner {
+            Some(owner) => format!(
+                "Unpair this Amberite Core from {}?",
+                super::safe(owner)
+            ),
+            None => "Unpair this Amberite Core?".to_owned(),
+        };
+        if !ui.confirm(&question, "--yes")? {
             ui.outro("Nothing was changed.");
             return Ok(Done::ok(&status));
         }

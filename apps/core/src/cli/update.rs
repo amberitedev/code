@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use color_eyre::eyre::Result;
 use contracts::{
-    Empty, Json,
+    Empty, ErrorCode, Json,
     core::{
         ApplyUpdate, ChangeUpdateSettings, Channel, CheckForUpdate,
         CheckHealth, GetUpdate, InstallUpdate, RollBack, UpdateSettings,
@@ -16,10 +16,14 @@ use serde::Serialize;
 use super::{
     Client, Done, Switch,
     call::call,
+    client::Refused,
     on_off,
     ui::{Mark, Ui},
 };
 use crate::update::{launcher, versions::describe_failure};
+
+/// What `copal update --check` exits with when a newer release is available, as rustup's does.
+const UPDATE_AVAILABLE: u8 = 100;
 
 /// What cannot go with a change of settings, which installs nothing.
 const SETTINGS_ONLY: [&str; 5] =
@@ -75,6 +79,27 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
     let spinner = ui.spinner("Looking for a newer release");
     let status = match call::<CheckForUpdate>(client, &(), &(), Empty).await {
         Ok(status) => status,
+        // Nothing released on the channel is nothing to do, not a failure.
+        Err(error)
+            if error.downcast_ref::<Refused>().is_some_and(
+                |Refused(refused)| refused.error == ErrorCode::NotFound,
+            ) =>
+        {
+            let status = call::<GetUpdate>(client, &(), &(), Empty).await;
+            let status = match status {
+                Ok(status) => status,
+                Err(error) => {
+                    spinner.clear();
+                    return Err(error);
+                }
+            };
+            spinner.done(format!(
+                "No Amberite Core release on the {} channel yet",
+                channel(&status)
+            ));
+            ui.outro(settings(&status));
+            return Ok(Done::ok(&status));
+        }
         Err(error) => {
             spinner.clear();
             return Err(error.wrap_err("Could not look for a newer release"));
@@ -113,7 +138,10 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
     if args.check {
         ui.say(Mark::Info, super::ui::dim(settings(&status)));
         ui.outro("Install it with: copal update");
-        return Ok(Done::ok(&status));
+        return Ok(Done {
+            exit: UPDATE_AVAILABLE,
+            ..Done::ok(&status)
+        });
     }
     let question =
         format!("Install Amberite Core {latest} now? Servers keep running.");
@@ -183,9 +211,14 @@ async fn roll_back(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
 fn settings(status: &UpdateStatus) -> String {
     format!(
         "Channel: {}. Automatic updates: {}.",
-        format!("{:?}", status.channel).to_lowercase(),
+        channel(status),
         on_off(status.auto_update)
     )
+}
+
+/// `stable`.
+fn channel(status: &UpdateStatus) -> String {
+    format!("{:?}", status.channel).to_lowercase()
 }
 
 /// What `copal status` says about updates, when there is something to say, and whether it is

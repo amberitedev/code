@@ -253,11 +253,15 @@ pub fn uninstall(
             "Pass --keep-data or --remove-data",
         )?
     };
+    let port = record.as_ref().map_or(config.port, |record| record.port);
     let question = if remove_data {
         "Remove Amberite Core, and delete every server, world and backup?"
     } else {
         "Remove Amberite Core from this computer?"
     };
+    if !yes && ui.terminal() {
+        ui.say(Mark::Warning, removes(remove_data, port, &folder));
+    }
     if !yes && !ui.confirm(question, "--yes")? {
         ui.outro("Nothing was changed.");
         return Ok(Done::ok(&serde_json::json!({ "uninstalled": false })));
@@ -272,7 +276,6 @@ pub fn uninstall(
     }
     spinner.done("Service: removed");
 
-    let port = record.as_ref().map_or(config.port, |record| record.port);
     for line in firewall::close(port)? {
         ui.say(Mark::Done, format!("Firewall: {line}"));
     }
@@ -334,6 +337,37 @@ pub fn uninstall(
         "uninstalled": true,
         "data_removed": remove_data,
     })))
+}
+
+/// What uninstalling removes, and what it keeps, to read before saying yes. Only deleting the
+/// data folder takes this Core off its Amberite account: the folder holds the key that does.
+fn removes(remove_data: bool, port: u16, folder: &str) -> String {
+    let program = program_path();
+    let program = program.parent().unwrap_or(&program);
+    let mut lines = vec![
+        "This removes:".to_owned(),
+        format!("  Service: {}", service::NAME),
+        format!(
+            "  Firewall: the rules for TCP and UDP {port} and the server ports {}-{}",
+            firewall::SERVER_PORTS.start(),
+            firewall::SERVER_PORTS.end()
+        ),
+        format!("  Accounts: {CORE} and {SERVERS}"),
+        format!("  Program: {}", program.display()),
+    ];
+    #[cfg(unix)]
+    lines.push(format!("  sudoers: {SUDOERS}"));
+    if remove_data {
+        lines.push(format!(
+            "  Data folder: {folder}, with every server, world and backup"
+        ));
+    } else {
+        lines.extend([
+            format!("It keeps the data folder, {folder}."),
+            "This Amberite Core stays in your Amberite account until you remove it there or set it up again.".to_owned(),
+        ]);
+    }
+    lines.join("\n")
 }
 
 /// Take the Core on this data folder off its account, before the folder goes. `None` when it
@@ -530,6 +564,21 @@ fn install_sudoers() -> Result<()> {
 mod tests {
     use super::*;
     use crate::update::versions::{self, State};
+
+    #[test]
+    fn uninstall_says_the_account_keeps_the_core_unless_the_data_goes() {
+        let kept = removes(false, 16662, "data");
+        assert!(kept.contains("TCP and UDP 16662"), "{kept}");
+        assert!(!kept.contains("Data folder:"), "{kept}");
+        assert!(
+            kept.ends_with("until you remove it there or set it up again.")
+        );
+        let deleted = removes(true, 16662, "data");
+        assert!(deleted.ends_with(
+            "Data folder: data, with every server, world and backup"
+        ));
+        assert!(!deleted.contains("account until"), "{deleted}");
+    }
 
     #[test]
     fn a_setup_older_than_the_active_version_is_refused() {

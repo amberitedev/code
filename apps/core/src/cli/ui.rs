@@ -66,6 +66,11 @@ impl Ui {
         self.mode == Mode::Terminal
     }
 
+    /// `--json`: the command prints its JSON and nothing else.
+    pub fn json(&self) -> bool {
+        self.mode == Mode::Json
+    }
+
     /// The help text: every command and what it is for. With `--json` it is not shown.
     pub fn help(&self, help: clap::builder::StyledStr) {
         match self.mode {
@@ -461,13 +466,10 @@ pub fn red(text: impl Display) -> String {
 }
 
 /// The colours the CLI draws in: Amberite's orange for what leads the eye (the command's
-/// name, the next step, what is picked), lighter shades of it for a second and third part of
-/// a bar, and greys for the rest.
+/// name, the next step, what is picked, a bar's fill), and greys for the rest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
     Accent,
-    Soft,
-    Pale,
     Grey,
     Faint,
 }
@@ -478,8 +480,6 @@ impl Tone {
     fn style(self) -> Style {
         let (exact, near) = match self {
             Self::Accent => ((255, 100, 26), 202),
-            Self::Soft => ((255, 171, 128), 216),
-            Self::Pale => ((255, 220, 190), 223),
             Self::Grey => ((150, 150, 150), 246),
             Self::Faint => ((70, 70, 70), 238),
         };

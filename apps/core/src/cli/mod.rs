@@ -84,13 +84,16 @@ pub enum Command {
         after_help = "Piped, each server is one line of tab-separated columns: name, state, what it runs, port, who is online (empty when nobody is), id."
     )]
     List,
-    /// Start a server. Without a name, pick one from a list.
+    /// Start a server and wait until players can join. Without a name, pick one from a list.
     Start {
         /// The server's name, or the start of its id.
         server: Option<String>,
         /// Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for every server.
         #[arg(long)]
         accept_eula: bool,
+        /// Return once Amberite Core starts it, without waiting for its world to load.
+        #[arg(long)]
+        no_wait: bool,
     },
     /// Save and stop a server. Without a name, pick one from a list.
     Stop {
@@ -108,24 +111,31 @@ pub enum Command {
     },
     /// Show what takes up disk space: servers, backups and shared files.
     Storage {
-        /// List every server and backup, not only the biggest.
+        /// List every server, not only the biggest.
         #[arg(long)]
         all: bool,
     },
     /// Show the end of Amberite Core's own log.
     #[command(
-        after_help = "A terminal shows this computer's time. Piped, each line is as Amberite Core wrote it, in UTC."
+        after_help = "A terminal shows this computer's time. Piped, each line is as Amberite Core wrote it, in UTC.\nWith --follow, --json prints one {\"line\": ...} object per line."
     )]
     Logs {
         /// How many lines, up to 1000.
         #[arg(short = 'n', long, default_value_t = 100)]
         lines: usize,
+        /// Keep printing new lines until Ctrl+C.
+        #[arg(short, long)]
+        follow: bool,
     },
     /// Update Amberite Core, or change how it updates.
+    #[command(
+        after_help = "With --check, exits with 100 when a newer release is available, and with 0 when there is none."
+    )]
     Update(update::UpdateArgs),
     /// Remove Amberite Core from this computer. Needs an admin.
     Uninstall {
-        /// Also delete the data folder: every server, world, and backup.
+        /// Also delete the data folder (every server, world, and backup), and remove this
+        /// Amberite Core from its Amberite account.
         #[arg(long, conflicts_with = "keep_data")]
         remove_data: bool,
         /// Keep the data folder. Without either flag, a terminal asks.
@@ -169,23 +179,24 @@ pub enum Command {
 
 /// How a command ended, after it showed its output through [`Ui`].
 pub struct Done {
-    /// What `--json` prints.
+    /// What `--json` prints. Null prints nothing, for a command that printed its JSON as it
+    /// went.
     pub json: Value,
-    /// The command did not do what was asked: the process exits non-zero.
-    pub failed: bool,
+    /// The process's exit code: 0 when it did what was asked, 1 when it did not.
+    pub exit: u8,
 }
 
 impl Done {
     pub fn ok(json: &impl Serialize) -> Self {
         Self {
             json: serde_json::to_value(json).expect("answers serialize"),
-            failed: false,
+            exit: 0,
         }
     }
 
     pub fn failed(json: &impl Serialize) -> Self {
         Self {
-            failed: true,
+            exit: 1,
             ..Self::ok(json)
         }
     }
@@ -232,20 +243,20 @@ pub fn json_for(error: &color_eyre::Report) -> Value {
     json_error(code, &format!("{what}{}", next.unwrap_or_default()))
 }
 
-/// Print how a command ended, and say whether it worked. An error is shown where the person is
+/// Print how a command ended, and return its exit code. An error is shown where the person is
 /// looking: inside the frame a terminal has open, as one line anywhere else, as JSON with
 /// `--json`.
-pub fn finish(ui: &Ui, json: bool, result: Result<Done>) -> bool {
+pub fn finish(ui: &Ui, json: bool, result: Result<Done>) -> u8 {
     match result {
         Ok(done) => {
-            if json {
+            if json && !done.json.is_null() {
                 let text = serde_json::to_string_pretty(&done.json)
                     .expect("JSON values print");
                 println!("{text}");
             }
-            !done.failed
+            done.exit
         }
-        Err(error) if error.is::<ui::Cancelled>() => false,
+        Err(error) if error.is::<ui::Cancelled>() => 1,
         Err(error) => {
             if json {
                 println!("{}", json_for(&error));
@@ -256,7 +267,7 @@ pub fn finish(ui: &Ui, json: bool, result: Result<Done>) -> bool {
                     eprintln!("Error: {what}{}", next.unwrap_or_default());
                 }
             }
-            false
+            1
         }
     }
 }
@@ -275,8 +286,8 @@ fn describe(error: &color_eyre::Report) -> (String, Option<String>) {
     }
 }
 
-/// Run a command that talks to Core. False when it failed.
-pub async fn run(command: Option<Command>, json: bool) -> bool {
+/// Run a command that talks to Core, and return its exit code.
+pub async fn run(command: Option<Command>, json: bool) -> u8 {
     let ui = Ui::new(json);
     let client = Client::new();
     let result = match command {
@@ -295,7 +306,8 @@ pub async fn run(command: Option<Command>, json: bool) -> bool {
         Some(Command::Start {
             server,
             accept_eula,
-        }) => servers::start(&ui, &client, server, accept_eula).await,
+            no_wait,
+        }) => servers::start(&ui, &client, server, accept_eula, no_wait).await,
         Some(Command::Stop {
             server,
             all,
@@ -303,8 +315,8 @@ pub async fn run(command: Option<Command>, json: bool) -> bool {
             yes,
         }) => servers::stop(&ui, &client, server, all, kill, yes).await,
         Some(Command::Storage { all }) => storage::run(&ui, &client, all).await,
-        Some(Command::Logs { lines }) => {
-            status::logs(&ui, &client, lines).await
+        Some(Command::Logs { lines, follow }) => {
+            status::logs(&ui, &client, lines, follow).await
         }
         Some(Command::Update(args)) => update::run(&ui, &client, args).await,
         Some(

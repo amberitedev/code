@@ -10,7 +10,10 @@ use std::time::Duration;
 use color_eyre::eyre::Result;
 use contracts::{
     Empty,
-    core::{CheckDetail, CheckState, Doctor, DoctorCheck, GetDoctor},
+    core::{
+        CheckDetail, CheckState, Doctor, DoctorCheck, GetDoctor, GetUpdate,
+        UpdateStatus,
+    },
 };
 use serde::Serialize;
 
@@ -33,8 +36,8 @@ use crate::{
 const DEFAULT_PORT: u16 = 16662;
 /// The checks Core answers, for naming them when it does not.
 /// In the order their groups are shown.
-const CORE_CHECKS: [&str; 5] =
-    ["java", "pairing", "backend", "router", "ports"];
+const CORE_CHECKS: [&str; 6] =
+    ["java", "version", "pairing", "backend", "router", "ports"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -290,14 +293,20 @@ async fn examine(ui: &Ui, client: &Client, admin: bool) -> Vec<Check> {
     let service = service::state();
     progress.step();
     progress.message("Asking Amberite Core, the router and the backend");
-    let core = call::<GetDoctor>(client, &(), &(), Empty).await;
+    let core = async {
+        let doctor = call::<GetDoctor>(client, &(), &(), Empty).await?;
+        // What the last check found: doctor does not wait on the release server.
+        let update = call::<GetUpdate>(client, &(), &(), Empty).await?;
+        color_eyre::eyre::Ok((doctor, update))
+    }
+    .await;
     for _ in CORE_CHECKS {
         progress.step();
     }
     progress.message("Checking the firewall and the disk");
     let port = core
         .as_ref()
-        .map(|doctor| doctor.port)
+        .map(|(doctor, _)| doctor.port)
         .ok()
         .or_else(|| Config::load().ok().map(|config| config.port))
         .unwrap_or(DEFAULT_PORT);
@@ -330,7 +339,7 @@ async fn examine(ui: &Ui, client: &Client, admin: bool) -> Vec<Check> {
 /// Every check in the order it is shown, from what was found.
 fn checks(
     service: service::State,
-    core: Result<Doctor, Silent>,
+    core: Result<(Doctor, UpdateStatus), Silent>,
     rules: firewall::Rules,
     disk: DoctorCheck,
     port: u16,
@@ -369,14 +378,14 @@ fn checks(
     };
     let set_up = as_admin("Set it up with", "copal setup");
     let service_check = match (&core, service) {
-        (Ok(doctor), service::State::Running) if doctor.installed => own(
+        (Ok((doctor, _)), service::State::Running) if doctor.installed => own(
             "service",
             CheckState::Ok,
             "running, and starts with this computer".into(),
             vec![],
             None,
         ),
-        (Ok(doctor), _) if doctor.installed => own(
+        (Ok((doctor, _)), _) if doctor.installed => own(
             "service",
             CheckState::Warn,
             "Amberite Core runs, but not from its service, so it will not start with this computer".into(),
@@ -446,7 +455,7 @@ fn checks(
     );
     // Setup is what opens the firewall: where it never ran, that is the one thing to fix.
     let never_set_up = match &core {
-        Ok(doctor) => !doctor.installed,
+        Ok((doctor, _)) => !doctor.installed,
         Err(_) => service == service::State::NotRegistered,
     };
     let mut firewall_check = match rules {
@@ -491,8 +500,12 @@ fn checks(
     }];
     let mut checks = vec![service_check, firewall_check, wrap(disk, None)];
     match core {
-        Ok(doctor) => checks
-            .extend(doctor.checks.into_iter().map(|check| wrap(check, None))),
+        Ok((doctor, update)) => {
+            checks.extend(
+                doctor.checks.into_iter().map(|check| wrap(check, None)),
+            );
+            checks.push(wrap(version(&update), None));
+        }
         Err(silent) => {
             // Root is whom the firewall is read as, and whom Core does not answer: the rest
             // is one more run away.
@@ -516,6 +529,35 @@ fn checks(
         Group::ALL.iter().position(|group| *group == check.group)
     });
     checks
+}
+
+/// The running version, and a newer release when the last check found one. A release that is
+/// not there, or a check that failed, is not this Core's problem.
+fn version(update: &UpdateStatus) -> DoctorCheck {
+    let UpdateStatus { version, .. } = update;
+    let (state, summary, fix) = match &update.latest {
+        Some(latest) if update.update_available => (
+            CheckState::Warn,
+            format!("{latest} is available (current {version})"),
+            vec!["Install it with: copal update".to_owned()],
+        ),
+        Some(_) => (CheckState::Ok, format!("{version}, up to date"), vec![]),
+        None => (CheckState::Ok, version.clone(), vec![]),
+    };
+    DoctorCheck {
+        name: "version".into(),
+        state,
+        summary,
+        details: update
+            .check_error
+            .iter()
+            .map(|error| CheckDetail {
+                label: "Last update check".into(),
+                value: error.clone(),
+            })
+            .collect(),
+        fix,
+    }
 }
 
 /// The repairs the checks call for, each with the check it fixes.
@@ -577,7 +619,7 @@ async fn started(client: &Client) -> Result<(), String> {
     )
 }
 
-/// The report for a terminal: what is wrong first, then every check under its group.
+/// The report for a terminal: what is wrong first, then the rest under their groups.
 fn show(ui: &Ui, checks: &[Check], verbose: bool) {
     if !ui.terminal() {
         ui.say(Mark::Done, plain(checks, verbose));
@@ -591,7 +633,7 @@ fn show(ui: &Ui, checks: &[Check], verbose: bool) {
         ui.say(if failed { Mark::Problem } else { Mark::Warning }, problems);
     }
     for group in Group::ALL {
-        let rows = rows(checks, group, verbose, true, false);
+        let rows = rows(checks, group, verbose, true);
         if !rows.is_empty() {
             ui.say(Mark::Done, format!("{}\n{rows}", group.title()));
         }
@@ -615,7 +657,7 @@ fn plain(checks: &[Check], verbose: bool) -> String {
         blocks.push(problems);
     }
     for group in Group::ALL {
-        let rows = rows(checks, group, verbose, false, true);
+        let rows = rows(checks, group, verbose, false);
         if !rows.is_empty() {
             blocks.push(format!("{}:\n{rows}", group.title()));
         }
@@ -681,21 +723,12 @@ fn problems(checks: &[Check], drawn: bool) -> String {
     format!("{heading}\n{}", each.join(gap))
 }
 
-/// The rows of one group. The facts behind a check that is not fine are with the problems; with
-/// `verbose` every check shows its own here. `fine_only` leaves out the checks the problems
-/// already listed.
-fn rows(
-    checks: &[Check],
-    group: Group,
-    verbose: bool,
-    drawn: bool,
-    fine_only: bool,
-) -> String {
+/// The rows of one group, but for the checks the problems already listed. With `verbose`
+/// every check shows the facts behind it.
+fn rows(checks: &[Check], group: Group, verbose: bool, drawn: bool) -> String {
     let mut lines = Vec::new();
     for check in checks.iter().filter(|check| {
-        check.group == group
-            && !check.unanswered
-            && !(fine_only && wrong(check))
+        check.group == group && !check.unanswered && !wrong(check)
     }) {
         lines.push(row(&check.check, drawn));
         if verbose {
@@ -753,11 +786,29 @@ fn row(check: &DoctorCheck, drawn: bool) -> String {
 mod tests {
     use super::*;
 
-    fn core(checks: Vec<DoctorCheck>) -> Doctor {
-        Doctor {
+    fn core(checks: Vec<DoctorCheck>) -> (Doctor, UpdateStatus) {
+        let doctor = Doctor {
             port: 16662,
             installed: true,
             checks,
+        };
+        (doctor, update(None))
+    }
+
+    /// The running 0.1.0, and `latest` as the last check found it.
+    fn update(latest: Option<&str>) -> UpdateStatus {
+        UpdateStatus {
+            version: "0.1.0".into(),
+            target: None,
+            channel: contracts::core::Channel::Stable,
+            auto_update: true,
+            latest: latest.map(Into::into),
+            update_available: latest.is_some_and(|latest| latest != "0.1.0"),
+            checked_at: None,
+            check_error: None,
+            previous: None,
+            failed: None,
+            failed_reason: None,
         }
     }
 
@@ -802,9 +853,35 @@ mod tests {
              This computer:\n\
              ok   service: running, and starts with this computer\n\
              ok   disk: plenty\n\
+             ok   version: 0.1.0\n\
              Amberite:\n\
              ok   pairing: paired"
         );
+    }
+
+    /// A newer release is a warning with its fix, said once, above the groups.
+    #[test]
+    fn an_available_update_is_a_warning_shown_once() {
+        let (doctor, _) = core(vec![]);
+        let checks = checks(
+            service::State::Running,
+            Ok((doctor, update(Some("0.2.0")))),
+            firewall::Rules::Open,
+            disk(),
+            16662,
+            true,
+        );
+        let report = plain(&checks, false);
+        assert!(
+            report.starts_with(
+                "1 warning:\n\
+                 warn version: 0.2.0 is available (current 0.1.0)\n    \
+                 fix: Install it with: copal update\n"
+            ),
+            "{report}"
+        );
+        assert_eq!(report.matches("version").count(), 1, "{report}");
+        assert_eq!(tally(&checks, false, true).problems, 0);
     }
 
     #[test]
@@ -828,7 +905,7 @@ mod tests {
         assert_eq!(skipped, CORE_CHECKS.len());
         assert!(plain(&checks, false).ends_with(
             "ok   disk: plenty\n\
-             Skipped: java, pairing, backend, router, ports. They need Amberite Core running."
+             Skipped: java, version, pairing, backend, router, ports. They need Amberite Core running."
         ));
     }
 
@@ -891,12 +968,12 @@ mod tests {
             ])),
             firewall::Rules::Open,
         );
-        assert_eq!(line(&all, false), "4 ok, 1 skipped. Everything works.");
+        assert_eq!(line(&all, false), "5 ok, 1 skipped. Everything works.");
         // Under sudo Core answers nothing: the rest is one more run away.
         let root = healthy(Err(Silent::Root), firewall::Rules::Open);
         assert_eq!(
             line(&root, false),
-            "3 ok, 5 skipped. Check the rest, without sudo, with: copal doctor"
+            "3 ok, 6 skipped. Check the rest, without sudo, with: copal doctor"
         );
         // A firewall nobody could read is not fine either.
         let unread = healthy(
@@ -930,11 +1007,11 @@ mod tests {
 
     #[test]
     fn a_core_run_by_hand_is_a_warning_with_no_repair() {
-        let mut doctor = core(vec![]);
+        let (mut doctor, update) = core(vec![]);
         doctor.installed = false;
         let checks = checks(
             service::State::NotRegistered,
-            Ok(doctor),
+            Ok((doctor, update)),
             // Whatever the firewall says: setup, which opens it, never ran.
             firewall::Rules::Missing {
                 found: "no rule".into(),
