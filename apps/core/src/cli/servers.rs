@@ -1122,7 +1122,7 @@ fn picks(servers: &[Server], queries: &[String]) -> Result<Vec<Server>> {
 }
 
 /// The server `query` names: its name, its id, or the unique start of its id.
-fn pick(servers: &[Server], query: &str) -> Result<Server> {
+pub fn pick(servers: &[Server], query: &str) -> Result<Server> {
     // An empty start of an id would name every server.
     if query.trim().is_empty() {
         bail!("the server name is empty. See copal list");
@@ -1197,7 +1197,7 @@ async fn wait_while(
 }
 
 /// `name` as the command line takes it: quoted when it is more than one plain word.
-fn argument(name: &str) -> String {
+pub fn argument(name: &str) -> String {
     if !name.is_empty()
         && name
             .chars()

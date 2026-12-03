@@ -319,7 +319,7 @@ Tips:
   In a terminal, ←→ moves between days. Piped, it prints and leaves."
     )]
     Logs {
-        /// Only this server's events. With --debug, its console.
+        /// Only this server's events.
         #[arg(value_name = "SERVER")]
         server: Option<String>,
         /// Everything Amberite Core wrote, not only what happened.
