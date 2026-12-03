@@ -98,7 +98,7 @@ onUnmounted(() => clearTimeout(collapseTimer))
 			open-by-default
 			class="w-full overflow-hidden rounded-2xl text-base"
 			:button-class="accordionButtonClass"
-			content-class="flex flex-col gap-2 rounded-b-2xl border border-t-0 border-solid border-surface-5 bg-surface-2 p-3"
+			content-class="flex flex-col gap-2 rounded-b-2xl border border-t-0 border-solid border-button-border bg-surface-2 p-3"
 			@on-open="handleAccordionOpen"
 			@on-close="handleAccordionClose"
 		>
@@ -120,9 +120,9 @@ onUnmounted(() => clearTimeout(collapseTimer))
 			>
 				<span
 					v-if="step.complete"
-					class="flex size-[18px] items-center justify-center rounded-full bg-green mr-0.5 relative left-px"
+					class="flex size-[18px] items-center justify-center rounded-full bg-bg-green mr-0.5 relative left-px"
 				>
-					<CheckIcon class="size-3 text-white [stroke-width:3] top-px" />
+					<CheckIcon class="size-3 text-green [stroke-width:3] top-px" />
 				</span>
 				<RadioButtonIcon v-else class="size-5 shrink-0" />
 				<span

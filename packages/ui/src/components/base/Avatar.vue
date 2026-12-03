@@ -349,7 +349,7 @@ function rememberTransparentCorners(source: string, transparent: boolean) {
 .avatar {
 	--_size: 2rem;
 
-	outline: 1px solid rgb(255 255 255 / 15%);
+	outline: 1px solid var(--color-divider-dark);
 	outline-offset: -1px;
 	background-color: var(--color-button-bg);
 	object-fit: contain;
@@ -397,7 +397,7 @@ function rememberTransparentCorners(source: string, transparent: boolean) {
 	}
 
 	&.tint {
-		background-color: color-mix(in oklch, var(--color-button-bg) 96%, var(--_tint) 4%);
+		background-color: color-mix(in srgb, var(--color-button-bg) 94%, var(--_tint) 6%);
 	}
 }
 </style>
