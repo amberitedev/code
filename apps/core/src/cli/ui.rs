@@ -38,6 +38,8 @@ pub enum Mark {
     Info,
     Warning,
     Problem,
+    /// Something that runs now: a green dot.
+    Up,
 }
 
 impl Ui {
@@ -77,7 +79,10 @@ impl Ui {
     /// The help text: every command and what it is for. With `--json` it is not shown.
     pub fn help(&self, help: clap::builder::StyledStr) {
         match self.mode {
-            Mode::Terminal => println!("{}", help.ansi()),
+            Mode::Terminal if console::colors_enabled() => {
+                println!("{}", help.ansi());
+            }
+            Mode::Terminal => println!("{help}"),
             Mode::Plain => println!("{help}"),
             Mode::Json => {}
         }
@@ -101,21 +106,12 @@ impl Ui {
                     Mark::Info => cliclack::log::info(text),
                     Mark::Warning => cliclack::log::warning(text),
                     Mark::Problem => cliclack::log::error(text),
+                    Mark::Up => write_stderr(
+                        &Amber.format_log(&text, &green(glyph("●", "*"))),
+                    ),
                 };
             }
             Mode::Plain => println!("{text}"),
-            Mode::Json => {}
-        }
-    }
-
-    /// A titled block, such as a list of steps to follow.
-    pub fn note(&self, title: &str, body: impl Display) {
-        match self.mode {
-            Mode::Terminal => {
-                self.drawn.set(true);
-                let _ = cliclack::note(title, body);
-            }
-            Mode::Plain => println!("{title}\n{body}"),
             Mode::Json => {}
         }
     }
@@ -135,6 +131,15 @@ impl Ui {
             }
             Mode::Plain => println!("{text}"),
             Mode::Json => {}
+        }
+    }
+
+    /// Close the frame with nothing more to say: the rail under its last line goes.
+    pub fn close(&self) {
+        let open = self.open.replace(false);
+        let drawn = self.drawn.replace(false);
+        if self.terminal() && open && drawn {
+            let _ = console::Term::stderr().clear_last_lines(1);
         }
     }
 
@@ -253,7 +258,7 @@ impl Ui {
         match answer {
             Ok(answer) => Ok(answer),
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                self.abort("Cancelled. Nothing was changed.", None);
+                self.abort("Cancelled. Nothing changed.", None);
                 Err(Cancelled.into())
             }
             Err(error) => Err(error.into()),
@@ -344,8 +349,24 @@ fn under_the_corner(text: impl Display) -> String {
 
 /// A frame of one line: `text` after `symbol`, with no rail to end.
 fn lone(symbol: &str, text: &str) -> std::io::Result<()> {
+    write_stderr(&format!("{symbol}  {text}\n"))
+}
+
+fn write_stderr(text: &str) -> std::io::Result<()> {
     use std::io::Write;
-    writeln!(std::io::stderr(), "{symbol}  {text}")
+    std::io::stderr().write_all(text.as_bytes())
+}
+
+/// `--no-color`, or `NO_COLOR` set to anything (no-color.org): nothing is coloured, help
+/// included.
+pub fn without_color(flag: bool) -> bool {
+    flag || std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty())
+}
+
+/// Turn every colour off, for [`without_color`].
+pub fn no_color() {
+    console::set_colors_enabled(false);
+    console::set_colors_enabled_stderr(false);
 }
 
 /// `text` beginning with a capital, as a sentence shown to a person does.
@@ -412,12 +433,11 @@ fn commands(text: &str) -> String {
                 index += 1;
                 continue;
             }
-            // The subcommand, when there is one, then any flags.
+            // The subcommand, when there is one, then any flags and placeholders such as <name>.
             let mut end = index + 1;
-            while words
-                .get(end + 1)
-                .is_some_and(|next| next.starts_with("--"))
-            {
+            while words.get(end + 1).is_some_and(|next| {
+                next.starts_with("--") || next.starts_with('<')
+            }) {
                 end += 1;
             }
             let last = bare(&words[end]);
@@ -594,8 +614,22 @@ impl cliclack::Theme for Amber {
         }
     }
 
+    fn state_symbol(&self, state: &ThemeState) -> String {
+        let symbol = match state {
+            ThemeState::Active => glyph("◆", "*"),
+            ThemeState::Cancel => glyph("■", "x"),
+            ThemeState::Submit => glyph("◇", "o"),
+            ThemeState::Error(_) => glyph("⚠", "!"),
+        };
+        self.state_symbol_color(state).apply_to(symbol).to_string()
+    }
+
     fn info_symbol(&self) -> String {
         paint(glyph("●", "*"), Tone::Grey)
+    }
+
+    fn warning_symbol(&self) -> String {
+        yellow(glyph("⚠", "!"))
     }
 
     fn active_symbol(&self) -> String {

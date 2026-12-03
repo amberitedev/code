@@ -47,7 +47,7 @@ pub fn why_unreachable() -> Stuck {
     let (what, next) = match service::state() {
         service::State::NotRegistered => (
             NOT_SET_UP,
-            install::as_admin("Set it up with", "copal setup"),
+            install::admin_step("Set it up with", "copal setup"),
         ),
         service::State::Stopped => {
             (NOT_RUNNING, "Find out why with: copal doctor".to_owned())

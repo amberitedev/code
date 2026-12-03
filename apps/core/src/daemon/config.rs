@@ -89,6 +89,11 @@ impl Config {
         self.bind.is_loopback().then_some(self.bind)
     }
 
+    /// The settings unless changed, for an account that may not read `config.toml`.
+    pub fn unread() -> Self {
+        Self::with_file(data_dir(), File::default())
+    }
+
     fn with_file(data_dir: PathBuf, file: File) -> Self {
         Self {
             data_dir,

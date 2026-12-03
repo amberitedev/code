@@ -89,27 +89,51 @@ fn arguments_parse_into_commands() {
     assert!(matches!(
         parse("stop --all --kill").unwrap().command,
         Some(Command::Stop {
-            server: None,
+            servers,
             all: true,
             kill: true,
             yes: false,
-        })
+        }) if servers.is_empty()
     ));
     let Some(Command::Start {
-        server,
+        servers,
         accept_eula,
         no_wait: false,
-    }) = parse("start survival --accept-eula").unwrap().command
+    }) = parse("start survival creative --accept-eula")
+        .unwrap()
+        .command
     else {
         panic!("not start");
     };
-    assert_eq!(server.as_deref(), Some("survival"));
+    assert_eq!(servers, ["survival", "creative"]);
     assert!(accept_eula);
+    assert!(matches!(
+        parse("list --running").unwrap().command,
+        Some(Command::List { running: true })
+    ));
+    assert!(matches!(
+        parse("logs --since 2h").unwrap().command,
+        Some(Command::Logs { since: Some(since), lines: None, .. })
+            if since.as_secs() == 7200
+    ));
+    // The version, however it is asked for, and help on every command.
+    for args in ["--version", "-V", "-v"] {
+        assert_eq!(
+            parse(args).unwrap_err().kind(),
+            clap::error::ErrorKind::DisplayVersion
+        );
+    }
+    assert_eq!(
+        parse("start -h").unwrap_err().kind(),
+        clap::error::ErrorKind::DisplayHelp
+    );
+    assert!(parse("--no-color status").unwrap().no_color);
     assert!(matches!(
         parse("doctor --fix").unwrap().command,
         Some(Command::Doctor {
             fix: true,
             verbose: false,
+            ..
         })
     ));
     // The json flag works after the command too.
@@ -152,6 +176,7 @@ fn bad_arguments_are_refused() {
         "update --rollback --retry",
         "uninstall --remove-data --keep-data",
         "logs -n many",
+        "logs --since soon",
         // Servers are managed in the App.
         "servers list",
         "eula --accept",
@@ -340,7 +365,7 @@ async fn servers_are_listed_started_and_stopped_by_name() {
     let (_dir, state, client) = core().await;
     let ui = ui();
     // Nothing to start is said, not answered with an empty list.
-    let error = super::servers::start(&ui, &client, None, false, false)
+    let error = super::servers::start(&ui, &client, &[], false, false)
         .await
         .err()
         .unwrap();
@@ -348,15 +373,15 @@ async fn servers_are_listed_started_and_stopped_by_name() {
     state.servers.create("Survival").await.unwrap();
     // An empty name names no server, even when there is only one.
     let error =
-        super::servers::start(&ui, &client, Some(" ".into()), false, false)
+        super::servers::start(&ui, &client, &[" ".into()], false, false)
             .await
             .err()
             .unwrap();
     assert!(error.to_string().contains("empty"), "{error}");
-    let list = super::servers::list(&ui, &client).await.unwrap();
+    let list = super::servers::list(&ui, &client, false).await.unwrap();
     assert_eq!(json(&list)[0]["name"], "Survival");
     // With nobody to pick from a list, the answer names the servers.
-    let error = super::servers::start(&ui, &client, None, false, false)
+    let error = super::servers::start(&ui, &client, &[], false, false)
         .await
         .err()
         .unwrap();
@@ -366,24 +391,21 @@ async fn servers_are_listed_started_and_stopped_by_name() {
         "{error}"
     );
     // No server starts before the EULA is accepted, and the flag that accepts it is named.
-    let error = super::servers::start(
-        &ui,
-        &client,
-        Some("survival".into()),
-        false,
-        false,
-    )
-    .await
-    .err()
-    .unwrap();
+    let error =
+        super::servers::start(&ui, &client, &["survival".into()], false, false)
+            .await
+            .err()
+            .unwrap();
     assert!(error.to_string().contains("--accept-eula"), "{error}");
     // Refusing the start left it stopped.
-    let list = super::servers::list(&ui, &client).await.unwrap();
+    let list = super::servers::list(&ui, &client, false).await.unwrap();
     assert_eq!(json(&list)[0]["power_state"], "stopped");
+    let running = super::servers::list(&ui, &client, true).await.unwrap();
+    assert_eq!(*json(&running), serde_json::json!([]));
     let stopped = super::servers::stop(
         &ui,
         &client,
-        Some("survival".into()),
+        &["survival".into()],
         false,
         false,
         false,
@@ -391,7 +413,20 @@ async fn servers_are_listed_started_and_stopped_by_name() {
     .await
     .unwrap();
     assert_eq!(json(&stopped)["power_state"], "stopped");
-    let none = super::servers::stop(&ui, &client, None, true, false, false)
+    // Several named are answered with a list: of the ones stopped, none here.
+    state.servers.create("Creative").await.unwrap();
+    let both = super::servers::stop(
+        &ui,
+        &client,
+        &["survival".into(), "creative".into()],
+        false,
+        false,
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(*json(&both), serde_json::json!([]));
+    let none = super::servers::stop(&ui, &client, &[], true, false, false)
         .await
         .unwrap();
     assert_eq!(*json(&none), serde_json::json!([]));
@@ -406,7 +441,7 @@ async fn storage_and_doctor_report_what_core_measured() {
     assert_eq!(json(&storage)["servers"][0]["name"], "Survival");
     assert!(json(&storage)["total"].as_u64().unwrap() > 0);
 
-    let doctor = super::doctor::run(&ui, &client, false, false)
+    let doctor = super::doctor::run(&ui, &client, false, false, &[])
         .await
         .unwrap();
     let state_of = |name: &str| {

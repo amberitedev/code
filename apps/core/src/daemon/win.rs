@@ -1,11 +1,12 @@
 //! Small wrappers over the Win32 calls more than one module needs: wide strings, handles, account
-//! ids (SIDs), security descriptors written as SDDL, privileges, and the registry.
+//! ids (SIDs), security descriptors written as SDDL, privileges, the registry, and running a
+//! program as admin.
 
 use std::{ffi::OsStr, io, os::windows::ffi::OsStrExt, path::Path, ptr};
 
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS,
+        CloseHandle, ERROR_CANCELLED, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS,
         ERROR_NOT_ALL_ASSIGNED, GetLastError, HANDLE, LUID, LocalFree,
     },
     Security::{
@@ -23,14 +24,29 @@ use windows_sys::Win32::{
         TokenUser,
     },
     System::{
+        Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle},
         Registry::{
-            HKEY, KEY_READ, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RegCloseKey,
+            HKEY, KEY_READ, REG_DWORD, REG_EXPAND_SZ, REG_SZ, RRF_NOEXPAND,
+            RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey,
             RegDeleteKeyValueW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
             RegSetKeyValueW,
         },
-        Threading::{GetCurrentProcess, OpenProcessToken},
+        Threading::{
+            GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken,
+            WaitForSingleObject,
+        },
     },
-    UI::Shell::IsUserAnAdmin,
+    UI::{
+        Shell::{
+            ASSOCF_IS_PROTOCOL, ASSOCSTR_COMMAND, AssocQueryStringW,
+            IsUserAnAdmin, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
+            SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+        },
+        WindowsAndMessaging::{
+            HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOWNORMAL,
+            SendMessageTimeoutW, WM_SETTINGCHANGE,
+        },
+    },
 };
 
 /// A NUL-terminated UTF-16 copy of `text`, for Win32 calls.
@@ -405,4 +421,212 @@ pub fn registry_strings(key: HKEY, subkey: &str) -> io::Result<Vec<String>> {
     // SAFETY: opened above and closed once.
     unsafe { RegCloseKey(opened) };
     result
+}
+
+/// A `REG_SZ` or `REG_EXPAND_SZ` value, as stored: `%SystemRoot%` stays unexpanded.
+pub fn registry_string(
+    key: HKEY,
+    subkey: &str,
+    value: &str,
+) -> io::Result<String> {
+    let (subkey, value) = (wide(subkey), wide(value));
+    let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+    let mut size = 0u32;
+    // SAFETY: a size query with a null buffer.
+    check_code(unsafe {
+        RegGetValueW(
+            key,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            flags,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut size,
+        )
+    })?;
+    let mut data = vec![0u16; (size as usize).div_ceil(2)];
+    // SAFETY: `data` is `size` bytes.
+    check_code(unsafe {
+        RegGetValueW(
+            key,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            flags,
+            ptr::null_mut(),
+            data.as_mut_ptr().cast(),
+            &raw mut size,
+        )
+    })?;
+    let units = &data[..(size as usize / 2)];
+    let units = units.strip_suffix(&[0]).unwrap_or(units);
+    Ok(String::from_utf16_lossy(units))
+}
+
+/// Write a `REG_EXPAND_SZ` value, creating the key when missing.
+pub fn set_registry_expand_string(
+    key: HKEY,
+    subkey: &str,
+    value: &str,
+    data: &str,
+) -> io::Result<()> {
+    let data = wide(data);
+    // SAFETY: `data` is NUL-terminated UTF-16 and the size says so in bytes.
+    check_code(unsafe {
+        RegSetKeyValueW(
+            key,
+            wide(subkey).as_ptr(),
+            wide(value).as_ptr(),
+            REG_EXPAND_SZ,
+            data.as_ptr().cast(),
+            (data.len() * 2) as u32,
+        )
+    })
+}
+
+/// Tell running programs the environment changed, so Explorer, and the terminals it opens
+/// from then on, see the new PATH.
+pub fn environment_changed() {
+    let environment = wide("Environment");
+    // SAFETY: a broadcast with a NUL-terminated string, given up on after 5 seconds.
+    unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            environment.as_ptr() as isize,
+            SMTO_ABORTIFHUNG,
+            5000,
+            ptr::null_mut(),
+        )
+    };
+}
+
+/// Open a link with the program registered for its scheme. With none it fails: Windows would
+/// offer to find an app instead.
+pub fn open(link: &str) -> io::Result<()> {
+    let scheme = link.split_once(':').map_or(link, |(scheme, _)| scheme);
+    let mut size = 0u32;
+    // SAFETY: a size query with a null buffer.
+    let found = unsafe {
+        AssocQueryStringW(
+            ASSOCF_IS_PROTOCOL,
+            ASSOCSTR_COMMAND,
+            wide(scheme).as_ptr(),
+            ptr::null(),
+            ptr::null_mut(),
+            &raw mut size,
+        )
+    };
+    // S_OK, or S_FALSE for the size alone.
+    if found != 0 && found != 1 {
+        return Err(io::Error::other(format!("nothing opens {scheme} links")));
+    }
+    let (verb, file) = (wide("open"), wide(link));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+        lpVerb: verb.as_ptr(),
+        lpFile: file.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    // SAFETY: `info` and the strings it points to outlive the call.
+    check(unsafe { ShellExecuteExW(&raw mut info) })
+}
+
+/// Run `program` with `parameters` as admin, through the UAC prompt, with no window, and wait
+/// for it to end. Its exit code, or `None` when the prompt was declined.
+pub fn run_elevated(
+    program: &Path,
+    parameters: &str,
+) -> io::Result<Option<u32>> {
+    let (verb, file, parameters) =
+        (wide("runas"), wide(program), wide(parameters));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: verb.as_ptr(),
+        lpFile: file.as_ptr(),
+        lpParameters: parameters.as_ptr(),
+        nShow: SW_HIDE,
+        ..Default::default()
+    };
+    // SAFETY: `info` and the strings it points to outlive the call.
+    if unsafe { ShellExecuteExW(&raw mut info) } == 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(ERROR_CANCELLED as i32) {
+            return Ok(None);
+        }
+        return Err(error);
+    }
+    let process = Handle(info.hProcess);
+    let mut code = 0u32;
+    // SAFETY: SEE_MASK_NOCLOSEPROCESS gave a handle to the process, closed by `Handle`.
+    unsafe { WaitForSingleObject(process.0, INFINITE) };
+    // SAFETY: as above.
+    check(unsafe { GetExitCodeProcess(process.0, &raw mut code) })?;
+    Ok(Some(code))
+}
+
+/// `args` as one Windows command line, each quoted as the C runtime splits them again.
+pub fn command_line(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| {
+            if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+                return arg.clone();
+            }
+            let mut quoted = String::from('"');
+            let mut backslashes = 0;
+            for c in arg.chars() {
+                match c {
+                    '\\' => backslashes += 1,
+                    // Those before a quote are doubled, and the quote escaped.
+                    '"' => {
+                        quoted.push_str(&"\\".repeat(backslashes + 1));
+                        backslashes = 0;
+                    }
+                    _ => backslashes = 0,
+                }
+                quoted.push(c);
+            }
+            // Backslashes before the closing quote are doubled, so they stay backslashes.
+            quoted.push_str(&"\\".repeat(backslashes));
+            quoted.push('"');
+            quoted
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Send everything this process prints, out and err, to a new file at `path`.
+pub fn redirect_output(path: &Path) -> io::Result<()> {
+    use std::os::windows::io::IntoRawHandle;
+
+    let file = std::fs::File::create(path)?;
+    let handle = file.into_raw_handle();
+    // SAFETY: the handle stays open for the life of the process.
+    check(unsafe { SetStdHandle(STD_OUTPUT_HANDLE, handle) })?;
+    // SAFETY: as above.
+    check(unsafe { SetStdHandle(STD_ERROR_HANDLE, handle) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::command_line;
+
+    #[test]
+    fn a_command_line_quotes_what_the_c_runtime_would_split() {
+        let args = [
+            "doctor",
+            r"C:\Users\A B\Temp\out.txt",
+            "",
+            r#"say "hi""#,
+            r"C:\Dir With Space\",
+        ]
+        .map(String::from);
+        assert_eq!(
+            command_line(&args),
+            r#"doctor "C:\Users\A B\Temp\out.txt" "" "say \"hi\"" "C:\Dir With Space\\""#
+        );
+    }
 }

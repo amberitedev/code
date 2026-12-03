@@ -46,24 +46,21 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
     let pairing = call::<GetPairing>(client, &(), &(), Empty).await?;
     let servers = servers::all(client).await?;
 
-    let mut core = vec![format!("Amberite Core {} is running", health.version)];
+    let mut core = vec![ui::bold("Running")];
     if pairing.paired {
-        core.push(paired_with(&pairing));
+        core.extend(account(&pairing));
     }
     if let Some(memory) = memory(&machine) {
         core.push(memory);
     }
-    ui.say(Mark::Done, core.join("\n"));
+    ui.say(Mark::Up, core.join("\n"));
     let news = update::news(&update);
     // A warning was shown: the doctor is where to look next.
     let warned = !pairing.paired
         || machine.warning.is_some()
         || news.as_ref().is_some_and(|(warning, _)| *warning);
     if !pairing.paired {
-        ui.say(
-            Mark::Warning,
-            "Not paired with an Amberite account yet, so Amberite cannot use it.\nPair it with: copal pair",
-        );
+        ui.say(Mark::Warning, "Not paired. Pair it with: copal pair");
     }
     if let Some(warning) = &machine.warning {
         ui.say(Mark::Warning, warning);
@@ -89,7 +86,7 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
         let crashed = servers
             .iter()
             .find(|server| server.power_state == ServerPower::Crashed);
-        ui.outro(match crashed {
+        let next = match crashed {
             Some(server) => {
                 let name = super::safe(&server.name);
                 // Named only when `copal start` takes the name as it is: one plain word
@@ -111,22 +108,27 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
                 } else {
                     String::new()
                 };
-                format!(
+                Some(format!(
                     "{name} crashed. See why in Amberite, or start it again with: copal start{named}"
-                )
+                ))
             }
             None if warned => {
-                "Something not working? Find out with: copal doctor".to_owned()
+                Some("Something wrong? Find out with: copal doctor".to_owned())
             }
-            None if servers.is_empty() => servers::NO_SERVERS.to_owned(),
+            None if servers.is_empty() => Some(servers::NO_SERVERS.to_owned()),
             None if !servers
                 .iter()
                 .any(|server| servers::is_up(server.power_state)) =>
             {
-                "Start one with: copal start".to_owned()
+                Some(servers::START_ONE.to_owned())
             }
-            None => "Nothing needs your attention.".to_owned(),
-        });
+            // Nothing needs saying.
+            None => None,
+        };
+        match next {
+            Some(next) => ui.outro(next),
+            None => ui.close(),
+        }
     }
     Ok(Done::ok(&Status {
         state: if pairing.paired {
@@ -198,21 +200,26 @@ fn on_a_network(ip: IpAddr) -> bool {
     }
 }
 
-/// `Paired with ilai`, or that it is not paired.
-pub fn paired_with(pairing: &PairingStatus) -> String {
-    match (pairing.paired, &pairing.owner) {
-        (true, Some(owner)) => format!("Paired with {}", super::safe(owner)),
-        (true, None) => "Paired with an Amberite account".into(),
-        (false, _) => "Not paired with an Amberite account".into(),
+/// `Paired. Account: ilai`.
+pub fn paired(pairing: &PairingStatus) -> String {
+    match account(pairing) {
+        Some(account) => format!("Paired. {account}"),
+        None => "Paired".into(),
     }
 }
 
-/// How much of the machine's memory the servers may use together.
+/// `Account: ilai`, when Core knows the name.
+fn account(pairing: &PairingStatus) -> Option<String> {
+    let owner = pairing.owner.as_ref()?;
+    Some(format!("Account: {}", super::safe(owner)))
+}
+
+/// `Memory for servers: 4.0 of 15.9 GB`: what the servers may use together, of the machine's.
 fn memory(machine: &Machine) -> Option<String> {
-    let gb = |mb: f64| format!("{:.1} GB", mb / 1024.0);
+    let gb = |mb: f64| format!("{:.1}", mb / 1024.0);
     let total = machine.memory_mb.filter(|_| machine.assigned_mb > 0)?;
     Some(format!(
-        "Servers are given {} of this computer's {} of memory",
+        "Memory for servers: {} of {} GB",
         gb(machine.assigned_mb as f64),
         gb(total as f64)
     ))
@@ -222,12 +229,13 @@ fn memory(machine: &Machine) -> Option<String> {
 const FOLLOW_WINDOW: usize = 200;
 
 /// `copal logs`: the end of Core's log, from Core. When Core does not answer, which is when
-/// its log matters most, from the file itself, which an admin may read. With `follow`, new
-/// lines as they come, until Ctrl+C.
+/// its log matters most, from the file itself, which an admin may read. With `since`, only the
+/// lines written in that while. With `follow`, new lines as they come, until Ctrl+C.
 pub async fn logs(
     ui: &Ui,
     client: &Client,
-    count: usize,
+    count: Option<usize>,
+    since: Option<Duration>,
     follow: bool,
 ) -> Result<Done> {
     #[derive(Serialize)]
@@ -238,6 +246,7 @@ pub async fn logs(
     // Through its parts, so the separators are this OS's own.
     let folder: PathBuf =
         Paths::new(config::data_dir()).logs().components().collect();
+    let count = count.unwrap_or(if since.is_some() { 1000 } else { 100 });
     let query = LogsQuery { lines: Some(count) };
     let (lines, from_core) = match call::<GetLogs>(client, &(), &query, Empty)
         .await
@@ -273,6 +282,10 @@ pub async fn logs(
             (lines, false)
         }
         Err(error) => return Err(error),
+    };
+    let lines = match since {
+        Some(since) => written_after(lines, chrono::Utc::now() - since),
+        None => lines,
     };
     // No frame: a log is read, searched and copied as it is. Followed, `--json` is one object
     // per line, printed as it comes.
@@ -344,6 +357,41 @@ fn unseen<'a>(seen: &[String], next: &'a [String]) -> &'a [String] {
         .map_or(next, |end| &next[end..])
 }
 
+/// `--since`: `30s`, `10m`, `2h` or `1d`.
+pub fn since(text: &str) -> Result<Duration, String> {
+    let unit = text.len() - text.trim_end_matches(char::is_alphabetic).len();
+    let (count, unit) = text.split_at(text.len() - unit);
+    let count: u64 = count
+        .parse()
+        .map_err(|_| "a number and a unit, such as 10m".to_owned())?;
+    let seconds = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 60 * 60,
+        "d" => 24 * 60 * 60,
+        _ => return Err("the unit is s, m, h or d, as in 10m".into()),
+    };
+    Ok(Duration::from_secs(count * seconds))
+}
+
+/// The lines from the first one written at or after `after`. A line with no time of its own
+/// goes with the one before it.
+fn written_after(
+    lines: Vec<String>,
+    after: chrono::DateTime<chrono::Utc>,
+) -> Vec<String> {
+    let first = lines
+        .iter()
+        .position(|line| parts(line).is_some_and(|(time, ..)| time >= after))
+        .unwrap_or(lines.len());
+    lines.into_iter().skip(first).collect()
+}
+
+/// A line's level, `WARN` or `ERROR` or another, as Core writes it.
+pub(super) fn level(line: &str) -> Option<&str> {
+    parts(line).map(|(_, _, level, _)| level)
+}
+
 /// A log line for a terminal: its time as this computer's own, and its level standing out.
 fn coloured(line: &str) -> String {
     let Some((time, gap, level, message)) = parts(line) else {
@@ -373,7 +421,9 @@ fn parts(
 
 #[cfg(test)]
 mod tests {
-    use super::{parts, unseen};
+    use std::time::Duration;
+
+    use super::{parts, since, unseen, written_after};
 
     fn lines(text: &str) -> Vec<String> {
         text.split(' ').map(str::to_owned).collect()
@@ -404,5 +454,26 @@ mod tests {
             (" ", "INFO", "copal: saw ERROR here")
         );
         assert!(parts("not a log line").is_none());
+    }
+
+    #[test]
+    fn since_takes_a_number_and_a_unit_and_keeps_the_lines_after() {
+        assert_eq!(since("10m"), Ok(Duration::from_secs(600)));
+        assert_eq!(since("1d"), Ok(Duration::from_secs(86_400)));
+        assert!(since("10").is_err());
+        assert!(since("m").is_err());
+        assert!(since("2w").is_err());
+        let log: Vec<String> = [
+            "2026-01-02T03:00:00Z  INFO copal: a",
+            "2026-01-02T03:10:00Z  INFO copal: b",
+            "  continued",
+            "2026-01-02T03:20:00Z  WARN copal: c",
+        ]
+        .map(String::from)
+        .to_vec();
+        let after = "2026-01-02T03:05:00Z".parse().unwrap();
+        assert_eq!(written_after(log.clone(), after), log[1..]);
+        let later = "2026-01-02T04:00:00Z".parse().unwrap();
+        assert!(written_after(log, later).is_empty());
     }
 }

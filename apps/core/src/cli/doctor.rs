@@ -3,7 +3,8 @@
 //!
 //! Core checks what only it can see (pairing, the backend, the router, Java) and answers over
 //! the local socket. The service, the firewall and the disk are checked here, because they are
-//! what is wrong when Core does not answer, and repairing the first two takes an admin.
+//! what is wrong when Core does not answer, and repairing the first two takes an admin. With
+//! `--verbose` it prints a plain report of everything, to paste where someone helps.
 
 use std::time::Duration;
 
@@ -11,22 +12,24 @@ use color_eyre::eyre::Result;
 use contracts::{
     Empty,
     core::{
-        CheckDetail, CheckState, Doctor, DoctorCheck, GetDoctor, GetUpdate,
-        UpdateStatus,
+        CheckDetail, CheckHealth, CheckState, Doctor, DoctorCheck, GetDoctor,
+        GetLogs, GetPairing, GetUpdate, LogsQuery, UpdateStatus,
     },
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{
     Client, Done,
     call::call,
     client::Unreachable,
+    status,
     ui::{self, Mark, Ui},
 };
 use crate::{
     daemon::{
         config::{self, Config},
-        install::{self, as_admin},
+        install::{self, admin_step, as_admin},
+        paths::Paths,
         service,
     },
     network::firewall,
@@ -137,24 +140,35 @@ struct Report {
     fixed: Vec<String>,
 }
 
-/// `copal doctor`. It fails, and exits non-zero, when a check failed; warnings do not.
+/// `copal doctor`. It fails, and exits non-zero, when a check failed; warnings do not. `only`
+/// is the checks to repair, when this runs again as admin to apply them.
 pub async fn run(
     ui: &Ui,
     client: &Client,
     fix: bool,
     verbose: bool,
+    only: &[String],
 ) -> Result<Done> {
     ui.begin();
     let admin = install::is_admin();
-    let mut checks = examine(ui, client, admin).await;
-    let mut fixed = Vec::new();
-    let repairs = repairs(&checks);
-    if fix && admin && !repairs.is_empty() {
-        fixed = apply(ui, client, &repairs).await;
-        checks = examine(ui, client, admin).await;
+    if !only.is_empty() {
+        install::require_admin("copal doctor --fix")?;
+        return repair_only(ui, client, only).await;
     }
-    show(ui, &checks, verbose);
-    if !fix && admin && !repairs.is_empty() && ui.terminal() {
+    // Repairs take an admin, which Windows asks for from a terminal.
+    let can_repair = admin || install::elevates(ui);
+    let report = verbose && !ui.json();
+    let mut found = examine(ui, client, admin).await;
+    let mut fixed = Vec::new();
+    let repairs = repairs(&found.checks);
+    if fix && can_repair && !repairs.is_empty() {
+        fixed = repair(ui, client, admin, &repairs).await?;
+        found = examine(ui, client, admin).await;
+    }
+    if !report {
+        show(ui, &found.checks);
+    }
+    if !fix && !report && can_repair && !repairs.is_empty() && ui.terminal() {
         let items: Vec<(usize, String, String)> = repairs
             .iter()
             .enumerate()
@@ -172,9 +186,9 @@ pub async fn run(
             .map(|index| repairs[index].clone())
             .collect();
         if !chosen.is_empty() {
-            fixed = apply(ui, client, &chosen).await;
-            checks = examine(ui, client, admin).await;
-            show(ui, &checks, verbose);
+            fixed = repair(ui, client, admin, &chosen).await?;
+            found = examine(ui, client, admin).await;
+            show(ui, &found.checks);
         }
     }
 
@@ -185,10 +199,19 @@ pub async fn run(
         skipped,
         line,
         needs_admin,
-    } = tally(&checks, fix, admin);
-    ui.outro(line);
+    } = tally(&found.checks, fix, admin);
+    if report {
+        ui.close();
+        let text = full_report(client, &found, &line).await;
+        println!("{text}");
+        if ui.terminal() {
+            println!("\n{}", ui::dim("Copy everything above to share it."));
+        }
+    } else {
+        ui.outro(line);
+    }
     let report = Report {
-        checks,
+        checks: found.checks,
         problems,
         warnings,
         ok,
@@ -199,6 +222,84 @@ pub async fn run(
         Done::failed(&report)
     } else {
         Done::ok(&report)
+    })
+}
+
+/// How one repair went, as the admin run tells the one that started it.
+#[derive(Debug, Serialize, Deserialize)]
+struct Repaired {
+    check: String,
+    /// Why it failed. `None` when it worked.
+    error: Option<String>,
+}
+
+/// Apply `repairs` here as admin, or on Windows through this program run again as admin, and
+/// return the checks that were repaired.
+async fn repair(
+    ui: &Ui,
+    client: &Client,
+    admin: bool,
+    repairs: &[(String, Repair)],
+) -> Result<Vec<String>> {
+    let repaired = if admin {
+        apply(ui, client, repairs).await
+    } else {
+        let mut args =
+            vec!["--json".to_owned(), "doctor".into(), "--fix".into()];
+        for (name, _) in repairs {
+            args.extend(["--only".to_owned(), name.clone()]);
+        }
+        let (_, printed) = install::run_as_admin(ui, &args)?;
+        let repaired: Vec<Repaired> = match serde_json::from_str(&printed) {
+            Ok(repaired) => repaired,
+            // An error, in the shape `--json` gives every error.
+            Err(_) => {
+                let error: serde_json::Value =
+                    serde_json::from_str(&printed).unwrap_or_default();
+                color_eyre::eyre::bail!(
+                    "{}",
+                    error["description"].as_str().unwrap_or(
+                        "the fixes ran as admin and did not say how they went"
+                    )
+                );
+            }
+        };
+        for Repaired { check, error } in &repaired {
+            match error {
+                None => ui.say(Mark::Done, format!("Fixed {check}")),
+                Some(error) => ui.say(
+                    Mark::Problem,
+                    format!("Could not fix {check}: {error}"),
+                ),
+            }
+        }
+        repaired
+    };
+    Ok(repaired
+        .into_iter()
+        .filter(|repaired| repaired.error.is_none())
+        .map(|repaired| repaired.check)
+        .collect())
+}
+
+/// `copal doctor --fix --only <check>`, as admin: apply those repairs and answer how each went.
+async fn repair_only(
+    ui: &Ui,
+    client: &Client,
+    only: &[String],
+) -> Result<Done> {
+    let found = examine(ui, client, true).await;
+    let chosen: Vec<(String, Repair)> = repairs(&found.checks)
+        .into_iter()
+        .filter(|(name, _)| only.contains(name))
+        .collect();
+    let repaired = apply(ui, client, &chosen).await;
+    let failed = repaired.iter().any(|repaired| repaired.error.is_some());
+    ui.close();
+    Ok(if failed {
+        Done::failed(&repaired)
+    } else {
+        Done::ok(&repaired)
     })
 }
 
@@ -243,6 +344,8 @@ fn tally(checks: &[Check], fix: bool, admin: bool) -> Tally {
         repairs(checks).into_iter().map(|(name, _)| name).collect();
     let left = left.join(" and ");
     let needs_admin = fix && !admin && !left.is_empty();
+    // On Windows `--fix` asks for admin rights by itself.
+    let fixes_here = admin || cfg!(windows);
     // A check skipped for want of rights carries how to have it made.
     let unchecked = checks.iter().find_map(|check| {
         (check.check.state == CheckState::Skip)
@@ -263,7 +366,11 @@ fn tally(checks: &[Check], fix: bool, admin: bool) -> Tally {
     } else if !left.is_empty() {
         format!(
             "{totals}. {} the {left} with: copal doctor --fix",
-            if admin { "Fix" } else { "As an admin, fix" }
+            if fixes_here {
+                "Fix"
+            } else {
+                "As an admin, fix"
+            }
         )
     } else if let Some(step) = unchecked {
         format!("{totals}. {step}")
@@ -286,8 +393,17 @@ fn plural(count: usize, word: &str) -> String {
     format!("{count} {word}{}", if count == 1 { "" } else { "s" })
 }
 
+/// What the checks found, and the facts a full report adds.
+struct Found {
+    checks: Vec<Check>,
+    /// Core's port.
+    port: u16,
+    /// Whether Core runs from its service. `None` when it did not answer.
+    installed: Option<bool>,
+}
+
 /// Run every check, showing a bar in a terminal while they run.
-async fn examine(ui: &Ui, client: &Client, admin: bool) -> Vec<Check> {
+async fn examine(ui: &Ui, client: &Client, admin: bool) -> Found {
     let progress =
         ui.progress(CORE_CHECKS.len() as u64 + 3, "Checking the service");
     let service = service::state();
@@ -334,7 +450,12 @@ async fn examine(ui: &Ui, client: &Client, admin: bool) -> Vec<Check> {
         }
     });
     progress.clear();
-    checks(service, core, rules, disk, port, admin)
+    let installed = core.as_ref().ok().map(|(doctor, _)| doctor.installed);
+    Found {
+        checks: checks(service, core, rules, disk, port, admin),
+        port,
+        installed,
+    }
 }
 
 /// Every check in the order it is shown, from what was found.
@@ -351,7 +472,7 @@ fn checks(
         if admin {
             format!("{verb} it with: copal doctor --fix")
         } else {
-            as_admin(&format!("{verb} it with"), "copal doctor --fix")
+            admin_step(&format!("{verb} it with"), "copal doctor --fix")
         }
     };
     let wrap = |check: DoctorCheck, repair: Option<Repair>| Check {
@@ -377,7 +498,7 @@ fn checks(
             repair,
         )
     };
-    let set_up = as_admin("Set it up with", "copal setup");
+    let set_up = admin_step("Set it up with", "copal setup");
     let service_check = match (&core, service) {
         (Ok((doctor, _)), service::State::Running) if doctor.installed => own(
             "service",
@@ -575,13 +696,13 @@ fn repairs(checks: &[Check]) -> Vec<(String, Repair)> {
         .collect()
 }
 
-/// Apply `repairs`, saying how each went, and return the checks that were repaired.
+/// Apply `repairs`, saying how each went.
 async fn apply(
     ui: &Ui,
     client: &Client,
     repairs: &[(String, Repair)],
-) -> Vec<String> {
-    let mut fixed = Vec::new();
+) -> Vec<Repaired> {
+    let mut repaired = Vec::new();
     for (name, repair) in repairs {
         let spinner = ui.spinner(repair.label());
         let result = match *repair {
@@ -593,17 +714,18 @@ async fn apply(
                 .map(|_| ())
                 .map_err(|error| format!("{error:#}")),
         };
-        match result {
-            Ok(()) => {
-                spinner.done(format!("Fixed {name}"));
-                fixed.push(name.clone());
-            }
+        match &result {
+            Ok(()) => spinner.done(format!("Fixed {name}")),
             Err(error) => {
-                spinner.failed(format!("Could not fix {name}: {error}"))
+                spinner.failed(format!("Could not fix {name}: {error}"));
             }
         }
+        repaired.push(Repaired {
+            check: name.clone(),
+            error: result.err(),
+        });
     }
-    fixed
+    repaired
 }
 
 /// Wait for a Core that was just started to answer. On Linux and macOS this runs as root,
@@ -626,10 +748,10 @@ async fn started(client: &Client) -> Result<(), String> {
     )
 }
 
-/// The report for a terminal: what is wrong first, then the rest under their groups.
-fn show(ui: &Ui, checks: &[Check], verbose: bool) {
+/// The summary for a terminal: what is wrong first, then the rest under their groups.
+fn show(ui: &Ui, checks: &[Check]) {
     if !ui.terminal() {
-        ui.say(Mark::Done, plain(checks, verbose));
+        ui.say(Mark::Done, plain(checks));
         return;
     }
     let problems = problems(checks, true);
@@ -640,7 +762,7 @@ fn show(ui: &Ui, checks: &[Check], verbose: bool) {
         ui.say(if failed { Mark::Problem } else { Mark::Warning }, problems);
     }
     for group in Group::ALL {
-        let rows = rows(checks, group, verbose, true);
+        let rows = rows(checks, group, true);
         if !rows.is_empty() {
             ui.say(Mark::Done, format!("{}\n{rows}", group.title()));
         }
@@ -656,15 +778,15 @@ fn unanswered(checks: &[Check]) -> Option<String> {
     Some(format!("Skipped: {}. {why}.", CORE_CHECKS.join(", ")))
 }
 
-/// The whole report as plain lines, each check once: what is wrong, then the rest by group.
-fn plain(checks: &[Check], verbose: bool) -> String {
+/// The summary as plain lines, each check once: what is wrong, then the rest by group.
+fn plain(checks: &[Check]) -> String {
     let mut blocks = Vec::new();
     let problems = problems(checks, false);
     if !problems.is_empty() {
         blocks.push(problems);
     }
     for group in Group::ALL {
-        let rows = rows(checks, group, verbose, false);
+        let rows = rows(checks, group, false);
         if !rows.is_empty() {
             blocks.push(format!("{}:\n{rows}", group.title()));
         }
@@ -730,19 +852,16 @@ fn problems(checks: &[Check], drawn: bool) -> String {
     format!("{heading}\n{}", each.join(gap))
 }
 
-/// The rows of one group, but for the checks the problems already listed. With `verbose`
-/// every check shows the facts behind it.
-fn rows(checks: &[Check], group: Group, verbose: bool, drawn: bool) -> String {
-    let mut lines = Vec::new();
-    for check in checks.iter().filter(|check| {
-        check.group == group && !check.unanswered && !wrong(check)
-    }) {
-        lines.push(row(&check.check, drawn));
-        if verbose {
-            lines.extend(facts(&check.check, drawn));
-        }
-    }
-    lines.join("\n")
+/// The rows of one group, but for the checks the problems already listed.
+fn rows(checks: &[Check], group: Group, drawn: bool) -> String {
+    checks
+        .iter()
+        .filter(|check| {
+            check.group == group && !check.unanswered && !wrong(check)
+        })
+        .map(|check| row(&check.check, drawn))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The facts behind a check, one to a line.
@@ -769,7 +888,7 @@ fn row(check: &DoctorCheck, drawn: bool) -> String {
     if drawn {
         let mark = match check.state {
             CheckState::Ok => ui::green(ui::glyph("✔", "ok")),
-            CheckState::Warn => ui::yellow(ui::glyph("▲", "!")),
+            CheckState::Warn => ui::yellow(ui::glyph("⚠", "!")),
             CheckState::Fail => ui::red(ui::glyph("✖", "x")),
             CheckState::Skip => ui::dim(ui::glyph("–", "-")),
         };
@@ -787,6 +906,141 @@ fn row(check: &DoctorCheck, drawn: bool) -> String {
         };
         format!("{mark:<4} {name}: {summary}")
     }
+}
+
+/// Log lines a full report ends with: the last warnings and errors.
+const REPORT_LOG_LINES: usize = 20;
+
+/// `copal doctor --verbose`: this computer, this Core, every check with its facts and fix, and
+/// the log's last warnings and errors, as plain text to paste where someone helps.
+async fn full_report(client: &Client, found: &Found, summary: &str) -> String {
+    let health = call::<CheckHealth>(client, &(), &(), Empty).await.ok();
+    let update = call::<GetUpdate>(client, &(), &(), Empty).await.ok();
+    let pairing = call::<GetPairing>(client, &(), &(), Empty).await.ok();
+    let config = Config::load().ok();
+
+    let os = format!(
+        "{} (kernel {}), {}",
+        sysinfo::System::long_os_version()
+            .unwrap_or_else(|| std::env::consts::OS.into()),
+        sysinfo::System::kernel_version().unwrap_or_else(|| "unknown".into()),
+        std::env::consts::ARCH
+    );
+    let core = match (&health, &update) {
+        (Some(health), Some(update)) => format!(
+            "v{} · {} · auto updates {}",
+            health.version,
+            super::update::channel(update),
+            super::on_off(update.auto_update)
+        ),
+        (Some(health), None) => format!("v{}", health.version),
+        _ => "not answering".into(),
+    };
+    let runs = match (found.installed, service::state()) {
+        (Some(true), service::State::Running) => "as a service",
+        (Some(true), _) => "by hand, though its service is set up",
+        (Some(false), _) => "by hand, not set up",
+        (None, service::State::NotRegistered) => "not set up",
+        (None, service::State::Stopped) => {
+            "not running, its service is stopped"
+        }
+        (None, service::State::Running) => {
+            "service running, not answering this user"
+        }
+    };
+    let bind = config
+        .as_ref()
+        .map_or_else(|| "0.0.0.0".to_owned(), |config| config.bind.to_string());
+    let account = match &pairing {
+        Some(pairing) if pairing.paired => pairing
+            .owner
+            .as_deref()
+            .map_or_else(|| "paired".to_owned(), super::safe),
+        Some(_) => "not paired".into(),
+        None => "unknown".into(),
+    };
+    let system = [
+        ("OS", os),
+        ("Amberite Core", core),
+        ("copal", format!("v{}", crate::update::current())),
+        ("Runs", runs.to_owned()),
+        (
+            "Data folder",
+            config::data_dir()
+                .components()
+                .collect::<std::path::PathBuf>()
+                .display()
+                .to_string(),
+        ),
+        ("Listens on", format!("{bind}:{} (TCP and UDP)", found.port)),
+        (
+            "Server ports",
+            format!(
+                "{}-{}",
+                firewall::SERVER_PORTS.start(),
+                firewall::SERVER_PORTS.end()
+            ),
+        ),
+        ("Account", account),
+    ];
+    let width = system
+        .iter()
+        .map(|(label, _)| label.len())
+        .max()
+        .unwrap_or(0);
+    let mut lines = vec![
+        "Amberite Core doctor report".to_owned(),
+        chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string(),
+        String::new(),
+        "System".to_owned(),
+    ];
+    lines.extend(
+        system
+            .iter()
+            .map(|(label, value)| format!("  {label:<width$}  {value}")),
+    );
+    lines.extend([String::new(), format!("Checks: {summary}")]);
+    for check in &found.checks {
+        lines.push(format!("  {}", row(&check.check, false)));
+        lines.extend(
+            facts(&check.check, false)
+                .into_iter()
+                .map(|fact| format!("  {fact}")),
+        );
+        lines.extend(
+            check
+                .check
+                .fix
+                .iter()
+                .map(|step| format!("      fix: {step}")),
+        );
+    }
+    lines.extend([String::new(), "Recent warnings and errors".to_owned()]);
+    let log = trouble(client).await;
+    if log.is_empty() {
+        lines.push("  none".into());
+    }
+    lines.extend(log.iter().map(|line| format!("  {}", super::safe(line))));
+    lines.join("\n")
+}
+
+/// The last warnings and errors in Core's log: from Core, or from the file when it does not
+/// answer.
+async fn trouble(client: &Client) -> Vec<String> {
+    let query = LogsQuery { lines: Some(1000) };
+    let lines = match call::<GetLogs>(client, &(), &query, Empty).await {
+        Ok(logs) => logs.lines,
+        Err(_) => {
+            crate::api::logs::tail(Paths::new(config::data_dir()).logs(), 1000)
+        }
+    };
+    let mut wrong: Vec<String> = lines
+        .into_iter()
+        .filter(|line| matches!(status::level(line), Some("WARN" | "ERROR")))
+        .collect();
+    let first = wrong.len().saturating_sub(REPORT_LOG_LINES);
+    wrong.drain(..first);
+    wrong
 }
 
 #[cfg(test)]
@@ -852,7 +1106,7 @@ mod tests {
         );
         // Every check is there once: what is wrong first, then the rest.
         assert_eq!(
-            plain(&checks, false),
+            plain(&checks),
             "1 problem:\n\
              fail firewall: the rule allows TCP but not UDP 16662\n    \
              Amberite Core needs  TCP 16662, UDP 16662 and the server ports 25565-25664\n    \
@@ -885,7 +1139,7 @@ mod tests {
                 true,
             )
         };
-        let automatic = plain(&with(true), false);
+        let automatic = plain(&with(true));
         assert!(
             automatic.contains(
                 "ok   version: 0.2.0 is available, it installs by itself"
@@ -893,7 +1147,7 @@ mod tests {
             "{automatic}"
         );
         let checks = with(false);
-        let report = plain(&checks, false);
+        let report = plain(&checks);
         assert!(
             report.starts_with(
                 "1 warning:\n\
@@ -925,7 +1179,7 @@ mod tests {
             .filter(|check| check.check.state == CheckState::Skip)
             .count();
         assert_eq!(skipped, CORE_CHECKS.len());
-        assert!(plain(&checks, false).ends_with(
+        assert!(plain(&checks).ends_with(
             "ok   disk: plenty\n\
              Skipped: java, version, pairing, backend, router, ports. They need Amberite Core running."
         ));
@@ -952,7 +1206,7 @@ mod tests {
             [("firewall".to_owned(), Repair::OpenFirewall(16662))]
         );
         assert!(
-            plain(&checks, false).ends_with(
+            plain(&checks).ends_with(
                 "Amberite Core answers only the user who set it up."
             )
         );
@@ -1020,6 +1274,7 @@ mod tests {
         );
         assert!(
             line(&broken, false)
+                .to_lowercase()
                 .ends_with("fix the firewall with: copal doctor --fix")
         );
         let refused = tally(&broken, true, false);

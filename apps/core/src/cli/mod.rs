@@ -30,32 +30,42 @@ use serde_json::Value;
 pub use client::Client;
 use ui::Ui;
 
-/// Manage the Amberite Core on this computer. Its Minecraft servers are made and managed in Amberite.
+// No about line: `copal` alone prints the commands and nothing else.
 #[derive(Debug, Parser)]
 #[command(
     name = "copal",
     bin_name = "copal",
     version,
+    disable_version_flag = true,
     styles = ui::help_styles(),
-    disable_help_subcommand = true,
-    after_help = "Amberite Core is set up once, by its installer or with: copal setup (needs an admin)."
+    disable_help_subcommand = true
 )]
 pub struct Cli {
     /// Print one JSON document instead of text, for scripts.
     #[arg(long, global = true)]
     pub json: bool,
+    /// Print without colours. NO_COLOR does the same.
+    #[arg(long, global = true)]
+    pub no_color: bool,
+    /// Print the version.
+    #[arg(short = 'V', short_alias = 'v', long, action = clap::ArgAction::Version)]
+    version: Option<bool>,
+    /// Write everything to this file instead of the terminal. `copal` passes it to itself when
+    /// it reruns a command as admin.
+    #[arg(long, hide = true)]
+    pub elevated_output: Option<PathBuf>,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Show whether Amberite Core runs, who it is paired with, and its servers.
+    /// Is it running, which account, which servers.
     #[command(
         after_help = "For a script, copal list prints the servers alone, and --json prints everything."
     )]
     Status,
-    /// Check everything Amberite Core needs, problems first, each with its fix.
+    /// Find and fix problems.
     #[command(
         after_help = "Exits with 1 when a check fails, and with 0 when there are only warnings."
     )]
@@ -63,31 +73,40 @@ pub enum Command {
         /// Apply every fix that can be applied, without asking.
         #[arg(long)]
         fix: bool,
-        /// Show the facts behind every check, not only the failed ones.
+        /// Print a full report to paste when asking for help.
         #[arg(short, long)]
         verbose: bool,
+        /// Apply only the fixes for these checks. `copal doctor` passes it when it reruns as
+        /// admin.
+        #[arg(long, hide = true, requires = "fix")]
+        only: Vec<String>,
     },
-    /// Pair this Amberite Core with your Amberite account.
+    /// Link it to your Amberite account.
     Pair {
-        /// Show the code and leave, instead of waiting until it is approved.
+        /// Show the code and leave, without waiting for approval.
         #[arg(long)]
         no_wait: bool,
     },
-    /// Remove this Amberite Core from its Amberite account.
+    /// Unlink it from your Amberite account.
     Unpair {
         /// Do not ask first.
         #[arg(short, long)]
         yes: bool,
     },
-    /// List the servers on this Amberite Core.
+    /// List servers.
     #[command(
         after_help = "Piped, each server is one line of tab-separated columns: name, state, what it runs, port, who is online (empty when nobody is), id."
     )]
-    List,
-    /// Start a server and wait until players can join. Without a name, pick one from a list.
+    List {
+        /// Only the servers that are up.
+        #[arg(long)]
+        running: bool,
+    },
+    /// Start servers. No name: pick from a list.
     Start {
-        /// The server's name, or the start of its id.
-        server: Option<String>,
+        /// Each server's name, or the start of its id.
+        #[arg(value_name = "NAME")]
+        servers: Vec<String>,
         /// Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for every server.
         #[arg(long)]
         accept_eula: bool,
@@ -95,12 +114,13 @@ pub enum Command {
         #[arg(long)]
         no_wait: bool,
     },
-    /// Save and stop a server. Without a name, pick one from a list.
+    /// Save and stop servers. No name: pick from a list.
     Stop {
-        /// The server's name, or the start of its id.
-        server: Option<String>,
+        /// Each server's name, or the start of its id.
+        #[arg(value_name = "NAME")]
+        servers: Vec<String>,
         /// Stop every running server.
-        #[arg(long, conflicts_with = "server")]
+        #[arg(long, conflicts_with = "servers")]
         all: bool,
         /// End the server now, without saving. For one that no longer answers.
         #[arg(long)]
@@ -109,30 +129,33 @@ pub enum Command {
         #[arg(short, long)]
         yes: bool,
     },
-    /// Show what takes up disk space: servers, backups and shared files.
+    /// What takes disk space.
     Storage {
         /// List every server, not only the biggest.
         #[arg(long)]
         all: bool,
     },
-    /// Show the end of Amberite Core's own log.
+    /// Show recent logs.
     #[command(
         after_help = "A terminal shows this computer's time. Piped, each line is as Amberite Core wrote it, in UTC.\nWith --follow, --json prints one {\"line\": ...} object per line."
     )]
     Logs {
-        /// How many lines, up to 1000.
-        #[arg(short = 'n', long, default_value_t = 100)]
-        lines: usize,
+        /// How many lines, up to 1000. 100 unless --since is given.
+        #[arg(short = 'n', long)]
+        lines: Option<usize>,
+        /// Only lines from the last while: 30s, 10m, 2h or 1d.
+        #[arg(long, value_parser = status::since)]
+        since: Option<std::time::Duration>,
         /// Keep printing new lines until Ctrl+C.
         #[arg(short, long)]
         follow: bool,
     },
-    /// Update Amberite Core, or change how it updates.
+    /// Update, or change how it updates.
     #[command(
         after_help = "With --check, exits with 100 when a newer release is available, and with 0 when there is none."
     )]
     Update(update::UpdateArgs),
-    /// Remove Amberite Core from this computer. Needs an admin.
+    /// Remove it from this computer. Needs admin.
     Uninstall {
         /// Also delete the data folder (every server, world, and backup), and remove this
         /// Amberite Core from its Amberite account.
@@ -144,6 +167,9 @@ pub enum Command {
         /// Do not ask first. The data folder is kept unless --remove-data is passed.
         #[arg(short, long)]
         yes: bool,
+        /// Leave PATH as it is.
+        #[arg(long)]
+        no_modify_path: bool,
     },
     /// Set Amberite Core up as a service on this machine. The installer runs this once, as admin.
     #[command(hide = true)]
@@ -154,6 +180,9 @@ pub enum Command {
         /// Set up this copal even when Amberite Core has updated itself to a newer version.
         #[arg(long)]
         allow_downgrade: bool,
+        /// Do not add copal to PATH.
+        #[arg(long)]
+        no_modify_path: bool,
     },
     /// Run Amberite Core in the foreground. The service runs this.
     #[command(hide = true)]
@@ -300,8 +329,8 @@ pub async fn run(command: Option<Command>, json: bool) -> u8 {
     let result = match command {
         None => home::run(&ui, &client).await,
         Some(Command::Status) => status::run(&ui, &client).await,
-        Some(Command::Doctor { fix, verbose }) => {
-            doctor::run(&ui, &client, fix, verbose).await
+        Some(Command::Doctor { fix, verbose, only }) => {
+            doctor::run(&ui, &client, fix, verbose, &only).await
         }
         Some(Command::Pair { no_wait }) => {
             pairing::pair(&ui, &client, no_wait).await
@@ -309,22 +338,28 @@ pub async fn run(command: Option<Command>, json: bool) -> u8 {
         Some(Command::Unpair { yes }) => {
             pairing::unpair(&ui, &client, yes).await
         }
-        Some(Command::List) => servers::list(&ui, &client).await,
+        Some(Command::List { running }) => {
+            servers::list(&ui, &client, running).await
+        }
         Some(Command::Start {
-            server,
+            servers,
             accept_eula,
             no_wait,
-        }) => servers::start(&ui, &client, server, accept_eula, no_wait).await,
+        }) => {
+            servers::start(&ui, &client, &servers, accept_eula, no_wait).await
+        }
         Some(Command::Stop {
-            server,
+            servers,
             all,
             kill,
             yes,
-        }) => servers::stop(&ui, &client, server, all, kill, yes).await,
+        }) => servers::stop(&ui, &client, &servers, all, kill, yes).await,
         Some(Command::Storage { all }) => storage::run(&ui, &client, all).await,
-        Some(Command::Logs { lines, follow }) => {
-            status::logs(&ui, &client, lines, follow).await
-        }
+        Some(Command::Logs {
+            lines,
+            since,
+            follow,
+        }) => status::logs(&ui, &client, lines, since, follow).await,
         Some(Command::Update(args)) => update::run(&ui, &client, args).await,
         Some(
             Command::Uninstall { .. }

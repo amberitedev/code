@@ -66,17 +66,14 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
         let status =
             call::<ChangeUpdateSettings>(client, &(), &(), Json(change))
                 .await?;
-        ui.say(Mark::Done, settings(&status));
-        if ui.terminal() {
-            ui.outro("Saved. Look for a newer release with: copal update");
-        }
+        ui.outro(format!("Saved: {}", settings(&status)));
         return Ok(Done::ok(&status));
     }
     if args.rollback {
         return roll_back(ui, client, args.yes).await;
     }
 
-    let spinner = ui.spinner("Looking for a newer release");
+    let spinner = ui.spinner("Checking for updates");
     let status = match call::<CheckForUpdate>(client, &(), &(), Empty).await {
         Ok(status) => status,
         // Nothing released on the channel is nothing to do, not a failure.
@@ -93,25 +90,18 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
                     return Err(error);
                 }
             };
-            spinner.done(format!(
-                "No Amberite Core release on the {} channel yet. You have {}",
-                channel(&status),
-                status.version
-            ));
-            ui.outro(format!(
-                "Automatic updates: {}.",
-                on_off(status.auto_update)
-            ));
+            spinner.done(format!("Running latest {}", v(&status.version)));
+            ui.outro(super::ui::dim(settings(&status)));
             return Ok(Done::ok(&status));
         }
         Err(error) => {
             spinner.clear();
-            return Err(error.wrap_err("Could not look for a newer release"));
+            return Err(error.wrap_err("Could not check for updates"));
         }
     };
     if let Some(error) = &status.check_error {
-        spinner.failed(format!("Could not look for a newer release: {error}"));
-        ui.outro("Amberite Core tries again by itself. copal logs says more.");
+        spinner.failed(format!("Could not check for updates: {error}"));
+        ui.outro("It tries again by itself. More in: copal logs");
         return Ok(Done::failed(&status));
     }
     let forced = args.retry || args.allow_downgrade;
@@ -120,17 +110,15 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
         .clone()
         .filter(|_| status.update_available || forced)
     else {
-        spinner.done(format!("Amberite Core {} is up to date", status.version));
+        spinner.done(format!("Running latest {}", v(&status.version)));
         if let Some((_, text)) = news(&status) {
             ui.say(Mark::Warning, text);
         }
-        ui.outro(settings(&status));
+        ui.outro(super::ui::dim(settings(&status)));
         return Ok(Done::ok(&status));
     };
-    let available = format!(
-        "Amberite Core {latest} is available. You have {}",
-        status.version
-    );
+    let available =
+        format!("{} available (you have {})", v(&latest), v(&status.version));
     // With nobody to ask, say so before anything is printed as if it had worked.
     if !args.check && !args.yes && !ui.terminal() {
         spinner.clear();
@@ -147,32 +135,28 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
             ..Done::ok(&status)
         });
     }
-    let question =
-        format!("Install Amberite Core {latest} now? Servers keep running.");
+    let latest = v(&latest);
+    let question = format!("Install {latest} now? Servers keep running.");
     if !args.yes && !ui.confirm_expected(&question, "--yes")? {
         ui.outro("Not installed. Install it later with: copal update");
         return Ok(Done::ok(&status));
     }
-    let spinner = ui.spinner(format!("Installing Amberite Core {latest}"));
+    let spinner = ui.spinner(format!("Installing {latest}"));
     let apply = ApplyUpdate {
         allow_downgrade: args.allow_downgrade,
         retry: args.retry,
     };
-    let restarting =
-        match call::<InstallUpdate>(client, &(), &(), Json(apply)).await {
-            Ok(restarting) => restarting,
-            Err(error) => {
-                spinner.clear();
-                return Err(error.wrap_err(format!(
-                    "Amberite Core {latest} was not installed"
-                )));
-            }
-        };
-    spinner.message(format!(
-        "Restarting into Amberite Core {}",
-        restarting.version
-    ));
-    Ok(restarted(ui, client, spinner, restarting.version, "Updated").await)
+    let restarting = match call::<InstallUpdate>(client, &(), &(), Json(apply))
+        .await
+    {
+        Ok(restarting) => restarting,
+        Err(error) => {
+            spinner.clear();
+            return Err(error.wrap_err(format!("Could not install {latest}")));
+        }
+    };
+    spinner.message(format!("Restarting into {}", v(&restarting.version)));
+    Ok(restarted(ui, client, spinner, restarting.version, "Updated to").await)
 }
 
 /// `copal update --rollback`.
@@ -180,48 +164,59 @@ async fn roll_back(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
     let status = call::<GetUpdate>(client, &(), &(), Empty).await?;
     let Some(previous) = &status.previous else {
         ui.outro(format!(
-            "Amberite Core {} has no earlier version to go back to.",
-            status.version
+            "No earlier version to go back to. Running {}",
+            v(&status.version)
         ));
         return Ok(Done::failed(&status));
     };
+    let previous = v(previous);
     if !yes {
         if ui.terminal() {
             ui.say(
                 Mark::Warning,
                 format!(
-                    "Going back to Amberite Core {previous} also brings back the database from before the update.\nWhat changed in Amberite Core since then is lost. Servers and their worlds are not touched."
+                    "Going back to {previous} restores the database from before the update.\nChanges since then are lost. Worlds are not touched."
                 ),
             );
         }
-        let question = format!("Go back to Amberite Core {previous}?");
+        let question = format!("Go back to {previous}?");
         if !ui.confirm(&question, "--yes")? {
-            ui.outro("Nothing was changed.");
+            ui.outro("Nothing changed.");
             return Ok(Done::ok(&status));
         }
     }
-    let spinner = ui.spinner(format!("Going back to Amberite Core {previous}"));
+    let spinner = ui.spinner(format!("Going back to {previous}"));
     let restarting = match call::<RollBack>(client, &(), &(), Empty).await {
         Ok(restarting) => restarting,
         Err(error) => {
             spinner.clear();
-            return Err(error.wrap_err("Amberite Core did not go back"));
+            return Err(
+                error.wrap_err(format!("Could not go back to {previous}"))
+            );
         }
     };
-    Ok(restarted(ui, client, spinner, restarting.version, "Went back").await)
+    Ok(
+        restarted(ui, client, spinner, restarting.version, "Went back to")
+            .await,
+    )
 }
 
-/// `Channel: stable. Automatic updates: on.`
+/// `stable · auto updates on`.
 fn settings(status: &UpdateStatus) -> String {
     format!(
-        "Channel: {}. Automatic updates: {}.",
+        "{} · auto updates {}",
         channel(status),
         on_off(status.auto_update)
     )
 }
 
+/// `v0.1.0`.
+fn v(version: &str) -> String {
+    format!("v{}", version.trim_start_matches('v'))
+}
+
 /// `stable`.
-fn channel(status: &UpdateStatus) -> String {
+pub(super) fn channel(status: &UpdateStatus) -> String {
     format!("{:?}", status.channel).to_lowercase()
 }
 
@@ -233,9 +228,7 @@ pub fn news(status: &UpdateStatus) -> Option<(bool, String)> {
     {
         return Some((
             false,
-            format!(
-                "Amberite Core {latest} is available. Install it with: copal update"
-            ),
+            format!("{} available. Install it with: copal update", v(latest)),
         ));
     }
     let failed = status.failed.as_deref()?;
@@ -250,8 +243,9 @@ pub fn news(status: &UpdateStatus) -> Option<(bool, String)> {
     Some((
         true,
         format!(
-            "Amberite Core {failed} was tried and rolled back: it {how}.\nAmberite Core stays on {} until a newer release. Try {failed} again with: copal update --retry",
-            status.version
+            "{} was tried and rolled back: it {how}.\nStaying on {} until a newer release. Try again with: copal update --retry",
+            v(failed),
+            v(&status.version)
         ),
     ))
 }
@@ -304,18 +298,24 @@ async fn restarted(
     .map_or("did not prove healthy", describe_failure);
     match (outcome, &running) {
         (RestartOutcome::Running, _) => {
-            spinner.done(format!("Amberite Core {requested} is running"));
-            ui.outro(format!("{done}. Servers kept running."));
+            spinner.done(format!(
+                "{done} {}. Servers kept running.",
+                v(&requested)
+            ));
+            ui.close();
         }
         (RestartOutcome::WentBack, Some(running)) => {
             spinner.failed(format!(
-                "Amberite Core {requested} {how}, so Amberite Core went back to {running}"
+                "{} {how}. Went back to {}",
+                v(&requested),
+                v(running)
             ));
-            ui.outro("Nothing was lost. copal logs says more.");
+            ui.outro("Nothing was lost. More in: copal logs");
         }
         _ => {
             spinner.failed(format!(
-                "Amberite Core did not answer after restarting into {requested}"
+                "No answer after restarting into {}",
+                v(&requested)
             ));
             ui.outro("Find out why with: copal doctor");
         }

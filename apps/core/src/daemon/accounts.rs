@@ -336,7 +336,11 @@ mod platform {
         Ok(current_sid()?)
     }
 
+    /// A SID is taken as it is: setup run again as admin is told its owner by SID.
     pub fn id_of(name: &str) -> Result<String> {
+        if name.starts_with("S-1-") {
+            return Ok(name.to_owned());
+        }
         account_sid(name).wrap_err_with(|| format!("no account {name}"))
     }
 

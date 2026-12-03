@@ -18,14 +18,17 @@ use super::{
     ui::{self, Mark, Tone, Ui},
 };
 
-/// `copal list`.
-pub async fn list(ui: &Ui, client: &Client) -> Result<Done> {
+/// `copal list`. With `running`, only the servers that are up.
+pub async fn list(ui: &Ui, client: &Client, running: bool) -> Result<Done> {
     ui.begin();
-    let servers = all(client).await?;
+    let mut servers = all(client).await?;
+    if running {
+        servers.retain(|server| is_up(server.power_state));
+    }
     if servers.is_empty() {
         // Piped, the output is one row per server: no servers, no rows.
         if ui.terminal() {
-            ui.outro(NO_SERVERS);
+            ui.outro(if running { NONE_RUNNING } else { NO_SERVERS });
         }
         return Ok(Done::ok(&servers));
     }
@@ -39,11 +42,11 @@ pub async fn list(ui: &Ui, client: &Client) -> Result<Done> {
             .filter(|server| is_up(server.power_state))
             .count();
         ui.outro(if up == 0 {
-            "Start one with: copal start"
+            START_ONE.to_owned()
         } else if up == servers.len() {
-            "Stop one with: copal stop"
+            STOP_ONE.to_owned()
         } else {
-            "Start or stop one with: copal start, copal stop"
+            format!("{START_ONE}\n{STOP_ONE}")
         });
     } else {
         ui.say(Mark::Done, table(&servers, false));
@@ -52,6 +55,9 @@ pub async fn list(ui: &Ui, client: &Client) -> Result<Done> {
 }
 
 pub const NO_SERVERS: &str = "No servers yet. Create one in Amberite.";
+const NONE_RUNNING: &str = "No server is running.";
+pub const START_ONE: &str = "Start one: copal start <name>";
+const STOP_ONE: &str = "Stop one: copal stop <name>";
 
 /// `2 servers, 1 running`.
 pub fn count(servers: &[Server]) -> String {
@@ -95,7 +101,7 @@ pub fn table(servers: &[Server], drawn: bool) -> String {
         if drawn {
             let online = match server.players.as_deref() {
                 None => String::new(),
-                Some([]) => ui::dim("nobody"),
+                Some([]) => ui::dim("0 online"),
                 // A full server's names would run off the screen.
                 Some([first, second, _, rest @ ..]) => super::safe(&format!(
                     "{first}, {second} +{}",
@@ -148,11 +154,12 @@ fn dot(state: ServerPower) -> String {
     }
 }
 
-/// `copal start`.
+/// `copal start`: each server named, one after the other, or one picked from a list. One
+/// server is answered with that server, several with a list.
 pub async fn start(
     ui: &Ui,
     client: &Client,
-    server: Option<String>,
+    names: &[String],
     accept_eula: bool,
     no_wait: bool,
 ) -> Result<Done> {
@@ -161,42 +168,113 @@ pub async fn start(
     if servers.is_empty() {
         bail!(NO_SERVERS);
     }
-    let server = match server {
-        Some(query) => pick(servers, &query)?,
-        None => {
-            let stopped: Vec<Server> = servers
-                .into_iter()
-                .filter(|server| !is_up(server.power_state))
-                .collect();
-            if stopped.is_empty() {
-                ui.outro("Every server is already running.");
-                return Ok(Done::ok(&None::<Server>));
-            }
-            choose(ui, "Which server do you want to start?", stopped, "start")?
+    let chosen = if names.is_empty() {
+        let stopped: Vec<Server> = servers
+            .into_iter()
+            .filter(|server| !is_up(server.power_state))
+            .collect();
+        if stopped.is_empty() {
+            ui.outro("Every server is already running.");
+            return Ok(Done::ok(&None::<Server>));
         }
+        vec![choose(
+            ui,
+            "Which server do you want to start?",
+            stopped,
+            "start",
+        )?]
+    } else {
+        picks(&servers, names)?
+    };
+    let last = chosen.len() - 1;
+    let mut eula = Eula {
+        flag: accept_eula,
+        accepted: false,
+    };
+    let mut now = Vec::new();
+    let mut failed = false;
+    for (index, server) in chosen.into_iter().enumerate() {
+        let started = start_one(ui, client, server, &mut eula, no_wait).await?;
+        failed |= !started.ok;
+        // The last server's next step ends the frame; the others' are said on the way.
+        match started.next {
+            Some(next) if index == last || started.interrupted => {
+                ui.outro(next)
+            }
+            Some(next) => ui.say(Mark::Info, next),
+            None if index == last => ui.close(),
+            None => {}
+        }
+        now.push(started.server);
+        if started.interrupted {
+            break;
+        }
+    }
+    let done = if names.len() > 1 {
+        Done::ok(&now)
+    } else {
+        Done::ok(&now[0])
+    };
+    Ok(if failed {
+        Done { exit: 1, ..done }
+    } else {
+        done
+    })
+}
+
+/// The Minecraft EULA as one `copal start` goes: accepted with its flag, or once asked.
+struct Eula {
+    flag: bool,
+    accepted: bool,
+}
+
+/// What starting one server came to.
+struct Started {
+    /// As it is now.
+    server: Server,
+    /// What to say after it.
+    next: Option<String>,
+    ok: bool,
+    /// The person stopped waiting: the servers after it are not started.
+    interrupted: bool,
+}
+
+async fn start_one(
+    ui: &Ui,
+    client: &Client,
+    server: Server,
+    eula: &mut Eula,
+    no_wait: bool,
+) -> Result<Started> {
+    let name = super::safe(&server.name);
+    let ended = |server, next: String, ok| Started {
+        server,
+        next: Some(next),
+        ok,
+        interrupted: false,
     };
     if server.power_state == ServerPower::Stopping {
-        bail!(
-            "{} is still stopping. Start it once it has stopped",
-            super::safe(&server.name)
-        );
+        bail!("{name} is still stopping. Start it once it has stopped");
     }
-    let name = super::safe(&server.name);
     if server.power_state == ServerPower::Running {
-        ui.outro(format!("{name} is already running. {}", join_at(&server)));
-        return Ok(Done::ok(&server));
+        let next = format!("{name} is already running. {}", join_at(&server));
+        return Ok(ended(server, next, true));
     }
     let loading = format!("Loading {name}'s world");
     // One that is already starting is waited for like one this started.
     let spinner = if server.power_state == ServerPower::Starting {
         if no_wait {
-            ui.outro(format!("{name} is already starting."));
-            return Ok(Done::ok(&server));
+            return Ok(ended(
+                server,
+                format!("{name} is already starting."),
+                true,
+            ));
         }
         ui.spinner(&loading)
     } else {
-        if !server.eula_accepted {
-            accept(ui, client, accept_eula).await?;
+        if !server.eula_accepted && !eula.accepted {
+            accept(ui, client, eula.flag).await?;
+            eula.accepted = true;
         }
         let spinner = ui.spinner(format!("Starting {name}"));
         if let Err(error) = power(client, &server, PowerAction::Start).await {
@@ -214,10 +292,14 @@ pub async fn start(
                     }
                 };
             spinner.done(format!("{name} is starting"));
-            if ui.terminal() {
-                ui.outro("Check on it with: copal status");
-            }
-            return Ok(Done::ok(&server));
+            return Ok(Started {
+                server,
+                next: ui
+                    .terminal()
+                    .then(|| "Check on it with: copal status".to_owned()),
+                ok: true,
+                interrupted: false,
+            });
         }
         spinner.message(&loading);
         spinner
@@ -227,11 +309,15 @@ pub async fn start(
         waited = wait_while(client, &server, |state| state == ServerPower::Starting) => waited,
         _ = tokio::signal::ctrl_c() => {
             spinner.clear();
-            ui.outro(format!(
-                "Stopped waiting. {name} is still starting. Check on it with: copal status"
-            ));
             let now = call::<GetServer>(client, &id(&server), &(), Empty).await;
-            return Ok(Done::ok(&now.unwrap_or(server)));
+            return Ok(Started {
+                server: now.unwrap_or(server),
+                next: Some(format!(
+                    "Stopped waiting. {name} is still starting. Check on it with: copal status"
+                )),
+                ok: true,
+                interrupted: true,
+            });
         }
     };
     let now = match waited {
@@ -244,24 +330,23 @@ pub async fn start(
     let next = match now.power_state {
         ServerPower::Running => {
             spinner.done(format!("{name} is running"));
-            ui.outro(join_at(&now));
-            return Ok(Done::ok(&now));
+            let next = join_at(&now);
+            return Ok(ended(now, next, true));
         }
         ServerPower::Crashed => {
             spinner.failed(format!("{name} crashed while starting"));
-            "See why in Amberite."
+            "See why in Amberite.".to_owned()
         }
         ServerPower::Killed => {
             spinner.failed(format!("{name} was ended before it was ready"));
-            "Start it again with: copal start"
+            format!("Start it again with: copal start {}", argument(&name))
         }
         _ => {
             spinner.failed(format!("{name} stopped before it was ready"));
-            "See why in Amberite."
+            "See why in Amberite.".to_owned()
         }
     };
-    ui.outro(next);
-    Ok(Done::failed(&now))
+    Ok(ended(now, next, false))
 }
 
 /// `Join at 192.168.1.5:25565 on this network, 203.0.113.4:25565 from the internet`.
@@ -304,11 +389,12 @@ async fn accept(ui: &Ui, client: &Client, flag: bool) -> Result<()> {
     Ok(())
 }
 
-/// `copal stop`.
+/// `copal stop`: each server named, every running one, or one picked from a list. One server
+/// named or picked is answered with that server as it is now, more with the ones it stopped.
 pub async fn stop(
     ui: &Ui,
     client: &Client,
-    server: Option<String>,
+    names: &[String],
     every: bool,
     kill: bool,
     yes: bool,
@@ -321,28 +407,35 @@ pub async fn stop(
             .filter(|server| is_up(server.power_state))
             .collect()
     };
-    // `--all` is answered with the servers it stopped, one server named or picked with that
-    // server as it is now.
+    let many = every || names.len() > 1;
     let answer = |stopped: &[Server], kept: &[Server]| {
-        if every {
+        if many {
             Done::ok(&stopped)
         } else {
             Done::ok(&stopped.first().or(kept.first()))
         }
     };
-    let chosen = match server {
-        Some(query) => {
-            let server = pick(servers, &query)?;
-            if !is_up(server.power_state) {
-                ui.outro(format!(
-                    "{} is already stopped.",
-                    super::safe(&server.name)
-                ));
-                return Ok(Done::ok(&server));
+    let chosen = match names {
+        [_, ..] => {
+            let (up, down): (Vec<Server>, Vec<Server>) =
+                picks(&servers, names)?
+                    .into_iter()
+                    .partition(|server| is_up(server.power_state));
+            let stopped = |server: &Server| {
+                format!("{} is already stopped.", super::safe(&server.name))
+            };
+            if up.is_empty() {
+                ui.outro(
+                    down.iter().map(stopped).collect::<Vec<_>>().join("\n"),
+                );
+                return Ok(answer(&[], &down));
             }
-            vec![server]
+            for server in &down {
+                ui.say(Mark::Info, stopped(server));
+            }
+            up
         }
-        None => {
+        [] => {
             let running = running(servers);
             if running.is_empty() {
                 ui.outro("No server is running.");
@@ -492,7 +585,8 @@ pub async fn stop(
                 "it",
                 format!("copal stop {}", argument(&super::safe(&server.name))),
             ),
-            _ => ("keep", "them", "copal stop --all".to_owned()),
+            _ if every => ("keep", "them", "copal stop --all".to_owned()),
+            _ => ("keep", "them", format!("copal stop {}", arguments(&joined))),
         };
         ui.outro(format!(
             "{} {keeps} running: someone joined. Stop {them} anyway with: {again} --yes",
@@ -526,10 +620,11 @@ pub async fn stop(
         );
     }
     if ui.terminal() {
+        let again = arguments(&stopped);
         ui.outro(if stopped.len() == 1 {
-            "Start it again with: copal start"
+            format!("Start it again with: copal start {again}")
         } else {
-            "Start them again with: copal start"
+            format!("Start them again with: copal start {again}")
         });
     }
     let done = answer(&stopped, &[]);
@@ -559,15 +654,15 @@ fn choose(
                     "{}  {}",
                     super::safe(&server.name),
                     ui::dim(format!(
-                        "{}, port {}{}",
+                        "{} · port {}{}",
                         runs(server),
                         server.net.game_port,
-                        match server.players.as_deref() {
-                            None => String::new(),
-                            Some([]) => ", nobody online".into(),
-                            Some(players) =>
-                                format!(", {} online", players.len()),
-                        }
+                        server.players.as_deref().map_or_else(
+                            String::new,
+                            |players| {
+                                format!(" · {} online", players.len())
+                            }
+                        )
                     ))
                 ),
                 String::new(),
@@ -607,19 +702,35 @@ pub async fn all(client: &Client) -> Result<Vec<Server>> {
     call::<ListServers>(client, &(), &(), Empty).await
 }
 
+/// The servers `queries` name, each once, in the order named.
+fn picks(servers: &[Server], queries: &[String]) -> Result<Vec<Server>> {
+    let mut picked: Vec<Server> = Vec::new();
+    for query in queries {
+        let server = pick(servers, query)?;
+        if !picked
+            .iter()
+            .any(|other| other.server_id == server.server_id)
+        {
+            picked.push(server);
+        }
+    }
+    Ok(picked)
+}
+
 /// The server `query` names: its name, its id, or the unique start of its id.
-fn pick(servers: Vec<Server>, query: &str) -> Result<Server> {
+fn pick(servers: &[Server], query: &str) -> Result<Server> {
     // An empty start of an id would name every server.
     if query.trim().is_empty() {
         bail!("the server name is empty. See copal list");
     }
     let query_lower = query.to_lowercase();
     let mut matches: Vec<Server> = servers
-        .into_iter()
+        .iter()
         .filter(|server| {
             server.server_id.starts_with(&query_lower)
                 || server.name.to_lowercase() == query_lower
         })
+        .cloned()
         .collect();
     match matches.len() {
         1 => Ok(matches.remove(0)),
@@ -694,6 +805,15 @@ fn argument(name: &str) -> String {
     }
 }
 
+/// Each server's name as the command line takes it: `Survival "My World"`.
+fn arguments(servers: &[Server]) -> String {
+    servers
+        .iter()
+        .map(|server| argument(&super::safe(&server.name)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// How long something took, to the second: `12s`, `2m 5s`.
 fn took(elapsed: Duration) -> String {
     let seconds = elapsed.as_secs_f64().round().max(1.0) as u64;
@@ -730,11 +850,19 @@ pub mod tests {
                 server("a1b2ffff-0000-4000-8000-000000000002", "Creative"),
             ]
         };
-        assert_eq!(pick(servers(), "a1b2c").unwrap().name, "Survival");
-        assert_eq!(pick(servers(), "creative").unwrap().name, "Creative");
-        assert!(pick(servers(), "a1b2").is_err(), "ambiguous");
-        assert!(pick(servers(), "nope").is_err());
-        assert!(pick(servers()[..1].to_vec(), " ").is_err(), "empty");
+        assert_eq!(pick(&servers(), "a1b2c").unwrap().name, "Survival");
+        assert_eq!(pick(&servers(), "creative").unwrap().name, "Creative");
+        assert!(pick(&servers(), "a1b2").is_err(), "ambiguous");
+        assert!(pick(&servers(), "nope").is_err());
+        assert!(pick(&servers()[..1], " ").is_err(), "empty");
+        // Named twice is one server, in the order named.
+        let names = ["creative", "survival", "a1b2c"].map(String::from);
+        let picked: Vec<String> = picks(&servers(), &names)
+            .unwrap()
+            .into_iter()
+            .map(|server| server.name)
+            .collect();
+        assert_eq!(picked, ["Creative", "Survival"]);
     }
 
     #[test]

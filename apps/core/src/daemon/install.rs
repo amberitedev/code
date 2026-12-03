@@ -108,14 +108,32 @@ impl InstallRecord {
 /// `copal setup`, which the installer runs once. `owner` names the account that may use the
 /// CLI; by default the one that ran setup (through `sudo`, the one that ran `sudo`). Run again
 /// on a Core that is set up, it changes nothing and points at `copal doctor`, which repairs.
+/// With `add_path`, `copal` is put on PATH.
 pub fn setup(
     ui: &Ui,
     owner: Option<&str>,
     allow_downgrade: bool,
+    add_path: bool,
 ) -> Result<Done> {
     ui.begin();
-    require_admin("copal setup")?;
     refuse_data_dir_override("setup")?;
+    if !is_admin() && elevates(ui) {
+        // Named, so the owner is this account whoever's rights the prompt is answered with.
+        let owner = match owner {
+            Some(owner) => owner.to_owned(),
+            None => accounts::current_id()?,
+        };
+        let mut args = vec!["setup".to_owned(), "--owner".to_owned(), owner];
+        if allow_downgrade {
+            args.push("--allow-downgrade".into());
+        }
+        if !add_path {
+            args.push("--no-modify-path".into());
+        }
+        let (exit, printed) = run_as_admin(ui, &args)?;
+        return Ok(relay(ui, &printed, exit));
+    }
+    require_admin("copal setup")?;
     let config = Config::load()?;
     let paths = Paths::new(&config.data_dir);
     // Whole only with its accounts too: Core says to run setup again when they are missing.
@@ -123,10 +141,7 @@ pub fn setup(
         && InstallRecord::load(&paths)?.is_some()
         && Accounts::find()?.is_some()
     {
-        ui.say(
-            Mark::Done,
-            "Amberite Core is already set up on this computer.",
-        );
+        ui.say(Mark::Done, "Already set up on this computer");
         if owner.is_some() {
             ui.say(
                 Mark::Warning,
@@ -151,6 +166,15 @@ pub fn setup(
         }
     };
     ui.say(Mark::Done, format!("Program: {}", exe.display()));
+    if add_path {
+        match path::add(&exe) {
+            Ok(done) => ui.say(Mark::Done, format!("PATH: {done}")),
+            Err(error) => ui.say(
+                Mark::Warning,
+                format!("PATH: copal was not added ({error:#})"),
+            ),
+        }
+    }
     // The program just set up runs, not a version an earlier Core updated to. It is at least
     // as new as that one (see `refuse_older_than_active`), unless the owner allowed the
     // downgrade.
@@ -209,28 +233,51 @@ pub fn setup(
         Err(error) => bail!("could not register the service: {error:#}"),
     }
     ui.outro(if cfg!(windows) {
-        "Amberite Core is set up. Next: copal pair"
+        "Set up. Next: copal pair"
     } else {
-        "Amberite Core is set up. Next, as yourself and without sudo: copal pair"
+        "Set up. Next, as yourself and without sudo: copal pair"
     });
     Ok(Done::ok(&serde_json::json!({ "set_up": true })))
+}
+
+/// What `copal uninstall` was asked to do.
+pub struct Removal {
+    pub remove_data: bool,
+    pub keep_data: bool,
+    pub yes: bool,
+    /// Take `copal` off PATH, as setup put it there.
+    pub path: bool,
 }
 
 /// `copal uninstall`. Refuses while a server runs, because its shim runs as an account this
 /// removes. The data folder (worlds, backups, everything) stays unless `remove_data`; in a
 /// terminal, with neither flag, the person is asked.
-pub fn uninstall(
-    ui: &Ui,
-    remove_data: bool,
-    keep_data: bool,
-    yes: bool,
-) -> Result<Done> {
+pub fn uninstall(ui: &Ui, removal: Removal) -> Result<Done> {
     ui.begin();
-    require_admin("copal uninstall")?;
     refuse_data_dir_override("uninstall")?;
-    let config = Config::load()?;
+    let admin = is_admin();
+    if !admin && !elevates(ui) {
+        require_admin("copal uninstall")?;
+    }
+    let Removal {
+        remove_data,
+        keep_data,
+        yes,
+        path,
+    } = removal;
+    // Only an admin may read the settings and the record. Before that, what is shown is what
+    // they are unless changed.
+    let config = if admin {
+        Config::load()?
+    } else {
+        Config::load().unwrap_or_else(|_| Config::unread())
+    };
     let paths = Paths::new(&config.data_dir);
-    let record = InstallRecord::load(&paths)?;
+    let record = if admin {
+        InstallRecord::load(&paths)?
+    } else {
+        None
+    };
     let folder = paths.root().display().to_string();
 
     let remove_data = if remove_data || keep_data || yes || !ui.terminal() {
@@ -262,11 +309,24 @@ pub fn uninstall(
         "Remove Amberite Core from this computer?"
     };
     if !yes && ui.terminal() {
-        ui.say(Mark::Warning, removes(remove_data, port, &folder));
+        ui.say(Mark::Warning, removes(remove_data, port, &folder, path));
     }
     if !yes && !ui.confirm(question, "--yes")? {
-        ui.outro("Nothing was changed.");
+        ui.outro("Nothing changed.");
         return Ok(Done::ok(&serde_json::json!({ "uninstalled": false })));
+    }
+    if !admin {
+        let data = if remove_data {
+            "--remove-data"
+        } else {
+            "--keep-data"
+        };
+        let mut args = ["uninstall", "--yes", data].map(String::from).to_vec();
+        if !path {
+            args.push("--no-modify-path".into());
+        }
+        let (exit, printed) = run_as_admin(ui, &args)?;
+        return Ok(relay(ui, &printed, exit));
     }
 
     let spinner = ui.spinner("Stopping Amberite Core");
@@ -294,6 +354,16 @@ pub fn uninstall(
         );
     }
     let program = program_path();
+    if path {
+        match path::remove(&program) {
+            Ok(Some(done)) => ui.say(Mark::Done, format!("PATH: {done}")),
+            Ok(None) => {}
+            Err(error) => ui.say(
+                Mark::Warning,
+                format!("PATH: copal was not removed ({error:#})"),
+            ),
+        }
+    }
     if let Some(dir) = program.parent()
         && dir.exists()
     {
@@ -345,7 +415,7 @@ pub fn uninstall(
             ),
         );
     }
-    ui.outro("Amberite Core is uninstalled.");
+    ui.outro("Uninstalled");
     Ok(Done::ok(&serde_json::json!({
         "uninstalled": true,
         "data_removed": remove_data,
@@ -354,8 +424,9 @@ pub fn uninstall(
 
 /// What uninstalling removes, and what it keeps, to read before saying yes. Only deleting the
 /// data folder takes this Core off its Amberite account: the folder holds the key that does.
-fn removes(remove_data: bool, port: u16, folder: &str) -> String {
+fn removes(remove_data: bool, port: u16, folder: &str, path: bool) -> String {
     let program = program_path();
+    let on_path = path::shown(&program);
     let program = program.parent().unwrap_or(&program);
     let mut lines = vec![
         "This removes:".to_owned(),
@@ -368,6 +439,9 @@ fn removes(remove_data: bool, port: u16, folder: &str) -> String {
         format!("  Users on this computer: {CORE}, {SERVERS}"),
         format!("  Program: {}", program.display()),
     ];
+    if path {
+        lines.push(format!("  PATH: {on_path}"));
+    }
     #[cfg(unix)]
     lines.push(format!("  sudoers: {SUDOERS} and its helper {HELPER}"));
     if remove_data {
@@ -478,6 +552,78 @@ pub fn is_admin() -> bool {
 const ADMIN_TERMINAL: &str =
     "In a terminal opened with \"Run as administrator\"";
 
+/// A step whose command asks for admin rights by itself where it can: on Windows, from a
+/// terminal, it shows the UAC prompt. Elsewhere as [`as_admin`].
+pub fn admin_step(step: &str, command: &str) -> String {
+    if cfg!(windows) {
+        format!("{step}: {command}")
+    } else {
+        as_admin(step, command)
+    }
+}
+
+/// On Windows, from a terminal, a command that needs admin rights asks for them with the UAC
+/// prompt, once every question is answered, and runs again as admin.
+pub fn elevates(ui: &Ui) -> bool {
+    cfg!(windows) && ui.terminal()
+}
+
+/// Run this program again as admin with `args`, through the UAC prompt, and wait for it. It
+/// prints to a file, plain or with `--json` as `args` say, which is returned with its exit
+/// code. Windows only: see [`elevates`].
+pub fn run_as_admin(ui: &Ui, args: &[String]) -> Result<(u8, String)> {
+    #[cfg(windows)]
+    {
+        let output = tempfile::Builder::new()
+            .prefix("copal-")
+            .suffix(".txt")
+            .tempfile()?
+            .into_temp_path();
+        let mut line =
+            vec!["--elevated-output".to_owned(), output.display().to_string()];
+        line.extend(args.iter().cloned());
+        let spinner = ui.spinner("Running as admin");
+        let ran = super::win::run_elevated(
+            &std::env::current_exe()?,
+            &super::win::command_line(&line),
+        );
+        spinner.clear();
+        let Some(code) = ran.wrap_err("could not run as admin")? else {
+            bail!("Admin rights were declined. Nothing changed.");
+        };
+        let printed = std::fs::read_to_string(&output).unwrap_or_default();
+        Ok((u8::try_from(code).unwrap_or(1), printed))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (ui, args);
+        bail!("only Windows asks for admin rights; run it with sudo")
+    }
+}
+
+/// Show what a command run as admin printed, in the frame this one has open: its lines, the
+/// last one where this command's own last line goes.
+pub fn relay(ui: &Ui, printed: &str, exit: u8) -> Done {
+    let lines: Vec<&str> = printed
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    match lines.split_last() {
+        Some((last, rest)) => {
+            if !rest.is_empty() {
+                ui.say(Mark::Done, rest.join("\n"));
+            }
+            if exit == 0 {
+                ui.outro(last);
+            } else {
+                ui.abort(last.strip_prefix("Error: ").unwrap_or(last), None);
+            }
+        }
+        None => ui.close(),
+    }
+    Done { json: None, exit }
+}
+
 /// A step that takes an admin, the command last so it can be copied: `Set it up with: sudo
 /// copal setup`, or on Windows the same step led by where to run it. `step` is the words
 /// before the command, such as `Set it up with`.
@@ -495,11 +641,16 @@ pub fn as_admin(step: &str, command: &str) -> String {
 }
 
 /// Refuse without admin rights, saying how to run `command` with them.
-fn require_admin(command: &str) -> Result<()> {
+pub fn require_admin(command: &str) -> Result<()> {
     if !is_admin() {
+        let next = if cfg!(windows) {
+            as_admin("Run it again with", command)
+        } else {
+            format!("Run it with sudo: sudo {command}")
+        };
         return Err(crate::cli::client::Stuck {
             what: "This needs an admin.".into(),
-            next: as_admin("Run it again with", command),
+            next,
         }
         .into());
     }
@@ -577,20 +728,169 @@ fn install_sudoers() -> Result<()> {
     Ok(())
 }
 
+/// `copal` on PATH: the program's folder on the system PATH on Windows, a link in
+/// /usr/local/bin on Linux and macOS. Each says what it did, ready to print.
+mod path {
+    use std::path::Path;
+
+    use color_eyre::eyre::Result;
+
+    #[cfg(windows)]
+    const ENVIRONMENT: &str =
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+    #[cfg(unix)]
+    const LINK: &str = "/usr/local/bin/copal";
+
+    /// What uninstall takes off PATH for `program`, to list before it does.
+    pub fn shown(program: &Path) -> String {
+        if cfg!(windows) {
+            program.parent().unwrap_or(program).display().to_string()
+        } else {
+            "/usr/local/bin/copal".to_owned()
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn add(program: &Path) -> Result<String> {
+        use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+
+        use crate::daemon::win;
+
+        let dir = shown(program);
+        let path =
+            win::registry_string(HKEY_LOCAL_MACHINE, ENVIRONMENT, "Path")?;
+        let Some(path) = with_dir(&path, &dir) else {
+            return Ok(format!("already has {dir}"));
+        };
+        win::set_registry_expand_string(
+            HKEY_LOCAL_MACHINE,
+            ENVIRONMENT,
+            "Path",
+            &path,
+        )?;
+        win::environment_changed();
+        Ok(format!("added {dir}"))
+    }
+
+    #[cfg(windows)]
+    pub fn remove(program: &Path) -> Result<Option<String>> {
+        use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+
+        use crate::daemon::win;
+
+        let dir = shown(program);
+        let path =
+            win::registry_string(HKEY_LOCAL_MACHINE, ENVIRONMENT, "Path")?;
+        let Some(path) = without_dir(&path, &dir) else {
+            return Ok(None);
+        };
+        win::set_registry_expand_string(
+            HKEY_LOCAL_MACHINE,
+            ENVIRONMENT,
+            "Path",
+            &path,
+        )?;
+        win::environment_changed();
+        Ok(Some(format!("removed {dir}")))
+    }
+
+    #[cfg(unix)]
+    pub fn add(program: &Path) -> Result<String> {
+        match std::fs::read_link(LINK) {
+            Ok(target) if target == program => {
+                return Ok(format!("already has {LINK}"));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            // Someone else's file or link, which is not this one's to replace.
+            _ => return Ok(format!("kept {LINK}, which is another program")),
+        }
+        std::fs::create_dir_all("/usr/local/bin")?;
+        std::os::unix::fs::symlink(program, LINK)?;
+        Ok(format!("added {LINK}"))
+    }
+
+    #[cfg(unix)]
+    pub fn remove(program: &Path) -> Result<Option<String>> {
+        match std::fs::read_link(LINK) {
+            Ok(target) if target == program => {
+                std::fs::remove_file(LINK)?;
+                Ok(Some(format!("removed {LINK}")))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// `path` with `dir` added at its end, or `None` when it already has it.
+    #[cfg(any(windows, test))]
+    pub fn with_dir(path: &str, dir: &str) -> Option<String> {
+        if path.split(';').any(|entry| same(entry, dir)) {
+            return None;
+        }
+        let path = path.trim_end_matches(';');
+        Some(if path.is_empty() {
+            dir.to_owned()
+        } else {
+            format!("{path};{dir}")
+        })
+    }
+
+    /// `path` without `dir`, or `None` when it does not have it.
+    #[cfg(any(windows, test))]
+    pub fn without_dir(path: &str, dir: &str) -> Option<String> {
+        let kept: Vec<&str> =
+            path.split(';').filter(|entry| !same(entry, dir)).collect();
+        (kept.len() < path.split(';').count()).then(|| kept.join(";"))
+    }
+
+    /// Windows paths ignore case and a trailing backslash.
+    #[cfg(any(windows, test))]
+    fn same(entry: &str, dir: &str) -> bool {
+        entry
+            .trim()
+            .trim_end_matches('\\')
+            .eq_ignore_ascii_case(dir.trim_end_matches('\\'))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::update::versions::{self, State};
 
     #[test]
+    fn path_gets_the_program_folder_once_and_loses_only_it() {
+        let dir = r"C:\Program Files\Copal";
+        assert_eq!(
+            path::with_dir(r"C:\Windows;C:\Tools;", dir).as_deref(),
+            Some(r"C:\Windows;C:\Tools;C:\Program Files\Copal")
+        );
+        assert_eq!(path::with_dir("", dir).as_deref(), Some(dir));
+        assert_eq!(
+            path::with_dir(r"C:\Windows;c:\program files\copal\", dir),
+            None
+        );
+        assert_eq!(
+            path::without_dir(
+                r"C:\Windows;C:\Program Files\Copal;C:\Tools",
+                dir
+            )
+            .as_deref(),
+            Some(r"C:\Windows;C:\Tools")
+        );
+        assert_eq!(path::without_dir(r"C:\Windows", dir), None);
+    }
+
+    #[test]
     fn uninstall_says_the_account_keeps_the_core_unless_the_data_goes() {
-        let kept = removes(false, 16662, "data");
+        let kept = removes(false, 16662, "data", true);
         assert!(kept.contains("TCP and UDP 16662"), "{kept}");
         assert!(!kept.contains("Data folder:"), "{kept}");
         assert!(
             kept.ends_with("until you remove it there or set it up again.")
         );
-        let deleted = removes(true, 16662, "data");
+        assert!(kept.contains("  PATH: "), "{kept}");
+        assert!(!removes(false, 16662, "data", false).contains("PATH"));
+        let deleted = removes(true, 16662, "data", true);
         assert!(
             deleted.contains(
                 "Data folder: data, with every server, world and backup"

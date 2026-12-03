@@ -382,12 +382,13 @@ async fn java(state: &CoreState) -> Result<DoctorCheck, ApiError> {
     Ok(java_installed(
         installed
             .into_iter()
-            .map(|(major, java)| (major, java.version))
+            .map(|(major, java)| (major, java.version, java.path))
             .collect(),
     ))
 }
 
-fn java_installed(installed: Vec<(u32, String)>) -> DoctorCheck {
+/// Each Java's major version, full version and path.
+fn java_installed(installed: Vec<(u32, String, String)>) -> DoctorCheck {
     if installed.is_empty() {
         return check(
             "java",
@@ -399,7 +400,7 @@ fn java_installed(installed: Vec<(u32, String)>) -> DoctorCheck {
     }
     let majors: Vec<String> = installed
         .iter()
-        .map(|(major, _)| major.to_string())
+        .map(|(major, ..)| major.to_string())
         .collect();
     check(
         "java",
@@ -407,8 +408,14 @@ fn java_installed(installed: Vec<(u32, String)>) -> DoctorCheck {
         format!("Java {} installed", majors.join(", ")),
         installed
             .into_iter()
-            .filter(|(major, version)| *version != major.to_string())
-            .map(|(major, version)| detail(format!("Java {major}"), version))
+            .map(|(major, version, path)| {
+                let value = if version == major.to_string() {
+                    path
+                } else {
+                    format!("{version} at {path}")
+                };
+                detail(format!("Java {major}"), value)
+            })
             .collect(),
         vec![],
     )

@@ -17,14 +17,26 @@ mod util;
 
 use std::process::ExitCode;
 
-use clap::{Parser, error::ErrorKind};
+use clap::{CommandFactory, FromArgMatches, error::ErrorKind};
 
 use cli::{Cli, Command};
 
 fn main() -> ExitCode {
-    // Read before parsing, so a command line clap refuses still answers in JSON.
+    // Read before parsing, so a command line clap refuses still answers in JSON, and its
+    // help has no colour.
     let json = std::env::args_os().any(|arg| arg == "--json");
-    let cli = match Cli::try_parse() {
+    let no_color = cli::ui::without_color(
+        std::env::args_os().any(|arg| arg == "--no-color"),
+    );
+    let mut command = Cli::command();
+    if no_color {
+        cli::ui::no_color();
+        command = command.color(clap::ColorChoice::Never);
+    }
+    let parsed = command
+        .try_get_matches_from_mut(std::env::args_os())
+        .and_then(|mut matches| Cli::from_arg_matches_mut(&mut matches));
+    let cli = match parsed {
         Ok(cli) => cli,
         Err(error)
             if json
@@ -45,6 +57,13 @@ fn main() -> ExitCode {
         Err(error) => error.exit(),
     };
     let _ = color_eyre::install();
+    #[cfg(windows)]
+    if let Some(path) = &cli.elevated_output
+        && let Err(error) = daemon::win::redirect_output(path)
+    {
+        eprintln!("Error: could not write to {}: {error}", path.display());
+        return ExitCode::FAILURE;
+    }
     match run(cli) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
@@ -61,7 +80,7 @@ fn main() -> ExitCode {
 }
 
 /// Run a command, and return its exit code once it printed how it ended.
-fn run(Cli { json, command }: Cli) -> color_eyre::Result<u8> {
+fn run(Cli { json, command, .. }: Cli) -> color_eyre::Result<u8> {
     let small_runtime = || {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -71,20 +90,33 @@ fn run(Cli { json, command }: Cli) -> color_eyre::Result<u8> {
         Some(Command::Setup {
             owner,
             allow_downgrade,
+            no_modify_path,
         }) => {
             let ui = cli::ui::Ui::new(json);
-            let done =
-                daemon::install::setup(&ui, owner.as_deref(), allow_downgrade);
+            let done = daemon::install::setup(
+                &ui,
+                owner.as_deref(),
+                allow_downgrade,
+                !no_modify_path,
+            );
             Ok(cli::finish(&ui, json, done))
         }
         Some(Command::Uninstall {
             remove_data,
             keep_data,
             yes,
+            no_modify_path,
         }) => {
             let ui = cli::ui::Ui::new(json);
-            let done =
-                daemon::install::uninstall(&ui, remove_data, keep_data, yes);
+            let done = daemon::install::uninstall(
+                &ui,
+                daemon::install::Removal {
+                    remove_data,
+                    keep_data,
+                    yes,
+                    path: !no_modify_path,
+                },
+            );
             Ok(cli::finish(&ui, json, done))
         }
         Some(Command::Run { service }) => daemon::run(service).map(|()| 0),

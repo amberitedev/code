@@ -1,4 +1,5 @@
-//! `copal` typed alone: where this Core is on the way to being used, and the one next step.
+//! `copal` typed alone: the commands. With `--json`, where this Core is on the way to being
+//! used, and the one next step, for scripts.
 
 use color_eyre::eyre::Result;
 use contracts::{
@@ -7,14 +8,8 @@ use contracts::{
 };
 use serde::Serialize;
 
-use super::{
-    Client, Done,
-    call::call,
-    client, servers,
-    status::paired_with,
-    ui::{Mark, Ui},
-};
-use crate::daemon::{install, service};
+use super::{Client, Done, call::call, ui::Ui};
+use crate::daemon::service;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,113 +31,48 @@ struct Home {
     next: &'static str,
 }
 
-/// What `copal` alone shows: lines that are fine, the line that is not, and what to run next.
-struct Found {
-    place: Place,
-    paired: Option<bool>,
-    version: Option<String>,
-    fine: Vec<String>,
-    wrong: Option<String>,
-    next: &'static str,
-}
-
 pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
-    // The commands first, so the last thing on the screen is where this Core is and the next
-    // step.
-    ui.help(<super::Cli as clap::CommandFactory>::command().render_help());
-    ui.begin();
-    let found = look(client).await;
-    if !found.fine.is_empty() {
-        ui.say(Mark::Done, found.fine.join("\n"));
+    if !ui.json() {
+        ui.help(<super::Cli as clap::CommandFactory>::command().render_help());
+        return Ok(Done::printed());
     }
-    if let Some(wrong) = &found.wrong {
-        let mark = match found.place {
-            Place::NotPaired => Mark::Warning,
-            _ => Mark::Problem,
-        };
-        ui.say(mark, wrong);
-    }
-    let next = match found.next {
-        "copal setup" => install::as_admin("Set it up with", found.next),
-        next => format!("Next: {next}"),
-    };
-    ui.outro(next);
-    Ok(Done::ok(&Home {
-        state: found.place,
-        version: found.version,
-        paired: found.paired,
-        next: found.next,
-    }))
+    Ok(Done::ok(&look(client).await))
 }
 
-async fn look(client: &Client) -> Found {
+async fn look(client: &Client) -> Home {
     let Ok(health) = call::<CheckHealth>(client, &(), &(), Empty).await else {
-        let (place, wrong, next) = match service::state() {
-            service::State::NotRegistered => {
-                (Place::NotSetUp, client::NOT_SET_UP, "copal setup")
-            }
-            service::State::Stopped => {
-                (Place::NotRunning, client::NOT_RUNNING, "copal doctor")
-            }
-            service::State::Running => {
-                (Place::NotRunning, client::NOT_ANSWERING, "copal doctor")
+        let (state, next) = match service::state() {
+            service::State::NotRegistered => (Place::NotSetUp, "copal setup"),
+            service::State::Stopped | service::State::Running => {
+                (Place::NotRunning, "copal doctor")
             }
         };
-        return Found {
-            place,
-            paired: None,
+        return Home {
+            state,
             version: None,
-            fine: Vec::new(),
-            wrong: Some(wrong.into()),
+            paired: None,
             next,
         };
     };
-    let mut fine = vec![format!("Amberite Core {} is running", health.version)];
     let version = Some(health.version);
     match call::<GetPairing>(client, &(), &(), Empty).await {
-        Ok(pairing) if pairing.paired => {
-            fine.push(paired_with(&pairing));
-            let (wrong, next) = match servers::all(client).await {
-                Ok(servers) if servers.is_empty() => {
-                    fine.push(servers::NO_SERVERS.into());
-                    (None, "copal status")
-                }
-                Ok(servers) => {
-                    fine.push(servers::count(&servers));
-                    (None, "copal status")
-                }
-                Err(_) => (
-                    Some("It does not answer as it should.".to_owned()),
-                    "copal doctor",
-                ),
-            };
-            Found {
-                place: Place::Running,
-                paired: Some(true),
-                version,
-                fine,
-                wrong,
-                next,
-            }
-        }
-        Ok(pairing) => Found {
-            place: Place::NotPaired,
-            paired: Some(false),
+        Ok(pairing) if pairing.paired => Home {
+            state: Place::Running,
             version,
-            fine,
-            wrong: Some(format!(
-                "{} yet, so Amberite cannot use it.",
-                paired_with(&pairing)
-            )),
+            paired: Some(true),
+            next: "copal status",
+        },
+        Ok(_) => Home {
+            state: Place::NotPaired,
+            version,
+            paired: Some(false),
             next: "copal pair",
         },
         // It runs: health said so. What it would not say is whether it is paired.
-        Err(_) => Found {
-            place: Place::Running,
-            paired: None,
+        Err(_) => Home {
+            state: Place::Running,
             version,
-            fine,
-            wrong: Some("It does not answer as it should.".into()),
+            paired: None,
             next: "copal doctor",
         },
     }
