@@ -115,9 +115,11 @@ pub fn groups(
     let header = ["NAME", "LOADER", "PLAYERS", "MEMORY", "JOIN AT"];
     let cells: Vec<Vec<String>> =
         rows.iter().map(|(_, cells)| cells.clone()).collect();
+    // Column titles name what the online rows show, so they come with them.
+    let titled = columns && present.first() == Some(&Group::Online);
     let mut lines =
-        draw::columns(columns.then_some(&header[..]), &cells).into_iter();
-    let header = columns.then(|| lines.next()).flatten();
+        draw::columns(titled.then_some(&header[..]), &cells).into_iter();
+    let header = titled.then(|| lines.next()).flatten();
     let mut blocks = Vec::new();
     for (index, &group) in present.iter().enumerate() {
         let mut block = vec![draw::strong(group.title(), draw::WHITE)];
@@ -156,7 +158,7 @@ fn row(
                 );
             }
         }
-        Group::Problems => cells.push(draw::ink(problem(server), draw::BAD)),
+        Group::Problems => cells.push(problem(server)),
         Group::Offline => cells.push(draw::ink(
             match server.power_state {
                 ServerPower::Killed => "Ended without saving",
@@ -195,7 +197,9 @@ fn gb(mb: u64) -> String {
 fn problem(server: &Server) -> String {
     let name = argument(&super::safe(&server.name));
     format!(
-        "Crashed. See why: copal logs {name} -p. Start it again: copal start {name}"
+        "{}  {}",
+        draw::ink("Crashed", draw::BAD),
+        draw::hint("Start it again:", &format!("copal start {name}"))
     )
 }
 

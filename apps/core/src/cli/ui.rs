@@ -364,10 +364,13 @@ impl Spinner<'_> {
 /// What is folded over goes a little further in than its line began, so a list still reads as
 /// one.
 fn wrapped(text: impl Display) -> String {
+    fold_all(&commands(&text.to_string(), false))
+}
+
+fn fold_all(text: &str) -> String {
     // The frame's bar and its gap, and a column to spare.
     let width = usize::from(console::Term::stderr().size().1).saturating_sub(4);
-    commands(&text.to_string())
-        .lines()
+    text.lines()
         .map(|line| fold(line, width.max(20)))
         .collect::<Vec<_>>()
         .join("\n")
@@ -383,7 +386,11 @@ pub fn folded(line: &str) -> String {
 /// The last line of a frame, folded so what runs over stays under its first word. Nothing
 /// draws the frame's bar there.
 fn under_the_corner(text: impl Display) -> String {
-    wrapped(text).replace('\n', "\n   ")
+    let text = text.to_string();
+    // A next step's words are grey, so the command in it is what the eye lands on. Text that
+    // brings its own colours keeps them.
+    let quiet = !text.contains('\u{1b}') && console::colors_enabled_stderr();
+    fold_all(&commands(&text, quiet)).replace('\n', "\n   ")
 }
 
 /// A frame of one line: `text` after `symbol`, with no rail to end.
@@ -428,28 +435,49 @@ pub fn sentence(text: &str) -> String {
 /// a screen. A step is worded `... with: <command>`, so what follows `with: ` is one, whatever
 /// program it runs; elsewhere it is `copal` with its subcommand and flags. Each word is
 /// coloured by itself, so a command that is folded over two lines colours nothing between.
-fn commands(text: &str) -> String {
-    const NAMES: [&str; 12] = [
+/// `quiet` greys every other word.
+fn commands(text: &str, quiet: bool) -> String {
+    const NAMES: [&str; 17] = [
         "status",
-        "doctor",
-        "pair",
-        "unpair",
         "list",
         "start",
         "stop",
+        "restart",
+        "address",
+        "login",
+        "logout",
+        "network",
+        "doctor",
         "storage",
+        "sharing",
         "logs",
         "update",
         "uninstall",
         "setup",
+        "version",
     ];
     // The comma between two commands belongs to neither.
     let coloured = |command: &str| -> String {
         command
             .split(' ')
             .map(|word| match word.strip_suffix(',') {
-                Some(word) => format!("{},", paint(word, Tone::Accent)),
-                None => paint(word, Tone::Accent),
+                Some(word) => format!("{},", paint(word, Tone::Command)),
+                None => paint(word, Tone::Command),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let rest = |text: &str| -> String {
+        if !quiet {
+            return text.to_owned();
+        }
+        text.split(' ')
+            .map(|word| {
+                if word.is_empty() {
+                    String::new()
+                } else {
+                    paint(word, Tone::Grey)
+                }
             })
             .collect::<Vec<_>>()
             .join(" ")
@@ -460,11 +488,17 @@ fn commands(text: &str) -> String {
     let line = |line: &str| -> String {
         if let Some((before, after)) = line.split_once("with: ") {
             // Up to what is said about the command, such as that it needs an admin.
-            let (command, rest) = match after.split_once(" (") {
-                Some((command, rest)) => (command, format!(" ({rest}")),
+            let (command, after) = match after.split_once(" (") {
+                Some((command, after)) => (command, format!(" ({after}")),
                 None => (after, String::new()),
             };
-            return format!("{before}with: {}{rest}", coloured(command));
+            return format!(
+                "{}{} {}{}",
+                rest(before),
+                rest("with:"),
+                coloured(command),
+                rest(&after)
+            );
         }
         let mut words: Vec<String> =
             line.split(' ').map(str::to_owned).collect();
@@ -476,6 +510,7 @@ fn commands(text: &str) -> String {
                         || next.starts_with("--")
                 });
             if !named {
+                words[index] = rest(&words[index]);
                 index += 1;
                 continue;
             }
@@ -572,6 +607,8 @@ pub fn red(text: impl Display) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
     Accent,
+    /// A command to type: one step below white.
+    Command,
     Grey,
     Faint,
 }
@@ -582,6 +619,7 @@ impl Tone {
     fn style(self) -> Style {
         let (exact, near) = match self {
             Self::Accent => ((255, 100, 26), 202),
+            Self::Command => ((208, 208, 208), 252),
             Self::Grey => ((150, 150, 150), 246),
             Self::Faint => ((70, 70, 70), 238),
         };

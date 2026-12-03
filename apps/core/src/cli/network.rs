@@ -239,10 +239,29 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
     }
 
     if ui.terminal() {
+        // Every edge has one shape: a line ending in an arrow, through the router where the
+        // route passes it, all as long as the longest so the states line up.
+        let edge = |cells: usize| {
+            draw::ink(
+                ui::glyph(
+                    &format!("{}▶", "─".repeat(cells - 1)),
+                    &format!("{}>", "-".repeat(cells - 1)),
+                ),
+                draw::HINT,
+            )
+        };
+        let through = |via: &str| {
+            format!("{} {} {}", edge(3), draw::ink(via, draw::VALUE), edge(3))
+        };
+        let width = routes
+            .iter()
+            .filter_map(|route| route.via.as_deref())
+            .map(|via| console::measure_text_width(&through(via)))
+            .max()
+            .unwrap_or(3);
         let rows: Vec<Vec<String>> = routes
             .iter()
             .map(|route| {
-                let arrow = draw::ink(ui::glyph("──▶", "->"), draw::HINT);
                 let open = if route.from == "Amberite" {
                     "connected"
                 } else {
@@ -250,17 +269,7 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
                 };
                 vec![
                     draw::ink(route.from, draw::VALUE),
-                    arrow.clone(),
-                    route
-                        .via
-                        .as_deref()
-                        .map(|via| draw::ink(via, draw::VALUE))
-                        .unwrap_or_default(),
-                    if route.via.is_some() {
-                        arrow
-                    } else {
-                        draw::ink(ui::glyph("───", "--"), draw::HINT)
-                    },
+                    route.via.as_deref().map_or_else(|| edge(width), through),
                     draw::ink(&route.to, draw::VALUE),
                     route.state.drawn(open),
                 ]

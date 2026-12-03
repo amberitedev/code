@@ -251,7 +251,8 @@ pub fn pad(text: &str, width: usize) -> String {
 }
 
 /// Rows of cells lined up in columns, two spaces apart. A header row, when given, is drawn
-/// in the label grey. The last column is not padded.
+/// in the label grey. Each row's last cell is not padded and may be wider than its column, so
+/// a short row can end in a sentence.
 pub fn columns(header: Option<&[&str]>, rows: &[Vec<String>]) -> Vec<String> {
     let header: Option<Vec<String>> = header
         .map(|header| header.iter().map(|cell| ink(cell, LABEL)).collect());
@@ -259,7 +260,9 @@ pub fn columns(header: Option<&[&str]>, rows: &[Vec<String>]) -> Vec<String> {
     let count = all.iter().map(|row| row.len()).max().unwrap_or(0);
     let widths: Vec<usize> = (0..count)
         .map(|column| {
+            // A row's last cell runs on past the columns, so it widens none of them.
             all.iter()
+                .filter(|row| column + 1 < row.len())
                 .filter_map(|row| row.get(column))
                 .map(|cell| console::measure_text_width(cell))
                 .max()
@@ -405,5 +408,13 @@ mod tests {
         assert_eq!(lines[0], "NAME      N   END");
         assert_eq!(lines[1], "Survival  3   last");
         assert_eq!(lines[2], "Lobby     12  x");
+        // A short row's last cell runs past the columns without widening them.
+        let rows = vec![
+            vec!["Survival".into(), "3".into(), "last".into()],
+            vec!["Pixelmon".into(), "Crashed, out of memory".into()],
+        ];
+        let lines = columns(None, &rows);
+        assert_eq!(lines[0], "Survival  3  last");
+        assert_eq!(lines[1], "Pixelmon  Crashed, out of memory");
     }
 }

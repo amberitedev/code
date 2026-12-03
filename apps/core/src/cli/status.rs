@@ -164,7 +164,7 @@ fn memory_row(machine: &Machine) -> Option<Vec<String>> {
         draw::ink("Memory", draw::LABEL),
         draw::meter(0.0, allocated as f64, total as f64, draw::OK, METER),
         [
-            draw::figure(gb(allocated), "allocated"),
+            draw::figure(format!("{} GB", gb(allocated)), "allocated"),
             draw::figure(format!("{} GB", gb(free)), "free"),
         ]
         .join("  "),
@@ -235,11 +235,7 @@ fn network_row(
             .as_ref()
             .map(|report| reach("Sharing", Some(report.state))),
     );
-    Some(vec![
-        draw::ink("Network", draw::LABEL),
-        String::new(),
-        marks.join("  "),
-    ])
+    Some(vec![draw::ink("Network", draw::LABEL), marks.join("   ")])
 }
 
 fn reach(what: &str, state: Option<Reach>) -> String {
