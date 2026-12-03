@@ -810,7 +810,7 @@ async function main(): Promise<void> {
 			ms: { total: Math.round(performance.now() - begun) },
 		})
 		await printStatus(paths)
-		if (input.openTabs && !input.noApps) openTabs(runtime.apps)
+		if (input.openTabs) openTabs(runtime)
 	}
 	/** The first start is done: readiness is asked of what runs now, and others may change it. */
 	const startDone = () => {
@@ -853,7 +853,7 @@ async function main(): Promise<void> {
 				await Promise.all([...specsByLabel.keys()].filter(leftOut).map(stopProgram))
 				startDone()
 				await printStatus(paths)
-				if (input.openTabs && !input.noApps) openTabs(runtime.apps)
+				if (input.openTabs) openTabs(runtime)
 			}
 		}
 		await finished
@@ -912,10 +912,11 @@ export function parseInput(args: ReadonlyArray<string>): RunnerInput {
 	}
 }
 
-/** Opens each App's tab in the default browser. */
-function openTabs(apps: RuntimeFile['apps']): void {
-	for (const { tabUrl } of apps) {
-		if (!tabUrl) continue
+/** Opens the tab of each App that runs, with the frontend that serves it, in the default browser. */
+function openTabs(runtime: RuntimeFile): void {
+	if (runtime.programs['app-frontend'] !== 'running') return
+	for (const { index, tabUrl } of runtime.apps) {
+		if (!tabUrl || runtime.programs[`app:${index}`] !== 'running') continue
 		// Quoted for cmd: the `#local=` fragment holds `=` and percent escapes.
 		const [command, args] =
 			process.platform === 'win32'
