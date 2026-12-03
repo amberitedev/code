@@ -371,6 +371,13 @@ pub fn no_color() {
 
 /// `text` beginning with a capital, as a sentence shown to a person does.
 pub fn sentence(text: &str) -> String {
+    // A version (`v0.2.0 available`) keeps its lower-case `v`.
+    let mut version = text.chars().skip(1);
+    if text.starts_with('v')
+        && version.next().is_some_and(|c| c.is_ascii_digit())
+    {
+        return text.to_owned();
+    }
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
