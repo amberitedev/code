@@ -57,6 +57,7 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
                 draw::ink(super::safe(owner), draw::VALUE),
             ]);
         }
+        rows.extend(cpu_row(&machine));
         rows.extend(memory_row(&machine));
         rows.extend(disk.map(|disk| disk_row(disk, sharing.as_ref())));
         rows.extend(network_row(&pairing, &machine, &servers));
@@ -156,16 +157,41 @@ fn group_mark(group: servers::Group) -> Mark {
 const METER: usize = 24;
 
 /// Memory: what the servers may use together (allocated), against the machine's.
+/// Memory: what this computer uses now, what the servers may use together (allocated), and
+/// what is neither.
 fn memory_row(machine: &Machine) -> Option<Vec<String>> {
     let total = machine.memory_mb?;
     let allocated = machine.assigned_mb.max(0) as u64;
-    let free = total.saturating_sub(allocated);
+    let used = machine.memory_used_mb;
+    let free = total.saturating_sub(allocated.max(used.unwrap_or(0)));
+    let mut figures: Vec<String> = used
+        .map(|used| draw::figure(format!("{} GB", gb(used)), "used"))
+        .into_iter()
+        .collect();
+    figures.push(draw::figure(format!("{} GB", gb(allocated)), "allocated"));
+    figures.push(draw::figure(format!("{} GB", gb(free)), "free"));
     Some(vec![
         draw::ink("Memory", draw::LABEL),
-        draw::meter(0.0, allocated as f64, total as f64, draw::OK, METER),
+        draw::meter(
+            used.unwrap_or(0) as f64,
+            allocated as f64,
+            total as f64,
+            draw::OK,
+            METER,
+        ),
+        figures.join("  "),
+    ])
+}
+
+/// CPU: what this computer uses now, of all its threads. Nothing is allocated.
+fn cpu_row(machine: &Machine) -> Option<Vec<String>> {
+    let used = f64::from(machine.cpu_percent?);
+    Some(vec![
+        draw::ink("CPU", draw::LABEL),
+        draw::meter(used, 0.0, 100.0, draw::ACCENT, METER),
         [
-            draw::figure(format!("{} GB", gb(allocated)), "allocated"),
-            draw::figure(format!("{} GB", gb(free)), "free"),
+            draw::figure(format!("{used:.0}%"), "used"),
+            draw::ink(format!("of {} threads", machine.cpus), draw::LABEL),
         ]
         .join("  "),
     ])

@@ -183,8 +183,18 @@ fn players(server: &Server) -> String {
 }
 
 /// `3 GB allocated`: the most it may use, which the App sets.
+/// `━━━━━───── 1.6 used of 3 GB allocated`: what its Java uses now, of the most it may.
 fn memory(server: &Server) -> String {
-    draw::figure(gb(u64::from(server.memory_mb)), "GB allocated")
+    let allocated = u64::from(server.memory_mb);
+    let Some(used) = server.memory_used_mb.map(u64::from) else {
+        return draw::figure(format!("{} GB", gb(allocated)), "allocated");
+    };
+    format!(
+        "{} {} {}",
+        draw::meter(used as f64, 0.0, allocated as f64, draw::OK, 10),
+        draw::figure(gb(used), "used"),
+        draw::ink(format!("of {} GB allocated", gb(allocated)), draw::LABEL),
+    )
 }
 
 /// Megabytes as gigabytes to one decimal, without a trailing `.0`: `3`, `1.5`.
