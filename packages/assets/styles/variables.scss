@@ -32,21 +32,22 @@
 	--color-orange-900: #9e3100;
 	--color-orange-950: #661f00;
 	--color-orange: var(--color-orange-600);
-	--color-warning: #d85a00;
+	--color-warning: #b86b00;
 	--color-warning-contrast: #171717;
 
-	--color-green-50: var(--color-orange-50);
-	--color-green-100: var(--color-orange-100);
-	--color-green-200: var(--color-orange-200);
-	--color-green-300: var(--color-orange-300);
-	--color-green-400: var(--color-orange-400);
-	--color-green-500: var(--color-orange-500);
-	--color-green-600: var(--color-orange-600);
-	--color-green-700: var(--color-orange-700);
-	--color-green-800: var(--color-orange-800);
-	--color-green-900: var(--color-orange-900);
-	--color-green-950: var(--color-orange-950);
-	--color-green: var(--color-orange);
+	// Green means live and good: running, online, installed. Orange stays the main action.
+	--color-green-50: #ecfdf3;
+	--color-green-100: #d1fae0;
+	--color-green-200: #a6f4c3;
+	--color-green-300: #6ee7a0;
+	--color-green-400: #3ccf72;
+	--color-green-500: #2fb36d;
+	--color-green-600: #22965a;
+	--color-green-700: #1d7748;
+	--color-green-800: #1b5e3b;
+	--color-green-900: #174d32;
+	--color-green-950: #082b1a;
+	--color-green: var(--color-green-600);
 
 	--color-blue-50: #f2f7fd;
 	--color-blue-100: #e4ecfa;
@@ -119,7 +120,7 @@
 	--color-red-highlight: rgba(203, 34, 69, 0.25);
 	--color-orange-highlight: rgba(40, 30, 20, 0.07);
 	--color-warning-highlight: rgba(255, 138, 31, 0.34);
-	--color-green-highlight: var(--color-orange-highlight);
+	--color-green-highlight: rgba(34, 150, 90, 0.14);
 	--color-blue-highlight: rgba(31, 104, 192, 0.25);
 	--color-purple-highlight: rgba(142, 50, 243, 0.25);
 	--color-gray-highlight: rgba(89, 91, 97, 0.25);
@@ -127,13 +128,13 @@
 	--color-red-bg: rgba(203, 34, 69, 0.1);
 	--color-orange-bg: var(--color-orange-50);
 	--color-warning-bg: #ffead6;
-	--color-green-bg: var(--color-orange-bg);
+	--color-green-bg: rgba(34, 150, 90, 0.1);
 	--color-blue-bg: rgba(31, 104, 192, 0.1);
 	--color-purple-bg: rgba(142, 50, 243, 0.1);
 
 	--color-brand: var(--color-orange);
 	--color-brand-highlight: var(--color-orange-highlight);
-	--color-brand-shadow: rgba(255, 100, 26, 0.7);
+	--color-brand-shadow: rgba(255, 100, 26, 0.3);
 
 	--shadow-inset-lg: inset 0px -2px 2px hsla(221, 39%, 91%, 0.1);
 	--shadow-inset: inset 0px -2px 2px hsla(221, 39%, 91%, 0.05);
@@ -240,13 +241,13 @@ html {
 .dark-mode,
 .dark,
 :root[data-theme='dark'] {
-	--surface-1: #211f1d;
-	--surface-1-5: #232120;
-	--surface-2: #252321;
-	--surface-2-5: #262422;
-	--surface-3: #282624;
-	--surface-4: #33312e;
-	--surface-5: #3b3936;
+	--surface-1: #1d1b19;
+	--surface-1-5: #201e1c;
+	--surface-2: #23211f;
+	--surface-2-5: #272522;
+	--surface-3: #2b2825;
+	--surface-4: #35322e;
+	--surface-5: #45413c;
 
 	--color-red-50: #fff1f1;
 	--color-red-100: #ffe1e1;
@@ -273,21 +274,22 @@ html {
 	--color-orange-900: #9e3100;
 	--color-orange-950: #661f00;
 	--color-orange: var(--color-orange-600);
-	--color-warning: #ff8a1f;
+	--color-warning: #f5b83d;
 	--color-warning-contrast: #171717;
 
-	--color-green-50: var(--color-orange-50);
-	--color-green-100: var(--color-orange-100);
-	--color-green-200: var(--color-orange-200);
-	--color-green-300: var(--color-orange-300);
-	--color-green-400: var(--color-orange-400);
-	--color-green-500: var(--color-orange-500);
-	--color-green-600: var(--color-orange-600);
-	--color-green-700: var(--color-orange-700);
-	--color-green-800: var(--color-orange-800);
-	--color-green-900: var(--color-orange-900);
-	--color-green-950: var(--color-orange-950);
-	--color-green: var(--color-orange);
+	// Green means live and good: running, online, installed. Orange stays the main action.
+	--color-green-50: #ecfdf3;
+	--color-green-100: #d1fae0;
+	--color-green-200: #a6f4c3;
+	--color-green-300: #6ee7a0;
+	--color-green-400: #3ccf72;
+	--color-green-500: #2fb36d;
+	--color-green-600: #22965a;
+	--color-green-700: #1d7748;
+	--color-green-800: #1b5e3b;
+	--color-green-900: #174d32;
+	--color-green-950: #082b1a;
+	--color-green: var(--color-green-400);
 
 	--color-blue-50: #eef6ff;
 	--color-blue-100: #daeaff;
@@ -350,7 +352,7 @@ html {
 
 	--color-divider: rgba(255, 244, 228, 0.09);
 	--color-divider-dark: rgba(255, 244, 228, 0.18);
-	--color-chrome: #1a1917;
+	--color-chrome: #161513;
 
 	--color-base: var(--color-text-default);
 	--color-secondary: var(--color-text-tertiary);
@@ -359,8 +361,8 @@ html {
 
 	--color-red-highlight: rgba(255, 59, 59, 0.25);
 	--color-orange-highlight: rgba(255, 255, 255, 0.08);
-	--color-warning-highlight: rgba(255, 138, 31, 0.25);
-	--color-green-highlight: var(--color-orange-highlight);
+	--color-warning-highlight: rgba(245, 184, 61, 0.22);
+	--color-green-highlight: rgba(60, 207, 114, 0.18);
 	--color-blue-highlight: rgba(79, 156, 255, 0.25);
 	--color-purple-highlight: rgba(199, 138, 255, 0.25);
 	--color-gray-highlight: rgba(133, 133, 140, 0.25);
@@ -368,13 +370,13 @@ html {
 	--color-red-bg: rgba(255, 59, 59, 0.2);
 	--color-orange-bg: var(--color-orange-highlight);
 	--color-warning-bg: #43301d;
-	--color-green-bg: var(--color-orange-bg);
+	--color-green-bg: rgba(60, 207, 114, 0.14);
 	--color-blue-bg: rgba(79, 156, 255, 0.2);
 	--color-purple-bg: rgba(199, 138, 255, 0.2);
 
 	--color-brand: var(--color-orange);
 	--color-brand-highlight: var(--color-orange-highlight);
-	--color-brand-shadow: rgba(255, 100, 26, 0.7);
+	--color-brand-shadow: rgba(255, 100, 26, 0.3);
 
 	--shadow-inset-lg: inset 0px -2px 2px hsla(221, 39%, 11%, 0.1);
 	--shadow-inset: inset 0px -2px 2px hsla(221, 39%, 11%, 0.05);
@@ -399,7 +401,7 @@ html {
 	);
 
 	// Selection is a raised grey; orange is kept for the main action on a screen.
-	--color-button-bg-selected: #4a4743;
+	--color-button-bg-selected: #524e49;
 	--color-button-text-selected: var(--color-text-primary);
 
 	--color-gradient-button-bg: linear-gradient(180deg, var(--surface-4) 0%, var(--surface-4) 100%);
@@ -438,13 +440,20 @@ html {
 	// Graphite on true black: the page and chrome are #000, panels and controls stay warm grey.
 	--surface-1: #000000;
 	--surface-1-5: #050404;
-	--surface-2: #080706;
-	--surface-2-5: #0c0b0a;
-	--surface-3: #121110;
-	--surface-4: #1d1b19;
-	--surface-5: #282624;
+	--surface-2: #0d0c0b;
+	--surface-2-5: #100f0e;
+	--surface-3: #151413;
+	--surface-4: #222120;
+	--surface-5: #2e2c29;
 	--color-chrome: #000000;
-	--color-button-bg-selected: #33312e;
+	// On black, lines and light carry the structure that surface steps carry in dark.
+	--color-divider: rgba(255, 244, 228, 0.16);
+	--color-divider-dark: rgba(255, 244, 228, 0.24);
+	--color-button-border: rgba(255, 244, 228, 0.16);
+	--color-text-primary: #ffffff;
+	--color-text-tertiary: #9a958d;
+	--color-green: #4ade80;
+	--color-button-bg-selected: #3a3835;
 	--color-clear-button-bg-hover: var(--color-button-bg);
 	--color-orange-accent-button-bg-hover: var(--surface-5);
 	--color-left-nav-button-bg-hover: var(--surface-4);

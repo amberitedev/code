@@ -353,7 +353,7 @@ function rememberTransparentCorners(source: string, transparent: boolean) {
 	outline-offset: -1px;
 	background-color: var(--color-button-bg);
 	object-fit: contain;
-	border-radius: calc(16 / 96 * var(--_override-size, var(--_size)));
+	border-radius: min(calc(16 / 96 * var(--_override-size, var(--_size))), var(--radius-control));
 	position: relative;
 	height: var(--_override-size, var(--_size));
 	width: var(--_override-size, var(--_size));
@@ -397,7 +397,7 @@ function rememberTransparentCorners(source: string, transparent: boolean) {
 	}
 
 	&.tint {
-		background-color: color-mix(in oklch, var(--color-button-bg) 100%, var(--_tint) 5%);
+		background-color: color-mix(in oklch, var(--color-button-bg) 86%, var(--_tint) 14%);
 	}
 }
 </style>

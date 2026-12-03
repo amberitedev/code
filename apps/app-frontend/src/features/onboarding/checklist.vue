@@ -98,7 +98,7 @@ onUnmounted(() => clearTimeout(collapseTimer))
 			open-by-default
 			class="w-full overflow-hidden rounded-2xl text-base"
 			:button-class="accordionButtonClass"
-			content-class="flex flex-col gap-2 rounded-b-2xl border border-t-0 border-solid border-surface-5 bg-button-bg p-3"
+			content-class="flex flex-col gap-2 rounded-b-2xl border border-t-0 border-solid border-surface-5 bg-surface-2 p-3"
 			@on-open="handleAccordionOpen"
 			@on-close="handleAccordionClose"
 		>

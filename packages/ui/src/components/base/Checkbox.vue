@@ -16,7 +16,7 @@
 		<span
 			class="w-5 h-5 aspect-square rounded-md flex shrink-0 items-center justify-center border-[1px] border-solid"
 			:class="{
-				'bg-contrast border-contrast text-[--surface-1]': modelValue,
+				'bg-brand border-brand text-white': modelValue,
 				'bg-surface-2 border-surface-5 text-primary': !modelValue,
 				'checkbox-shadow group-active:scale-95': !disabled,
 			}"

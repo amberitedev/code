@@ -8,7 +8,7 @@
 		class="group inline-flex shrink-0 touch-manipulation items-center rounded m-0 p-1 transition-[background-color,border-color,opacity] duration-200 cursor-pointer border border-solid border-surface-5"
 		:class="[
 			small ? 'h-5 !w-[40px]' : 'h-6 !w-[48px]',
-			indeterminate || modelValue ? 'bg-contrast' : 'bg-button-bg',
+			indeterminate || modelValue ? 'bg-brand' : 'bg-button-bg',
 			disabled ? 'opacity-50 cursor-not-allowed' : '',
 		]"
 		@click="toggle"
@@ -18,12 +18,12 @@
 			:class="[
 				indeterminate
 					? small
-						? 'h-0.5 w-2.5 translate-x-[11px] bg-[--surface-1]'
-						: 'h-0.5 w-3 translate-x-[14px] bg-[--surface-1]'
+						? 'h-0.5 w-2.5 translate-x-[11px] bg-white'
+						: 'h-0.5 w-3 translate-x-[14px] bg-white'
 					: modelValue
 						? small
-							? 'h-3 w-3 translate-x-[20px] bg-[--surface-1]'
-							: 'h-4 w-4 translate-x-[24px] bg-[--surface-1]'
+							? 'h-3 w-3 translate-x-[20px] bg-white'
+							: 'h-4 w-4 translate-x-[24px] bg-white'
 						: small
 							? 'h-3 w-3 bg-gray'
 							: 'h-4 w-4 bg-gray',

@@ -43,8 +43,8 @@ const props = withDefaults(
 const sizeClass = computed(
 	() =>
 		({
-			small: 'inline-flex h-8 items-center gap-1.5 rounded-xl px-3',
-			standard: 'inline-flex h-9 items-center gap-2 rounded-xl px-3',
+			small: 'inline-flex h-8 items-center gap-1.5 rounded-lg px-3',
+			standard: 'inline-flex h-9 items-center gap-2 rounded-lg px-3',
 			medium: 'inline-flex h-10 items-center gap-2 rounded-lg px-4',
 			large: 'inline-flex h-12 items-center gap-2 rounded-lg px-4',
 		})[props.size],

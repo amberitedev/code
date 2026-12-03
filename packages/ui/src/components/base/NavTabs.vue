@@ -178,7 +178,7 @@ function getIconClasses(index: number) {
 function getLabelClasses(index: number) {
 	return {
 		'text-button-textSelected': isActiveAndNotSubpage.value(index),
-		'text-contrast': !isActiveAndNotSubpage.value(index),
+		'text-secondary': !isActiveAndNotSubpage.value(index),
 	}
 }
 
