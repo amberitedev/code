@@ -9,7 +9,7 @@
 		>
 			<nav
 				ref="scrollContainer"
-				class="relative flex w-fit rounded bg-bg-raised p-1 text-xs sm:text-sm font-medium"
+				class="relative flex w-fit rounded-full bg-bg-raised p-1 text-xs sm:text-sm font-medium"
 				:class="{
 					'card-shadow border border-solid border-divider': mode === 'navigation',
 				}"
@@ -24,7 +24,7 @@
 						:replace="replace"
 						draggable="false"
 						:to="linkTarget(link)"
-						class="navtab-link no-click-animation button-animation z-[1] flex flex-row items-center gap-2 px-4 py-2 focus:rounded-sm"
+						class="navtab-link no-click-animation button-animation z-[1] flex flex-row items-center gap-2 px-4 py-2 focus:rounded-full"
 						:class="getSSRFallbackClasses(index)"
 						@click.capture="onLinkClick($event, index, link)"
 						@mouseenter="link.onHover?.()"
@@ -48,7 +48,7 @@
 						v-show="link.shown ?? true"
 						:key="link.href"
 						ref="tabLinkElements"
-						class="navtab-link no-click-animation button-animation z-[1] flex flex-row items-center gap-2 px-4 py-2 hover:cursor-pointer focus:rounded-sm"
+						class="navtab-link no-click-animation button-animation z-[1] flex flex-row items-center gap-2 px-4 py-2 hover:cursor-pointer focus:rounded-full"
 						:class="getSSRFallbackClasses(index)"
 						@click="emit('tabClick', index, link)"
 					>
@@ -67,11 +67,30 @@
 				<div
 					v-if="sliderReady && currentActiveIndex !== -1"
 					ref="sliderElement"
-					class="pointer-events-none absolute inset-0"
+					class="pointer-events-none absolute inset-0 z-[2]"
 					:class="subpageSelected ? 'bg-button-bg' : 'bg-button-bgSelected'"
 					:style="sliderStyle"
 					aria-hidden="true"
-				/>
+				>
+					<!-- The selected look lives in a copy of the labels inside the clipped highlight, so the
+					     real labels never change and the text flips exactly where the highlight covers it. -->
+					<div v-if="!subpageSelected" class="absolute inset-0 flex p-1">
+						<span
+							v-for="link in filteredLinks"
+							v-show="link.shown ?? true"
+							:key="link.href"
+							class="flex flex-row items-center gap-2 px-4 py-2 text-button-textSelected"
+						>
+							<component
+								:is="link.icon"
+								v-if="link.icon"
+								class="size-5 text-brand"
+								:class="{ 'hidden sm:block': mode === 'navigation' }"
+							/>
+							<span class="text-nowrap">{{ link.label }}</span>
+						</span>
+					</div>
+				</div>
 			</nav>
 		</div>
 	</Transition>
@@ -145,7 +164,7 @@ const filteredLinks = computed(() => props.links.filter((link) => link.shown ?? 
 // The highlight covers the whole bar and is clipped down to one tab, so each of its edges can move on
 // its own without resizing anything.
 function clipTo(left: number, top: number, right: number, bottom: number) {
-	return `inset(${top}px calc(100% - ${right}px) calc(100% - ${bottom}px) ${left}px round var(--radius-xs))`
+	return `inset(${top}px calc(100% - ${right}px) calc(100% - ${bottom}px) ${left}px round 9999px)`
 }
 
 const sliderStyle = computed(() => {
@@ -162,24 +181,23 @@ function getSSRFallbackClasses(index: number) {
 	if (currentActiveIndex.value !== index) return {}
 
 	return {
-		'rounded-sm': true,
+		'rounded-full': true,
 		'bg-button-bgSelected': !subpageSelected.value,
 		'bg-button-bg': subpageSelected.value,
 	}
 }
 
+// Once the highlight is drawn it carries the selected look itself, so the labels under it stay put.
+function selectedWithoutHighlight(index: number) {
+	return !sliderReady.value && isActiveAndNotSubpage.value(index)
+}
+
 function getIconClasses(index: number) {
-	return {
-		'text-button-textSelected': isActiveAndNotSubpage.value(index),
-		'text-secondary': !isActiveAndNotSubpage.value(index),
-	}
+	return selectedWithoutHighlight(index) ? 'text-button-textSelected' : 'text-secondary'
 }
 
 function getLabelClasses(index: number) {
-	return {
-		'font-semibold text-button-textSelected': isActiveAndNotSubpage.value(index),
-		'text-secondary': !isActiveAndNotSubpage.value(index),
-	}
+	return selectedWithoutHighlight(index) ? 'text-button-textSelected' : 'text-secondary'
 }
 
 function computeActiveIndex(): { index: number; isSubpage: boolean } {
