@@ -512,9 +512,6 @@
   "app.home.jump-back-in.never-played": {
     "message": "Never played"
   },
-  "app.home.jump-back-in.new-instance": {
-    "message": "New instance"
-  },
   "app.home.jump-back-in.resize": {
     "message": "Drag to resize"
   },
@@ -3645,7 +3642,7 @@
     "message": "Skip"
   },
   "app.welcome-screen.title": {
-    "message": "Welcome to Modrinth"
+    "message": "Welcome to Amberite"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "example.modrinth.gg"

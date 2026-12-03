@@ -4,7 +4,6 @@ import {
 	FolderOpenIcon,
 	MoreVerticalIcon,
 	PlayIcon,
-	SparklesIcon,
 	SpinnerIcon,
 	StopCircleIcon,
 } from '@modrinth/assets'
@@ -18,7 +17,6 @@ import {
 	defineMessages,
 	injectNotificationManager,
 	SmartClickable,
-	TagItem,
 	TeleportOverflowMenu,
 	useFormatDateTime,
 	useRelativeTime,
@@ -60,10 +58,6 @@ const props = defineProps<{
 }>()
 
 const messages = defineMessages({
-	newInstance: {
-		id: 'app.home.jump-back-in.new-instance',
-		defaultMessage: 'New instance',
-	},
 	neverPlayed: {
 		id: 'app.home.jump-back-in.never-played',
 		defaultMessage: 'Never played',
@@ -252,13 +246,6 @@ function openContextMenu(event: MouseEvent) {
 						<div class="text-contrast truncate text-base font-semibold">
 							{{ instance.name }}
 						</div>
-						<TagItem
-							v-if="newlyAdded"
-							class="!border-brand !bg-brand-highlight !px-2 !font-medium !text-brand"
-						>
-							<SparklesIcon aria-hidden="true" />
-							{{ formatMessage(messages.newInstance) }}
-						</TagItem>
 					</div>
 					<div class="flex items-center gap-1.5 text-sm text-secondary">
 						<span class="flex items-center gap-1 truncate text-secondary">
