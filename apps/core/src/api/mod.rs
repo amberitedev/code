@@ -149,6 +149,8 @@ fn timed_routes<M: Mount<Shared>>(mount: M) -> M {
         .endpoint::<RollBack, _, _>(update::rollback)
         .endpoint::<GetStorage, _, _>(storage::get)
         .endpoint::<ChangeStorage, _, _>(storage::settings)
+        .endpoint::<CleanContent, _, _>(disk::clean_content)
+        .endpoint::<SetContentKeepLimit, _, _>(disk::set_keep_limit)
         .endpoint::<GetEula, _, _>(eula::get)
         .endpoint::<AcceptEula, _, _>(eula::post)
         .endpoint::<GetLogs, _, _>(logs::get)

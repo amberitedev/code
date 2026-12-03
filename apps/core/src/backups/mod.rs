@@ -153,10 +153,7 @@ impl Backups {
 
     /// Where a backup's zip is.
     pub fn file(&self, server_id: &str, backup_id: &str) -> PathBuf {
-        self.paths
-            .backups()
-            .join(server_id)
-            .join(format!("{backup_id}.zip"))
+        self.paths.backup(server_id, backup_id)
     }
 
     /// Where a restore keeps what it moved aside.

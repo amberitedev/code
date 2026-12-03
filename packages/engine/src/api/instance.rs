@@ -6,8 +6,8 @@ mod files;
 pub use files::{
     InstanceFileItem, check_save_destination, create_instance_directory,
     delete_instance_file, list_instance_files, read_instance_file,
-    rename_instance_file, save_instance_file_as, validate_instance_file_write,
-    write_instance_file,
+    rename_instance_file, save_instance_file_as, store_file_paths,
+    validate_instance_file_write, write_instance_file,
 };
 pub(crate) use files::{InstanceFileWriter, ManagedPaths};
 mod get;

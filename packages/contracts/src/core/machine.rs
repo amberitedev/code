@@ -253,7 +253,8 @@ pub struct CheckDetail {
     pub value: String,
 }
 
-/// What takes up space on the Core's disk. Bytes throughout.
+/// What takes up space on the Core's disk. Bytes throughout. Nothing is counted twice, except
+/// that `content.unique_bytes` includes `game_files`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct DiskUsage {
@@ -261,6 +262,8 @@ pub struct DiskUsage {
     pub total: u64,
     pub free: u64,
     pub servers: Vec<ServerUsage>,
+    /// The mods, packs, game files and Java the servers link to, each file once.
+    pub content: crate::StoreUsage,
     /// The shared files the store holds.
     pub shared: u64,
     /// Minecraft, loaders and Java, which the servers share.
@@ -272,10 +275,18 @@ pub struct DiskUsage {
 pub struct ServerUsage {
     pub id: String,
     pub name: String,
-    /// The server's folder: its world, mods and settings.
-    pub files: u64,
+    /// The world folders: the level `server.properties` names, its Nether and its End.
+    pub world: u64,
+    /// The rest of the server's folder, without the content it links to.
+    pub other_files: u64,
+    /// Everything in the server's backup folder.
     pub backups: u64,
     pub backup_count: u32,
+    /// When the oldest backup was made. Null without backups.
+    pub oldest_backup: Option<DateTime<Utc>>,
+    /// Backups made more than 30 days ago.
+    pub old_backups: u64,
+    pub old_backup_count: u32,
 }
 
 #[cfg(test)]

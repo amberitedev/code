@@ -108,6 +108,10 @@ crate::endpoints! {
     GetDoctor: Get "/doctor", Session, (), (), Empty => Json<Doctor>, untimed;
     /// What takes up space on the Core's disk, measured now.
     GetDiskUsage: Get "/disk", Session, (), (), Empty => Json<DiskUsage>, untimed;
+    /// Delete the content no server uses, and answer the bytes freed.
+    CleanContent: Post "/disk/content/cleanup", Session, (), (), Empty => Json<u64>;
+    /// The bytes unused content may take before cleanup deletes the oldest.
+    SetContentKeepLimit: Put "/disk/content/keep-limit", Session, (), (), Json<u64> => Empty;
     /// Every server on this Core.
     ListServers: Get "/servers", Session, (), (), Empty => Json<Vec<Server>>;
     /// An empty server, to install a loader or pack on.

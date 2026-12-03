@@ -148,6 +148,15 @@ pub async fn list(
     let rows = records::backups(&state.db, &id).await.map_err(internal)?;
     let live =
         |backup: &records::Backup| backup.state != BackupRowState::Failed;
+    let mut sizes = HashMap::new();
+    for backup in &rows {
+        if backup.state == BackupRowState::Done
+            && let Ok(file) =
+                tokio::fs::metadata(state.backups.file(&id, &backup.id)).await
+        {
+            sizes.insert(backup.id.clone(), file.len());
+        }
+    }
     let manual_count = rows
         .iter()
         .filter(|backup| backup.kind == Kind::Manual && live(backup))
@@ -185,6 +194,7 @@ pub async fn list(
                 })
                 .collect();
             Backup {
+                size: sizes.remove(&backup.id),
                 id: backup.id,
                 name: backup.name,
                 created_at: at(backup.created_at),

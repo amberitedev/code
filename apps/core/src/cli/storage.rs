@@ -1,11 +1,13 @@
-//! `copal storage` and `copal sharing`: what takes up space on this computer's disk, and the
-//! space lent to friends' shares.
+//! `copal storage` and `copal sharing`: what takes up space on this computer's disk, what can
+//! go, and the space lent to friends' shares.
 
-use color_eyre::eyre::{Result, bail};
+use color_eyre::eyre::Result;
 use contracts::{
-    Empty, Json,
+    Empty, Json, StoreUsage,
     core::{
-        ChangeStorage, DiskUsage, GetDiskUsage, GetStorage, ServerUsage,
+        BackupStatus, ChangeStorage, CleanContent, DeleteBackups,
+        DeleteManyBackupRequest, DiskUsage, GetDiskUsage, GetStorage,
+        ListBackups, ServerId, ServerUsage, SetContentKeepLimit,
         StorageSettings, StorageStatus,
     },
 };
@@ -20,6 +22,8 @@ use super::{
 };
 
 const MB: u64 = 1024 * 1024;
+/// Backups older than this are offered for removal. Core counts them the same way.
+const OLD_BACKUP_DAYS: i64 = 30;
 
 /// What `--json` prints: Core's measure, with the totals the text shows.
 #[derive(Serialize)]
@@ -30,6 +34,8 @@ struct Storage<'a> {
     core: u64,
     /// What everything else on the disk takes.
     other: u64,
+    /// What `copal storage clean` can remove.
+    can_free: u64,
     /// The data folder.
     folder: String,
 }
@@ -44,15 +50,9 @@ pub async fn run(
     match view {
         None => overview(ui, client).await,
         Some(StorageView::Servers) => servers(ui, client).await,
-        Some(
-            StorageView::Content
-            | StorageView::Clean { .. }
-            | StorageView::Limit { .. },
-        ) => {
-            bail!(
-                "this Amberite Core can't measure its content yet. Update it with: copal update"
-            )
-        }
+        Some(StorageView::Content) => content(ui, client).await,
+        Some(StorageView::Clean { yes }) => clean(ui, client, yes).await,
+        Some(StorageView::Limit { size }) => limit(ui, client, size).await,
     }
 }
 
@@ -67,14 +67,27 @@ async fn measure(ui: &Ui, client: &Client) -> Result<DiskUsage> {
 struct Kind {
     name: &'static str,
     colour: Rgb,
-    /// Each part's name and size, in the order they are drawn.
-    parts: Vec<(String, u64)>,
+    /// Each part's name, size and shade, in the order they are drawn.
+    parts: Vec<(String, u64, Fill)>,
 }
 
 impl Kind {
     fn bytes(&self) -> u64 {
-        self.parts.iter().map(|(_, bytes)| bytes).sum()
+        self.parts.iter().map(|(_, bytes, _)| bytes).sum()
     }
+}
+
+/// The content store's parts: shared by servers, used by one, and used by none.
+fn content_parts(content: &StoreUsage) -> Vec<(String, u64, Fill)> {
+    let one = content
+        .unique_bytes
+        .saturating_sub(content.shared_bytes)
+        .saturating_sub(content.unused_cache_bytes);
+    vec![
+        ("shared".into(), content.shared_bytes, Fill::Dense),
+        ("one server".into(), one, Fill::Light),
+        ("unused".into(), content.unused_cache_bytes, Fill::Free),
+    ]
 }
 
 /// What Core keeps, by kind, always in this order so the colours stay put.
@@ -84,14 +97,17 @@ fn kinds(usage: &DiskUsage) -> Vec<Kind> {
             .servers
             .iter()
             .filter(|server| bytes(server) > 0)
-            .map(|server| (super::safe(&server.name), bytes(server)))
+            .enumerate()
+            .map(|(index, server)| {
+                (super::safe(&server.name), bytes(server), Fill::nth(index))
+            })
             .collect()
     };
     vec![
         Kind {
             name: "Worlds",
             colour: draw::WORLD,
-            parts: per_server(|server| server.files),
+            parts: per_server(|server| server.world),
         },
         Kind {
             name: "Backups",
@@ -99,19 +115,127 @@ fn kinds(usage: &DiskUsage) -> Vec<Kind> {
             parts: per_server(|server| server.backups),
         },
         Kind {
-            name: "Game files",
-            colour: draw::GAME,
-            parts: vec![(
-                "Minecraft, loaders and Java".into(),
-                usage.game_files,
-            )],
+            name: "Content",
+            colour: draw::CONTENT,
+            parts: content_parts(&usage.content),
         },
         Kind {
             name: "Sharing",
             colour: draw::SHARING,
-            parts: vec![("stored".into(), usage.shared)],
+            parts: vec![("stored".into(), usage.shared, Fill::Dense)],
+        },
+        Kind {
+            name: "Server files",
+            colour: draw::GAME,
+            parts: per_server(|server| server.other_files),
         },
     ]
+}
+
+/// Something `copal storage clean` can remove.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Freeable {
+    /// Content no server uses.
+    Unused { bytes: u64 },
+    /// A server's backups made more than 30 days ago.
+    OldBackups {
+        id: String,
+        name: String,
+        bytes: u64,
+        count: u32,
+    },
+}
+
+impl Freeable {
+    fn bytes(&self) -> u64 {
+        match self {
+            Self::Unused { bytes } | Self::OldBackups { bytes, .. } => *bytes,
+        }
+    }
+
+    fn what(&self) -> String {
+        match self {
+            Self::Unused { .. } => "Unused content".into(),
+            Self::OldBackups { name, count, .. } => format!(
+                "{name}: {} over {OLD_BACKUP_DAYS} days old",
+                plural(*count, "backup")
+            ),
+        }
+    }
+
+    fn why(&self) -> &'static str {
+        match self {
+            Self::Unused { .. } => {
+                "mods and Java no server uses; downloads again when needed"
+            }
+            Self::OldBackups { .. } => "newer backups stay",
+        }
+    }
+}
+
+fn freeable(usage: &DiskUsage) -> Vec<Freeable> {
+    let unused = usage.content.unused_cache_bytes;
+    let unused = (unused > 0).then_some(Freeable::Unused { bytes: unused });
+    unused
+        .into_iter()
+        .chain(
+            usage
+                .servers
+                .iter()
+                .filter(|server| server.old_backup_count > 0)
+                .map(|server| Freeable::OldBackups {
+                    id: server.id.clone(),
+                    name: super::safe(&server.name),
+                    bytes: server.old_backups,
+                    count: server.old_backup_count,
+                }),
+        )
+        .collect()
+}
+
+/// A bar of `kinds` as long as its legend, with the legend under it.
+fn kinds_bar(kinds: &[Kind], total: u64) -> [String; 2] {
+    let mut parts = Vec::new();
+    let mut legend = Vec::new();
+    for kind in kinds.iter().filter(|kind| kind.bytes() > 0) {
+        parts.extend(kind.parts.iter().map(|(_, bytes, fill)| Part {
+            size: *bytes as f64,
+            colour: kind.colour,
+            fill: *fill,
+        }));
+        legend.push(draw::key(kind.colour, kind.name, size(kind.bytes())));
+    }
+    draw::bar_with_legend(&parts, total as f64, &legend)
+}
+
+/// A line per kind, each part keyed by its shade in the bar.
+fn kind_rows(kinds: &[Kind]) -> Vec<String> {
+    let rows: Vec<Vec<String>> = kinds
+        .iter()
+        .filter(|kind| kind.bytes() > 0)
+        .map(|kind| {
+            let parts = kind
+                .parts
+                .iter()
+                .filter(|(_, bytes, _)| *bytes > 0)
+                .map(|(name, bytes, fill)| {
+                    let part = Part {
+                        size: 0.0,
+                        colour: kind.colour,
+                        fill: *fill,
+                    };
+                    draw::shade_key(part, name, size(*bytes))
+                })
+                .collect::<Vec<_>>()
+                .join("   ");
+            vec![
+                draw::ink(kind.name, draw::VALUE),
+                draw::strong(size(kind.bytes()), draw::VALUE),
+                parts,
+            ]
+        })
+        .collect();
+    draw::columns(None, &rows)
 }
 
 /// `copal storage`: one bar of everything, a line per kind, then what can go.
@@ -120,60 +244,49 @@ async fn overview(ui: &Ui, client: &Client) -> Result<Done> {
     let kinds = kinds(&usage);
     let core: u64 = kinds.iter().map(Kind::bytes).sum();
     let other = usage.total.saturating_sub(usage.free).saturating_sub(core);
+    let freeable = freeable(&usage);
+    let can_free: u64 = freeable.iter().map(Freeable::bytes).sum();
     if ui.terminal() {
-        let mut parts = Vec::new();
-        let mut legend = Vec::new();
-        for kind in kinds.iter().filter(|kind| kind.bytes() > 0) {
-            for (index, (_, bytes)) in kind.parts.iter().enumerate() {
-                parts.push(Part {
-                    size: *bytes as f64,
-                    colour: kind.colour,
-                    fill: Fill::nth(index),
-                });
-            }
-            legend.push(draw::key(kind.colour, kind.name, size(kind.bytes())));
-        }
         let mut block = vec![format!(
             "{}  {}",
             draw::figure(size(core), "used by Amberite"),
             draw::figure(size(usage.free), "free on this disk")
         )];
         if core > 0 {
-            block.extend(draw::bar_with_legend(&parts, core as f64, &legend));
+            block.extend(kinds_bar(&kinds, core));
         }
         ui.say(Mark::Done, block.join("\n"));
-        let rows: Vec<Vec<String>> = kinds
-            .iter()
-            .filter(|kind| kind.bytes() > 0)
-            .map(|kind| {
-                let parts = kind
-                    .parts
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (name, bytes))| {
-                        let part = Part {
-                            size: 0.0,
-                            colour: kind.colour,
-                            fill: Fill::nth(index),
-                        };
-                        draw::shade_key(part, name, size(*bytes))
-                    })
-                    .collect::<Vec<_>>()
-                    .join("   ");
-                vec![
-                    draw::ink(kind.name, draw::VALUE),
-                    draw::strong(size(kind.bytes()), draw::VALUE),
-                    parts,
-                ]
-            })
-            .collect();
+        let rows = kind_rows(&kinds);
         if !rows.is_empty() {
-            ui.say(Mark::Info, draw::columns(None, &rows).join("\n"));
+            ui.say(Mark::Info, rows.join("\n"));
         }
-        ui.outro(draw::hint(
-            "Each server's world and backups:",
-            "copal storage servers",
-        ));
+        if can_free > 0 {
+            let rows: Vec<Vec<String>> = freeable
+                .iter()
+                .map(|item| {
+                    vec![
+                        draw::ink(item.what(), draw::VALUE),
+                        draw::strong(size(item.bytes()), draw::VALUE),
+                        draw::ink(item.why(), draw::LABEL),
+                    ]
+                })
+                .collect();
+            let mut block = vec![draw::strong(
+                format!("You can free {}", size(can_free)),
+                draw::WHITE,
+            )];
+            block.extend(draw::columns(None, &rows));
+            ui.say(Mark::Warning, block.join("\n"));
+            ui.outro(draw::hint(
+                "Choose what goes with",
+                "copal storage clean",
+            ));
+        } else {
+            ui.outro(draw::hint(
+                "Each server's world and backups:",
+                "copal storage servers",
+            ));
+        }
     } else {
         let mut lines = vec![format!(
             "Amberite uses {}, {} free of {}",
@@ -186,6 +299,9 @@ async fn overview(ui: &Ui, client: &Client) -> Result<Done> {
                 .iter()
                 .map(|kind| format!("{}: {}", kind.name, size(kind.bytes()))),
         );
+        lines.extend(freeable.iter().map(|item| {
+            format!("Can free: {}, {}", item.what(), size(item.bytes()))
+        }));
         ui.say(Mark::Done, lines.join("\n"));
     }
     // Through its parts, so the separators are this OS's own.
@@ -195,6 +311,7 @@ async fn overview(ui: &Ui, client: &Client) -> Result<Done> {
         usage: &usage,
         core,
         other,
+        can_free,
         folder: folder.display().to_string(),
     }))
 }
@@ -208,20 +325,20 @@ const SERIES: [Rgb; 5] = [
     draw::GAME,
 ];
 
+fn server_total(server: &ServerUsage) -> u64 {
+    server.world + server.other_files + server.backups
+}
+
 /// `copal storage servers`: one bar of every server, then each server's world and backups.
 async fn servers(ui: &Ui, client: &Client) -> Result<Done> {
     let usage = measure(ui, client).await?;
     let mut servers: Vec<&ServerUsage> = usage.servers.iter().collect();
-    servers
-        .sort_by_key(|server| std::cmp::Reverse(server.files + server.backups));
+    servers.sort_by_key(|server| std::cmp::Reverse(server_total(server)));
     if servers.is_empty() {
         ui.outro(super::servers::NO_SERVERS);
         return Ok(Done::ok(&usage.servers));
     }
-    let total: u64 = servers
-        .iter()
-        .map(|server| server.files + server.backups)
-        .sum();
+    let total: u64 = servers.iter().map(|server| server_total(server)).sum();
     if ui.terminal() {
         let mut parts = Vec::new();
         let mut legend = Vec::new();
@@ -229,35 +346,51 @@ async fn servers(ui: &Ui, client: &Client) -> Result<Done> {
             let colour = SERIES[index % SERIES.len()];
             let fill = Fill::nth(index / SERIES.len());
             parts.push(Part {
-                size: (server.files + server.backups) as f64,
+                size: server_total(server) as f64,
                 colour,
                 fill,
             });
             legend.push(draw::key(
                 colour,
                 &fit(&server.name),
-                size(server.files + server.backups),
+                size(server_total(server)),
             ));
         }
         let mut block = vec![draw::figure(size(total), "in servers")];
         block.extend(draw::bar_with_legend(&parts, total as f64, &legend));
         ui.say(Mark::Done, block.join("\n"));
-        let most = servers
-            .first()
-            .map_or(0, |server| server.files + server.backups);
+        let most = servers.first().map_or(0, |server| server_total(server));
+        let now = chrono::Utc::now();
         let rows: Vec<Vec<String>> = servers
             .iter()
             .map(|server| {
+                let backups = match server.backup_count {
+                    0 => draw::ink("no backups", draw::LABEL),
+                    count => {
+                        draw::figure(size(server.backups), &backups(count))
+                    }
+                };
+                let oldest = server.oldest_backup.map(|oldest| {
+                    let days = (now - oldest).num_days();
+                    draw::ink(
+                        match days {
+                            0 => "oldest today".to_owned(),
+                            1 => "oldest 1 day ago".to_owned(),
+                            days => format!("oldest {days} days ago"),
+                        },
+                        if days > OLD_BACKUP_DAYS {
+                            draw::WARN
+                        } else {
+                            draw::LABEL
+                        },
+                    )
+                });
                 vec![
                     draw::strong(fit(&server.name), draw::WHITE),
-                    split_meter(server.files, server.backups, most),
-                    draw::figure(size(server.files), "world"),
-                    match server.backup_count {
-                        0 => draw::ink("no backups", draw::LABEL),
-                        count => {
-                            draw::figure(size(server.backups), &backups(count))
-                        }
-                    },
+                    split_meter(server.world, server.backups, most),
+                    draw::figure(size(server.world), "world"),
+                    backups,
+                    oldest.unwrap_or_default(),
                 ]
             })
             .collect();
@@ -268,10 +401,16 @@ async fn servers(ui: &Ui, client: &Client) -> Result<Done> {
             draw::key(draw::BACKUP, "backups", "")
         ));
         ui.say(Mark::Info, block.join("\n"));
-        ui.outro(draw::hint(
-            "Delete backups or servers in Amberite. Everything:",
-            "copal storage",
-        ));
+        ui.outro(
+            if servers.iter().any(|server| server.old_backup_count > 0) {
+                draw::hint("Remove old backups with", "copal storage clean")
+            } else {
+                draw::hint(
+                    "Delete backups or servers in Amberite. Everything:",
+                    "copal storage",
+                )
+            },
+        );
     } else {
         ui.say(
             Mark::Done,
@@ -281,7 +420,7 @@ async fn servers(ui: &Ui, client: &Client) -> Result<Done> {
                     format!(
                         "{}\t{}\t{}\t{}",
                         super::safe(&server.name).replace(['\t', '\n'], " "),
-                        server.files,
+                        server.world,
                         server.backups,
                         server.backup_count
                     )
@@ -291,6 +430,248 @@ async fn servers(ui: &Ui, client: &Client) -> Result<Done> {
         );
     }
     Ok(Done::ok(&usage.servers))
+}
+
+/// `copal storage content`: mods, packs, game files and Java, each kept once and linked into
+/// every server that uses it.
+async fn content(ui: &Ui, client: &Client) -> Result<Done> {
+    let usage = measure(ui, client).await?;
+    let content = &usage.content;
+    if ui.terminal() {
+        let kind = Kind {
+            name: "Content",
+            colour: draw::CONTENT,
+            parts: content_parts(content),
+        };
+        let legend: Vec<String> = kind
+            .parts
+            .iter()
+            .map(|(name, bytes, fill)| {
+                let part = Part {
+                    size: 0.0,
+                    colour: kind.colour,
+                    fill: *fill,
+                };
+                draw::shade_key(part, name, size(*bytes))
+            })
+            .collect();
+        let parts: Vec<Part> = kind
+            .parts
+            .iter()
+            .map(|(_, bytes, fill)| Part {
+                size: *bytes as f64,
+                colour: kind.colour,
+                fill: *fill,
+            })
+            .collect();
+        let mut block = vec![format!(
+            "{}  {}",
+            draw::figure(size(content.unique_bytes), "of content"),
+            draw::ink(
+                "kept once, linked into every server that uses it",
+                draw::LABEL
+            )
+        )];
+        block.extend(draw::bar_with_legend(
+            &parts,
+            content.unique_bytes as f64,
+            &legend,
+        ));
+        ui.say(Mark::Done, block.join("\n"));
+        let mut rows = vec![
+            vec![
+                draw::ink("Saved", draw::LABEL),
+                draw::strong(size(content.estimated_saved_bytes), draw::VALUE),
+                draw::ink(
+                    "by linking instead of a copy per server",
+                    draw::LABEL,
+                ),
+            ],
+            vec![
+                draw::ink("Keep unused", draw::LABEL),
+                draw::strong(size(content.cache_limit_bytes), draw::VALUE),
+                draw::ink("so reinstalling is fast", draw::LABEL),
+            ],
+        ];
+        if content.private_copy_bytes > 0 {
+            rows.push(vec![
+                draw::ink("Copied", draw::LABEL),
+                draw::strong(size(content.private_copy_bytes), draw::VALUE),
+                draw::ink("could not be linked on this disk", draw::LABEL),
+            ]);
+        }
+        ui.say(Mark::Info, draw::columns(None, &rows).join("\n"));
+        if content.damaged_objects > 0 {
+            ui.say(
+                Mark::Warning,
+                match content.damaged_objects {
+                    1 => "1 file is damaged. It downloads again when a server needs it."
+                        .to_owned(),
+                    count => format!(
+                        "{count} files are damaged. They download again when a server needs them."
+                    ),
+                },
+            );
+        }
+        ui.outro(if content.unused_cache_bytes > 0 {
+            draw::hint("Remove unused content with", "copal storage clean")
+        } else {
+            draw::hint(
+                "Change how much unused to keep with",
+                "copal storage limit",
+            )
+        });
+    } else {
+        ui.say(
+            Mark::Done,
+            format!(
+                "Content: {}\nShared: {}\nUnused: {}\nKeep unused: {}",
+                size(content.unique_bytes),
+                size(content.shared_bytes),
+                size(content.unused_cache_bytes),
+                size(content.cache_limit_bytes)
+            ),
+        );
+    }
+    Ok(Done::ok(content))
+}
+
+/// `copal storage clean`: pick what goes from what can, then remove it.
+async fn clean(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
+    #[derive(Serialize)]
+    struct Cleaned {
+        freed: u64,
+        free: u64,
+    }
+    let usage = measure(ui, client).await?;
+    let freeable = freeable(&usage);
+    if freeable.is_empty() {
+        ui.outro("Nothing to clean. Every backup is under 30 days old and no content is unused.");
+        return Ok(Done::ok(&Cleaned {
+            freed: 0,
+            free: usage.free,
+        }));
+    }
+    let chosen: Vec<Freeable> = if yes {
+        freeable
+    } else {
+        let items: Vec<(usize, String, String)> = freeable
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                (
+                    index,
+                    format!(
+                        "{}  {}",
+                        item.what(),
+                        draw::strong(size(item.bytes()), draw::VALUE)
+                    ),
+                    item.why().to_owned(),
+                )
+            })
+            .collect();
+        ui.multiselect(
+            "What should go? Space unticks one, Enter removes the rest.",
+            &items,
+            "Pass --yes to remove all of it",
+        )?
+        .into_iter()
+        .map(|index| freeable[index].clone())
+        .collect()
+    };
+    if chosen.is_empty() {
+        ui.outro("Nothing was removed.");
+        return Ok(Done::ok(&Cleaned {
+            freed: 0,
+            free: usage.free,
+        }));
+    }
+    let spinner = ui.spinner("Removing");
+    let mut freed = 0;
+    let old = chrono::Utc::now() - chrono::Duration::days(OLD_BACKUP_DAYS);
+    for item in &chosen {
+        let removed = match item {
+            Freeable::Unused { .. } => {
+                call::<CleanContent>(client, &(), &(), Empty).await
+            }
+            Freeable::OldBackups { id, .. } => {
+                let server = ServerId { id: id.clone() };
+                async {
+                    let queue =
+                        call::<ListBackups>(client, &server, &(), Empty)
+                            .await?;
+                    let old: Vec<_> = queue
+                        .backups
+                        .into_iter()
+                        .filter(|backup| {
+                            backup.created_at < old
+                                && backup.status == BackupStatus::Done
+                        })
+                        .collect();
+                    let bytes =
+                        old.iter().filter_map(|backup| backup.size).sum();
+                    let backup_ids =
+                        old.into_iter().map(|backup| backup.id).collect();
+                    call::<DeleteBackups>(
+                        client,
+                        &server,
+                        &(),
+                        Json(DeleteManyBackupRequest { backup_ids }),
+                    )
+                    .await?;
+                    color_eyre::eyre::Ok(bytes)
+                }
+                .await
+            }
+        };
+        match removed {
+            Ok(bytes) => freed += bytes,
+            Err(error) => {
+                spinner.clear();
+                return Err(error.wrap_err(format!(
+                    "Could not remove {}",
+                    item.what().to_lowercase()
+                )));
+            }
+        }
+    }
+    spinner.done(format!("Freed {}", size(freed)));
+    let free = crate::api::disk::space(&crate::daemon::config::data_dir())
+        .map_or(usage.free + freed, |(_, free)| free);
+    ui.outro(format!("{} free on this disk now.", size(free)));
+    Ok(Done::ok(&Cleaned { freed, free }))
+}
+
+/// `copal storage limit`: how much unused content to keep, so reinstalling is fast.
+async fn limit(
+    ui: &Ui,
+    client: &Client,
+    size_given: Option<u64>,
+) -> Result<Done> {
+    let bytes = match size_given {
+        Some(bytes) => bytes,
+        None => {
+            let usage = measure(ui, client).await?;
+            ui.size(
+                "Keep up to how much unused content, in GB?",
+                &gb(usage.content.cache_limit_bytes),
+                "Give it: copal storage limit 5",
+            )?
+        }
+    };
+    call::<SetContentKeepLimit>(client, &(), &(), Json(bytes)).await?;
+    ui.outro(format!(
+        "Keeping up to {} of unused content. Older unused content goes first.",
+        size(bytes)
+    ));
+    Ok(Done::ok(&serde_json::json!({ "keep_limit": bytes })))
+}
+
+fn plural(count: u32, word: &str) -> String {
+    match count {
+        1 => format!("1 {word}"),
+        count => format!("{count} {word}s"),
+    }
 }
 
 /// A row meter: a server's world, then its backups, against the biggest server.
@@ -494,30 +875,72 @@ mod tests {
 
     const GB: u64 = 1024 * MB;
 
-    #[test]
-    fn kinds_keep_their_order_and_leave_out_empty_servers() {
-        let server = |name: &str, files, backups| ServerUsage {
+    fn usage() -> DiskUsage {
+        let server = |name: &str, world, backups, old_backups| ServerUsage {
             id: name.to_lowercase(),
             name: name.into(),
-            files,
+            world,
+            other_files: MB,
             backups,
-            backup_count: u32::from(backups > 0),
+            backup_count: u32::from(backups > 0) * 3,
+            oldest_backup: None,
+            old_backups,
+            old_backup_count: u32::from(old_backups > 0) * 2,
         };
-        let usage = DiskUsage {
+        DiskUsage {
             total: 100 * GB,
             free: 40 * GB,
             servers: vec![
-                server("Creative", 5 * GB, 0),
-                server("Survival", 3 * GB, 9 * GB),
+                server("Creative", 5 * GB, 0, 0),
+                server("Survival", 3 * GB, 9 * GB, 4 * GB),
             ],
+            content: StoreUsage {
+                unique_bytes: 4 * GB,
+                shared_bytes: GB,
+                unused_cache_bytes: GB,
+                estimated_saved_bytes: 2 * GB,
+                private_copy_bytes: 0,
+                object_count: 10,
+                damaged_objects: 0,
+                cache_limit_bytes: 5 * GB,
+            },
             shared: GB,
-            game_files: 2 * GB,
-        };
+            game_files: GB,
+        }
+    }
+
+    #[test]
+    fn kinds_keep_their_order_and_count_nothing_twice() {
+        let usage = usage();
         let kinds = kinds(&usage);
         let names: Vec<&str> = kinds.iter().map(|kind| kind.name).collect();
-        assert_eq!(names, ["Worlds", "Backups", "Game files", "Sharing"]);
-        assert_eq!(kinds[1].parts, [("Survival".to_owned(), 9 * GB)]);
-        assert_eq!(kinds[0].bytes(), 8 * GB);
+        assert_eq!(
+            names,
+            ["Worlds", "Backups", "Content", "Sharing", "Server files"]
+        );
+        // A server without backups is no part of the backups.
+        assert_eq!(kinds[1].parts.len(), 1);
+        // Content's parts add up to what the store holds, game files included.
+        assert_eq!(kinds[2].bytes(), 4 * GB);
+        assert_eq!(kinds[2].parts[1].1, 2 * GB);
+    }
+
+    #[test]
+    fn unused_content_and_old_backups_are_what_can_go() {
+        let freeable = freeable(&usage());
+        assert_eq!(
+            freeable,
+            [
+                Freeable::Unused { bytes: GB },
+                Freeable::OldBackups {
+                    id: "survival".into(),
+                    name: "Survival".into(),
+                    bytes: 4 * GB,
+                    count: 2
+                }
+            ]
+        );
+        assert_eq!(freeable[1].what(), "Survival: 2 backups over 30 days old");
     }
 
     #[test]

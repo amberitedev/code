@@ -124,6 +124,8 @@ pub fn meter(
 pub enum Fill {
     Dense,
     Light,
+    /// Space that could be had back, such as unused downloads: the free pattern, in colour.
+    Free,
 }
 
 impl Fill {
@@ -136,6 +138,7 @@ impl Fill {
         match self {
             Self::Dense => glyph("▓", "#"),
             Self::Light => glyph("▒", "+"),
+            Self::Free => glyph("░", "."),
         }
     }
 }

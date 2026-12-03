@@ -10,6 +10,7 @@ use serde::{Serialize, de::DeserializeOwned};
 pub mod backend;
 #[cfg(feature = "client")]
 pub mod client;
+mod content_store;
 pub mod core;
 pub mod error;
 mod hash;
@@ -24,6 +25,7 @@ pub mod tickets;
 #[cfg(feature = "export-ts")]
 pub mod ts;
 
+pub use content_store::StoreUsage;
 pub use error::{ApiError, ErrorCode};
 pub use hash::Hash;
 pub use instance::{ModLoader, ReleaseChannel};

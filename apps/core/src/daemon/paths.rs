@@ -112,9 +112,15 @@ impl Paths {
         self.root.join("db").join("tls-key.der")
     }
 
-    #[allow(dead_code)] // Wired in step 5: backups.
     pub fn backups(&self) -> PathBuf {
         self.root.join("backups")
+    }
+
+    /// One backup's zip.
+    pub fn backup(&self, server_id: &str, backup_id: &str) -> PathBuf {
+        self.backups()
+            .join(server_id)
+            .join(format!("{backup_id}.zip"))
     }
 
     /// Installed Core versions, one folder each. See `update::versions`.
@@ -267,6 +273,7 @@ mod tests {
             paths.tls_cert(),
             paths.tls_key(),
             paths.backups(),
+            paths.backup("a", "b"),
             paths.versions(),
             paths.version_state(),
             paths.launcher_lock(),

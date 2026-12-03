@@ -90,7 +90,6 @@ use crate::{
         SearchResultV3, SearchResults, SearchResultsV3, ServerSides,
         SharedInstanceRole, SideType, SyncedPackInfo, TeamMember, User,
         Version, VersionEnvironment, VersionFile, WindowSize,
-        content_store::StoreUsage,
     },
     worlds::{
         DisplayStatus, ProtocolVersion, ServerGameProfile, ServerPackStatus,
@@ -168,7 +167,6 @@ fn file() -> String {
         ManagedInstanceServer::decl(&cfg),
         InstanceServerUpdate::decl(&cfg),
         InstanceServerDesync::decl(&cfg),
-        StoreUsage::decl(&cfg),
         Category::decl(&cfg),
         Loader::decl(&cfg),
         GameVersion::decl(&cfg),
