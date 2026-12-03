@@ -928,26 +928,51 @@ function openTabs(apps: RuntimeFile['apps']): void {
 }
 
 /**
- * `open [script] [fixture]`: `vp run <script> [fixture]` (`dev` when left out) in a new terminal
- * window that the developer owns. Run it with node: `vp run` would close the window when it ends.
+ * `open [fixture] [options]`: `vp run dev` with them in a new terminal window the developer owns.
+ * On Windows WMI makes the window: a child would be in `vp run`'s job and close when this ends.
  */
-function openTerminal(paths: WorktreePaths, args: ReadonlyArray<string>): void {
-	const command = ['vp', 'run', ...(args.length > 0 ? args : ['dev'])].join(' ')
+async function openTerminal(paths: WorktreePaths, args: ReadonlyArray<string>): Promise<void> {
+	parseInput(args)
+	const command = ['vp', 'run', 'dev', ...args].join(' ')
+	const shell = `cd '${paths.worktree}' && ${command}`
+	let opened: boolean
 	if (process.platform === 'win32') {
-		NodeChildProcess.spawn('cmd', ['/d', '/c', `start "amberite dev" cmd /k ${command}`], {
-			cwd: paths.worktree,
-			detached: true,
-			stdio: 'ignore',
-			windowsVerbatimArguments: true,
-		}).unref()
+		const quote = (value: string) => `'${value.replaceAll("'", "''")}'`
+		const create = [
+			'$s = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]1}',
+			`$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -ErrorAction Stop -Arguments @{CommandLine=${quote(`cmd /k title amberite dev & ${command}`)}; CurrentDirectory=${quote(paths.worktree)}; ProcessStartupInformation=$s}`,
+			'exit $r.ReturnValue',
+		].join('; ')
+		const result = NodeChildProcess.spawnSync('powershell', ['-NoProfile', '-Command', create], {
+			stdio: 'inherit',
+			windowsHide: true,
+		})
+		opened = result.status === 0
 	} else if (process.platform === 'darwin') {
-		const script = `cd '${paths.worktree}' && ${command}`
-		NodeChildProcess.spawnSync('osascript', [
+		const result = NodeChildProcess.spawnSync('osascript', [
 			'-e',
-			`tell application "Terminal" to do script ${JSON.stringify(script)}`,
+			`tell application "Terminal" to do script ${JSON.stringify(shell)}`,
+			'-e',
+			'tell application "Terminal" to activate',
 		])
+		opened = result.status === 0
 	} else {
-		throw new DevRunnerError(`Open a terminal in ${paths.worktree} and run ${command}.`)
+		// Debian's alternative for the default terminal. It may stay running, so it is not waited for.
+		const terminal = NodeChildProcess.spawn(
+			'x-terminal-emulator',
+			['-e', 'sh', '-c', `${shell}; exec "$SHELL"`],
+			{ detached: true, stdio: 'ignore' },
+		)
+		opened = await new Promise<boolean>((resolve) => {
+			terminal.once('error', () => resolve(false))
+			terminal.once('spawn', () => resolve(true))
+		})
+		terminal.unref()
+	}
+	if (!opened) {
+		throw new DevRunnerError(
+			`Could not open a terminal. Open one in ${paths.worktree} and run ${command}.`,
+		)
 	}
 	runnerLog('info', `Opened a terminal running ${command}.`)
 }

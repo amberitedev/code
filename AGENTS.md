@@ -58,7 +58,7 @@ The most common defect in this repo is a change that works on the path you teste
 - Nothing rebuilds Rust for you. After a Rust edit, run `vp run rs <name>`.
 - Stop your stack when you finish by stopping its task, or with `vp run down`. Never kill a process by name or path: other worktrees run stacks too.
 - Do not leave your own stack running for the developer. Tell them which fixture shows the change, as `vp run dev <fixture>`.
-- When the developer asks you to start the stack for them, run `node scripts/dev-runner.ts open dev <fixture>` (or another `dev:*` script) from the checkout, not a background task of yours. It opens a terminal window they own, which shows the output and outlives your session. Use `node`: `vp run` would close the window when it ends.
+- When the developer asks you to start the stack for them, run `vp run dev:open [fixture]`, not a background task of yours. It opens a terminal window they own running `vp run dev [fixture]`, which shows the output and outlives your session. Options such as `--no-apps` pass through.
 
 Every command, the log, and ports: [scripts](docs/internals/scripts.md).
 
