@@ -10,6 +10,8 @@ extend-exclude = [
   "apps/app-frontend/src/features/settings/syncing/game-settings-modal/languages.ts",
   # vendored
   "packages/toasty",
+  # ticket public keys, which are base64
+  "apps/backend/public*/core/keys.json",
 ]
 
 [default]
