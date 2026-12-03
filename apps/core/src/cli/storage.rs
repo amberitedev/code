@@ -247,45 +247,10 @@ async fn overview(ui: &Ui, client: &Client) -> Result<Done> {
     let freeable = freeable(&usage);
     let can_free: u64 = freeable.iter().map(Freeable::bytes).sum();
     if ui.terminal() {
-        let mut block = vec![format!(
-            "{}  {}",
-            draw::figure(size(core), "used by Amberite"),
-            draw::figure(size(usage.free), "free on this disk")
-        )];
-        if core > 0 {
-            block.extend(kinds_bar(&kinds, core));
-        }
-        ui.say(Mark::Done, block.join("\n"));
-        let rows = kind_rows(&kinds);
-        if !rows.is_empty() {
-            ui.say(Mark::Info, rows.join("\n"));
-        }
-        if can_free > 0 {
-            let rows: Vec<Vec<String>> = freeable
-                .iter()
-                .map(|item| {
-                    vec![
-                        draw::ink(item.what(), draw::VALUE),
-                        draw::strong(size(item.bytes()), draw::VALUE),
-                        draw::ink(item.why(), draw::LABEL),
-                    ]
-                })
-                .collect();
-            let mut block = vec![draw::strong(
-                format!("You can free {}", size(can_free)),
-                draw::WHITE,
-            )];
-            block.extend(draw::columns(None, &rows));
-            ui.say(Mark::Warning, block.join("\n"));
-            ui.outro(draw::hint(
-                "Choose what goes with",
-                "copal storage clean",
-            ));
-        } else {
-            ui.outro(draw::hint(
-                "Each server's world and backups:",
-                "copal storage servers",
-            ));
+        if let Some(done) =
+            browse(ui, client, Tab::Overview, Some(usage.clone())).await?
+        {
+            return Ok(done);
         }
     } else {
         let mut lines = vec![format!(
@@ -338,88 +303,12 @@ async fn servers(ui: &Ui, client: &Client) -> Result<Done> {
         ui.outro(super::servers::NO_SERVERS);
         return Ok(Done::ok(&usage.servers));
     }
-    let total: u64 = servers.iter().map(|server| server_total(server)).sum();
     if ui.terminal() {
-        let mut parts = Vec::new();
-        let mut legend = Vec::new();
-        for (index, server) in servers.iter().enumerate() {
-            let colour = SERIES[index % SERIES.len()];
-            let fill = Fill::nth(index / SERIES.len());
-            parts.push(Part {
-                size: server_total(server) as f64,
-                colour,
-                fill,
-            });
-            legend.push(draw::key(
-                colour,
-                &fit(&server.name),
-                size(server_total(server)),
-            ));
+        if let Some(done) =
+            browse(ui, client, Tab::Servers, Some(usage.clone())).await?
+        {
+            return Ok(done);
         }
-        let mut block = vec![draw::figure(size(total), "in servers")];
-        block.extend(draw::bar_with_legend(&parts, total as f64, &legend));
-        ui.say(Mark::Done, block.join("\n"));
-        let most = servers.first().map_or(0, |server| server_total(server));
-        let now = chrono::Utc::now();
-        let rows: Vec<Vec<String>> = servers
-            .iter()
-            .map(|server| {
-                let backups = match server.backup_count {
-                    0 => draw::ink("no backups", draw::LABEL),
-                    count => {
-                        draw::figure(size(server.backups), &backups(count))
-                    }
-                };
-                let oldest = server.oldest_backup.map(|oldest| {
-                    let days = (now - oldest).num_days();
-                    draw::ink(
-                        match days {
-                            0 => "oldest today".to_owned(),
-                            1 => "oldest 1 day ago".to_owned(),
-                            days => format!("oldest {days} days ago"),
-                        },
-                        if days > OLD_BACKUP_DAYS {
-                            draw::WARN
-                        } else {
-                            draw::LABEL
-                        },
-                    )
-                });
-                vec![
-                    draw::strong(fit(&server.name), draw::WHITE),
-                    split_meter(
-                        &[
-                            (server.world, draw::WORLD),
-                            (server.backups, draw::BACKUP),
-                            (server.other_files, draw::GAME),
-                        ],
-                        most,
-                    ),
-                    draw::figure(size(server.world), "world"),
-                    backups,
-                    draw::figure(size(server.other_files), "other files"),
-                    oldest.unwrap_or_default(),
-                ]
-            })
-            .collect();
-        let mut block = draw::columns(None, &rows);
-        block.push(format!(
-            "{}  {}  {}",
-            draw::key(draw::WORLD, "world", ""),
-            draw::key(draw::BACKUP, "backups", ""),
-            draw::key(draw::GAME, "other files: settings, logs", "")
-        ));
-        ui.say(Mark::Info, block.join("\n"));
-        ui.outro(
-            if servers.iter().any(|server| server.old_backup_count > 0) {
-                draw::hint("Remove old backups with", "copal storage clean")
-            } else {
-                draw::hint(
-                    "Delete backups or servers in Amberite. Everything:",
-                    "copal storage",
-                )
-            },
-        );
     } else {
         ui.say(
             Mark::Done,
@@ -447,90 +336,11 @@ async fn content(ui: &Ui, client: &Client) -> Result<Done> {
     let usage = measure(ui, client).await?;
     let content = &usage.content;
     if ui.terminal() {
-        let mut kind = Kind {
-            name: "Content",
-            colour: draw::CONTENT,
-            parts: content_parts(content),
-        };
-        kind.parts.retain(|(_, bytes, _)| *bytes > 0);
-        let legend: Vec<String> = kind
-            .parts
-            .iter()
-            .map(|(name, bytes, fill)| {
-                let part = Part {
-                    size: 0.0,
-                    colour: kind.colour,
-                    fill: *fill,
-                };
-                draw::shade_key(part, name, size(*bytes))
-            })
-            .collect();
-        let parts: Vec<Part> = kind
-            .parts
-            .iter()
-            .map(|(_, bytes, fill)| Part {
-                size: *bytes as f64,
-                colour: kind.colour,
-                fill: *fill,
-            })
-            .collect();
-        let mut block = vec![format!(
-            "{}  {}",
-            draw::figure(size(content.unique_bytes), "of content"),
-            draw::ink(
-                "kept once, linked into every server that uses it",
-                draw::LABEL
-            )
-        )];
-        block.extend(draw::bar_with_legend(
-            &parts,
-            content.unique_bytes as f64,
-            &legend,
-        ));
-        ui.say(Mark::Done, block.join("\n"));
-        let mut rows = vec![
-            vec![
-                draw::ink("Saved", draw::LABEL),
-                draw::strong(size(content.estimated_saved_bytes), draw::VALUE),
-                draw::ink(
-                    "by linking instead of a copy per server",
-                    draw::LABEL,
-                ),
-            ],
-            vec![
-                draw::ink("Keep unused", draw::LABEL),
-                draw::strong(size(content.cache_limit_bytes), draw::VALUE),
-                draw::ink("so reinstalling is fast", draw::LABEL),
-            ],
-        ];
-        if content.private_copy_bytes > 0 {
-            rows.push(vec![
-                draw::ink("Copied", draw::LABEL),
-                draw::strong(size(content.private_copy_bytes), draw::VALUE),
-                draw::ink("could not be linked on this disk", draw::LABEL),
-            ]);
+        if let Some(done) =
+            browse(ui, client, Tab::Content, Some(usage.clone())).await?
+        {
+            return Ok(done);
         }
-        ui.say(Mark::Info, draw::columns(None, &rows).join("\n"));
-        if content.damaged_objects > 0 {
-            ui.say(
-                Mark::Warning,
-                match content.damaged_objects {
-                    1 => "1 file is damaged. It downloads again when a server needs it."
-                        .to_owned(),
-                    count => format!(
-                        "{count} files are damaged. They download again when a server needs them."
-                    ),
-                },
-            );
-        }
-        ui.outro(if content.unused_cache_bytes > 0 {
-            draw::hint("Remove unused content with", "copal storage clean")
-        } else {
-            draw::hint(
-                "Change how much unused to keep with",
-                "copal storage limit",
-            )
-        });
     } else {
         ui.say(
             Mark::Done,
@@ -684,117 +494,241 @@ fn plural(count: u32, word: &str) -> String {
     }
 }
 
-/// A row meter of a server's parts, each in its colour, against the biggest server. A part
-/// under a megabyte takes no cell.
-fn split_meter(parts: &[(u64, Rgb)], most: u64) -> String {
-    const WIDTH: usize = 24;
-    let line = ui::glyph("━", "=");
-    let mut left = WIDTH;
-    let mut out = String::new();
-    for &(bytes, colour) in parts {
-        let cells = if bytes < MB || most == 0 {
-            0
-        } else {
-            ((bytes as f64 / most as f64 * WIDTH as f64).round() as usize)
-                .clamp(1, left.max(1))
-                .min(left)
-        };
-        left -= cells;
-        out.push_str(&draw::ink(line.repeat(cells), colour));
-    }
-    out.push_str(&draw::ink(ui::glyph("━", " ").repeat(left), draw::TRACK));
-    out
+/// Where a view draws: the command's frame, or the storage viewer.
+trait Out {
+    fn say(&self, mark: Mark, text: impl std::fmt::Display);
+    fn outro(&self, text: impl std::fmt::Display);
 }
 
-/// The most of a server's name a row shows.
-const NAME: usize = 24;
-
-/// A server's name, made safe and cut to fit its column.
-fn fit(name: &str) -> String {
-    let name = super::safe(name);
-    if name.chars().count() <= NAME {
-        return name;
+impl Out for Ui {
+    fn say(&self, mark: Mark, text: impl std::fmt::Display) {
+        Ui::say(self, mark, text);
     }
-    let cut: String = name.chars().take(NAME - 1).collect();
-    format!("{cut}…")
-}
 
-fn backups(count: u32) -> String {
-    match count {
-        1 => "in 1 backup".to_owned(),
-        count => format!("in {count} backups"),
+    fn outro(&self, text: impl std::fmt::Display) {
+        Ui::outro(self, text);
     }
 }
 
-/// `copal sharing`: the disk space lent to friends' shares, and its limits.
-pub async fn sharing(
-    ui: &Ui,
-    client: &Client,
-    action: Option<SharingAction>,
-) -> Result<Done> {
-    ui.begin();
-    let status = call::<GetStorage>(client, &(), &(), Empty).await?;
-    let change = match action {
-        None => None,
-        Some(SharingAction::On) => Some(StorageSettings {
-            enabled: Some(true),
-            ..Default::default()
-        }),
-        Some(SharingAction::Off) => Some(StorageSettings {
-            enabled: Some(false),
-            ..Default::default()
-        }),
-        Some(SharingAction::Limit { size, daily }) => {
-            let (cap, egress_cap) = match (size, daily) {
-                (None, None) => {
-                    let how = "Give it: copal sharing limit 20 --daily 5";
-                    let cap = ui.size(
-                        "The most disk space to lend, in GB",
-                        &gb(status.cap),
-                        how,
-                    )?;
-                    let daily = ui.size(
-                        "The most to send a day, in GB",
-                        &gb(status.egress_cap),
-                        how,
-                    )?;
-                    (Some(cap), Some(daily))
-                }
-                given => given,
-            };
-            Some(StorageSettings {
-                enabled: None,
-                cap: cap.map(|cap| cap as i64),
-                egress_cap: egress_cap.map(|cap| cap as i64),
+/// `copal storage`'s overview, drawn.
+fn draw_overview(out: &impl Out, usage: &DiskUsage) {
+    let kinds = kinds(usage);
+    let core: u64 = kinds.iter().map(Kind::bytes).sum();
+    let freeable = freeable(usage);
+    let can_free: u64 = freeable.iter().map(Freeable::bytes).sum();
+    let mut block = vec![format!(
+        "{}  {}",
+        draw::figure(size(core), "used by Amberite"),
+        draw::figure(size(usage.free), "free on this disk")
+    )];
+    if core > 0 {
+        block.extend(kinds_bar(&kinds, core));
+    }
+    out.say(Mark::Done, block.join("\n"));
+    let rows = kind_rows(&kinds);
+    if !rows.is_empty() {
+        out.say(Mark::Info, rows.join("\n"));
+    }
+    if can_free > 0 {
+        let rows: Vec<Vec<String>> = freeable
+            .iter()
+            .map(|item| {
+                vec![
+                    draw::ink(item.what(), draw::VALUE),
+                    draw::strong(size(item.bytes()), draw::VALUE),
+                    draw::ink(item.why(), draw::LABEL),
+                ]
             })
-        }
-    };
-    let status = match change {
-        Some(change) => {
-            call::<ChangeStorage>(client, &(), &(), Json(change)).await?
-        }
-        None => status,
-    };
-    show_sharing(ui, &status);
-    Ok(Done::ok(&status))
+            .collect();
+        let mut block = vec![draw::strong(
+            format!("You can free {}", size(can_free)),
+            draw::WHITE,
+        )];
+        block.extend(draw::columns(None, &rows));
+        out.say(Mark::Warning, block.join("\n"));
+        out.outro(draw::hint("Choose what goes with", "copal storage clean"));
+    } else {
+        out.outro(draw::hint(
+            "Each server's world and backups:",
+            "copal storage servers",
+        ));
+    }
 }
 
-fn show_sharing(ui: &Ui, status: &StorageStatus) {
-    let on = if status.enabled { "on" } else { "off" };
-    if !ui.terminal() {
-        ui.say(
-            Mark::Done,
-            format!(
-                "Sharing {on}\nDisk: {} used of {} limit\nSent today: {} of {} a day\nHolds: {} versions",
-                size(status.used),
-                size(status.cap),
-                size(status.egress_today),
-                size(status.egress_cap),
-                status.versions
-            ),
-        );
+/// `copal storage servers`, drawn.
+fn draw_servers(out: &impl Out, usage: &DiskUsage) {
+    let mut servers: Vec<&ServerUsage> = usage.servers.iter().collect();
+    servers.sort_by_key(|server| std::cmp::Reverse(server_total(server)));
+    if servers.is_empty() {
+        out.outro(super::servers::NO_SERVERS);
         return;
     }
+    let total: u64 = servers.iter().map(|server| server_total(server)).sum();
+    let mut parts = Vec::new();
+    let mut legend = Vec::new();
+    for (index, server) in servers.iter().enumerate() {
+        let colour = SERIES[index % SERIES.len()];
+        let fill = Fill::nth(index / SERIES.len());
+        parts.push(Part {
+            size: server_total(server) as f64,
+            colour,
+            fill,
+        });
+        legend.push(draw::key(
+            colour,
+            &fit(&server.name),
+            size(server_total(server)),
+        ));
+    }
+    let mut block = vec![draw::figure(size(total), "in servers")];
+    block.extend(draw::bar_with_legend(&parts, total as f64, &legend));
+    out.say(Mark::Done, block.join("\n"));
+    let most = servers.first().map_or(0, |server| server_total(server));
+    let now = chrono::Utc::now();
+    let rows: Vec<Vec<String>> = servers
+        .iter()
+        .map(|server| {
+            let backups = match server.backup_count {
+                0 => draw::ink("no backups", draw::LABEL),
+                count => draw::figure(size(server.backups), &backups(count)),
+            };
+            let oldest = server.oldest_backup.map(|oldest| {
+                let days = (now - oldest).num_days();
+                draw::ink(
+                    match days {
+                        0 => "oldest today".to_owned(),
+                        1 => "oldest 1 day ago".to_owned(),
+                        days => format!("oldest {days} days ago"),
+                    },
+                    if days > OLD_BACKUP_DAYS {
+                        draw::WARN
+                    } else {
+                        draw::LABEL
+                    },
+                )
+            });
+            vec![
+                draw::strong(fit(&server.name), draw::WHITE),
+                split_meter(
+                    &[
+                        (server.world, draw::WORLD),
+                        (server.backups, draw::BACKUP),
+                        (server.other_files, draw::GAME),
+                    ],
+                    most,
+                ),
+                draw::figure(size(server.world), "world"),
+                backups,
+                draw::figure(size(server.other_files), "other files"),
+                oldest.unwrap_or_default(),
+            ]
+        })
+        .collect();
+    let mut block = draw::columns(None, &rows);
+    block.push(format!(
+        "{}  {}  {}",
+        draw::key(draw::WORLD, "world", ""),
+        draw::key(draw::BACKUP, "backups", ""),
+        draw::key(draw::GAME, "other files: settings, logs", "")
+    ));
+    out.say(Mark::Info, block.join("\n"));
+    out.outro(
+        if servers.iter().any(|server| server.old_backup_count > 0) {
+            draw::hint("Remove old backups with", "copal storage clean")
+        } else {
+            draw::hint(
+                "Delete backups or servers in Amberite. Everything:",
+                "copal storage",
+            )
+        },
+    );
+}
+
+/// `copal storage content`, drawn.
+fn draw_content(out: &impl Out, usage: &DiskUsage) {
+    let content = &usage.content;
+    let mut kind = Kind {
+        name: "Content",
+        colour: draw::CONTENT,
+        parts: content_parts(content),
+    };
+    kind.parts.retain(|(_, bytes, _)| *bytes > 0);
+    let legend: Vec<String> = kind
+        .parts
+        .iter()
+        .map(|(name, bytes, fill)| {
+            let part = Part {
+                size: 0.0,
+                colour: kind.colour,
+                fill: *fill,
+            };
+            draw::shade_key(part, name, size(*bytes))
+        })
+        .collect();
+    let parts: Vec<Part> = kind
+        .parts
+        .iter()
+        .map(|(_, bytes, fill)| Part {
+            size: *bytes as f64,
+            colour: kind.colour,
+            fill: *fill,
+        })
+        .collect();
+    let mut block = vec![format!(
+        "{}  {}",
+        draw::figure(size(content.unique_bytes), "of content"),
+        draw::ink(
+            "kept once, linked into every server that uses it",
+            draw::LABEL
+        )
+    )];
+    block.extend(draw::bar_with_legend(
+        &parts,
+        content.unique_bytes as f64,
+        &legend,
+    ));
+    out.say(Mark::Done, block.join("\n"));
+    let mut rows = vec![
+        vec![
+            draw::ink("Saved", draw::LABEL),
+            draw::strong(size(content.estimated_saved_bytes), draw::VALUE),
+            draw::ink("by linking instead of a copy per server", draw::LABEL),
+        ],
+        vec![
+            draw::ink("Keep unused", draw::LABEL),
+            draw::strong(size(content.cache_limit_bytes), draw::VALUE),
+            draw::ink("so reinstalling is fast", draw::LABEL),
+        ],
+    ];
+    if content.private_copy_bytes > 0 {
+        rows.push(vec![
+            draw::ink("Copied", draw::LABEL),
+            draw::strong(size(content.private_copy_bytes), draw::VALUE),
+            draw::ink("could not be linked on this disk", draw::LABEL),
+        ]);
+    }
+    out.say(Mark::Info, draw::columns(None, &rows).join("\n"));
+    if content.damaged_objects > 0 {
+        out.say(
+            Mark::Warning,
+            match content.damaged_objects {
+                1 => "1 file is damaged. It downloads again when a server needs it."
+                    .to_owned(),
+                count => format!(
+                    "{count} files are damaged. They download again when a server needs them."
+                ),
+            },
+        );
+    }
+    out.outro(if content.unused_cache_bytes > 0 {
+        draw::hint("Remove unused content with", "copal storage clean")
+    } else {
+        draw::hint("Change how much unused to keep with", "copal storage limit")
+    });
+}
+
+/// `copal sharing`, drawn.
+fn draw_sharing(out: &impl Out, status: &StorageStatus) {
     const WIDTH: usize = 24;
     let rows = vec![
         vec![
@@ -850,15 +784,290 @@ fn show_sharing(ui: &Ui, status: &StorageStatus) {
     };
     let mut block = vec![draw::strong(title, draw::WHITE)];
     block.extend(draw::columns(None, &rows));
-    ui.say(
+    out.say(
         if status.enabled { Mark::Up } else { Mark::Info },
         block.join("\n"),
     );
-    ui.outro(if status.enabled {
+    out.outro(if status.enabled {
         draw::hint("Change the limits with", "copal sharing limit")
     } else {
         draw::hint("Lend space to friends' shares with", "copal sharing on")
     });
+}
+
+/// The storage viewer's views, in the order ←→ moves through them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Overview,
+    Servers,
+    Content,
+    Sharing,
+}
+
+impl Tab {
+    const ALL: [Self; 4] =
+        [Self::Overview, Self::Servers, Self::Content, Self::Sharing];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::Servers => "Servers",
+            Self::Content => "Content",
+            Self::Sharing => "Sharing",
+        }
+    }
+
+    fn step(self, by: isize) -> Self {
+        let index = Self::ALL
+            .iter()
+            .position(|tab| *tab == self)
+            .expect("a tab");
+        Self::ALL[(index as isize + by).rem_euclid(Self::ALL.len() as isize)
+            as usize]
+    }
+}
+
+/// A view drawn for the viewer instead of the frame: each block under its mark, a gap
+/// between them, and the next step last.
+#[derive(Default)]
+struct Screen {
+    lines: std::cell::RefCell<Vec<String>>,
+}
+
+impl Out for Screen {
+    fn say(&self, mark: Mark, text: impl std::fmt::Display) {
+        let mut lines = self.lines.borrow_mut();
+        if !lines.is_empty() {
+            lines.push(String::new());
+        }
+        let symbol = match mark {
+            Mark::Done => draw::ink(ui::glyph("◇", "o"), draw::ACCENT),
+            Mark::Info => draw::ink(ui::glyph("●", "*"), draw::HINT),
+            Mark::Warning => draw::ink(ui::glyph("▲", "!"), draw::WARN),
+            Mark::Problem => draw::ink(ui::glyph("■", "x"), draw::BAD),
+            Mark::Up => draw::ink(ui::glyph("●", "*"), draw::OK),
+        };
+        for (index, line) in text.to_string().lines().enumerate() {
+            lines.push(if index == 0 {
+                format!("{symbol}  {line}")
+            } else {
+                format!("   {line}")
+            });
+        }
+    }
+
+    fn outro(&self, text: impl std::fmt::Display) {
+        let mut lines = self.lines.borrow_mut();
+        lines.push(String::new());
+        lines.push(format!("   {text}"));
+    }
+}
+
+/// Show storage one view at a time, ←→ between them, until q. `c` leaves for
+/// `copal storage clean`, and is answered with what that did. What each view needs is measured
+/// the first time it is shown.
+async fn browse(
+    ui: &Ui,
+    client: &Client,
+    start: Tab,
+    mut usage: Option<DiskUsage>,
+) -> Result<Option<Done>> {
+    let term = console::Term::stderr();
+    let mut sharing: Option<StorageStatus> = None;
+    let mut tab = start;
+    let mut drawn = 0;
+    loop {
+        let screen = Screen::default();
+        if tab == Tab::Sharing {
+            if sharing.is_none() {
+                sharing =
+                    Some(call::<GetStorage>(client, &(), &(), Empty).await?);
+            }
+            draw_sharing(&screen, sharing.as_ref().expect("fetched"));
+        } else {
+            if usage.is_none() {
+                usage =
+                    Some(call::<GetDiskUsage>(client, &(), &(), Empty).await?);
+            }
+            let usage = usage.as_ref().expect("measured");
+            match tab {
+                Tab::Overview => draw_overview(&screen, usage),
+                Tab::Servers => draw_servers(&screen, usage),
+                _ => draw_content(&screen, usage),
+            }
+        }
+        let tabs = Tab::ALL
+            .iter()
+            .map(|each| {
+                if *each == tab {
+                    draw::strong(each.title(), draw::ACCENT)
+                } else {
+                    draw::ink(each.title(), draw::HINT)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("   ");
+        let key = |key: &str, does: &str| {
+            format!(
+                "{} {}",
+                draw::strong(key, draw::VALUE),
+                draw::ink(does, draw::LABEL)
+            )
+        };
+        let mut lines = vec![tabs, String::new()];
+        lines.extend(screen.lines.into_inner());
+        lines.push(String::new());
+        lines.push(
+            [key("←→", "view"), key("c", "clean"), key("q", "quit")]
+                .join("   "),
+        );
+        term.clear_last_lines(drawn)?;
+        // A line wider than the terminal takes more than one row to clear.
+        let width = usize::from(term.size().1).max(1);
+        drawn = 0;
+        for line in &lines {
+            term.write_line(line)?;
+            drawn += console::measure_text_width(line).max(1).div_ceil(width);
+        }
+        let reader = term.clone();
+        let pressed =
+            tokio::task::spawn_blocking(move || reader.read_key()).await?;
+        tab = match pressed {
+            Ok(console::Key::ArrowRight | console::Key::Tab) => tab.step(1),
+            Ok(console::Key::ArrowLeft | console::Key::BackTab) => tab.step(-1),
+            Ok(console::Key::Char('c')) => {
+                term.clear_last_lines(drawn)?;
+                return clean(ui, client, false).await.map(Some);
+            }
+            Ok(
+                console::Key::Char('q')
+                | console::Key::Escape
+                | console::Key::Enter,
+            )
+            | Ok(console::Key::CtrlC)
+            | Err(_) => return Ok(None),
+            Ok(_) => tab,
+        };
+    }
+}
+
+/// A row meter of a server's parts, each in its colour, against the biggest server. A part
+/// under a megabyte takes no cell.
+fn split_meter(parts: &[(u64, Rgb)], most: u64) -> String {
+    const WIDTH: usize = 24;
+    let line = ui::glyph("━", "=");
+    let mut left = WIDTH;
+    let mut out = String::new();
+    for &(bytes, colour) in parts {
+        let cells = if bytes < MB || most == 0 {
+            0
+        } else {
+            ((bytes as f64 / most as f64 * WIDTH as f64).round() as usize)
+                .clamp(1, left.max(1))
+                .min(left)
+        };
+        left -= cells;
+        out.push_str(&draw::ink(line.repeat(cells), colour));
+    }
+    out.push_str(&draw::ink(ui::glyph("━", " ").repeat(left), draw::TRACK));
+    out
+}
+
+/// The most of a server's name a row shows.
+const NAME: usize = 24;
+
+/// A server's name, made safe and cut to fit its column.
+fn fit(name: &str) -> String {
+    let name = super::safe(name);
+    if name.chars().count() <= NAME {
+        return name;
+    }
+    let cut: String = name.chars().take(NAME - 1).collect();
+    format!("{cut}…")
+}
+
+fn backups(count: u32) -> String {
+    match count {
+        1 => "in 1 backup".to_owned(),
+        count => format!("in {count} backups"),
+    }
+}
+
+/// `copal sharing`: the disk space lent to friends' shares, and its limits.
+pub async fn sharing(
+    ui: &Ui,
+    client: &Client,
+    action: Option<SharingAction>,
+) -> Result<Done> {
+    ui.begin();
+    let status = call::<GetStorage>(client, &(), &(), Empty).await?;
+    let action_given = action.is_some();
+    let change = match action {
+        None => None,
+        Some(SharingAction::On) => Some(StorageSettings {
+            enabled: Some(true),
+            ..Default::default()
+        }),
+        Some(SharingAction::Off) => Some(StorageSettings {
+            enabled: Some(false),
+            ..Default::default()
+        }),
+        Some(SharingAction::Limit { size, daily }) => {
+            let (cap, egress_cap) = match (size, daily) {
+                (None, None) => {
+                    let how = "Give it: copal sharing limit 20 --daily 5";
+                    let cap = ui.size(
+                        "The most disk space to lend, in GB",
+                        &gb(status.cap),
+                        how,
+                    )?;
+                    let daily = ui.size(
+                        "The most to send a day, in GB",
+                        &gb(status.egress_cap),
+                        how,
+                    )?;
+                    (Some(cap), Some(daily))
+                }
+                given => given,
+            };
+            Some(StorageSettings {
+                enabled: None,
+                cap: cap.map(|cap| cap as i64),
+                egress_cap: egress_cap.map(|cap| cap as i64),
+            })
+        }
+    };
+    let status = match change {
+        Some(change) => {
+            call::<ChangeStorage>(client, &(), &(), Json(change)).await?
+        }
+        None => status,
+    };
+    if action_given || !ui.terminal() {
+        show_sharing(ui, &status);
+    } else if let Some(done) = browse(ui, client, Tab::Sharing, None).await? {
+        return Ok(done);
+    }
+    Ok(Done::ok(&status))
+}
+
+fn show_sharing(ui: &Ui, status: &StorageStatus) {
+    let on = if status.enabled { "on" } else { "off" };
+    if !ui.terminal() {
+        ui.say(
+            Mark::Done,
+            format!(
+                "Sharing {on}\nDisk: {} used of {} limit\nSent today: {} of {} a day\nHolds: {} versions",
+                size(status.used),
+                size(status.cap),
+                size(status.egress_today),
+                size(status.egress_cap),
+                status.versions
+            ),
+        );
+        return;
+    }
+    draw_sharing(ui, status);
 }
 
 /// Bytes as gigabytes, as the size prompt takes them: `20`, `0.5`.
