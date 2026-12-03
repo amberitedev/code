@@ -1,4 +1,4 @@
-//! `copal pair` and `copal unpair`: joining this Core to an Amberite account, and leaving it.
+//! `copal login` and `copal logout`: joining this Core to an Amberite account, and leaving it.
 
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ use super::{
 };
 use crate::access::pairing::time_left;
 
-/// `copal pair`: show the code, then wait until it is approved in the App, opening the App on
+/// `copal login`: show the code, then wait until it is approved in the App, opening the App on
 /// Enter. Outside a terminal, and with `no_wait`, it shows the code and leaves: `copal status`
 /// says when it is approved.
 pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
@@ -24,7 +24,7 @@ pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
     let mut status = call::<GetPairing>(client, &(), &(), Empty).await?;
     if status.paired {
         ui.say(Mark::Done, paired(&status));
-        ui.outro("To pair another account, first run: copal unpair");
+        ui.outro("To use another account, first: copal logout");
         return Ok(Done::ok(&status));
     }
     if status.code.is_none() {
@@ -36,7 +36,7 @@ pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
             }
             Err(error) => {
                 spinner.clear();
-                return Err(error.wrap_err("Could not get a pairing code"));
+                return Err(error.wrap_err("Could not get a login code"));
             }
         }
     }
@@ -97,7 +97,7 @@ pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
         }
         if status.code.is_none() {
             spinner.failed("Code expired, and Amberite sent no new one");
-            ui.outro("Try again with: copal pair");
+            ui.outro("Try again with: copal login");
             return Ok(Done::failed(&status));
         }
         spinner.done("Code expired. Here is a new one");
@@ -113,7 +113,7 @@ fn show(ui: &Ui, status: &PairingStatus, waiting: bool) {
         return;
     };
     let expires = format!(
-        "Expires in {}. Only enter it if you started this pairing.",
+        "Expires in {}. Only enter it if you started this login.",
         time_left(expires_at.timestamp())
     );
     if !ui.terminal() {
@@ -233,12 +233,12 @@ async fn approved_or_replaced(
     }
 }
 
-/// `copal unpair`.
+/// `copal logout`.
 pub async fn unpair(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
     ui.begin();
     let status = call::<GetPairing>(client, &(), &(), Empty).await?;
     if !status.paired {
-        ui.outro("Not paired. Pair it with: copal pair");
+        ui.outro("Not logged in. Log in with: copal login");
         return Ok(Done::ok(&status));
     }
     if !yes {
@@ -251,29 +251,29 @@ pub async fn unpair(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
             );
         }
         let question = match &status.owner {
-            Some(owner) => format!("Unpair from {}?", super::safe(owner)),
-            None => "Unpair this Core?".to_owned(),
+            Some(owner) => format!("Log out of {}?", super::safe(owner)),
+            None => "Log out?".to_owned(),
         };
         if !ui.confirm(&question, "--yes")? {
             ui.outro("Nothing changed.");
             return Ok(Done::ok(&status));
         }
     }
-    let spinner = ui.spinner("Unpairing");
+    let spinner = ui.spinner("Logging out");
     if let Err(error) = call::<Unpair>(client, &(), &(), Empty).await {
         spinner.clear();
         // Core said no, or said nothing: only the first is a Core that is still paired.
         return Err(if error.is::<super::client::Refused>() {
-            error.wrap_err("Still paired")
+            error.wrap_err("Still logged in")
         } else {
             error.wrap_err(
-                "Unpairing was not confirmed. Check with: copal status",
+                "Logging out was not confirmed. Check with: copal status",
             )
         });
     }
     spinner.done(match &status.owner {
-        Some(owner) => format!("Unpaired from {}", super::safe(owner)),
-        None => "Unpaired".to_owned(),
+        Some(owner) => format!("Logged out of {}", super::safe(owner)),
+        None => "Logged out".to_owned(),
     });
     ui.close();
     // It worked whatever Core says next, so what it says next cannot fail it.

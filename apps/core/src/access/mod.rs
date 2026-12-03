@@ -61,7 +61,7 @@ pub struct CoreAccess {
     pub changed: broadcast::Sender<Changed>,
     /// Wakes backend sync when a call is owed.
     pub owed: Arc<Notify>,
-    /// Asks the pairing loop for a fresh code (`copal pair`).
+    /// Asks the pairing loop for a fresh code (`copal login`).
     pub new_code: Notify,
     /// The link to the backend, which sync holds while paired.
     pub link: Mutex<link::Link>,

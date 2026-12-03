@@ -66,7 +66,7 @@ async fn look(client: &Client) -> Home {
             state: Place::NotPaired,
             version,
             paired: Some(false),
-            next: "copal pair",
+            next: "copal login",
         },
         // It runs: health said so. What it would not say is whether it is paired.
         Err(_) => Home {

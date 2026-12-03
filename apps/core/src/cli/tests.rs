@@ -51,13 +51,17 @@ fn only_the_essentials_are_offered() {
         offered,
         [
             "status",
-            "doctor",
-            "pair",
-            "unpair",
             "list",
             "start",
             "stop",
+            "restart",
+            "address",
+            "login",
+            "logout",
+            "network",
+            "doctor",
             "storage",
+            "sharing",
             "logs",
             "update",
             "uninstall",
@@ -72,19 +76,35 @@ fn arguments_parse_into_commands() {
     assert!(cli.json);
     assert!(matches!(
         cli.command,
-        Some(Command::Update(UpdateArgs {
-            yes: true,
-            allow_downgrade: true,
-            retry: false,
-            ..
-        }))
+        Some(Command::Update {
+            action: None,
+            args: UpdateArgs {
+                yes: true,
+                allow_downgrade: true,
+                retry: false,
+                ..
+            }
+        })
     ));
     assert!(matches!(
-        parse("update --channel beta").unwrap().command,
-        Some(Command::Update(UpdateArgs {
-            channel: Some(Channel::Beta),
+        parse("update channel beta").unwrap().command,
+        Some(Command::Update {
+            action: Some(super::UpdateAction::Channel {
+                channel: Some(Channel::Beta)
+            }),
             ..
-        }))
+        })
+    ));
+    // The flag forms still work, hidden.
+    assert!(matches!(
+        parse("update --channel beta").unwrap().command,
+        Some(Command::Update {
+            args: UpdateArgs {
+                channel: Some(Channel::Beta),
+                ..
+            },
+            ..
+        })
     ));
     assert!(matches!(
         parse("stop --all --kill").unwrap().command,
@@ -97,6 +117,7 @@ fn arguments_parse_into_commands() {
     ));
     let Some(Command::Start {
         servers,
+        all: false,
         accept_eula,
         no_wait: false,
     }) = parse("start survival creative --accept-eula")
@@ -107,14 +128,36 @@ fn arguments_parse_into_commands() {
     };
     assert_eq!(servers, ["survival", "creative"]);
     assert!(accept_eula);
+    // Hidden aliases reach the same command.
+    for args in ["list --running", "ls -o", "ps --online"] {
+        assert!(matches!(
+            parse(args).unwrap().command,
+            Some(Command::List { online: true })
+        ));
+    }
     assert!(matches!(
-        parse("list --running").unwrap().command,
-        Some(Command::List { running: true })
+        parse("pair").unwrap().command,
+        Some(Command::Login { no_wait: false })
     ));
     assert!(matches!(
         parse("logs --since 2h").unwrap().command,
-        Some(Command::Logs { since: Some(since), lines: None, .. })
-            if since.as_secs() == 7200
+        Some(Command::Logs { last: Some(last), lines: None, .. })
+            if last.as_secs() == 7200
+    ));
+    assert!(matches!(
+        parse("storage clean -y").unwrap().command,
+        Some(Command::Storage {
+            view: Some(super::StorageView::Clean { yes: true })
+        })
+    ));
+    assert!(matches!(
+        parse("sharing limit 500MB --daily 5").unwrap().command,
+        Some(Command::Sharing {
+            action: Some(super::SharingAction::Limit {
+                size: Some(size),
+                daily: Some(daily),
+            })
+        }) if size == 500 << 20 && daily == 5 << 30
     ));
     // The version, however it is asked for, and help on every command.
     for args in ["--version", "-V", "-v"] {
@@ -133,6 +176,13 @@ fn arguments_parse_into_commands() {
         Some(Command::Doctor {
             fix: true,
             verbose: false,
+            ..
+        })
+    ));
+    assert!(matches!(
+        parse("doctor fix").unwrap().command,
+        Some(Command::Doctor {
+            action: Some(super::DoctorAction::Fix { yes: false }),
             ..
         })
     ));
@@ -277,7 +327,7 @@ async fn status_and_update_settings_round_trip() {
     assert_eq!(json(&status)["servers"], serde_json::json!([]));
     let home = super::home::run(&ui, &client).await.unwrap();
     assert_eq!(json(&home)["state"], "not_paired");
-    assert_eq!(json(&home)["next"], "copal pair");
+    assert_eq!(json(&home)["next"], "copal login");
 }
 
 fn no_update_flags() -> UpdateArgs {
@@ -309,7 +359,7 @@ async fn show_code(db: &sqlx::SqlitePool, code: &str) {
 async fn pairing_shows_the_code_then_who_it_is_paired_with() {
     let (_dir, state, client) = core().await;
     let ui = ui();
-    // With no code yet, `copal pair` wakes the pairing loop, played here, and shows what it
+    // With no code yet, `copal login` wakes the pairing loop, played here, and shows what it
     // gets. Outside a terminal it does not wait for the approval.
     let loop_state = Arc::clone(&state);
     let pairing_loop = tokio::spawn(async move {
@@ -365,7 +415,7 @@ async fn servers_are_listed_started_and_stopped_by_name() {
     let (_dir, state, client) = core().await;
     let ui = ui();
     // Nothing to start is said, not answered with an empty list.
-    let error = super::servers::start(&ui, &client, &[], false, false)
+    let error = super::servers::start(&ui, &client, &[], false, false, false)
         .await
         .err()
         .unwrap();
@@ -373,7 +423,7 @@ async fn servers_are_listed_started_and_stopped_by_name() {
     state.servers.create("Survival").await.unwrap();
     // An empty name names no server, even when there is only one.
     let error =
-        super::servers::start(&ui, &client, &[" ".into()], false, false)
+        super::servers::start(&ui, &client, &[" ".into()], false, false, false)
             .await
             .err()
             .unwrap();
@@ -381,21 +431,27 @@ async fn servers_are_listed_started_and_stopped_by_name() {
     let list = super::servers::list(&ui, &client, false).await.unwrap();
     assert_eq!(json(&list)[0]["name"], "Survival");
     // With nobody to pick from a list, the answer names the servers.
-    let error = super::servers::start(&ui, &client, &[], false, false)
+    let error = super::servers::start(&ui, &client, &[], false, false, false)
         .await
         .err()
         .unwrap();
     assert!(
         error.to_string().contains("copal start <server>")
-            && error.to_string().contains("Stopped: Survival"),
+            && error.to_string().contains("Off: Survival"),
         "{error}"
     );
     // No server starts before the EULA is accepted, and the flag that accepts it is named.
-    let error =
-        super::servers::start(&ui, &client, &["survival".into()], false, false)
-            .await
-            .err()
-            .unwrap();
+    let error = super::servers::start(
+        &ui,
+        &client,
+        &["survival".into()],
+        false,
+        false,
+        false,
+    )
+    .await
+    .err()
+    .unwrap();
     assert!(error.to_string().contains("--accept-eula"), "{error}");
     // Refusing the start left it stopped.
     let list = super::servers::list(&ui, &client, false).await.unwrap();
@@ -437,11 +493,11 @@ async fn storage_and_doctor_report_what_core_measured() {
     let (_dir, state, client) = core().await;
     let ui = ui();
     state.servers.create("Survival").await.unwrap();
-    let storage = super::storage::run(&ui, &client, false).await.unwrap();
+    let storage = super::storage::run(&ui, &client, None).await.unwrap();
     assert_eq!(json(&storage)["servers"][0]["name"], "Survival");
     assert!(json(&storage)["total"].as_u64().unwrap() > 0);
 
-    let doctor = super::doctor::run(&ui, &client, false, false, &[])
+    let doctor = super::doctor::run(&ui, &client, false, false, false, &[])
         .await
         .unwrap();
     let state_of = |name: &str| {

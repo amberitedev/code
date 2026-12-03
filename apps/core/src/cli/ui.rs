@@ -230,6 +230,45 @@ impl Ui {
         self.asked(cliclack::select(question).items(items).interact())
     }
 
+    /// Pick one of `items`, starting on `current`. For a setting, which only a terminal asks.
+    pub fn select_from<T: Clone + Eq>(
+        &self,
+        question: &str,
+        items: &[(T, String, String)],
+        current: T,
+    ) -> Result<T> {
+        self.drawn.set(true);
+        self.asked(
+            cliclack::select(question)
+                .items(items)
+                .initial_value(current)
+                .interact(),
+        )
+    }
+
+    /// Ask for a size, starting from `current`: `20`, `500MB`. Only a terminal asks; elsewhere
+    /// `how` names the argument that gives it.
+    pub fn size(
+        &self,
+        question: &str,
+        current: &str,
+        how: &str,
+    ) -> Result<u64> {
+        if !self.terminal() {
+            bail!(
+                "this asks \"{question}\" and there is no terminal to ask in. {how}"
+            );
+        }
+        self.drawn.set(true);
+        let text: String = self.asked(
+            cliclack::input(question)
+                .default_input(current)
+                .validate(|text: &String| super::size(text).map(|_| ()))
+                .interact(),
+        )?;
+        super::size(&text).map_err(|error| color_eyre::eyre::eyre!(error))
+    }
+
     /// Tick any of `items`, all ticked to begin with. `how` as in `select`.
     pub fn multiselect<T: Clone + Eq>(
         &self,

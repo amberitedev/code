@@ -1,5 +1,5 @@
 //! Pairing as the owner sees it on this machine, and removing this Core from its account. The App
-//! unpairs before it deletes the Core on the backend; `copal unpair` has the Core leave the account
+//! unpairs before it deletes the Core on the backend; `copal logout` has the Core leave the account
 //! itself first. A Core that was off when its owner removed it learns from the backend instead, at
 //! its next start (see `access::sync`).
 
@@ -92,7 +92,7 @@ pub async fn new_code(
         if Instant::now() > deadline {
             return Err(ApiError::new(
                 ErrorCode::InternalError,
-                "Core could not get a new code from Amberite yet. It keeps trying: run copal pair in a minute. copal logs says why.",
+                "Core could not get a new code from Amberite yet. It keeps trying: run copal login in a minute. copal logs says why.",
             ));
         }
         tokio::time::sleep(Duration::from_millis(250)).await;

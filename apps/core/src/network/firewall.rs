@@ -1,7 +1,7 @@
 //! This computer's own firewall. `copal setup` opens it once, as admin, for Core's port (TCP
 //! for the store and UDP for Connect) and the server port range, and `copal uninstall` closes it
 //! again. Core never runs a firewall tool after that, so it needs no permission to. `copal doctor`
-//! checks the rules are still there, and `copal doctor --fix` opens it again.
+//! checks the rules are still there, and `copal doctor fix` opens it again.
 //!
 //! Windows: one inbound rule named "Amberite Core", for private networks only, so public Wi-Fi
 //! stays closed. Linux: ufw and firewalld rules. macOS: the application firewall decides per

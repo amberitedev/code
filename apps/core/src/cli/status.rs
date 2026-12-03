@@ -1,25 +1,24 @@
-//! `copal status` and `copal logs`: Core as it is now.
+//! `copal status`, and Core's debug log for `copal logs --debug`.
 
-use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr},
-    path::PathBuf,
-    time::Duration,
-};
+use std::{path::PathBuf, time::Duration};
 
 use color_eyre::eyre::Result;
 use contracts::{
     Empty,
     core::{
-        CheckHealth, GetLogs, GetMachine, GetPairing, GetUpdate, Health,
-        LogsQuery, Machine, PairingStatus, Server, ServerPower, UpdateStatus,
+        CheckHealth, GetLogs, GetMachine, GetPairing, GetStorage, GetUpdate,
+        Health, LogsQuery, Machine, PairingStatus, Reach, ReachabilityReport,
+        Server, StorageStatus, UpdateStatus,
     },
 };
 use serde::Serialize;
+use sharing_client::disk::label;
 
 use super::{
     Client, Done,
     call::call,
     client::Unreachable,
+    draw,
     home::Place,
     servers,
     ui::{self, Mark, Ui},
@@ -37,6 +36,7 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
         update: UpdateStatus,
         machine: Machine,
         pairing: PairingStatus,
+        sharing: Option<StorageStatus>,
         servers: Vec<Server>,
     }
     ui.begin();
@@ -44,90 +44,89 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
     let update = call::<GetUpdate>(client, &(), &(), Empty).await?;
     let machine = call::<GetMachine>(client, &(), &(), Empty).await?;
     let pairing = call::<GetPairing>(client, &(), &(), Empty).await?;
+    let sharing = call::<GetStorage>(client, &(), &(), Empty).await.ok();
     let servers = servers::all(client).await?;
+    let disk = crate::api::disk::space(&config::data_dir()).ok();
 
-    let mut core = vec![ui::bold("Running")];
-    if pairing.paired {
-        core.extend(account(&pairing));
-    }
-    if let Some(memory) = memory(&machine) {
-        core.push(memory);
-    }
-    ui.say(Mark::Up, core.join("\n"));
     let news = update::news(&update);
-    // A warning was shown: the doctor is where to look next.
-    let warned = !pairing.paired
-        || machine.warning.is_some()
-        || news.as_ref().is_some_and(|(warning, _)| *warning);
+    if ui.terminal() {
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        if let Some(owner) = &pairing.owner {
+            rows.push(vec![
+                draw::ink("Account", draw::LABEL),
+                draw::ink(super::safe(owner), draw::VALUE),
+            ]);
+        }
+        rows.extend(memory_row(&machine));
+        rows.extend(disk.map(|disk| disk_row(disk, sharing.as_ref())));
+        rows.extend(network_row(&pairing, &machine, &servers));
+        let mut block = vec![draw::strong("Running", draw::WHITE)];
+        block.extend(draw::columns(None, &rows));
+        ui.say(Mark::Up, block.join("\n"));
+    } else {
+        let mut lines = vec!["Running".to_owned()];
+        if let Some(owner) = &pairing.owner {
+            lines.push(format!("Account: {}", super::safe(owner)));
+        }
+        if let Some(total) = machine.memory_mb {
+            lines.push(format!(
+                "Memory: {} GB allocated to servers, of {} GB",
+                gb(machine.assigned_mb.max(0) as u64),
+                gb(total)
+            ));
+        }
+        if let Some((total, free)) = disk {
+            lines.push(format!(
+                "Disk: {} free of {}",
+                label(free),
+                label(total)
+            ));
+        }
+        ui.say(Mark::Up, lines.join("\n"));
+    }
     if !pairing.paired {
-        ui.say(Mark::Warning, "Not paired. Pair it with: copal pair");
+        ui.say(Mark::Warning, "Not logged in, so your App can't reach it. Log in with: copal login");
     }
     if let Some(warning) = &machine.warning {
         ui.say(Mark::Warning, warning);
     }
-    match news {
+    match &news {
         Some((true, text)) => ui.say(Mark::Warning, text),
         Some((false, text)) => ui.say(Mark::Info, text),
         None => {}
     }
-    if !servers.is_empty() {
-        let mut lines = vec![
-            servers::count(&servers),
-            // Drawn for a reader either way: `copal list` is the one for scripts.
-            servers::table(&servers, true),
-        ];
-        lines.extend(servers.iter().filter_map(join));
-        ui.say(Mark::Done, lines.join("\n"));
-    } else if !ui.terminal() {
-        ui.say(Mark::Info, servers::NO_SERVERS);
+    if servers.is_empty() {
+        if !ui.terminal() {
+            ui.say(Mark::Info, servers::NO_SERVERS);
+        }
+    } else if ui.terminal() {
+        let local = crate::network::public_ip::local_ipv4();
+        for (group, block) in servers::groups(&servers, false, local) {
+            ui.say(group_mark(group), block);
+        }
+    } else {
+        ui.say(Mark::Done, servers::table(&servers));
     }
     if ui.terminal() {
-        // A crashed server is the App's to explain; everything else is the doctor's.
-        let crashed = servers
+        let blocked = blocked(&machine, &servers);
+        let warned = machine.warning.is_some()
+            || news.as_ref().is_some_and(|(warning, _)| *warning);
+        let problem = servers
             .iter()
-            .find(|server| server.power_state == ServerPower::Crashed);
-        let next = match crashed {
-            Some(server) => {
-                let name = super::safe(&server.name);
-                // Named only when `copal start` takes the name as it is: one plain word
-                // that picks this server alone. The list to pick from, otherwise.
-                let plain = name.starts_with(char::is_alphanumeric)
-                    && name
-                        .chars()
-                        .all(|c| c.is_alphanumeric() || c == '-' || c == '_');
-                let lower = name.to_lowercase();
-                let picked = servers
-                    .iter()
-                    .filter(|other| {
-                        other.server_id.starts_with(&lower)
-                            || other.name.to_lowercase() == lower
-                    })
-                    .count();
-                let named = if plain && picked == 1 {
-                    format!(" {name}")
-                } else {
-                    String::new()
-                };
-                Some(format!(
-                    "{name} crashed. See why in Amberite, or start it again with: copal start{named}"
-                ))
-            }
-            None if warned => {
-                Some("Something wrong? Find out with: copal doctor".to_owned())
-            }
-            None if servers.is_empty() => Some(servers::NO_SERVERS.to_owned()),
-            None if !servers
-                .iter()
-                .any(|server| servers::is_up(server.power_state)) =>
-            {
-                Some(servers::START_ONE.to_owned())
-            }
-            // Nothing needs saying.
-            None => None,
-        };
-        match next {
-            Some(next) => ui.outro(next),
-            None => ui.close(),
+            .any(|server| servers::group(server) == servers::Group::Problems);
+        if servers.is_empty() {
+            ui.outro(servers::NO_SERVERS);
+        } else if problem {
+            ui.outro(servers::next_step(&servers));
+        } else if blocked {
+            ui.outro(draw::hint(
+                "Something is blocked. See what with",
+                "copal network",
+            ));
+        } else if warned {
+            ui.outro(draw::hint("Find out more with", "copal doctor"));
+        } else {
+            ui.outro(servers::next_step(&servers));
         }
     }
     Ok(Done::ok(&Status {
@@ -140,71 +139,151 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
         update,
         machine,
         pairing,
+        sharing,
         servers,
     }))
 }
 
-/// `Join Survival at 192.168.1.5:25565 on this network, 203.0.113.4:25565 from the internet`,
-/// for a server that runs.
-fn join(server: &Server) -> Option<String> {
-    if server.power_state != ServerPower::Running {
-        return None;
+fn group_mark(group: servers::Group) -> Mark {
+    match group {
+        servers::Group::Online => Mark::Up,
+        servers::Group::Problems => Mark::Problem,
+        servers::Group::Offline => Mark::Info,
     }
-    let at = addresses(server, crate::network::public_ip::local_ipv4());
-    (!at.is_empty()).then(|| {
-        format!("Join {} at {}", super::safe(&server.name), at.join(", "))
-    })
 }
 
-/// Where players join `server`: on this computer when Core only listens there, otherwise on
-/// this network, and from the internet when it is reachable from there. `this_computer` is
-/// this computer's address on its network.
-pub(super) fn addresses(
-    server: &Server,
-    this_computer: Option<Ipv4Addr>,
+/// The width of the meters on the status screen.
+const METER: usize = 24;
+
+/// Memory: what the servers may use together (allocated), against the machine's.
+fn memory_row(machine: &Machine) -> Option<Vec<String>> {
+    let total = machine.memory_mb?;
+    let allocated = machine.assigned_mb.max(0) as u64;
+    let free = total.saturating_sub(allocated);
+    Some(vec![
+        draw::ink("Memory", draw::LABEL),
+        draw::meter(0.0, allocated as f64, total as f64, draw::OK, METER),
+        [
+            draw::figure(gb(allocated), "allocated"),
+            draw::figure(format!("{} GB", gb(free)), "free"),
+        ]
+        .join("  "),
+    ])
+}
+
+/// Disk: everything on it, the space promised to sharing and not filled yet, and what is free.
+fn disk_row(
+    (total, free): (u64, u64),
+    sharing: Option<&StorageStatus>,
 ) -> Vec<String> {
-    // Core's join address: its own when it listens on one, otherwise its public one, which
-    // is no address on this network.
-    let ip = server
-        .net
-        .ip
-        .as_deref()
-        .and_then(|ip| ip.parse::<IpAddr>().ok());
-    let lan = match ip {
-        Some(ip) if ip.is_loopback() => Some(format!(
-            "{} on this computer",
-            SocketAddr::new(ip, server.net.game_port)
-        )),
-        Some(ip) if on_a_network(ip) => Some(format!(
-            "{} on this network",
-            SocketAddr::new(ip, server.net.game_port)
-        )),
-        _ => this_computer.map(|ip| {
-            format!(
-                "{} on this network",
-                SocketAddr::new(IpAddr::V4(ip), server.net.game_port)
-            )
-        }),
-    };
-    let outside = server.net.outside.as_ref().map(|outside| {
-        format!("{}:{} from the internet", outside.ip, outside.port)
-    });
-    lan.into_iter().chain(outside).collect()
+    let used = total.saturating_sub(free);
+    let promised = sharing
+        .filter(|sharing| sharing.enabled)
+        .map_or(0, |sharing| {
+            sharing.cap.saturating_sub(sharing.used).min(free)
+        });
+    let mut figures = vec![draw::figure(label(used), "used")];
+    if promised > 0 {
+        figures.push(draw::figure(label(promised), "allocated"));
+    }
+    figures.push(draw::figure(label(free - promised), "free"));
+    vec![
+        draw::ink("Disk", draw::LABEL),
+        draw::meter(
+            used as f64,
+            (used + promised) as f64,
+            total as f64,
+            draw::WORLD,
+            METER,
+        ),
+        figures.join("  "),
+    ]
 }
 
-/// An address that only reaches this network: a private or link-local one.
-fn on_a_network(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => ip.is_private() || ip.is_link_local(),
-        IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local(),
+/// What reaches this computer, where Core knows: Amberite, players from the internet, and
+/// friends downloading shares.
+fn network_row(
+    pairing: &PairingStatus,
+    machine: &Machine,
+    servers: &[Server],
+) -> Option<Vec<String>> {
+    let mut marks = vec![reach(
+        "Amberite",
+        Some(if pairing.paired {
+            Reach::Reachable
+        } else {
+            Reach::Unreachable
+        }),
+    )];
+    let internet = servers
+        .iter()
+        .filter_map(|server| server.reachability.as_ref())
+        .map(|report| report.state);
+    let internet = internet.reduce(|worst, state| {
+        if state == Reach::Unreachable {
+            state
+        } else {
+            worst
+        }
+    });
+    marks.extend(
+        internet.map(|state| reach("Players from the internet", Some(state))),
+    );
+    marks.extend(
+        machine
+            .store_reachability
+            .as_ref()
+            .map(|report| reach("Sharing", Some(report.state))),
+    );
+    Some(vec![
+        draw::ink("Network", draw::LABEL),
+        String::new(),
+        marks.join("  "),
+    ])
+}
+
+fn reach(what: &str, state: Option<Reach>) -> String {
+    match state {
+        Some(Reach::Reachable) => format!(
+            "{} {}",
+            draw::ink(ui::glyph("✔", "ok"), draw::OK),
+            draw::ink(what, draw::VALUE)
+        ),
+        Some(Reach::Unverified) | None => format!(
+            "{} {}",
+            draw::ink(ui::glyph("◒", "?"), draw::WARN),
+            draw::ink(what, draw::VALUE)
+        ),
+        Some(Reach::Unreachable) => format!(
+            "{} {}",
+            draw::ink(ui::glyph("✖", "x"), draw::BAD),
+            draw::ink(what, draw::BAD)
+        ),
     }
+}
+
+/// Something that should reach this computer cannot.
+fn blocked(machine: &Machine, servers: &[Server]) -> bool {
+    let unreachable =
+        |report: &ReachabilityReport| report.state == Reach::Unreachable;
+    machine.store_reachability.as_ref().is_some_and(unreachable)
+        || servers
+            .iter()
+            .filter_map(|server| server.reachability.as_ref())
+            .any(unreachable)
+}
+
+/// Megabytes as gigabytes to one decimal, without a trailing `.0`.
+fn gb(mb: u64) -> String {
+    let gb = format!("{:.1}", mb as f64 / 1024.0);
+    gb.strip_suffix(".0").map(str::to_owned).unwrap_or(gb)
 }
 
 /// `Paired. Account: ilai`.
 pub fn paired(pairing: &PairingStatus) -> String {
     match account(pairing) {
-        Some(account) => format!("Paired. {account}"),
-        None => "Paired".into(),
+        Some(account) => format!("Logged in. {account}"),
+        None => "Logged in".into(),
     }
 }
 
@@ -212,17 +291,6 @@ pub fn paired(pairing: &PairingStatus) -> String {
 fn account(pairing: &PairingStatus) -> Option<String> {
     let owner = pairing.owner.as_ref()?;
     Some(format!("Account: {}", super::safe(owner)))
-}
-
-/// `Memory for servers: 4.0 of 15.9 GB`: what the servers may use together, of the machine's.
-fn memory(machine: &Machine) -> Option<String> {
-    let gb = |mb: f64| format!("{:.1}", mb / 1024.0);
-    let total = machine.memory_mb.filter(|_| machine.assigned_mb > 0)?;
-    Some(format!(
-        "Memory for servers: {} of {} GB",
-        gb(machine.assigned_mb as f64),
-        gb(total as f64)
-    ))
 }
 
 /// Lines read each second while following: more than Core writes in a second.
@@ -237,6 +305,7 @@ pub async fn logs(
     count: Option<usize>,
     since: Option<Duration>,
     follow: bool,
+    problems: bool,
 ) -> Result<Done> {
     #[derive(Serialize)]
     struct Logs {
@@ -283,13 +352,19 @@ pub async fn logs(
         }
         Err(error) => return Err(error),
     };
-    let lines = match since {
+    let mut lines = match since {
         Some(since) => written_after(lines, chrono::Utc::now() - since),
         None => lines,
     };
+    if problems {
+        lines.retain(|line| matches!(level(line), Some("WARN" | "ERROR")));
+    }
     // No frame: a log is read, searched and copied as it is. Followed, `--json` is one object
     // per line, printed as it comes.
     let show = |line: &str| {
+        if problems && !matches!(level(line), Some("WARN" | "ERROR")) {
+            return;
+        }
         if ui.json() {
             if follow {
                 println!("{}", serde_json::json!({ "line": line }));

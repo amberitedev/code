@@ -111,7 +111,7 @@ fn pairing_check(
             CheckState::Fail,
             "not paired with an Amberite account",
             vec![],
-            vec!["Pair it with: copal pair".into()],
+            vec!["Log in with: copal login".into()],
         ),
     }
 }

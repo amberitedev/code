@@ -1,7 +1,7 @@
 //! `copal setup` and `copal uninstall`, each run once as admin. Setup creates the two
 //! accounts, the data folder with its permissions, the rights to start Java as `copal-servers`,
 //! the firewall rules, and the service. Nothing runs as admin after that but
-//! `copal doctor --fix`, which repairs the firewall rules and starts the service.
+//! `copal doctor fix`, which repairs the firewall rules and starts the service.
 
 #[cfg(unix)]
 use std::path::Path;
@@ -233,9 +233,9 @@ pub fn setup(
         Err(error) => bail!("could not register the service: {error:#}"),
     }
     ui.outro(if cfg!(windows) {
-        "Set up. Next: copal pair"
+        "Set up. Next: copal login"
     } else {
-        "Set up. Next, as yourself and without sudo: copal pair"
+        "Set up. Next, as yourself and without sudo: copal login"
     });
     Ok(Done::ok(&serde_json::json!({ "set_up": true })))
 }

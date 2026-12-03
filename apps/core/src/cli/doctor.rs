@@ -119,7 +119,7 @@ struct Check {
     #[serde(flatten)]
     check: DoctorCheck,
     group: Group,
-    /// `copal doctor --fix` can repair it.
+    /// `copal doctor fix` can repair it.
     fixable: bool,
     #[serde(skip)]
     repair: Option<Repair>,
@@ -140,19 +140,43 @@ struct Report {
     fixed: Vec<String>,
 }
 
-/// `copal doctor`. It fails, and exits non-zero, when a check failed; warnings do not. `only`
-/// is the checks to repair, when this runs again as admin to apply them.
+/// `copal doctor`, and with `fix` `copal doctor fix`. It fails, and exits non-zero, when a
+/// check failed; warnings do not. `only` is the checks to repair, when this runs again as admin
+/// to apply them.
 pub async fn run(
     ui: &Ui,
     client: &Client,
     fix: bool,
+    yes: bool,
     verbose: bool,
     only: &[String],
+) -> Result<Done> {
+    examine_and_fix(ui, client, fix, yes, verbose, only, |_| true).await
+}
+
+/// `copal network fix`: the repairs for the network alone.
+pub async fn fix_network(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
+    examine_and_fix(ui, client, true, yes, false, &[], |repair| {
+        matches!(repair, Repair::OpenFirewall(_))
+    })
+    .await
+}
+
+/// Look, then, with `fix`, repair what `scope` takes: every repair with `yes`, otherwise the
+/// ones picked from a list. A plain `copal doctor` only looks, and says what fixing would do.
+async fn examine_and_fix(
+    ui: &Ui,
+    client: &Client,
+    fix: bool,
+    yes: bool,
+    verbose: bool,
+    only: &[String],
+    scope: fn(&Repair) -> bool,
 ) -> Result<Done> {
     ui.begin();
     let admin = install::is_admin();
     if !only.is_empty() {
-        install::require_admin("copal doctor --fix")?;
+        install::require_admin("copal doctor fix")?;
         return repair_only(ui, client, only).await;
     }
     // Repairs take an admin, which Windows asks for from a terminal.
@@ -160,36 +184,38 @@ pub async fn run(
     let report = verbose && !ui.json();
     let mut found = examine(ui, client, admin).await;
     let mut fixed = Vec::new();
-    let repairs = repairs(&found.checks);
+    let repairs: Vec<(String, Repair)> = repairs(&found.checks)
+        .into_iter()
+        .filter(|(_, repair)| scope(repair))
+        .collect();
     if fix && can_repair && !repairs.is_empty() {
-        fixed = repair(ui, client, admin, &repairs).await?;
-        found = examine(ui, client, admin).await;
-    }
-    if !report {
-        show(ui, &found.checks);
-    }
-    if !fix && !report && can_repair && !repairs.is_empty() && ui.terminal() {
-        let items: Vec<(usize, String, String)> = repairs
-            .iter()
-            .enumerate()
-            .map(|(index, (name, repair))| {
-                (index, repair.label(), format!("fixes {name}"))
-            })
-            .collect();
-        let chosen = ui.multiselect(
-            "Fix these now? Space unticks one, Enter goes on.",
-            &items,
-            "Pass --fix to apply them",
-        )?;
-        let chosen: Vec<(String, Repair)> = chosen
+        let chosen = if yes {
+            repairs.clone()
+        } else {
+            show(ui, &found.checks);
+            let items: Vec<(usize, String, String)> = repairs
+                .iter()
+                .enumerate()
+                .map(|(index, (name, repair))| {
+                    (index, repair.label(), format!("fixes {name}"))
+                })
+                .collect();
+            ui.multiselect(
+                "Fix these? Space unticks one, Enter goes on.",
+                &items,
+                "Pass --yes to apply them all",
+            )?
             .into_iter()
             .map(|index| repairs[index].clone())
-            .collect();
+            .collect()
+        };
         if !chosen.is_empty() {
             fixed = repair(ui, client, admin, &chosen).await?;
             found = examine(ui, client, admin).await;
-            show(ui, &found.checks);
         }
+    }
+    if !report && (!fix || yes || !fixed.is_empty() || repairs.is_empty()) {
+        show(ui, &found.checks);
     }
 
     let Tally {
@@ -246,6 +272,7 @@ async fn repair(
     } else {
         let mut args =
             vec!["--json".to_owned(), "doctor".into(), "--fix".into()];
+        // `--only` names what was picked: the admin run applies those and asks nothing.
         for (name, _) in repairs {
             args.extend(["--only".to_owned(), name.clone()]);
         }
@@ -282,7 +309,7 @@ async fn repair(
         .collect())
 }
 
-/// `copal doctor --fix --only <check>`, as admin: apply those repairs and answer how each went.
+/// `copal doctor fix --only <check>`, as admin: apply those repairs and answer how each went.
 async fn repair_only(
     ui: &Ui,
     client: &Client,
@@ -365,7 +392,7 @@ fn tally(checks: &[Check], fix: bool, admin: bool) -> Tally {
         )
     } else if !left.is_empty() {
         format!(
-            "{totals}. {} the {left} with: copal doctor --fix",
+            "{totals}. {} the {left} with: copal doctor fix",
             if fixes_here {
                 "Fix"
             } else {
@@ -470,9 +497,9 @@ fn checks(
     // Named for what it does, so `fix: Open it with` reads as one thing in plain output.
     let fix_with = |verb: &str| {
         if admin {
-            format!("{verb} it with: copal doctor --fix")
+            format!("{verb} it with: copal doctor fix")
         } else {
-            admin_step(&format!("{verb} it with"), "copal doctor --fix")
+            admin_step(&format!("{verb} it with"), "copal doctor fix")
         }
     };
     let wrap = |check: DoctorCheck, repair: Option<Repair>| Check {
@@ -1110,7 +1137,7 @@ mod tests {
             "1 problem:\n\
              fail firewall: the rule allows TCP but not UDP 16662\n    \
              Amberite Core needs  TCP 16662, UDP 16662 and the server ports 25565-25664\n    \
-             fix: Open it with: copal doctor --fix\n\
+             fix: Open it with: copal doctor fix\n\
              This computer:\n\
              ok   service: running, and starts with this computer\n\
              ok   disk: plenty\n\
@@ -1275,7 +1302,7 @@ mod tests {
         assert!(
             line(&broken, false)
                 .to_lowercase()
-                .ends_with("fix the firewall with: copal doctor --fix")
+                .ends_with("fix the firewall with: copal doctor fix")
         );
         let refused = tally(&broken, true, false);
         assert!(refused.needs_admin);

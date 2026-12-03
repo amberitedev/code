@@ -602,7 +602,7 @@ impl Network {
             Firewall::Unsure {
                 found: "Core runs without copal setup, which opens it".into(),
                 fix: vec![
-                    "Run copal doctor --fix as admin. It opens the firewall for Core's port and the server ports."
+                    "Run copal doctor fix as admin. It opens the firewall for Core's port and the server ports."
                         .into(),
                 ],
             }

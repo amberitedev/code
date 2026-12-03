@@ -22,7 +22,7 @@ use super::{
 };
 use crate::update::{launcher, versions::describe_failure};
 
-/// What `copal update --check` exits with when a newer release is available, as rustup's does.
+/// What `copal update check` exits with when a newer release is available, as rustup's does.
 const UPDATE_AVAILABLE: u8 = 100;
 
 /// What cannot go with a change of settings, which installs nothing.
@@ -31,21 +31,20 @@ const SETTINGS_ONLY: [&str; 5] =
 
 #[derive(Debug, clap::Args)]
 pub struct UpdateArgs {
-    /// Only look for a newer release, without installing it.
-    #[arg(long, conflicts_with_all = ["yes", "rollback"])]
+    /// Only look for a newer release, without installing it. `copal update check`.
+    #[arg(long, hide = true, conflicts_with_all = ["yes", "rollback"])]
     pub check: bool,
     /// Install without asking first.
     #[arg(short, long)]
     pub yes: bool,
-    /// Change the release channel. Changes the setting and installs nothing.
-    #[arg(long, conflicts_with_all = SETTINGS_ONLY)]
+    /// Change the release channel. `copal update channel`.
+    #[arg(long, hide = true, conflicts_with_all = SETTINGS_ONLY)]
     pub channel: Option<Channel>,
-    /// Turn automatic updates on or off. Changes the setting and installs nothing.
-    #[arg(long, conflicts_with_all = SETTINGS_ONLY)]
+    /// Turn automatic updates on or off. `copal update auto`.
+    #[arg(long, hide = true, conflicts_with_all = SETTINGS_ONLY)]
     pub auto: Option<Switch>,
-    /// Go back to the version before the last update, with the database from before it.
-    /// Changes made since the update are lost.
-    #[arg(long, conflicts_with_all = ["retry", "allow_downgrade"])]
+    /// Go back to the version before the last update. `copal update rollback`.
+    #[arg(long, hide = true, conflicts_with_all = ["retry", "allow_downgrade"])]
     pub rollback: bool,
     /// Install the newest release even when it was tried here and rolled back.
     #[arg(long)]
@@ -53,6 +52,93 @@ pub struct UpdateArgs {
     /// Install the channel's release even when it is older than this Amberite Core.
     #[arg(long)]
     pub allow_downgrade: bool,
+}
+
+/// `copal update channel`: change it, or with no channel ask which, or outside a terminal say
+/// which it is.
+pub async fn set_channel(
+    ui: &Ui,
+    client: &Client,
+    channel: Option<Channel>,
+) -> Result<Done> {
+    ui.begin();
+    let channel = match channel {
+        Some(channel) => channel,
+        None => {
+            let status = call::<GetUpdate>(client, &(), &(), Empty).await?;
+            if !ui.terminal() {
+                ui.say(Mark::Info, self::channel(&status));
+                return Ok(Done::ok(&status));
+            }
+            let items = [
+                (
+                    Channel::Stable,
+                    "Stable".to_owned(),
+                    "tested releases".to_owned(),
+                ),
+                (
+                    Channel::Beta,
+                    "Beta".to_owned(),
+                    "new things first, less tested".to_owned(),
+                ),
+            ];
+            ui.select_from(
+                "Which versions should it get?",
+                &items,
+                status.channel,
+            )?
+        }
+    };
+    change(ui, client, Some(channel), None).await
+}
+
+/// `copal update auto`: as `channel`, for updating by itself.
+pub async fn set_auto(
+    ui: &Ui,
+    client: &Client,
+    switch: Option<Switch>,
+) -> Result<Done> {
+    ui.begin();
+    let on = match switch {
+        Some(switch) => bool::from(switch),
+        None => {
+            let status = call::<GetUpdate>(client, &(), &(), Empty).await?;
+            if !ui.terminal() {
+                ui.say(Mark::Info, on_off(status.auto_update));
+                return Ok(Done::ok(&status));
+            }
+            let items = [
+                (
+                    true,
+                    "On".to_owned(),
+                    "installs new versions by itself".to_owned(),
+                ),
+                (
+                    false,
+                    "Off".to_owned(),
+                    "only copal update installs them".to_owned(),
+                ),
+            ];
+            ui.select_from("Update by itself?", &items, status.auto_update)?
+        }
+    };
+    change(ui, client, None, Some(on)).await
+}
+
+async fn change(
+    ui: &Ui,
+    client: &Client,
+    channel: Option<Channel>,
+    auto_update: Option<bool>,
+) -> Result<Done> {
+    let change = UpdateSettings {
+        channel,
+        auto_update,
+    };
+    let status =
+        call::<ChangeUpdateSettings>(client, &(), &(), Json(change)).await?;
+    ui.outro(format!("Saved: {}", settings(&status)));
+    Ok(Done::ok(&status))
 }
 
 /// `copal update`.
@@ -159,7 +245,7 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
     Ok(restarted(ui, client, spinner, restarting.version, "Updated to").await)
 }
 
-/// `copal update --rollback`.
+/// `copal update rollback`.
 async fn roll_back(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
     let status = call::<GetUpdate>(client, &(), &(), Empty).await?;
     let Some(previous) = &status.previous else {
