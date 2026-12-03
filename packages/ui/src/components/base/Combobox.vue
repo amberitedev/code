@@ -90,10 +90,7 @@
 					v-if="showIconInSelected && selectedOption?.icon"
 					class="h-5 w-5 shrink-0"
 				/>
-				<span
-					v-if="selectedOption"
-					class="min-w-0 truncate font-semibold leading-tight text-inherit"
-				>
+				<span v-if="selectedOption" class="min-w-0 truncate font-medium leading-tight text-inherit">
 					<slot name="selected" :label="selectedTriggerText">{{ selectedTriggerText }}</slot>
 				</span>
 				<span v-else class="min-w-0 truncate text-secondary opacity-70 font-medium leading-tight">

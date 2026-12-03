@@ -97,7 +97,7 @@ watch(
 			class="pointer-events-none absolute right-3 top-3 z-20 flex size-6 items-center justify-center rounded-full"
 		>
 			<span class="absolute inset-0 rounded-full bg-brand"></span>
-			<CheckIcon class="relative size-4 text-white [stroke-width:3]" />
+			<CheckIcon class="relative size-4 text-brand-inverted [stroke-width:3]" />
 		</span>
 
 		<div

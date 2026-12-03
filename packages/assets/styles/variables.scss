@@ -111,6 +111,7 @@
 	--color-divider: rgba(40, 30, 20, 0.12);
 	--color-divider-dark: rgba(40, 30, 20, 0.18);
 	--color-chrome: #ebe8e3;
+	--color-input-bg: #ffffff;
 
 	--color-base: var(--color-text-default);
 	--color-secondary: var(--color-text-tertiary);
@@ -161,7 +162,7 @@
 		var(--color-chrome) 100%
 	);
 
-	--color-button-bg-selected: #d3cec7;
+	--color-button-bg-selected: #e2ddd6;
 	--color-button-text-selected: var(--color-text-primary);
 
 	--color-gradient-button-bg: linear-gradient(180deg, var(--surface-4) 0%, var(--surface-4) 100%);
@@ -353,6 +354,7 @@ html {
 	--color-divider: rgba(255, 244, 228, 0.09);
 	--color-divider-dark: rgba(255, 244, 228, 0.18);
 	--color-chrome: #161513;
+	--color-input-bg: #171614;
 
 	--color-base: var(--color-text-default);
 	--color-secondary: var(--color-text-tertiary);
@@ -446,6 +448,7 @@ html {
 	--surface-4: #222120;
 	--surface-5: #2e2c29;
 	--color-chrome: #000000;
+	--color-input-bg: #0d0c0b;
 	// On black, lines and light carry the structure that surface steps carry in dark.
 	--color-divider: rgba(255, 244, 228, 0.16);
 	--color-divider-dark: rgba(255, 244, 228, 0.24);

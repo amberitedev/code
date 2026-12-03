@@ -109,18 +109,18 @@ onUnmounted(() => clearTimeout(collapseTimer))
 				v-for="step in steps"
 				:key="step.id"
 				type="button"
-				class="flex h-10 w-full items-center gap-2 rounded-xl border border-solid border-button-border bg-transparent px-4 py-2.5 text-left text-primary transition-colors"
+				class="flex h-10 w-full items-center gap-2 rounded-lg border border-solid border-button-border px-4 py-2.5 text-left text-primary transition-[filter]"
 				:class="
 					step.complete
-						? '!cursor-default border-transparent'
-						: 'cursor-pointer hover:bg-surface-4 active:brightness-90'
+						? '!cursor-default border-transparent bg-transparent'
+						: 'cursor-pointer bg-button-bg hover:brightness-110 active:brightness-90'
 				"
 				:disabled="step.complete"
 				@click="step.action"
 			>
 				<span
 					v-if="step.complete"
-					class="flex size-[18px] items-center justify-center rounded-full border-[1.5px] border-solid border-green mr-0.5 relative left-px"
+					class="flex size-[18px] items-center justify-center rounded-full border-[1.5px] border-solid border-green bg-bg-green mr-0.5 relative left-px"
 				>
 					<CheckIcon class="size-3 text-green [stroke-width:3] top-px" />
 				</span>
