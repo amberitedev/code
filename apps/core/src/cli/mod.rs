@@ -10,7 +10,6 @@
 mod call;
 pub mod client;
 mod doctor;
-#[allow(dead_code)] // Used by the commands as they move onto it.
 mod draw;
 mod home;
 mod logs;

@@ -167,6 +167,10 @@ impl Ui {
     pub fn spinner(&self, text: impl Display) -> Spinner<'_> {
         Spinner {
             drawn: &self.drawn,
+            taskbar: self.terminal() && {
+                super::draw::taskbar(true);
+                true
+            },
             bar: self.terminal().then(|| {
                 let bar = cliclack::spinner();
                 bar.start(text);
@@ -180,6 +184,10 @@ impl Ui {
     pub fn progress(&self, steps: u64, text: impl Display) -> Spinner<'_> {
         Spinner {
             drawn: &self.drawn,
+            taskbar: self.terminal() && {
+                super::draw::taskbar(true);
+                true
+            },
             bar: self.terminal().then(|| {
                 let bar = cliclack::progress_bar(steps);
                 bar.start(text);
@@ -308,6 +316,8 @@ impl Ui {
 /// A spinner or a progress bar in a terminal, and nothing elsewhere but its last line.
 pub struct Spinner<'a> {
     bar: Option<cliclack::ProgressBar>,
+    /// Shown on the terminal's tab and the taskbar too, until it ends.
+    taskbar: bool,
     plain: bool,
     /// The frame's: a spinner that leaves a line is something drawn.
     drawn: &'a Cell<bool>,
@@ -329,8 +339,8 @@ impl Spinner<'_> {
     }
 
     /// It worked: leave `text` in its place.
-    pub fn done(self, text: impl Display) {
-        match self.bar {
+    pub fn done(mut self, text: impl Display) {
+        match self.bar.take() {
             Some(bar) => {
                 self.drawn.set(true);
                 bar.stop(text);
@@ -341,8 +351,8 @@ impl Spinner<'_> {
     }
 
     /// It did not work: leave `text` in its place, marked as an error.
-    pub fn failed(self, text: impl Display) {
-        match self.bar {
+    pub fn failed(mut self, text: impl Display) {
+        match self.bar.take() {
             Some(bar) => {
                 self.drawn.set(true);
                 bar.cancel(text);
@@ -353,9 +363,17 @@ impl Spinner<'_> {
     }
 
     /// Remove it without a trace.
-    pub fn clear(self) {
-        if let Some(bar) = self.bar {
+    pub fn clear(mut self) {
+        if let Some(bar) = self.bar.take() {
             bar.clear();
+        }
+    }
+}
+
+impl Drop for Spinner<'_> {
+    fn drop(&mut self) {
+        if self.taskbar {
+            super::draw::taskbar(false);
         }
     }
 }

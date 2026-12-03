@@ -990,11 +990,9 @@ pub async fn restart(
             }
         }
         let spinner = ui.spinner(format!("Saving and restarting {name}"));
-        draw::taskbar(draw::Taskbar::Busy);
         let began = std::time::Instant::now();
         if let Err(error) = power(client, &server, PowerAction::Restart).await {
             spinner.clear();
-            draw::taskbar(draw::Taskbar::Clear);
             return Err(error.wrap_err(format!("{name} did not restart")));
         }
         let waited = wait_while(client, &server, |state| {
@@ -1005,7 +1003,6 @@ pub async fn restart(
             Ok(server) => server,
             Err(error) => {
                 spinner.clear();
-                draw::taskbar(draw::Taskbar::Clear);
                 return Err(error);
             }
         };
@@ -1021,7 +1018,6 @@ pub async fn restart(
         }
         now.push(server);
     }
-    draw::taskbar(draw::Taskbar::Clear);
     match now.as_slice() {
         [server] if server.power_state == ServerPower::Running => {
             ui.outro(join_at(server))

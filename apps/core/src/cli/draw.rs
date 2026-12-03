@@ -309,21 +309,10 @@ fn links() -> bool {
             .contains(&program.as_str())
 }
 
-/// Progress on the terminal's tab and the taskbar (OSC 9;4), where the terminal shows it:
-/// Windows Terminal, ConEmu and Ghostty. Elsewhere it does nothing.
-#[derive(Debug, Clone, Copy)]
-pub enum Taskbar {
-    /// `percent` of the way.
-    At(u8),
-    /// Busy for a time nobody can tell.
-    Busy,
-    /// It failed: the bar turns red.
-    Failed,
-    /// Done: the bar goes.
-    Clear,
-}
-
-pub fn taskbar(state: Taskbar) {
+/// Show that something is under way on the terminal's tab and the taskbar (OSC 9;4), or stop
+/// showing it, where the terminal shows it: Windows Terminal, ConEmu and Ghostty. Elsewhere it
+/// does nothing.
+pub fn taskbar(busy: bool) {
     let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
     let shown = std::env::var_os("WT_SESSION").is_some()
         || std::env::var_os("ConEmuPID").is_some()
@@ -331,13 +320,7 @@ pub fn taskbar(state: Taskbar) {
     if !shown || !console::colors_enabled_stderr() {
         return;
     }
-    let code = match state {
-        Taskbar::At(percent) => format!("1;{}", percent.min(100)),
-        Taskbar::Busy => "3;0".to_owned(),
-        Taskbar::Failed => "2;100".to_owned(),
-        Taskbar::Clear => "0;0".to_owned(),
-    };
-    eprint!("\x1b]9;4;{code}\x07");
+    eprint!("\x1b]9;4;{}\x07", if busy { "3;0" } else { "0;0" });
 }
 
 #[cfg(test)]
