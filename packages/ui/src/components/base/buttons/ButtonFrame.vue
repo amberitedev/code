@@ -140,27 +140,7 @@ defineExpose({ element })
 }
 
 .button-frame--colored {
-	box-shadow:
-		0 0 0 1px color-mix(in srgb, var(--button-color) 30%, transparent),
-		0 2px 4px rgba(0, 0, 0, 0.04),
-		0 5px 8px rgba(0, 0, 0, 0.04),
-		0 10px 18px rgba(0, 0, 0, 0.03),
-		0 24px 48px rgba(0, 0, 0, 0.03);
-}
-
-.button-frame--colored::before {
-	position: absolute;
-	inset: 0;
-	padding: 1px;
-	pointer-events: none;
-	content: '';
-	border-radius: inherit;
-	background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0));
-	-webkit-mask:
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	-webkit-mask-composite: xor;
-	mask-composite: exclude;
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--button-color) 30%, transparent);
 }
 
 .button-frame--outlined {

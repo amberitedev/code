@@ -92,7 +92,7 @@ onUnmounted(() => clearTimeout(collapseTimer))
 <template>
 	<div
 		v-if="isReady && showChecklist && !dismissed"
-		class="relative border-0 border-b-[1px] border-solid border-[--brand-gradient-border] px-3 p-4"
+		class="relative border-0 border-b-[1px] border-solid border-[--brand-gradient-border] p-4"
 	>
 		<Accordion
 			open-by-default
@@ -109,11 +109,11 @@ onUnmounted(() => clearTimeout(collapseTimer))
 				v-for="step in steps"
 				:key="step.id"
 				type="button"
-				class="flex h-10 w-full items-center gap-2 rounded-lg border border-solid border-button-border px-4 py-2.5 text-left text-primary transition-[filter]"
+				class="flex h-10 w-full items-center gap-2 rounded-lg border border-solid border-button-border px-4 py-2.5 text-left text-primary transition-colors"
 				:class="
 					step.complete
 						? '!cursor-default border-transparent bg-transparent'
-						: 'cursor-pointer bg-button-bg hover:brightness-110 active:brightness-90'
+						: 'cursor-pointer bg-button-bg hover:bg-button-bgHover active:brightness-90'
 				"
 				:disabled="step.complete"
 				@click="step.action"
