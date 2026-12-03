@@ -18,6 +18,7 @@ pub mod properties;
 pub mod restarts;
 pub mod server_rows;
 pub mod shim;
+pub mod usage;
 mod watch;
 
 use std::{
@@ -177,6 +178,7 @@ pub struct Servers {
     owner_actions: Mutex<HashMap<String, u64>>,
     /// Sent on every change to `live`, `retries` and `copying`. See [`Servers::changes`].
     changed: notify::Sender<()>,
+    usage: Mutex<usage::Usage>,
 }
 
 /// A change in which servers run.
@@ -237,10 +239,12 @@ impl Servers {
             retries: Mutex::default(),
             owner_actions: Mutex::default(),
             changed: notify::channel(()).0,
+            usage: Mutex::default(),
         });
         servers.remove_orphans().await?;
         servers.scan().await?;
         tokio::spawn(Arc::clone(&servers).watch());
+        tokio::spawn(Self::sample_usage(Arc::downgrade(&servers)));
         Ok(servers)
     }
 
@@ -1074,7 +1078,7 @@ mod tests {
     use super::*;
     use crate::db;
 
-    async fn servers() -> (tempfile::TempDir, Arc<Servers>) {
+    pub(super) async fn servers() -> (tempfile::TempDir, Arc<Servers>) {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path());
         crate::daemon::folders::create(&paths, None).unwrap();

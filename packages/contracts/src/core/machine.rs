@@ -153,13 +153,18 @@ pub struct CoreLogs {
     pub lines: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct Machine {
     /// This machine's memory. Null when the OS does not say.
     pub memory_mb: Option<u64>,
+    /// The memory in use on this machine now, by anything. Null until the Core has measured it.
+    pub memory_used_mb: Option<u64>,
     /// This machine's CPU threads.
     pub cpus: u32,
+    /// The CPU in use on this machine now, as a percent of all its threads. Null until the Core
+    /// has measured it, a few seconds after it starts.
+    pub cpu_percent: Option<f32>,
     /// The memory every server together may use.
     pub assigned_mb: i64,
     /// Set when the servers together may use more than the machine has.

@@ -177,7 +177,21 @@ reachability: ReachabilityReport | null,
 /**
  * Who is online. Null while it does not run.
  */
-players: Array<string> | null, memory_mb: number, created_at: string, update_channel: ReleaseChannel, 
+players: Array<string> | null, 
+/**
+ * The most memory it may use.
+ */
+memory_mb: number, 
+/**
+ * The memory its Java uses now. Null while it does not run, and until the Core has
+ * measured it.
+ */
+memory_used_mb: number | null, 
+/**
+ * The CPU its Java uses now, as a percent of all the machine's threads. Null while it does
+ * not run, and until the Core has measured it twice, a few seconds after it starts.
+ */
+cpu_percent: number | null, created_at: string, update_channel: ReleaseChannel, 
 /**
  * The owner accepted the Minecraft EULA for every server on this Core. None starts before.
  */
@@ -553,9 +567,18 @@ export type Machine = {
  */
 memory_mb: number | null, 
 /**
+ * The memory in use on this machine now, by anything. Null until the Core has measured it.
+ */
+memory_used_mb: number | null, 
+/**
  * This machine's CPU threads.
  */
 cpus: number, 
+/**
+ * The CPU in use on this machine now, as a percent of all its threads. Null until the Core
+ * has measured it, a few seconds after it starts.
+ */
+cpu_percent: number | null, 
 /**
  * The memory every server together may use.
  */

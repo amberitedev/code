@@ -38,6 +38,8 @@ export function storyServerContext(
 			reachability: null,
 			players: null,
 			memory_mb: 4096,
+			memory_used_mb: null,
+			cpu_percent: null,
 			created_at: '2026-01-01T00:00:00Z',
 			update_channel: 'release',
 			eula_accepted: true,
