@@ -11,6 +11,7 @@ use contracts::{
 use super::{
     Client, Done,
     call::call,
+    draw,
     status::paired,
     ui::{self, Mark, Ui},
 };
@@ -126,21 +127,45 @@ fn show(ui: &Ui, status: &PairingStatus, waiting: bool) {
         );
         return;
     }
-    let last = if waiting {
-        "Press Enter to open Amberite...".to_owned()
-    } else {
-        ui::dim(format!(
-            "Or open {} on the computer with Amberite",
-            link(code)
-        ))
-    };
-    ui.say(
-        Mark::Warning,
+    // The code, and how long it lasts beside it; the warning on its own line, where it is read
+    // before the code is entered. The link is shown whole, so it can be copied where a click
+    // does nothing.
+    let url = link(code);
+    let mut lines = vec![
+        draw::strong("Your one-time code", draw::WHITE),
         format!(
-            "First copy your one-time code: {}\n{expires}\n{last}",
-            ui::bold(ui::paint(code, ui::Tone::Accent)),
+            "{}   {}",
+            draw::strong(code, draw::ACCENT),
+            draw::ink(
+                format!("expires in {}", time_left(expires_at.timestamp())),
+                draw::LABEL
+            )
         ),
-    );
+        format!(
+            "{} {}",
+            draw::ink(ui::glyph("⚠", "!"), draw::WARN),
+            draw::ink("Only enter it if you started this login", draw::WARN)
+        ),
+        draw::ink(
+            "Enter it in Amberite: Settings > Cores > Add Core",
+            draw::LABEL,
+        ),
+        draw::ink(draw::link(&url, &url), draw::VALUE),
+    ];
+    if waiting {
+        lines.push(format!(
+            "{} {} {}",
+            draw::ink("Press", draw::LABEL),
+            draw::ink("Enter", draw::VALUE),
+            draw::ink("to open Amberite", draw::LABEL)
+        ));
+    } else {
+        lines.push(draw::ink(
+            "Open the link on the computer with Amberite",
+            draw::LABEL,
+        ));
+    }
+    ui.say(Mark::Info, lines.join("\n"));
 }
 
 /// The link that opens Amberite on the approval of `code`.

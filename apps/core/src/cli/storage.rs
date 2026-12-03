@@ -387,18 +387,27 @@ async fn servers(ui: &Ui, client: &Client) -> Result<Done> {
                 });
                 vec![
                     draw::strong(fit(&server.name), draw::WHITE),
-                    split_meter(server.world, server.backups, most),
+                    split_meter(
+                        &[
+                            (server.world, draw::WORLD),
+                            (server.backups, draw::BACKUP),
+                            (server.other_files, draw::GAME),
+                        ],
+                        most,
+                    ),
                     draw::figure(size(server.world), "world"),
                     backups,
+                    draw::figure(size(server.other_files), "other files"),
                     oldest.unwrap_or_default(),
                 ]
             })
             .collect();
         let mut block = draw::columns(None, &rows);
         block.push(format!(
-            "{}  {}",
+            "{}  {}  {}",
             draw::key(draw::WORLD, "world", ""),
-            draw::key(draw::BACKUP, "backups", "")
+            draw::key(draw::BACKUP, "backups", ""),
+            draw::key(draw::GAME, "other files: settings, logs", "")
         ));
         ui.say(Mark::Info, block.join("\n"));
         ui.outro(
@@ -438,11 +447,12 @@ async fn content(ui: &Ui, client: &Client) -> Result<Done> {
     let usage = measure(ui, client).await?;
     let content = &usage.content;
     if ui.terminal() {
-        let kind = Kind {
+        let mut kind = Kind {
             name: "Content",
             colour: draw::CONTENT,
             parts: content_parts(content),
         };
+        kind.parts.retain(|(_, bytes, _)| *bytes > 0);
         let legend: Vec<String> = kind
             .parts
             .iter()
@@ -674,29 +684,26 @@ fn plural(count: u32, word: &str) -> String {
     }
 }
 
-/// A row meter: a server's world, then its backups, against the biggest server.
-fn split_meter(world: u64, backups: u64, most: u64) -> String {
+/// A row meter of a server's parts, each in its colour, against the biggest server. A part
+/// under a megabyte takes no cell.
+fn split_meter(parts: &[(u64, Rgb)], most: u64) -> String {
     const WIDTH: usize = 24;
-    let cells = |bytes: u64| {
-        if bytes < MB || most == 0 {
+    let line = ui::glyph("━", "=");
+    let mut left = WIDTH;
+    let mut out = String::new();
+    for &(bytes, colour) in parts {
+        let cells = if bytes < MB || most == 0 {
             0
         } else {
             ((bytes as f64 / most as f64 * WIDTH as f64).round() as usize)
-                .clamp(1, WIDTH)
-        }
-    };
-    let world_cells = cells(world);
-    let backup_cells = cells(backups).min(WIDTH - world_cells);
-    let line = ui::glyph("━", "=");
-    format!(
-        "{}{}{}",
-        draw::ink(line.repeat(world_cells), draw::WORLD),
-        draw::ink(line.repeat(backup_cells), draw::BACKUP),
-        draw::ink(
-            ui::glyph("━", " ").repeat(WIDTH - world_cells - backup_cells),
-            draw::TRACK
-        ),
-    )
+                .clamp(1, left.max(1))
+                .min(left)
+        };
+        left -= cells;
+        out.push_str(&draw::ink(line.repeat(cells), colour));
+    }
+    out.push_str(&draw::ink(ui::glyph("━", " ").repeat(left), draw::TRACK));
+    out
 }
 
 /// The most of a server's name a row shows.
