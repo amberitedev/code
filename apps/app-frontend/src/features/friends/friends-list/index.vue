@@ -285,7 +285,11 @@ const messages = defineMessages({
 			</div>
 		</div>
 	</ModalWrapper>
-	<div v-if="userCredentials && !loading" class="flex gap-1 items-center mb-3 -ml-1">
+	<div
+		v-if="userCredentials && !loading"
+		class="flex gap-1 items-center mb-3"
+		:class="{ '-ml-1': sortedFriends.length > 0 }"
+	>
 		<template v-if="sortedFriends.length > 0">
 			<IconButton
 				v-tooltip="formatMessage(messages.addFriend)"
