@@ -176,7 +176,7 @@ const typeClasses = {
 	warning: 'border-brand-orange bg-bg-orange',
 	'circle-warning': 'border-brand-orange bg-bg-orange',
 	critical: 'border-brand-red bg-bg-red',
-	success: 'border-brand bg-brand-highlight',
+	success: 'border-green bg-bg-green',
 	moderation: 'border-brand-orange bg-bg-orange',
 	neutral: 'border-surface-4 bg-surface-3',
 }

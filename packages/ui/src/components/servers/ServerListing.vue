@@ -61,7 +61,7 @@
 					</div>
 					<div
 						v-if="isConfiguring"
-						class="flex min-w-0 items-center gap-2 truncate text-sm font-medium text-brand rounded-full bg-brand-highlight border border-solid border-brand px-2.5 h-[28px]"
+						class="flex min-w-0 items-center gap-2 truncate text-sm font-medium text-brand rounded-full bg-brand-highlight border border-solid border-transparent px-2.5 h-[28px]"
 					>
 						<SparklesIcon class="size-5 shrink-0 font-semibold" />
 						{{ formatMessage(messages.newLabel) }}

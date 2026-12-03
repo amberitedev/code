@@ -82,8 +82,7 @@ defineExpose({ focus: () => panel.value?.focus() })
 			</span>
 			<span
 				v-if="activeJobs.length"
-				class="flex h-6 min-w-6 items-center justify-center rounded-full border border-solid border-brand px-1 text-sm font-semibold leading-[18px] text-brand tabular-nums"
-				style="background-color: var(--color-brand-highlight)"
+				class="flex h-6 min-w-6 items-center justify-center rounded-full bg-surface-5 px-1.5 text-sm font-semibold leading-[18px] text-contrast tabular-nums"
 			>
 				{{ formatNumber(activeJobs.length) }}
 			</span>

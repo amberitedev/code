@@ -50,16 +50,16 @@ const appearance = computed(() => {
 	if (props.completing) {
 		return {
 			icon: 'complete',
-			borderClass: 'border-brand',
-			backgroundColor: 'var(--color-brand-highlight)',
+			borderClass: 'border-green',
+			backgroundColor: 'var(--color-green-highlight)',
 			highlighted: true,
 		}
 	}
 	if (props.selectedJob?.status === 'failed' || props.selectedJob?.status === 'interrupted') {
 		return {
 			icon: 'failed',
-			borderClass: 'border-orange',
-			backgroundColor: 'var(--color-orange-highlight)',
+			borderClass: 'border-red',
+			backgroundColor: 'var(--color-red-highlight)',
 			highlighted: true,
 		}
 	}
@@ -329,10 +329,9 @@ defineExpose({ focus: () => trigger.value?.focus() })
 				>
 					<Motion
 						as="span"
-						class="absolute inset-y-0 left-0 grid h-5 place-items-center overflow-hidden rounded-full border border-solid border-brand text-xs font-medium leading-4 text-brand tabular-nums"
+						class="absolute inset-y-0 left-0 grid h-5 place-items-center overflow-hidden rounded-full bg-surface-5 text-xs font-semibold leading-4 text-contrast tabular-nums"
 						:style="{
 							width: `${countWidth}px`,
-							backgroundColor: 'var(--color-brand-highlight)',
 						}"
 						:initial="false"
 						:animate="{ scale: countPulse ? 1.08 : 1 }"

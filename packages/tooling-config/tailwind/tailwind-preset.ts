@@ -14,6 +14,13 @@ const config: Config = {
 				'2xl': 'var(--radius-panel)',
 				'3xl': 'var(--radius-panel)',
 			},
+			// Orange is for filled actions only, never a border: an orange border becomes a soft neutral line.
+			borderColor: {
+				brand: {
+					DEFAULT: 'color-mix(in srgb, var(--color-contrast) 35%, transparent)',
+					orange: 'var(--color-warning)',
+				},
+			},
 			colors: {
 				surface: {
 					1: 'var(--surface-1)',
