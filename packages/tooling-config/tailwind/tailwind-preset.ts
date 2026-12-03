@@ -4,6 +4,16 @@ import type { Config } from 'tailwindcss'
 const config: Config = {
 	theme: {
 		extend: {
+			// Corners come from the radius tokens in variables.scss. `rounded-full` stays a true pill.
+			borderRadius: {
+				sm: 'var(--radius-xs)',
+				DEFAULT: 'var(--radius-control)',
+				md: 'var(--radius-control)',
+				lg: 'var(--radius-control)',
+				xl: 'var(--radius-panel)',
+				'2xl': 'var(--radius-panel)',
+				'3xl': 'var(--radius-panel)',
+			},
 			colors: {
 				surface: {
 					1: 'var(--surface-1)',
@@ -125,6 +135,7 @@ const config: Config = {
 					blue: 'var(--color-blue-bg)',
 					purple: 'var(--color-purple-bg)',
 					raised: 'var(--surface-3)', // var(--color-raised-bg)
+					chrome: 'var(--color-chrome)',
 				},
 				banners: {
 					error: {

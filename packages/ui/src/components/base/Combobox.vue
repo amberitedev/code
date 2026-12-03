@@ -115,7 +115,7 @@
 				<div
 					v-if="shouldRenderDropdown"
 					ref="dropdownRef"
-					class="fixed z-[100005] flex flex-col overflow-hidden rounded-[14px] bg-surface-4 border border-solid border-surface-5"
+					class="fixed z-[100005] flex flex-col overflow-hidden rounded-lg bg-surface-4 border border-solid border-surface-5"
 					:class="[
 						props.dropdownClass,
 						openDirection === 'up' ? 'shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]' : 'shadow-2xl',
@@ -171,19 +171,21 @@
 														:is="item.icon"
 														v-if="item.icon"
 														class="h-5 w-5"
-														:class="item.value === modelValue ? 'text-brand' : 'text-primary'"
+														:class="item.value === modelValue ? 'text-contrast' : 'text-primary'"
 													/>
 													<div class="flex flex-col gap-1.5">
 														<span
 															class="font-semibold leading-tight"
-															:class="item.value === modelValue ? 'text-brand' : 'text-primary'"
+															:class="item.value === modelValue ? 'text-contrast' : 'text-primary'"
 														>
 															{{ item.label }}
 														</span>
 														<span
 															v-if="item.subLabel"
 															class="text-sm"
-															:class="item.value === modelValue ? 'text-brand' : 'text-secondary'"
+															:class="
+																item.value === modelValue ? 'text-contrast' : 'text-secondary'
+															"
 														>
 															{{ item.subLabel }}
 														</span>
@@ -513,7 +515,8 @@ function getOptionClasses(item: ComboboxOption<T> & { key: string }, _index: num
 		item.class,
 		{
 			'bg-surface-4 text-contrast hover:brightness-[115%] focus:brightness-[115%]': !isSelected,
-			'bg-brand-highlight text-brand hover:bg-brand-highlight focus:bg-brand-highlight': isSelected,
+			'bg-brand-highlight font-semibold text-contrast hover:bg-brand-highlight focus:bg-brand-highlight':
+				isSelected,
 			'cursor-not-allowed opacity-50 pointer-events-none': item.disabled,
 		},
 	]

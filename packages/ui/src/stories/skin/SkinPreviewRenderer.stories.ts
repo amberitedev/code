@@ -41,10 +41,10 @@ const meta = {
 					</template>
 					<template #subtitle>
 						<div class="flex max-w-40 flex-wrap items-center justify-center gap-2 px-2">
-							<button class="flex h-10 items-center justify-center gap-2 rounded-[14px] border-0 bg-surface-4 px-4 py-2.5 text-base font-semibold leading-5 text-contrast shadow-md">
+							<button class="flex h-10 items-center justify-center gap-2 rounded-lg border-0 bg-surface-4 px-4 py-2.5 text-base font-semibold leading-5 text-contrast shadow-md">
 								<RotateCounterClockwiseIcon class="size-5" /> Reset
 							</button>
-							<button class="flex h-10 items-center justify-center gap-2 rounded-[14px] border-0 bg-brand px-4 py-2.5 text-base font-semibold leading-5 text-[rgba(0,0,0,0.9)] shadow-md">
+							<button class="flex h-10 items-center justify-center gap-2 rounded-lg border-0 bg-brand px-4 py-2.5 text-base font-semibold leading-5 text-[rgba(0,0,0,0.9)] shadow-md">
 								<CheckIcon class="size-5" /> Apply
 							</button>
 						</div>
@@ -250,10 +250,10 @@ export const WrappedSubtitle: Story = {
 				<SkinPreviewRenderer v-bind="args" nametag="Steve">
 					<template #subtitle>
 						<div class="flex max-w-[calc(100vw-2rem)] flex-wrap items-center justify-center gap-2 px-2">
-							<button class="flex h-10 items-center justify-center gap-2 rounded-[14px] border-0 bg-surface-4 px-4 py-2.5 text-base font-semibold leading-5 text-contrast shadow-md">
+							<button class="flex h-10 items-center justify-center gap-2 rounded-lg border-0 bg-surface-4 px-4 py-2.5 text-base font-semibold leading-5 text-contrast shadow-md">
 								<RotateCounterClockwiseIcon class="size-5" /> Reset
 							</button>
-							<button class="flex h-10 items-center justify-center gap-2 rounded-[14px] border-0 bg-brand px-4 py-2.5 text-base font-semibold leading-5 text-[rgba(0,0,0,0.9)] shadow-md">
+							<button class="flex h-10 items-center justify-center gap-2 rounded-lg border-0 bg-brand px-4 py-2.5 text-base font-semibold leading-5 text-[rgba(0,0,0,0.9)] shadow-md">
 								<CheckIcon class="size-5" /> Apply
 							</button>
 						</div>
@@ -294,7 +294,7 @@ export const FramingModes: Story = {
 				<div class="h-[32rem] w-[18rem]">
 					<SkinPreviewRenderer :texture-src="steveSkin" variant="CLASSIC" framing="page" nametag="Steve">
 						<template #subtitle>
-							<button class="flex h-10 items-center justify-center gap-2 rounded-[14px] border-0 bg-brand px-4 py-2.5 text-base font-semibold leading-5 text-[rgba(0,0,0,0.9)] shadow-md">
+							<button class="flex h-10 items-center justify-center gap-2 rounded-lg border-0 bg-brand px-4 py-2.5 text-base font-semibold leading-5 text-[rgba(0,0,0,0.9)] shadow-md">
 								<CheckIcon class="size-5" /> Apply
 							</button>
 						</template>

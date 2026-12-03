@@ -5,7 +5,7 @@
 		:class="
 			isStuck
 				? 'rounded-none border-0 border-y border-solid border-surface-4 shadow-md before:pointer-events-none before:absolute before:inset-x-0 before:-top-4 before:h-5 before:bg-surface-3'
-				: 'rounded-t-[20px]'
+				: 'rounded-t-xl'
 		"
 	>
 		<div class="flex min-w-0 flex-[2.5_1_0%] items-center gap-3">

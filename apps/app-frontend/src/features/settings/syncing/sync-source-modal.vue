@@ -143,7 +143,7 @@ defineExpose({ show, hide })
 						class="min-h-10"
 						@click="selectedInstanceId = source.id"
 					>
-						<span class="size-5 shrink-0 overflow-hidden rounded-[6px]">
+						<span class="size-5 shrink-0 overflow-hidden rounded">
 							<Avatar
 								:src="getInstanceIconUrl(source.icon_path)"
 								:alt="source.name"

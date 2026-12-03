@@ -675,7 +675,7 @@ a:not(.no-click-animation),
 		border: 1px solid var(--surface-5);
 		padding: var(--gap-sm);
 		width: fit-content;
-		border-radius: 12px;
+		border-radius: var(--radius-control);
 		background-color: var(--surface-3);
 		box-shadow: 3px 3px 0.8rem rgba(0, 0, 0, 0.3);
 	}
@@ -753,7 +753,7 @@ a:not(.no-click-animation),
 		border: 1px solid var(--color-button-border);
 		color: var(--color-tooltip-text);
 		padding: 0.75rem 1rem;
-		border-radius: 0.75rem;
+		border-radius: var(--radius-control);
 		font-size: 0.9rem;
 		font-weight: bold;
 		line-height: 1;
@@ -1153,7 +1153,7 @@ select {
 
 		.label {
 			.radio {
-				color: var(--color-brand);
+				color: var(--color-contrast);
 			}
 
 			.theme-icon {

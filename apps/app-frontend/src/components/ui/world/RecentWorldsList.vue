@@ -479,7 +479,7 @@ onUnmounted(() => {
 				<div
 					v-for="index in placeholderCount"
 					:key="index"
-					class="h-20 rounded-[20px] border border-solid border-surface-4 bg-bg-raised"
+					class="h-20 rounded-xl border border-solid border-surface-4 bg-bg-raised"
 				/>
 			</template>
 			<TransitionGroup v-else name="jump-back-in-item">

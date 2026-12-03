@@ -611,7 +611,7 @@ const messages = defineMessages({
 					{{ formatMessage(commonMessages.installationInfoTitle) }}
 				</span>
 				<div
-					class="flex flex-col gap-2.5 rounded-[20px] border border-solid border-surface-5 p-4"
+					class="flex flex-col gap-2.5 rounded-xl border border-solid border-surface-5 p-4"
 					:class="ctx.isApp ? 'bg-surface-3' : 'bg-surface-2'"
 				>
 					<div
@@ -644,7 +644,7 @@ const messages = defineMessages({
 					</span>
 					<div
 						v-if="ctx.modpack.value"
-						class="flex items-center gap-2.5 rounded-[20px] border border-solid border-surface-5 p-3"
+						class="flex items-center gap-2.5 rounded-xl border border-solid border-surface-5 p-3"
 						:class="ctx.isApp ? 'bg-surface-3' : 'bg-surface-2'"
 					>
 						<AutoLink
@@ -873,7 +873,7 @@ const messages = defineMessages({
 					<span class="text-lg font-semibold text-contrast">
 						{{ formatMessage(messages.editInstallationTitle) }}
 					</span>
-					<div class="flex flex-col gap-3 rounded-[20px] border border-solid border-surface-5 p-4">
+					<div class="flex flex-col gap-3 rounded-xl border border-solid border-surface-5 p-4">
 						<div class="flex flex-col gap-2.5">
 							<span class="font-semibold text-contrast">
 								{{ formatMessage(commonMessages.platformLabel) }}
@@ -1027,7 +1027,7 @@ const messages = defineMessages({
 						{{ formatMessage(commonMessages.installationInfoTitle) }}
 					</span>
 					<div
-						class="flex flex-col gap-2.5 rounded-[20px] border border-solid border-surface-5 p-4"
+						class="flex flex-col gap-2.5 rounded-xl border border-solid border-surface-5 p-4"
 						:class="ctx.isApp ? 'bg-surface-3' : 'bg-surface-2'"
 					>
 						<div

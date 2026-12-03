@@ -179,7 +179,7 @@ watch(
 .skin-button {
 	aspect-ratio: 31 / 40;
 	border-color: var(--surface-4);
-	border-radius: 20px;
+	border-radius: var(--radius-panel);
 	background: var(--surface-3);
 	isolation: isolate;
 	box-shadow:

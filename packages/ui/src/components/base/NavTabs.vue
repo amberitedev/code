@@ -9,7 +9,7 @@
 		>
 			<nav
 				ref="scrollContainer"
-				class="relative flex w-fit rounded-full bg-bg-raised p-1 text-xs sm:text-sm font-bold"
+				class="relative flex w-fit rounded bg-bg-raised p-1 text-xs sm:text-sm font-bold"
 				:class="{
 					'card-shadow border border-solid border-surface-4': mode === 'navigation',
 				}"
@@ -24,7 +24,7 @@
 						:replace="replace"
 						draggable="false"
 						:to="linkTarget(link)"
-						class="navtab-link no-click-animation button-animation z-[1] flex flex-row items-center gap-2 px-4 py-2 focus:rounded-full"
+						class="navtab-link no-click-animation button-animation z-[1] flex flex-row items-center gap-2 px-4 py-2 focus:rounded-sm"
 						:class="getSSRFallbackClasses(index)"
 						@click.capture="onLinkClick($event, index, link)"
 						@mouseenter="link.onHover?.()"
@@ -48,7 +48,7 @@
 						v-show="link.shown ?? true"
 						:key="link.href"
 						ref="tabLinkElements"
-						class="navtab-link no-click-animation button-animation z-[1] flex flex-row items-center gap-2 px-4 py-2 hover:cursor-pointer focus:rounded-full"
+						class="navtab-link no-click-animation button-animation z-[1] flex flex-row items-center gap-2 px-4 py-2 hover:cursor-pointer focus:rounded-sm"
 						:class="getSSRFallbackClasses(index)"
 						@click="emit('tabClick', index, link)"
 					>
@@ -142,10 +142,10 @@ const sliderReady = ref(false)
 
 const filteredLinks = computed(() => props.links.filter((link) => link.shown ?? true))
 
-// The pill covers the whole bar and is clipped down to one tab, so each of its edges can move on
+// The highlight covers the whole bar and is clipped down to one tab, so each of its edges can move on
 // its own without resizing anything.
 function clipTo(left: number, top: number, right: number, bottom: number) {
-	return `inset(${top}px calc(100% - ${right}px) calc(100% - ${bottom}px) ${left}px round 9999px)`
+	return `inset(${top}px calc(100% - ${right}px) calc(100% - ${bottom}px) ${left}px round var(--radius-xs))`
 }
 
 const sliderStyle = computed(() => {
@@ -162,7 +162,7 @@ function getSSRFallbackClasses(index: number) {
 	if (currentActiveIndex.value !== index) return {}
 
 	return {
-		'rounded-full': true,
+		'rounded-sm': true,
 		'bg-button-bgSelected': !subpageSelected.value,
 		'bg-button-bg': subpageSelected.value,
 	}
@@ -248,7 +248,7 @@ function measureTab(index: number): SliderRect | null {
 	}
 }
 
-// Tab boxes as of the last resize, so a click can move the pill without reading layout.
+// Tab boxes as of the last resize, so a click can move the highlight without reading layout.
 let tabRects: (SliderRect | null)[] = []
 
 function getSliderRect(): SliderRect | null {
@@ -257,16 +257,16 @@ function getSliderRect(): SliderRect | null {
 
 let sliderAnimation: Animation | undefined
 
-// How long each edge of the pill takes to move, and how long the trailing edge waits first.
+// How long each edge of the highlight takes to move, and how long the trailing edge waits first.
 const EDGE_MS = 80
 const TRAIL_DELAY_MS = 175
 
 /**
- * Moves the pill under the active tab.
+ * Moves the highlight under the active tab.
  *
  * THE PILL MUST SLIDE. Its leading edge moves to the new tab first and its trailing edge follows,
- * so the pill stretches across and then closes up. Do not replace this with a FLIP animation, a
- * transform scale, a fade, or a jump: scaling squashes the rounded ends and reads as the pill
+ * so the highlight stretches across and then closes up. Do not replace this with a FLIP animation, a
+ * transform scale, a fade, or a jump: scaling squashes the rounded ends and reads as the highlight
  * flipping over. Keep it off layout properties (left, right, width); clip-path keeps the slide
  * without them.
  */

@@ -109,6 +109,7 @@
 
 	--color-divider: var(--surface-5);
 	--color-divider-dark: var(--surface-5);
+	--color-chrome: var(--surface-3);
 
 	--color-base: var(--color-text-default);
 	--color-secondary: var(--color-text-tertiary);
@@ -155,8 +156,8 @@
 	--brand-gradient-border: var(--surface-5);
 	--brand-gradient-fade-out-color: linear-gradient(
 		to bottom,
-		var(--surface-1) 0%,
-		var(--surface-1) 70%
+		transparent 0%,
+		var(--surface-2) 100%
 	);
 
 	--color-button-bg-selected: var(--color-brand);
@@ -204,11 +205,14 @@ html {
 	--gap-lg: 1rem;
 	--gap-xl: 1.5rem;
 
-	--radius-xs: 0.25rem;
-	--radius-sm: 0.5rem;
-	--radius-md: 0.75rem;
-	--radius-lg: 1rem;
-	--radius-xl: 1.25rem;
+	// Corners: controls (buttons, inputs, menus) and panels (cards, modals). Pills stay round.
+	--radius-control: 6px;
+	--radius-panel: 8px;
+	--radius-xs: 4px;
+	--radius-sm: var(--radius-control);
+	--radius-md: var(--radius-control);
+	--radius-lg: var(--radius-panel);
+	--radius-xl: var(--radius-panel);
 	--radius-max: 999999999px;
 
 	--color-tooltip-text: var(--color-contrast);
@@ -236,13 +240,13 @@ html {
 .dark-mode,
 .dark,
 :root[data-theme='dark'] {
-	--surface-1: #0f0f0f;
-	--surface-1-5: #111111;
-	--surface-2: #141414;
-	--surface-2-5: #171717;
-	--surface-3: #1b1b1b;
-	--surface-4: #242424;
-	--surface-5: #333333;
+	--surface-1: #211f1d;
+	--surface-1-5: #232120;
+	--surface-2: #252321;
+	--surface-2-5: #262422;
+	--surface-3: #282624;
+	--surface-4: #33312e;
+	--surface-5: #3b3936;
 
 	--color-red-50: #fff1f1;
 	--color-red-100: #ffe1e1;
@@ -324,9 +328,9 @@ html {
 	--color-gray-950: #1d1d1f;
 	--color-gray: var(--color-gray-500);
 
-	--color-text-primary: #ffffff;
-	--color-text-default: #e7e7e7;
-	--color-text-tertiary: #a8a8a8;
+	--color-text-primary: #efece6;
+	--color-text-default: #c5c1b9;
+	--color-text-tertiary: #8f8b84;
 
 	// ===
 
@@ -341,11 +345,12 @@ html {
 	--color-left-nav-button-bg-hover: var(--surface-4);
 	--color-sidebar-button-bg-hover: var(--surface-4);
 	--color-sidebar-accent-border: var(--surface-5);
-	--color-button-border: var(--surface-5);
+	--color-button-border: rgba(255, 244, 228, 0.09);
 	--color-scrollbar: var(--surface-5);
 
-	--color-divider: var(--surface-5);
-	--color-divider-dark: #454545;
+	--color-divider: rgba(255, 244, 228, 0.09);
+	--color-divider-dark: rgba(255, 244, 228, 0.18);
+	--color-chrome: #1a1917;
 
 	--color-base: var(--color-text-default);
 	--color-secondary: var(--color-text-tertiary);
@@ -383,26 +388,27 @@ html {
 
 	--shadow-card: rgba(0, 0, 0, 0.25) 0px 2px 4px 0px;
 
-	--brand-gradient-bg: linear-gradient(0deg, var(--surface-2) 0%, var(--surface-2) 100%);
+	--brand-gradient-bg: linear-gradient(0deg, var(--color-chrome) 0%, var(--color-chrome) 100%);
 	--brand-gradient-strong-bg: linear-gradient(270deg, var(--surface-1) 0%, var(--surface-1) 100%);
 	--brand-gradient-button: var(--surface-4);
 	--brand-gradient-border: var(--surface-5);
 	--brand-gradient-fade-out-color: linear-gradient(
 		to bottom,
-		var(--surface-1) 0%,
-		var(--surface-1) 80%
+		transparent 0%,
+		var(--color-chrome) 100%
 	);
 
-	--color-button-bg-selected: var(--color-brand);
-	--color-button-text-selected: var(--color-accent-contrast);
+	// Selection is a raised grey; orange is kept for the main action on a screen.
+	--color-button-bg-selected: #4a4743;
+	--color-button-text-selected: var(--color-text-primary);
 
 	--color-gradient-button-bg: linear-gradient(180deg, var(--surface-4) 0%, var(--surface-4) 100%);
 
 	--loading-bar-gradient: linear-gradient(to right, var(--color-brand) 0%, var(--color-brand) 100%);
 
-	--splash-tint-top: rgba(15, 15, 15, 0.3);
-	--splash-tint-bottom: rgba(15, 15, 15, 0.6);
-	--splash-overlay: rgba(22, 24, 28, 0.64);
+	--splash-tint-top: rgba(26, 25, 23, 0.3);
+	--splash-tint-bottom: rgba(26, 25, 23, 0.6);
+	--splash-overlay: rgba(26, 25, 23, 0.64);
 	--splash-cube-opacity: 0.8;
 	--splash-cube-blend: normal;
 
@@ -436,6 +442,20 @@ html {
 	--surface-3: #111111;
 	--surface-4: #1a1a1a;
 	--surface-5: #2a2a2a;
+	--color-text-primary: #ffffff;
+	--color-text-default: #e7e7e7;
+	--color-text-tertiary: #a8a8a8;
+	--color-divider: var(--surface-5);
+	--color-divider-dark: #454545;
+	--color-button-border: var(--surface-5);
+	--color-chrome: var(--surface-3);
+	--color-button-bg-selected: var(--color-brand);
+	--color-button-text-selected: var(--color-accent-contrast);
+	--brand-gradient-fade-out-color: linear-gradient(
+		to bottom,
+		transparent 0%,
+		var(--surface-2) 100%
+	);
 	--color-clear-button-bg-hover: var(--color-button-bg);
 	--color-orange-accent-button-bg-hover: var(--surface-5);
 	--color-left-nav-button-bg-hover: var(--surface-4);
@@ -464,6 +484,18 @@ html {
 	--color-text-primary: #e6e2d1;
 	--color-text-default: #c3c4b3;
 	--color-text-tertiary: #9b9e98;
+	--color-divider: var(--surface-5);
+	--color-divider-dark: #454545;
+	--color-button-border: var(--surface-5);
+	--color-chrome: var(--surface-3);
+	--color-button-bg-selected: var(--color-brand);
+	--color-button-text-selected: var(--color-accent-contrast);
+	--brand-gradient-bg: linear-gradient(0deg, var(--surface-2) 0%, var(--surface-2) 100%);
+	--brand-gradient-fade-out-color: linear-gradient(
+		to bottom,
+		transparent 0%,
+		var(--surface-2) 100%
+	);
 
 	--color-brand: var(--color-orange);
 	--color-brand-highlight: var(--color-orange-highlight);

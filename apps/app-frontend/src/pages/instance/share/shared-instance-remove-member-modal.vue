@@ -7,7 +7,7 @@
 	>
 		<div class="flex flex-col gap-4">
 			<Admonition type="warning">{{ formatMessage(messages.warning, { username }) }}</Admonition>
-			<div class="flex min-w-0 items-center gap-2 rounded-[20px] bg-surface-2 p-3">
+			<div class="flex min-w-0 items-center gap-2 rounded-xl bg-surface-2 p-3">
 				<Avatar
 					:src="row?.avatarUrl"
 					:alt="formatMessage(messages.avatarAlt, { username })"

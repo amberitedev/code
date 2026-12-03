@@ -2,7 +2,7 @@
 	<div class="flex w-full min-w-0 flex-col gap-2">
 		<div
 			class="flex w-full min-w-0 flex-col overflow-clip"
-			:class="{ 'rounded-[20px] border border-solid border-surface-4 shadow-sm': !flush }"
+			:class="{ 'rounded-xl border border-solid border-surface-4 shadow-sm': !flush }"
 		>
 			<div
 				class="flex w-full min-w-0 select-none flex-row items-center justify-between bg-surface-3 p-3 font-medium"

@@ -129,7 +129,7 @@ function tabClasses(tab: Tab, index: number) {
 			: 'bg-transparent text-orange hover:bg-highlight-orange'
 	}
 	return isSelected
-		? 'bg-brand-highlight text-brand'
+		? 'bg-brand-highlight text-contrast'
 		: 'bg-transparent text-primary hover:bg-surface-4 hover:text-contrast'
 }
 
@@ -152,7 +152,7 @@ defineExpose({ show, hide, selectedTab, setTab })
 		:on-show="onShow"
 		:before-hide="beforeHide"
 		:disable-close="disableClose"
-		class="!rounded-[20px] !bg-surface-3"
+		class="!rounded-xl !bg-surface-3"
 		no-padding
 	>
 		<template v-if="$slots.title" #title>
@@ -200,13 +200,23 @@ defineExpose({ show, hide, selectedTab, setTab })
 								:target="tab.href ? '_blank' : undefined"
 								:rel="tab.href ? 'noopener noreferrer' : undefined"
 								:class="[
-									'flex min-w-0 shrink-0 gap-2 items-center text-left rounded-[14px] px-4 py-2.5 border-none text-base leading-5 font-semibold cursor-pointer active:scale-[0.97] transition-all no-underline',
+									'flex min-w-0 shrink-0 gap-2 items-center text-left rounded-lg px-4 py-2.5 border-none text-base leading-5 font-semibold cursor-pointer active:scale-[0.97] transition-all no-underline',
 									{ 'no-click-animation subpixel-antialiased will-change-auto': tab.href },
 									tabClasses(tab, index),
 								]"
 								@click="!tab.href && setTab(index)"
 							>
-								<component :is="tab.icon" class="size-5 flex-shrink-0" />
+								<component
+									:is="tab.icon"
+									class="size-5 flex-shrink-0"
+									:class="{
+										'text-brand':
+											!tab.href &&
+											!hideTabSelection &&
+											tab.color !== 'orange' &&
+											selectedTab === index,
+									}"
+								/>
 								<span
 									:ref="(element) => setTabLabelRef(index, element)"
 									v-tooltip="tabLabelTooltip(index, formatMessage(tab.name))"

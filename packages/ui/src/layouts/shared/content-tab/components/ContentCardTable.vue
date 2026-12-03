@@ -291,7 +291,7 @@ function handleSort(column: ContentCardTableSortColumn) {
 		ref="tableRef"
 		role="table"
 		class="@container relative border border-solid border-surface-4 shadow-sm overflow-clip"
-		:class="[flat ? 'border-x-0' : 'rounded-[20px]', isStuck || hideHeader ? 'border-t-0' : '']"
+		:class="[flat ? 'border-x-0' : 'rounded-xl', isStuck || hideHeader ? 'border-t-0' : '']"
 		:style="contentColumnStyles"
 	>
 		<div aria-hidden="true" inert class="pointer-events-none invisible absolute left-0 top-0 w-max">
@@ -320,7 +320,7 @@ function handleSort(column: ContentCardTableSortColumn) {
 			class="sticky top-0 z-10 grid grid-cols-[var(--content-columns)] items-center gap-x-4 bg-surface-3 px-3"
 			:class="[
 				stacked ? 'gap-y-2 py-2' : 'h-12',
-				flat || isStuck ? 'rounded-none' : 'rounded-t-[20px]',
+				flat || isStuck ? 'rounded-none' : 'rounded-t-xl',
 				isStuck
 					? 'transition-[border-radius] duration-100 border-0 border-y border-solid border-surface-4 shadow-md before:pointer-events-none before:absolute before:inset-x-0 before:-top-4 before:h-5 before:bg-surface-3'
 					: '',
@@ -412,7 +412,7 @@ function handleSort(column: ContentCardTableSortColumn) {
 			ref="listContainer"
 			role="rowgroup"
 			class="relative w-full"
-			:class="flat ? '' : 'rounded-b-[20px]'"
+			:class="flat ? '' : 'rounded-b-xl'"
 			:style="{ minHeight: `${totalHeight}px`, overflowAnchor: 'none' }"
 		>
 			<div class="absolute w-full" :style="{ top: `${visibleTop}px` }">
@@ -465,7 +465,7 @@ function handleSort(column: ContentCardTableSortColumn) {
 						item.id === highlightedItemId
 							? 'outline outline-2 -outline-offset-2 outline-brand'
 							: '',
-						visibleRange.start + idx === items.length - 1 && !flat ? 'rounded-b-[20px]' : '',
+						visibleRange.start + idx === items.length - 1 && !flat ? 'rounded-b-xl' : '',
 					]"
 					@select="
 						(val, event) =>
@@ -492,7 +492,7 @@ function handleSort(column: ContentCardTableSortColumn) {
 			v-else-if="items.length > 0"
 			ref="listContainer"
 			role="rowgroup"
-			:class="flat ? '' : 'rounded-b-[20px]'"
+			:class="flat ? '' : 'rounded-b-xl'"
 		>
 			<ContentCardItem
 				v-for="(item, index) in items"
@@ -541,7 +541,7 @@ function handleSort(column: ContentCardTableSortColumn) {
 							: 'bg-surface-2',
 					'border-0 border-t border-solid border-surface-4',
 					item.id === highlightedItemId ? 'outline outline-2 -outline-offset-2 outline-brand' : '',
-					index === items.length - 1 && !flat ? 'rounded-b-[20px]' : '',
+					index === items.length - 1 && !flat ? 'rounded-b-xl' : '',
 				]"
 				@select="(val, event) => toggleItemSelection(item.id, val ?? false, index, event)"
 				@update:enabled="(val) => emit('update:enabled', item.id, val)"
@@ -560,11 +560,7 @@ function handleSort(column: ContentCardTableSortColumn) {
 			</ContentCardItem>
 		</div>
 
-		<div
-			v-else
-			class="flex items-center justify-center py-12"
-			:class="flat ? '' : 'rounded-b-[20px]'"
-		>
+		<div v-else class="flex items-center justify-center py-12" :class="flat ? '' : 'rounded-b-xl'">
 			<slot name="empty">
 				<span class="text-secondary">{{ formatMessage(commonMessages.noItemsLabel) }}</span>
 			</slot>

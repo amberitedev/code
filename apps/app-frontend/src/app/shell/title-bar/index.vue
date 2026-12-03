@@ -30,7 +30,7 @@ const messages = defineMessages({
 <template>
 	<div
 		data-tauri-drag-region
-		class="app-title-bar relative z-[2] flex bg-bg-raised pl-1 [grid-area:status] [.mac-traffic-lights_&]:pl-20"
+		class="app-title-bar relative z-[2] flex bg-bg-chrome pl-1 [grid-area:status] [.mac-traffic-lights_&]:pl-20"
 	>
 		<div data-tauri-drag-region class="flex min-w-0 flex-1 items-center overflow-hidden p-2">
 			<span

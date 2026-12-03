@@ -31,7 +31,7 @@ withDefaults(
 		>
 			<span
 				:class="[
-					'relative z-10 block aspect-[10/16] min-h-[96px] w-[60px] overflow-hidden rounded-[5px]',
+					'relative z-10 block aspect-[10/16] min-h-[96px] w-[60px] overflow-hidden rounded',
 					highlighted
 						? '[background:linear-gradient(var(--color-brand-highlight),var(--color-brand-highlight)),var(--color-button-bg)]'
 						: '[background:var(--color-button-bg)]',

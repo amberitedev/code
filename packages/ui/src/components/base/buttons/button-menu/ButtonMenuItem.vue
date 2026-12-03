@@ -104,7 +104,7 @@ function handleFocus(event: FocusEvent) {
 			<RadioButtonCheckedIcon
 				v-if="props.option.selected === true"
 				aria-hidden="true"
-				class="!text-brand"
+				class="!text-contrast"
 			/>
 			<RadioButtonIcon
 				v-else-if="props.option.selected === false"
@@ -133,7 +133,7 @@ function handleFocus(event: FocusEvent) {
 			<RadioButtonCheckedIcon
 				v-if="props.option.selected === true"
 				aria-hidden="true"
-				class="!text-brand"
+				class="!text-contrast"
 			/>
 			<RadioButtonIcon
 				v-else-if="props.option.selected === false"
@@ -157,7 +157,7 @@ function handleFocus(event: FocusEvent) {
 			<RadioButtonCheckedIcon
 				v-if="props.option.selected === true"
 				aria-hidden="true"
-				class="!text-brand"
+				class="!text-contrast"
 			/>
 			<RadioButtonIcon
 				v-else-if="props.option.selected === false"

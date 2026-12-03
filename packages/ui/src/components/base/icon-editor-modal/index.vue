@@ -304,7 +304,7 @@ const messages = defineMessages({
 				class="flex w-[244px] shrink-0 flex-col gap-4 overflow-y-auto border-0 border-r border-solid border-surface-5 p-6"
 			>
 				<div
-					class="flex w-full flex-col items-center gap-3.5 rounded-[20px] border border-solid border-surface-4 bg-surface-2 p-5"
+					class="flex w-full flex-col items-center gap-3.5 rounded-xl border border-solid border-surface-4 bg-surface-2 p-5"
 				>
 					<Avatar
 						:src="selectedSymbolOption.asset"
@@ -380,7 +380,7 @@ const messages = defineMessages({
 							<button
 								v-for="option in backgroundOptions"
 								:key="option.id"
-								class="icon-option icon-outline relative aspect-square w-[calc((100%_-_3.125rem)/6)] shrink-0 cursor-pointer rounded-[20px] border-0 p-0"
+								class="icon-option icon-outline relative aspect-square w-[calc((100%_-_3.125rem)/6)] shrink-0 cursor-pointer rounded-xl border-0 p-0"
 								:class="{ 'icon-outline-selected': selectedBackground === option.id }"
 								:style="iconBackgroundStyle(option.background)"
 								:aria-label="formatMessage(option.name)"
@@ -414,7 +414,7 @@ const messages = defineMessages({
 							/>
 							<button
 								v-tooltip="{ text: formatMessage(option.name), delay: 500 }"
-								class="icon-option icon-outline relative aspect-square cursor-pointer overflow-hidden rounded-[20px] border-0 bg-transparent p-0"
+								class="icon-option icon-outline relative aspect-square cursor-pointer overflow-hidden rounded-xl border-0 bg-transparent p-0"
 								:class="{ 'icon-outline-selected': selectedSymbol === option.id }"
 								:aria-label="formatMessage(option.name)"
 								:aria-pressed="selectedSymbol === option.id"

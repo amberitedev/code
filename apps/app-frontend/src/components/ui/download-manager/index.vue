@@ -121,7 +121,7 @@ function close() {
 
 <style>
 .download-manager-popper {
-	border-radius: 1rem;
+	border-radius: var(--radius-panel);
 	box-shadow:
 		0 2px 4px rgba(0, 0, 0, 0.04),
 		0 5px 8px rgba(0, 0, 0, 0.04),
