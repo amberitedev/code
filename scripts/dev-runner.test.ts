@@ -171,13 +171,18 @@ describe('dev runner stack', () => {
 			held: false,
 			hideWindows: false,
 			openTabs: false,
+			noApps: false,
+			noCores: false,
 		})
 		expect(parseInput(['--hide-windows', '--open-tabs', 'backend'])).toEqual({
 			fixture: 'backend',
 			held: false,
 			hideWindows: true,
 			openTabs: true,
+			noApps: false,
+			noCores: false,
 		})
+		expect(parseInput(['--no-apps', '--no-cores'])).toMatchObject({ noApps: true, noCores: true })
 		expect(parseInput(['--held', '--hide-windows'])).toMatchObject({ held: true })
 		expect(() => parseInput(['--nope'])).toThrow('Unknown option --nope')
 		expect(() => parseInput(['default', 'backend'])).toThrow('one fixture')
