@@ -12,6 +12,8 @@
 		"stop": "node scripts/dev-runner.ts stop",
 		"rs": "node scripts/dev-runner.ts rs",
 		"dev": "node scripts/dev-runner.ts dev",
+		"dev:desktop": "node scripts/dev-runner.ts dev",
+		"dev:web": "node scripts/dev-runner.ts dev --hide-windows --open-tabs",
 		"check:changed": "node scripts/check-changed.ts",
 		"scenarios": "node scripts/scenarios.ts",
 		"scenarios:prove": "node scripts/prove-scenario.ts",

@@ -33,7 +33,7 @@ const ANSWERED_REQUESTS = 50
 /** The stack a checkout starts with before any fixture names one. */
 const DEFAULT_FIXTURE = 'default'
 const NOT_RUNNING = 'No stack is running. Start one with: vp run dev [fixture]'
-const RUNNER_FLAGS = ['--hide-windows', '--held']
+const RUNNER_FLAGS = ['--hide-windows', '--held', '--open-tabs']
 /** Set, to the runner's PID, on the fixture a runner applies as its first start. */
 const FIRST_APPLY = 'DEV_RUNNER_FIRST_APPLY'
 const PORT_PROBE_HOSTS = ['127.0.0.1', '::1'] as const
@@ -98,6 +98,8 @@ type RunnerInput = {
 	readonly held: boolean
 	/** Apps run without a window on the desktop and are used from browser tabs. */
 	readonly hideWindows: boolean
+	/** Each App's tab opens in the default browser once the stack is first ready. */
+	readonly openTabs: boolean
 }
 /**
  * Rust programs the runner builds itself, in one Cargo run. They are built once per distinct set
@@ -790,6 +792,7 @@ async function main(): Promise<void> {
 			ms: { total: Math.round(performance.now() - begun) },
 		})
 		await printStatus(paths)
+		if (input.openTabs) openTabs(runtime.apps)
 	}
 	/** The first start is done: readiness is asked of what runs now, and others may change it. */
 	const startDone = () => {
@@ -826,6 +829,7 @@ async function main(): Promise<void> {
 			} else if (!stopping) {
 				startDone()
 				await printStatus(paths)
+				if (input.openTabs) openTabs(runtime.apps)
 			}
 		}
 		await finished
@@ -866,7 +870,7 @@ function applyFirstFixture(
 	})
 }
 
-/** `dev [fixture] [--hide-windows]`, plus `--held` for a command that seeds the stack itself. */
+/** `dev [fixture] [--hide-windows] [--open-tabs]`, plus `--held` for a command that seeds the stack itself. */
 export function parseInput(args: ReadonlyArray<string>): RunnerInput {
 	const unknown = args.find((arg) => arg.startsWith('--') && !RUNNER_FLAGS.includes(arg))
 	if (unknown) throw new DevRunnerError(`Unknown option ${unknown}.`)
@@ -874,7 +878,27 @@ export function parseInput(args: ReadonlyArray<string>): RunnerInput {
 	if (fixtures.length > 1) throw new DevRunnerError('dev takes one fixture name or file.')
 	const held = args.includes('--held')
 	if (held && fixtures.length > 0) throw new DevRunnerError('A held stack takes no fixture.')
-	return { fixture: fixtures[0], held, hideWindows: args.includes('--hide-windows') }
+	return {
+		fixture: fixtures[0],
+		held,
+		hideWindows: args.includes('--hide-windows'),
+		openTabs: args.includes('--open-tabs'),
+	}
+}
+
+/** Opens each App's tab in the default browser. */
+function openTabs(apps: RuntimeFile['apps']): void {
+	for (const { tabUrl } of apps) {
+		if (!tabUrl) continue
+		// Quoted for cmd: the `#local=` fragment holds `=` and percent escapes.
+		const [command, args] =
+			process.platform === 'win32'
+				? ['cmd', ['/d', '/s', '/c', `start "" "${tabUrl}"`]]
+				: [process.platform === 'darwin' ? 'open' : 'xdg-open', [tabUrl]]
+		NodeChildProcess.spawn(command, args, { stdio: 'ignore', windowsVerbatimArguments: true })
+			.once('error', (error) => runnerLog('warning', `Could not open ${tabUrl}: ${error.message}`))
+			.unref()
+	}
 }
 
 /** Copies everything the runner and its programs print to `.data/dev.log`, for other commands to point at. */

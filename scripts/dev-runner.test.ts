@@ -166,11 +166,17 @@ describe('dev runner stack', () => {
 	})
 
 	it('reads the fixture and options of dev', () => {
-		expect(parseInput([])).toEqual({ fixture: undefined, held: false, hideWindows: false })
-		expect(parseInput(['backend', '--hide-windows'])).toEqual({
+		expect(parseInput([])).toEqual({
+			fixture: undefined,
+			held: false,
+			hideWindows: false,
+			openTabs: false,
+		})
+		expect(parseInput(['--hide-windows', '--open-tabs', 'backend'])).toEqual({
 			fixture: 'backend',
 			held: false,
 			hideWindows: true,
+			openTabs: true,
 		})
 		expect(parseInput(['--held', '--hide-windows'])).toMatchObject({ held: true })
 		expect(() => parseInput(['--nope'])).toThrow('Unknown option --nope')
