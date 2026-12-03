@@ -16,6 +16,7 @@ import {
 	fixtureTurn,
 	isBrowserAllowedPort,
 	parseInput,
+	terminalCommand,
 	portsForOffset,
 	programKey,
 	readStackShape,
@@ -187,6 +188,15 @@ describe('dev runner stack', () => {
 		expect(() => parseInput(['--nope'])).toThrow('Unknown option --nope')
 		expect(() => parseInput(['default', 'backend'])).toThrow('one fixture')
 		expect(() => parseInput(['--held', 'default'])).toThrow('takes no fixture')
+	})
+
+	it('keeps a fixture path with spaces as one argument in the opened terminal', () => {
+		expect(terminalCommand('C:/code', ['C:/my fixtures/a.ts', '--no-apps'], 'win32').command).toBe(
+			'vp run dev "C:/my fixtures/a.ts" --no-apps',
+		)
+		expect(terminalCommand("/home/o'neil/code", ['/my fixtures/a.ts'], 'darwin').shell).toBe(
+			String.raw`cd '/home/o'\''neil/code' && vp run dev '/my fixtures/a.ts'`,
+		)
 	})
 
 	it('keeps each App at its local address across starts, by name', async () => {

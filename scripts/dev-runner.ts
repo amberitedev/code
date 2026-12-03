@@ -810,7 +810,7 @@ async function main(): Promise<void> {
 			ms: { total: Math.round(performance.now() - begun) },
 		})
 		await printStatus(paths)
-		if (input.openTabs) openTabs(runtime.apps)
+		if (input.openTabs && !input.noApps) openTabs(runtime.apps)
 	}
 	/** The first start is done: readiness is asked of what runs now, and others may change it. */
 	const startDone = () => {
@@ -853,7 +853,7 @@ async function main(): Promise<void> {
 				await Promise.all([...specsByLabel.keys()].filter(leftOut).map(stopProgram))
 				startDone()
 				await printStatus(paths)
-				if (input.openTabs) openTabs(runtime.apps)
+				if (input.openTabs && !input.noApps) openTabs(runtime.apps)
 			}
 		}
 		await finished
@@ -933,8 +933,7 @@ function openTabs(apps: RuntimeFile['apps']): void {
  */
 async function openTerminal(paths: WorktreePaths, args: ReadonlyArray<string>): Promise<void> {
 	parseInput(args)
-	const command = ['vp', 'run', 'dev', ...args].join(' ')
-	const shell = `cd '${paths.worktree}' && ${command}`
+	const { command, shell } = terminalCommand(paths.worktree, args, process.platform)
 	let opened: boolean
 	if (process.platform === 'win32') {
 		const quote = (value: string) => `'${value.replaceAll("'", "''")}'`
@@ -975,6 +974,20 @@ async function openTerminal(paths: WorktreePaths, args: ReadonlyArray<string>): 
 		)
 	}
 	runnerLog('info', `Opened a terminal running ${command}.`)
+}
+
+/** The `vp run dev` line a new terminal runs, quoted for its shell so a path with spaces stays one argument. */
+export function terminalCommand(
+	worktree: string,
+	args: ReadonlyArray<string>,
+	platform: NodeJS.Platform,
+) {
+	const quote =
+		platform === 'win32'
+			? (value: string) => (/[\s&|<>^]/.test(value) ? `"${value}"` : value)
+			: (value: string) => `'${value.replaceAll("'", "'\\''")}'`
+	const command = ['vp', 'run', 'dev', ...args.map(quote)].join(' ')
+	return { command, shell: `cd ${quote(worktree)} && ${command}` }
 }
 
 /** Copies everything the runner and its programs print to `.data/dev.log`, for other commands to point at. */
