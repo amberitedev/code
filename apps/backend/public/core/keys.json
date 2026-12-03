@@ -1,3 +1,10 @@
 {
-	"keys": []
+	"keys": [
+		{
+			"crv": "Ed25519",
+			"x": "I4O94xYXoyvp3mAs5neGMA0K5b64CNJYOB3FMdheN3Y",
+			"kty": "OKP",
+			"kid": "2026-12-03"
+		}
+	]
 }

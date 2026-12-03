@@ -1,10 +1,16 @@
-# Local accounts and sharing backend
+# Accounts and sharing backend
 
 One Cloudflare Worker owns account, social, and sharing metadata in D1. Shared files live on Cores;
 the Worker keeps each version's manifest, share icons and avatars in an R2 bucket, which
-wrangler emulates locally, and never carries a shared file's byte. There are no
-remote bindings or deployment scripts. The root development runner supplies local secrets and keeps
-persistent state under the worktree's `.data/`.
+wrangler emulates locally, and never carries a shared file's byte. The root development runner
+supplies local secrets and keeps persistent state under the worktree's `.data/`.
+
+`pnpm run deploy` applies the migrations to the production database and publishes the
+`production` environment of `wrangler.jsonc`, signed in with `pnpm exec wrangler login`.
+`pnpm run deploy:dev` does the same for `dev`, a second Worker on Cloudflare with its own database,
+bucket and ticket keys, for testing what `wrangler dev --local` cannot show. The two share one
+account, and the free plan counts requests per account, so heavy testing on `dev` uses up
+production's day. Local development uses the top-level configuration and touches neither.
 
 Wrangler is pinned to 4.113.0 to avoid the local ProxyWorker connection-loss regression observed
 with 4.115.0. See the [upstream report](https://github.com/cloudflare/workers-sdk/issues/15002).
@@ -92,9 +98,11 @@ The private key is the `TICKET_KEY` secret, an Ed25519 JWK with a `kid`. Make on
 node -e "const {privateKey}=require('node:crypto').generateKeyPairSync('ed25519');const jwk={...privateKey.export({format:'jwk'}),kid:new Date().toISOString().slice(0,10)};const {d,...pub}=jwk;console.log(JSON.stringify(jwk));console.log(JSON.stringify(pub))"
 ```
 
-The first line is the secret (`wrangler secret put TICKET_KEY`); the second goes in the `keys` list
-of `public/core/keys.json`. Cores refresh the file daily and refetch it, at most every ten minutes,
-when a ticket names a `kid` they do not know.
+The first line is the secret (`wrangler secret put TICKET_KEY --env production`); the second goes in
+the `keys` list of `public/core/keys.json`. For `dev` it is `--env dev` and
+`public-dev/core/keys.json`. Without `--env` the secret lands on a Worker nothing uses. Cores refresh
+the file daily and refetch it, at most every ten minutes, when a ticket names a `kid` they do not
+know.
 
 To rotate: add the new public key to `keys.json` and deploy, then set `TICKET_KEY` to the new
 private key. Keep the old public key listed for a day, then remove it and deploy again.

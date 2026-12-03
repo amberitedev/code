@@ -5,6 +5,8 @@
 	"license": "AGPL-3.0-only",
 	"type": "module",
 	"scripts": {
+		"deploy": "wrangler d1 migrations apply amberite-accounts --remote --env production -y && wrangler deploy --env production",
+		"deploy:dev": "wrangler d1 migrations apply amberite-accounts-dev --remote --env dev -y && wrangler deploy --env dev",
 		"dev": "wrangler dev --local --ip 127.0.0.1 --persist-to ../../.data/backend",
 		"migrate": "wrangler d1 migrations apply accounts --local --persist-to ../../.data/backend",
 		"test": "node --test --test-timeout=60000 \"tests/*.test.mjs\"",

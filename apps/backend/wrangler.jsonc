@@ -30,4 +30,50 @@
 			"migrations_dir": "migrations",
 		},
 	],
+	// What `pnpm run deploy` and `pnpm run deploy:dev` publish: production, and a copy on Cloudflare
+	// with its own data for testing. Bindings are not inherited, so each is named again here.
+	"env": {
+		"dev": {
+			"name": "amberite-backend-dev",
+			"workers_dev": true,
+			// Its own ticket keys, so production Cores never trust a ticket dev signed.
+			"assets": { "directory": "./public-dev" },
+			"durable_objects": {
+				"bindings": [
+					{ "name": "FRIENDS", "class_name": "FriendsHub" },
+					{ "name": "CORE_SIGN_IN", "class_name": "CoreSignIn" },
+					{ "name": "CORE_LINK", "class_name": "CoreLink" },
+				],
+			},
+			"r2_buckets": [{ "binding": "FILES", "bucket_name": "amberite-shared-files-dev" }],
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "amberite-accounts-dev",
+					"database_id": "5103d7cb-2d09-4e20-b525-1d50f491a183",
+					"migrations_dir": "migrations",
+				},
+			],
+		},
+		"production": {
+			"name": "amberite-backend",
+			"workers_dev": true,
+			"durable_objects": {
+				"bindings": [
+					{ "name": "FRIENDS", "class_name": "FriendsHub" },
+					{ "name": "CORE_SIGN_IN", "class_name": "CoreSignIn" },
+					{ "name": "CORE_LINK", "class_name": "CoreLink" },
+				],
+			},
+			"r2_buckets": [{ "binding": "FILES", "bucket_name": "amberite-shared-files" }],
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "amberite-accounts",
+					"database_id": "29984b47-01bd-4465-a5ff-4163761eebf5",
+					"migrations_dir": "migrations",
+				},
+			],
+		},
+	},
 }
