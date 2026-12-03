@@ -90,7 +90,7 @@ function assertPreferencesUpdate(body: Record<string, unknown>): asserts body is
 			if (
 				section === 'appearance' &&
 				key === 'theme' &&
-				!['light', 'dark', 'oled', 'retro'].includes(String(item))
+				!['light', 'dark', 'oled', 'cocoa', 'retro'].includes(String(item))
 			)
 				invalid('Invalid theme')
 			if (section === 'layouts' && !['grid', 'rows'].includes(String(item)))

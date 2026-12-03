@@ -6179,6 +6179,9 @@
   "settings.display.theme.oled": {
     "defaultMessage": "OLED"
   },
+  "settings.display.theme.cocoa": {
+    "defaultMessage": "Cocoa"
+  },
   "settings.display.theme.preferred-dark-theme": {
     "defaultMessage": "Preferred dark theme"
   },

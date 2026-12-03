@@ -34,6 +34,10 @@ const themeLabels = defineMessages({
 		id: 'settings.display.theme.oled',
 		defaultMessage: 'OLED',
 	},
+	cocoa: {
+		id: 'settings.display.theme.cocoa',
+		defaultMessage: 'Cocoa',
+	},
 	retro: {
 		id: 'settings.display.theme.retro',
 		defaultMessage: 'Retro',
@@ -122,6 +126,10 @@ function getPreviewClass(option: T): string {
 
 		&.oled-mode {
 			@extend .oled-mode;
+		}
+
+		&.cocoa-mode {
+			@extend .cocoa-mode;
 		}
 
 		&.retro-mode {

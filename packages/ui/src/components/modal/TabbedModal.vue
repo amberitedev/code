@@ -210,7 +210,7 @@ defineExpose({ show, hide, selectedTab, setTab })
 									:is="tab.icon"
 									class="size-5 flex-shrink-0"
 									:class="{
-										'text-brand':
+										'text-[--color-selected-icon]':
 											!tab.href &&
 											!hideTabSelection &&
 											tab.color !== 'orange' &&

@@ -1601,12 +1601,6 @@
   "app.navigation.next-image": {
     "message": "Next image"
   },
-  "app.news.modrinth-title": {
-    "message": "Modrinth News"
-  },
-  "app.news.view-all": {
-    "message": "View all news"
-  },
   "app.notification.warning": {
     "message": "Warning"
   },
@@ -3698,8 +3692,17 @@
   "content.shared-instance.warning-header": {
     "message": "This is part of the shared instance"
   },
+  "friends.signed-out": {
+    "message": "Sign in to add friends and see what they are playing."
+  },
+  "friends.empty": {
+    "message": "Add friends to see what they are playing and join them."
+  },
   "friends.action.add-friend": {
     "message": "Add a friend"
+  },
+  "friends.action.sign-in": {
+    "message": "Sign in"
   },
   "friends.action.view-friend-requests": {
     "message": "{count} friend {count, plural, one {request} other {requests}}"
@@ -3718,9 +3721,6 @@
   },
   "friends.add-friend.username.title": {
     "message": "What's your friend's Modrinth username?"
-  },
-  "friends.add-friends-to-share": {
-    "message": "<link>Add friends</link> to see what they're playing!"
   },
   "friends.friend.actions.label": {
     "message": "Friend actions"
@@ -3760,9 +3760,6 @@
   },
   "friends.section.heading": {
     "message": "{title} - {count}"
-  },
-  "friends.sign-in-to-add-friends": {
-    "message": "<link>Sign in to a Modrinth account</link> to add friends and see what they're playing!"
   },
   "hosting.play.account-changed": {
     "message": "Your Modrinth account changed. Press Play server again to continue."

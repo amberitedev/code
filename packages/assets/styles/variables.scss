@@ -111,6 +111,8 @@
 	--color-divider: rgba(40, 30, 20, 0.12);
 	--color-divider-dark: rgba(40, 30, 20, 0.18);
 	--color-chrome: #ebe8e3;
+	// Selected icons follow the text color; orange is kept for actions.
+	--color-selected-icon: var(--color-contrast);
 	--color-input-bg: #ffffff;
 
 	--color-base: var(--color-text-default);
@@ -150,7 +152,10 @@
 		hsla(0, 0%, 0%, 0) 0px 0px 0px 0px, hsla(0, 0%, 0%, 0) 0px 0px 0px 0px,
 		hsla(0, 0%, 0%, 0.1) 0px 4px 6px -1px, hsla(0, 0%, 0%, 0.1) 0px 2px 4px -1px;
 
-	--shadow-card: rgba(50, 50, 100, 0.1) 0px 2px 4px 0px;
+	--shadow-card: 0 1px 2px rgba(40, 30, 20, 0.08), 0 6px 18px rgba(40, 30, 20, 0.08);
+	// Buttons rest on a darker bottom edge and a soft shadow, and press down onto it.
+	--shadow-key: 0 2px 0 rgba(40, 30, 20, 0.18), 0 3px 8px rgba(40, 30, 20, 0.08);
+	--shadow-key-pressed: 0 1px 2px rgba(40, 30, 20, 0.12);
 
 	--brand-gradient-bg: linear-gradient(0deg, var(--color-chrome) 0%, var(--color-chrome) 100%);
 	--brand-gradient-strong-bg: linear-gradient(270deg, var(--surface-2) 0%, var(--surface-2) 100%);
@@ -349,11 +354,11 @@ html {
 	--color-left-nav-button-bg-hover: var(--surface-4);
 	--color-sidebar-button-bg-hover: var(--surface-4);
 	--color-sidebar-accent-border: var(--surface-5);
-	--color-button-border: rgba(255, 244, 228, 0.09);
+	--color-button-border: rgba(255, 244, 228, 0.06);
 	--color-scrollbar: var(--surface-5);
 
-	--color-divider: rgba(255, 244, 228, 0.09);
-	--color-divider-dark: rgba(255, 244, 228, 0.18);
+	--color-divider: rgba(255, 244, 228, 0.06);
+	--color-divider-dark: rgba(255, 244, 228, 0.14);
 	--color-chrome: #161513;
 	--color-input-bg: #171614;
 
@@ -391,7 +396,9 @@ html {
 		hsla(0, 0%, 0%, 0) 0px 0px 0px 0px, hsla(0, 0%, 0%, 0) 0px 0px 0px 0px,
 		hsla(0, 0%, 0%, 0.1) 0px 4px 6px -1px, rgba(0, 0, 0, 0.06) 0px 2px 4px -1px;
 
-	--shadow-card: rgba(0, 0, 0, 0.25) 0px 2px 4px 0px;
+	--shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.28);
+	--shadow-key: 0 2px 0 rgba(0, 0, 0, 0.45), 0 3px 10px rgba(0, 0, 0, 0.22);
+	--shadow-key-pressed: 0 1px 3px rgba(0, 0, 0, 0.3);
 
 	--brand-gradient-bg: linear-gradient(0deg, var(--color-chrome) 0%, var(--color-chrome) 100%);
 	--brand-gradient-strong-bg: linear-gradient(270deg, var(--surface-1) 0%, var(--surface-1) 100%);
@@ -458,6 +465,9 @@ html {
 	--color-text-tertiary: #9a958d;
 	--color-green: #4ade80;
 	--color-button-bg-selected: #3a3835;
+	// On black a dark bottom edge disappears, so the key edge is a faint light line instead.
+	--shadow-key: 0 2px 0 rgba(255, 244, 228, 0.1);
+	--shadow-key-pressed: none;
 	--color-clear-button-bg-hover: var(--color-button-bg);
 	--color-orange-accent-button-bg-hover: var(--surface-5);
 	--color-left-nav-button-bg-hover: var(--surface-4);
@@ -468,6 +478,31 @@ html {
 	--brand-gradient-strong-bg: linear-gradient(270deg, var(--surface-1) 0%, var(--surface-1) 100%);
 
 	--color-gradient-button-bg: linear-gradient(180deg, var(--surface-4) 0%, var(--surface-4) 100%);
+}
+
+.cocoa-mode {
+	@extend .dark-mode;
+	// Cocoa: Graphite warmed toward brown with cream text. The steps between layers are wider than
+	// in Dark, and the color stays muted so warmth reads as a tint, not a brown wash.
+	--surface-1: #201a16;
+	--surface-1-5: #231d18;
+	--surface-2: #27201b;
+	--surface-2-5: #2c241e;
+	--surface-3: #322922;
+	--surface-4: #40352c;
+	--surface-5: #54473b;
+	--color-chrome: #16120f;
+	--color-input-bg: #1a1511;
+	--color-button-bg-selected: #5e4f42;
+	--color-text-primary: #fbf3ec;
+	--color-text-default: #e3d6cb;
+	--color-text-tertiary: #ab9b8d;
+	--color-divider: rgba(255, 224, 196, 0.07);
+	--color-divider-dark: rgba(255, 224, 196, 0.15);
+	--color-button-border: rgba(255, 224, 196, 0.07);
+	--splash-tint-top: rgba(32, 26, 22, 0.3);
+	--splash-tint-bottom: rgba(32, 26, 22, 0.6);
+	--splash-overlay: rgba(32, 26, 22, 0.64);
 }
 
 .retro-mode {

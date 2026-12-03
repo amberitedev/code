@@ -120,6 +120,7 @@ pub enum Theme {
     Light,
     Dark,
     Oled,
+    Cocoa,
     Retro,
 }
 

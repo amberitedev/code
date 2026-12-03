@@ -828,7 +828,9 @@ defineOptions({
 
 	> .modal-body {
 		position: fixed;
-		box-shadow: 4px 4px 26px 10px rgba(0, 0, 0, 0.08);
+		box-shadow:
+			var(--shadow-card),
+			0 24px 64px rgba(0, 0, 0, 0.3);
 		max-height: calc(100% - 2 * var(--gap-lg));
 		max-width: min(var(--modal-max-width), calc(100% - 2 * var(--gap-lg)));
 		overflow-y: hidden;

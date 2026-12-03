@@ -7,7 +7,6 @@ import {
 	IconButton,
 	injectNotificationManager,
 	Input,
-	IntlFormatted,
 	useRelativeTime,
 	useVIntl,
 } from '@modrinth/ui'
@@ -202,14 +201,17 @@ const messages = defineMessages({
 		id: 'friends.no-friends-match',
 		defaultMessage: `No friends matching ''{query}''`,
 	},
-	signInToAddFriends: {
-		id: 'friends.sign-in-to-add-friends',
-		defaultMessage:
-			"<link>Sign in to a Modrinth account</link> to add friends and see what they're playing!",
+	friendsSignedOut: {
+		id: 'friends.signed-out',
+		defaultMessage: 'Sign in to add friends and see what they are playing.',
 	},
-	addFriendsToShare: {
-		id: 'friends.add-friends-to-share',
-		defaultMessage: "<link>Add friends</link> to see what they're playing!",
+	friendsEmpty: {
+		id: 'friends.empty',
+		defaultMessage: 'Add friends to see what they are playing and join them.',
+	},
+	signIn: {
+		id: 'friends.action.sign-in',
+		defaultMessage: 'Sign in',
 	},
 })
 </script>
@@ -346,28 +348,18 @@ const messages = defineMessages({
 			</div>
 		</template>
 		<template v-else-if="sortedFriends.length === 0">
-			<div class="text-sm">
-				<div v-if="!userCredentials">
-					<IntlFormatted :message-id="messages.signInToAddFriends">
-						<template #link="{ children }">
-							<span class="font-semibold text-link cursor-pointer hover:underline" @click="signIn">
-								<component :is="() => children" />
-							</span>
-						</template>
-					</IntlFormatted>
-				</div>
-				<div v-else>
-					<IntlFormatted :message-id="messages.addFriendsToShare">
-						<template #link="{ children }">
-							<span
-								class="font-semibold text-link cursor-pointer hover:underline"
-								@click="addFriendModal.show"
-							>
-								<component :is="() => children" />
-							</span>
-						</template>
-					</IntlFormatted>
-				</div>
+			<div class="flex flex-col gap-3">
+				<p class="m-0 text-sm text-secondary">
+					{{ formatMessage(userCredentials ? messages.friendsEmpty : messages.friendsSignedOut) }}
+				</p>
+				<Button v-if="userCredentials" class="w-full" @click="addFriendModal.show">
+					<UserPlusIcon />
+					{{ formatMessage(messages.addFriend) }}
+				</Button>
+				<Button v-else class="w-full" @click="signIn">
+					<UserIcon />
+					{{ formatMessage(messages.signIn) }}
+				</Button>
 			</div>
 		</template>
 		<template v-else>

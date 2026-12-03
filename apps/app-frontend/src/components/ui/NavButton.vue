@@ -73,7 +73,7 @@ defineOptions({
 }
 
 .router-link-active {
-	@apply text-brand;
+	@apply text-[--color-selected-icon];
 	&::before {
 		background-color: var(--color-button-bg-selected);
 		scale: 1;

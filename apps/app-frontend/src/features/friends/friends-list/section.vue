@@ -112,41 +112,43 @@ const messages = defineMessages({
 		@on-close="emit('onClose')"
 	>
 		<template #title>
-			<h3 class="text-base text-primary font-medium m-0">
+			<h3 class="text-sm text-secondary font-semibold m-0">
 				{{ formatMessage(messages.heading, { title: heading, count: friends.length }) }}
 			</h3>
 		</template>
 		<template #default>
-			<div class="pt-3 flex flex-col gap-1">
+			<div class="pt-2 flex flex-col gap-0.5">
 				<div
 					v-for="friend in friends"
 					:key="friend.username"
-					class="group grid items-center grid-cols-[1fr_auto] gap-2 hover:bg-button-bg transition-colors rounded-full mr-1 select-none"
+					class="group grid items-center grid-cols-[1fr_auto] gap-2 hover:bg-button-bg transition-colors rounded-lg -mx-1.5 px-1.5 py-1.5 select-none"
 					@contextmenu.prevent.stop="
 						(event) => friendOptions?.open(event, createContextMenuOptions(friend))
 					"
 				>
 					<RouterLink
 						:to="`/user/${encodeURIComponent(friend.username)}`"
-						class="grid min-w-0 grid-cols-[auto_1fr] items-center gap-2 text-inherit no-underline group no-click-animation"
+						class="grid min-w-0 grid-cols-[auto_1fr] items-center gap-3 text-inherit no-underline group no-click-animation"
 					>
 						<UserAvatar
 							:src="friend.avatar"
-							size="32px"
+							size="40px"
 							:badge="friend.online"
 							:grayscale="!friend.online && friend.accepted"
 						/>
 						<div class="flex flex-col">
 							<span
-								class="text-sm m-0 group-hover:underline"
-								:class="friend.online || !friend.accepted ? 'text-contrast' : 'text-primary'"
+								class="text-base font-medium m-0 truncate"
+								:class="friend.online || !friend.accepted ? 'text-contrast' : 'text-secondary'"
 							>
 								{{ friend.username }}
 							</span>
-							<span v-if="!friend.accepted" class="m-0 text-xs">
+							<span v-if="!friend.accepted" class="m-0 text-sm text-secondary">
 								{{ formatMessage(messages.friendRequestSent) }}
 							</span>
-							<span v-else-if="friend.status" class="m-0 text-xs">{{ friend.status }}</span>
+							<span v-else-if="friend.status" class="m-0 truncate text-sm text-green">{{
+								friend.status
+							}}</span>
 						</div>
 					</RouterLink>
 					<TeleportOverflowMenu

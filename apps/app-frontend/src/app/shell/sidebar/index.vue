@@ -8,7 +8,6 @@ import PrideFundraiserBanner from '@/features/campaigns/pride-fundraiser-banner.
 import FriendsList from '@/features/friends/friends-list/index.vue'
 import AccountsCard from '@/features/minecraft-accounts/accounts-card.vue'
 import type { MinecraftAccountsActions } from '@/features/minecraft-accounts/context'
-import NewsSidebar from '@/features/news/news-sidebar.vue'
 import OnboardingChecklist from '@/features/onboarding/checklist.vue'
 import type { ModrinthCredentials } from '@/helpers/mr_auth'
 import { injectOnboardingChecklist } from '@/providers/onboarding-checklist'
@@ -139,7 +138,6 @@ const messages = defineMessages({
 				aria-hidden="true"
 			/>
 		</div>
-		<NewsSidebar v-if="visible" />
 	</div>
 </template>
 
@@ -164,44 +162,7 @@ const messages = defineMessages({
 </style>
 
 <style>
-/* News belongs to the default sidebar, so it hides when a page fills the sidebar itself. */
-.app-sidebar:has(.sidebar-teleport-content:not(:empty)) .sidebar-news {
-	display: none;
-}
-
-/*
- * The sidebar's free space belongs to the scroll area while news is closed and to the news body
- * while it is open. Swapping flex-grow between them animates the news open and closed and leaves
- * no gap above it. The minimum height keeps news visible when the sidebar content is long.
- */
 .sidebar-scroll-area {
 	flex-grow: 1;
-}
-
-.sidebar-news-body {
-	display: flex;
-	flex-direction: column;
-	flex: 0 1 0;
-	min-height: 0;
-	overflow: hidden;
-}
-
-.sidebar-news-body.open {
-	flex-grow: 1;
-	min-height: 40%;
-}
-
-.app-sidebar:not(:has(.sidebar-teleport-content:not(:empty))):has(.sidebar-news-body.open)
-	.sidebar-scroll-area {
-	flex-grow: 0;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-	.sidebar-scroll-area,
-	.sidebar-news-body {
-		transition:
-			flex-grow 220ms cubic-bezier(0.16, 1, 0.3, 1),
-			min-height 220ms cubic-bezier(0.16, 1, 0.3, 1);
-	}
 }
 </style>

@@ -84,7 +84,7 @@
 							<component
 								:is="link.icon"
 								v-if="link.icon"
-								class="size-5 text-brand"
+								class="size-5 text-[--color-selected-icon]"
 								:class="{ 'hidden sm:block': mode === 'navigation' }"
 							/>
 							<span class="text-nowrap">{{ link.label }}</span>

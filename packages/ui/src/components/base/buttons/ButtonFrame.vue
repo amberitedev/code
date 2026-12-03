@@ -16,7 +16,7 @@ const baseClasses = [
 	'whitespace-nowrap border-0 no-underline',
 	// Interactions
 	'touch-manipulation cursor-pointer select-none transition-[background-color,color,box-shadow,filter,opacity,transform] duration-150 ease-out',
-	'enabled:active:scale-[0.97]',
+	'enabled:active:translate-y-[2px]',
 	// Hovering
 	'[&:not(:disabled):not([aria-disabled=true]):hover]:brightness-[--hover-brightness]',
 	// Accessibility
@@ -132,15 +132,22 @@ defineExpose({ element })
 </template>
 
 <style scoped>
+/* Buttons sit on a darker bottom edge and a soft drop shadow, and press down onto it. */
 .button-frame--base,
 .button-frame--colored-text {
-	box-shadow:
-		inset 0 0 0 1px var(--surface-5),
-		0 1px 1px rgba(0, 0, 0, 0.12);
+	box-shadow: var(--shadow-key);
 }
 
 .button-frame--colored {
-	box-shadow: 0 0 0 1px color-mix(in srgb, var(--button-color) 30%, transparent);
+	box-shadow:
+		0 2px 0 color-mix(in srgb, var(--button-color) 55%, #000),
+		0 3px 10px rgba(0, 0, 0, 0.22);
+}
+
+:is(.button-frame--base, .button-frame--colored-text, .button-frame--colored):not(:disabled):not(
+		[aria-disabled='true']
+	):active {
+	box-shadow: var(--shadow-key-pressed);
 }
 
 .button-frame--outlined {

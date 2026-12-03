@@ -196,7 +196,7 @@
 												<CheckIcon
 													v-if="listbox && item.value === modelValue"
 													aria-hidden="true"
-													class="size-4 shrink-0 text-brand"
+													class="size-4 shrink-0 text-[--color-selected-icon]"
 												/>
 											</div>
 										</slot>
