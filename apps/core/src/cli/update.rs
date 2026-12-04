@@ -176,7 +176,10 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
                     return Err(error);
                 }
             };
-            spinner.done(format!("Running latest {}", v(&status.version)));
+            spinner.done(format!(
+                "Running {}. Nothing is released on this channel yet",
+                v(&status.version)
+            ));
             ui.outro(super::ui::dim(settings(&status)));
             return Ok(Done::ok(&status));
         }
@@ -196,7 +199,14 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
         .clone()
         .filter(|_| status.update_available || forced)
     else {
-        spinner.done(format!("Running latest {}", v(&status.version)));
+        // Running the newest release, or kept off it by a trial that went back.
+        spinner.done(
+            if status.latest.as_deref() == Some(status.version.as_str()) {
+                format!("Running the latest, {}", v(&status.version))
+            } else {
+                format!("Running {}", v(&status.version))
+            },
+        );
         if let Some((_, text)) = news(&status) {
             ui.say(Mark::Warning, text);
         }
@@ -432,10 +442,14 @@ async fn wait_for(client: &Client, version: &str) -> Option<String> {
         tokio::time::sleep(Duration::from_secs(1)).await;
         // What answers now, not what answered once: a version that answered and then died
         // did not take over.
-        seen = call::<CheckHealth>(client, &(), &(), Empty)
-            .await
-            .ok()
-            .map(|health| health.version);
+        seen = tokio::time::timeout(
+            Duration::from_secs(5),
+            call::<CheckHealth>(client, &(), &(), Empty),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .map(|health| health.version);
         if seen.as_deref() == Some(version) {
             return seen;
         }

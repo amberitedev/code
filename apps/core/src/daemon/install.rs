@@ -248,10 +248,16 @@ pub fn setup(
         Ok(line) => ui.say(Mark::Done, format!("Service: {line}")),
         Err(error) => bail!("could not register the service: {error:#}"),
     }
-    ui.outro(if cfg!(windows) {
-        "Set up. Next: copal login"
+    // A terminal open before setup does not see the new PATH.
+    let login = if add_path {
+        "copal login".to_owned()
     } else {
-        "Set up. Next, as yourself and without sudo: copal login"
+        format!("\"{}\" login", exe.display())
+    };
+    ui.outro(if cfg!(windows) {
+        format!("Set up. Next, in a new terminal: {login}")
+    } else {
+        format!("Set up. Next, as yourself and without sudo: {login}")
     });
     Ok(Done::ok(&serde_json::json!({ "set_up": true })))
 }

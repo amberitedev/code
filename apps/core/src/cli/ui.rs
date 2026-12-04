@@ -305,7 +305,7 @@ impl Ui {
         match answer {
             Ok(answer) => Ok(answer),
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                self.abort("Cancelled. Nothing changed.", None);
+                self.abort("Cancelled.", None);
                 Err(Cancelled.into())
             }
             Err(error) => Err(error.into()),

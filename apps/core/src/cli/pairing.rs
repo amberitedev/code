@@ -86,7 +86,7 @@ pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
             None => {
                 spinner.clear();
                 ui.outro(
-                    "Stopped waiting. The code still works. Check whether it is approved with: copal status",
+                    "Stopped waiting. Check whether it is approved with: copal status",
                 );
                 return Ok(Done::ok(&status));
             }

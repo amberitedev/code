@@ -846,14 +846,24 @@ pub async fn stop(
             }
             None => {
                 spinner.clear();
+                // This one is still stopping, and those after it were never asked to stop.
+                let left: Vec<String> = chosen
+                    .iter()
+                    .filter(|server| {
+                        !stopped.iter().any(|done: &Server| {
+                            done.server_id == server.server_id
+                        })
+                    })
+                    .map(|server| super::safe(&server.name))
+                    .collect();
                 ui.outro(format!(
-                    "Stopped waiting. {name} is still stopping. Check on it with: copal status"
+                    "Stopped waiting. Not stopped yet: {}. Check with: copal status",
+                    left.join(", ")
                 ));
-                let now = call::<GetServer>(client, &id(server), &(), Empty)
-                    .await
-                    .unwrap_or_else(|_| server.clone());
-                stopped.push(now);
-                return Ok(answer(&stopped, &[]));
+                return Ok(Done {
+                    exit: 1,
+                    ..answer(&stopped, &[])
+                });
             }
         };
         spinner.done(if kill {
@@ -1272,7 +1282,8 @@ pub mod tests {
         assert_eq!(pick(&servers(), "creative").unwrap().name, "Creative");
         assert!(pick(&servers(), "a1b2").is_err(), "ambiguous");
         assert!(pick(&servers(), "nope").is_err());
-        assert!(pick(&servers()[..1], " ").is_err(), "empty");
+        assert!(pick(&servers()[..1], "").is_err(), "empty");
+        assert!(pick(&servers()[..1], " ").is_err(), "blank");
         // Named twice is one server, in the order named.
         let names = ["creative", "survival", "a1b2c"].map(String::from);
         let picked: Vec<String> = picks(&servers(), &names)

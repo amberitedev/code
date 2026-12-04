@@ -389,6 +389,8 @@ pub async fn logs(
             }
             Err(error) => return Err(error),
         };
+    // Followed, new lines are the ones after where the whole log ended, not the filtered lines.
+    let whole = follow.then(|| lines.clone());
     if problems {
         lines.retain(|line| matches!(level(line), Some("WARN" | "ERROR")));
     }
@@ -421,23 +423,30 @@ pub async fn logs(
         }
         return Ok(Done::ok(&Logs { lines, folder }));
     }
-    let mut seen = lines;
+    let read = || async {
+        let query = LogsQuery {
+            lines: Some(FOLLOW_WINDOW),
+            ..LogsQuery::default()
+        };
+        if from_core {
+            // A Core that restarts does not answer for a moment.
+            call::<GetLogs>(client, &(), &query, Empty)
+                .await
+                .map(|logs| logs.lines)
+                .unwrap_or_default()
+        } else {
+            crate::api::logs::tail(folder.clone(), FOLLOW_WINDOW)
+        }
+    };
+    // With `--last` and nothing that recent, where the log ends now.
+    let mut seen = match whole {
+        Some(whole) if !whole.is_empty() => whole,
+        _ => read().await,
+    };
     let following = async {
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
-            let query = LogsQuery {
-                lines: Some(FOLLOW_WINDOW),
-                ..LogsQuery::default()
-            };
-            let next = if from_core {
-                // A Core that restarts does not answer for a moment.
-                call::<GetLogs>(client, &(), &query, Empty)
-                    .await
-                    .map(|logs| logs.lines)
-                    .unwrap_or_default()
-            } else {
-                crate::api::logs::tail(folder.clone(), FOLLOW_WINDOW)
-            };
+            let next = read().await;
             if next.is_empty() {
                 continue;
             }
@@ -480,7 +489,12 @@ pub fn since(text: &str) -> Result<Duration, String> {
         "d" => 24 * 60 * 60,
         _ => return Err("the unit is s, m, h or d, as in 10m".into()),
     };
-    Ok(Duration::from_secs(count * seconds))
+    // Past a century is a typo, and would overflow the time it is taken from.
+    count
+        .checked_mul(seconds)
+        .filter(|seconds| *seconds <= 100 * 365 * 24 * 60 * 60)
+        .map(Duration::from_secs)
+        .ok_or_else(|| "at most 100 years, as in 36500d".to_owned())
 }
 
 /// A line's level, `WARN` or `ERROR` or another, as Core writes it.
@@ -559,5 +573,7 @@ mod tests {
         assert!(since("10").is_err());
         assert!(since("m").is_err());
         assert!(since("2w").is_err());
+        assert!(since("307445734561825861m").is_err());
+        assert!(since("10000000000000s").is_err());
     }
 }
