@@ -1,7 +1,7 @@
 {
 	"$schema": "./node_modules/wrangler/config-schema.json",
 	// Files only: there is no Worker code, so a visit costs no request.
-	"name": "amberite-website-local",
+	"name": "site-local",
 	"compatibility_date": "2026-07-14",
 	"workers_dev": false,
 	"preview_urls": false,
@@ -10,11 +10,11 @@
 	// and is where a page is looked at before production gets it.
 	"env": {
 		"dev": {
-			"name": "amberite-website-dev",
+			"name": "site-dev",
 			"workers_dev": true,
 		},
 		"production": {
-			"name": "amberite-website",
+			"name": "site",
 			"workers_dev": true,
 		},
 	},

@@ -8,8 +8,8 @@
 		"build": "astro build",
 		"preview": "wrangler dev",
 		"typecheck": "astro check",
-		"deploy": "astro build --site https://amberite-website.amberite-ilai.workers.dev && wrangler deploy --env production",
-		"deploy:dev": "astro build --mode sample --site https://amberite-website-dev.amberite-ilai.workers.dev && wrangler deploy --env dev"
+		"deploy": "astro build --site https://site.amberite.workers.dev && wrangler deploy --env production",
+		"deploy:dev": "astro build --mode sample --site https://site-dev.amberite.workers.dev && wrangler deploy --env dev"
 	},
 	"dependencies": {
 		"@fontsource/ibm-plex-mono": "^5.2.7",

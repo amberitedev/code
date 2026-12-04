@@ -28,11 +28,14 @@ import { origin } from '../lib/site'
 			</li>
 			<li>
 				<p>Make it a service, so it starts with the machine.</p>
-				<InstallCommand command="sudo ~/.local/bin/copal install" />
+				<InstallCommand command="sudo ~/.local/bin/copal setup" />
 			</li>
 			<li>
-				<p>Pair it. Ask the Core for its code, then enter it in the App under Settings, Cores, Add Core.</p>
-				<InstallCommand command="~/.local/bin/copal status" />
+				<p>
+					Link it to your account. In a new terminal, this shows a code and opens the App to approve
+					it.
+				</p>
+				<InstallCommand command="copal login" />
 			</li>
 		</ol>
 	</section>
@@ -40,8 +43,8 @@ import { origin } from '../lib/site'
 	<section>
 		<h2>Other ways</h2>
 		<p>
-			Windows: download the binary below, then run <code>copal install</code> from a terminal opened
-			with "Run as administrator".
+			Windows: download the binary below, then run <code>copal setup</code> in a terminal. It asks
+			for admin rights itself.
 		</p>
 		<p>Beta releases:</p>
 		<InstallCommand command={`curl -fsSL ${origin}/install | sh -s -- --channel beta`} />
