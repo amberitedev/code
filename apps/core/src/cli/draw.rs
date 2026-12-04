@@ -229,29 +229,33 @@ pub fn loader(name: &str) -> String {
     ink(name, colour)
 }
 
-/// Put `text` on the clipboard through the terminal (OSC 52), which works over SSH too. False,
-/// and nothing sent, outside the terminals known to take it: the others ignore it silently.
+/// Put `text` on the clipboard through the terminal (OSC 52), which works over SSH too. Sent to
+/// every terminal, since over SSH the one at the other end is unknown and those that do not
+/// copy ignore it. True only where it is known to have copied.
 pub fn copy(text: &str) -> bool {
     use base64::Engine;
-    if !can_copy() {
+    if !console::colors_enabled_stderr() {
         return false;
     }
     let encoded = base64::engine::general_purpose::STANDARD.encode(text);
     eprint!("\x1b]52;c;{encoded}\x07");
-    true
+    copies()
 }
 
 /// Terminals that copy on OSC 52 as they come: Windows Terminal, kitty, WezTerm, Ghostty and
-/// Alacritty. tmux keeps it unless set to pass it on.
-pub fn can_copy() -> bool {
+/// Alacritty, named by what they set here or by the `TERM` SSH carries. tmux keeps it unless
+/// set to pass it on.
+fn copies() -> bool {
     let var = |name: &str| std::env::var_os(name).is_some();
     let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
-    console::colors_enabled_stderr()
-        && !var("TMUX")
+    let term = std::env::var("TERM").unwrap_or_default();
+    !var("TMUX")
         && (var("WT_SESSION")
             || var("KITTY_WINDOW_ID")
             || var("ALACRITTY_WINDOW_ID")
-            || ["WezTerm", "ghostty"].contains(&program.as_str()))
+            || ["WezTerm", "ghostty"].contains(&program.as_str())
+            || ["xterm-kitty", "xterm-ghostty", "alacritty", "wezterm"]
+                .contains(&term.as_str()))
 }
 
 /// A legend's items on one line, and its width, so the bar above it can be drawn as long.
@@ -309,20 +313,24 @@ pub fn rows(line: &str, width: usize) -> usize {
         .div_ceil(width.max(1))
 }
 
-/// How many of `lines`, in order, fit in `height` rows of a terminal `width` columns wide.
+/// How many of `lines`, in order, fit in `height` rows of a terminal `width` columns wide, and
+/// at least one.
 pub fn fitting<'a>(
     lines: impl IntoIterator<Item = &'a String>,
     height: usize,
     width: usize,
 ) -> usize {
     let mut used = 0;
-    lines
-        .into_iter()
+    let mut lines = lines.into_iter().peekable();
+    let any = lines.peek().is_some();
+    let fit = lines
         .take_while(|line| {
             used += rows(line, width);
             used <= height
         })
-        .count()
+        .count();
+    // One line taller than the screen is still shown, overflowing it.
+    fit.max(usize::from(any))
 }
 
 /// `text` that opens `url` when clicked, in the terminals that know links; plain `text`

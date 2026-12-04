@@ -136,8 +136,10 @@ pub fn setup(
     require_admin("copal setup")?;
     let config = Config::load()?;
     let paths = Paths::new(&config.data_dir);
-    // Whole only with its accounts too: Core says to run setup again when they are missing.
-    if service::state() != service::State::NotRegistered
+    // Whole only with its accounts too: Core says to run setup again when they are missing. And
+    // only while the service runs: setup stops Core first, so one that stopped part way, with
+    // passwords the service does not have yet, runs again in full.
+    if service::state() == service::State::Running
         && InstallRecord::load(&paths)?.is_some()
         && Accounts::find()?.is_some()
     {
@@ -179,9 +181,6 @@ pub fn setup(
     // as new as that one (see `refuse_older_than_active`), unless the owner allowed the
     // downgrade.
     crate::update::versions::save(&paths, None)?;
-    // The record says setup finished, so it goes before the passwords change and comes back
-    // only once the service has them: setup stopped part way is run again, not skipped.
-    forget_setup(&paths)?;
     let created = accounts::create()?;
     ui.say(
         Mark::Done,
@@ -213,11 +212,6 @@ pub fn setup(
         Mark::Done,
         format!("Data folder: {}", paths.root().display()),
     );
-    for line in firewall::open(config.port)? {
-        ui.say(Mark::Done, format!("Firewall: {line}"));
-    }
-
-    // Saved before the service starts, since Core reads it when it starts.
     InstallRecord {
         owner,
         port: config.port,
@@ -227,16 +221,18 @@ pub fn setup(
         servers_password: None,
     }
     .save(&paths, &created.accounts)?;
+
+    for line in firewall::open(config.port)? {
+        ui.say(Mark::Done, format!("Firewall: {line}"));
+    }
+
     #[cfg(windows)]
     let core_password = Some(created.core_password.as_str());
     #[cfg(not(windows))]
     let core_password = None;
     match service::register(&exe, core_password) {
         Ok(line) => ui.say(Mark::Done, format!("Service: {line}")),
-        Err(error) => {
-            forget_setup(&paths)?;
-            bail!("could not register the service: {error:#}");
-        }
+        Err(error) => bail!("could not register the service: {error:#}"),
     }
     ui.outro(if cfg!(windows) {
         "Set up. Next: copal login"
@@ -244,16 +240,6 @@ pub fn setup(
         "Set up. Next, as yourself and without sudo: copal login"
     });
     Ok(Done::ok(&serde_json::json!({ "set_up": true })))
-}
-
-/// Remove the install record, so the next `copal setup` runs in full.
-fn forget_setup(paths: &Paths) -> Result<()> {
-    match std::fs::remove_file(paths.install_record()) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            Err(error).wrap_err("could not reset the install record")
-        }
-        _ => Ok(()),
-    }
 }
 
 /// What `copal uninstall` was asked to do.
@@ -433,7 +419,8 @@ pub fn uninstall(ui: &Ui, removal: Removal) -> Result<Done> {
         );
     }
     ui.outro("Uninstalled");
-    // `left_account` is false when Amberite was not told, so the account still lists this Core.
+    // `left_account` is false when Amberite was not told, so the account still lists this Core,
+    // and null when there was no account to leave or the data was kept.
     Ok(Done::ok(&serde_json::json!({
         "uninstalled": true,
         "data_removed": remove_data,

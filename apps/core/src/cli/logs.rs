@@ -85,23 +85,32 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
     if viewer {
         return browse(ui, client, base, &names).await;
     }
-    // Followed, what comes after the newest event now, whatever the filters: taken before the
-    // first page, so an event written between the two is shown once.
-    let newest = if query.follow {
-        let page = call::<ListEventLog>(
-            client,
-            &(),
-            &EventLogQuery {
-                limit: Some(1),
-                ..EventLogQuery::default()
-            },
-            Empty,
-        )
-        .await?;
-        page.data.first().map_or(0, |entry| entry.id)
-    } else {
-        0
-    };
+    // Followed, what comes after the last event written now, whatever the filters: taken before
+    // the first page, so an event written between the two is shown once. The newest by time,
+    // then any written after it, since an event can carry an earlier time than it was written.
+    let mut newest = 0;
+    if query.follow {
+        let mut after = None;
+        loop {
+            let page = call::<ListEventLog>(
+                client,
+                &(),
+                &EventLogQuery {
+                    limit: Some(if after.is_some() { 1000 } else { 1 }),
+                    after,
+                    ..EventLogQuery::default()
+                },
+                Empty,
+            )
+            .await?;
+            let Some(last) = page.data.last() else { break };
+            newest = last.id;
+            if after.is_some() && page.next.is_none() {
+                break;
+            }
+            after = Some(newest);
+        }
+    }
     // Printed: the last while asked for, or the last lines, newest at the bottom.
     let from = query.last.map(|last| {
         Utc::now() - chrono::Duration::from_std(last).unwrap_or_default()
@@ -130,10 +139,14 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
         return Ok(Done::ok(&events));
     }
     // Followed: each new event as it comes, until Ctrl+C. `--json` prints one per line.
-    let mut after = events
+    // From `newest`, not the last shown: an event written after it that the first page's time
+    // range left out is still new. What that page did show is not shown again.
+    let mut after = newest;
+    let shown: std::collections::HashSet<i64> = events
         .iter()
         .map(|event| event.entry.id)
-        .fold(newest, i64::max);
+        .filter(|id| *id > newest)
+        .collect();
     let following = async {
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -152,7 +165,9 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
             let Ok(page) = page else { continue };
             for entry in page.data {
                 after = entry.id;
-                show(ui, &event(entry, &names));
+                if !shown.contains(&entry.id) {
+                    show(ui, &event(entry, &names));
+                }
             }
         }
     };
@@ -494,16 +509,16 @@ async fn browse(
             )
         };
         lines.push(String::new());
-        let mut keys = vec![
-            key("←→", "day"),
-            key("↑↓", "scroll"),
-            key("p", if problems { "everything" } else { "problems" }),
-        ];
-        if draw::can_copy() {
-            keys.push(key("c", "copy"));
-        }
-        keys.push(key("q", "quit"));
-        lines.push(keys.join("   "));
+        lines.push(
+            [
+                key("←→", "day"),
+                key("↑↓", "scroll"),
+                key("p", if problems { "everything" } else { "problems" }),
+                key("c", "copy"),
+                key("q", "quit"),
+            ]
+            .join("   "),
+        );
         term.clear_last_lines(drawn)?;
         drawn = 0;
         for line in &lines {
@@ -524,9 +539,13 @@ async fn browse(
                     .iter()
                     .map(|line| console::strip_ansi_codes(line).into_owned())
                     .collect();
-                if draw::copy(&format!("{title}\n{}", text.join("\n"))) {
-                    note = Some("copied");
-                }
+                note = Some(
+                    if draw::copy(&format!("{title}\n{}", text.join("\n"))) {
+                        "copied"
+                    } else {
+                        "sent to the clipboard, where this terminal allows"
+                    },
+                );
             }
             Ok(
                 console::Key::Char('q')

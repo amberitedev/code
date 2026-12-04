@@ -483,8 +483,6 @@ pub fn since(text: &str) -> Result<Duration, String> {
     Ok(Duration::from_secs(count * seconds))
 }
 
-/// The lines from the first one written at or after `after`. A line with no time of its own
-/// goes with the one before it.
 /// A line's level, `WARN` or `ERROR` or another, as Core writes it.
 pub(super) fn level(line: &str) -> Option<&str> {
     parts(line).map(|(_, _, level, _)| level)

@@ -964,7 +964,14 @@ pub async fn restart(
         let server = if yes {
             server
         } else {
-            call::<GetServer>(client, &id(&server), &(), Empty).await?
+            match call::<GetServer>(client, &id(&server), &(), Empty).await {
+                Ok(server) => server,
+                Err(error) => {
+                    ui.say(Mark::Warning, format!("Skipped {name}: {error:#}"));
+                    failed = true;
+                    continue;
+                }
+            }
         };
         if server.power_state != ServerPower::Running {
             ui.say(
