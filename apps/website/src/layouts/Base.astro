@@ -1,0 +1,37 @@
+---
+import '@fontsource/ibm-plex-mono/400.css'
+import '@fontsource/ibm-plex-mono/500.css'
+import '@fontsource/ibm-plex-mono/600.css'
+import '@fontsource/ibm-plex-mono/700.css'
+import '../styles/base.css'
+import { SAMPLE } from '../lib/releases'
+import { origin } from '../lib/site'
+
+interface Props {
+	title: string
+	description?: string
+}
+
+const {
+	title,
+	description = 'A Minecraft launcher that installs your mods and hosts servers for your friends on a machine you own. Free and open source.',
+} = Astro.props
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width,initial-scale=1" />
+		<title>{title}</title>
+		<meta name="description" content={description} />
+		<meta property="og:title" content={title} />
+		<meta property="og:description" content={description} />
+		{/* Search engines get the production build on its own domain, never a workers.dev copy. */}
+		{(SAMPLE || origin.endsWith('.workers.dev')) && <meta name="robots" content="noindex" />}
+		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+	</head>
+	<body>
+		<slot />
+	</body>
+</html>

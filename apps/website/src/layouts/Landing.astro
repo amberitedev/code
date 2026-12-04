@@ -1,0 +1,18 @@
+---
+import VariantSwitcher from '../components/VariantSwitcher.astro'
+import { variants } from '../landings'
+import Base from './Base.astro'
+
+interface Props {
+	/** Which variant, counting from 1. */
+	current: number
+}
+
+const { current } = Astro.props
+const { Page } = variants[current - 1]!
+---
+
+<Base title="Amberite: a Minecraft launcher that hosts for your friends">
+	<Page />
+	<VariantSwitcher current={current} />
+</Base>

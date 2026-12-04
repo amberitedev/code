@@ -1,0 +1,496 @@
+---
+// Landing variant: one evening, from nothing installed to playing with friends, ending on the bill.
+// The clock times are illustrative; the copy never claims how long setup takes.
+import DownloadButton from '../components/DownloadButton.astro'
+import InstallCommand from '../components/InstallCommand.astro'
+import SiteFooter from '../components/SiteFooter.astro'
+import SiteNav from '../components/SiteNav.astro'
+import { REPOSITORY_URL } from '../lib/releases'
+
+const mods = ['Sodium', 'Lithium', "Farmer's Delight", 'Supplementaries', "Xaero's Minimap"]
+const code = 'K7Q4XM'
+---
+
+<SiteNav />
+
+<main>
+	<section class="wrap hero">
+		<div class="pitch">
+			<h1>A Minecraft launcher that hosts the server for your friends.</h1>
+			<p>
+				Amberite installs your mods from Modrinth, runs your server on a computer you own, and lets
+				friends join with no port forwarded. Free and open source.
+			</p>
+			<div class="cta">
+				<DownloadButton class="orange" />
+				<a class="btn dark" href="#evening">How an evening goes</a>
+			</div>
+		</div>
+
+		<nav class="agenda" aria-label="The evening">
+			<span class="label">Tonight</span>
+			<ol>
+				<li><a href="#app"><time>18:00</time>Download the App</a></li>
+				<li><a href="#instance"><time>18:05</time>Build an instance</a></li>
+				<li><a href="#core"><time>18:20</time>Install a Core</a></li>
+				<li><a href="#pair"><time>18:24</time>Pair it</a></li>
+				<li><a href="#server"><time>18:26</time>Create the server</a></li>
+				<li><a href="#share"><time>18:30</time>Share it</a></li>
+				<li><a href="#join"><time>19:00</time>Friends join</a></li>
+				<li class="due"><a href="#bill"><time>23:40</time>The bill: $0.00</a></li>
+			</ol>
+		</nav>
+	</section>
+
+	<section class="wrap evening" id="evening" aria-labelledby="evening-h">
+		<h2 id="evening-h">One evening, from nothing to playing</h2>
+
+		<ol class="line">
+			<li id="app">
+				<time>18:00</time>
+				<div class="body">
+					<div class="text">
+						<h3>Download the App</h3>
+						<p>
+							A desktop launcher for Windows and Linux. Mods, modpacks and shaders from Modrinth. <a
+								href="/app">About the App</a
+							>.
+						</p>
+						<p class="label">Fabric / Quilt / NeoForge / Forge</p>
+					</div>
+				</div>
+			</li>
+
+			<li id="instance">
+				<time>18:05</time>
+				<div class="body">
+					<div class="text">
+						<h3>Build an instance</h3>
+						<p>Pick a loader and a Minecraft version, then add mods from Modrinth.</p>
+					</div>
+					<div class="fig">
+						<dl class="sheet">
+							<div><dt>Instance</dt><dd>Driftwood SMP</dd></div>
+							<div><dt>Loader</dt><dd>Fabric, Minecraft 1.21.4</dd></div>
+							<div>
+								<dt>Mods</dt>
+								<dd>
+									<ul>{mods.map((mod) => <li>{mod}</li>)}</ul>
+								</dd>
+							</div>
+						</dl>
+					</div>
+				</div>
+			</li>
+
+			<li id="core">
+				<time>18:20</time>
+				<div class="body">
+					<div class="text">
+						<h3>Install a Core on the spare PC</h3>
+						<p>
+							A Core is the server manager. Put it on any machine you own: a home PC, an old laptop, a
+							VPS. One command.
+						</p>
+					</div>
+					<div class="fig">
+						<InstallCommand />
+						<p><a href="/core">More about the Core</a></p>
+					</div>
+				</div>
+			</li>
+
+			<li id="pair">
+				<time>18:24</time>
+				<div class="body">
+					<div class="text">
+						<h3>Pair it with the code it prints</h3>
+						<p>The Core prints a code. Type it into the App and the App manages that Core.</p>
+					</div>
+					<div class="fig">
+						<div class="code" role="img" aria-label={`Example code ${code}`}>
+							{[...code].map((char) => <span>{char}</span>)}
+						</div>
+					</div>
+				</div>
+			</li>
+
+			<li id="server">
+				<time>18:26</time>
+				<div class="body">
+					<div class="text">
+						<h3>Create the server</h3>
+						<p>Make a server from your instance. It runs on the Core with the same mods.</p>
+					</div>
+					<div class="fig">
+						<dl class="sheet">
+							<div><dt>Server</dt><dd>Driftwood SMP</dd></div>
+							<div><dt>From</dt><dd>Driftwood SMP, {mods.length} mods</dd></div>
+							<div><dt>Core</dt><dd>attic-pc</dd></div>
+						</dl>
+					</div>
+				</div>
+			</li>
+
+			<li id="share">
+				<time>18:30</time>
+				<div class="body">
+					<div class="text">
+						<h3>Share it</h3>
+						<p>Friends get the mods, and every update after this one.</p>
+					</div>
+					<div class="fig">
+						<dl class="sheet">
+							<div><dt>Shared with</dt><dd>Maya, Jon, Priya</dd></div>
+						</dl>
+					</div>
+				</div>
+			</li>
+
+			<li id="join">
+				<time>19:00</time>
+				<div class="body">
+					<div class="text">
+						<h3>Friends join</h3>
+						<p>No port forwarded. Their computers connect straight to yours.</p>
+					</div>
+					<div class="fig">
+						<dl class="sheet">
+							<div><dt>19:00</dt><dd>Maya joined</dd></div>
+							<div><dt>19:04</dt><dd>Jon joined</dd></div>
+							<div><dt>19:31</dt><dd>Priya joined</dd></div>
+							<div><dt>Ports</dt><dd>0 forwarded</dd></div>
+						</dl>
+					</div>
+				</div>
+			</li>
+
+			<li id="bill" class="due">
+				<time>23:40</time>
+				<div class="body">
+					<div class="text">
+						<h3>The bill for the evening</h3>
+						<p>
+							No monthly fee, no per-player slots. You supply one computer that stays on while friends
+							play.
+						</p>
+					</div>
+					<div class="fig">
+						<div class="paper" role="img" aria-label="Sample receipt. Total $0.00.">
+							<div class="r"><b>amberite</b><span>THU 03 DEC 23:40</span></div>
+							<hr />
+							<div class="r"><span>1x App</span><span>0.00</span></div>
+							<div class="r"><span>1x Core on attic-pc</span><span>0.00</span></div>
+							<div class="r"><span>1x Server, Driftwood SMP</span><span>0.00</span></div>
+							<div class="r"><span>3x Friends joined</span><span>0.00</span></div>
+							<div class="r"><span>{mods.length}x Mods, kept in sync</span><span>0.00</span></div>
+							<hr />
+							<div class="r"><span>MONTHLY FEE</span><span>0.00</span></div>
+							<div class="r"><span>PER PLAYER SLOT</span><span>0.00</span></div>
+							<div class="r"><span>PORTS FORWARDED</span><span>0</span></div>
+							<hr />
+							<div class="r total"><span>TOTAL</span><span>$0.00</span></div>
+							<hr />
+							<div class="sm">YOU SUPPLY: ONE COMPUTER. KEEP THIS COPY.</div>
+						</div>
+						<div class="cta">
+							<DownloadButton class="orange" />
+							<a class="btn dark" href={REPOSITORY_URL}>Read the source</a>
+						</div>
+					</div>
+				</div>
+			</li>
+		</ol>
+	</section>
+</main>
+
+<SiteFooter />
+
+<style>
+	main {
+		padding-bottom: 20px;
+	}
+	.cta {
+		display: flex;
+		gap: 10px;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		margin-top: 28px;
+	}
+
+	/* ---------- hero ---------- */
+	.hero {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 300px;
+		gap: 72px;
+		align-items: end;
+		padding-top: 88px;
+		padding-bottom: 72px;
+		border-bottom: 1px solid var(--g4);
+	}
+	h1 {
+		font-weight: 700;
+		font-size: clamp(32px, 4.8vw, 62px);
+		line-height: 1.02;
+		letter-spacing: -0.055em;
+		text-wrap: balance;
+		max-width: 16ch;
+	}
+	.pitch p {
+		margin-top: 26px;
+		color: var(--soft);
+		max-width: 50ch;
+		font-size: 16px;
+	}
+	.agenda ol {
+		list-style: none;
+		padding: 0;
+		margin-top: 12px;
+		border-top: 1px solid var(--g4);
+	}
+	.agenda a {
+		display: flex;
+		gap: 16px;
+		padding: 8px 0;
+		border-bottom: 1px solid var(--g4);
+		text-decoration: none;
+		font-size: 13px;
+	}
+	.agenda a:hover {
+		background: var(--g2);
+	}
+	.agenda time {
+		color: var(--muted);
+		font-variant-numeric: tabular-nums;
+	}
+	.agenda .due a {
+		color: var(--orange);
+		font-weight: 600;
+	}
+
+	/* ---------- the timeline ---------- */
+	.evening {
+		padding-top: 96px;
+	}
+	h2 {
+		font-weight: 700;
+		font-size: clamp(24px, 2.7vw, 34px);
+		line-height: 1.1;
+		letter-spacing: -0.045em;
+		text-wrap: balance;
+		margin-bottom: 48px;
+	}
+	.line {
+		list-style: none;
+		padding: 0;
+	}
+	.line > li {
+		display: grid;
+		grid-template-columns: 96px minmax(0, 1fr);
+		scroll-margin-top: 24px;
+	}
+	.line time {
+		font-weight: 700;
+		font-size: 20px;
+		letter-spacing: -0.03em;
+		line-height: 1.2;
+		font-variant-numeric: tabular-nums;
+		padding-top: 2px;
+	}
+	.body {
+		position: relative;
+		display: grid;
+		grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+		gap: 20px 56px;
+		align-items: start;
+		padding: 0 0 64px 40px;
+		border-left: 1px solid var(--g4);
+	}
+	/* The stop on the rail. */
+	.body::before {
+		content: '';
+		position: absolute;
+		left: -6px;
+		top: 8px;
+		width: 11px;
+		height: 11px;
+		background: #000;
+		border: 2px solid #fff;
+		border-radius: 1px;
+	}
+	.due .body {
+		border-left-color: transparent;
+		padding-bottom: 0;
+	}
+	.due .body::before {
+		background: var(--orange);
+		border-color: var(--orange);
+	}
+	.due time {
+		color: var(--orange);
+	}
+	h3 {
+		font-weight: 700;
+		font-size: 20px;
+		line-height: 1.2;
+		letter-spacing: -0.035em;
+	}
+	.text p {
+		margin-top: 8px;
+		color: var(--soft);
+		max-width: 46ch;
+	}
+	.text p.label {
+		color: var(--muted);
+		margin-top: 14px;
+	}
+	.fig {
+		padding-top: 4px;
+	}
+	.fig > :global(.command) + p {
+		margin-top: 12px;
+		font-size: 13px;
+	}
+
+	.sheet {
+		border-top: 1px solid var(--g4);
+		font-size: 13px;
+	}
+	.sheet > div {
+		display: grid;
+		grid-template-columns: 120px minmax(0, 1fr);
+		gap: 12px;
+		padding: 8px 0;
+		border-bottom: 1px solid var(--g4);
+	}
+	dt {
+		color: var(--muted);
+	}
+	dd ul {
+		list-style: none;
+		padding: 0;
+	}
+
+	.code {
+		display: flex;
+		gap: 6px;
+	}
+	.code span {
+		width: 40px;
+		height: 48px;
+		display: grid;
+		place-items: center;
+		background: var(--g2);
+		border: 1px solid var(--g4);
+		border-bottom-width: 3px;
+		border-radius: 3px;
+		font-weight: 700;
+		font-size: 22px;
+	}
+
+	/* ---------- the bill ---------- */
+	.paper {
+		max-width: 400px;
+		background: var(--paper);
+		color: var(--ink);
+		font-weight: 500;
+		font-size: 13px;
+		line-height: 1.6;
+		padding: 24px 22px 32px;
+		-webkit-mask:
+			linear-gradient(#000 0 0) top / 100% calc(100% - 7px) no-repeat,
+			radial-gradient(circle 5px at 7px 100%, #0000 98%, #000) bottom / 14px 7px repeat-x;
+		mask:
+			linear-gradient(#000 0 0) top / 100% calc(100% - 7px) no-repeat,
+			radial-gradient(circle 5px at 7px 100%, #0000 98%, #000) bottom / 14px 7px repeat-x;
+	}
+	.paper hr {
+		border: 0;
+		border-top: 1.5px dashed var(--ink);
+		margin: 10px 0;
+		opacity: 0.8;
+	}
+	.paper .r {
+		display: flex;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	.paper b {
+		font-weight: 700;
+	}
+	.paper .total {
+		font-weight: 700;
+		font-size: 26px;
+		letter-spacing: -0.03em;
+		line-height: 1.3;
+	}
+	.paper .sm {
+		font-size: 11px;
+		color: var(--ink-soft);
+	}
+	.due .cta {
+		margin-top: 32px;
+	}
+
+	@media (max-width: 920px) {
+		.hero {
+			grid-template-columns: 1fr;
+			padding-top: 48px;
+			padding-bottom: 48px;
+		}
+		.agenda {
+			display: none;
+		}
+		.evening {
+			padding-top: 64px;
+		}
+		h2 {
+			margin-bottom: 36px;
+		}
+		.line > li {
+			grid-template-columns: minmax(0, 1fr);
+			padding-left: 24px;
+			border-left: 1px solid var(--g4);
+			position: relative;
+		}
+		.line > li.due {
+			border-left-color: transparent;
+		}
+		.line > li::before {
+			content: '';
+			position: absolute;
+			left: -6px;
+			top: 6px;
+			width: 11px;
+			height: 11px;
+			background: #000;
+			border: 2px solid #fff;
+			border-radius: 1px;
+		}
+		.line > li.due::before {
+			background: var(--orange);
+			border-color: var(--orange);
+		}
+		.line time {
+			font-size: 16px;
+			padding-top: 0;
+		}
+		.body {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 18px;
+			border-left: 0;
+			padding: 4px 0 44px;
+		}
+		.body::before {
+			display: none;
+		}
+		.sheet > div {
+			grid-template-columns: 96px minmax(0, 1fr);
+		}
+		.code span {
+			width: 34px;
+			height: 42px;
+			font-size: 18px;
+		}
+	}
+</style>

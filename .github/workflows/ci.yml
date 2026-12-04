@@ -82,7 +82,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm knip
-      - run: pnpm --filter @amberite/backend --filter @amberite/fixtures --filter @modrinth/api-client --filter @modrinth/ui --filter @modrinth/app-frontend typecheck
+      - run: pnpm --filter @amberite/backend --filter @amberite/fixtures --filter @amberite/website --filter @modrinth/api-client --filter @modrinth/ui --filter @modrinth/app-frontend typecheck
+      - run: pnpm --filter @amberite/website exec astro build --mode sample
       # The App's browser tests render in it.
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:unit

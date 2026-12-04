@@ -1,0 +1,31 @@
+---
+import DownloadButton from '../components/DownloadButton.astro'
+import FilesTable from '../components/FilesTable.astro'
+import Page from '../layouts/Page.astro'
+import { releases } from '../lib/releases'
+---
+
+<Page title="Amberite App">
+	<h1>The App.</h1>
+	<p class="lead">
+		A Minecraft launcher that installs your mods, runs your servers on a Core, and shares both with
+		your friends.
+	</p>
+	<DownloadButton />
+
+	<section>
+		<h2>What it does</h2>
+		<ul>
+			<li>Installs mods, modpacks and shaders from Modrinth.</li>
+			<li>Creates servers from an instance and runs them on a <a href="/core">Core</a>.</li>
+			<li>Shares an instance or a server with friends, who get every update.</li>
+			<li>Lets friends join with no port forwarded.</li>
+		</ul>
+	</section>
+
+	<section>
+		<h2>All downloads</h2>
+		<FilesTable release={releases.app} />
+		<p>Windows warns on install because the App is not signed yet.</p>
+	</section>
+</Page>

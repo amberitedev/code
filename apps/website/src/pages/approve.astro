@@ -1,0 +1,51 @@
+---
+// Where the link a Core prints lands: `/approve/<code>` (see `public/_redirects`). It hands the
+// code to the App on this computer, and shows it for typing in on another.
+import Page from '../layouts/Page.astro'
+---
+
+<Page title="Add a Core to Amberite">
+	<h1>Add this Core.</h1>
+	<div data-approve hidden>
+		<p class="lead">Your Core is asking to join your account with this code.</p>
+		<p class="code" data-code></p>
+		<a class="btn" data-open>Open Amberite</a>
+		<section>
+			<h2>Amberite is on another computer?</h2>
+			<p>Open it there, go to Settings, Cores, Add Core, and enter the code.</p>
+			<h2>No Amberite yet?</h2>
+			<p><a href="/app">Download the App</a>, sign in, then open this link again.</p>
+		</section>
+	</div>
+	<p class="lead" data-invalid hidden>
+		This link has no valid code. Run <code>copal login</code> on your Core for a new one.
+	</p>
+	<noscript><p class="lead">Enter the code from your Core in the App under Settings, Cores, Add Core.</p></noscript>
+</Page>
+
+<style>
+	.code {
+		font-weight: 700;
+		font-size: clamp(40px, 8vw, 84px);
+		letter-spacing: 0.04em;
+		line-height: 1.1;
+		color: var(--orange);
+		margin-bottom: 30px;
+	}
+	h2 + p + h2 {
+		margin-top: 40px;
+	}
+</style>
+
+<script>
+	// The App accepts the same shape: at most nine letters, digits and dashes.
+	const code = new URL(location.href).pathname.split('/')[2]?.toUpperCase() ?? ''
+	const valid = /^[A-Z0-9-]{1,9}$/.test(code)
+	document.querySelector<HTMLElement>(valid ? '[data-approve]' : '[data-invalid]')!.hidden = false
+	if (valid) {
+		const link = `amberite://approve/${code}`
+		document.querySelector('[data-code]')!.textContent = code
+		document.querySelector<HTMLAnchorElement>('[data-open]')!.href = link
+		location.href = link
+	}
+</script>

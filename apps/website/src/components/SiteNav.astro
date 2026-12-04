@@ -1,0 +1,56 @@
+---
+import { REPOSITORY_URL } from '../lib/releases'
+
+const links = [
+	{ href: '/app', text: 'App' },
+	{ href: '/core', text: 'Core' },
+	{ href: REPOSITORY_URL, text: 'Source' },
+]
+const path = Astro.url.pathname.replace(/\/$/, '')
+---
+
+<header>
+	<div class="wrap">
+		<a class="word" href="/">amberite</a>
+		<nav class="label">
+			{
+				links.map(({ href, text }) => (
+					<a href={href} aria-current={path === href ? 'page' : undefined}>
+						{text}
+					</a>
+				))
+			}
+		</nav>
+	</div>
+</header>
+
+<style>
+	header {
+		background: var(--g2);
+		border-bottom: 1px solid var(--g4);
+	}
+	.wrap {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 20px;
+		height: 64px;
+	}
+	.word {
+		font-weight: 700;
+		font-size: 20px;
+		letter-spacing: -0.03em;
+		text-decoration: none;
+	}
+	nav {
+		display: flex;
+		gap: 22px;
+	}
+	nav a {
+		text-decoration: none;
+	}
+	nav a:hover,
+	nav a[aria-current] {
+		color: #fff;
+	}
+</style>

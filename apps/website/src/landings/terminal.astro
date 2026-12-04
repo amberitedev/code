@@ -1,0 +1,427 @@
+---
+// Landing variant "Terminal": the pitch beside a shell session that installs a Core and prints the
+// bill. Only the install command is live; the rest of the session is a static illustration.
+import DownloadButton from '../components/DownloadButton.astro'
+import InstallCommand from '../components/InstallCommand.astro'
+import SiteFooter from '../components/SiteFooter.astro'
+import SiteNav from '../components/SiteNav.astro'
+import { REPOSITORY_URL } from '../lib/releases'
+
+// What the session prints after the install command. `kind` sets the colour of a line.
+const session: { text: string; kind?: 'cmd' | 'ok' | 'dim' }[] = [
+	{ text: 'Installed Copal 1.0.0 to ~/.local/bin/copal' },
+	{ text: 'Set it up as a service with: sudo ~/.local/bin/copal setup', kind: 'dim' },
+	{ text: 'sudo ~/.local/bin/copal setup', kind: 'cmd' },
+	{ text: 'Open Amberite, go to Settings > Cores > Add Core, and enter K7QD-4MXR.' },
+	{ text: 'The code works for 10 minutes.', kind: 'dim' },
+	{ text: 'Signed in as maya.', kind: 'ok' },
+	{ text: 'cat bill.txt', kind: 'cmd' },
+]
+
+// The bill, 32 columns wide so it never wraps on a phone.
+const width = 32
+const rule = '-'.repeat(width)
+const row = (left: string, right: string) => left + right.padStart(width - left.length)
+const bill = [
+	rule,
+	'HOSTING FOR FRIENDS',
+	'Driftwood SMP on attic-pc',
+	rule,
+	row('1x App', '0.00'),
+	row('1x Core', '0.00'),
+	row('1x Server', '0.00'),
+	row('Sharing, every update', '0.00'),
+	row('Direct join', '0.00'),
+	rule,
+	row('Monthly fee', '0.00'),
+	row('Per player slot', '0.00'),
+	row('Ports forwarded', '0'),
+	rule,
+].join('\n')
+const total = row('TOTAL', '$0.00')
+const supply = ['You supply: one computer that', 'stays on while friends play.'].join('\n')
+
+const specs = [
+	{
+		part: 'App',
+		does: 'Launcher. Installs mods, modpacks and shaders from Modrinth. Fabric, Quilt, NeoForge, Forge. Manages your Cores.',
+		on: 'Windows, Linux',
+		href: '/app',
+	},
+	{
+		part: 'Core',
+		does: 'Server manager. One command installs it. Pair it by entering the code it prints into the App.',
+		on: 'Home PC, old laptop, VPS',
+		href: '/core',
+	},
+	{
+		part: 'Servers',
+		does: 'Build an instance (mods, loader, Minecraft version) and create servers from it on any Core.',
+		on: 'Your Cores',
+	},
+	{
+		part: 'Sharing',
+		does: 'Share an instance or a server. Friends get the mods, and every update.',
+		on: 'Friends with the App',
+	},
+	{
+		part: 'Joining',
+		does: 'Friends join with no port forwarded. The two computers connect directly.',
+		on: 'No router settings',
+	},
+	{
+		part: 'You supply',
+		does: 'One computer that stays on while friends play.',
+		on: 'Any machine you own',
+	},
+	{
+		part: 'Cost',
+		does: 'No monthly fee. No per-player slots. Open source.',
+		on: '$0.00',
+		href: REPOSITORY_URL,
+	},
+]
+---
+
+<SiteNav />
+
+<main>
+	<section class="wrap hero">
+		<div class="pitch">
+			<h1>A Minecraft launcher that hosts your friends for $0.</h1>
+			<p>
+				Amberite installs your mods from Modrinth and runs servers on a computer you own. Friends
+				join with no port forwarded. Free and open source.
+			</p>
+			<div class="cta">
+				<DownloadButton class="orange" />
+				<a class="btn dark" href="#core">Run a Core</a>
+			</div>
+		</div>
+
+		<figure class="term" aria-label="Installing a Core in a terminal">
+			<div class="bar label">
+				<span>maya@attic-pc: ~</span>
+				<span>sh</span>
+			</div>
+			<div class="screen">
+				<InstallCommand />
+				<div class="out">
+					{
+						session.map(({ text, kind }, i) => (
+							<p class:list={['line', kind]} style={`--i:${i}`}>
+								{kind === 'cmd' && <span class="ps" aria-hidden="true">$ </span>}
+								{text}
+							</p>
+						))
+					}
+				</div>
+				<pre class="bill" style={`--i:${session.length}`}>{bill}
+<b>{total}</b>
+{rule}
+<span class="dim">{supply}</span></pre>
+			</div>
+		</figure>
+	</section>
+
+	<section class="wrap sheet" aria-labelledby="spec">
+		<h2 id="spec">What it does</h2>
+		<dl>
+			{
+				specs.map(({ part, does, on, href }) => (
+					<div class="spec">
+						<dt>{href ? <a href={href}>{part}</a> : part}</dt>
+						<dd>{does}</dd>
+						<dd class="on">{on}</dd>
+					</div>
+				))
+			}
+		</dl>
+	</section>
+
+	<section class="wrap setup" id="core" aria-labelledby="core-title">
+		<h2 id="core-title">Set up a Core</h2>
+		<ol>
+			<li>
+				<span class="n">01</span>
+				<p>Get the App on the computer you play on.</p>
+			</li>
+			<li>
+				<span class="n">02</span>
+				<div>
+					<p>On the computer that stays on, run:</p>
+					<InstallCommand />
+				</div>
+			</li>
+			<li>
+				<span class="n">03</span>
+				<p>Enter the code it prints into the App. Create a server and share it.</p>
+			</li>
+		</ol>
+		<p class="more label">
+			<a href="/core">Core downloads and options</a>
+			<a href={REPOSITORY_URL}>Read the source</a>
+		</p>
+	</section>
+
+	<section class="wrap end" aria-labelledby="get">
+		<h2 id="get">Total due: $0.00.</h2>
+		<div class="cta">
+			<DownloadButton class="orange" />
+			<a class="btn dark" href="/app">All App downloads</a>
+		</div>
+	</section>
+</main>
+
+<div class="foot">
+	<SiteFooter />
+</div>
+
+<style>
+	.hero {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 560px);
+		gap: 56px;
+		align-items: center;
+		padding-top: 64px;
+		padding-bottom: 72px;
+	}
+	h1 {
+		font-weight: 700;
+		font-size: clamp(32px, 4.4vw, 58px);
+		line-height: 1.04;
+		letter-spacing: -0.055em;
+		text-wrap: balance;
+	}
+	.pitch > p {
+		margin-top: 24px;
+		max-width: 44ch;
+		color: var(--soft);
+		font-size: 16px;
+	}
+	.cta {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		gap: 10px;
+		margin-top: 30px;
+	}
+	.cta :global(.btn.orange) {
+		padding: 17px 22px;
+		font-size: 13px;
+	}
+
+	/* The terminal */
+	.term {
+		min-width: 0;
+		background: var(--g1);
+		border: 1px solid var(--g4);
+		border-radius: 4px;
+	}
+	.bar {
+		display: flex;
+		justify-content: space-between;
+		padding: 9px 14px;
+		background: var(--g2);
+		border-bottom: 1px solid var(--g4);
+		border-radius: 4px 4px 0 0;
+	}
+	.screen {
+		padding: 14px;
+		font-size: 12.5px;
+		line-height: 1.6;
+	}
+	.screen :global(.command) {
+		background: #000;
+	}
+	.screen :global(.command code) {
+		padding: 10px 12px;
+		font-size: 12.5px;
+		white-space: pre-wrap;
+		overflow-wrap: break-word;
+	}
+	pre {
+		font: inherit;
+		margin: 0;
+	}
+	.out {
+		margin-top: 12px;
+		overflow-wrap: break-word;
+	}
+	.line {
+		display: block;
+		color: var(--soft);
+	}
+	.line.cmd {
+		margin-top: 10px;
+		color: #fff;
+	}
+	.line.ok {
+		color: #fff;
+		font-weight: 600;
+	}
+	.ps {
+		color: var(--orange);
+		user-select: none;
+	}
+	.dim {
+		color: var(--muted);
+	}
+	.bill {
+		margin-top: 6px;
+		color: var(--soft);
+		white-space: pre;
+	}
+	.bill b {
+		color: var(--orange);
+		font-weight: 700;
+	}
+	.line,
+	.bill {
+		animation: show 0.01s calc(0.12s + var(--i) * 0.16s) both;
+	}
+	@keyframes show {
+		from {
+			visibility: hidden;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.line,
+		.bill {
+			animation: none;
+		}
+	}
+
+	/* The datasheet */
+	h2 {
+		font-weight: 700;
+		font-size: clamp(24px, 2.6vw, 32px);
+		line-height: 1.1;
+		letter-spacing: -0.045em;
+	}
+	.sheet,
+	.setup {
+		padding-top: 64px;
+	}
+	dl {
+		margin-top: 24px;
+		border-top: 1px solid #5a5450;
+	}
+	.spec {
+		display: grid;
+		grid-template-columns: 160px minmax(0, 1fr) 240px;
+		gap: 24px;
+		padding: 14px 0;
+		border-bottom: 1px solid var(--g4);
+	}
+	dt {
+		font-weight: 700;
+	}
+	dt a {
+		text-decoration-color: var(--orange);
+		text-underline-offset: 4px;
+	}
+	dd {
+		color: var(--soft);
+	}
+	dd.on {
+		color: var(--muted);
+		text-align: right;
+	}
+	.spec:last-child dd.on {
+		color: var(--orange);
+		font-weight: 700;
+	}
+
+	/* Core setup */
+	ol {
+		list-style: none;
+		padding: 0;
+		margin-top: 24px;
+		border-top: 1px solid #5a5450;
+	}
+	li {
+		display: grid;
+		grid-template-columns: 160px minmax(0, 1fr);
+		gap: 24px;
+		padding: 16px 0;
+		border-bottom: 1px solid var(--g4);
+	}
+	li > div {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 10px;
+		max-width: 640px;
+	}
+	.n {
+		color: var(--orange);
+		font-weight: 700;
+	}
+	.setup :global(.command code) {
+		white-space: pre-wrap;
+		overflow-wrap: break-word;
+	}
+	.more {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 22px;
+		margin-top: 18px;
+	}
+	.more a:hover {
+		color: #fff;
+	}
+
+	/* Closing download */
+	.end {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: flex-end;
+		gap: 28px;
+		margin-top: 110px;
+		padding-top: 48px;
+		border-top: 1px solid var(--g4);
+	}
+	.end h2 {
+		font-size: clamp(32px, 4.4vw, 54px);
+	}
+	.end .cta {
+		margin-top: 0;
+	}
+	.foot :global(footer) {
+		margin-top: 72px;
+		padding-bottom: 96px;
+	}
+
+	@media (max-width: 920px) {
+		.hero {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 36px;
+			padding-top: 40px;
+			padding-bottom: 24px;
+		}
+		.spec {
+			grid-template-columns: minmax(0, 1fr) auto;
+			gap: 4px 16px;
+		}
+		.spec dd:not(.on) {
+			grid-column: 1 / -1;
+			grid-row: 2;
+		}
+		.spec dd.on {
+			grid-row: 1;
+			grid-column: 2;
+		}
+		li {
+			grid-template-columns: 36px minmax(0, 1fr);
+			gap: 12px;
+		}
+		.sheet,
+		.setup {
+			padding-top: 56px;
+		}
+		.end {
+			margin-top: 80px;
+		}
+	}
+</style>

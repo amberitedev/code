@@ -1,0 +1,604 @@
+---
+// Variant 3: Amberite as a panel of three breakers. The page ships with every switch on, so it reads
+// in full without JavaScript; the script only lets a visitor flip them.
+import DownloadButton from '../components/DownloadButton.astro'
+import InstallCommand from '../components/InstallCommand.astro'
+import SiteFooter from '../components/SiteFooter.astro'
+import SiteNav from '../components/SiteNav.astro'
+import { REPOSITORY_URL } from '../lib/releases'
+
+const switches = [
+	{ key: 'host', name: 'Host', does: 'Run servers' },
+	{ key: 'connect', name: 'Connect', does: 'Let friends in' },
+	{ key: 'share', name: 'Share', does: 'Send the mods' },
+] as const
+---
+
+<SiteNav />
+
+<div class="board" data-board data-host="on" data-connect="on" data-share="on">
+	<div class="wrap hero">
+		<div class="pitch">
+			<h1>Three switches between you and a server your friends can join.</h1>
+			<p>
+				Amberite is a free, open source Minecraft launcher for Windows and Linux. It installs mods from
+				Modrinth and hosts your servers on a computer you own.
+			</p>
+			<div class="cta">
+				<DownloadButton class="orange" />
+				<a class="btn dark" href={REPOSITORY_URL}>Read the source</a>
+			</div>
+		</div>
+
+		<div class="panel">
+			<div class="breakers">
+				{
+					switches.map(({ key, name, does }) => (
+						<button
+							type="button"
+							class="breaker"
+							role="switch"
+							aria-checked="true"
+							aria-controls={key}
+							data-switch={key}
+						>
+							<span class="lever" aria-hidden="true" />
+							<span class="name">{name}</span>
+							<span class="does">{does}</span>
+							<span class="state label" aria-hidden="true" />
+						</button>
+					))
+				}
+			</div>
+			<div class="slot" aria-hidden="true" />
+			<div class="feed">
+				<p class="empty label" aria-hidden="true">Paper waits. Switch all three on.</p>
+				<div class="paper" data-bill>
+					<div class="r"><b>AMBERITE</b><span>HOSTING BILL</span></div>
+					<div class="r"><span>Driftwood SMP</span><span>Sample</span></div>
+					<hr />
+					<div class="r"><span>1x Launcher</span><span>0.00</span></div>
+					<div class="r"><span>1x Host, your Core</span><span>0.00</span></div>
+					<div class="r"><span>1x Connect</span><span>0.00</span></div>
+					<div class="r"><span>1x Share</span><span>0.00</span></div>
+					<hr />
+					<div class="r"><span>Monthly fee</span><span>0.00</span></div>
+					<div class="r"><span>Per player slot</span><span>0.00</span></div>
+					<div class="r"><span>Ports forwarded</span><span>0</span></div>
+					<hr />
+					<div class="r total"><span>TOTAL</span><span>$0.00</span></div>
+					<div class="small">You supply one computer that stays on while friends play.</div>
+				</div>
+			</div>
+			<p class="status label" data-status aria-live="polite">3 of 3 on. Bill printed.</p>
+		</div>
+	</div>
+
+	<section class="wrap part" id="host" aria-labelledby="host-title">
+		<div class="text">
+			<p class="mark label"><i aria-hidden="true"></i>01 Host <span class="on">On</span><span class="off">Off</span></p>
+			<h2 id="host-title">A Core runs your servers on a machine you own.</h2>
+			<p>
+				The Core is a server manager. Install it on a home PC, an old laptop or a VPS with one command. The
+				App manages it from there.
+			</p>
+			<a class="more" href="/core">How the Core works</a>
+		</div>
+		<ol class="steps">
+			<li>
+				<span class="n label">1</span>
+				<div>
+					<b>Install the Core</b>
+					<InstallCommand />
+				</div>
+			</li>
+			<li>
+				<span class="n label">2</span>
+				<div><b>Pair it</b><span>It prints a code. Enter the code in the App.</span></div>
+			</li>
+			<li>
+				<span class="n label">3</span>
+				<div>
+					<b>Create a server</b><span>Build an instance with mods, loader and Minecraft version. Make servers from it.</span>
+				</div>
+			</li>
+		</ol>
+	</section>
+
+	<section class="wrap part" id="connect" aria-labelledby="connect-title">
+		<div class="text">
+			<p class="mark label"><i aria-hidden="true"></i>02 Connect <span class="on">On</span><span class="off">Off</span></p>
+			<h2 id="connect-title">Friends join with no port forwarded.</h2>
+			<p>Their computer connects straight to yours. Your router stays as it is.</p>
+		</div>
+		<div class="links" aria-label="Sample connections">
+			{
+				['Maya', 'Jon', 'Priya'].map((friend) => (
+					<div class="link">
+						<span class="end">{friend}</span>
+						<span class="wire">
+							<span class="label">Direct</span>
+						</span>
+						<span class="end">attic-pc</span>
+					</div>
+				))
+			}
+			<div class="tally">
+				<div><b>0</b><span class="label">Ports forwarded</span></div>
+				<div><b>0</b><span class="label">Router settings</span></div>
+			</div>
+		</div>
+	</section>
+
+	<section class="wrap part" id="share" aria-labelledby="share-title">
+		<div class="text">
+			<p class="mark label"><i aria-hidden="true"></i>03 Share <span class="on">On</span><span class="off">Off</span></p>
+			<h2 id="share-title">Share an instance or a server. Friends get the mods.</h2>
+			<p>
+				They get the exact mods, and every update after. Fabric, Quilt, NeoForge and Forge, all from
+				Modrinth.
+			</p>
+			<a class="more" href="/app">About the App</a>
+		</div>
+		<div class="paper slip">
+			<div class="r"><b>SHARE</b><span>REV 3</span></div>
+			<div>Driftwood SMP</div>
+			<hr />
+			<div class="r"><span>+ Create</span><span>ADD</span></div>
+			<div class="r"><span>+ Farmer's Delight</span><span>ADD</span></div>
+			<div class="r"><span>~ Sodium</span><span>UPD</span></div>
+			<hr />
+			<div class="r"><span>SENT TO</span><span>MAYA, JON, PRIYA</span></div>
+		</div>
+	</section>
+
+	<section class="wrap get" aria-labelledby="get-title">
+		<div>
+			<h2 id="get-title">Total due: $0.00.</h2>
+			<p>No monthly fee. No per-player slots. You supply one computer that stays on while friends play.</p>
+		</div>
+		<div class="cta">
+			<DownloadButton class="orange" />
+			<a class="btn dark" href="/core">Get the Core</a>
+		</div>
+	</section>
+</div>
+
+<SiteFooter />
+
+<style>
+	.hero {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 440px;
+		gap: 64px;
+		align-items: center;
+		padding-top: 56px;
+		padding-bottom: 72px;
+	}
+	h1 {
+		font-weight: 700;
+		font-size: clamp(32px, 4.6vw, 60px);
+		line-height: 1.02;
+		letter-spacing: -0.055em;
+		text-wrap: balance;
+	}
+	.pitch > p {
+		margin-top: 24px;
+		color: var(--soft);
+		max-width: 46ch;
+		font-size: 16px;
+	}
+	.cta {
+		display: flex;
+		gap: 10px;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		margin-top: 28px;
+	}
+
+	/* The panel */
+	.panel {
+		background: var(--g2);
+		border: 1px solid var(--g4);
+		border-radius: 4px;
+		padding: 12px;
+	}
+	.breakers {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 4px;
+	}
+	.breaker {
+		display: grid;
+		justify-items: start;
+		gap: 2px;
+		padding: 12px;
+		background: var(--g1);
+		border: 1px solid var(--g4);
+		border-radius: 3px;
+		color: #fff;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.breaker:hover {
+		background: #161412;
+	}
+	.lever {
+		width: 30px;
+		height: 54px;
+		margin-bottom: 10px;
+		background: #000;
+		border: 1px solid #45413c;
+		border-radius: 3px;
+		position: relative;
+	}
+	.lever::after {
+		content: '';
+		position: absolute;
+		left: 3px;
+		right: 3px;
+		top: 26px;
+		height: 23px;
+		border-radius: 2px;
+		background: var(--g3);
+		border: 1px solid #45413c;
+		border-top-width: 4px;
+		transition: top 0.14s;
+	}
+	[aria-checked='true'] .lever::after {
+		top: 3px;
+		background: #fff;
+		border-color: #b9b2ad;
+		border-top-width: 1px;
+		border-bottom-width: 4px;
+	}
+	.name {
+		font-weight: 700;
+		font-size: 17px;
+		letter-spacing: -0.03em;
+		line-height: 1.2;
+	}
+	.does {
+		font-size: 12px;
+		color: var(--muted);
+		line-height: 1.35;
+	}
+	.state {
+		margin-top: 8px;
+	}
+	.state::before {
+		content: 'Off';
+	}
+	[aria-checked='true'] .state {
+		color: var(--orange);
+	}
+	[aria-checked='true'] .state::before {
+		content: 'On';
+	}
+
+	.slot {
+		height: 9px;
+		margin-top: 12px;
+		background: #000;
+		border: 1px solid var(--g4);
+		border-radius: 1px;
+	}
+	.feed {
+		position: relative;
+		overflow: hidden;
+		margin-top: -4px;
+		padding: 0 10px;
+	}
+	.empty {
+		position: absolute;
+		inset: 45% 10px auto;
+		text-align: center;
+	}
+	.paper {
+		background: var(--paper);
+		color: var(--ink);
+		font-weight: 500;
+		font-size: 12px;
+		line-height: 1.6;
+		padding: 14px 16px 22px;
+		-webkit-mask:
+			linear-gradient(#000 0 0) top/100% calc(100% - 6px) no-repeat,
+			radial-gradient(circle 4px at 6px 100%, #0000 98%, #000) bottom/12px 6px repeat-x;
+		mask:
+			linear-gradient(#000 0 0) top/100% calc(100% - 6px) no-repeat,
+			radial-gradient(circle 4px at 6px 100%, #0000 98%, #000) bottom/12px 6px repeat-x;
+	}
+	.paper hr {
+		border: 0;
+		border-top: 1.5px dashed var(--ink);
+		margin: 7px 0;
+		opacity: 0.8;
+	}
+	.paper .r {
+		display: flex;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	.paper b {
+		font-weight: 700;
+	}
+	.paper .total {
+		font-weight: 700;
+		font-size: 22px;
+		letter-spacing: -0.03em;
+		line-height: 1.3;
+	}
+	.paper .small {
+		margin-top: 4px;
+		font-size: 11px;
+		color: var(--ink-soft);
+	}
+	.feed .paper {
+		position: relative;
+		transition: transform 0.25s steps(8, end);
+	}
+	.board:is([data-host='off'], [data-connect='off'], [data-share='off']) .feed .paper {
+		transform: translateY(-101%);
+	}
+	.status {
+		margin-top: 10px;
+	}
+
+	/* One section per switch, lit while its switch is on. */
+	.part {
+		display: grid;
+		grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+		gap: 56px;
+		align-items: start;
+		padding-top: 40px;
+		padding-bottom: 72px;
+	}
+	.text {
+		border-top: 2px solid var(--orange);
+		padding-top: 20px;
+		transition: border-color 0.2s;
+	}
+	.mark {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		color: #fff;
+	}
+	.mark i {
+		width: 9px;
+		height: 9px;
+		border-radius: 1px;
+		background: var(--orange);
+	}
+	.mark .on {
+		color: var(--orange);
+	}
+	.mark .off {
+		display: none;
+	}
+	h2 {
+		margin-top: 16px;
+		font-weight: 700;
+		font-size: clamp(24px, 2.7vw, 34px);
+		line-height: 1.1;
+		letter-spacing: -0.045em;
+		text-wrap: balance;
+		transition: color 0.2s;
+	}
+	.text > p:not(.mark),
+	.get p {
+		margin-top: 14px;
+		color: var(--soft);
+		max-width: 44ch;
+	}
+	.more {
+		display: inline-block;
+		margin-top: 16px;
+		color: var(--orange);
+		font-weight: 600;
+	}
+
+	.part.dark .text {
+		border-color: var(--g4);
+	}
+	.part.dark h2 {
+		color: var(--muted);
+	}
+	.part.dark .mark i {
+		background: var(--g4);
+	}
+	.part.dark .mark .on {
+		display: none;
+	}
+	.part.dark .mark .off {
+		display: inline;
+		color: var(--muted);
+	}
+
+	.steps {
+		list-style: none;
+		padding: 0;
+		display: grid;
+		gap: 4px;
+	}
+	.steps li {
+		display: grid;
+		grid-template-columns: 28px minmax(0, 1fr);
+		gap: 12px;
+		padding: 14px 0;
+		border-bottom: 1px solid var(--g3);
+	}
+	.steps li:first-child {
+		padding-top: 22px;
+	}
+	.steps .n {
+		color: var(--orange);
+		padding-top: 4px;
+	}
+	.steps b {
+		display: block;
+		font-weight: 600;
+		margin-bottom: 8px;
+	}
+	.steps span:not(.n) {
+		color: var(--soft);
+		font-size: 14px;
+	}
+
+	.links {
+		display: grid;
+		gap: 4px;
+		padding-top: 22px;
+	}
+	.link {
+		display: grid;
+		grid-template-columns: 84px minmax(0, 1fr) 96px;
+		align-items: center;
+		gap: 10px;
+		font-size: 13px;
+	}
+	.link .end {
+		padding: 9px 10px;
+		background: var(--g2);
+		border: 1px solid var(--g4);
+		border-radius: 3px;
+		text-align: center;
+	}
+	.wire {
+		position: relative;
+		display: grid;
+		place-items: center;
+		height: 20px;
+	}
+	.wire::before {
+		content: '';
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: 9px;
+		height: 2px;
+		background: var(--orange);
+		transition: background 0.2s;
+	}
+	.wire .label {
+		position: relative;
+		padding: 0 8px;
+		background: #000;
+		color: var(--orange);
+	}
+	.board[data-connect='off'] .wire::before {
+		background: repeating-linear-gradient(90deg, var(--g4) 0 4px, transparent 4px 9px);
+	}
+	.board[data-connect='off'] .wire .label {
+		color: var(--muted);
+	}
+	.tally {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 4px;
+		margin-top: 18px;
+	}
+	.tally div {
+		border-top: 1px solid var(--g4);
+		padding-top: 10px;
+	}
+	.tally b {
+		display: block;
+		font-size: 30px;
+		font-weight: 700;
+		line-height: 1;
+		margin-bottom: 6px;
+	}
+
+	.slip {
+		max-width: 360px;
+		margin-top: 22px;
+		font-size: 13px;
+		padding: 18px 20px 28px;
+	}
+
+	.get {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-end;
+		gap: 32px;
+		flex-wrap: wrap;
+		padding-top: 56px;
+		border-top: 1px solid var(--g4);
+	}
+	.get h2 {
+		margin-top: 0;
+		font-size: clamp(30px, 4.2vw, 54px);
+	}
+	.get .cta {
+		margin-top: 0;
+	}
+	.board + :global(footer) {
+		padding-bottom: 90px;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.lever::after,
+		.feed .paper,
+		.text,
+		h2,
+		.wire::before {
+			transition: none;
+		}
+	}
+
+	@media (max-width: 920px) {
+		.hero {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 36px;
+			padding-top: 36px;
+			padding-bottom: 48px;
+		}
+		.panel {
+			max-width: 480px;
+		}
+		.part {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 8px;
+			padding-bottom: 48px;
+		}
+	}
+	@media (max-width: 420px) {
+		.breaker {
+			padding: 10px 8px;
+		}
+		.does {
+			font-size: 11px;
+		}
+		.link {
+			grid-template-columns: 64px minmax(0, 1fr) 88px;
+			gap: 6px;
+		}
+		.link .end {
+			padding: 8px 4px;
+		}
+	}
+</style>
+
+<script>
+	// Each breaker writes its state to the board; CSS lights the matching section and the bill.
+	const board = document.querySelector<HTMLElement>('[data-board]')
+	const status = document.querySelector<HTMLElement>('[data-status]')
+	const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-switch]')]
+
+	for (const button of buttons) {
+		button.addEventListener('click', () => {
+			const key = button.dataset.switch
+			if (!board || !key) return
+			const on = button.getAttribute('aria-checked') !== 'true'
+			button.setAttribute('aria-checked', String(on))
+			board.dataset[key] = on ? 'on' : 'off'
+			document.getElementById(key)?.classList.toggle('dark', !on)
+			const count = buttons.filter((b) => b.getAttribute('aria-checked') === 'true').length
+			if (status)
+				status.textContent =
+					count === buttons.length ? `${count} of 3 on. Bill printed.` : `${count} of 3 on. No bill yet.`
+		})
+	}
+</script>

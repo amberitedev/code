@@ -1,0 +1,51 @@
+name: Website deploy
+
+# Publishes apps/website to Cloudflare on a push to main. A release deploys again, because a page
+# names the newest release when it is built. A release a workflow publishes fires no `release`
+# event, so Copal's is followed through `workflow_run`.
+#
+# CLOUDFLARE_API_TOKEN is a token that may edit Workers, and CLOUDFLARE_ACCOUNT_ID its account.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/website/**
+      - apps/core/scripts/install.sh
+      - .github/workflows/website-deploy.yml
+  release:
+    types: [published]
+  workflow_run:
+    workflows: [Copal release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          # A release event would check out its tag, which is usually behind main.
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .nvmrc
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @amberite/website run deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # The build reads the release list, which GitHub limits without a token.
+          GITHUB_TOKEN: ${{ github.token }}
