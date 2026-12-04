@@ -91,8 +91,9 @@ in front (`prefix off` stops that). `core start|stop|restart` and the runner's c
 stack from there, and `help` lists them. It is a terminal of its own, not the runner's: Ctrl+C on
 `copal logs -f` there would otherwise reach every program of the stack.
 
-The shell sets `COPAL_DEV_STACK` to the checkout's `.data`, and copal then asks the runner's
-`runtime.json`, not the OS service manager, whether its Core is set up and running
+The shell runs copal, and only copal, with `COPAL_DEV_STACK` set to the checkout's `.data`, so
+`cargo test` there sees no dev stack. copal then asks the runner's `runtime.json`, not the OS
+service manager, whether its Core is set up and running
 ([`daemon/dev.rs`](../../apps/core/src/daemon/dev.rs)). `copal setup` and `copal uninstall` refuse
 there: they change the machine for real.
 

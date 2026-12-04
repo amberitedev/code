@@ -5,9 +5,6 @@
 
 $global:DevCheckout = $args[0]
 $global:DevData = Join-Path $global:DevCheckout '.data'
-# copal asks the dev runner, not the OS, whether its Core is set up and running.
-$env:COPAL_DEV_STACK = $global:DevData
-$env:CORE_DATA_DIR = Join-Path (Join-Path $global:DevData 'cores') '1'
 Set-Location $global:DevCheckout
 $Host.UI.RawUI.WindowTitle = 'copal dev'
 
@@ -42,7 +39,13 @@ function global:copal {
 		Write-Host 'copal is not built yet. It is once the stack has started its Core.'
 		return
 	}
-	& $stack.copal @args
+	# Set only for copal, which then asks the dev runner, not the OS, whether its Core is set up
+	# and running. Anything else run here, such as cargo test, must not see them.
+	$env:COPAL_DEV_STACK = $global:DevData
+	$env:CORE_DATA_DIR = Join-Path (Join-Path $global:DevData 'cores') '1'
+	try { & $stack.copal @args } finally {
+		Remove-Item Env:COPAL_DEV_STACK, Env:CORE_DATA_DIR -ErrorAction SilentlyContinue
+	}
 }
 
 $global:CopalCommands = @(
@@ -78,7 +81,8 @@ function global:prefix {
 function global:core {
 	switch ($args[0]) {
 		'start' {
-			if ((Get-DevCore) -eq 'running') { Write-Host 'Amberite Core is already running.' } else { dev rs core }
+			$core = Get-DevCore
+			if ($core -in 'running', 'starting') { Write-Host "Amberite Core is already $core." } else { dev rs core }
 		}
 		'restart' { dev rs core }
 		'stop' { dev stop core }

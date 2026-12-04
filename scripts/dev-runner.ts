@@ -817,7 +817,6 @@ async function main(): Promise<void> {
 		const taken = new Set(shape.apps.map((app) => app.name))
 		const name = NEW_ACCOUNTS.find((name) => !taken.has(name)) ?? `user${shape.apps.length + 1}`
 		const next: StackShape = { ...shape, apps: [...shape.apps, { name }] }
-		NodeFS.writeFileSync(paths.stack, `${JSON.stringify(next, null, '\t')}\n`)
 		const index = next.apps.length
 		const label = `app:${index}`
 		// Only the new App's: checking a running App's port finds it taken and moves its tab.
@@ -840,6 +839,8 @@ async function main(): Promise<void> {
 			'app',
 			dataDir,
 		)
+		// Only now: an App that could not be prepared is not kept for later starts.
+		NodeFS.writeFileSync(paths.stack, `${JSON.stringify(next, null, '\t')}\n`)
 		specsByLabel.set(label, spec)
 		runtime.apps.push({
 			dataDir,
@@ -862,10 +863,11 @@ async function main(): Promise<void> {
 	/** `app [name]`: starts an App with its window, the next one that is down when none is named. */
 	const show = async (name: string | undefined) => {
 		if (name === '+') return addApp()
-		// With every window hidden, an App that runs is as up as it gets.
+		// A start decides on its window as it spawns, by then with the App in `shown`. With every
+		// window hidden, an App that runs is as up as it gets.
 		const up = (label: string) =>
-			(runtime.programs[label] === 'running' || runtime.programs[label] === 'starting') &&
-			(input.hideWindows || !startedHidden.has(label))
+			runtime.programs[label] === 'starting' ||
+			(runtime.programs[label] === 'running' && (input.hideWindows || !startedHidden.has(label)))
 		const label = name
 			? labelFor(name)
 			: runtime.apps.map((app) => `app:${app.index}`).find((label) => !up(label))
@@ -1138,7 +1140,7 @@ function openTabs(runtime: RuntimeFile, name?: string): void {
 	const apps = runtime.apps.filter(
 		(app) =>
 			runtime.programs[`app:${app.index}`] === 'running' &&
-			(name === undefined || name === app.name || name === String(app.index)),
+			(name === undefined || [app.name, String(app.index), `app:${app.index}`].includes(name)),
 	)
 	if (apps.length === 0) runnerLog('warning', `No running App is named ${name ?? 'anything'}.`)
 	for (const { tabUrl } of apps) {
@@ -3278,6 +3280,21 @@ async function applyFixture(paths: WorktreePaths, name: string): Promise<void> {
 	try {
 		await fixtures.runFixture({ ...stack.runner, file })
 		await stack.ready()
+		// Still in its turn: a fixture waiting for it must not have its programs trimmed, or its
+		// stack file rewritten, by this one.
+		const shape = readStackShape(paths.stack)
+		if (shape) {
+			NodeFS.writeFileSync(
+				paths.stack,
+				`${JSON.stringify({ ...shape, fixture: file }, null, '\t')}\n`,
+			)
+		}
+		// The runner stops what its mode leaves out. For its first fixture it does so itself.
+		if (!first) {
+			const request = NodeCrypto.randomUUID()
+			sendRunnerCommand(paths, `applied #${request}`)
+			await untilAnswered(paths, stack.live.pid!, request)
+		}
 	} catch (error) {
 		record('failed')
 		runnerLog('error', error instanceof Error ? error.message : String(error))
@@ -3291,20 +3308,8 @@ async function applyFixture(paths: WorktreePaths, name: string): Promise<void> {
 		release()
 	}
 	record('ok')
-	const shape = readStackShape(paths.stack)
-	if (shape) {
-		NodeFS.writeFileSync(
-			paths.stack,
-			`${JSON.stringify({ ...shape, fixture: file }, null, '\t')}\n`,
-		)
-	}
-	// The runner stops what its mode leaves out, and prints this for its first fixture itself.
-	if (!first) {
-		const request = NodeCrypto.randomUUID()
-		sendRunnerCommand(paths, `applied #${request}`)
-		await untilAnswered(paths, stack.live.pid!, request)
-		await printStatus(paths)
-	}
+	// The runner prints this for its first fixture itself.
+	if (!first) await printStatus(paths)
 	if ((readRunner(paths)?.apps.length ?? 0) > 0) {
 		runnerLog('info', 'Tabs keep their URLs. Reload an open one to see the new data.')
 	}
@@ -3354,7 +3359,7 @@ async function sendProgramCommand(
 		return
 	}
 	if (state === 'unknown' && runnerPicks) {
-		throw new DevRunnerError(`No App started. See ${devLogPath(paths)}`)
+		throw new DevRunnerError(`No App started: every App is up, or see ${devLogPath(paths)}`)
 	}
 	throw new DevRunnerError(`${who} is ${state}, not ${wanted}. See ${devLogPath(paths)}`)
 }
