@@ -105,7 +105,8 @@ async function fromGithub(): Promise<Releases> {
 	// A page that names the wrong release is worse than no deploy.
 	if (!response.ok) throw new Error(`GitHub answered ${response.status} for the release list`)
 	const body: unknown = await response.json()
-	const published = Array.isArray(body) ? body.filter(isRelease) : []
+	if (!Array.isArray(body)) throw new Error('GitHub did not answer with a list of releases')
+	const published = body.filter(isRelease)
 	return { app: newest(products.app, published), core: newest(products.core, published) }
 }
 

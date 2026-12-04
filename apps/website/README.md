@@ -17,8 +17,8 @@ deploy, which the workflow runs after a release of either. Only a production bui
 it fails rather than publish without the list; set `GITHUB_TOKEN` if GitHub limits the request.
 Every other build uses the sample releases in the same file.
 
-## Routes without a page file
+## Routes that are not a page
 
-- `/install` is `apps/core/scripts/install.sh`, for `curl -fsSL <site>/install | sh`.
+- `/install` is `apps/core/scripts/install.sh` (`src/pages/install.ts`), for `curl -fsSL <site>/install | sh`.
 - `/approve/<code>` is `approve.astro` for any code (`public/_redirects`). The page reads the
   code from the address and hands it to the App as `amberite://approve/<code>`.
