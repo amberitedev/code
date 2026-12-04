@@ -1,8 +1,14 @@
-//! `GET /logs`: the end of Core's own log, which only `copal` can read on disk. Owner only.
+//! `GET /logs`: Core's own log, which only `copal` can read on disk. Owner only.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    collections::VecDeque,
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use axum::extract::State;
+use chrono::{DateTime, NaiveDate, Utc};
 use contracts::{
     ApiError, Json,
     core::{CoreLogs, GetLogs},
@@ -21,26 +27,171 @@ pub async fn get(
     request: Req<GetLogs>,
 ) -> Result<Json<CoreLogs>, ApiError> {
     require_owner(&caller)?;
-    let count = request.query.lines.unwrap_or(100).clamp(1, 1000);
-    let lines = match newest(state.servers.paths().logs()) {
-        Some(path) => console::tail(&path, count)
-            .map(|(lines, _)| lines)
-            .unwrap_or_default(),
-        None => Vec::new(),
+    let query = request.query;
+    let count = query.lines.unwrap_or(100).clamp(1, 5000);
+    let dir = state.servers.paths().logs();
+    let (lines, more) = if query.from.is_none() && query.to.is_none() {
+        let mut lines = tail(dir, count + 1);
+        let more = lines.len() > count;
+        if more {
+            lines.remove(0);
+        }
+        (lines, more)
+    } else {
+        tokio::task::spawn_blocking(move || {
+            between(&dir, query.from, query.to, count)
+        })
+        .await
+        .map_err(super::internal)?
     };
-    Ok(Json(CoreLogs { lines }))
+    Ok(Json(CoreLogs { lines, more }))
 }
 
-/// Core's newest log file. Their names end in the date, so the last name is the newest.
-fn newest(dir: PathBuf) -> Option<PathBuf> {
-    std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("copal."))
+/// The last `count` lines of Core's newest log in `dir`, oldest first. Empty when there is no
+/// log or this account may not read it. The CLI reads it this way when Core does not answer.
+pub fn tail(dir: PathBuf, count: usize) -> Vec<String> {
+    logs(&dir)
+        .pop()
+        .and_then(|(path, _)| console::tail(&path, count).ok())
+        .map(|(lines, _)| lines)
+        .unwrap_or_default()
+}
+
+/// The last `count` lines of Core's logs in `dir` at or after `from` and before `to`, oldest
+/// first, and whether older ones in the range were left out. A line without a time, such as
+/// the rest of a message over several lines, goes with the line before it. The CLI reads them
+/// this way when Core does not answer.
+pub fn between(
+    dir: &Path,
+    from: Option<DateTime<Utc>>,
+    to: Option<DateTime<Utc>>,
+    count: usize,
+) -> (Vec<String>, bool) {
+    let mut kept = VecDeque::with_capacity(count.min(1024));
+    let mut more = false;
+    // Files roll over at midnight UTC, so a file's date bounds its lines.
+    let files = logs(dir).into_iter().filter(|(_, day)| {
+        day.is_none_or(|day| {
+            from.is_none_or(|from| day >= from.date_naive())
+                && to.is_none_or(|to| day <= to.date_naive())
         })
-        .max()
+    });
+    'files: for (path, _) in files {
+        let Ok(file) = std::fs::File::open(&path) else {
+            continue;
+        };
+        let mut keep = false;
+        for line in BufReader::new(file).lines() {
+            let Ok(line) = line else { break };
+            if let Some(time) = time(&line) {
+                if to.is_some_and(|to| time >= to) {
+                    break 'files;
+                }
+                keep = from.is_none_or(|from| time >= from);
+            }
+            if !keep {
+                continue;
+            }
+            if kept.len() == count {
+                kept.pop_front();
+                more = true;
+            }
+            kept.push_back(line);
+        }
+    }
+    (kept.into(), more)
+}
+
+/// The time a log line starts with, as `tracing` writes it.
+pub fn time(line: &str) -> Option<DateTime<Utc>> {
+    let stamp = line.split_once(' ')?.0;
+    DateTime::parse_from_rfc3339(stamp)
+        .ok()
+        .map(|time| time.to_utc())
+}
+
+/// Core's log files and the day each covers, oldest first. Their names end in the date, so they
+/// sort by it.
+fn logs(dir: &Path) -> Vec<(PathBuf, Option<NaiveDate>)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut logs: Vec<_> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let day = name
+                .strip_prefix("copal.")?
+                .strip_suffix(".log")
+                .and_then(|day| day.parse().ok());
+            Some((entry.path(), day))
+        })
+        .collect();
+    logs.sort();
+    logs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn utc(text: &str) -> DateTime<Utc> {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn a_range_reads_across_the_daily_logs() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |day: &str, lines: &[&str]| {
+            std::fs::write(
+                dir.path().join(format!("copal.{day}.log")),
+                lines.join("\n"),
+            )
+            .unwrap();
+        };
+        write(
+            "2026-12-01",
+            &["2026-12-01T10:00:00.000000Z  INFO copal: too early"],
+        );
+        write(
+            "2026-12-02",
+            &[
+                "2026-12-02T09:59:59.999999Z  INFO copal: just before",
+                "2026-12-02T10:00:00.000000Z  WARN copal: first",
+                "  a second line of the first",
+                "2026-12-02T23:00:00.000000Z  INFO copal: second",
+            ],
+        );
+        write(
+            "2026-12-03",
+            &[
+                "2026-12-03T01:00:00.000000Z  INFO copal: third",
+                "2026-12-03T02:00:00.000000Z  INFO copal: at the end",
+            ],
+        );
+        std::fs::write(dir.path().join("launcher.2026-12-02.log"), "not Core")
+            .unwrap();
+
+        let from = Some(utc("2026-12-02T10:00:00Z"));
+        let to = Some(utc("2026-12-03T02:00:00Z"));
+        let (lines, more) = between(dir.path(), from, to, 100);
+        assert_eq!(
+            lines,
+            [
+                "2026-12-02T10:00:00.000000Z  WARN copal: first",
+                "  a second line of the first",
+                "2026-12-02T23:00:00.000000Z  INFO copal: second",
+                "2026-12-03T01:00:00.000000Z  INFO copal: third",
+            ]
+        );
+        assert!(!more);
+
+        let (lines, more) = between(dir.path(), from, to, 2);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[1].ends_with("third"));
+        assert!(more, "older lines in the range were left out");
+
+        let (lines, _) = between(dir.path(), None, from, 100);
+        assert_eq!(lines.len(), 2, "everything before the first");
+    }
 }

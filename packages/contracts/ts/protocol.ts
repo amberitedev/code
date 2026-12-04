@@ -23,6 +23,32 @@ export type ModLoader = "vanilla" | "forge" | "fabric" | "quilt" | "neoforge" | 
 
 export type ReleaseChannel = "release" | "beta" | "alpha";
 
+export type StoreUsage = { 
+/**
+ * What the store takes on disk, each file once, game files and Java included.
+ */
+unique_bytes: number, 
+/**
+ * Files more than one instance links to.
+ */
+shared_bytes: number, 
+/**
+ * Files no instance uses, which cleanup deletes.
+ */
+unused_cache_bytes: number, 
+/**
+ * What linking saves over a copy in every instance.
+ */
+estimated_saved_bytes: number, 
+/**
+ * Files copied into an instance because they could not be linked.
+ */
+private_copy_bytes: number, object_count: number, damaged_objects: number, 
+/**
+ * How much unused files may take before cleanup deletes the oldest.
+ */
+cache_limit_bytes: number, };
+
 export type TicketKind = "session" | "store" | "fetch" | "pull";
 
 export type SessionTicket = { iss: string, kind: TicketKind, 

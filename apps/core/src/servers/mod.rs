@@ -18,6 +18,7 @@ pub mod properties;
 pub mod restarts;
 pub mod server_rows;
 pub mod shim;
+pub mod usage;
 mod watch;
 
 use std::{
@@ -30,13 +31,16 @@ use std::{
 };
 
 use color_eyre::eyre::Result;
+use contracts::core::{Action, ActionUser};
 use engine::Engine;
 use sqlx::SqlitePool;
 use tokio::sync::{broadcast, watch as notify};
 use tracing::{info, warn};
 
 use self::server_rows::{Ended, Outcome};
-use crate::{daemon::paths::Paths, util::if_present};
+use crate::{
+    access::activity::Recorder, daemon::paths::Paths, util::if_present,
+};
 use shim::{Connection, ExitStatus, Message, RunRecord, ShimError};
 
 /// Where a server with a shim is in its run.
@@ -84,7 +88,7 @@ pub enum ServerError {
     #[error("Core is out of server ports")]
     NoPorts,
     #[error(
-        "accept the Minecraft EULA (https://aka.ms/MinecraftEULA) first: copal eula --accept"
+        "accept the Minecraft EULA (https://aka.ms/MinecraftEULA) first, in Amberite or with copal start <server> --accept-eula"
     )]
     Eula,
     #[error(transparent)]
@@ -177,6 +181,9 @@ pub struct Servers {
     owner_actions: Mutex<HashMap<String, u64>>,
     /// Sent on every change to `live`, `retries` and `copying`. See [`Servers::changes`].
     changed: notify::Sender<()>,
+    usage: Mutex<usage::Usage>,
+    /// What servers do by themselves, for the activity log.
+    recorder: Recorder,
 }
 
 /// A change in which servers run.
@@ -221,6 +228,7 @@ impl Servers {
         engine: Arc<Engine>,
         local_only: Option<IpAddr>,
     ) -> Result<Arc<Self>> {
+        let recorder = Recorder::new(db.clone());
         let servers = Arc::new_cyclic(|me| Self {
             paths,
             db,
@@ -237,10 +245,13 @@ impl Servers {
             retries: Mutex::default(),
             owner_actions: Mutex::default(),
             changed: notify::channel(()).0,
+            usage: Mutex::default(),
+            recorder,
         });
         servers.remove_orphans().await?;
         servers.scan().await?;
         tokio::spawn(Arc::clone(&servers).watch());
+        tokio::spawn(Self::sample_usage(Arc::downgrade(&servers)));
         Ok(servers)
     }
 
@@ -492,10 +503,32 @@ impl Servers {
                 last_lines,
             };
             info!(server = %id, run = %run_id, ?outcome, ?exit_code, "run ended");
-            if let Err(error) =
-                server_rows::end_run(&self.db, &run_id, &ended).await
-            {
-                warn!(server = %id, %error, "could not record the end of a run");
+            match server_rows::end_run(&self.db, &run_id, &ended).await {
+                Ok(true) if outcome == Outcome::Crashed => {
+                    let memory_mb =
+                        server_rows::get(&self.db, &self.engine, id)
+                            .await
+                            .ok()
+                            .flatten()
+                            .map(|server| server.memory_mb);
+                    self.recorder.note_at(
+                        ended.at,
+                        ActionUser::Core,
+                        Some(id),
+                        Action::ServerCrashed {
+                            exit_code,
+                            cause: server_rows::crash_cause(
+                                status,
+                                ended.last_lines.as_deref().unwrap_or_default(),
+                            ),
+                            memory_mb,
+                        },
+                    );
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    warn!(server = %id, %error, "could not record the end of a run");
+                }
             }
         }
     }
@@ -563,6 +596,14 @@ impl Servers {
             Ok(()) => {
                 self.set_phase(id, Phase::Running);
                 info!(server = %id, "started");
+                // The caller records an owner's start; a crash restart has no caller.
+                if crashed.is_some() {
+                    self.recorder.note(
+                        ActionUser::CrashRestart,
+                        Some(id),
+                        Action::ServerStarted,
+                    );
+                }
                 self.gave_up.lock().expect("not poisoned").remove(id);
                 self.on_running(id, false);
                 Ok(())
@@ -1074,7 +1115,7 @@ mod tests {
     use super::*;
     use crate::db;
 
-    async fn servers() -> (tempfile::TempDir, Arc<Servers>) {
+    pub(super) async fn servers() -> (tempfile::TempDir, Arc<Servers>) {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path());
         crate::daemon::folders::create(&paths, None).unwrap();
@@ -1369,6 +1410,26 @@ mod tests {
 
         let servers = Servers::open_for_test(paths, db.clone()).await;
         assert_eq!(servers.phase(server), None);
+        servers.recorder.flush().await;
+        let events = crate::access::activity::events(
+            &db,
+            &contracts::core::EventLogQuery::default(),
+        )
+        .await
+        .unwrap()
+        .data;
+        assert!(
+            matches!(
+                &events[..],
+                [contracts::core::ActionEntry {
+                    action: Action::ServerCrashed { exit_code: None, .. },
+                    actor: ActionUser::Core,
+                    server_id: Some(id),
+                    ..
+                }] if id == server
+            ),
+            "only the crash is an event: {events:?}"
+        );
         let runs: Vec<(String, Outcome, Option<String>)> = sqlx::query_as(
             "SELECT id, outcome, last_lines FROM runs ORDER BY started_at",
         )

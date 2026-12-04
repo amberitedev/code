@@ -5,7 +5,7 @@
 //! for the answer each time it wakes. Where no socket opens, it polls instead. The owner enters the
 //! code in the App, which approves it with their account; from then on the key works. The App never talks to the Core during pairing. The code being shown is kept
 //! in the `pairing` table, so every copal process on one data folder shows the same code, and
-//! `copal status` reads it there. `copal pair` drops it and wakes the loop for a fresh one.
+//! `copal login` reads it there, or drops it and wakes the loop for a fresh one.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -17,6 +17,7 @@ use contracts::{
         WaitForSignIn,
     },
     client::{CallError, Remote, call},
+    core::{Action, ActionUser},
 };
 use futures::{SinkExt, StreamExt};
 use reqwest::{
@@ -61,9 +62,18 @@ pub struct Shown {
 /// What the owner does with `code`, shown until `expires_at`.
 pub fn instructions(code: &str, expires_at: i64) -> String {
     format!(
-        "Open Amberite, go to Settings > Cores > Add Core, and enter {code}.\nOr open amberite://approve/{code} on a computer with Amberite.\nThe code works for {} minutes.",
-        ((expires_at - now()).max(0) + 59) / 60
+        "Open Amberite, go to Settings > Cores > Add Core, and enter {code}.\nOr open amberite://approve/{code} on a computer with Amberite.\nExpires in {}.",
+        time_left(expires_at)
     )
+}
+
+/// `5 minutes` until `expires_at`, rounded up: a code is never said to run out sooner
+/// than it does.
+pub fn time_left(expires_at: i64) -> String {
+    match ((expires_at - now()).max(0) + 59) / 60 {
+        0 | 1 => "1 minute".to_owned(),
+        minutes => format!("{minutes} minutes"),
+    }
 }
 
 /// The code this Core shows now, `None` while it has none.
@@ -115,7 +125,7 @@ pub async fn pair(state: &Pairing<'_>) {
                         "\nThis Core cannot sign in yet: {problem}\nRetrying in {} seconds.\n",
                         RETRY.as_secs()
                     );
-                    // Also in Core's log, where `copal status` sends the owner.
+                    // Also in Core's log, which the owner reads with `copal logs`.
                     warn!("no pairing code yet: {problem}");
                     tokio::time::sleep(RETRY).await;
                     continue;
@@ -170,7 +180,7 @@ pub async fn pair(state: &Pairing<'_>) {
                     () = state.new_code.notified() => {}
                 },
             }
-            // `copal pair` dropped this code, or another copal process replaced it.
+            // `copal login` dropped this code, or another copal process replaced it.
             if pending.expires_at > now()
                 && current_code(state)
                     .await
@@ -265,6 +275,15 @@ async fn set_owner(
     .bind(&owner.id)
     .bind(&owner.username)
     .execute(&mut *tx)
+    .await?;
+    super::activity::record(
+        &mut tx,
+        ActionUser::User {
+            user_id: owner.id.clone(),
+        },
+        None,
+        &Action::CorePaired,
+    )
     .await?;
     tx.commit().await
 }

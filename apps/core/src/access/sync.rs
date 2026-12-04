@@ -22,6 +22,7 @@ use contracts::{
         StateReport,
     },
     client::{Body, CallError, Remote, Reply, call},
+    core::{Action, ActionUser},
 };
 use engine::{BackendSession, BackendSessionKind, Sessions};
 use reqwest::StatusCode;
@@ -30,7 +31,9 @@ use sqlx::{SqliteConnection, SqlitePool};
 use tokio::sync::watch;
 use tracing::{info, warn};
 
-use super::{Changed, CoreAccess, link, now, owed::OwedCall, pairing};
+use super::{
+    Changed, CoreAccess, activity, link, now, owed::OwedCall, pairing,
+};
 use crate::{
     network::{connect::Connect, forward::Network, public_ip},
     storage::Storage,
@@ -196,6 +199,15 @@ impl Sync {
         loop {
             let lost = match self.connect(key, addresses).await {
                 Ok(()) => {
+                    if failures > 0 {
+                        activity::log(
+                            &self.db,
+                            ActionUser::Core,
+                            None,
+                            Action::ConnectionRestored,
+                        )
+                        .await;
+                    }
                     failures = 0;
                     info!("connected to the backend");
                     self.serve_owed(key, addresses).await
@@ -205,6 +217,17 @@ impl Sync {
             let Lost::Unreachable(problem) = lost else {
                 return;
             };
+            if failures == 0 {
+                activity::log(
+                    &self.db,
+                    ActionUser::Core,
+                    None,
+                    Action::ConnectionLost {
+                        problem: problem.clone(),
+                    },
+                )
+                .await;
+            }
             failures += 1;
             let wait = backoff(failures);
             warn!(%problem, "lost the backend, reconnecting in {}s", wait.as_secs());
@@ -483,6 +506,21 @@ impl Sync {
     async fn unpair(&self) {
         let cleared = async {
             let mut tx = self.db.begin().await?;
+            // `DELETE /pairing` un-paired already, and recorded who did.
+            let paired: bool = sqlx::query_scalar(
+                "SELECT owner_user_id IS NOT NULL FROM core WHERE id = 1",
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            if paired {
+                activity::record(
+                    &mut tx,
+                    ActionUser::Core,
+                    None,
+                    &Action::CoreRemoved,
+                )
+                .await?;
+            }
             unpair(&mut tx).await?;
             tx.commit().await
         };

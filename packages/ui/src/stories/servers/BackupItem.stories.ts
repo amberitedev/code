@@ -18,6 +18,7 @@ function makeBackup(overrides: Partial<Backup> = {}): Backup {
 		created_at: new Date(Date.now() - 1000 * 60 * 10).toISOString(),
 		automated: false,
 		status: 'done',
+		size: 1024 * 1024 * 512,
 		history: [],
 		...overrides,
 	}

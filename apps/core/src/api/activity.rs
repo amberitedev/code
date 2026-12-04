@@ -1,11 +1,11 @@
-//! The activity log: sessions, sensitive reads, and server actions, with who did them.
+//! The activity log: what people did, and every event on the Core.
 
 use std::sync::Arc;
 
 use axum::extract::State;
 use contracts::{
     ApiError, Json,
-    core::{ActionLogResponse, ListActivity},
+    core::{ActionLogResponse, EventLogPage, ListActivity, ListEventLog},
     server::Req,
 };
 
@@ -19,4 +19,13 @@ pub async fn list(
 ) -> Result<Json<ActionLogResponse>, ApiError> {
     require_owner(&caller)?;
     Ok(Json(activity::page(&state.db, &request.query).await?))
+}
+
+pub async fn events(
+    caller: Caller,
+    State(state): State<Arc<CoreState>>,
+    request: Req<ListEventLog>,
+) -> Result<Json<EventLogPage>, ApiError> {
+    require_owner(&caller)?;
+    Ok(Json(activity::events(&state.db, &request.query).await?))
 }

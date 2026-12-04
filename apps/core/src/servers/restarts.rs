@@ -11,7 +11,7 @@ use std::{
 };
 
 use chrono::{DateTime, Datelike, Days, NaiveTime, TimeZone};
-use contracts::core::{Restarts, Schedule, Weekday};
+use contracts::core::{Action, ActionUser, Restarts, Schedule, Weekday};
 use sqlx::SqlitePool;
 use tracing::{info, warn};
 
@@ -270,8 +270,13 @@ async fn countdown(
         return;
     }
     info!(server = %id, ?why, "restarting");
-    if let Err(error) = servers.restart_run(id, bound.run).await {
-        warn!(server = %id, %error, ?why, "a restart failed");
+    match servers.restart_run(id, bound.run).await {
+        Ok(()) => servers.recorder.note(
+            ActionUser::Schedule,
+            Some(id),
+            Action::ServerRestarted,
+        ),
+        Err(error) => warn!(server = %id, %error, ?why, "a restart failed"),
     }
 }
 

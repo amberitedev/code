@@ -93,6 +93,24 @@ async fn local_destination(
     Ok(destination)
 }
 
+/// The files the content store placed in an instance's folder, as paths relative to it.
+pub async fn store_file_paths(
+    state: &Engine,
+    instance_id: &str,
+) -> crate::Result<HashSet<String>> {
+    let bound = content_store::instance_storage(&state.pool, instance_id)
+        .await?
+        .into_iter()
+        .map(|binding| binding.file_id)
+        .collect::<HashSet<_>>();
+    Ok(content_rows::get_instance_files(instance_id, &state.pool)
+        .await?
+        .iter()
+        .filter(|file| bound.contains(&file.id))
+        .map(content_file_path)
+        .collect())
+}
+
 /// Lowercased paths of an instance's managed content, and every directory
 /// containing it, which the Files tab must not write.
 pub(crate) struct ManagedPaths {

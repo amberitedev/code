@@ -119,20 +119,85 @@ pub struct UserResp {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct ActionEntry {
+    /// Larger for later entries.
+    pub id: i64,
     pub actor: ActionUser,
     pub action: Action,
+    pub level: EventLevel,
     /// Null for actions on the Core itself.
     pub server_id: Option<String>,
     pub timestamp: DateTime<Utc>,
 }
 
-/// Who acted: a signed-in user, or the Core's local CLI, which is the owner.
+/// Who acted. `ListActivity` lists only a user's and the CLI's actions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ActionUser {
-    User { user_id: String },
+    User {
+        user_id: String,
+    },
+    /// The Core's local CLI, which is the owner.
     Cli,
+    /// A server's backup or restart schedule.
+    Schedule,
+    /// Crash restart, starting a server again after it crashed.
+    CrashRestart,
+    /// Core itself, such as reading a server's console or keeping the connection to Amberite.
+    Core,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum EventLevel {
+    Info,
+    Warning,
+    /// Something went wrong that the owner may need to fix.
+    Problem,
+}
+
+/// Which entries `ListEventLog` lists. It lists every event, whoever caused it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub struct EventLogQuery {
+    /// Entries at or after this time.
+    #[cfg_attr(feature = "export-ts", ts(optional))]
+    pub from: Option<DateTime<Utc>>,
+    /// Entries before this time.
+    #[cfg_attr(feature = "export-ts", ts(optional))]
+    pub to: Option<DateTime<Utc>>,
+    /// Only this server's entries.
+    #[cfg_attr(feature = "export-ts", ts(optional))]
+    pub server_id: Option<Uuid>,
+    /// Only entries at the problem level.
+    #[cfg_attr(feature = "export-ts", ts(optional))]
+    pub problems_only: Option<bool>,
+    /// At most 1000. 100 when left out.
+    #[cfg_attr(feature = "export-ts", ts(optional))]
+    pub limit: Option<u32>,
+    /// Newest first when left out.
+    #[cfg_attr(feature = "export-ts", ts(optional))]
+    pub order: Option<SortOrder>,
+    /// The previous page's `next`: the entries after it, in `order`.
+    #[cfg_attr(feature = "export-ts", ts(optional))]
+    pub cursor: Option<i64>,
+    /// Only entries written after the one with this id, in the order they were written, which
+    /// is not always the order of their times. For following the log; `order` and `cursor`
+    /// are ignored.
+    #[cfg_attr(feature = "export-ts", ts(optional))]
+    pub after: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub struct EventLogPage {
+    /// By time, in the order the query asked.
+    pub data: Vec<ActionEntry>,
+    /// Pass as `cursor` for the next page. Null on the last page.
+    pub next: Option<i64>,
+    /// Every user `data` names, by id.
+    pub users: BTreeMap<String, UserResp>,
 }
 
 /// What was done, named as Modrinth Hosting names the same action. The Core stores the name and
@@ -179,14 +244,62 @@ pub enum Action {
     CoreUpdated {
         version: String,
     },
+    CoreRolledBack {
+        version: String,
+    },
+    /// The owner approved this Core's pairing code.
+    CorePaired,
     /// The owner removed this Core from their account.
     CoreRemoved,
+    CoreStarted {
+        version: String,
+    },
+    /// The run ended without anyone asking.
+    ServerCrashed {
+        exit_code: Option<i32>,
+        /// Null when Core cannot tell.
+        cause: Option<CrashCause>,
+        /// The memory the server had. Null when the server is gone.
+        memory_mb: Option<i64>,
+    },
+    /// The server stopped answering Core's health check.
+    ServerFrozen,
+    PlayerJoined {
+        name: String,
+    },
+    PlayerLeft {
+        name: String,
+    },
+    BackupFailed {
+        id: Uuid,
+        error: String,
+    },
+    /// Core lost its connection to Amberite, and keeps trying again.
+    ConnectionLost {
+        problem: String,
+    },
+    ConnectionRestored,
+}
+
+/// Why a server crashed, as far as Core can tell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum CrashCause {
+    /// Java ran out of the memory the server has.
+    OutOfMemory,
+    /// Something outside Core killed Java, as the OS does when the machine runs out of memory.
+    Killed,
+    /// Java did not start.
+    DidNotStart,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct PairingStatus {
     pub paired: bool,
+    /// The owner's name while paired.
+    pub owner: Option<String>,
     /// The code to enter in the App, like `MZUX-D576`. Null once paired, and while the Core is
     /// still getting one from Amberite.
     pub code: Option<String>,
@@ -210,7 +323,11 @@ pub(super) fn ts_types() -> Vec<String> {
         UserResp::decl(&cfg),
         ActionEntry::decl(&cfg),
         ActionUser::decl(&cfg),
+        EventLevel::decl(&cfg),
+        EventLogQuery::decl(&cfg),
+        EventLogPage::decl(&cfg),
         Action::decl(&cfg),
+        CrashCause::decl(&cfg),
         PairingStatus::decl(&cfg),
     ]
 }

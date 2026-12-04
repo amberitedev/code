@@ -6,6 +6,7 @@ use std::{
 };
 
 use color_eyre::eyre::{Result, eyre};
+use contracts::core::CrashCause;
 use engine::{Engine, state::InstanceMetadata};
 use sqlx::SqlitePool;
 
@@ -277,13 +278,13 @@ pub async fn servers_with_open_runs(
     .await
 }
 
-/// Record how a run ended. A run is ended once; later calls change nothing.
+/// Record how a run ended. A run is ended once; later calls change nothing and return false.
 pub async fn end_run(
     db: &SqlitePool,
     run_id: &str,
     ended: &Ended,
-) -> sqlx::Result<()> {
-    sqlx::query(
+) -> sqlx::Result<bool> {
+    let result = sqlx::query(
         "UPDATE runs SET ended_at = ?, outcome = ?, exit_code = ?, last_lines = ? \
          WHERE id = ? AND ended_at IS NULL",
     )
@@ -294,7 +295,7 @@ pub async fn end_run(
     .bind(run_id)
     .execute(db)
     .await?;
-    Ok(())
+    Ok(result.rows_affected() == 1)
 }
 
 /// How the server's last finished run ended.
@@ -354,6 +355,25 @@ pub fn outcome(status: Option<&ExitStatus>) -> (Outcome, Option<i32>) {
     (outcome, status.exit_code)
 }
 
+/// Why a run crashed, from its status and its last console lines. `None` when they do not say.
+pub fn crash_cause(
+    status: Option<&ExitStatus>,
+    last_lines: &str,
+) -> Option<CrashCause> {
+    if status.is_some_and(|status| status.exit_code.is_none()) {
+        return Some(CrashCause::DidNotStart);
+    }
+    if last_lines.contains("java.lang.OutOfMemoryError") {
+        return Some(CrashCause::OutOfMemory);
+    }
+    // 128 + SIGKILL, which Core did not send: on Linux, most often the OOM killer.
+    status
+        .is_some_and(|status| {
+            status.ended_by == EndedBy::Exit && status.exit_code == Some(137)
+        })
+        .then_some(CrashCause::Killed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,6 +413,31 @@ mod tests {
         assert_eq!(
             outcome(Some(&status(EndedBy::Exit, None))),
             (Outcome::Crashed, None)
+        );
+    }
+
+    #[test]
+    fn a_crash_names_its_cause_when_it_can() {
+        let crashed = status(EndedBy::Exit, Some(1));
+        assert_eq!(
+            crash_cause(Some(&crashed), "[Server thread/ERROR]: boom"),
+            None
+        );
+        assert_eq!(crash_cause(None, ""), None);
+        assert_eq!(
+            crash_cause(
+                Some(&crashed),
+                "Exception in thread \"Server thread\" java.lang.OutOfMemoryError: Java heap space"
+            ),
+            Some(CrashCause::OutOfMemory)
+        );
+        assert_eq!(
+            crash_cause(Some(&status(EndedBy::Exit, Some(137))), ""),
+            Some(CrashCause::Killed)
+        );
+        assert_eq!(
+            crash_cause(Some(&status(EndedBy::Exit, None)), "no Java"),
+            Some(CrashCause::DidNotStart)
         );
     }
 

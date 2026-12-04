@@ -40,6 +40,8 @@ pub struct Backup {
     pub name: String,
     pub created_at: DateTime<Utc>,
     pub status: BackupStatus,
+    /// Bytes of its file. Null until it is made.
+    pub size: Option<u64>,
     /// Made by the schedule, or before a pack update or a restore.
     pub automated: bool,
     /// Set on scheduled backups that hold a slot: when later scheduled backups push it out.

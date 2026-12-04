@@ -110,7 +110,7 @@ pub async fn rollback(
         &state.db,
         &caller,
         None,
-        Action::CoreUpdated {
+        Action::CoreRolledBack {
             version: version.clone(),
         },
     )

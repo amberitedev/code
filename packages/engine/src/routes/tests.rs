@@ -1069,6 +1069,35 @@ async fn a_servers_file_routes_follow_no_link() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn store_file_paths_name_only_what_the_store_placed() {
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    add_instance(&engine, "local:a", "Survival").await;
+    let root = engine.directories.instances_dir().join("Survival");
+    std::fs::create_dir_all(root.join("config")).unwrap();
+    std::fs::write(root.join("config/a.txt"), "a").unwrap();
+    let pack = dir.path().join("pack.zip");
+    std::fs::write(&pack, "pack").unwrap();
+    crate::instance::add_project_from_path(
+        &engine,
+        "local:a",
+        &pack,
+        Some(crate::state::ProjectType::ResourcePack),
+    )
+    .await
+    .unwrap();
+
+    let paths = crate::instance::store_file_paths(&engine, "local:a")
+        .await
+        .unwrap();
+    assert_eq!(
+        paths,
+        std::collections::HashSet::from(["resourcepacks/pack.zip".into()])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_apps_files_tab_leaves_managed_content_to_the_content_tab() {
     crate::install_crypto_provider();
     let dir = tempfile::tempdir().unwrap();

@@ -312,8 +312,8 @@ mod tests {
 
     use crate::{
         ApiError, Auth, BodyKind, Empty, Endpoint, ErrorCode, Hash, Json,
-        Method, ModLoader, PROTOCOL_VERSION, ReleaseChannel, backend, core,
-        limits, rules, tickets,
+        Method, ModLoader, PROTOCOL_VERSION, ReleaseChannel, StoreUsage,
+        backend, core, limits, rules, tickets,
     };
 
     const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ts");
@@ -344,6 +344,7 @@ export interface Endpoint<P = unknown, Q = unknown, B = unknown, R = unknown> {
             Hash::decl(&cfg),
             ModLoader::decl(&cfg),
             ReleaseChannel::decl(&cfg),
+            StoreUsage::decl(&cfg),
         ]
         .into_iter()
         .chain(tickets::ts_types())

@@ -128,8 +128,11 @@ pub async fn machine(
                 "The servers may use {assigned_mb} MB together, more than this machine's {machine} MB. Running them all at once can slow the machine down or stop servers."
             )
         });
+    let used = state.servers.machine_use();
     Ok(Json(Machine {
         memory_mb,
+        memory_used_mb: used.memory_used_mb,
+        cpu_percent: used.cpu_percent,
         cpus: std::thread::available_parallelism()
             .map_or(1, |cpus| u32::try_from(cpus.get()).unwrap_or(u32::MAX)),
         assigned_mb,

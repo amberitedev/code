@@ -20,7 +20,7 @@ use std::{
     time::Duration,
 };
 
-use contracts::core::{Channel, UpdateStatus};
+use contracts::core::{Action, ActionUser, Channel, UpdateStatus};
 use semver::Version;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
@@ -58,18 +58,18 @@ pub fn current() -> Version {
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
     #[error(
-        "{0} is older than this Core ({1}). Downgrading needs copal update apply --allow-downgrade"
+        "{0} is older than this Core ({1}). Downgrading needs copal update --allow-downgrade"
     )]
     Downgrade(Version, Version),
     #[error("only the copal CLI on this machine can downgrade Core")]
     DowngradeRemote,
-    #[error("Copal {0} is already running")]
+    #[error("Core {0} is already running")]
     UpToDate(Version),
     #[error(
-        "Copal {0} was tried here and Core went back: it {1}. To try it again: copal update apply --retry"
+        "Core {0} was tried here and Core went back: it {1}. To try it again: copal update --retry"
     )]
     FailedBefore(Version, &'static str),
-    #[error("there is no Copal release on the {0:?} channel")]
+    #[error("there is no Core release on the {} channel", format!("{:?}", .0).to_lowercase())]
     NoRelease(Channel),
     #[error("Core is still checking its last update. Try again in a minute")]
     OnTrial,
@@ -363,8 +363,19 @@ impl Updater {
                     // `update_available` is false for a release that failed its trial here.
                     if status.auto_update && status.update_available {
                         servers.settle(SETTLE_TIMEOUT).await;
-                        if let Err(error) = self.apply(false, false).await {
-                            warn!(%error, "could not update");
+                        match self.apply(false, false).await {
+                            Ok(version) => {
+                                crate::access::activity::log(
+                                    &self.db,
+                                    ActionUser::Core,
+                                    None,
+                                    Action::CoreUpdated {
+                                        version: version.to_string(),
+                                    },
+                                )
+                                .await;
+                            }
+                            Err(error) => warn!(%error, "could not update"),
                         }
                     }
                 }

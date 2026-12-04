@@ -117,6 +117,7 @@ async fn server(
     row: server_rows::ServerRow,
 ) -> Result<Server, ApiError> {
     let phase = state.servers.phase(&row.id);
+    let used = state.servers.server_use(&row.id);
     let power = power_state(state, &row.id, phase).await.map_err(internal)?;
     let owner_id: Option<String> =
         sqlx::query_scalar("SELECT owner_user_id FROM core WHERE id = 1")
@@ -190,6 +191,9 @@ async fn server(
             .insight(&row.id)
             .map(|insight| insight.players.into_iter().collect()),
         memory_mb: u32::try_from(row.memory_mb).unwrap_or_default(),
+        memory_used_mb: used
+            .map(|used| u32::try_from(used.memory_mb).unwrap_or(u32::MAX)),
+        cpu_percent: used.and_then(|used| used.cpu_percent),
         update_channel: instance.instance.update_channel,
         server_id: row.id,
         name: row.name,
@@ -622,14 +626,9 @@ async fn remove_server(
     )
     .await
     .map_err(internal)?;
-    activity::record(
-        &mut tx,
-        caller.user_id(),
-        Some(id),
-        &Action::ServerDeleted,
-    )
-    .await
-    .map_err(internal)?;
+    activity::record(&mut tx, caller, Some(id), &Action::ServerDeleted)
+        .await
+        .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
     if let Some(share_id) = own_share
         && let Err(error) =

@@ -12,7 +12,7 @@ use crate::{ModLoader, ReleaseChannel};
 
 /// A server on a Core, in Modrinth Hosting's server shape (`Archon.Servers.v0.Server`) where a
 /// Core has the field, with what a Core adds after it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct Server {
     pub server_id: String,
@@ -42,7 +42,14 @@ pub struct Server {
     pub reachability: Option<ReachabilityReport>,
     /// Who is online. Null while it does not run.
     pub players: Option<Vec<String>>,
+    /// The most memory it may use.
     pub memory_mb: u32,
+    /// The memory its Java uses now. Null while it does not run, and until the Core has
+    /// measured it.
+    pub memory_used_mb: Option<u32>,
+    /// The CPU its Java uses now, as a percent of all the machine's threads. Null while it does
+    /// not run, and until the Core has measured it twice, a few seconds after it starts.
+    pub cpu_percent: Option<f32>,
     pub created_at: DateTime<Utc>,
     pub update_channel: ReleaseChannel,
     /// The owner accepted the Minecraft EULA for every server on this Core. None starts before.

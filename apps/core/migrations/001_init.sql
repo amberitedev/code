@@ -115,18 +115,23 @@ CREATE TABLE used_tickets (
     expires_at INTEGER NOT NULL
 );
 
+-- Every event on this Core: what people did, and what happened by itself. Kept 90 days.
 CREATE TABLE activity (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at INTEGER NOT NULL,
-    -- Who did it. Null for the local CLI, which is the owner.
-    user_id TEXT,
+    -- Who did it, as `ActionUser` names it.
+    actor TEXT NOT NULL CHECK (actor IN ('user', 'cli', 'schedule', 'crash_restart', 'core')),
+    -- Set when `actor` is 'user'.
+    user_id TEXT CHECK ((actor = 'user') = (user_id IS NOT NULL)),
     -- Null for actions on the Core itself. No foreign key: a server's history, including its
     -- deletion, outlives the server.
     server_id TEXT,
     action TEXT NOT NULL,
+    level TEXT NOT NULL CHECK (level IN ('info', 'warning', 'problem')),
     -- JSON with the details of the action.
     detail TEXT NOT NULL DEFAULT '{}'
 );
+CREATE INDEX activity_at ON activity (at);
 CREATE INDEX activity_server ON activity (server_id, at);
 
 -- Calls Core still owes the backend, retried with backoff until it answers.

@@ -1,425 +1,1151 @@
-//! `copal servers ...`. A server is named by its id, the start of its id, or its name.
+//! `copal list`, `copal start` and `copal stop`. A server is named by its name, or the start of
+//! its id. Everything else about a server is done in the App.
 
 use std::time::Duration;
 
-use clap::{ArgGroup, Subcommand};
 use color_eyre::eyre::{Result, bail};
-use futures::StreamExt;
-use serde::Deserialize;
-use tokio_tungstenite::tungstenite::Message;
-
 use contracts::{
     Empty, Json,
     core::{
-        AcceptEula, ChangePower, CreateServer, DeleteServer, GetInsight,
-        GetMachine, GetPerformance, GetServer, InstallLoader, JavaPath,
-        JvmFlags, ListServers, Loader, LoaderInstall, Memory, NewServer,
-        PowerAction, PowerChange, Reach, Schedule, SendCommand, Server,
-        ServerId, ServerInsight, ServerPower, SetFlags, SetJava, SetMemory,
-        SetRestarts, TimeOfDay, Weekday,
+        AcceptEula, ChangePower, GetEula, GetServer, ListServers, PowerAction,
+        PowerChange, Server, ServerId, ServerPower,
     },
 };
+use serde::Serialize;
 
-use super::{Client, Output, Switch, call::call, on_off};
+use super::{
+    Client, Done,
+    call::call,
+    draw,
+    ui::{self, Mark, Tone, Ui},
+};
 
-#[derive(Debug, Subcommand)]
-pub enum ServersCommand {
-    /// List every server.
-    List,
-    /// Create a Vanilla server. Content and other loaders are set up from the App.
-    Create {
-        name: String,
-        /// The Minecraft version, such as 1.21.1.
-        #[arg(long)]
-        version: String,
-        /// Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for every server.
-        #[arg(long)]
-        accept_eula: bool,
-    },
-    /// Delete a stopped server: its world, files, and settings. There is no undo.
-    Delete { server: String },
-    /// Start a server.
-    Start { server: String },
-    /// Stop a server, waiting until it has saved and exited.
-    Stop { server: String },
-    /// Kill a server's Java process now, without saving.
-    Kill { server: String },
-    /// Stop a server, then start it again.
-    Restart { server: String },
-    /// Read a server's console or send it a command.
-    #[command(subcommand)]
-    Console(ConsoleCommand),
-    /// Who is online, whether the server answers, its last crash, and whether players can
-    /// reach it.
-    Info { server: String },
-    /// Show or set the most memory a server's Java may use, and its JVM flags.
-    Memory {
-        server: String,
-        /// In MB. The server uses it from its next start.
-        mb: Option<u32>,
-        /// The server's own JVM flags instead of the tuned ones, such as "-XX:+UseZGC".
-        #[arg(
-            long,
-            conflicts_with = "default_flags",
-            allow_hyphen_values = true
-        )]
-        flags: Option<String>,
-        /// Go back to the tuned JVM flags.
-        #[arg(long)]
-        default_flags: bool,
-    },
-    /// Run a server with a Java binary of your choice, or go back to the Java Core manages.
-    #[command(group(ArgGroup::new("java").required(true)))]
-    Java {
-        server: String,
-        /// The Java binary. It runs as the copal-servers account.
-        #[arg(group = "java")]
-        path: Option<String>,
-        /// Use the Java Core manages for the server's Minecraft version.
-        #[arg(long, group = "java")]
-        managed: bool,
-    },
-    /// Show or change when a server restarts by itself.
-    Restarts {
-        server: String,
-        /// Start the server again after a crash.
-        #[arg(long)]
-        crash: Option<Switch>,
-        /// Restart every day at this time (HH:MM, this machine's time), with a countdown in the
-        /// game.
-        #[arg(long, conflicts_with = "no_schedule")]
-        at: Option<TimeOfDay>,
-        /// With --at: restart weekly on this day instead of daily.
-        #[arg(long, requires = "at")]
-        on: Option<Weekday>,
-        /// No scheduled restarts.
-        #[arg(long)]
-        no_schedule: bool,
-        /// Experimental: restart when nobody is online and the server has run this many hours.
-        #[arg(long, conflicts_with = "no_smart")]
-        smart: Option<u32>,
-        /// No smart restarts.
-        #[arg(long)]
-        no_smart: bool,
-    },
+/// `copal list`: every server, in three groups. With `online`, only the ones that are on.
+pub async fn list(ui: &Ui, client: &Client, online: bool) -> Result<Done> {
+    ui.begin();
+    let mut servers = all(client).await?;
+    if online {
+        servers.retain(|server| group(server) == Group::Online);
+    }
+    if servers.is_empty() {
+        // Piped, the output is one row per server: no servers, no rows.
+        if ui.terminal() {
+            ui.outro(if online { NONE_ONLINE } else { NO_SERVERS });
+        }
+        return Ok(Done::ok(&servers));
+    }
+    if ui.terminal() {
+        let local = crate::network::public_ip::local_ipv4();
+        for (group, block) in groups(&servers, true, local) {
+            ui.say(group.mark(), block);
+        }
+        ui.outro(next_step(&servers));
+    } else {
+        ui.say(Mark::Done, table(&servers));
+    }
+    Ok(Done::ok(&servers))
 }
 
-#[derive(Debug, Subcommand)]
-pub enum ConsoleCommand {
-    /// Follow a server's console. Lines you type are sent to the server. Ctrl+C to leave.
-    Attach { server: String },
-    /// Send one command to a server, such as `say hello`.
-    Send {
-        server: String,
-        #[arg(required = true, num_args = 1.., trailing_var_arg = true)]
-        command: Vec<String>,
-    },
+pub const NO_SERVERS: &str = "No servers yet. Create one in Amberite.";
+const NONE_ONLINE: &str = "No server is on. Start one with: copal start";
+
+/// Which group a server is shown in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    /// On, starting or stopping.
+    Online,
+    /// Stopped without anyone asking. Each comes with what to do.
+    Problems,
+    /// Off, as someone left it.
+    Offline,
 }
 
-/// `copal servers ...`, except `console attach`.
-pub async fn run(client: &Client, command: ServersCommand) -> Result<Output> {
-    match command {
-        ServersCommand::List => {
-            let servers = list(client).await?;
-            Ok(Output::new(table(&servers), &servers))
+impl Group {
+    const ALL: [Self; 3] = [Self::Online, Self::Problems, Self::Offline];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Online => "Online",
+            Self::Problems => "Problems",
+            Self::Offline => "Offline",
         }
-        ServersCommand::Create {
-            name,
-            version,
-            accept_eula,
-        } => {
-            if accept_eula {
-                call::<AcceptEula>(client, &(), &(), Empty).await?;
-            }
-            let created = call::<CreateServer>(
-                client,
-                &(),
-                &(),
-                Json(NewServer { name }),
-            )
-            .await?;
-            let id = created.id.clone();
-            let installed = client
-                .op(|op| {
-                    call::<InstallLoader>(
-                        client,
-                        &created,
-                        &(),
-                        Json(LoaderInstall {
-                            loader: Loader::Vanilla,
-                            loader_version: None,
-                            game_version: version.clone(),
-                            op,
-                        }),
-                    )
-                })
-                .await;
-            // The server exists from here on, so a failed install names it and how to remove it.
-            // `--json` keeps the shape of every other failure, with the server's id added.
-            if let Err(error) = installed {
-                let mut json = super::json_for(&error);
-                json["id"] = id.clone().into();
-                return Ok(Output::failed(
-                    format!(
-                        "Created server {id}, but installing Minecraft {version} failed: {error:#}\nDelete it with: copal servers delete {id}"
-                    ),
-                    &json,
-                ));
-            }
-            Ok(Output::new(
-                format!(
-                    "Created server {id} with Minecraft {version}. Start it with: copal servers start {id}"
-                ),
-                &created,
-            ))
-        }
-        ServersCommand::Delete { server } => {
-            let server = find(client, &server).await?;
-            call::<DeleteServer>(client, &id(&server), &(), Empty).await?;
-            Ok(Output::new(
-                format!("Deleted {} ({})", server.name, server.server_id),
-                &server,
-            ))
-        }
-        ServersCommand::Start { server } => {
-            let server = find(client, &server).await?;
-            power(client, &server, PowerAction::Start).await?;
-            done(client, &server, "is running").await
-        }
-        ServersCommand::Stop { server } => {
-            let server = find(client, &server).await?;
-            power(client, &server, PowerAction::Stop).await?;
-            eprintln!("Stopping {}...", server.name);
-            wait_offline(client, &server).await
-        }
-        ServersCommand::Kill { server } => {
-            let server = find(client, &server).await?;
-            power(client, &server, PowerAction::Kill).await?;
-            wait_offline(client, &server).await
-        }
-        ServersCommand::Restart { server } => {
-            let server = find(client, &server).await?;
-            power(client, &server, PowerAction::Restart).await?;
-            done(client, &server, "is running again").await
-        }
-        ServersCommand::Console(ConsoleCommand::Send { server, command }) => {
-            let server = find(client, &server).await?;
-            let command = command.join(" ");
-            send(client, &server, &command).await?;
-            Ok(Output::new(
-                format!("Sent to {}: {command}", server.name),
-                &contracts::core::ConsoleCommand { command },
-            ))
-        }
-        ServersCommand::Console(ConsoleCommand::Attach { .. }) => {
-            unreachable!("attach streams; see attach")
-        }
-        ServersCommand::Info { server } => {
-            let server = find(client, &server).await?;
-            let insight =
-                call::<GetInsight>(client, &id(&server), &(), Empty).await?;
-            Ok(Output::new(describe(&server, &insight), &insight))
-        }
-        ServersCommand::Memory {
-            server,
-            mb,
-            flags,
-            default_flags,
-        } => {
-            let server = find(client, &server).await?;
-            let mut performance =
-                call::<GetPerformance>(client, &id(&server), &(), Empty)
-                    .await?;
-            if let Some(memory_mb) = mb {
-                let memory = Memory { memory_mb };
-                performance =
-                    call::<SetMemory>(client, &id(&server), &(), Json(memory))
-                        .await?;
-            }
-            let changed = mb.is_some() || flags.is_some() || default_flags;
-            if flags.is_some() || default_flags {
-                let flags = flags.map(|flags| {
-                    flags.split_whitespace().map(str::to_owned).collect()
-                });
-                let flags = JvmFlags { flags };
-                performance =
-                    call::<SetFlags>(client, &id(&server), &(), Json(flags))
-                        .await?;
-            }
-            let later = changed && is_up(server.power_state);
-            let mut lines = vec![
-                format!(
-                    "{}: up to {} MB{}",
-                    server.name,
-                    performance.memory_mb,
-                    if later { ", from its next start" } else { "" }
-                ),
-                format!(
-                    "  {} flags: {}",
-                    if performance.custom_flags {
-                        "own"
-                    } else {
-                        "tuned"
-                    },
-                    performance.flags.join(" ")
-                ),
-            ];
-            let machine = call::<GetMachine>(client, &(), &(), Empty).await?;
-            lines.extend(machine.warning);
-            Ok(Output::new(lines.join("\n"), &performance))
-        }
-        ServersCommand::Java {
-            server,
-            path,
-            managed: _,
-        } => {
-            let server = find(client, &server).await?;
-            let body = JavaPath { path: path.clone() };
-            call::<SetJava>(client, &id(&server), &(), Json(body.clone()))
-                .await?;
-            let text = match path {
-                Some(path) => format!("{} runs {path}", server.name),
-                None => format!("{} runs the Java Core manages", server.name),
-            };
-            Ok(Output::new(text, &body))
-        }
-        ServersCommand::Restarts {
-            server,
-            crash,
-            at,
-            on,
-            no_schedule,
-            smart,
-            no_smart,
-        } => {
-            let server = find(client, &server).await?;
-            let mut performance =
-                call::<GetPerformance>(client, &id(&server), &(), Empty)
-                    .await?;
-            let restarts = &mut performance.restarts;
-            let before = restarts.clone();
-            if let Some(crash) = crash {
-                restarts.crash = crash.into();
-            }
-            if let Some(at) = at {
-                restarts.schedule = Some(match on {
-                    Some(on) => Schedule::Weekly { on, at },
-                    None => Schedule::Daily { at },
-                });
-            }
-            if no_schedule {
-                restarts.schedule = None;
-            }
-            if smart.is_some() {
-                restarts.smart_after_hours = smart;
-            }
-            if no_smart {
-                restarts.smart_after_hours = None;
-            }
-            if *restarts != before {
-                let restarts = restarts.clone();
-                performance = call::<SetRestarts>(
-                    client,
-                    &id(&server),
-                    &(),
-                    Json(restarts),
-                )
-                .await?;
-            }
-            let restarts = &performance.restarts;
-            let schedule = match restarts.schedule {
-                None => "none".to_owned(),
-                Some(Schedule::Daily { at }) => {
-                    format!("daily at {}", String::from(at))
-                }
-                Some(Schedule::Weekly { on, at }) => format!(
-                    "{} at {}",
-                    format!("{on:?}").to_lowercase(),
-                    String::from(at)
-                ),
-            };
-            let smart = restarts
-                .smart_after_hours
-                .map_or("off".to_owned(), |hours| {
-                    format!("when empty after {hours} hours")
-                });
-            Ok(Output::new(
-                format!(
-                    "{}\n  after a crash: {}\n  scheduled: {schedule}\n  smart: {smart}",
-                    server.name,
-                    on_off(restarts.crash)
-                ),
-                &performance,
-            ))
+    }
+
+    fn mark(self) -> Mark {
+        match self {
+            Self::Online => Mark::Up,
+            Self::Problems => Mark::Problem,
+            Self::Offline => Mark::Info,
         }
     }
 }
 
-/// `copal servers info` as text.
-fn describe(server: &Server, insight: &ServerInsight) -> String {
-    let mut lines = vec![format!(
-        "{}  {}  port {}",
-        server.name,
-        state_name(server.power_state),
-        server.net.game_port
-    )];
-    if is_up(server.power_state) {
-        let players = if insight.players.is_empty() {
-            "nobody".to_owned()
+pub fn group(server: &Server) -> Group {
+    match server.power_state {
+        ServerPower::Starting
+        | ServerPower::Running
+        | ServerPower::Stopping => Group::Online,
+        ServerPower::Crashed => Group::Problems,
+        ServerPower::Stopped | ServerPower::Killed => Group::Offline,
+    }
+}
+
+/// Each group that has servers, as one block: its title, then a row per server, lined up
+/// across every group. `columns` adds the column titles and the join address, for `copal list`;
+/// `copal status` shows less.
+pub fn groups(
+    servers: &[Server],
+    columns: bool,
+    local: Option<std::net::Ipv4Addr>,
+) -> Vec<(Group, String)> {
+    let present: Vec<Group> = Group::ALL
+        .into_iter()
+        .filter(|group| {
+            servers.iter().any(|server| self::group(server) == *group)
+        })
+        .collect();
+    let mut rows = Vec::new();
+    for &group in &present {
+        for server in
+            servers.iter().filter(|server| self::group(server) == group)
+        {
+            rows.push((group, row(server, group, columns, local)));
+        }
+    }
+    let header = ["NAME", "LOADER", "PLAYERS", "MEMORY", "JOIN AT"];
+    let cells: Vec<Vec<String>> =
+        rows.iter().map(|(_, cells)| cells.clone()).collect();
+    // Column titles name what the online rows show, so they come with them.
+    let titled = columns && present.first() == Some(&Group::Online);
+    let mut lines =
+        draw::columns(titled.then_some(&header[..]), &cells).into_iter();
+    let header = titled.then(|| lines.next()).flatten();
+    let mut blocks = Vec::new();
+    for (index, &group) in present.iter().enumerate() {
+        let mut block = vec![draw::strong(group.title(), draw::WHITE)];
+        if index == 0
+            && let Some(header) = &header
+        {
+            block.push(header.clone());
+        }
+        let count = rows.iter().filter(|(of, _)| *of == group).count();
+        block.extend(lines.by_ref().take(count));
+        blocks.push((group, block.join("\n")));
+    }
+    blocks
+}
+
+/// One server's cells: its name, what it runs, then what its group cares about. On: who is
+/// playing and its memory. A problem: what happened and the fix. Off: nothing more.
+fn row(
+    server: &Server,
+    group: Group,
+    columns: bool,
+    local: Option<std::net::Ipv4Addr>,
+) -> Vec<String> {
+    let name = draw::strong(super::safe(&server.name), draw::WHITE);
+    let mut cells = vec![name, runs_drawn(server)];
+    match group {
+        Group::Online => {
+            cells.push(players(server));
+            cells.push(memory(server));
+            if columns {
+                cells.push(
+                    join_addresses(server, local)
+                        .first()
+                        .map(|(address, _)| draw::ink(address, draw::VALUE))
+                        .unwrap_or_default(),
+                );
+            }
+        }
+        Group::Problems => cells.push(problem(server)),
+        Group::Offline => cells.push(draw::ink(
+            match server.power_state {
+                ServerPower::Killed => "Ended without saving",
+                _ => "Stopped",
+            },
+            draw::LABEL,
+        )),
+    }
+    cells
+}
+
+/// `3 online`, or how far along it is while it starts or stops.
+fn players(server: &Server) -> String {
+    match server.power_state {
+        ServerPower::Starting => draw::ink("starting", draw::WARN),
+        ServerPower::Stopping => draw::ink("stopping", draw::WARN),
+        _ => {
+            let count = server.players.as_ref().map_or(0, Vec::len);
+            draw::figure(count, "online")
+        }
+    }
+}
+
+/// `3 GB allocated`: the most it may use, which the App sets.
+/// `━━━━━───── 1.6 used of 3 GB allocated`: what its Java uses now, of the most it may.
+fn memory(server: &Server) -> String {
+    let allocated = u64::from(server.memory_mb);
+    let Some(used) = server.memory_used_mb.map(u64::from) else {
+        return draw::figure(format!("{} GB", gb(allocated)), "allocated");
+    };
+    format!(
+        "{} {} {}",
+        draw::meter(used as f64, 0.0, allocated as f64, draw::OK, 10),
+        draw::figure(gb(used), "used"),
+        draw::ink(format!("of {} GB allocated", gb(allocated)), draw::LABEL),
+    )
+}
+
+/// Megabytes as gigabytes to one decimal, without a trailing `.0`: `3`, `1.5`.
+fn gb(mb: u64) -> String {
+    let gb = format!("{:.1}", mb as f64 / 1024.0);
+    gb.strip_suffix(".0").map(str::to_owned).unwrap_or(gb)
+}
+
+/// What went wrong with a server in the problems group, and what to do about it.
+fn problem(server: &Server) -> String {
+    let name = argument(&super::safe(&server.name), &server.server_id);
+    format!(
+        "{}  {}",
+        draw::ink("Crashed", draw::BAD),
+        draw::hint("Start it again:", &format!("copal start {name}"))
+    )
+}
+
+/// What to do next, after a list: deal with a problem first, then start or stop one.
+pub fn next_step(servers: &[Server]) -> String {
+    if let Some(server) = servers
+        .iter()
+        .find(|server| group(server) == Group::Problems)
+    {
+        let name = argument(&super::safe(&server.name), &server.server_id);
+        return draw::hint(
+            "See why it crashed with",
+            &format!("copal logs {name} -p"),
+        );
+    }
+    if servers.iter().all(|server| group(server) == Group::Offline) {
+        return draw::hint("Start one with", "copal start");
+    }
+    draw::hint("Where players join one:", "copal address <name>")
+}
+
+/// One line per server, for scripts: name, state, what it runs, its port, who is online, and its
+/// id, separated by tabs so a name with a space in it is still one column.
+pub fn table(servers: &[Server]) -> String {
+    servers
+        .iter()
+        .map(|server| {
+            [
+                super::safe(&server.name).replace(['\t', '\n'], " "),
+                state_name(server.power_state).to_owned(),
+                runs(server),
+                server.net.game_port.to_string(),
+                super::safe(
+                    &server.players.as_deref().unwrap_or_default().join(","),
+                ),
+                server.server_id.clone(),
+            ]
+            .join("\t")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What a server runs: `Fabric 1.21.1`.
+fn runs(server: &Server) -> String {
+    match (&server.loader, &server.mc_version) {
+        (Some(loader), Some(version)) => format!("{loader:?} {version}"),
+        (None, Some(version)) => version.clone(),
+        _ => "not set up".into(),
+    }
+}
+
+/// What a server runs, its loader in the loader's colour.
+fn runs_drawn(server: &Server) -> String {
+    match (&server.loader, &server.mc_version) {
+        (Some(loader), Some(version)) => format!(
+            "{} {}",
+            draw::loader(&format!("{loader:?}")),
+            draw::ink(version, draw::LABEL)
+        ),
+        _ => draw::ink(runs(server), draw::LABEL),
+    }
+}
+
+/// `copal start`: each server named, every server that is off, or one picked from a list. One
+/// server is answered with that server, several with a list.
+pub async fn start(
+    ui: &Ui,
+    client: &Client,
+    names: &[String],
+    every: bool,
+    accept_eula: bool,
+    no_wait: bool,
+) -> Result<Done> {
+    ui.begin();
+    let servers = all(client).await?;
+    if servers.is_empty() {
+        bail!(NO_SERVERS);
+    }
+    let chosen = if names.is_empty() {
+        let stopped: Vec<Server> = servers
+            .into_iter()
+            .filter(|server| !is_up(server.power_state))
+            .collect();
+        if stopped.is_empty() {
+            ui.outro("Every server is already on.");
+            return Ok(Done::ok(&None::<Server>));
+        }
+        if every {
+            stopped
         } else {
-            insight.players.join(", ")
-        };
-        let checked = if insight.players_checked {
-            ""
-        } else {
-            " (not checked yet)"
-        };
-        lines.push(format!("  online{checked}: {players}"));
-        lines.push(if insight.frozen {
+            vec![choose(
+                ui,
+                "Which server do you want to start?",
+                stopped,
+                "start",
+            )?]
+        }
+    } else {
+        picks(&servers, names)?
+    };
+    let many = every || names.len() > 1;
+    let last = chosen.len() - 1;
+    let mut eula = Eula {
+        flag: accept_eula,
+        accepted: false,
+    };
+    let mut now = Vec::new();
+    let mut failed = false;
+    for (index, server) in chosen.into_iter().enumerate() {
+        let started = start_one(ui, client, server, &mut eula, no_wait).await?;
+        failed |= !started.ok;
+        // The last server's next step ends the frame; the others' are said on the way.
+        match started.next {
+            Some(next) if index == last || started.interrupted => {
+                ui.outro(next)
+            }
+            Some(next) => ui.say(Mark::Info, next),
+            None if index == last => ui.close(),
+            None => {}
+        }
+        now.push(started.server);
+        if started.interrupted {
+            break;
+        }
+    }
+    let done = if many {
+        Done::ok(&now)
+    } else {
+        Done::ok(&now[0])
+    };
+    Ok(if failed {
+        Done { exit: 1, ..done }
+    } else {
+        done
+    })
+}
+
+/// The Minecraft EULA as one `copal start` goes: accepted with its flag, or once asked.
+struct Eula {
+    flag: bool,
+    accepted: bool,
+}
+
+/// What starting one server came to.
+struct Started {
+    /// As it is now.
+    server: Server,
+    /// What to say after it.
+    next: Option<String>,
+    ok: bool,
+    /// The person stopped waiting: the servers after it are not started.
+    interrupted: bool,
+}
+
+async fn start_one(
+    ui: &Ui,
+    client: &Client,
+    server: Server,
+    eula: &mut Eula,
+    no_wait: bool,
+) -> Result<Started> {
+    let name = super::safe(&server.name);
+    let ended = |server, next: String, ok| Started {
+        server,
+        next: Some(next),
+        ok,
+        interrupted: false,
+    };
+    if server.power_state == ServerPower::Stopping {
+        bail!("{name} is still stopping. Start it once it has stopped");
+    }
+    if server.power_state == ServerPower::Running {
+        let next = format!("{name} is already running. {}", join_at(&server));
+        return Ok(ended(server, next, true));
+    }
+    let loading = format!("Loading {name}'s world");
+    // One that is already starting is waited for like one this started.
+    let spinner = if server.power_state == ServerPower::Starting {
+        if no_wait {
+            return Ok(ended(
+                server,
+                format!("{name} is already starting."),
+                true,
+            ));
+        }
+        ui.spinner(&loading)
+    } else {
+        if !server.eula_accepted && !eula.accepted {
+            accept(ui, client, eula.flag).await?;
+            eula.accepted = true;
+        }
+        let spinner = ui.spinner(format!("Starting {name}"));
+        if let Err(error) = power(client, &server, PowerAction::Start).await {
+            spinner.clear();
+            return Err(error.wrap_err(format!("{name} did not start")));
+        }
+        if no_wait {
+            let server =
+                match call::<GetServer>(client, &id(&server), &(), Empty).await
+                {
+                    Ok(server) => server,
+                    Err(error) => {
+                        spinner.clear();
+                        return Err(error);
+                    }
+                };
+            spinner.done(format!("{name} is starting"));
+            return Ok(Started {
+                server,
+                next: ui
+                    .terminal()
+                    .then(|| "Check on it with: copal status".to_owned()),
+                ok: true,
+                interrupted: false,
+            });
+        }
+        spinner.message(&loading);
+        spinner
+    };
+    // No time limit: a modded world can take minutes to load.
+    let waited = tokio::select! {
+        waited = wait_while(client, &server, |state| state == ServerPower::Starting) => waited,
+        _ = tokio::signal::ctrl_c() => {
+            spinner.clear();
+            let now = call::<GetServer>(client, &id(&server), &(), Empty).await;
+            // Said as it is now, which may no longer be starting; unread, it most likely is.
+            let state = match now.as_ref().map(|now| now.power_state) {
+                Ok(ServerPower::Running) => "is running",
+                Ok(ServerPower::Crashed) => "crashed",
+                Ok(ServerPower::Starting) | Err(_) => "is still starting",
+                Ok(_) => "is not running",
+            };
+            return Ok(Started {
+                server: now.unwrap_or(server),
+                next: Some(format!(
+                    "Stopped waiting. {name} {state}. Check on it with: copal status"
+                )),
+                ok: true,
+                interrupted: true,
+            });
+        }
+    };
+    let now = match waited {
+        Ok(now) => now,
+        Err(error) => {
+            spinner.clear();
+            return Err(error);
+        }
+    };
+    let next = match now.power_state {
+        ServerPower::Running => {
+            spinner.done(format!("{name} is running"));
+            let next = join_at(&now);
+            return Ok(ended(now, next, true));
+        }
+        ServerPower::Crashed => {
+            spinner.failed(format!("{name} crashed while starting"));
             format!(
-                "  FROZEN: it stopped answering. Restart it with: copal servers restart {}",
-                server.server_id
+                "See why with: copal logs {} -p",
+                argument(&name, &now.server_id)
             )
-        } else if insight.answered_at.is_some() {
-            "  answering".into()
+        }
+        ServerPower::Killed => {
+            spinner.failed(format!("{name} was ended before it was ready"));
+            format!(
+                "Start it again with: copal start {}",
+                argument(&name, &now.server_id)
+            )
+        }
+        _ => {
+            spinner.failed(format!("{name} stopped before it was ready"));
+            format!(
+                "See why with: copal logs {} -p",
+                argument(&name, &now.server_id)
+            )
+        }
+    };
+    Ok(ended(now, next, false))
+}
+
+/// `Join at 192.168.1.20:25565 (your network) or 84.12.3.4:25565 (the internet)`.
+fn join_at(server: &Server) -> String {
+    let at = join_addresses(server, crate::network::public_ip::local_ipv4());
+    if at.is_empty() {
+        return format!("Players join on port {}", server.net.game_port);
+    }
+    let at: Vec<String> = at
+        .iter()
+        .map(|(address, place)| format!("{address} ({})", place.short()))
+        .collect();
+    format!("Join at {}. Copy it with: copal address", at.join(" or "))
+}
+
+/// Where a join address works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    /// Only on the computer Core runs on.
+    ThisComputer,
+    /// Players on the same Wi-Fi or cable.
+    YourNetwork,
+    /// Everyone.
+    Internet,
+}
+
+impl Place {
+    fn short(self) -> &'static str {
+        match self {
+            Self::ThisComputer => "this computer",
+            Self::YourNetwork => "your network",
+            Self::Internet => "the internet",
+        }
+    }
+
+    /// Who the address is for, said for someone who has never seen an IP address.
+    fn who(self) -> &'static str {
+        match self {
+            Self::ThisComputer => "only Minecraft on this same computer",
+            Self::YourNetwork => {
+                "players on the same Wi-Fi or cable as this computer"
+            }
+            Self::Internet => "everyone else, from anywhere",
+        }
+    }
+}
+
+/// Where players join `server`: on this network, then from the internet when it is reachable
+/// there. `local` is this computer's address on its network.
+pub fn join_addresses(
+    server: &Server,
+    local: Option<std::net::Ipv4Addr>,
+) -> Vec<(String, Place)> {
+    use std::net::{IpAddr, SocketAddr};
+    let port = server.net.game_port;
+    // Core's own address when it listens on one, otherwise this computer's on its network.
+    let ip = server
+        .net
+        .ip
+        .as_deref()
+        .and_then(|ip| ip.parse::<IpAddr>().ok());
+    let near = match ip {
+        Some(ip) if ip.is_loopback() => {
+            Some((SocketAddr::new(ip, port).to_string(), Place::ThisComputer))
+        }
+        Some(ip) if on_a_network(ip) => {
+            Some((SocketAddr::new(ip, port).to_string(), Place::YourNetwork))
+        }
+        _ => local.map(|ip| {
+            (
+                SocketAddr::new(IpAddr::V4(ip), port).to_string(),
+                Place::YourNetwork,
+            )
+        }),
+    };
+    let outside = server.net.outside.as_ref().map(|outside| {
+        let address = match outside.ip.parse::<IpAddr>() {
+            Ok(ip) => SocketAddr::new(ip, outside.port).to_string(),
+            Err(_) => format!("{}:{}", outside.ip, outside.port),
+        };
+        (address, Place::Internet)
+    });
+    near.into_iter().chain(outside).collect()
+}
+
+/// An address that only reaches this network: a private or link-local one.
+fn on_a_network(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(ip) => ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local(),
+    }
+}
+
+/// `copal address`: where players join a server, each address with who it is for. In a
+/// terminal the one most people need is copied, since a terminal cannot copy on a click.
+pub async fn address(
+    ui: &Ui,
+    client: &Client,
+    name: Option<&str>,
+) -> Result<Done> {
+    #[derive(Serialize)]
+    struct Address {
+        address: String,
+        place: Place,
+    }
+    ui.begin();
+    let servers = all(client).await?;
+    if servers.is_empty() {
+        bail!(NO_SERVERS);
+    }
+    let server = match name {
+        Some(name) => pick(&servers, name)?,
+        None if servers.len() == 1 => {
+            servers.into_iter().next().expect("one server")
+        }
+        None => choose(ui, "Which server?", servers, "address")?,
+    };
+    let at = join_addresses(&server, crate::network::public_ip::local_ipv4());
+    let json: Vec<Address> = at
+        .iter()
+        .map(|(address, place)| Address {
+            address: address.clone(),
+            place: *place,
+        })
+        .collect();
+    if !ui.terminal() {
+        // Piped, the addresses alone, the internet one last when there is one.
+        ui.say(
+            Mark::Info,
+            at.iter()
+                .map(|(address, _)| address.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        return Ok(Done::ok(&json));
+    }
+    let name = super::safe(&server.name);
+    if at.is_empty() {
+        ui.outro(format!(
+            "Players join {name} on port {}. Find this computer's address with: copal network",
+            server.net.game_port
+        ));
+        return Ok(Done::ok(&json));
+    }
+    let rows: Vec<Vec<String>> = at
+        .iter()
+        .map(|(address, place)| {
+            vec![
+                draw::ink(place.short(), draw::LABEL),
+                draw::strong(address, draw::VALUE),
+                draw::ink(place.who(), draw::LABEL),
+            ]
+        })
+        .collect();
+    let mut block = vec![draw::strong(&name, draw::WHITE)];
+    block.extend(draw::columns(None, &rows));
+    ui.say(Mark::Done, block.join("\n"));
+    // The internet one works everywhere, so it is the one to send a friend.
+    let (best, _) = at.last().expect("an address");
+    let copy = if draw::copy(best) {
+        format!(
+            "Copied {best}. In Minecraft: Multiplayer, Add Server, paste it."
+        )
+    } else {
+        format!("In Minecraft: Multiplayer, Add Server, enter {best}.")
+    };
+    let offline = if is_up(server.power_state) {
+        String::new()
+    } else {
+        format!(
+            " {name} is off. Start it with: copal start {}",
+            argument(&name, &server.server_id)
+        )
+    };
+    ui.outro(format!("{copy}{offline}"));
+    Ok(Done::ok(&json))
+}
+
+/// No server starts before the owner accepts the Minecraft EULA, once for every server.
+async fn accept(ui: &Ui, client: &Client, flag: bool) -> Result<()> {
+    if !flag {
+        let eula = call::<GetEula>(client, &(), &(), Empty).await?;
+        if !ui.terminal() {
+            bail!(
+                "servers start once you accept the Minecraft EULA ({}). Pass --accept-eula to accept it, or accept it in Amberite",
+                eula.url
+            );
+        }
+        ui.say(
+            Mark::Info,
+            format!(
+                "Minecraft servers need you to accept the Minecraft EULA first.\n{}",
+                eula.url
+            ),
+        );
+        let question = "Do you accept the Minecraft EULA, for every server on this Amberite Core?";
+        if !ui.confirm(question, "--accept-eula")? {
+            bail!(
+                "the server was not started: the Minecraft EULA is not accepted"
+            );
+        }
+    }
+    call::<AcceptEula>(client, &(), &(), Empty).await?;
+    Ok(())
+}
+
+/// `copal stop`: each server named, every running one, or one picked from a list. One server
+/// named or picked is answered with that server as it is now, more with the ones it stopped.
+pub async fn stop(
+    ui: &Ui,
+    client: &Client,
+    names: &[String],
+    every: bool,
+    kill: bool,
+    yes: bool,
+) -> Result<Done> {
+    ui.begin();
+    let servers = all(client).await?;
+    let running = |servers: Vec<Server>| -> Vec<Server> {
+        servers
+            .into_iter()
+            .filter(|server| is_up(server.power_state))
+            .collect()
+    };
+    let many = every || names.len() > 1;
+    let answer = |stopped: &[Server], kept: &[Server]| {
+        if many {
+            Done::ok(&stopped)
         } else {
-            "  answering: not known yet".into()
+            Done::ok(&stopped.first().or(kept.first()))
+        }
+    };
+    let chosen = match names {
+        [_, ..] => {
+            let (up, down): (Vec<Server>, Vec<Server>) =
+                picks(&servers, names)?
+                    .into_iter()
+                    .partition(|server| is_up(server.power_state));
+            let stopped = |server: &Server| {
+                format!("{} is already stopped.", super::safe(&server.name))
+            };
+            if up.is_empty() {
+                ui.outro(
+                    down.iter().map(stopped).collect::<Vec<_>>().join("\n"),
+                );
+                return Ok(answer(&[], &down));
+            }
+            for server in &down {
+                ui.say(Mark::Info, stopped(server));
+            }
+            up
+        }
+        [] => {
+            let running = running(servers);
+            if running.is_empty() {
+                ui.outro("No server is running.");
+                return Ok(answer(&[], &[]));
+            }
+            if every {
+                running
+            } else {
+                vec![choose(
+                    ui,
+                    "Which server do you want to stop?",
+                    running,
+                    "stop",
+                )?]
+            }
+        }
+    };
+    let (action, doing) = if kill {
+        (PowerAction::Kill, "Ending")
+    } else {
+        (PowerAction::Stop, "Stopping")
+    };
+    // Stopping throws the players out, so someone has to mean it: asked of every server before
+    // any is stopped, so a no, or nobody to ask, leaves them all as they were.
+    let mut confirmed = Vec::new();
+    for server in &chosen {
+        let name = super::safe(&server.name);
+        if let Some(players) = server.players.as_deref()
+            && !players.is_empty()
+            && !yes
+        {
+            let question = format!(
+                "{} on {name} now: {}. Stop it anyway?",
+                match players.len() {
+                    1 => "1 player is".to_owned(),
+                    count => format!("{count} players are"),
+                },
+                super::safe(&players.join(", "))
+            );
+            if !ui.confirm(&question, "--yes")? {
+                continue;
+            }
+        }
+        confirmed.push(server);
+    }
+    if confirmed.is_empty() {
+        ui.outro(match chosen.as_slice() {
+            [server] => {
+                format!("{} keeps running.", super::safe(&server.name))
+            }
+            _ => "Nothing was stopped.".to_owned(),
+        });
+        return Ok(answer(&[], &chosen));
+    }
+    let mut stopped = Vec::new();
+    // Left running because someone joined while the others were asked about.
+    let mut joined = Vec::new();
+    for (index, server) in confirmed.iter().copied().enumerate() {
+        let name = super::safe(&server.name);
+        // Nobody is thrown out that nobody was asked about: anyone who joined since the
+        // question leaves the server running.
+        if !yes {
+            let now =
+                call::<GetServer>(client, &id(server), &(), Empty).await?;
+            let asked = server.players.as_deref().unwrap_or_default();
+            if now
+                .players
+                .iter()
+                .flatten()
+                .any(|player| !asked.contains(player))
+            {
+                joined.push(now);
+                continue;
+            }
+        }
+        let spinner = ui.spinner(if kill {
+            format!("{doing} {name} without saving")
+        } else {
+            format!("Saving and stopping {name}")
+        });
+        let began = std::time::Instant::now();
+        if let Err(error) = power(client, server, action).await {
+            spinner.clear();
+            return Err(error.wrap_err(format!("{name} did not stop")));
+        }
+        // No time limit, so no world is lost: one that takes long is told the way out.
+        let offline = wait_while(client, server, is_up);
+        tokio::pin!(offline);
+        let slow = tokio::time::sleep(Duration::from_secs(30));
+        tokio::pin!(slow);
+        let mut hinted = kill;
+        let waited = loop {
+            tokio::select! {
+                waited = &mut offline => break Some(waited),
+                () = &mut slow, if !hinted => {
+                    hinted = true;
+                    let command = format!(
+                        "copal stop {} --kill",
+                        argument(&name, &server.server_id)
+                    );
+                    let hint = |command: String| {
+                        format!("Still stopping {name}. To end it now: {command}")
+                    };
+                    if ui.terminal() {
+                        spinner.message(hint(ui::paint(command, Tone::Accent)));
+                    } else {
+                        ui.say(Mark::Info, hint(command));
+                    }
+                }
+                _ = tokio::signal::ctrl_c() => break None,
+            }
+        };
+        let now = match waited {
+            Some(Ok(now)) => now,
+            Some(Err(error)) => {
+                spinner.clear();
+                return Err(error);
+            }
+            None => {
+                spinner.clear();
+                // This one is still stopping, and the confirmed ones after it were not stopped.
+                let left: Vec<String> = confirmed[index..]
+                    .iter()
+                    .map(|server| super::safe(&server.name))
+                    .collect();
+                let kept = if joined.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        " Still running, because someone joined: {}.",
+                        joined
+                            .iter()
+                            .map(|server| super::safe(&server.name))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
+                ui.outro(format!(
+                    "Stopped waiting. Not stopped yet: {}.{kept} Check with: copal status",
+                    left.join(", ")
+                ));
+                return Ok(Done {
+                    exit: 1,
+                    ..answer(&stopped, std::slice::from_ref(server))
+                });
+            }
+        };
+        spinner.done(if kill {
+            format!("Ended {name} without saving")
+        } else {
+            format!("Stopped {name} in {}", took(began.elapsed()))
+        });
+        stopped.push(now);
+    }
+    let names = |servers: &[Server]| -> String {
+        servers
+            .iter()
+            .map(|server| super::safe(&server.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if stopped.is_empty() {
+        let (keeps, them, again) = match joined.as_slice() {
+            [server] => (
+                "keeps",
+                "it",
+                format!(
+                    "copal stop {}",
+                    argument(&super::safe(&server.name), &server.server_id)
+                ),
+            ),
+            _ if every => ("keep", "them", "copal stop --all".to_owned()),
+            _ => ("keep", "them", format!("copal stop {}", arguments(&joined))),
+        };
+        let kill = if kill { " --kill" } else { "" };
+        ui.outro(format!(
+            "{} {keeps} running: someone joined. Stop {them} anyway with: {again}{kill} --yes",
+            names(&joined)
+        ));
+        return Ok(Done {
+            exit: 1,
+            ..answer(&[], &joined)
         });
     }
-    if insight.crash_restart_stopped {
-        lines.push(
-            "  crashed 3 times in 10 minutes, so Core left it stopped".into(),
-        );
-    }
-    if let Some(crash) = &insight.last_crash {
-        let code = crash
-            .exit_code
-            .map_or("none".to_owned(), |code| code.to_string());
-        lines.push(format!(
-            "  last crash: {}, exit code {code}",
-            super::local_time(crash.at)
-        ));
-        // A crash's lines are the server's console, escaped as `console attach` does.
-        let last: Vec<&str> = crash.last_lines.lines().collect();
-        let start = last.len().saturating_sub(5);
-        lines.extend(
-            last[start..]
+    // The ones the person said no to.
+    let declined: Vec<Server> = chosen
+        .into_iter()
+        .filter(|server| {
+            !stopped
                 .iter()
-                .map(|line| format!("    {}", super::safe(line))),
+                .chain(&joined)
+                .any(|done| done.server_id == server.server_id)
+        })
+        .collect();
+    if !declined.is_empty() {
+        ui.say(Mark::Info, format!("Still running: {}", names(&declined)));
+    }
+    if !joined.is_empty() {
+        ui.say(
+            Mark::Warning,
+            format!(
+                "Still running, because someone joined: {}",
+                names(&joined)
+            ),
         );
     }
-    if let Some(reach) = &insight.reachability {
-        let state = match reach.state {
-            Reach::Reachable => "reachable",
-            Reach::Unverified => "forwarded",
-            Reach::Unreachable => "NOT reachable",
+    if ui.terminal() {
+        let again = arguments(&stopped);
+        ui.outro(if stopped.len() == 1 {
+            format!("Start it again with: copal start {again}")
+        } else {
+            format!("Start them again with: copal start {again}")
+        });
+    }
+    let done = answer(&stopped, &[]);
+    Ok(if joined.is_empty() {
+        done
+    } else {
+        Done { exit: 1, ..done }
+    })
+}
+
+/// `copal restart`: save, stop and start each server again, asking first where players are on.
+pub async fn restart(
+    ui: &Ui,
+    client: &Client,
+    names: &[String],
+    every: bool,
+    yes: bool,
+) -> Result<Done> {
+    ui.begin();
+    let servers = all(client).await?;
+    let on: Vec<Server> = servers
+        .iter()
+        .filter(|server| server.power_state == ServerPower::Running)
+        .cloned()
+        .collect();
+    let chosen = match names {
+        [] if on.is_empty() => {
+            ui.outro(NONE_ONLINE);
+            return Ok(Done::ok(&Vec::<Server>::new()));
+        }
+        [] if every => on,
+        [] => vec![choose(
+            ui,
+            "Which server do you want to restart?",
+            on,
+            "restart",
+        )?],
+        names => picks(&servers, names)?,
+    };
+    let mut now = Vec::new();
+    let mut failed = false;
+    let one = chosen.len() == 1;
+    for server in chosen {
+        let name = super::safe(&server.name);
+        // Read again: a player may have joined while an earlier one restarted.
+        let server = if yes {
+            server
+        } else {
+            match call::<GetServer>(client, &id(&server), &(), Empty).await {
+                Ok(server) => server,
+                Err(error) if one => return Err(error),
+                Err(error) => {
+                    ui.say(Mark::Warning, format!("Skipped {name}: {error:#}"));
+                    failed = true;
+                    continue;
+                }
+            }
         };
-        lines.push(format!("  {state}: {}", reach.title));
-        lines.extend(
-            reach.next_step.iter().map(|step| format!("  next: {step}")),
-        );
+        if server.power_state != ServerPower::Running {
+            ui.say(
+                Mark::Info,
+                format!(
+                    "{name} is not on. Start it with: copal start {}",
+                    argument(&name, &server.server_id)
+                ),
+            );
+            now.push(server);
+            continue;
+        }
+        if let Some(players) = server.players.as_deref()
+            && !players.is_empty()
+            && !yes
+        {
+            let question = format!(
+                "{} online on {name}. They will be dropped for a minute. Restart it?",
+                match players.len() {
+                    1 => "1 player is".to_owned(),
+                    count => format!("{count} players are"),
+                },
+            );
+            if !ui.confirm(&question, "--yes")? {
+                ui.say(Mark::Info, format!("{name} keeps running."));
+                now.push(server);
+                continue;
+            }
+        }
+        let spinner = ui.spinner(format!("Saving and restarting {name}"));
+        let began = std::time::Instant::now();
+        if let Err(error) = power(client, &server, PowerAction::Restart).await {
+            spinner.clear();
+            return Err(error.wrap_err(format!("{name} did not restart")));
+        }
+        let waited = wait_while(client, &server, |state| {
+            matches!(state, ServerPower::Starting | ServerPower::Stopping)
+        })
+        .await;
+        let server = match waited {
+            Ok(server) => server,
+            Err(error) => {
+                spinner.clear();
+                return Err(error);
+            }
+        };
+        if server.power_state == ServerPower::Running {
+            spinner
+                .done(format!("Restarted {name} in {}", took(began.elapsed())));
+        } else {
+            failed = true;
+            spinner.failed(format!(
+                "{name} did not come back. See why with: copal logs {} -p",
+                argument(&name, &server.server_id)
+            ));
+        }
+        now.push(server);
     }
-    lines.join("\n")
+    match now.as_slice() {
+        [server] if server.power_state == ServerPower::Running => {
+            ui.outro(join_at(server))
+        }
+        _ => ui.close(),
+    }
+    let done = if now.len() == 1 && names.len() <= 1 && !every {
+        Done::ok(&now[0])
+    } else {
+        Done::ok(&now)
+    };
+    Ok(if failed {
+        Done { exit: 1, ..done }
+    } else {
+        done
+    })
+}
+
+/// Pick one of `servers` from a list. Outside a terminal there is nobody to pick, so the
+/// answer names them.
+fn choose(
+    ui: &Ui,
+    question: &str,
+    servers: Vec<Server>,
+    command: &str,
+) -> Result<Server> {
+    let items: Vec<(usize, String, String)> = servers
+        .iter()
+        .enumerate()
+        .map(|(index, server)| {
+            // What tells two servers apart is on every row, not only the one in focus.
+            (
+                index,
+                format!(
+                    "{}  {}",
+                    super::safe(&server.name),
+                    ui::dim(format!(
+                        "{} · port {}{}",
+                        runs(server),
+                        server.net.game_port,
+                        server.players.as_deref().map_or_else(
+                            String::new,
+                            |players| {
+                                format!(" · {} online", players.len())
+                            }
+                        )
+                    ))
+                ),
+                String::new(),
+            )
+        })
+        .collect();
+    let names: Vec<String> = servers
+        .iter()
+        .map(|server| super::safe(&server.name))
+        .collect();
+    let how = match command {
+        "stop" | "restart" => format!(
+            "Name the server: copal {command} <server>, or all of them: copal {command} --all. On: {}",
+            names.join(", ")
+        ),
+        "start" => format!(
+            "Name the server: copal start <server>, or all of them: copal start --all. Off: {}",
+            names.join(", ")
+        ),
+        _ => format!(
+            "Name the server: copal {command} <server>. Servers: {}",
+            names.join(", ")
+        ),
+    };
+    let index = ui.select(question, &items, &how)?;
+    Ok(servers
+        .into_iter()
+        .nth(index)
+        .expect("an index from the list"))
 }
 
 fn id(server: &Server) -> ServerId {
@@ -429,66 +1155,61 @@ fn id(server: &Server) -> ServerId {
 }
 
 /// Every server.
-pub async fn list(client: &Client) -> Result<Vec<Server>> {
+pub async fn all(client: &Client) -> Result<Vec<Server>> {
     call::<ListServers>(client, &(), &(), Empty).await
 }
 
-/// One line per server.
-pub fn table(servers: &[Server]) -> String {
-    if servers.is_empty() {
-        return "No servers yet. Create one with: copal servers create <name> --version <version>".into();
+/// The servers `queries` name, each once, in the order named.
+fn picks(servers: &[Server], queries: &[String]) -> Result<Vec<Server>> {
+    let mut picked: Vec<Server> = Vec::new();
+    for query in queries {
+        let server = pick(servers, query)?;
+        if !picked
+            .iter()
+            .any(|other| other.server_id == server.server_id)
+        {
+            picked.push(server);
+        }
     }
-    servers
-        .iter()
-        .map(|server| {
-            format!(
-                "{}  {:<9} {:<10} port {:<5}  {}",
-                server.server_id,
-                state_name(server.power_state),
-                server.mc_version.as_deref().unwrap_or("-"),
-                server.net.game_port,
-                server.name,
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    Ok(picked)
 }
 
-/// The server `query` names: its id, the unique start of its id, or its name.
-pub async fn find(client: &Client, query: &str) -> Result<Server> {
-    pick(list(client).await?, query)
-}
-
-fn pick(servers: Vec<Server>, query: &str) -> Result<Server> {
+/// The server `query` names: its name, its id, or the unique start of its id.
+pub fn pick(servers: &[Server], query: &str) -> Result<Server> {
+    // An empty start of an id would name every server.
+    if query.trim().is_empty() {
+        bail!("the server name is empty. See copal list");
+    }
     let query_lower = query.to_lowercase();
     let mut matches: Vec<Server> = servers
-        .into_iter()
+        .iter()
         .filter(|server| {
             server.server_id.starts_with(&query_lower)
                 || server.name.to_lowercase() == query_lower
         })
+        .cloned()
         .collect();
     match matches.len() {
         1 => Ok(matches.remove(0)),
-        0 => bail!("there is no server {query}. See copal servers list"),
+        0 => bail!("there is no server named {query}. See copal list"),
         _ => bail!(
-            "{query} names more than one server; use more of its id. See copal servers list"
+            "{query} names more than one server. Use the start of its id from copal list instead"
         ),
     }
 }
 
-fn state_name(state: ServerPower) -> &'static str {
+pub fn state_name(state: ServerPower) -> &'static str {
     match state {
         ServerPower::Stopped => "stopped",
         ServerPower::Starting => "starting",
         ServerPower::Running => "running",
         ServerPower::Stopping => "stopping",
         ServerPower::Crashed => "crashed",
-        ServerPower::Killed => "killed",
+        ServerPower::Killed => "ended",
     }
 }
 
-fn is_up(state: ServerPower) -> bool {
+pub fn is_up(state: ServerPower) -> bool {
     matches!(
         state,
         ServerPower::Starting | ServerPower::Running | ServerPower::Stopping
@@ -513,114 +1234,74 @@ async fn power(
         .await
 }
 
-/// The server as it is now, with `what` said about it.
-async fn done(client: &Client, server: &Server, what: &str) -> Result<Output> {
-    let server = call::<GetServer>(client, &id(server), &(), Empty).await?;
-    Ok(Output::new(format!("{} {what}", server.name), &server))
-}
-
-/// Wait, with no time limit, until the server's Java has exited.
-async fn wait_offline(client: &Client, server: &Server) -> Result<Output> {
+/// Wait, with no time limit, while the server's state is `still`.
+async fn wait_while(
+    client: &Client,
+    server: &Server,
+    still: fn(ServerPower) -> bool,
+) -> Result<Server> {
     loop {
         let now = call::<GetServer>(client, &id(server), &(), Empty).await?;
-        if !is_up(now.power_state) {
-            return Ok(Output::new(
-                format!("{} is {}", now.name, state_name(now.power_state)),
-                &now,
-            ));
+        if !still(now.power_state) {
+            return Ok(now);
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
 
-/// Send one console command and wait for Core to say it passed it on.
-async fn send(client: &Client, server: &Server, command: &str) -> Result<()> {
-    let command = contracts::core::ConsoleCommand {
-        command: command.to_owned(),
+/// A server as the command line takes it: its name, quoted when it is more than one plain
+/// word, or its id when the name holds what a shell reads even inside quotes.
+pub fn argument(name: &str, id: &str) -> String {
+    // A name like `--all` would be read as a flag, quoted or not.
+    if name.is_empty() || name.starts_with('-') {
+        return id.to_owned();
+    }
+    if name
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+    {
+        return name.to_owned();
+    }
+    let unquotable = |c: char| {
+        matches!(c, '"' | '$' | '`' | '\\' | '!' | '%') || c.is_control()
     };
-    call::<SendCommand>(client, &id(server), &(), Json(command)).await
+    if name.chars().any(unquotable) {
+        id.to_owned()
+    } else {
+        format!("\"{name}\"")
+    }
 }
 
-/// An `/events` message, with only what the CLI shows.
-#[derive(Debug, Deserialize)]
-struct Event {
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(default)]
-    payload: Payload,
+/// Each server's name as the command line takes it: `Survival "My World"`.
+fn arguments(servers: &[Server]) -> String {
+    servers
+        .iter()
+        .map(|server| argument(&super::safe(&server.name), &server.server_id))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
-#[derive(Debug, Default, Deserialize)]
-struct Payload {
-    message: Option<String>,
-}
-
-/// `copal servers console attach`: print the console as it comes, and send each line typed.
-/// With `--json`, each event is printed as Core sent it. Console text is the server's and its
-/// mods', so it is escaped before it reaches the terminal (see `safe`). A line Core refuses
-/// says why on stderr.
-pub async fn attach(client: &Client, server: &str, json: bool) -> Result<()> {
-    let server = find(client, server).await?;
-    let mut console = client.console(&server.server_id).await?;
-    eprintln!(
-        "Attached to {}. Lines you type go to the server; Ctrl+C leaves it running.",
-        server.name
-    );
-    let (typed, mut lines) = tokio::sync::mpsc::channel::<String>(16);
-    // A thread of its own, so a pending read never holds the process open.
-    std::thread::spawn(move || {
-        for line in std::io::stdin().lines().map_while(Result::ok) {
-            if typed.blocking_send(line).is_err() {
-                return;
-            }
-        }
-    });
-    // One future for the whole session: a Ctrl+C that arrives while a line prints still counts.
-    let ctrl_c = tokio::signal::ctrl_c();
-    tokio::pin!(ctrl_c);
-    loop {
-        tokio::select! {
-            message = console.next() => match message {
-                Some(Ok(Message::Text(text))) => {
-                    let event = serde_json::from_str::<Event>(&text);
-                    if json {
-                        println!("{text}");
-                    } else if let Ok(Event { kind, payload: Payload { message: Some(line) } }) = &event
-                        && kind == "log"
-                    {
-                        println!("{}", super::safe(line));
-                    }
-                }
-                Some(Ok(Message::Close(_))) | None => {
-                    eprintln!("The console closed.");
-                    return Ok(());
-                }
-                Some(Ok(_)) => {}
-                Some(Err(error)) => return Err(error.into()),
-            },
-            Some(line) = lines.recv() => {
-                if !line.trim().is_empty()
-                    && let Err(error) = send(client, &server, &line).await
-                {
-                    eprintln!("Not sent: {error}");
-                }
-            }
-            _ = &mut ctrl_c => return Ok(()),
-        }
+/// How long something took, to the second: `12s`, `2m 5s`.
+fn took(elapsed: Duration) -> String {
+    let seconds = elapsed.as_secs_f64().round().max(1.0) as u64;
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        _ => format!("{}m {}s", seconds / 60, seconds % 60),
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    fn server(id: &str, name: &str) -> Server {
+    pub fn server(id: &str, name: &str) -> Server {
         serde_json::from_value(serde_json::json!({
             "server_id": id, "name": name, "owner_id": null, "status": "available",
             "loader": null, "loader_version": null, "mc_version": null, "upstream": null,
             "flows": {"intro": true}, "icon": null,
             "net": {"ip": null, "port": 25565, "outside": null, "game_port": 25565},
-            "power_state": "stopped", "linked_instance": null, "shared_instance_id": null,
+            "power_state": "stopped", "linked_instance": null, "uploaded_modpack": null,
+            "shared_instance_id": null,
             "reachability": null, "players": null, "memory_mb": 2048,
             "created_at": "1970-01-01T00:00:00Z", "update_channel": "release",
             "eula_accepted": false
@@ -636,9 +1317,49 @@ mod tests {
                 server("a1b2ffff-0000-4000-8000-000000000002", "Creative"),
             ]
         };
-        assert_eq!(pick(servers(), "a1b2c").unwrap().name, "Survival");
-        assert_eq!(pick(servers(), "creative").unwrap().name, "Creative");
-        assert!(pick(servers(), "a1b2").is_err(), "ambiguous");
-        assert!(pick(servers(), "nope").is_err());
+        assert_eq!(pick(&servers(), "a1b2c").unwrap().name, "Survival");
+        assert_eq!(pick(&servers(), "creative").unwrap().name, "Creative");
+        assert!(pick(&servers(), "a1b2").is_err(), "ambiguous");
+        assert!(pick(&servers(), "nope").is_err());
+        assert!(pick(&servers()[..1], "").is_err(), "empty");
+        assert!(pick(&servers()[..1], " ").is_err(), "blank");
+        // Named twice is one server, in the order named.
+        let names = ["creative", "survival", "a1b2c"].map(String::from);
+        let picked: Vec<String> = picks(&servers(), &names)
+            .unwrap()
+            .into_iter()
+            .map(|server| server.name)
+            .collect();
+        assert_eq!(picked, ["Creative", "Survival"]);
+    }
+
+    #[test]
+    fn the_plain_table_names_each_server_by_the_start_of_its_id() {
+        let mut running =
+            server("a1b2c3d4-0000-4000-8000-000000000001", "Survival");
+        running.power_state = ServerPower::Running;
+        running.mc_version = Some("1.21.1".into());
+        running.players = Some(vec!["Steve".into(), "Alex".into()]);
+        let servers = [
+            running,
+            server("ffff0000-0000-4000-8000-000000000002", "Mini"),
+        ];
+        assert_eq!(
+            table(&servers),
+            "Survival\trunning\t1.21.1\t25565\tSteve,Alex\ta1b2c3d4-0000-4000-8000-000000000001\n\
+             Mini\tstopped\tnot set up\t25565\t\tffff0000-0000-4000-8000-000000000002"
+        );
+    }
+
+    #[test]
+    fn a_hint_names_the_server_as_the_command_line_takes_it() {
+        assert_eq!(argument("Survival", "s1"), "Survival");
+        assert_eq!(argument("My World", "s1"), "\"My World\"");
+        assert_eq!(argument("My \"Creative\" World", "s1"), "s1");
+        assert_eq!(argument("$HOME", "s1"), "s1");
+        assert_eq!(argument("--all", "s1"), "s1");
+        assert_eq!(took(Duration::from_millis(200)), "1s");
+        assert_eq!(took(Duration::from_secs(12)), "12s");
+        assert_eq!(took(Duration::from_secs(125)), "2m 5s");
     }
 }

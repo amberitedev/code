@@ -294,7 +294,7 @@ export function useAccessAuditLog({ core, serverId, addNotification }: UseAccess
 		for (const page of pages) {
 			for (const entry of page.data) {
 				// The CLI is no user to filter by.
-				if (entry.actor.type === 'cli') continue
+				if (entry.actor.type !== 'user') continue
 
 				const id = entry.actor.user_id
 				const user = page.users[id]

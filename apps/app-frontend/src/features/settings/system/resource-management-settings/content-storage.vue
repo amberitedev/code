@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { contentStore, type StoreUsage } from '@amberite/contracts/engine'
+import { contentStore } from '@amberite/contracts/engine'
+import type { StoreUsage } from '@amberite/contracts/protocol'
 import { LoaderCircleIcon, TrashIcon } from '@modrinth/assets'
 import {
 	type BarSegment,

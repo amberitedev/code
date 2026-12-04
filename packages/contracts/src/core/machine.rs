@@ -138,12 +138,19 @@ pub struct Eula {
     pub accepted_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct LogsQuery {
-    /// At most 1000. 100 when left out.
+    /// The most lines, keeping the newest. At most 5000. 100 when left out.
     #[cfg_attr(feature = "export-ts", ts(optional))]
     pub lines: Option<usize>,
+    /// Lines at or after this time, from every daily log Core keeps. Without `from` or `to`,
+    /// the end of the newest log.
+    #[cfg_attr(feature = "export-ts", ts(optional))]
+    pub from: Option<DateTime<Utc>>,
+    /// Lines before this time.
+    #[cfg_attr(feature = "export-ts", ts(optional))]
+    pub to: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,15 +158,22 @@ pub struct LogsQuery {
 pub struct CoreLogs {
     /// Oldest first.
     pub lines: Vec<String>,
+    /// Older lines were left out to keep to `lines`.
+    pub more: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct Machine {
     /// This machine's memory. Null when the OS does not say.
     pub memory_mb: Option<u64>,
+    /// The memory in use on this machine now, by anything. Null until the Core has measured it.
+    pub memory_used_mb: Option<u64>,
     /// This machine's CPU threads.
     pub cpus: u32,
+    /// The CPU in use on this machine now, as a percent of all its threads. Null until the Core
+    /// has measured it, a few seconds after it starts.
+    pub cpu_percent: Option<f32>,
     /// The memory every server together may use.
     pub assigned_mb: i64,
     /// Set when the servers together may use more than the machine has.
@@ -203,6 +217,84 @@ pub struct ReachabilityCheck {
     pub text: String,
 }
 
+/// What the Core itself can tell `copal doctor`. The CLI adds what only an admin on the machine
+/// can see: the service and the firewall.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub struct Doctor {
+    /// The Core's port, which the firewall must let in: TCP and UDP.
+    pub port: u16,
+    /// Installed as a service. False for a Core someone runs by hand.
+    pub installed: bool,
+    pub checks: Vec<DoctorCheck>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub struct DoctorCheck {
+    /// One lowercase word that names the check, such as `pairing`.
+    pub name: String,
+    pub state: CheckState,
+    /// What was found, in one line.
+    pub summary: String,
+    /// The facts behind the summary.
+    pub details: Vec<CheckDetail>,
+    /// What to do about it, first step first. Empty when nothing is wrong.
+    pub fix: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum CheckState {
+    Ok,
+    /// Works, but not as well as it could.
+    Warn,
+    Fail,
+    /// Not run, or could not tell.
+    Skip,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub struct CheckDetail {
+    pub label: String,
+    pub value: String,
+}
+
+/// What takes up space on the Core's disk. Bytes throughout. Nothing is counted twice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub struct DiskUsage {
+    /// The size of the disk the data folder is on.
+    pub total: u64,
+    pub free: u64,
+    pub servers: Vec<ServerUsage>,
+    /// The mods, packs, game files and Java the servers link to, each file once.
+    pub content: crate::StoreUsage,
+    /// The shared files the store holds.
+    pub shared: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub struct ServerUsage {
+    pub id: String,
+    pub name: String,
+    /// The world folders: the level `server.properties` names, its Nether and its End.
+    pub world: u64,
+    /// The rest of the server's folder, without the content it links to.
+    pub other_files: u64,
+    /// Everything in the server's backup folder.
+    pub backups: u64,
+    pub backup_count: u32,
+    /// When the oldest backup was made. Null without backups.
+    pub oldest_backup: Option<DateTime<Utc>>,
+    /// Backups made more than 30 days ago, but never the newest: `storage clean` removes these.
+    pub old_backups: u64,
+    pub old_backup_ids: Vec<String>,
+}
+
 #[cfg(test)]
 pub(super) fn ts_types() -> Vec<String> {
     use ts_rs::TS;
@@ -224,5 +316,11 @@ pub(super) fn ts_types() -> Vec<String> {
         ReachabilityReport::decl(&cfg),
         Reach::decl(&cfg),
         ReachabilityCheck::decl(&cfg),
+        Doctor::decl(&cfg),
+        DoctorCheck::decl(&cfg),
+        CheckState::decl(&cfg),
+        CheckDetail::decl(&cfg),
+        DiskUsage::decl(&cfg),
+        ServerUsage::decl(&cfg),
     ]
 }
