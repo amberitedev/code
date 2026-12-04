@@ -170,15 +170,17 @@ pub fn key(colour: Rgb, name: &str, value: impl Display) -> String {
     )
 }
 
-/// A bar exactly as long as its legend, with the legend under it: the bar never says more
-/// than the line that explains it.
+/// A bar as long as its legend, up to the frame's width, with the legend under it: the bar
+/// never says more than the line that explains it.
 pub fn bar_with_legend(
     parts: &[Part],
     total: f64,
     items: &[String],
 ) -> [String; 2] {
     let (legend, width) = legend(items);
-    [bar(parts, total, width), legend]
+    // Never wider than the frame, so a long legend wraps but its bar does not.
+    let room = usize::from(console::Term::stderr().size().1).saturating_sub(4);
+    [bar(parts, total, width.min(room.max(20))), legend]
 }
 
 /// The last line of a screen: what to do next, in words, then the command to type, one step
