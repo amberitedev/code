@@ -1,6 +1,7 @@
 ---
 // The App's download button. Without JavaScript it leads to the full list on /app; with it, it
 // becomes the file for the visitor's system.
+import type { DownloadChoice } from '../lib/platform'
 import { megabytes, osNames, releases, REPOSITORY_URL } from '../lib/releases'
 
 interface Props {
@@ -9,7 +10,7 @@ interface Props {
 
 const { class: className = '' } = Astro.props
 const release = releases.app
-const files = release?.files.map(({ os, arch, kind, url, bytes }) => ({
+const files = release?.files.map(({ os, arch, kind, url, bytes }): DownloadChoice => ({
 	os,
 	arch,
 	url,
@@ -49,14 +50,13 @@ const systems = [...new Set(release?.files.map((file) => osNames[file.os]))].joi
 </style>
 
 <script>
-	import { detectArch, detectOs, pickFile } from '../lib/platform'
+	import { type DownloadChoice, detectArch, detectOs, pickFile } from '../lib/platform'
 
 	const os = detectOs()
 	if (os) {
 		const arch = await detectArch()
 		for (const button of document.querySelectorAll<HTMLAnchorElement>('[data-download]')) {
-			const files: { os: typeof os; arch: typeof arch; url: string; label: string; note: string }[] =
-				JSON.parse(button.dataset.download ?? '[]')
+			const files: DownloadChoice[] = JSON.parse(button.dataset.download ?? '[]')
 			const file = pickFile(files, os, arch)
 			if (!file) continue
 			button.href = file.url

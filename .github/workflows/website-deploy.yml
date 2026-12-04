@@ -1,8 +1,9 @@
 name: Website deploy
 
 # Publishes apps/website to Cloudflare. A push to main deploys both environments: `dev`, built
-# with sample releases, and `production`, built with the releases on GitHub. A Copal release
-# deploys again, because a page names the newest release when it is built.
+# with sample releases, and `production`, built with the releases on GitHub. A release deploys
+# again, because a page names the newest release when it is built. A release a workflow publishes
+# fires no `release` event, so Copal's is followed through `workflow_run`.
 #
 # CLOUDFLARE_API_TOKEN is a token that may edit Workers, and CLOUDFLARE_ACCOUNT_ID its account.
 
@@ -13,6 +14,8 @@ on:
       - apps/website/**
       - apps/core/scripts/install.sh
       - .github/workflows/website-deploy.yml
+  release:
+    types: [published]
   workflow_run:
     workflows: [Copal release]
     types: [completed]

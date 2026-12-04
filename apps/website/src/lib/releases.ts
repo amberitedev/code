@@ -62,6 +62,17 @@ interface GithubRelease {
 	assets: { name: string; browser_download_url: string; size: number }[]
 }
 
+function isRelease(value: unknown): value is GithubRelease {
+	return (
+		typeof value === 'object' &&
+		value !== null &&
+		'tag_name' in value &&
+		typeof value.tag_name === 'string' &&
+		'assets' in value &&
+		Array.isArray(value.assets)
+	)
+}
+
 function newest(product: Product, published: GithubRelease[]): Release | null {
 	const stable = published
 		.filter((release) => !release.draft)
@@ -93,7 +104,8 @@ async function fromGithub(): Promise<Releases> {
 	})
 	// A page that names the wrong release is worse than no deploy.
 	if (!response.ok) throw new Error(`GitHub answered ${response.status} for the release list`)
-	const published: GithubRelease[] = await response.json()
+	const body: unknown = await response.json()
+	const published = Array.isArray(body) ? body.filter(isRelease) : []
 	return { app: newest(products.app, published), core: newest(products.core, published) }
 }
 

@@ -21,12 +21,14 @@ export async function detectArch(): Promise<Arch> {
 	return hints?.architecture === 'arm' ? 'arm64' : 'x64'
 }
 
+/** What a download button knows about one file: `DownloadButton.astro` writes these as JSON. */
+export type DownloadChoice = Pick<ReleaseFile, 'os' | 'arch' | 'url'> & {
+	label: string
+	note: string
+}
+
 /** The file to hand this visitor: the first listed for their system, their architecture first. */
-export function pickFile<File extends Pick<ReleaseFile, 'os' | 'arch'>>(
-	files: File[],
-	os: Os,
-	arch: Arch,
-): File | undefined {
+export function pickFile(files: DownloadChoice[], os: Os, arch: Arch): DownloadChoice | undefined {
 	const forOs = files.filter((file) => file.os === os)
 	return forOs.find((file) => file.arch === arch) ?? forOs[0]
 }
