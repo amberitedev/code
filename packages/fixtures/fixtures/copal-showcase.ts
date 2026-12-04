@@ -147,9 +147,17 @@ await call(
 	{ id: hardcore.id },
 	{ action: 'Start', op: crypto.randomUUID() },
 )
+// A background writer logs the crash after the run ends: wait for its row, so the checkpoint
+// below dates it.
 await until(
 	'"Hardcore" crashes',
-	async () => (await call(machine, core.GetServer, { id: hardcore.id })).power_state === 'crashed',
+	async () => {
+		const { data } = await call(machine, core.ListEventLog, null, undefined, {
+			server_id: hardcore.id,
+			problems_only: true,
+		})
+		return data.some((entry) => entry.action.action === 'server_crashed')
+	},
 	{ timeoutMs: 5 * 60_000, everyMs: 500 },
 )
 await happened(1)

@@ -338,7 +338,8 @@ pub async fn logs(
     let folder: PathBuf =
         Paths::new(config::data_dir()).logs().components().collect();
     let count = count.unwrap_or(if since.is_some() { 1000 } else { 100 });
-    let from = since.map(|since| chrono::Utc::now() - since);
+    let asked_at = chrono::Utc::now();
+    let from = since.map(|since| asked_at - since);
     let query = LogsQuery {
         lines: Some(count),
         from,
@@ -366,10 +367,15 @@ pub async fn logs(
                     }
                     None => crate::api::logs::tail(folder.clone(), count),
                 };
-                if lines.is_empty() && !error.is::<Unreachable>() {
+                // Nothing in the range is an answer when the log itself can be read.
+                let readable = !lines.is_empty()
+                    || (from.is_some()
+                        && !crate::api::logs::tail(folder.clone(), 1)
+                            .is_empty());
+                if !readable && !error.is::<Unreachable>() {
                     return Err(error);
                 }
-                if lines.is_empty() {
+                if !readable {
                     ui.begin();
                     let mut stuck = super::client::why_unreachable();
                     // Where Core was set up there is a log, which only an admin may read: someone
@@ -380,7 +386,7 @@ pub async fn logs(
                     {
                         stuck.next = crate::daemon::install::as_admin(
                             "Read its log with",
-                            "copal logs",
+                            "copal logs --debug",
                         );
                     }
                     return Err(stuck.into());
@@ -438,10 +444,19 @@ pub async fn logs(
             crate::api::logs::tail(folder.clone(), FOLLOW_WINDOW)
         }
     };
-    // With `--last` and nothing that recent, where the log ends now.
+    // With `--last` and nothing that recent, where the log ended when it was asked, so a line
+    // written since is still shown.
     let mut seen = match whole {
         Some(whole) if !whole.is_empty() => whole,
-        _ => read().await,
+        _ => {
+            let mut now = read().await;
+            if let Some(after) = now.iter().position(|line| {
+                crate::api::logs::time(line).is_some_and(|at| at >= asked_at)
+            }) {
+                now.truncate(after);
+            }
+            now
+        }
     };
     let following = async {
         loop {

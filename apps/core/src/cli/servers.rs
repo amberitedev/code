@@ -803,18 +803,17 @@ pub async fn stop(
     let mut joined = Vec::new();
     for (index, server) in confirmed.iter().copied().enumerate() {
         let name = super::safe(&server.name);
-        // Nobody is thrown out that nobody was asked about.
-        let asked = server
-            .players
-            .as_deref()
-            .is_some_and(|players| !players.is_empty());
-        if !yes && !asked {
+        // Nobody is thrown out that nobody was asked about: anyone who joined since the
+        // question leaves the server running.
+        if !yes {
             let now =
                 call::<GetServer>(client, &id(server), &(), Empty).await?;
+            let asked = server.players.as_deref().unwrap_or_default();
             if now
                 .players
-                .as_ref()
-                .is_some_and(|players| !players.is_empty())
+                .iter()
+                .flatten()
+                .any(|player| !asked.contains(player))
             {
                 joined.push(now);
                 continue;
@@ -919,8 +918,9 @@ pub async fn stop(
             _ if every => ("keep", "them", "copal stop --all".to_owned()),
             _ => ("keep", "them", format!("copal stop {}", arguments(&joined))),
         };
+        let kill = if kill { " --kill" } else { "" };
         ui.outro(format!(
-            "{} {keeps} running: someone joined. Stop {them} anyway with: {again} --yes",
+            "{} {keeps} running: someone joined. Stop {them} anyway with: {again}{kill} --yes",
             names(&joined)
         ));
         return Ok(Done {
@@ -1252,7 +1252,8 @@ async fn wait_while(
 /// A server as the command line takes it: its name, quoted when it is more than one plain
 /// word, or its id when the name holds what a shell reads even inside quotes.
 pub fn argument(name: &str, id: &str) -> String {
-    if name.is_empty() {
+    // A name like `--all` would be read as a flag, quoted or not.
+    if name.is_empty() || name.starts_with('-') {
         return id.to_owned();
     }
     if name
@@ -1356,6 +1357,7 @@ pub mod tests {
         assert_eq!(argument("My World", "s1"), "\"My World\"");
         assert_eq!(argument("My \"Creative\" World", "s1"), "s1");
         assert_eq!(argument("$HOME", "s1"), "s1");
+        assert_eq!(argument("--all", "s1"), "s1");
         assert_eq!(took(Duration::from_millis(200)), "1s");
         assert_eq!(took(Duration::from_secs(12)), "12s");
         assert_eq!(took(Duration::from_secs(125)), "2m 5s");

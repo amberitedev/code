@@ -103,7 +103,7 @@ pub fn between(
 }
 
 /// The time a log line starts with, as `tracing` writes it.
-fn time(line: &str) -> Option<DateTime<Utc>> {
+pub fn time(line: &str) -> Option<DateTime<Utc>> {
     let stamp = line.split_once(' ')?.0;
     DateTime::parse_from_rfc3339(stamp)
         .ok()

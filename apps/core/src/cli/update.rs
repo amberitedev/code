@@ -194,12 +194,17 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
         return Ok(Done::failed(&status));
     }
     // A check reports only what is available; the overrides decide what an install takes.
-    let forced = !args.check && (args.retry || args.allow_downgrade);
-    let Some(latest) = status
-        .latest
-        .clone()
-        .filter(|_| status.update_available || forced)
-    else {
+    // `--retry` lifts only the failed-release check, so it offers a newer release, never an
+    // older one, which Core would refuse without `--allow-downgrade`.
+    let newer = |latest: &str| {
+        semver::Version::parse(latest).ok()
+            > semver::Version::parse(&status.version).ok()
+    };
+    let Some(latest) = status.latest.clone().filter(|latest| {
+        status.update_available
+            || (!args.check
+                && (args.allow_downgrade || (args.retry && newer(latest))))
+    }) else {
         // Running the newest release, or kept off it by a trial that went back.
         spinner.done(
             if status.latest.as_deref() == Some(status.version.as_str()) {

@@ -506,6 +506,15 @@ async fn browse(
         let (rows, width) = term.size();
         let width = usize::from(width).max(1);
         let height = usize::from(rows).saturating_sub(6).max(5);
+        // A line taller than the screen, such as a long error, is cut to fit, so a redraw never
+        // scrolls the terminal and leaves rows it cannot clear.
+        let body: Vec<String> = body
+            .iter()
+            .map(|line| {
+                console::truncate_str(line, height * width - 1, "…")
+                    .into_owned()
+            })
+            .collect();
         let end_at = body.len().saturating_sub(scroll);
         let first =
             end_at - draw::fitting(body[..end_at].iter().rev(), height, width);
