@@ -1,7 +1,7 @@
 //! What the commands draw with, so every screen looks like one program: a few greys for order,
 //! colour only where it means something, line meters for one figure against its whole, one
-//! shaded bar for the parts of a whole, as long as the legend of squares under it. Everything here is for
-//! a terminal: plain output never calls it, since it prints the figures as words.
+//! bar of squares for the parts of a whole, as long as the legend of squares under it. Everything
+//! here is for a terminal: plain output never calls it, since it prints the figures as words.
 
 use std::fmt::Display;
 
@@ -21,8 +21,6 @@ pub const LABEL: Rgb = Rgb(138, 138, 138);
 pub const HINT: Rgb = Rgb(96, 96, 96);
 /// A meter's empty track.
 pub const TRACK: Rgb = Rgb(48, 48, 48);
-/// A bar's free part, drawn as a pattern rather than a colour.
-pub const EMPTY: Rgb = Rgb(78, 78, 78);
 
 pub const OK: Rgb = Rgb(63, 185, 80);
 pub const WARN: Rgb = Rgb(227, 179, 65);
@@ -41,6 +39,15 @@ impl Rgb {
     pub fn dimmed(self, amount: f32) -> Self {
         let mix = |c: u8| (f32::from(c) * amount).round() as u8;
         Self(mix(self.0), mix(self.1), mix(self.2))
+    }
+
+    /// The tone for the `index`th part of one thing, alternating so neighbours in a bar differ.
+    pub fn nth(self, index: usize) -> Self {
+        if index.is_multiple_of(2) {
+            self
+        } else {
+            self.dimmed(0.6)
+        }
     }
 
     /// The nearest of the 256 colours: the grey ramp for greys, else the 6×6×6 cube.
@@ -118,40 +125,14 @@ pub fn meter(
     )
 }
 
-/// How a part of a bar is shaded. Bars are never a flat fill: the shade is what tells two parts
-/// of one colour apart, and the free space is the lightest shade, in grey.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fill {
-    Dense,
-    Light,
-    /// Space that could be had back, such as unused downloads: the free pattern, in colour.
-    Free,
-}
-
-impl Fill {
-    /// The shade for the `index`th part of one thing, alternating so neighbours differ.
-    pub fn nth(index: usize) -> Self {
-        [Self::Dense, Self::Light][index % 2]
-    }
-
-    pub fn glyph(self) -> String {
-        match self {
-            Self::Dense => glyph("▓", "#"),
-            Self::Light => glyph("▒", "+"),
-            Self::Free => glyph("░", "."),
-        }
-    }
-}
-
 /// One part of a bar.
 #[derive(Debug, Clone, Copy)]
 pub struct Part {
     pub size: f64,
     pub colour: Rgb,
-    pub fill: Fill,
 }
 
-/// One bar `width` cells long for parts of `total`, the space nothing uses patterned. Every
+/// One bar of squares `width` cells long for parts of `total`, the space nothing uses grey. Every
 /// part that is not nothing gets a cell; the widest gives them back, so the bar keeps its width.
 pub fn bar(parts: &[Part], total: f64, width: usize) -> String {
     let mut cells: Vec<usize> = parts
@@ -173,9 +154,9 @@ pub fn bar(parts: &[Part], total: f64, width: usize) -> String {
     let free = width - cells.iter().sum::<usize>();
     let mut out = String::new();
     for (part, count) in parts.iter().zip(cells) {
-        out.push_str(&ink(part.fill.glyph().repeat(count), part.colour));
+        out.push_str(&ink(glyph("■", "#").repeat(count), part.colour));
     }
-    out.push_str(&ink(glyph("░", ".").repeat(free), EMPTY));
+    out.push_str(&ink(glyph("■", ".").repeat(free), TRACK));
     out
 }
 
@@ -184,16 +165,6 @@ pub fn key(colour: Rgb, name: &str, value: impl Display) -> String {
     format!(
         "{} {} {}",
         ink(glyph("■", "#"), colour),
-        ink(name, LABEL),
-        strong(value, VALUE)
-    )
-}
-
-/// A legend item for one shade of a part: the shade itself, its name and its figure.
-pub fn shade_key(part: Part, name: &str, value: impl Display) -> String {
-    format!(
-        "{} {} {}",
-        ink(part.fill.glyph(), part.colour),
         ink(name, LABEL),
         strong(value, VALUE)
     )
@@ -403,26 +374,21 @@ mod tests {
             Part {
                 size: 9.0,
                 colour: BACKUP,
-                fill: Fill::Dense,
             },
             Part {
                 size: 0.01,
                 colour: WORLD,
-                fill: Fill::Light,
             },
             Part {
                 size: 0.0,
                 colour: GAME,
-                fill: Fill::Light,
             },
         ];
         let drawn = plain(&bar(&parts, 9.01, 20));
         assert_eq!(drawn.chars().count(), 20);
-        assert!(drawn.contains('▒') || drawn.contains('+'));
         let full = [Part {
             size: 5.0,
             colour: BACKUP,
-            fill: Fill::Dense,
         }; 4];
         assert_eq!(plain(&bar(&full, 20.0, 3)).chars().count(), 3);
     }

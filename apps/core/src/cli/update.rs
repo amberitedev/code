@@ -193,7 +193,8 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
         ui.outro("It tries again by itself. More in: copal logs");
         return Ok(Done::failed(&status));
     }
-    let forced = args.retry || args.allow_downgrade;
+    // A check reports only what is available; the overrides decide what an install takes.
+    let forced = !args.check && (args.retry || args.allow_downgrade);
     let Some(latest) = status
         .latest
         .clone()

@@ -373,11 +373,20 @@ async fn java(state: &CoreState) -> Result<DoctorCheck, ApiError> {
             vec!["Choose another Java for those servers in Amberite.".into()],
         ));
     }
-    let mut installed: Vec<_> = engine::jre::get_java_versions(&state.engine)
-        .await
-        .map_err(|error| internal(format!("{error:#}")))?
-        .into_iter()
-        .collect();
+    // The Java check's own result, so the rest of the report still shows.
+    let installed = match engine::jre::get_java_versions(&state.engine).await {
+        Ok(installed) => installed,
+        Err(error) => {
+            return Ok(check(
+                "java",
+                CheckState::Skip,
+                format!("could not list the Java versions: {error:#}"),
+                vec![],
+                vec![],
+            ));
+        }
+    };
+    let mut installed: Vec<_> = installed.into_iter().collect();
     installed.sort_by_key(|(major, _)| *major);
     Ok(java_installed(
         installed

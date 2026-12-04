@@ -18,7 +18,7 @@ use crate::api::disk::OLD_BACKUP_DAYS;
 use super::{
     Client, Done, SharingAction, StorageView,
     call::call,
-    draw::{self, Fill, Part, Rgb},
+    draw::{self, Part, Rgb},
     ui::{self, Mark, Ui},
 };
 
@@ -66,8 +66,8 @@ async fn measure(ui: &Ui, client: &Client) -> Result<DiskUsage> {
 struct Kind {
     name: &'static str,
     colour: Rgb,
-    /// Each part's name, size and shade, in the order they are drawn.
-    parts: Vec<(String, u64, Fill)>,
+    /// Each part's name, size and colour, in the order they are drawn.
+    parts: Vec<(String, u64, Rgb)>,
 }
 
 impl Kind {
@@ -77,28 +77,32 @@ impl Kind {
 }
 
 /// The content store's parts: shared by servers, used by one, and used by none.
-fn content_parts(content: &StoreUsage) -> Vec<(String, u64, Fill)> {
+fn content_parts(content: &StoreUsage) -> Vec<(String, u64, Rgb)> {
     let one = content
         .unique_bytes
         .saturating_sub(content.shared_bytes)
         .saturating_sub(content.unused_cache_bytes);
     vec![
-        ("shared".into(), content.shared_bytes, Fill::Dense),
-        ("one server".into(), one, Fill::Light),
-        ("unused".into(), content.unused_cache_bytes, Fill::Free),
+        ("shared".into(), content.shared_bytes, draw::CONTENT),
+        ("one server".into(), one, draw::CONTENT.nth(1)),
+        (
+            "unused".into(),
+            content.unused_cache_bytes,
+            draw::CONTENT.dimmed(0.35),
+        ),
     ]
 }
 
 /// What Core keeps, by kind, always in this order so the colours stay put.
 fn kinds(usage: &DiskUsage) -> Vec<Kind> {
-    let per_server = |bytes: fn(&ServerUsage) -> u64| {
+    let per_server = |bytes: fn(&ServerUsage) -> u64, colour: Rgb| {
         usage
             .servers
             .iter()
             .filter(|server| bytes(server) > 0)
             .enumerate()
             .map(|(index, server)| {
-                (super::safe(&server.name), bytes(server), Fill::nth(index))
+                (one_line(&server.name), bytes(server), colour.nth(index))
             })
             .collect()
     };
@@ -106,12 +110,12 @@ fn kinds(usage: &DiskUsage) -> Vec<Kind> {
         Kind {
             name: "Worlds",
             colour: draw::WORLD,
-            parts: per_server(|server| server.world),
+            parts: per_server(|server| server.world, draw::WORLD),
         },
         Kind {
             name: "Backups",
             colour: draw::BACKUP,
-            parts: per_server(|server| server.backups),
+            parts: per_server(|server| server.backups, draw::BACKUP),
         },
         Kind {
             name: "Content",
@@ -121,12 +125,12 @@ fn kinds(usage: &DiskUsage) -> Vec<Kind> {
         Kind {
             name: "Sharing",
             colour: draw::SHARING,
-            parts: vec![("stored".into(), usage.shared, Fill::Dense)],
+            parts: vec![("stored".into(), usage.shared, draw::SHARING)],
         },
         Kind {
             name: "Server files",
             colour: draw::GAME,
-            parts: per_server(|server| server.other_files),
+            parts: per_server(|server| server.other_files, draw::GAME),
         },
     ]
 }
@@ -187,7 +191,7 @@ fn freeable(usage: &DiskUsage) -> Vec<Freeable> {
                 .filter(|server| !server.old_backup_ids.is_empty())
                 .map(|server| Freeable::OldBackups {
                     id: server.id.clone(),
-                    name: super::safe(&server.name),
+                    name: one_line(&server.name),
                     bytes: server.old_backups,
                     backups: server.old_backup_ids.clone(),
                 }),
@@ -200,17 +204,16 @@ fn kinds_bar(kinds: &[Kind], total: u64) -> [String; 2] {
     let mut parts = Vec::new();
     let mut legend = Vec::new();
     for kind in kinds.iter().filter(|kind| kind.bytes() > 0) {
-        parts.extend(kind.parts.iter().map(|(_, bytes, fill)| Part {
+        parts.extend(kind.parts.iter().map(|(_, bytes, colour)| Part {
             size: *bytes as f64,
-            colour: kind.colour,
-            fill: *fill,
+            colour: *colour,
         }));
         legend.push(draw::key(kind.colour, kind.name, size(kind.bytes())));
     }
     draw::bar_with_legend(&parts, total as f64, &legend)
 }
 
-/// A line per kind, each part keyed by its shade in the bar.
+/// A line per kind, each part keyed by its colour in the bar.
 fn kind_rows(kinds: &[Kind]) -> Vec<String> {
     let rows: Vec<Vec<String>> = kinds
         .iter()
@@ -220,13 +223,8 @@ fn kind_rows(kinds: &[Kind]) -> Vec<String> {
                 .parts
                 .iter()
                 .filter(|(_, bytes, _)| *bytes > 0)
-                .map(|(name, bytes, fill)| {
-                    let part = Part {
-                        size: 0.0,
-                        colour: kind.colour,
-                        fill: *fill,
-                    };
-                    draw::shade_key(part, name, size(*bytes))
+                .map(|(name, bytes, colour)| {
+                    draw::key(*colour, name, size(*bytes))
                 })
                 .collect::<Vec<_>>()
                 .join("   ");
@@ -319,7 +317,7 @@ async fn servers(ui: &Ui, client: &Client) -> Result<Done> {
                 .map(|server| {
                     format!(
                         "{}\t{}\t{}\t{}",
-                        super::safe(&server.name).replace(['\t', '\n'], " "),
+                        one_line(&server.name),
                         server.world,
                         server.backups,
                         server.backup_count
@@ -552,12 +550,10 @@ fn draw_servers(out: &impl Out, usage: &DiskUsage) {
     let mut parts = Vec::new();
     let mut legend = Vec::new();
     for (index, server) in servers.iter().enumerate() {
-        let colour = SERIES[index % SERIES.len()];
-        let fill = Fill::nth(index / SERIES.len());
+        let colour = SERIES[index % SERIES.len()].nth(index / SERIES.len());
         parts.push(Part {
             size: server_total(server) as f64,
             colour,
-            fill,
         });
         legend.push(draw::key(
             colour,
@@ -644,22 +640,14 @@ fn draw_content(out: &impl Out, usage: &DiskUsage) {
     let legend: Vec<String> = kind
         .parts
         .iter()
-        .map(|(name, bytes, fill)| {
-            let part = Part {
-                size: 0.0,
-                colour: kind.colour,
-                fill: *fill,
-            };
-            draw::shade_key(part, name, size(*bytes))
-        })
+        .map(|(name, bytes, colour)| draw::key(*colour, name, size(*bytes)))
         .collect();
     let parts: Vec<Part> = kind
         .parts
         .iter()
-        .map(|(_, bytes, fill)| Part {
+        .map(|(_, bytes, colour)| Part {
             size: *bytes as f64,
-            colour: kind.colour,
-            fill: *fill,
+            colour: *colour,
         })
         .collect();
     let mut block = vec![format!(
@@ -984,9 +972,14 @@ fn split_meter(parts: &[(u64, Rgb)], most: u64) -> String {
 /// The most of a server's name a row shows.
 const NAME: usize = 24;
 
+/// A server's name made safe and kept to one row, so a tab or newline in it splits nothing.
+fn one_line(name: &str) -> String {
+    super::safe(name).replace(['\t', '\n'], " ")
+}
+
 /// A server's name, made safe and cut to fit its column.
 fn fit(name: &str) -> String {
-    let name = super::safe(name);
+    let name = one_line(name);
     if name.chars().count() <= NAME {
         return name;
     }

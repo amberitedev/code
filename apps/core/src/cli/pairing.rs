@@ -62,16 +62,28 @@ pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
         let approved =
             approved_or_replaced(client, shown.clone(), status.expires_at);
         tokio::pin!(approved);
+        // The browser opens on its own task, since an opener may not return until it closes.
+        let mut opening: Option<(String, tokio::task::JoinHandle<bool>)> = None;
         let waited = loop {
             tokio::select! {
                 waited = &mut approved => break Some(waited),
-                Some(()) = enter.recv() => {
-                    let Some(code) = &shown else { continue };
-                    let link = link(code);
-                    if !open(&link).await {
+                opened = async { (&mut opening.as_mut()?.1).await.ok() }, if opening.is_some() => {
+                    let (link, _) = opening.take().expect("polled only while opening");
+                    if opened != Some(true) {
                         spinner.clear();
                         ui.say(Mark::Info, format!("Open {link} on the computer with Amberite"));
                         spinner = ui.spinner(WAITING);
+                    }
+                }
+                Some(()) = enter.recv() => {
+                    let Some(code) = &shown else { continue };
+                    if opening.is_none() {
+                        let link = link(code);
+                        let task = tokio::spawn({
+                            let link = link.clone();
+                            async move { open(&link).await }
+                        });
+                        opening = Some((link, task));
                     }
                 }
                 _ = tokio::signal::ctrl_c() => break None,

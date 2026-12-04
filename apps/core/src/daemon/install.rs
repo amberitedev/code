@@ -616,11 +616,9 @@ pub fn elevates(ui: &Ui) -> bool {
 pub fn run_as_admin(ui: &Ui, args: &[String]) -> Result<(u8, String)> {
     #[cfg(windows)]
     {
-        let output = tempfile::Builder::new()
-            .prefix("copal-")
-            .suffix(".txt")
-            .tempfile()?
-            .into_temp_path();
+        // The elevated child creates the file itself: see `redirect_output`.
+        let folder = tempfile::Builder::new().prefix("copal-").tempdir()?;
+        let output = folder.path().join("output.txt");
         let mut line =
             vec!["--elevated-output".to_owned(), output.display().to_string()];
         line.extend(args.iter().cloned());

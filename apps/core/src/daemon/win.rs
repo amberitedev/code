@@ -598,11 +598,13 @@ pub fn command_line(args: &[String]) -> String {
         .join(" ")
 }
 
-/// Send everything this process prints, out and err, to a new file at `path`.
+/// Send everything this process prints, out and err, to a new file at `path`. The path comes
+/// from whoever started the command, who may not be the admin who elevated it, so the file must
+/// not exist yet: an existing file or a link there is refused, never written over.
 pub fn redirect_output(path: &Path) -> io::Result<()> {
     use std::os::windows::io::IntoRawHandle;
 
-    let file = std::fs::File::create(path)?;
+    let file = std::fs::File::create_new(path)?;
     let handle = file.into_raw_handle();
     // SAFETY: the handle stays open for the life of the process.
     check(unsafe { SetStdHandle(STD_OUTPUT_HANDLE, handle) })?;

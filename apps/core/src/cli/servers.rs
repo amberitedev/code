@@ -205,7 +205,7 @@ fn gb(mb: u64) -> String {
 
 /// What went wrong with a server in the problems group, and what to do about it.
 fn problem(server: &Server) -> String {
-    let name = argument(&super::safe(&server.name));
+    let name = argument(&super::safe(&server.name), &server.server_id);
     format!(
         "{}  {}",
         draw::ink("Crashed", draw::BAD),
@@ -219,7 +219,7 @@ pub fn next_step(servers: &[Server]) -> String {
         .iter()
         .find(|server| group(server) == Group::Problems)
     {
-        let name = argument(&super::safe(&server.name));
+        let name = argument(&super::safe(&server.name), &server.server_id);
         return draw::hint(
             "See why it crashed with",
             &format!("copal logs {name} -p"),
@@ -468,15 +468,24 @@ async fn start_one(
         }
         ServerPower::Crashed => {
             spinner.failed(format!("{name} crashed while starting"));
-            format!("See why with: copal logs {} -p", argument(&name))
+            format!(
+                "See why with: copal logs {} -p",
+                argument(&name, &now.server_id)
+            )
         }
         ServerPower::Killed => {
             spinner.failed(format!("{name} was ended before it was ready"));
-            format!("Start it again with: copal start {}", argument(&name))
+            format!(
+                "Start it again with: copal start {}",
+                argument(&name, &now.server_id)
+            )
         }
         _ => {
             spinner.failed(format!("{name} stopped before it was ready"));
-            format!("See why with: copal logs {} -p", argument(&name))
+            format!(
+                "See why with: copal logs {} -p",
+                argument(&name, &now.server_id)
+            )
         }
     };
     Ok(ended(now, next, false))
@@ -653,7 +662,7 @@ pub async fn address(
     } else {
         format!(
             " {name} is off. Start it with: copal start {}",
-            argument(&name)
+            argument(&name, &server.server_id)
         )
     };
     ui.outro(format!("{copy}{offline}"));
@@ -832,7 +841,10 @@ pub async fn stop(
                 waited = &mut offline => break Some(waited),
                 () = &mut slow, if !hinted => {
                     hinted = true;
-                    let command = format!("copal stop {} --kill", argument(&name));
+                    let command = format!(
+                        "copal stop {} --kill",
+                        argument(&name, &server.server_id)
+                    );
                     let hint = |command: String| {
                         format!("Still stopping {name}. To end it now: {command}")
                     };
@@ -899,7 +911,10 @@ pub async fn stop(
             [server] => (
                 "keeps",
                 "it",
-                format!("copal stop {}", argument(&super::safe(&server.name))),
+                format!(
+                    "copal stop {}",
+                    argument(&super::safe(&server.name), &server.server_id)
+                ),
             ),
             _ if every => ("keep", "them", "copal stop --all".to_owned()),
             _ => ("keep", "them", format!("copal stop {}", arguments(&joined))),
@@ -1004,7 +1019,7 @@ pub async fn restart(
                 Mark::Info,
                 format!(
                     "{name} is not on. Start it with: copal start {}",
-                    argument(&name)
+                    argument(&name, &server.server_id)
                 ),
             );
             now.push(server);
@@ -1051,7 +1066,7 @@ pub async fn restart(
             failed = true;
             spinner.failed(format!(
                 "{name} did not come back. See why with: copal logs {} -p",
-                argument(&name)
+                argument(&name, &server.server_id)
             ));
         }
         now.push(server);
@@ -1234,14 +1249,23 @@ async fn wait_while(
     }
 }
 
-/// `name` as the command line takes it: quoted when it is more than one plain word.
-pub fn argument(name: &str) -> String {
-    if !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+/// A server as the command line takes it: its name, quoted when it is more than one plain
+/// word, or its id when the name holds what a shell reads even inside quotes.
+pub fn argument(name: &str, id: &str) -> String {
+    if name.is_empty() {
+        return id.to_owned();
+    }
+    if name
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
     {
-        name.to_owned()
+        return name.to_owned();
+    }
+    let unquotable = |c: char| {
+        matches!(c, '"' | '$' | '`' | '\\' | '!' | '%') || c.is_control()
+    };
+    if name.chars().any(unquotable) {
+        id.to_owned()
     } else {
         format!("\"{name}\"")
     }
@@ -1251,7 +1275,7 @@ pub fn argument(name: &str) -> String {
 fn arguments(servers: &[Server]) -> String {
     servers
         .iter()
-        .map(|server| argument(&super::safe(&server.name)))
+        .map(|server| argument(&super::safe(&server.name), &server.server_id))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -1328,8 +1352,10 @@ pub mod tests {
 
     #[test]
     fn a_hint_names_the_server_as_the_command_line_takes_it() {
-        assert_eq!(argument("Survival"), "Survival");
-        assert_eq!(argument("My World"), "\"My World\"");
+        assert_eq!(argument("Survival", "s1"), "Survival");
+        assert_eq!(argument("My World", "s1"), "\"My World\"");
+        assert_eq!(argument("My \"Creative\" World", "s1"), "s1");
+        assert_eq!(argument("$HOME", "s1"), "s1");
         assert_eq!(took(Duration::from_millis(200)), "1s");
         assert_eq!(took(Duration::from_secs(12)), "12s");
         assert_eq!(took(Duration::from_secs(125)), "2m 5s");

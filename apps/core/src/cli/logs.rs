@@ -320,7 +320,10 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
         ActionUser::CrashRestart => " after it crashed",
         ActionUser::Core => "",
     };
-    let argument = super::servers::argument(&name);
+    let argument = super::servers::argument(
+        &name,
+        entry.server_id.as_deref().unwrap_or_default(),
+    );
     let mut help = Vec::new();
     let text = match &entry.action {
         Action::SignedIn { device_name, .. } => {
