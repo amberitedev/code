@@ -234,6 +234,9 @@ pub fn loader(name: &str) -> String {
 /// copy ignore it. True only where it is known to have copied. For a terminal only.
 pub fn copy(text: &str) -> bool {
     use base64::Engine;
+    if std::env::var("TERM").is_ok_and(|term| term == "dumb") {
+        return false;
+    }
     let encoded = base64::engine::general_purpose::STANDARD.encode(text);
     eprint!("\x1b]52;c;{encoded}\x07");
     copies()

@@ -136,7 +136,11 @@ pub fn setup(
     require_admin("copal setup")?;
     let config = Config::load()?;
     let paths = Paths::new(&config.data_dir);
-    let record = InstallRecord::load(&paths)?;
+    // A record that cannot be read is one setup was stopped while writing: write it again.
+    let record = InstallRecord::load(&paths).unwrap_or_else(|error| {
+        ui.say(Mark::Warning, format!("{error:#}. Setting it up again."));
+        None
+    });
     // The owner is chosen once, by the first setup.
     let asked = owner.map(accounts::id_of).transpose()?;
     let kept = record.map(|record| record.owner);
@@ -146,7 +150,7 @@ pub fn setup(
         if not_applied {
             ui.say(
                 Mark::Warning,
-                "--owner was not applied: the owner is chosen when Amberite Core is first set up.",
+                "The owner stays the account that first set up Amberite Core. Setting up again does not change it.",
             );
         }
     };
