@@ -1174,21 +1174,30 @@ fn picks(servers: &[Server], queries: &[String]) -> Result<Vec<Server>> {
     Ok(picked)
 }
 
-/// The server `query` names: its name, its id, or the unique start of its id.
+/// The server `query` names: its id or name, else the unique start of its id. A whole name wins
+/// over the start of another server's id, so a server named `mc` stays reachable.
 pub fn pick(servers: &[Server], query: &str) -> Result<Server> {
     // An empty start of an id would name every server.
     if query.trim().is_empty() {
         bail!("the server name is empty. See copal list");
     }
     let query_lower = query.to_lowercase();
-    let mut matches: Vec<Server> = servers
+    let exact: Vec<&Server> = servers
         .iter()
         .filter(|server| {
-            server.server_id.starts_with(&query_lower)
+            server.server_id == query_lower
                 || server.name.to_lowercase() == query_lower
         })
-        .cloned()
         .collect();
+    let mut matches: Vec<Server> = if exact.is_empty() {
+        servers
+            .iter()
+            .filter(|server| server.server_id.starts_with(&query_lower))
+            .cloned()
+            .collect()
+    } else {
+        exact.into_iter().cloned().collect()
+    };
     match matches.len() {
         1 => Ok(matches.remove(0)),
         0 => bail!("there is no server named {query}. See copal list"),
@@ -1313,13 +1322,21 @@ pub mod tests {
     fn a_server_is_named_by_id_start_or_name() {
         let servers = || {
             vec![
-                server("a1b2c3d4-0000-4000-8000-000000000001", "Survival"),
-                server("a1b2ffff-0000-4000-8000-000000000002", "Creative"),
+                server("a1b2c3d4", "Survival"),
+                server("a1b2ffff", "Creative"),
+                server("mcq4n7xz", "Lobby"),
+                server("k7m2p9qx", "mc"),
             ]
         };
         assert_eq!(pick(&servers(), "a1b2c").unwrap().name, "Survival");
         assert_eq!(pick(&servers(), "creative").unwrap().name, "Creative");
         assert!(pick(&servers(), "a1b2").is_err(), "ambiguous");
+        assert_eq!(
+            pick(&servers(), "mc").unwrap().name,
+            "mc",
+            "a name beats an id start"
+        );
+        assert_eq!(pick(&servers(), "mcq").unwrap().name, "Lobby");
         assert!(pick(&servers(), "nope").is_err());
         assert!(pick(&servers()[..1], "").is_err(), "empty");
         assert!(pick(&servers()[..1], " ").is_err(), "blank");

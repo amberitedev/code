@@ -2304,7 +2304,6 @@ dependencies = [
  "tokio",
  "tower",
  "ts-rs",
- "uuid 1.28.0",
 ]
 
 [[package]]

@@ -90,12 +90,14 @@ async fn a_backup_holds_the_world_and_settings_and_restores_them() {
     // Unix seconds, as Kyros sends them.
     let (started, finished) = loop {
         if let CoreEvent::BackupProgress {
+            id: progress,
             state: BackupState::Done,
             start_time: Some(started),
             finish_time: Some(finished),
             ..
         } = events.recv().await.unwrap()
         {
+            assert_eq!(progress, id);
             break (started, finished);
         }
     };

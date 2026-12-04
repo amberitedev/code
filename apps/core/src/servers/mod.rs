@@ -975,7 +975,7 @@ impl Servers {
         &self,
         name: &str,
     ) -> Result<server_rows::ServerRow, ServerError> {
-        let id = uuid::Uuid::new_v4().to_string();
+        let id = crate::util::new_id();
         // The engine makes the folder; Core then gives it the server account's rights.
         platform::create(&self.engine, &id, name)
             .await

@@ -277,9 +277,8 @@ pub async fn page(
     let offset = query.offset.unwrap_or(0);
     let mut sql: QueryBuilder<Sqlite> = QueryBuilder::new(SELECT);
     sql.push(" AND a.actor IN ('user', 'cli')");
-    if let Some(server) = query.server_id {
-        sql.push(" AND a.server_id = ")
-            .push_bind(server.to_string());
+    if let Some(server) = &query.server_id {
+        sql.push(" AND a.server_id = ").push_bind(server.clone());
     }
     if let Some(min) = query.min_datetime {
         sql.push(" AND a.at >= ").push_bind(min.timestamp());
@@ -336,9 +335,8 @@ pub async fn events(
     if let Some(to) = query.to {
         sql.push(" AND a.at < ").push_bind(to.timestamp());
     }
-    if let Some(server) = query.server_id {
-        sql.push(" AND a.server_id = ")
-            .push_bind(server.to_string());
+    if let Some(server) = &query.server_id {
+        sql.push(" AND a.server_id = ").push_bind(server.clone());
     }
     if query.problems_only == Some(true) {
         sql.push(" AND a.level = 'problem'");
@@ -477,8 +475,8 @@ mod tests {
     #[tokio::test]
     async fn entries_page_newest_first_with_their_details() {
         let db = db::memory().await;
-        let server = uuid::Uuid::new_v4();
-        console_commands(&db, &server.to_string(), ActionUser::Cli).await;
+        let server = crate::util::new_id();
+        console_commands(&db, &server, ActionUser::Cli).await;
         let mut conn = db.acquire().await.unwrap();
         record(
             &mut conn,
@@ -493,7 +491,7 @@ mod tests {
         drop(conn);
 
         let query = |offset| ActivityQuery {
-            server_id: Some(server),
+            server_id: Some(server.clone()),
             limit: Some(2),
             offset,
             ..Default::default()
@@ -527,7 +525,7 @@ mod tests {
     #[tokio::test]
     async fn the_core_filters_by_action_user_time_and_order() {
         let db = db::memory().await;
-        let server = uuid::Uuid::new_v4().to_string();
+        let server = crate::util::new_id();
         console_commands(
             &db,
             &server,
@@ -626,7 +624,7 @@ mod tests {
     #[tokio::test]
     async fn the_activity_log_lists_only_what_people_did() {
         let db = db::memory().await;
-        let server = uuid::Uuid::new_v4().to_string();
+        let server = crate::util::new_id();
         let mut conn = db.acquire().await.unwrap();
         record(
             &mut conn,
@@ -663,7 +661,7 @@ mod tests {
     async fn noted_events_are_written_in_order_without_waiting() {
         let db = db::memory().await;
         let recorder = Recorder::new(db.clone());
-        let server = uuid::Uuid::new_v4().to_string();
+        let server = crate::util::new_id();
         for n in 0..500 {
             recorder.note(
                 ActionUser::Core,
@@ -705,8 +703,8 @@ mod tests {
     #[tokio::test]
     async fn the_event_log_reads_a_range_by_time_in_pages() {
         let db = db::memory().await;
-        let server = uuid::Uuid::new_v4();
-        let id = server.to_string();
+        let server = crate::util::new_id();
+        let id = server.clone();
         // Written out of time order, as a crash found when Core starts is.
         for (seconds, name) in [(300, "c"), (100, "a"), (200, "b"), (200, "b2")]
         {
@@ -733,7 +731,7 @@ mod tests {
         let query = |order, cursor| EventLogQuery {
             from: Some(at(100)),
             to: Some(at(400)),
-            server_id: Some(server),
+            server_id: Some(server.clone()),
             limit: Some(2),
             order,
             cursor,
@@ -762,7 +760,7 @@ mod tests {
             &db,
             &EventLogQuery {
                 after: Some(a),
-                server_id: Some(server),
+                server_id: Some(server.clone()),
                 ..Default::default()
             },
         )

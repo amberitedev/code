@@ -10,3 +10,31 @@ pub fn if_present(removed: io::Result<()>) -> io::Result<()> {
         removed => removed,
     }
 }
+
+/// A new id for a server or a backup: 8 lowercase Crockford base32 characters, short enough to
+/// type, and short in `sockets/<id>.sock`, which must fit the Unix socket path limit.
+pub fn new_id() -> String {
+    const ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+    let mut bits = uuid::Uuid::new_v4().as_u128();
+    (0..8)
+        .map(|_| {
+            let c = ALPHABET[(bits & 31) as usize] as char;
+            bits >>= 5;
+            c
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn new_ids_are_8_unambiguous_characters() {
+        let id = super::new_id();
+        assert_eq!(id.len(), 8);
+        assert!(
+            id.bytes()
+                .all(|b| b"0123456789abcdefghjkmnpqrstvwxyz".contains(&b))
+        );
+        assert_ne!(id, super::new_id());
+    }
+}

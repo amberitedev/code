@@ -256,7 +256,7 @@ impl Backups {
             }
         }
         let backup = records::Backup {
-            id: Uuid::new_v4().to_string(),
+            id: crate::util::new_id(),
             server_id: server_id.to_owned(),
             name: name.to_owned(),
             kind,
@@ -449,18 +449,16 @@ impl Backups {
             let _ = std::fs::remove_file(
                 self.file(&operation.server_id, &operation.backup_id),
             );
-            if let Ok(id) = Uuid::parse_str(&operation.backup_id) {
-                activity::log(
-                    &self.db,
-                    ActionUser::Core,
-                    Some(&operation.server_id),
-                    Action::BackupFailed {
-                        id,
-                        error: error.clone(),
-                    },
-                )
-                .await;
-            }
+            activity::log(
+                &self.db,
+                ActionUser::Core,
+                Some(&operation.server_id),
+                Action::BackupFailed {
+                    id: operation.backup_id.clone(),
+                    error: error.clone(),
+                },
+            )
+            .await;
         }
         if let Err(error) =
             records::finish(&self.db, &operation, error.as_deref()).await
@@ -758,15 +756,13 @@ impl Backups {
                         None,
                     )
                     .await?;
-                if let Ok(id) = Uuid::parse_str(&id) {
-                    activity::log(
-                        &self.db,
-                        ActionUser::Schedule,
-                        Some(&server_id),
-                        Action::BackupCreated { id },
-                    )
-                    .await;
-                }
+                activity::log(
+                    &self.db,
+                    ActionUser::Schedule,
+                    Some(&server_id),
+                    Action::BackupCreated { id },
+                )
+                .await;
             } else {
                 records::set_skipped(&self.db, &server_id, now).await?;
             }
@@ -881,7 +877,7 @@ fn send_progress(
 ) {
     let _ = events.send(CoreEvent::BackupProgress {
         server: operation.server_id.clone(),
-        id: Uuid::parse_str(&operation.backup_id).unwrap_or_default(),
+        id: operation.backup_id.clone(),
         task,
         state,
         progress,

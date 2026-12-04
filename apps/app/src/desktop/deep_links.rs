@@ -69,14 +69,17 @@ pub async fn handle_url(
             let (server_id, world_id) = path.split_once('/').ok_or(
                 ErrorKind::InputError("missing hosting world ID".to_string()),
             )?;
-            let server_id = uuid::Uuid::parse_str(server_id).context(
-                ErrorKind::InputError("invalid hosting server ID".to_string()),
-            )?;
+            if server_id.is_empty() {
+                return Err(ErrorKind::InputError(
+                    "missing hosting server ID".to_string(),
+                )
+                .into());
+            }
             let world_id = uuid::Uuid::parse_str(world_id).context(
                 ErrorKind::InputError("invalid hosting world ID".to_string()),
             )?;
             CommandPayload::PlayHostingServer {
-                server_id: server_id.to_string(),
+                server_id: server_id.to_owned(),
                 world_id: world_id.to_string(),
             }
         }
