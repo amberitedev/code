@@ -435,18 +435,16 @@ async fn start_one(
         waited = wait_while(client, &server, |state| state == ServerPower::Starting) => waited,
         _ = tokio::signal::ctrl_c() => {
             spinner.clear();
-            let now = call::<GetServer>(client, &id(&server), &(), Empty)
-                .await
-                .unwrap_or(server);
-            // Said as it is now, which may no longer be starting.
-            let state = match now.power_state {
-                ServerPower::Starting => "is still starting",
-                ServerPower::Running => "is running",
-                ServerPower::Crashed => "crashed",
-                _ => "is not running",
+            let now = call::<GetServer>(client, &id(&server), &(), Empty).await;
+            // Said as it is now, which may no longer be starting; unread, it most likely is.
+            let state = match now.as_ref().map(|now| now.power_state) {
+                Ok(ServerPower::Running) => "is running",
+                Ok(ServerPower::Crashed) => "crashed",
+                Ok(ServerPower::Starting) | Err(_) => "is still starting",
+                Ok(_) => "is not running",
             };
             return Ok(Started {
-                server: now,
+                server: now.unwrap_or(server),
                 next: Some(format!(
                     "Stopped waiting. {name} {state}. Check on it with: copal status"
                 )),
@@ -855,16 +853,25 @@ pub async fn stop(
             }
             None => {
                 spinner.clear();
-                // This one is still stopping, the confirmed ones after it were not stopped, and
-                // the ones someone joined were skipped.
+                // This one is still stopping, and the confirmed ones after it were not stopped.
                 let left: Vec<String> = confirmed[index..]
                     .iter()
-                    .copied()
-                    .chain(&joined)
                     .map(|server| super::safe(&server.name))
                     .collect();
+                let kept = if joined.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        " Still running, because someone joined: {}.",
+                        joined
+                            .iter()
+                            .map(|server| super::safe(&server.name))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
                 ui.outro(format!(
-                    "Stopped waiting. Not stopped yet: {}. Check with: copal status",
+                    "Stopped waiting. Not stopped yet: {}.{kept} Check with: copal status",
                     left.join(", ")
                 ));
                 return Ok(Done {
@@ -906,7 +913,7 @@ pub async fn stop(
             ..answer(&[], &joined)
         });
     }
-    // The ones the person said no to, and the ones someone joined.
+    // The ones the person said no to.
     let declined: Vec<Server> = chosen
         .into_iter()
         .filter(|server| {
