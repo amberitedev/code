@@ -1,0 +1,60 @@
+---
+// Design-time only: moves between the landing page variants while one is being picked.
+import { variants } from '../landings'
+
+interface Props {
+	current: number
+}
+
+const { current } = Astro.props
+---
+
+<nav aria-label="Landing page variants">
+	<span>Landing</span>
+	{
+		variants.map(({ name }, index) => (
+			<a href={`/${index + 1}`} title={name} aria-current={index + 1 === current ? 'page' : undefined}>
+				{index + 1}
+			</a>
+		))
+	}
+</nav>
+
+<style>
+	nav {
+		position: fixed;
+		right: 14px;
+		bottom: 14px;
+		z-index: 99;
+		display: flex;
+		gap: 4px;
+		align-items: center;
+		background: #000;
+		border: 1px solid var(--g4);
+		border-radius: 5px;
+		padding: 7px 8px 7px 10px;
+		font: 600 11px var(--mono);
+	}
+	span {
+		color: var(--muted);
+		margin-right: 6px;
+	}
+	a {
+		min-width: 26px;
+		height: 26px;
+		display: grid;
+		place-items: center;
+		border-radius: 3px;
+		background: var(--g3);
+		border: 1px solid var(--g4);
+		color: #fff;
+		text-decoration: none;
+	}
+	a:hover {
+		background: #2c2925;
+	}
+	a[aria-current] {
+		background: #fff;
+		color: #000;
+	}
+</style>

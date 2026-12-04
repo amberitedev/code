@@ -98,6 +98,7 @@ The App and a Core do the same things to an instance with one engine and one pro
 - `apps/app` - Rust and Tauri. Desktop-only features, in `apps/app/src/<domain>`.
 - `apps/core` - Rust. The Core, shipped as Copal.
 - `apps/backend` - TypeScript on Cloudflare Workers. Accounts, friends and share details.
+- `apps/website` - Astro. The website, served from Cloudflare as files with no Worker.
 - `packages/contracts` - Wire types and `Endpoint` declarations. No logic.
 - `packages/connect` - Rust. Direct connections between Apps and Cores with no port forwarded. Imports none of our crates.
 - `apps/app-frontend` - Vue. The App's UI.
