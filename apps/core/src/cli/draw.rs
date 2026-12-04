@@ -229,15 +229,29 @@ pub fn loader(name: &str) -> String {
     ink(name, colour)
 }
 
-/// Put `text` on the clipboard through the terminal (OSC 52), which works over SSH too. Most
-/// terminals take it; the ones that do not ignore it, so the caller still prints `text`.
-pub fn copy(text: &str) {
+/// Put `text` on the clipboard through the terminal (OSC 52), which works over SSH too. False,
+/// and nothing sent, outside the terminals known to take it: the others ignore it silently.
+pub fn copy(text: &str) -> bool {
     use base64::Engine;
-    if !console::colors_enabled_stderr() {
-        return;
+    if !can_copy() {
+        return false;
     }
     let encoded = base64::engine::general_purpose::STANDARD.encode(text);
     eprint!("\x1b]52;c;{encoded}\x07");
+    true
+}
+
+/// Terminals that copy on OSC 52 as they come: Windows Terminal, kitty, WezTerm, Ghostty and
+/// Alacritty. tmux keeps it unless set to pass it on.
+pub fn can_copy() -> bool {
+    let var = |name: &str| std::env::var_os(name).is_some();
+    let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
+    console::colors_enabled_stderr()
+        && !var("TMUX")
+        && (var("WT_SESSION")
+            || var("KITTY_WINDOW_ID")
+            || var("ALACRITTY_WINDOW_ID")
+            || ["WezTerm", "ghostty"].contains(&program.as_str()))
 }
 
 /// A legend's items on one line, and its width, so the bar above it can be drawn as long.
@@ -288,6 +302,29 @@ pub fn columns(header: Option<&[&str]>, rows: &[Vec<String>]) -> Vec<String> {
         .collect()
 }
 
+/// The rows `line` takes in a terminal `width` columns wide.
+pub fn rows(line: &str, width: usize) -> usize {
+    console::measure_text_width(line)
+        .max(1)
+        .div_ceil(width.max(1))
+}
+
+/// How many of `lines`, in order, fit in `height` rows of a terminal `width` columns wide.
+pub fn fitting<'a>(
+    lines: impl IntoIterator<Item = &'a String>,
+    height: usize,
+    width: usize,
+) -> usize {
+    let mut used = 0;
+    lines
+        .into_iter()
+        .take_while(|line| {
+            used += rows(line, width);
+            used <= height
+        })
+        .count()
+}
+
 /// `text` that opens `url` when clicked, in the terminals that know links; plain `text`
 /// elsewhere, so it never prints escape codes a terminal shows as junk.
 pub fn link(text: &str, url: &str) -> String {
@@ -302,11 +339,12 @@ pub fn link(text: &str, url: &str) -> String {
 fn links() -> bool {
     let var = |name: &str| std::env::var_os(name).is_some();
     let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
-    var("WT_SESSION")
-        || var("KITTY_WINDOW_ID")
-        || var("VTE_VERSION")
-        || ["vscode", "iTerm.app", "WezTerm", "ghostty"]
-            .contains(&program.as_str())
+    console::colors_enabled_stderr()
+        && (var("WT_SESSION")
+            || var("KITTY_WINDOW_ID")
+            || var("VTE_VERSION")
+            || ["vscode", "iTerm.app", "WezTerm", "ghostty"]
+                .contains(&program.as_str()))
 }
 
 /// Show that something is under way on the terminal's tab and the taskbar (OSC 9;4), or stop

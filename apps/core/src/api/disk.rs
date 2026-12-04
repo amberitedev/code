@@ -1,6 +1,6 @@
 //! What takes up space on the Core's disk, measured when asked: each server's world, other files
-//! and backups, the engine's content store, the sharing store, and the game files and Java. Also
-//! the owner's two content store settings: clearing unused content and how much of it to keep.
+//! and backups, the engine's content store (game files and Java too), and the sharing store.
+//! Also the owner's two content store settings: clearing unused content and how much of it to keep.
 
 use std::{collections::HashSet, io, path::Path, sync::Arc};
 
@@ -24,7 +24,24 @@ use crate::{
 };
 
 /// Backups made longer ago than this are old.
-const OLD_BACKUP_SECS: i64 = 30 * 24 * 3600;
+pub const OLD_BACKUP_DAYS: i64 = 30;
+
+/// The backups `storage clean` offers to remove: made over `OLD_BACKUP_DAYS` before `now`,
+/// except the newest, so a server left off for months keeps one. `made` is in Unix seconds.
+pub fn old_backups<T>(
+    backups: &[T],
+    made: impl Fn(&T) -> i64,
+    now: i64,
+) -> Vec<&T> {
+    let newest = backups.iter().map(&made).max();
+    backups
+        .iter()
+        .filter(|backup| {
+            let at = made(backup);
+            now - at > OLD_BACKUP_DAYS * 24 * 3600 && Some(at) != newest
+        })
+        .collect()
+}
 
 /// One server as the database knows it, to measure on disk.
 struct Server {
@@ -124,7 +141,6 @@ fn usage(
             .collect::<io::Result<_>>()?,
         content,
         shared: size(&paths.store())?,
-        game_files: size(&paths.meta())?,
     })
 }
 
@@ -155,12 +171,13 @@ fn server_usage(
             _ => other_files += bytes,
         }
     })?;
-    let old: Vec<u64> = server
-        .backups
+    let old = old_backups(&server.backups, |(_, at)| *at, now);
+    let old_bytes = old
         .iter()
-        .filter(|(_, created_at)| now - created_at > OLD_BACKUP_SECS)
         .map(|(backup, _)| file_size(&paths.backup(&server.id, backup)))
-        .collect::<io::Result<_>>()?;
+        .sum::<io::Result<u64>>()?;
+    let old_backup_ids =
+        old.into_iter().map(|(backup, _)| backup.clone()).collect();
     Ok(ServerUsage {
         world,
         other_files,
@@ -172,8 +189,8 @@ fn server_usage(
             .map(|(_, created_at)| *created_at)
             .min()
             .map(at),
-        old_backups: old.iter().sum(),
-        old_backup_count: count(old.len()),
+        old_backups: old_bytes,
+        old_backup_ids,
         id: server.id,
         name: server.name,
     })
@@ -277,6 +294,18 @@ mod tests {
     }
 
     #[test]
+    fn the_newest_backup_is_never_old() {
+        let now = 100 * DAY;
+        let made = |at: &i64| *at;
+        assert_eq!(
+            old_backups(&[now - 40 * DAY, now - 31 * DAY], made, now),
+            [&(now - 40 * DAY)]
+        );
+        assert!(old_backups(&[now - 31 * DAY], made, now).is_empty());
+        assert!(old_backups(&[now - 29 * DAY], made, now).is_empty());
+    }
+
+    #[test]
     fn backups_older_than_30_days_are_counted_apart() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path());
@@ -309,7 +338,7 @@ mod tests {
                 backup_count: 2,
                 oldest_backup: Some(at(now - 31 * DAY)),
                 old_backups: 30,
-                old_backup_count: 1,
+                old_backup_ids: vec!["old".into()],
             }
         );
     }

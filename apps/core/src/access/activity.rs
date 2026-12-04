@@ -343,7 +343,9 @@ pub async fn events(
     if query.problems_only == Some(true) {
         sql.push(" AND a.level = 'problem'");
     }
-    if let Some(cursor) = query.cursor {
+    if let Some(after) = query.after {
+        sql.push(" AND a.id > ").push_bind(after);
+    } else if let Some(cursor) = query.cursor {
         sql.push(if newest_first {
             " AND (a.at, a.id) < "
         } else {
@@ -353,7 +355,9 @@ pub async fn events(
         .push_bind(cursor)
         .push(")");
     }
-    sql.push(if newest_first {
+    sql.push(if query.after.is_some() {
+        " ORDER BY a.id ASC"
+    } else if newest_first {
         " ORDER BY a.at DESC, a.id DESC"
     } else {
         " ORDER BY a.at ASC, a.id ASC"
@@ -750,6 +754,21 @@ mod tests {
             .unwrap();
         assert_eq!(names(&second), ["b2", "c"]);
         assert_eq!(second.next, None, "400 is past the range");
+
+        // Followed: what was written after "a", in that order, with the freeze last though it
+        // happened first.
+        let a = first.data[0].id;
+        let written = events(
+            &db,
+            &EventLogQuery {
+                after: Some(a),
+                server_id: Some(server),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(names(&written), ["b", "b2", "ServerFrozen"]);
 
         let problems = events(
             &db,

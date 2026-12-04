@@ -149,7 +149,13 @@ order?: SortOrder,
 /**
  * The previous page's `next`: the entries after it, in `order`.
  */
-cursor?: number, };
+cursor?: number, 
+/**
+ * Only entries written after the one with this id, in the order they were written, which
+ * is not always the order of their times. For following the log; `order` and `cursor`
+ * are ignored.
+ */
+after?: number, };
 
 export type EventLogPage = { 
 /**
@@ -740,11 +746,7 @@ content: StoreUsage,
 /**
  * The shared files the store holds.
  */
-shared: number, 
-/**
- * Minecraft, loaders and Java, which the servers share.
- */
-game_files: number, };
+shared: number, };
 
 export type ServerUsage = { id: string, name: string, 
 /**
@@ -764,9 +766,9 @@ backups: number, backup_count: number,
  */
 oldest_backup: string | null, 
 /**
- * Backups made more than 30 days ago.
+ * Backups made more than 30 days ago, but never the newest: `storage clean` removes these.
  */
-old_backups: number, old_backup_count: number, };
+old_backups: number, old_backup_ids: Array<string>, };
 
 export type Performance = { 
 /**

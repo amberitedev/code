@@ -521,8 +521,8 @@ impl Place {
     }
 }
 
-/// Where players join `server`, best first: on this network, then from the internet when it is
-/// reachable there. `local` is this computer's address on its network.
+/// Where players join `server`: on this network, then from the internet when it is reachable
+/// there. `local` is this computer's address on its network.
 pub fn join_addresses(
     server: &Server,
     local: Option<std::net::Ipv4Addr>,
@@ -550,7 +550,11 @@ pub fn join_addresses(
         }),
     };
     let outside = server.net.outside.as_ref().map(|outside| {
-        (format!("{}:{}", outside.ip, outside.port), Place::Internet)
+        let address = match outside.ip.parse::<IpAddr>() {
+            Ok(ip) => SocketAddr::new(ip, outside.port).to_string(),
+            Err(_) => format!("{}:{}", outside.ip, outside.port),
+        };
+        (address, Place::Internet)
     });
     near.into_iter().chain(outside).collect()
 }
@@ -597,16 +601,13 @@ pub async fn address(
         })
         .collect();
     if !ui.terminal() {
-        // Piped, the addresses alone, best first, so `copal address Survival | head -1` works.
+        // Piped, the addresses alone, the internet one last when there is one.
         ui.say(
             Mark::Info,
             at.iter()
                 .map(|(address, _)| address.as_str())
                 .collect::<Vec<_>>()
-                .join(
-                    "
-",
-                ),
+                .join("\n"),
         );
         return Ok(Done::ok(&json));
     }
@@ -630,16 +631,16 @@ pub async fn address(
         .collect();
     let mut block = vec![draw::strong(&name, draw::WHITE)];
     block.extend(draw::columns(None, &rows));
-    ui.say(
-        Mark::Done,
-        block.join(
-            "
-",
-        ),
-    );
+    ui.say(Mark::Done, block.join("\n"));
     // The internet one works everywhere, so it is the one to send a friend.
-    let (copied, _) = at.last().expect("an address");
-    draw::copy(copied);
+    let (best, _) = at.last().expect("an address");
+    let copy = if draw::copy(best) {
+        format!(
+            "Copied {best}. In Minecraft: Multiplayer, Add Server, paste it."
+        )
+    } else {
+        format!("In Minecraft: Multiplayer, Add Server, enter {best}.")
+    };
     let offline = if is_up(server.power_state) {
         String::new()
     } else {
@@ -648,9 +649,7 @@ pub async fn address(
             argument(&name)
         )
     };
-    ui.outro(format!(
-        "Copied {copied}. In Minecraft: Multiplayer, Add Server, paste it.{offline}"
-    ));
+    ui.outro(format!("{copy}{offline}"));
     Ok(Done::ok(&json))
 }
 
@@ -961,6 +960,12 @@ pub async fn restart(
     let mut failed = false;
     for server in chosen {
         let name = super::safe(&server.name);
+        // Read again: a player may have joined while an earlier one restarted.
+        let server = if yes {
+            server
+        } else {
+            call::<GetServer>(client, &id(&server), &(), Empty).await?
+        };
         if server.power_state != ServerPower::Running {
             ui.say(
                 Mark::Info,

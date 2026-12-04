@@ -338,49 +338,57 @@ pub async fn logs(
     let folder: PathBuf =
         Paths::new(config::data_dir()).logs().components().collect();
     let count = count.unwrap_or(if since.is_some() { 1000 } else { 100 });
+    let from = since.map(|since| chrono::Utc::now() - since);
     let query = LogsQuery {
         lines: Some(count),
+        from,
         ..LogsQuery::default()
     };
-    let (lines, from_core) = match call::<GetLogs>(client, &(), &query, Empty)
-        .await
-    {
-        Ok(logs) => (logs.lines, true),
-        // Core is down, or refuses this user (root, under sudo): the file itself, then. An
-        // answer Core did give, whatever it was, is not replaced by an old log.
-        Err(error)
-            if error.is::<Unreachable>()
-                || error.is::<super::client::Closed>() =>
-        {
-            let lines =
-                crate::api::logs::tail(folder.clone(), count.clamp(1, 1000));
-            if lines.is_empty() && !error.is::<Unreachable>() {
-                return Err(error);
-            }
-            if lines.is_empty() {
-                ui.begin();
-                let mut stuck = super::client::why_unreachable();
-                // Where Core was set up there is a log, which only an admin may read: someone
-                // who is not one is told how. An admin who got nothing has no log to read.
-                if crate::daemon::service::state()
-                    != crate::daemon::service::State::NotRegistered
-                    && !crate::daemon::install::is_admin()
-                {
-                    stuck.next = crate::daemon::install::as_admin(
-                        "Read its log with",
-                        "copal logs",
-                    );
+    let (mut lines, from_core) =
+        match call::<GetLogs>(client, &(), &query, Empty).await {
+            Ok(logs) => (logs.lines, true),
+            // Core is down, or refuses this user (root, under sudo): the file itself, then. An
+            // answer Core did give, whatever it was, is not replaced by an old log.
+            Err(error)
+                if error.is::<Unreachable>()
+                    || error.is::<super::client::Closed>() =>
+            {
+                let count = count.clamp(1, 1000);
+                let lines = match from {
+                    Some(from) => {
+                        crate::api::logs::between(
+                            &folder,
+                            Some(from),
+                            None,
+                            count,
+                        )
+                        .0
+                    }
+                    None => crate::api::logs::tail(folder.clone(), count),
+                };
+                if lines.is_empty() && !error.is::<Unreachable>() {
+                    return Err(error);
                 }
-                return Err(stuck.into());
+                if lines.is_empty() {
+                    ui.begin();
+                    let mut stuck = super::client::why_unreachable();
+                    // Where Core was set up there is a log, which only an admin may read: someone
+                    // who is not one is told how. An admin who got nothing has no log to read.
+                    if crate::daemon::service::state()
+                        != crate::daemon::service::State::NotRegistered
+                        && !crate::daemon::install::is_admin()
+                    {
+                        stuck.next = crate::daemon::install::as_admin(
+                            "Read its log with",
+                            "copal logs",
+                        );
+                    }
+                    return Err(stuck.into());
+                }
+                (lines, false)
             }
-            (lines, false)
-        }
-        Err(error) => return Err(error),
-    };
-    let mut lines = match since {
-        Some(since) => written_after(lines, chrono::Utc::now() - since),
-        None => lines,
-    };
+            Err(error) => return Err(error),
+        };
     if problems {
         lines.retain(|line| matches!(level(line), Some("WARN" | "ERROR")));
     }
@@ -477,17 +485,6 @@ pub fn since(text: &str) -> Result<Duration, String> {
 
 /// The lines from the first one written at or after `after`. A line with no time of its own
 /// goes with the one before it.
-fn written_after(
-    lines: Vec<String>,
-    after: chrono::DateTime<chrono::Utc>,
-) -> Vec<String> {
-    let first = lines
-        .iter()
-        .position(|line| parts(line).is_some_and(|(time, ..)| time >= after))
-        .unwrap_or(lines.len());
-    lines.into_iter().skip(first).collect()
-}
-
 /// A line's level, `WARN` or `ERROR` or another, as Core writes it.
 pub(super) fn level(line: &str) -> Option<&str> {
     parts(line).map(|(_, _, level, _)| level)
@@ -524,7 +521,7 @@ fn parts(
 mod tests {
     use std::time::Duration;
 
-    use super::{parts, since, unseen, written_after};
+    use super::{parts, since, unseen};
 
     fn lines(text: &str) -> Vec<String> {
         text.split(' ').map(str::to_owned).collect()
@@ -558,23 +555,11 @@ mod tests {
     }
 
     #[test]
-    fn since_takes_a_number_and_a_unit_and_keeps_the_lines_after() {
+    fn since_takes_a_number_and_a_unit() {
         assert_eq!(since("10m"), Ok(Duration::from_secs(600)));
         assert_eq!(since("1d"), Ok(Duration::from_secs(86_400)));
         assert!(since("10").is_err());
         assert!(since("m").is_err());
         assert!(since("2w").is_err());
-        let log: Vec<String> = [
-            "2026-01-02T03:00:00Z  INFO copal: a",
-            "2026-01-02T03:10:00Z  INFO copal: b",
-            "  continued",
-            "2026-01-02T03:20:00Z  WARN copal: c",
-        ]
-        .map(String::from)
-        .to_vec();
-        let after = "2026-01-02T03:05:00Z".parse().unwrap();
-        assert_eq!(written_after(log.clone(), after), log[1..]);
-        let later = "2026-01-02T04:00:00Z".parse().unwrap();
-        assert!(written_after(log, later).is_empty());
     }
 }

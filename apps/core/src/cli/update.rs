@@ -372,13 +372,18 @@ async fn restarted(
         Some(_) => RestartOutcome::WentBack,
         None => RestartOutcome::Unreachable,
     };
-    // The launcher records how a trial failed; ask the version that took over.
+    // The launcher records how a trial failed; ask the version that took over, briefly, since
+    // the outcome is known without it.
     let how = match outcome {
-        RestartOutcome::WentBack => call::<GetUpdate>(client, &(), &(), Empty)
-            .await
-            .ok()
-            .filter(|status| status.failed.as_deref() == Some(&*requested))
-            .and_then(|status| status.failed_reason),
+        RestartOutcome::WentBack => tokio::time::timeout(
+            Duration::from_secs(5),
+            call::<GetUpdate>(client, &(), &(), Empty),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .filter(|status| status.failed.as_deref() == Some(&*requested))
+        .and_then(|status| status.failed_reason),
         _ => None,
     }
     .map_or("did not prove healthy", describe_failure);

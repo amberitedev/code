@@ -262,8 +262,7 @@ pub struct CheckDetail {
     pub value: String,
 }
 
-/// What takes up space on the Core's disk. Bytes throughout. Nothing is counted twice, except
-/// that `content.unique_bytes` includes `game_files`.
+/// What takes up space on the Core's disk. Bytes throughout. Nothing is counted twice.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct DiskUsage {
@@ -275,8 +274,6 @@ pub struct DiskUsage {
     pub content: crate::StoreUsage,
     /// The shared files the store holds.
     pub shared: u64,
-    /// Minecraft, loaders and Java, which the servers share.
-    pub game_files: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -293,9 +290,9 @@ pub struct ServerUsage {
     pub backup_count: u32,
     /// When the oldest backup was made. Null without backups.
     pub oldest_backup: Option<DateTime<Utc>>,
-    /// Backups made more than 30 days ago.
+    /// Backups made more than 30 days ago, but never the newest: `storage clean` removes these.
     pub old_backups: u64,
-    pub old_backup_count: u32,
+    pub old_backup_ids: Vec<String>,
 }
 
 #[cfg(test)]

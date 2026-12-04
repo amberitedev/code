@@ -85,6 +85,23 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
     if viewer {
         return browse(ui, client, base, &names).await;
     }
+    // Followed, what comes after the newest event now, whatever the filters: taken before the
+    // first page, so an event written between the two is shown once.
+    let newest = if query.follow {
+        let page = call::<ListEventLog>(
+            client,
+            &(),
+            &EventLogQuery {
+                limit: Some(1),
+                ..EventLogQuery::default()
+            },
+            Empty,
+        )
+        .await?;
+        page.data.first().map_or(0, |entry| entry.id)
+    } else {
+        0
+    };
     // Printed: the last while asked for, or the last lines, newest at the bottom.
     let from = query.last.map(|last| {
         Utc::now() - chrono::Duration::from_std(last).unwrap_or_default()
@@ -113,7 +130,10 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
         return Ok(Done::ok(&events));
     }
     // Followed: each new event as it comes, until Ctrl+C. `--json` prints one per line.
-    let mut after = events.last().map(|event| event.entry.id);
+    let mut after = events
+        .iter()
+        .map(|event| event.entry.id)
+        .fold(newest, i64::max);
     let following = async {
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -121,9 +141,8 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
                 client,
                 &(),
                 &EventLogQuery {
-                    order: Some(SortOrder::Asc),
-                    from: after.is_none().then(Utc::now),
-                    cursor: after,
+                    after: Some(after),
+                    limit: Some(1000),
                     ..base.clone()
                 },
                 Empty,
@@ -132,7 +151,7 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
             // A Core that restarts does not answer for a moment.
             let Ok(page) = page else { continue };
             for entry in page.data {
-                after = Some(entry.id);
+                after = entry.id;
                 show(ui, &event(entry, &names));
             }
         }
@@ -396,6 +415,7 @@ async fn browse(
     let mut problems = base.problems_only == Some(true);
     let mut scroll = 0usize;
     let mut drawn = 0;
+    let mut note = None;
     let mut loaded: Option<(i64, bool, Vec<Event>)> = None;
     loop {
         let (start, end) = day_bounds(day);
@@ -444,9 +464,16 @@ async fn browse(
                 draw::BAD,
             ));
         }
-        let height = usize::from(term.size().0).saturating_sub(6).max(5);
+        if let Some(note) = note.take() {
+            top.push(draw::ink(note, draw::LABEL));
+        }
+        let (rows, width) = term.size();
+        let width = usize::from(width).max(1);
+        let height = usize::from(rows).saturating_sub(6).max(5);
         let end_at = body.len().saturating_sub(scroll);
-        let shown = &body[end_at.saturating_sub(height)..end_at];
+        let first =
+            end_at - draw::fitting(body[..end_at].iter().rev(), height, width);
+        let shown = &body[first..end_at];
         let mut lines = vec![top.join("   "), String::new()];
         if shown.is_empty() {
             lines.push(draw::ink(
@@ -467,22 +494,21 @@ async fn browse(
             )
         };
         lines.push(String::new());
-        lines.push(
-            [
-                key("←→", "day"),
-                key("↑↓", "scroll"),
-                key("p", if problems { "everything" } else { "problems" }),
-                key("c", "copy"),
-                key("q", "quit"),
-            ]
-            .join("   "),
-        );
+        let mut keys = vec![
+            key("←→", "day"),
+            key("↑↓", "scroll"),
+            key("p", if problems { "everything" } else { "problems" }),
+        ];
+        if draw::can_copy() {
+            keys.push(key("c", "copy"));
+        }
+        keys.push(key("q", "quit"));
+        lines.push(keys.join("   "));
         term.clear_last_lines(drawn)?;
-        let width = usize::from(term.size().1).max(1);
         drawn = 0;
         for line in &lines {
             term.write_line(line)?;
-            drawn += console::measure_text_width(line).max(1).div_ceil(width);
+            drawn += draw::rows(line, width);
         }
         let reader = term.clone();
         let pressed =
@@ -490,9 +516,7 @@ async fn browse(
         match pressed {
             Ok(console::Key::ArrowLeft) => day += 1,
             Ok(console::Key::ArrowRight) => day = (day - 1).max(0),
-            Ok(console::Key::ArrowUp) => {
-                scroll = (scroll + 1).min(body.len().saturating_sub(height));
-            }
+            Ok(console::Key::ArrowUp) if first > 0 => scroll += 1,
             Ok(console::Key::ArrowDown) => scroll = scroll.saturating_sub(1),
             Ok(console::Key::Char('p')) => problems = !problems,
             Ok(console::Key::Char('c')) => {
@@ -500,7 +524,9 @@ async fn browse(
                     .iter()
                     .map(|line| console::strip_ansi_codes(line).into_owned())
                     .collect();
-                draw::copy(&format!("{title}\n{}", text.join("\n")));
+                if draw::copy(&format!("{title}\n{}", text.join("\n"))) {
+                    note = Some("copied");
+                }
             }
             Ok(
                 console::Key::Char('q')
@@ -520,10 +546,15 @@ async fn browse(
 /// The start and end of the day `back` days before today, in this computer's time zone.
 fn day_bounds(back: i64) -> (DateTime<Utc>, DateTime<Utc>) {
     let date = Local::now().date_naive() - chrono::Days::new(back as u64);
+    // Where a clock change skips midnight, the day starts at 1:00.
     let start = |date: chrono::NaiveDate| {
-        Local
-            .from_local_datetime(&date.and_hms_opt(0, 0, 0).expect("midnight"))
-            .earliest()
+        [0, 1]
+            .into_iter()
+            .find_map(|hour| {
+                Local
+                    .from_local_datetime(&date.and_hms_opt(hour, 0, 0)?)
+                    .earliest()
+            })
             .map_or_else(Utc::now, |time| time.with_timezone(&Utc))
     };
     (start(date), start(date + chrono::Days::new(1)))

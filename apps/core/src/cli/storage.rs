@@ -5,14 +5,15 @@ use color_eyre::eyre::Result;
 use contracts::{
     Empty, Json, StoreUsage,
     core::{
-        BackupStatus, ChangeStorage, CleanContent, DeleteBackups,
-        DeleteManyBackupRequest, DiskUsage, GetDiskUsage, GetStorage,
-        ListBackups, ServerId, ServerUsage, SetContentKeepLimit,
-        StorageSettings, StorageStatus,
+        ChangeStorage, CleanContent, DeleteBackups, DeleteManyBackupRequest,
+        DiskUsage, GetDiskUsage, GetStorage, ServerId, ServerUsage,
+        SetContentKeepLimit, StorageSettings, StorageStatus,
     },
 };
 use serde::Serialize;
 use sharing_client::disk::label;
+
+use crate::api::disk::OLD_BACKUP_DAYS;
 
 use super::{
     Client, Done, SharingAction, StorageView,
@@ -22,8 +23,6 @@ use super::{
 };
 
 const MB: u64 = 1024 * 1024;
-/// Backups older than this are offered for removal. Core counts them the same way.
-const OLD_BACKUP_DAYS: i64 = 30;
 
 /// What `--json` prints: Core's measure, with the totals the text shows.
 #[derive(Serialize)]
@@ -142,7 +141,7 @@ enum Freeable {
         id: String,
         name: String,
         bytes: u64,
-        count: u32,
+        backups: Vec<String>,
     },
 }
 
@@ -156,9 +155,12 @@ impl Freeable {
     fn what(&self) -> String {
         match self {
             Self::Unused { .. } => "Unused content".into(),
-            Self::OldBackups { name, count, .. } => format!(
+            Self::OldBackups { name, backups, .. } => format!(
                 "{name}: {} over {OLD_BACKUP_DAYS} days old",
-                plural(*count, "backup")
+                plural(
+                    u32::try_from(backups.len()).unwrap_or(u32::MAX),
+                    "backup"
+                )
             ),
         }
     }
@@ -168,7 +170,7 @@ impl Freeable {
             Self::Unused { .. } => {
                 "mods and Java no server uses; downloads again when needed"
             }
-            Self::OldBackups { .. } => "newer backups stay",
+            Self::OldBackups { .. } => "the newest backup stays",
         }
     }
 }
@@ -182,12 +184,12 @@ fn freeable(usage: &DiskUsage) -> Vec<Freeable> {
             usage
                 .servers
                 .iter()
-                .filter(|server| server.old_backup_count > 0)
+                .filter(|server| !server.old_backup_ids.is_empty())
                 .map(|server| Freeable::OldBackups {
                     id: server.id.clone(),
                     name: super::safe(&server.name),
                     bytes: server.old_backups,
-                    count: server.old_backup_count,
+                    backups: server.old_backup_ids.clone(),
                 }),
         )
         .collect()
@@ -408,41 +410,24 @@ async fn clean(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
     }
     let spinner = ui.spinner("Removing");
     let mut freed = 0;
-    let old = chrono::Utc::now() - chrono::Duration::days(OLD_BACKUP_DAYS);
     for item in &chosen {
         let removed = match item {
             Freeable::Unused { .. } => {
                 call::<CleanContent>(client, &(), &(), Empty).await
             }
-            Freeable::OldBackups { id, .. } => {
-                let server = ServerId { id: id.clone() };
-                async {
-                    let queue =
-                        call::<ListBackups>(client, &server, &(), Empty)
-                            .await?;
-                    let old: Vec<_> = queue
-                        .backups
-                        .into_iter()
-                        .filter(|backup| {
-                            backup.created_at < old
-                                && backup.status == BackupStatus::Done
-                        })
-                        .collect();
-                    let bytes =
-                        old.iter().filter_map(|backup| backup.size).sum();
-                    let backup_ids =
-                        old.into_iter().map(|backup| backup.id).collect();
-                    call::<DeleteBackups>(
-                        client,
-                        &server,
-                        &(),
-                        Json(DeleteManyBackupRequest { backup_ids }),
-                    )
-                    .await?;
-                    color_eyre::eyre::Ok(bytes)
-                }
-                .await
-            }
+            // Only the backups that were offered, though another may have aged since.
+            Freeable::OldBackups {
+                id, bytes, backups, ..
+            } => call::<DeleteBackups>(
+                client,
+                &ServerId { id: id.clone() },
+                &(),
+                Json(DeleteManyBackupRequest {
+                    backup_ids: backups.clone(),
+                }),
+            )
+            .await
+            .map(|_| *bytes),
         };
         match removed {
             Ok(bytes) => freed += bytes,
@@ -633,7 +618,10 @@ fn draw_servers(out: &impl Out, usage: &DiskUsage) {
     ));
     out.say(Mark::Info, block.join("\n"));
     out.outro(
-        if servers.iter().any(|server| server.old_backup_count > 0) {
+        if servers
+            .iter()
+            .any(|server| !server.old_backup_ids.is_empty())
+        {
             draw::hint("Remove old backups with", "copal storage clean")
         } else {
             draw::hint(
@@ -875,6 +863,7 @@ async fn browse(
     let term = console::Term::stderr();
     let mut sharing: Option<StorageStatus> = None;
     let mut tab = start;
+    let mut scroll = 0;
     let mut drawn = 0;
     loop {
         let screen = Screen::default();
@@ -914,27 +903,43 @@ async fn browse(
                 draw::ink(does, draw::LABEL)
             )
         };
+        // A view taller than the terminal scrolls, so a redraw never leaves rows it cannot clear.
+        let body = screen.lines.into_inner();
+        let (rows, width) = term.size();
+        let width = usize::from(width).max(1);
+        let height = usize::from(rows).saturating_sub(6).max(5);
+        let fit = draw::fitting(&body[scroll..], height, width);
+        let more = scroll > 0 || scroll + fit < body.len();
         let mut lines = vec![tabs, String::new()];
-        lines.extend(screen.lines.into_inner());
+        lines.extend_from_slice(&body[scroll..scroll + fit]);
         lines.push(String::new());
-        lines.push(
-            [key("←→", "view"), key("c", "clean"), key("q", "quit")]
-                .join("   "),
-        );
+        let mut keys = vec![key("←→", "view")];
+        if more {
+            keys.push(key("↑↓", "scroll"));
+        }
+        keys.extend([key("c", "clean"), key("q", "quit")]);
+        lines.push(keys.join("   "));
         term.clear_last_lines(drawn)?;
-        // A line wider than the terminal takes more than one row to clear.
-        let width = usize::from(term.size().1).max(1);
         drawn = 0;
         for line in &lines {
             term.write_line(line)?;
-            drawn += console::measure_text_width(line).max(1).div_ceil(width);
+            drawn += draw::rows(line, width);
         }
         let reader = term.clone();
         let pressed =
             tokio::task::spawn_blocking(move || reader.read_key()).await?;
+        let was = tab;
         tab = match pressed {
             Ok(console::Key::ArrowRight | console::Key::Tab) => tab.step(1),
             Ok(console::Key::ArrowLeft | console::Key::BackTab) => tab.step(-1),
+            Ok(console::Key::ArrowDown) if scroll + fit < body.len() => {
+                scroll += 1;
+                tab
+            }
+            Ok(console::Key::ArrowUp) => {
+                scroll = scroll.saturating_sub(1);
+                tab
+            }
             Ok(console::Key::Char('c')) => {
                 term.clear_last_lines(drawn)?;
                 return clean(ui, client, false).await.map(Some);
@@ -948,6 +953,9 @@ async fn browse(
             | Err(_) => return Ok(None),
             Ok(_) => tab,
         };
+        if tab != was {
+            scroll = 0;
+        }
     }
 }
 
@@ -1101,7 +1109,11 @@ mod tests {
             backup_count: u32::from(backups > 0) * 3,
             oldest_backup: None,
             old_backups,
-            old_backup_count: u32::from(old_backups > 0) * 2,
+            old_backup_ids: if old_backups > 0 {
+                vec!["a".into(), "b".into()]
+            } else {
+                Vec::new()
+            },
         };
         DiskUsage {
             total: 100 * GB,
@@ -1121,7 +1133,6 @@ mod tests {
                 cache_limit_bytes: 5 * GB,
             },
             shared: GB,
-            game_files: GB,
         }
     }
 
@@ -1152,7 +1163,7 @@ mod tests {
                     id: "survival".into(),
                     name: "Survival".into(),
                     bytes: 4 * GB,
-                    count: 2
+                    backups: vec!["a".into(), "b".into()],
                 }
             ]
         );

@@ -182,6 +182,11 @@ pub struct EventLogQuery {
     /// The previous page's `next`: the entries after it, in `order`.
     #[cfg_attr(feature = "export-ts", ts(optional))]
     pub cursor: Option<i64>,
+    /// Only entries written after the one with this id, in the order they were written, which
+    /// is not always the order of their times. For following the log; `order` and `cursor`
+    /// are ignored.
+    #[cfg_attr(feature = "export-ts", ts(optional))]
+    pub after: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
