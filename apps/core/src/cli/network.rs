@@ -174,7 +174,7 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
         }
         routes.push(Route {
             from: "Internet",
-            via: via.clone(),
+            via,
             to: format!("Sharing :{}", doctor.port),
             state,
         });

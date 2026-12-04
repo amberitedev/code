@@ -640,14 +640,14 @@ pub async fn address(
     // The internet one works everywhere, so it is the one to send a friend.
     let (copied, _) = at.last().expect("an address");
     draw::copy(copied);
-    let offline = (!is_up(server.power_state))
-        .then(|| {
-            format!(
-                " {name} is off. Start it with: copal start {}",
-                argument(&name)
-            )
-        })
-        .unwrap_or_default();
+    let offline = if is_up(server.power_state) {
+        String::new()
+    } else {
+        format!(
+            " {name} is off. Start it with: copal start {}",
+            argument(&name)
+        )
+    };
     ui.outro(format!(
         "Copied {copied}. In Minecraft: Multiplayer, Add Server, paste it.{offline}"
     ));

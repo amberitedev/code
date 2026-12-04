@@ -942,9 +942,9 @@ async fn browse(
             Ok(
                 console::Key::Char('q')
                 | console::Key::Escape
-                | console::Key::Enter,
+                | console::Key::Enter
+                | console::Key::CtrlC,
             )
-            | Ok(console::Key::CtrlC)
             | Err(_) => return Ok(None),
             Ok(_) => tab,
         };

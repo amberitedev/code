@@ -202,7 +202,8 @@ fn show(ui: &Ui, event: &Event) {
         event.text
     );
     for help in &event.help {
-        line.push_str(&format!(" {help}"));
+        line.push(' ');
+        line.push_str(help);
     }
     println!("{line}");
 }
