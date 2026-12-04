@@ -49,7 +49,7 @@ export type AnalyticsEvent = keyof AnalyticsEventMap
 /** Dev builds send nothing, so dev stacks stay out of the data. `VITE_TELEMETRY=1` opts one in. */
 export const telemetryAllowed = import.meta.env.PROD || import.meta.env.VITE_TELEMETRY === '1'
 
-const homeFolder = /(?:[a-z]:[\\/]+users|\/users|\/home)[\\/]+[^\\/:*?"<>|\r\n]+(?=[\\/"]|$)/gi
+const homeFolder = /(?:[a-z]:[\\/]+users|\/users|\/home)[\\/]+[^\\/:*?"<>|\r\n]+/gi
 
 /** Replaces the user's home folder in a path with `~`, so nothing sent carries their name. */
 export function scrubHomeFolders(text: string): string {

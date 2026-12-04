@@ -249,15 +249,14 @@ pub fn setup(
     for line in firewall::open(config.port)? {
         ui.say(Mark::Done, format!("Firewall: {line}"));
     }
-    if config.crash_reports {
-        ui.say(
-            Mark::Info,
-            format!(
-                "Crash reports: sent to Amberite. To stop them, add crash_reports = false to {}",
-                paths.config_file().display()
-            ),
-        );
-    }
+    // Not `config.crash_reports`: that is this process's setting, and the service reads its own.
+    ui.say(
+        Mark::Info,
+        format!(
+            "Crash reports go to Amberite unless {} says crash_reports = false. A change applies when Core next starts.",
+            paths.config_file().display()
+        ),
+    );
 
     #[cfg(windows)]
     let core_password = Some(created.core_password.as_str());

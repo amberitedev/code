@@ -71,6 +71,7 @@ test('home folders are replaced with ~', async () => {
 	expect(scrubHomeFolders('open c:/users/jane/a and /home/jane/b')).toBe('open ~/a and ~/b')
 	expect(scrubHomeFolders('/Users/jane/Library/x')).toBe('~/Library/x')
 	expect(scrubHomeFolders('cannot access C:\\Users\\jane')).toBe('cannot access ~')
+	expect(scrubHomeFolders('/home/jane: Permission denied')).toBe('~: Permission denied')
 	expect(scrubHomeFolders('{"message":"cannot access /home/jane"}')).toBe(
 		'{"message":"cannot access ~"}',
 	)

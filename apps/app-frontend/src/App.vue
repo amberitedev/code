@@ -653,12 +653,16 @@ async function setupApp() {
 		if (dev) debugAnalytics()
 		trackEvent('Launched', { version, dev })
 		if (telemetryAllowed && localStorage.getItem(TELEMETRY_NOTICE_KEY) === null) {
-			localStorage.setItem(TELEMETRY_NOTICE_KEY, 'shown')
 			addNotification({
 				text: formatMessage(messages.telemetryNotice),
 				type: 'info',
 				autoCloseMs: null,
 			})
+			try {
+				localStorage.setItem(TELEMETRY_NOTICE_KEY, 'shown')
+			} catch {
+				// Full storage must not fail startup. The notice then shows again next launch.
+			}
 		}
 	}
 
