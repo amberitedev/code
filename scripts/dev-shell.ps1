@@ -11,13 +11,22 @@ $env:CORE_DATA_DIR = Join-Path (Join-Path $global:DevData 'cores') '1'
 Set-Location $global:DevCheckout
 $Host.UI.RawUI.WindowTitle = 'copal dev'
 
-# The runner's state, or $null while it rewrites it or when no stack ever ran here.
-function global:Get-DevStack {
+# The runner's file, or $null while it rewrites it or when no stack ever ran here. With -Live,
+# also $null when its runner is gone.
+function global:Get-DevStack([switch]$Live) {
 	try {
-		Get-Content -Raw -LiteralPath (Join-Path $global:DevData 'runtime.json') | ConvertFrom-Json
+		$stack = Get-Content -Raw -ErrorAction Stop -LiteralPath (Join-Path $global:DevData 'runtime.json') | ConvertFrom-Json
 	} catch {
-		$null
+		return $null
 	}
+	if ($Live -and -not ($stack.pid -and (Get-Process -Id $stack.pid -ErrorAction SilentlyContinue))) { return $null }
+	$stack
+}
+
+# What the runner says of the first Core: running, starting, stopped, failed, or down.
+function global:Get-DevCore {
+	$stack = Get-DevStack -Live
+	if ($stack -and $stack.programs.'core:1') { $stack.programs.'core:1' } else { 'down' }
 }
 
 # A dev runner command, run from the checkout whatever folder the shell is in.
@@ -68,7 +77,9 @@ function global:prefix {
 
 function global:core {
 	switch ($args[0]) {
-		'start' { dev rs core }
+		'start' {
+			if ((Get-DevCore) -eq 'running') { Write-Host 'Amberite Core is already running.' } else { dev rs core }
+		}
 		'restart' { dev rs core }
 		'stop' { dev stop core }
 		default { Write-Host 'core start | stop | restart' }
@@ -82,15 +93,7 @@ function global:approve { dev approve @args }
 function global:stack { dev status }
 function global:devlog { dev logs }
 
-# Applies the fixture applied last again, or the default one.
-function global:reset {
-	$fixture = 'default'
-	try {
-		$applied = (Get-Content -Raw -LiteralPath (Join-Path $global:DevData 'stack.json') | ConvertFrom-Json).fixture
-		if ($applied) { $fixture = $applied }
-	} catch {}
-	dev fixture $fixture
-}
+function global:reset { dev reset }
 
 function global:help {
 	Write-Host @'
@@ -107,8 +110,7 @@ stack, devlog             what runs, and the dev log in a new tab
 }
 
 function global:prompt {
-	$stack = Get-DevStack
-	$core = if ($stack -and $stack.pid) { $stack.programs.'core:1' } else { 'down' }
+	$core = Get-DevCore
 	$mark = [char]0x203A
 	if ($core -eq 'running') {
 		Write-Host "copal dev $mark" -NoNewline

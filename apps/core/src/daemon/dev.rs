@@ -9,12 +9,33 @@ use serde::Deserialize;
 use super::config;
 
 /// The dev stack's state, as far as this Core goes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Program {
     /// No stack runs in this checkout.
     StackDown,
-    /// What the runner says of this Core: `starting`, `running`, `stopped` or `failed`.
-    Is(String),
+    /// What the runner says of this Core.
+    Is(State),
+}
+
+/// A program's state in the runner, as `ProgramState` in `scripts/dev-runner.ts` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    Starting,
+    Running,
+    Stopped,
+    Failed,
+}
+
+impl std::fmt::Display for State {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::Stopped => "stopped",
+            Self::Failed => "failed",
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -22,7 +43,7 @@ pub enum Program {
 struct Runtime {
     pid: Option<u32>,
     #[serde(default)]
-    programs: HashMap<String, String>,
+    programs: HashMap<String, State>,
     #[serde(default)]
     cores: Vec<RuntimeCore>,
 }
@@ -39,8 +60,8 @@ pub fn active() -> bool {
     std::env::var_os("COPAL_DEV_STACK").is_some_and(|value| !value.is_empty())
 }
 
-/// This Core's state in the dev stack, or `None` outside one. A file the runner is rewriting
-/// reads as a stack that is down.
+/// This Core's state in the dev stack, or `None` outside one. A file the runner is rewriting,
+/// or one a killed runner left, reads as a stack that is down.
 pub fn program() -> Option<Program> {
     let data = PathBuf::from(
         std::env::var_os("COPAL_DEV_STACK")
@@ -49,7 +70,11 @@ pub fn program() -> Option<Program> {
     let runtime = fs::read(data.join("runtime.json"))
         .ok()
         .and_then(|text| serde_json::from_slice::<Runtime>(&text).ok())
-        .filter(|runtime| runtime.pid.is_some());
+        .filter(|runtime| {
+            runtime.pid.is_some_and(|pid| {
+                crate::servers::process::start_time(pid).is_some()
+            })
+        });
     let Some(runtime) = runtime else {
         return Some(Program::StackDown);
     };
@@ -63,8 +88,8 @@ pub fn program() -> Option<Program> {
     let state = runtime
         .programs
         .get(&format!("core:{index}"))
-        .cloned()
-        .unwrap_or_else(|| "stopped".into());
+        .copied()
+        .unwrap_or(State::Stopped);
     Some(Program::Is(state))
 }
 

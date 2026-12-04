@@ -480,7 +480,7 @@ describe('dev runner commands', () => {
 		}
 	})
 
-	it('answers an app request with the App the runner picked, and hands it every other command', async () => {
+	it('answers an app request with the App the runner picked, or none, and hands it every other command', async () => {
 		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'dev-runner-'))
 		const file = NodePath.join(scratch, 'dev-commands')
 		const answered: string[] = []
@@ -496,6 +496,7 @@ describe('dev runner commands', () => {
 			restart: async () => undefined,
 			show: async (name) => {
 				shown.push(name)
+				if (name === 'carol') throw new Error('carol has no data')
 				return { label: name === 'bob' ? 'app:2' : 'app:3', started: Promise.resolve() }
 			},
 			startStack: async () => {},
@@ -503,10 +504,11 @@ describe('dev runner commands', () => {
 			stopProgram: async () => {},
 		})
 		try {
-			NodeFS.appendFileSync(file, 'app bob #one\napp + #two\napp\nreset\n')
+			NodeFS.appendFileSync(file, 'app bob #one\napp + #two\napp\napp carol #three\nreset\n')
 			await expect.poll(() => other, { timeout: 5_000 }).toEqual(['reset'])
-			expect(shown).toEqual(['bob', '+', undefined])
-			expect(answered).toEqual(['one app:2', 'two app:3'])
+			expect(shown).toEqual(['bob', '+', undefined, 'carol'])
+			// An App that cannot start is answered at once, with no App.
+			expect(answered).toEqual(['one app:2', 'two app:3', 'three '])
 		} finally {
 			commands.close()
 			NodeFS.rmSync(scratch, { force: true, recursive: true })

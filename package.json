@@ -13,6 +13,7 @@
 		"rs": "node scripts/dev-runner.ts rs",
 		"app": "node scripts/dev-runner.ts app",
 		"rebuild": "node scripts/dev-runner.ts rebuild",
+		"reset": "node scripts/dev-runner.ts reset",
 		"tab": "node scripts/dev-runner.ts tab",
 		"approve": "node scripts/dev-runner.ts approve",
 		"shell": "node scripts/dev-runner.ts shell",

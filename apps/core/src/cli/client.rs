@@ -50,11 +50,11 @@ pub fn why_unreachable() -> Stuck {
                 "The dev stack is not running.".to_owned(),
                 "Start it with: vp run dev core",
             ),
-            dev::Program::Is(state) if state == "starting" => (
+            dev::Program::Is(dev::State::Starting) => (
                 "Amberite Core is still starting in the dev stack.".to_owned(),
                 "Follow it with: devlog",
             ),
-            dev::Program::Is(state) if state == "running" => {
+            dev::Program::Is(dev::State::Running) => {
                 (NOT_ANSWERING_DEV.to_owned(), "See why with: devlog")
             }
             dev::Program::Is(state) => (

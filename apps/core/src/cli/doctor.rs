@@ -536,13 +536,16 @@ fn checks(
             vec![],
             None,
         ),
-        (Err(_), service::State::Stopped) if dev => own(
-            "service",
-            CheckState::Fail,
-            "Amberite Core is stopped in the dev stack".into(),
-            vec!["Start it with: core start".into()],
-            None,
-        ),
+        (Err(_), _) if dev => {
+            let stuck = super::client::why_unreachable();
+            own(
+                "service",
+                CheckState::Fail,
+                stuck.what.trim_end_matches('.').into(),
+                vec![stuck.next],
+                None,
+            )
+        }
         (Ok((doctor, _)), service::State::Running) if doctor.installed => own(
             "service",
             CheckState::Ok,
@@ -621,7 +624,7 @@ fn checks(
     // Setup is what opens the firewall: where it never ran, that is the one thing to fix.
     let never_set_up = match &core {
         Ok((doctor, _)) => !doctor.installed,
-        Err(_) => service == service::State::NotRegistered,
+        Err(_) => service == service::State::NotRegistered || dev,
     };
     let mut firewall_check = match rules {
         _ if never_set_up => own(
@@ -979,7 +982,10 @@ async fn full_report(client: &Client, found: &Found, summary: &str) -> String {
         (Some(health), None) => format!("v{}", health.version),
         _ => "not answering".into(),
     };
+    let dev = crate::daemon::dev::active();
     let runs = match (found.installed, service::state()) {
+        (Some(_), _) if dev => "in the dev stack",
+        (None, _) if dev => "not answering in the dev stack",
         (Some(true), service::State::Running) => "as a service",
         (Some(true), _) => "by hand, though its service is set up",
         (Some(false), _) => "by hand, not set up",

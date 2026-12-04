@@ -184,10 +184,10 @@ export type RuntimeFile = {
 	/** Every program by label, such as `backend`, `core:1` and `app:2`. */
 	programs: Record<string, ProgramState>
 	/**
-	 * The `stop` and `rs` requests that carried an id and have finished, with the state they left
-	 * the program in. The newest few are kept.
+	 * The requests that carried an id and have finished, with the state they left the program in,
+	 * or `done` for `applied`. The newest few are kept.
 	 */
-	requests: Record<string, ProgramState | 'unknown'>
+	requests: Record<string, ProgramState | 'unknown' | 'done'>
 	/** The [`StackShape`] the Apps and Cores below were started from. */
 	stackId?: string
 	apps: Array<{
@@ -426,6 +426,10 @@ async function main(): Promise<void> {
 		if (commandArgs.length > 1) throw new DevRunnerError('fixture takes one name or file.')
 		return applyFixture(paths, commandArgs[0] ?? DEFAULT_FIXTURE)
 	}
+	if (command === 'reset') {
+		if (commandArgs.length > 0) throw new DevRunnerError('reset takes nothing.')
+		return applyFixture(paths, readStackShape(paths.stack)?.fixture ?? DEFAULT_FIXTURE)
+	}
 	if (command === 'down') return down(paths)
 	if (command === 'status') {
 		if (commandArgs.some((arg) => arg !== '--wait')) {
@@ -450,7 +454,7 @@ async function main(): Promise<void> {
 	if (command === 'open') return openTerminal(paths, commandArgs)
 	if (command !== 'dev') {
 		throw new DevRunnerError(
-			`Unknown command ${command ?? ''}. Expected dev, open, fixture, status, app, stop, rs, rebuild, tab, approve, shell, logs, down, build, test, clippy or gen-ts.`,
+			`Unknown command ${command ?? ''}. Expected dev, open, fixture, reset, status, app, stop, rs, rebuild, tab, approve, shell, logs, down, build, test, clippy or gen-ts.`,
 		)
 	}
 	const input = parseInput(commandArgs)
@@ -671,7 +675,7 @@ async function main(): Promise<void> {
 		if (spec.label.startsWith('app:') && code === 0) {
 			shown.delete(spec.label)
 			setState(spec.label, 'stopped')
-			runnerLog('info', `${spec.label} closed. Use rs ${spec.label} to start it again.`)
+			runnerLog('info', `${spec.label} closed. Use ${startHint(spec.label)} to start it again.`)
 			return
 		}
 		const now = Date.now()
@@ -697,6 +701,11 @@ async function main(): Promise<void> {
 		if (!stopping && starts.get(spec.label) === token) await startProgram(spec)
 	}
 
+	/** The command that starts a program again: `app <name>` for an App, so its window shows. */
+	const startHint = (label: string) => {
+		const app = runtime.apps.find((app) => `app:${app.index}` === label)
+		return app ? `app ${app.name}` : `rs ${label}`
+	}
 	/** Whether a program is one of the stack's Apps and Cores, which change with the stack file. */
 	const isStackLabel = (label: string) => label.startsWith('app:') || label.startsWith('core:')
 	/** Stops everything that holds data, so a fixture can replace that data. */
@@ -718,6 +727,9 @@ async function main(): Promise<void> {
 		for (const label of [...specsByLabel.keys()].filter(isStackLabel)) {
 			specsByLabel.delete(label)
 			setState(label, undefined)
+		}
+		for (const label of shown) {
+			if (Number(label.slice('app:'.length)) > shape.apps.length) shown.delete(label)
 		}
 		const appAddresses = await appLocalAddresses(
 			paths.data,
@@ -808,12 +820,11 @@ async function main(): Promise<void> {
 		NodeFS.writeFileSync(paths.stack, `${JSON.stringify(next, null, '\t')}\n`)
 		const index = next.apps.length
 		const label = `app:${index}`
-		const appAddresses = await appLocalAddresses(
-			paths.data,
-			next.apps.map((app) => app.name),
-		)
+		// Only the new App's: checking a running App's port finds it taken and moves its tab.
+		const [address] = await appLocalAddresses(paths.data, [name])
 		const spec = createStackSpecs({
-			appAddresses,
+			// Only the new App's spec is kept, so the others' addresses do not matter.
+			appAddresses: next.apps.map(() => address!),
 			branch,
 			corePorts: runtime.cores.map((core) => Number(new URL(core.url).port)),
 			env,
@@ -834,7 +845,7 @@ async function main(): Promise<void> {
 			dataDir,
 			index,
 			name,
-			tabUrl: appTabUrl(name, ports.app, appAddresses[index - 1]!),
+			tabUrl: appTabUrl(name, ports.app, address!),
 		})
 		runtime.programs[label] = 'stopped'
 		shown.add(label)
@@ -842,14 +853,22 @@ async function main(): Promise<void> {
 		runnerLog('info', `${label} is ${name}, a new account. Starting it...`)
 		return { label, started: startProgram(spec) }
 	}
+	/** Resolves once a program that is starting has started or failed. */
+	const settled = async (label: string) => {
+		while (!stopping && runtime.programs[label] === 'starting') {
+			await new Promise((resolve) => setTimeout(resolve, 250))
+		}
+	}
 	/** `app [name]`: starts an App with its window, the next one that is down when none is named. */
 	const show = async (name: string | undefined) => {
 		if (name === '+') return addApp()
+		// With every window hidden, an App that runs is as up as it gets.
+		const up = (label: string) =>
+			(runtime.programs[label] === 'running' || runtime.programs[label] === 'starting') &&
+			(input.hideWindows || !startedHidden.has(label))
 		const label = name
 			? labelFor(name)
-			: runtime.apps
-					.map((app) => `app:${app.index}`)
-					.find((label) => runtime.programs[label] !== 'running' || startedHidden.has(label))
+			: runtime.apps.map((app) => `app:${app.index}`).find((label) => !up(label))
 		if (!label?.startsWith('app:') || !specsByLabel.has(label)) {
 			const apps = runtime.apps.map((app) => `${app.index} (${app.name})`).join(', ')
 			runnerLog(
@@ -859,9 +878,9 @@ async function main(): Promise<void> {
 			return undefined
 		}
 		shown.add(label)
-		if (runtime.programs[label] === 'running' && !startedHidden.has(label)) {
+		if (up(label)) {
 			runnerLog('info', `${label} is already up.`)
-			return { label, started: Promise.resolve() }
+			return { label, started: settled(label) }
 		}
 		const restarted = await restart(label)
 		return restarted && { label, started: restarted.started }
@@ -872,24 +891,28 @@ async function main(): Promise<void> {
 		void runSelf(paths, args, children)
 		return Promise.resolve()
 	}
+	const answer = (request: string, state: RuntimeFile['requests'][string]) => {
+		const kept = Object.entries(runtime.requests).slice(1 - ANSWERED_REQUESTS)
+		runtime.requests = Object.fromEntries([...kept, [request, state]])
+		save()
+	}
 	const commands = createCommandInput({
-		answered: (request, name) => {
-			const kept = Object.entries(runtime.requests).slice(1 - ANSWERED_REQUESTS)
-			const state = runtime.programs[labelFor(name)] ?? 'unknown'
-			runtime.requests = Object.fromEntries([...kept, [request, state]])
-			save()
-		},
+		answered: (request, name) => answer(request, runtime.programs[labelFor(name)] ?? 'unknown'),
 		commandFile: NodePath.join(paths.data, 'dev-commands'),
 		getCore: () => processes.get('core:1'),
 		halt,
 		other: (command) => {
 			const [verb, ...args] = command.split(/\s+/)
-			if (verb === 'applied') return trim
+			if (verb === 'applied' && args.length <= 1) {
+				return async () => {
+					await trim()
+					const request = args[0]?.replace(/^#/, '')
+					if (request) answer(request, 'done')
+				}
+			}
 			if (verb === 'tab' && args.length <= 1) return async () => openTabs(runtime, args[0])
 			if (verb === 'fixture' && args.length === 1) return alongside(['fixture', args[0]!])
-			if (verb === 'reset' && args.length === 0) {
-				return alongside(['fixture', readStackShape(paths.stack)?.fixture ?? DEFAULT_FIXTURE])
-			}
+			if (verb === 'reset' && args.length === 0) return alongside(['reset'])
 			if (verb === 'approve') return alongside(['approve', ...args])
 			if (verb === 'rebuild' && args.length === 0) {
 				return async () => {
@@ -919,7 +942,7 @@ async function main(): Promise<void> {
 			}
 			shown.delete(label)
 			await stopProgram(label)
-			runnerLog('info', `${label} stopped. Use rs ${label} to start it again.`)
+			runnerLog('info', `${label} stopped. Use ${startHint(label)} to start it again.`)
 		},
 	})
 	// Only now: the command input empties the command file, which would erase a command sent sooner.
@@ -1156,10 +1179,11 @@ async function openShell(paths: WorktreePaths): Promise<void> {
 		runnerLog('warning', 'The dev shell needs PowerShell (pwsh), which is not installed.')
 		return
 	}
-	const args = ['-NoLogo', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', script, paths.worktree]
+	const args = ['-NoLogo', '-NoExit', '-File', script, paths.worktree]
 	await openWindow(paths, {
 		title: 'copal dev',
-		windows: [powershell, ...args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg))].join(' '),
+		// Quoted whole for `start` and Windows Terminal, which split on spaces and cmd's `&|<>^`.
+		windows: [powershell, '-ExecutionPolicy', 'Bypass', ...args].map((arg) => `"${arg}"`).join(' '),
 		posix: [powershell, ...args].map(posixQuote).join(' '),
 		instead: `run ${powershell} ${args.join(' ')}`,
 	})
@@ -2629,7 +2653,11 @@ export function createCommandInput(input: {
 		if (app) {
 			const request = app[2]
 			inOrder(async () => {
-				const shown = await input.show(app[1]?.toLowerCase())
+				const shown = await input.show(app[1]?.toLowerCase()).catch((error: unknown) => {
+					// Answered still, so whoever asked hears now rather than at the deadline.
+					if (request) input.answered(request, '')
+					throw error
+				})
 				void (shown?.started ?? Promise.resolve()).then(
 					() => request && input.answered(request, shown?.label ?? ''),
 				)
@@ -3272,10 +3300,12 @@ async function applyFixture(paths: WorktreePaths, name: string): Promise<void> {
 	}
 	// The runner stops what its mode leaves out, and prints this for its first fixture itself.
 	if (!first) {
-		sendRunnerCommand(paths, 'applied')
+		const request = NodeCrypto.randomUUID()
+		sendRunnerCommand(paths, `applied #${request}`)
+		await untilAnswered(paths, stack.live.pid!, request)
 		await printStatus(paths)
 	}
-	if (stack.live.apps.length > 0) {
+	if ((readRunner(paths)?.apps.length ?? 0) > 0) {
 		runnerLog('info', 'Tabs keep their URLs. Reload an open one to see the new data.')
 	}
 }
@@ -3296,10 +3326,16 @@ async function sendProgramCommand(
 		(label) => command !== 'app' || label.startsWith('app:'),
 	)
 	const app = before.apps.find((app) => String(app.index) === name || app.name === name)
-	const label = app ? `app:${app.index}` : name === 'core' ? 'core:1' : name
+	const label = app
+		? `app:${app.index}`
+		: name === 'core'
+			? 'core:1'
+			: name === 'frontend'
+				? 'app-frontend'
+				: name
 	// Left to the runner, which answers with the App it started.
-	const named = command === 'app' && (name === undefined || name === '+')
-	if (args.length > 1 || (!named && (label === undefined || !known.includes(label)))) {
+	const runnerPicks = command === 'app' && (name === undefined || name === '+')
+	if (args.length > 1 || (!runnerPicks && (label === undefined || !known.includes(label)))) {
 		const options = command === 'app' ? ['+', ...before.apps.map((app) => app.name)] : known
 		throw new DevRunnerError(`${command} takes one of: ${options.join(', ')}`)
 	}
@@ -3308,24 +3344,35 @@ async function sendProgramCommand(
 	const request = NodeCrypto.randomUUID()
 	sendRunnerCommand(
 		paths,
-		`${command}${named ? (name ? ` ${name}` : '') : ` ${label}`} #${request}`,
+		`${command}${runnerPicks ? (name ? ` ${name}` : '') : ` ${label}`} #${request}`,
 	)
 	const wanted = command === 'stop' ? 'stopped' : 'running'
+	const who = runnerPicks ? 'The App' : label
+	const state = await untilAnswered(paths, before.pid!, request)
+	if (state === wanted) {
+		runnerLog('info', `${who} ${wanted}`)
+		return
+	}
+	if (state === 'unknown' && runnerPicks) {
+		throw new DevRunnerError(`No App started. See ${devLogPath(paths)}`)
+	}
+	throw new DevRunnerError(`${who} is ${state}, not ${wanted}. See ${devLogPath(paths)}`)
+}
+
+/** The runner's answer to a request that carried this id. */
+async function untilAnswered(
+	paths: WorktreePaths,
+	pid: number,
+	request: string,
+): Promise<RuntimeFile['requests'][string]> {
 	const deadline = Date.now() + READY_WAIT_MS
 	while (Date.now() < deadline) {
-		if (!processIsRunning(before.pid!)) throw new DevRunnerError('The stack stopped.')
+		if (!processIsRunning(pid)) throw new DevRunnerError('The stack stopped.')
 		const state = readLiveRuntime(paths)?.requests[request]
-		if (state === wanted) {
-			runnerLog('info', `${named ? 'The App' : label} ${wanted}`)
-			return
-		}
-		if (state === 'unknown') throw new DevRunnerError(`No App started. See ${devLogPath(paths)}`)
-		if (state) throw new DevRunnerError(`${label} is ${state}. See ${devLogPath(paths)}`)
+		if (state) return state
 		await new Promise((resolve) => setTimeout(resolve, 200))
 	}
-	throw new DevRunnerError(
-		`${named ? 'The App' : label} is still not ${wanted}. See ${devLogPath(paths)}`,
-	)
+	throw new DevRunnerError(`The stack did not answer. See ${devLogPath(paths)}`)
 }
 
 /** `rebuild`: starts every Core and App that runs again, building first when their Rust changed. */
@@ -3336,8 +3383,7 @@ async function rebuild(paths: WorktreePaths): Promise<void> {
 			(label.startsWith('core:') || label.startsWith('app:')) &&
 			runtime.programs[label] !== 'stopped',
 	)
-	// One at a time: the first builds, and the rest start from what it built.
-	for (const label of labels) await sendProgramCommand(paths, 'rs', [label])
+	await Promise.all(labels.map((label) => sendProgramCommand(paths, 'rs', [label])))
 }
 
 /**
