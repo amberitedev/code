@@ -1,21 +1,9 @@
 {
 	"$schema": "./node_modules/wrangler/config-schema.json",
 	// Files only: there is no Worker code, so a visit costs no request.
-	"name": "site-local",
+	"name": "site",
 	"compatibility_date": "2026-07-14",
-	"workers_dev": false,
+	"workers_dev": true,
 	"preview_urls": false,
 	"assets": { "directory": "./dist", "not_found_handling": "404-page" },
-	// What `pnpm run deploy` and `pnpm run deploy:dev` publish. `dev` is built with sample releases
-	// and is where a page is looked at before production gets it.
-	"env": {
-		"dev": {
-			"name": "site-dev",
-			"workers_dev": true,
-		},
-		"production": {
-			"name": "site",
-			"workers_dev": true,
-		},
-	},
 }

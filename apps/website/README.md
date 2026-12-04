@@ -3,11 +3,10 @@
 The landing page, the App and Core pages, and the pages links open. It is Astro, built to plain
 files and served by Cloudflare with no Worker code, so a visit costs no request.
 
-`pnpm dev` runs it locally. `pnpm run deploy:dev` and `pnpm run deploy` publish the `dev` and
-`production` environments of `wrangler.jsonc`, signed in with `pnpm exec wrangler login`; the
-`Website deploy` workflow runs both on a push to main. Each script passes its environment's address
-as `--site`, which is where the install command on the page gets its host: change it there when
-the domain moves.
+`pnpm dev` runs it locally, with sample releases. `pnpm run deploy` publishes it, signed in with
+`pnpm exec wrangler login`; the `Website deploy` workflow runs it on a push to main. The script
+passes the site's address as `--site`, which is where the install command on the page gets its
+host: change it there when the domain moves.
 
 ## Releases
 
