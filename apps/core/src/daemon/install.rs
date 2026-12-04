@@ -556,6 +556,11 @@ fn refuse_older_than_active(paths: &Paths) -> Result<()> {
 
 /// Setup and uninstall work on this machine's data folder only, never a development one.
 fn refuse_data_dir_override(command: &str) -> Result<()> {
+    if super::dev::active() {
+        bail!(
+            "in a dev stack the dev runner runs Amberite Core, so copal {command} does not run here. Use core start and core stop"
+        );
+    }
     if std::env::var_os("CORE_DATA_DIR").is_some() {
         bail!(
             "copal {command} always uses this machine's data folder. Unset CORE_DATA_DIR and run it again"

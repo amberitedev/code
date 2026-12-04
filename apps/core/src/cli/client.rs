@@ -14,7 +14,7 @@ use tokio_tungstenite::WebSocketStream;
 
 use crate::{
     access::local::{self, Stream},
-    daemon::{config, install, paths::Paths, service},
+    daemon::{config, dev, install, paths::Paths, service},
 };
 
 /// Core answered with an error.
@@ -44,6 +44,29 @@ pub struct Stuck {
 
 /// Why Core does not answer, as far as this user can tell, and the one thing to do next.
 pub fn why_unreachable() -> Stuck {
+    if let Some(program) = dev::program() {
+        let (what, next) = match program {
+            dev::Program::StackDown => (
+                "The dev stack is not running.".to_owned(),
+                "Start it with: vp run dev core",
+            ),
+            dev::Program::Is(state) if state == "starting" => (
+                "Amberite Core is still starting in the dev stack.".to_owned(),
+                "Follow it with: devlog",
+            ),
+            dev::Program::Is(state) if state == "running" => {
+                (NOT_ANSWERING_DEV.to_owned(), "See why with: devlog")
+            }
+            dev::Program::Is(state) => (
+                format!("Amberite Core is {state} in the dev stack."),
+                "Start it with: core start",
+            ),
+        };
+        return Stuck {
+            what,
+            next: next.into(),
+        };
+    }
     let (what, next) = match service::state() {
         service::State::NotRegistered => (
             NOT_SET_UP,
@@ -68,6 +91,8 @@ pub const NOT_RUNNING: &str =
     "Amberite Core is set up on this computer, but it is not running.";
 pub const NOT_ANSWERING: &str =
     "Amberite Core's service runs, but it does not answer this user.";
+const NOT_ANSWERING_DEV: &str =
+    "The dev stack runs Amberite Core, but it does not answer.";
 
 /// What to say when Core drops the connection unanswered. That is how it refuses an account
 /// other than the owner's, root included, but a Core that stops mid-request looks the same, so

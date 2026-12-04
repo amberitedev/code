@@ -275,7 +275,7 @@ async function appSignedIn(name: string, index: number): Promise<void> {
 }
 
 /** One value from a Core's own database, or `undefined` while the Core has not made it yet. */
-function coreValue(dir: string, statement: string): string | undefined {
+export function coreValue(dir: string, statement: string): string | undefined {
 	const file = NodePath.join(dir, 'db', 'core.db')
 	if (!NodeFS.existsSync(file)) return undefined
 	try {

@@ -43,9 +43,18 @@ pub enum State {
     Running,
 }
 
-/// The service's state now. Needs no admin rights.
+/// The service's state now. Needs no admin rights. In a dev stack, the dev runner's: that
+/// Core is always set up, and runs when the runner says so.
 pub fn state() -> State {
-    platform::state()
+    match super::dev::program() {
+        Some(super::dev::Program::Is(state))
+            if state == "running" || state == "starting" =>
+        {
+            State::Running
+        }
+        Some(_) => State::Stopped,
+        None => platform::state(),
+    }
 }
 
 #[cfg(windows)]

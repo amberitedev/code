@@ -33,12 +33,13 @@
 			"ignoreDependencies": ["lucide-static"],
 		},
 		"packages/fixtures": {
-			// The dev runner imports its runner and applies fixtures by path; e2e loads its config
-			// and the scenarios.
+			// The dev runner imports its runner and `approve`, and applies fixtures by path; e2e
+			// loads its config and the scenarios.
 			"entry": [
 				"e2e.config.ts",
 				"fixtures/*.ts",
 				"scenarios/*.ts",
+				"src/approve.ts",
 				"src/packages.ts",
 				"src/run.ts",
 			],

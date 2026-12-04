@@ -12,6 +12,18 @@
 			"command": "vp run dev",
 			"icon": "play",
 			"runOnWorktreeCreate": false
+		},
+		{
+			"name": "Dev App",
+			"command": "vp run dev app",
+			"icon": "play",
+			"runOnWorktreeCreate": false
+		},
+		{
+			"name": "Dev Core",
+			"command": "vp run dev core",
+			"icon": "play",
+			"runOnWorktreeCreate": false
 		}
 	]
 }

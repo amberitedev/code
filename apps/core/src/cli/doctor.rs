@@ -526,7 +526,23 @@ fn checks(
         )
     };
     let set_up = admin_step("Set it up with", "copal setup");
+    // The dev runner stands in for the service there: see `daemon::dev`.
+    let dev = crate::daemon::dev::active();
     let service_check = match (&core, service) {
+        (Ok(_), _) if dev => own(
+            "service",
+            CheckState::Ok,
+            "runs in the dev stack".into(),
+            vec![],
+            None,
+        ),
+        (Err(_), service::State::Stopped) if dev => own(
+            "service",
+            CheckState::Fail,
+            "Amberite Core is stopped in the dev stack".into(),
+            vec!["Start it with: core start".into()],
+            None,
+        ),
         (Ok((doctor, _)), service::State::Running) if doctor.installed => own(
             "service",
             CheckState::Ok,
