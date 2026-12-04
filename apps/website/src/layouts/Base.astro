@@ -5,6 +5,7 @@ import '@fontsource/ibm-plex-mono/600.css'
 import '@fontsource/ibm-plex-mono/700.css'
 import '../styles/base.css'
 import { SAMPLE } from '../lib/releases'
+import { origin } from '../lib/site'
 
 interface Props {
 	title: string
@@ -26,8 +27,8 @@ const {
 		<meta name="description" content={description} />
 		<meta property="og:title" content={title} />
 		<meta property="og:description" content={description} />
-		{/* Only the production build is for search engines. */}
-		{SAMPLE && <meta name="robots" content="noindex" />}
+		{/* Search engines get the production build on its own domain, never a workers.dev copy. */}
+		{(SAMPLE || origin.endsWith('.workers.dev')) && <meta name="robots" content="noindex" />}
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 	</head>
 	<body>

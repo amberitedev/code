@@ -1,7 +1,7 @@
 # Website
 
 The landing page, the App and Core pages, and the pages links open. It is Astro, built to plain
-files and served by Cloudflare with no Worker, so a visit costs no request.
+files and served by Cloudflare with no Worker code, so a visit costs no request.
 
 `pnpm dev` runs it locally. `pnpm run deploy:dev` and `pnpm run deploy` publish the `dev` and
 `production` environments of `wrangler.jsonc`, signed in with `pnpm exec wrangler login`; the
@@ -13,7 +13,7 @@ the domain moves.
 
 A page names the newest stable App and Core release and links straight to its files on GitHub.
 `src/lib/releases.ts` reads them when the site is built, so a new release shows after the next
-deploy, which the workflow runs after a Copal release. Only a production build reads GitHub, and
+deploy, which the workflow runs after a release of either. Only a production build reads GitHub, and
 it fails rather than publish without the list; set `GITHUB_TOKEN` if GitHub limits the request.
 Every other build uses the sample releases in the same file.
 

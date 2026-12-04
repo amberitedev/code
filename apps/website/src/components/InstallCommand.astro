@@ -10,7 +10,7 @@ const { command = `curl -fsSL ${origin}/install | sh` } = Astro.props
 ---
 
 <div class="command">
-	<code><span aria-hidden="true">$ </span>{command}</code>
+	<code tabindex="0"><span aria-hidden="true">$ </span>{command}</code>
 	<button type="button" class="label" data-copy={command}>Copy</button>
 </div>
 
@@ -52,8 +52,13 @@ const { command = `curl -fsSL ${origin}/install | sh` } = Astro.props
 <script>
 	for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
 		button.addEventListener('click', async () => {
-			await navigator.clipboard.writeText(button.dataset.copy ?? '')
-			button.textContent = 'Copied'
+			const copied = await navigator.clipboard.writeText(button.dataset.copy ?? '').then(
+				() => true,
+				() => false,
+			)
+			// A browser that refuses the clipboard still lets the visitor copy what is selected.
+			if (!copied) getSelection()?.selectAllChildren(button.previousElementSibling!)
+			button.textContent = copied ? 'Copied' : 'Selected'
 			setTimeout(() => (button.textContent = 'Copy'), 1500)
 		})
 	}

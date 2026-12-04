@@ -134,7 +134,7 @@ Each group is about one chat.
 - One library, where a server and its pack are one card.
 - Account recovery.
 - Signing in on the website, and managing servers from it. The website works without the App
-  open, so it signs in with Microsoft, linked once to the Amberite account.
+  open, so it signs in with a plain Microsoft login of our own, linked once to the Amberite account.
 - Sharing a singleplayer world with friends, over the same tunnel.
 - Free Windows signing for open-source projects, and macOS when someone can test it.
 - Our own Microsoft client id, if upstream's stops working.
