@@ -39,6 +39,8 @@ use paths::Paths;
 /// Every request the Core makes, to the backend and to Modrinth, names it with this.
 const USER_AGENT: &str = concat!("copal/", env!("CARGO_PKG_VERSION"));
 
+const CRASH_REPORTS_DSN: &str = "https://960d83957aef3243d9406cbeb3542214@o4511631054733312.ingest.de.sentry.io/4512543945326672";
+
 /// `copal run`: the launcher (see `update::launcher`), which runs Core as its child. `service`
 /// is set by the Windows service manager, which starts Core that way.
 pub fn run(service: bool) -> Result<()> {
@@ -93,6 +95,12 @@ pub fn core() -> Result<()> {
 /// serve the API over Connect, HTTPS and the local socket. Servers keep running after Core stops.
 pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     let config = Config::load()?;
+    if config.crash_reports {
+        engine::crash_reports::start(
+            CRASH_REPORTS_DSN,
+            concat!("copal@", env!("CARGO_PKG_VERSION")),
+        );
+    }
     let paths = Paths::new(&config.data_dir);
     #[cfg(unix)]
     nix::sys::stat::umask(nix::sys::stat::Mode::from_bits_truncate(0o027));

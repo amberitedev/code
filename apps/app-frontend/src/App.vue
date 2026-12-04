@@ -104,9 +104,10 @@ import { useCoreWatch } from '@/features/servers/linked-servers'
 import AppSettingsModal from '@/features/settings/app-settings-modal/index.vue'
 import { provideSettingsActions } from '@/features/settings/settings-actions'
 import { getAccountAppearance, rememberAccountAppearance } from '@/helpers/account-appearance.ts'
-import { debugAnalytics, initAnalytics, trackEvent } from '@/helpers/analytics'
+import { debugAnalytics, initAnalytics, telemetryAllowed, trackEvent } from '@/helpers/analytics'
 import { check_reachable } from '@/helpers/auth.js'
 import { get_user, get_user_many, get_version } from '@/helpers/cache.js'
+import { setErrorReportingEnabled } from '@/helpers/error-reporting'
 import { gameSettingsQueryOptions } from '@/helpers/game-options'
 import { install_create_modpack_instance, install_get_modpack_preview } from '@/helpers/install'
 import {
@@ -462,6 +463,11 @@ const formatBytes = useFormatBytes()
 
 const messages = defineMessages({
 	warning: { id: 'app.notification.warning', defaultMessage: 'Warning' },
+	telemetryNotice: {
+		id: 'app.telemetry-notice',
+		defaultMessage:
+			'Amberite sends anonymous usage data and crash reports. You can turn this off in Settings, Privacy.',
+	},
 	updateDownloadMissingVersion: {
 		id: 'app.update.download-error.missing-version',
 		defaultMessage: 'Failed to download update: no version available',
@@ -536,6 +542,8 @@ const messages = defineMessages({
 		defaultMessage: 'Restarting...',
 	},
 })
+
+const TELEMETRY_NOTICE_KEY = 'amberite-telemetry-notice'
 
 async function setupApp() {
 	tags.initialize()
@@ -641,8 +649,17 @@ async function setupApp() {
 
 	if (telemetry) {
 		initAnalytics()
+		setErrorReportingEnabled(true)
 		if (dev) debugAnalytics()
 		trackEvent('Launched', { version, dev })
+		if (telemetryAllowed && localStorage.getItem(TELEMETRY_NOTICE_KEY) === null) {
+			localStorage.setItem(TELEMETRY_NOTICE_KEY, 'shown')
+			addNotification({
+				text: formatMessage(messages.telemetryNotice),
+				type: 'info',
+				autoCloseMs: null,
+			})
+		}
 	}
 
 	const osType = await traceStartupStep('Read operating system type', async () => type())

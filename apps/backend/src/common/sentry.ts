@@ -1,0 +1,60 @@
+import type { Env } from './types'
+
+// The DSN's public key and project, posted to as the browser SDK does. Not a secret.
+const ENVELOPE_URL =
+	'https://o4511631054733312.ingest.de.sentry.io/api/4512543945785424/envelope/?sentry_version=7&sentry_key=d8a3338318c66e053c2a8b03f7a3ee61'
+// Session tokens, Core keys and tickets, wherever an error message or stack happens to quote one.
+const SECRETS = /\b(?:mra|amc)_[A-Za-z0-9]+|\beyJ[\w-]+\.[\w-]+\.[\w-]*/g
+const FRAME = /^\s*at (?:async )?(?:(.+?) \()?(.+?):(\d+):(\d+)\)?$/
+
+/**
+ * Sends an unexpected error to Sentry without delaying the response, only where `SENTRY_ENABLED`
+ * is set: the production Worker. Carries the method and path, never headers, query or body.
+ */
+export function reportError(
+	error: unknown,
+	request: Request,
+	env: Env,
+	ctx: ExecutionContext,
+): void {
+	if (env.SENTRY_ENABLED !== 'true') return
+	const exception = error instanceof Error ? error : new Error(String(error))
+	const url = new URL(request.url)
+	const eventId = crypto.randomUUID().replaceAll('-', '')
+	// Sentry wants the oldest frame first.
+	const frames = (exception.stack ?? '')
+		.split('\n')
+		.flatMap((line) => {
+			const match = FRAME.exec(line)
+			if (!match) return []
+			const [, fn, filename, lineno, colno] = match
+			return [{ function: fn, filename, lineno: Number(lineno), colno: Number(colno) }]
+		})
+		.reverse()
+	const event = {
+		event_id: eventId,
+		timestamp: Date.now() / 1000,
+		platform: 'javascript',
+		level: 'error',
+		environment: 'production',
+		request: { method: request.method, url: `${url.origin}${url.pathname}` },
+		exception: {
+			values: [
+				{
+					type: exception.name,
+					value: exception.message,
+					...(frames.length > 0 && { stacktrace: { frames } }),
+				},
+			],
+		},
+	}
+	const envelope = [{ event_id: eventId }, { type: 'event' }, event]
+		.map((part) => JSON.stringify(part))
+		.join('\n')
+		.replace(SECRETS, '[redacted]')
+	ctx.waitUntil(
+		fetch(ENVELOPE_URL, { method: 'POST', body: envelope })
+			.then((response) => response.body?.cancel())
+			.catch(() => undefined),
+	)
+}

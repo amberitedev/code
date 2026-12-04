@@ -64,9 +64,10 @@ export function useRouteLoading({ stateInitialized, stateFailed }: RouteLoadingO
 	const removeAfterEach = router.afterEach((to, from, failure) => {
 		debugStartup('Route navigation settled', { to: to.path, failed: !!failure })
 		updateHistoryNavigationState()
+		// The route's pattern, not its address: an instance's id is the folder name its user chose.
 		trackEvent('PageView', {
-			path: to.path,
-			fromPath: from.path,
+			path: to.matched.at(-1)?.path ?? to.path,
+			fromPath: from.matched.at(-1)?.path ?? from.path,
 			failed: !!failure,
 		})
 		const timer = setTimeout(() => {

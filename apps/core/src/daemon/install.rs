@@ -249,6 +249,15 @@ pub fn setup(
     for line in firewall::open(config.port)? {
         ui.say(Mark::Done, format!("Firewall: {line}"));
     }
+    if config.crash_reports {
+        ui.say(
+            Mark::Info,
+            format!(
+                "Crash reports: sent to Amberite. To stop them, add crash_reports = false to {}",
+                paths.config_file().display()
+            ),
+        );
+    }
 
     #[cfg(windows)]
     let core_password = Some(created.core_password.as_str());

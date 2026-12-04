@@ -11,9 +11,9 @@ const { build } = wranglerRequire('esbuild')
 
 /**
  * Runs the real Worker in wrangler's local runtime with a fresh, fully migrated D1 and an empty R2.
- * `bindings` adds secrets such as `TICKET_KEY`.
+ * `bindings` adds secrets such as `TICKET_KEY`. `outboundService` answers the Worker's own fetches.
  */
-export async function startBackend(name, bindings = {}) {
+export async function startBackend(name, bindings = {}, outboundService) {
 	const bundle = await build({
 		entryPoints: [fileURLToPath(new URL('../src/index.ts', import.meta.url))],
 		bundle: true,
@@ -37,6 +37,7 @@ export async function startBackend(name, bindings = {}) {
 				CORE_LINK: { className: 'CoreLink', useSQLite: true },
 			},
 			bindings: { LOCAL_DEV: 'true', ...bindings },
+			outboundService,
 		}),
 	)
 	const db = await runtime.getD1Database('DB')

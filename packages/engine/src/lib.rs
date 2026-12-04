@@ -13,6 +13,7 @@ pub mod util;
 
 pub mod access;
 mod api;
+pub mod crash_reports;
 pub mod endpoints;
 mod error;
 mod event;

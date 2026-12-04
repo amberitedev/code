@@ -3,6 +3,7 @@ import { defineMessages, Toggle, useVIntl } from '@modrinth/ui'
 import { ref, watch } from 'vue'
 
 import { optInAnalytics, optOutAnalytics } from '@/helpers/analytics'
+import { setErrorReportingEnabled } from '@/helpers/error-reporting'
 import { get, set } from '@/helpers/settings.ts'
 
 const { formatMessage } = useVIntl()
@@ -16,7 +17,7 @@ const messages = defineMessages({
 	telemetryDescription: {
 		id: 'app.settings.privacy.telemetry.description',
 		defaultMessage:
-			'Modrinth collects anonymized analytics and usage data to improve our user experience and customize your experience. By disabling this option, you opt out and your data will no longer be collected.',
+			'Amberite sends anonymous usage data and crash reports to help improve the App. Turn this off to stop sending both.',
 	},
 	discordRichPresenceTitle: {
 		id: 'app.settings.privacy.discord-rich-presence.title',
@@ -37,6 +38,7 @@ watch(
 		} else {
 			optOutAnalytics()
 		}
+		setErrorReportingEnabled(settings.value.telemetry)
 
 		await set(settings.value)
 	},
