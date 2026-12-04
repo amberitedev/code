@@ -74,6 +74,19 @@ fn arguments_parse_into_commands() {
     assert!(Cli::try_parse_from(["copal"]).unwrap().command.is_none());
     let cli = parse("--json update --yes --allow-downgrade").unwrap();
     assert!(cli.json);
+    assert!(parse("status -j").unwrap().json);
+    assert!(matches!(
+        parse("logs -l 2h").unwrap().command,
+        Some(Command::Logs { last: Some(_), .. })
+    ));
+    assert!(matches!(
+        parse("start Survival -e -d").unwrap().command,
+        Some(Command::Start {
+            accept_eula: true,
+            no_wait: true,
+            ..
+        })
+    ));
     assert!(matches!(
         cli.command,
         Some(Command::Update {

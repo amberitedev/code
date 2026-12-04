@@ -45,7 +45,7 @@ use ui::Ui;
 )]
 pub struct Cli {
     /// Print one JSON document instead of text, for scripts.
-    #[arg(long, global = true)]
+    #[arg(short, long, global = true)]
     pub json: bool,
     /// Print without colours. NO_COLOR does the same.
     #[arg(long, global = true)]
@@ -116,10 +116,10 @@ Tips:
         #[arg(short, long, conflicts_with = "servers")]
         all: bool,
         /// Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for every server.
-        #[arg(long)]
+        #[arg(short = 'e', long)]
         accept_eula: bool,
         /// Return once it starts, without waiting for its world to load.
-        #[arg(long)]
+        #[arg(short = 'd', long)]
         no_wait: bool,
     },
     /// Save and stop servers. No name: pick from a list.
@@ -197,7 +197,7 @@ Tips:
     )]
     Login {
         /// Show the code and leave, without waiting for approval.
-        #[arg(long)]
+        #[arg(short = 'd', long)]
         no_wait: bool,
     },
     /// Unlink it from your Amberite account.
@@ -332,7 +332,7 @@ Tips:
         #[arg(short, long)]
         follow: bool,
         /// Only the last while: 30m, 2h, 7d.
-        #[arg(long, alias = "since", value_parser = status::since)]
+        #[arg(short, long, alias = "since", value_parser = status::since)]
         last: Option<std::time::Duration>,
         /// At most this many lines.
         #[arg(short = 'n', long)]
@@ -473,7 +473,7 @@ pub enum SharingAction {
         #[arg(value_parser = size)]
         size: Option<u64>,
         /// The most to send a day.
-        #[arg(long, value_parser = size)]
+        #[arg(short, long, value_parser = size)]
         daily: Option<u64>,
     },
 }
