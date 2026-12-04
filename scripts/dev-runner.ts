@@ -3359,7 +3359,11 @@ async function sendProgramCommand(
 		return
 	}
 	if (state === 'unknown' && runnerPicks) {
-		throw new DevRunnerError(`No App started: every App is up, or see ${devLogPath(paths)}`)
+		throw new DevRunnerError(
+			name === '+'
+				? `No App added. See ${devLogPath(paths)}`
+				: `No App started: every App is up, or see ${devLogPath(paths)}`,
+		)
 	}
 	throw new DevRunnerError(`${who} is ${state}, not ${wanted}. See ${devLogPath(paths)}`)
 }
