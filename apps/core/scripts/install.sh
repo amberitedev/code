@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 # Download the copal binary for this machine from the newest Copal release on a channel. The
 # release manifest's minisign signature is checked against the release key first, then the
-# binary against the manifest's SHA-256. Then run `sudo copal setup` to set Copal up as a
-# service. From there Core updates itself and checks every update's signature the same way.
+# binary against the manifest's SHA-256. Then run `sudo ~/.local/bin/copal setup` to set Copal
+# up as a service. From there Core updates itself and checks every update's signature the same way.
 set -eu
 
 repository="amberitedev/code"
