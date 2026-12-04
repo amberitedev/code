@@ -31,16 +31,18 @@ import { origin } from '../lib/site'
 				<InstallCommand command="sudo ~/.local/bin/copal install" />
 			</li>
 			<li>
-				<p>
-					Pair it. The Core prints a code. Enter it in the App under Settings, Cores, Add Core.
-				</p>
+				<p>Pair it. Ask the Core for its code, then enter it in the App under Settings, Cores, Add Core.</p>
+				<InstallCommand command="~/.local/bin/copal status" />
 			</li>
 		</ol>
 	</section>
 
 	<section>
 		<h2>Other ways</h2>
-		<p>Windows: download the binary below and run it.</p>
+		<p>
+			Windows: download the binary below, then run <code>copal install</code> from a terminal opened
+			with "Run as administrator".
+		</p>
 		<p>Beta releases:</p>
 		<InstallCommand command={`curl -fsSL ${origin}/install | sh -s -- --channel beta`} />
 	</section>
