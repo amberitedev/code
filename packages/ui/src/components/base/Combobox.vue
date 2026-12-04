@@ -112,11 +112,8 @@
 				<div
 					v-if="shouldRenderDropdown"
 					ref="dropdownRef"
-					class="fixed z-[100005] flex flex-col overflow-hidden rounded-lg bg-surface-4 border border-solid border-surface-5"
-					:class="[
-						props.dropdownClass,
-						openDirection === 'up' ? 'shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]' : 'shadow-2xl',
-					]"
+					class="fixed z-[100005] flex flex-col overflow-hidden rounded-lg bg-surface-4 border border-solid border-[--color-divider-dark] shadow-[--shadow-floating]"
+					:class="props.dropdownClass"
 					:style="[dropdownStyle, { transformOrigin: dropdownTransformOrigin }]"
 					:role="listbox ? 'listbox' : 'menu'"
 					@pointerdown.stop

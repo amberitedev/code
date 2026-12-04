@@ -766,7 +766,7 @@ defineOptions({
 
 	// Fade variants
 	&.standard {
-		background: linear-gradient(to bottom, rgba(32, 32, 32, 0.52) 0%, rgba(12, 12, 12, 0.95) 100%);
+		background: var(--modal-scrim);
 	}
 
 	&.warning {

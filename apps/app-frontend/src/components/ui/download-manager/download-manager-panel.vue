@@ -74,7 +74,7 @@ defineExpose({ focus: () => panel.value?.focus() })
 		role="dialog"
 		:aria-label="formatMessage(messages.tasks)"
 		tabindex="-1"
-		class="flex w-[360px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl bg-surface-3 ring-1 ring-inset ring-surface-5 outline-none"
+		class="flex w-[360px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl bg-surface-3 shadow-[--shadow-floating] ring-1 ring-inset ring-[--color-divider-dark] outline-none"
 	>
 		<div class="flex h-14 shrink-0 items-center gap-2 p-4 shadow-[inset_0_-1px_0_var(--surface-5)]">
 			<span class="text-base font-semibold leading-6 text-contrast">
@@ -107,7 +107,7 @@ defineExpose({ focus: () => panel.value?.focus() })
 					maxHeight: `min(32rem, max(0px, calc(100dvh - 8rem)))`,
 				}"
 			>
-				<div ref="scroll-content" class="flex flex-col gap-4 p-2.5">
+				<div ref="scroll-content" class="flex flex-col gap-4 p-2.5 pb-4">
 					<template v-for="(section, index) in sections" :key="section.id">
 						<div v-if="index" class="h-px shrink-0 bg-surface-5" />
 						<section class="flex flex-col">

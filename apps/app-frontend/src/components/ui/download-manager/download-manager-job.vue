@@ -7,7 +7,6 @@ import {
 	MinecraftServerIcon,
 	PauseIcon,
 	PlayIcon,
-	TrashIcon,
 	UpdatedIcon,
 	UploadIcon,
 	XIcon,
@@ -138,25 +137,25 @@ const instanceLink = computed(() =>
 					</span>
 					<span
 						v-if="job.kind !== 'external-file' && job.taskType && job.taskType !== job.text"
-						class="truncate text-xs font-medium leading-4 text-primary"
+						class="truncate text-xs leading-4 text-secondary"
 					>
 						{{ job.taskType }}
 					</span>
 					<div
-						class="flex min-w-0 items-center gap-1 text-xs font-medium leading-4"
+						class="flex min-w-0 items-center gap-1 text-xs leading-4"
 						:class="
 							needsAttention
 								? job.status === 'failed'
 									? 'text-red'
 									: 'text-orange'
-								: 'text-primary'
+								: 'text-secondary'
 						"
 					>
 						<template
 							v-if="job.kind === 'external-file' && job.taskType && job.taskType !== job.text"
 						>
-							<span class="min-w-0 truncate text-primary">{{ job.taskType }}</span>
-							<BulletDivider class="shrink-0 text-primary" />
+							<span class="min-w-0 truncate">{{ job.taskType }}</span>
+							<BulletDivider class="shrink-0" />
 						</template>
 						<template v-if="complete && job.finishedAt">
 							<time :datetime="job.finishedAt" class="shrink-0">
@@ -203,7 +202,7 @@ const instanceLink = computed(() =>
 					:disabled="job.busy"
 					@click="$emit('dismiss', job.id)"
 				>
-					<TrashIcon />
+					<XIcon />
 				</IconButton>
 			</div>
 		</div>

@@ -63,10 +63,11 @@
 					v-if="linkFunction"
 					:href="linkFunction(item)"
 					type="quiet"
-					:color="page === item ? 'brand' : undefined"
-					:interaction="page === item ? 'filled' : undefined"
 					:aria-current="page === item ? 'page' : undefined"
-					:class="['!min-w-9 !rounded-full', page === item ? '!bg-brand-highlight' : '']"
+					:class="[
+						'!min-w-9 !rounded-full',
+						page === item ? '!bg-button-bgSelected !text-button-textSelected font-semibold' : '',
+					]"
 					@click.prevent="page !== item ? switchPage(item) : null"
 				>
 					{{ item }}
@@ -74,10 +75,11 @@
 				<Button
 					v-else
 					type="quiet"
-					:color="page === item ? 'brand' : undefined"
-					:interaction="page === item ? 'filled' : undefined"
 					:aria-current="page === item ? 'page' : undefined"
-					:class="['!min-w-9 !rounded-full', page === item ? '!bg-brand-highlight' : '']"
+					:class="[
+						'!min-w-9 !rounded-full',
+						page === item ? '!bg-button-bgSelected !text-button-textSelected font-semibold' : '',
+					]"
 					@click="page !== item ? switchPage(item) : null"
 				>
 					{{ item }}

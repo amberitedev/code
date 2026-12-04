@@ -287,52 +287,42 @@ const messages = defineMessages({
 			</div>
 		</div>
 	</ModalWrapper>
-	<div
-		v-if="userCredentials && !loading"
-		class="flex gap-1 items-center mb-3"
-		:class="{ '-ml-1': sortedFriends.length > 0 }"
-	>
-		<template v-if="sortedFriends.length > 0">
+	<div v-if="userCredentials && !loading" class="flex flex-col gap-2 mb-3">
+		<div class="flex gap-1 items-center">
+			<h3 class="flex-1 text-base text-contrast font-semibold m-0">
+				{{ formatMessage(messages.friends) }}
+			</h3>
 			<IconButton
-				v-tooltip="formatMessage(messages.addFriend)"
-				type="quiet"
-				:label="formatMessage(messages.addFriend)"
-				@click="addFriendModal.show"
-			>
-				<UserPlusIcon />
-			</IconButton>
-			<Input
-				v-model="search"
-				:icon="SearchIcon"
-				type="text"
-				appearance="transparent"
-				:placeholder="formatMessage(messages.searchFriends)"
-				clearable
-				input-class="!text-primary !placeholder:text-primary"
-				wrapper-class="flex-1 !border-button-bg [&>span:first-child]:!text-primary [&>span:first-child]:!opacity-100"
-				@keyup.esc="search = ''"
-			/>
-		</template>
-		<h3 v-else class="w-full text-base text-contrast font-semibold m-0">
-			{{ formatMessage(messages.friends) }}
-		</h3>
-		<IconButton
-			v-if="incomingRequests.length > 0"
-			v-tooltip="formatMessage(messages.viewFriendRequests, { count: incomingRequests.length })"
-			type="quiet"
-			:label="formatMessage(messages.viewFriendRequests, { count: incomingRequests.length })"
-			class="relative"
-			@click="friendInvitesModal.show"
-		>
-			<MailIcon />
-			<span
 				v-if="incomingRequests.length > 0"
-				aria-hidden="true"
-				class="absolute bg-brand text-brand-inverted text-[8px] top-0.5 px-1 right-0.5 min-w-3 h-3 rounded-full flex items-center justify-center font-bold"
+				v-tooltip="formatMessage(messages.viewFriendRequests, { count: incomingRequests.length })"
+				type="quiet"
+				:label="formatMessage(messages.viewFriendRequests, { count: incomingRequests.length })"
+				class="relative"
+				@click="friendInvitesModal.show"
 			>
-				{{ incomingRequests.length }}
-			</span>
-		</IconButton>
+				<MailIcon />
+				<span
+					aria-hidden="true"
+					class="absolute bg-brand text-brand-inverted text-[8px] top-0.5 px-1 right-0.5 min-w-3 h-3 rounded-full flex items-center justify-center font-bold"
+				>
+					{{ incomingRequests.length }}
+				</span>
+			</IconButton>
+			<Button v-if="sortedFriends.length > 0" size="sm" @click="addFriendModal.show">
+				<UserPlusIcon />
+				{{ formatMessage(messages.addFriend) }}
+			</Button>
+		</div>
+		<Input
+			v-if="sortedFriends.length > 0"
+			v-model="search"
+			:icon="SearchIcon"
+			type="text"
+			:placeholder="formatMessage(messages.searchFriends)"
+			clearable
+			wrapper-class="w-full"
+			@keyup.esc="search = ''"
+		/>
 	</div>
 	<div class="flex flex-col gap-3">
 		<h3 v-if="loading" class="text-base text-contrast font-semibold m-0">

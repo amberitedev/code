@@ -1,6 +1,6 @@
 <template>
 	<div
-		class="flex w-full flex-col bg-surface-2 overflow-hidden rounded-xl border border-solid border-surface-4"
+		class="flex w-full flex-col bg-surface-2 overflow-hidden rounded-xl border border-solid border-[--color-divider-dark] shadow-[inset_0_2px_6px_rgba(0,0,0,0.12)]"
 		:class="minLogHeight ? 'min-h-min' : 'h-full min-h-0'"
 	>
 		<div
@@ -18,7 +18,7 @@
 			</Transition>
 			<div
 				v-if="showingEmptyState && emptyStateType"
-				class="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 text-secondary opacity-50"
+				class="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 text-secondary"
 			>
 				<TerminalSquareIcon class="size-12" aria-hidden="true" />
 				<span class="font-medium">{{ EMPTY_STATE_MESSAGES[emptyStateType] }}</span>
@@ -32,7 +32,7 @@
 		<div
 			v-if="showInput"
 			ref="inputRef"
-			class="shrink-0 border-t border-solid border-b-0 border-x-0 border-surface-4 bg-surface-3 p-4"
+			class="shrink-0 border-t border-solid border-b-0 border-x-0 border-[--color-divider-dark] bg-surface-3 p-4"
 		>
 			<Input
 				v-model="commandInput"

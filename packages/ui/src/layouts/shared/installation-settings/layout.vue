@@ -1042,8 +1042,6 @@ const messages = defineMessages({
 					<div class="flex flex-wrap gap-2">
 						<Button
 							v-tooltip="ctx.isBusy.value ? ctx.busyMessage?.value : undefined"
-							type="colored"
-							color="orange"
 							:disabled="ctx.isBusy.value"
 							@click="handleStartEditing"
 						>

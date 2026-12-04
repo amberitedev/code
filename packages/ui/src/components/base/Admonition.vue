@@ -171,23 +171,24 @@ const timestampTooltip = computed(() => {
 	return t ? formatDateTime(t) : ''
 })
 
+// Banners get a soft tinted edge; a full-strength colored border is too loud.
 const typeClasses = {
-	info: 'border-brand-blue bg-bg-blue',
-	warning: 'border-brand-orange bg-bg-orange',
-	'circle-warning': 'border-brand-orange bg-bg-orange',
-	critical: 'border-brand-red bg-bg-red',
-	success: 'border-green bg-bg-green',
-	moderation: 'border-brand-orange bg-bg-orange',
+	info: 'border-[color-mix(in_srgb,var(--color-blue)_40%,transparent)] bg-bg-blue',
+	warning: 'border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-bg-orange',
+	'circle-warning': 'border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-bg-orange',
+	critical: 'border-[color-mix(in_srgb,var(--color-red)_40%,transparent)] bg-bg-red',
+	success: 'border-[color-mix(in_srgb,var(--color-green)_40%,transparent)] bg-bg-green',
+	moderation: 'border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-bg-orange',
 	neutral: 'border-surface-4 bg-surface-3',
 }
 
 const iconClasses = {
 	info: 'text-brand-blue',
-	warning: 'text-brand-orange',
-	'circle-warning': 'text-brand-orange',
+	warning: 'text-orange',
+	'circle-warning': 'text-orange',
 	critical: 'text-brand-red',
-	success: 'text-brand',
-	moderation: 'text-brand-orange',
+	success: 'text-green',
+	moderation: 'text-orange',
 	neutral: 'text-secondary',
 }
 

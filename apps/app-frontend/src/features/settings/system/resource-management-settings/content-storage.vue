@@ -210,7 +210,7 @@ function saveCacheLimit() {
 				:progress="0"
 				waiting
 				full-width
-				class="[&>div:last-child]:h-3.5 [&>div:last-child]:bg-surface-4 [&>div:last-child>div]:bg-[--color-base]"
+				class="[&>div:last-child]:h-3.5 [&>div:last-child]:bg-surface-5 [&>div:last-child>div]:bg-[--color-base]"
 				aria-hidden="true"
 			/>
 			<SegmentedBar v-else :segments="segments" legend />
@@ -219,7 +219,7 @@ function saveCacheLimit() {
 		<div class="flex flex-wrap items-center gap-2">
 			<Button
 				v-tooltip="formatMessage(messages.clearDescription)"
-				type="colored"
+				type="colored-text"
 				color="red"
 				:disabled="busy || !storeUsage || storeUsage.unused_cache_bytes === 0"
 				:loading="clearing"

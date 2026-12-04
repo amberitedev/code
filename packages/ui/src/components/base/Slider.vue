@@ -11,7 +11,12 @@
 		<div
 			v-if="currentValue !== null"
 			class="relative mx-2 min-w-0 flex-1"
-			:class="[heightClass, disabled ? 'opacity-50' : '']"
+			:class="[
+				heightClass,
+				disabled
+					? 'opacity-50 [--slider-fill:var(--color-text-tertiary)]'
+					: '[--slider-fill:var(--color-brand)]',
+			]"
 		>
 			<input
 				:value="currentValue"
@@ -50,7 +55,7 @@
 					<span
 						v-for="snapPoint in visibleSnapPoints"
 						:key="`filled-${snapPoint}`"
-						class="absolute top-0 h-[18px] w-1.5 -translate-x-1/2 rounded-full bg-brand"
+						class="absolute top-0 h-[18px] w-1.5 -translate-x-1/2 rounded-full bg-[--slider-fill]"
 						:style="{ left: `${getPercentage(snapPoint)}%` }"
 					/>
 				</div>
@@ -60,11 +65,11 @@
 				class="slider-track pointer-events-none absolute inset-x-0 top-1/2 h-[6px] -translate-y-1/2 rounded-full bg-surface-5"
 			>
 				<div
-					class="filled-slider-track h-full rounded-full bg-brand relative"
+					class="filled-slider-track h-full rounded-full bg-[--slider-fill] relative"
 					:style="{ width: `${currentPercentage}%` }"
 				>
 					<div
-						class="slider-thumb absolute h-8 w-[10px] rounded-full bg-brand top-[-13px] right-[-5px]"
+						class="slider-thumb absolute h-8 w-[10px] rounded-full bg-[--slider-fill] top-[-13px] right-[-5px]"
 					></div>
 				</div>
 			</div>
@@ -279,7 +284,7 @@ function onInput(event: Event) {
 	&:hover,
 	&:focus-visible {
 		& ~ .slider-track .filled-slider-track,
-		& ~ .snap-points .bg-brand {
+		& ~ .snap-points .snap-points-filled span {
 			filter: brightness(var(--hover-brightness));
 		}
 	}

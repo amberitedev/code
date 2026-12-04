@@ -150,7 +150,20 @@ defineExpose({ element })
 	box-shadow: var(--shadow-key-pressed);
 }
 
+/* A faded accent reads as broken, so a disabled filled button turns into a flat grey one. */
+.button-frame--colored:is(:disabled, [aria-disabled='true']) {
+	background-color: var(--surface-4);
+	color: var(--color-text-secondary);
+	box-shadow: none;
+}
+
 .button-frame--outlined {
+	box-shadow:
+		0 0 0 1px var(--button-color, var(--surface-5)),
+		var(--shadow-key);
+}
+
+.button-frame--outlined:not(:disabled):not([aria-disabled='true']):active {
 	box-shadow: 0 0 0 1px var(--button-color, var(--surface-5));
 }
 

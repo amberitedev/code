@@ -101,18 +101,26 @@ function setTab(index: number) {
 	if (index === selectedTab.value && !props.hideTabSelection) return
 	if (props.beforeTabChange?.(selectedTab.value, index) === false) return
 	selectedTab.value = index
-	nextTick(() => forceCheck())
+	nextTick(() => {
+		forceCheck()
+		scrollSelectedTabIntoView()
+	})
+}
+
+// The tab list has fades at both ends, so tabs carry a scroll margin to stay clear of them.
+function scrollSelectedTabIntoView() {
+	tabLabelRefs.value[selectedTab.value]?.parentElement?.scrollIntoView({
+		behavior: 'instant',
+		block: 'nearest',
+		inline: 'nearest',
+	})
 }
 
 function show(event?: MouseEvent) {
 	modal.value?.show(event)
 	nextTick(() => {
 		if (props.hideTabSelection) return
-		tabLabelRefs.value[selectedTab.value]?.parentElement?.scrollIntoView({
-			behavior: 'instant',
-			block: 'nearest',
-			inline: 'nearest',
-		})
+		scrollSelectedTabIntoView()
 		checkSidebarScrollState()
 	})
 }
@@ -200,7 +208,7 @@ defineExpose({ show, hide, selectedTab, setTab })
 								:target="tab.href ? '_blank' : undefined"
 								:rel="tab.href ? 'noopener noreferrer' : undefined"
 								:class="[
-									'flex min-w-0 shrink-0 gap-2 items-center text-left rounded-lg px-4 py-2.5 border-none text-base leading-5 font-medium cursor-pointer active:scale-[0.97] transition-all no-underline',
+									'flex min-w-0 shrink-0 scroll-my-8 gap-2 items-center text-left rounded-lg px-4 py-2.5 border-none text-base leading-5 font-medium cursor-pointer active:scale-[0.97] transition-all no-underline',
 									{ 'no-click-animation subpixel-antialiased will-change-auto': tab.href },
 									tabClasses(tab, index),
 								]"

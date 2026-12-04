@@ -32,7 +32,7 @@ const rest = computed(() =>
 
 <template>
 	<div class="flex flex-col gap-3">
-		<div class="flex h-3.5 gap-0.5 overflow-hidden rounded-full bg-surface-4" aria-hidden="true">
+		<div class="flex h-3.5 gap-0.5 overflow-hidden rounded-full bg-surface-5" aria-hidden="true">
 			<template v-for="segment in segments" :key="segment.id">
 				<div
 					v-if="segment.value > 0"

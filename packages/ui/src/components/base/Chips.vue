@@ -17,7 +17,7 @@
 		>
 			<CheckIcon
 				v-if="selected === item && !hideCheckmarkIcon"
-				class="!text-brand"
+				class="text-[--color-selected-icon]"
 				aria-hidden="true"
 			/>
 			<span>{{ formatLabel(item) }}</span>
@@ -80,6 +80,7 @@ function toggleItem(item: T) {
 
 	.btn {
 		border: 1px solid transparent;
+		border-radius: 9999px;
 		&.capitalize {
 			text-transform: capitalize;
 		}
@@ -95,9 +96,9 @@ function toggleItem(item: T) {
 	}
 
 	.selected {
-		color: var(--color-brand);
-		background-color: var(--color-brand-highlight);
-		border: 1px solid var(--color-brand);
+		color: var(--color-button-text-selected);
+		background-color: var(--color-button-bg-selected);
+		font-weight: 600;
 	}
 }
 </style>
