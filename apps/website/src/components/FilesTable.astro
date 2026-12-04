@@ -1,0 +1,64 @@
+---
+import { megabytes, osNames, type Release } from '../lib/releases'
+
+interface Props {
+	release: Release | null
+}
+
+const { release } = Astro.props
+---
+
+{
+	release ? (
+		<table id="files">
+			<thead class="label">
+				<tr>
+					<th>System</th>
+					<th>File</th>
+					<th>Size</th>
+				</tr>
+			</thead>
+			<tbody>
+				{release.files.map((file) => (
+					<tr>
+						<td>
+							{osNames[file.os]} {file.arch}
+						</td>
+						<td>
+							<a href={file.url}>{file.name}</a>
+						</td>
+						<td>{megabytes(file.bytes)}</td>
+					</tr>
+				))}
+			</tbody>
+		</table>
+	) : (
+		<p id="files" class="none">Nothing is released yet.</p>
+	)
+}
+
+<style>
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 13px;
+	}
+	th,
+	td {
+		text-align: left;
+		padding: 10px 16px 10px 0;
+		border-bottom: 1px solid var(--g4);
+	}
+	th:last-child,
+	td:last-child {
+		text-align: right;
+		padding-right: 0;
+		white-space: nowrap;
+	}
+	td:nth-child(2) {
+		word-break: break-all;
+	}
+	.none {
+		color: var(--muted);
+	}
+</style>

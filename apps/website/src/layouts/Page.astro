@@ -1,0 +1,70 @@
+---
+// An inner page: the nav, a column of sections, the footer.
+import SiteFooter from '../components/SiteFooter.astro'
+import SiteNav from '../components/SiteNav.astro'
+import Base from './Base.astro'
+
+interface Props {
+	title: string
+	description?: string
+}
+
+const { title, description } = Astro.props
+---
+
+<Base title={title} description={description}>
+	<SiteNav />
+	<main class="wrap">
+		<slot />
+	</main>
+	<SiteFooter />
+</Base>
+
+<style is:global>
+	main h1 {
+		margin-top: 84px;
+		font-weight: 700;
+		font-size: clamp(34px, 4.7vw, 62px);
+		line-height: 1.02;
+		letter-spacing: -0.055em;
+		text-wrap: balance;
+	}
+	main .lead {
+		margin: 26px 0 30px;
+		color: var(--soft);
+		max-width: 52ch;
+		font-size: 16px;
+	}
+	main section {
+		margin-top: 84px;
+		max-width: 760px;
+	}
+	main h2 {
+		font-weight: 700;
+		font-size: 22px;
+		letter-spacing: -0.04em;
+		margin-bottom: 18px;
+	}
+	main section p,
+	main section li {
+		color: var(--soft);
+	}
+	main section p + *,
+	main section table + p {
+		margin-top: 14px;
+	}
+	main ol,
+	main ul {
+		padding-left: 3ch;
+	}
+	main li + li {
+		margin-top: 22px;
+	}
+	main li > * + * {
+		margin-top: 10px;
+	}
+	main li::marker {
+		color: var(--orange);
+		font-weight: 700;
+	}
+</style>

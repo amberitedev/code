@@ -1,0 +1,23 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	// Files only: no Worker runs, so a visit costs no request.
+	"name": "amberite-website-local",
+	"compatibility_date": "2026-07-14",
+	"workers_dev": false,
+	"preview_urls": false,
+	"assets": { "directory": "./dist", "not_found_handling": "404-page" },
+	// What `pnpm run deploy` and `pnpm run deploy:dev` publish. `dev` is built with sample releases
+	// and is where a page is looked at before production gets it.
+	"env": {
+		"dev": {
+			"name": "amberite-website-dev",
+			"workers_dev": true,
+			"assets": { "directory": "./dist", "not_found_handling": "404-page" },
+		},
+		"production": {
+			"name": "amberite-website",
+			"workers_dev": true,
+			"assets": { "directory": "./dist", "not_found_handling": "404-page" },
+		},
+	},
+}

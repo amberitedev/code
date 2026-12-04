@@ -1,0 +1,23 @@
+{
+	"name": "@amberite/website",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "astro dev",
+		"build": "astro build",
+		"preview": "wrangler dev",
+		"typecheck": "astro check",
+		"deploy": "astro build --site https://amberite-website.amberite-ilai.workers.dev && wrangler deploy --env production",
+		"deploy:dev": "astro build --mode sample --site https://amberite-website-dev.amberite-ilai.workers.dev && wrangler deploy --env dev"
+	},
+	"dependencies": {
+		"@fontsource/ibm-plex-mono": "^5.2.7",
+		"astro": "^7.4.14"
+	},
+	"devDependencies": {
+		"@astrojs/check": "^0.9.12",
+		"typescript": "^5.9.3",
+		"wrangler": "4.168.0"
+	}
+}

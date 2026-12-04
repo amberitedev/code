@@ -1,0 +1,60 @@
+---
+// A shell command with a copy button. `/install` is the Core's install script (`pages/install.ts`).
+import { origin } from '../lib/site'
+
+interface Props {
+	command?: string
+}
+
+const { command = `curl -fsSL ${origin}/install | sh` } = Astro.props
+---
+
+<div class="command">
+	<code><span aria-hidden="true">$ </span>{command}</code>
+	<button type="button" class="label" data-copy={command}>Copy</button>
+</div>
+
+<style>
+	.command {
+		display: flex;
+		align-items: stretch;
+		max-width: 100%;
+		background: var(--g2);
+		border: 1px solid var(--g4);
+		border-radius: 4px;
+	}
+	code {
+		flex: 1;
+		min-width: 0;
+		padding: 13px 16px;
+		font: 500 14px/1.5 var(--mono);
+		white-space: nowrap;
+		overflow-x: auto;
+	}
+	code span {
+		color: var(--orange);
+		user-select: none;
+	}
+	button {
+		padding: 0 16px;
+		background: var(--g3);
+		border: 0;
+		border-left: 1px solid var(--g4);
+		border-radius: 0 3px 3px 0;
+		color: #fff;
+		cursor: pointer;
+	}
+	button:hover {
+		background: #2c2925;
+	}
+</style>
+
+<script>
+	for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
+		button.addEventListener('click', async () => {
+			await navigator.clipboard.writeText(button.dataset.copy ?? '')
+			button.textContent = 'Copied'
+			setTimeout(() => (button.textContent = 'Copy'), 1500)
+		})
+	}
+</script>

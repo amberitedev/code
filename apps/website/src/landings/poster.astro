@@ -1,0 +1,308 @@
+---
+// Poster: the total of the bill as the headline, the bill itself, then a short datasheet.
+import DownloadButton from '../components/DownloadButton.astro'
+import InstallCommand from '../components/InstallCommand.astro'
+import SiteFooter from '../components/SiteFooter.astro'
+import SiteNav from '../components/SiteNav.astro'
+import { REPOSITORY_URL } from '../lib/releases'
+
+const bill = [
+	{ item: 'App', detail: 'The launcher. Mods, modpacks and shaders from Modrinth.' },
+	{ item: 'Core', detail: 'The server manager, on a machine you own.' },
+	{ item: 'Servers', detail: 'Build an instance, create servers from it.' },
+	{ item: 'Joining', detail: 'Friends connect straight to you. No port forwarded.' },
+	{ item: 'Sharing', detail: 'Friends get your mods, and every update.' },
+	{ item: 'Monthly fee', detail: 'There is none.' },
+	{ item: 'Player slots', detail: 'No charge per player.' },
+]
+---
+
+<SiteNav />
+
+<main>
+	<section class="wrap hero">
+		<h1>
+			<span class="total"><span class="cur">$</span>0.00</span>
+			<span class="what">to host a Minecraft server for your friends.</span>
+		</h1>
+		<div class="pitch">
+			<p>
+				Amberite is a free, open source Minecraft launcher. It runs your servers on a computer you
+				own, and friends join with no port forwarded.
+			</p>
+			<div class="cta">
+				<DownloadButton class="orange" />
+				<a class="btn dark" href={REPOSITORY_URL}>Read the source</a>
+			</div>
+		</div>
+	</section>
+
+	<section class="wrap" aria-labelledby="bill">
+		<h2 id="bill">The bill</h2>
+		<table class="bill">
+			<thead>
+				<tr>
+					<th scope="col" class="label">Item</th>
+					<th scope="col" class="label num">USD</th>
+				</tr>
+			</thead>
+			<tbody>
+				{
+					bill.map(({ item, detail }) => (
+						<tr>
+							<th scope="row">
+								{item} <span>{detail}</span>
+							</th>
+							<td class="num">0.00</td>
+						</tr>
+					))
+				}
+			</tbody>
+			<tfoot>
+				<tr class="sum">
+					<th scope="row">Total</th>
+					<td class="num">$0.00</td>
+				</tr>
+				<tr class="supply">
+					<th scope="row">
+						You supply <span>One computer that stays on while friends play.</span>
+					</th>
+					<td class="num">yours</td>
+				</tr>
+			</tfoot>
+		</table>
+	</section>
+
+	<section class="wrap" aria-labelledby="sheet">
+		<h2 id="sheet">How it works</h2>
+		<dl class="sheet">
+			<div>
+				<dt>App</dt>
+				<dd>
+					<p>
+						A desktop launcher for Windows and Linux. Installs mods, modpacks and shaders from
+						Modrinth. Fabric, Quilt, NeoForge, Forge.
+					</p>
+					<a class="more label" href="/app">App and downloads</a>
+				</dd>
+			</div>
+			<div>
+				<dt>Core</dt>
+				<dd>
+					<p>
+						A server manager for a machine you own: home PC, old laptop, VPS. Install it with one
+						command, then enter the code it prints into the App. Build an instance and create servers
+						from it.
+					</p>
+					<a class="more label" href="/core">Core setup</a>
+					<div class="install"><InstallCommand /></div>
+				</dd>
+			</div>
+			<div>
+				<dt>Joining</dt>
+				<dd>
+					<p>Friends join with no port forwarded. Their computer connects straight to yours.</p>
+				</dd>
+			</div>
+			<div>
+				<dt>Sharing</dt>
+				<dd>
+					<p>Share an instance or a server. Friends get the mods, and every update after that.</p>
+				</dd>
+			</div>
+		</dl>
+	</section>
+
+	<section class="wrap end" aria-labelledby="due">
+		<h2 id="due">Total due: <span>$0.00</span></h2>
+		<div class="cta">
+			<DownloadButton class="orange" />
+			<a class="btn dark" href={REPOSITORY_URL}>Read the source</a>
+		</div>
+	</section>
+</main>
+
+<SiteFooter />
+
+<style>
+	.hero {
+		padding-top: clamp(28px, 5vw, 56px);
+	}
+	h1 {
+		font-weight: 700;
+	}
+	/* 5 mono glyphs at about 0.57em each, so 27vw stays inside a 360px screen. */
+	.total {
+		display: block;
+		font-size: clamp(64px, 27vw, 330px);
+		line-height: 0.82;
+		letter-spacing: -0.035em;
+		margin-left: -0.05em;
+		font-variant-numeric: tabular-nums;
+	}
+	.cur {
+		color: var(--orange);
+	}
+	.what {
+		display: block;
+		margin-top: clamp(16px, 2.4vw, 28px);
+		font-size: clamp(22px, 3.4vw, 44px);
+		line-height: 1.08;
+		letter-spacing: -0.045em;
+		max-width: 30ch;
+		text-wrap: balance;
+	}
+	.pitch {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: 24px 48px;
+		flex-wrap: wrap;
+		margin-top: 28px;
+		padding-top: 24px;
+		border-top: 1px solid var(--g4);
+	}
+	.pitch p {
+		max-width: 52ch;
+		color: var(--soft);
+		font-size: 16px;
+	}
+	.cta {
+		display: flex;
+		gap: 10px;
+		flex-wrap: wrap;
+		align-items: flex-start;
+	}
+
+	section + section {
+		margin-top: 72px;
+	}
+	h2 {
+		font-weight: 700;
+		font-size: clamp(22px, 2.4vw, 30px);
+		letter-spacing: -0.045em;
+		line-height: 1.1;
+		padding-bottom: 14px;
+		border-bottom: 3px solid #fff;
+	}
+
+	.bill {
+		width: 100%;
+		border-collapse: collapse;
+		font-variant-numeric: tabular-nums;
+	}
+	.bill th,
+	.bill td {
+		padding: 9px 0;
+		border-bottom: 1px solid var(--g4);
+		text-align: left;
+		vertical-align: baseline;
+	}
+	.bill thead th {
+		padding-top: 12px;
+	}
+	.bill .num {
+		text-align: right;
+		white-space: nowrap;
+		padding-left: 16px;
+	}
+	.bill tbody th {
+		font-weight: 600;
+	}
+	.bill th span {
+		margin-left: 1.5ch;
+		font-weight: 400;
+		color: var(--muted);
+	}
+	.bill .sum th,
+	.bill .sum td {
+		padding: 14px 0;
+		font-size: clamp(22px, 2.6vw, 32px);
+		font-weight: 700;
+		letter-spacing: -0.04em;
+		border-top: 2px solid #fff;
+		border-bottom: 3px solid #fff;
+	}
+	.bill .sum td {
+		color: var(--orange);
+	}
+	.bill .supply th,
+	.bill .supply td {
+		border-bottom: 0;
+		font-weight: 600;
+	}
+	.bill .supply td {
+		color: var(--muted);
+	}
+
+	.sheet > div {
+		display: grid;
+		grid-template-columns: 180px minmax(0, 1fr);
+		gap: 6px 24px;
+		padding: 16px 0;
+		border-bottom: 1px solid var(--g4);
+	}
+	dt {
+		font-weight: 700;
+		font-size: 18px;
+		letter-spacing: -0.03em;
+		line-height: 1.3;
+	}
+	dd {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 12px 32px;
+		align-items: baseline;
+	}
+	dd p {
+		max-width: 68ch;
+		color: var(--soft);
+	}
+	.more {
+		color: #fff;
+		white-space: nowrap;
+		text-underline-offset: 4px;
+	}
+	.more:hover {
+		color: var(--orange);
+	}
+	.install {
+		grid-column: 1 / -1;
+		max-width: 640px;
+	}
+
+	.end {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-end;
+		gap: 24px;
+		flex-wrap: wrap;
+		padding-top: 28px;
+		border-top: 3px solid #fff;
+	}
+	.end h2 {
+		font-size: clamp(30px, 5vw, 64px);
+		padding: 0;
+		border: 0;
+	}
+	.end h2 span {
+		color: var(--orange);
+	}
+
+	@media (max-width: 720px) {
+		.bill th span {
+			display: block;
+			margin-left: 0;
+			font-size: 13px;
+		}
+		.sheet > div {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		dd {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		section + section {
+			margin-top: 56px;
+		}
+	}
+</style>

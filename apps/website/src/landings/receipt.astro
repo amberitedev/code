@@ -1,0 +1,407 @@
+---
+// Landing variant "Receipt": the page is the bill for hosting a server for your friends.
+import DownloadButton from '../components/DownloadButton.astro'
+import InstallCommand from '../components/InstallCommand.astro'
+import SiteFooter from '../components/SiteFooter.astro'
+import SiteNav from '../components/SiteNav.astro'
+import { REPOSITORY_URL } from '../lib/releases'
+
+const items = [
+	{ name: 'App', note: 'Mods, modpacks and shaders from Modrinth. Fabric, Quilt, NeoForge, Forge.' },
+	{ name: 'Core', note: 'A server manager for a machine you own: home PC, old laptop, VPS.' },
+	{ name: 'Connect', note: 'Friends join directly. No port forwarding.' },
+	{ name: 'Sharing', note: 'Friends get your mods, and every update.' },
+]
+---
+
+<SiteNav />
+
+<main>
+	<div class="wrap hero">
+		<div class="pitch">
+			<h1>Here is the bill for hosting a Minecraft server for your friends.</h1>
+			<p>
+				Amberite is a free, open source Minecraft launcher. It installs your mods, runs servers on a
+				computer you own, and lets friends join without port forwarding.
+			</p>
+			<div class="cta">
+				<DownloadButton class="orange" />
+				<a class="btn dark" href={REPOSITORY_URL}>Read the source</a>
+			</div>
+		</div>
+
+		<div class="feed" role="img" aria-label="A receipt: App, Core, Connect and Sharing, each 0.00. Total $0.00.">
+			<div class="paper" aria-hidden="true">
+				<div class="c big">amberite</div>
+				<div class="c small">Minecraft launcher and server host</div>
+				<hr />
+				<div class="r"><span>ORDER AMB-0042</span><span>REV 3</span></div>
+				<div class="r"><span>04 DEC 2026</span><span>21:14</span></div>
+				<hr />
+				{
+					items.map(({ name, note }) => (
+						<>
+							<div class="r">
+								<b>1x {name}</b>
+								<span>0.00</span>
+							</div>
+							<div class="sub">{note}</div>
+						</>
+					))
+				}
+				<hr />
+				<div class="r"><span>MONTHLY FEE</span><span>0.00</span></div>
+				<div class="r"><span>PER PLAYER SLOT</span><span>0.00</span></div>
+				<div class="r"><span>PORTS FORWARDED</span><span>0</span></div>
+				<hr />
+				<div class="r total"><span>TOTAL</span><span>$0.00</span></div>
+				<hr />
+				<div class="small">YOU SUPPLY: one computer that stays on while your friends play.</div>
+				<div class="bar"></div>
+				<div class="c small">AMB-0042 / OPEN SOURCE / KEEP THIS COPY</div>
+			</div>
+		</div>
+	</div>
+
+	<section class="wrap band" aria-labelledby="how">
+		<h2 id="how">How it works</h2>
+		<ol class="steps">
+			<li class="step">
+				<span class="n">01</span>
+				<div class="body">
+					<h3>Get the App</h3>
+					<p>
+						The launcher for Windows and Linux. Build an instance from Modrinth: pick a Minecraft
+						version, a loader and your mods.
+					</p>
+					<a class="more label" href="/app">All downloads</a>
+				</div>
+				<div class="paper slip" aria-hidden="true">
+					<div class="r"><b>INSTANCE</b><span>0.00</span></div>
+					<div>Driftwood SMP</div>
+					<hr />
+					<div class="r"><span>MINECRAFT</span><span>1.21.4</span></div>
+					<div class="r"><span>LOADER</span><span>FABRIC</span></div>
+					<div class="r"><span>MODS</span><span>44</span></div>
+					<div class="r"><span>SHADERS</span><span>2</span></div>
+					<div class="r"><span>FROM</span><span>MODRINTH</span></div>
+				</div>
+			</li>
+
+			<li class="step">
+				<span class="n">02</span>
+				<div class="body">
+					<h3>Install a Core</h3>
+					<p>
+						Run this on the computer that will host: a home PC, an old laptop or a VPS. It prints a
+						code. Enter it in the App, then create servers from your instance.
+					</p>
+					<InstallCommand />
+					<a class="more label" href="/core">More about the Core</a>
+				</div>
+				<div class="paper slip" aria-hidden="true">
+					<div class="r"><b>CORE ONLINE</b><span>0.00</span></div>
+					<div>attic-pc</div>
+					<hr />
+					<div class="c small">ENTER THIS CODE IN THE APP</div>
+					<div class="c code">4K7-Q2M</div>
+					<hr />
+					<div class="r"><span>SERVER</span><span>DRIFTWOOD SMP</span></div>
+					<div class="r"><span>STATUS</span><span class="stamp">RUNNING</span></div>
+				</div>
+			</li>
+
+			<li class="step">
+				<span class="n">03</span>
+				<div class="body">
+					<h3>Share with friends</h3>
+					<p>
+						Share the instance or the server. Friends get the mods and every update after. They
+						join with no port forwarded: the two computers connect directly.
+					</p>
+				</div>
+				<div class="paper slip" aria-hidden="true">
+					<div class="r"><b>SHARE</b><span>0.00</span></div>
+					<div>Driftwood SMP / REV 3</div>
+					<hr />
+					<div class="r"><span>+ Create 6.0.4</span><span>ADD</span></div>
+					<div class="r"><span>~ Sodium 0.6.13</span><span>UPD</span></div>
+					<hr />
+					<div class="r"><span>SENT TO</span><span>MAYA, JON, PRIYA</span></div>
+					<div class="r"><span>PORTS FORWARDED</span><span>NONE</span></div>
+				</div>
+			</li>
+		</ol>
+	</section>
+
+	<section class="wrap end" aria-labelledby="due">
+		<div>
+			<h2 id="due">Total due: nothing.</h2>
+			<p>
+				No monthly fee and no per-player slots. You supply one computer that stays on while friends
+				play.
+			</p>
+		</div>
+		<DownloadButton class="orange" />
+	</section>
+</main>
+
+<SiteFooter />
+
+<style>
+	main {
+		overflow-x: clip;
+	}
+
+	/* ---------- hero ---------- */
+	.hero {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 400px;
+		gap: 72px;
+		align-items: start;
+	}
+	.pitch {
+		padding-top: 84px;
+	}
+	h1 {
+		font-weight: 700;
+		font-size: clamp(32px, 4.7vw, 62px);
+		line-height: 1.02;
+		letter-spacing: -0.055em;
+		text-wrap: balance;
+	}
+	.pitch p {
+		margin-top: 26px;
+		color: var(--soft);
+		max-width: 46ch;
+		font-size: 16px;
+	}
+	.cta {
+		display: flex;
+		gap: 10px;
+		flex-wrap: wrap;
+		margin-top: 30px;
+		align-items: flex-start;
+	}
+
+	/* ---------- paper ---------- */
+	.feed {
+		overflow: hidden;
+		padding-bottom: 10px;
+	}
+	.paper {
+		background: var(--paper);
+		color: var(--ink);
+		font-weight: 500;
+		font-size: 13px;
+		line-height: 1.6;
+		padding: 26px 24px 34px;
+		-webkit-mask:
+			linear-gradient(#000 0 0) top / 100% calc(100% - 7px) no-repeat,
+			radial-gradient(circle 5px at 7px 100%, #0000 98%, #000) bottom / 14px 7px repeat-x;
+		mask:
+			linear-gradient(#000 0 0) top / 100% calc(100% - 7px) no-repeat,
+			radial-gradient(circle 5px at 7px 100%, #0000 98%, #000) bottom / 14px 7px repeat-x;
+	}
+	.feed .paper {
+		animation: print 1.5s steps(30, end) both;
+	}
+	@keyframes print {
+		from {
+			transform: translateY(-100%);
+		}
+		to {
+			transform: none;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.feed .paper {
+			animation: none;
+		}
+	}
+	.paper hr {
+		border: 0;
+		border-top: 1.5px dashed var(--ink);
+		margin: 12px 0;
+		opacity: 0.8;
+	}
+	.c {
+		text-align: center;
+	}
+	.big {
+		font-weight: 700;
+		font-size: 22px;
+		letter-spacing: -0.03em;
+		line-height: 1.2;
+	}
+	.r {
+		display: flex;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	.r b {
+		font-weight: 700;
+	}
+	.sub {
+		padding-left: 3ch;
+		color: var(--ink-soft);
+		font-size: 12px;
+		line-height: 1.5;
+		margin-bottom: 8px;
+	}
+	.total {
+		font-weight: 700;
+		font-size: 26px;
+		letter-spacing: -0.03em;
+		line-height: 1.3;
+	}
+	.bar {
+		height: 44px;
+		margin: 16px 0 8px;
+		background: repeating-linear-gradient(
+			90deg,
+			var(--ink) 0 2px,
+			transparent 2px 5px,
+			var(--ink) 5px 6px,
+			transparent 6px 10px,
+			var(--ink) 10px 14px,
+			transparent 14px 16px,
+			var(--ink) 16px 17px,
+			transparent 17px 22px
+		);
+	}
+	.small {
+		font-size: 11px;
+		color: var(--ink-soft);
+	}
+	.stamp {
+		border: 2px solid var(--orange-deep);
+		color: var(--orange-deep);
+		font-weight: 700;
+		font-size: 11px;
+		letter-spacing: 0.1em;
+		padding: 0 6px;
+		border-radius: 2px;
+		transform: rotate(-3deg);
+	}
+	.code {
+		font-weight: 700;
+		font-size: 26px;
+		letter-spacing: 0.08em;
+		line-height: 1.3;
+	}
+
+	/* ---------- steps ---------- */
+	.band {
+		padding-top: 110px;
+	}
+	h2 {
+		font-weight: 700;
+		font-size: clamp(24px, 2.7vw, 34px);
+		line-height: 1.1;
+		letter-spacing: -0.045em;
+		text-wrap: balance;
+	}
+	.steps {
+		list-style: none;
+		padding: 0;
+		margin-top: 32px;
+		border-top: 1px solid var(--g4);
+	}
+	.step {
+		display: grid;
+		grid-template-columns: 64px minmax(0, 1fr) 320px;
+		gap: 28px 40px;
+		align-items: start;
+		padding: 36px 0;
+		border-bottom: 1px solid var(--g4);
+	}
+	.n {
+		font-weight: 700;
+		font-size: 28px;
+		letter-spacing: -0.04em;
+		line-height: 1;
+		color: var(--orange);
+	}
+	.body {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 14px;
+		min-width: 0;
+	}
+	.body > :global(.command) {
+		align-self: stretch;
+		max-width: 560px;
+	}
+	h3 {
+		font-weight: 700;
+		font-size: 20px;
+		letter-spacing: -0.03em;
+		line-height: 1.2;
+	}
+	.body p {
+		color: var(--soft);
+		max-width: 54ch;
+	}
+	.more {
+		color: #fff;
+		text-underline-offset: 3px;
+	}
+	.slip {
+		padding: 20px 18px 28px;
+		font-size: 12px;
+	}
+	/* On wide screens each slip hangs from the rule above its step, like the hero's from the nav. */
+	@media (min-width: 921px) {
+		.slip {
+			margin-top: -36px;
+		}
+	}
+
+	/* ---------- end ---------- */
+	.end {
+		margin-top: 110px;
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-end;
+		gap: 36px;
+		flex-wrap: wrap;
+		padding-bottom: 20px;
+	}
+	.end h2 {
+		font-size: clamp(30px, 4.2vw, 54px);
+	}
+	.end p {
+		margin-top: 14px;
+		color: var(--soft);
+		max-width: 48ch;
+	}
+
+	@media (max-width: 920px) {
+		.hero {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 40px;
+		}
+		.pitch {
+			padding-top: 40px;
+		}
+		.feed {
+			max-width: 400px;
+		}
+		.band {
+			padding-top: 80px;
+		}
+		.step {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 16px;
+			padding: 28px 0;
+		}
+		.slip {
+			max-width: 400px;
+		}
+		.end {
+			margin-top: 80px;
+		}
+	}
+</style>

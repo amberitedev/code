@@ -1,0 +1,55 @@
+name: Website deploy
+
+# Publishes apps/website to Cloudflare. A push to main deploys both environments: `dev`, built
+# with sample releases, and `production`, built with the releases on GitHub. A Copal release
+# deploys again, because a page names the newest release when it is built.
+#
+# CLOUDFLARE_API_TOKEN is a token that may edit Workers, and CLOUDFLARE_ACCOUNT_ID its account.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/website/**
+      - apps/core/scripts/install.sh
+      - .github/workflows/website-deploy.yml
+  workflow_run:
+    workflows: [Copal release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy ${{ matrix.environment }}
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - environment: dev
+            script: deploy:dev
+          - environment: production
+            script: deploy
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .nvmrc
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @amberite/website run ${{ matrix.script }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # The production build reads the release list, which GitHub limits without a token.
+          GITHUB_TOKEN: ${{ github.token }}

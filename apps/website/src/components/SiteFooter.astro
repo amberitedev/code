@@ -1,0 +1,27 @@
+---
+import { REPOSITORY_URL } from '../lib/releases'
+---
+
+<footer class="wrap label">
+	<div>
+		<span>amberite</span>
+		<span>
+			<a href={REPOSITORY_URL}>Open source</a>. Built on Modrinth. Not an official Minecraft product.
+		</span>
+	</div>
+</footer>
+
+<style>
+	footer {
+		margin-top: 110px;
+	}
+	div {
+		display: flex;
+		justify-content: space-between;
+		gap: 20px;
+		flex-wrap: wrap;
+		padding-top: 24px;
+		padding-bottom: 60px;
+		border-top: 1px solid var(--g4);
+	}
+</style>

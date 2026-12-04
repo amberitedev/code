@@ -1,0 +1,9 @@
+---
+import Landing from '../layouts/Landing.astro'
+import { variants } from '../landings'
+
+export const getStaticPaths = () =>
+	variants.map((_, index) => ({ params: { variant: String(index + 1) } }))
+---
+
+<Landing current={Number(Astro.params.variant)} />

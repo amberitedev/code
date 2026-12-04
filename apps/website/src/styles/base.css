@@ -1,0 +1,98 @@
+:root {
+	--orange: #ff641a;
+	--orange-deep: #c43d00;
+	--g1: #12100f;
+	--g2: #1a1816;
+	--g3: #24211e;
+	--g4: #33302c;
+	--soft: #d8d2ce;
+	--muted: #9a9390;
+	--paper: #f5ede8;
+	--ink: #14110f;
+	--ink-soft: #5d5650;
+	--mono: 'IBM Plex Mono', ui-monospace, monospace;
+	color-scheme: dark;
+}
+
+* {
+	box-sizing: border-box;
+	margin: 0;
+}
+
+html {
+	background: #000;
+	color: #fff;
+	font-family: var(--mono);
+	font-size: 15px;
+	line-height: 1.55;
+	-webkit-font-smoothing: antialiased;
+}
+
+a {
+	color: inherit;
+}
+
+:focus-visible {
+	outline: 2px solid #fff;
+	outline-offset: 3px;
+}
+
+.wrap {
+	max-width: 1160px;
+	margin: 0 auto;
+	padding: 0 28px;
+}
+
+/* Small uppercase text: nav items, table heads, notes under a button. */
+.label {
+	font-weight: 600;
+	font-size: 11px;
+	line-height: 1.3;
+	letter-spacing: 0.09em;
+	text-transform: uppercase;
+	color: var(--muted);
+}
+
+.btn {
+	display: inline-block;
+	font: 700 12px/1 var(--mono);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	text-decoration: none;
+	padding: 13px 16px;
+	border-radius: 4px;
+	background: #fff;
+	color: #000;
+	border: 1px solid #b9b2ad;
+	border-bottom-width: 4px;
+	cursor: pointer;
+}
+.btn:hover {
+	background: var(--paper);
+}
+.btn:active {
+	transform: translateY(3px);
+	border-bottom-width: 1px;
+	margin-bottom: 3px;
+}
+.btn.dark {
+	background: var(--g3);
+	color: #fff;
+	border-color: var(--g4);
+}
+.btn.dark:hover {
+	background: #2c2925;
+}
+.btn.orange {
+	background: var(--orange);
+	border-color: var(--orange-deep);
+}
+.btn.orange:hover {
+	background: #ff7a3a;
+}
+
+@media (max-width: 920px) {
+	.wrap {
+		padding: 0 16px;
+	}
+}

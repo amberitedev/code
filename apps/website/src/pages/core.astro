@@ -1,0 +1,59 @@
+---
+import FilesTable from '../components/FilesTable.astro'
+import InstallCommand from '../components/InstallCommand.astro'
+import Page from '../layouts/Page.astro'
+import { releases } from '../lib/releases'
+import { origin } from '../lib/site'
+---
+
+<Page
+	title="Amberite Core"
+	description="The Core runs your Minecraft servers on a machine you own. One command installs it."
+>
+	<h1>The Core.</h1>
+	<p class="lead">
+		The part you leave switched on. It runs your servers on a machine you own: a home PC, an old
+		laptop, a VPS.
+	</p>
+	<div class="first"><InstallCommand /></div>
+
+	<section>
+		<h2>Set it up</h2>
+		<ol>
+			<li>
+				<p>
+					Run the command above on the machine that will host. Linux and macOS, with curl, python3
+					and minisign.
+				</p>
+			</li>
+			<li>
+				<p>Make it a service, so it starts with the machine.</p>
+				<InstallCommand command="sudo copal install" />
+			</li>
+			<li>
+				<p>
+					Pair it. The Core prints a code. Enter it in the App under Settings, Cores, Add Core.
+				</p>
+			</li>
+		</ol>
+	</section>
+
+	<section>
+		<h2>Other ways</h2>
+		<p>Windows: download the binary below and run it.</p>
+		<p>Beta releases:</p>
+		<InstallCommand command={`curl -fsSL ${origin}/install | sh -s -- --channel beta`} />
+	</section>
+
+	<section>
+		<h2>All downloads</h2>
+		<FilesTable release={releases.core} />
+		<p>The install script checks the release's signature before it runs anything.</p>
+	</section>
+</Page>
+
+<style>
+	.first {
+		max-width: 760px;
+	}
+</style>
