@@ -49,7 +49,7 @@ export type AnalyticsEvent = keyof AnalyticsEventMap
 /** Dev builds send nothing, so dev stacks stay out of the data. `VITE_TELEMETRY=1` opts one in. */
 export const telemetryAllowed = import.meta.env.PROD || import.meta.env.VITE_TELEMETRY === '1'
 
-const homeFolder = /(?:[a-z]:[\\/]+users|\/users|\/home)[\\/]+[^\\/:*?"<>|\r\n]+(?=[\\/])/gi
+const homeFolder = /(?:[a-z]:[\\/]+users|\/users|\/home)[\\/]+[^\\/:*?"<>|\r\n]+(?=[\\/"]|$)/gi
 
 /** Replaces the user's home folder in a path with `~`, so nothing sent carries their name. */
 export function scrubHomeFolders(text: string): string {
@@ -61,7 +61,11 @@ let pending: Promise<void> | undefined
 let enabled = false
 let activated = false
 let debug = false
-const events: Array<{ name: AnalyticsEvent; properties?: AnalyticsEventMap[AnalyticsEvent] }> = []
+const events: Array<{
+	name: AnalyticsEvent
+	properties?: AnalyticsEventMap[AnalyticsEvent]
+	timestamp: Date
+}> = []
 
 function removeActivationListeners() {
 	window.removeEventListener('pointerdown', activate)
@@ -120,7 +124,9 @@ function activate() {
 			// The setting is the source of truth, so clear an opt-out PostHog remembers from before.
 			posthog.opt_in_capturing({ captureEventName: false })
 			if (debug) posthog.debug()
-			for (const event of events.splice(0)) posthog.capture(event.name, event.properties)
+			for (const { name, properties, timestamp } of events.splice(0)) {
+				posthog.capture(name, properties, { timestamp })
+			}
 		})
 		.catch(() => {
 			events.length = 0
@@ -167,6 +173,6 @@ export const trackEvent = <E extends AnalyticsEvent>(
 	if (analytics) analytics.capture(eventName, args[0])
 	else {
 		if (events.length >= 100) events.shift()
-		events.push({ name: eventName, properties: args[0] })
+		events.push({ name: eventName, properties: args[0], timestamp: new Date() })
 	}
 }

@@ -10,7 +10,7 @@ static ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// Sends this process's panics to `dsn` from now on. Calls after the first do nothing. Dev and
 /// test builds never send, so dev stacks stay out of the data; `AMBERITE_TELEMETRY=1` opts one in.
-/// Call after any other panic hook is installed: Sentry's runs first, then the one it replaced.
+/// Call after any other panic hook is installed: the report goes first, then the hook it replaced.
 pub fn start(dsn: &'static str, release: &'static str) {
     if cfg!(debug_assertions)
         && std::env::var("AMBERITE_TELEMETRY").as_deref() != Ok("1")

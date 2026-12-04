@@ -66,8 +66,8 @@ export function useRouteLoading({ stateInitialized, stateFailed }: RouteLoadingO
 		updateHistoryNavigationState()
 		// The route's pattern, not its address: an instance's id is the folder name its user chose.
 		trackEvent('PageView', {
-			path: to.matched.at(-1)?.path ?? to.path,
-			fromPath: from.matched.at(-1)?.path ?? from.path,
+			path: to.matched.at(-1)?.path ?? 'unmatched',
+			fromPath: from.matched.at(-1)?.path ?? 'unmatched',
 			failed: !!failure,
 		})
 		const timer = setTimeout(() => {

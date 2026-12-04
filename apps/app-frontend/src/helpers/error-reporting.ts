@@ -40,6 +40,7 @@ export function setupErrorReporting(
 				app,
 				dsn: 'https://41be2737bd5d1543b964c7da351c2053@o4511631054733312.ingest.de.sentry.io/4512543945261136',
 				release: `amberite@${release}`,
+				environment: import.meta.env.PROD ? 'production' : 'development',
 				dataCollection: { userInfo: false },
 				// Props hold instance names, Core addresses and paths.
 				attachProps: false,

@@ -65,14 +65,14 @@ async fn start_engine(
             dev::accounts()?,
         )
         .await?;
-        engine::crash_reports::start(
-            CRASH_REPORTS_DSN,
-            concat!("amberite-app@", env!("CARGO_PKG_VERSION")),
-        );
         engine::crash_reports::set_enabled(
             settings::get(&state)
                 .await
                 .is_ok_and(|settings| settings.telemetry),
+        );
+        engine::crash_reports::start(
+            CRASH_REPORTS_DSN,
+            concat!("amberite-app@", env!("CARGO_PKG_VERSION")),
         );
         accounts::self_hosted::bind_origin(state.db(), &state.sessions).await?;
         reactions::start(&state, Arc::clone(&presence), app.clone(), reacting);
