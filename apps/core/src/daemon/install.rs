@@ -136,11 +136,16 @@ pub fn setup(
     require_admin("copal setup")?;
     let config = Config::load()?;
     let paths = Paths::new(&config.data_dir);
-    // A record that cannot be read is one setup was stopped while writing: write it again.
-    let record = InstallRecord::load(&paths).unwrap_or_else(|error| {
-        ui.say(Mark::Warning, format!("{error:#}. Setting it up again."));
-        None
-    });
+    // A record that does not parse is one setup was stopped while writing: write it again. One
+    // that cannot be read is not replaced, or the owner would be.
+    let record = match InstallRecord::load(&paths) {
+        Ok(record) => record,
+        Err(error) if error.downcast_ref::<toml::de::Error>().is_some() => {
+            ui.say(Mark::Warning, format!("{error:#}. Setting it up again."));
+            None
+        }
+        Err(error) => return Err(error),
+    };
     // The owner is chosen once, by the first setup.
     let asked = owner.map(accounts::id_of).transpose()?;
     let kept = record.map(|record| record.owner);
@@ -150,7 +155,7 @@ pub fn setup(
         if not_applied {
             ui.say(
                 Mark::Warning,
-                "The owner stays the account that first set up Amberite Core. Setting up again does not change it.",
+                "The owner stays as chosen when Amberite Core was first set up. Setting up again does not change it.",
             );
         }
     };
@@ -181,15 +186,20 @@ pub fn setup(
         }
     };
     ui.say(Mark::Done, format!("Program: {}", exe.display()));
-    if add_path {
-        match path::add(&exe) {
-            Ok(done) => ui.say(Mark::Done, format!("PATH: {done}")),
-            Err(error) => ui.say(
-                Mark::Warning,
-                format!("PATH: copal was not added ({error:#})"),
-            ),
-        }
-    }
+    let on_path = add_path
+        && match path::add(&exe) {
+            Ok(done) => {
+                ui.say(Mark::Done, format!("PATH: {done}"));
+                true
+            }
+            Err(error) => {
+                ui.say(
+                    Mark::Warning,
+                    format!("PATH: copal was not added ({error:#})"),
+                );
+                false
+            }
+        };
     // The program just set up runs, not a version an earlier Core updated to. It is at least
     // as new as that one (see `refuse_older_than_active`), unless the owner allowed the
     // downgrade.
@@ -248,16 +258,22 @@ pub fn setup(
         Ok(line) => ui.say(Mark::Done, format!("Service: {line}")),
         Err(error) => bail!("could not register the service: {error:#}"),
     }
-    // A terminal open before setup does not see the new PATH.
-    let login = if add_path {
-        "copal login".to_owned()
-    } else {
-        format!("\"{}\" login", exe.display())
-    };
-    ui.outro(if cfg!(windows) {
-        format!("Set up. Next, in a new terminal: {login}")
-    } else {
-        format!("Set up. Next, as yourself and without sudo: {login}")
+    // A terminal open before setup does not see the new PATH; the full path works in any.
+    // PowerShell, Windows' own terminal, runs a quoted path only after `&`.
+    let exe = exe.display();
+    ui.outro(match (cfg!(windows), on_path) {
+        (true, true) => {
+            "Set up. Next, in a new terminal: copal login".to_owned()
+        }
+        (true, false) => format!("Set up. Next: & \"{exe}\" login"),
+        (false, true) => {
+            "Set up. Next, as yourself and without sudo: copal login".to_owned()
+        }
+        (false, false) => {
+            format!(
+                "Set up. Next, as yourself and without sudo: \"{exe}\" login"
+            )
+        }
     });
     Ok(Done::ok(&serde_json::json!({ "set_up": true })))
 }
@@ -828,7 +844,7 @@ mod path {
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             // Someone else's file or link, which is not this one's to replace.
-            _ => return Ok(format!("kept {LINK}, which is another program")),
+            _ => bail!("{LINK} is another program"),
         }
         std::fs::create_dir_all("/usr/local/bin")?;
         std::os::unix::fs::symlink(program, LINK)?;

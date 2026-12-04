@@ -785,7 +785,7 @@ pub async fn stop(
     let mut stopped = Vec::new();
     // Left running because someone joined while the others were asked about.
     let mut joined = Vec::new();
-    for server in confirmed {
+    for (index, server) in confirmed.iter().copied().enumerate() {
         let name = super::safe(&server.name);
         // Nobody is thrown out that nobody was asked about.
         let asked = server
@@ -846,14 +846,9 @@ pub async fn stop(
             }
             None => {
                 spinner.clear();
-                // This one is still stopping, and those after it were never asked to stop.
-                let left: Vec<String> = chosen
+                // This one is still stopping, and the confirmed ones after it were not stopped.
+                let left: Vec<String> = confirmed[index..]
                     .iter()
-                    .filter(|server| {
-                        !stopped.iter().any(|done: &Server| {
-                            done.server_id == server.server_id
-                        })
-                    })
                     .map(|server| super::safe(&server.name))
                     .collect();
                 ui.outro(format!(
@@ -862,7 +857,7 @@ pub async fn stop(
                 ));
                 return Ok(Done {
                     exit: 1,
-                    ..answer(&stopped, &[])
+                    ..answer(&stopped, std::slice::from_ref(server))
                 });
             }
         };

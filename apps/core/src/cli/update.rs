@@ -437,8 +437,10 @@ async fn restarted(
 /// version that answered last.
 async fn wait_for(client: &Client, version: &str) -> Option<String> {
     let mut seen = None;
-    let checks = launcher::HEALTH_TIMEOUT.as_secs() + 30;
-    for _ in 0..checks {
+    let deadline = std::time::Instant::now()
+        + launcher::HEALTH_TIMEOUT
+        + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_secs(1)).await;
         // What answers now, not what answered once: a version that answered and then died
         // did not take over.
