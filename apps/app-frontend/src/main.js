@@ -28,7 +28,7 @@ async function bootstrap() {
 	debugStartup('Frontend entry module evaluated')
 	const app = createApp(App)
 	installCrashScreen(app, router)
-	setupErrorReporting(app, boot.version)
+	setupErrorReporting(app, router, boot.version)
 
 	// A tab keeps vue-query's own focus listener.
 	if (isNativeWindow) {

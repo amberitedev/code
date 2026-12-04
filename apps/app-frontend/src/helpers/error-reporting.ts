@@ -1,4 +1,5 @@
 import type { App } from 'vue'
+import type { Router } from 'vue-router'
 
 import { scrubHomeFolders, telemetryAllowed } from '@/helpers/analytics'
 
@@ -11,9 +12,14 @@ export function setErrorReportingEnabled(value: boolean) {
 
 /**
  * Sends errors to Sentry, loading it on the first error or input so it stays off the startup
- * path. Call after `installCrashScreen`, whose handler this wraps.
+ * path. Call after `installCrashScreen`, whose handler this wraps. A failed navigation reaches
+ * neither that handler nor the window, so it comes from `router`.
  */
-export function setupErrorReporting(app: App, release: string): void {
+export function setupErrorReporting(
+	app: App,
+	router: Pick<Router, 'onError'>,
+	release: string,
+): void {
 	if (!telemetryAllowed) return
 
 	const previousHandler = app.config.errorHandler
@@ -35,6 +41,8 @@ export function setupErrorReporting(app: App, release: string): void {
 				dsn: 'https://41be2737bd5d1543b964c7da351c2053@o4511631054733312.ingest.de.sentry.io/4512543945261136',
 				release: `amberite@${release}`,
 				dataCollection: { userInfo: false },
+				// Props hold instance names, Core addresses and paths.
+				attachProps: false,
 				// Only errors, so `beforeSend` gates everything: no sessions, no drop counts.
 				// And no breadcrumbs: they log every request and console line, with the addresses of
 				// the user's Cores and the names of their instances.
@@ -87,6 +95,7 @@ export function setupErrorReporting(app: App, release: string): void {
 		else console.error(error)
 		capture(error)
 	}
+	router.onError(capture)
 	window.addEventListener('error', onError)
 	window.addEventListener('unhandledrejection', onRejection)
 	window.addEventListener('pointerdown', activate, { once: true, passive: true })

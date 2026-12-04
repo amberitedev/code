@@ -28,19 +28,21 @@ async function firstInput() {
 }
 
 test('a dev build without VITE_TELEMETRY loads nothing and sends nothing', async () => {
-	vi.stubEnv('VITE_TELEMETRY', '')
+	vi.stubEnv('VITE_TELEMETRY', '0')
 	const analytics = await import('./analytics')
 	const { setupErrorReporting } = await import('./error-reporting')
 	const app = createApp({})
+	const router = { onError: vi.fn() }
 
 	analytics.initAnalytics()
 	analytics.trackEvent('Launched', { version: '1.0.0', dev: true })
-	setupErrorReporting(app, '1.0.0')
+	setupErrorReporting(app, router, '1.0.0')
 	await firstInput()
 
 	expect(analytics.telemetryAllowed).toBe(false)
 	expect(posthog.init).not.toHaveBeenCalled()
 	expect(app.config.errorHandler).toBeUndefined()
+	expect(router.onError).not.toHaveBeenCalled()
 })
 
 test('with telemetry off, events are dropped, including after turning it off at runtime', async () => {

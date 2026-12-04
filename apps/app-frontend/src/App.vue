@@ -582,6 +582,7 @@ async function setupApp() {
 		feature_flags,
 		pending_update_toast_for_version,
 	} = await traceStartupStep('Read startup settings', getSettings)
+	setErrorReportingEnabled(telemetry)
 
 	// Initialize locale from saved settings
 	if (locale) {
@@ -649,7 +650,6 @@ async function setupApp() {
 
 	if (telemetry) {
 		initAnalytics()
-		setErrorReportingEnabled(true)
 		if (dev) debugAnalytics()
 		trackEvent('Launched', { version, dev })
 		if (telemetryAllowed && localStorage.getItem(TELEMETRY_NOTICE_KEY) === null) {
