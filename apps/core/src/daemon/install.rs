@@ -844,7 +844,7 @@ mod path {
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             // Someone else's file or link, which is not this one's to replace.
-            _ => bail!("{LINK} is another program"),
+            _ => color_eyre::eyre::bail!("{LINK} is another program"),
         }
         std::fs::create_dir_all("/usr/local/bin")?;
         std::os::unix::fs::symlink(program, LINK)?;

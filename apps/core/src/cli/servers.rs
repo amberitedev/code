@@ -435,11 +435,20 @@ async fn start_one(
         waited = wait_while(client, &server, |state| state == ServerPower::Starting) => waited,
         _ = tokio::signal::ctrl_c() => {
             spinner.clear();
-            let now = call::<GetServer>(client, &id(&server), &(), Empty).await;
+            let now = call::<GetServer>(client, &id(&server), &(), Empty)
+                .await
+                .unwrap_or(server);
+            // Said as it is now, which may no longer be starting.
+            let state = match now.power_state {
+                ServerPower::Starting => "is still starting",
+                ServerPower::Running => "is running",
+                ServerPower::Crashed => "crashed",
+                _ => "is not running",
+            };
             return Ok(Started {
-                server: now.unwrap_or(server),
+                server: now,
                 next: Some(format!(
-                    "Stopped waiting. {name} is still starting. Check on it with: copal status"
+                    "Stopped waiting. {name} {state}. Check on it with: copal status"
                 )),
                 ok: true,
                 interrupted: true,
@@ -846,9 +855,12 @@ pub async fn stop(
             }
             None => {
                 spinner.clear();
-                // This one is still stopping, and the confirmed ones after it were not stopped.
+                // This one is still stopping, the confirmed ones after it were not stopped, and
+                // the ones someone joined were skipped.
                 let left: Vec<String> = confirmed[index..]
                     .iter()
+                    .copied()
+                    .chain(&joined)
                     .map(|server| super::safe(&server.name))
                     .collect();
                 ui.outro(format!(
