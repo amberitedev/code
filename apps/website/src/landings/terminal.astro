@@ -10,8 +10,8 @@ import { REPOSITORY_URL } from '../lib/releases'
 // What the session prints after the install command. `kind` sets the colour of a line.
 const session: { text: string; kind?: 'cmd' | 'ok' | 'dim' }[] = [
 	{ text: 'Installed Copal 1.0.0 to ~/.local/bin/copal' },
-	{ text: 'Set it up as a service with: sudo ~/.local/bin/copal install', kind: 'dim' },
-	{ text: 'sudo ~/.local/bin/copal install', kind: 'cmd' },
+	{ text: 'Set it up as a service with: sudo ~/.local/bin/copal setup', kind: 'dim' },
+	{ text: 'sudo ~/.local/bin/copal setup', kind: 'cmd' },
 	{ text: 'Open Amberite, go to Settings > Cores > Add Core, and enter K7QD-4MXR.' },
 	{ text: 'The code works for 10 minutes.', kind: 'dim' },
 	{ text: 'Signed in as maya.', kind: 'ok' },
