@@ -479,7 +479,15 @@ async fn examine(ui: &Ui, client: &Client, admin: bool) -> Found {
     progress.clear();
     let installed = core.as_ref().ok().map(|(doctor, _)| doctor.installed);
     Found {
-        checks: checks(service, core, rules, disk, port, admin),
+        checks: checks(
+            service,
+            core,
+            rules,
+            disk,
+            port,
+            admin,
+            crate::daemon::dev::active(),
+        ),
         port,
         installed,
     }
@@ -493,6 +501,8 @@ fn checks(
     disk: DoctorCheck,
     port: u16,
     admin: bool,
+    // In the dev shell, where the dev runner stands in for the service: see `daemon::dev`.
+    dev: bool,
 ) -> Vec<Check> {
     // Named for what it does, so `fix: Open it with` reads as one thing in plain output.
     let fix_with = |verb: &str| {
@@ -527,6 +537,30 @@ fn checks(
     };
     let set_up = admin_step("Set it up with", "copal setup");
     let service_check = match (&core, service) {
+        (Ok(_), _) if dev => own(
+            "service",
+            CheckState::Ok,
+            "runs in the dev stack".into(),
+            vec![],
+            None,
+        ),
+        (Err(Silent::Other(why)), _) if dev => own(
+            "service",
+            CheckState::Fail,
+            format!("Amberite Core answered with an error: {why}"),
+            vec!["See why with: devlog".into()],
+            None,
+        ),
+        (Err(_), _) if dev => {
+            let stuck = super::client::why_unreachable();
+            own(
+                "service",
+                CheckState::Fail,
+                stuck.what.trim_end_matches('.').into(),
+                vec![stuck.next],
+                None,
+            )
+        }
         (Ok((doctor, _)), service::State::Running) if doctor.installed => own(
             "service",
             CheckState::Ok,
@@ -605,13 +639,18 @@ fn checks(
     // Setup is what opens the firewall: where it never ran, that is the one thing to fix.
     let never_set_up = match &core {
         Ok((doctor, _)) => !doctor.installed,
-        Err(_) => service == service::State::NotRegistered,
+        Err(_) => service == service::State::NotRegistered || dev,
     };
     let mut firewall_check = match rules {
         _ if never_set_up => own(
             "firewall",
             CheckState::Skip,
-            "setting Amberite Core up opens it".into(),
+            if dev {
+                "a dev Core leaves it as it is"
+            } else {
+                "setting Amberite Core up opens it"
+            }
+            .into(),
             vec![],
             None,
         ),
@@ -963,7 +1002,10 @@ async fn full_report(client: &Client, found: &Found, summary: &str) -> String {
         (Some(health), None) => format!("v{}", health.version),
         _ => "not answering".into(),
     };
+    let dev = crate::daemon::dev::active();
     let runs = match (found.installed, service::state()) {
+        (Some(_), _) if dev => "in the dev stack",
+        (None, _) if dev => "not answering in the dev stack",
         (Some(true), service::State::Running) => "as a service",
         (Some(true), _) => "by hand, though its service is set up",
         (Some(false), _) => "by hand, not set up",
@@ -1129,6 +1171,7 @@ mod tests {
             disk(),
             16662,
             true,
+            false,
         );
         assert_eq!(
             repairs(&checks),
@@ -1167,6 +1210,7 @@ mod tests {
                 disk(),
                 16662,
                 true,
+                false,
             )
         };
         let automatic = plain(&with(true));
@@ -1199,6 +1243,7 @@ mod tests {
             disk(),
             16662,
             false,
+            false,
         );
         assert_eq!(
             repairs(&checks),
@@ -1229,6 +1274,7 @@ mod tests {
             disk(),
             16662,
             true,
+            false,
         );
         assert_eq!(checks[0].check.state, CheckState::Ok);
         assert_eq!(
@@ -1252,6 +1298,7 @@ mod tests {
             disk(),
             16662,
             false,
+            false,
         );
         assert_eq!(checks[0].check.state, CheckState::Fail);
         assert_eq!(
@@ -1263,7 +1310,15 @@ mod tests {
     #[test]
     fn the_last_line_never_calls_unchecked_things_fine() {
         let healthy = |core, rules| {
-            checks(service::State::Running, core, rules, disk(), 16662, false)
+            checks(
+                service::State::Running,
+                core,
+                rules,
+                disk(),
+                16662,
+                false,
+                false,
+            )
         };
         let line = |checks: &[Check], fix| tally(checks, fix, false).line;
         // Everything answered, and what is switched off is expected to be skipped.
@@ -1326,6 +1381,7 @@ mod tests {
             disk(),
             16662,
             true,
+            false,
         );
         assert_eq!(checks[0].check.state, CheckState::Warn);
         assert_eq!(checks[1].check.state, CheckState::Skip);

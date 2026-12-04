@@ -382,6 +382,7 @@ pub async fn logs(
                     // who is not one is told how. An admin who got nothing has no log to read.
                     if crate::daemon::service::state()
                         != crate::daemon::service::State::NotRegistered
+                        && !crate::daemon::dev::active()
                         && !crate::daemon::install::is_admin()
                     {
                         stuck.next = crate::daemon::install::as_admin(

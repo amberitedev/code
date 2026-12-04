@@ -166,24 +166,27 @@ describe('dev runner stack', () => {
 		expect(features).toEqual(['engine/export-ts'])
 	})
 
-	it('reads the fixture and options of dev', () => {
+	it('reads the mode, fixture and options of dev', () => {
 		expect(parseInput([])).toEqual({
 			fixture: undefined,
 			held: false,
 			hideWindows: false,
 			openTabs: false,
-			noApps: false,
-			noCores: false,
+			mode: 'all',
+			apps: 1,
 		})
 		expect(parseInput(['--hide-windows', '--open-tabs', 'backend'])).toEqual({
 			fixture: 'backend',
 			held: false,
 			hideWindows: true,
 			openTabs: true,
-			noApps: false,
-			noCores: false,
+			mode: 'all',
+			apps: Infinity,
 		})
-		expect(parseInput(['--no-apps', '--no-cores'])).toMatchObject({ noApps: true, noCores: true })
+		expect(parseInput(['core', 'default'])).toMatchObject({ mode: 'core', fixture: 'default' })
+		expect(parseInput(['app', '--apps', '2'])).toMatchObject({ mode: 'app', apps: 2 })
+		expect(parseInput(['--apps', 'all'])).toMatchObject({ apps: Infinity })
+		expect(() => parseInput(['--apps', 'two'])).toThrow('--apps takes a count or all')
 		expect(parseInput(['--held', '--hide-windows'])).toMatchObject({ held: true })
 		expect(() => parseInput(['--nope'])).toThrow('Unknown option --nope')
 		expect(() => parseInput(['default', 'backend'])).toThrow('one fixture')
@@ -191,8 +194,8 @@ describe('dev runner stack', () => {
 	})
 
 	it('keeps a fixture path with spaces as one argument in the opened terminal', () => {
-		expect(terminalCommand('C:/code', ['C:/my fixtures/a.ts', '--no-apps'], 'win32').command).toBe(
-			'vp run dev "C:/my fixtures/a.ts" --no-apps',
+		expect(terminalCommand('C:/code', ['core', 'C:/my fixtures/a.ts'], 'win32').command).toBe(
+			'vp run dev core "C:/my fixtures/a.ts"',
 		)
 		expect(terminalCommand("/home/o'neil/code", ['/my fixtures/a.ts'], 'darwin').shell).toBe(
 			String.raw`cd '/home/o'\''neil/code' && vp run dev '/my fixtures/a.ts'`,
@@ -282,7 +285,7 @@ describe('dev runner stack', () => {
 			branch: 'feature',
 			corePorts: [16662, 50010],
 			env: { MODRINTH_API_URL: 'https://api.example/v2/' },
-			hideWindows: true,
+			hidden: (label) => label !== 'app:1',
 			paths,
 			ports: portsForOffset(0),
 			shape: { apps: [{ name: 'alice' }, { name: 'bob' }], cores: 2, id: 'one' },
@@ -295,7 +298,6 @@ describe('dev runner stack', () => {
 			expect(JSON.parse(app.args.at(-1)!)).toMatchObject({
 				backendUrl: 'http://127.0.0.1:8787',
 				devUrl: 'http://localhost:1420',
-				hideWindow: true,
 			})
 			expect(JSON.stringify(app.program)).not.toContain('1420')
 		}
@@ -330,6 +332,8 @@ describe('dev runner stack', () => {
 		])
 		expect(cores.map((spec) => spec.env.PORT)).toEqual(['16662', '50010'])
 		expect(apps.map((spec) => JSON.parse(spec.args.at(-1)!).username)).toEqual(['alice', 'bob'])
+		// Only the App the person asked for shows its window.
+		expect(apps.map((spec) => JSON.parse(spec.args.at(-1)!).hideWindow)).toEqual([false, true])
 		// `rs` restarts an App from this spec, so it keeps its local address.
 		expect(apps.map((spec) => JSON.parse(spec.args.at(-1)!))).toMatchObject([
 			{ localPort: 50001, localSecret: 'one' },
@@ -446,10 +450,12 @@ describe('dev runner commands', () => {
 			commandFile: file,
 			getCore: () => undefined,
 			halt: async () => {},
+			other: () => undefined,
 			restart: async (name) => {
 				calls.push(`rs ${name}`)
 				return { started: new Promise<void>((resolve) => (finishStart = resolve)) }
 			},
+			show: async () => undefined,
 			startStack: async () => {},
 			stop: async () => {},
 			stopProgram: (name) => {
@@ -468,6 +474,41 @@ describe('dev runner commands', () => {
 			expect(answered).toEqual(['one backend'])
 			finishStart()
 			await expect.poll(() => answered, { timeout: 5_000 }).toEqual(['one backend', 'two core:1'])
+		} finally {
+			commands.close()
+			NodeFS.rmSync(scratch, { force: true, recursive: true })
+		}
+	})
+
+	it('answers an app request with the App the runner picked, or none, and hands it every other command', async () => {
+		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'dev-runner-'))
+		const file = NodePath.join(scratch, 'dev-commands')
+		const answered: string[] = []
+		const shown: Array<string | undefined> = []
+		const other: string[] = []
+		const commands = createCommandInput({
+			answered: (request, name) => answered.push(`${request} ${name}`),
+			commandFile: file,
+			getCore: () => undefined,
+			halt: async () => {},
+			other: (command) =>
+				command.startsWith('reset') ? async () => void other.push(command) : undefined,
+			restart: async () => undefined,
+			show: async (name) => {
+				shown.push(name)
+				if (name === 'carol') throw new Error('carol has no data')
+				return { label: name === 'bob' ? 'app:2' : 'app:3', started: Promise.resolve() }
+			},
+			startStack: async () => {},
+			stop: async () => {},
+			stopProgram: async () => {},
+		})
+		try {
+			NodeFS.appendFileSync(file, 'app bob #one\napp + #two\napp\napp carol #three\nreset\n')
+			await expect.poll(() => other, { timeout: 5_000 }).toEqual(['reset'])
+			expect(shown).toEqual(['bob', '+', undefined, 'carol'])
+			// An App that cannot start is answered at once, with no App.
+			expect(answered).toEqual(['one app:2', 'two app:3', 'three '])
 		} finally {
 			commands.close()
 			NodeFS.rmSync(scratch, { force: true, recursive: true })

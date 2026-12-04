@@ -3,6 +3,7 @@
 
 pub mod accounts;
 pub mod config;
+pub mod dev;
 pub mod folders;
 pub mod install;
 pub mod paths;
