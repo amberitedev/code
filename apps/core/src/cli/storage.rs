@@ -903,7 +903,7 @@ async fn browse(
                 draw::ink(does, draw::LABEL)
             )
         };
-        // A view taller than the terminal scrolls, so a redraw never leaves rows it cannot clear.
+        // A view taller than the terminal scrolls, so a redraw leaves no rows it cannot clear.
         let body = screen.lines.into_inner();
         let (rows, width) = term.size();
         let width = usize::from(width).max(1);

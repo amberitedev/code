@@ -139,14 +139,8 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
         return Ok(Done::ok(&events));
     }
     // Followed: each new event as it comes, until Ctrl+C. `--json` prints one per line.
-    // From `newest`, not the last shown: an event written after it that the first page's time
-    // range left out is still new. What that page did show is not shown again.
-    let mut after = newest;
-    let shown: std::collections::HashSet<i64> = events
-        .iter()
-        .map(|event| event.entry.id)
-        .filter(|id| *id > newest)
-        .collect();
+    let mut follow =
+        Follow::new(newest, events.iter().map(|event| event.entry.id));
     let following = async {
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -154,7 +148,7 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
                 client,
                 &(),
                 &EventLogQuery {
-                    after: Some(after),
+                    after: Some(follow.after),
                     limit: Some(1000),
                     ..base.clone()
                 },
@@ -163,11 +157,8 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
             .await;
             // A Core that restarts does not answer for a moment.
             let Ok(page) = page else { continue };
-            for entry in page.data {
-                after = entry.id;
-                if !shown.contains(&entry.id) {
-                    show(ui, &event(entry, &names));
-                }
+            for entry in follow.fresh(page.data) {
+                show(ui, &event(entry, &names));
             }
         }
     };
@@ -176,6 +167,33 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
         _ = tokio::signal::ctrl_c() => {}
     }
     Ok(Done::printed())
+}
+
+/// Where `copal logs -f` picks up: after `newest`, the last event written before the first
+/// page, not after the last one shown, since an event written in between can fall outside that
+/// page's time range. What the page did show is not shown again.
+struct Follow {
+    after: i64,
+    shown: std::collections::HashSet<i64>,
+}
+
+impl Follow {
+    fn new(newest: i64, shown: impl Iterator<Item = i64>) -> Self {
+        Self {
+            after: newest,
+            shown: shown.filter(|id| *id > newest).collect(),
+        }
+    }
+
+    /// The entries of a poll to show, oldest first, moving past every one of them.
+    fn fresh(&mut self, page: Vec<ActionEntry>) -> Vec<ActionEntry> {
+        if let Some(last) = page.last() {
+            self.after = last.id;
+        }
+        page.into_iter()
+            .filter(|entry| !self.shown.contains(&entry.id))
+            .collect()
+    }
 }
 
 /// Up to `limit` entries of `query`, oldest first, keeping the newest when there are more.
@@ -604,6 +622,27 @@ mod tests {
             server_id: Some("s1".into()),
             timestamp: Utc::now(),
         }
+    }
+
+    #[test]
+    fn following_shows_an_event_the_first_page_left_out_and_nothing_twice() {
+        let with_id = |id| ActionEntry {
+            id,
+            ..entry(Action::ServerFrozen, EventLevel::Problem)
+        };
+        // 10 was the last event written. 11, dated before the first page's range, and 12 were
+        // written before that page was read; it showed 12 and the older 9.
+        let mut follow = Follow::new(10, [9, 12].into_iter());
+        assert_eq!(follow.after, 10);
+        let shown: Vec<i64> = follow
+            .fresh([11, 12, 13].map(with_id).into())
+            .iter()
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(shown, [11, 13]);
+        assert_eq!(follow.after, 13);
+        assert!(follow.fresh(Vec::new()).is_empty());
+        assert_eq!(follow.after, 13);
     }
 
     #[test]

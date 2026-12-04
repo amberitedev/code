@@ -107,8 +107,8 @@ impl InstallRecord {
 
 /// `copal setup`, which the installer runs once. `owner` names the account that may use the
 /// CLI; by default the one that ran setup (through `sudo`, the one that ran `sudo`). Run again
-/// on a Core that is set up, it changes nothing and points at `copal doctor`, which repairs.
-/// With `add_path`, `copal` is put on PATH.
+/// on a Core that runs, it changes nothing and points at `copal doctor`, which repairs; on one
+/// that does not, it runs in full but keeps the owner. With `add_path`, `copal` is put on PATH.
 pub fn setup(
     ui: &Ui,
     owner: Option<&str>,
@@ -136,20 +136,29 @@ pub fn setup(
     require_admin("copal setup")?;
     let config = Config::load()?;
     let paths = Paths::new(&config.data_dir);
-    // Whole only with its accounts too: Core says to run setup again when they are missing. And
-    // only while the service runs: setup stops Core first, so one that stopped part way, with
-    // passwords the service does not have yet, runs again in full.
-    if service::state() == service::State::Running
-        && InstallRecord::load(&paths)?.is_some()
-        && Accounts::find()?.is_some()
-    {
-        ui.say(Mark::Done, "Already set up on this computer");
-        if owner.is_some() {
+    let record = InstallRecord::load(&paths)?;
+    // The owner is chosen once, by the first setup.
+    let asked = owner.map(accounts::id_of).transpose()?;
+    let kept = record.map(|record| record.owner);
+    let not_applied =
+        matches!((&asked, &kept), (Some(asked), Some(kept)) if asked != kept);
+    let warn_owner = || {
+        if not_applied {
             ui.say(
                 Mark::Warning,
                 "--owner was not applied: the owner is chosen when Amberite Core is first set up.",
             );
         }
+    };
+    // Whole only with its accounts too: Core says to run setup again when they are missing. And
+    // only while the service runs: setup stops Core first, so one that stopped part way, with
+    // passwords the service does not have yet, runs again in full.
+    if service::state() == service::State::Running
+        && kept.is_some()
+        && Accounts::find()?.is_some()
+    {
+        ui.say(Mark::Done, "Already set up on this computer");
+        warn_owner();
         ui.outro("Check it, and repair what is wrong, with: copal doctor");
         return Ok(Done::ok(&serde_json::json!({ "set_up": false })));
     }
@@ -188,8 +197,9 @@ pub fn setup(
             "Users on this computer: {CORE}, {SERVERS}, which nobody can sign in to"
         ),
     );
-    let owner = match owner {
-        Some(name) => accounts::id_of(name)?,
+    warn_owner();
+    let owner = match kept.or(asked) {
+        Some(owner) => owner,
         None => accounts::current_id()?,
     };
     ui.say(

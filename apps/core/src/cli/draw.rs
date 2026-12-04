@@ -231,12 +231,9 @@ pub fn loader(name: &str) -> String {
 
 /// Put `text` on the clipboard through the terminal (OSC 52), which works over SSH too. Sent to
 /// every terminal, since over SSH the one at the other end is unknown and those that do not
-/// copy ignore it. True only where it is known to have copied.
+/// copy ignore it. True only where it is known to have copied. For a terminal only.
 pub fn copy(text: &str) -> bool {
     use base64::Engine;
-    if !console::colors_enabled_stderr() {
-        return false;
-    }
     let encoded = base64::engine::general_purpose::STANDARD.encode(text);
     eprint!("\x1b]52;c;{encoded}\x07");
     copies()

@@ -958,6 +958,7 @@ pub async fn restart(
     };
     let mut now = Vec::new();
     let mut failed = false;
+    let one = chosen.len() == 1;
     for server in chosen {
         let name = super::safe(&server.name);
         // Read again: a player may have joined while an earlier one restarted.
@@ -966,6 +967,7 @@ pub async fn restart(
         } else {
             match call::<GetServer>(client, &id(&server), &(), Empty).await {
                 Ok(server) => server,
+                Err(error) if one => return Err(error),
                 Err(error) => {
                     ui.say(Mark::Warning, format!("Skipped {name}: {error:#}"));
                     failed = true;
