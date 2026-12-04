@@ -2937,7 +2937,7 @@
     "message": "Discord Rich Presence"
   },
   "app.settings.privacy.telemetry.description": {
-    "message": "Modrinth collects anonymized analytics and usage data to improve our user experience and customize your experience. By disabling this option, you opt out and your data will no longer be collected."
+    "message": "Amberite sends anonymous usage data and crash reports to help improve the App. Turn this off to stop sending both."
   },
   "app.settings.privacy.telemetry.title": {
     "message": "Telemetry"
@@ -3586,6 +3586,9 @@
   },
   "app.synced-packs.resource-packs.title": {
     "message": "Synced resource packs"
+  },
+  "app.telemetry-notice": {
+    "message": "Amberite sends anonymous usage data and crash reports. You can turn this off in Settings, Privacy."
   },
   "app.update-popup.body.download-complete": {
     "message": "Modrinth App v{version} has finished downloading. Reload to update now, or automatically when you close Modrinth App."

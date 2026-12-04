@@ -67,6 +67,14 @@ reqwest = { workspace = true, features = [
 ] }
 rustls = { workspace = true, features = ["logging", "ring", "std", "tls12"] }
 same-file = { workspace = true }
+sentry = { workspace = true, features = [
+  "backtrace",
+  "contexts",
+  "debug-images",
+  "panic",
+  "reqwest",
+  "rustls-no-provider",
+] }
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_ini = { workspace = true }
 serde_json = { workspace = true }

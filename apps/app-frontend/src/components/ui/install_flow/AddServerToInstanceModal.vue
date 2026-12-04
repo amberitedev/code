@@ -87,11 +87,7 @@ async function addServer(instance) {
 		instance.added = true
 		await queryClient.invalidateQueries({ queryKey: instanceKeys.worlds(instance.id) })
 
-		trackEvent('AddServerToInstance', {
-			server_name: serverName.value,
-			instance_name: instance.name,
-			source: 'AddServerToInstanceModal',
-		})
+		trackEvent('AddServerToInstance', { source: 'AddServerToInstanceModal' })
 	} catch (err) {
 		handleError(err)
 	}

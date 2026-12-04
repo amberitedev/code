@@ -46,6 +46,8 @@ fn user_agent() -> String {
     )
 }
 
+const CRASH_REPORTS_DSN: &str = "https://41be2737bd5d1543b964c7da351c2053@o4511631054733312.ingest.de.sentry.io/4512543945261136";
+
 /// Starts the engine and signs a dev App in before its routes open. Setup runs it, and opening the
 /// event socket runs it again after a failure.
 async fn start_engine(
@@ -63,6 +65,15 @@ async fn start_engine(
             dev::accounts()?,
         )
         .await?;
+        engine::crash_reports::set_enabled(
+            settings::get(&state)
+                .await
+                .is_ok_and(|settings| settings.telemetry),
+        );
+        engine::crash_reports::start(
+            CRASH_REPORTS_DSN,
+            concat!("amberite-app@", env!("CARGO_PKG_VERSION")),
+        );
         accounts::self_hosted::bind_origin(state.db(), &state.sessions).await?;
         reactions::start(&state, Arc::clone(&presence), app.clone(), reacting);
         #[cfg(debug_assertions)]

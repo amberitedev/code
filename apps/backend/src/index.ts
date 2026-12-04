@@ -3,6 +3,7 @@ import { backend } from '@amberite/contracts/backend'
 import { accountRoutes } from './accounts'
 import { ApiError, errorResponse, routePath } from './common/http'
 import { noBody, route, serve } from './common/router'
+import { reportError } from './common/sentry'
 import type { Env } from './common/types'
 import { coreRoutes } from './cores'
 import { devRoutes } from './dev'
@@ -58,7 +59,7 @@ function corsOrigin(request: Request, env: Env): string | null {
 }
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
 		const origin = corsOrigin(request, env)
 		let response: Response
 		try {
@@ -78,6 +79,7 @@ export default {
 					new URL(request.url).pathname,
 					error,
 				)
+				reportError(error, request, env, ctx)
 				response = errorResponse(new ApiError(500, 'internal_error', 'An internal error occurred'))
 			}
 		}

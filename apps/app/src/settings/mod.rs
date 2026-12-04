@@ -217,6 +217,7 @@ pub async fn set(state: &Desktop, settings: Settings) -> engine::Result<()> {
             false
         };
     settings.update(state.db()).await?;
+    engine::crash_reports::set_enabled(settings.telemetry);
 
     if shared_fullscreen_changed {
         let result =

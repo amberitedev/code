@@ -58,6 +58,7 @@
 		"production": {
 			"name": "amberite-backend",
 			"workers_dev": true,
+			"vars": { "SENTRY_ENABLED": "true" },
 			"durable_objects": {
 				"bindings": [
 					{ "name": "FRIENDS", "class_name": "FriendsHub" },

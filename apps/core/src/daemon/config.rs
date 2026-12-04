@@ -31,6 +31,8 @@ pub struct Config {
     /// `COPAL_FORWARD_PORTS`. Ask the router to forward Core's port and each running server's.
     /// On by default; off leaves the router alone.
     pub forward_ports: bool,
+    /// `COPAL_CRASH_REPORTS`. Send Core's crashes to Amberite's Sentry. On by default.
+    pub crash_reports: bool,
 }
 
 /// `config.toml`. Every field is optional.
@@ -42,6 +44,7 @@ struct File {
     backend_url: Option<String>,
     update_url: Option<String>,
     forward_ports: Option<bool>,
+    crash_reports: Option<bool>,
 }
 
 impl Config {
@@ -70,10 +73,10 @@ impl Config {
             config.update_url = url;
         }
         if let Some(forward) = env("COPAL_FORWARD_PORTS") {
-            config.forward_ports = !matches!(
-                forward.to_lowercase().as_str(),
-                "0" | "false" | "off" | "no"
-            );
+            config.forward_ports = is_on(&forward);
+        }
+        if let Some(reports) = env("COPAL_CRASH_REPORTS") {
+            config.crash_reports = is_on(&reports);
         }
         config.backend_url = config
             .backend_url
@@ -104,8 +107,14 @@ impl Config {
                 .update_url
                 .unwrap_or_else(|| crate::update::RELEASES.into()),
             forward_ports: file.forward_ports.unwrap_or(true),
+            crash_reports: file.crash_reports.unwrap_or(true),
         }
     }
+}
+
+/// A switch from the environment: on unless it says otherwise.
+fn is_on(value: &str) -> bool {
+    !matches!(value.to_lowercase().as_str(), "0" | "false" | "off" | "no")
 }
 
 fn read_file(path: &Path) -> Result<File> {
@@ -161,6 +170,7 @@ mod tests {
                 backend_url: None,
                 update_url: crate::update::RELEASES.into(),
                 forward_ports: true,
+                crash_reports: true,
             }
         );
     }
