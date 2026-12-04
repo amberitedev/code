@@ -3578,15 +3578,6 @@
   "friends.heading.pending": {
     "message": "대기 중"
   },
-  "friends.no-friends-match": {
-    "message": "\"{query}\"과(와) 일치하는 친구 없음"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "친구 검색 중..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Modrinth 계정으로 로그인</link>하여 친구를 추가하고 무엇을 플레이 중인지 확인하세요!"
   },

@@ -3578,15 +3578,6 @@
   "friends.heading.pending": {
     "message": "Ausstehend"
   },
-  "friends.no-friends-match": {
-    "message": "Keine Freunde, die mit \"{query}\" übereinstimmen"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Freunde suchen..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Logge dich in ein Modrinth Konto ein</link>, um Freunde hinzuzufügen und zu sehen, was sie spielen!"
   },

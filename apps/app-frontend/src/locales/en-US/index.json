@@ -3752,14 +3752,8 @@
   "friends.heading.pending": {
     "message": "Pending"
   },
-  "friends.no-friends-match": {
-    "message": "No friends matching ''{query}''"
-  },
   "friends.search-friends-placeholder": {
-    "message": "Search friends..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
+    "message": "Search or add friends"
   },
   "hosting.play.account-changed": {
     "message": "Your Modrinth account changed. Press Play server again to continue."
@@ -4567,5 +4561,26 @@
   },
   "settings.sidebar.label.display": {
     "message": "Display"
+  },
+  "friends.add-query": {
+    "message": "Add {query}"
+  },
+  "friends.add-query.hint": {
+    "message": "Send a friend request"
+  },
+  "friends.empty.title": {
+    "message": "Play with friends"
+  },
+  "friends.online-count": {
+    "message": "{count} online"
+  },
+  "friends.friend.online": {
+    "message": "Online"
+  },
+  "friends.friend.offline": {
+    "message": "Offline"
+  },
+  "friends.friend.last-online": {
+    "message": "Online {time}"
   }
 }

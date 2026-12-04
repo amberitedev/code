@@ -2759,15 +2759,6 @@
   "friends.heading.pending": {
     "message": "保留中"
   },
-  "friends.no-friends-match": {
-    "message": "フレンド「{query}」は見つかりませんでした"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "フレンドを検索…"
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Modrinthアカウントにサインイン</link>して友達を追加し、彼らがプレイしているゲームをチェックしよう！"
   },

@@ -5,35 +5,37 @@
 		:role="indeterminate ? 'checkbox' : 'switch'"
 		:aria-checked="indeterminate ? 'mixed' : modelValue"
 		:disabled="disabled"
-		class="group inline-flex shrink-0 touch-manipulation items-center rounded-full m-0 p-1 transition-[background-color,border-color,opacity] duration-200 cursor-pointer border border-solid"
+		class="toggle group m-0 inline-flex shrink-0 touch-manipulation items-center rounded-full border-0 p-0.5 transition-[background-color,box-shadow,opacity] duration-200"
 		:class="[
-			small ? 'h-5 !w-[40px]' : 'h-6 !w-[48px]',
-			indeterminate || modelValue ? 'bg-brand border-transparent' : 'bg-button-bg border-surface-5',
-			disabled ? 'opacity-50 cursor-not-allowed' : '',
+			small ? 'h-5 !w-9' : 'h-6 !w-11',
+			indeterminate || modelValue ? 'toggle--on bg-brand' : 'bg-surface-5',
+			disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
 		]"
 		@click="toggle"
 	>
+		<!-- The knob is a key: it slides across and stretches while pressed. -->
 		<span
-			class="rounded-full transition-[transform,background-color,width,height,margin] duration-200"
+			class="toggle-knob rounded-full bg-white transition-[transform,width] duration-200 ease-out"
 			:class="[
+				small ? 'size-4' : 'size-5',
 				indeterminate
 					? small
-						? 'h-0.5 w-2.5 translate-x-[11px] bg-white'
-						: 'h-0.5 w-3 translate-x-[14px] bg-white'
+						? 'translate-x-2'
+						: 'translate-x-2.5'
 					: modelValue
 						? small
-							? 'h-3 w-3 translate-x-[20px] bg-white'
-							: 'h-4 w-4 translate-x-[24px] bg-white'
-						: small
-							? 'h-3 w-3 bg-[--color-secondary]'
-							: 'h-4 w-4 bg-[--color-secondary]',
-				disabled
+							? 'translate-x-4'
+							: 'translate-x-5'
+						: '',
+				disabled || indeterminate
 					? ''
-					: indeterminate
-						? 'group-hover:scale-x-110 group-active:scale-x-75'
-						: small
-							? 'group-hover:w-[14px] group-hover:h-[14px] group-hover:m-[-1px] group-active:w-[10px] group-active:h-[10px] group-active:m-[1px]'
-							: 'group-hover:w-[18px] group-hover:h-[18px] group-hover:m-[-1px] group-active:w-[14px] group-active:h-[14px] group-active:m-[1px]',
+					: small
+						? modelValue
+							? 'group-active:w-5 group-active:translate-x-3'
+							: 'group-active:w-5'
+						: modelValue
+							? 'group-active:w-6 group-active:translate-x-4'
+							: 'group-active:w-6',
 			]"
 		/>
 	</button>
@@ -55,3 +57,19 @@ function toggle() {
 	}
 }
 </script>
+
+<style scoped>
+.toggle {
+	box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.toggle--on {
+	box-shadow: inset 0 1px 2px color-mix(in srgb, var(--color-brand) 40%, #000);
+}
+
+.toggle-knob {
+	box-shadow:
+		0 1px 0 rgba(0, 0, 0, 0.18),
+		0 1px 3px rgba(0, 0, 0, 0.3);
+}
+</style>

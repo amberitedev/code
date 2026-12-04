@@ -893,15 +893,6 @@
   "friends.heading.pending": {
     "message": "Afventer"
   },
-  "friends.no-friends-match": {
-    "message": "Ingen venner som matcher \"{query}\""
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Søg venner..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Log ind på en Modrinth konto</link> for at tilføje venner og se hvad de spiller!"
   },

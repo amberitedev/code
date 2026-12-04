@@ -884,15 +884,6 @@
   "friends.heading.pending": {
     "message": "În așteptare"
   },
-  "friends.no-friends-match": {
-    "message": "Nu există prieteni care să corespundă cu \"{query}”"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Caută prieteni..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Conectează-te la un cont Modrinth</link> pentru a adăuga prieteni și a vedea ce joacă!"
   },

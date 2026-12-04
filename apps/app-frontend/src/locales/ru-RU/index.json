@@ -3557,15 +3557,6 @@
   "friends.heading.pending": {
     "message": "В ожидании"
   },
-  "friends.no-friends-match": {
-    "message": "Нет друзей по запросу «{query}»"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Поиск по друзьям..."
-  },
-  "friends.section.heading": {
-    "message": "{title} — {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Войдите в аккаунт Modrinth</link>, чтобы добавлять друзей и следить за ними!"
   },

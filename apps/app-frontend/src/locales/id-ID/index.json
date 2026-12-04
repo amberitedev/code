@@ -782,15 +782,6 @@
   "friends.heading.pending": {
     "message": "Menunggu"
   },
-  "friends.no-friends-match": {
-    "message": "Tidak ada teman dengan nama \"{query}\""
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Cari teman..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Masuk ke akun Modrinth</link> untuk menambah teman dan melihat apa yang mereka mainkan!"
   },

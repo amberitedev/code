@@ -1562,15 +1562,6 @@
   "friends.heading.pending": {
     "message": "ממתין"
   },
-  "friends.no-friends-match": {
-    "message": "אין חברים התואמים ל \"{query}\""
-  },
-  "friends.search-friends-placeholder": {
-    "message": "חיפוש חברים..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "אפשר <link>להתחבר לחשבון Modrinth</link> כדי להוסיף חברים ולראות במה הם משחקים!"
   },

@@ -274,7 +274,7 @@ a:not(.no-click-animation),
 	--_text-color: var(--color-base);
 	--_background-color: var(--color-button-bg);
 	--_accent-color: var(--color-base);
-	--_shadow: var(--shadow-inset-sm), 0 0 0 0 transparent;
+	--_shadow: var(--shadow-key);
 
 	&.btn-outline,
 	&.btn-transparent {

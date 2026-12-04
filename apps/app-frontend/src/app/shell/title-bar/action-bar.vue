@@ -17,9 +17,7 @@
 			<span class="text-sm text-contrast"> {{ formatMessage(messages.offline) }} </span>
 		</div>
 		<AppUpdateButton />
-		<div
-			class="flex border-solid border-surface-5 text-sm font-medium items-center gap-2 py-1.5 px-3 rounded-lg border"
-		>
+		<div class="flex text-sm font-medium items-center gap-2 py-1.5 px-3 rounded-lg">
 			<template v-if="selectedProcess">
 				<OnlineIndicatorIcon />
 				<div class="text-contrast flex items-center gap-2">

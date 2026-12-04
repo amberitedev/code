@@ -1001,15 +1001,6 @@
   "friends.heading.pending": {
     "message": "กําลังดำเนินการ"
   },
-  "friends.no-friends-match": {
-    "message": "ไม่มีรายชื่อเพื่อนที่ตรงกับ \"{query}\""
-  },
-  "friends.search-friends-placeholder": {
-    "message": "ค้นหาเพื่อน"
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "<link>ล็อกอินเข้าบัญชี Modrinth</link> เพื่อเพิ่มเพื่อนและเห็นว่าพวกเขากำลังเล่นอะไรอยู่!"
   },

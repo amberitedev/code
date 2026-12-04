@@ -3260,15 +3260,6 @@
   "friends.heading.pending": {
     "message": "Väntar"
   },
-  "friends.no-friends-match": {
-    "message": "Inga vänner matchar ''{query}''"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Sök efter vänner..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Logga in på ett Modrinth-konto</link> för att lägga till vänner och se vad de spelar!"
   },

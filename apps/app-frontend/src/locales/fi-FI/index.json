@@ -1223,15 +1223,6 @@
   "friends.heading.pending": {
     "message": "Odotetaan"
   },
-  "friends.no-friends-match": {
-    "message": "Ei ystäviä, jotka vastaavat ''{query}''"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Hae ystäviä..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Kirjaudu Modrinth-tilille</link> lisätäksesi ystäviä ja nähdäksesi mitä he pelaavat!"
   },

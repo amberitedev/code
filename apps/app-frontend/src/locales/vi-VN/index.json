@@ -3509,15 +3509,6 @@
   "friends.heading.pending": {
     "message": "Đang chờ"
   },
-  "friends.no-friends-match": {
-    "message": "Không có bạn bè nào khớp với ''{query}''"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Tìm bạn bè..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Đăng nhập tài khoản Modrinth</link> để thêm bạn và xem họ đang chơi gì!"
   },

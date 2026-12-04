@@ -1,11 +1,13 @@
 .light-properties {
-	--surface-1: #f4f2ee;
-	--surface-1-5: #f2f0ec;
-	--surface-2: #f0eeea;
-	--surface-2-5: #e9e6e1;
-	--surface-3: #fbfaf8;
-	--surface-4: #ffffff;
-	--surface-5: #d9d5cf;
+	// Light is warm paper with a touch of cocoa: the page is latte, cards are cream, and buttons are
+	// translucent tints so they never read as white on white.
+	--surface-1: #ebe4db;
+	--surface-1-5: #e8e1d8;
+	--surface-2: #e4ddd3;
+	--surface-2-5: #ddd5ca;
+	--surface-3: #f4efe8;
+	--surface-4: #fbf8f4;
+	--surface-5: #d3c9bd;
 
 	--color-red-50: #fff1f1;
 	--color-red-100: #ffe1e1;
@@ -88,9 +90,9 @@
 	--color-gray-950: #252627;
 	--color-gray: var(--color-gray-600);
 
-	--color-text-primary: #1c1a18;
-	--color-text-default: #3a3734;
-	--color-text-tertiary: #625e58;
+	--color-text-primary: #211b16;
+	--color-text-default: #43392f;
+	--color-text-tertiary: #6e6256;
 
 	// ===
 
@@ -98,22 +100,22 @@
 	--color-raised-bg: var(--surface-3);
 	--color-super-raised-bg: var(--surface-4);
 
-	--color-button-bg: var(--surface-4);
-	--color-button-bg-hover: var(--surface-2-5);
+	--color-button-bg: rgba(90, 60, 30, 0.08);
+	--color-button-bg-hover: rgba(90, 60, 30, 0.13);
 	--color-clear-button-bg-hover: var(--color-button-bg);
 	--color-orange-accent-button-bg-hover: var(--surface-2-5);
 	--color-left-nav-button-bg-hover: var(--surface-2-5);
 	--color-sidebar-button-bg-hover: var(--surface-2-5);
 	--color-sidebar-accent-border: var(--surface-5);
-	--color-button-border: rgba(40, 30, 20, 0.12);
+	--color-button-border: rgba(70, 45, 20, 0.12);
 	--color-scrollbar: var(--surface-5);
 
-	--color-divider: rgba(40, 30, 20, 0.12);
-	--color-divider-dark: rgba(40, 30, 20, 0.18);
-	--color-chrome: #ebe8e3;
+	--color-divider: rgba(70, 45, 20, 0.12);
+	--color-divider-dark: rgba(70, 45, 20, 0.2);
+	--color-chrome: #e0d7cc;
 	// Selected icons follow the text color; orange is kept for actions.
 	--color-selected-icon: var(--color-contrast);
-	--color-input-bg: #ffffff;
+	--color-input-bg: #fbf8f4;
 
 	--color-base: var(--color-text-default);
 	--color-secondary: var(--color-text-tertiary);
@@ -152,7 +154,7 @@
 		hsla(0, 0%, 0%, 0) 0px 0px 0px 0px, hsla(0, 0%, 0%, 0) 0px 0px 0px 0px,
 		hsla(0, 0%, 0%, 0.1) 0px 4px 6px -1px, hsla(0, 0%, 0%, 0.1) 0px 2px 4px -1px;
 
-	--shadow-card: 0 1px 2px rgba(40, 30, 20, 0.08), 0 6px 18px rgba(40, 30, 20, 0.08);
+	--shadow-card: 0 1px 2px rgba(40, 30, 20, 0.06), 0 3px 10px rgba(40, 30, 20, 0.05);
 	--shadow-floating: 0 2px 6px rgba(40, 30, 20, 0.1), 0 16px 40px rgba(40, 30, 20, 0.18);
 	--modal-scrim: rgba(40, 30, 20, 0.35);
 	// Buttons rest on a darker bottom edge and a soft shadow, and press down onto it.
@@ -161,7 +163,7 @@
 
 	--brand-gradient-bg: linear-gradient(0deg, var(--color-chrome) 0%, var(--color-chrome) 100%);
 	--brand-gradient-strong-bg: linear-gradient(270deg, var(--surface-2) 0%, var(--surface-2) 100%);
-	--brand-gradient-button: var(--surface-4);
+	--brand-gradient-button: rgba(90, 60, 30, 0.08);
 	--brand-gradient-border: var(--surface-5);
 	--brand-gradient-fade-out-color: linear-gradient(
 		to bottom,
@@ -169,7 +171,7 @@
 		var(--color-chrome) 100%
 	);
 
-	--color-button-bg-selected: #d6d0c8;
+	--color-button-bg-selected: #d5cabd;
 	--color-button-text-selected: var(--color-text-primary);
 
 	--color-gradient-button-bg: linear-gradient(180deg, var(--surface-4) 0%, var(--surface-4) 100%);
@@ -398,7 +400,7 @@ html {
 		hsla(0, 0%, 0%, 0) 0px 0px 0px 0px, hsla(0, 0%, 0%, 0) 0px 0px 0px 0px,
 		hsla(0, 0%, 0%, 0.1) 0px 4px 6px -1px, rgba(0, 0, 0, 0.06) 0px 2px 4px -1px;
 
-	--shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.28);
+	--shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 4px 14px rgba(0, 0, 0, 0.18);
 	--shadow-floating: 0 2px 6px rgba(0, 0, 0, 0.4), 0 16px 48px rgba(0, 0, 0, 0.6);
 	--modal-scrim: linear-gradient(to bottom, rgba(32, 32, 32, 0.52) 0%, rgba(12, 12, 12, 0.95) 100%);
 	--shadow-key: 0 2px 0 rgba(0, 0, 0, 0.45), 0 3px 10px rgba(0, 0, 0, 0.22);
@@ -496,16 +498,16 @@ html {
 	--surface-2-5: #2c241e;
 	--surface-3: #322922;
 	--surface-4: #40352c;
-	--surface-5: #54473b;
+	--surface-5: #4b3f35;
 	--color-chrome: #16120f;
 	--color-input-bg: #1a1511;
 	--color-button-bg-selected: #5e4f42;
 	--color-text-primary: #fbf3ec;
 	--color-text-default: #e3d6cb;
 	--color-text-tertiary: #ab9b8d;
-	--color-divider: rgba(255, 224, 196, 0.07);
-	--color-divider-dark: rgba(255, 224, 196, 0.15);
-	--color-button-border: rgba(255, 224, 196, 0.07);
+	--color-divider: rgba(255, 224, 196, 0.055);
+	--color-divider-dark: rgba(255, 224, 196, 0.11);
+	--color-button-border: rgba(255, 224, 196, 0.055);
 	--splash-tint-top: rgba(32, 26, 22, 0.3);
 	--splash-tint-bottom: rgba(32, 26, 22, 0.6);
 	--splash-overlay: rgba(32, 26, 22, 0.64);

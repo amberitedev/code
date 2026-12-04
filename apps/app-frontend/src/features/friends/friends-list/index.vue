@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { MailIcon, SearchIcon, SendIcon, UserIcon, UserPlusIcon, XIcon } from '@modrinth/assets'
+import {
+	MailIcon,
+	SearchIcon,
+	SendIcon,
+	ServerInviteFriendsIllustration,
+	UserIcon,
+	UserPlusIcon,
+	XIcon,
+} from '@modrinth/assets'
 import {
 	Avatar,
 	Button,
@@ -113,6 +121,45 @@ const pendingFriends = computed(() =>
 		.slice()
 		.sort((a, b) => b.created.diff(a.created)),
 )
+const onlineCount = computed(() => userFriends.value.filter((x) => x.online && x.accepted).length)
+const searchQuery = computed(() => search.value.trim())
+const exactMatch = computed(() =>
+	sortedFriends.value.some((x) => x.username.toLowerCase() === searchQuery.value.toLowerCase()),
+)
+const sections = computed(() =>
+	(
+		[
+			{
+				setting: 'friends_active_collapsed',
+				heading: messages.active,
+				friends: activeFriends.value,
+			},
+			{
+				setting: 'friends_online_collapsed',
+				heading: messages.online,
+				friends: onlineFriends.value,
+			},
+			{
+				setting: 'friends_offline_collapsed',
+				heading: messages.offline,
+				friends: offlineFriends.value,
+			},
+			{
+				setting: 'friends_pending_collapsed',
+				heading: messages.pending,
+				friends: pendingFriends.value,
+			},
+		] as const
+	).filter((section) => section.friends.length > 0),
+)
+
+// The search field doubles as the add field: a name that matches no friend can be sent a request.
+function addFromSearch() {
+	if (!searchQuery.value || exactMatch.value) return
+	requestFriend({ id: searchQuery.value, username: searchQuery.value })
+	search.value = ''
+}
+
 const incomingRequests = computed(() =>
 	userFriends.value
 		.filter((x) => !x.accepted && x.id === userCredentials.value?.user_id)
@@ -175,7 +222,7 @@ const messages = defineMessages({
 	},
 	searchFriends: {
 		id: 'friends.search-friends-placeholder',
-		defaultMessage: 'Search friends...',
+		defaultMessage: 'Search or add friends',
 	},
 	friends: {
 		id: 'friends.heading',
@@ -197,9 +244,21 @@ const messages = defineMessages({
 		id: 'friends.heading.offline',
 		defaultMessage: 'Offline',
 	},
-	noFriendsMatch: {
-		id: 'friends.no-friends-match',
-		defaultMessage: `No friends matching ''{query}''`,
+	onlineCount: {
+		id: 'friends.online-count',
+		defaultMessage: '{count} online',
+	},
+	addQuery: {
+		id: 'friends.add-query',
+		defaultMessage: 'Add {query}',
+	},
+	sendRequestHint: {
+		id: 'friends.add-query.hint',
+		defaultMessage: 'Send a friend request',
+	},
+	emptyTitle: {
+		id: 'friends.empty.title',
+		defaultMessage: 'Play with friends',
 	},
 	friendsSignedOut: {
 		id: 'friends.signed-out',
@@ -287,11 +346,14 @@ const messages = defineMessages({
 			</div>
 		</div>
 	</ModalWrapper>
-	<div v-if="userCredentials && !loading" class="flex flex-col gap-2 mb-3">
-		<div class="flex gap-1 items-center">
-			<h3 class="flex-1 text-base text-contrast font-semibold m-0">
+	<div class="flex flex-col gap-3">
+		<div class="flex h-8 items-center gap-2">
+			<h3 class="m-0 flex-1 text-base font-semibold text-contrast">
 				{{ formatMessage(messages.friends) }}
 			</h3>
+			<span v-if="onlineCount > 0" class="text-sm text-secondary">
+				{{ formatMessage(messages.onlineCount, { count: onlineCount }) }}
+			</span>
 			<IconButton
 				v-if="incomingRequests.length > 0"
 				v-tooltip="formatMessage(messages.viewFriendRequests, { count: incomingRequests.length })"
@@ -308,94 +370,101 @@ const messages = defineMessages({
 					{{ incomingRequests.length }}
 				</span>
 			</IconButton>
-			<Button v-if="sortedFriends.length > 0" size="sm" @click="addFriendModal.show">
-				<UserPlusIcon />
-				{{ formatMessage(messages.addFriend) }}
-			</Button>
 		</div>
-		<Input
-			v-if="sortedFriends.length > 0"
-			v-model="search"
-			:icon="SearchIcon"
-			type="text"
-			:placeholder="formatMessage(messages.searchFriends)"
-			clearable
-			wrapper-class="w-full"
-			@keyup.esc="search = ''"
-		/>
-	</div>
-	<div class="flex flex-col gap-3">
-		<h3 v-if="loading" class="text-base text-contrast font-semibold m-0">
-			{{ formatMessage(messages.friends) }}
-		</h3>
 		<template v-if="loading">
-			<div v-for="n in 5" :key="n" class="flex gap-2 items-center animate-pulse">
-				<div class="min-w-9 min-h-9 bg-button-bg rounded-full"></div>
-				<div class="flex flex-col w-full">
-					<div class="h-3 bg-button-bg rounded-full w-1/2 mb-1"></div>
+			<div v-for="n in 4" :key="n" class="flex gap-3 items-center animate-pulse">
+				<div class="size-9 shrink-0 bg-button-bg rounded-full"></div>
+				<div class="flex flex-col w-full gap-1.5">
+					<div class="h-3 bg-button-bg rounded-full w-1/2"></div>
 					<div class="h-2.5 bg-button-bg rounded-full w-3/4"></div>
 				</div>
 			</div>
 		</template>
-		<template v-else-if="sortedFriends.length === 0">
-			<div class="flex flex-col gap-3">
-				<p class="m-0 text-sm text-secondary">
+		<div
+			v-else-if="!userCredentials || sortedFriends.length === 0"
+			class="flex flex-col items-center gap-3 rounded-xl bg-bg-raised px-4 pb-4 pt-3 text-center card-shadow"
+		>
+			<img
+				:src="ServerInviteFriendsIllustration"
+				alt=""
+				class="pointer-events-none h-auto w-full max-w-[220px] select-none"
+			/>
+			<div class="flex flex-col gap-1">
+				<span class="text-base font-semibold text-contrast">
+					{{ formatMessage(messages.emptyTitle) }}
+				</span>
+				<span class="text-sm text-secondary">
 					{{ formatMessage(userCredentials ? messages.friendsEmpty : messages.friendsSignedOut) }}
-				</p>
-				<Button v-if="userCredentials" class="w-full" @click="addFriendModal.show">
-					<UserPlusIcon />
-					{{ formatMessage(messages.addFriend) }}
-				</Button>
-				<Button v-else class="w-full" @click="signIn">
-					<UserIcon />
-					{{ formatMessage(messages.signIn) }}
-				</Button>
+				</span>
 			</div>
-		</template>
+			<Button v-if="userCredentials" class="w-full" @click="showAddFriendModal">
+				<UserPlusIcon />
+				{{ formatMessage(messages.addFriend) }}
+			</Button>
+			<Button v-else class="w-full" @click="signIn">
+				<UserIcon />
+				{{ formatMessage(messages.signIn) }}
+			</Button>
+		</div>
 		<template v-else>
-			<FriendsSection
-				v-if="activeFriends.length > 0"
-				:is-searching="!!search"
-				:open-by-default="!isFriendsSectionCollapsed('friends_active_collapsed')"
-				:friends="activeFriends"
-				:heading="formatMessage(messages.active)"
-				:remove-friend="removeFriend"
-				@on-open="setFriendsSectionCollapsed('friends_active_collapsed', false)"
-				@on-close="setFriendsSectionCollapsed('friends_active_collapsed', true)"
-			/>
-			<FriendsSection
-				v-if="onlineFriends.length > 0"
-				:is-searching="!!search"
-				:open-by-default="!isFriendsSectionCollapsed('friends_online_collapsed')"
-				:friends="onlineFriends"
-				:heading="formatMessage(messages.online)"
-				:remove-friend="removeFriend"
-				@on-open="setFriendsSectionCollapsed('friends_online_collapsed', false)"
-				@on-close="setFriendsSectionCollapsed('friends_online_collapsed', true)"
-			/>
-			<FriendsSection
-				v-if="offlineFriends.length > 0"
-				:is-searching="!!search"
-				:open-by-default="!isFriendsSectionCollapsed('friends_offline_collapsed')"
-				:friends="offlineFriends"
-				:heading="formatMessage(messages.offline)"
-				:remove-friend="removeFriend"
-				@on-open="setFriendsSectionCollapsed('friends_offline_collapsed', false)"
-				@on-close="setFriendsSectionCollapsed('friends_offline_collapsed', true)"
-			/>
-			<FriendsSection
-				v-if="pendingFriends.length > 0"
-				:is-searching="!!search"
-				:open-by-default="!isFriendsSectionCollapsed('friends_pending_collapsed')"
-				:friends="pendingFriends"
-				:heading="formatMessage(messages.pending)"
-				:remove-friend="removeFriend"
-				@on-open="setFriendsSectionCollapsed('friends_pending_collapsed', false)"
-				@on-close="setFriendsSectionCollapsed('friends_pending_collapsed', true)"
-			/>
-			<p v-if="filteredFriends.length === 0 && search" class="text-sm text-secondary my-1 mx-4">
-				{{ formatMessage(messages.noFriendsMatch, { query: search }) }}
-			</p>
+			<Input
+				v-model="search"
+				:icon="SearchIcon"
+				type="text"
+				:placeholder="formatMessage(messages.searchFriends)"
+				wrapper-class="w-full"
+				@keyup.enter="addFromSearch"
+				@keyup.esc="search = ''"
+			>
+				<template #right>
+					<IconButton
+						v-tooltip="
+							formatMessage(searchQuery ? messages.addQuery : messages.addFriend, {
+								query: searchQuery,
+							})
+						"
+						type="quiet"
+						size="sm"
+						:label="formatMessage(messages.addFriend)"
+						@click="searchQuery ? addFromSearch() : showAddFriendModal()"
+					>
+						<UserPlusIcon />
+					</IconButton>
+				</template>
+			</Input>
+			<div class="flex flex-col gap-3">
+				<FriendsSection
+					v-for="section in sections"
+					:key="section.setting"
+					:is-searching="!!search"
+					:open-by-default="!isFriendsSectionCollapsed(section.setting)"
+					:friends="section.friends"
+					:heading="formatMessage(section.heading)"
+					:remove-friend="removeFriend"
+					@on-open="setFriendsSectionCollapsed(section.setting, false)"
+					@on-close="setFriendsSectionCollapsed(section.setting, true)"
+				/>
+				<button
+					v-if="searchQuery && !exactMatch"
+					type="button"
+					class="-mx-2 flex items-center gap-3 rounded-lg border-0 bg-transparent px-2 py-1.5 text-left cursor-pointer hover:bg-button-bg"
+					@click="addFromSearch"
+				>
+					<span
+						class="grid size-9 shrink-0 place-items-center rounded-full bg-surface-5 text-primary"
+					>
+						<UserPlusIcon class="size-4" />
+					</span>
+					<span class="flex min-w-0 flex-col">
+						<span class="truncate text-sm font-semibold text-contrast">
+							{{ formatMessage(messages.addQuery, { query: searchQuery }) }}
+						</span>
+						<span class="text-xs text-secondary">
+							{{ formatMessage(messages.sendRequestHint) }}
+						</span>
+					</span>
+				</button>
+			</div>
 		</template>
 	</div>
 </template>

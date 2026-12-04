@@ -65,7 +65,7 @@ const appearance = computed(() => {
 	}
 	return {
 		icon: props.selectedJob?.paused ? 'paused' : 'running',
-		borderClass: 'border-surface-5',
+		borderClass: idle.value ? 'border-transparent' : 'border-surface-5',
 		backgroundColor: 'var(--surface-4)',
 		highlighted: false,
 	}

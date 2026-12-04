@@ -16,7 +16,6 @@ const baseClasses = [
 	'whitespace-nowrap border-0 no-underline',
 	// Interactions
 	'touch-manipulation cursor-pointer select-none transition-[background-color,color,box-shadow,filter,opacity,transform] duration-150 ease-out',
-	'enabled:active:translate-y-[2px]',
 	// Hovering
 	'[&:not(:disabled):not([aria-disabled=true]):hover]:brightness-[--hover-brightness]',
 	// Accessibility
@@ -41,20 +40,20 @@ const iconOnlySizeClasses: Record<ButtonSize, string> = {
 	xl: 'w-12 !px-0',
 }
 
+// Two looks: pressable (base, colored, colored-text and outlined sit on a bottom edge and press
+// down onto it) and flat (quiet: no fill until hovered).
+const pressable = 'enabled:active:translate-y-[2px]'
 const typeClasses: Record<ButtonType, string> = {
-	base: 'button-frame--base bg-surface-4 text-contrast [&>svg]:text-primary',
-	colored:
-		'button-frame--colored bg-[--button-color] font-semibold text-[var(--color-accent-contrast)] [&>svg]:text-inherit',
-	'colored-text':
-		'button-frame--colored-text bg-surface-4 text-[--button-color] [&>svg]:text-inherit',
-	outlined:
-		'button-frame--outlined bg-transparent text-[var(--button-color,var(--color-contrast))] [&>svg]:text-[var(--button-color,var(--color-base))]',
-	quiet: 'button-frame--quiet bg-transparent [&>svg]:text-inherit',
+	base: `button-frame--base ${pressable} bg-button-bg text-contrast [&>svg]:text-primary`,
+	colored: `button-frame--colored ${pressable} bg-[--button-color] font-semibold text-[var(--color-accent-contrast)] [&>svg]:text-inherit`,
+	'colored-text': `button-frame--colored-text ${pressable} bg-button-bg text-[--button-color] [&>svg]:text-inherit`,
+	outlined: `button-frame--outlined ${pressable} bg-button-bg text-[var(--button-color,var(--color-contrast))] [&>svg]:text-[var(--button-color,var(--color-primary))]`,
+	quiet: 'button-frame--quiet enabled:active:scale-[0.97] bg-transparent [&>svg]:text-inherit',
 }
 
 const interactionClasses: Record<ButtonInteraction, string> = {
 	surface:
-		'[&:not(:disabled):not([aria-disabled=true]):hover]:bg-surface-4 [&:not(:disabled):not([aria-disabled=true]):focus-visible]:bg-surface-4',
+		'[&:not(:disabled):not([aria-disabled=true]):hover]:bg-button-bg [&:not(:disabled):not([aria-disabled=true]):focus-visible]:bg-button-bg',
 	filled:
 		'[&:not(:disabled):not([aria-disabled=true]):hover]:!bg-[--button-color] [&:not(:disabled):not([aria-disabled=true]):focus-visible]:!bg-[--button-color] [&:not(:disabled):not([aria-disabled=true]):hover]:!text-[var(--color-accent-contrast)] [&:not(:disabled):not([aria-disabled=true]):focus-visible]:!text-[var(--color-accent-contrast)]',
 	none: '[&:not(:disabled):not([aria-disabled=true]):hover]:!brightness-100 [&:not(:disabled):not([aria-disabled=true]):focus-visible]:!brightness-100',
@@ -134,7 +133,8 @@ defineExpose({ element })
 <style scoped>
 /* Buttons sit on a darker bottom edge and a soft drop shadow, and press down onto it. */
 .button-frame--base,
-.button-frame--colored-text {
+.button-frame--colored-text,
+.button-frame--outlined {
 	box-shadow: var(--shadow-key);
 }
 
@@ -144,27 +144,20 @@ defineExpose({ element })
 		0 3px 10px rgba(0, 0, 0, 0.22);
 }
 
-:is(.button-frame--base, .button-frame--colored-text, .button-frame--colored):not(:disabled):not(
-		[aria-disabled='true']
-	):active {
+:is(
+		.button-frame--base,
+		.button-frame--colored-text,
+		.button-frame--colored,
+		.button-frame--outlined
+	):not(:disabled):not([aria-disabled='true']):active {
 	box-shadow: var(--shadow-key-pressed);
 }
 
 /* A faded accent reads as broken, so a disabled filled button turns into a flat grey one. */
 .button-frame--colored:is(:disabled, [aria-disabled='true']) {
-	background-color: var(--surface-4);
-	color: var(--color-text-secondary);
+	background-color: var(--color-button-bg);
+	color: var(--color-secondary);
 	box-shadow: none;
-}
-
-.button-frame--outlined {
-	box-shadow:
-		0 0 0 1px var(--button-color, var(--surface-5)),
-		var(--shadow-key);
-}
-
-.button-frame--outlined:not(:disabled):not([aria-disabled='true']):active {
-	box-shadow: 0 0 0 1px var(--button-color, var(--surface-5));
 }
 
 .button-frame--quiet {
