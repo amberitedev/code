@@ -1,6 +1,6 @@
 -- Core's schema. Nothing is released, so this one file is edited freely and a local database is
 -- reset when it changes; from the first release on, shipped migrations are never edited again.
--- Times are unix seconds. Ids are UUID strings unless noted.
+-- Times are unix seconds. Ids are UUID strings unless noted; servers and backups have 8-character ids.
 
 -- This Core. One row.
 CREATE TABLE core (
