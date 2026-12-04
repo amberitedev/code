@@ -74,7 +74,7 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
         .map(|server| (server.server_id, super::safe(&server.name)))
         .collect();
     let base = EventLogQuery {
-        server_id: server_id.as_deref().and_then(|id| id.parse().ok()),
+        server_id,
         problems_only: query.problems.then_some(true),
         ..EventLogQuery::default()
     };

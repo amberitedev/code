@@ -57,10 +57,6 @@ impl From<backups::Error> for ApiError {
     }
 }
 
-fn uuid(id: &str) -> Uuid {
-    Uuid::parse_str(id).unwrap_or_default()
-}
-
 /// A backup's name as given, trimmed: 1 to 64 characters.
 fn backup_name(name: &str) -> Result<&str, ApiError> {
     let name = name.trim();
@@ -313,7 +309,7 @@ pub async fn change_options(
             &state.db,
             &caller,
             Some(&id),
-            Action::BackupDeleted { id: uuid(old) },
+            Action::BackupDeleted { id: old.clone() },
         )
         .await;
     }
@@ -340,7 +336,7 @@ pub async fn create(
         &state.db,
         &caller,
         Some(&id),
-        Action::BackupCreated { id: uuid(&backup) },
+        Action::BackupCreated { id: backup.clone() },
     )
     .await;
     Ok(Json(PostBackupResponse { id: backup }))
@@ -367,7 +363,7 @@ pub async fn rename(
         &state.db,
         &caller,
         Some(&id),
-        Action::BackupRenamed { id: uuid(&backup) },
+        Action::BackupRenamed { id: backup.clone() },
     )
     .await;
     Ok(Empty)
@@ -384,7 +380,7 @@ pub async fn delete(
         &state.db,
         &caller,
         Some(&id),
-        Action::BackupDeleted { id: uuid(&backup) },
+        Action::BackupDeleted { id: backup.clone() },
     )
     .await;
     Ok(Empty)
@@ -402,7 +398,7 @@ pub async fn delete_many(
             &state.db,
             &caller,
             Some(&id),
-            Action::BackupDeleted { id: uuid(backup) },
+            Action::BackupDeleted { id: backup.clone() },
         )
         .await;
     }
@@ -424,7 +420,7 @@ pub async fn restore(
         &state.db,
         &caller,
         Some(&id),
-        Action::BackupRestored { id: uuid(&backup) },
+        Action::BackupRestored { id: backup.clone() },
     )
     .await;
     Ok(StatusCode::ACCEPTED)
@@ -590,7 +586,7 @@ pub async fn download_backup(
         &state.db,
         &caller,
         Some(&id),
-        Action::BackupDownloaded { id: uuid(&backup) },
+        Action::BackupDownloaded { id: backup.clone() },
     )
     .await;
     Ok(zip_response(file, &found.name, "zip", None))

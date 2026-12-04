@@ -2,7 +2,6 @@
 //! beside the engine's events for the topics it subscribed to.
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::ApiError;
 
@@ -54,7 +53,7 @@ pub enum CoreEvent {
     /// Times are Unix seconds: numbers, as Kyros sends them.
     BackupProgress {
         server: String,
-        id: Uuid,
+        id: String,
         task: BackupTask,
         state: BackupTaskState,
         progress: f64,

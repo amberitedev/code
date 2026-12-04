@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 /// A user as their last ticket named them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,7 +57,7 @@ pub struct CoreSession {
 pub struct ActivityQuery {
     /// Only this server's entries.
     #[cfg_attr(feature = "export-ts", ts(optional))]
-    pub server_id: Option<Uuid>,
+    pub server_id: Option<String>,
     /// An [`ActionLogFilter`] as JSON.
     #[cfg_attr(feature = "export-ts", ts(optional))]
     pub filter: Option<String>,
@@ -169,7 +168,7 @@ pub struct EventLogQuery {
     pub to: Option<DateTime<Utc>>,
     /// Only this server's entries.
     #[cfg_attr(feature = "export-ts", ts(optional))]
-    pub server_id: Option<Uuid>,
+    pub server_id: Option<String>,
     /// Only entries at the problem level.
     #[cfg_attr(feature = "export-ts", ts(optional))]
     pub problems_only: Option<bool>,
@@ -225,19 +224,19 @@ pub enum Action {
     SettingsChanged,
     ContentChanged,
     BackupCreated {
-        id: Uuid,
+        id: String,
     },
     BackupRestored {
-        id: Uuid,
+        id: String,
     },
     BackupDeleted {
-        id: Uuid,
+        id: String,
     },
     BackupRenamed {
-        id: Uuid,
+        id: String,
     },
     BackupDownloaded {
-        id: Uuid,
+        id: String,
     },
     WorldDownloaded,
     EulaAccepted,
@@ -271,7 +270,7 @@ pub enum Action {
         name: String,
     },
     BackupFailed {
-        id: Uuid,
+        id: String,
         error: String,
     },
     /// Core lost its connection to Amberite, and keeps trying again.
