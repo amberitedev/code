@@ -55,9 +55,12 @@ const PASSED_TEST_RUNS = 200
 // file per Cargo run in progress. Another checkout copies the output only while neither changes.
 const CARGO_STARTED = 'cargo-started'
 const CARGO_RUNNING = 'cargo-running'
-// What a new build output takes from another: third-party crates, compiled the same anywhere.
+// What a new build output takes from another: every crate it compiled.
 const SEEDED_FOLDERS = ['deps', 'build', '.fingerprint']
 const SEED_COPIES = 64
+// The checkouts that ran Cargo most recently, of which a new build output takes the closest.
+const SEED_CANDIDATES = 6
+const SEED_LOCK = 'seed.lock'
 const FETCH_BAD_PORTS = new Set([
 	0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102,
 	103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465,
@@ -1481,16 +1484,11 @@ export function testBuild(
 			'--locked',
 			...PROGRAM_PACKAGES,
 			...crates.flatMap((crate) => (PROGRAM_PACKAGES.includes(crate) ? [] : ['--package', crate])),
-			'--no-default-features',
+			...DEV_FEATURES,
 			...tested.flatMap((crate) =>
 				crate.features.includes('default') && crate.name !== 'amberite-app'
 					? ['--features', `${crate.name}/default`]
 					: [],
-			),
-			// Their tests check their generated TypeScript, as in CI, where the App's feature turns
-			// it on for every crate. Only the tested crates take it, so the rest stay as compiled.
-			...tested.flatMap((crate) =>
-				crate.features.includes('export-ts') ? ['--features', `${crate.name}/export-ts`] : [],
 			),
 			// Cargo takes `--lib` once, for every selected package.
 			...(targets.includes('--lib') ? ['--lib'] : []),
@@ -1698,6 +1696,11 @@ export function createStackSpecs(input: {
 }
 
 const PROGRAM_PACKAGES = ['--package', 'amberite-app', '--package', 'copal']
+/**
+ * Every dev build generates TypeScript, as the tests need, so the engine and contracts compile
+ * once for the programs and their tests. With it off in one, Cargo compiles a second copy.
+ */
+const DEV_FEATURES = ['--no-default-features', '--features', 'amberite-app/export-ts']
 
 /**
  * The App and Core, in one Cargo run. Built apart, Cargo picks dependency features for each on its
@@ -1711,7 +1714,7 @@ function programsBuild(paths: WorktreePaths, env: NodeJS.ProcessEnv): ProgramBui
 		// Core has no default features.
 		// `--examples` builds none, but turns on what dev-dependencies add to features, as a test
 		// run does, so tests compile no second copy of anything the programs use.
-		cargoArgs: ['build', ...PROGRAM_PACKAGES, '--no-default-features', '--bins', '--examples'],
+		cargoArgs: ['build', ...PROGRAM_PACKAGES, ...DEV_FEATURES, '--bins', '--examples'],
 		cwd: paths.worktree,
 		env: {
 			...engine.env,
@@ -1856,7 +1859,7 @@ function localCrates(worktree: string): ReadonlyMap<string, LocalCrate> {
 
 /**
  * Each checkout compiles into its own `target/dev`, so builds never wait on each other or replace
- * each other's output; `seedBuildOutput` starts it with another checkout's third-party crates.
+ * each other's output; `seedBuildOutput` starts it from another checkout's.
  * Finished programs go to one folder every checkout shares.
  */
 function workspaceBuildDirs(paths: WorktreePaths): Pick<ProgramBuild, 'cacheDir' | 'targetDir'> {
@@ -2236,8 +2239,7 @@ async function runCargo(
 	args: ReadonlyArray<string>,
 ): Promise<boolean> {
 	if (!NodeFS.existsSync(NodePath.join(build.targetDir, 'debug'))) {
-		const ours = new Set([...localCrates(build.cwd).values()].map((crate) => crate.name))
-		await seedBuildOutput(build.cwd, build.targetDir, ours, spec.label)
+		await seedBuildOutput(build.cwd, build.targetDir, spec.label)
 	}
 	NodeFS.mkdirSync(build.targetDir, { recursive: true })
 	cargoRunning(build.targetDir)
@@ -2291,65 +2293,216 @@ async function runCargo(
 }
 
 /**
- * Starts a new build output from the third-party crates of the checkout that ran Cargo last, so
- * only this repo's crates compile. On a ReFS Dev Drive each copy is a block clone that takes no
- * disk space until one side changes. A source that runs Cargo during the copy may be half written,
- * so that copy is dropped and the next source tried. With none, Cargo compiles everything.
+ * Starts a new build output from another checkout's, so only what differs from it compiles. Of
+ * the checkouts that ran Cargo most recently, it takes the one that leaves the fewest crates to
+ * compile. On a ReFS Dev Drive each copy is a block clone that takes no disk space until one side
+ * changes. With no source to copy, Cargo compiles everything.
  */
 export async function seedBuildOutput(
 	worktree: string,
 	targetDir: string,
-	/** This repo's crates, which compile from `worktree` and are never taken from another. */
-	ours: ReadonlySet<string>,
 	label: string,
 ): Promise<void> {
-	// Unknown when the manifests do not read, and their output elsewhere is from other files.
-	if (ours.size === 0) return
-	// tauri's build script lists the files in its output folder by absolute path, so it runs again
-	// for this folder instead of pointing into the source.
-	const compiledHere = new Set([...ours, 'tauri'])
-	const sources = git(['worktree', 'list', '--porcelain'], worktree)
-		.split(/\r?\n/)
-		.filter((line) => line.startsWith('worktree '))
-		.map((line) => NodePath.join(line.slice('worktree '.length), 'target', 'dev'))
-		.filter((source) => !samePath(source, targetDir))
-		.flatMap((source) => {
-			try {
-				return [{ source, at: NodeFS.statSync(NodePath.join(source, CARGO_STARTED)).mtimeMs }]
-			} catch {
-				return []
-			}
-		})
-		.sort((left, right) => right.at - left.at)
+	const checkout = NodeFS.realpathSync.native(worktree)
+	// Through the same links as `checkout`, which Cargo may report unresolved.
+	const relative = (folder: string) =>
+		NodePath.relative(checkout, NodeFS.realpathSync.native(folder)).replaceAll('\\', '/')
+	const crates = [...localCrates(worktree).values()].map((crate) => ({
+		folder: relative(crate.folder),
+		name: crate.name,
+		uses: [...crate.dependencies, ...crate.devDependencies].map(relative),
+	}))
+	// Unknown when the manifests do not read, so nothing could say what is unchanged.
+	if (crates.length === 0) return
 	const debug = NodePath.join(targetDir, 'debug')
-	for (const { source } of sources) {
-		const seeding = NodePath.join(targetDir, `seeding.${process.pid}.${NodeCrypto.randomUUID()}`)
-		const before = idleRun(source)
-		if (!before || !NodeFS.existsSync(NodePath.join(source, 'debug', '.fingerprint'))) continue
-		const started = performance.now()
-		try {
-			await copyBuildOutput(NodePath.join(source, 'debug'), seeding, compiledHere)
-			if (idleRun(source) !== before) {
-				runnerLog('info', `${label} dropped a copy of ${source}, which ran Cargo meanwhile`)
-				continue
+	const unlock = await lockSeeding(targetDir, debug, label)
+	if (!unlock) return
+	try {
+		const rust = [
+			'Cargo.toml',
+			'Cargo.lock',
+			'rust-toolchain.toml',
+			'clippy.toml',
+			'.cargo',
+			...crates.map((crate) => crate.folder),
+		]
+		const started = Date.now()
+		const ours = checkoutState(worktree, rust)
+		// How many crates a source leaves to compile: those with files that differ or that it wrote
+		// after its last Cargo run, and every crate using them. A difference outside every crate,
+		// such as in the lockfile, may make all of them compile. Then fewer differing files win.
+		const ranking = (from: string, at: number, theirs: ReadonlyMap<string, string | undefined>) => {
+			const changed = new Set<string>()
+			let differing = 0
+			let everything = false
+			for (const [path, content] of ours) {
+				try {
+					const same = content !== undefined && theirs.get(path) === content
+					const there = same && NodeFS.statSync(NodePath.join(from, path))
+					// A folder's time changes with any file made in it, tracked or not.
+					if (there && (!there.isFile() || there.mtimeMs <= at)) continue
+				} catch {
+					// Removed there meanwhile.
+				}
+				differing++
+				// It changes what clippy reports, never what compiles.
+				if (path === 'clippy.toml') continue
+				const crate = crates
+					.filter((crate) => path === crate.folder || path.startsWith(`${crate.folder}/`))
+					.sort((left, right) => right.folder.length - left.folder.length)[0]
+				if (crate) changed.add(crate.folder)
+				else everything = true
 			}
-			NodeFS.renameSync(seeding, debug)
-			runnerLog(
-				'info',
-				`${label} started its build output from ${source} in ${Math.round((performance.now() - started) / 1000)}s`,
+			for (const folder of changed) {
+				for (const crate of crates) if (crate.uses.includes(folder)) changed.add(crate.folder)
+			}
+			return { compiles: everything ? crates.length : changed.size, differing }
+		}
+		const sources = git(['worktree', 'list', '--porcelain'], worktree)
+			.split(/\r?\n/)
+			.filter((line) => line.startsWith('worktree '))
+			.map((line) => NodePath.join(line.slice('worktree '.length), 'target', 'dev'))
+			.filter((source) => !samePath(source, targetDir))
+			.filter((source) => idleRun(source) && NodeFS.existsSync(NodePath.join(source, 'debug')))
+			.flatMap((source) => {
+				try {
+					return [{ source, at: NodeFS.statSync(NodePath.join(source, CARGO_STARTED)).mtimeMs }]
+				} catch {
+					return []
+				}
+			})
+			.sort((left, right) => right.at - left.at)
+			.slice(0, SEED_CANDIDATES)
+			.flatMap((candidate) => {
+				const from = NodePath.resolve(candidate.source, '..', '..')
+				try {
+					const theirs = checkoutState(from, rust)
+					return [{ ...candidate, ...ranking(from, candidate.at, theirs), from, theirs }]
+				} catch {
+					// Removed meanwhile.
+					return []
+				}
+			})
+			.sort(
+				(left, right) =>
+					left.compiles - right.compiles || left.differing - right.differing || right.at - left.at,
 			)
-			return
-		} catch (error) {
-			// Another runner in this checkout seeded it first.
+		for (const { from, source, theirs } of sources) {
+			// Placed by a runner that took over a killed one's lock.
 			if (NodeFS.existsSync(debug)) return
-			runnerLog('warning', `${label} could not copy ${source}: ${String(error)}`)
-		} finally {
+			const seeding = NodePath.join(targetDir, `seeding.${process.pid}.${NodeCrypto.randomUUID()}`)
+			const before = idleRun(source)
+			if (!before || !NodeFS.existsSync(NodePath.join(source, 'debug', '.fingerprint'))) continue
+			const copied = performance.now()
 			try {
-				NodeFS.rmSync(seeding, { force: true, recursive: true })
-			} catch {
-				// Held open for a moment, as Windows does: `cargoRunning` removes it later.
+				await copyBuildOutput(NodePath.join(source, 'debug'), seeding)
+				if (idleRun(source) !== before) {
+					runnerLog('info', `${label} dropped a copy of ${source}, which ran Cargo meanwhile`)
+					continue
+				}
+				const read = movePaths(
+					seeding,
+					from,
+					worktree,
+					debug,
+					new Set(crates.map(({ name }) => name)),
+				)
+				// Files crates read outside every crate, such as the App's models, need times too.
+				const outside = [...read].filter((path) => !ours.has(path) || !theirs.has(path))
+				if (outside.length > 0) {
+					const [here, there] = [worktree, from].map((checkout) => checkoutState(checkout, outside))
+					for (const path of outside) {
+						ours.set(path, here!.get(path))
+						theirs.set(path, there!.get(path))
+					}
+				}
+				// Before the output is in place, so no Cargo run here sees it with the times unset.
+				if (NodeFS.existsSync(debug)) return
+				const kept = setSourceTimes(worktree, from, ours, theirs, started)
+				NodeFS.renameSync(seeding, debug)
+				runnerLog(
+					'info',
+					`${label} started its build output from ${source} in ${Math.round((performance.now() - copied) / 1000)}s, ${kept} of ${ours.size} Rust files unchanged`,
+				)
+				return
+			} catch (error) {
+				runnerLog('warning', `${label} could not copy ${source}: ${String(error)}`)
+			} finally {
+				try {
+					NodeFS.rmSync(seeding, { force: true, recursive: true })
+				} catch {
+					// Held open for a moment, as Windows does: `cargoRunning` removes it later.
+				}
 			}
 		}
+	} catch (error) {
+		runnerLog('warning', `${label} could not start its build output from another: ${String(error)}`)
+	} finally {
+		// Started empty when nothing was copied, so a runner waiting here compiles into it too,
+		// rather than copying under this one's Cargo run.
+		NodeFS.mkdirSync(debug, { recursive: true })
+		unlock()
+	}
+}
+
+/**
+ * Lets one runner at a time start this build output. The others wait for it, then find it
+ * started. `undefined` when another runner started it.
+ */
+async function lockSeeding(
+	targetDir: string,
+	debug: string,
+	label: string,
+): Promise<(() => void) | undefined> {
+	NodeFS.mkdirSync(targetDir, { recursive: true })
+	const lock = NodePath.join(targetDir, SEED_LOCK)
+	const holder = () => {
+		try {
+			return NodeFS.readFileSync(lock, 'utf8')
+		} catch {
+			return undefined
+		}
+	}
+	const age = () => {
+		try {
+			return Date.now() - NodeFS.statSync(lock).mtimeMs
+		} catch {
+			return 0
+		}
+	}
+	const mine = String(process.pid)
+	let told = false
+	for (;;) {
+		if (NodeFS.existsSync(debug)) return undefined
+		try {
+			NodeFS.writeFileSync(lock, mine, { flag: 'wx' })
+			return () => {
+				try {
+					if (holder() === mine) NodeFS.rmSync(lock, { force: true })
+				} catch {
+					// Held open for a moment, as Windows does. The output exists, so no one waits on it.
+				}
+			}
+		} catch (error) {
+			if (!isRecord(error) || error.code !== 'EEXIST') throw error
+		}
+		const seen = holder()
+		// A runner killed while seeding leaves its lock, empty if killed as it wrote it. Read again
+		// before removing it: another waiter may already have taken it over.
+		const dead = seen ? !processIsRunning(Number(seen)) : seen === '' && age() > 5000
+		if (dead) {
+			try {
+				if (holder() === seen) NodeFS.rmSync(lock, { force: true })
+			} catch {
+				// Held open for a moment, as Windows does.
+			}
+			continue
+		}
+		if (seen && !told) {
+			runnerLog('info', `${label} waits for runner ${seen}, which is starting ${debug}`)
+			told = true
+		}
+		await new Promise((resolve) => setTimeout(resolve, 500))
 	}
 }
 
@@ -2394,30 +2547,24 @@ function cargoRunning(targetDir: string): boolean {
 }
 
 /**
- * Copies the third-party part of `from` (a build output's `debug`), several files at a time,
- * leaving out the crates in `skipped` and files Cargo is writing or removing.
+ * Copies `from` (a build output's `debug`), several files at a time, leaving out files Cargo is
+ * writing or removing.
  */
-async function copyBuildOutput(
-	from: string,
-	to: string,
-	skipped: ReadonlySet<string>,
-): Promise<void> {
+async function copyBuildOutput(from: string, to: string): Promise<void> {
 	const files: Array<readonly [string, string]> = []
-	const walk = (source: string, target: string, top: boolean) => {
+	const walk = (source: string, target: string) => {
 		NodeFS.mkdirSync(target, { recursive: true })
 		for (const entry of NodeFS.readdirSync(source, { withFileTypes: true })) {
 			// The compiler's own scratch files and folders.
 			if (entry.name.startsWith('.tmp') || entry.name.startsWith('rmeta')) continue
-			// `build` and `.fingerprint` hold a `<crate>-<hash>` folder per crate.
-			if (top && skipped.has(/^(.+)-[0-9a-f]{16}$/.exec(entry.name)?.[1] ?? '')) continue
 			const pair = [NodePath.join(source, entry.name), NodePath.join(target, entry.name)] as const
-			if (entry.isDirectory()) walk(...pair, false)
+			if (entry.isDirectory()) walk(...pair)
 			else if (entry.isFile()) files.push(pair)
 		}
 	}
 	for (const folder of SEEDED_FOLDERS) {
 		if (!NodeFS.existsSync(NodePath.join(from, folder))) continue
-		walk(NodePath.join(from, folder), NodePath.join(to, folder), folder !== 'deps')
+		walk(NodePath.join(from, folder), NodePath.join(to, folder))
 	}
 	let next = 0
 	let failed = false
@@ -2442,6 +2589,225 @@ async function copyBuildOutput(
 	const copies = await Promise.allSettled(Array.from({ length: SEED_COPIES }, copy))
 	const rejected = copies.find((copy) => copy.status === 'rejected')
 	if (rejected) throw rejected.reason
+}
+
+/**
+ * Points what Cargo and build scripts recorded about other checkouts at this one: the App's icons,
+ * the folders tauri's permission files are in, and files crates read outside their folder. Older
+ * copies may name a checkout since deleted. The times stay, since Cargo compares them. Returns the
+ * files crates read here, relative to it.
+ */
+function movePaths(
+	seeding: string,
+	from: string,
+	to: string,
+	debug: string,
+	/** The local crates' names. */
+	crates: ReadonlySet<string>,
+): ReadonlySet<string> {
+	const json = (path: string) => JSON.stringify(path).slice(1, -1)
+	const exact = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+	// Windows paths ignore case, so a shell may have written another drive letter's case.
+	const flags = process.platform === 'win32' ? 'gi' : 'g'
+	const checkout = new RegExp(`${exact(from)}(?=[\\\\/])`, flags)
+	const checkoutInJson = new RegExp(`${exact(json(from))}(?=\\\\\\\\|/)`, flags)
+	const outputs =
+		process.platform === 'win32'
+			? /[A-Za-z]:\\(?:[^\\/\r\n"';:]+\\)*?target\\dev\\debug\\/g
+			: /\/(?:[^\\/\s"';:]+\/)*?target\/dev\/debug\//g
+	// JSON doubles each `\`.
+	const outputsInJson = new RegExp(outputs.source.replaceAll('\\\\', '\\\\\\\\'), 'g')
+	const move = (text: string) =>
+		text
+			.replace(checkout, () => to)
+			.replace(checkoutInJson, () => json(to))
+			.replace(outputs, () => `${debug}${NodePath.sep}`)
+			.replace(outputsInJson, () => json(`${debug}${NodePath.sep}`))
+	const visit = (file: string) => {
+		const { atime, mtime, size } = NodeFS.statSync(file)
+		if (size > 1024 * 1024) return
+		const text = NodeFS.readFileSync(file, 'utf8')
+		if (text.includes('\0')) return
+		const moved = move(text)
+		if (moved === text) return
+		NodeFS.writeFileSync(file, moved)
+		NodeFS.utimesSync(file, atime, mtime)
+	}
+	const walk = (folder: string) => {
+		for (const entry of NodeFS.readdirSync(folder, { withFileTypes: true })) {
+			const path = NodePath.join(folder, entry.name)
+			if (entry.isDirectory()) walk(path)
+			else if (entry.isFile()) visit(path)
+		}
+	}
+	const build = NodePath.join(seeding, 'build')
+	for (const unit of NodeFS.existsSync(build) ? NodeFS.readdirSync(build) : []) {
+		for (const name of ['output', 'root-output']) {
+			const file = NodePath.join(build, unit, name)
+			if (NodeFS.existsSync(file)) visit(file)
+		}
+		const out = NodePath.join(build, unit, 'out')
+		if (NodeFS.existsSync(out)) walk(out)
+	}
+	const read = new Set<string>()
+	const fingerprints = NodePath.join(seeding, '.fingerprint')
+	for (const unit of NodeFS.existsSync(fingerprints) ? NodeFS.readdirSync(fingerprints) : []) {
+		if (!crates.has(unit.replace(/-[0-9a-f]{16}$/, ''))) continue
+		for (const name of NodeFS.readdirSync(NodePath.join(fingerprints, unit))) {
+			if (name.startsWith('dep-')) moveDepInfo(NodePath.join(fingerprints, unit, name), to, read)
+		}
+	}
+	return read
+}
+
+/**
+ * Points the files Cargo recorded a local crate reading outside its folder, such as the
+ * workspace's `Cargo.toml`, at this checkout. Each is the longest ending of its path that is a file
+ * here. Cargo finds them missing once their checkout is deleted, and compiles the crate again.
+ */
+function moveDepInfo(file: string, to: string, read: Set<string>): void {
+	const bytes = NodeFS.readFileSync(file)
+	// Cargo's format: a version, the files (a kind, a path and maybe a checksum), then environment
+	// variables. Any other version is left alone, and compiles again at worst.
+	if (!bytes.subarray(0, 6).equals(Buffer.from([1, 0, 0, 0, 0xff, 1]))) return
+	const here = new Set(NodeFS.readdirSync(to))
+	const move = (path: string) => {
+		if (!NodePath.isAbsolute(path)) return path
+		for (const { index } of path.matchAll(/[\\/]/g)) {
+			const rest = path.slice(index + 1)
+			const top = rest.split(/[\\/]/)[0]
+			if (top && here.has(top) && NodeFS.existsSync(NodePath.join(to, rest))) {
+				read.add(NodePath.relative(to, NodePath.join(to, rest)).replaceAll('\\', '/'))
+				return `${to}${path[index]}${rest}`
+			}
+		}
+		return path
+	}
+	const parts: Array<Buffer> = []
+	let at = 6
+	let copied = 0
+	const take = (length: number) => {
+		if (at + length > bytes.length) throw new RangeError('Shorter than its lengths say.')
+		at += length
+		return bytes.subarray(at - length, at)
+	}
+	const size = () => take(4).readUInt32LE(0)
+	try {
+		for (let files = size(); files > 0; files--) {
+			take(1)
+			const start = at
+			const path = take(size()).toString('utf8')
+			const moved = move(path)
+			if (moved !== path) {
+				const text = Buffer.from(moved, 'utf8')
+				const length = Buffer.alloc(4)
+				length.writeUInt32LE(text.length)
+				parts.push(bytes.subarray(copied, start), length, text)
+				copied = at
+			}
+			if (take(1)[0]) {
+				take(8)
+				take(size())
+			}
+		}
+		for (let variables = size(); variables > 0; variables--) {
+			take(size())
+			if (take(1)[0]) take(size())
+		}
+	} catch {
+		return
+	}
+	if (at !== bytes.length || parts.length === 0) return
+	parts.push(bytes.subarray(copied))
+	const { atime, mtime } = NodeFS.statSync(file)
+	NodeFS.writeFileSync(file, Buffer.concat(parts))
+	NodeFS.utimesSync(file, atime, mtime)
+}
+
+/**
+ * Cargo compiles a crate when a file it read is newer than its build, and the copied output keeps
+ * its times in `from`. So each Rust file and folder the same in `from` gets its time there, and
+ * every other one, or one written since `started`, the time now. Returns how many kept theirs.
+ */
+function setSourceTimes(
+	worktree: string,
+	from: string,
+	ours: ReadonlyMap<string, string | undefined>,
+	theirs: ReadonlyMap<string, string | undefined>,
+	started: number,
+): number {
+	const now = new Date()
+	let kept = 0
+	for (const [path, content] of ours) {
+		const file = NodePath.join(worktree, path)
+		try {
+			const edited = NodeFS.statSync(file).mtimeMs > started
+			if (!edited && content !== undefined && theirs.get(path) === content) {
+				const { atime, mtime } = NodeFS.statSync(NodePath.join(from, path))
+				NodeFS.utimesSync(file, atime, mtime)
+				kept++
+			} else {
+				NodeFS.utimesSync(file, now, now)
+			}
+		} catch {
+			// Removed meanwhile, here or in `from`. Cargo finds it missing or new.
+			try {
+				NodeFS.utimesSync(file, now, now)
+			} catch {
+				// Removed here.
+			}
+		}
+	}
+	return kept
+}
+
+/**
+ * The files and folders under `paths` in a checkout, each by what Cargo would see change: a file's
+ * blob, a folder's entries. Files edited, new or removed are there with no content, so they never
+ * count as unchanged. The engine's `.env`, which build scripts read but Git ignores, is there by
+ * its content.
+ */
+function checkoutState(
+	checkout: string,
+	paths: ReadonlyArray<string>,
+): Map<string, string | undefined> {
+	const state = new Map<string, string | undefined>()
+	const folders = new Map<string, Set<string>>()
+	const list = (path: string) => {
+		for (let child = path; child.includes('/'); child = NodePath.posix.dirname(child)) {
+			const folder = NodePath.posix.dirname(child)
+			folders.set(folder, (folders.get(folder) ?? new Set()).add(NodePath.posix.basename(child)))
+		}
+	}
+	const edited = new Set(
+		git(['ls-files', '-m', '-o', '-d', '--exclude-standard', '-z', '--', ...paths], checkout)
+			.split('\0')
+			.filter(Boolean),
+	)
+	for (const entry of git(['ls-files', '-s', '-z', '--', ...paths], checkout).split('\0')) {
+		const fields = /^(?<mode>\d+) (?<blob>\w+) \d+\t(?<path>.+)$/s.exec(entry)?.groups
+		// Symlinks and submodules have no time of their own.
+		if (!fields?.blob || !fields.path || fields.mode === '120000' || fields.mode === '160000') {
+			continue
+		}
+		if (!edited.has(fields.path)) {
+			list(fields.path)
+			state.set(fields.path, fields.blob)
+		}
+	}
+	for (const path of edited) {
+		if (!NodeFS.existsSync(NodePath.join(checkout, path))) continue
+		list(path)
+		state.set(path, undefined)
+	}
+	for (const [folder, names] of folders) state.set(folder, [...names].sort().join('\0'))
+	const env = 'packages/engine/.env'
+	try {
+		state.set(env, NodeFS.readFileSync(NodePath.join(checkout, env), 'utf8'))
+	} catch {
+		// None here: the build scripts see it missing.
+	}
+	return state
 }
 
 /**

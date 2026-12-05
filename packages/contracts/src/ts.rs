@@ -316,7 +316,9 @@ mod tests {
         backend, core, limits, rules, tickets,
     };
 
-    const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ts");
+    // Relative to the crate, where `cargo test` runs: a build copied from another checkout
+    // keeps that checkout's `CARGO_MANIFEST_DIR`.
+    const DIR: &str = "ts";
 
     const ENDPOINT: &str = "
 /** A route, as `ContractClient` calls it. `_types` only carries its Rust types. */

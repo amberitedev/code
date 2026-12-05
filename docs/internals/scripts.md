@@ -108,7 +108,9 @@ Both programs are copied to the primary checkout's `target/dev-bin/<key>/` and r
 every worktree shares those programs. Built apart, Cargo
 picks dependency features for each on its own and compiles about 250 crates twice, the engine
 among them. The build also passes `--examples`, which builds nothing here but turns on the features
-dev-dependencies add, exactly as a test run does, so tests reuse every crate the programs compiled.
+dev-dependencies add, exactly as a test run does, and turns on `amberite-app/export-ts`, which
+generates TypeScript in the engine and contracts and which their tests need. So tests reuse every
+crate the programs compiled.
 The key is a hash of everything that goes into the build:
 
 - The root `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo`, the Cargo arguments,
@@ -145,10 +147,10 @@ Nothing watches Rust files. After a Rust edit, apply a fixture again, restart `d
 program with `vp run rs app:1` or `vp run rs core:1`; the key has changed, so
 the runner builds first. If a build fails, the process stays stopped until the next restart.
 
-A crate's tests should need nothing compiled that the programs do not already compile. A crate
-that names itself as a dev-dependency breaks that: Cargo then compiles its library a second time
-with that dependency's features, before its tests can start. The engine's tests turn on its
-`export-ts` feature through the runner (and CI's `amberite-app/export-ts`) instead.
+A crate's tests should need nothing compiled that the programs do not already compile. Any
+difference in features gives a crate a second copy, and every crate above it too. A crate that
+names itself as a dev-dependency breaks that: Cargo then compiles its library a second time with
+that dependency's features, before its tests can start.
 
 `target/dev/passed-tests.json` keeps the keys of the last test runs that passed: the inputs the
 test build is keyed by, plus the environment the tests ran in. A run with a key in it passes
@@ -157,13 +159,28 @@ without Cargo.
 Each checkout compiles into its own `target/dev`, so builds never wait on each other or replace
 each other's output, and Cargo runs in the checkout itself. They run at below-normal priority, so
 several at once stay behind what the person is doing. A new `target/dev` starts as a copy of the
-third-party crates (`deps`, `build` and `.fingerprint`) of the checkout that ran Cargo last, so
-only this repo's crates compile: their fingerprints are left out, since their output there came
-from another checkout's files. tauri's are left out too, because its build script lists the files
-in its output folder by absolute path. On a ReFS Dev Drive each copied file is a block clone,
-which takes no disk space until one side changes. A source that runs Cargo during the copy may be
-half written, so the runner marks each Cargo run in progress (`cargo-running.<pid>.*`) and drops
-the copy when a run started meanwhile. A plain `cargo` run uses `target` as usual.
+build output (`deps`, `build` and `.fingerprint`) of another checkout: of those that ran Cargo
+most recently, the one that leaves the fewest crates to compile. So only what differs from it
+compiles. The compiler's incremental data is not copied: it is tied to the folder it compiled in,
+so the first edit of a crate in a new checkout compiles all of that crate. On a ReFS Dev Drive each
+copied file is a block clone, which takes no disk space until one side changes. A source that runs Cargo
+during the copy may be half written, so the runner marks each Cargo run in progress
+(`cargo-running.<pid>.*`) and drops the copy when a run started meanwhile. One runner at a time
+starts a checkout's copy (`seed.lock`); when nothing could be copied it starts empty, so a
+waiting runner compiles into it too. A plain `cargo` run uses `target` as usual.
+
+Cargo rebuilds a crate when a file it read is newer than its last build, and the copy keeps the
+times of the source's build. So each Rust file whose content is the same in the source, and each
+folder whose entries are, takes its time there, as `ci-restore-mtimes.ts` does in CI. Every other
+Rust file, edited or not, takes the current time, so it compiles even when the source built after
+it was written. Absolute paths in the copy are pointed at this checkout: those build scripts
+record, such as the App's icons and tauri's permission files, and the files Cargo records a crate
+reading outside its folder, such as the workspace `Cargo.toml` and the App's `packages/assets`
+models. Left pointing at the source, every crate compiles again once the source checkout is
+deleted. Those outside files take the source's times like the Rust files. So code compiled for a
+dev build must not keep an absolute path to its checkout, as `env!("CARGO_MANIFEST_DIR")` does:
+the copy runs it against the source's files. Tests use paths relative to their crate, where
+`cargo test` runs them.
 
 The App signs in to a Core with a ticket
 on its first request and keeps that session in the OS keychain; set `CORE_PROXY_LOG=1` before

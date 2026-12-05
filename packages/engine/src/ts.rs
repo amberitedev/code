@@ -106,7 +106,9 @@ use crate::{
 
 use crate::state::CachedSharedInstanceSummary;
 
-const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../contracts/ts");
+// Relative to the crate, where `cargo test` runs: a build copied from another checkout keeps that
+// checkout's `CARGO_MANIFEST_DIR`.
+const DIR: &str = "../contracts/ts";
 
 fn file() -> String {
     let cfg = config();
