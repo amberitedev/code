@@ -149,15 +149,15 @@ function open() {
 		</Button>
 		<IconButton
 			v-if="job.canCopyDetails"
-			v-tooltip="formatMessage(job.copied ? messages.copied : messages.copyDetails)"
-			:label="formatMessage(job.copied ? messages.copied : messages.copyDetails)"
+			v-tooltip="formatMessage(job.copied ? messages.copied : messages.inspectDetails)"
+			:label="formatMessage(job.copied ? messages.copied : messages.inspectDetails)"
 			type="quiet"
 			size="xs"
 			:disabled="job.busy"
 			@click="$emit('copyDetails', job.id)"
 		>
 			<CheckIcon v-if="job.copied" />
-			<CopyIcon v-else />
+			<TextSearchIcon v-else />
 		</IconButton>
 		<IconButton
 			v-tooltip="formatMessage(messages.remove)"

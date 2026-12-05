@@ -32,6 +32,7 @@
 		"@amberite/contracts": "workspace:*",
 		"@codemirror/commands": "^6.11.2",
 		"@codemirror/lang-markdown": "^6.5.2",
+		"@codemirror/language": "^6.13.1",
 		"@codemirror/state": "^6.7.6",
 		"@codemirror/view": "^6.44.2",
 		"@floating-ui/vue": "^2.0.1",

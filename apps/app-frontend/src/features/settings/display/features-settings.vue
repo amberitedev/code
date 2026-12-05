@@ -252,7 +252,7 @@ function updateSetting<K extends FeatureSettingKey>(key: K, value: AppSettings[K
 	settingsMutation.mutate({ settings: { [key]: value } as Pick<AppSettings, K> })
 }
 
-function updateShowAllScreenshots(enabled: boolean): void {
+function updateShowAllScreenshots(enabled = false): void {
 	settingsMutation.mutate({ showAllScreenshots: enabled })
 }
 

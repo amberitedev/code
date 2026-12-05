@@ -597,7 +597,10 @@ defineExpose({ show, hide, selectedTab, setTab })
 									:is="tab.href ? 'a' : 'button'"
 									v-for="({ tab, index }, rowIndex) in group"
 									:key="index"
-									:ref="(element) => setMobileTabRef(index, element)"
+									:ref="
+										(element: Element | ComponentPublicInstance | null) =>
+											setMobileTabRef(index, element)
+									"
 									v-bind="tabElementAttrs(tab)"
 									class="flex min-h-[52px] w-full cursor-pointer items-center gap-3.5 border-0 border-solid border-surface-4 bg-transparent py-0 pl-4 pr-3.5 text-left text-base font-semibold text-contrast no-underline transition-colors hover:bg-surface-3 active:bg-surface-4"
 									:class="{ 'border-b': rowIndex < group.length - 1 }"

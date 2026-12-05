@@ -102,7 +102,7 @@ const messages = defineMessages({
 				<span class="font-semibold text-primary">{{ value }}</span>
 			</template>
 			<template #cell-path="{ value }">
-				<span v-tooltip="value" class="block truncate font-mono text-xs">{{ value }}</span>
+				<span v-tooltip="String(value)" class="block truncate font-mono text-xs">{{ value }}</span>
 			</template>
 			<template #cell-actions="{ row }">
 				<div class="flex items-center justify-end">

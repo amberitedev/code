@@ -208,6 +208,7 @@ export function useSharedInstanceErrors() {
 	function notifySharedInstanceAvailability(
 		availability: SharedInstanceAvailability,
 		manager?: string | null,
+		role?: SharedInstanceRole | null,
 	) {
 		if (availability === 'missing' || availability === 'wrong_account') {
 			const missing = availability === 'missing'
@@ -226,7 +227,7 @@ export function useSharedInstanceErrors() {
 			})
 			return
 		}
-		notifySharedInstanceUnavailable(availability, manager)
+		notifySharedInstanceUnavailable(availability, manager, role)
 	}
 
 	function notifySharedInstanceConnectionError() {

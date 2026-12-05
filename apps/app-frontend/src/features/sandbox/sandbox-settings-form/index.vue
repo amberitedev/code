@@ -145,7 +145,7 @@ const permissionOptions = [
 	},
 ] as const
 
-function setSandboxed(value: boolean) {
+function setSandboxed(value = false) {
 	if (value) {
 		update('mode', 'always')
 	} else {
