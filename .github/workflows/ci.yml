@@ -25,7 +25,9 @@ permissions:
 concurrency:
   # The weekly run never cancels a push's, which may be saving the caches.
   group: ci-${{ github.event_name }}-${{ inputs.ref || github.ref }}
-  cancel-in-progress: true
+  # A push to main waits for the one before it to save its build, then starts from that build.
+  # GitHub keeps only the newest waiting run.
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
