@@ -64,6 +64,12 @@ pub fn window_hidden() -> bool {
     config().is_some_and(|config| config.hide_window)
 }
 
+/// Whether this App may raise or focus its window on its own. A dev App never does: it restarts
+/// and reloads on every change while the developer works in another window.
+pub fn may_take_focus() -> bool {
+    config().is_none()
+}
+
 /// Sign a dev App in to its scenario account, so every App the dev runner starts is signed in
 /// without going through the website. Does nothing when an account is already active. The backend
 /// opens the session only for the runner's secret, which arrives in the environment.

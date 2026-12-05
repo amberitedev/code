@@ -121,7 +121,7 @@ pub async fn handle_command<R: Runtime>(
     let _ = app
         .state::<broadcast::Sender<AppEvent>>()
         .send(AppEvent::Command(command));
-    if !crate::dev::window_hidden()
+    if crate::dev::may_take_focus()
         && let Some(window) = app.get_window("main")
     {
         let _ = window.set_focus();

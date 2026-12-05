@@ -103,6 +103,10 @@ fn show_window(app: tauri::AppHandle) {
         return;
     }
     let win = app.get_window("main").unwrap();
+    #[cfg(target_os = "windows")]
+    if !dev::may_take_focus() && !win.is_visible().unwrap_or(true) {
+        place_behind_foreground(&win);
+    }
     if let Err(e) = win.show() {
         DialogBuilder::message()
             .set_level(MessageLevel::Error)
@@ -114,8 +118,35 @@ fn show_window(app: tauri::AppHandle) {
             .show()
             .unwrap();
         panic!("cannot display application window")
-    } else {
+    } else if dev::may_take_focus() {
         let _ = win.set_focus();
+    }
+}
+
+/// Puts a hidden window behind the window in use, so showing it covers nothing.
+#[cfg(target_os = "windows")]
+fn place_behind_foreground(win: &tauri::Window) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetForegroundWindow, GetWindowLongW, HWND_BOTTOM,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST,
+    };
+
+    let Ok(hwnd) = win.hwnd() else { return };
+    let foreground = unsafe { GetForegroundWindow() };
+    // Going behind a topmost window would make this one topmost too.
+    let topmost = unsafe { GetWindowLongW(foreground, GWL_EXSTYLE) } as u32
+        & WS_EX_TOPMOST.0
+        != 0;
+    let behind = if foreground.is_invalid() || topmost {
+        HWND_BOTTOM
+    } else {
+        foreground
+    };
+    let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+    // The foreground window can close in between; the bottom always works.
+    if unsafe { SetWindowPos(hwnd, Some(behind), 0, 0, 0, 0, flags) }.is_err() {
+        let _ =
+            unsafe { SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, flags) };
     }
 }
 
@@ -161,8 +192,9 @@ fn main() {
     {
         tauri_context.config_mut().build.dev_url = Some(dev_url);
     }
-    if dev::window_hidden() {
+    if !dev::may_take_focus() {
         // A WebView takes keyboard focus as it is created, even in a window that is never shown.
+        // On Windows, an unfocused window also shows without activating.
         for window in &mut tauri_context.config_mut().app.windows {
             window.focus = false;
         }
@@ -304,14 +336,17 @@ fn main() {
         );
     }
 
-    let window_state_flags = tauri_plugin_window_state::StateFlags::POSITION
-        | tauri_plugin_window_state::StateFlags::SIZE
-        | tauri_plugin_window_state::StateFlags::MAXIMIZED;
+    let mut window_state_flags = tauri_plugin_window_state::StateFlags::POSITION
+        | tauri_plugin_window_state::StateFlags::SIZE;
+    // Restoring a maximized window activates it.
+    if dev::may_take_focus() {
+        window_state_flags |= tauri_plugin_window_state::StateFlags::MAXIMIZED;
+    }
     #[cfg(target_os = "windows")]
     let window_state_flags =
         window_state_flags | tauri_plugin_window_state::StateFlags::DECORATIONS;
 
-    // Restoring a maximized window shows and activates it for a moment, even one that stays hidden.
+    // A hidden App's window is never seen, so its size and position are not worth saving.
     let untracked_windows: &[&str] = if dev::window_hidden() {
         &["signin", "main"]
     } else {
