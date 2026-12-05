@@ -181,12 +181,15 @@ jobs:
       - run: node scripts/check-rust-tests.ts
       - run: cargo shear
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --exclude toasty --locked --no-fail-fast --features amberite-app/export-ts
+      # No doc tests: rustdoc rebuilds them every run, and their one example is a README's.
+      - run: cargo test --workspace --exclude toasty --lib --bins --tests --locked --no-fail-fast --features amberite-app/export-ts
       - run: sh -n apps/core/scripts/install.sh
       # Built with the App, Copal gets the App's `os-sandbox`. Alone it gets what a release does.
       - run: cargo check -p copal --locked
       - name: MEASURE (temporary)
-        run: du -sh target ~/.cargo/registry target/debug/* 2>/dev/null | sort -h | tail -12; nproc
+        run: |
+          for d in target/debug/* ~/.cargo/registry/* ~/.rustup/toolchains; do du -sh "$d"; done | sort -h
+          du -sh target/debug/incremental/* | sort -h | tail -8
       # A cargo error fails the step, and amberite-app proves the pattern matches tauri.
       - name: Copal does not depend on Tauri, the engine on no desktop crate, and the store on neither the engine nor Copal
         run: |
