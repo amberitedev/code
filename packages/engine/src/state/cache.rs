@@ -1110,7 +1110,7 @@ impl CachedEntry {
             keys,
             cache_behaviour,
             pool,
-            Some(fetch_semaphore),
+            Some((instances_dir, fetch_semaphore, sessions)),
         )
         .await
     }
@@ -1124,12 +1124,13 @@ impl CachedEntry {
         Self::get_many_inner(type_, keys, None, pool, None).await
     }
 
+    /// Without `fetch`, answers only from what is cached.
     async fn get_many_inner(
         type_: CacheValueType,
         keys: &[&str],
         cache_behaviour: Option<CacheBehaviour>,
         pool: &SqlitePool,
-        fetch_semaphore: Option<&FetchSemaphore>,
+        fetch: Option<(Option<&Path>, &FetchSemaphore, &Sessions)>,
     ) -> crate::Result<Vec<Self>> {
         if keys.is_empty() {
             return Ok(Vec::new());
@@ -1231,7 +1232,7 @@ impl CachedEntry {
             }
         }
 
-        if let Some(fetch_semaphore) = fetch_semaphore
+        if let Some((instances_dir, fetch_semaphore, sessions)) = fetch
             && !remaining_keys.is_empty()
         {
             let res = Self::fetch_many(
@@ -1267,7 +1268,7 @@ impl CachedEntry {
             }
         }
 
-        if fetch_semaphore.is_some()
+        if let Some((instances_dir, fetch_semaphore, sessions)) = fetch
             && !expired_keys.is_empty()
             && (cache_behaviour == CacheBehaviour::StaleWhileRevalidate
                 || cache_behaviour
