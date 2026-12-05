@@ -33,6 +33,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ inputs.ref != '' || steps.filter.outputs.rust == 'true' }}
+      rust-cache: ${{ steps.rust-build.outputs.cache }}
+      rust-runner: ${{ steps.rust-build.outputs.runner }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -66,10 +68,45 @@ jobs:
               - packages/sharing-storage/**
               - packages/toasty/**
               - .github/workflows/ci.yml
+      # Builds are cached per architecture and toolchain, and only main saves one. With a saved build,
+      # the Rust job recompiles what changed on the cheapest runner; without one, it compiles
+      # everything on a larger runner. Without the token, as on a fork, it assumes a saved build.
+      - id: rust-build
+        if: inputs.ref != '' || steps.filter.outputs.rust == 'true'
+        # If Blacksmith's API is down, the Rust job still runs, on the cheapest runner.
+        continue-on-error: true
+        env:
+          BLACKSMITH_API_TOKEN: ${{ secrets.BLACKSMITH_API_TOKEN }}
+          BLACKSMITH_DISABLE_AUTO_UPDATE: 1
+          CACHE: rust-x64-${{ hashFiles('rust-toolchain.toml') }}-
+        run: |
+          echo "cache=$CACHE" >> "$GITHUB_OUTPUT"
+          runner=blacksmith-2vcpu-ubuntu-2604
+          if [ -n "$BLACKSMITH_API_TOKEN" ]; then
+            cli=https://clireleases.blacksmith.sh/cli/latest/linux/amd64/blacksmith
+            curl -fsSL "$cli" -o "$RUNNER_TEMP/blacksmith"
+            echo "$(curl -fsSL "$cli.sha256" | cut -d' ' -f1)  $RUNNER_TEMP/blacksmith" | sha256sum -c -
+            chmod +x "$RUNNER_TEMP/blacksmith"
+            echo "$BLACKSMITH_API_TOKEN" | "$RUNNER_TEMP/blacksmith" auth login --api-token - --non-interactive --organization ${{ github.repository_owner }}
+            saved=$("$RUNNER_TEMP/blacksmith" cache list --repo ${{ github.repository }} --search "$CACHE" |
+              jq --arg cache "$CACHE" --arg branch "${{ github.ref_name }}" \
+                '[.entries[] | select((.key | startswith($cache)) and (.scope == "main" or .scope == $branch))] | length')
+            if [ "$saved" = 0 ]; then runner=blacksmith-8vcpu-ubuntu-2604; fi
+          fi
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+          echo "Rust runs on $runner"
 
-  js:
+  checks:
     name: Lint, typecheck, and test
-    runs-on: ubuntu-latest
+    # Blacksmith's cheapest runner. Its cache keeps installs and typecheck results between runs.
+    runs-on: blacksmith-2vcpu-ubuntu-2604
+    env:
+      TYPECHECK_CACHE: |
+        apps/backend/node_modules/.cache/typecheck.tsbuildinfo
+        packages/fixtures/node_modules/.cache/typecheck.tsbuildinfo
+        packages/api-client/node_modules/.cache/typecheck.tsbuildinfo
+        packages/ui/node_modules/.cache/typecheck.tsbuildinfo
+        apps/app-frontend/node_modules/.cache/typecheck.tsbuildinfo
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -77,43 +114,82 @@ jobs:
           persist-credentials: false
           # A pull request checks out its merge commit; its first parent is the base.
           fetch-depth: 2
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+      - uses: taiki-e/install-action@b6ff580856c41316412a0b9b60540fbc6f8c82cc # v2.86.7
         with:
-          node-version-file: .nvmrc
-      - run: corepack enable
+          tool: typos@1.48.0,tombi@1.4.1
+      # Runs beside the install; "Typecheck and test" reports it.
+      - name: Start checking typos and TOML
+        run: |
+          nohup bash -c 'if typos && tombi lint && tombi fmt --check; then echo 0; else echo 1; fi > "$RUNNER_TEMP/text.status"' > "$RUNNER_TEMP/text.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/text.pid"
+      # The runner's own Node; corepack provides the pnpm package.json names.
+      - id: pnpm
+        run: |
+          corepack enable
+          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+      - id: pnpm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm.outputs.store }}
+          key: pnpm-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile
+      # The App's browser tests render in Playwright's Chromium. The runner image has its libraries.
+      - id: playwright
+        run: echo "version=$(pnpm exec playwright --version)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - run: pnpm exec playwright install chromium
       - run: pnpm lint
       - name: Custom UI in App views does not grow
         if: github.event_name == 'pull_request'
         run: node scripts/check-custom-ui.ts HEAD^1
       - run: pnpm knip
-      - run: pnpm --filter @amberite/backend --filter @amberite/fixtures --filter @modrinth/api-client --filter @modrinth/ui --filter @modrinth/app-frontend typecheck
-      # The App's browser tests render in it.
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:unit
-      - run: pnpm --filter @amberite/backend test
-
-  hygiene:
-    name: Typos and TOML
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # tsc compares file contents, so the last saved results let it check only what changed.
+      - id: typecheck-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - uses: crate-ci/typos@bee27e3a4fd1ea2111cf90ab89cd076c870fce14 # v1.48.0
-      - uses: taiki-e/install-action@b6ff580856c41316412a0b9b60540fbc6f8c82cc # v2.86.7
+          path: ${{ env.TYPECHECK_CACHE }}
+          key: typecheck-${{ github.sha }}
+          restore-keys: typecheck-
+      # Two lanes of about equal length keep both vCPUs busy.
+      - name: Typecheck and test
+        run: |
+          lane() {
+            name=$1; shift
+            if "$@" > "$RUNNER_TEMP/$name.log" 2>&1; then echo 0; else echo $?; fi > "$RUNNER_TEMP/$name.status"
+          }
+          lane typecheck sh -c "pnpm --filter @amberite/backend --filter @amberite/fixtures --filter @modrinth/api-client --filter @modrinth/ui --filter @modrinth/app-frontend typecheck && pnpm --filter @amberite/backend test" &
+          lane unit pnpm test:unit &
+          wait
+          tail --pid="$(cat "$RUNNER_TEMP/text.pid")" -f /dev/null
+          failed=
+          for name in text typecheck unit; do
+            echo "::group::$name"; cat "$RUNNER_TEMP/$name.log"; echo "::endgroup::"
+            if [ "$(cat "$RUNNER_TEMP/$name.status")" != 0 ]; then failed="$failed $name"; fi
+          done
+          if [ -n "$failed" ]; then echo "::error::Failed:$failed"; exit 1; fi
+      # Only main saves; every other run starts from main's.
+      - if: github.event_name == 'push' && steps.pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          tool: tombi@1.4.1
-      - run: tombi lint
-      - run: tombi fmt --check
+          path: ${{ steps.pnpm.outputs.store }}
+          key: pnpm-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - if: github.event_name == 'push' && steps.typecheck-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.TYPECHECK_CACHE }}
+          key: typecheck-${{ github.sha }}
 
   rust:
     name: Rust
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    # Blacksmith: its free Actions cache is fast enough to restore the whole target folder.
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    # Blacksmith: its free Actions cache is fast enough to restore the whole target folder. "Detect
+    # changes" picks the size. ARM bills 37.5% less but ran this job 2.5 times slower.
+    runs-on: ${{ needs.changes.outputs.rust-runner || 'blacksmith-2vcpu-ubuntu-2604' }}
     # Tests await events, so one that never gets its event hangs; this is their ceiling.
     timeout-minutes: 30
     env:
@@ -125,21 +201,43 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       # Ubuntu's mirrors take from 10 seconds to 4 minutes, so apt's package lists and packages are
-      # cached, and fetched only when the cache misses.
+      # cached, and fetched only when the cache misses. A new runner image may ship newer packages
+      # than cached lists know, so it starts a new cache.
+      - id: image
+        run: echo "packages=$(dpkg-query -W | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt
-          key: apt-ubuntu-2604-tauri
-      - name: Install Tauri dependencies
+          key: apt-tauri-${{ runner.arch }}-${{ steps.image.outputs.packages }}
+      # Installs while the build restores; "Wait for the toolchain and Tauri dependencies" joins it.
+      - name: Start installing the toolchain and Tauri dependencies
         run: |
           sudo mkdir -p ~/apt/lists/partial ~/apt/archives/partial
-          apt="sudo apt-get -o Dir::State::Lists=$HOME/apt/lists -o Dir::Cache::Archives=$HOME/apt/archives"
-          if ! ls ~/apt/lists/*_Packages > /dev/null 2>&1; then $apt update; fi
           # Nothing reads the manual pages, so skip rebuilding their index.
           sudo rm -f /var/lib/man-db/auto-update
-          $apt install -y -o Dpkg::Options::=--force-unsafe-io libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-          # The cache saves only what it can read.
-          sudo chown -R "$USER" ~/apt
+          # On main, also Blacksmith's CLI for "Delete the build this run started from", which may fail
+          # alone. The binary itself: Blacksmith's install script may run `apt-get update` for rsync.
+          # No single quotes inside the script below.
+          nohup bash -ec '
+            # The toolchain rust-toolchain.toml names, without its docs.
+            rustup toolchain install "$(grep -oP "^channel = \"\K[^\"]+" rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt &
+            rustup=$!
+            apt="sudo apt-get -o Dir::State::Lists=$HOME/apt/lists -o Dir::Cache::Archives=$HOME/apt/archives"
+            if ! ls ~/apt/lists/*_Packages > /dev/null 2>&1; then $apt update; fi
+            $apt install -y -o Dpkg::Options::=--force-unsafe-io libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+            # The cache saves only what it can read.
+            sudo chown -R "$USER" ~/apt
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              cli=https://clireleases.blacksmith.sh/cli/latest/linux/$(dpkg --print-architecture)/blacksmith
+              curl -fsSL "$cli" -o "$RUNNER_TEMP/blacksmith" &&
+                echo "$(curl -fsSL "$cli.sha256" | cut -d" " -f1)  $RUNNER_TEMP/blacksmith" | sha256sum -c - &&
+                chmod +x "$RUNNER_TEMP/blacksmith" ||
+                rm -f "$RUNNER_TEMP/blacksmith"
+            fi
+            wait "$rustup"
+            touch "$RUNNER_TEMP/setup.ok"
+          ' > "$RUNNER_TEMP/setup.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/setup.pid"
       # The target folder and Cargo's downloads as the newest saved build left them. A new toolchain
       # starts from nothing.
       - id: rust-cache
@@ -149,14 +247,14 @@ jobs:
             target
             ~/.cargo/registry
             ~/.cargo/git
-          key: rust-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: rust-${{ hashFiles('rust-toolchain.toml') }}-
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version-file: .nvmrc
-      - run: corepack enable
-      - run: pnpm install --frozen-lockfile
+          key: ${{ needs.changes.outputs.rust-cache }}${{ github.sha }}
+          restore-keys: ${{ needs.changes.outputs.rust-cache }}
       - run: node scripts/ci-restore-mtimes.ts target/ci-mtimes.json
+      - name: Wait for the toolchain and Tauri dependencies
+        run: |
+          tail --pid="$(cat "$RUNNER_TEMP/setup.pid")" -f /dev/null
+          cat "$RUNNER_TEMP/setup.log"
+          test -e "$RUNNER_TEMP/setup.ok"
       - uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
         with:
           components: clippy, rustfmt
@@ -173,33 +271,8 @@ jobs:
       - run: node scripts/check-rust-tests.ts
       - run: cargo shear
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --exclude toasty --locked --no-fail-fast --features amberite-app/export-ts
-      # Pull requests start from main's, so they save nothing.
-      - if: github.event_name != 'pull_request' && steps.rust-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            target
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: rust-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
-      # The free cache holds 25 GB and a build is 4 GB, so only the newest is kept. Only Blacksmith's
-      # API can delete an entry; if this fails, the old one still expires after 7 days unused.
-      - name: Delete the build this run started from
-        if: github.event_name != 'pull_request' && steps.rust-cache.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-matched-key != ''
-        continue-on-error: true
-        env:
-          BLACKSMITH_API_TOKEN: ${{ secrets.BLACKSMITH_API_TOKEN }}
-          BLACKSMITH_DISABLE_AUTO_UPDATE: 1
-          OLD_KEY: ${{ steps.rust-cache.outputs.cache-matched-key }}
-        run: |
-          # The binary itself: Blacksmith's install script may run `apt-get update` for rsync.
-          cli=https://clireleases.blacksmith.sh/cli/latest/linux/amd64/blacksmith
-          curl -fsSL "$cli" -o "$RUNNER_TEMP/blacksmith"
-          echo "$(curl -fsSL "$cli.sha256" | cut -d' ' -f1)  $RUNNER_TEMP/blacksmith" | sha256sum -c -
-          chmod +x "$RUNNER_TEMP/blacksmith"
-          echo "$BLACKSMITH_API_TOKEN" | "$RUNNER_TEMP/blacksmith" auth login --api-token - --non-interactive --organization ${{ github.repository_owner }}
-          echo y | "$RUNNER_TEMP/blacksmith" cache delete --repo ${{ github.repository }} --key "$OLD_KEY"
+      # No doc tests: rustdoc rebuilds them every run, and their one example is a README's.
+      - run: cargo test --workspace --exclude toasty --lib --bins --tests --locked --no-fail-fast --features amberite-app/export-ts
       - run: sh -n apps/core/scripts/install.sh
       # Built with the App, Copal gets the App's `os-sandbox`. Alone it gets what a release does.
       - run: cargo check -p copal --locked
@@ -215,3 +288,35 @@ jobs:
           if grep '^tauri v' <<< "$copal"; then echo '::error::copal depends on tauri'; exit 1; fi
           if grep -E '^(tauri|discord-rich-presence|async-tungstenite|p256|zbus|cidre) v' <<< "$engine"; then echo '::error::engine depends on a desktop crate'; exit 1; fi
           if grep -E '^(engine|copal) v' <<< "$store"; then echo '::error::sharing-storage depends on the engine or copal'; exit 1; fi
+      # rustc keeps the session it started from beside the new one until the next build; drop it so
+      # the saved build doesn't carry both.
+      - name: Keep each crate's newest incremental session
+        if: github.event_name == 'push' && steps.rust-cache.outputs.cache-hit != 'true'
+        run: |
+          for crate in target/debug/incremental/*/; do
+            ls -dt "$crate"s-*/ | tail -n +2 | xargs -r rm -rf
+          done
+      # Only main saves; every other run starts from main's.
+      - if: github.event_name == 'push' && steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          # The fastest zstd level: compressing 10 GB on 2 vCPUs is most of the save.
+          ZSTD_CLEVEL: 1
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ needs.changes.outputs.rust-cache }}${{ github.sha }}
+      # The free cache holds 25 GB and a build is 4 GB, so only the newest is kept. Only Blacksmith's
+      # API can delete an entry; if this fails, the old one still expires after 7 days unused.
+      - name: Delete the build this run started from
+        if: github.event_name == 'push' && steps.rust-cache.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-matched-key != ''
+        continue-on-error: true
+        env:
+          BLACKSMITH_API_TOKEN: ${{ secrets.BLACKSMITH_API_TOKEN }}
+          BLACKSMITH_DISABLE_AUTO_UPDATE: 1
+          OLD_KEY: ${{ steps.rust-cache.outputs.cache-matched-key }}
+        run: |
+          echo "$BLACKSMITH_API_TOKEN" | "$RUNNER_TEMP/blacksmith" auth login --api-token - --non-interactive --organization ${{ github.repository_owner }}
+          echo y | "$RUNNER_TEMP/blacksmith" cache delete --repo ${{ github.repository }} --key "$OLD_KEY"
