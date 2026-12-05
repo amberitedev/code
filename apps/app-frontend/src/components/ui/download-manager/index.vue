@@ -57,7 +57,7 @@ watch(
 	{ flush: 'post' },
 )
 watch(empty, (isEmpty) => {
-	if (isEmpty && shown.value) close()
+	if (isEmpty) menu.value?.hide()
 })
 onScopeDispose(() => cancelAnimationFrame(animationFrame))
 
@@ -74,13 +74,11 @@ function close() {
 
 <template>
 	<FloatingMenu
+		v-if="!empty"
 		ref="menu"
 		bare
-		:arrow="false"
-		:distance="4"
 		placement="bottom-end"
 		panel-class="download-manager-popper"
-		:disabled="empty"
 		@open="onOpen"
 		@close="shown = false"
 	>
@@ -92,13 +90,11 @@ function close() {
 			:progress="progress"
 			:held="held"
 			:has-attention="attentionJobs.length > 0"
-			:has-tasks="!empty"
 			:rate="rate"
 			:animated="animationsEnabled"
 			:expanded="shown"
 			:panel-id="panelId"
 			@close="close"
-			@click="empty && bar?.jiggle()"
 		/>
 		<template #popper="{ hide }">
 			<DownloadManagerPanel
@@ -122,8 +118,12 @@ function close() {
 </template>
 
 <style>
+.download-manager-popper,
+.download-manager-popper [role='dialog'] {
+	border-radius: 1rem;
+}
+
 .download-manager-popper {
-	border-radius: var(--radius-panel);
 	box-shadow: var(--shadow-floating);
 }
 </style>

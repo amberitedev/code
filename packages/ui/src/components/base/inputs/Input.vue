@@ -9,7 +9,7 @@
 	>
 		<template v-if="icon || $slots.leading" #leading>
 			<span
-				class="flex size-5 shrink-0 items-center justify-center text-secondary transition-colors [&>svg]:size-5 group-focus-within/input:text-contrast group-focus-within/input:opacity-100"
+				class="flex size-5 shrink-0 items-center justify-center text-secondary transition-colors [&>svg]:size-5"
 				aria-hidden="true"
 			>
 				<slot name="leading">
@@ -22,7 +22,7 @@
 			<div class="flex min-w-0 flex-1 items-baseline">
 				<span
 					v-if="$slots.prefix"
-					class="shrink-0 font-medium text-secondary transition-colors group-focus-within/input:text-contrast group-focus-within/input:opacity-100"
+					class="shrink-0 font-medium text-secondary transition-colors"
 					:class="size === 'small' ? 'text-sm' : 'text-base'"
 				>
 					<slot name="prefix" />
@@ -56,7 +56,7 @@
 						:max="max"
 						:step="step"
 						:aria-invalid="error || undefined"
-						class="min-w-0 appearance-none !min-h-0 !border-0 !bg-transparent !p-0 font-medium text-primary !shadow-none !outline-none placeholder:text-secondary focus:text-contrast focus:ring-0"
+						class="min-w-0 appearance-none !min-h-0 !border-0 !bg-transparent !p-0 font-medium text-primary !shadow-none !outline-none placeholder:text-secondary focus:ring-0"
 						:class="[
 							$slots.suffix ? 'col-start-1 row-start-1 w-0 !min-w-full' : 'w-full flex-1',
 							inputClass,

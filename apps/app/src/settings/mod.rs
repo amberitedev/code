@@ -111,6 +111,7 @@ pub enum FeatureFlag {
     I18nDebug,
     LocalhostSignIn,
     ShowVersionEnvironmentColumn,
+    ConnectedSubmenus,
 }
 
 /// The App's theme.

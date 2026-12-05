@@ -3683,23 +3683,8 @@
   "friends.action.view-friend-requests": {
     "message": "{count} friend {count, plural, one {request} other {requests}}"
   },
-  "friends.add-friend.submit": {
-    "message": "Send friend request"
-  },
-  "friends.add-friend.title": {
-    "message": "Adding a friend"
-  },
-  "friends.add-friend.username.description": {
-    "message": "It may be different from their Minecraft username!"
-  },
-  "friends.add-friend.username.placeholder": {
-    "message": "Enter Modrinth username..."
-  },
-  "friends.add-friend.username.title": {
-    "message": "What's your friend's Modrinth username?"
-  },
   "friends.empty": {
-    "message": "Add friends to see what they are playing and join them."
+    "message": "Search for friends by name to see what they are playing and join them."
   },
   "friends.empty.title": {
     "message": "Play with friends"
@@ -3728,9 +3713,6 @@
   "friends.friend.view-profile": {
     "message": "View profile"
   },
-  "friends.heading": {
-    "message": "Friends"
-  },
   "friends.heading.active": {
     "message": "Active"
   },
@@ -3743,17 +3725,14 @@
   "friends.heading.pending": {
     "message": "Pending"
   },
-  "friends.heading.people": {
-    "message": "People"
-  },
-  "friends.online-count": {
-    "message": "{count} online"
-  },
   "friends.search-friends-placeholder": {
     "message": "Search or add friends"
   },
-  "friends.send-request": {
-    "message": "Send a friend request"
+  "friends.search.no-matches": {
+    "message": "No one by that name"
+  },
+  "friends.search.searching": {
+    "message": "Searching…"
   },
   "friends.signed-out": {
     "message": "Sign in to add friends and see what they are playing."

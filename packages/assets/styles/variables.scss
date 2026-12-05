@@ -157,9 +157,9 @@
 	--shadow-card: 0 1px 2px rgba(40, 30, 20, 0.06), 0 3px 10px rgba(40, 30, 20, 0.05);
 	--shadow-floating: 0 2px 6px rgba(40, 30, 20, 0.1), 0 16px 40px rgba(40, 30, 20, 0.18);
 	--modal-scrim: rgba(40, 30, 20, 0.35);
-	// Buttons rest on a darker bottom edge and a soft shadow, and press down onto it.
-	--shadow-key: 0 2px 0 rgba(40, 30, 20, 0.18), 0 3px 8px rgba(40, 30, 20, 0.08);
-	--shadow-key-pressed: 0 1px 2px rgba(40, 30, 20, 0.12);
+	// Neutral buttons rest on a faint bottom edge; filled buttons keep a stronger one (ButtonFrame).
+	--shadow-key: 0 1px 0 rgba(40, 30, 20, 0.1);
+	--shadow-key-pressed: none;
 
 	--brand-gradient-bg: linear-gradient(0deg, var(--color-chrome) 0%, var(--color-chrome) 100%);
 	--brand-gradient-strong-bg: linear-gradient(270deg, var(--surface-2) 0%, var(--surface-2) 100%);
@@ -364,7 +364,7 @@ html {
 	--color-divider: rgba(255, 244, 228, 0.06);
 	--color-divider-dark: rgba(255, 244, 228, 0.14);
 	--color-chrome: #161513;
-	--color-input-bg: #171614;
+	--color-input-bg: var(--surface-3);
 
 	--color-base: var(--color-text-default);
 	--color-secondary: var(--color-text-tertiary);
@@ -403,8 +403,8 @@ html {
 	--shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 4px 14px rgba(0, 0, 0, 0.18);
 	--shadow-floating: 0 2px 6px rgba(0, 0, 0, 0.4), 0 16px 48px rgba(0, 0, 0, 0.6);
 	--modal-scrim: linear-gradient(to bottom, rgba(32, 32, 32, 0.52) 0%, rgba(12, 12, 12, 0.95) 100%);
-	--shadow-key: 0 2px 0 rgba(0, 0, 0, 0.45), 0 3px 10px rgba(0, 0, 0, 0.22);
-	--shadow-key-pressed: 0 1px 3px rgba(0, 0, 0, 0.3);
+	--shadow-key: 0 1px 0 rgba(0, 0, 0, 0.28);
+	--shadow-key-pressed: none;
 
 	--brand-gradient-bg: linear-gradient(0deg, var(--color-chrome) 0%, var(--color-chrome) 100%);
 	--brand-gradient-strong-bg: linear-gradient(270deg, var(--surface-1) 0%, var(--surface-1) 100%);
@@ -462,7 +462,7 @@ html {
 	--surface-4: #222120;
 	--surface-5: #2e2c29;
 	--color-chrome: #000000;
-	--color-input-bg: #0d0c0b;
+	--color-input-bg: var(--surface-3);
 	// On black, lines and light carry the structure that surface steps carry in dark.
 	--color-divider: rgba(255, 244, 228, 0.16);
 	--color-divider-dark: rgba(255, 244, 228, 0.24);
@@ -472,7 +472,7 @@ html {
 	--color-green: #4ade80;
 	--color-button-bg-selected: #3a3835;
 	// On black a dark bottom edge disappears, so the key edge is a faint light line instead.
-	--shadow-key: 0 2px 0 rgba(255, 244, 228, 0.1);
+	--shadow-key: 0 1px 0 rgba(255, 244, 228, 0.06);
 	--shadow-card: inset 0 1px 0 rgba(255, 244, 228, 0.07);
 	--shadow-floating: 0 0 0 1px rgba(255, 244, 228, 0.08), 0 16px 48px rgba(0, 0, 0, 0.9);
 	--shadow-key-pressed: none;
@@ -500,7 +500,7 @@ html {
 	--surface-4: #40352c;
 	--surface-5: #4b3f35;
 	--color-chrome: #16120f;
-	--color-input-bg: #1a1511;
+	--color-input-bg: var(--surface-3);
 	--color-button-bg-selected: #5e4f42;
 	--color-text-primary: #fbf3ec;
 	--color-text-default: #e3d6cb;

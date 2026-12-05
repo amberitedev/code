@@ -342,6 +342,8 @@ const props = withDefaults(
 		searchSpellcheck?: boolean
 		searchInputAttrs?: Record<string, string | number | boolean | undefined>
 		searchInputVariant?: ComboboxSearchInputVariant
+		/** Highlight the first option whenever the options change, so Enter picks it. */
+		focusFirst?: boolean
 	}>(),
 	{
 		placeholder: 'Select an option',
@@ -530,6 +532,12 @@ function setOptionRef(el: HTMLElement | null, index: number) {
 }
 
 function setInitialFocus() {
+	if (props.focusFirst) {
+		focusedIndex.value = filteredOptions.value.findIndex(
+			(opt) => isDropdownOption(opt) && !opt.disabled,
+		)
+		return
+	}
 	focusedIndex.value = props.listbox
 		? filteredOptions.value.findIndex(
 				(opt) => isDropdownOption(opt) && opt.value === props.modelValue,
@@ -1130,6 +1138,7 @@ onUnmounted(() => {
 
 watch(filteredOptions, () => {
 	if (isOpen.value) {
+		if (props.focusFirst) setInitialFocus()
 		updateDropdownPosition()
 		if (filteredOptions.value.length > 0) {
 			initializeOptionsOverlayScrollbars()
@@ -1179,6 +1188,8 @@ watch(
 		}
 	},
 )
+
+defineExpose({ focus: () => searchTriggerRef.value?.focus() })
 </script>
 
 <style scoped>

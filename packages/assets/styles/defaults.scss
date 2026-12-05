@@ -149,8 +149,10 @@ h3 {
 	background: var(--color-scrollbar);
 }
 
-// Firefox scrollbar
-* {
-	scrollbar-width: thin;
-	scrollbar-color: var(--color-scrollbar) transparent;
+// Firefox scrollbar. Chromium ignores ::-webkit-scrollbar wherever these are set.
+@supports not selector(::-webkit-scrollbar) {
+	* {
+		scrollbar-width: thin;
+		scrollbar-color: var(--color-scrollbar) transparent;
+	}
 }

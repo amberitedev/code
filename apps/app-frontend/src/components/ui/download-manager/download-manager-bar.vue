@@ -9,7 +9,7 @@ import {
 	useWindowSize,
 } from '@vueuse/core'
 import { Motion } from 'motion-v'
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 
 import type { DownloadAnnouncement } from './download-announcement'
 import type { DownloadManagerJob } from './use-download-manager'
@@ -22,7 +22,6 @@ const props = defineProps<{
 	/** No active task is moving: everything is paused, canceling or queued. */
 	held: boolean
 	hasAttention: boolean
-	hasTasks: boolean
 	rate: string
 	animated: boolean
 	expanded: boolean
@@ -91,10 +90,10 @@ const aux = computed(() => {
 })
 
 const summaryWidth = ref(0)
-const slotWidth = ref(32)
+const slotWidth = ref(36)
 useResizeObserver([summary, slot], () => {
 	summaryWidth.value = Math.ceil(summary.value?.getBoundingClientRect().width ?? 0)
-	slotWidth.value = Math.ceil(slot.value?.getBoundingClientRect().width ?? 32)
+	slotWidth.value = Math.ceil(slot.value?.getBoundingClientRect().width ?? 36)
 })
 const width = computed(() =>
 	peeking.value
@@ -108,21 +107,13 @@ const resizeTransition = computed(() =>
 	animate.value ? { type: 'spring' as const, stiffness: 260, damping: 32 } : { duration: 0 },
 )
 
-const jiggling = ref(false)
-async function jiggle() {
-	if (!animate.value) return
-	jiggling.value = false
-	await nextTick()
-	jiggling.value = true
-}
-
-defineExpose({ focus: () => trigger.value?.focus(), jiggle })
+defineExpose({ focus: () => trigger.value?.focus() })
 </script>
 
 <template>
 	<Motion
 		as="div"
-		class="relative flex h-8 shrink-0 text-sm font-medium leading-5"
+		class="relative flex h-9 shrink-0 text-sm font-medium leading-5"
 		:class="{ 'download-bar-static': !animate }"
 		:initial="false"
 		:animate="{ width }"
@@ -132,10 +123,13 @@ defineExpose({ focus: () => trigger.value?.focus(), jiggle })
 			ref="trigger"
 			v-tooltip="peekJob ? null : formatMessage(messages.title)"
 			type="button"
-			class="relative isolate flex size-full min-w-0 items-center justify-end overflow-hidden rounded-lg border-0 p-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-shadow"
+			class="relative isolate flex size-full min-w-0 items-center justify-end overflow-hidden rounded-full border-0 p-0 text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-shadow"
 			:class="[
-				expanded ? 'bg-surface-5' : peeking ? 'bg-surface-4' : 'bg-transparent hover:bg-surface-4',
-				hasTasks || expanded ? 'text-primary' : 'text-secondary',
+				expanded
+					? 'bg-surface-5'
+					: peeking
+						? 'bg-surface-4 active:bg-surface-5'
+						: 'bg-transparent hover:bg-surface-4 active:bg-surface-5',
 			]"
 			:aria-label="
 				[
@@ -163,7 +157,7 @@ defineExpose({ focus: () => trigger.value?.focus(), jiggle })
 			/>
 			<span
 				ref="summary"
-				class="absolute inset-y-0 right-8 flex w-max items-center gap-2 whitespace-nowrap pl-3 transition-opacity duration-150 motion-reduce:transition-none"
+				class="absolute inset-y-0 right-9 flex w-max items-center gap-2 whitespace-nowrap pl-3 transition-opacity duration-150 motion-reduce:transition-none"
 				:class="peeking ? 'opacity-100' : 'opacity-0'"
 				:aria-hidden="!peeking"
 			>
@@ -174,7 +168,7 @@ defineExpose({ focus: () => trigger.value?.focus(), jiggle })
 				</span>
 				<span v-if="aux" class="shrink-0 tabular-nums">{{ aux }}</span>
 			</span>
-			<span ref="slot" class="relative grid size-8 shrink-0 place-items-center">
+			<span ref="slot" class="relative grid size-9 shrink-0 place-items-center">
 				<Transition name="download-bar-icon" :css="animate">
 					<span
 						v-if="showRing"
@@ -225,14 +219,12 @@ defineExpose({ focus: () => trigger.value?.focus(), jiggle })
 						v-else
 						key="idle"
 						class="col-start-1 row-start-1 size-4"
-						:class="{ 'download-bar-jiggle': jiggling }"
 						aria-hidden="true"
-						@animationend="jiggling = false"
 					/>
 				</Transition>
 				<span
 					v-if="dot"
-					class="absolute right-1 top-1 size-1.5 rounded-full ring-2"
+					class="absolute right-1.5 top-1.5 size-1.5 rounded-full ring-2"
 					:class="[
 						dot,
 						expanded ? 'ring-surface-5' : peeking || hovered ? 'ring-surface-4' : 'ring-bg-chrome',
@@ -279,25 +271,6 @@ defineExpose({ focus: () => trigger.value?.focus(), jiggle })
 	opacity: 0;
 }
 
-/* Clicking with no tasks jiggles instead of opening an empty panel. */
-.download-bar-jiggle {
-	animation: download-bar-jiggle 360ms ease-out;
-}
-
-@keyframes download-bar-jiggle {
-	20% {
-		transform: rotate(-12deg);
-	}
-
-	45% {
-		transform: rotate(9deg);
-	}
-
-	70% {
-		transform: rotate(-4deg);
-	}
-}
-
 .download-bar-static .download-bar-arc {
 	transition: none;
 }
@@ -305,10 +278,6 @@ defineExpose({ focus: () => trigger.value?.focus(), jiggle })
 @media (prefers-reduced-motion: reduce) {
 	.download-bar-arc {
 		transition: none;
-	}
-
-	.download-bar-jiggle {
-		animation: none;
 	}
 }
 </style>

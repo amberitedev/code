@@ -207,6 +207,7 @@ const breadcrumbManager = createBreadcrumbManager()
 provideBreadcrumbManager(breadcrumbManager)
 const APP_LEFT_NAV_WIDTH = '4rem'
 const APP_SIDEBAR_WIDTH = 300
+const viewportScrollbarOptions = Object.freeze({ overflow: { x: 'hidden' } })
 const credentials = ref()
 const storedModrinthAccounts = ref([])
 let credentialsRefreshId = 0
@@ -1201,7 +1202,7 @@ const modrinthAccountMenuOptions = computed(() => [
 		id: 'add-friend',
 		label: formatMessage(messages.addFriend),
 		icon: UserPlusIcon,
-		action: () => sidebar.value?.showAddFriendModal(),
+		action: () => sidebar.value?.focusFriendSearch(),
 	},
 	{
 		id: 'flags',
@@ -1933,7 +1934,11 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 			'disable-advanced-rendering': !appTheme.advancedRendering,
 		}"
 	>
-		<div class="app-viewport flex-grow router-view">
+		<div
+			v-overlay-scrollbars.self="viewportScrollbarOptions"
+			class="app-viewport flex-grow router-view"
+			data-overlayscrollbars-initialize
+		>
 			<div
 				class="loading-indicator-container h-8 fixed z-50 pointer-events-none"
 				:style="{
@@ -2125,9 +2130,6 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 .app-viewport {
 	flex-grow: 1;
 	height: 100%;
-	overflow: auto;
-	overflow-x: hidden;
-	scrollbar-gutter: stable;
 }
 
 .app-contents::before {
@@ -2202,13 +2204,6 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 }
 </style>
 <style>
-.os-theme-dark,
-.os-theme-light {
-	--os-handle-bg: var(--color-scrollbar) !important;
-	--os-handle-bg-hover: var(--color-scrollbar) !important;
-	--os-handle-bg-active: var(--color-scrollbar) !important;
-}
-
 .windows {
 	.fake-appbar {
 		height: 2.5rem !important;

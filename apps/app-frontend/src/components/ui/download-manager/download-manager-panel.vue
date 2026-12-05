@@ -64,7 +64,7 @@ defineExpose({ focus: () => panel.value?.focus() })
 		role="dialog"
 		:aria-label="formatMessage(messages.tasks)"
 		tabindex="-1"
-		class="flex w-[360px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl bg-surface-3 ring-1 ring-inset ring-divider-dark outline-none"
+		class="flex w-[360px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden bg-surface-3 ring-1 ring-inset ring-surface-5 outline-none"
 	>
 		<div
 			class="flex h-12 shrink-0 items-center gap-2 border-0 border-b border-solid border-divider-dark px-4"
@@ -112,6 +112,8 @@ defineExpose({ focus: () => panel.value?.focus() })
 								v-tooltip="formatMessage(messages.clearCompleted)"
 								type="quiet"
 								size="xs"
+								interaction="none"
+								class="!text-secondary enabled:hover:!text-contrast"
 								:disabled="completedJobs.some((job) => job.busy)"
 								@click="$emit('clearCompleted')"
 							>

@@ -449,7 +449,7 @@ export type AppTheme = "dark" | "light" | "oled" | "cocoa" | "retro" | "system";
 
 export type DefaultPage = "Home" | "Library";
 
-export type FeatureFlag = "page_path" | "project_background" | "server_ram_as_bytes_always_on" | "always_show_app_controls" | "show_sync_instances_update_modal" | "pride_fundraiser" | "servers_in_app" | "server_project_qa" | "i18n_debug" | "localhost_sign_in" | "show_version_environment_column";
+export type FeatureFlag = "page_path" | "project_background" | "server_ram_as_bytes_always_on" | "always_show_app_controls" | "show_sync_instances_update_modal" | "pride_fundraiser" | "servers_in_app" | "server_project_qa" | "i18n_debug" | "localhost_sign_in" | "show_version_environment_column" | "connected_submenus";
 
 export type JavaTest = { path: string, major_version: number, };
 

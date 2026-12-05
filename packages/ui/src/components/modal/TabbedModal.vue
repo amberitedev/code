@@ -326,9 +326,11 @@ defineExpose({ show, hide, selectedTab, setTab })
 </template>
 
 <style scoped>
-.tabbed-modal-scrollbar {
-	scrollbar-color: var(--surface-5) transparent;
-	scrollbar-width: thin;
+@supports not selector(::-webkit-scrollbar) {
+	.tabbed-modal-scrollbar {
+		scrollbar-color: var(--surface-5) transparent;
+		scrollbar-width: thin;
+	}
 }
 
 .tabbed-modal-scrollbar::-webkit-scrollbar {

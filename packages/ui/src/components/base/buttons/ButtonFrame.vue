@@ -40,12 +40,12 @@ const iconOnlySizeClasses: Record<ButtonSize, string> = {
 	xl: 'w-12 !px-0',
 }
 
-// Two looks: pressable (base, colored, colored-text and outlined sit on a bottom edge and press
-// down onto it) and flat (quiet: no fill until hovered).
-const pressable = 'enabled:active:translate-y-[2px]'
+// Two looks: pressable (sits on a bottom edge and presses down onto it; only colored is clearly
+// raised) and flat (quiet: no fill until hovered).
+const pressable = 'enabled:active:translate-y-px'
 const typeClasses: Record<ButtonType, string> = {
 	base: `button-frame--base ${pressable} bg-button-bg text-contrast [&>svg]:text-primary`,
-	colored: `button-frame--colored ${pressable} bg-[--button-color] font-semibold text-[var(--color-accent-contrast)] [&>svg]:text-inherit`,
+	colored: `button-frame--colored enabled:active:translate-y-[2px] bg-[--button-color] font-semibold text-[var(--color-accent-contrast)] [&>svg]:text-inherit`,
 	'colored-text': `button-frame--colored-text ${pressable} bg-button-bg text-[--button-color] [&>svg]:text-inherit`,
 	outlined: `button-frame--outlined ${pressable} bg-button-bg text-[var(--button-color,var(--color-contrast))] [&>svg]:text-[var(--button-color,var(--color-primary))]`,
 	quiet: 'button-frame--quiet enabled:active:scale-[0.97] bg-transparent [&>svg]:text-inherit',
@@ -131,7 +131,7 @@ defineExpose({ element })
 </template>
 
 <style scoped>
-/* Buttons sit on a darker bottom edge and a soft drop shadow, and press down onto it. */
+/* Neutral buttons sit on a faint edge; filled ones keep a clear raised edge for the main action. */
 .button-frame--base,
 .button-frame--colored-text,
 .button-frame--outlined {
@@ -140,8 +140,8 @@ defineExpose({ element })
 
 .button-frame--colored {
 	box-shadow:
-		0 2px 0 color-mix(in srgb, var(--button-color) 55%, #000),
-		0 3px 10px rgba(0, 0, 0, 0.22);
+		0 2px 0 color-mix(in srgb, var(--button-color) 60%, #000),
+		0 2px 6px rgba(0, 0, 0, 0.14);
 }
 
 :is(

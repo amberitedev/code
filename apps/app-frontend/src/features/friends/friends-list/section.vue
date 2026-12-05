@@ -8,7 +8,6 @@ import {
 	IconButton,
 	TeleportOverflowMenu,
 	UserAvatar,
-	useRelativeTime,
 	useVIntl,
 } from '@modrinth/ui'
 import { useTemplateRef } from 'vue'
@@ -16,36 +15,24 @@ import { useRouter } from 'vue-router'
 
 import type { FriendWithUserData } from '@/helpers/friends.ts'
 
+import { useFriendActivity } from './activity'
+
 const { formatMessage } = useVIntl()
-const formatRelativeTime = useRelativeTime()
 const router = useRouter()
 
-// The line under a friend's name: what they're doing, or when they were last around.
-function activity(friend: FriendWithUserData): { text: string; class: string } {
-	if (!friend.accepted)
-		return { text: formatMessage(messages.friendRequestSent), class: 'text-secondary' }
-	if (friend.status) return { text: friend.status, class: 'text-green' }
-	if (friend.online) return { text: formatMessage(messages.online), class: 'text-primary' }
-	if (friend.last_updated)
-		return {
-			text: formatMessage(messages.lastOnline, {
-				time: formatRelativeTime(friend.last_updated.toISOString()),
-			}),
-			class: 'text-secondary',
-		}
-	return { text: formatMessage(messages.offline), class: 'text-secondary' }
-}
+const activity = useFriendActivity()
+// The section already says whether a friend is online, so only playing and pending earn a line.
+const detail = (friend: FriendWithUserData) =>
+	friend.status || !friend.accepted ? activity(friend) : null
 
 const props = withDefaults(
 	defineProps<{
 		friends: FriendWithUserData[]
 		heading: string
 		removeFriend: (friend: FriendWithUserData) => void | Promise<void>
-		isSearching?: boolean
 		openByDefault?: boolean
 	}>(),
 	{
-		isSearching: false,
 		openByDefault: false,
 	},
 )
@@ -92,22 +79,6 @@ const messages = defineMessages({
 		id: 'friends.friend.remove-friend',
 		defaultMessage: 'Remove friend',
 	},
-	online: {
-		id: 'friends.friend.online',
-		defaultMessage: 'Online',
-	},
-	offline: {
-		id: 'friends.friend.offline',
-		defaultMessage: 'Offline',
-	},
-	lastOnline: {
-		id: 'friends.friend.last-online',
-		defaultMessage: 'Online {time}',
-	},
-	friendRequestSent: {
-		id: 'friends.friend.request-sent',
-		defaultMessage: 'Friend request sent',
-	},
 	cancelRequest: {
 		id: 'friends.friend.cancel-request',
 		defaultMessage: 'Cancel request',
@@ -127,30 +98,23 @@ const messages = defineMessages({
 	<ContextMenu ref="friendOptions" :label="formatMessage(messages.friendActionsLabel)" />
 	<Accordion
 		:open-by-default="openByDefault"
-		:force-open="isSearching"
 		overflow-visible
-		:button-class="
-			'group/heading flex w-full items-center gap-2 bg-transparent border-0 p-0 text-secondary' +
-			(isSearching ? '' : ' cursor-pointer hover:text-primary transition-colors')
-		"
+		button-class="flex w-full cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-secondary transition-colors hover:text-primary"
 		@on-open="emit('onOpen')"
 		@on-close="emit('onClose')"
 	>
 		<template #button="{ open }">
-			<h3
-				class="m-0 flex w-full items-center gap-1.5 text-xs font-semibold uppercase tracking-wide"
-			>
+			<h3 class="m-0 flex w-full items-center gap-1.5 text-sm font-normal text-secondary">
 				{{ heading }}
-				<span class="font-medium normal-case tracking-normal">{{ friends.length }}</span>
+				<span class="opacity-70">{{ friends.length }}</span>
 				<DropdownIcon
-					v-if="!isSearching"
 					class="ml-auto size-4 shrink-0 transition-transform duration-300"
 					:class="{ 'rotate-180': open }"
 				/>
 			</h3>
 		</template>
 		<template #default>
-			<div class="pt-1.5 flex flex-col">
+			<div class="pt-1 flex flex-col">
 				<div
 					v-for="friend in friends"
 					:key="friend.username"
@@ -171,13 +135,15 @@ const messages = defineMessages({
 						/>
 						<div class="flex min-w-0 flex-col">
 							<span
-								class="truncate text-sm font-semibold leading-5"
-								:class="friend.online || !friend.accepted ? 'text-contrast' : 'text-primary'"
+								class="truncate text-base"
+								:class="
+									friend.online || !friend.accepted ? 'font-medium text-primary' : 'text-secondary'
+								"
 							>
 								{{ friend.username }}
 							</span>
-							<span class="truncate text-xs leading-4" :class="activity(friend).class">
-								{{ activity(friend).text }}
+							<span v-if="detail(friend)" class="truncate text-sm" :class="detail(friend)?.class">
+								{{ detail(friend)?.text }}
 							</span>
 						</div>
 					</RouterLink>

@@ -156,6 +156,7 @@
 				v-if="isAddMenuOpen && !isMobileActiveSubmenu"
 				ref="menuContainer"
 				class="fixed z-[9999] flex flex-col overflow-x-hidden overflow-y-auto rounded-lg border border-solid border-surface-5 bg-surface-4 shadow-2xl"
+				:class="{ 'dropdown-filter-bar-glass': isConnectedSubmenu }"
 				:style="addMenuStyle"
 				role="menu"
 				@pointerdown.stop
@@ -170,9 +171,11 @@
 					type="button"
 					class="group/filter-menu-button flex h-12 w-full appearance-none items-center justify-between gap-1 border-0 px-4 text-left text-base font-semibold text-primary shadow-none transition-all duration-150 hover:brightness-110 focus:brightness-110 bg-surface-4"
 					:class="
-						category.key === activeCategoryKey || isDirectCategorySelected(category)
-							? '!brightness-110'
-							: ''
+						isConnectedSubmenu && category.key === activeCategoryKey
+							? 'dropdown-filter-bar-joined-item'
+							: category.key === activeCategoryKey || isDirectCategorySelected(category)
+								? '!brightness-110'
+								: ''
 					"
 					:role="category.direct ? 'menuitemcheckbox' : 'menuitem'"
 					:aria-checked="category.direct ? isDirectCategorySelected(category) : undefined"
@@ -199,7 +202,20 @@
 				v-if="isAddMenuOpen && activeCategory && (isMobileAddMenuLayout || hasSubmenuPosition)"
 				ref="submenu"
 				class="fixed z-[10000] flex max-h-[min(70vh,32rem)] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border border-solid border-surface-5 bg-surface-4 shadow-2xl"
-				:class="activeCategory.submenuClass ?? DEFAULT_SUBMENU_CLASS"
+				:class="[
+					activeCategory.submenuClass ?? DEFAULT_SUBMENU_CLASS,
+					isConnectedSubmenu && submenuJoin
+						? [
+								'dropdown-filter-bar-glass dropdown-filter-bar-glass--joined',
+								submenuOpenDirection === 'right' ? 'border-l-0' : 'border-r-0',
+								submenuJoin.rowAligned
+									? submenuOpenDirection === 'right'
+										? 'rounded-tl-none'
+										: 'rounded-tr-none'
+									: '',
+							]
+						: '',
+				]"
 				:style="submenuStyle"
 				@mouseenter="handleSubmenuMouseEnter"
 				@mouseleave="handleSubmenuMouseLeave"
@@ -409,6 +425,16 @@
 			</div>
 		</Transition>
 	</Teleport>
+
+	<Teleport v-if="isClient" to="#teleports">
+		<div
+			v-if="
+				isConnectedSubmenu && submenuJoin && isAddMenuOpen && activeCategory && hasSubmenuPosition
+			"
+			class="dropdown-filter-bar-glass dropdown-filter-bar-glass--joined pointer-events-none fixed z-[10001]"
+			:style="submenuJoin.bridgeStyle"
+		/>
+	</Teleport>
 </template>
 
 <script setup lang="ts">
@@ -509,6 +535,8 @@ type MenuPositionOptions = {
 
 type SubmenuPositionOptions = {
 	buttonRect: DOMRect
+	anchorRect: DOMRect
+	gap: number
 	openDirection: SubmenuOpenDirection
 	submenuWidth: number
 	submenuHeight: number
@@ -581,6 +609,7 @@ const props = withDefaults(
 		emptyOptionsLabel?: string
 		emptySearchLabel?: string
 		checkboxPosition?: 'left' | 'right'
+		connectedSubmenus?: boolean
 	}>(),
 	{
 		showClear: false,
@@ -590,6 +619,7 @@ const props = withDefaults(
 		applyImmediately: false,
 		showPreviewFilterIcon: false,
 		checkboxPosition: 'left',
+		connectedSubmenus: false,
 	},
 )
 
@@ -633,6 +663,7 @@ const addMenuStyle = ref<CSSProperties>({
 	width: `${ADD_MENU_WIDTH}px`,
 })
 const submenuPosition = ref<Point>({ x: 0, y: 0 })
+const submenuJoin = ref<{ bridgeStyle: CSSProperties; rowAligned: boolean } | null>(null)
 const categoryButtonRefs = new Map<string, HTMLElement>()
 let pendingCategoryTimeout: ReturnType<typeof setTimeout> | null = null
 let previousMousePosition: Point | null = null
@@ -788,6 +819,7 @@ const submenuStyle = computed<CSSProperties>(() => {
 		top: `${submenuPosition.value.y}px`,
 	}
 })
+const isConnectedSubmenu = computed(() => props.connectedSubmenus && !isMobileAddMenuLayout.value)
 const isMobileActiveSubmenu = computed(
 	() =>
 		isMobileAddMenuLayout.value && activeCategory.value !== undefined && hasSubmenuPosition.value,
@@ -1603,23 +1635,23 @@ function getAddMenuPosition({
 
 function getSubmenuPosition({
 	buttonRect,
+	anchorRect,
+	gap,
 	openDirection,
 	submenuWidth,
 	submenuHeight,
 	viewport,
 }: SubmenuPositionOptions): Point {
 	const buttonTop = buttonRect.top + viewport.offsetTop
-	const buttonLeft = buttonRect.left + viewport.offsetLeft
-	const buttonRight = buttonRect.right + viewport.offsetLeft
+	const anchorLeft = anchorRect.left + viewport.offsetLeft
+	const anchorRight = anchorRect.right + viewport.offsetLeft
 	const viewportTop = viewport.offsetTop
 	const viewportBottom = viewport.offsetTop + viewport.height
 	const viewportLeft = viewport.offsetLeft
 	const viewportRight = viewport.offsetLeft + viewport.width
 	const minLeft = viewportLeft + DROPDOWN_VIEWPORT_MARGIN
 	const preferredLeft =
-		openDirection === 'right'
-			? buttonRight + DROPDOWN_GAP
-			: buttonLeft - submenuWidth - DROPDOWN_GAP
+		openDirection === 'right' ? anchorRight + gap : anchorLeft - submenuWidth - gap
 	const maxLeft = Math.max(minLeft, viewportRight - submenuWidth - DROPDOWN_VIEWPORT_MARGIN)
 	const left = Math.min(Math.max(minLeft, preferredLeft), maxLeft)
 	const minTop = viewportTop + DROPDOWN_VIEWPORT_MARGIN
@@ -1631,6 +1663,37 @@ function getSubmenuPosition({
 	return {
 		x: left,
 		y: top,
+	}
+}
+
+// A joined submenu abuts the menu with no border between them; the bridge covers the menu's own
+// border along the opening item's row so the item and the submenu read as one surface.
+function getSubmenuJoin(
+	menuRect: DOMRect,
+	buttonRect: DOMRect,
+	position: Point,
+	submenuWidth: number,
+	viewport: ViewportRect,
+): { bridgeStyle: CSSProperties; rowAligned: boolean } | null {
+	const menuLeft = menuRect.left + viewport.offsetLeft
+	const menuRight = menuRect.right + viewport.offsetLeft
+	const opensRight = submenuOpenDirection.value === 'right'
+	const isAdjacent = opensRight
+		? Math.abs(position.x - menuRight) < 0.5
+		: Math.abs(position.x + submenuWidth - menuLeft) < 0.5
+	if (!isAdjacent) {
+		return null
+	}
+
+	const buttonTop = buttonRect.top + viewport.offsetTop
+	return {
+		rowAligned: Math.abs(position.y - buttonTop) < 0.5,
+		bridgeStyle: {
+			left: `${opensRight ? menuRight - 1 : menuLeft}px`,
+			top: `${buttonTop}px`,
+			width: '1px',
+			height: `${buttonRect.height}px`,
+		},
 	}
 }
 
@@ -1793,13 +1856,21 @@ function updateSubmenuPosition(): boolean {
 
 	updateSubmenuOpenDirection()
 	const viewport = getViewportRect()
-	submenuPosition.value = getSubmenuPosition({
+	const menuRect = menuContainer.value?.getBoundingClientRect()
+	const joinRect = isConnectedSubmenu.value ? menuRect : undefined
+	const position = getSubmenuPosition({
 		buttonRect,
+		anchorRect: joinRect ?? buttonRect,
+		gap: joinRect ? 0 : DROPDOWN_GAP,
 		openDirection: submenuOpenDirection.value,
 		submenuWidth,
 		submenuHeight,
 		viewport,
 	})
+	submenuPosition.value = position
+	submenuJoin.value = joinRect
+		? getSubmenuJoin(joinRect, buttonRect, position, submenuWidth, viewport)
+		: null
 	hasSubmenuPosition.value = true
 	return true
 }
@@ -2000,6 +2071,31 @@ onBeforeUnmount(() => {
 </script>
 
 <style lang="scss" scoped>
+.dropdown-filter-bar-glass {
+	--glass-base: color-mix(in srgb, var(--surface-4) 86%, transparent);
+	--glass-tint: color-mix(in srgb, var(--color-contrast) 7%, transparent);
+	background: var(--glass-base);
+	backdrop-filter: blur(16px) saturate(1.2);
+}
+
+.dropdown-filter-bar-glass--joined {
+	background: linear-gradient(var(--glass-tint), var(--glass-tint)), var(--glass-base);
+}
+
+.dropdown-filter-bar-glass :is(.bg-surface-4) {
+	background-color: transparent;
+}
+
+.dropdown-filter-bar-glass > button:is(:hover, :focus-visible),
+.dropdown-filter-bar-glass [role='checkbox']:is(:hover, :focus-visible) {
+	background-color: var(--glass-tint);
+	filter: none;
+}
+
+.dropdown-filter-bar-glass > .dropdown-filter-bar-joined-item {
+	background-color: var(--glass-tint);
+}
+
 .checkbox-shadow {
 	box-shadow: 1px 1px 2px 0 rgba(0, 0, 0, 0.08);
 }

@@ -5,7 +5,7 @@
 		:role="indeterminate ? 'checkbox' : 'switch'"
 		:aria-checked="indeterminate ? 'mixed' : modelValue"
 		:disabled="disabled"
-		class="toggle group m-0 inline-flex shrink-0 touch-manipulation items-center rounded-full border-0 p-0.5 transition-[background-color,box-shadow,opacity] duration-200"
+		class="toggle group m-0 inline-flex shrink-0 touch-manipulation items-center rounded border-0 p-0.5 transition-[background-color,box-shadow,opacity] duration-200"
 		:class="[
 			small ? 'h-5 !w-9' : 'h-6 !w-11',
 			indeterminate || modelValue ? 'toggle--on bg-brand' : 'bg-surface-5',
@@ -15,7 +15,7 @@
 	>
 		<!-- The knob is a key: it slides across and stretches while pressed. -->
 		<span
-			class="toggle-knob rounded-full bg-white transition-[transform,width] duration-200 ease-out"
+			class="toggle-knob rounded-[calc(var(--radius-control)-2px)] bg-white transition-[transform,width] duration-200 ease-out"
 			:class="[
 				small ? 'size-4' : 'size-5',
 				indeterminate

@@ -4,8 +4,8 @@ import type { ObjectDirective } from 'vue'
 const defaultOverlayScrollbarsOptions = Object.freeze<PartialOptions>({
 	scrollbars: {
 		theme: 'os-theme-dark',
-		autoHide: 'leave',
-		autoHideSuspend: true,
+		autoHide: 'move',
+		autoHideDelay: 800,
 	},
 })
 
@@ -18,10 +18,12 @@ const mergeOptions = (options: PartialOptions = {}): PartialOptions => ({
 	},
 })
 
+// `.self` keeps the element as its own scroller, for code that reads its scroll offset.
 export const overlayScrollbarsDirective: ObjectDirective<HTMLElement, PartialOptions | undefined> =
 	{
 		mounted(el, binding) {
-			OverlayScrollbars(el, mergeOptions(binding.value))
+			const target = binding.modifiers.self ? { target: el, elements: { viewport: el } } : el
+			OverlayScrollbars(target, mergeOptions(binding.value))
 		},
 		updated(el, binding) {
 			if (binding.value === binding.oldValue) return
