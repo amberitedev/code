@@ -9,11 +9,11 @@ import {
 } from '@modrinth/assets'
 import {
 	Admonition,
+	AutoLink,
 	Button,
 	commonMessages,
 	defineMessages,
 	IconButton,
-	injectPageContext,
 	Input,
 	IntlFormatted,
 	SANDBOX_HELP_URL,
@@ -35,7 +35,6 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ update: [patch: Partial<SandboxSettings>] }>()
 const { formatMessage } = useVIntl()
-const { openExternalUrl } = injectPageContext()
 const id = useId()
 const folderPath = ref('')
 const disableModal = ref<InstanceType<typeof DisableSandboxModal>>()
@@ -186,14 +185,13 @@ onBeforeUnmount(() => clearTimeout(copiedResetTimeout))
 				<p class="m-0 leading-6">
 					<IntlFormatted :message-id="messages.info">
 						<template #link="{ children }">
-							<button
-								type="button"
-								class="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 align-bottom text-[length:inherit] font-medium leading-6 text-blue hover:underline"
-								@click="openExternalUrl(SANDBOX_HELP_URL)"
+							<AutoLink
+								class="inline-flex items-center gap-1.5 align-bottom font-medium leading-6 text-link hover:underline"
+								:to="SANDBOX_HELP_URL"
 							>
 								<component :is="() => children" />
 								<ExternalIcon class="size-4" aria-hidden="true" />
-							</button>
+							</AutoLink>
 						</template>
 					</IntlFormatted>
 				</p>

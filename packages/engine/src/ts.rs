@@ -34,8 +34,9 @@ use crate::{
         },
         install::{
             self as installs, InstallJobQuery, InstallJobRef,
-            InstallJobSupportPaste, InstanceInstall, SharedHistoryKept, SharedInstanceInstall, SharedInstanceInviteRef,
-            SharedInstanceName, SharedInstanceRef, SharedVersionRef,
+            InstallJobSupportPaste, InstanceInstall, SharedHistoryKept,
+            SharedInstanceInstall, SharedInstanceInviteRef, SharedInstanceName,
+            SharedInstanceRef, SharedVersionRef,
         },
         instances::{
             self, Instance, InstanceIds, InstanceLink, InstanceRef,
@@ -62,8 +63,8 @@ use crate::{
     install::{
         ContentUpdateSelection, InstallErrorContext, InstallErrorView,
         InstallJavaStep, InstallJobKind, InstallJobSnapshot, InstallJobStatus,
-        InstallJobSupportDetails, InstallPhaseDetails, InstallPhaseId, InstallProgress,
-        InstallProgressSecondary,
+        InstallJobSupportDetails, InstallPhaseDetails, InstallPhaseId,
+        InstallProgress, InstallProgressSecondary,
         model::{InstallApiErrorDetails, InstallJobDisplay, InstallTarget},
     },
     instance::ContentSide,
@@ -91,10 +92,10 @@ use crate::{
         InstanceTabVisibility, JavaVersion, License, LinkedModpackInfo, Loader,
         Log4jEvent, MemorySettings, Organization, OwnerType, ProcessMetadata,
         Project, ProjectType, ProjectV3, SandboxMode, SandboxOverrides,
-        SandboxSettings, SearchEntry, SearchResult,
-        SearchResultV3, SearchResults, SearchResultsV3, ServerSides,
-        SharedInstanceRole, SideType, SyncedPackInfo, TeamMember, User,
-        Version, VersionEnvironment, VersionFile, WindowSize,
+        SandboxSettings, SearchEntry, SearchResult, SearchResultV3,
+        SearchResults, SearchResultsV3, ServerSides, SharedInstanceRole,
+        SideType, SyncedPackInfo, TeamMember, User, Version,
+        VersionEnvironment, VersionFile, WindowSize,
     },
     worlds::{
         DisplayStatus, ProtocolVersion, ServerGameProfile, ServerPackStatus,

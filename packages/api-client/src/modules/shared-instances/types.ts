@@ -63,7 +63,7 @@ export namespace SharedInstances {
 				icon: string | null
 				icon_config: IconConfig | null
 				quarantine: boolean
-				quarantine_details: QuarantineDetails | null
+				quarantine_details?: QuarantineDetails | null
 				installed_once: boolean
 				linked_server: { domain: string; region: string; online_status: OnlineStatus } | null
 			}
@@ -152,9 +152,9 @@ export namespace SharedInstances {
 			export type BlacklistStatus = {
 				blacklisted: boolean
 				/** Null for users banned before this was recorded. */
-				blacklisted_at: string | null
+				blacklisted_at?: string | null
 				/** Moderator user ID, only returned to moderators. Null for users banned before this was recorded. */
-				blacklisted_by: string | null
+				blacklisted_by?: string | null
 			}
 		}
 	}

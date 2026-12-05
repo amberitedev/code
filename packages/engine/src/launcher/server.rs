@@ -233,17 +233,16 @@ fn launch_args(
             ))
         }
     };
-    let classpath =
-        std::iter::once(crate::util::io::canonicalize(server_jar)?)
-            .chain(get_class_paths(
-                libraries_dir,
-                &info.libraries,
-                java_arch,
-                true,
-            )?)
-            .unique()
-            .map(|path| path.to_string_lossy().into_owned())
-            .join(classpath_separator(java_arch));
+    let classpath = std::iter::once(crate::util::io::canonicalize(server_jar)?)
+        .chain(get_class_paths(
+            libraries_dir,
+            &info.libraries,
+            java_arch,
+            true,
+        )?)
+        .unique()
+        .map(|path| path.to_string_lossy().into_owned())
+        .join(classpath_separator(java_arch));
     Ok(vec![
         "-cp".to_string(),
         classpath,

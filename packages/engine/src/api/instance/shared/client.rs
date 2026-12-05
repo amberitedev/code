@@ -477,7 +477,9 @@ pub(super) async fn get_shared_instance_invite_info(
     invite_id: &str,
     state: &Engine,
 ) -> crate::Result<Invite> {
-    invite_preview(invite_id, state).await?.map_err(backend_error)
+    invite_preview(invite_id, state)
+        .await?
+        .map_err(backend_error)
 }
 
 /// An invite's preview, or `None` when no usable invite has this ID.

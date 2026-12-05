@@ -49,6 +49,8 @@ HalpLibe = "HalpLibe"
 ZIP64_BYTES_THR = "ZIP64_BYTES_THR"
 # Universal Plug and Play, used for router port forwarding
 UPnP = "UPnP"
+# Minecraft spells its chat visibility option this way
+ChatVisiblity = "ChatVisiblity"
 # Windows shell scrap file extension
 shs = "shs"
 # Windows FORMATETC field

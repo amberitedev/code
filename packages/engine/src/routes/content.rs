@@ -10,7 +10,8 @@ use crate::{
     access::{EngineAccess, InstanceAccess},
     endpoints::content::{
         AddProjectFromVersion, CheckProjectInstalled,
-        CountLinkedModpackContent, GetLinkedModpack, InstallModpack, InstallProjectWithDependencies, ListContentItems,
+        CountLinkedModpackContent, GetLinkedModpack, InstallModpack,
+        InstallProjectWithDependencies, ListContentItems,
         ListDependencyContentItems, ListInstallCandidates,
         ListInstalledProjectIds, ListInstanceProjects,
         ListLinkedModpackContent, ListPackExportCandidates,

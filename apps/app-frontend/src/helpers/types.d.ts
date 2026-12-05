@@ -5,7 +5,6 @@ import type {
 } from '@amberite/contracts/engine'
 import type { ModrinthId } from '@modrinth/utils'
 
-export type { Settings as AppSettings } from '@amberite/contracts/app'
 export type { ModLoader as InstanceLoader } from '@amberite/contracts/protocol'
 export type {
 	CacheBehaviour,

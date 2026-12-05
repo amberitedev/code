@@ -162,8 +162,7 @@ pub async fn prewarm_skin_previews(state: &Desktop) -> engine::Result<()> {
                 .find(|cape| cape.id == cape_id)
                 .map(|cape| &*cape.texture)
         });
-        if let Err(error) =
-            render_skin_preview(state, skin, cape_texture).await
+        if let Err(error) = render_skin_preview(state, skin, cape_texture).await
         {
             tracing::warn!(
                 texture_key = %skin.texture_key,

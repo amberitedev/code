@@ -24,8 +24,8 @@ pub use self::content::{
     get_install_candidates, get_installed_project_ids,
     get_linked_modpack_content, get_linked_modpack_content_counts,
     get_linked_modpack_info, get_projects, list_content_sets,
-    refresh_content_updates, repair_content,
-    set_content_side, set_content_sides_unlocked, sync_content_files,
+    refresh_content_updates, repair_content, set_content_side,
+    set_content_sides_unlocked, sync_content_files,
 };
 pub(crate) use self::export_mrpack::get_mrpack_environment;
 pub use self::export_mrpack::{
@@ -67,10 +67,11 @@ pub use self::shared::{
     SharedInstanceHistoryEntry, SharedInstanceInstallPreview,
     SharedInstanceInvite, SharedInstanceInviteCreator,
     SharedInstanceInviteInstallPreview, SharedInstanceInviteLink,
-    SharedInstanceJoinType, SharedInstancePublishFile, SharedInstancePublishPreview,
-    SharedInstanceRelinkBlocker, SharedInstanceRelinkPreview,
-    SharedInstanceUpdateDiff, SharedInstanceUpdateDiffType,
-    SharedInstanceUpdatePreview, SharedInstanceUser, SharedInstanceUsers,
+    SharedInstanceJoinType, SharedInstancePublishFile,
+    SharedInstancePublishPreview, SharedInstanceRelinkBlocker,
+    SharedInstanceRelinkPreview, SharedInstanceUpdateDiff,
+    SharedInstanceUpdateDiffType, SharedInstanceUpdatePreview,
+    SharedInstanceUser, SharedInstanceUsers,
     accept_pending_shared_instance_invite,
     accept_shared_instance_invite_for_install, cache_shared_instance_library,
     can_active_user_use_shared_instances, create_shared_instance_invite_link,

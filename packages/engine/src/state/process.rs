@@ -1180,10 +1180,10 @@ impl Process {
 #[cfg(test)]
 mod tests {
     use super::running_process_start_times;
-    use modrinth_sandbox::{SandboxCommand, SandboxEnv, SandboxStdio};
     use crate::event::{
         Event, EventSink, InstancePayload, InstancePayloadType,
     };
+    use modrinth_sandbox::{SandboxCommand, SandboxEnv, SandboxStdio};
 
     /// The engine reports a join for the host to record, and records none itself.
     #[test]
@@ -1228,10 +1228,8 @@ mod tests {
             command.executable = "sort".into();
             command.args =
                 args.iter().map(|arg| arg.to_path_buf().into()).collect();
-            command.passthrough_environment = ["PATH", "SYSTEMROOT"]
-                .into_iter()
-                .map(Into::into)
-                .collect();
+            command.passthrough_environment =
+                ["PATH", "SYSTEMROOT"].into_iter().map(Into::into).collect();
             command.stdin = SandboxStdio::Pipe;
             command.stdout = SandboxStdio::Null;
             command.stderr = SandboxStdio::Null;

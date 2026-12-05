@@ -320,6 +320,7 @@ fn flush_path(path: &Path) -> std::io::Result<()> {
         let permissions = metadata.permissions();
         if permissions.readonly() {
             let mut writable = permissions.clone();
+            #[allow(clippy::permissions_set_readonly_false)]
             writable.set_readonly(false);
             std::fs::set_permissions(path, writable)?;
         }

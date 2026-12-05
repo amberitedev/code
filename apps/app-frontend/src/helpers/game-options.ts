@@ -16,7 +16,6 @@ export type {
 	GameOptionsSourceCandidate,
 	GameOptionValidationError,
 	GameSettingCategory,
-	GameSettingChange,
 	GameSettingLocaleLabel,
 	GameSettingsEditorState,
 	SaveGameSettingsResult,

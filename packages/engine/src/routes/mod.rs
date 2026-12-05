@@ -43,8 +43,8 @@ use crate::{
         },
         content::{
             AddProjectFromVersion, CheckProjectInstalled,
-            CountLinkedModpackContent, GetLinkedModpack,
-            InstallModpack, InstallProjectWithDependencies, ListContentItems,
+            CountLinkedModpackContent, GetLinkedModpack, InstallModpack,
+            InstallProjectWithDependencies, ListContentItems,
             ListDependencyContentItems, ListInstallCandidates,
             ListInstalledProjectIds, ListInstanceProjects,
             ListLinkedModpackContent, ListPackExportCandidates,

@@ -721,9 +721,9 @@ pub async fn get_max_memory() -> crate::Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     #[cfg(unix)]
     use std::{io::Write, os::unix::fs::PermissionsExt};
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[tokio::test]
     async fn callers_waiting_on_a_java_install_take_its_java() {

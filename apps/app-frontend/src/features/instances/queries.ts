@@ -3,7 +3,7 @@ import { queryOptions } from '@tanstack/vue-query'
 import { getLinkedModpackContentCounts } from '@/helpers/instance'
 import { instanceKeys } from '@/pages/instance/query-options'
 
-export const instanceContentKeys = {
+const instanceContentKeys = {
 	linkedContentCounts: (instanceId: string) =>
 		[...instanceKeys.linkedContent(instanceId), 'counts'] as const,
 }

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { ShieldOffIcon, XIcon } from '@modrinth/assets'
 import {
+	AutoLink,
 	Button,
 	Checkbox,
 	commonMessages,
 	defineMessages,
-	injectPageContext,
 	IntlFormatted,
 	NewModal,
 	SANDBOX_HELP_URL,
@@ -18,7 +18,6 @@ import { SUPPORT_URL } from './links'
 const emit = defineEmits<{ confirm: [] }>()
 
 const { formatMessage } = useVIntl()
-const { openExternalUrl } = injectPageContext()
 
 const messages = defineMessages({
 	header: {
@@ -107,7 +106,7 @@ defineExpose({ show })
 					v-model="acknowledged[index]"
 					:description="formatMessage(risk.title)"
 					color="white"
-					class="w-full !items-start rounded-[18px] border !border-solid border-surface-5 !bg-surface-4 !p-3"
+					class="w-full !items-start rounded-2xl border !border-solid border-surface-5 !bg-surface-4 !p-3"
 				>
 					<span class="flex min-w-0 flex-1 flex-col gap-1">
 						<span class="font-semibold leading-6 text-contrast">
@@ -122,22 +121,14 @@ defineExpose({ show })
 			<p class="m-0 leading-6">
 				<IntlFormatted :message-id="messages.help">
 					<template #support="{ children }">
-						<button
-							type="button"
-							class="inline cursor-pointer border-0 bg-transparent p-0 text-[length:inherit] font-medium leading-[inherit] text-blue hover:underline"
-							@click="openExternalUrl(SUPPORT_URL)"
-						>
+						<AutoLink class="font-medium text-link hover:underline" :to="SUPPORT_URL">
 							<component :is="() => children" />
-						</button>
+						</AutoLink>
 					</template>
 					<template #article="{ children }">
-						<button
-							type="button"
-							class="inline cursor-pointer border-0 bg-transparent p-0 text-[length:inherit] font-medium leading-[inherit] text-blue hover:underline"
-							@click="openExternalUrl(SANDBOX_HELP_URL)"
-						>
+						<AutoLink class="font-medium text-link hover:underline" :to="SANDBOX_HELP_URL">
 							<component :is="() => children" />
-						</button>
+						</AutoLink>
 					</template>
 				</IntlFormatted>
 			</p>
