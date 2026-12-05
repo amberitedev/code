@@ -3,8 +3,9 @@
 // Custom UI may shrink but never grow. For each App `.vue` file, counts what the UI kit and the
 // theme tokens should cover instead, and fails when a file has more than it had at <base>.
 //
-//   node scripts/check-custom-ui.ts <base> <file.vue>...
+//   node scripts/check-custom-ui.ts <base> [file.vue...]
 //
+// With no files, it checks every App view changed since <base>. CI runs it that way on pull requests.
 // oxlint only sees a component's script, so this reads the template and style blocks itself.
 
 import * as NodeChildProcess from 'node:child_process'
@@ -49,9 +50,20 @@ function atBase(base: string, file: string): string {
 	return result.status === 0 ? result.stdout : ''
 }
 
+function changedViews(base: string): string[] {
+	const result = NodeChildProcess.spawnSync(
+		'git',
+		['diff', '--name-only', '--diff-filter=d', base, 'HEAD', '--', 'apps/app-frontend/src'],
+		{ encoding: 'utf8' },
+	)
+	if (result.status !== 0) throw new Error(`git diff against ${base} failed: ${result.stderr}`)
+	return result.stdout.split('\n').filter((file) => file.endsWith('.vue'))
+}
+
 if (import.meta.main) {
-	const [base, ...files] = process.argv.slice(2)
-	if (!base) throw new Error('usage: node scripts/check-custom-ui.ts <base> <file.vue>...')
+	const [base, ...listed] = process.argv.slice(2)
+	if (!base) throw new Error('usage: node scripts/check-custom-ui.ts <base> [file.vue...]')
+	const files = listed.length > 0 ? listed : changedViews(base)
 	const grown: string[] = []
 	for (const file of files) {
 		const now = count(NodeFS.readFileSync(file, 'utf8'))

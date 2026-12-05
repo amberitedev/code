@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { CheckIcon, RadioButtonIcon, XIcon } from '@modrinth/assets'
-import { Accordion, defineMessages, useVIntl } from '@modrinth/ui'
+import { Accordion, Collapsible, defineMessages, useVIntl } from '@modrinth/ui'
 import { usePreferredReducedMotion } from '@vueuse/core'
 import { computed, onUnmounted, ref } from 'vue'
 
@@ -99,13 +99,8 @@ onUnmounted(() => clearTimeout(collapseTimer))
 </script>
 
 <template>
-	<div
-		v-if="isReady && showChecklist && !dismissed"
-		class="grid transition-[grid-template-rows,opacity] duration-300 ease-in-out"
-		:class="closing ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr]'"
-		@transitionend.self="closing && (dismissed = true)"
-	>
-		<div class="min-h-0 overflow-hidden">
+	<div v-if="isReady && showChecklist && !dismissed" @transitionend="closing && (dismissed = true)">
+		<Collapsible :collapsed="closing">
 			<div
 				class="relative border-0 border-b-[1px] border-solid border-[--brand-gradient-border] p-4"
 			>
@@ -135,7 +130,7 @@ onUnmounted(() => clearTimeout(collapseTimer))
 					>
 						<span
 							v-if="step.complete"
-							class="flex size-[18px] items-center justify-center rounded-full border-[1.5px] border-solid border-green bg-bg-green mr-0.5 relative left-px"
+							class="flex size-[18px] items-center justify-center rounded-full border-2 border-solid border-green bg-bg-green mr-0.5 relative left-px"
 						>
 							<CheckIcon class="size-3 text-green [stroke-width:3] top-px" />
 						</span>
@@ -158,6 +153,6 @@ onUnmounted(() => clearTimeout(collapseTimer))
 					<XIcon class="size-4" />
 				</button>
 			</div>
-		</div>
+		</Collapsible>
 	</div>
 </template>
