@@ -10,7 +10,11 @@ export type LoadingPayload = { event: LoadingBarType, loader_uuid: string, fract
 
 export type LoadingBarType = { "type": "legacy_data_migration" } | { "type": "directory_move", old: string, new: string, } | { "type": "java_download", version: number, } | { "type": "pack_file_download", instance_id: string, pack_name: string, icon: string | null, pack_version: string, } | { "type": "pack_download", instance_id: string, pack_name: string, icon: string | null, pack_id: string | null, pack_version: string | null, } | { "type": "pack_import", pack_name: string, } | { "type": "minecraft_download", instance_id: string, instance_name: string, } | { "type": "zip_extract", instance_id: string, instance_name: string, } | { "type": "pack_export", instance_id: string, instance_name: string, } | { "type": "config_change", new_path: string, } | { "type": "copy_instance", import_location: string, instance_name: string, } | { "type": "launcher_update", version: string, current_version: string, };
 
-export type ProcessPayload = { instance_id: string, uuid: string, event: ProcessPayloadType, message: string, };
+export type ProcessPayload = { instance_id: string, uuid: string, event: ProcessPayloadType, 
+/**
+ * On `Finished`: the game exited with a failure without being stopped.
+ */
+crashed: boolean, message: string, };
 
 export type ProcessPayloadType = "launched" | "finished";
 

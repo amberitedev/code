@@ -1,4 +1,10 @@
 {
+  "app.action-bar.crashed": {
+    "message": "Crashed"
+  },
+  "app.action-bar.dismiss-crash": {
+    "message": "Dismiss"
+  },
   "app.action-bar.downloading-java": {
     "message": "Downloading Java {version}"
   },
@@ -10,9 +16,6 @@
   },
   "app.action-bar.hide-downloads": {
     "message": "Hide active downloads"
-  },
-  "app.action-bar.hide-more-running-instances": {
-    "message": "Hide more running instances"
   },
   "app.action-bar.install.copied-details": {
     "message": "Copied"
@@ -95,17 +98,17 @@
   "app.action-bar.install.updating-shared-content": {
     "message": "Updating shared content"
   },
-  "app.action-bar.make-primary-instance": {
-    "message": "Make primary instance"
-  },
-  "app.action-bar.no-instances-running": {
-    "message": "No instances running"
+  "app.action-bar.not-playing": {
+    "message": "Not playing"
   },
   "app.action-bar.offline": {
     "message": "Offline"
   },
-  "app.action-bar.primary-instance": {
-    "message": "Primary instance"
+  "app.action-bar.playtime-hours": {
+    "message": "{hours}h {minutes}m"
+  },
+  "app.action-bar.playtime-minutes": {
+    "message": "{minutes}m"
   },
   "app.action-bar.reload-to-update": {
     "message": "Reload to update"
@@ -113,8 +116,8 @@
   "app.action-bar.show-downloads": {
     "message": "Show active downloads"
   },
-  "app.action-bar.show-more-running-instances": {
-    "message": "Show more running instances"
+  "app.action-bar.show-instance": {
+    "message": "Show {name}"
   },
   "app.action-bar.stop-instance": {
     "message": "Stop instance"
@@ -320,8 +323,8 @@
   "app.debug-export.preparing": {
     "message": "Preparing files…"
   },
-  "app.download-manager.active": {
-    "message": "Active"
+  "app.download-manager.active-count": {
+    "message": "{count} active"
   },
   "app.download-manager.attention": {
     "message": "Needs attention"
@@ -335,23 +338,17 @@
   "app.download-manager.canceling": {
     "message": "Canceling installation…"
   },
-  "app.download-manager.clear-all": {
-    "message": "Clear all"
-  },
   "app.download-manager.clear-completed": {
     "message": "Clear all completed tasks"
-  },
-  "app.download-manager.complete": {
-    "message": "Complete"
   },
   "app.download-manager.duplicated-instance": {
     "message": "Duplicated instance"
   },
-  "app.download-manager.estimated-rate": {
-    "message": "Estimated download speed"
-  },
   "app.download-manager.eta": {
     "message": "Estimated time remaining for this download"
+  },
+  "app.download-manager.failed": {
+    "message": "Failed"
   },
   "app.download-manager.hide-tasks": {
     "message": "Hide tasks"
@@ -362,6 +359,9 @@
   "app.download-manager.instance-installation": {
     "message": "Instance installation"
   },
+  "app.download-manager.interrupted": {
+    "message": "Interrupted"
+  },
   "app.download-manager.modpack": {
     "message": "Modpack"
   },
@@ -371,14 +371,17 @@
   "app.download-manager.new-instance": {
     "message": "New instance"
   },
-  "app.download-manager.no-tasks": {
-    "message": "No tasks"
+  "app.download-manager.open": {
+    "message": "Open"
   },
   "app.download-manager.pause": {
     "message": "Pause installation"
   },
   "app.download-manager.paused": {
     "message": "Paused"
+  },
+  "app.download-manager.recent": {
+    "message": "Recent"
   },
   "app.download-manager.remove": {
     "message": "Remove from history"
@@ -395,11 +398,14 @@
   "app.download-manager.show-tasks": {
     "message": "Show tasks"
   },
+  "app.download-manager.task-count": {
+    "message": "{count, plural, one {# task} other {# tasks}}"
+  },
   "app.download-manager.tasks": {
     "message": "Tasks"
   },
   "app.download-manager.title": {
-    "message": "Download manager"
+    "message": "Tasks"
   },
   "app.error.state-init.open-backups-folder": {
     "message": "Open backups folder"
@@ -667,30 +673,6 @@
   },
   "app.instance.admonitions.shared-instance.reviewing-button": {
     "message": "Reviewing..."
-  },
-  "app.instance.card.icon-alt": {
-    "message": "Instance icon"
-  },
-  "app.instance.card.installing": {
-    "message": "Installing..."
-  },
-  "app.instance.card.loading": {
-    "message": "Instance is loading..."
-  },
-  "app.instance.card.never-played": {
-    "message": "Never played"
-  },
-  "app.instance.card.play": {
-    "message": "Play"
-  },
-  "app.instance.card.played": {
-    "message": "Played {relativeTime}"
-  },
-  "app.instance.card.repair": {
-    "message": "Repair"
-  },
-  "app.instance.card.stop": {
-    "message": "Stop"
   },
   "app.instance.confirm-delete.admonition-body": {
     "message": "All data for your instance will be permanently deleted, including your worlds, configs, and all installed content."
@@ -3692,12 +3674,6 @@
   "content.shared-instance.warning-header": {
     "message": "This is part of the shared instance"
   },
-  "friends.signed-out": {
-    "message": "Sign in to add friends and see what they are playing."
-  },
-  "friends.empty": {
-    "message": "Add friends to see what they are playing and join them."
-  },
   "friends.action.add-friend": {
     "message": "Add a friend"
   },
@@ -3722,11 +3698,26 @@
   "friends.add-friend.username.title": {
     "message": "What's your friend's Modrinth username?"
   },
+  "friends.empty": {
+    "message": "Add friends to see what they are playing and join them."
+  },
+  "friends.empty.title": {
+    "message": "Play with friends"
+  },
   "friends.friend.actions.label": {
     "message": "Friend actions"
   },
   "friends.friend.cancel-request": {
     "message": "Cancel request"
+  },
+  "friends.friend.last-online": {
+    "message": "Online {time}"
+  },
+  "friends.friend.offline": {
+    "message": "Offline"
+  },
+  "friends.friend.online": {
+    "message": "Online"
   },
   "friends.friend.remove-friend": {
     "message": "Remove friend"
@@ -3752,8 +3743,20 @@
   "friends.heading.pending": {
     "message": "Pending"
   },
+  "friends.heading.people": {
+    "message": "People"
+  },
+  "friends.online-count": {
+    "message": "{count} online"
+  },
   "friends.search-friends-placeholder": {
     "message": "Search or add friends"
+  },
+  "friends.send-request": {
+    "message": "Send a friend request"
+  },
+  "friends.signed-out": {
+    "message": "Sign in to add friends and see what they are playing."
   },
   "hosting.play.account-changed": {
     "message": "Your Modrinth account changed. Press Play server again to continue."
@@ -3785,9 +3788,6 @@
   "installation-settings.shared-instance.unlinking-button": {
     "message": "Unlinking..."
   },
-  "installation-settings.shared-instance.unpublish-description": {
-    "message": "Remove this shared instance from Modrinth and stop sending updates to anyone using it. Your local instance will not be affected."
-  },
   "installation-settings.unlink-shared-instance.modal.admonition-body": {
     "message": "This only affects your local instance. Your installed content will stay on this device, and the shared instance and other people using it will not be affected."
   },
@@ -3796,9 +3796,6 @@
   },
   "installation-settings.unlink-shared-instance.modal.header": {
     "message": "Unlink shared instance"
-  },
-  "installation-settings.unpublish-shared-instance.modal.admonition-body": {
-    "message": "This stops sharing the instance. People using it will stop receiving updates, but your local instance and its content will stay on this device."
   },
   "instance.action.create-shortcut": {
     "message": "Create shortcut"
@@ -3979,21 +3976,6 @@
   },
   "instance.settings.synced-options.resource-packs.disabled": {
     "message": "Resource pack syncing is turned off in app settings."
-  },
-  "instance.settings.tabs.behavior.description": {
-    "message": "Choose which tabs appear on this instance."
-  },
-  "instance.settings.tabs.behavior.files": {
-    "message": "Show Files tab"
-  },
-  "instance.settings.tabs.behavior.screenshots": {
-    "message": "Show Screenshots tab"
-  },
-  "instance.settings.tabs.behavior.screenshots.required": {
-    "message": "The Screenshots tab cannot be hidden while the global Screenshots page is turned off."
-  },
-  "instance.settings.tabs.behavior.worlds": {
-    "message": "Show Worlds tab"
   },
   "instance.settings.tabs.general": {
     "message": "General"
@@ -4561,26 +4543,5 @@
   },
   "settings.sidebar.label.display": {
     "message": "Display"
-  },
-  "friends.add-query": {
-    "message": "Add {query}"
-  },
-  "friends.add-query.hint": {
-    "message": "Send a friend request"
-  },
-  "friends.empty.title": {
-    "message": "Play with friends"
-  },
-  "friends.online-count": {
-    "message": "{count} online"
-  },
-  "friends.friend.online": {
-    "message": "Online"
-  },
-  "friends.friend.offline": {
-    "message": "Offline"
-  },
-  "friends.friend.last-online": {
-    "message": "Online {time}"
   }
 }

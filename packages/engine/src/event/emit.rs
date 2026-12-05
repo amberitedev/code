@@ -116,18 +116,20 @@ pub async fn emit_warning(
     Ok(())
 }
 
-// emit_process(uuid, pid, event, message)
+// emit_process(instance_id, uuid, event, crashed, message)
 pub async fn emit_process(
     events: &EventSink,
     instance_id: &str,
     uuid: Uuid,
     event: ProcessPayloadType,
+    crashed: bool,
     message: &str,
 ) -> crate::Result<()> {
     events.send(Event::Process(ProcessPayload {
         instance_id: instance_id.to_string(),
         uuid: uuid.to_string(),
         event,
+        crashed,
         message: message.to_string(),
     }));
     Ok(())
