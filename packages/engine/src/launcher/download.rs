@@ -522,7 +522,7 @@ async fn download_minecraft_inner(
     assets.context("downloading assets")?;
     libraries.context("downloading libraries")?;
 
-    tracing::info!("Done downloading Minecraft (measure 6)!");
+    tracing::info!("Done downloading Minecraft (measure 7)!");
     Ok(())
 }
 
