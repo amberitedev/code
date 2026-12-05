@@ -16,8 +16,12 @@ import {
 	injectNotificationManager,
 	Input,
 	useRelativeTime,
+	UserAvatar,
 	useVIntl,
 } from '@modrinth/ui'
+import { useQuery } from '@tanstack/vue-query'
+import { refDebounced } from '@vueuse/core'
+import Fuse from 'fuse.js'
 import { computed, ref } from 'vue'
 
 import ModalWrapper from '@/components/ui/modal/ModalWrapper.vue'
@@ -25,6 +29,7 @@ import { useAppSettings } from '@/composables/use-app-settings.ts'
 import type { FriendWithUserData } from '@/helpers/friends.ts'
 import type { ModrinthCredentials } from '@/helpers/mr_auth'
 import { get as getSettings, set as setSettings } from '@/helpers/settings.ts'
+import { search_user } from '@/helpers/users.ts'
 
 import { useFriends } from '../use-friends'
 import FriendsSection from './section.vue'
@@ -100,10 +105,13 @@ const sortedFriends = computed<FriendWithUserData[]>(() =>
 		return b.last_updated.diff(a.last_updated)
 	}),
 )
-const filteredFriends = computed<FriendWithUserData[]>(() =>
-	sortedFriends.value.filter((x) =>
-		x.username.trim().toLowerCase().includes(search.value.trim().toLowerCase()),
-	),
+const searchQuery = computed(() => search.value.trim())
+// Typos still find a friend; closer names rank first.
+const fuzzy = { keys: ['username'], threshold: 0.4, ignoreLocation: true }
+const filteredFriends = computed(() =>
+	searchQuery.value
+		? new Fuse(sortedFriends.value, fuzzy).search(searchQuery.value).map((x) => x.item)
+		: sortedFriends.value,
 )
 
 const activeFriends = computed<FriendWithUserData[]>(() =>
@@ -122,10 +130,21 @@ const pendingFriends = computed(() =>
 		.sort((a, b) => b.created.diff(a.created)),
 )
 const onlineCount = computed(() => userFriends.value.filter((x) => x.online && x.accepted).length)
-const searchQuery = computed(() => search.value.trim())
-const exactMatch = computed(() =>
-	sortedFriends.value.some((x) => x.username.toLowerCase() === searchQuery.value.toLowerCase()),
-)
+
+// Accounts are found by username prefix, which the backend answers from its index.
+const peopleQuery = refDebounced(searchQuery, 200)
+const { data: searchedPeople } = useQuery({
+	queryKey: computed(() => ['users', 'search', peopleQuery.value] as const),
+	queryFn: () => search_user(peopleQuery.value),
+	enabled: computed(() => peopleQuery.value.length >= 2),
+	staleTime: 60_000,
+})
+const people = computed(() => {
+	if (!searchQuery.value || !searchedPeople.value) return []
+	const known = new Set([userCredentials.value?.user_id, ...userFriends.value.map((x) => x.id)])
+	const strangers = searchedPeople.value.filter((x) => !known.has(x.id))
+	return new Fuse(strangers, fuzzy).search(searchQuery.value).map((x) => x.item)
+})
 const sections = computed(() =>
 	(
 		[
@@ -153,11 +172,16 @@ const sections = computed(() =>
 	).filter((section) => section.friends.length > 0),
 )
 
-// The search field doubles as the add field: a name that matches no friend can be sent a request.
-function addFromSearch() {
-	if (!searchQuery.value || exactMatch.value) return
-	requestFriend({ id: searchQuery.value, username: searchQuery.value })
+function addPerson(person: { id: string; username: string; avatar_url: string | null }) {
+	requestFriend({ id: person.id, username: person.username, avatarUrl: person.avatar_url })
 	search.value = ''
+}
+
+// Enter sends a request to the best match among people who are not friends yet.
+function addFromSearch() {
+	const [best] = people.value
+	if (!best) return
+	addPerson(best)
 }
 
 const incomingRequests = computed(() =>
@@ -248,12 +272,12 @@ const messages = defineMessages({
 		id: 'friends.online-count',
 		defaultMessage: '{count} online',
 	},
-	addQuery: {
-		id: 'friends.add-query',
-		defaultMessage: 'Add {query}',
+	people: {
+		id: 'friends.heading.people',
+		defaultMessage: 'People',
 	},
-	sendRequestHint: {
-		id: 'friends.add-query.hint',
+	sendRequest: {
+		id: 'friends.send-request',
 		defaultMessage: 'Send a friend request',
 	},
 	emptyTitle: {
@@ -387,7 +411,7 @@ const messages = defineMessages({
 			<img
 				:src="ServerInviteFriendsIllustration"
 				alt=""
-				class="pointer-events-none h-auto w-full max-w-[220px] select-none"
+				class="pointer-events-none h-auto w-full max-w-56 select-none"
 			/>
 			<div class="flex flex-col gap-1">
 				<span class="text-base font-semibold text-contrast">
@@ -418,15 +442,11 @@ const messages = defineMessages({
 			>
 				<template #right>
 					<IconButton
-						v-tooltip="
-							formatMessage(searchQuery ? messages.addQuery : messages.addFriend, {
-								query: searchQuery,
-							})
-						"
+						v-tooltip="formatMessage(messages.addFriend)"
 						type="quiet"
 						size="sm"
 						:label="formatMessage(messages.addFriend)"
-						@click="searchQuery ? addFromSearch() : showAddFriendModal()"
+						@click="showAddFriendModal()"
 					>
 						<UserPlusIcon />
 					</IconButton>
@@ -444,26 +464,30 @@ const messages = defineMessages({
 					@on-open="setFriendsSectionCollapsed(section.setting, false)"
 					@on-close="setFriendsSectionCollapsed(section.setting, true)"
 				/>
-				<button
-					v-if="searchQuery && !exactMatch"
-					type="button"
-					class="-mx-2 flex items-center gap-3 rounded-lg border-0 bg-transparent px-2 py-1.5 text-left cursor-pointer hover:bg-button-bg"
-					@click="addFromSearch"
-				>
-					<span
-						class="grid size-9 shrink-0 place-items-center rounded-full bg-surface-5 text-primary"
+				<section v-if="people.length > 0" class="flex flex-col gap-1.5">
+					<h3 class="m-0 text-xs font-semibold uppercase tracking-wide text-secondary">
+						{{ formatMessage(messages.people) }}
+					</h3>
+					<div
+						v-for="person in people"
+						:key="person.id"
+						class="flex items-center gap-3 rounded-lg py-1.5"
 					>
-						<UserPlusIcon class="size-4" />
-					</span>
-					<span class="flex min-w-0 flex-col">
-						<span class="truncate text-sm font-semibold text-contrast">
-							{{ formatMessage(messages.addQuery, { query: searchQuery }) }}
+						<UserAvatar :src="person.avatar_url ?? undefined" size="36px" />
+						<span class="min-w-0 flex-1 truncate text-sm font-semibold text-contrast">
+							{{ person.username }}
 						</span>
-						<span class="text-xs text-secondary">
-							{{ formatMessage(messages.sendRequestHint) }}
-						</span>
-					</span>
-				</button>
+						<IconButton
+							v-tooltip="formatMessage(messages.sendRequest)"
+							type="quiet"
+							size="sm"
+							:label="formatMessage(messages.sendRequest)"
+							@click="addPerson(person)"
+						>
+							<UserPlusIcon />
+						</IconButton>
+					</div>
+				</section>
 			</div>
 		</template>
 	</div>
