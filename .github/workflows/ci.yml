@@ -133,8 +133,8 @@ jobs:
         with:
           path: ~/apt
           key: apt-tauri-${{ runner.arch }}-${{ steps.image.outputs.packages }}
-      # Installs while the build restores; "Wait for Tauri dependencies" joins it.
-      - name: Start installing Tauri dependencies
+      # Installs while the build restores; "Wait for the toolchain and Tauri dependencies" joins it.
+      - name: Start installing the toolchain and Tauri dependencies
         run: |
           sudo mkdir -p ~/apt/lists/partial ~/apt/archives/partial
           # Nothing reads the manual pages, so skip rebuilding their index.
@@ -145,9 +145,11 @@ jobs:
             $apt install -y -o Dpkg::Options::=--force-unsafe-io libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
             # The cache saves only what it can read.
             sudo chown -R "$USER" ~/apt
-            touch "$RUNNER_TEMP/apt.ok"
-          ' > "$RUNNER_TEMP/apt.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/apt.pid"
+            # The toolchain rust-toolchain.toml names, without its docs.
+            rustup toolchain install "$(grep -oP "^channel = \"\K[^\"]+" rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt
+            touch "$RUNNER_TEMP/setup.ok"
+          ' > "$RUNNER_TEMP/setup.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/setup.pid"
       # The target folder and Cargo's downloads as the newest saved build left them. A new toolchain
       # starts from nothing.
       - id: rust-cache
@@ -162,16 +164,13 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version-file: .nvmrc
+          package-manager-cache: false
       - run: node scripts/ci-restore-mtimes.ts target/ci-mtimes.json
-      # Downloading the toolchain takes 6 seconds; restoring it takes 1.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.rustup/toolchains
-            ~/.rustup/update-hashes
-            !~/.rustup/toolchains/stable-*
-            !~/.rustup/toolchains/*/share/doc
-          key: rustup-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+      - name: Wait for the toolchain and Tauri dependencies
+        run: |
+          tail --pid="$(cat "$RUNNER_TEMP/setup.pid")" -f /dev/null
+          cat "$RUNNER_TEMP/setup.log"
+          test -e "$RUNNER_TEMP/setup.ok"
       - uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
         with:
           components: clippy, rustfmt
@@ -187,11 +186,6 @@ jobs:
       - run: cargo fmt --all --check
       - run: node scripts/check-rust-tests.ts
       - run: cargo shear
-      - name: Wait for Tauri dependencies
-        run: |
-          tail --pid="$(cat "$RUNNER_TEMP/apt.pid")" -f /dev/null
-          cat "$RUNNER_TEMP/apt.log"
-          test -e "$RUNNER_TEMP/apt.ok"
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # No doc tests: rustdoc rebuilds them every run, and their one example is a README's.
       - run: cargo test --workspace --exclude toasty --lib --bins --tests --locked --no-fail-fast --features amberite-app/export-ts
