@@ -4,7 +4,7 @@
 import type { ApiError, ModLoader, Endpoint } from './protocol'
 import type { Dialer, SharedIconConfig, UserFriend, UserStatus } from './backend'
 import type { CoreSession } from './core'
-import type { EngineEvent, InstallJobSnapshot, ImportLauncherType, InstanceLink, InstanceSyncedOptions, MemorySettings, WindowSize, Hooks, World, WorldWithInstance, DesyncServerMode, ProcessMetadata, JavaVersion, ProjectType, CachedSharedInstanceSummary } from './engine'
+import type { EngineEvent, InstallJobSnapshot, ImportLauncherType, InstanceLink, InstanceSyncedOptions, MemorySettings, WindowSize, Hooks, SandboxSettings, World, WorldWithInstance, DesyncServerMode, ProcessMetadata, JavaVersion, ProjectType, CachedSharedInstanceSummary } from './engine'
 
 export type Boot = { version: string, platform: Platform, os_version: string, 
 /**
@@ -283,6 +283,20 @@ export type SkinFlushQuery = { profile_id?: string | null, };
 
 export type UrlOrBlob = string | Array<number>;
 
+export type SkinPreviewRender = { skin: Skin, cape_texture?: string | null, };
+
+export type SkinEarsQuery = { texture: UrlOrBlob, slim: boolean, };
+
+export type SkinEars = { skin: SkinEarsTexturePair, displaced_skin?: SkinEarsTexturePair | null, wing?: SkinEarsTexturePair | null, cape?: SkinEarsTexturePair | null, quads: Array<{ part: 'head' | 'torso' | 'left_arm' | 'right_arm' | 'left_leg' | 'right_leg', texture: 'skin' | 'displaced_skin' | 'wing' | 'cape', positions: Array<[number, number, number]>, uvs: Array<[number, number]> }>, };
+
+export type SkinEarsTexturePair = { base: SkinEarsTexture, emissive?: SkinEarsTexture | null, };
+
+export type SkinEarsTexture = { width: number, height: number, 
+/**
+ * Base64.
+ */
+rgba: string, };
+
 export type DebugExport = { op: string, path: string, };
 
 export type ExternalSave = { op: string, path: string, url: string, headers: { [key in string]: string }, };
@@ -443,13 +457,13 @@ export type FriendStatusPayload = { user_id: string, profile_name: string | null
 
 export type CommandPayload = { "event": "InstallMod", id: string, } | { "event": "InstallVersion", id: string, } | { "event": "InstallModpack", id: string, } | { "event": "InstallServer", id: string, } | { "event": "LaunchInstance", id: string, server: string | null, singleplayer_world: string | null, } | { "event": "InstallSharedInstanceInvite", invite_id: string, } | { "event": "RunMRPack", path: string, } | { "event": "PlayHostingServer", server_id: string, world_id: string, };
 
-export type Settings = { max_concurrent_downloads: number, max_concurrent_writes: number, theme: AppTheme, locale: string, default_page: DefaultPage, collapsed_navigation: boolean, hide_nametag_skins_page: boolean, advanced_rendering: boolean, native_decorations: boolean, toggle_sidebar: boolean, sync_theme_across_devices: boolean, sync_behavior_across_devices: boolean, sync_features_across_devices: boolean, show_files_tab_in_instances: boolean, show_worlds_tab_in_instances: boolean, show_screenshots_tab_in_instances: boolean, show_skin_selector_in_sidebar: boolean, show_jump_in: boolean, always_show_copy_details: boolean, hide_installed_modpacks: boolean, advanced_filters_collapsed: boolean, dismissed_photosensitivity_filter_warning: boolean, friends_active_collapsed: boolean, friends_online_collapsed: boolean, friends_offline_collapsed: boolean, friends_pending_collapsed: boolean, telemetry: boolean, discord_rpc: boolean, personalized_ads: boolean, extra_launch_args: Array<string>, custom_env_vars: Array<[string, string]>, memory: MemorySettings, force_fullscreen: boolean, game_resolution: WindowSize, hide_on_process_start: boolean, refocus_on_game_close: boolean, compact_instance_cards: boolean, show_play_time: boolean, warn_on_unknown_modpacks: boolean, skip_non_essential_warnings: boolean, hooks: Hooks, custom_dir: string | null, prev_custom_dir: string | null, developer_mode: boolean, feature_flags: { [key in FeatureFlag]?: boolean }, skipped_update: string | null, pending_update_toast_for_version: string | null, auto_download_updates: boolean | null, version: number, };
+export type Settings = { max_concurrent_downloads: number, max_concurrent_writes: number, theme: AppTheme, locale: string, default_page: DefaultPage, collapsed_navigation: boolean, hide_nametag_skins_page: boolean, advanced_rendering: boolean, native_decorations: boolean, toggle_sidebar: boolean, sync_theme_across_devices: boolean, sync_behavior_across_devices: boolean, sync_features_across_devices: boolean, show_files_tab_in_instances: boolean, show_worlds_tab_in_instances: boolean, show_screenshots_tab_in_instances: boolean, show_skin_selector_in_sidebar: boolean, show_jump_in: boolean, always_show_copy_details: boolean, hide_installed_modpacks: boolean, advanced_filters_collapsed: boolean, dismissed_photosensitivity_filter_warning: boolean, friends_active_collapsed: boolean, friends_online_collapsed: boolean, friends_offline_collapsed: boolean, friends_pending_collapsed: boolean, telemetry: boolean, discord_rpc: boolean, personalized_ads: boolean, extra_launch_args: Array<string>, custom_env_vars: Array<[string, string]>, memory: MemorySettings, force_fullscreen: boolean, game_resolution: WindowSize, hide_on_process_start: boolean, refocus_on_game_close: boolean, compact_instance_cards: boolean, show_play_time: boolean, warn_on_unknown_modpacks: boolean, skip_non_essential_warnings: boolean, hooks: Hooks, sandbox: SandboxSettings, custom_dir: string | null, prev_custom_dir: string | null, developer_mode: boolean, feature_flags: { [key in FeatureFlag]?: boolean }, skipped_update: string | null, pending_update_toast_for_version: string | null, auto_download_updates: boolean | null, version: number, };
 
 export type AppTheme = "dark" | "light" | "oled" | "cocoa" | "retro" | "system";
 
 export type DefaultPage = "Home" | "Library";
 
-export type FeatureFlag = "page_path" | "project_background" | "server_ram_as_bytes_always_on" | "always_show_app_controls" | "show_sync_instances_update_modal" | "pride_fundraiser" | "servers_in_app" | "server_project_qa" | "i18n_debug" | "localhost_sign_in" | "show_version_environment_column" | "connected_submenus";
+export type FeatureFlag = "page_path" | "project_background" | "server_ram_as_bytes_always_on" | "always_show_app_controls" | "show_sync_instances_update_modal" | "pride_fundraiser" | "servers_in_app" | "server_project_qa" | "i18n_debug" | "localhost_sign_in" | "show_version_environment_column" | "connected_submenus" | "sandbox_install_ctas";
 
 export type JavaTest = { path: string, major_version: number, };
 
@@ -660,6 +674,9 @@ export const skins = {
 	unequipSkin: { method: "DELETE", path: "/app/skins/equipped", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, null, void, void>,
 	flushPendingSkinChange: { method: "POST", path: "/app/skins/flush", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, SkinFlushQuery, void, void>,
 	normalizeSkinTexture: { method: "POST", path: "/app/skins/normalize", auth: "none", dangerous: false, untimed: false, body: "json", response: "raw" } as Endpoint<null, null, UrlOrBlob, Blob>,
+	renderSkinPreview: { method: "POST", path: "/app/skins/render/preview", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, SkinPreviewRender, string>,
+	renderSkinHead: { method: "POST", path: "/app/skins/render/head", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, Skin, string>,
+	getSkinEars: { method: "POST", path: "/app/skins/ears", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, SkinEarsQuery, SkinEars | null>,
 }
 
 export const ops = {
@@ -706,6 +723,8 @@ export const settings = {
 	getSettings: { method: "GET", path: "/app/settings", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Settings>,
 	setSettings: { method: "PUT", path: "/app/settings", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, Settings, void>,
 	cancelDirectoryChange: { method: "DELETE", path: "/app/settings/directory-change", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, null, void, void>,
+	getDefaultAppDirectory: { method: "GET", path: "/app/settings/default-directory", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, string>,
+	getSandboxUnavailableReason: { method: "GET", path: "/app/settings/sandbox-unavailable-reason", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, string | null>,
 }
 
 export const onboarding = {

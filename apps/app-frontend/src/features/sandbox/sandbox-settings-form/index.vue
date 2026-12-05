@@ -255,7 +255,7 @@ onBeforeUnmount(() => clearTimeout(copiedResetTimeout))
 							class="shrink-0"
 							:model-value="settings[option.key]"
 							:aria-describedby="`${id}-${option.key}-description`"
-							@update:model-value="(value) => update(option.key, value)"
+							@update:model-value="(value) => update(option.key, value ?? false)"
 						/>
 					</div>
 					<div class="flex flex-col gap-2.5">

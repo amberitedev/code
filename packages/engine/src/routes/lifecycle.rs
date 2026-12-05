@@ -8,10 +8,9 @@ use crate::{
     Engine,
     access::InstanceAccess,
     endpoints::instances::{
-        EditInstance, GetOptimalJava, KillInstance, RemoveInstance,
+        EditInstance, GetRecommendedJavaVersion, KillInstance, RemoveInstance,
     },
     instance,
-    state::JavaVersion,
 };
 
 pub async fn remove_instance(
@@ -48,12 +47,12 @@ pub async fn kill_instance(
         .map_err(api_error)
 }
 
-pub async fn get_optimal_java(
+pub async fn get_recommended_java_version(
     State(engine): State<Arc<Engine>>,
     instance: InstanceAccess,
-    _: Req<GetOptimalJava>,
-) -> Result<Json<Option<JavaVersion>>, ApiError> {
-    instance::get_optimal_jre_key(&engine, &instance.id)
+    _: Req<GetRecommendedJavaVersion>,
+) -> Result<Json<u32>, ApiError> {
+    instance::get_recommended_java_version(&engine, &instance.id)
         .await
         .map(Json)
         .map_err(api_error)

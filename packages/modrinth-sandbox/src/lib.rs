@@ -1,4 +1,14 @@
 #![doc = include_str!("../README.md")]
+// Modrinth lints this crate on Linux only, and its Windows code does not pass Clippy.
+#![cfg_attr(
+    windows,
+    allow(
+        clippy::all,
+        clippy::borrow_as_ptr,
+        clippy::default_trait_access,
+        clippy::redundant_clone
+    )
+)]
 
 pub mod api;
 mod backend;

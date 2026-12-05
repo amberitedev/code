@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 
 use super::instances::InstanceRef;
 use crate::{
-    install::{ContentUpdateSelection, InstallJobSnapshot},
+    install::{
+        ContentUpdateSelection, InstallJobSnapshot, InstallJobSupportDetails,
+    },
     instance::{
         SharedHistorySettings, SharedInstanceHistoryEntry,
         SharedInstanceInstallPreview, SharedInstanceInviteInstallPreview,
@@ -48,7 +50,11 @@ contracts::endpoints! {
     /// Hides a finished job from the list.
     DismissInstallJob: Delete "/install-jobs/{id}", Session, InstallJobRef, (), Empty => Empty, client_only;
     /// A plain-text report of the job for a support request.
-    GetInstallJobSupportDetails: Get "/install-jobs/{id}/support-details", Session, InstallJobRef, (), Empty => Json<String>, client_only;
+    GetInstallJobSupportDetails: Get "/install-jobs/{id}/support-details", Session, InstallJobRef, (), Empty => Json<InstallJobSupportDetails>, client_only;
+    /// The paste of the finished job's report, `null` until one is saved or after the job reruns.
+    GetInstallJobSupportPasteUrl: Get "/install-jobs/{id}/support-paste-url", Session, InstallJobRef, (), Empty => Json<Option<String>>, client_only;
+    /// Ignored unless the job is still the finished run `finished_modified` names.
+    SetInstallJobSupportPasteUrl: Put "/install-jobs/{id}/support-paste-url", Session, InstallJobRef, (), Json<InstallJobSupportPaste> => Empty, client_only;
 }
 
 #[derive(Serialize, Deserialize)]
@@ -111,4 +117,11 @@ pub struct InstallJobQuery {
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct InstallJobRef {
     pub id: uuid::Uuid,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub struct InstallJobSupportPaste {
+    pub url: String,
+    pub finished_modified: i64,
 }

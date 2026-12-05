@@ -1,16 +1,15 @@
 ---
 name: options-syncing-update
-description: Update the game options sync catalog in packages/app-lib for a new Minecraft version, for example `/options-syncing-update <version>`. Use when a Minecraft release, release candidate, or pre-release needs catalog support, or to re-check a catalog row that came from a pre-release.
+description: Update the game options sync catalog in apps/app for a new Minecraft version, for example `/options-syncing-update <version>`. Use when a Minecraft release, release candidate, or pre-release needs catalog support, or to re-check a catalog row that came from a pre-release.
 ---
 
 # Update the Options Sync Catalog
 
-The argument is the target Minecraft version, for example `<major>.<minor>`. The catalog is in `packages/app-lib/src/api/instance/synced_options/game_options/catalog/`.
+The argument is the target Minecraft version, for example `<major>.<minor>`. The catalog is in `apps/app/src/synced_options/options/game_options/catalog/`.
 
 Before you start, read these files:
 
 - `README.md`, `mod.rs`, and `version_changes.rs` in the catalog directory
-- `packages/app-lib/AGENTS.md`
 
 ## 1. Select the Builds
 
@@ -125,14 +124,13 @@ The repository does not contain the script that generated the README. Edit the f
 
 1. Open `apps/app-frontend/src/features/settings/syncing/game-settings-modal/messages.ts`.
 2. Add each new setting to `catalogSettingMessages` or `catalogKeyMessages`. Then add the setting to the map from setting ID to label.
-3. Run `pnpm intl:extract` in `apps/app-frontend`.
+3. Run `vp run --filter @modrinth/app-frontend intl:extract`.
    - If the dependencies are not installed, add the entries manually to `src/locales/en-US/index.json`. Keep the keys in sorted order.
 
 ## 6. Verify and Report
 
-1. Run `SQLX_OFFLINE=true cargo clippy -p theseus --all-targets` and `cargo fmt --all --check`.
+1. Run `vp run check:changed`.
 2. Report your results to the user.
    - Include a table that shows each changed key, the change, and the catalog update for it.
    - Name the builds that you compared, and identify the checks that you did not complete.
-3. Write changelog bullets that follow `standards/maintaining/CHANGELOG.md`. Use the UI names "Sync game settings" and "Game settings".
-4. Do not commit unless the user tells you to.
+3. Do not commit unless the user tells you to.

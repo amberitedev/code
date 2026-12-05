@@ -114,6 +114,7 @@ pub enum FeatureFlag {
     LocalhostSignIn,
     ShowVersionEnvironmentColumn,
     ConnectedSubmenus,
+    SandboxInstallCtas,
 }
 
 /// The App's theme.

@@ -9,8 +9,8 @@ use crate::{
     Engine,
     access::{EngineAccess, InstanceAccess},
     endpoints::content::{
-        AddProjectFromVersion, CheckProjectInstalled, GetLinkedModpack,
-        InstallModpack, InstallProjectWithDependencies, ListContentItems,
+        AddProjectFromVersion, CheckProjectInstalled,
+        CountLinkedModpackContent, GetLinkedModpack, InstallModpack, InstallProjectWithDependencies, ListContentItems,
         ListDependencyContentItems, ListInstallCandidates,
         ListInstalledProjectIds, ListInstanceProjects,
         ListLinkedModpackContent, ListPackExportCandidates,
@@ -23,7 +23,7 @@ use crate::{
     instance::{self, PackExportCandidate},
     state::{
         ContentFile, ContentItem, InstanceInstallCandidate, InstanceLink,
-        LinkedModpackInfo,
+        LinkedModpackInfo, ProjectType,
     },
 };
 
@@ -185,6 +185,17 @@ pub async fn list_linked_modpack_content(
     .await
     .map(|items| Json(without_host_paths(&engine, items)))
     .map_err(api_error)
+}
+
+pub async fn count_linked_modpack_content(
+    State(engine): State<Arc<Engine>>,
+    instance: InstanceAccess,
+    _: Req<CountLinkedModpackContent>,
+) -> Answer<HashMap<ProjectType, u32>> {
+    instance::get_linked_modpack_content_counts(&engine, &instance.id)
+        .await
+        .map(Json)
+        .map_err(api_error)
 }
 
 pub async fn add_project_from_version(

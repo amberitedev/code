@@ -9,7 +9,7 @@ use crate::{
         EditInstance as CoreEditInstance, Hooks, IconConfig,
         InstanceInstallStage, InstanceLaunchOverridesPatch,
         InstanceLink as CoreInstanceLink, InstanceMetadata,
-        InstanceTabVisibility, JavaVersion, MemorySettings, ModLoader,
+        InstanceTabVisibility, MemorySettings, ModLoader,
         ReleaseChannel, SandboxOverrides,
         SharedInstanceAttachment as CoreSharedInstanceAttachment,
         SharedInstanceRole, WindowSize,
@@ -30,8 +30,8 @@ contracts::endpoints! {
     EditInstance: Patch "/instances/{id}", Session, InstanceRef, (), Json<InstanceUpdate> => Empty, client_only;
     /// Stops the instance's running game.
     KillInstance: Post "/instances/{id}/kill", Session, InstanceRef, (), Empty => Empty, client_only;
-    /// The installed Java that suits the instance's game version, if any.
-    GetOptimalJava: Get "/instances/{id}/java", Session, InstanceRef, (), Empty => Json<Option<JavaVersion>>, client_only;
+    /// The Java major version the instance's game version and loader run on.
+    GetRecommendedJavaVersion: Get "/instances/{id}/java", Session, InstanceRef, (), Empty => Json<u32>, client_only;
 }
 
 #[derive(Serialize, Deserialize)]
