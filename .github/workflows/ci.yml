@@ -133,16 +133,21 @@ jobs:
         with:
           path: ~/apt
           key: apt-tauri-${{ runner.arch }}-${{ steps.image.outputs.packages }}
-      - name: Install Tauri dependencies
+      # Installs while the build restores; "Wait for Tauri dependencies" joins it.
+      - name: Start installing Tauri dependencies
         run: |
           sudo mkdir -p ~/apt/lists/partial ~/apt/archives/partial
-          apt="sudo apt-get -o Dir::State::Lists=$HOME/apt/lists -o Dir::Cache::Archives=$HOME/apt/archives"
-          if ! ls ~/apt/lists/*_Packages > /dev/null 2>&1; then $apt update; fi
           # Nothing reads the manual pages, so skip rebuilding their index.
           sudo rm -f /var/lib/man-db/auto-update
-          $apt install -y -o Dpkg::Options::=--force-unsafe-io libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-          # The cache saves only what it can read.
-          sudo chown -R "$USER" ~/apt
+          nohup bash -ec '
+            apt="sudo apt-get -o Dir::State::Lists=$HOME/apt/lists -o Dir::Cache::Archives=$HOME/apt/archives"
+            if ! ls ~/apt/lists/*_Packages > /dev/null 2>&1; then $apt update; fi
+            $apt install -y -o Dpkg::Options::=--force-unsafe-io libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+            # The cache saves only what it can read.
+            sudo chown -R "$USER" ~/apt
+            touch "$RUNNER_TEMP/apt.ok"
+          ' > "$RUNNER_TEMP/apt.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/apt.pid"
       # The target folder and Cargo's downloads as the newest saved build left them. A new toolchain
       # starts from nothing.
       - id: rust-cache
@@ -182,6 +187,11 @@ jobs:
       - run: cargo fmt --all --check
       - run: node scripts/check-rust-tests.ts
       - run: cargo shear
+      - name: Wait for Tauri dependencies
+        run: |
+          tail --pid="$(cat "$RUNNER_TEMP/apt.pid")" -f /dev/null
+          cat "$RUNNER_TEMP/apt.log"
+          test -e "$RUNNER_TEMP/apt.ok"
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # No doc tests: rustdoc rebuilds them every run, and their one example is a README's.
       - run: cargo test --workspace --exclude toasty --lib --bins --tests --locked --no-fail-fast --features amberite-app/export-ts
@@ -207,6 +217,9 @@ jobs:
       # Only main saves; every other run starts from main's.
       - if: github.event_name != 'pull_request' && steps.rust-cache.outputs.cache-hit != 'true' # TEMP: dispatch saves for measuring
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          # The fastest zstd level: compressing 10 GB on 2 vCPUs is most of the save.
+          ZSTD_CLEVEL: 1
         with:
           path: |
             target
