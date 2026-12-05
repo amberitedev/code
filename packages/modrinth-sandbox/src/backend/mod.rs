@@ -20,9 +20,9 @@ use crate::{
     util::{SandboxArg, resolve_path},
 };
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "os-sandbox"))]
 mod linux;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "os-sandbox"))]
 mod macos;
 pub mod noop;
 pub(super) mod pathset;
@@ -52,7 +52,13 @@ pub trait SandboxEnv: Debug + Send + Sync {
 pub async fn create_env(
     make_helper: MakeHelper,
 ) -> Result<Box<dyn SandboxEnv>> {
-    #[cfg(target_os = "linux")]
+    #[cfg(not(feature = "os-sandbox"))]
+    {
+        let _ = make_helper;
+        anyhow::bail!("this build has no OS sandbox")
+    }
+
+    #[cfg(all(target_os = "linux", feature = "os-sandbox"))]
     {
         const FLATPAK_INFO_PATH: &str = "/.flatpak-info";
 
@@ -69,12 +75,12 @@ pub async fn create_env(
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "os-sandbox"))]
     {
         return macos::Macos::init(make_helper).await;
     }
 
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "os-sandbox"))]
     {
         return windows::appcontainer::AppContainer::init(make_helper).await;
     }
@@ -192,11 +198,11 @@ pub trait SandboxChildOp {
 #[enum_dispatch(SandboxChildOp)]
 pub enum SandboxChild {
     Noop(noop::StdChild),
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "os-sandbox"))]
     Flatpak(linux::flatpak::FlatpakChild),
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "os-sandbox"))]
     Bubblewrap(linux::bubblewrap::BubblewrapChild),
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "os-sandbox"))]
     Macos(macos::MacosChild),
     #[cfg(target_os = "windows")]
     AppContainer(windows::AppContainerChild),
@@ -252,11 +258,11 @@ pub trait SandboxHandleOp {
 #[enum_dispatch(SandboxHandleOp)]
 pub enum SandboxHandle {
     Noop(noop::NoopSandboxHandle),
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "os-sandbox"))]
     Flatpak(linux::flatpak::FlatpakSandboxHandle),
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "os-sandbox"))]
     Bubblewrap(linux::bubblewrap::BubblewrapSandboxHandle),
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "os-sandbox"))]
     Macos(macos::MacosSandboxHandle),
     #[cfg(target_os = "windows")]
     AppContainer(windows::WindowsSandboxHandle),

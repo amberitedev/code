@@ -32,7 +32,7 @@ httparse = { workspace = true }
 indexmap = { workspace = true }
 infer = { workspace = true }
 libc = { workspace = true }
-open = { workspace = true }
+open = { workspace = true, optional = true }
 parking_lot = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true }
@@ -45,7 +45,7 @@ tracing = { workspace = true }
 url = { workspace = true }
 urlencoding = { workspace = true }
 uuid = { workspace = true, features = ["v7"] }
-zbus = { workspace = true }
+zbus = { workspace = true, optional = true }
 
 [dev-dependencies]
 clap = { workspace = true, features = ["derive"] }
@@ -56,17 +56,17 @@ tracing-subscriber = { workspace = true, features = ["chrono", "env-filter"] }
 dunce = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { workspace = true }
+ashpd = { workspace = true, optional = true }
 directories = { workspace = true }
-fuser = { workspace = true }
-libseccomp = { workspace = true }
+fuser = { workspace = true, optional = true }
+libseccomp = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-block2 = { workspace = true }
-dispatch2 = { workspace = true }
-objc2 = { workspace = true }
-objc2-app-kit = { workspace = true }
-objc2-foundation = { workspace = true }
+block2 = { workspace = true, optional = true }
+dispatch2 = { workspace = true, optional = true }
+objc2 = { workspace = true, optional = true }
+objc2-app-kit = { workspace = true, optional = true }
+objc2-foundation = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 scopeguard = { workspace = true }
@@ -77,6 +77,22 @@ winreg = { workspace = true }
 
 [target."cfg(unix)".dependencies]
 rustix = { workspace = true }
+
+[features]
+# Amberite: the OS sandboxes and the desktop dialogs they serve. The App turns this on. The Core
+# builds without it, which keeps D-Bus, FUSE, seccomp and AppKit out of the engine.
+os-sandbox = [
+  "dep:ashpd",
+  "dep:block2",
+  "dep:dispatch2",
+  "dep:fuser",
+  "dep:libseccomp",
+  "dep:objc2",
+  "dep:objc2-app-kit",
+  "dep:objc2-foundation",
+  "dep:open",
+  "dep:zbus",
+]
 
 [lints]
 workspace = true

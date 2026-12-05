@@ -9,6 +9,8 @@
         clippy::redundant_clone
     )
 )]
+// Amberite: the Core builds without the backends, which leaves what only they call unused.
+#![cfg_attr(not(feature = "os-sandbox"), allow(dead_code))]
 
 pub mod api;
 mod backend;

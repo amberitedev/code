@@ -145,6 +145,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --exclude toasty --locked --no-fail-fast --features amberite-app/export-ts
       - run: sh -n apps/core/scripts/install.sh
+      # Built with the App, Copal gets the App's `os-sandbox`. Alone it gets what a release does.
+      - run: cargo check -p copal --locked
       # A cargo error fails the step, and amberite-app proves the pattern matches tauri.
       - name: Copal does not depend on Tauri, the engine on no desktop crate, and the store on neither the engine nor Copal
         run: |
