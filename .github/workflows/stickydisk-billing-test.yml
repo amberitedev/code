@@ -1,0 +1,23 @@
+name: Sticky disk billing test
+
+# Temporary, deleted with its branch. Leaves one 1 GB sticky disk so the billing page shows whether
+# sticky disk storage is charged on the free tier.
+
+on:
+  push:
+    branches: [chore/stickydisk-billing-test]
+
+permissions:
+  contents: read
+
+jobs:
+  disk:
+    runs-on: blacksmith-2vcpu-ubuntu-2604
+    steps:
+      - uses: useblacksmith/stickydisk@bd1a3009995d73b3620b242a5297ce8d7404c85c # v1.8.0
+        with:
+          key: ${{ github.repository }}-billing-test
+          path: ~/disk
+      - run: |
+          head -c 1G /dev/urandom > ~/disk/data
+          du -sh ~/disk
