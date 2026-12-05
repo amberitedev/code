@@ -214,6 +214,16 @@ jobs:
           if grep '^tauri v' <<< "$copal"; then echo '::error::copal depends on tauri'; exit 1; fi
           if grep -E '^(tauri|discord-rich-presence|async-tungstenite|p256|zbus|cidre) v' <<< "$engine"; then echo '::error::engine depends on a desktop crate'; exit 1; fi
           if grep -E '^(engine|copal) v' <<< "$store"; then echo '::error::sharing-storage depends on the engine or copal'; exit 1; fi
+      # rustc keeps the session it started from beside the new one until the next build; drop it so
+      # the saved build doesn't carry both.
+      - name: Keep each crate's newest incremental session
+        if: github.event_name != 'pull_request' && steps.rust-cache.outputs.cache-hit != 'true' # TEMP: dispatch saves for measuring
+        run: |
+          du -sh target
+          for crate in target/debug/incremental/*/; do
+            ls -dt "$crate"s-*/ | tail -n +2 | xargs -r rm -rf
+          done
+          du -sh target
       # Only main saves; every other run starts from main's.
       - if: github.event_name != 'pull_request' && steps.rust-cache.outputs.cache-hit != 'true' # TEMP: dispatch saves for measuring
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
