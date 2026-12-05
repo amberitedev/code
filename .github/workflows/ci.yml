@@ -112,38 +112,94 @@ jobs:
     name: Rust
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    # Blacksmith: the Rust cache downloads faster there. The other jobs are too short to gain.
+    # Blacksmith: its free Actions cache is fast enough to restore the whole target folder.
     runs-on: blacksmith-4vcpu-ubuntu-2604
     # Tests await events, so one that never gets its event hangs; this is their ceiling.
     timeout-minutes: 30
+    env:
+      # With the target folder restored, only crates whose sources changed recompile, and incrementally.
+      CARGO_INCREMENTAL: 1
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      # Ubuntu's mirrors take from 10 seconds to 4 minutes, so apt's package lists and packages are
+      # cached, and fetched only when the cache misses.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt
+          key: apt-ubuntu-2604-tauri
       - name: Install Tauri dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo mkdir -p ~/apt/lists/partial ~/apt/archives/partial
+          apt="sudo apt-get -o Dir::State::Lists=$HOME/apt/lists -o Dir::Cache::Archives=$HOME/apt/archives"
+          if ! ls ~/apt/lists/*_Packages > /dev/null 2>&1; then $apt update; fi
+          # Nothing reads the manual pages, so skip rebuilding their index.
+          sudo rm -f /var/lib/man-db/auto-update
+          $apt install -y -o Dpkg::Options::=--force-unsafe-io libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+          # The cache saves only what it can read.
+          sudo chown -R "$USER" ~/apt
+      # The target folder and Cargo's downloads as the newest saved build left them. A new toolchain
+      # starts from nothing.
+      - id: rust-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: rust-${{ hashFiles('rust-toolchain.toml') }}-
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version-file: .nvmrc
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
+      - run: node scripts/ci-restore-mtimes.ts target/ci-mtimes.json
       - uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
         with:
           components: clippy, rustfmt
+          cache: false
       - uses: taiki-e/install-action@b6ff580856c41316412a0b9b60540fbc6f8c82cc # v2.86.7
         with:
           tool: cargo-shear@1.11.2
-      - run: cp packages/engine/.env.staging packages/engine/.env
-      # Tauri only checks that the frontend build folder exists; an empty one is enough to compile.
-      - run: mkdir -p apps/app-frontend/dist
+      # The engine's and the App's build scripts read it; a restored mtime keeps them from rerunning.
+      - run: cp -p packages/engine/.env.staging packages/engine/.env
+      # Tauri only checks that the frontend build folder exists; an empty one is enough to compile,
+      # and an old one never looks changed.
+      - run: mkdir -p apps/app-frontend/dist && touch -d @0 apps/app-frontend/dist
       - run: cargo fmt --all --check
       - run: node scripts/check-rust-tests.ts
       - run: cargo shear
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --exclude toasty --locked --no-fail-fast --features amberite-app/export-ts
+      # Pull requests start from main's, so they save nothing.
+      - if: github.event_name != 'pull_request' && steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
+      # The free cache holds 25 GB and a build is 4 GB, so only the newest is kept. Only Blacksmith's
+      # API can delete an entry; if this fails, the old one still expires after 7 days unused.
+      - name: Delete the build this run started from
+        if: github.event_name != 'pull_request' && steps.rust-cache.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-matched-key != ''
+        continue-on-error: true
+        env:
+          BLACKSMITH_API_TOKEN: ${{ secrets.BLACKSMITH_API_TOKEN }}
+          BLACKSMITH_DISABLE_AUTO_UPDATE: 1
+          OLD_KEY: ${{ steps.rust-cache.outputs.cache-matched-key }}
+        run: |
+          # The binary itself: Blacksmith's install script may run `apt-get update` for rsync.
+          cli=https://clireleases.blacksmith.sh/cli/latest/linux/amd64/blacksmith
+          curl -fsSL "$cli" -o "$RUNNER_TEMP/blacksmith"
+          echo "$(curl -fsSL "$cli.sha256" | cut -d' ' -f1)  $RUNNER_TEMP/blacksmith" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/blacksmith"
+          echo "$BLACKSMITH_API_TOKEN" | "$RUNNER_TEMP/blacksmith" auth login --api-token - --non-interactive --organization ${{ github.repository_owner }}
+          echo y | "$RUNNER_TEMP/blacksmith" cache delete --repo ${{ github.repository }} --key "$OLD_KEY"
       - run: sh -n apps/core/scripts/install.sh
       # A cargo error fails the step, and amberite-app proves the pattern matches tauri.
       - name: Copal does not depend on Tauri, the engine on no desktop crate, and the store on neither the engine nor Copal
