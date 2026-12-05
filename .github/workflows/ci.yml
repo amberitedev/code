@@ -119,9 +119,6 @@ jobs:
     env:
       # With the target folder restored, only crates whose sources changed recompile, and incrementally.
       CARGO_INCREMENTAL: 1
-      # Clippy lints each workspace crate as it compiles for the tests, so nothing compiles twice.
-      # setup-rust-toolchain's RUSTFLAGS turns its warnings into errors.
-      RUSTC_WORKSPACE_WRAPPER: clippy-driver
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -150,6 +147,15 @@ jobs:
             sudo chown -R "$USER" ~/apt
             # The toolchain rust-toolchain.toml names, without its docs.
             rustup toolchain install "$(grep -oP "^channel = \"\K[^\"]+" rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt
+            # Blacksmith's CLI for "Delete the build this run started from", which may fail alone. The
+            # binary itself: Blacksmith's install script may run `apt-get update` for rsync.
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              cli=https://clireleases.blacksmith.sh/cli/latest/linux/amd64/blacksmith
+              curl -fsSL "$cli" -o "$RUNNER_TEMP/blacksmith" &&
+                echo "$(curl -fsSL "$cli.sha256" | cut -d" " -f1)  $RUNNER_TEMP/blacksmith" | sha256sum -c - &&
+                chmod +x "$RUNNER_TEMP/blacksmith" ||
+                rm -f "$RUNNER_TEMP/blacksmith"
+            fi
             touch "$RUNNER_TEMP/setup.ok"
           ' > "$RUNNER_TEMP/setup.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/setup.pid"
@@ -185,15 +191,12 @@ jobs:
       - run: cargo fmt --all --check
       - run: node scripts/check-rust-tests.ts
       - run: cargo shear
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # No doc tests: rustdoc rebuilds them every run, and their one example is a README's.
-      - run: cargo test --workspace --exclude toasty --all-targets --locked --no-fail-fast --features amberite-app/export-ts
+      - run: cargo test --workspace --exclude toasty --lib --bins --tests --locked --no-fail-fast --features amberite-app/export-ts
       - run: sh -n apps/core/scripts/install.sh
       # Built with the App, Copal gets the App's `os-sandbox`. Alone it gets what a release does.
       - run: cargo check -p copal --locked
-      - name: MEASURE (temporary)
-        run: |
-          for d in target/debug/* ~/.cargo/registry/* ~/.rustup/toolchains; do du -sh "$d"; done | sort -h
-          du -sh target/debug/incremental/* | sort -h | tail -8
       # A cargo error fails the step, and amberite-app proves the pattern matches tauri.
       - name: Copal does not depend on Tauri, the engine on no desktop crate, and the store on neither the engine nor Copal
         run: |
@@ -238,10 +241,5 @@ jobs:
           BLACKSMITH_DISABLE_AUTO_UPDATE: 1
           OLD_KEY: ${{ steps.rust-cache.outputs.cache-matched-key }}
         run: |
-          # The binary itself: Blacksmith's install script may run `apt-get update` for rsync.
-          cli=https://clireleases.blacksmith.sh/cli/latest/linux/amd64/blacksmith
-          curl -fsSL "$cli" -o "$RUNNER_TEMP/blacksmith"
-          echo "$(curl -fsSL "$cli.sha256" | cut -d' ' -f1)  $RUNNER_TEMP/blacksmith" | sha256sum -c -
-          chmod +x "$RUNNER_TEMP/blacksmith"
           echo "$BLACKSMITH_API_TOKEN" | "$RUNNER_TEMP/blacksmith" auth login --api-token - --non-interactive --organization ${{ github.repository_owner }}
           echo y | "$RUNNER_TEMP/blacksmith" cache delete --repo ${{ github.repository }} --key "$OLD_KEY"
