@@ -766,7 +766,7 @@ defineOptions({
 
 	// Fade variants
 	&.standard {
-		background: linear-gradient(to bottom, rgba(32, 32, 32, 0.52) 0%, rgba(12, 12, 12, 0.95) 100%);
+		background: var(--modal-scrim);
 	}
 
 	&.warning {
@@ -828,7 +828,9 @@ defineOptions({
 
 	> .modal-body {
 		position: fixed;
-		box-shadow: 4px 4px 26px 10px rgba(0, 0, 0, 0.08);
+		box-shadow:
+			var(--shadow-card),
+			0 24px 64px rgba(0, 0, 0, 0.3);
 		max-height: calc(100% - 2 * var(--gap-lg));
 		max-width: min(var(--modal-max-width), calc(100% - 2 * var(--gap-lg)));
 		overflow-y: hidden;

@@ -1409,9 +1409,6 @@
   "app.news.title": {
     "message": "Nieuws"
   },
-  "app.news.view-all": {
-    "message": "Bekijk al het nieuws"
-  },
   "app.notification.warning": {
     "message": "Waarschuwing"
   },
@@ -3580,15 +3577,6 @@
   },
   "friends.heading.pending": {
     "message": "In behandeling"
-  },
-  "friends.no-friends-match": {
-    "message": "Geen vrienden die overeenkomen met \"{query}\""
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Zoek vrienden..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
   },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Log in op een Modrinth-account</link> om vrienden toe te voegen en te zien wat zij spelen!"

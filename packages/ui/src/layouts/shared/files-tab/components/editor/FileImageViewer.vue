@@ -1,6 +1,6 @@
 <template>
 	<div
-		class="relative flex h-[750px] items-center justify-center overflow-hidden rounded-[20px] bg-black"
+		class="relative flex h-[750px] items-center justify-center overflow-hidden rounded-xl bg-black"
 	>
 		<div v-if="state.hasError" class="flex flex-col items-center justify-center gap-4">
 			<TriangleAlertIcon class="size-8 text-red" />

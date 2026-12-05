@@ -33,10 +33,10 @@ const { formatMessage } = useVIntl()
 
 const pingClass = computed(() => {
 	if (props.ping === undefined) {
-		return 'border-brand bg-brand-highlight text-brand'
+		return 'border-surface-5 bg-surface-4 text-secondary'
 	}
 	if (props.ping < 150) {
-		return 'border-brand bg-brand-highlight text-brand'
+		return 'border-transparent bg-highlight-green text-green'
 	}
 	if (props.ping < 250) {
 		return 'border-brand-blue bg-highlight-blue text-brand-blue'

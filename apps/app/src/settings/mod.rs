@@ -111,6 +111,7 @@ pub enum FeatureFlag {
     I18nDebug,
     LocalhostSignIn,
     ShowVersionEnvironmentColumn,
+    ConnectedSubmenus,
 }
 
 /// The App's theme.
@@ -121,6 +122,7 @@ pub enum Theme {
     Dark,
     Light,
     Oled,
+    Cocoa,
     Retro,
     System,
 }
@@ -131,6 +133,7 @@ impl Theme {
             Theme::Dark => "dark",
             Theme::Light => "light",
             Theme::Oled => "oled",
+            Theme::Cocoa => "cocoa",
             Theme::Retro => "retro",
             Theme::System => "system",
         }
@@ -141,9 +144,10 @@ impl Theme {
             "dark" => Theme::Dark,
             "light" => Theme::Light,
             "oled" => Theme::Oled,
+            "cocoa" => Theme::Cocoa,
             "retro" => Theme::Retro,
             "system" => Theme::System,
-            _ => Theme::Dark,
+            _ => Theme::Cocoa,
         }
     }
 }

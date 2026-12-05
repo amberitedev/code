@@ -462,7 +462,7 @@ onUnmounted(() => {
 	<Accordion
 		v-if="loading || jumpBackInItems.length > 0"
 		open-by-default
-		class="[&>.accordion-content]:!transition-none"
+		class="jump-in"
 		button-class="group mt-1 mb-3 flex w-fit cursor-pointer items-center border-0 bg-transparent p-0 text-left"
 	>
 		<template #title>
@@ -470,16 +470,12 @@ onUnmounted(() => {
 				{{ formatMessage(messages.jumpIn) }}
 			</span>
 		</template>
-		<!-- Collapsing snaps the layout; only the content's opacity animates. -->
-		<div
-			ref="itemsGrid"
-			class="grid-when-huge relative flex w-full flex-col gap-3 transition-opacity duration-200 ease-out motion-reduce:transition-none [.accordion-content:not(.open)_&]:opacity-0"
-		>
+		<div ref="itemsGrid" class="grid-when-huge relative flex w-full flex-col gap-3">
 			<template v-if="loading">
 				<div
 					v-for="index in placeholderCount"
 					:key="index"
-					class="h-20 rounded-[20px] border border-solid border-surface-4 bg-bg-raised"
+					class="h-20 rounded-xl border border-solid border-surface-4 bg-bg-raised"
 				/>
 			</template>
 			<TransitionGroup v-else name="jump-back-in-item">
@@ -562,7 +558,7 @@ onUnmounted(() => {
 				:aria-valuemin="minVisibleItems"
 				:aria-valuemax="maxVisibleItems"
 				:aria-valuenow="visibleItemCount"
-				class="group/resize relative col-span-full inset-x-0 bottom-0 flex h-6 -mt-3 w-1/3 mx-auto cursor-ns-resize touch-none select-none items-center justify-center"
+				class="group/resize relative col-span-full inset-x-0 bottom-0 flex h-6 -mt-3 w-1/3 mx-auto cursor-ns-resize touch-none select-none items-center justify-center focus-visible:outline-none"
 				@pointerdown="onResizePointerDown"
 				@pointermove="onResizePointerMove"
 				@pointerup="endResize"
@@ -572,16 +568,17 @@ onUnmounted(() => {
 				@keydown.home.prevent="setVisibleItemLimit(minVisibleItems)"
 				@keydown.end.prevent="setVisibleItemLimit(maxVisibleItems)"
 			>
-				<div class="flex flex-col gap-0.5">
-					<span
-						class="h-px w-6 transition-colors"
-						:class="showOverdrag ? 'bg-red' : 'bg-secondary'"
-					/>
-					<span
-						class="h-px w-6 transition-colors"
-						:class="showOverdrag ? 'bg-red' : 'bg-secondary'"
-					/>
-				</div>
+				<span
+					class="h-1 rounded-full transition-all duration-150 ease-out motion-reduce:transition-none"
+					:class="[
+						resizing ? 'w-10' : 'w-8 group-hover/resize:w-10 group-focus-visible/resize:w-10',
+						showOverdrag
+							? 'bg-red'
+							: resizing
+								? 'bg-contrast'
+								: 'bg-surface-5 group-hover/resize:bg-secondary group-focus-visible/resize:bg-secondary',
+					]"
+				/>
 			</div>
 		</div>
 	</Accordion>
@@ -597,26 +594,67 @@ onUnmounted(() => {
 	overflow: hidden;
 }
 
-/* The list's height snaps when items come and go; a new item only fades in. */
-.jump-back-in-item-enter-active {
-	transition:
-		opacity 0.25s ease,
-		transform 0.25s ease;
+/* Material 3 motion: entering uses emphasized decelerate, leaving emphasized accelerate. */
+.jump-in > :deep(.accordion-content) {
+	transition: grid-template-rows 200ms cubic-bezier(0.3, 0, 0.8, 0.15);
 }
 
-.jump-back-in-item-enter-from {
+.jump-in > :deep(.accordion-content.open) {
+	transition: grid-template-rows 400ms cubic-bezier(0.05, 0.7, 0.1, 1);
+}
+
+.jump-back-in-item {
+	transition:
+		opacity 400ms cubic-bezier(0.05, 0.7, 0.1, 1),
+		transform 400ms cubic-bezier(0.05, 0.7, 0.1, 1);
+
+	@for $i from 2 through 5 {
+		&:nth-child(#{$i}) {
+			transition-delay: ($i - 1) * 35ms;
+		}
+	}
+}
+
+.accordion-content:not(.open) .jump-back-in-item {
 	opacity: 0;
-	transform: scale(0.98);
+	transform: translateY(-0.75rem);
+	transition:
+		opacity 200ms cubic-bezier(0.3, 0, 0.8, 0.15),
+		transform 200ms cubic-bezier(0.3, 0, 0.8, 0.15);
+}
+
+.jump-back-in-item.jump-back-in-item-enter-active {
+	transition:
+		opacity 300ms cubic-bezier(0.05, 0.7, 0.1, 1),
+		transform 300ms cubic-bezier(0.05, 0.7, 0.1, 1),
+		height 300ms cubic-bezier(0.05, 0.7, 0.1, 1),
+		margin-top 300ms cubic-bezier(0.05, 0.7, 0.1, 1);
+}
+
+.jump-back-in-item.jump-back-in-item-leave-active {
+	transition:
+		opacity 200ms cubic-bezier(0.3, 0, 0.8, 0.15),
+		transform 200ms cubic-bezier(0.3, 0, 0.8, 0.15),
+		height 200ms cubic-bezier(0.3, 0, 0.8, 0.15),
+		margin-top 200ms cubic-bezier(0.3, 0, 0.8, 0.15);
+}
+
+/* The negative margin cancels the flex gap so the list shrinks to exactly its final height. */
+.jump-back-in-item-enter-from,
+.jump-back-in-item-leave-to {
+	opacity: 0;
+	transform: translateY(-0.75rem);
+	height: 0;
+	margin-top: -0.75rem;
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.jump-back-in-item-enter-active {
+	.jump-in > :deep(.accordion-content),
+	.jump-back-in-item,
+	.accordion-content:not(.open) .jump-back-in-item,
+	.jump-back-in-item.jump-back-in-item-enter-active,
+	.jump-back-in-item.jump-back-in-item-leave-active {
 		transition: none;
-	}
-
-	.jump-back-in-item-enter-from {
-		opacity: 1;
-		transform: none;
 	}
 }
 </style>

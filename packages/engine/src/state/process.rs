@@ -270,6 +270,7 @@ impl ProcessManager {
             child: mc_proc,
             rpc_server,
             _main_class_keep_alive: main_class_keep_alive,
+            stopped: false,
         };
 
         let persisted_process = child_pid.map(|pid| {
@@ -375,6 +376,7 @@ impl ProcessManager {
             instance_id,
             metadata.uuid,
             ProcessPayloadType::Launched,
+            false,
             "Launched Minecraft",
         )
         .await?;
@@ -417,14 +419,20 @@ impl ProcessManager {
 
     pub async fn kill(&self, id: Uuid) -> crate::Result<()> {
         if let Some(mut process) = self.processes.get_mut(&id) {
+            process.stopped = true;
             process.child.kill().await?;
         }
 
         Ok(())
     }
 
-    fn remove(&self, id: Uuid) {
-        self.processes.remove(&id);
+    /// Forgets a process that exited, and says whether it crashed: it failed without being stopped.
+    fn remove(&self, id: Uuid, status: ExitStatus) -> bool {
+        let stopped = self
+            .processes
+            .remove(&id)
+            .is_some_and(|(_, process)| process.stopped);
+        !stopped && !status.success()
     }
 }
 
@@ -444,6 +452,7 @@ struct Process {
     child: Child,
     _main_class_keep_alive: TempDir,
     rpc_server: RpcServer,
+    stopped: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, Clone)]
@@ -945,13 +954,14 @@ impl Process {
             .await;
         }
 
-        state.process_manager.remove(uuid);
+        let crashed = state.process_manager.remove(uuid, mc_exit_status);
         clear_persisted_process(&state.pool, persisted_process).await;
         emit_process(
             &state.events,
             &instance_id,
             uuid,
             ProcessPayloadType::Finished,
+            crashed,
             "Exited process",
         )
         .await?;
@@ -1060,5 +1070,50 @@ mod tests {
         let now = chrono::Utc::now().timestamp();
         assert!(started_at > 0 && started_at <= now);
         assert_eq!(start_times.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_exit_is_a_crash_unless_the_game_was_stopped() {
+        let manager = super::ProcessManager::new();
+        let dir = tempfile::tempdir().unwrap();
+        // `sort` fails on a missing file, and waits on its open stdin otherwise.
+        let spawn = async |args: &[&std::path::Path]| {
+            let child = tokio::process::Command::new("sort")
+                .args(args)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let uuid = uuid::Uuid::new_v4();
+            let process = super::Process {
+                metadata: super::ProcessMetadata {
+                    uuid,
+                    instance_id: "local:a".to_string(),
+                    instance_path: "a".to_string(),
+                    instance_name: "A".to_string(),
+                    start_time: chrono::Utc::now(),
+                },
+                child,
+                _main_class_keep_alive: tempfile::tempdir().unwrap(),
+                rpc_server: crate::util::rpc::RpcServerBuilder::new()
+                    .launch()
+                    .await
+                    .unwrap(),
+                stopped: false,
+            };
+            manager.processes.insert(uuid, process);
+            uuid
+        };
+        let failed = spawn(&[&dir.path().join("missing")]).await;
+        let stopped = spawn(&[]).await;
+        manager.kill(stopped).await.unwrap();
+
+        for (uuid, crashed) in [(failed, true), (stopped, false)] {
+            manager.wait_for(uuid).await.unwrap();
+            let status = manager.try_wait(uuid).unwrap().flatten().unwrap();
+            assert!(!status.success());
+            assert_eq!(manager.remove(uuid, status), crashed);
+        }
     }
 }

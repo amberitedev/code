@@ -4,7 +4,7 @@ import { invalid, objectBody } from '../common/http'
 import type { Env, UserRow } from '../common/types'
 
 const defaultPreferences: UserPreferences = {
-	appearance: { auto: false, theme: 'dark' },
+	appearance: { auto: false, theme: 'cocoa' },
 	behavior: {
 		minimize_app: false,
 		refocus_on_game_close: false,
@@ -90,7 +90,7 @@ function assertPreferencesUpdate(body: Record<string, unknown>): asserts body is
 			if (
 				section === 'appearance' &&
 				key === 'theme' &&
-				!['light', 'dark', 'oled', 'retro'].includes(String(item))
+				!['light', 'dark', 'oled', 'cocoa', 'retro'].includes(String(item))
 			)
 				invalid('Invalid theme')
 			if (section === 'layouts' && !['grid', 'rows'].includes(String(item)))

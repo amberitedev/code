@@ -1202,7 +1202,7 @@ await loadSkins()
 									<img
 										:src="EarsModIcon"
 										alt=""
-										class="size-10 shrink-0 rounded-[7px] border border-solid border-surface-5 object-cover"
+										class="size-10 shrink-0 rounded border border-solid border-surface-5 object-cover"
 									/>
 									<p
 										class="ears-feature-description m-0 min-w-0 flex-1 text-sm font-medium leading-5 text-primary"
@@ -1287,7 +1287,7 @@ await loadSkins()
 
 	<div v-if="!currentUser" class="sticky w-full bottom-0 z-20 p-4 pt-0">
 		<div
-			class="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 rounded-[20px] border border-solid border-surface-5 bg-surface-3 p-4"
+			class="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 rounded-xl border border-solid border-surface-5 bg-surface-3 p-4"
 		>
 			<div class="flex min-w-0 grow items-start gap-3">
 				<InfoIcon class="size-6 shrink-0 text-blue" />

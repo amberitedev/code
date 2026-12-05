@@ -2,7 +2,7 @@
 	<div class="space-y-6">
 		<div
 			v-if="ctx.projectInstall.value"
-			class="flex items-center gap-2.5 rounded-[20px] bg-surface-2 p-3"
+			class="flex items-center gap-2.5 rounded-xl bg-surface-2 p-3"
 		>
 			<div class="shrink-0">
 				<div

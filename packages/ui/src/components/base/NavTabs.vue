@@ -9,9 +9,9 @@
 		>
 			<nav
 				ref="scrollContainer"
-				class="relative flex w-fit rounded-full bg-bg-raised p-1 text-xs sm:text-sm font-bold"
+				class="relative flex w-fit rounded-full bg-bg-raised p-1 text-xs sm:text-sm font-medium"
 				:class="{
-					'card-shadow border border-solid border-surface-4': mode === 'navigation',
+					'card-shadow border border-solid border-divider': mode === 'navigation',
 				}"
 				v-bind="pageNav ? {} : $attrs"
 			>
@@ -67,11 +67,30 @@
 				<div
 					v-if="sliderReady && currentActiveIndex !== -1"
 					ref="sliderElement"
-					class="pointer-events-none absolute inset-0"
+					class="pointer-events-none absolute inset-0 z-[2]"
 					:class="subpageSelected ? 'bg-button-bg' : 'bg-button-bgSelected'"
 					:style="sliderStyle"
 					aria-hidden="true"
-				/>
+				>
+					<!-- The selected look lives in a copy of the labels inside the clipped highlight, so the
+					     real labels never change and the text flips exactly where the highlight covers it. -->
+					<div v-if="!subpageSelected" class="absolute inset-0 flex p-1">
+						<span
+							v-for="link in filteredLinks"
+							v-show="link.shown ?? true"
+							:key="link.href"
+							class="flex flex-row items-center gap-2 px-4 py-2 text-button-textSelected"
+						>
+							<component
+								:is="link.icon"
+								v-if="link.icon"
+								class="size-5 text-[--color-selected-icon]"
+								:class="{ 'hidden sm:block': mode === 'navigation' }"
+							/>
+							<span class="text-nowrap">{{ link.label }}</span>
+						</span>
+					</div>
+				</div>
 			</nav>
 		</div>
 	</Transition>
@@ -142,7 +161,7 @@ const sliderReady = ref(false)
 
 const filteredLinks = computed(() => props.links.filter((link) => link.shown ?? true))
 
-// The pill covers the whole bar and is clipped down to one tab, so each of its edges can move on
+// The highlight covers the whole bar and is clipped down to one tab, so each of its edges can move on
 // its own without resizing anything.
 function clipTo(left: number, top: number, right: number, bottom: number) {
 	return `inset(${top}px calc(100% - ${right}px) calc(100% - ${bottom}px) ${left}px round 9999px)`
@@ -168,18 +187,17 @@ function getSSRFallbackClasses(index: number) {
 	}
 }
 
+// Once the highlight is drawn it carries the selected look itself, so the labels under it stay put.
+function selectedWithoutHighlight(index: number) {
+	return !sliderReady.value && isActiveAndNotSubpage.value(index)
+}
+
 function getIconClasses(index: number) {
-	return {
-		'text-button-textSelected': isActiveAndNotSubpage.value(index),
-		'text-secondary': !isActiveAndNotSubpage.value(index),
-	}
+	return selectedWithoutHighlight(index) ? 'text-button-textSelected' : 'text-secondary'
 }
 
 function getLabelClasses(index: number) {
-	return {
-		'text-button-textSelected': isActiveAndNotSubpage.value(index),
-		'text-contrast': !isActiveAndNotSubpage.value(index),
-	}
+	return selectedWithoutHighlight(index) ? 'text-button-textSelected' : 'text-secondary'
 }
 
 function computeActiveIndex(): { index: number; isSubpage: boolean } {
@@ -248,7 +266,7 @@ function measureTab(index: number): SliderRect | null {
 	}
 }
 
-// Tab boxes as of the last resize, so a click can move the pill without reading layout.
+// Tab boxes as of the last resize, so a click can move the highlight without reading layout.
 let tabRects: (SliderRect | null)[] = []
 
 function getSliderRect(): SliderRect | null {
@@ -257,16 +275,16 @@ function getSliderRect(): SliderRect | null {
 
 let sliderAnimation: Animation | undefined
 
-// How long each edge of the pill takes to move, and how long the trailing edge waits first.
+// How long each edge of the highlight takes to move, and how long the trailing edge waits first.
 const EDGE_MS = 80
 const TRAIL_DELAY_MS = 175
 
 /**
- * Moves the pill under the active tab.
+ * Moves the highlight under the active tab.
  *
  * THE PILL MUST SLIDE. Its leading edge moves to the new tab first and its trailing edge follows,
- * so the pill stretches across and then closes up. Do not replace this with a FLIP animation, a
- * transform scale, a fade, or a jump: scaling squashes the rounded ends and reads as the pill
+ * so the highlight stretches across and then closes up. Do not replace this with a FLIP animation, a
+ * transform scale, a fade, or a jump: scaling squashes the rounded ends and reads as the highlight
  * flipping over. Keep it off layout properties (left, right, width); clip-path keeps the slide
  * without them.
  */

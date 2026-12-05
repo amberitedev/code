@@ -101,18 +101,26 @@ function setTab(index: number) {
 	if (index === selectedTab.value && !props.hideTabSelection) return
 	if (props.beforeTabChange?.(selectedTab.value, index) === false) return
 	selectedTab.value = index
-	nextTick(() => forceCheck())
+	nextTick(() => {
+		forceCheck()
+		scrollSelectedTabIntoView()
+	})
+}
+
+// The tab list has fades at both ends, so tabs carry a scroll margin to stay clear of them.
+function scrollSelectedTabIntoView() {
+	tabLabelRefs.value[selectedTab.value]?.parentElement?.scrollIntoView({
+		behavior: 'instant',
+		block: 'nearest',
+		inline: 'nearest',
+	})
 }
 
 function show(event?: MouseEvent) {
 	modal.value?.show(event)
 	nextTick(() => {
 		if (props.hideTabSelection) return
-		tabLabelRefs.value[selectedTab.value]?.parentElement?.scrollIntoView({
-			behavior: 'instant',
-			block: 'nearest',
-			inline: 'nearest',
-		})
+		scrollSelectedTabIntoView()
 		checkSidebarScrollState()
 	})
 }
@@ -129,7 +137,7 @@ function tabClasses(tab: Tab, index: number) {
 			: 'bg-transparent text-orange hover:bg-highlight-orange'
 	}
 	return isSelected
-		? 'bg-brand-highlight text-brand'
+		? 'bg-button-bgSelected font-semibold text-button-textSelected'
 		: 'bg-transparent text-primary hover:bg-surface-4 hover:text-contrast'
 }
 
@@ -152,7 +160,7 @@ defineExpose({ show, hide, selectedTab, setTab })
 		:on-show="onShow"
 		:before-hide="beforeHide"
 		:disable-close="disableClose"
-		class="!rounded-[20px] !bg-surface-3"
+		class="!rounded-xl !bg-surface-3"
 		no-padding
 	>
 		<template v-if="$slots.title" #title>
@@ -200,13 +208,23 @@ defineExpose({ show, hide, selectedTab, setTab })
 								:target="tab.href ? '_blank' : undefined"
 								:rel="tab.href ? 'noopener noreferrer' : undefined"
 								:class="[
-									'flex min-w-0 shrink-0 gap-2 items-center text-left rounded-[14px] px-4 py-2.5 border-none text-base leading-5 font-semibold cursor-pointer active:scale-[0.97] transition-all no-underline',
+									'flex min-w-0 shrink-0 scroll-my-8 gap-2 items-center text-left rounded-lg px-4 py-2.5 border-none text-base leading-5 font-medium cursor-pointer active:scale-[0.97] transition-all no-underline',
 									{ 'no-click-animation subpixel-antialiased will-change-auto': tab.href },
 									tabClasses(tab, index),
 								]"
 								@click="!tab.href && setTab(index)"
 							>
-								<component :is="tab.icon" class="size-5 flex-shrink-0" />
+								<component
+									:is="tab.icon"
+									class="size-5 flex-shrink-0"
+									:class="{
+										'text-[--color-selected-icon]':
+											!tab.href &&
+											!hideTabSelection &&
+											tab.color !== 'orange' &&
+											selectedTab === index,
+									}"
+								/>
 								<span
 									:ref="(element) => setTabLabelRef(index, element)"
 									v-tooltip="tabLabelTooltip(index, formatMessage(tab.name))"
@@ -216,7 +234,7 @@ defineExpose({ show, hide, selectedTab, setTab })
 								</span>
 								<span
 									v-if="tab.badge"
-									class="shrink-0 rounded-full px-1.5 py-0.5 text-xs font-bold bg-brand-highlight text-brand"
+									class="shrink-0 rounded-full px-1.5 py-0.5 text-xs font-bold bg-highlight-blue text-blue"
 								>
 									{{ formatMessage(tab.badge) }}
 								</span>
@@ -235,7 +253,7 @@ defineExpose({ show, hide, selectedTab, setTab })
 					>
 						<div
 							v-if="showSidebarBottomFade"
-							class="pointer-events-none absolute bottom-0 left-0 right-0 z-10 h-14 bg-gradient-to-t from-surface-3 via-surface-3 via-20% to-transparent"
+							class="pointer-events-none absolute bottom-0 left-0 right-0 z-10 h-6 bg-gradient-to-t from-surface-3 to-transparent"
 						/>
 					</Transition>
 				</div>
@@ -290,7 +308,7 @@ defineExpose({ show, hide, selectedTab, setTab })
 				>
 					<div
 						v-if="showBottomFade"
-						class="pointer-events-none absolute bottom-0 left-0 right-0 z-10 h-14 bg-gradient-to-t from-surface-2 to-transparent"
+						class="pointer-events-none absolute bottom-0 left-0 right-0 z-10 h-6 bg-gradient-to-t from-surface-2 to-transparent"
 					/>
 				</Transition>
 
@@ -308,9 +326,11 @@ defineExpose({ show, hide, selectedTab, setTab })
 </template>
 
 <style scoped>
-.tabbed-modal-scrollbar {
-	scrollbar-color: var(--surface-5) transparent;
-	scrollbar-width: thin;
+@supports not selector(::-webkit-scrollbar) {
+	.tabbed-modal-scrollbar {
+		scrollbar-color: var(--surface-5) transparent;
+		scrollbar-width: thin;
+	}
 }
 
 .tabbed-modal-scrollbar::-webkit-scrollbar {

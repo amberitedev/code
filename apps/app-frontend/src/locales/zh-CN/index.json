@@ -1409,9 +1409,6 @@
   "app.news.title": {
     "message": "新闻"
   },
-  "app.news.view-all": {
-    "message": "查看所有新闻"
-  },
   "app.notification.warning": {
     "message": "警告"
   },
@@ -3580,15 +3577,6 @@
   },
   "friends.heading.pending": {
     "message": "待确认"
-  },
-  "friends.no-friends-match": {
-    "message": "没有对应名字“{query}”的好友"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "搜索好友…"
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
   },
   "friends.sign-in-to-add-friends": {
     "message": "登录你的 <link>Modrinth 账号</link>，添加好友，看看他们在玩什么！"

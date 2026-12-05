@@ -6171,13 +6171,16 @@
     "defaultMessage": "Dark"
   },
   "settings.display.theme.description": {
-    "defaultMessage": "Select your preferred color theme across Modrinth."
+    "defaultMessage": "Select your preferred color theme."
   },
   "settings.display.theme.light": {
     "defaultMessage": "Light"
   },
   "settings.display.theme.oled": {
     "defaultMessage": "OLED"
+  },
+  "settings.display.theme.cocoa": {
+    "defaultMessage": "Cocoa"
   },
   "settings.display.theme.preferred-dark-theme": {
     "defaultMessage": "Preferred dark theme"

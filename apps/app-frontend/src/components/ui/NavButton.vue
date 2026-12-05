@@ -11,7 +11,7 @@
 			'subpage-active': isSubpage && isSubpage(route),
 			disabled: disabled,
 		}"
-		class="nav-button border-none text-primary cursor-pointer w-12 rounded-full h-12 flex items-center justify-center text-2xl transition-colors bg-transparent hover:bg-button-bg hover:text-contrast"
+		class="nav-button border-none text-secondary cursor-pointer w-12 rounded h-12 flex items-center justify-center text-2xl transition-colors bg-transparent hover:bg-button-bg hover:text-contrast"
 		@click="onClick"
 	>
 		<slot />
@@ -62,7 +62,7 @@ defineOptions({
 		position: absolute;
 		inset: 0;
 		background-color: var(--color-button-bg-selected);
-		border-radius: 50%;
+		border-radius: var(--radius-control);
 		opacity: 0;
 		scale: 0.4;
 		z-index: -1;
@@ -72,15 +72,8 @@ defineOptions({
 	}
 }
 
-.router-link-active,
-.subpage-active {
-	svg {
-		filter: drop-shadow(0 0 0.5rem black);
-	}
-}
-
 .router-link-active {
-	@apply text-[--color-button-text-selected];
+	@apply text-[--color-selected-icon];
 	&::before {
 		background-color: var(--color-button-bg-selected);
 		scale: 1;

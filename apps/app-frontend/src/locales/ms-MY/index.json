@@ -1688,15 +1688,6 @@
   "friends.heading.pending": {
     "message": "Menunggu"
   },
-  "friends.no-friends-match": {
-    "message": "Tiada rakan yang sepadan dengan ''{query}''"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Cari rakan..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Log masuk ke akaun Modrinth</link> untuk menambah rakan dan melihat apa yang mereka mainkan!"
   },

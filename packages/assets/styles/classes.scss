@@ -274,7 +274,7 @@ a:not(.no-click-animation),
 	--_text-color: var(--color-base);
 	--_background-color: var(--color-button-bg);
 	--_accent-color: var(--color-base);
-	--_shadow: var(--shadow-inset-sm), 0 0 0 0 transparent;
+	--_shadow: var(--shadow-key);
 
 	&.btn-outline,
 	&.btn-transparent {
@@ -503,7 +503,8 @@ a:not(.no-click-animation),
 
 	background-color: var(--surface-3);
 	border-radius: var(--radius-lg);
-	border: 1px solid var(--surface-4);
+	border: 1px solid var(--color-divider);
+	box-shadow: var(--shadow-card);
 
 	margin-bottom: var(--gap-md);
 	outline: 2px solid transparent;
@@ -667,17 +668,17 @@ a:not(.no-click-animation),
 .v-popper--theme-dropdown,
 .v-popper--theme-dropdown.v-popper--theme-ribbit-popout,
 .v-popper--theme-analytics-controls-menu {
-	--_popper-arrow-bg: var(--surface-3);
-	--_popper-arrow-border: var(--surface-5);
+	--_popper-arrow-bg: var(--surface-4);
+	--_popper-arrow-border: var(--color-divider-dark);
 
 	&.v-popper__inner,
 	.v-popper__inner {
-		border: 1px solid var(--surface-5);
+		border: 1px solid var(--color-divider-dark);
 		padding: var(--gap-sm);
 		width: fit-content;
-		border-radius: 12px;
-		background-color: var(--surface-3);
-		box-shadow: 3px 3px 0.8rem rgba(0, 0, 0, 0.3);
+		border-radius: var(--radius-control);
+		background-color: var(--surface-4);
+		box-shadow: var(--shadow-floating);
 	}
 }
 
@@ -753,7 +754,7 @@ a:not(.no-click-animation),
 		border: 1px solid var(--color-button-border);
 		color: var(--color-tooltip-text);
 		padding: 0.75rem 1rem;
-		border-radius: 0.75rem;
+		border-radius: var(--radius-control);
 		font-size: 0.9rem;
 		font-weight: bold;
 		line-height: 1;
@@ -1150,6 +1151,8 @@ select {
 
 	&.selected {
 		color: var(--color-contrast);
+		outline: 2px solid var(--color-contrast);
+		outline-offset: -1px;
 
 		.label {
 			.radio {

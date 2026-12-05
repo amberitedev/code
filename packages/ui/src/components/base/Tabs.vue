@@ -4,7 +4,7 @@
 		class="inline-flex w-fit items-center gap-1 border border-solid border-surface-5 shadow-sm"
 		:class="[
 			wrap ? 'h-auto max-w-full flex-wrap' : 'overflow-x-auto',
-			size === 'large' ? 'rounded-[14px] p-[3px]' : 'rounded-xl p-0.5',
+			size === 'large' ? 'rounded-lg p-[3px]' : 'rounded-xl p-0.5',
 			!wrap && (size === 'large' ? 'h-[42px]' : 'h-[38px]'),
 		]"
 		role="tablist"
@@ -19,11 +19,11 @@
 				wrap ? 'h-8' : 'h-full',
 				size === 'large'
 					? 'rounded-xl px-3 text-base font-semibold'
-					: 'rounded-[10px] px-2.5 text-sm font-medium',
+					: 'rounded-md px-2.5 text-sm font-medium',
 				tab.value === value
 					? color === 'gray'
 						? 'border-surface-5 bg-surface-4 text-contrast'
-						: 'border-brand bg-brand-highlight text-brand'
+						: 'border-transparent bg-button-bgSelected text-button-textSelected'
 					: [
 							'border-transparent bg-transparent hover:bg-surface-4',
 							size === 'large' ? 'text-contrast' : 'text-primary',
@@ -44,7 +44,7 @@
 					tab.value === value
 						? color === 'gray'
 							? 'text-contrast'
-							: 'text-brand'
+							: 'text-button-textSelected'
 						: 'text-secondary'
 				"
 			/>

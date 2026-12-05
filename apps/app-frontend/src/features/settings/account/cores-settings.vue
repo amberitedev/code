@@ -229,7 +229,7 @@ async function remove() {
 			>
 				<span
 					class="size-2 shrink-0 rounded-full"
-					:class="online ? 'bg-brand' : 'bg-red'"
+					:class="online ? 'bg-green' : 'bg-red'"
 					aria-hidden="true"
 				/>
 				{{ online ? 'Online' : 'Offline' }}
@@ -323,7 +323,7 @@ async function remove() {
 		</template>
 
 		<div>
-			<Button type="colored" color="red" :disabled="removing" @click="confirmRemove?.show()">
+			<Button type="colored-text" color="red" :disabled="removing" @click="confirmRemove?.show()">
 				<UnlinkIcon aria-hidden="true" /> Remove Core
 			</Button>
 		</div>

@@ -1,7 +1,11 @@
 <template>
 	<div class="mx-auto flex max-w-full flex-col items-center p-6 text-center">
 		<slot name="illustration">
-			<component :is="illustration" v-if="illustration" class="h-[200px] w-auto max-w-full" />
+			<component
+				:is="illustration"
+				v-if="illustration"
+				class="empty-illustration h-[200px] w-auto max-w-full"
+			/>
 		</slot>
 		<div class="flex flex-col items-center gap-1.5">
 			<span class="text-2xl font-semibold text-contrast">
@@ -60,3 +64,13 @@ const props = defineProps<{
 
 const illustration = computed(() => (props.type ? illustrationMap[props.type] : undefined))
 </script>
+
+<style>
+/* Illustrations layer surface tones from dark to light; on the light page that order must flip. */
+.light-mode .empty-illustration {
+	--surface-1: #ebe8e3;
+	--surface-2: #e2ded8;
+	--surface-3: #d3cec7;
+	--surface-4: #b3ada5;
+}
+</style>

@@ -207,6 +207,7 @@ const breadcrumbManager = createBreadcrumbManager()
 provideBreadcrumbManager(breadcrumbManager)
 const APP_LEFT_NAV_WIDTH = '4rem'
 const APP_SIDEBAR_WIDTH = 300
+const viewportScrollbarOptions = Object.freeze({ overflow: { x: 'hidden' } })
 const credentials = ref()
 const storedModrinthAccounts = ref([])
 let credentialsRefreshId = 0
@@ -1201,7 +1202,7 @@ const modrinthAccountMenuOptions = computed(() => [
 		id: 'add-friend',
 		label: formatMessage(messages.addFriend),
 		icon: UserPlusIcon,
-		action: () => sidebar.value?.showAddFriendModal(),
+		action: () => sidebar.value?.focusFriendSearch(),
 	},
 	{
 		id: 'flags',
@@ -1786,7 +1787,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 		<InstanceActionModals ref="instanceActionModals" />
 		<SharedInstanceModals ref="sharedInstanceModals" />
 		<div
-			class="app-grid-navbar bg-bg-raised flex flex-col p-[0.5rem] pt-0 gap-[0.25rem] w-[--left-bar-width]"
+			class="app-grid-navbar bg-bg-chrome flex flex-col p-[0.5rem] pt-0 gap-[0.25rem] w-[--left-bar-width]"
 		>
 			<NavButton
 				v-tooltip.right="formatMessage(messages.home)"
@@ -1933,7 +1934,11 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 			'disable-advanced-rendering': !appTheme.advancedRendering,
 		}"
 	>
-		<div class="app-viewport flex-grow router-view">
+		<div
+			v-overlay-scrollbars.self="viewportScrollbarOptions"
+			class="app-viewport flex-grow router-view"
+			data-overlayscrollbars-initialize
+		>
 			<div
 				class="loading-indicator-container h-8 fixed z-50 pointer-events-none"
 				:style="{
@@ -2066,7 +2071,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 	grid-template-rows: auto minmax(0, 1fr);
 	position: relative;
 	//z-index: 0;
-	background-color: var(--color-raised-bg);
+	background-color: var(--color-chrome);
 	height: 100vh;
 }
 
@@ -2125,9 +2130,6 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 .app-viewport {
 	flex-grow: 1;
 	height: 100%;
-	overflow: auto;
-	overflow-x: hidden;
-	scrollbar-gutter: stable;
 }
 
 .app-contents::before {
@@ -2140,7 +2142,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 	bottom: calc(-1 * var(--left-bar-width));
 	border-radius: var(--radius-xl);
 	box-shadow: 1px 1px 15px rgba(0, 0, 0, 0.1) inset;
-	border-color: var(--surface-5);
+	border-color: var(--color-divider);
 	border-width: 1px;
 	border-style: solid;
 	pointer-events: none;
@@ -2202,13 +2204,6 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 }
 </style>
 <style>
-.os-theme-dark,
-.os-theme-light {
-	--os-handle-bg: var(--color-scrollbar) !important;
-	--os-handle-bg-hover: var(--color-scrollbar) !important;
-	--os-handle-bg-active: var(--color-scrollbar) !important;
-}
-
 .windows {
 	.fake-appbar {
 		height: 2.5rem !important;

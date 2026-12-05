@@ -1397,9 +1397,6 @@
   "app.news.title": {
     "message": "Aktualności"
   },
-  "app.news.view-all": {
-    "message": "Zobacz wszystkie aktualności"
-  },
   "app.notification.warning": {
     "message": "Ostrzeżenie"
   },
@@ -3562,15 +3559,6 @@
   },
   "friends.heading.pending": {
     "message": "Oczekujące"
-  },
-  "friends.no-friends-match": {
-    "message": "Nie znaleziono znajomych pasujących do zapytania \"{query}\""
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Szukaj znajomych..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
   },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Zaloguj się na konto Modrinth</link> by dodać znajomych i widzieć, w co grają!"

@@ -41,7 +41,7 @@ function openNewGroup() {
 				<SquarePlusIcon />
 				{{ formatMessage(messages.newGroup) }}
 			</Button>
-			<Button type="colored" color="brand" @click="showCreationModal?.()">
+			<Button @click="showCreationModal?.()">
 				<PlusIcon />
 				{{ formatMessage(messages.newInstance) }}
 			</Button>

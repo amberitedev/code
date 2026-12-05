@@ -16,7 +16,6 @@ const baseClasses = [
 	'whitespace-nowrap border-0 no-underline',
 	// Interactions
 	'touch-manipulation cursor-pointer select-none transition-[background-color,color,box-shadow,filter,opacity,transform] duration-150 ease-out',
-	'enabled:active:scale-[0.97]',
 	// Hovering
 	'[&:not(:disabled):not([aria-disabled=true]):hover]:brightness-[--hover-brightness]',
 	// Accessibility
@@ -26,11 +25,11 @@ const baseClasses = [
 ].join(' ')
 
 const sizeClasses: Record<ButtonSize, string> = {
-	xs: 'h-7 gap-1 rounded-lg px-1.5 text-sm font-semibold leading-5 [&>svg]:size-4 [&>svg]:min-h-4 [&>svg]:min-w-4 [&>svg]:shrink-0',
-	sm: 'h-8 gap-1 rounded-[10px] px-1.5 text-sm font-semibold leading-5 [&>svg]:size-4 [&>svg]:min-h-4 [&>svg]:min-w-4 [&>svg]:shrink-0',
-	md: 'h-9 gap-1.5 rounded-xl px-2.5 text-base font-semibold leading-5 [&>svg]:size-5 [&>svg]:min-h-5 [&>svg]:min-w-5 [&>svg]:shrink-0',
-	lg: 'h-10 gap-2 rounded-[14px] px-4 text-base font-semibold leading-5 [&>svg]:size-5 [&>svg]:min-h-5 [&>svg]:min-w-5 [&>svg]:shrink-0',
-	xl: 'h-12 gap-2 rounded-2xl px-3.5 text-base font-extrabold leading-5 [&>svg]:size-6 [&>svg]:min-h-6 [&>svg]:min-w-6 [&>svg]:shrink-0',
+	xs: 'h-7 gap-1 rounded-lg px-1.5 text-sm font-medium leading-5 [&>svg]:size-4 [&>svg]:min-h-4 [&>svg]:min-w-4 [&>svg]:shrink-0',
+	sm: 'h-8 gap-1 rounded-md px-1.5 text-sm font-medium leading-5 [&>svg]:size-4 [&>svg]:min-h-4 [&>svg]:min-w-4 [&>svg]:shrink-0',
+	md: 'h-9 gap-1.5 rounded-lg px-2.5 text-base font-medium leading-5 [&>svg]:size-5 [&>svg]:min-h-5 [&>svg]:min-w-5 [&>svg]:shrink-0',
+	lg: 'h-10 gap-2 rounded-lg px-4 text-base font-medium leading-5 [&>svg]:size-5 [&>svg]:min-h-5 [&>svg]:min-w-5 [&>svg]:shrink-0',
+	xl: 'h-12 gap-2 rounded-lg px-3.5 text-base font-extrabold leading-5 [&>svg]:size-6 [&>svg]:min-h-6 [&>svg]:min-w-6 [&>svg]:shrink-0',
 }
 
 const iconOnlySizeClasses: Record<ButtonSize, string> = {
@@ -41,20 +40,20 @@ const iconOnlySizeClasses: Record<ButtonSize, string> = {
 	xl: 'w-12 !px-0',
 }
 
+// Two looks: pressable (sits on a bottom edge and presses down onto it; only colored is clearly
+// raised) and flat (quiet: no fill until hovered).
+const pressable = 'enabled:active:translate-y-px'
 const typeClasses: Record<ButtonType, string> = {
-	base: 'button-frame--base bg-surface-4 text-contrast [&>svg]:text-primary',
-	colored:
-		'button-frame--colored bg-[--button-color] text-[var(--color-accent-contrast)] [&>svg]:text-inherit',
-	'colored-text':
-		'button-frame--colored-text bg-surface-4 text-[--button-color] [&>svg]:text-inherit',
-	outlined:
-		'button-frame--outlined bg-transparent text-[var(--button-color,var(--color-contrast))] [&>svg]:text-[var(--button-color,var(--color-base))]',
-	quiet: 'button-frame--quiet bg-transparent [&>svg]:text-inherit',
+	base: `button-frame--base ${pressable} bg-button-bg text-contrast [&>svg]:text-primary`,
+	colored: `button-frame--colored enabled:active:translate-y-[2px] bg-[--button-color] font-semibold text-[var(--color-accent-contrast)] [&>svg]:text-inherit`,
+	'colored-text': `button-frame--colored-text ${pressable} bg-button-bg text-[--button-color] [&>svg]:text-inherit`,
+	outlined: `button-frame--outlined ${pressable} bg-button-bg text-[var(--button-color,var(--color-contrast))] [&>svg]:text-[var(--button-color,var(--color-primary))]`,
+	quiet: 'button-frame--quiet enabled:active:scale-[0.97] bg-transparent [&>svg]:text-inherit',
 }
 
 const interactionClasses: Record<ButtonInteraction, string> = {
 	surface:
-		'[&:not(:disabled):not([aria-disabled=true]):hover]:bg-surface-4 [&:not(:disabled):not([aria-disabled=true]):focus-visible]:bg-surface-4',
+		'[&:not(:disabled):not([aria-disabled=true]):hover]:bg-button-bg [&:not(:disabled):not([aria-disabled=true]):focus-visible]:bg-button-bg',
 	filled:
 		'[&:not(:disabled):not([aria-disabled=true]):hover]:!bg-[--button-color] [&:not(:disabled):not([aria-disabled=true]):focus-visible]:!bg-[--button-color] [&:not(:disabled):not([aria-disabled=true]):hover]:!text-[var(--color-accent-contrast)] [&:not(:disabled):not([aria-disabled=true]):focus-visible]:!text-[var(--color-accent-contrast)]',
 	none: '[&:not(:disabled):not([aria-disabled=true]):hover]:!brightness-100 [&:not(:disabled):not([aria-disabled=true]):focus-visible]:!brightness-100',
@@ -98,7 +97,7 @@ const classes = computed(() => [
 	props.type === 'quiet' ? interactionClasses[props.interaction] : '',
 	sizeClasses[props.size],
 	props.iconOnly ? iconOnlySizeClasses[props.size] : '',
-	props.circular ? '!rounded-full' : '',
+	props.circular ? '!rounded' : '',
 ])
 const style = computed((): CSSProperties | undefined => {
 	if ((props.type === 'outlined' || props.type === 'quiet') && !props.color) return undefined
@@ -132,39 +131,33 @@ defineExpose({ element })
 </template>
 
 <style scoped>
+/* Neutral buttons sit on a faint edge; filled ones keep a clear raised edge for the main action. */
 .button-frame--base,
-.button-frame--colored-text {
-	box-shadow:
-		inset 0 0 0 1px var(--surface-5),
-		0 1px 1px rgba(0, 0, 0, 0.12);
+.button-frame--colored-text,
+.button-frame--outlined {
+	box-shadow: var(--shadow-key);
 }
 
 .button-frame--colored {
 	box-shadow:
-		0 0 0 1px color-mix(in srgb, var(--button-color) 30%, transparent),
-		0 2px 4px rgba(0, 0, 0, 0.04),
-		0 5px 8px rgba(0, 0, 0, 0.04),
-		0 10px 18px rgba(0, 0, 0, 0.03),
-		0 24px 48px rgba(0, 0, 0, 0.03);
+		0 2px 0 color-mix(in srgb, var(--button-color) 60%, #000),
+		0 2px 6px rgba(0, 0, 0, 0.14);
 }
 
-.button-frame--colored::before {
-	position: absolute;
-	inset: 0;
-	padding: 1px;
-	pointer-events: none;
-	content: '';
-	border-radius: inherit;
-	background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0));
-	-webkit-mask:
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	-webkit-mask-composite: xor;
-	mask-composite: exclude;
+:is(
+		.button-frame--base,
+		.button-frame--colored-text,
+		.button-frame--colored,
+		.button-frame--outlined
+	):not(:disabled):not([aria-disabled='true']):active {
+	box-shadow: var(--shadow-key-pressed);
 }
 
-.button-frame--outlined {
-	box-shadow: 0 0 0 1px var(--button-color, var(--surface-5));
+/* A faded accent reads as broken, so a disabled filled button turns into a flat grey one. */
+.button-frame--colored:is(:disabled, [aria-disabled='true']) {
+	background-color: var(--color-button-bg);
+	color: var(--color-secondary);
+	box-shadow: none;
 }
 
 .button-frame--quiet {

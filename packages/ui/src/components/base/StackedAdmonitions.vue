@@ -441,10 +441,10 @@ onBeforeUnmount(() => {
 })
 
 const placeholderClasses: Record<StackedAdmonitionType, string> = {
-	info: 'border-brand-blue bg-bg-blue',
-	warning: 'border-brand-orange bg-bg-orange',
-	critical: 'border-brand-red bg-bg-red',
-	success: 'border-brand bg-brand-highlight',
+	info: 'border-[color-mix(in_srgb,var(--color-blue)_40%,transparent)] bg-bg-blue',
+	warning: 'border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-bg-orange',
+	critical: 'border-[color-mix(in_srgb,var(--color-red)_40%,transparent)] bg-bg-red',
+	success: 'border-[color-mix(in_srgb,var(--color-green)_40%,transparent)] bg-bg-green',
 }
 
 const messages = defineMessages({

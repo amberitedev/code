@@ -32,9 +32,9 @@
 			<div
 				v-for="row in 3"
 				:key="row"
-				class="flex min-h-20 items-center gap-2 rounded-[20px] border border-solid border-surface-4 bg-bg-raised p-3"
+				class="flex min-h-20 items-center gap-2 rounded-xl border border-solid border-surface-4 bg-bg-raised p-3"
 			>
-				<GhostBlock class="size-12 shrink-0 !rounded-[14px]" />
+				<GhostBlock class="size-12 shrink-0 !rounded-lg" />
 				<div class="flex flex-col gap-2">
 					<GhostBlock class="h-4 w-40" />
 					<GhostBlock class="h-3.5 w-56" />

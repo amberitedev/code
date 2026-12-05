@@ -39,7 +39,7 @@ const highlighted = computed(() => props.selected ?? props.isEquipped)
 			class="relative block p-[3px] rounded-lg border-0 group-active:scale-95 transition-all"
 		>
 			<span
-				class="block magical-cape-transform rounded-[5px]"
+				class="block magical-cape-transform rounded"
 				:class="{
 					'highlighted-inner-shadow': highlighted,
 					'brightness-[0.3] contrast-[0.8]': faded,

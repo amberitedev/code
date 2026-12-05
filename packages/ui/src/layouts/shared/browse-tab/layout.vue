@@ -104,26 +104,19 @@ const messages = defineMessages({
 	},
 })
 
+// Outlined card actions (Install, Installed, Remove) are the same pressable buttons as everywhere
+// else; only a destructive one keeps its color, as text.
 function cardActionType(action: CardAction) {
 	if (action.type === 'transparent') return 'quiet'
-	if (action.type === 'outlined') return 'outlined'
+	if (action.type === 'outlined') return action.color === 'red' ? 'colored-text' : 'base'
 	return action.color && (action.color as string) !== 'standard' ? 'colored' : 'base'
 }
 
 function cardActionColor(action: CardAction) {
 	const type = cardActionType(action)
-	return type === 'colored' || type === 'quiet' ? action.color : undefined
-}
-
-function cardActionClass(action: CardAction) {
-	if (action.type !== 'outlined' || !action.color || (action.color as string) === 'standard')
-		return undefined
-
-	return {
-		brand: '!text-brand [&>svg]:!text-brand !shadow-[inset_0_0_0_1px_var(--color-brand)]',
-		red: '!text-red [&>svg]:!text-red !shadow-[inset_0_0_0_1px_var(--color-red)]',
-		green: '!text-green [&>svg]:!text-green !shadow-[inset_0_0_0_1px_var(--color-green)]',
-	}[action.color]
+	return type === 'colored' || type === 'colored-text' || type === 'quiet'
+		? action.color
+		: undefined
 }
 
 function getLoaderFieldValues(
@@ -369,7 +362,6 @@ function getProjectCardTags(result: Labrinth.Search.v3.ResultSearchProject, disp
 									v-tooltip="action.tooltip"
 									:type="cardActionType(action)"
 									:color="cardActionColor(action)"
-									:class="cardActionClass(action)"
 									:label="action.label || action.tooltip || action.key"
 									:disabled="action.disabled"
 									@click.stop="action.onClick"
@@ -381,7 +373,6 @@ function getProjectCardTags(result: Labrinth.Search.v3.ResultSearchProject, disp
 									v-tooltip="action.tooltip"
 									:type="cardActionType(action)"
 									:color="cardActionColor(action)"
-									:class="cardActionClass(action)"
 									:disabled="action.disabled"
 									@click.stop="action.onClick"
 								>
@@ -444,7 +435,6 @@ function getProjectCardTags(result: Labrinth.Search.v3.ResultSearchProject, disp
 									v-tooltip="action.tooltip"
 									:type="cardActionType(action)"
 									:color="cardActionColor(action)"
-									:class="cardActionClass(action)"
 									:label="action.label || action.tooltip || action.key"
 									:disabled="action.disabled"
 									@click.stop="action.onClick"
@@ -456,7 +446,6 @@ function getProjectCardTags(result: Labrinth.Search.v3.ResultSearchProject, disp
 									v-tooltip="action.tooltip"
 									:type="cardActionType(action)"
 									:color="cardActionColor(action)"
-									:class="cardActionClass(action)"
 									:disabled="action.disabled"
 									@click.stop="action.onClick"
 								>

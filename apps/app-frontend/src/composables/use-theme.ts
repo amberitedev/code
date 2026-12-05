@@ -1,8 +1,8 @@
 import { prepareThemeColorTransition } from '@modrinth/ui'
 import { computed, reactive, ref, watch } from 'vue'
 
-const THEME_OPTIONS = ['dark', 'light', 'oled', 'retro', 'system'] as const
-const DARK_THEMES = ['dark', 'oled', 'retro'] as const
+const THEME_OPTIONS = ['dark', 'cocoa', 'light', 'oled', 'retro', 'system'] as const
+const DARK_THEMES = ['dark', 'cocoa', 'oled', 'retro'] as const
 
 export type ColorTheme = (typeof THEME_OPTIONS)[number]
 export type DarkTheme = (typeof DARK_THEMES)[number]
@@ -32,7 +32,7 @@ function loadPreferredTheme(): ColorTheme {
 		}
 	}
 
-	return 'dark'
+	return 'cocoa'
 }
 
 function loadPreferredDarkTheme(): DarkTheme {
@@ -45,7 +45,7 @@ function loadPreferredDarkTheme(): DarkTheme {
 		// storage blocked or full
 	}
 
-	return 'dark'
+	return 'cocoa'
 }
 
 const preferred = ref<ColorTheme>(loadPreferredTheme())

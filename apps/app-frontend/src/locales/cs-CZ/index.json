@@ -1406,9 +1406,6 @@
   "app.news.title": {
     "message": "Novinky"
   },
-  "app.news.view-all": {
-    "message": "Zobrazit všechny novinky"
-  },
   "app.notification.warning": {
     "message": "Varování"
   },
@@ -3115,15 +3112,6 @@
   },
   "friends.heading.pending": {
     "message": "Čeká na vyřízení"
-  },
-  "friends.no-friends-match": {
-    "message": "Žádní přátelé neodpovídají ''{query}''"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Hledat přátele..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
   },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Přihlas se k Modrinth účtu</link>, abys mohl přidávat přátele a vidět, co hrají!"

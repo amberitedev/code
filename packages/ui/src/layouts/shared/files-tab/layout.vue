@@ -54,7 +54,7 @@
 				<div v-if="!isEditing">
 					<FileUploadDragAndDrop
 						ref="fileUploadRef"
-						class="@container relative flex flex-col overflow-clip rounded-[20px] border border-solid border-surface-4 shadow-sm"
+						class="@container relative flex flex-col overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm"
 						:disabled="isBusy"
 						@drop-error="handleDropError"
 						@files-dropped="handleDroppedFiles"
@@ -111,7 +111,7 @@
 						</div>
 						<div
 							v-else-if="items.length === 0 && !ctx.error.value"
-							class="flex h-full w-full items-center justify-center rounded-b-[20px] bg-surface-2 p-20"
+							class="flex h-full w-full items-center justify-center rounded-b-xl bg-surface-2 p-20"
 						>
 							<div class="flex flex-col items-center gap-4 text-center">
 								<FolderOpenIcon class="h-16 w-16 text-secondary" />
@@ -125,7 +125,7 @@
 						</div>
 						<FileManagerError
 							v-else-if="ctx.error.value"
-							class="rounded-b-[20px]"
+							class="rounded-b-xl"
 							:title="formatMessage(messages.errorTitle)"
 							:message="formatMessage(messages.errorMessage)"
 							@refetch="ctx.refresh"

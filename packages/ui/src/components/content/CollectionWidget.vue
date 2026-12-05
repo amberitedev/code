@@ -77,7 +77,7 @@ const messages = defineMessages({
 	>
 		<div class="flex flex-col gap-2 p-4">
 			<template v-if="isLoadingCollection">
-				<div class="size-[96px] rounded-[16px] bg-surface-4 animate-pulse"></div>
+				<div class="size-[96px] rounded-xl bg-surface-4 animate-pulse"></div>
 				<div class="w-52 h-8 rounded-full bg-surface-4 animate-pulse"></div>
 				<div class="w-28 h-5 rounded-full bg-surface-4 animate-pulse"></div>
 				<div class="w-44 h-5 rounded-full bg-surface-4 animate-pulse"></div>

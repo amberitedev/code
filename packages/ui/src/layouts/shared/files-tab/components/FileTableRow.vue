@@ -184,7 +184,7 @@ const containerClasses = computed(() => {
 				: props.index % 2 === 0
 					? 'bg-surface-2'
 					: 'bg-surface-1.5',
-		props.isLast ? 'rounded-b-[20px]' : '',
+		props.isLast ? 'rounded-b-xl' : '',
 		isEditableFile.value || props.type === 'directory' ? 'cursor-pointer hover:bg-surface-2.5' : '',
 		'transition-colors duration-100 focus:!outline-none',
 	]

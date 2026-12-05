@@ -59,7 +59,7 @@ export const ModpackExport: StoryObj = {
 					v-model:excluded-paths="excluded"
 					:items="items"
 				/>
-				<div class="mt-4 rounded-[20px] bg-surface-3 p-4 text-sm text-secondary">
+				<div class="mt-4 rounded-xl bg-surface-3 p-4 text-sm text-secondary">
 					<div class="font-semibold text-contrast">{{ selectedLabel }}</div>
 					<div class="mt-2 grid grid-cols-2 gap-4">
 						<div class="flex flex-col gap-1">

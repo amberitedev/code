@@ -1406,9 +1406,6 @@
   "app.news.title": {
     "message": "Nouveautés"
   },
-  "app.news.view-all": {
-    "message": "Voir toutes les nouveautés"
-  },
   "app.notification.warning": {
     "message": "Avertissement"
   },
@@ -3577,15 +3574,6 @@
   },
   "friends.heading.pending": {
     "message": "En attente"
-  },
-  "friends.no-friends-match": {
-    "message": "Aucuns amis ne correspondent à « {query} »"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Chercher des amis..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
   },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Créer un compte Modrinth</link> pour ajouter des amis et voir à quoi ils jouent !"

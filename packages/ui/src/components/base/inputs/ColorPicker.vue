@@ -25,7 +25,7 @@
 				:id="panelId"
 				ref="panelRef"
 				popover="manual"
-				class="fixed isolate z-[9999] m-0 w-56 rounded-[14px] border-0 bg-surface-3 p-3 text-primary shadow-lg ring-1 ring-surface-5"
+				class="fixed isolate z-[9999] m-0 w-56 rounded-lg border-0 bg-surface-3 p-3 text-primary shadow-lg ring-1 ring-surface-5"
 				:style="panelStyle"
 				role="dialog"
 				:aria-label="label"

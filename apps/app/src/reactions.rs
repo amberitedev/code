@@ -390,6 +390,7 @@ mod tests {
             instance_id: "instance".to_string(),
             uuid: uuid::Uuid::nil().to_string(),
             event,
+            crashed: false,
             message: String::new(),
         })
     }

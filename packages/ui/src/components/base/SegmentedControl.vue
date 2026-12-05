@@ -105,7 +105,7 @@ onUnmounted(() => resizeObserver?.disconnect())
 	>
 		<div
 			v-if="indicator"
-			class="indicator pointer-events-none absolute inset-y-px rounded-[10px]"
+			class="indicator pointer-events-none absolute inset-y-px rounded-md"
 			:class="{ 'indicator-transition': transitionsEnabled }"
 			:data-tone="indicatorTone"
 			:style="{ left: `${indicator.left}px`, right: `${indicator.right}px` }"
@@ -120,7 +120,7 @@ onUnmounted(() => resizeObserver?.disconnect())
 			role="radio"
 			:aria-checked="index === selectedIndex"
 			:interaction="index === selectedIndex ? 'none' : 'surface'"
-			class="relative z-[1] !rounded-[10px] !px-3 !font-medium disabled:!opacity-100"
+			class="relative z-[1] !rounded-md !px-3 !font-medium disabled:!opacity-100"
 			:class="[
 				index === selectedIndex && indicatorTone === 'brand' ? '!text-brand' : '!text-contrast',
 				{ 'flex-1': fullWidth },

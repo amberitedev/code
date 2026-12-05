@@ -95,7 +95,7 @@ defineExpose({
 		:class="$attrs.class"
 		:placement="menuPlacement"
 		:disabled="disabled"
-		panel-class="rounded-[14px] bg-surface-3 text-primary shadow-lg ring-1 ring-surface-5"
+		panel-class="rounded-lg bg-surface-3 text-primary shadow-lg ring-1 ring-surface-5"
 		@open="onOpen"
 		@close="onClose"
 	>

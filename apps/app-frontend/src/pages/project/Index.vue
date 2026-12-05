@@ -1211,7 +1211,7 @@ const copyProjectLink = (project) => navigator.clipboard.writeText(getProjectLin
 	a {
 		display: inline-flex;
 		align-items: center;
-		border-radius: 1rem;
+		border-radius: var(--radius-panel);
 		color: var(--color-text);
 
 		svg,

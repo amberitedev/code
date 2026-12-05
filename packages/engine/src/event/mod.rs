@@ -201,6 +201,8 @@ pub struct ProcessPayload {
     pub instance_id: String,
     pub uuid: String,
     pub event: ProcessPayloadType,
+    /// On `Finished`: the game exited with a failure without being stopped.
+    pub crashed: bool,
     pub message: String,
 }
 

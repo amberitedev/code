@@ -893,15 +893,6 @@
   "friends.heading.pending": {
     "message": "Na čekanju"
   },
-  "friends.no-friends-match": {
-    "message": "Nema prijatelja koji odgovaraju potragi ''{query}''"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Traži prijatelje..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Prijavi se na Modrinth račun</link> da bi dodao prijatelje i vidio šta igraju!"
   },

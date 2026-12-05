@@ -27,9 +27,9 @@ defineProps<{
 	>
 		<OnlineIndicatorIcon
 			:style="{
-				'--_color-inner': statusOnline ? 'var(--color-brand)' : 'var(--color-red)',
+				'--_color-inner': statusOnline ? 'var(--color-green)' : 'var(--color-red)',
 				'--_color-outer': statusOnline
-					? 'var(--color-brand-highlight)'
+					? 'var(--color-green-highlight)'
 					: 'var(--color-red-highlight)',
 			}"
 		/>

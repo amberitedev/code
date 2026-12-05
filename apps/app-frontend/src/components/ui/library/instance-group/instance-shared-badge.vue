@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { TagCategoryCloudIcon } from '@modrinth/assets'
+import { UsersIcon } from '@modrinth/assets'
 import { Avatar, IntlFormatted, Tooltip, useVIntl } from '@modrinth/ui'
 
 import type { SharedInstanceOwner } from '@/features/library/library-instance'
@@ -30,7 +30,7 @@ const { formatMessage } = useVIntl()
 					: formatMessage(libraryInstanceMessages.sharedBy, { name: owner.name })
 			"
 		>
-			<TagCategoryCloudIcon :class="compact ? 'size-2.5' : 'size-4'" class="[stroke-width:2.5]" />
+			<UsersIcon :class="compact ? 'size-2.5' : 'size-4'" class="[stroke-width:2.5]" />
 		</span>
 		<template #popper>
 			<span v-if="!isOwner && owner">

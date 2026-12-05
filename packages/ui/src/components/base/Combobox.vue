@@ -90,10 +90,7 @@
 					v-if="showIconInSelected && selectedOption?.icon"
 					class="h-5 w-5 shrink-0"
 				/>
-				<span
-					v-if="selectedOption"
-					class="min-w-0 truncate font-semibold leading-tight text-inherit"
-				>
+				<span v-if="selectedOption" class="min-w-0 truncate font-medium leading-tight text-inherit">
 					<slot name="selected" :label="selectedTriggerText">{{ selectedTriggerText }}</slot>
 				</span>
 				<span v-else class="min-w-0 truncate text-secondary opacity-70 font-medium leading-tight">
@@ -115,11 +112,8 @@
 				<div
 					v-if="shouldRenderDropdown"
 					ref="dropdownRef"
-					class="fixed z-[100005] flex flex-col overflow-hidden rounded-[14px] bg-surface-4 border border-solid border-surface-5"
-					:class="[
-						props.dropdownClass,
-						openDirection === 'up' ? 'shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]' : 'shadow-2xl',
-					]"
+					class="fixed z-[100005] flex flex-col overflow-hidden rounded-lg bg-surface-4 border border-solid border-[--color-divider-dark] shadow-[--shadow-floating]"
+					:class="props.dropdownClass"
 					:style="[dropdownStyle, { transformOrigin: dropdownTransformOrigin }]"
 					:role="listbox ? 'listbox' : 'menu'"
 					@pointerdown.stop
@@ -171,25 +165,36 @@
 														:is="item.icon"
 														v-if="item.icon"
 														class="h-5 w-5"
-														:class="item.value === modelValue ? 'text-brand' : 'text-primary'"
+														:class="item.value === modelValue ? 'text-contrast' : 'text-primary'"
 													/>
 													<div class="flex flex-col gap-1.5">
 														<span
-															class="font-semibold leading-tight"
-															:class="item.value === modelValue ? 'text-brand' : 'text-primary'"
+															class="leading-tight"
+															:class="
+																item.value === modelValue
+																	? 'font-semibold text-contrast'
+																	: 'font-medium text-primary'
+															"
 														>
 															{{ item.label }}
 														</span>
 														<span
 															v-if="item.subLabel"
 															class="text-sm"
-															:class="item.value === modelValue ? 'text-brand' : 'text-secondary'"
+															:class="
+																item.value === modelValue ? 'text-contrast' : 'text-secondary'
+															"
 														>
 															{{ item.subLabel }}
 														</span>
 													</div>
 												</div>
 												<slot name="option-suffix" :item="item"></slot>
+												<CheckIcon
+													v-if="listbox && item.value === modelValue"
+													aria-hidden="true"
+													class="size-4 shrink-0 text-[--color-selected-icon]"
+												/>
 											</div>
 										</slot>
 									</component>
@@ -212,7 +217,7 @@
 <script setup lang="ts" generic="T">
 import 'overlayscrollbars/overlayscrollbars.css'
 
-import { ChevronLeftIcon, SearchIcon } from '@modrinth/assets'
+import { CheckIcon, ChevronLeftIcon, SearchIcon } from '@modrinth/assets'
 import { onClickOutside } from '@vueuse/core'
 import { OverlayScrollbars, type PartialOptions } from 'overlayscrollbars'
 import {
@@ -337,6 +342,8 @@ const props = withDefaults(
 		searchSpellcheck?: boolean
 		searchInputAttrs?: Record<string, string | number | boolean | undefined>
 		searchInputVariant?: ComboboxSearchInputVariant
+		/** Highlight the first option whenever the options change, so Enter picks it. */
+		focusFirst?: boolean
 	}>(),
 	{
 		placeholder: 'Select an option',
@@ -513,7 +520,8 @@ function getOptionClasses(item: ComboboxOption<T> & { key: string }, _index: num
 		item.class,
 		{
 			'bg-surface-4 text-contrast hover:brightness-[115%] focus:brightness-[115%]': !isSelected,
-			'bg-brand-highlight text-brand hover:bg-brand-highlight focus:bg-brand-highlight': isSelected,
+			'bg-button-bgSelected text-button-textSelected hover:bg-button-bgSelected focus:bg-button-bgSelected':
+				isSelected,
 			'cursor-not-allowed opacity-50 pointer-events-none': item.disabled,
 		},
 	]
@@ -524,6 +532,12 @@ function setOptionRef(el: HTMLElement | null, index: number) {
 }
 
 function setInitialFocus() {
+	if (props.focusFirst) {
+		focusedIndex.value = filteredOptions.value.findIndex(
+			(opt) => isDropdownOption(opt) && !opt.disabled,
+		)
+		return
+	}
 	focusedIndex.value = props.listbox
 		? filteredOptions.value.findIndex(
 				(opt) => isDropdownOption(opt) && opt.value === props.modelValue,
@@ -1124,6 +1138,7 @@ onUnmounted(() => {
 
 watch(filteredOptions, () => {
 	if (isOpen.value) {
+		if (props.focusFirst) setInitialFocus()
 		updateDropdownPosition()
 		if (filteredOptions.value.length > 0) {
 			initializeOptionsOverlayScrollbars()
@@ -1173,6 +1188,8 @@ watch(
 		}
 	},
 )
+
+defineExpose({ focus: () => searchTriggerRef.value?.focus() })
 </script>
 
 <style scoped>

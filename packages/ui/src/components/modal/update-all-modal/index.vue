@@ -261,7 +261,7 @@ defineExpose({ show, hide })
 		:header="formatMessage(messages.header)"
 		width="1200px"
 		max-width="1200px"
-		class="update-all-modal @container !rounded-[20px] !bg-surface-3"
+		class="update-all-modal @container !rounded-xl !bg-surface-3"
 		no-padding
 		:disable-close="actionLoading"
 		:initial-focus="initialFocus"

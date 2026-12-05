@@ -97,6 +97,15 @@ const scripts = matching(/\.(?:[cm]?[jt]s|vue)$/)
 if (scripts.length > 0) {
 	steps.push({ name: 'lint', command: 'vp', args: ['lint', '--deny-warnings'], files: scripts })
 }
+const appViews = matching(/^apps\/app-frontend\/src\/.*\.vue$/)
+if (appViews.length > 0) {
+	steps.push({
+		name: 'custom ui',
+		command: 'node',
+		args: ['scripts/check-custom-ui.ts', base],
+		files: appViews,
+	})
+}
 // Any code or manifest change can leave a file, export or dependency unused, so knip reads it all.
 if (
 	touched.some((file) => /\.(?:[cm]?[jt]s|vue)$|(?:^|\/)package\.json$|^knip\.jsonc$/.test(file))

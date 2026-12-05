@@ -598,7 +598,7 @@ export type UserUpdate = { username?: string, bio?: string | null, allow_friend_
 
 export type AllProjects = { projects: Array<Never>, organizations: Record<string, never>, };
 
-export type Theme = "light" | "dark" | "oled" | "retro";
+export type Theme = "light" | "dark" | "oled" | "cocoa" | "retro";
 
 export type LayoutOption = "grid" | "rows";
 

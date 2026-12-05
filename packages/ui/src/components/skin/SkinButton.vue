@@ -96,8 +96,8 @@ watch(
 			v-if="selected"
 			class="pointer-events-none absolute right-3 top-3 z-20 flex size-6 items-center justify-center rounded-full"
 		>
-			<span class="absolute inset-0 rounded-full bg-contrast"></span>
-			<CheckIcon class="relative size-4 invert [stroke-width:3]" />
+			<span class="absolute inset-0 rounded-full bg-brand"></span>
+			<CheckIcon class="relative size-4 text-brand-inverted [stroke-width:3]" />
 		</span>
 
 		<div
@@ -179,7 +179,7 @@ watch(
 .skin-button {
 	aspect-ratio: 31 / 40;
 	border-color: var(--surface-4);
-	border-radius: 20px;
+	border-radius: var(--radius-panel);
 	background: var(--surface-3);
 	isolation: isolate;
 	box-shadow:
@@ -197,7 +197,7 @@ watch(
 }
 
 .skin-button:has(:focus-visible) {
-	outline: 2px solid var(--color-brand);
+	outline: 2px solid var(--color-contrast);
 	outline-offset: 2px;
 }
 

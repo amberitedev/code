@@ -9,6 +9,7 @@ import {
 import { computed } from 'vue'
 
 import { useLibrary } from '@/components/ui/library/use-library'
+import { useAppSettings } from '@/composables/use-app-settings'
 import {
 	isSharedLibraryInstance,
 	isUninstalledSharedInstance,
@@ -16,6 +17,7 @@ import {
 
 const { filters, libraryInstances } = useLibrary()
 const { formatMessage } = useVIntl()
+const { featureFlags } = useAppSettings()
 
 const messages = defineMessages({
 	instanceType: { id: 'app.library.filter.instance-type', defaultMessage: 'Instance type' },
@@ -123,5 +125,6 @@ const filterCategories = computed<DropdownFilterBarCategory[]>(() => [
 		:clear-label="formatMessage(messages.clearFilters)"
 		apply-immediately
 		checkbox-position="right"
+		:connected-submenus="featureFlags.connected_submenus"
 	/>
 </template>

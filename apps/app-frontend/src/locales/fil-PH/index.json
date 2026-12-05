@@ -524,15 +524,6 @@
   "friends.heading.pending": {
     "message": "Nakabinbin"
   },
-  "friends.no-friends-match": {
-    "message": "Walang kaibigang tumugma sa \"{query}\""
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Hanapin ang mga kaibigan..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
   "friends.sign-in-to-add-friends": {
     "message": "<link>Mag-sign in sa Modrinth account</link> upang maidagdag ang mga kaibigan at malaman ang kanilang nilalaro!"
   },

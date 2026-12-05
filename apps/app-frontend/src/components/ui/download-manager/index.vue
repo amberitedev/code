@@ -2,6 +2,7 @@
 import { FloatingMenu } from '@modrinth/ui'
 import { computed, nextTick, onScopeDispose, ref, useId, useTemplateRef, watch } from 'vue'
 
+import { useDownloadAnnouncement } from './download-announcement'
 import DownloadManagerBar from './download-manager-bar.vue'
 import DownloadManagerPanel from './download-manager-panel.vue'
 import { useDownloadBarState } from './use-download-bar-state'
@@ -20,12 +21,9 @@ const {
 	clearCompleted,
 	copyDetails,
 } = useDownloadManager()
-const { selectedJob, completing } = useDownloadBarState({
-	activeJobs,
-	attentionJobs,
-	completedJobs,
-	initialized,
-})
+const jobLists = { activeJobs, attentionJobs, completedJobs, initialized }
+const { selectedJob } = useDownloadBarState(jobLists)
+const announcement = useDownloadAnnouncement(jobLists)
 const shown = ref(false)
 const animationsEnabled = ref(false)
 const menu = useTemplateRef('menu')
@@ -38,13 +36,11 @@ const progress = computed(() =>
 			activeJobs.value.length
 		: 0,
 )
-const visible = computed(
-	() =>
-		shown.value ||
-		!!selectedJob.value ||
-		activeJobs.value.length ||
-		attentionJobs.value.length ||
-		completedJobs.value.length,
+const held = computed(
+	() => !activeJobs.value.some((job) => job.status === 'running' && !job.paused && !job.canceling),
+)
+const empty = computed(
+	() => !activeJobs.value.length && !attentionJobs.value.length && !completedJobs.value.length,
 )
 let animationFrame = 0
 
@@ -60,6 +56,9 @@ watch(
 	},
 	{ flush: 'post' },
 )
+watch(empty, (isEmpty) => {
+	if (isEmpty) menu.value?.hide()
+})
 onScopeDispose(() => cancelAnimationFrame(animationFrame))
 
 function onOpen() {
@@ -75,11 +74,9 @@ function close() {
 
 <template>
 	<FloatingMenu
-		v-if="visible"
+		v-if="!empty"
 		ref="menu"
 		bare
-		:arrow="false"
-		:distance="4"
 		placement="bottom-end"
 		panel-class="download-manager-popper"
 		@open="onOpen"
@@ -88,11 +85,12 @@ function close() {
 		<DownloadManagerBar
 			ref="bar"
 			:selected-job="selectedJob"
+			:announcement="announcement"
 			:active-count="activeJobs.length"
 			:progress="progress"
+			:held="held"
 			:has-attention="attentionJobs.length > 0"
 			:rate="rate"
-			:completing="completing"
 			:animated="animationsEnabled"
 			:expanded="shown"
 			:panel-id="panelId"
@@ -120,12 +118,12 @@ function close() {
 </template>
 
 <style>
-.download-manager-popper {
+.download-manager-popper,
+.download-manager-popper [role='dialog'] {
 	border-radius: 1rem;
-	box-shadow:
-		0 2px 4px rgba(0, 0, 0, 0.04),
-		0 5px 8px rgba(0, 0, 0, 0.04),
-		0 10px 18px rgba(0, 0, 0, 0.03),
-		0 24px 48px rgba(0, 0, 0, 0.03);
+}
+
+.download-manager-popper {
+	box-shadow: var(--shadow-floating);
 }
 </style>

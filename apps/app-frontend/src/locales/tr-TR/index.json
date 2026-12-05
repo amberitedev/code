@@ -1409,9 +1409,6 @@
   "app.news.title": {
     "message": "Haberler"
   },
-  "app.news.view-all": {
-    "message": "Tüm haberleri göster"
-  },
   "app.notification.warning": {
     "message": "Uyarı"
   },
@@ -3148,15 +3145,6 @@
   },
   "friends.heading.pending": {
     "message": "Bekleniyor"
-  },
-  "friends.no-friends-match": {
-    "message": "''{query}'' ile eşleşen arkadaş yok"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Arkadaşları ara..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
   },
   "friends.sign-in-to-add-friends": {
     "message": "Arkadaş eklemek ve ne oynadıklarını görmek için bir <link>Modrinth hesabına giriş yap</link>!"

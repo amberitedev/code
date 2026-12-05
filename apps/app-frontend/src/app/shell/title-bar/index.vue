@@ -30,18 +30,18 @@ const messages = defineMessages({
 <template>
 	<div
 		data-tauri-drag-region
-		class="app-title-bar relative z-[2] flex bg-bg-raised pl-1 [grid-area:status] [.mac-traffic-lights_&]:pl-20"
+		class="app-title-bar relative z-[2] flex bg-bg-chrome pl-1 [grid-area:status] [.mac-traffic-lights_&]:pl-20"
 	>
 		<div data-tauri-drag-region class="flex min-w-0 flex-1 items-center overflow-hidden p-2">
 			<span
 				class="pointer-events-none shrink-0 px-1 text-2xl font-extrabold leading-7 tracking-tight text-contrast"
 				>amberite</span
 			>
-			<div data-tauri-drag-region class="ml-2 flex shrink-0 items-center gap-2">
+			<div data-tauri-drag-region class="ml-2 flex shrink-0 items-center gap-0.5">
 				<IconButton
-					type="outlined"
+					type="quiet"
 					:label="formatMessage(messages.goBack)"
-					class="!h-7 !min-w-7 !w-7 !border !border-surface-4 !p-0 !opacity-100"
+					class="!h-7 !min-w-7 !w-7 !p-0 !opacity-100"
 					:disabled="!canNavigateBack"
 					@click="router.back()"
 				>
@@ -51,9 +51,9 @@ const messages = defineMessages({
 					/>
 				</IconButton>
 				<IconButton
-					type="outlined"
+					type="quiet"
 					:label="formatMessage(messages.goForward)"
-					class="!h-7 !min-w-7 !w-7 !border !border-surface-4 !p-0 !opacity-100"
+					class="!h-7 !min-w-7 !w-7 !p-0 !opacity-100"
 					:disabled="!canNavigateForward"
 					@click="router.forward()"
 				>
