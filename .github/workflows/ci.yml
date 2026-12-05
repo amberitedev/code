@@ -119,6 +119,9 @@ jobs:
     env:
       # With the target folder restored, only crates whose sources changed recompile, and incrementally.
       CARGO_INCREMENTAL: 1
+      # Clippy lints each workspace crate as it compiles for the tests, so nothing compiles twice.
+      # setup-rust-toolchain's RUSTFLAGS turns its warnings into errors.
+      RUSTC_WORKSPACE_WRAPPER: clippy-driver
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -161,7 +164,6 @@ jobs:
             ~/.cargo/git
           key: rust-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
           restore-keys: rust-${{ hashFiles('rust-toolchain.toml') }}-
-      - run: which -a node; node --version; ls /opt/hostedtoolcache/node
       - run: node scripts/ci-restore-mtimes.ts target/ci-mtimes.json
       - name: Wait for the toolchain and Tauri dependencies
         run: |
@@ -183,9 +185,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: node scripts/check-rust-tests.ts
       - run: cargo shear
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # No doc tests: rustdoc rebuilds them every run, and their one example is a README's.
-      - run: cargo test --workspace --exclude toasty --lib --bins --tests --locked --no-fail-fast --features amberite-app/export-ts
+      - run: cargo test --workspace --exclude toasty --all-targets --locked --no-fail-fast --features amberite-app/export-ts
       - run: sh -n apps/core/scripts/install.sh
       # Built with the App, Copal gets the App's `os-sandbox`. Alone it gets what a release does.
       - run: cargo check -p copal --locked
