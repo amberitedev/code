@@ -477,6 +477,27 @@ pub(super) async fn get_shared_instance_invite_info(
     invite_id: &str,
     state: &Engine,
 ) -> crate::Result<Invite> {
+    invite_preview(invite_id, state).await?.map_err(backend_error)
+}
+
+/// An invite's preview, or `None` when no usable invite has this ID.
+pub(super) async fn find_shared_instance_invite_info(
+    invite_id: &str,
+    state: &Engine,
+) -> crate::Result<Option<Invite>> {
+    match invite_preview(invite_id, state).await? {
+        Ok(invite) => Ok(Some(invite)),
+        Err(error) if Unavailable::of(&error) == Some(Unavailable::Deleted) => {
+            Ok(None)
+        }
+        Err(error) => Err(backend_error(error)),
+    }
+}
+
+async fn invite_preview(
+    invite_id: &str,
+    state: &Engine,
+) -> crate::Result<Result<Invite, CallError>> {
     let base_url = state
         .sessions
         .accounts
@@ -496,9 +517,7 @@ pub(super) async fn get_shared_instance_invite_info(
     let query = InvitePreviewQuery {
         version: Some(true),
     };
-    send::<GetInvite>(state, &backend, &id, &query, Empty)
-        .await?
-        .map_err(backend_error)
+    send::<GetInvite>(state, &backend, &id, &query, Empty).await
 }
 
 pub(super) async fn decline_pending_remote_invite(

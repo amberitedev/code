@@ -342,7 +342,7 @@ pub async fn get_install_job_support_details(
     job(&engine, &*access, &caller, id).await?;
     install::job_support_details(id, &engine)
         .await
-        .map(Json)
+        .map(|support| Json(support.details))
         .map_err(api_error)
 }
 

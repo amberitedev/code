@@ -240,6 +240,7 @@ CREATE TABLE install_jobs (
 	finished INTEGER NULL,
 
 	dismissed INTEGER NOT NULL DEFAULT 0,
+	support_paste_url TEXT NULL,
 	FOREIGN KEY (instance_id) REFERENCES instances(id) ON DELETE SET NULL
 );
 

@@ -13,10 +13,11 @@ use tokio::{
 use crate::{
     Engine, ErrorKind,
     sandbox::Folder,
-    state::SavedMinecraftAccount,
     util::io::{self, IOError},
 };
 use contracts::Side;
+
+pub use crate::util::redactions::CensoredString;
 
 #[derive(Serialize, Debug)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
@@ -41,47 +42,6 @@ pub struct LatestLogCursor {
     pub cursor: u64,
     pub output: CensoredString,
     pub new_file: bool,
-}
-
-#[derive(Serialize, Debug)] // Not deserialize
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[serde(transparent)]
-pub struct CensoredString(String);
-impl CensoredString {
-    pub(crate) fn censor(
-        mut s: String,
-        credentials_list: &[SavedMinecraftAccount],
-    ) -> Self {
-        let Ok(username) = whoami::username_os() else {
-            return Self(
-                "[Log withheld: unable to determine computer username]".into(),
-            );
-        };
-        let username = username.to_string_lossy();
-        if username.is_empty() {
-            return Self(
-                "[Log withheld: unable to determine computer username]".into(),
-            );
-        }
-        s = s
-            .replace(&format!("/{username}/"), "/{COMPUTER_USERNAME}/")
-            .replace(&format!("\\{username}\\"), "\\{COMPUTER_USERNAME}\\");
-        for credentials in credentials_list {
-            s = s
-                .replace(&credentials.access_token, "{MINECRAFT_ACCESS_TOKEN}")
-                .replace(&credentials.name, "{MINECRAFT_USERNAME}")
-                .replace(
-                    &credentials.id.as_simple().to_string(),
-                    "{MINECRAFT_UUID}",
-                )
-                .replace(
-                    &credentials.id.as_hyphenated().to_string(),
-                    "{MINECRAFT_UUID}",
-                );
-        }
-
-        Self(s)
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -639,7 +599,7 @@ pub async fn get_generic_live_log_cursor(
         return Ok(LatestLogCursor {
             cursor: 0,
             new_file: false,
-            output: CensoredString("".to_string()),
+            output: CensoredString::default(),
         });
     }
 

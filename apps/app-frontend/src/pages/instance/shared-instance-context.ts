@@ -154,6 +154,15 @@ export function createSharedInstanceContext(
 		{ flush: 'sync' },
 	)
 
+	watch(
+		() => instance.value?.quarantined,
+		(quarantined) => {
+			if (!quarantined && forcedUnavailableReason.value === 'quarantined') {
+				forcedUnavailableReason.value = null
+			}
+		},
+	)
+
 	const unavailableReason = computed(() => forcedUnavailableReason.value)
 	const missing = computed(() => ownerProblem.value === 'missing')
 	/** The single state every sharing surface shows. `unavailableReason` is its member-side part. */
@@ -294,7 +303,11 @@ export function createSharedInstanceContext(
 		const reason = getSharedInstanceUnavailableReason(error)
 		if (reason) {
 			setUnavailable(reason)
-			notifySharedInstanceAvailability(availability.value ?? reason, unavailableManager.value)
+			notifySharedInstanceAvailability(
+				availability.value ?? reason,
+				unavailableManager.value,
+				instance.value?.shared_instance?.role ?? lastRole,
+			)
 			return
 		}
 

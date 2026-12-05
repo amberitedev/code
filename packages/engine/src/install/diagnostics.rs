@@ -6,10 +6,9 @@ use super::model::{
 use super::store;
 use crate::state::{DirectoryInfo, Engine};
 use crate::util::io::format_bytes;
-use regex::{Captures, Regex};
+use crate::util::redactions::censor_support_text;
 use std::fmt::Write as _;
 use std::io::{Read, Seek, SeekFrom};
-use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -610,85 +609,4 @@ fn read_file_tail(path: &Path, max_bytes: u64) -> crate::Result<String> {
     }
 
     Ok(output)
-}
-
-pub(crate) async fn censor_support_text(
-    mut text: String,
-    state: &Engine,
-) -> crate::Result<String> {
-    for session in state.hooks().secrets(state).await?.modrinth_sessions {
-        replace_nonempty(&mut text, &session, "{MODRINTH_ACCESS_TOKEN}");
-    }
-
-    text = censor_tokens(text);
-    text = censor_ip_addresses(text);
-
-    Ok(text)
-}
-
-fn censor_tokens(text: String) -> String {
-    let text = Regex::new(r"(--accessToken\s+)\S+")
-        .expect("valid access token regex")
-        .replace_all(&text, "${1}{MINECRAFT_TOKEN}")
-        .into_owned();
-
-    Regex::new(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
-        .expect("valid JWT regex")
-        .replace_all(&text, "{TOKEN}")
-        .into_owned()
-}
-
-fn replace_nonempty(text: &mut String, value: &str, replacement: &str) {
-    if !value.is_empty() {
-        *text = text.replace(value, replacement);
-    }
-}
-
-fn censor_ip_addresses(text: String) -> String {
-    let text = Regex::new(
-        r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b",
-    )
-    .expect("valid IPv4 regex")
-    .replace_all(&text, |captures: &Captures<'_>| {
-        let value = &captures[0];
-        match value.parse::<Ipv4Addr>() {
-            Ok(_) => "...".to_string(),
-            _ => value.to_string(),
-        }
-    })
-    .into_owned();
-
-    Regex::new(r"(?i)\b[0-9a-f:.%]{3,}\b")
-        .expect("valid IPv6 candidate regex")
-        .replace_all(&text, |captures: &Captures<'_>| {
-            let value = &captures[0];
-            if value.matches(':').count() < 2 {
-                return value.to_string();
-            }
-
-            let candidate = value.split('%').next().unwrap_or(value);
-            match candidate.parse::<Ipv6Addr>() {
-                Ok(_) => ":::::::".to_string(),
-                _ => value.to_string(),
-            }
-        })
-        .into_owned()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn censor_tokens_removes_access_tokens_and_jwts() {
-        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJl";
-        let text = format!(
-            "--username Steve --accessToken opaque-token --version 1.21\nauth {jwt} done"
-        );
-
-        assert_eq!(
-            censor_tokens(text),
-            "--username Steve --accessToken {MINECRAFT_TOKEN} --version 1.21\nauth {TOKEN} done"
-        );
-    }
 }

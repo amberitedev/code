@@ -17,9 +17,6 @@
   "app.action-bar.install.copied-details": {
     "message": "Đã sao chép"
   },
-  "app.action-bar.install.copy-details": {
-    "message": "Sao chép chi tiết"
-  },
   "app.action-bar.install.dismiss": {
     "message": "Bỏ qua"
   },
@@ -611,6 +608,9 @@
   "app.instance.admonitions.shared-instance.changes-header": {
     "message": "Các thay đổi của bạn chưa được chia sẻ"
   },
+  "app.instance.admonitions.shared-instance.owner-update-header": {
+    "message": "Có cập nhật khả dụng"
+  },
   "app.instance.admonitions.shared-instance.publish-button": {
     "message": "Gửi bản cập nhật"
   },
@@ -947,26 +947,17 @@
   "app.java-detection.title": {
     "message": "Chọn bản cài đặt Java"
   },
-  "app.java-selector.already-installed": {
-    "message": "Đã được cài đặt"
-  },
   "app.java-selector.browse": {
     "message": "Duyệt"
   },
   "app.java-selector.detect": {
     "message": "Dò tìm"
   },
-  "app.java-selector.install-recommended": {
-    "message": "Cài bản được đề xuất"
-  },
   "app.java-selector.installing": {
     "message": "Đang cài đặt..."
   },
   "app.java-selector.path.placeholder": {
     "message": "/đường/dẫn/đến/java"
-  },
-  "app.java-selector.test-installation": {
-    "message": "Kiểm tra bản cài đặt Java"
   },
   "app.library.actions.label": {
     "message": "Thao tác thư viện"
@@ -1342,9 +1333,6 @@
   },
   "app.modal.update-to-play.update-required": {
     "message": "Yêu cầu cập nhật"
-  },
-  "app.modal.update-to-play.update-required-description": {
-    "message": "Cần cập nhật để chơi {name}. Vui lòng cập nhật lên phiên bản mới nhất để khởi chạy trò chơi."
   },
   "app.nav.add-account": {
     "message": "Thêm tài khoản"
@@ -2729,17 +2717,8 @@
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord Rich Presence"
   },
-  "app.settings.privacy.telemetry.description": {
-    "message": "Modrinth thu thập dữ liệu phân tích và sử dụng đã được ẩn danh để cải thiện và cá nhân hóa trải nghiệm người dùng. Khi tắt tùy chọn này, bạn sẽ từ chối tham gia và dữ liệu của bạn sẽ không còn được thu thập."
-  },
   "app.settings.privacy.telemetry.title": {
     "message": "Dữ liệu đo từ xa"
-  },
-  "app.settings.resource-management.always-show-copy-details.description": {
-    "message": "Hiển thị thao tác Sao chép chi tiết khi một lượt cài đặt đang chờ hoặc đang chạy. Thao tác này luôn có sẵn với các lượt cài đặt thất bại hoặc bị gián đoạn."
-  },
-  "app.settings.resource-management.always-show-copy-details.title": {
-    "message": "Luôn hiển thị sao chép chi tiết"
   },
   "app.settings.resource-management.app-cache.confirm.description": {
     "message": "Ứng dụng có thể tải chậm hơn cho tới khi bộ nhớ đệm được tạo lại."
@@ -2758,15 +2737,6 @@
   },
   "app.settings.resource-management.app-database-backups.title": {
     "message": "Bản sao lưu cơ sở dữ liệu ứng dụng"
-  },
-  "app.settings.resource-management.app-directory.browse": {
-    "message": "Chọn thư mục ứng dụng"
-  },
-  "app.settings.resource-management.app-directory.description": {
-    "message": "Nơi Ứng dụng Modrinth lưu các bản cài đặt và tệp khác. Thay đổi có hiệu lực sau khi khởi động lại ứng dụng."
-  },
-  "app.settings.resource-management.app-directory.select": {
-    "message": "Chọn thư mục ứng dụng mới"
   },
   "app.settings.resource-management.app-directory.title": {
     "message": "Thư mục ứng dụng"
@@ -2960,9 +2930,6 @@
   "app.settings.synced-options.game-settings.retry": {
     "message": "Thử lại"
   },
-  "app.settings.synced-options.game-settings.save": {
-    "message": "Lưu cài đặt"
-  },
   "app.settings.synced-options.game-settings.search": {
     "message": "Tìm cài đặt..."
   },
@@ -2980,9 +2947,6 @@
   },
   "app.settings.synced-options.game-settings.title": {
     "message": "Cài đặt trò chơi"
-  },
-  "app.settings.synced-options.game-settings.unsaved-changes": {
-    "message": "Bạn có thay đổi chưa được lưu."
   },
   "app.settings.synced-options.game-settings.unsync-setting": {
     "message": "Ngừng đồng bộ {setting} giữa các bản cài đặt"
@@ -3770,9 +3734,6 @@
   "instance.settings.tabs.hooks.pre-launch.enter": {
     "message": "Nhập lệnh trước khi khởi chạy..."
   },
-  "instance.settings.tabs.hooks.title": {
-    "message": "Hook khởi chạy trò chơi tùy chỉnh"
-  },
   "instance.settings.tabs.hooks.variables.description": {
     "message": "Hook chạy trong thư mục làm việc của bản cài đặt với các biến sau:"
   },
@@ -3818,20 +3779,8 @@
   "instance.settings.tabs.java.enter-java-arguments": {
     "message": "Nhập đối số Java..."
   },
-  "instance.settings.tabs.java.environment-variables": {
-    "message": "Biến môi trường tùy chỉnh"
-  },
   "instance.settings.tabs.java.hooks": {
     "message": "Hook"
-  },
-  "instance.settings.tabs.java.java-arguments": {
-    "message": "Đối số Java tùy chỉnh"
-  },
-  "instance.settings.tabs.java.java-installation": {
-    "message": "Bản cài đặt Java tùy chỉnh"
-  },
-  "instance.settings.tabs.java.java-memory": {
-    "message": "Phân bổ bộ nhớ tùy chỉnh"
   },
   "instance.settings.tabs.java.java-path-placeholder": {
     "message": "/đường/dẫn/đến/java"
@@ -3890,14 +3839,8 @@
   "instance.settings.tabs.synced-options.multiplayer-servers.override-description": {
     "message": "Giữ danh sách máy chủ nhiều người chơi của bản cài đặt này tách biệt khỏi danh sách đã đồng bộ."
   },
-  "instance.settings.tabs.synced-options.open-app-settings": {
-    "message": "Quản lý cài đặt đồng bộ"
-  },
   "instance.settings.tabs.synced-options.shared-settings.description": {
     "message": "Bật ghi đè để giữ một cài đặt đã đồng bộ riêng cho bản cài đặt này."
-  },
-  "instance.settings.tabs.window": {
-    "message": "Cài đặt cửa sổ tùy chỉnh"
   },
   "instance.settings.tabs.window.fullscreen": {
     "message": "Toàn màn hình"

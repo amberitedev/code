@@ -80,3 +80,12 @@ export async function set(settings: AppSettings) {
 export async function cancel_directory_change(): Promise<void> {
 	return await apiClient.local.call(settingsRoutes.cancelDirectoryChange)
 }
+
+export async function getDefaultAppDirectory() {
+	return await apiClient.local.call(settingsRoutes.getDefaultAppDirectory)
+}
+
+/** Why sandboxing cannot run on this system, or `null` when it can. */
+export async function getSandboxUnavailableReason() {
+	return await apiClient.local.call(settingsRoutes.getSandboxUnavailableReason)
+}

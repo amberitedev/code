@@ -90,6 +90,7 @@ pub async fn launch(
             memory: settings.memory,
             game_resolution: settings.game_resolution,
             hooks: settings.hooks,
+            sandbox: settings.sandbox,
         },
         quick_play,
     };

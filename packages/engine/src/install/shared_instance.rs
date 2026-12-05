@@ -18,8 +18,9 @@ use crate::api::instance::{
 use crate::api::pack::install_from::CreatePackLocation;
 use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::{
-    CachedEntry, ContentSetSyncStatus, ContentSourceKind, Engine, InstanceLink,
-    ProjectType, SharedInstanceAttachmentInput, SharedInstanceRole,
+    CacheBehaviour, CachedEntry, ContentSetSyncStatus, ContentSourceKind,
+    Engine, InstanceLink, ProjectType, SharedInstanceAttachmentInput,
+    SharedInstanceRole,
 };
 use crate::util::fetch::{DownloadReason, REQWEST_CLIENT};
 use anyhow::{Context, bail};
@@ -233,10 +234,17 @@ impl SharedInstanceApplyPlan {
                 ..Default::default()
             });
         }
+        // Versions that are still requested but whose metadata is
+        // unavailable are missing from `desired`; keep them installed.
+        let mut current_projects = current.projects;
+        current_projects.retain(|version_id, _| {
+            desired.projects.contains_key(version_id)
+                || !data.modrinth_ids.contains(version_id)
+        });
         // Which versions and files go, change and come is sharing-client's, as on a Core.
         Ok(Self {
             changes: content_changes(
-                current.projects,
+                current_projects,
                 current.external_files,
                 desired.projects,
                 desired.external_files,
@@ -797,10 +805,9 @@ async fn desired_shared_instance_content(
     let mut content = DesiredSharedInstanceContent::default();
 
     for version_id in &data.modrinth_ids {
-        let version =
-            versions_by_id.get(version_id).ok_or(ErrorKind::InputError(
-                format!("shared instance version {version_id} was not found"),
-            ))?;
+        let Some(version) = versions_by_id.get(version_id) else {
+            continue;
+        };
         content.projects.insert(
             version.id.clone(),
             ContentProject {
@@ -847,9 +854,11 @@ async fn shared_instance_versions_by_id(
     let mut ids = version_ids.iter().map(String::as_str).collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
+    // Fetch failures must fail the job rather than being silently treated as
+    // unavailable versions; successful responses may still omit versions.
     let versions = CachedEntry::get_version_many(
         &ids,
-        None,
+        Some(CacheBehaviour::StaleWhileRevalidate),
         &state.pool,
         &state.api_semaphore,
         &state.sessions,
@@ -862,9 +871,10 @@ async fn shared_instance_versions_by_id(
 
     for id in ids {
         if !versions_by_id.contains_key(id) {
-            bail!(ErrorKind::InputError(format!(
-                "shared instance version {id} was not found"
-            )));
+            tracing::warn!(
+                version_id = id,
+                "Skipping shared instance version that is unavailable to this user"
+            );
         }
     }
 
@@ -1218,18 +1228,15 @@ async fn install_shared_instance_downloads(
     let versions = shared_instance_versions_by_id(&version_ids, state).await?;
     let mut mods = mods
         .into_iter()
-        .map(|install| {
-            let size = versions
-                .get(install.version_id)
-                .and_then(|version| {
-                    version
-                        .files
-                        .iter()
-                        .find(|file| file.primary)
-                        .or_else(|| version.files.first())
-                })
+        .filter_map(|install| {
+            let version = versions.get(install.version_id)?;
+            let size = version
+                .files
+                .iter()
+                .find(|file| file.primary)
+                .or_else(|| version.files.first())
                 .map_or(0, |file| u64::from(file.size));
-            (install, size)
+            Some((install, size))
         })
         .collect::<Vec<_>>();
     mods.sort_by_key(|(_, size)| Reverse(*size));

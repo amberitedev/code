@@ -26,7 +26,6 @@ import { useAppEvent } from '@/composables/use-app-event'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { handleSevereError } from '@/composables/use-error.js'
 import { serverStatusQueryOptions } from '@/features/servers/queries'
-import { trackEvent } from '@/helpers/analytics'
 import { kill, run } from '@/helpers/instance'
 import { traceStartupStep } from '@/helpers/startup-debug'
 import { get_game_versions } from '@/helpers/tags'
@@ -392,40 +391,22 @@ watch(recentWorldsQuery.error, (error) => {
 })
 
 async function joinWorld(world: WorldWithInstance, instance?: GameInstance) {
-	if (instance?.quarantined) return
+	if (instance?.launch_blocked) return
 	console.log(`Joining world ${getWorldIdentifier(world)}`)
 	if (world.type === 'server') {
 		await start_join_server(world.instance_id, world.address).catch(handleError)
-		if (instance) {
-			trackEvent('InstanceStart', {
-				loader: instance.loader,
-				game_version: instance.game_version,
-				source: 'WorldItem',
-			})
-		}
 	} else if (world.type === 'singleplayer') {
 		await start_join_singleplayer_world(world.instance_id, world.path).catch(handleError)
 	}
 }
 
 async function playInstance(instance: GameInstance) {
-	if (instance.quarantined) return
-	await run(instance.id)
-		.catch((err) => handleSevereError(err, { instanceId: instance.id }))
-		.finally(() => {
-			trackEvent('InstanceStart', {
-				loader: instance.loader,
-				game_version: instance.game_version,
-				source: 'WorldItem',
-			})
-		})
+	if (instance.launch_blocked) return
+	await run(instance.id).catch((err) => handleSevereError(err, { instanceId: instance.id }))
 }
 
 async function stopInstance(path: string) {
 	await kill(path).catch(handleError)
-	trackEvent('InstanceStop', {
-		source: 'RecentWorldsList',
-	})
 }
 
 const currentInstance = ref<string>()
@@ -506,7 +487,7 @@ onUnmounted(() => {
 							item.world.type === 'singleplayer' &&
 							hasWorldQuickPlaySupport(gameVersions, item.instance.game_version || '')
 						"
-						:quarantined="item.instance.quarantined"
+						:launch-blocked="item.instance.launch_blocked"
 						:server-status="
 							item.world.type === 'server' ? serverData[item.world.address]?.status : undefined
 						"

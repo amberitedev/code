@@ -12,6 +12,7 @@
 					:variant="variant"
 					:texture-src="previewSkin || ''"
 					:ears-texture-src="uploadedTextureUrl?.original ?? currentSkin?.texture"
+					:ears-loader="getSkinEars"
 					:cape-src="selectedCapeTexture"
 					framing="modal"
 					:initial-rotation="Math.PI / 8"
@@ -153,6 +154,7 @@ import {
 	determineModelType,
 	equip_skin,
 	get_normalized_skin_texture,
+	getSkinEars,
 	normalize_skin_texture,
 	save_custom_skin,
 	type Skin,

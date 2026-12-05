@@ -10,7 +10,7 @@ use crate::{
         InstanceInstallStage, InstanceLaunchOverridesPatch,
         InstanceLink as CoreInstanceLink, InstanceMetadata,
         InstanceTabVisibility, JavaVersion, MemorySettings, ModLoader,
-        ReleaseChannel,
+        ReleaseChannel, SandboxOverrides,
         SharedInstanceAttachment as CoreSharedInstanceAttachment,
         SharedInstanceRole, WindowSize,
     },
@@ -135,6 +135,8 @@ pub struct InstanceUpdate {
     #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
     pub hooks: Option<Hooks>,
     #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
+    pub sandbox: Option<SandboxOverrides>,
+    #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
     pub visible_tabs: Option<InstanceTabVisibility>,
 }
 
@@ -162,6 +164,7 @@ impl InstanceUpdate {
                 force_fullscreen: self.force_fullscreen,
                 game_resolution: self.game_resolution,
                 hooks: self.hooks,
+                sandbox: self.sandbox,
                 visible_tabs: self.visible_tabs,
             }),
             content_set_patch: Some(AppliedContentSetPatch {
@@ -204,6 +207,8 @@ pub struct Instance {
     pub link: Option<InstanceLink>,
     pub shared_instance: Option<SharedInstanceAttachment>,
     pub quarantined: bool,
+    pub launch_blocked: bool,
+    pub content_locked: bool,
     pub update_channel: ReleaseChannel,
     pub created: chrono::DateTime<chrono::Utc>,
     pub modified: chrono::DateTime<chrono::Utc>,
@@ -217,6 +222,7 @@ pub struct Instance {
     pub force_fullscreen: Option<bool>,
     pub game_resolution: Option<WindowSize>,
     pub hooks: Hooks,
+    pub sandbox: SandboxOverrides,
     pub visible_tabs: InstanceTabVisibility,
 }
 
@@ -309,6 +315,8 @@ impl From<InstanceMetadata> for Instance {
             link: InstanceLink::from_core(metadata.link),
             shared_instance: metadata.shared_instance.map(Into::into),
             quarantined: metadata.quarantined,
+            launch_blocked: metadata.launch_blocked,
+            content_locked: metadata.content_locked,
             update_channel: metadata.instance.update_channel,
             created: metadata.instance.created,
             modified: metadata.instance.modified,
@@ -322,6 +330,7 @@ impl From<InstanceMetadata> for Instance {
             force_fullscreen: metadata.launch_overrides.force_fullscreen,
             game_resolution: metadata.launch_overrides.game_resolution,
             hooks: metadata.launch_overrides.hooks,
+            sandbox: metadata.launch_overrides.sandbox,
             visible_tabs: metadata.launch_overrides.visible_tabs,
         }
     }

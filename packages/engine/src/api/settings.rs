@@ -6,9 +6,14 @@ pub use crate::state::content_store::StoreUsage;
 use crate::state::{DirectoryInfo, db};
 pub use crate::{
     Engine,
-    state::{Hooks, MemorySettings, WindowSize},
+    state::{Hooks, MemorySettings, SandboxMode, SandboxSettings, WindowSize},
 };
 use std::path::{Path, PathBuf};
+
+/// Why sandboxing can't be set up on this system, or [`None`] if it's available.
+pub fn sandbox_unavailable_reason(state: &Engine) -> Option<String> {
+    state.sandbox_env.as_ref().err().cloned()
+}
 
 pub async fn store_usage(state: &Engine) -> crate::Result<StoreUsage> {
     state.content_store.usage(state).await

@@ -247,9 +247,27 @@ export async function install_job_dismiss(jobId: string) {
 	return await apiClient.local.call(installs.DismissInstallJob, { params: { id: jobId } })
 }
 
-export async function install_job_support_details(jobId: string) {
+/** The job's support report, and the finish time a paste of it is cached against. */
+export async function getInstallJobSupportDetails(jobId: string) {
 	return await apiClient.local.call(installs.GetInstallJobSupportDetails, {
 		params: { id: jobId },
+	})
+}
+
+export async function getInstallJobSupportPasteUrl(jobId: string): Promise<string | null> {
+	return await apiClient.local.call(installs.GetInstallJobSupportPasteUrl, {
+		params: { id: jobId },
+	})
+}
+
+export async function setInstallJobSupportPasteUrl(
+	jobId: string,
+	url: string,
+	finishedModified: number,
+): Promise<void> {
+	return await apiClient.local.call(installs.SetInstallJobSupportPasteUrl, {
+		params: { id: jobId },
+		body: { url, finished_modified: finishedModified },
 	})
 }
 

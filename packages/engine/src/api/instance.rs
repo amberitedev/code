@@ -22,8 +22,9 @@ mod shared;
 pub use self::content::{
     ContentSide, get_content_items, get_dependencies_as_content_items,
     get_install_candidates, get_installed_project_ids,
-    get_linked_modpack_content, get_linked_modpack_info, get_projects,
-    list_content_sets, refresh_content_updates, repair_content,
+    get_linked_modpack_content, get_linked_modpack_content_counts,
+    get_linked_modpack_info, get_projects, list_content_sets,
+    refresh_content_updates, repair_content,
     set_content_side, set_content_sides_unlocked, sync_content_files,
 };
 pub(crate) use self::export_mrpack::get_mrpack_environment;
@@ -39,7 +40,7 @@ pub use self::icon::{
 };
 pub(crate) use self::icon::{cache_icon, cache_icon_from_path};
 pub use self::icon::{edit_icon_image, read_icon, remove_icon};
-pub use self::install::get_optimal_jre_key;
+pub use self::install::{get_optimal_jre_key, get_recommended_java_version};
 pub use self::lifecycle::{create, edit, remove};
 pub use self::paths::{get_full_path, get_mod_full_path};
 pub use self::projects::{
@@ -66,10 +67,10 @@ pub use self::shared::{
     SharedInstanceHistoryEntry, SharedInstanceInstallPreview,
     SharedInstanceInvite, SharedInstanceInviteCreator,
     SharedInstanceInviteInstallPreview, SharedInstanceInviteLink,
-    SharedInstanceJoinType, SharedInstancePublishFile,
-    SharedInstancePublishPreview, SharedInstanceUpdateDiff,
-    SharedInstanceUpdateDiffType, SharedInstanceUpdatePreview,
-    SharedInstanceUser, SharedInstanceUsers,
+    SharedInstanceJoinType, SharedInstancePublishFile, SharedInstancePublishPreview,
+    SharedInstanceRelinkBlocker, SharedInstanceRelinkPreview,
+    SharedInstanceUpdateDiff, SharedInstanceUpdateDiffType,
+    SharedInstanceUpdatePreview, SharedInstanceUser, SharedInstanceUsers,
     accept_pending_shared_instance_invite,
     accept_shared_instance_invite_for_install, cache_shared_instance_library,
     can_active_user_use_shared_instances, create_shared_instance_invite_link,
@@ -82,9 +83,10 @@ pub use self::shared::{
     get_shared_instance_invite_install_preview, get_shared_instance_invites,
     get_shared_instance_publish_preview,
     get_shared_instance_publish_support_details,
-    get_shared_instance_update_preview, get_shared_instance_users,
-    install_shared_instance, invite_shared_instance_users,
-    leave_remote_shared_instance, publish_shared_instance,
+    get_shared_instance_relink_preview, get_shared_instance_update_preview,
+    get_shared_instance_users, install_shared_instance,
+    invite_shared_instance_users, leave_remote_shared_instance,
+    publish_shared_instance, relink_shared_instance,
     remove_shared_instance_users, restore_shared_instance_version,
     revoke_shared_instance_invite, set_shared_history_kept,
     unlink_shared_instance, unpublish_remote_shared_instance,

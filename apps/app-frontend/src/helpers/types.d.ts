@@ -10,6 +10,8 @@ export type { ModLoader as InstanceLoader } from '@amberite/contracts/protocol'
 export type {
 	CacheBehaviour,
 	ContentFile,
+	SandboxOverrides,
+	SandboxSettings,
 	SharedInstanceAttachment,
 } from '@amberite/contracts/engine'
 

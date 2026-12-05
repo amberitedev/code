@@ -6,6 +6,7 @@ import { get_project_v3 } from '@/helpers/cache.js'
 import { install_get_shared_instance_update_preview } from '@/helpers/install'
 import {
 	get as getInstance,
+	getRecommendedJavaVersion,
 	list as listInstances,
 	localContentMapping,
 	list_instance_screenshots,
@@ -13,8 +14,14 @@ import {
 	list_synced_screenshots,
 } from '@/helpers/instance'
 import { get_by_instance_id } from '@/helpers/process'
+import type { GameInstance } from '@/helpers/types'
 import { refreshWorlds } from '@/helpers/worlds'
 import { apiClient } from '@/platform/modrinth-client'
+
+type RecommendedJavaInstance = Pick<
+	GameInstance,
+	'id' | 'game_version' | 'loader' | 'loader_version'
+>
 
 export const instanceKeys = {
 	all: ['instances'] as const,
@@ -41,6 +48,14 @@ export const instanceKeys = {
 	sharedUpdatePreview: (instanceId: string, userId: string | null | undefined) =>
 		[...instanceKeys.sharedUpdatePreviews(instanceId), userId] as const,
 	sharedMembers: (instanceId: string) => ['sharedInstanceUsers', instanceId] as const,
+	recommendedJava: (instance: RecommendedJavaInstance) =>
+		[
+			...instanceKeys.detail(instance.id),
+			'recommended-java',
+			instance.game_version,
+			instance.loader,
+			instance.loader_version ?? null,
+		] as const,
 }
 
 export const screenshotKeys = {
@@ -83,6 +98,15 @@ export function screenshotGroupsQueryOptions() {
 		networkMode: 'always',
 		queryFn: list_screenshot_groups,
 		staleTime: 0,
+	})
+}
+
+export function instanceRecommendedJavaQueryOptions(instance: RecommendedJavaInstance) {
+	return queryOptions({
+		queryKey: instanceKeys.recommendedJava(instance),
+		networkMode: 'always',
+		queryFn: () => getRecommendedJavaVersion(instance.id),
+		staleTime: Infinity,
 	})
 }
 

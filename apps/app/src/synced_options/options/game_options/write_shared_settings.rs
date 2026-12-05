@@ -10,7 +10,9 @@ use super::options_file::{
     GameOptionsDocument, options_path, read_document, sha1_bytes,
 };
 use super::pack_updates::materialize_pack_options_if_missing;
-use super::read_instance_changes::read_instance_changes_into_shared_settings;
+use super::read_instance_changes::{
+    InstanceEdits, read_instance_changes_into_shared_settings,
+};
 use super::source_selection::initialize_from_source_instance;
 use crate::state::Desktop;
 use crate::synced_options::state::SyncedInstance;
@@ -40,9 +42,9 @@ pub(super) async fn sync_is_active_for_instance(
         && game_options_sync_is_enabled(state.db()).await?)
 }
 
-pub(super) async fn remember_processed_sha(
+pub(super) async fn remember_synced_file(
     instance_id: &str,
-    sha1: &str,
+    contents: &[u8],
     state: &Desktop,
 ) -> engine::Result<()> {
     let (canonical_revision, _) =
@@ -51,8 +53,8 @@ pub(super) async fn remember_processed_sha(
         instance_id,
         SyncedOption::GameOptions,
         "default",
-        sha1,
-        None,
+        &sha1_bytes(contents),
+        Some(contents),
         canonical_revision as i64,
         state,
     )
@@ -177,6 +179,66 @@ async fn apply_shared_settings_to_document(
     })
 }
 
+async fn record_unsynced_changes(
+    metadata: &SyncedInstance,
+    document: &GameOptionsDocument,
+    contents: &[u8],
+    state: &Desktop,
+) -> engine::Result<bool> {
+    let Some(checkpoint) = synced_options::checkpoint(
+        &metadata.instance.id,
+        SyncedOption::GameOptions,
+        "default",
+        state,
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+    if checkpoint.expected_sha1 == sha1_bytes(contents)
+        || !crate::synced_options::state::shared_game_options_exist(state.db())
+            .await?
+    {
+        return Ok(false);
+    }
+    let Some(last_synced) =
+        last_synced_document(checkpoint.merge_base.as_deref())
+    else {
+        return Ok(false);
+    };
+    read_instance_changes_into_shared_settings(
+        metadata,
+        document,
+        InstanceEdits::Offline(&last_synced),
+        state,
+    )
+    .await
+}
+
+async fn import_unsynced_instance_changes(
+    metadata: &SyncedInstance,
+    state: &Desktop,
+) -> engine::Result<bool> {
+    if synced_options::sync_files_are_protected(metadata)
+        || !sync_is_active_for_instance(metadata, state).await?
+    {
+        return Ok(false);
+    }
+    let path = options_path(metadata, state);
+    if !path.exists() {
+        return Ok(false);
+    }
+    let (document, contents) = read_document(&path).await?;
+    if document.value("version").is_none()
+        && !supported_settings_cover_game_version(
+            &metadata.applied_content_set.game_version,
+        )
+    {
+        return Ok(false);
+    }
+    record_unsynced_changes(metadata, &document, &contents, state).await
+}
+
 pub(super) async fn apply_shared_settings_to_instance(
     metadata: &SyncedInstance,
     state: &Desktop,
@@ -211,6 +273,10 @@ pub(super) async fn apply_shared_settings_to_instance(
     {
         return Ok(SyncOutcome::Deferred);
     }
+    if !file_was_missing {
+        record_unsynced_changes(metadata, &document, &input_bytes, state)
+            .await?;
+    }
     let applied =
         apply_shared_settings_to_document(metadata, &mut document, state)
             .await?;
@@ -219,12 +285,11 @@ pub(super) async fn apply_shared_settings_to_instance(
     }
 
     let output_bytes = document.serialize()?;
-    let output_sha1 = sha1_bytes(&output_bytes);
     let changed = file_was_missing || output_bytes != input_bytes;
     if changed {
-        io::write(&path, output_bytes).await?;
+        io::write(&path, &output_bytes).await?;
     }
-    remember_processed_sha(&metadata.instance.id, &output_sha1, state).await?;
+    remember_synced_file(&metadata.instance.id, &output_bytes, state).await?;
 
     Ok(if changed && applied.used_migration {
         SyncOutcome::Migrated
@@ -272,14 +337,22 @@ pub(super) async fn capture_instance_options(
             .await?
         {
             read_instance_changes_into_shared_settings(
-                metadata, &document, state,
+                metadata,
+                &document,
+                InstanceEdits::Live(
+                    last_synced_document(checkpoint.as_ref().and_then(
+                        |checkpoint| checkpoint.merge_base.as_deref(),
+                    ))
+                    .as_ref(),
+                ),
+                state,
             )
             .await?
         } else {
             initialize_from_source_instance(metadata, state).await?;
             true
         };
-    remember_processed_sha(&metadata.instance.id, &input_sha1, state).await?;
+    remember_synced_file(&metadata.instance.id, &input_bytes, state).await?;
 
     if canonical_changed {
         let _ = sync_other_participating_instances(
@@ -289,6 +362,12 @@ pub(super) async fn capture_instance_options(
         .await;
     }
     Ok(SyncOutcome::Unchanged)
+}
+
+fn last_synced_document(
+    contents: Option<&[u8]>,
+) -> Option<GameOptionsDocument> {
+    contents.and_then(|contents| GameOptionsDocument::parse(contents).ok())
 }
 
 pub(in crate::synced_options) async fn capture_instance_file_change(
@@ -342,13 +421,30 @@ pub(super) async fn sync_other_participating_instances(
                 return result;
             }
         };
-    for metadata in instances {
-        if excluded_instance_id == Some(metadata.instance.id.as_str())
-            || !metadata.synced.game_options
+    let instances = instances
+        .into_iter()
+        .filter(|metadata| metadata.synced.game_options)
+        .collect::<Vec<_>>();
+    let mut imported = false;
+    for metadata in &instances {
+        if excluded_instance_id == Some(metadata.instance.id.as_str()) {
+            continue;
+        }
+        match import_unsynced_instance_changes(metadata, state).await {
+            Ok(changed) => imported |= changed,
+            Err(error) => tracing::warn!(
+                "Failed to read unsynced game options from {}: {error}",
+                metadata.instance.id
+            ),
+        }
+    }
+    for metadata in &instances {
+        if !imported
+            && excluded_instance_id == Some(metadata.instance.id.as_str())
         {
             continue;
         }
-        match apply_shared_settings_to_instance(&metadata, state, false).await {
+        match apply_shared_settings_to_instance(metadata, state, false).await {
             Ok(SyncOutcome::Applied | SyncOutcome::Unchanged) => {
                 result.applied += 1
             }

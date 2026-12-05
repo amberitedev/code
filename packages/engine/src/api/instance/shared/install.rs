@@ -410,9 +410,25 @@ pub(crate) async fn check_shared_instance_availability_before_launch(
                 state,
             )
             .await?;
+            if reason == SharedInstanceUnavailableReason::Quarantined
+                && !attachment.role.is_member()
+            {
+                return Ok(());
+            }
             return Err(shared_instance_unavailable_error(reason));
         }
     };
+
+    if metadata.quarantined {
+        crate::state::set_shared_instance_quarantined(
+            instance_id,
+            false,
+            &state.pool,
+        )
+        .await?;
+        emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
+            .await?;
+    }
 
     if let Some(server) = remote.linked_server
         && let Err(error) =
@@ -648,15 +664,22 @@ pub(super) async fn handle_unavailable_shared_instance_if_current_user(
     }
 
     if reason != SharedInstanceUnavailableReason::Quarantined
-        && !shared_attachment_matches_current_user(attachment, state).await?
+        && (!shared_attachment_matches_current_user(attachment, state).await?
+            || crate::state::get_instance(instance_id, &state.pool)
+                .await?
+                .is_some_and(|metadata| metadata.quarantined))
     {
         return Ok(());
     }
 
     match reason {
         SharedInstanceUnavailableReason::Quarantined => {
-            crate::state::quarantine_shared_instance(instance_id, &state.pool)
-                .await?;
+            crate::state::set_shared_instance_quarantined(
+                instance_id,
+                true,
+                &state.pool,
+            )
+            .await?;
         }
         _ => {
             crate::state::clear_shared_instance(instance_id, &state.pool)

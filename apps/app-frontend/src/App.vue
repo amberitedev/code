@@ -98,6 +98,7 @@ import {
 	createInstanceLaunchState,
 	provideInstanceLaunchState,
 } from '@/features/instances/launch-state'
+import { maxMemoryQueryOptions } from '@/features/java/queries'
 import SharedInstanceModals from '@/features/library/shared-instances/shared-instance-modals.vue'
 import { provideMinecraftAccounts } from '@/features/minecraft-accounts/context'
 import { useCoreWatch } from '@/features/servers/linked-servers'
@@ -116,7 +117,6 @@ import {
 	run,
 	set_global_synced_option,
 } from '@/helpers/instance'
-import { maxMemoryQueryOptions } from '@/helpers/jre.js'
 import {
 	get as getCreds,
 	getAll as getAllCreds,
@@ -1313,7 +1313,7 @@ async function handleCommand(e) {
 				const splitPath = e.path.split(/[\\/]/)
 				const fileName = splitPath ? splitPath[splitPath.length - 1] : e.path
 				unknownPackWarningModal.value?.show(
-					() => install_create_modpack_instance(location).then(() => undefined),
+					() => install_create_modpack_instance(location),
 					fileName,
 					preview.externalFilesInModpack,
 				)
@@ -1326,7 +1326,7 @@ async function handleCommand(e) {
 		}
 	} else if (e.event === 'LaunchInstance') {
 		const instance = await getInstance(e.id).catch(handleError)
-		if (!instance || instance.quarantined) return
+		if (!instance || instance.launch_blocked) return
 
 		if (e.server) {
 			await start_join_server(e.id, e.server).catch(handleError)

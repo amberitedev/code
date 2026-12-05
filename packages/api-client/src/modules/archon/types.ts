@@ -138,6 +138,7 @@ export namespace Archon {
 				| 'server_stopped'
 				| 'server_restarted'
 				| 'server_killed'
+				| 'server_crash_restarted'
 				| 'port_allocation_added'
 				| 'port_allocation_removed'
 				| 'loader_version_edited'
@@ -733,6 +734,10 @@ export namespace Archon {
 				reason: string
 			}
 
+			export type SuspendServerRequest = {
+				reason: 'moderated' | 'other'
+			}
+
 			export type LiftSuspensionRequest = {
 				/** How long to lift the suspension for, in minutes from now. */
 				minutes: number
@@ -930,6 +935,8 @@ export namespace Archon {
 				 * server-incompatible files, and its content is never disabled on the server.
 				 */
 				drop_client_mods: boolean
+				/** Whether the server is restarted when it crashes after it finished starting, at most 3 times an hour. */
+				auto_restart_on_crash: boolean
 				location: ServerLocation
 				icon: Icons.v1.ServerIcon | null
 				worlds: WorldFull[]
@@ -965,6 +972,10 @@ export namespace Archon {
 				  }
 
 			export type ReleaseChannel = 'release' | 'beta' | 'alpha'
+
+			export type PatchServer = {
+				auto_restart_on_crash?: boolean
+			}
 
 			export type PatchWorld = {
 				name?: string

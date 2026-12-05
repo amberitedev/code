@@ -743,6 +743,13 @@ export namespace Labrinth {
 				app_session?: string
 			}
 
+			export type ExchangeLoginCodeRequest = {
+				code: string
+				verifier: string
+			}
+
+			export type ExchangeLoginCodeResponse = AuthSessionResponse
+
 			export type ResetPasswordRequest = {
 				username: string
 				challenge: string
@@ -1041,6 +1048,13 @@ export namespace Labrinth {
 		}
 
 		export namespace v3 {
+			export type ProjectVisibility = 'public' | 'unlisted' | 'private'
+
+			export type ReviewOutcome = 'never_reviewed' | 'approved' | 'rejected' | 'withheld'
+
+			/** A review outcome that can be assigned; a project can never return to `never_reviewed`. */
+			export type SetReviewOutcome = Exclude<ReviewOutcome, 'never_reviewed'>
+
 			export type ProjectType =
 				| 'mod'
 				| 'modpack'
@@ -1060,6 +1074,51 @@ export namespace Labrinth {
 				| 'client_or_server'
 				| 'client_or_server_prefers_both'
 				| 'unknown'
+
+			export type AutoApprovalCause =
+				| { kind: 'resubmission'; user_id: string }
+				| { kind: 'technical_review_no_details' }
+				| { kind: 'project_flags'; ruleset_id: string }
+				| { kind: 'scan_completed'; report_id: number; scan_id: string }
+				| { kind: 'rules_changed'; revision: number; user_id: string }
+				| { kind: 'moderator_technical_review_pass'; user_id: string }
+				| { kind: 'local_verdicts_updated'; user_id: string }
+				| { kind: 'global_verdicts_updated'; user_id: string }
+
+			export type ProjectDelta =
+				| { kind: 'created' }
+				| { kind: 'deleted' }
+				| { kind: 'auto_approval_cancelled' }
+				| { kind: 'change_visibility'; from: ProjectVisibility; to: ProjectVisibility }
+				| { kind: 'change_in_review'; from: boolean; to: boolean }
+				| {
+						kind: 'change_review_outcome'
+						from: ReviewOutcome
+						to: ReviewOutcome
+						reason: ReviewOutcomeReason | null
+				  }
+				| {
+						kind: 'auto_approval_scheduled'
+						provenance: ApprovalProvenance
+						scheduled_for: string
+				  }
+
+			export type ReviewOutcomeReason =
+				| { type: 'by_user'; reason: string | null }
+				| { type: 'auto'; provenance: ApprovalProvenance }
+
+			export type ProjectHistoryEntry = {
+				id: number
+				project_id: string
+				done_by: string | null
+				occurred_at: string
+				delta: ProjectDelta
+			}
+
+			export type ApprovalProvenance = {
+				trigger: AutoApprovalCause
+				resolved_issue_ids: string[]
+			}
 
 			export type GalleryItem = {
 				id?: number
@@ -1084,6 +1143,7 @@ export namespace Labrinth {
 				| 'project-name-profanity'
 				| 'project-name-slur'
 				| 'project-name-version'
+				| 'add-summary'
 				| 'project-summary-links'
 				| 'project-summary-matches-title'
 				| 'project-summary-non-english'
@@ -1170,6 +1230,9 @@ export namespace Labrinth {
 				queued?: string
 				status: v2.ProjectStatus
 				requested_status?: v2.ProjectStatus
+				visibility: ProjectVisibility
+				in_review: boolean
+				review_outcome: ReviewOutcome
 				license: {
 					id: string
 					name: string
@@ -1283,7 +1346,11 @@ export namespace Labrinth {
 				license_id?: string
 				slug?: string
 				status?: v2.ProjectStatus
+				review_reason?: string
 				requested_status?: v2.ProjectStatus | null
+				visibility?: ProjectVisibility
+				in_review?: boolean
+				review_outcome?: SetReviewOutcome
 				moderation_message?: string | null
 				moderation_message_body?: string | null
 				monetization_status?: v2.MonetizationStatus
@@ -2305,13 +2372,21 @@ export namespace Labrinth {
 						old_status: Projects.v2.ProjectStatus
 				  }
 				| {
-						type: 'auto_approval'
+						type: 'review_withdrawn'
 						new_status: Projects.v2.ProjectStatus
 						old_status: Projects.v2.ProjectStatus
 				  }
 				| {
+						type: 'auto_approval'
+						new_status: Projects.v2.ProjectStatus
+						old_status: Projects.v2.ProjectStatus
+						provenance?: Projects.v3.ApprovalProvenance
+				  }
+				| {
 						type: 'tech_review'
 						verdict: 'safe' | 'unsafe'
+						safe_issues?: number
+						unsafe_issues?: number
 				  }
 				| {
 						type: 'tech_review_entered'
@@ -2401,12 +2476,70 @@ export namespace Labrinth {
 				count?: number
 				offset?: number
 				all?: boolean
+				/** Only return reports on this item. */
+				item_id?: string
+			}
+		}
+	}
+
+	export namespace CopyrightArchives {
+		export namespace Internal {
+			export interface Metadata {
+				name: string
+				modrinth_metadata?: { project_id: string; version_id: string; project_type: string } | null
+				minecraft_metadata?: { version: string } | null
+				license: string
+				license_terms?: {
+					requires_source?: string | null
+					required_redistribution_license?: string[] | null
+					redistribution_allowed?: boolean | null
+					commercial_use_allowed?: boolean | null
+					attribution_required?: boolean | null
+				} | null
+			}
+			export interface Create extends Metadata {
+				files: { path: string; sha512: string }[]
+			}
+			export interface Replace extends Create {
+				id: string
+			}
+			export interface Archive extends Metadata {
+				id: string
+				modrinth_metadata: NonNullable<Metadata['modrinth_metadata']> | null
+				minecraft_metadata: NonNullable<Metadata['minecraft_metadata']> | null
+				license_terms: Required<NonNullable<Metadata['license_terms']>> | null
 			}
 		}
 	}
 
 	export namespace Moderation {
 		export namespace Internal {
+			export type OutcomeSchedule = {
+				project_id: string
+				blocked: boolean
+				outcome: 'approved' | 'withheld' | null
+				deadline: string | null
+				phase: 'blocked' | 'unscheduled' | 'waiting' | 'due'
+			}
+			export type AutoApprovalDiagnostics = {
+				/** Scheduled review outcome of the current review, if it has one. */
+				schedule: OutcomeSchedule | null
+				/** Current checks only, not evidence of a successful scan or inference run. */
+				can_auto_approve: boolean
+				eligible_by_checks: boolean
+				in_review: boolean
+				outstanding_technical_review: boolean
+				blockers: (
+					| 'not_in_review'
+					| 'required_nags'
+					| 'project_flags'
+					| 'outstanding_technical_review'
+					| 'unresolved_thread_issues'
+				)[]
+				required_nags: Projects.v3.ProjectNag[]
+				project_flags: { key: string; active: boolean; retain_when_resolved: boolean }[]
+				unresolved_thread_issues: { id: string; status: Threads.v3.ThreadIssueVerdict }[]
+			}
 			export type Ownership =
 				| {
 						kind: 'user'
@@ -2444,8 +2577,10 @@ export namespace Labrinth {
 				name: string
 				summary: string
 				icon_url: string | null
-				status: Projects.v2.ProjectStatus
-				requested_status: Projects.v2.ProjectStatus | null
+				visibility: 'public' | 'unlisted' | 'private'
+				in_review: boolean
+				review_outcome: 'never_reviewed' | 'approved' | 'rejected' | 'withheld'
+				effective_visibility: 'public' | 'unlisted' | 'private'
 				queued: string | null
 				initial_queued: string | null
 				published: string
@@ -2478,6 +2613,8 @@ export namespace Labrinth {
 				expires_at?: string
 				expired?: boolean
 			}
+
+			export type LocksStatusResponse = Record<string, LockStatusResponse>
 
 			export type LockAcquireResponse = {
 				success: boolean
@@ -2602,6 +2739,14 @@ export namespace Labrinth {
 			created: string
 			updated: string
 			projects: string[]
+		}
+
+		export type CreateCollectionRequest = {
+			name: string
+			description?: string | null
+			projects?: string[]
+			// allows staff to create collections for other users
+			user_id?: string
 		}
 
 		export type EditCollectionRequest = {
@@ -3033,8 +3178,15 @@ export namespace Labrinth {
 						old_status: Projects.v2.ProjectStatus
 				  }
 				| {
+						type: 'review_withdrawn'
+						new_status: Projects.v2.ProjectStatus
+						old_status: Projects.v2.ProjectStatus
+				  }
+				| {
 						type: 'tech_review'
 						verdict: 'safe' | 'unsafe'
+						safe_issues?: number
+						unsafe_issues?: number
 				  }
 				| {
 						type: 'tech_review_entered'
@@ -3093,6 +3245,7 @@ export namespace Labrinth {
 
 			export type ProjectReportResponse = {
 				project_report: ProjectReport | null
+				in_tech_review: boolean
 				thread: Thread
 			}
 		}

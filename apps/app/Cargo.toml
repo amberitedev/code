@@ -41,6 +41,8 @@ itertools = { workspace = true }
 keyring = { workspace = true }
 minecraft-meta-manifest = { workspace = true }
 modrinth-content-management = { workspace = true }
+modrinth-sandbox = { workspace = true }
+modrinth-skin-rendering = { workspace = true, features = ["serde"] }
 native-dialog = { workspace = true }
 os_info = { version = "3.15.0", default-features = false }
 p256 = { workspace = true, features = ["ecdh", "ecdsa"] }

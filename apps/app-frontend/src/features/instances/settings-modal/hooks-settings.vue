@@ -1,72 +1,63 @@
 <script setup lang="ts">
-import { defineMessages, injectNotificationManager, Input, Toggle, useVIntl } from '@modrinth/ui'
-import { computed, ref, watch } from 'vue'
+import { defineMessages, injectNotificationManager, Input, useVIntl } from '@modrinth/ui'
+import { useQuery } from '@tanstack/vue-query'
+import { computed } from 'vue'
 
-import { edit } from '@/helpers/instance'
-import { get } from '@/helpers/settings.ts'
-import type { AppSettings } from '@/helpers/types'
+import { appSettingsQueryOptions } from '@/helpers/settings.ts'
 
-import DefaultSettingsIntro from './default-settings-intro.vue'
-import { injectInstanceSettings } from './instance-settings-context'
+import SettingsSourceHeader from './settings-source-header.vue'
+import { useSettingsSource } from './use-settings-source'
+
+type HookKey = 'pre_launch' | 'wrapper' | 'post_exit'
 
 const { handleError } = injectNotificationManager()
 const { formatMessage } = useVIntl()
 
-const { instance } = injectInstanceSettings()
+const settingsQuery = useQuery(appSettingsQueryOptions())
+await settingsQuery.suspense().catch(handleError)
 
-const globalSettings = (await get().catch(handleError)) as unknown as AppSettings
-
-const hasCustomHooks =
-	!!instance.value.hooks.pre_launch ||
-	!!instance.value.hooks.wrapper ||
-	!!instance.value.hooks.post_exit
-const overrideHooks = ref(hasCustomHooks)
-const hooksRaw = hasCustomHooks ? instance.value.hooks : globalSettings.hooks
-const hooks = ref({
-	pre_launch: hooksRaw.pre_launch ?? '',
-	wrapper: hooksRaw.wrapper ?? '',
-	post_exit: hooksRaw.post_exit ?? '',
-})
-
-watch(overrideHooks, (enabled) => {
-	if (!enabled) {
-		hooks.value = {
-			pre_launch: globalSettings.hooks.pre_launch ?? '',
-			wrapper: globalSettings.hooks.wrapper ?? '',
-			post_exit: globalSettings.hooks.post_exit ?? '',
-		}
-	}
-})
-
-const editInstanceObject = computed(() => ({
-	hooks: overrideHooks.value
-		? {
-				pre_launch: hooks.value.pre_launch ?? '',
-				wrapper: hooks.value.wrapper ?? '',
-				post_exit: hooks.value.post_exit ?? '',
-			}
-		: {
-				pre_launch: '',
-				wrapper: '',
-				post_exit: '',
-			},
+const defaultHooks = computed<Record<HookKey, string>>(() => ({
+	pre_launch: settingsQuery.data.value?.hooks.pre_launch ?? '',
+	wrapper: settingsQuery.data.value?.hooks.wrapper ?? '',
+	post_exit: settingsQuery.data.value?.hooks.post_exit ?? '',
 }))
 
-watch(
-	[overrideHooks, hooks],
-	async () => {
-		await edit(instance.value.id, editInstanceObject.value).catch(handleError)
-	},
-	{ deep: true },
-)
+const {
+	source,
+	values: hooks,
+	update,
+	debouncedField,
+} = useSettingsSource<Record<HookKey, string | null>>({
+	read: (current) => ({
+		pre_launch: current.hooks.pre_launch || null,
+		wrapper: current.hooks.wrapper || null,
+		post_exit: current.hooks.post_exit || null,
+	}),
+	write: (value) => ({
+		hooks: {
+			pre_launch: value.pre_launch ?? '',
+			wrapper: value.wrapper ?? '',
+			post_exit: value.post_exit ?? '',
+		},
+	}),
+	defaults: () => defaultHooks.value,
+})
+
+function hookField(key: HookKey) {
+	return debouncedField(
+		() => hooks.value[key] ?? defaultHooks.value[key],
+		(value) => update({ [key]: value }),
+	)
+}
+
+const preLaunch = hookField('pre_launch')
+const wrapper = hookField('wrapper')
+const postExit = hookField('post_exit')
+
 const messages = defineMessages({
-	defaultSettingsDescription: {
-		id: 'instance.settings.tabs.hooks.default-settings-description',
-		defaultMessage: 'Your instance uses the default launch hooks unless you override them here.',
-	},
-	hooks: {
-		id: 'instance.settings.tabs.hooks.title',
-		defaultMessage: 'Custom game launch hooks',
+	settingsHeading: {
+		id: 'instance.settings.tabs.hooks.settings-heading',
+		defaultMessage: 'Launch hooks settings',
 	},
 	hookVariablesDescription: {
 		id: 'instance.settings.tabs.hooks.variables.description',
@@ -138,66 +129,77 @@ const messages = defineMessages({
 
 <template>
 	<div class="flex flex-col gap-6">
-		<DefaultSettingsIntro
+		<SettingsSourceHeader
+			v-model="source"
 			tab="hooks"
-			:description="formatMessage(messages.defaultSettingsDescription)"
+			:title="formatMessage(messages.settingsHeading)"
 		/>
+
 		<div
-			class="flex items-center justify-between gap-4 border-0 border-b border-solid border-surface-5 pb-6"
+			class="flex flex-col gap-6 transition-opacity"
+			:class="{ 'opacity-60': source === 'app' }"
+			:inert="source === 'app'"
 		>
-			<label for="override-launch-hooks" class="text-lg font-semibold text-contrast">
-				{{ formatMessage(messages.hooks) }}
-			</label>
-			<Toggle id="override-launch-hooks" v-model="overrideHooks" />
+			<section class="flex flex-col gap-2.5">
+				<h2 class="m-0 text-lg font-semibold text-contrast">
+					{{ formatMessage(messages.preLaunch) }}
+				</h2>
+				<Input
+					id="pre-launch"
+					:model-value="preLaunch.model"
+					autocomplete="off"
+					:placeholder="formatMessage(messages.preLaunchEnter)"
+					wrapper-class="w-full"
+					@focus="preLaunch.onFocus"
+					@blur="preLaunch.onBlur"
+					@update:model-value="(value) => (preLaunch.model = String(value ?? ''))"
+				/>
+				<p class="m-0">
+					{{ formatMessage(messages.preLaunchDescription) }}
+				</p>
+			</section>
+
+			<section class="flex flex-col gap-2.5">
+				<h2 class="m-0 text-lg font-semibold text-contrast">
+					{{ formatMessage(messages.wrapper) }}
+				</h2>
+				<Input
+					id="wrapper"
+					:model-value="wrapper.model"
+					autocomplete="off"
+					:placeholder="formatMessage(messages.wrapperEnter)"
+					wrapper-class="w-full"
+					@focus="wrapper.onFocus"
+					@blur="wrapper.onBlur"
+					@update:model-value="(value) => (wrapper.model = String(value ?? ''))"
+				/>
+				<p class="m-0">
+					{{ formatMessage(messages.wrapperDescription) }}
+				</p>
+			</section>
+
+			<section class="flex flex-col gap-2.5">
+				<h2 class="m-0 text-lg font-semibold text-contrast">
+					{{ formatMessage(messages.postExit) }}
+				</h2>
+				<Input
+					id="post-exit"
+					:model-value="postExit.model"
+					autocomplete="off"
+					:placeholder="formatMessage(messages.postExitEnter)"
+					wrapper-class="w-full"
+					@focus="postExit.onFocus"
+					@blur="postExit.onBlur"
+					@update:model-value="(value) => (postExit.model = String(value ?? ''))"
+				/>
+				<p class="m-0">
+					{{ formatMessage(messages.postExitDescription) }}
+				</p>
+			</section>
 		</div>
 
-		<div :class="{ 'opacity-50': !overrideHooks }">
-			<h2 class="m-0 text-lg font-semibold text-contrast">
-				{{ formatMessage(messages.preLaunch) }}
-			</h2>
-			<Input
-				id="pre-launch"
-				v-model="hooks.pre_launch"
-				autocomplete="off"
-				:disabled="!overrideHooks"
-				:placeholder="formatMessage(messages.preLaunchEnter)"
-				wrapper-class="w-full my-2.5"
-			/>
-			<p class="m-0">
-				{{ formatMessage(messages.preLaunchDescription) }}
-			</p>
-
-			<h2 class="mt-6 m-0 text-lg font-semibold text-contrast">
-				{{ formatMessage(messages.wrapper) }}
-			</h2>
-			<Input
-				id="wrapper"
-				v-model="hooks.wrapper"
-				autocomplete="off"
-				:disabled="!overrideHooks"
-				:placeholder="formatMessage(messages.wrapperEnter)"
-				wrapper-class="w-full my-2.5"
-			/>
-			<p class="m-0">
-				{{ formatMessage(messages.wrapperDescription) }}
-			</p>
-
-			<h2 class="mt-6 m-0 text-lg font-semibold text-contrast">
-				{{ formatMessage(messages.postExit) }}
-			</h2>
-			<Input
-				id="post-exit"
-				v-model="hooks.post_exit"
-				autocomplete="off"
-				:disabled="!overrideHooks"
-				:placeholder="formatMessage(messages.postExitEnter)"
-				wrapper-class="w-full my-2.5"
-			/>
-			<p class="m-0">
-				{{ formatMessage(messages.postExitDescription) }}
-			</p>
-
-			<div class="m-0 mt-6">
+		<div>
+			<div class="m-0">
 				{{ formatMessage(messages.hookVariablesDescription) }}
 			</div>
 			<ul class="m-0 mt-2">

@@ -37,6 +37,10 @@ export async function setRestartAfterPendingUpdate(should_restart) {
 	})
 }
 
+export async function restartApp() {
+	return await apiClient.local.call(updates.restartApp)
+}
+
 // One of 'Windows', 'Linux', 'MacOS'
 export async function getOS() {
 	return { windows: 'Windows', macos: 'MacOS', linux: 'Linux' }[getBoot().platform]

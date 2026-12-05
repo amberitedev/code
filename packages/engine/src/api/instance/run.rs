@@ -2,7 +2,8 @@ use super::content::get_projects;
 use crate::ErrorKind;
 use crate::server_address::ServerAddress;
 use crate::state::{
-    Engine, Hooks, InstanceLink, MemorySettings, ProcessMetadata, WindowSize,
+    Engine, Hooks, InstanceLink, MemorySettings, ProcessMetadata,
+    SandboxSettings, WindowSize,
 };
 use crate::util::fetch;
 use crate::util::io::IOError;
@@ -36,12 +37,29 @@ pub struct LaunchDefaults {
     pub memory: MemorySettings,
     pub game_resolution: WindowSize,
     pub hooks: Hooks,
+    pub sandbox: SandboxSettings,
 }
 
 pub struct LaunchRequest {
     pub credentials: LaunchCredentials,
     pub defaults: LaunchDefaults,
     pub quick_play: QuickPlayType,
+}
+
+async fn ensure_launch_allowed(
+    instance_id: &str,
+    state: &Engine,
+) -> crate::Result<()> {
+    if crate::state::get_instance(instance_id, &state.pool)
+        .await?
+        .is_some_and(|metadata| metadata.launch_blocked)
+    {
+        bail!(ErrorKind::InputError(
+            "this instance has been quarantined".to_string(),
+        ));
+    }
+
+    Ok(())
 }
 
 /// Launches the instance. `before_spawn` runs where the host may still change the instance's
@@ -67,21 +85,12 @@ pub async fn launch(
         .context(format!(
             "tried to run a nonexistent instance {instance_id}"
         ))?;
-    if crate::state::instances::adapters::sqlite::instance_rows::is_instance_quarantined(
-        instance_id,
-        &state.pool,
-    )
-    .await?
-    {
-        bail!(ErrorKind::InputError(
-            "this instance has been quarantined".to_string(),
-        ));
-    }
     super::shared::check_shared_instance_availability_before_launch(
         instance_id,
         state,
     )
     .await?;
+    ensure_launch_allowed(instance_id, state).await?;
 
     let pre_launch_hook = context
         .launch_overrides
@@ -119,6 +128,8 @@ pub async fn launch(
         .or(defaults.hooks.post_exit)
         .filter(|hook_command| !hook_command.is_empty());
 
+    let sandbox_settings =
+        context.launch_overrides.sandbox.apply(defaults.sandbox);
     let memory = context.launch_overrides.memory.unwrap_or(defaults.memory);
     let resolution = context
         .launch_overrides
@@ -265,6 +276,7 @@ pub async fn launch(
         &java_args,
         &launch_env_args,
         &wrapper,
+        &sandbox_settings,
         &memory,
         &resolution,
         &credentials,

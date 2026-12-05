@@ -164,3 +164,39 @@ pub struct SharedHistorySettings {
     pub kept: Option<usize>,
     pub entries: HashMap<String, usize>,
 }
+
+/// What relinking a local instance would link it to, shown before confirming.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub struct SharedInstanceRelinkPreview {
+    pub shared_instance_id: String,
+    pub name: String,
+    pub icon_url: Option<String>,
+    pub version: i32,
+    pub game_version: String,
+    pub loader: ModLoader,
+    pub game_version_mismatch: bool,
+    pub loader_mismatch: bool,
+    pub blocker: Option<SharedInstanceRelinkBlocker>,
+}
+
+/// Why a shared instance can't be relinked to a local instance.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub enum SharedInstanceRelinkBlocker {
+    /// Only the owner's instance can be relinked.
+    NotOwner,
+    /// Shared instances of a server are managed by the server.
+    ServerManaged,
+    /// Another local instance is already linked to the shared instance.
+    AlreadyLinked {
+        instance_id: String,
+        instance_name: String,
+    },
+}

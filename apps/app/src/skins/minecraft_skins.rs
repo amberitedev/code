@@ -82,6 +82,13 @@ mod assets {
 }
 
 mod png_util;
+mod render_cache;
+mod rendering;
+
+pub use rendering::{
+    SkinEars, SkinEarsTexture, SkinEarsTexturePair, get_skin_ears,
+    prewarm_skin_previews, render_skin_head, render_skin_preview,
+};
 
 const SKIN_CHANGE_DEBOUNCE: Duration = Duration::from_secs(10);
 

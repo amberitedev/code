@@ -153,7 +153,7 @@ const handleCardKeydown = (event: KeyboardEvent) => {
 
 const repair = async (event: MouseEvent) => {
 	event.stopPropagation()
-	if (props.instance.quarantined || installing.value || modLoading.value) return
+	if (props.instance.content_locked || installing.value || modLoading.value) return
 
 	if (
 		props.instance.install_stage !== 'pack_installed' &&
@@ -256,7 +256,7 @@ defineExpose({
 						type="colored"
 						color="red"
 						:size="compact ? 'md' : 'lg'"
-						@click="(e) => stop(e, 'InstanceCard')"
+						@click="(e) => stop(e)"
 						@mouseenter="checkProcess"
 					>
 						<StopCircleIcon />
@@ -267,7 +267,7 @@ defineExpose({
 							!installing &&
 							!isLibraryInstanceSelectionActive &&
 							!installed &&
-							!instance.quarantined
+							!instance.content_locked
 						"
 						v-tooltip="formatMessage(messages.repair)"
 						:label="formatMessage(messages.repair)"
@@ -284,7 +284,7 @@ defineExpose({
 							!modLoading &&
 							!installing &&
 							!isLibraryInstanceSelectionActive &&
-							!instance.quarantined
+							!instance.launch_blocked
 						"
 						v-tooltip="formatMessage(messages.play)"
 						:label="formatMessage(messages.play)"
@@ -292,7 +292,7 @@ defineExpose({
 						color="brand"
 						:size="compact ? 'md' : 'lg'"
 						class="origin-bottom scale-75 opacity-0 transition-opacity group-hover/card:scale-100 group-hover/card:opacity-100 group-focus-visible/card:scale-100 group-focus-visible/card:opacity-100 group-has-[:focus-visible]/card:scale-100 group-has-[:focus-visible]/card:opacity-100"
-						@click="(e) => play(e, 'InstanceCard')"
+						@click="(e) => play(e)"
 						@mouseenter="checkProcess"
 					>
 						<PlayIcon class="translate-x-px" />

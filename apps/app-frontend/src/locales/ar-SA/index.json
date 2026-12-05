@@ -17,9 +17,6 @@
   "app.action-bar.install.copied-details": {
     "message": "تم النسخ"
   },
-  "app.action-bar.install.copy-details": {
-    "message": "نسخ التفاصيل"
-  },
   "app.action-bar.install.dismiss": {
     "message": "تجاهل"
   },
@@ -953,26 +950,17 @@
   "app.java-detection.title": {
     "message": "حدد تثبيت Java"
   },
-  "app.java-selector.already-installed": {
-    "message": "مثبت بالفعل"
-  },
   "app.java-selector.browse": {
     "message": "تصفح"
   },
   "app.java-selector.detect": {
     "message": "كشف"
   },
-  "app.java-selector.install-recommended": {
-    "message": "التثبيت موصى به"
-  },
   "app.java-selector.installing": {
     "message": "جاري التثبيت..."
   },
   "app.java-selector.path.placeholder": {
     "message": "/path/to/java"
-  },
-  "app.java-selector.test-installation": {
-    "message": "اختبار تثبيت Java"
   },
   "app.library.actions.label": {
     "message": "إجراءات المكتبة"
@@ -1351,9 +1339,6 @@
   },
   "app.modal.update-to-play.update-required": {
     "message": "يلزم التحديث"
-  },
-  "app.modal.update-to-play.update-required-description": {
-    "message": "يتطلب تحديث للعب {name}. يُرجى التحديث إلى أحدث إصدار لتشغيل اللعبة."
   },
   "app.nav.add-account": {
     "message": "إضافة حساب"
@@ -2738,17 +2723,8 @@
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord Rich Presence"
   },
-  "app.settings.privacy.telemetry.description": {
-    "message": "يجمع Modrinth بيانات تحليلات واستخدام مجهولة الهوية لتحسين تجربة المستخدم وتخصيص تجربتك. عند تعطيل هذا الخيار، فإنك تلغي الاشتراك ولن يتم جمع بياناتك بعد الآن."
-  },
   "app.settings.privacy.telemetry.title": {
     "message": "بيانات قياس الاستخدام"
-  },
-  "app.settings.resource-management.always-show-copy-details.description": {
-    "message": "إظهار إجراء \"نسخ التفاصيل\" أثناء إدراج التثبيت في قائمة الانتظار أو تشغيله. يكون متاحاً دائماً للتثبيتات الفاشلة أو المقاطعة."
-  },
-  "app.settings.resource-management.always-show-copy-details.title": {
-    "message": "إظهار تفاصيل النسخة دائماً"
   },
   "app.settings.resource-management.app-cache.confirm.description": {
     "message": "قد يتم تحميل التطبيق بشكل أبطأ حتى يتم إعادة بناء التخزين المؤقت."
@@ -2767,15 +2743,6 @@
   },
   "app.settings.resource-management.app-database-backups.title": {
     "message": "النسخ الاحتياطية لقاعدة بيانات التطبيق"
-  },
-  "app.settings.resource-management.app-directory.browse": {
-    "message": "تصفح لاختيار مجلد التطبيق"
-  },
-  "app.settings.resource-management.app-directory.description": {
-    "message": "المكان الذي يخزن فيه تطبيق Modrinth النسخ والملفات الأخرى. تسري التغييرات بعد إعادة تشغيل التطبيق."
-  },
-  "app.settings.resource-management.app-directory.select": {
-    "message": "حدد مجلد تطبيق جديد"
   },
   "app.settings.resource-management.app-directory.title": {
     "message": "مجلد التطبيق"
@@ -2975,9 +2942,6 @@
   "app.settings.synced-options.game-settings.retry": {
     "message": "أعد المحاولة"
   },
-  "app.settings.synced-options.game-settings.save": {
-    "message": "حفظ الإعدادات"
-  },
   "app.settings.synced-options.game-settings.search": {
     "message": "إعدادات البحث..."
   },
@@ -2995,9 +2959,6 @@
   },
   "app.settings.synced-options.game-settings.title": {
     "message": "إعدادات اللعبة"
-  },
-  "app.settings.synced-options.game-settings.unsaved-changes": {
-    "message": "لديك تغييرات غير محفوظة."
   },
   "app.settings.synced-options.game-settings.unsync-setting": {
     "message": "إيقاف المزامنة {setting} عبر الحالات"
@@ -3701,9 +3662,6 @@
   "instance.server-modal.resource-pack": {
     "message": "حزمة الموارد"
   },
-  "instance.settings.defaults.open-app-settings": {
-    "message": "إدارة الإعدادات الافتراضية"
-  },
   "instance.settings.sidebar.label.game": {
     "message": "لعبة"
   },
@@ -3827,9 +3785,6 @@
   "instance.settings.tabs.general.update-channel.select": {
     "message": "اختر قناة التحديث"
   },
-  "instance.settings.tabs.hooks.default-settings-description": {
-    "message": "يستخدم مثيل الخادم الخاص بك روابط التشغيل الافتراضية إلا إذا قمت بتجاوزها هنا."
-  },
   "instance.settings.tabs.hooks.label": {
     "message": "إطلاق الروابط"
   },
@@ -3850,9 +3805,6 @@
   },
   "instance.settings.tabs.hooks.pre-launch.enter": {
     "message": "أدخل أمر ما قبل الإطلاق..."
-  },
-  "instance.settings.tabs.hooks.title": {
-    "message": "إجراءات تشغيل اللعب إضافية مخصصة"
   },
   "instance.settings.tabs.hooks.variables.description": {
     "message": "تعمل الخطافات (Hooks) في مجلد العمل الخاص بالنسخة، مع المتغيرات التالية:"
@@ -3893,29 +3845,14 @@
   "instance.settings.tabs.installation.locked": {
     "message": "إعدادات التثبيت غير متاحة أثناء قفل هذه النسخة."
   },
-  "instance.settings.tabs.java.default-settings-description": {
-    "message": "المثيل الخاص بك يستخدم إعدادات جافا والذاكرة الافتراضية ما لم تقم بتجاوزها هنا."
-  },
   "instance.settings.tabs.java.enter-environment-variables": {
     "message": "أدخل المتغيرات البيئية..."
   },
   "instance.settings.tabs.java.enter-java-arguments": {
     "message": "أدخل معلمات Java..."
   },
-  "instance.settings.tabs.java.environment-variables": {
-    "message": "متغيرات البيئة المخصصة"
-  },
   "instance.settings.tabs.java.hooks": {
     "message": "الخطافات"
-  },
-  "instance.settings.tabs.java.java-arguments": {
-    "message": "معلمات Java المخصصة"
-  },
-  "instance.settings.tabs.java.java-installation": {
-    "message": "تثبيت Java المخصص"
-  },
-  "instance.settings.tabs.java.java-memory": {
-    "message": "تخصيص الذاكرة"
   },
   "instance.settings.tabs.java.java-path-placeholder": {
     "message": "/path/to/java"
@@ -3968,14 +3905,8 @@
   "instance.settings.tabs.synced-options.multiplayer-servers.override-description": {
     "message": "احتفظ بخوادم اللعب الجماعي لهذه النسخة منفصلة عن الخوادم المتزامنة."
   },
-  "instance.settings.tabs.synced-options.open-app-settings": {
-    "message": "إدارة إعدادات المزامنة"
-  },
   "instance.settings.tabs.synced-options.shared-settings.description": {
     "message": "تمكين تجاوز للحفاظ على إعدادات متزامنة منفصلة لهذه النسخة."
-  },
-  "instance.settings.tabs.window": {
-    "message": "إعدادات نافذة مخصصة"
   },
   "instance.settings.tabs.window.fullscreen": {
     "message": "ملء الشاشة"

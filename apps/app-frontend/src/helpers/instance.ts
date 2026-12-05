@@ -13,6 +13,7 @@ import {
 	type SharedInstanceInvite,
 	type SharedInstanceInviteLink,
 	type SharedInstancePublishPreview,
+	type SharedInstanceRelinkPreview,
 	type SharedInstanceUsers,
 } from '@amberite/contracts/engine'
 import {
@@ -131,6 +132,7 @@ export type InstanceInstallCandidate = {
 	icon_path?: string | null
 	game_version: string
 	loader: InstanceLoader
+	update_channel: GameInstance['update_channel']
 	installed: boolean
 	compatible: boolean
 }
@@ -381,15 +383,17 @@ export async function remove_synced_server(serverId: string): Promise<void> {
 	return await apiClient.local.call(syncedOptions.removeSyncedServer, { params: { id: serverId } })
 }
 
-export interface JavaVersion {
-	parsed_version: number
-	version: string
-	architecture: string
-	path: string
+/** The Java major version this instance's Minecraft version and loader run on. */
+export async function getRecommendedJavaVersion(instanceId: string): Promise<number> {
+	return await apiClient.local.call(instances.GetRecommendedJavaVersion, {
+		params: { id: instanceId },
+	})
 }
 
-export async function get_optimal_jre_key(instanceId: string): Promise<JavaVersion | null> {
-	return await apiClient.local.call(instances.GetOptimalJava, { params: { id: instanceId } })
+export async function getLinkedModpackContentCounts(instanceId: string) {
+	return await apiClient.local.call(instanceContent.CountLinkedModpackContent, {
+		params: { id: instanceId },
+	})
 }
 
 export async function list(): Promise<GameInstance[]> {
@@ -640,6 +644,7 @@ export type {
 	SharedInstanceInviteLink,
 	SharedInstancePublishFile,
 	SharedInstancePublishPreview,
+	SharedInstanceRelinkPreview,
 	SharedInstanceUser,
 	SharedInstanceUsers,
 } from '@amberite/contracts/engine'
@@ -776,5 +781,27 @@ export async function ensure_shared_instance(
 ): Promise<SharedInstanceAttachment> {
 	return await apiClient.local.call(instanceSharing.EnsureSharedInstance, {
 		params: { id: instanceId },
+	})
+}
+
+/** Resolves a pasted invite link or ID to the shared instance an instance would be relinked to. */
+export async function getSharedInstanceRelinkPreview(
+	instanceId: string,
+	input: string,
+): Promise<SharedInstanceRelinkPreview> {
+	return await apiClient.local.call(instanceSharing.GetSharedInstanceRelinkPreview, {
+		params: { id: instanceId },
+		query: { input },
+	})
+}
+
+/** Links an instance back to a shared instance the current user owns. */
+export async function relinkSharedInstance(
+	instanceId: string,
+	sharedInstanceId: string,
+): Promise<void> {
+	return await apiClient.local.call(instanceSharing.RelinkSharedInstance, {
+		params: { id: instanceId },
+		body: { shared_instance_id: sharedInstanceId },
 	})
 }

@@ -88,7 +88,10 @@ mod tests {
         },
         settings,
         sharing::{self, SharePublish},
-        skins::{self, CustomSkinSave, NewCustomSkin, SkinFlushQuery},
+        skins::{
+            self, CustomSkinSave, NewCustomSkin, SkinEarsQuery, SkinFlushQuery,
+            SkinPreviewRender,
+        },
         synced_options::{
             self, CommandHistory, GlobalSyncedOptionUpdate,
             InstanceSyncedOptionUpdate, SyncedOptionQuery,
@@ -124,7 +127,8 @@ mod tests {
     };
     use crate::settings::{DefaultPage, FeatureFlag, Settings, Theme};
     use crate::skins::minecraft_skins::{
-        Cape, MinecraftSkinVariant, Skin, SkinSource, UrlOrBlob,
+        Cape, MinecraftSkinVariant, Skin, SkinEars, SkinEarsTexture,
+        SkinEarsTexturePair, SkinSource, UrlOrBlob,
     };
     use crate::synced_options::{
         EditableGameSetting, GameOptionCanonicalValue, GameOptionCompatibility,
@@ -242,6 +246,11 @@ mod tests {
             CustomSkinSave::decl(&cfg),
             SkinFlushQuery::decl(&cfg),
             UrlOrBlob::decl(&cfg),
+            SkinPreviewRender::decl(&cfg),
+            SkinEarsQuery::decl(&cfg),
+            SkinEars::decl(&cfg),
+            SkinEarsTexturePair::decl(&cfg),
+            SkinEarsTexture::decl(&cfg),
             DebugExport::decl(&cfg),
             ExternalSave::decl(&cfg),
             LocalUpload::decl(&cfg),

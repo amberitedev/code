@@ -66,16 +66,9 @@ pub async fn get_importable_instances(
             "instances".to_string()
         }
         ImportLauncherType::Curseforge => "Instances".to_string(),
-        ImportLauncherType::MultiMC => {
-            mmc::get_instances_subpath(base_path.clone().join("multimc.cfg"))
-                .await
-                .unwrap_or_else(|| "instances".to_string())
+        ImportLauncherType::MultiMC | ImportLauncherType::PrismLauncher => {
+            mmc_instances_subfolder(launcher_type, &base_path).await
         }
-        ImportLauncherType::PrismLauncher => mmc::get_instances_subpath(
-            base_path.clone().join("prismlauncher.cfg"),
-        )
-        .await
-        .unwrap_or_else(|| "instances".to_string()),
         ImportLauncherType::Unknown => {
             let types = [
                 ImportLauncherType::MultiMC,
@@ -121,6 +114,20 @@ pub async fn get_importable_instances(
     Ok(instances)
 }
 
+async fn mmc_instances_subfolder(
+    launcher_type: ImportLauncherType,
+    base_path: &Path,
+) -> String {
+    let config = if launcher_type == ImportLauncherType::MultiMC {
+        "multimc.cfg"
+    } else {
+        "prismlauncher.cfg"
+    };
+    mmc::get_instances_subpath(base_path.join(config))
+        .await
+        .unwrap_or_else(|| "instances".to_string())
+}
+
 pub(crate) fn import_instance_with_reporter<'a>(
     state: &'a crate::Engine,
     instance_id: &'a str,
@@ -154,10 +161,13 @@ async fn import_instance_inner(
     };
     let res = match launcher_type {
         ImportLauncherType::MultiMC | ImportLauncherType::PrismLauncher => {
+            let instance_path = base_path
+                .join(mmc_instances_subfolder(launcher_type, &base_path).await)
+                .join(instance_folder);
             mmc::import_mmc(
                 state,
-                base_path,       // path to base mmc folder
-                instance_folder, // instance folder in mmc_base_path
+                base_path,     // path to base mmc folder
+                instance_path, // path to the instance's folder
                 instance_id,
                 reporter.clone(),
                 details.clone(),
@@ -233,14 +243,9 @@ async fn import_instance_inner(
         }
     };
 
-    // If import failed, delete the profile
-    match res {
-        Ok(_) => {}
-        Err(e) => {
-            tracing::warn!("Import failed: {:?}", e);
-            let _ = crate::api::instance::remove(state, instance_id).await;
-            return Err(e);
-        }
+    if let Err(e) = res {
+        tracing::warn!("Import failed: {:?}", e);
+        return Err(e);
     }
 
     tracing::debug!("Completed import.");
@@ -257,13 +262,24 @@ pub fn get_default_launcher_path(
             return find_multimc_path();
         }
         ImportLauncherType::PrismLauncher => {
-            Some(dirs::data_dir()?.join("PrismLauncher"))
+            let native = host_data_dir()?.join("PrismLauncher");
+            if native.exists() {
+                return Some(native);
+            }
+            Some(
+                dirs::home_dir()?
+                    .join(".var")
+                    .join("app")
+                    .join("org.prismlauncher.PrismLauncher")
+                    .join("data")
+                    .join("PrismLauncher"),
+            )
         }
         ImportLauncherType::ATLauncher => {
-            Some(dirs::data_dir()?.join("ATLauncher"))
+            Some(host_data_dir()?.join("ATLauncher"))
         }
         ImportLauncherType::GDLauncher => {
-            Some(dirs::data_dir()?.join("gdlauncher_next"))
+            Some(host_data_dir()?.join("gdlauncher_next"))
         }
         ImportLauncherType::Curseforge => {
             let home = dirs::home_dir()?;
@@ -279,13 +295,23 @@ pub fn get_default_launcher_path(
     if path.exists() { Some(path) } else { None }
 }
 
+fn host_data_dir() -> Option<PathBuf> {
+    if std::env::var_os("FLATPAK_ID").is_none() {
+        return dirs::data_dir();
+    }
+    std::env::var_os("HOST_XDG_DATA_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| Some(dirs::home_dir()?.join(".local").join("share")))
+}
+
 /// Searches common locations for a MultiMC installation.
 /// MultiMC stores data in its own application directory (not a standard data dir)
 fn find_multimc_path() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
 
     // Linux/macOS: ~/.local/share/multimc is the typical location
-    if let Some(data_dir) = dirs::data_dir() {
+    if let Some(data_dir) = host_data_dir() {
         candidates.push(data_dir.join("multimc"));
         candidates.push(data_dir.join("MultiMC"));
     }

@@ -20,7 +20,7 @@ impl Settings {
                 discord_rpc, developer_mode, telemetry, personalized_ads,
                 json(extra_launch_args) extra_launch_args, json(custom_env_vars) custom_env_vars,
                 mc_memory_max, mc_force_fullscreen, mc_game_resolution_x, mc_game_resolution_y, hide_on_process_start,
-                hook_pre_launch, hook_wrapper, hook_post_exit,
+                hook_pre_launch, hook_wrapper, hook_post_exit, json(sandbox) sandbox,
                 custom_dir, prev_custom_dir, json(feature_flags) feature_flags, toggle_sidebar,
                 skipped_update, pending_update_toast_for_version, auto_download_updates,
 				sync_theme_across_devices, sync_behavior_across_devices, sync_features_across_devices,
@@ -98,6 +98,11 @@ impl Settings {
                 wrapper: res.hook_wrapper,
                 post_exit: res.hook_post_exit,
             },
+            sandbox: res
+                .sandbox
+                .as_ref()
+                .and_then(|x| serde_json::from_str(x).ok())
+                .unwrap_or_default(),
             custom_dir: res.custom_dir,
             prev_custom_dir: res.prev_custom_dir,
             feature_flags: res
@@ -134,6 +139,7 @@ impl Settings {
         let extra_launch_args = serde_json::to_string(&self.extra_launch_args)?;
         let custom_env_vars = serde_json::to_string(&self.custom_env_vars)?;
         let feature_flags = serde_json::to_string(&self.feature_flags)?;
+        let sandbox = serde_json::to_string(&self.sandbox)?;
         let version = self.version as i64;
 
         sqlx::query!(
@@ -200,7 +206,8 @@ impl Settings {
 				friends_active_collapsed = $49,
 				friends_online_collapsed = $50,
 				friends_offline_collapsed = $51,
-				friends_pending_collapsed = $52
+				friends_pending_collapsed = $52,
+				sandbox = jsonb($53)
             ",
             max_concurrent_writes,
             max_concurrent_downloads,
@@ -254,6 +261,7 @@ impl Settings {
             self.friends_online_collapsed,
             self.friends_offline_collapsed,
             self.friends_pending_collapsed,
+            sandbox,
         )
         .execute(exec)
         .await?;

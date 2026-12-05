@@ -44,6 +44,7 @@ const SIDES = {
 
 const props = withDefaults(
 	defineProps<{
+		delay?: number
 		disabled?: boolean
 		animated?: boolean
 		showArrow?: boolean
@@ -56,7 +57,13 @@ const props = withDefaults(
 		panelClass?: string
 		interactive?: boolean
 	}>(),
-	{ disabled: false, animated: true, showArrow: true, theme: 'tooltip', placement: 'top' },
+	{
+		disabled: false,
+		animated: true,
+		showArrow: true,
+		theme: 'tooltip',
+		placement: 'top',
+	},
 )
 
 const slots = useSlots()
@@ -106,7 +113,7 @@ watch(
 		const to = el.getBoundingClientRect()
 		const dx = from.left + from.width / 2 - (to.left + to.width / 2)
 		const dy = from.top + from.height / 2 - (to.top + to.height / 2)
-		if (Math.hypot(dx, dy) > 300) {
+		if (Math.hypot(dx, dy) > 150) {
 			moving.value = false
 			jumpKey.value++
 			return
@@ -124,6 +131,7 @@ watch(
 	[
 		trigger,
 		() => props.disabled,
+		() => props.delay,
 		() => props.open,
 		() => props.placement,
 		() => props.theme,
@@ -171,6 +179,7 @@ function syncSource() {
 		return
 	}
 	bindTooltipSource(el, {
+		delay: props.delay,
 		placement: props.placement,
 		theme: props.theme,
 		getText: () => props.text ?? null,
