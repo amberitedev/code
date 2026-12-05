@@ -3382,7 +3382,6 @@ dependencies = [
  "minecraft-meta-manifest",
  "modrinth-content-management",
  "modrinth-sandbox",
- "modrinth-skin-rendering",
  "nix 0.30.1",
  "notify",
  "notify-debouncer-full",
