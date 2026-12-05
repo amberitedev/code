@@ -3,7 +3,7 @@
 // Cargo rebuilds a crate when a source file, or a folder a build script watches, is newer than its
 // last build, and a fresh checkout makes every one new. CI keeps its target folder between runs, so
 // this gives each tracked file whose content matches the manifest, and each folder whose entries do,
-// the mtime it had then, and leaves the rest new.
+// the mtime it had then, and makes the rest new.
 //
 //   node scripts/ci-restore-mtimes.ts <manifest>
 //
@@ -58,7 +58,10 @@ for (const [path, blob] of blobs) {
 		next[path] = kept
 		restored++
 	} else {
-		next[path] = { blob, mtimeMs: NodeFS.statSync(path).mtimeMs }
+		// Now, not the checkout's time: a build saved after the checkout would otherwise look newer.
+		const now = Date.now()
+		NodeFS.utimesSync(path, now / 1000, now / 1000)
+		next[path] = { blob, mtimeMs: now }
 	}
 }
 
