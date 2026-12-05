@@ -146,7 +146,7 @@ impl Theme {
             "cocoa" => Theme::Cocoa,
             "retro" => Theme::Retro,
             "system" => Theme::System,
-            _ => Theme::Dark,
+            _ => Theme::Cocoa,
         }
     }
 }

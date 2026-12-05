@@ -32,7 +32,7 @@ function loadPreferredTheme(): ColorTheme {
 		}
 	}
 
-	return 'dark'
+	return 'cocoa'
 }
 
 function loadPreferredDarkTheme(): DarkTheme {
@@ -45,7 +45,7 @@ function loadPreferredDarkTheme(): DarkTheme {
 		// storage blocked or full
 	}
 
-	return 'dark'
+	return 'cocoa'
 }
 
 const preferred = ref<ColorTheme>(loadPreferredTheme())
