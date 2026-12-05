@@ -66,6 +66,11 @@ generated
 .env.local
 !apps/core/.env.local
 
+# Nix development environment
+/.devenv/
+/.direnv/
+/result
+
 # app testing dir
 app-playground-data/*
 

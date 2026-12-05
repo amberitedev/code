@@ -16,7 +16,6 @@ export type {
 	GameOptionsSourceCandidate,
 	GameOptionValidationError,
 	GameSettingCategory,
-	GameSettingChange,
 	GameSettingLocaleLabel,
 	GameSettingsEditorState,
 	SaveGameSettingsResult,
@@ -63,12 +62,6 @@ export function gameSettingsQueryOptions(instanceId?: string) {
 	})
 }
 
-export async function preview_synced_game_option_changes(
-	request: UpdateGameSettingsRequest,
-): Promise<GameSettingsEditorState> {
-	return await apiClient.local.call(gameOptions.previewSyncedGameOptions, { body: request })
-}
-
 export async function save_synced_game_option_changes(
 	request: UpdateGameSettingsRequest,
 ): Promise<SaveGameSettingsResult> {
@@ -80,16 +73,6 @@ export async function get_local_game_options_config(
 ): Promise<GameSettingsEditorState> {
 	return await apiClient.local.call(gameOptions.getInstanceGameOptions, {
 		params: { id: instanceId },
-	})
-}
-
-export async function preview_local_game_option_changes(
-	instanceId: string,
-	request: UpdateGameSettingsRequest,
-): Promise<GameSettingsEditorState> {
-	return await apiClient.local.call(gameOptions.previewInstanceGameOptions, {
-		params: { id: instanceId },
-		body: request,
 	})
 }
 

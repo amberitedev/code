@@ -103,9 +103,7 @@ function isVersionCompatible(
 function findPreferredVersion(
 	versions: Labrinth.Versions.v2.Version[],
 	project: Labrinth.Projects.v2.Project,
-	// Install candidates carry no update channel; those fall back to release.
-	instance: Pick<GameInstance, 'game_version' | 'loader'> &
-		Partial<Pick<GameInstance, 'update_channel'>>,
+	instance: Pick<GameInstance, 'game_version' | 'loader' | 'update_channel'>,
 ) {
 	const projectType = project.project_type ?? 'mod'
 	const channel = instance.update_channel ?? 'release'
@@ -139,7 +137,7 @@ function sortLoaders(loaders: string[]): string[] {
 
 type InstallTargetInstance = Pick<
 	GameInstance,
-	'id' | 'name' | 'icon_path' | 'game_version' | 'loader'
+	'id' | 'name' | 'icon_path' | 'game_version' | 'loader' | 'update_channel'
 >
 
 export interface ContentInstallContext {

@@ -1,19 +1,19 @@
 <template>
 	<AccountProfileSettings
-		ref="profileSettings"
 		:patch-user="patchUser"
 		:change-avatar="changeAvatar"
 		:delete-avatar="deleteAvatar"
 		:get-authenticated-user="getAuthenticatedUser"
+		:change-username="openUsernameSettings"
 		@profile-link-click="handleProfileLinkClick"
 	/>
 </template>
 
 <script setup lang="ts">
 import type { Labrinth } from '@modrinth/api-client'
-import { AccountProfileSettings, injectAuth } from '@modrinth/ui'
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { AccountProfileSettings, injectAuth, injectPageContext } from '@modrinth/ui'
 
+import { config } from '@/config'
 import { injectAppSettingsModal } from '@/features/settings/app-settings-modal/context'
 import {
 	change_user_avatar,
@@ -24,22 +24,11 @@ import {
 
 const settingsModal = injectAppSettingsModal()
 const auth = injectAuth()
-const profileSettings = ref<InstanceType<typeof AccountProfileSettings> | null>(null)
+const { openExternalUrl } = injectPageContext()
 
-onMounted(() => {
-	settingsModal.registerUnsavedChangesController({
-		hasChanges: () => profileSettings.value?.hasChanges ?? false,
-		getOriginal: () => profileSettings.value?.originalState ?? {},
-		getModified: () => profileSettings.value?.modifiedState ?? {},
-		isSaving: () => profileSettings.value?.saving ?? false,
-		reset: () => profileSettings.value?.reset(),
-		save: () => profileSettings.value?.save(),
-	})
-})
-
-onBeforeUnmount(() => {
-	settingsModal.registerUnsavedChangesController(null)
-})
+function openUsernameSettings(): void {
+	openExternalUrl(`${config.siteUrl}/settings/profile`)
+}
 
 function handleProfileLinkClick(event: MouseEvent): void {
 	if (!settingsModal.close()) {

@@ -71,7 +71,7 @@ pub(crate) fn may_send_credentials(sessions: &Sessions, url: &str) -> bool {
     }
     url.starts_with(env!("MODRINTH_API_URL"))
         || url.starts_with(env!("MODRINTH_API_URL_V3"))
-        || url.starts_with("https://cdn.modrinth.com/")
+        || crate::util::fetch::is_modrinth_cdn_url(url)
 }
 
 /// Local accounts bypass the public author cache, where the same ID could refer

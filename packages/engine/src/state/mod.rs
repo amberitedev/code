@@ -4,6 +4,7 @@ use crate::api::server_list::{self, DesyncServerMode, ServerRecord};
 use crate::event::EventSink;
 use crate::util::fetch::{FetchSemaphore, IoSemaphore};
 use contracts::Side;
+use modrinth_sandbox::SandboxEnv;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -356,6 +357,12 @@ pub struct Engine {
     pub(crate) pack_client: Option<reqwest::Client>,
 
     hooks: Arc<dyn InstanceHooks>,
+
+    /// Created from [`SandboxEnv::new`], or the reason sandboxing is
+    /// unavailable on this system.
+    pub sandbox_env: Result<SandboxEnv, String>,
+    /// Created from [`SandboxEnv::noop`].
+    pub sandbox_env_noop: SandboxEnv,
 }
 
 impl Engine {
@@ -398,7 +405,7 @@ impl Engine {
         config: EngineConfig,
     ) -> crate::Result<(
         Arc<Self>,
-        tokio::sync::mpsc::Receiver<notify_debouncer_mini::DebounceEventResult>,
+        tokio::sync::mpsc::Receiver<notify_debouncer_full::DebounceEventResult>,
     )> {
         let EngineConfig {
             data_dir,
@@ -448,6 +455,17 @@ impl Engine {
             Side::Server => Some(crate::util::fetch::pack_client()?),
             Side::Client => None,
         };
+        // The sandbox helper re-runs the current binary; only the App's
+        // main handles that.
+        let sandbox_env = match side {
+            Side::Client => SandboxEnv::new().await.map_err(|error| {
+                tracing::error!("Failed to set up sandboxing: {error:?}");
+                format!("{error:#}")
+            }),
+            Side::Server => {
+                Err("Sandboxing is only available in the App".to_owned())
+            }
+        };
 
         let hooks = hooks.unwrap_or_else(|| Arc::new(NoHooks));
         let installs = Arc::new(Installs::new(side, &directories));
@@ -472,6 +490,8 @@ impl Engine {
                 sessions: Sessions::new(accounts),
                 pack_client,
                 hooks,
+                sandbox_env,
+                sandbox_env_noop: SandboxEnv::noop(),
             }
         });
 
@@ -487,7 +507,7 @@ impl Engine {
     fn spawn_background(
         self: &Arc<Self>,
         watcher_events: tokio::sync::mpsc::Receiver<
-            notify_debouncer_mini::DebounceEventResult,
+            notify_debouncer_full::DebounceEventResult,
         >,
     ) {
         instances::watcher::watch_instance_events(
@@ -535,6 +555,11 @@ impl Engine {
             .await;
             if let Err(error) = refresh_all_instances(&state).await {
                 tracing::error!("Failed to refresh instances: {error}");
+            }
+            if let Err(error) =
+                crate::launcher::refresh_installed_version_info(&state).await
+            {
+                tracing::error!("Failed to refresh version info: {error}");
             }
         });
     }

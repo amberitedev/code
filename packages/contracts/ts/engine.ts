@@ -60,7 +60,7 @@ export type Log4jEvent = { timestamp_millis: number | null, logger_name: string 
 
 export type LoadingBar = { loading_bar_uuid: string, message: string, total: number, current: number, bar_type: LoadingBarType, };
 
-export type GameInstance = { id: string, path: string, install_stage: InstanceInstallStage, launcher_feature_version: string, name: string, icon_path: string | null, icon_config: SharedIconConfig | null, game_version: string, protocol_version: number | null, loader: ModLoader, loader_version: string | null, link: InstanceLink | null, shared_instance: SharedInstanceAttachment | null, quarantined: boolean, update_channel: ReleaseChannel, created: string, modified: string, last_played: string | null, submitted_time_played: number, recent_time_played: number, java_path: string | null, extra_launch_args: Array<string> | null, custom_env_vars: Array<[string, string]> | null, memory: MemorySettings | null, force_fullscreen: boolean | null, game_resolution: WindowSize | null, hooks: Hooks, visible_tabs: InstanceTabVisibility, };
+export type GameInstance = { id: string, path: string, install_stage: InstanceInstallStage, launcher_feature_version: string, name: string, icon_path: string | null, icon_config: SharedIconConfig | null, game_version: string, protocol_version: number | null, loader: ModLoader, loader_version: string | null, link: InstanceLink | null, shared_instance: SharedInstanceAttachment | null, quarantined: boolean, launch_blocked: boolean, content_locked: boolean, update_channel: ReleaseChannel, created: string, modified: string, last_played: string | null, submitted_time_played: number, recent_time_played: number, java_path: string | null, extra_launch_args: Array<string> | null, custom_env_vars: Array<[string, string]> | null, memory: MemorySettings | null, force_fullscreen: boolean | null, game_resolution: WindowSize | null, hooks: Hooks, sandbox: SandboxOverrides, visible_tabs: InstanceTabVisibility, };
 
 export type InstanceLink = { "type": "modrinth_modpack", project_id: string, version_id: string, } | { "type": "server_project", project_id: string, } | { "type": "server_project_modpack", server_project_id: string, content_project_id: string | null, content_version_id: string, project_id: string | null, version_id: string | null, } | { "type": "imported_modpack", project_id: string | null, version_id: string | null, name: string | null, version_number: string | null, filename: string | null, } | { "type": "modrinth_hosting", server_id: string, instance_ids: Array<string>, active_instance_id: string | null, } | { "type": "shared_instance", modpack_project_id: string | null, modpack_version_id: string | null, };
 
@@ -81,6 +81,12 @@ export type MemorySettings = { maximum: number, };
 export type WindowSize = [number, number];
 
 export type Hooks = { pre_launch: string, wrapper: string, post_exit: string, };
+
+export type SandboxMode = "never" | "unrecognized" | "always";
+
+export type SandboxSettings = { mode: SandboxMode, allow_network: boolean, allow_downloads: boolean, allow_documents: boolean, extra_paths: Array<string>, };
+
+export type SandboxOverrides = { mode: SandboxMode | null, allow_network: boolean | null, allow_downloads: boolean | null, allow_documents: boolean | null, extra_paths: Array<string> | null, };
 
 export type InstanceRef = { id: string, };
 
@@ -302,6 +308,10 @@ export type InstallJobQuery = { include_finished: boolean, };
 
 export type InstallJobRef = { id: string, };
 
+export type InstallJobSupportDetails = { details: string, finished_modified: number | null, };
+
+export type InstallJobSupportPaste = { url: string, finished_modified: number, };
+
 export type SharedInstanceUpdatePreview = { sharedInstanceId: string, currentVersion: number | null, latestVersion: number, updateAvailable: boolean, diffs: Array<SharedInstanceUpdateDiff>, };
 
 export type SharedInstanceUpdateDiff = { type: SharedInstanceUpdateDiffType, projectId: string | null, projectName: string | null, 
@@ -345,7 +355,7 @@ export type SharedInstanceInviteCreator = { id: string, name: string, avatar: st
 
 export type SharedHistorySettings = { kept: number | null, entries: { [key in string]: number }, };
 
-export type InstanceUpdate = { name?: string | null, game_version?: string | null, loader?: ModLoader | null, loader_version?: string | null, link?: InstanceLink | null, update_channel?: ReleaseChannel | null, java_path?: string | null, extra_launch_args?: Array<string> | null, custom_env_vars?: Array<[string, string]> | null, memory?: MemorySettings | null, force_fullscreen?: boolean | null, game_resolution?: WindowSize | null, hooks?: Hooks | null, visible_tabs?: InstanceTabVisibility | null, };
+export type InstanceUpdate = { name?: string | null, game_version?: string | null, loader?: ModLoader | null, loader_version?: string | null, link?: InstanceLink | null, update_channel?: ReleaseChannel | null, java_path?: string | null, extra_launch_args?: Array<string> | null, custom_env_vars?: Array<[string, string]> | null, memory?: MemorySettings | null, force_fullscreen?: boolean | null, game_resolution?: WindowSize | null, hooks?: Hooks | null, sandbox?: SandboxOverrides | null, visible_tabs?: InstanceTabVisibility | null, };
 
 export type ContentFile = { hash: string, file_name: string, enabled: boolean, locked: boolean, size: number, metadata: FileMetadata | null, update_version_id: string | null, project_type: ProjectType, source_kind: ContentSourceKind | null, };
 
@@ -377,7 +387,7 @@ export type SyncedPackInfo = { id: string, instance_ids: Array<string>, update_p
 
 export type LinkedModpackInfo = { project: ModrinthProject, version: ModrinthVersion | null, owner: ContentItemOwner | null, has_update: boolean, update_version_id: string | null, update_version: ModrinthVersion | null, };
 
-export type InstanceInstallCandidate = { id: string, name: string, icon_path: string | null, game_version: string, loader: ModLoader, installed: boolean, compatible: boolean, };
+export type InstanceInstallCandidate = { id: string, name: string, icon_path: string | null, game_version: string, loader: ModLoader, update_channel: ReleaseChannel, installed: boolean, compatible: boolean, };
 
 export type InstanceInstallTarget = { game_version: string, loader: string, };
 
@@ -485,6 +495,14 @@ blocked: boolean,
  */
 shared: boolean, };
 
+export type SharedInstanceRelinkPreview = { sharedInstanceId: string, name: string, iconUrl: string | null, version: number, gameVersion: string, loader: ModLoader, gameVersionMismatch: boolean, loaderMismatch: boolean, blocker: SharedInstanceRelinkBlocker | null, };
+
+export type SharedInstanceRelinkBlocker = { "type": "not_owner" } | { "type": "server_managed" } | { "type": "already_linked", instanceId: string, instanceName: string, };
+
+export type SharedInstanceRelinkQuery = { input: string, };
+
+export type SharedInstanceRelink = { shared_instance_id: string, };
+
 export type CachedSharedInstanceSummary = { shared_instance_id: string, role: SharedInstanceRole, manager_id: string | null, name: string, icon_url: string | null, game_version: string, loader: ModLoader, };
 
 export const instances = {
@@ -494,7 +512,7 @@ export const instances = {
 	RemoveInstance: { method: "DELETE", path: "/instances/{id}", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<InstanceRef, null, void, void>,
 	EditInstance: { method: "PATCH", path: "/instances/{id}", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<InstanceRef, null, InstanceUpdate, void>,
 	KillInstance: { method: "POST", path: "/instances/{id}/kill", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<InstanceRef, null, void, void>,
-	GetOptimalJava: { method: "GET", path: "/instances/{id}/java", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, null, void, JavaVersion | null>,
+	GetRecommendedJavaVersion: { method: "GET", path: "/instances/{id}/java", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, null, void, number>,
 }
 
 export const loadingBars = {
@@ -616,7 +634,9 @@ export const installs = {
 	ResumeInstallJob: { method: "POST", path: "/install-jobs/{id}/resume", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstallJobRef, null, void, InstallJobSnapshot>,
 	CancelInstallJob: { method: "POST", path: "/install-jobs/{id}/cancel", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstallJobRef, null, void, InstallJobSnapshot>,
 	DismissInstallJob: { method: "DELETE", path: "/install-jobs/{id}", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<InstallJobRef, null, void, void>,
-	GetInstallJobSupportDetails: { method: "GET", path: "/install-jobs/{id}/support-details", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstallJobRef, null, void, string>,
+	GetInstallJobSupportDetails: { method: "GET", path: "/install-jobs/{id}/support-details", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstallJobRef, null, void, InstallJobSupportDetails>,
+	GetInstallJobSupportPasteUrl: { method: "GET", path: "/install-jobs/{id}/support-paste-url", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstallJobRef, null, void, string | null>,
+	SetInstallJobSupportPasteUrl: { method: "PUT", path: "/install-jobs/{id}/support-paste-url", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<InstallJobRef, null, InstallJobSupportPaste, void>,
 }
 
 export const instanceContent = {
@@ -630,6 +650,7 @@ export const instanceContent = {
 	ListDependencyContentItems: { method: "POST", path: "/content-items/dependencies", auth: "session", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, DependencyContentQuery, Array<ContentItem>>,
 	GetLinkedModpack: { method: "GET", path: "/instances/{id}/modpack", auth: "session", dangerous: false, untimed: true, body: "empty", response: "json" } as Endpoint<InstanceRef, CacheRead, void, LinkedModpackInfo | null>,
 	ListLinkedModpackContent: { method: "GET", path: "/instances/{id}/modpack/content", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, CacheRead, void, Array<ContentItem>>,
+	CountLinkedModpackContent: { method: "GET", path: "/instances/{id}/modpack/content/counts", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, null, void, { [key in ProjectType]?: number }>,
 	AddProjectFromVersion: { method: "POST", path: "/instances/{id}/projects", auth: "session", dangerous: false, untimed: true, body: "json", response: "json" } as Endpoint<InstanceRef, null, NewProject, string>,
 	InstallProjectWithDependencies: { method: "POST", path: "/instances/{id}/projects/with-dependencies", auth: "session", dangerous: false, untimed: true, body: "json", response: "json" } as Endpoint<InstanceRef, null, InstallProjectWithDependenciesRequest, ResolveContentPlan>,
 	UpdateProject: { method: "POST", path: "/instances/{id}/projects/update", auth: "session", dangerous: false, untimed: true, body: "json", response: "json" } as Endpoint<InstanceRef, null, ProjectPath, string>,
@@ -659,6 +680,8 @@ export const instanceSharing = {
 	EnsureSharedInstance: { method: "PUT", path: "/instances/{id}/shared", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, null, void, SharedInstanceAttachment>,
 	UnpublishSharedInstance: { method: "DELETE", path: "/instances/{id}/shared", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<InstanceRef, null, void, void>,
 	UnlinkSharedInstance: { method: "POST", path: "/instances/{id}/shared/unlink", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<InstanceRef, null, void, void>,
+	GetSharedInstanceRelinkPreview: { method: "GET", path: "/instances/{id}/shared/relink-preview", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, SharedInstanceRelinkQuery, void, SharedInstanceRelinkPreview>,
+	RelinkSharedInstance: { method: "POST", path: "/instances/{id}/shared/relink", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<InstanceRef, null, SharedInstanceRelink, void>,
 	DismissSharedInstanceRestoredNotice: { method: "DELETE", path: "/instances/{id}/shared/restored-notice", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<InstanceRef, null, void, void>,
 	UnpublishRemoteSharedInstance: { method: "DELETE", path: "/shared-instances/{id}", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<SharedInstanceRef, null, void, void>,
 	LeaveRemoteSharedInstance: { method: "POST", path: "/shared-instances/{id}/leave", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<SharedInstanceRef, null, void, void>,

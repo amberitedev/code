@@ -100,19 +100,13 @@ watch(
 			<CheckIcon class="relative size-4 text-brand-inverted [stroke-width:3]" />
 		</span>
 
-		<div
-			v-if="!imagesLoaded.forward || fadingIn"
-			class="skeleton-loader h-full w-full"
-			:class="{ 'absolute inset-0': imagesLoaded.forward }"
-		>
-			<div class="skeleton absolute inset-0 aspect-[5/7]"></div>
-		</div>
+		<div v-if="!imagesLoaded.forward || fadingIn" class="skeleton absolute inset-0"></div>
 
 		<span
-			v-show="imagesLoaded.forward"
 			:key="`${selected}-${active}`"
 			:class="[
 				'skin-button__image-parent pointer-events-none relative z-0 mb-[1.5px] grid place-items-stretch with-shadow',
+				imagesLoaded.forward ? 'opacity-100' : 'opacity-0',
 				{ 'skin-button__image-parent--fading-in': fadingIn },
 			]"
 			@animationend="fadingIn = false"
@@ -136,10 +130,6 @@ watch(
 </template>
 
 <style scoped lang="scss">
-.skeleton-loader {
-	aspect-ratio: 31 / 40;
-}
-
 .skeleton {
 	background: linear-gradient(145deg, var(--surface-2), var(--surface-3));
 	animation: skeleton-pulse 2700ms ease-in-out infinite;

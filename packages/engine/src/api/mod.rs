@@ -25,9 +25,9 @@ pub mod data {
         InstanceMetadata, InstanceSyncedOption, InstanceSyncedOptions,
         InstanceTabVisibility, JavaVersion, LinkedModpackInfo, MemorySettings,
         ModLoader, Organization, OwnerType, ProcessMetadata, Project,
-        ProjectType, ProjectV3, SearchResult, SearchResults, SearchResultsV3,
-        SharedInstanceAttachment, SharedInstanceRole, TeamMember, User,
-        Version, WindowSize,
+        ProjectType, ProjectV3, SandboxMode, SandboxOverrides, SandboxSettings,
+        SearchResult, SearchResults, SearchResultsV3, SharedInstanceAttachment,
+        SharedInstanceRole, TeamMember, User, Version, WindowSize,
     };
     pub use modrinth_content_management::{
         ContentType, ResolutionPreferences, ResolveContentPlan,

@@ -11,6 +11,7 @@ export const DEFAULT_FEATURE_FLAGS = {
 	i18n_debug: false,
 	localhost_sign_in: false,
 	connected_submenus: false,
+	sandbox_install_ctas: false,
 }
 
 export type FeatureFlag = keyof typeof DEFAULT_FEATURE_FLAGS

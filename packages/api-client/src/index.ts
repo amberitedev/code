@@ -2,7 +2,7 @@ export * from './contracts'
 export { AbstractModrinthClient } from './core/abstract-client'
 export { AbstractFeature, type FeatureConfig } from './core/abstract-feature'
 export { AbstractUploadClient } from './core/abstract-upload-client'
-export { ModrinthApiError, ModrinthServerError } from './core/errors'
+export { getApiErrorMessage, ModrinthApiError, ModrinthServerError } from './core/errors'
 export { type AuthConfig, AuthFeature } from './features/auth'
 export {
 	type CircuitBreakerConfig,

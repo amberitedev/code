@@ -3,11 +3,14 @@ use crate::ErrorKind;
 use crate::event::emit::{emit_process, emit_server_joined};
 use crate::event::{EventSink, ProcessPayloadType};
 use crate::event::{LogEvent, LogPayload};
-use crate::util::io::IOError;
+use crate::util::io::{IOError, OpenMode, open_no_follow};
 use crate::util::rpc::RpcServer;
 use anyhow::Context;
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use dashmap::DashMap;
+use modrinth_sandbox::{
+    SandboxChild, SandboxEnv, SandboxExitStatus, minecraft::MinecraftCommand,
+};
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use serde::Deserialize;
@@ -15,19 +18,22 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 use std::collections::VecDeque;
 use std::fmt::Debug;
-use std::fs::OpenOptions;
+use std::fs::File;
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::ExitStatus;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
-use tempfile::TempDir;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Command;
+use tracing::info;
 use uuid::Uuid;
 
-const LAUNCHER_LOG_PATH: &str = "launcher_log.txt";
+/// Relative to the instance directory.
+const LAUNCHER_LOG_PATH: [&str; 2] = ["logs", "launcher_log.txt"];
 const LOG_BUFFER_CAPACITY: usize = 50_000;
+const LAUNCH_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
+const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+const LAUNCH_FAILURE_OUTPUT_LINES: usize = 10;
 
 struct LogRingBuffer {
     lines: VecDeque<String>,
@@ -199,12 +205,12 @@ impl ProcessManager {
         instance_id: &str,
         instance_path: &str,
         instance_name: &str,
-        mut mc_command: Command,
+        sandbox_env: &SandboxEnv,
+        mc_command: MinecraftCommand,
+        wrapper: Option<Vec<String>>,
         post_exit_command: Option<String>,
         post_exit_env_vars: Vec<(String, String)>,
-        logs_folder: PathBuf,
         xml_logging: bool,
-        main_class_keep_alive: TempDir,
         rpc_server: RpcServer,
         state: &Arc<Engine>,
         post_process_init: impl AsyncFnOnce(
@@ -212,52 +218,105 @@ impl ProcessManager {
             &RpcServer,
         ) -> crate::Result<()>,
     ) -> crate::Result<ProcessMetadata> {
-        mc_command.stdout(std::process::Stdio::piped());
-        mc_command.stderr(std::process::Stdio::piped());
-        mc_command.stdin(std::process::Stdio::piped());
         let executable = mc_command
-            .as_std()
-            .get_program()
+            .jre_path
+            .join("bin/java")
             .to_string_lossy()
             .into_owned();
 
-        if !logs_folder.exists() {
-            tokio::fs::create_dir_all(&logs_folder)
-                .await
-                .map_err(|e| IOError::with_path(e, &logs_folder))?;
-        }
-
-        let log_path = logs_folder.join(LAUNCHER_LOG_PATH);
+        let instance_dir =
+            state.directories.instances_dir().join(instance_path);
+        let relative_log_path = PathBuf::from_iter(LAUNCHER_LOG_PATH);
+        let log_path = instance_dir.join(&relative_log_path);
 
         if let Some(mut buf) = self.log_buffers.get_mut(instance_id) {
             buf.clear();
         }
 
-        {
-            let mut log_file = OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open(&log_path)
-                .map_err(|e| IOError::with_path(e, &log_path))?;
+        let log_header = format!(
+            "# Minecraft launcher log started at {}\n# Instance: {instance_path} \n\n\n",
+            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+        );
+        let log_file = open_no_follow(
+            &instance_dir,
+            &relative_log_path,
+            OpenMode::Truncate,
+        )
+        .and_then(|mut file| {
+            file.write_all(log_header.as_bytes())?;
+            Ok(Arc::new(file))
+        })
+        .inspect_err(|error| {
+            tracing::warn!(
+                "Unable to write launcher log {}: {error}",
+                log_path.display()
+            );
+        })
+        .ok();
 
-            let now = chrono::Local::now();
-            writeln!(
-                log_file,
-                "# Minecraft launcher log started at {}",
-                now.format("%Y-%m-%d %H:%M:%S")
-            )
-            .map_err(|e| IOError::with_path(e, &log_path))?;
-            writeln!(log_file, "# Instance: {instance_path} \n")
-                .map_err(|e| IOError::with_path(e, &log_path))?;
-            writeln!(log_file).map_err(|e| IOError::with_path(e, &log_path))?;
+        let mut command =
+            modrinth_sandbox::minecraft::setup_minecraft_command(mc_command)
+                .await
+                .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
+        let synced_options_dir = state.directories.synced_options_dir();
+        command.ensure_dirs_exist.push(synced_options_dir.clone());
+        command.read_write_paths.push(synced_options_dir);
+        if let Some(mut wrapper) = wrapper {
+            let wrapper_executable = wrapper.remove(0);
+            let java = std::mem::replace(
+                &mut command.executable,
+                PathBuf::from(wrapper_executable),
+            );
+            let mut args =
+                Vec::with_capacity(wrapper.len() + 1 + command.args.len());
+            args.extend(wrapper.into_iter().map(Into::into));
+            args.push(java.into_os_string().into());
+            args.append(&mut command.args);
+            command.args = args;
         }
-
-        let mut mc_proc = mc_command.spawn().map_err(IOError::from)?;
+        info!("spawning Minecraft process using sandbox {sandbox_env:?}");
+        let mut mc_proc = sandbox_env
+            .spawn(command)
+            .await
+            .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
         let child_pid = mc_proc.id();
 
-        let stdout = mc_proc.stdout.take();
-        let stderr = mc_proc.stderr.take();
+        let stdout = mc_proc
+            .stdout
+            .take()
+            .map(|reader| {
+                #[cfg(unix)]
+                {
+                    tokio::net::unix::pipe::Receiver::from_owned_fd(
+                        reader.into(),
+                    )
+                }
+                #[cfg(windows)]
+                {
+                    Ok::<_, std::io::Error>(
+                        crate::util::blocking_reader::Blocking::new(reader),
+                    )
+                }
+            })
+            .expect("`stdout` is set to `Pipe` so should be available")?;
+        let stderr = mc_proc
+            .stderr
+            .take()
+            .map(|reader| {
+                #[cfg(unix)]
+                {
+                    tokio::net::unix::pipe::Receiver::from_owned_fd(
+                        reader.into(),
+                    )
+                }
+                #[cfg(windows)]
+                {
+                    Ok::<_, std::io::Error>(
+                        crate::util::blocking_reader::Blocking::new(reader),
+                    )
+                }
+            })
+            .expect("`stderr` is set to `Pipe` so should be available")?;
 
         let mut process = Process {
             metadata: ProcessMetadata {
@@ -269,8 +328,48 @@ impl ProcessManager {
             },
             child: mc_proc,
             rpc_server,
-            _main_class_keep_alive: main_class_keep_alive,
             stopped: false,
+        };
+        let metadata = process.metadata.clone();
+
+        let stdout_reader = {
+            let log_file = log_file.clone();
+            let instance_id = metadata.instance_id.clone();
+            let instance_path = metadata.instance_path.clone();
+            let log_buffers = Arc::clone(&self.log_buffers);
+            let events = state.events.clone();
+            tokio::spawn(async move {
+                Process::process_output(
+                    &instance_id,
+                    &instance_path,
+                    stdout,
+                    log_file,
+                    xml_logging,
+                    &log_buffers,
+                    &events,
+                )
+                .await;
+            })
+        };
+
+        let stderr_reader = {
+            let log_file = log_file.clone();
+            let instance_id = metadata.instance_id.clone();
+            let instance_path = metadata.instance_path.clone();
+            let log_buffers = Arc::clone(&self.log_buffers);
+            let events = state.events.clone();
+            tokio::spawn(async move {
+                Process::process_output(
+                    &instance_id,
+                    &instance_path,
+                    stderr,
+                    log_file,
+                    xml_logging,
+                    &log_buffers,
+                    &events,
+                )
+                .await;
+            })
         };
 
         let persisted_process = child_pid.map(|pid| {
@@ -306,58 +405,95 @@ impl ProcessManager {
             }
         }
 
-        if let Err(e) =
-            post_process_init(&process.metadata, &process.rpc_server).await
-        {
-            tracing::error!("Failed to run post-process init: {e}");
+        let rpc_address = process.rpc_server.address();
+        info!(
+            %rpc_address,
+            log_path = %log_path.display(),
+            "waiting for Minecraft launcher RPC initialization"
+        );
+
+        let post_process_result = {
+            let mut child_poll =
+                tokio::time::interval(Duration::from_millis(100));
+            child_poll.set_missed_tick_behavior(
+                tokio::time::MissedTickBehavior::Skip,
+            );
+            let timeout = tokio::time::sleep(LAUNCH_HANDSHAKE_TIMEOUT);
+            tokio::pin!(timeout);
+            let initialization =
+                post_process_init(&process.metadata, &process.rpc_server);
+            tokio::pin!(initialization);
+
+            loop {
+                tokio::select! {
+                    result = &mut initialization => break result,
+                    _ = &mut timeout => {
+                        break Err(crate::ErrorKind::LauncherError(format!(
+                            "Timed out waiting for Minecraft launcher initialization at {rpc_address}; see {}",
+                            log_path.display(),
+                        )).into());
+                    }
+                    // TODO: it's not good that we're polling here. we should use `child.wait()`,
+                    // but that's not cancel-safe (bwrap's isnt cancel safe yet).
+                    _ = child_poll.tick() => {
+                        match process.child.try_wait() {
+                            Ok(Some(status)) => {
+                                break Err(crate::ErrorKind::LauncherError(format!(
+                                    "Minecraft launcher exited with {status} before initializing; see {}",
+                                    log_path.display(),
+                                )).into());
+                            }
+                            Ok(None) => {}
+                            Err(error) => break Err(anyhow::Error::from_boxed(error.into())),
+                        }
+                    }
+                }
+            }
+        };
+        if let Err(error) = post_process_result {
+            tracing::error!("Failed to launch Minecraft: {error:#}");
             clear_persisted_process(&state.pool, persisted_process).await;
-            let _ = process.child.kill().await;
-            return Err(e);
-        }
-
-        let metadata = process.metadata.clone();
-
-        if let Some(stdout) = stdout {
-            let log_path_clone = log_path.clone();
-
-            let instance_id = metadata.instance_id.clone();
-            let instance_path = metadata.instance_path.clone();
-            let log_buffers = Arc::clone(&self.log_buffers);
-            let events = state.events.clone();
-            tokio::spawn(async move {
-                Process::process_output(
-                    &instance_id,
-                    &instance_path,
-                    stdout,
-                    log_path_clone,
-                    xml_logging,
-                    &log_buffers,
-                    &events,
+            let exit_status = match process.child.try_wait() {
+                Ok(Some(status)) => Some(status),
+                _ => {
+                    let _ = process.child.kill().await;
+                    process.child.wait().await.ok()
+                }
+            };
+            let mut readers = [stdout_reader, stderr_reader];
+            let _ = tokio::time::timeout(
+                OUTPUT_DRAIN_TIMEOUT,
+                futures::future::join_all(readers.iter_mut()),
+            )
+            .await;
+            for reader in &readers {
+                reader.abort();
+            }
+            if let Some(status) = exit_status
+                && let Err(e) = Process::append_to_log_file(
+                    log_file.as_deref(),
+                    &format!("\n# Process exited with status: {status}\n"),
                 )
-                .await;
-            });
-        }
+            {
+                tracing::warn!("Failed to write exit status to log file: {e}");
+            }
 
-        if let Some(stderr) = stderr {
-            let log_path_clone = log_path.clone();
-
-            let instance_id = metadata.instance_id.clone();
-            let instance_path = metadata.instance_path.clone();
-            let log_buffers = Arc::clone(&self.log_buffers);
-            let events = state.events.clone();
-            tokio::spawn(async move {
-                Process::process_output(
-                    &instance_id,
-                    &instance_path,
-                    stderr,
-                    log_path_clone,
-                    xml_logging,
-                    &log_buffers,
-                    &events,
-                )
-                .await;
-            });
+            let output = self.get_log_buffer(instance_id);
+            let output_tail = output
+                .iter()
+                .skip(output.len().saturating_sub(LAUNCH_FAILURE_OUTPUT_LINES))
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("\n");
+            if output_tail.is_empty() {
+                return Err(error);
+            }
+            return Err(ErrorKind::LauncherError(format!(
+                "{error}. Last output:\n{output_tail}"
+            ))
+            .into());
         }
+        info!(%rpc_address, "Minecraft launcher RPC initialization completed");
 
         self.processes.insert(process.metadata.uuid, process);
 
@@ -368,6 +504,7 @@ impl ProcessManager {
             post_exit_env_vars,
             metadata.uuid,
             persisted_process,
+            log_file,
             Arc::clone(state),
         ));
 
@@ -402,9 +539,11 @@ impl ProcessManager {
     pub fn try_wait(
         &self,
         id: Uuid,
-    ) -> crate::Result<Option<Option<ExitStatus>>> {
+    ) -> crate::Result<Option<Option<SandboxExitStatus>>> {
         if let Some(mut process) = self.processes.get_mut(&id) {
-            Ok(Some(process.child.try_wait()?))
+            Ok(Some(process.child.try_wait().map_err(|error| {
+                anyhow::Error::from_boxed(error.into())
+            })?))
         } else {
             Ok(None)
         }
@@ -412,7 +551,11 @@ impl ProcessManager {
 
     pub async fn wait_for(&self, id: Uuid) -> crate::Result<()> {
         if let Some(mut process) = self.processes.get_mut(&id) {
-            process.child.wait().await?;
+            process
+                .child
+                .wait()
+                .await
+                .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
         }
         Ok(())
     }
@@ -420,14 +563,18 @@ impl ProcessManager {
     pub async fn kill(&self, id: Uuid) -> crate::Result<()> {
         if let Some(mut process) = self.processes.get_mut(&id) {
             process.stopped = true;
-            process.child.kill().await?;
+            process
+                .child
+                .kill()
+                .await
+                .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
         }
 
         Ok(())
     }
 
     /// Forgets a process that exited, and says whether it crashed: it failed without being stopped.
-    fn remove(&self, id: Uuid, status: ExitStatus) -> bool {
+    fn remove(&self, id: Uuid, status: SandboxExitStatus) -> bool {
         let stopped = self
             .processes
             .remove(&id)
@@ -449,8 +596,7 @@ pub struct ProcessMetadata {
 #[derive(Debug)]
 struct Process {
     metadata: ProcessMetadata,
-    child: Child,
-    _main_class_keep_alive: TempDir,
+    child: SandboxChild,
     rpc_server: RpcServer,
     stopped: bool,
 }
@@ -471,7 +617,7 @@ impl Process {
         instance_id: &str,
         _instance_path: &str,
         reader: R,
-        log_path: impl AsRef<Path>,
+        log_file: Option<Arc<File>>,
         xml_logging: bool,
         log_buffers: &LogBuffers,
         events: &EventSink,
@@ -568,7 +714,7 @@ impl Process {
                                     Self::format_log4j_entry(&current_event)
                                 {
                                     if let Err(e) = Process::append_to_log_file(
-                                        &log_path,
+                                        log_file.as_deref(),
                                         &formatted_log,
                                     ) {
                                         tracing::error!(
@@ -581,7 +727,8 @@ impl Process {
                                         current_event.throwable
                                         && let Err(e) =
                                             Process::append_to_log_file(
-                                                &log_path, throwable,
+                                                log_file.as_deref(),
+                                                throwable,
                                             )
                                     {
                                         tracing::error!(
@@ -608,7 +755,7 @@ impl Process {
                                         Self::format_log4j_entry(&current_event)
                                         && let Err(e) =
                                             Process::append_to_log_file(
-                                                &log_path,
+                                                log_file.as_deref(),
                                                 &formatted_log,
                                             )
                                     {
@@ -659,7 +806,7 @@ impl Process {
                         {
                             let text = e.xml11_content();
                             if let Err(e) = Process::append_to_log_file(
-                                &log_path,
+                                log_file.as_deref(),
                                 &format!("{text}\n"),
                             ) {
                                 tracing::error!(
@@ -693,7 +840,9 @@ impl Process {
                 }
 
                 if !line.is_empty() {
-                    if let Err(e) = Self::append_to_log_file(&log_path, &line) {
+                    if let Err(e) =
+                        Self::append_to_log_file(log_file.as_deref(), &line)
+                    {
                         tracing::warn!("Failed to write to log file: {}", e);
                     }
                     Self::emit_legacy_log(
@@ -801,14 +950,13 @@ impl Process {
     }
 
     fn append_to_log_file(
-        path: impl AsRef<Path>,
+        log_file: Option<&File>,
         line: &str,
     ) -> std::io::Result<()> {
-        let mut file =
-            OpenOptions::new().append(true).create(true).open(path)?;
-
-        file.write_all(line.as_bytes())?;
-        Ok(())
+        let Some(mut log_file) = log_file else {
+            return Ok(());
+        };
+        log_file.write_all(line.as_bytes())
     }
 
     fn maybe_handle_server_join_logging(
@@ -896,6 +1044,7 @@ impl Process {
         post_exit_env_vars: Vec<(String, String)>,
         uuid: Uuid,
         persisted_process: Option<(i64, i64)>,
+        log_file: Option<Arc<File>>,
         state: Arc<Engine>,
     ) -> crate::Result<()> {
         async fn update_playtime(
@@ -937,7 +1086,7 @@ impl Process {
                     break;
                 }
             } else {
-                mc_exit_status = ExitStatus::default();
+                mc_exit_status = SandboxExitStatus::default();
                 break;
             }
 
@@ -996,17 +1145,13 @@ impl Process {
             }
         });
 
-        let logs_folder = state.directories.instance_logs_dir(&instance_path);
-        let log_path = logs_folder.join(LAUNCHER_LOG_PATH);
-
-        if log_path.exists()
-            && let Err(e) = Process::append_to_log_file(
-                &log_path,
-                &format!("\n# Process exited with status: {mc_exit_status}\n"),
-            )
-        {
+        if let Err(e) = Process::append_to_log_file(
+            log_file.as_deref(),
+            &format!("\n# Process exited with status: {mc_exit_status}\n"),
+        ) {
             tracing::warn!("Failed to write exit status to log file: {}", e);
         }
+        drop(log_file);
 
         if mc_exit_status.success() {
             // We do not wait on the post exist command to finish running! We let it spawn + run on its own.
@@ -1038,6 +1183,7 @@ mod tests {
     use crate::event::{
         Event, EventSink, InstancePayload, InstancePayloadType,
     };
+    use modrinth_sandbox::{SandboxCommand, SandboxEnv, SandboxStdio};
 
     /// The engine reports a join for the host to record, and records none itself.
     #[test]
@@ -1078,13 +1224,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // `sort` fails on a missing file, and waits on its open stdin otherwise.
         let spawn = async |args: &[&std::path::Path]| {
-            let child = tokio::process::Command::new("sort")
-                .args(args)
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .unwrap();
+            let mut command = SandboxCommand::default();
+            command.executable = "sort".into();
+            command.args =
+                args.iter().map(|arg| arg.to_path_buf().into()).collect();
+            command.passthrough_environment =
+                ["PATH", "SYSTEMROOT"].into_iter().map(Into::into).collect();
+            command.stdin = SandboxStdio::Pipe;
+            command.stdout = SandboxStdio::Null;
+            command.stderr = SandboxStdio::Null;
+            let child = SandboxEnv::noop().spawn(command).await.unwrap();
             let uuid = uuid::Uuid::new_v4();
             let process = super::Process {
                 metadata: super::ProcessMetadata {
@@ -1095,7 +1244,6 @@ mod tests {
                     start_time: chrono::Utc::now(),
                 },
                 child,
-                _main_class_keep_alive: tempfile::tempdir().unwrap(),
                 rpc_server: crate::util::rpc::RpcServerBuilder::new()
                     .launch()
                     .await

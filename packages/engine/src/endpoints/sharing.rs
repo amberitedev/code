@@ -7,7 +7,8 @@ use super::{
 };
 use crate::instance::{
     SharedInstanceInvite, SharedInstanceInviteLink,
-    SharedInstancePublishPreview, SharedInstanceUsers,
+    SharedInstancePublishPreview, SharedInstanceRelinkPreview,
+    SharedInstanceUsers,
 };
 
 contracts::endpoints! {
@@ -30,6 +31,10 @@ contracts::endpoints! {
     UnpublishSharedInstance: Delete "/instances/{id}/shared", Session, InstanceRef, (), Empty => Empty, shared;
     /// Detaches the instance from its share and keeps its files.
     UnlinkSharedInstance: Post "/instances/{id}/shared/unlink", Session, InstanceRef, (), Empty => Empty, shared;
+    /// Resolves a pasted invite link or id to the share relinking would attach the instance to.
+    GetSharedInstanceRelinkPreview: Get "/instances/{id}/shared/relink-preview", Session, InstanceRef, SharedInstanceRelinkQuery, Empty => Json<SharedInstanceRelinkPreview>, client_only;
+    /// Attaches the instance to a share the caller owns, keeping its files.
+    RelinkSharedInstance: Post "/instances/{id}/shared/relink", Session, InstanceRef, (), Json<SharedInstanceRelink> => Empty, client_only;
     DismissSharedInstanceRestoredNotice: Delete "/instances/{id}/shared/restored-notice", Session, InstanceRef, (), Empty => Empty, client_only;
     /// Deletes a share the caller owns but has no instance of.
     UnpublishRemoteSharedInstance: Delete "/shared-instances/{id}", Session, SharedInstanceRef, (), Empty => Empty, client_only;
@@ -41,6 +46,18 @@ contracts::endpoints! {
 pub struct SharedUsersRemoval {
     pub user_ids: Vec<String>,
     pub has_pending_recipients: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub struct SharedInstanceRelinkQuery {
+    pub input: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub struct SharedInstanceRelink {
+    pub shared_instance_id: String,
 }
 
 #[derive(Serialize, Deserialize)]

@@ -246,8 +246,13 @@ impl ContentStore {
                 self.release("rollback", &owner).await?;
             }
         }
-        self.remove_abandoned_staging().await?;
-        self.recover_unregistered_files().await
+        if let Err(error) = self.remove_abandoned_staging().await {
+            tracing::warn!("Abandoned staging cleanup deferred: {error}");
+        }
+        if let Err(error) = self.recover_unregistered_files().await {
+            tracing::warn!("Unregistered content recovery deferred: {error}");
+        }
+        Ok(())
     }
 
     async fn recover_unregistered_files(&self) -> crate::Result<()> {

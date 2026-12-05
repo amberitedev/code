@@ -1,6 +1,13 @@
 <template>
 	<div v-if="headerProject">
 		<Teleport v-if="data" to="#sidebar-teleport-target">
+			<GameAwardsNomineeCard
+				v-if="gameAwardsNominee"
+				v-bind="gameAwardsNominee"
+				:dismissed="gameAwardsDismissed"
+				class="!mb-0 border-x-0 border-t-0 !rounded-none pr-6"
+				@dismiss="dismissGameAwardsVotingDetails"
+			/>
 			<ProjectSidebarCompatibility
 				v-if="!isServerProject"
 				:project="data"
@@ -266,6 +273,8 @@ import {
 	ContextMenu,
 	CreationFlowModal,
 	defineMessages,
+	GameAwardsNomineeCard,
+	getGameAwardsNominee,
 	getTargetInstallPreferences,
 	IconButton,
 	injectNotificationManager,
@@ -390,6 +399,17 @@ const data = shallowRef(null)
 // Search results and profile cards leave the summary it is built from in the query cache.
 const summaryProject = shallowRef(null)
 const headerProject = computed(() => data.value ?? summaryProject.value)
+
+const GAME_AWARDS_VOTING_DETAILS_DISMISSED_KEY = 'game-awards-voting-details-dismissed'
+const gameAwardsDismissed = ref(
+	localStorage.getItem(GAME_AWARDS_VOTING_DETAILS_DISMISSED_KEY) === 'true',
+)
+const gameAwardsNominee = computed(() => getGameAwardsNominee(data.value))
+
+function dismissGameAwardsVotingDetails() {
+	gameAwardsDismissed.value = true
+	localStorage.setItem(GAME_AWARDS_VOTING_DETAILS_DISMISSED_KEY, 'true')
+}
 
 function getProjectBreadcrumbSummary(projectId) {
 	const identifier = Array.isArray(projectId) ? projectId[0] : projectId

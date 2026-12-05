@@ -1,10 +1,13 @@
 //! The selected Minecraft account's skins and capes.
 
+use std::path::PathBuf;
+
 use crate::skins::minecraft_skins::{
-    Bytes, Cape, MinecraftSkinVariant, Skin, UrlOrBlob,
+    Bytes, Cape, MinecraftSkinVariant, Skin, SkinEars, UrlOrBlob,
 };
 use contracts::{Empty, Json, Raw};
 use serde::{Deserialize, Serialize};
+use url::Url;
 use uuid::Uuid;
 
 contracts::endpoints! {
@@ -26,6 +29,27 @@ contracts::endpoints! {
     FlushPendingSkinChange: Post "/app/skins/flush", None, (), SkinFlushQuery, Empty => Empty;
     /// The texture as a 64x64 PNG for display.
     NormalizeSkinTexture: Post "/app/skins/normalize", None, (), (), Json<UrlOrBlob> => Raw;
+    /// The path of the skin's full-body preview image, rendered first when it is not cached.
+    RenderSkinPreview: Post "/app/skins/render/preview", None, (), (), Json<SkinPreviewRender> => Json<PathBuf>;
+    /// The path of the skin's head image, rendered first when it is not cached.
+    RenderSkinHead: Post "/app/skins/render/head", None, (), (), Json<Skin> => Json<PathBuf>;
+    /// The texture's Ears mod data, or `null` when it has none.
+    GetSkinEars: Post "/app/skins/ears", None, (), (), Json<SkinEarsQuery> => Json<Option<SkinEars>>;
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub struct SkinPreviewRender {
+    pub skin: Skin,
+    #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
+    pub cape_texture: Option<Url>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub struct SkinEarsQuery {
+    pub texture: UrlOrBlob,
+    pub slim: bool,
 }
 
 #[derive(Serialize, Deserialize)]

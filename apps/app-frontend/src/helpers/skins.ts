@@ -1,7 +1,9 @@
 import { type Cape, type Skin, type SkinModel, skins } from '@amberite/contracts/app'
+import type { SkinEarsData } from '@modrinth/ui'
 import { arrayBufferToBase64 } from '@modrinth/utils/utils'
 
 import { readFile } from '@/platform/files'
+import { localFileUrl } from '@/platform/local'
 import { apiClient } from '@/platform/modrinth-client'
 
 export type { Cape, Skin, SkinModel } from '@amberite/contracts/app'
@@ -155,4 +157,22 @@ export async function flush_pending_skin_change_for_profile(profileId: string): 
 
 export async function get_dragged_skin_data(path: string): Promise<Uint8Array> {
 	return await readFile(path)
+}
+
+/** The URL of the skin's full-body preview, rendering it if it is not cached. */
+export async function renderSkinPreview(skin: Skin, capeTexture?: string): Promise<string> {
+	const path = await apiClient.local.call(skins.renderSkinPreview, {
+		body: { skin, cape_texture: capeTexture ?? null },
+	})
+	return localFileUrl(path)
+}
+
+/** The URL of the skin's head image, rendering it if it is not cached. */
+export async function renderSkinHead(skin: Skin): Promise<string> {
+	return localFileUrl(await apiClient.local.call(skins.renderSkinHead, { body: skin }))
+}
+
+/** Resolves to `null` if the texture has no Ears data. */
+export async function getSkinEars(texture: string, slim: boolean): Promise<SkinEarsData | null> {
+	return await apiClient.local.call(skins.getSkinEars, { body: { texture, slim } })
 }

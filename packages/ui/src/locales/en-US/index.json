@@ -572,6 +572,9 @@
   "content.diff-modal.reviewed-files": {
     "defaultMessage": "Files that aren't published to Modrinth aren't reviewed."
   },
+  "content.diff-modal.sandbox-and-install": {
+    "defaultMessage": "Sandbox and install"
+  },
   "content.diff-modal.unknown-content-body": {
     "defaultMessage": "Some content on your server could not be analyzed and may be affected by this change."
   },
@@ -3305,9 +3308,6 @@
   "markdown-editor.markdown-formatting-support": {
     "defaultMessage": "This editor supports <markdown-link>Markdown formatting</markdown-link>."
   },
-  "markdown-editor.max-length.label": {
-    "defaultMessage": "Max length:"
-  },
   "markdown-editor.max-length.unlimited": {
     "defaultMessage": "Unlimited"
   },
@@ -3419,6 +3419,15 @@
   "modal.open-in-app.why-use": {
     "defaultMessage": "Why use the Modrinth App"
   },
+  "modal.tabbed.collapse": {
+    "defaultMessage": "Collapse"
+  },
+  "modal.tabbed.collapse-sidebar": {
+    "defaultMessage": "Collapse sidebar"
+  },
+  "modal.tabbed.expand-sidebar": {
+    "defaultMessage": "Expand sidebar"
+  },
   "notification.error.title": {
     "defaultMessage": "An error occurred"
   },
@@ -3436,6 +3445,12 @@
   },
   "notifications.instance-invite.body": {
     "defaultMessage": "<actor>{actor}</actor> invited you to <entity>{entity}</entity> instance."
+  },
+  "notifications.instance-quarantined-member.body": {
+    "defaultMessage": "The shared instance \"<entity>{entity}</entity>\" has been locked by the Modrinth moderation team."
+  },
+  "notifications.instance-quarantined.body": {
+    "defaultMessage": "Your shared instance \"<entity>{entity}</entity>\" has been locked by the Modrinth moderation team."
   },
   "notifications.instance-ready.launch-game": {
     "defaultMessage": "Launch game"
@@ -3833,6 +3848,9 @@
   "profile.restrict-user.admonition-title": {
     "defaultMessage": "Selected permissions will be removed"
   },
+  "profile.restrict-user.deselect-all-button": {
+    "defaultMessage": "Deselect all"
+  },
   "profile.restrict-user.error-description": {
     "defaultMessage": "An error occurred while updating this user. Please try again."
   },
@@ -3863,6 +3881,12 @@
   "profile.restrict-user.remove-success-title": {
     "defaultMessage": "Restrictions removed"
   },
+  "profile.restrict-user.reset-button": {
+    "defaultMessage": "Reset"
+  },
+  "profile.restrict-user.restrictions-label": {
+    "defaultMessage": "Restrictions"
+  },
   "profile.restrict-user.save-button": {
     "defaultMessage": "Save restrictions"
   },
@@ -3874,6 +3898,9 @@
   },
   "profile.restrict-user.save-success-title": {
     "defaultMessage": "Restrictions saved"
+  },
+  "profile.restrict-user.select-all-button": {
+    "defaultMessage": "Select all"
   },
   "profile.revoke-sessions.admonition-body": {
     "defaultMessage": "{username} will be signed out on every device and will need to sign in again. Personal access tokens are not affected."
@@ -4264,6 +4291,33 @@
   },
   "project.follower-count-tooltip": {
     "defaultMessage": "{count, number} {count, plural, one {follower} other {followers}}"
+  },
+  "project.game-awards.body": {
+    "defaultMessage": "{projectName} is one of five nominees. Now it needs your vote!"
+  },
+  "project.game-awards.category.best-user-creation": {
+    "defaultMessage": "Best User Creation"
+  },
+  "project.game-awards.days-left": {
+    "defaultMessage": "{days, plural, one {# day left} other {# days left}}"
+  },
+  "project.game-awards.event-name": {
+    "defaultMessage": "The Game Awards {year}"
+  },
+  "project.game-awards.hide-voting-details": {
+    "defaultMessage": "Hide voting details"
+  },
+  "project.game-awards.nominee-for": {
+    "defaultMessage": "Nominee for {category}"
+  },
+  "project.game-awards.official-nominee": {
+    "defaultMessage": "Official nominee"
+  },
+  "project.game-awards.vote": {
+    "defaultMessage": "Vote at The Game Awards"
+  },
+  "project.game-awards.vote-now": {
+    "defaultMessage": "Vote now"
   },
   "project.license.error": {
     "defaultMessage": "License text could not be retrieved."
@@ -4895,6 +4949,9 @@
   "search.filter.option.search.clear.aria_label": {
     "defaultMessage": "Clear search"
   },
+  "search.filter.option.search.no_results": {
+    "defaultMessage": "No results found"
+  },
   "search.filter.option.search.placeholder": {
     "defaultMessage": "Search..."
   },
@@ -5320,6 +5377,9 @@
   },
   "servers.audit-log.event.port-allocation-removed": {
     "defaultMessage": "Removed port allocation <port></port>"
+  },
+  "servers.audit-log.event.server-crash-restarted": {
+    "defaultMessage": "Server automatically restarted after a crash"
   },
   "servers.audit-log.event.server-created": {
     "defaultMessage": "Created server"
@@ -6092,6 +6152,33 @@
   "servers.share.unlink.stop-first": {
     "defaultMessage": "Stop the server to unlink its modpack"
   },
+  "servers.suspend.modal.error-title": {
+    "defaultMessage": "Failed to suspend server"
+  },
+  "servers.suspend.modal.header": {
+    "defaultMessage": "Suspend {name}"
+  },
+  "servers.suspend.modal.reason-label": {
+    "defaultMessage": "Reason"
+  },
+  "servers.suspend.modal.reason-moderated": {
+    "defaultMessage": "Moderation"
+  },
+  "servers.suspend.modal.success-text": {
+    "defaultMessage": "{name} has been suspended."
+  },
+  "servers.suspend.modal.success-title": {
+    "defaultMessage": "Server suspended"
+  },
+  "servers.suspend.modal.suspend-button": {
+    "defaultMessage": "Suspend server"
+  },
+  "servers.suspend.modal.warning-body": {
+    "defaultMessage": "{name} will stop and its subdomain will be unassigned. Its backups will be deleted in 60 days unless it's unsuspended."
+  },
+  "servers.suspend.modal.warning-header": {
+    "defaultMessage": "This server will stop running"
+  },
   "settings.account.title": {
     "defaultMessage": "Account and security"
   },
@@ -6275,6 +6362,9 @@
   "settings.profile.public-information.description": {
     "defaultMessage": "Your profile information is publicly <profile-link>viewable on Modrinth</profile-link> and through the <docs-link>Modrinth API</docs-link>."
   },
+  "settings.profile.refresh": {
+    "defaultMessage": "Refresh profile"
+  },
   "settings.profile.save-error": {
     "defaultMessage": "Failed to update profile"
   },
@@ -6286,6 +6376,9 @@
   },
   "settings.profile.sign-in-required.title": {
     "defaultMessage": "Modrinth account required"
+  },
+  "settings.profile.username.change": {
+    "defaultMessage": "Change username"
   },
   "settings.profile.username.description": {
     "defaultMessage": "A unique case-insensitive name to identify your profile."
@@ -7028,8 +7121,17 @@
   "ui.stacked-admonitions.dismiss-all": {
     "defaultMessage": "Dismiss all"
   },
+  "unknown-file-sandbox-notice.description": {
+    "defaultMessage": "The sandbox isolates Minecraft, limiting mods to your system files, .minecraft, and anything we allow or you allow below. Some mods may not work if the sandbox blocks access they need."
+  },
+  "unknown-file-sandbox-notice.learn-more": {
+    "defaultMessage": "Learn more"
+  },
+  "unknown-file-sandbox-notice.title": {
+    "defaultMessage": "Limit mod access with a sandbox"
+  },
   "unknown-file-warning-modal.dont-install": {
-    "defaultMessage": "Dont install"
+    "defaultMessage": "Don’t install"
   },
   "unknown-file-warning-modal.dont-show-again": {
     "defaultMessage": "Don’t show this warning again"
@@ -7057,6 +7159,9 @@
   },
   "unknown-file-warning-modal.reviewed-files": {
     "defaultMessage": "Files that aren't published to Modrinth aren't reviewed."
+  },
+  "unknown-file-warning-modal.sandbox-and-install": {
+    "defaultMessage": "Sandbox and install"
   },
   "unknown-file-warning-modal.unrecognized-files": {
     "defaultMessage": "Unrecognized files"

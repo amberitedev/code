@@ -201,6 +201,8 @@ jobs:
           echo "$BLACKSMITH_API_TOKEN" | "$RUNNER_TEMP/blacksmith" auth login --api-token - --non-interactive --organization ${{ github.repository_owner }}
           echo y | "$RUNNER_TEMP/blacksmith" cache delete --repo ${{ github.repository }} --key "$OLD_KEY"
       - run: sh -n apps/core/scripts/install.sh
+      # Built with the App, Copal gets the App's `os-sandbox`. Alone it gets what a release does.
+      - run: cargo check -p copal --locked
       # A cargo error fails the step, and amberite-app proves the pattern matches tauri.
       - name: Copal does not depend on Tauri, the engine on no desktop crate, and the store on neither the engine nor Copal
         run: |

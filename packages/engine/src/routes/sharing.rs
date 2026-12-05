@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::extract::State;
 use contracts::{ApiError, Empty, Json, server::Req};
 
-use super::api_error;
+use super::{api_error, input_error};
 use crate::{
     Engine,
     access::{EngineAccess, InstanceAccess},
@@ -15,16 +15,19 @@ use crate::{
             CreateSharedInstanceInviteLink,
             DismissSharedInstanceRestoredNotice, EnsureSharedInstance,
             GetSharedInstancePublishPreview,
-            GetSharedInstancePublishSupportDetails, GetSharedInstanceUsers,
+            GetSharedInstancePublishSupportDetails,
+            GetSharedInstanceRelinkPreview, GetSharedInstanceUsers,
             InviteSharedInstanceUsers, LeaveRemoteSharedInstance,
-            ListSharedInstanceInvites, RemoveSharedInstanceUsers,
-            RevokeSharedInstanceInvite, UnlinkSharedInstance,
-            UnpublishRemoteSharedInstance, UnpublishSharedInstance,
+            ListSharedInstanceInvites, RelinkSharedInstance,
+            RemoveSharedInstanceUsers, RevokeSharedInstanceInvite,
+            UnlinkSharedInstance, UnpublishRemoteSharedInstance,
+            UnpublishSharedInstance,
         },
     },
     instance::{
         self, SharedInstanceInvite, SharedInstanceInviteLink,
-        SharedInstancePublishPreview, SharedInstanceUsers,
+        SharedInstancePublishPreview, SharedInstanceRelinkPreview,
+        SharedInstanceUsers,
     },
 };
 
@@ -167,6 +170,36 @@ pub async fn unlink_shared_instance(
         .await
         .map(|()| Empty)
         .map_err(api_error)
+}
+
+pub async fn get_shared_instance_relink_preview(
+    State(engine): State<Arc<Engine>>,
+    instance: InstanceAccess,
+    request: Req<GetSharedInstanceRelinkPreview>,
+) -> Result<Json<SharedInstanceRelinkPreview>, ApiError> {
+    instance::get_shared_instance_relink_preview(
+        &engine,
+        &instance.id,
+        &request.query.input,
+    )
+    .await
+    .map(Json)
+    .map_err(input_error)
+}
+
+pub async fn relink_shared_instance(
+    State(engine): State<Arc<Engine>>,
+    instance: InstanceAccess,
+    request: Req<RelinkSharedInstance>,
+) -> Result<Empty, ApiError> {
+    instance::relink_shared_instance(
+        &engine,
+        &instance.id,
+        &request.body.shared_instance_id,
+    )
+    .await
+    .map(|()| Empty)
+    .map_err(input_error)
 }
 
 pub async fn dismiss_shared_instance_restored_notice(

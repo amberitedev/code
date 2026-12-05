@@ -42,8 +42,9 @@ use crate::{
             PurgeCache,
         },
         content::{
-            AddProjectFromVersion, CheckProjectInstalled, GetLinkedModpack,
-            InstallModpack, InstallProjectWithDependencies, ListContentItems,
+            AddProjectFromVersion, CheckProjectInstalled,
+            CountLinkedModpackContent, GetLinkedModpack, InstallModpack,
+            InstallProjectWithDependencies, ListContentItems,
             ListDependencyContentItems, ListInstallCandidates,
             ListInstalledProjectIds, ListInstanceProjects,
             ListLinkedModpackContent, ListPackExportCandidates,
@@ -65,15 +66,16 @@ use crate::{
             AcceptPendingSharedInstanceInvite, AcceptSharedInstanceInvite,
             CancelInstallJob, DeleteSharedInstanceVersion, DismissInstallJob,
             DuplicateInstance, GetInstallJob, GetInstallJobSupportDetails,
-            GetSharedHistorySettings, GetSharedInstanceHistory,
-            GetSharedInstanceInstallPreview, GetSharedInstanceInvitePreview,
-            GetSharedInstanceUpdatePreview, InstallInstance,
-            InstallSharedInstance, ListInstallJobs, PauseInstallJob,
-            RestoreSharedInstanceVersion, ResumeInstallJob, RetryInstallJob,
+            GetInstallJobSupportPasteUrl, GetSharedHistorySettings,
+            GetSharedInstanceHistory, GetSharedInstanceInstallPreview,
+            GetSharedInstanceInvitePreview, GetSharedInstanceUpdatePreview,
+            InstallInstance, InstallSharedInstance, ListInstallJobs,
+            PauseInstallJob, RestoreSharedInstanceVersion, ResumeInstallJob,
+            RetryInstallJob, SetInstallJobSupportPasteUrl,
             SetSharedHistoryKept, UpdateInstanceContent, UpdateSharedInstance,
         },
         instances::{
-            EditInstance, GetInstance, GetInstances, GetOptimalJava,
+            EditInstance, GetInstance, GetInstances, GetRecommendedJavaVersion,
             KillInstance, ListInstances, RemoveInstance,
         },
         jre::{
@@ -91,11 +93,13 @@ use crate::{
             CreateSharedInstanceInviteLink,
             DismissSharedInstanceRestoredNotice, EnsureSharedInstance,
             GetSharedInstancePublishPreview,
-            GetSharedInstancePublishSupportDetails, GetSharedInstanceUsers,
+            GetSharedInstancePublishSupportDetails,
+            GetSharedInstanceRelinkPreview, GetSharedInstanceUsers,
             InviteSharedInstanceUsers, LeaveRemoteSharedInstance,
-            ListSharedInstanceInvites, RemoveSharedInstanceUsers,
-            RevokeSharedInstanceInvite, UnlinkSharedInstance,
-            UnpublishRemoteSharedInstance, UnpublishSharedInstance,
+            ListSharedInstanceInvites, RelinkSharedInstance,
+            RemoveSharedInstanceUsers, RevokeSharedInstanceInvite,
+            UnlinkSharedInstance, UnpublishRemoteSharedInstance,
+            UnpublishSharedInstance,
         },
         store::{CleanStore, GetStoreUsage, SetStoreCacheLimit},
         tags::{GetCategoryTags, GetGameVersionTags, GetLoaderTags},
@@ -122,7 +126,9 @@ where
         .endpoint::<RemoveInstance, _, _>(remove_instance)
         .endpoint::<EditInstance, _, _>(edit_instance)
         .endpoint::<KillInstance, _, _>(kill_instance)
-        .endpoint::<GetOptimalJava, _, _>(get_optimal_java)
+        .endpoint::<GetRecommendedJavaVersion, _, _>(
+            get_recommended_java_version,
+        )
         .endpoint::<ListInstanceProjects, _, _>(list_instance_projects)
         .endpoint::<ListInstalledProjectIds, _, _>(list_installed_project_ids)
         .endpoint::<CheckProjectInstalled, _, _>(check_project_installed)
@@ -135,6 +141,9 @@ where
         )
         .endpoint::<GetLinkedModpack, _, _>(get_linked_modpack)
         .endpoint::<ListLinkedModpackContent, _, _>(list_linked_modpack_content)
+        .endpoint::<CountLinkedModpackContent, _, _>(
+            count_linked_modpack_content,
+        )
         .endpoint::<AddProjectFromVersion, _, _>(add_project_from_version)
         .endpoint::<InstallProjectWithDependencies, _, _>(
             install_project_with_dependencies,
@@ -278,6 +287,10 @@ where
         .endpoint::<EnsureSharedInstance, _, _>(ensure_shared_instance)
         .endpoint::<UnpublishSharedInstance, _, _>(unpublish_shared_instance)
         .endpoint::<UnlinkSharedInstance, _, _>(unlink_shared_instance)
+        .endpoint::<GetSharedInstanceRelinkPreview, _, _>(
+            get_shared_instance_relink_preview,
+        )
+        .endpoint::<RelinkSharedInstance, _, _>(relink_shared_instance)
         .endpoint::<DismissSharedInstanceRestoredNotice, _, _>(
             dismiss_shared_instance_restored_notice,
         )
@@ -297,6 +310,12 @@ where
         .endpoint::<DismissInstallJob, _, _>(dismiss_install_job)
         .endpoint::<GetInstallJobSupportDetails, _, _>(
             get_install_job_support_details,
+        )
+        .endpoint::<GetInstallJobSupportPasteUrl, _, _>(
+            get_install_job_support_paste_url,
+        )
+        .endpoint::<SetInstallJobSupportPasteUrl, _, _>(
+            set_install_job_support_paste_url,
         )
 }
 

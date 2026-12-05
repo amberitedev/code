@@ -78,6 +78,14 @@ async fn start_engine(
         reactions::start(&state, Arc::clone(&presence), app.clone(), reacting);
         #[cfg(debug_assertions)]
         dev::sign_in(&state, &presence).await;
+        let prewarming = state.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) =
+                skins::minecraft_skins::prewarm_skin_previews(&prewarming).await
+            {
+                tracing::warn!("Failed to prewarm skin previews: {error}");
+            }
+        });
         anyhow::Ok(state)
     }
     .await;
@@ -145,6 +153,15 @@ fn place_behind_foreground(win: &tauri::Window) {
 // if Tauri app is called with arguments, then those arguments will be treated as commands
 // ie: deep links or filepaths for .mrpacks
 fn main() {
+    match modrinth_sandbox::helper::run_default() {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(error) => {
+            eprintln!("Error running sandbox helper: {error:?}");
+            std::process::exit(1);
+        }
+    }
+
     dev::prepare();
     engine::install_crypto_provider();
 

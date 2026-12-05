@@ -16,14 +16,18 @@ use crate::{
         AcceptPendingSharedInstanceInvite, AcceptSharedInstanceInvite,
         CancelInstallJob, DeleteSharedInstanceVersion, DismissInstallJob,
         DuplicateInstance, GetInstallJob, GetInstallJobSupportDetails,
-        GetSharedHistorySettings, GetSharedInstanceHistory,
-        GetSharedInstanceInstallPreview, GetSharedInstanceInvitePreview,
-        GetSharedInstanceUpdatePreview, InstallInstance, InstallSharedInstance,
-        ListInstallJobs, PauseInstallJob, RestoreSharedInstanceVersion,
-        ResumeInstallJob, RetryInstallJob, SetSharedHistoryKept,
+        GetInstallJobSupportPasteUrl, GetSharedHistorySettings,
+        GetSharedInstanceHistory, GetSharedInstanceInstallPreview,
+        GetSharedInstanceInvitePreview, GetSharedInstanceUpdatePreview,
+        InstallInstance, InstallSharedInstance, ListInstallJobs,
+        PauseInstallJob, RestoreSharedInstanceVersion, ResumeInstallJob,
+        RetryInstallJob, SetInstallJobSupportPasteUrl, SetSharedHistoryKept,
         UpdateInstanceContent, UpdateSharedInstance,
     },
-    install::{self, InstallJobSnapshot, model::InstallTarget},
+    install::{
+        self, InstallJobSnapshot, InstallJobSupportDetails,
+        model::InstallTarget,
+    },
     instance::{
         self, SharedHistorySettings, SharedInstanceHistoryEntry,
         SharedInstanceInstallPreview, SharedInstanceInviteInstallPreview,
@@ -337,13 +341,47 @@ pub async fn get_install_job_support_details(
     State(access): State<Arc<dyn Access>>,
     caller: Caller,
     request: Req<GetInstallJobSupportDetails>,
-) -> Result<Json<String>, ApiError> {
+) -> Result<Json<InstallJobSupportDetails>, ApiError> {
     let id = request.params.id;
     job(&engine, &*access, &caller, id).await?;
     install::job_support_details(id, &engine)
         .await
         .map(Json)
         .map_err(api_error)
+}
+
+pub async fn get_install_job_support_paste_url(
+    State(engine): State<Arc<Engine>>,
+    State(access): State<Arc<dyn Access>>,
+    caller: Caller,
+    request: Req<GetInstallJobSupportPasteUrl>,
+) -> Result<Json<Option<String>>, ApiError> {
+    let id = request.params.id;
+    job(&engine, &*access, &caller, id).await?;
+    install::job_support_paste_url(id, &engine)
+        .await
+        .map(Json)
+        .map_err(api_error)
+}
+
+pub async fn set_install_job_support_paste_url(
+    State(engine): State<Arc<Engine>>,
+    State(access): State<Arc<dyn Access>>,
+    caller: Caller,
+    request: Req<SetInstallJobSupportPasteUrl>,
+) -> Result<Empty, ApiError> {
+    let id = request.params.id;
+    job(&engine, &*access, &caller, id).await?;
+    let paste = request.body;
+    install::set_job_support_paste_url(
+        id,
+        paste.url,
+        paste.finished_modified,
+        &engine,
+    )
+    .await
+    .map(|()| Empty)
+    .map_err(api_error)
 }
 
 async fn job(

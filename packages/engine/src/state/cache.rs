@@ -182,6 +182,8 @@ pub struct CachedModpackFiles {
     pub file_hashes: Vec<String>,
     #[serde(default)]
     pub project_ids: Vec<String>,
+    #[serde(default)]
+    pub paths: Vec<String>,
 }
 
 /// Cached list of versions for a project (without changelogs for fast loading)
@@ -395,18 +397,25 @@ pub struct KnownModrinthFile<'a> {
     pub version_id: &'a str,
 }
 
+/// Returns the file's modification time as signed nanoseconds since the Unix
+/// epoch, reinterpreted as `u64` so pre-1970 timestamps stay distinct from one
+/// another and cast back to the correct negative `i64`.
 pub(crate) fn file_modified_at_ns(
     metadata: &std::fs::Metadata,
 ) -> std::io::Result<u64> {
-    let elapsed = metadata
+    let signed_ns = match metadata
         .modified()?
         .duration_since(std::time::UNIX_EPOCH)
-        .map_err(std::io::Error::other)?;
+    {
+        Ok(since_epoch) => {
+            i64::try_from(since_epoch.as_nanos()).unwrap_or(i64::MAX)
+        }
+        Err(before_epoch) => i64::try_from(before_epoch.duration().as_nanos())
+            .map(|ns| -ns)
+            .unwrap_or(i64::MIN),
+    };
 
-    Ok(elapsed
-        .as_secs()
-        .saturating_mul(1_000_000_000)
-        .saturating_add(u64::from(elapsed.subsec_nanos())))
+    Ok(signed_ns as u64)
 }
 
 pub(crate) fn file_hash_cache_key(
@@ -954,6 +963,22 @@ macro_rules! impl_cache_methods {
                             None
                         }).collect())
                     }
+
+                    #[tracing::instrument(skip(pool))]
+                    pub async fn [<get_cached_ $variant:snake _many>](
+                        ids: &[&str],
+                        pool: &SqlitePool,
+                    ) -> crate::Result<Vec<$type>>
+                    {
+                        let entry =
+                            CachedEntry::get_cached_many(CacheValueType::$variant, ids, pool).await?;
+
+                        Ok(entry.into_iter().filter_map(|x| if let Some(CacheValue::$variant(value)) = x.data {
+                            Some(value)
+                        } else {
+                            None
+                        }).collect())
+                    }
                 }
             )*
         }
@@ -1080,6 +1105,33 @@ impl CachedEntry {
         fetch_semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> crate::Result<Vec<Self>> {
+        Self::get_many_inner(
+            type_,
+            keys,
+            cache_behaviour,
+            pool,
+            Some((instances_dir, fetch_semaphore, sessions)),
+        )
+        .await
+    }
+
+    #[tracing::instrument(skip(pool))]
+    pub async fn get_cached_many(
+        type_: CacheValueType,
+        keys: &[&str],
+        pool: &SqlitePool,
+    ) -> crate::Result<Vec<Self>> {
+        Self::get_many_inner(type_, keys, None, pool, None).await
+    }
+
+    /// Without `fetch`, answers only from what is cached.
+    async fn get_many_inner(
+        type_: CacheValueType,
+        keys: &[&str],
+        cache_behaviour: Option<CacheBehaviour>,
+        pool: &SqlitePool,
+        fetch: Option<(Option<&Path>, &FetchSemaphore, &Sessions)>,
+    ) -> crate::Result<Vec<Self>> {
         if keys.is_empty() {
             return Ok(Vec::new());
         }
@@ -1111,10 +1163,12 @@ impl CachedEntry {
                 r#"
                 SELECT id, data_type, json(data) as "data?: serde_json::Value", alias, expires
                 FROM cache
-                WHERE data_type = $1 AND (
-                    id IN (SELECT value FROM json_each($2))
-                    OR
-                    alias IN (SELECT value FROM json_each($3))
+                WHERE rowid IN (
+                    SELECT rowid FROM cache
+                    WHERE data_type = $1 AND id IN (SELECT value FROM json_each($2))
+                    UNION
+                    SELECT rowid FROM cache
+                    WHERE data_type = $1 AND alias IN (SELECT value FROM json_each($3))
                 )
                 "#,
                 type_str,
@@ -1178,7 +1232,9 @@ impl CachedEntry {
             }
         }
 
-        if !remaining_keys.is_empty() {
+        if let Some((instances_dir, fetch_semaphore, sessions)) = fetch
+            && !remaining_keys.is_empty()
+        {
             let res = Self::fetch_many(
                 type_,
                 remaining_keys.clone(),
@@ -1212,7 +1268,8 @@ impl CachedEntry {
             }
         }
 
-        if !expired_keys.is_empty()
+        if let Some((instances_dir, fetch_semaphore, sessions)) = fetch
+            && !expired_keys.is_empty()
             && (cache_behaviour == CacheBehaviour::StaleWhileRevalidate
                 || cache_behaviour
                     == CacheBehaviour::StaleWhileRevalidateSkipOffline)
@@ -1836,8 +1893,12 @@ impl CachedEntry {
                                     Some(serde_json::json!({
                                         "algorithm": "sha1",
                                         "hashes": remaining_hashes.clone(),
-                                        "loaders": loaders_key.split('+').collect::<Vec<_>>(),
-                                        "game_versions": [game_version],
+                                        "loaders": loaders_key.split('+').filter(|loader| !loader.is_empty()).collect::<Vec<_>>(),
+                                        "game_versions": if game_version.is_empty() {
+                                            Vec::new()
+                                        } else {
+                                            vec![game_version.as_str()]
+                                        },
                                         "version_types": version_types
                                     })),
                                     Some("/v2/version_files/update_many"),
@@ -1909,6 +1970,7 @@ impl CachedEntry {
                                         game_version: game_version.clone(),
                                         loaders: loaders_key
                                             .split('+')
+                                            .filter(|loader| !loader.is_empty())
                                             .map(|x| x.to_string())
                                             .collect(),
                                         channel_policy: channel_policy_key
@@ -2204,7 +2266,7 @@ impl CachedEntry {
 
         sqlx::query!(
             "
-            INSERT INTO cache (id, data_type, alias, data, expires)
+            INSERT OR REPLACE INTO cache (id, data_type, alias, data, expires)
                 SELECT
                     json_extract(value, '$.id') AS id,
                     json_extract(value, '$.data_type') AS data_type,
@@ -2213,11 +2275,6 @@ impl CachedEntry {
                     json_extract(value, '$.expires') AS expires
                 FROM
                     json_each($1)
-                WHERE TRUE
-            ON CONFLICT (id, data_type) DO UPDATE SET
-                alias = excluded.alias,
-                data = excluded.data,
-                expires = excluded.expires
             ",
             items,
         )
@@ -2298,12 +2355,14 @@ impl CachedEntry {
         version_id: &str,
         file_hashes: Vec<String>,
         project_ids: Vec<String>,
+        paths: Vec<String>,
         pool: &SqlitePool,
     ) -> crate::Result<()> {
         let data = CachedModpackFiles {
             version_id: version_id.to_string(),
             file_hashes,
             project_ids,
+            paths,
         };
 
         let entry = CachedEntry {

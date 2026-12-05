@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use contracts::Side;
@@ -117,6 +118,14 @@ pub async fn get_linked_modpack_content(
         state,
     )
     .await
+}
+
+#[tracing::instrument(skip(state))]
+pub async fn get_linked_modpack_content_counts(
+    state: &Engine,
+    instance_id: &str,
+) -> crate::Result<HashMap<ProjectType, u32>> {
+    crate::state::count_linked_modpack_content(instance_id, state).await
 }
 
 #[tracing::instrument(skip(state))]

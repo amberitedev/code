@@ -1,7 +1,7 @@
 //! The desktop's settings. Reading or writing them keeps the fullscreen setting in step with
 //! synced game options.
 
-use engine::state::{Hooks, MemorySettings, WindowSize};
+use engine::state::{Hooks, MemorySettings, SandboxSettings, WindowSize};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -78,6 +78,8 @@ pub struct Settings {
     #[serde(default)]
     pub skip_non_essential_warnings: bool,
     pub hooks: Hooks,
+    #[serde(default)]
+    pub sandbox: SandboxSettings,
 
     pub custom_dir: Option<String>,
     pub prev_custom_dir: Option<String>,
@@ -112,6 +114,7 @@ pub enum FeatureFlag {
     LocalhostSignIn,
     ShowVersionEnvironmentColumn,
     ConnectedSubmenus,
+    SandboxInstallCtas,
 }
 
 /// The App's theme.

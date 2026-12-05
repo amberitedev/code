@@ -37,6 +37,7 @@ contracts::endpoints! {
     /// `null` when the instance follows no modpack.
     GetLinkedModpack: Get "/instances/{id}/modpack", Session, InstanceRef, CacheRead, Empty => Json<Option<LinkedModpackInfo>>, shared, untimed;
     ListLinkedModpackContent: Get "/instances/{id}/modpack/content", Session, InstanceRef, CacheRead, Empty => Json<Vec<ContentItem>>, shared;
+    CountLinkedModpackContent: Get "/instances/{id}/modpack/content/counts", Session, InstanceRef, (), Empty => Json<HashMap<ProjectType, u32>>, client_only;
     /// Answers the new file's path.
     AddProjectFromVersion: Post "/instances/{id}/projects", Session, InstanceRef, (), Json<NewProject> => Json<String>, shared, untimed;
     InstallProjectWithDependencies: Post "/instances/{id}/projects/with-dependencies", Session, InstanceRef, (), Json<InstallProjectWithDependenciesRequest> => Json<ResolveContentPlan>, shared, untimed;

@@ -2,10 +2,12 @@ use crate::state::db_backup::{
     copy_db_files, create_sqlite_snapshot, remove_partial_backup,
 };
 use crate::util::io::IOError;
+use crate::util::redactions::Redactor;
 use crate::{Engine, ErrorKind};
+use flate2::read::GzDecoder;
 use serde::Serialize;
 use std::fs::File;
-use std::io::{BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
@@ -32,6 +34,8 @@ struct ExportFile {
     path: PathBuf,
     name: String,
     length: u64,
+    redact: bool,
+    gzip: bool,
 }
 
 pub async fn export_debug_info(
@@ -46,6 +50,7 @@ pub async fn export_debug_info(
         total_bytes: None,
     });
     let directories = state.directories.clone();
+    let redactor = Redactor::load(state).await?;
     let database_files = tempfile::tempdir()?;
     let database_snapshot =
         database_files.path().join(crate::state::db::DB_FILE);
@@ -87,6 +92,7 @@ pub async fn export_debug_info(
             &mut files,
             database_files.path(),
             "database",
+            false,
             &excluded_paths,
             &cancel,
         )?;
@@ -95,6 +101,7 @@ pub async fn export_debug_info(
                 &mut files,
                 &logs_dir,
                 "launcher_logs",
+                true,
                 &excluded_paths,
                 &cancel,
             )?;
@@ -120,6 +127,7 @@ pub async fn export_debug_info(
                             &mut files,
                             &instance_dir.join(name),
                             &format!("{prefix}/{name}"),
+                            true,
                             &excluded_paths,
                             &cancel,
                         )?;
@@ -138,6 +146,7 @@ pub async fn export_debug_info(
                                 &mut files,
                                 &file.path(),
                                 &format!("{prefix}/{name}"),
+                                true,
                                 &excluded_paths,
                                 &cancel,
                             )?;
@@ -179,6 +188,54 @@ pub async fn export_debug_info(
                     return Err(IOError::with_path(error, &file.path).into());
                 }
             };
+            let mut input = input.take(file.length);
+            if file.redact {
+                let mut reader: Box<dyn BufRead> = if file.gzip {
+                    Box::new(BufReader::new(GzDecoder::new(input)))
+                } else {
+                    Box::new(BufReader::new(input))
+                };
+                archive
+                    .start_file(
+                        &file.name,
+                        file_options().large_file(
+                            file.gzip
+                                || file.length >= zip::ZIP64_BYTES_THR / 2,
+                        ),
+                    )
+                    .map_err(std::io::Error::from)?;
+                let mut line = Vec::new();
+                loop {
+                    if cancel.is_cancelled() {
+                        return Ok(false);
+                    }
+                    match reader.read_until(b'\n', &mut line) {
+                        Ok(0) => break,
+                        Ok(_) => {}
+                        Err(error) if file.gzip => {
+                            tracing::warn!(
+                                "Failed to decompress {} for debug info export, keeping the part read before the error: {error}",
+                                file.path.display()
+                            );
+                            break;
+                        }
+                        Err(error) => {
+                            return Err(
+                                IOError::with_path(error, &file.path).into()
+                            );
+                        }
+                    }
+                    archive.write_all(
+                        &redactor.apply(std::mem::take(&mut line)),
+                    )?;
+                }
+                progress.processed_bytes += file.length;
+                if last_sent.elapsed() >= Duration::from_millis(200) {
+                    on_progress(progress);
+                    last_sent = Instant::now();
+                }
+                continue;
+            }
             archive
                 .start_file(
                     &file.name,
@@ -186,7 +243,6 @@ pub async fn export_debug_info(
                         .large_file(file.length >= zip::ZIP64_BYTES_THR),
                 )
                 .map_err(std::io::Error::from)?;
-            let mut input = input.take(file.length);
             let mut copied = 0;
             loop {
                 if cancel.is_cancelled() {
@@ -226,7 +282,7 @@ pub async fn export_debug_info(
                 "os_version": sysinfo::System::long_os_version(),
                 "kernel_version": sysinfo::System::kernel_version(),
                 "architecture": std::env::consts::ARCH,
-                "config_dir": directories.config_dir,
+                "config_dir": redactor.apply_path(&directories.config_dir),
             }),
         )?;
         archive.finish().map_err(std::io::Error::from)?.flush()?;
@@ -252,6 +308,7 @@ fn collect_files(
     files: &mut Vec<ExportFile>,
     path: &Path,
     archive_name: &str,
+    redact: bool,
     excluded_paths: &[PathBuf],
     cancel: &CancellationToken,
 ) -> crate::Result<()> {
@@ -280,6 +337,7 @@ fn collect_files(
                     "{archive_name}/{}",
                     entry.file_name().to_string_lossy()
                 ),
+                redact,
                 excluded_paths,
                 cancel,
             )?;
@@ -288,10 +346,13 @@ fn collect_files(
         && !std::fs::canonicalize(path)
             .is_ok_and(|path| excluded_paths.contains(&path))
     {
+        let gzip_name = archive_name.strip_suffix(".gz").filter(|_| redact);
         files.push(ExportFile {
             path: path.to_path_buf(),
-            name: archive_name.to_string(),
+            name: gzip_name.unwrap_or(archive_name).to_string(),
             length: metadata.len(),
+            redact,
+            gzip: gzip_name.is_some(),
         });
     }
     Ok(())

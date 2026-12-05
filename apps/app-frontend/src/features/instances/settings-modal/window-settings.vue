@@ -1,67 +1,66 @@
 <script setup lang="ts">
 import { defineMessages, injectNotificationManager, Input, Toggle, useVIntl } from '@modrinth/ui'
-import { computed, type Ref, ref, watch } from 'vue'
+import { useQuery } from '@tanstack/vue-query'
+import { computed } from 'vue'
 
-import { edit } from '@/helpers/instance'
-import { get } from '@/helpers/settings.ts'
-import type { AppSettings } from '@/helpers/types'
+import { appSettingsQueryOptions } from '@/helpers/settings.ts'
 
-import DefaultSettingsIntro from './default-settings-intro.vue'
-import { injectInstanceSettings } from './instance-settings-context'
+import SettingsSourceHeader from './settings-source-header.vue'
+import { useSettingsSource } from './use-settings-source'
 
 const { handleError } = injectNotificationManager()
 const { formatMessage } = useVIntl()
 
-const { instance } = injectInstanceSettings()
+const settingsQuery = useQuery(appSettingsQueryOptions())
+await settingsQuery.suspense().catch(handleError)
 
-const globalSettings = (await get().catch(handleError)) as unknown as AppSettings
-
-const overrideWindowSettings = ref(
-	!!instance.value.game_resolution || !!instance.value.force_fullscreen,
-)
-const resolution: Ref<[number, number]> = ref(
-	instance.value.game_resolution ?? (globalSettings.game_resolution.slice() as [number, number]),
-)
-const fullscreenSetting: Ref<boolean> = ref(
-	instance.value.force_fullscreen ?? globalSettings.force_fullscreen,
+const defaultFullscreen = computed(() => settingsQuery.data.value?.force_fullscreen ?? false)
+const defaultResolution = computed(
+	() => (settingsQuery.data.value?.game_resolution.slice() ?? [0, 0]) as [number, number],
 )
 
-watch(overrideWindowSettings, (enabled) => {
-	if (!enabled) {
-		resolution.value = globalSettings.game_resolution.slice() as [number, number]
-		fullscreenSetting.value = globalSettings.force_fullscreen
-	}
+const {
+	source,
+	values: windowSettings,
+	update,
+	debouncedField,
+} = useSettingsSource<{
+	fullscreen: boolean | null
+	resolution: [number, number] | null
+}>({
+	read: (current) => ({
+		fullscreen: current.force_fullscreen ?? null,
+		resolution: current.game_resolution ?? null,
+	}),
+	write: (value) => ({
+		force_fullscreen: value.fullscreen,
+		game_resolution: value.resolution,
+	}),
+	defaults: () => ({
+		fullscreen: defaultFullscreen.value,
+		resolution: defaultResolution.value,
+	}),
 })
 
-const editInstanceObject = computed(() => {
-	if (!overrideWindowSettings.value) {
-		return {
-			force_fullscreen: null,
-			game_resolution: null,
-		}
-	}
-	return {
-		force_fullscreen: fullscreenSetting.value,
-		game_resolution: fullscreenSetting.value ? null : resolution.value,
-	}
-})
+const fullscreen = computed(() => windowSettings.value.fullscreen ?? defaultFullscreen.value)
+const resolution = computed(() => windowSettings.value.resolution ?? defaultResolution.value)
 
-watch(
-	[overrideWindowSettings, resolution, fullscreenSetting],
-	async () => {
-		await edit(instance.value.id, editInstanceObject.value)
-	},
-	{ deep: true },
-)
+function isDimension(value: number | undefined): value is number {
+	return typeof value === 'number' && Number.isFinite(value)
+}
+
+function saveResolution() {
+	if (!isDimension(width.model) || !isDimension(height.model)) return
+	update({ resolution: [width.model, height.model] })
+}
+
+const width = debouncedField<number | undefined>(() => resolution.value[0], saveResolution)
+const height = debouncedField<number | undefined>(() => resolution.value[1], saveResolution)
 
 const messages = defineMessages({
-	defaultSettingsDescription: {
-		id: 'instance.settings.tabs.window.default-settings-description',
-		defaultMessage: 'Your instance uses the default window settings unless you override them here.',
-	},
-	window: {
-		id: 'instance.settings.tabs.window',
-		defaultMessage: 'Custom window settings',
+	settingsHeading: {
+		id: 'instance.settings.tabs.window.settings-heading',
+		defaultMessage: 'Window settings',
 	},
 	fullscreen: {
 		id: 'instance.settings.tabs.window.fullscreen',
@@ -100,19 +99,17 @@ const messages = defineMessages({
 
 <template>
 	<div class="flex flex-col gap-6">
-		<DefaultSettingsIntro
+		<SettingsSourceHeader
+			v-model="source"
 			tab="window"
-			:description="formatMessage(messages.defaultSettingsDescription)"
+			:title="formatMessage(messages.settingsHeading)"
 		/>
+
 		<div
-			class="flex items-center justify-between gap-4 border-0 border-b border-solid border-surface-5 pb-6"
+			class="flex flex-col gap-6 transition-opacity"
+			:class="{ 'opacity-60': source === 'app' }"
+			:inert="source === 'app'"
 		>
-			<label for="override-window-settings" class="text-lg font-semibold text-contrast">
-				{{ formatMessage(messages.window) }}
-			</label>
-			<Toggle id="override-window-settings" v-model="overrideWindowSettings" />
-		</div>
-		<div class="flex flex-col gap-6" :class="{ 'opacity-50': !overrideWindowSettings }">
 			<div class="flex items-center gap-4 justify-between">
 				<div class="flex flex-col gap-1">
 					<h2 class="m-0 text-lg font-semibold text-contrast">
@@ -122,7 +119,11 @@ const messages = defineMessages({
 						{{ formatMessage(messages.fullscreenDescription) }}
 					</p>
 				</div>
-				<Toggle id="fullscreen" v-model="fullscreenSetting" :disabled="!overrideWindowSettings" />
+				<Toggle
+					id="fullscreen"
+					:model-value="fullscreen"
+					@update:model-value="(value) => update({ fullscreen: value })"
+				/>
 			</div>
 
 			<div class="flex items-center gap-4 justify-between">
@@ -136,11 +137,16 @@ const messages = defineMessages({
 				</div>
 				<Input
 					id="width"
-					v-model="resolution[0]"
+					:model-value="width.model"
 					autocomplete="off"
-					:disabled="!overrideWindowSettings || fullscreenSetting"
+					:disabled="fullscreen"
 					type="number"
 					:placeholder="formatMessage(messages.enterWidth)"
+					@focus="width.onFocus"
+					@blur="width.onBlur"
+					@update:model-value="
+						(value) => (width.model = typeof value === 'number' ? value : undefined)
+					"
 				/>
 			</div>
 
@@ -155,11 +161,16 @@ const messages = defineMessages({
 				</div>
 				<Input
 					id="height"
-					v-model="resolution[1]"
+					:model-value="height.model"
 					autocomplete="off"
-					:disabled="!overrideWindowSettings || fullscreenSetting"
+					:disabled="fullscreen"
 					type="number"
 					:placeholder="formatMessage(messages.enterHeight)"
+					@focus="height.onFocus"
+					@blur="height.onBlur"
+					@update:model-value="
+						(value) => (height.model = typeof value === 'number' ? value : undefined)
+					"
 				/>
 			</div>
 		</div>

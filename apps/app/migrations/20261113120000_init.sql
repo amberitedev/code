@@ -27,6 +27,7 @@ CREATE TABLE settings (
     hook_pre_launch TEXT NULL,
     hook_wrapper TEXT NULL,
     hook_post_exit TEXT NULL,
+    sandbox JSONB NOT NULL DEFAULT '{}',
 
     custom_dir TEXT NULL,
     prev_custom_dir TEXT NULL,

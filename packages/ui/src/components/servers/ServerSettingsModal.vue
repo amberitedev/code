@@ -131,8 +131,9 @@ async function show({ serverId, tabIndex, tabId }: ShowOptions) {
 			)
 		}
 
-		modal.value?.setTab(resolveVisibleTabIndex(tabIndex, tabId))
-		modal.value?.show()
+		const requestedTab = resolveVisibleTabIndex(tabIndex, tabId)
+		modal.value?.setTab(requestedTab)
+		modal.value?.show(undefined, tabIndex !== undefined || tabId ? requestedTab : undefined)
 		const params = { params: { id: targetServerId } }
 		void queryClient.prefetchQuery({
 			queryKey: serverKeys.properties(targetServerId),
@@ -162,21 +163,20 @@ defineExpose({ show, hide })
 	<TabbedModal
 		ref="modal"
 		:tabs="tabs"
+		:header="formatMessage(commonMessages.settingsLabel)"
 		:floating-action-bar-shown="saveBannerShown"
-		:max-width="'min(980px, calc(95vw - 2rem))'"
-		:width="'min(980px, calc(95vw - 2rem))'"
+		max-width="min(980px, calc(95vw - 2rem))"
+		width="min(980px, calc(95vw - 2rem))"
 	>
 		<template #floating-action-bar>
 			<div ref="saveBannerTarget" />
 		</template>
-		<template #title>
-			<span class="flex items-center gap-2 text-lg font-semibold text-primary">
-				<template v-if="coreInfo">{{ coreInfo.name }} <ChevronRightIcon /></template>
-				{{ server?.name || 'Server' }} <ChevronRightIcon />
-				<span class="font-extrabold text-contrast">{{
-					formatMessage(commonMessages.settingsLabel)
-				}}</span>
-			</span>
+		<template #breadcrumb>
+			<template v-if="coreInfo">
+				<span class="truncate">{{ coreInfo.name }}</span>
+				<ChevronRightIcon class="shrink-0" />
+			</template>
+			<span class="truncate">{{ server?.name || 'Server' }}</span>
 		</template>
 	</TabbedModal>
 </template>

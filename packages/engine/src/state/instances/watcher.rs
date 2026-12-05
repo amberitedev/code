@@ -13,8 +13,8 @@ use notify::{
     Config, Event, EventHandler, EventKind, RecommendedWatcher, RecursiveMode,
     Watcher, WatcherKind,
 };
-use notify_debouncer_mini::{
-    DebounceEventResult, DebouncedEvent, Debouncer, new_debouncer_opt,
+use notify_debouncer_full::{
+    DebounceEventResult, Debouncer, RecommendedCache, new_debouncer_opt,
 };
 use sqlx::SqlitePool;
 use std::ffi::OsStr;
@@ -42,7 +42,7 @@ pub struct FileWatcher {
 /// The folders of [`watched_subpaths`] are watched whole once they exist; until then the
 /// folder's own watch sees them appear.
 struct Watching {
-    debouncer: Debouncer<WriteOnlyWatcher>,
+    debouncer: Debouncer<WriteOnlyWatcher, RecommendedCache>,
     /// Each instance's folder, by its watched spelling and its canonical one: a platform can name
     /// events by the real path (FSEvents gives `/private/var` for `/var`, or a linked data
     /// folder's target).
@@ -75,11 +75,7 @@ impl Watching {
         if self.folders.contains(folder) || !folder.is_dir() {
             return;
         }
-        match self
-            .debouncer
-            .watcher()
-            .watch(folder, RecursiveMode::Recursive)
-        {
+        match self.debouncer.watch(folder, RecursiveMode::Recursive) {
             Ok(()) => {
                 self.folders.insert(folder.to_owned());
             }
@@ -91,7 +87,7 @@ impl Watching {
 
     fn unwatch(&mut self, path: &Path) {
         self.folders.remove(path);
-        if let Err(error) = self.debouncer.watcher().unwatch(path)
+        if let Err(error) = self.debouncer.unwatch(path)
             && !matches!(
                 error.kind,
                 notify::ErrorKind::WatchNotFound
@@ -109,10 +105,9 @@ impl Watching {
 /// Wraps the platform watcher and drops read-only access events before they
 /// reach the debouncer.
 ///
-/// The inotify backend reports `IN_OPEN`/`IN_CLOSE_NOWRITE`, and
-/// `notify-debouncer-mini` discards event kinds, so without this every read
-/// of a watched file (e.g. the locale indexer reading `options.txt`) looks
-/// like a change and can re-trigger the reader in a loop.
+/// The inotify backend reports `IN_OPEN`/`IN_CLOSE_NOWRITE`. Ignoring these
+/// prevents reads (e.g. the locale indexer reading `options.txt`) from looking
+/// like changes and re-triggering the reader in a loop.
 pub struct WriteOnlyWatcher(RecommendedWatcher);
 
 fn is_read_only_access(kind: &EventKind) -> bool {
@@ -236,12 +231,14 @@ pub(crate) fn init_watcher(
     side: Side,
 ) -> crate::Result<(FileWatcher, Receiver<DebounceEventResult>)> {
     let (tx, rx) = channel(1);
-    let file_watcher = new_debouncer_opt::<_, WriteOnlyWatcher>(
-        notify_debouncer_mini::Config::default()
-            .with_timeout(Duration::from_secs_f32(1.0)),
+    let file_watcher = new_debouncer_opt::<_, WriteOnlyWatcher, _>(
+        Duration::from_secs_f32(1.0),
+        None,
         move |res: DebounceEventResult| {
             tx.blocking_send(res).ok();
         },
+        RecommendedCache::new(),
+        Config::default(),
     )?;
 
     Ok((
@@ -274,7 +271,11 @@ pub(crate) fn watch_instance_events(
 
             match res {
                 Ok(events) => {
-                    attach_or_drop(&state.file_watcher, &events).await;
+                    attach_or_drop(
+                        &state.file_watcher,
+                        events.iter().flat_map(|event| &event.paths),
+                    )
+                    .await;
                     let watching = state.file_watcher.watcher.read().await;
                     let mut visited_instances = Vec::new();
                     let mut visited_screenshot_instances = Vec::new();
@@ -282,9 +283,11 @@ pub(crate) fn watch_instance_events(
                         HashMap::<String, BTreeSet<String>>::new();
                     let mut touched = BTreeSet::new();
 
-                    for e in &events {
+                    for (e, event_path) in events.iter().flat_map(|event| {
+                        event.paths.iter().map(move |path| (event, path))
+                    }) {
                         if let Some((instance_id, first_file_name)) =
-                            watching.locate(&e.path)
+                            watching.locate(event_path)
                         {
                             let instance_id = instance_id.to_owned();
                             touched.insert(instance_id.clone());
@@ -305,13 +308,15 @@ pub(crate) fn watch_instance_events(
                             let is_screenshot_event = first_file_name
                                 .as_ref()
                                 .is_some_and(|name| *name == "screenshots");
-                            if first_file_name
+                            let is_crash_report = first_file_name
                                 .as_ref()
                                 .is_some_and(|x| *x == "crash-reports")
-                                && e.path
+                                && event_path
                                     .extension()
                                     .as_ref()
-                                    .is_some_and(|x| *x == "txt")
+                                    .is_some_and(|x| *x == "txt");
+                            if is_crash_report
+                                && matches!(e.kind, EventKind::Create(_))
                             {
                                 crash_task(
                                     instance_id,
@@ -340,7 +345,7 @@ pub(crate) fn watch_instance_events(
                                 } else if first_file_name.as_ref().is_some_and(
                                     |x| {
                                         *x == "saves"
-                                            && e.path
+                                            && event_path
                                                 .file_name()
                                                 .as_ref()
                                                 .is_some_and(|x| {
@@ -350,17 +355,16 @@ pub(crate) fn watch_instance_events(
                                 ) {
                                     tracing::info!(
                                         "World updated: {}",
-                                        e.path.display()
+                                        event_path.display()
                                     );
-                                    let world = e
-                                        .path
+                                    let world = event_path
                                         .parent()
                                         .unwrap()
                                         .file_name()
                                         .unwrap()
                                         .to_string_lossy()
                                         .to_string();
-                                    if !e.path.is_file() {
+                                    if !event_path.is_file() {
                                         let instance_id = instance_id.clone();
                                         let world = world.clone();
                                         let pool = state.pool.clone();
@@ -426,7 +430,7 @@ pub(crate) fn watch_instance_events(
                         });
                     }
                 }
-                Err(error) => tracing::warn!("Unable to watch file: {error}"),
+                Err(error) => tracing::warn!("Unable to watch file: {error:?}"),
             }
         }
     });
@@ -467,7 +471,6 @@ pub(crate) async fn watch_instance_folder(
     // First, so a folder made while the others are attached is seen.
     if let Err(e) = watching
         .debouncer
-        .watcher()
         .watch(&full_instance_path, RecursiveMode::NonRecursive)
     {
         tracing::error!(
@@ -488,13 +491,16 @@ pub(crate) async fn watch_instance_folder(
 }
 
 /// An allowlisted folder that appeared is watched; one that went is no longer.
-async fn attach_or_drop(watcher: &FileWatcher, events: &[DebouncedEvent]) {
+async fn attach_or_drop(
+    watcher: &FileWatcher,
+    paths: impl IntoIterator<Item = &PathBuf>,
+) {
     let mut watching = watcher.watcher.write().await;
-    let folders: Vec<_> = events
-        .iter()
-        .filter_map(|event| {
-            let root = watching.roots.get(event.path.parent()?)?;
-            let name = event.path.file_name()?;
+    let folders: Vec<_> = paths
+        .into_iter()
+        .filter_map(|path| {
+            let root = watching.roots.get(path.parent()?)?;
+            let name = path.file_name()?;
             watched_subpaths(watcher.side)
                 .any(|sub| name == sub)
                 .then(|| root.path.join(name))
@@ -595,7 +601,6 @@ mod tests {
     use crate::state::instances::adapters::sqlite::content_rows;
     use crate::state::instances::commands::set_instance_install_stage;
     use crate::state::tests::{add_instance, engine, link_dir, write};
-    use notify_debouncer_mini::DebouncedEventKind;
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_content_folder_is_watched_once_it_appears_and_never_made() {
@@ -670,11 +675,7 @@ mod tests {
 
         let mods = real.join("Survival").join("mods");
         std::fs::create_dir(&mods).unwrap();
-        let appeared = DebouncedEvent {
-            path: mods.canonicalize().unwrap(),
-            kind: DebouncedEventKind::Any,
-        };
-        attach_or_drop(&watcher, &[appeared]).await;
+        attach_or_drop(&watcher, [&mods.canonicalize().unwrap()]).await;
         let watched = instances.join("Survival").join("mods");
         assert!(watcher.watcher.read().await.folders.contains(&watched));
 
