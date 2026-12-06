@@ -7,21 +7,18 @@ export interface Perturbation {
 	readonly script: string
 }
 
-/** Runs `body` once the App has drawn its first screen of elements. */
+/**
+ * Runs `body` in the first animation frame after the harness shows the page with the App drawn,
+ * as a difference in the UI would: nothing starts a transition or takes focus while it is hidden.
+ */
 const once = (body: string) => `(() => {
-	const ready = () => document.body && document.body.querySelectorAll('*').length > 40
+	const ready = () =>
+		document.body &&
+		document.body.querySelectorAll('*').length > 40 &&
+		getComputedStyle(document.documentElement).display !== 'none'
 	const go = () => { ${body} }
-	const watch = () => {
-		if (ready()) return go()
-		const observer = new MutationObserver(() => {
-			if (!ready()) return
-			observer.disconnect()
-			go()
-		})
-		observer.observe(document.documentElement, { childList: true, subtree: true })
-	}
-	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch)
-	else watch()
+	const frame = () => (ready() ? go() : requestAnimationFrame(frame))
+	requestAnimationFrame(frame)
 })()`
 
 const css = (rule: string) =>
@@ -66,10 +63,38 @@ export const PERTURBATIONS: ReadonlyArray<Perturbation> = [
 		),
 	},
 	{
+		// Leaves no trace in any computed style once it ends: only the animation record shows it.
 		name: 'one transition that ends where it started',
 		script: once(
-			`const app = document.getElementById('app'); app.style.opacity = '0.999'; getComputedStyle(app).opacity; app.style.transition = 'opacity 80ms'; app.style.opacity = ''`,
+			`const app = document.getElementById('app'); app.style.opacity = '0.999'; getComputedStyle(app).opacity; app.style.transition = 'opacity 80ms'; app.style.opacity = ''; app.addEventListener('transitionend', () => { app.style.transition = '' }, { once: true })`,
 		),
+	},
+	{
+		name: 'one animation that changes nothing',
+		script: once(`document.body.animate([{ opacity: 1 }, { opacity: 1 }], 100)`),
+	},
+	{
+		name: 'one request sent twice',
+		script: `(() => {
+			const base = ${localBase}
+			const original = window.fetch
+			let sent = false
+			window.fetch = function (input, init) {
+				const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+				const method = (init && init.method) || (input instanceof Request ? input.method : 'GET')
+				if (!sent && base && url.startsWith(base) && method === 'GET') {
+					sent = true
+					original(url).catch(() => {})
+				}
+				return original.call(this, input, init)
+			}
+		})()`,
+	},
+	{ name: 'one console error', script: once(`console.error('planted')`) },
+	{ name: 'one stored value', script: once(`localStorage.setItem('parity-planted', '1')`) },
+	{
+		name: 'one more history entry',
+		script: once(`history.pushState(history.state, '', location.href)`),
 	},
 	{
 		name: 'one hidden element',

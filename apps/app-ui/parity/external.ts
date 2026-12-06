@@ -15,22 +15,16 @@ interface Recorded {
 }
 
 export interface ExternalCache {
-	attach(
-		context: BrowserContext,
-		appOrigin: string,
-		replace: ReadonlyArray<readonly [string, string]>,
-	): Promise<void>
-	/** Hosts answered from the network this run, which a second run replays. */
-	readonly recorded: Set<string>
+	attach(context: BrowserContext): Promise<void>
 }
 
 const LOCAL = /^https?:\/\/(127\.0\.0\.1|localhost|[a-z0-9-]+\.localhost)(:\d+)?\//
+/** Playwright hands over the decoded body, so these would describe bytes that are not there. */
+const DROPPED_HEADERS = new Set(['content-encoding', 'content-length', 'transfer-encoding'])
 
 export function externalCache(dir: string): ExternalCache {
 	NodeFS.mkdirSync(dir, { recursive: true })
-	const recorded = new Set<string>()
 	return {
-		recorded,
 		async attach(context) {
 			await context.route(
 				(url) => !LOCAL.test(url.href) && (url.protocol === 'http:' || url.protocol === 'https:'),
@@ -46,21 +40,20 @@ export function externalCache(dir: string): ExternalCache {
 						entry = JSON.parse(NodeFS.readFileSync(file, 'utf8')) as Recorded
 					} catch {}
 					if (!entry) {
-						try {
-							const response = await route.fetch({ maxRedirects: 0 })
-							entry = {
-								status: response.status(),
-								headers: response.headers(),
-								body: (await response.body()).toString('base64'),
-							}
-						} catch {
-							// Unreachable from here: recorded as a failure, which replays as one.
-							entry = { status: 0, headers: {}, body: '' }
+						// A failure is not recorded: the next run tries the network again.
+						const response = await route.fetch({ maxRedirects: 0 }).catch(() => undefined)
+						if (!response) return route.abort('failed')
+						entry = {
+							status: response.status(),
+							headers: Object.fromEntries(
+								Object.entries(response.headers()).filter(
+									([name]) => !DROPPED_HEADERS.has(name.toLowerCase()),
+								),
+							),
+							body: (await response.body()).toString('base64'),
 						}
 						NodeFS.writeFileSync(file, JSON.stringify(entry))
-						recorded.add(new URL(request.url()).host)
 					}
-					if (entry.status === 0) return route.abort('failed')
 					await route.fulfill({
 						status: entry.status,
 						headers: entry.headers,

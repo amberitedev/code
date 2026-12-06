@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 
-// `vp run parity [options] [state name filters...]`: drives the old UI and the new one through
-// every state in `states.ts` on this checkout's dev stack and fails on any difference in pixels,
-// render tree, accessibility tree, requests, animations or page errors.
+// `vp run parity [options] [state name filters...]`: drives every state in `states.ts` on this
+// checkout's dev stack, twice on the old UI and once on the new one, and fails on any difference
+// in pixels, render tree, accessibility tree, storage, side effects, requests, animations or
+// errors. The new UI must match one of the two old runs in each of those; where the two old runs
+// already disagree, the report says so. Every side runs on the same data, one after the other, so
+// a state must leave the data as it found it.
 //
-//   --self-test     old against old: every difference is the harness's own nondeterminism.
-//   --sensitivity   old against old with one small change planted per state; each must be caught.
+//   --self-test     a third old run in place of the new UI: every failure is the harness's own.
+//   --sensitivity   old runs with one small change planted per state; each must be caught.
 //   --new <origin>  the new UI's dev server, when one already runs; otherwise this starts one.
 //   --keep-fixture  use the stack's data as it is for the first fixture instead of applying it.
 //
@@ -17,27 +20,21 @@ import * as NodeNet from 'node:net'
 import * as NodePath from 'node:path'
 import * as NodeURL from 'node:url'
 
-import { type Browser, chromium } from 'playwright'
+import { type Browser, chromium, type Page } from 'playwright'
 
 import { holdStack, resolveWorktreePaths } from '../../../scripts/dev-runner.ts'
-import { compare, type Difference } from './compare.ts'
+import { compare, type Comparison, type Difference, type Kind } from './compare.ts'
 import { externalCache } from './external.ts'
 import { describeStep, run as runStep, type State } from './flow.ts'
-import { propertyNames } from './page.ts'
 import { PERTURBATIONS } from './perturb.ts'
 import { writeReport } from './report.ts'
-import { type Capture, Session, type Side } from './session.ts'
+import { type Capture, Session, type Side, SLICE_MS } from './session.ts'
 import { STATES } from './states.ts'
-
-interface Mode {
-	readonly name: 'parity' | 'self-test' | 'sensitivity'
-	/** What the second side of each pair is. */
-	readonly against: Side
-}
 
 export interface CaptureResult {
 	readonly label: string
 	readonly differences: ReadonlyArray<Difference>
+	/** Where the two old runs disagree with each other, so either answer passes. */
 	readonly notes: ReadonlyArray<Difference>
 	readonly differentPixels: number
 	readonly warnings: ReadonlyArray<string>
@@ -54,6 +51,12 @@ export interface StateResult {
 	readonly passed: boolean
 }
 
+/** Virtual time after a step at which a capture sees it mid-motion. */
+const MOTION_SLICES = 2
+/** The page's clock starts this long after the fixture was applied, as if a person came back. */
+const EPOCH_AFTER_FIXTURE_MS = 90 * 60_000
+const DEFAULT_VIEWPORT = { width: 1280, height: 800 }
+
 const here = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url))
 const args = process.argv.slice(2)
 const flag = (name: string) => {
@@ -68,11 +71,7 @@ const option = (name: string) => {
 	const [, value] = args.splice(index, 2)
 	return value
 }
-const mode: Mode = flag('--self-test')
-	? { name: 'self-test', against: 'old' }
-	: flag('--sensitivity')
-		? { name: 'sensitivity', against: 'old' }
-		: { name: 'parity', against: 'new' }
+const mode = flag('--self-test') ? 'self-test' : flag('--sensitivity') ? 'sensitivity' : 'parity'
 const keepFixture = flag('--keep-fixture')
 let newOrigin = option('--new')
 const filters = args
@@ -98,7 +97,7 @@ const readRuntime = () =>
 const runDir = NodePath.join(
 	paths.data,
 	'parity',
-	`${new Date().toISOString().replace(/[:.]/g, '-')}-${mode.name}`,
+	`${new Date().toISOString().replace(/[:.]/g, '-')}-${mode}`,
 )
 NodeFS.mkdirSync(runDir, { recursive: true })
 const external = externalCache(NodePath.join(paths.data, 'parity', 'external'))
@@ -107,7 +106,7 @@ let newServer: NodeChildProcess.ChildProcess | undefined
 let browser: Browser | undefined
 const results: Array<StateResult> = []
 try {
-	if (mode.against === 'new' && !newOrigin) {
+	if (mode === 'parity' && !newOrigin) {
 		;({ origin: newOrigin, child: newServer } = await startNewUi())
 	}
 	// Software rendering with every raster shortcut off: a layer an animation left behind otherwise
@@ -135,24 +134,22 @@ try {
 		if (result.status !== 0) throw new Error(`Fixture ${fixture} failed`)
 		applied = fixture
 	}
-	// States that only read share one fixture; a writing state gets one per side.
 	const ordered = [...states].sort((a, b) => a.fixture.localeCompare(b.fixture))
 	for (const state of ordered) {
 		if (applied !== state.fixture) apply(state.fixture)
 		console.log(`[parity] ${state.name}`)
-		const first = await drive(state, 'old')
+		const a = await drive(state, 'old')
+		const b = await drive(state, 'old')
 		const seconds =
-			mode.name === 'sensitivity'
-				? PERTURBATIONS.map((planted) => ({ planted }))
-				: [{ planted: undefined }]
-		for (const { planted } of seconds) {
-			if (state.writes) apply(state.fixture)
-			const second = await drive(state, mode.against, planted?.script)
-			const result = await judge(state, first, second, scratch, planted?.name)
+			mode === 'sensitivity'
+				? PERTURBATIONS.map((planted) => ({ side: 'old' as const, planted }))
+				: [{ side: mode === 'parity' ? ('new' as const) : ('old' as const), planted: undefined }]
+		for (const { side, planted } of seconds) {
+			const n = await drive(state, side, planted?.script)
+			const result = await judge(state, a, b, n, scratch, planted?.name)
 			results.push(result)
 			log(result)
 		}
-		if (state.writes) applied = undefined
 	}
 } finally {
 	await browser?.close()
@@ -160,9 +157,20 @@ try {
 	await held.release()
 }
 
+const report = writeReport(runDir, mode, results)
+const failed = results.filter((result) => !result.passed)
+console.log(
+	`[parity] ${mode}: ${results.length - failed.length}/${results.length} passed. Report: ${report}`,
+)
+process.exitCode = failed.length > 0 ? 1 : 0
+
 function log(result: StateResult): void {
 	const head = `[parity]   ${result.planted ? `[${result.planted}] ` : ''}`
 	if (result.invalid) return console.log(`${head}INVALID: ${result.invalid}`)
+	const noisy = new Set(result.captures.flatMap((c) => c.notes.map((d) => d.kind)))
+	if (noisy.size > 0 && !result.planted) {
+		console.log(`${head}the two old runs differ in ${[...noisy].join(', ')}; see the report`)
+	}
 	if (result.passed) return console.log(`${head}pass`)
 	if (result.planted) return console.log(`${head}FAIL: the planted change was not caught`)
 	const lines = result.captures.flatMap((c) =>
@@ -176,25 +184,19 @@ function log(result: StateResult): void {
 	console.log([`${head}FAIL`, ...lines].join('\n'))
 }
 
-const report = writeReport(runDir, mode.name, results)
-const failed = results.filter((result) => !result.passed)
-console.log(
-	`[parity] ${mode.name}: ${results.length - failed.length}/${results.length} passed. Report: ${report}`,
-)
-process.exitCode = failed.length > 0 ? 1 : 0
-
 interface Driven {
 	readonly captures: ReadonlyArray<Capture>
 	readonly properties: ReadonlyArray<string>
 	readonly failure?: string
 }
 
-/** Runs `state` on one side, capturing after it opens and after every step. */
+/** Runs `state` on one side, capturing after it opens, and mid-motion and after every step. */
 async function drive(state: State, side: Side, perturb?: string): Promise<Driven> {
 	const runtime = readRuntime()
 	const tabUrl = runtime.apps.find((app) => app.name === state.app)?.tabUrl
 	if (!tabUrl) throw new Error(`No App named ${state.app} runs in this stack`)
 	const local = new URLSearchParams(new URL(tabUrl).hash.slice(1)).get('local')!
+	const secret = new URL(local).pathname.split('/').findLast(Boolean)!
 	const session = await Session.open({
 		browser: browser!,
 		side,
@@ -204,98 +206,134 @@ async function drive(state: State, side: Side, perturb?: string): Promise<Driven
 		replace: [
 			[local, '<local>'],
 			[encodeURIComponent(local), '<local>'],
+			// The App serves its Cores' traffic on other ports, behind the same secret.
+			[secret, '<secret>'],
 			[runtime.urls.backend, '<backend>'],
 			...runtime.cores.map((core, i) => [core.url, `<core:${i + 1}>`] as const),
 		],
+		// Fixtures date what they make from when they run, so the clock follows them.
+		epoch: NodeFS.statSync(paths.stack).mtimeMs + EPOCH_AFTER_FIXTURE_MS,
+		viewport: state.viewport ?? DEFAULT_VIEWPORT,
 		...(perturb ? { perturb } : {}),
 	})
 	const captures: Array<Capture> = []
+	let properties: ReadonlyArray<string> = []
 	try {
 		await session.goto(state.path)
+		properties = await session.page.evaluate(() => window.__parity.propertyNames())
 		captures.push(await session.capture('00 open'))
 		for (const [index, step] of (state.steps ?? []).entries()) {
-			await runStep(
-				session.page,
-				step,
-				(path) => session.goto(path),
-				(ms) => session.tick(ms),
-			)
+			const label = `${String(index + 1).padStart(2, '0')} ${describeStep(step)}`
+			await runStep(session.page, step, {
+				goto: (path) => session.goto(path),
+				reload: () => session.reload(),
+				tick: (ms) => session.tick(ms),
+			})
+			await session.pass(MOTION_SLICES)
+			captures.push(await session.capture(`${label} @${MOTION_SLICES * SLICE_MS}ms`))
 			await session.settle()
-			captures.push(
-				await session.capture(`${String(index + 1).padStart(2, '0')} ${describeStep(step)}`),
-			)
+			captures.push(await session.capture(label))
 		}
-		return { captures, properties: await session.page.evaluate(propertyNames) }
+		return { captures, properties }
 	} catch (error) {
-		return {
-			captures,
-			properties: [],
-			failure: error instanceof Error ? error.message : String(error),
-		}
+		return { captures, properties, failure: error instanceof Error ? error.message : String(error) }
 	} finally {
 		await session.close()
 	}
 }
 
+/**
+ * Passes each capture when, for every kind of difference, `n` matches at least one of the two old
+ * runs. A kind the old runs disagree on is noted, since either of their answers passes.
+ */
 async function judge(
 	state: State,
-	first: Driven,
-	second: Driven,
-	scratch: import('playwright').Page,
+	a: Driven,
+	b: Driven,
+	n: Driven,
+	scratch: Page,
 	planted?: string,
 ): Promise<StateResult> {
 	const folder = planted ? `${state.name}--${planted.replace(/[^a-z0-9]+/gi, '-')}` : state.name
 	const dir = NodePath.join(runDir, folder)
 	NodeFS.mkdirSync(dir, { recursive: true })
-	if (first.failure) {
-		return { name: state.name, invalid: first.failure, captures: [], passed: false }
+	const base = { name: state.name, ...(planted ? { planted } : {}) }
+	if (a.failure || b.failure) {
+		return { ...base, invalid: (a.failure ?? b.failure)!, captures: [], passed: false }
+	}
+	if (a.captures.length !== b.captures.length) {
+		return {
+			...base,
+			invalid: 'the two old runs took different steps',
+			captures: [],
+			passed: false,
+		}
 	}
 	const captures: Array<CaptureResult> = []
-	for (const [index, a] of first.captures.entries()) {
-		const b = second.captures[index]
-		const slug = a.label.replace(/[^a-z0-9]+/gi, '-').slice(0, 60)
+	for (const [index, oldA] of a.captures.entries()) {
+		const oldB = b.captures[index]!
+		const other = n.captures[index]
+		const slug = oldA.label.replace(/[^a-z0-9]+/gi, '-').slice(0, 60)
 		const files = { old: `${folder}/${slug}.old.png`, new: `${folder}/${slug}.new.png` }
-		NodeFS.writeFileSync(NodePath.join(runDir, files.old), a.png)
-		if (!b) {
+		NodeFS.writeFileSync(NodePath.join(runDir, files.old), oldA.png)
+		if (!other) {
 			captures.push({
-				label: a.label,
-				differences: [
-					{ kind: 'page', message: `the step failed: ${second.failure ?? 'no capture'}` },
-				],
+				label: oldA.label,
+				differences: [{ kind: 'page', message: `the step failed: ${n.failure ?? 'no capture'}` }],
 				notes: [],
 				differentPixels: 0,
-				warnings: a.warnings,
+				warnings: oldA.warnings,
 				files,
 			})
 			break
 		}
-		NodeFS.writeFileSync(NodePath.join(runDir, files.new), b.png)
-		// A load's own transitions race the router and the first answers even between two runs of
-		// the old UI, so only a step's are compared. What the load ends on is compared in full.
-		const result = await compare(scratch, first.properties, a, b, { animations: index > 0 })
+		NodeFS.writeFileSync(NodePath.join(runDir, files.new), other.png)
+		const vsA = await compare(scratch, a.properties, oldA, other)
+		const vsB = await compare(scratch, a.properties, oldB, other)
+		const noise = await compare(scratch, a.properties, oldA, oldB)
+		const differences: Array<Difference> = [
+			...oldA.problems.map((message) => ({ kind: 'page' as const, message: `old: ${message}` })),
+			...oldB.problems.map((message) => ({ kind: 'page' as const, message: `old: ${message}` })),
+			...other.problems.map((message) => ({ kind: 'page' as const, message })),
+		]
+		let closest: Comparison | undefined
+		for (const kind of kinds(vsA, vsB)) {
+			const fromA = vsA.differences.filter((d) => d.kind === kind)
+			const fromB = vsB.differences.filter((d) => d.kind === kind)
+			if (fromA.length === 0 || fromB.length === 0) continue
+			const nearer = fromA.length <= fromB.length ? vsA : vsB
+			if (kind === 'pixels') closest = nearer
+			differences.push(...(nearer === vsA ? fromA : fromB))
+		}
 		let diff: string | undefined
-		if (result.diffPng) {
+		if (closest?.diffPng) {
 			diff = `${folder}/${slug}.diff.png`
-			NodeFS.writeFileSync(NodePath.join(runDir, diff), result.diffPng)
+			NodeFS.writeFileSync(NodePath.join(runDir, diff), closest.diffPng)
 		}
 		NodeFS.writeFileSync(
 			NodePath.join(dir, `${slug}.json`),
-			JSON.stringify({ old: { ...a, png: undefined }, new: { ...b, png: undefined } }),
+			JSON.stringify({ old: { ...oldA, png: undefined }, new: { ...other, png: undefined } }),
 		)
 		captures.push({
-			label: a.label,
-			differences: result.differences,
-			notes: result.notes,
-			differentPixels: result.differentPixels,
-			warnings: [...a.warnings, ...b.warnings],
+			label: oldA.label,
+			differences,
+			notes: [
+				...noise.differences.map((d) => ({ ...d, message: `old runs differ: ${d.message}` })),
+				...(vsA.notes.length <= vsB.notes.length ? vsA.notes : vsB.notes),
+			],
+			differentPixels: closest?.differentPixels ?? 0,
+			warnings: [...oldA.warnings, ...other.warnings],
 			files: { ...files, ...(diff ? { diff } : {}) },
 		})
 	}
 	const differs =
-		captures.some((capture) => capture.differences.length > 0) || second.failure !== undefined
+		captures.some((capture) => capture.differences.length > 0) || n.failure !== undefined
 	// A planted change passes only when it is caught.
-	const passed = planted ? differs : !differs
-	return { name: state.name, captures, passed, ...(planted ? { planted } : {}) }
+	return { ...base, captures, passed: planted ? differs : !differs }
+}
+
+function kinds(...comparisons: ReadonlyArray<Comparison>): Set<Kind> {
+	return new Set(comparisons.flatMap((c) => c.differences.map((d) => d.kind)))
 }
 
 /** Starts the new UI's dev server on a free port, and resolves once it serves the page. */

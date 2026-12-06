@@ -1,12 +1,17 @@
 // One browser tab on one UI: opens it on the App's origin, drives it in virtual time, and records
 // what a capture compares.
 
-import type { Browser, BrowserContext, CDPSession, Page, Request } from 'playwright'
+import type { Browser, BrowserContext, Page, Request } from 'playwright'
 
 import { type ExternalCache } from './external.ts'
-import { hashAssets, propertyNames, readTree, type Tree } from './page.ts'
+import { type AnimationRecord, install, type Tree } from './page.ts'
 
 export type Side = 'old' | 'new'
+
+export interface Viewport {
+	readonly width: number
+	readonly height: number
+}
 
 export interface SessionOptions {
 	readonly browser: Browser
@@ -18,6 +23,9 @@ export interface SessionOptions {
 	readonly external: ExternalCache
 	/** Text to swap out of every recorded value, longest first: the local secret and the like. */
 	readonly replace: ReadonlyArray<readonly [string, string]>
+	/** What the page's clock starts at. */
+	readonly epoch: number
+	readonly viewport: Viewport
 	/** A script run in the page before the App's, for the harness's own sensitivity checks. */
 	readonly perturb?: string
 }
@@ -28,36 +36,35 @@ export interface WireCall {
 	readonly body?: string
 }
 
-export interface AnimationRecord {
-	readonly type: string
-	readonly name: string
-	readonly target: string
-	readonly duration: number
-	readonly delay: number
-	readonly easing: string
-	readonly iterations: number
-	readonly keyframes: string
-}
-
 export interface Capture {
 	readonly label: string
 	readonly png: Buffer
 	readonly tree: Tree
 	readonly aria: string
+	readonly storage: string
+	/** History entries, dialogs, clipboard, new windows and the like, in order. */
+	readonly effects: ReadonlyArray<string>
 	readonly wire: ReadonlyArray<WireCall>
+	/**
+	 * What servers pushed over sockets, and when sockets closed: input from the real stack in real
+	 * time, which can make a UI fetch again. Not compared; it says whether two runs had one input.
+	 */
+	readonly live: ReadonlyArray<string>
 	readonly animations: ReadonlyArray<AnimationRecord>
+	/** Uncaught exceptions and `console.error`. */
 	readonly errors: ReadonlyArray<string>
+	/** Why this capture cannot be trusted: the page never settled. Always a failure. */
+	readonly problems: ReadonlyArray<string>
 	readonly warnings: ReadonlyArray<string>
 }
 
-/** The one moment every run starts from, so dates the UI prints from "now" agree. */
-const EPOCH = Date.parse('2026-12-01T12:00:00.000Z')
 /** Virtual time that passes after each step, in slices so every timer and answer interleaves. */
 const SETTLE_SLICES = 40
-const SLICE_MS = 50
-/** How long an answer may take in real time before the step is reported as unsettled. */
+export const SLICE_MS = 50
+/** How long an answer may take in real time before the capture is unsettled. */
 const NETWORK_WAIT_MS = 20_000
-const VIEWPORT = { width: 1280, height: 800 }
+/** Rounds of ending animations, for leave transitions that start more when they end. */
+const FINISH_ROUNDS = 10
 
 /** Requests the harness never records: the UI's own modules and assets, and its dev server. */
 function isUiRequest(url: string, appOrigin: string): boolean {
@@ -72,37 +79,31 @@ function isUiRequest(url: string, appOrigin: string): boolean {
 export class Session {
 	readonly page: Page
 	readonly context: BrowserContext
-	private readonly cdp: CDPSession
 	private readonly options: SessionOptions
 	private readonly appOrigin: string
-	private inflight = new Set<Request>()
+	/** Each request in flight, and when it started in real time. */
+	private inflight = new Map<Request, number>()
 	/** Requests started so far, to tell a quiet page from one between two requests. */
 	private started = 0
 	private idleWaiters: Array<() => void> = []
 	private wire: Array<WireCall> = []
+	private live: Array<string> = []
 	private animations: Array<AnimationRecord> = []
 	private errors: Array<string> = []
+	private problems: Array<string> = []
 	private warnings: Array<string> = []
 	private properties: ReadonlyArray<string> = []
-	private readonly clientIds = new Map<string, string>()
-	private readonly serverValues = new Set<string>()
 
-	private constructor(
-		context: BrowserContext,
-		page: Page,
-		cdp: CDPSession,
-		options: SessionOptions,
-	) {
+	private constructor(context: BrowserContext, page: Page, options: SessionOptions) {
 		this.context = context
 		this.page = page
-		this.cdp = cdp
 		this.options = options
 		this.appOrigin = new URL(options.tabUrl).origin
 	}
 
 	static async open(options: SessionOptions): Promise<Session> {
 		const context = await options.browser.newContext({
-			viewport: VIEWPORT,
+			viewport: options.viewport,
 			deviceScaleFactor: 1,
 			locale: 'en-US',
 			timezoneId: 'UTC',
@@ -119,28 +120,30 @@ export class Session {
 				await route.fulfill({ response })
 			})
 		}
-		await options.external.attach(context, appOrigin, options.replace)
+		await options.external.attach(context)
+		await context.addInitScript(install)
 		if (options.perturb) await context.addInitScript(options.perturb)
 		const page = await context.newPage()
 		const cdp = await context.newCDPSession(page)
-		const session = new Session(context, page, cdp, options)
+		const session = new Session(context, page, options)
 		session.listen()
-		await page.clock.install({ time: EPOCH })
-		await page.clock.pauseAt(EPOCH + 1)
-		await cdp.send('Animation.enable')
+		await page.clock.install({ time: options.epoch })
+		await page.clock.pauseAt(options.epoch + 1)
 		// CSS animations stand still in real time and move with the virtual clock (see `tick`), so a
 		// transition and a timer that waits on it always meet in the same order.
+		await cdp.send('Animation.enable')
 		await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 })
 		return session
 	}
 
 	private listen(): void {
-		const { page, cdp } = this
+		const { page } = this
 		page.on('request', (request) => {
 			const url = request.url()
-			// The UI's own modules count toward settling (a page loads its chunk) but are not wire.
-			if (url.startsWith('http')) {
-				this.inflight.add(request)
+			// The UI's own modules count toward settling (a page loads its chunk) but are not wire. An
+			// event source never finishes, so it never counts.
+			if (url.startsWith('http') && request.resourceType() !== 'eventsource') {
+				this.inflight.set(request, Date.now())
 				this.started++
 			}
 			if (isUiRequest(url, this.appOrigin)) return
@@ -153,7 +156,6 @@ export class Session {
 		})
 		const done = (request: Request) => {
 			if (!this.inflight.delete(request)) return
-			void this.learnServerValues(request)
 			if (this.inflight.size === 0) {
 				for (const resolve of this.idleWaiters.splice(0)) resolve()
 			}
@@ -163,86 +165,30 @@ export class Session {
 		page.on('websocket', (socket) => {
 			// The dev server's own socket is the UI's tooling, not the App's wire.
 			if (new URL(socket.url()).host === new URL(this.appOrigin).host) return
+			const url = this.normalize(socket.url())
+			socket.on('framereceived', ({ payload }) => {
+				this.live.push(
+					`${url} ${typeof payload === 'string' ? this.normalizeBody(payload) : 'binary'}`,
+				)
+			})
+			socket.on('close', () => this.live.push(`${url} closed`))
 			socket.on('framesent', ({ payload }) => {
-				if (typeof payload !== 'string') return
 				this.wire.push({
 					method: 'WS',
 					url: this.normalize(socket.url()),
-					body: this.normalizeBody(payload),
+					body:
+						typeof payload === 'string'
+							? this.normalizeBody(payload)
+							: `binary ${payload.toString('base64')}`,
 				})
 			})
 		})
 		page.on('pageerror', (error) => this.errors.push(this.normalize(error.message)))
 		page.on('console', (message) => {
-			if (message.type() === 'error' || message.type() === 'warning') {
-				this.warnings.push(`${message.type()}: ${this.normalize(message.text()).slice(0, 300)}`)
-			}
+			const text = this.normalize(message.text()).slice(0, 300)
+			if (message.type() === 'error') this.errors.push(`console.error: ${text}`)
+			if (message.type() === 'warning') this.warnings.push(`warning: ${text}`)
 		})
-		cdp.on('Animation.animationStarted', ({ animation }) => {
-			void this.recordAnimation(animation)
-		})
-	}
-
-	private async recordAnimation(animation: {
-		type: string
-		name: string
-		source?: {
-			duration: number
-			delay: number
-			easing: string
-			iterations: number
-			backendNodeId?: number
-			keyframesRule?: { keyframes: Array<{ offset: string; easing: string; style?: string }> }
-		}
-	}): Promise<void> {
-		const source = animation.source
-		let target = '?'
-		if (source?.backendNodeId !== undefined) {
-			try {
-				const { object } = await this.cdp.send('DOM.resolveNode', {
-					backendNodeId: source.backendNodeId,
-				})
-				if (object.objectId) {
-					const { result } = await this.cdp.send('Runtime.callFunctionOn', {
-						objectId: object.objectId,
-						functionDeclaration: `function () {
-							const parts = []
-							let node = this
-							while (node && node !== document.body && node.parentNode) {
-								parts.unshift(Array.prototype.indexOf.call(node.parentNode.childNodes, node))
-								node = node.parentNode
-							}
-							return node === document.body ? 'body/' + parts.join('/') : 'detached'
-						}`,
-						returnByValue: true,
-					})
-					target = String(result.value)
-				}
-			} catch {
-				target = 'gone'
-			}
-		}
-		this.animations.push({
-			type: animation.type,
-			name: animation.name,
-			target,
-			duration: source?.duration ?? 0,
-			delay: source?.delay ?? 0,
-			easing: source?.easing ?? '',
-			iterations: source?.iterations ?? 1,
-			keyframes: JSON.stringify(source?.keyframesRule?.keyframes ?? []),
-		})
-	}
-
-	/** Values a later request may echo, which stay as they are; anything else random is renamed. */
-	private async learnServerValues(request: Request): Promise<void> {
-		try {
-			const response = await request.response()
-			const type = response?.headers()['content-type'] ?? ''
-			if (!response || !type.includes('json')) return
-			const text = await response.text()
-			for (const match of text.matchAll(UUID)) this.serverValues.add(match[0])
-		} catch {}
 	}
 
 	normalize(value: string): string {
@@ -251,25 +197,12 @@ export class Session {
 		return out
 	}
 
-	/**
-	 * JSON with sorted keys, and every UUID the client made up (an op id) renamed by order of first
-	 * use, so two runs that each draw their own still compare.
-	 */
 	private normalizeBody(body: string): string {
 		let text = body
 		try {
 			text = JSON.stringify(sortKeys(JSON.parse(body)))
 		} catch {}
-		text = this.normalize(text)
-		return text.replace(UUID, (id) => {
-			if (this.serverValues.has(id)) return id
-			let name = this.clientIds.get(id)
-			if (!name) {
-				name = `<client-id-${this.clientIds.size + 1}>`
-				this.clientIds.set(id, name)
-			}
-			return name
-		})
+		return this.normalize(text)
 	}
 
 	async goto(path: string): Promise<void> {
@@ -277,55 +210,65 @@ export class Session {
 		const url = new URL(path, tab)
 		url.hash = tab.hash
 		await this.page.goto(url.href, { waitUntil: 'load' })
-		if (this.properties.length === 0) this.properties = await this.page.evaluate(propertyNames)
+		if (this.properties.length === 0) {
+			this.properties = await this.page.evaluate(() => window.__parity.propertyNames())
+		}
+		await this.show()
+	}
+
+	/** Shows a freshly loaded page once its first answers are in, then settles it. */
+	private async show(): Promise<void> {
+		await this.networkIdle()
+		await this.page.evaluate(() => window.__parity.show())
 		await this.settle()
 	}
 
-	/** Lets virtual time pass in slices, waiting for every answer in between, then ends animations. */
-	async settle(slices = SETTLE_SLICES): Promise<void> {
+	/**
+	 * Lets a fixed amount of virtual time pass in slices, waiting for every answer in between, then
+	 * ends animations. The same steps always end at the same virtual time on either UI.
+	 */
+	async settle(): Promise<void> {
+		await this.pass(SETTLE_SLICES)
+		for (let round = 0; round < FINISH_ROUNDS; round++) {
+			await this.networkIdle()
+			await this.page.evaluate(async () => {
+				await document.fonts.ready
+				await Promise.all(
+					Array.from(document.images)
+						.filter((image) => !image.complete)
+						.map(
+							(image) =>
+								new Promise((resolve) => {
+									image.addEventListener('load', resolve, { once: true })
+									image.addEventListener('error', resolve, { once: true })
+								}),
+						),
+				)
+			})
+			const finished = await this.page.evaluate(() => window.__parity.finish())
+			// Ending an animation can run more of the App (a leave transition removes its element).
+			await this.tick(SLICE_MS)
+			if (finished === 0) break
+		}
+		await this.networkIdle()
+	}
+
+	/** Lets `slices` of virtual time pass, waiting for every answer before each. */
+	async pass(slices: number): Promise<void> {
 		for (let i = 0; i < slices; i++) {
 			await this.networkIdle()
 			await this.tick(SLICE_MS)
 		}
-		await this.networkIdle()
-		await this.page.evaluate(async () => {
-			await document.fonts.ready
-			await Promise.all(
-				Array.from(document.images)
-					.filter((image) => !image.complete)
-					.map(
-						(image) =>
-							new Promise((resolve) => {
-								image.addEventListener('load', resolve, { once: true })
-								image.addEventListener('error', resolve, { once: true })
-							}),
-					),
-			)
-			for (const animation of document.getAnimations()) {
-				if (animation.timeline !== document.timeline) continue
-				const timing = animation.effect?.getComputedTiming()
-				if (timing && timing.iterations === Infinity) {
-					animation.pause()
-					animation.currentTime = 0
-				} else {
-					animation.finish()
-				}
-			}
-		})
-		// Ending an animation can run more of the App (a leave transition removes its element).
-		await this.tick(SLICE_MS)
-		await this.networkIdle()
+	}
+
+	async reload(): Promise<void> {
+		await this.page.reload({ waitUntil: 'load' })
+		await this.show()
 	}
 
 	/** Moves timers and every running CSS or Web animation forward by `ms` of virtual time. */
 	async tick(ms: number): Promise<void> {
-		await this.page.evaluate((ms) => {
-			for (const animation of document.getAnimations()) {
-				// A scroll-driven animation follows its scroller, not time.
-				if (animation.playState !== 'running' || animation.timeline !== document.timeline) continue
-				animation.currentTime = Number(animation.currentTime ?? 0) + ms
-			}
-		}, ms)
+		this.animations.push(...(await this.page.evaluate((ms) => window.__parity.advance(ms), ms)))
 		await this.page.clock.runFor(ms)
 	}
 
@@ -354,10 +297,12 @@ export class Session {
 		if (this.inflight.size === 0) return Promise.resolve()
 		return new Promise((resolve) => {
 			const timer = setTimeout(() => {
-				const pending = Array.from(this.inflight, (request) => this.normalize(request.url()))
-				this.warnings.push(`unsettled: still waiting on ${pending.join(', ')}`)
-				// A stream (a log tail, an event source) never finishes; stop counting it.
-				this.inflight.clear()
+				const now = Date.now()
+				for (const [request, since] of this.inflight) {
+					if (now - since < NETWORK_WAIT_MS) continue
+					this.inflight.delete(request)
+					this.problems.push(`unsettled: no answer to ${this.normalize(request.url())}`)
+				}
 				resolve()
 			}, NETWORK_WAIT_MS)
 			this.idleWaiters.push(() => {
@@ -369,57 +314,59 @@ export class Session {
 
 	/** Records the page as it is now, and everything it did since the last capture. */
 	async capture(label: string): Promise<Capture> {
-		const read = () =>
-			this.page.evaluate(readTree, { replace: this.options.replace, properties: this.properties })
+		const input = { replace: this.options.replace, properties: this.properties }
+		const read = () => this.page.evaluate((input) => window.__parity.readTree(input), input)
+		// No virtual time passes here, so only a late answer can change the page between reads.
 		let tree = await read()
-		// A tree that still changes was captured too early; settle again until two reads agree.
-		for (let round = 0; round < 5; round++) {
-			await this.settle(4)
+		for (let round = 0; ; round++) {
+			await this.networkIdle()
 			const again = await read()
 			if (JSON.stringify(again) === JSON.stringify(tree)) break
 			tree = again
-			if (round === 4) this.warnings.push('unstable: the page kept changing')
+			if (round === 4) {
+				this.problems.push('unstable: the page kept changing with the clock stopped')
+				break
+			}
 		}
-		const hashes = await this.page.evaluate(hashAssets, tree.assets)
+		const hashes = await this.page.evaluate((urls) => window.__parity.hashAssets(urls), tree.assets)
 		tree = withAssetHashes(tree, hashes)
-		const running = await this.page.evaluate(() =>
-			document
-				.getAnimations()
-				.filter((a) => a.playState === 'running')
-				.map(
-					(a) =>
-						`${a.constructor.name} ${'transitionProperty' in a ? a.transitionProperty : 'animationName' in a ? a.animationName : ''}`,
-				),
-		)
-		if (running.length > 0) this.warnings.push(`running at screenshot: ${running.join(', ')}`)
 		// A frame can still be rasterizing; two shots in a row that agree are the settled picture.
-		let png = await this.page.screenshot({ caret: 'hide', animations: 'allow', scale: 'css' })
-		for (let shot = 0; shot < 5; shot++) {
-			const again = await this.page.screenshot({ caret: 'hide', animations: 'allow', scale: 'css' })
+		const shoot = () => this.page.screenshot({ caret: 'hide', animations: 'allow', scale: 'css' })
+		let png = await shoot()
+		for (let shot = 0; ; shot++) {
+			const again = await shoot()
 			if (again.equals(png)) break
 			png = again
-			if (shot === 4) this.warnings.push('unstable: the screenshot kept changing')
+			if (shot === 4) {
+				this.problems.push('unstable: the screenshot kept changing')
+				break
+			}
 		}
 		const aria = this.normalize(await this.page.locator('body').ariaSnapshot())
-		const capture: Capture = {
+		const storage = this.normalize(await this.page.evaluate(() => window.__parity.readStorage()))
+		const effects = (await this.page.evaluate(() => window.__parity.takeEffects())).map((line) =>
+			this.normalize(line),
+		)
+		return {
 			label,
 			png,
 			tree,
 			aria,
+			storage,
+			effects,
 			wire: this.wire.splice(0),
+			live: this.live.splice(0),
 			animations: this.animations.splice(0),
 			errors: this.errors.splice(0),
+			problems: this.problems.splice(0),
 			warnings: this.warnings.splice(0),
 		}
-		return capture
 	}
 
 	async close(): Promise<void> {
 		await this.context.close()
 	}
 }
-
-const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
 
 function sortKeys(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(sortKeys)

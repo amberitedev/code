@@ -1,4 +1,4 @@
-// Compares two captures of one state. Every difference is a failure: the port matches the old UI
+// Compares captures of one state. Every difference is a failure: the port matches the old UI
 // exactly or it does not.
 
 import type { Page } from 'playwright'
@@ -6,33 +6,42 @@ import type { Page } from 'playwright'
 import type { Tree, TreeNode } from './page.ts'
 import type { Capture, WireCall } from './session.ts'
 
+export type Kind =
+	| 'pixels'
+	| 'tree'
+	| 'aria'
+	| 'wire'
+	| 'animations'
+	| 'storage'
+	| 'effects'
+	| 'errors'
+	| 'page'
+
 export interface Difference {
-	readonly kind: 'pixels' | 'tree' | 'aria' | 'wire' | 'animations' | 'errors' | 'page'
+	readonly kind: Kind
 	readonly message: string
 }
 
 export interface Comparison {
 	readonly differences: ReadonlyArray<Difference>
-	/**
-	 * Differences reported but not failed on: two runs of the old UI already disagree on them.
-	 * Which transitions start during a step depends on which frames its renders land in.
-	 */
+	/** Differences reported but not failed on, each with its reason. */
 	readonly notes: ReadonlyArray<Difference>
-	/** Old, new and a mask of every pixel that differs, when any does. */
+	/** A mask of every pixel that differs, when any does. */
 	readonly diffPng?: Buffer
 	readonly differentPixels: number
 }
 
 const MAX_TREE_DIFFERENCES = 40
 
+/** Everything `after` does differently from `before`. */
 export async function compare(
 	page: Page,
 	properties: ReadonlyArray<string>,
 	before: Capture,
 	after: Capture,
-	options: { readonly animations: boolean },
 ): Promise<Comparison> {
 	const differences: Array<Difference> = []
+	const notes: Array<Difference> = []
 	const { count, diff } = await diffPixels(page, before.png, after.png)
 	if (count > 0) differences.push({ kind: 'pixels', message: `${count} pixels differ` })
 	differences.push(...comparePage(before.tree, after.tree))
@@ -40,26 +49,42 @@ export async function compare(
 	if (before.aria !== after.aria) {
 		differences.push({ kind: 'aria', message: firstLineDifference(before.aria, after.aria) })
 	}
-	differences.push(...compareWire(before.wire, after.wire))
-	// Which animations ran, not how often or on which node. Every node's transition and animation
-	// declarations are compared above as part of its computed style.
-	const animations = (capture: Capture) =>
-		Array.from(
-			new Set(
-				capture.animations
-					.filter((a) => a.duration > 0)
-					.map((a) => JSON.stringify({ ...a, target: undefined })),
-			),
-		).sort()
-	const notes = options.animations
-		? multisetDifference(animations(before), animations(after)).map((message) => ({
-				kind: 'animations' as const,
-				message,
-			}))
-		: []
-	for (const error of after.errors) {
-		if (!before.errors.includes(error))
-			differences.push({ kind: 'errors', message: `new page error: ${error}` })
+	if (before.storage !== after.storage) {
+		differences.push({
+			kind: 'storage',
+			message: firstLineDifference(before.storage, after.storage),
+		})
+	}
+	if (before.effects.join('\n') !== after.effects.join('\n')) {
+		differences.push({
+			kind: 'effects',
+			message: firstLineDifference(before.effects.join('\n'), after.effects.join('\n')),
+		})
+	}
+	const line = (call: WireCall) => `${call.method} ${call.url}${call.body ? ` ${call.body}` : ''}`
+	const calls = { before: before.wire.map(line), after: after.wire.map(line) }
+	const distinct = multisetDifference([...new Set(calls.before)], [...new Set(calls.after)])
+	const counts = multisetDifference(calls.before, calls.after)
+	// How often a UI fetches the same thing again follows what the stack pushed it in real time.
+	// Given the same pushes, the counts must agree too.
+	const sameInput = before.live.join('\n') === after.live.join('\n')
+	for (const message of distinct) differences.push({ kind: 'wire', message })
+	if (distinct.length === 0) {
+		for (const message of counts) {
+			if (sameInput) differences.push({ kind: 'wire', message })
+			else notes.push({ kind: 'wire', message: `the stack pushed different events: ${message}` })
+		}
+	}
+	const animation = (a: Capture['animations'][number]) => JSON.stringify(a)
+	for (const message of multisetDifference(
+		before.animations.map(animation),
+		after.animations.map(animation),
+	)) {
+		differences.push({ kind: 'animations', message })
+	}
+	// Only errors the old UI did not also log: a console nobody reads may get quieter.
+	for (const message of multisetDifference(before.errors, after.errors)) {
+		if (message.startsWith('extra')) differences.push({ kind: 'errors', message })
 	}
 	return { differences, notes, differentPixels: count, ...(count > 0 ? { diffPng: diff } : {}) }
 }
@@ -77,7 +102,7 @@ function comparePage(before: Tree, after: Tree): Array<Difference> {
 	return out
 }
 
-/** Names a node by its path of tags and classes in the old tree, for a report. */
+/** Names a node by its path of tags and classes, for a report. */
 function describe(nodes: ReadonlyArray<TreeNode>, index: number): string {
 	const parts: Array<string> = []
 	let depth = nodes[index]!.d + 1
@@ -91,88 +116,104 @@ function describe(nodes: ReadonlyArray<TreeNode>, index: number): string {
 	return parts.join(' > ')
 }
 
+/**
+ * Lines the two trees up by tag and depth (a longest common subsequence), so one missing node is
+ * reported once and every node after it is still compared with its match.
+ */
+function align(a: ReadonlyArray<TreeNode>, b: ReadonlyArray<TreeNode>): Array<[number, number]> {
+	const key = (node: TreeNode) => `${node.d} ${node.t}`
+	let start = 0
+	while (start < a.length && start < b.length && key(a[start]!) === key(b[start]!)) start++
+	let endA = a.length
+	let endB = b.length
+	while (endA > start && endB > start && key(a[endA - 1]!) === key(b[endB - 1]!)) {
+		endA--
+		endB--
+	}
+	const pairs: Array<[number, number]> = []
+	for (let i = 0; i < start; i++) pairs.push([i, i])
+	const n = endA - start
+	const m = endB - start
+	if (n > 0 && m > 0) {
+		// lengths[i][j]: the longest common run of a[start+i..] and b[start+j..].
+		const lengths = new Uint32Array((n + 1) * (m + 1))
+		for (let i = n - 1; i >= 0; i--) {
+			for (let j = m - 1; j >= 0; j--) {
+				lengths[i * (m + 1) + j] =
+					key(a[start + i]!) === key(b[start + j]!)
+						? lengths[(i + 1) * (m + 1) + j + 1]! + 1
+						: Math.max(lengths[(i + 1) * (m + 1) + j]!, lengths[i * (m + 1) + j + 1]!)
+			}
+		}
+		let i = 0
+		let j = 0
+		while (i < n && j < m) {
+			if (key(a[start + i]!) === key(b[start + j]!)) {
+				pairs.push([start + i, start + j])
+				i++
+				j++
+			} else if (lengths[(i + 1) * (m + 1) + j]! >= lengths[i * (m + 1) + j + 1]!) i++
+			else j++
+		}
+	}
+	for (let k = 0; k < a.length - endA; k++) pairs.push([endA + k, endB + k])
+	return pairs
+}
+
 export function compareTrees(
 	properties: ReadonlyArray<string>,
 	before: Tree,
 	after: Tree,
 ): Array<Difference> {
 	const out: Array<Difference> = []
+	let more = 0
 	const push = (message: string) => {
 		if (out.length < MAX_TREE_DIFFERENCES) out.push({ kind: 'tree', message })
+		else more++
 	}
-	const length = Math.max(before.nodes.length, after.nodes.length)
-	for (let i = 0; i < length; i++) {
-		const a = before.nodes[i]
-		const b = after.nodes[i]
-		if (!a || !b) {
-			push(
-				`node count ${before.nodes.length} -> ${after.nodes.length}; first extra: ${describe(a ? before.nodes : after.nodes, i)}`,
-			)
-			break
-		}
+	const pairs = align(before.nodes, after.nodes)
+	const matchedA = new Set(pairs.map(([i]) => i))
+	const matchedB = new Set(pairs.map(([, j]) => j))
+	before.nodes.forEach((_, i) => {
+		if (!matchedA.has(i)) push(`missing node ${describe(before.nodes, i)}`)
+	})
+	after.nodes.forEach((_, j) => {
+		if (!matchedB.has(j)) push(`extra node ${describe(after.nodes, j)}`)
+	})
+	for (const [i, j] of pairs) {
+		const a = before.nodes[i]!
+		const b = after.nodes[j]!
 		const where = describe(before.nodes, i)
-		if (a.t !== b.t || a.d !== b.d) {
-			// Everything after a structural difference is shifted, so it would only repeat this one.
-			push(
-				`structure at #${i} ${where}: <${a.t}> depth ${a.d} -> <${b.t}> depth ${b.d} (${describe(after.nodes, i)})`,
-			)
-			break
-		}
 		if (a.x !== b.x) push(`text at ${where}: ${JSON.stringify(a.x)} -> ${JSON.stringify(b.x)}`)
 		if (a.r.join() !== b.r.join()) push(`box at ${where}: [${a.r}] -> [${b.r}]`)
-		const attributesA = JSON.stringify(a.a ?? {})
-		const attributesB = JSON.stringify(b.a ?? {})
-		if (attributesA !== attributesB) {
-			const keys = new Set([...Object.keys(a.a ?? {}), ...Object.keys(b.a ?? {})])
-			for (const key of keys) {
-				const va = a.a?.[key]
-				const vb = b.a?.[key]
-				if (va !== vb)
-					push(`attribute ${key} at ${where}: ${JSON.stringify(va)} -> ${JSON.stringify(vb)}`)
+		const keys = new Set([...Object.keys(a.a ?? {}), ...Object.keys(b.a ?? {})])
+		for (const key of keys) {
+			const va = a.a?.[key]
+			const vb = b.a?.[key]
+			if (va !== vb) {
+				push(`attribute ${key} at ${where}: ${JSON.stringify(va)} -> ${JSON.stringify(vb)}`)
 			}
 		}
-		if (a.s !== undefined && b.s !== undefined) {
-			const sa = before.styles[a.s]!
-			const sb = after.styles[b.s]!
-			if (sa !== sb) {
-				const va = sa.split('\u0001')
-				const vb = sb.split('\u0001')
-				const changed = properties
-					.map((name, p) => [name, va[p], vb[p]] as const)
-					.filter(([, x, y]) => x !== y)
-				push(
-					`style at ${where}: ` +
-						changed
-							.slice(0, 6)
-							.map(([name, x, y]) => `${name}: ${x} -> ${y}`)
-							.join('; ') +
-						(changed.length > 6 ? `; and ${changed.length - 6} more` : ''),
-				)
-			}
-		}
+		if (a.s === undefined || b.s === undefined) continue
+		const sa = before.styles[a.s]!
+		const sb = after.styles[b.s]!
+		if (sa === sb) continue
+		const va = sa.split('\u0001')
+		const vb = sb.split('\u0001')
+		const changed = properties
+			.map((name, p) => [name, va[p], vb[p]] as const)
+			.filter(([, x, y]) => x !== y)
+		push(
+			`style at ${where}: ` +
+				changed
+					.slice(0, 6)
+					.map(([name, x, y]) => `${name}: ${x} -> ${y}`)
+					.join('; ') +
+				(changed.length > 6 ? `; and ${changed.length - 6} more` : ''),
+		)
 	}
+	if (more > 0) out.push({ kind: 'tree', message: `and ${more} more tree differences` })
 	return out
-}
-
-/**
- * Per step, so writes from separate steps keep their order. Reads (GET, socket frames) compare as
- * a set: how often a list is fetched again follows the Core's live events, which arrive in real
- * time. Every other method compares as a multiset, so a write sent twice is caught.
- */
-export function compareWire(
-	before: ReadonlyArray<WireCall>,
-	after: ReadonlyArray<WireCall>,
-): Array<Difference> {
-	const line = (call: WireCall) => `${call.method} ${call.url}${call.body ? ` ${call.body}` : ''}`
-	const read = (call: WireCall) => call.method === 'GET' || call.method === 'WS'
-	const lines = (calls: ReadonlyArray<WireCall>) => [
-		...new Set(calls.filter(read).map(line)),
-		...calls.filter((call) => !read(call)).map(line),
-	]
-	return multisetDifference(lines(before), lines(after)).map((message) => ({
-		kind: 'wire' as const,
-		message,
-	}))
 }
 
 function multisetDifference(
