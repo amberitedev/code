@@ -35,7 +35,7 @@ const MAX_TREE_DIFFERENCES = 40
 
 /** Everything `after` does differently from `before`. */
 export async function compare(
-	page: Page,
+	page: () => Promise<Page>,
 	properties: ReadonlyArray<string>,
 	before: Capture,
 	after: Capture,
@@ -239,12 +239,14 @@ function firstLineDifference(before: string, after: string): string {
 
 /** Counts differing pixels in a browser canvas, and draws them red over a dimmed copy of `after`. */
 async function diffPixels(
-	page: Page,
+	page: () => Promise<Page>,
 	before: Buffer,
 	after: Buffer,
 ): Promise<{ count: number; diff: Buffer }> {
 	if (before.equals(after)) return { count: 0, diff: Buffer.alloc(0) }
-	const result = await page.evaluate(
+	const result = await (
+		await page()
+	).evaluate(
 		async ([a, b]) => {
 			const load = async (base64: string) => {
 				const blob = await (await fetch(`data:image/png;base64,${base64}`)).blob()

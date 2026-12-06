@@ -9,48 +9,21 @@
 //   --self-test     a third old run in place of the new UI: every failure is the harness's own.
 //   --sensitivity   old runs with one small change planted per state; each must be caught.
 //
-// Captures and a report go to `.data/parity/<run>/`.
+// The machine's parity server does the driving (see `server.ts`), so runs from every checkout go at
+// once on one browser. Captures and a report go to `.data/parity/<run>/`.
 
+import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
-
-import { type Browser, chromium, type Page } from 'playwright'
+import * as NodeURL from 'node:url'
 
 import { resolveWorktreePaths } from '../../../scripts/dev-runner.ts'
-import { machineCache, newBuild, oldBuild, readBuild } from './builds.ts'
-import { compare, type Comparison, type Difference, type Kind } from './compare.ts'
-import { externalCache } from './external.ts'
-import { bundleFake, fakeScript } from './fake/bundle.ts'
-import { describeStep, run as runStep, type State } from './flow.ts'
-import { PERTURBATIONS } from './perturb.ts'
-import { writeReport } from './report.ts'
-import { type Capture, Session, type Side, SLICE_MS, type StaticFile } from './session.ts'
+import { harnessVersion, machineCache, newBuild, oldBuild, pruneMachineCache } from './builds.ts'
+import type { Mode, RunRequest } from './engine.ts'
+import { bundleFake } from './fake/bundle.ts'
 import { STATES } from './states.ts'
 
-export interface CaptureResult {
-	readonly label: string
-	readonly differences: ReadonlyArray<Difference>
-	/** Where the two old runs disagree with each other, so either answer passes. */
-	readonly notes: ReadonlyArray<Difference>
-	readonly differentPixels: number
-	readonly warnings: ReadonlyArray<string>
-	readonly files: { readonly old: string; readonly new: string; readonly diff?: string }
-}
-
-export interface StateResult {
-	readonly name: string
-	/** The state cannot run on the old UI, so it proves nothing until it is fixed. */
-	readonly invalid?: string
-	/** For --sensitivity: the change that was planted. */
-	readonly planted?: string
-	readonly captures: ReadonlyArray<CaptureResult>
-	readonly passed: boolean
-}
-
-/** Virtual time after a step at which a capture sees it mid-motion. */
-const MOTION_SLICES = 2
-const DEFAULT_VIEWPORT = { width: 1280, height: 800 }
-
+const here = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url))
 const args = process.argv.slice(2)
 const flag = (name: string) => {
 	const index = args.indexOf(name)
@@ -58,7 +31,11 @@ const flag = (name: string) => {
 	args.splice(index, 1)
 	return true
 }
-const mode = flag('--self-test') ? 'self-test' : flag('--sensitivity') ? 'sensitivity' : 'parity'
+const mode: Mode = flag('--self-test')
+	? 'self-test'
+	: flag('--sensitivity')
+		? 'sensitivity'
+		: 'parity'
 const filters = args
 const states = STATES.filter(
 	(state) => filters.length === 0 || filters.some((filter) => state.name.includes(filter)),
@@ -70,217 +47,82 @@ for (const state of STATES) {
 	names.add(state.name)
 }
 
+pruneMachineCache()
 const paths = resolveWorktreePaths()
-const runDir = NodePath.join(
-	paths.data,
-	'parity',
-	`${new Date().toISOString().replace(/[:.]/g, '-')}-${mode}`,
-)
-NodeFS.mkdirSync(runDir, { recursive: true })
-const external = externalCache(machineCache('external'))
-const files: Record<Side, ReadonlyMap<string, StaticFile>> = {
-	old: readBuild(oldBuild(paths.worktree)),
-	new: mode === 'parity' ? readBuild(newBuild(paths.worktree, paths.data)) : new Map(),
+const request: RunRequest = {
+	mode,
+	states,
+	runDir: NodePath.join(
+		paths.data,
+		'parity',
+		`${new Date().toISOString().replace(/[:.]/g, '-')}-${mode}`,
+	),
+	builds: {
+		old: oldBuild(paths.worktree),
+		...(mode === 'parity' ? { new: newBuild(paths.worktree, paths.data) } : {}),
+	},
+	fakeCode: await bundleFake(),
 }
-const fakeCode = await bundleFake()
 
-let browser: Browser | undefined
-const results: Array<StateResult> = []
-try {
-	// Software rendering with every raster shortcut off: a layer an animation left behind otherwise
-	// antialiases an edge differently from one drawn in place, with the same layout.
-	browser = await chromium.launch({
-		args: [
-			'--disable-gpu',
-			'--disable-lcd-text',
-			'--force-color-profile=srgb',
-			'--disable-partial-raster',
-			'--disable-composited-antialiasing',
-			'--disable-threaded-animation',
-			'--disable-checker-imaging',
-		],
-	})
-	const scratch = await (await browser.newContext()).newPage()
-	for (const state of states) {
-		console.log(`[parity] ${state.name}`)
-		const a = await drive(state, 'old')
-		const b = await drive(state, 'old')
-		const seconds =
-			mode === 'sensitivity'
-				? PERTURBATIONS.map((planted) => ({ side: 'old' as const, planted }))
-				: [{ side: mode === 'parity' ? ('new' as const) : ('old' as const), planted: undefined }]
-		for (const { side, planted } of seconds) {
-			const n = await drive(state, side, planted?.script)
-			const result = await judge(state, a, b, n, scratch, planted?.name)
-			results.push(result)
-			log(result)
-		}
+const response = await fetch(`http://127.0.0.1:${await serverPort()}/run`, {
+	method: 'POST',
+	body: JSON.stringify(request),
+})
+let outcome: { failed: number; total: number; report: string } | undefined
+let pending = ''
+const decoder = new TextDecoder()
+for await (const chunk of response.body!) {
+	pending += decoder.decode(chunk, { stream: true })
+	const lines = pending.split('\n')
+	pending = lines.pop()!
+	for (const line of lines) {
+		if (line.startsWith('RESULT ')) outcome = JSON.parse(line.slice('RESULT '.length))
+		else console.log(line)
 	}
-} finally {
-	await browser?.close()
 }
-
-const report = writeReport(runDir, mode, results)
-const failed = results.filter((result) => !result.passed)
+if (!outcome) throw new Error('The parity server ended the run without a result')
 console.log(
-	`[parity] ${mode}: ${results.length - failed.length}/${results.length} passed. Report: ${report}`,
+	`[parity] ${mode}: ${outcome.total - outcome.failed}/${outcome.total} passed. Report: ${outcome.report}`,
 )
-process.exitCode = failed.length > 0 ? 1 : 0
-
-function log(result: StateResult): void {
-	const head = `[parity]   ${result.planted ? `[${result.planted}] ` : ''}`
-	if (result.invalid) return console.log(`${head}INVALID: ${result.invalid}`)
-	const noisy = new Set(result.captures.flatMap((c) => c.notes.map((d) => d.kind)))
-	if (noisy.size > 0 && !result.planted) {
-		console.log(`${head}the two old runs differ in ${[...noisy].join(', ')}; see the report`)
-	}
-	if (result.passed) return console.log(`${head}pass`)
-	if (result.planted) return console.log(`${head}FAIL: the planted change was not caught`)
-	const lines = result.captures.flatMap((c) =>
-		c.differences.length === 0
-			? []
-			: [
-					`    ${c.label}`,
-					...c.differences.slice(0, 8).map((d) => `      ${d.kind}: ${d.message}`),
-				],
-	)
-	console.log([`${head}FAIL`, ...lines].join('\n'))
-}
-
-interface Driven {
-	readonly captures: ReadonlyArray<Capture>
-	readonly properties: ReadonlyArray<string>
-	readonly failure?: string
-}
-
-/** Runs `state` on one side, capturing after it opens, and mid-motion and after every step. */
-async function drive(state: State, side: Side, perturb?: string): Promise<Driven> {
-	const session = await Session.open({
-		browser: browser!,
-		side,
-		files: files[side],
-		fake: fakeScript(fakeCode, state.world),
-		external,
-		epoch: state.world.now,
-		viewport: state.viewport ?? DEFAULT_VIEWPORT,
-		...(perturb ? { perturb } : {}),
-	})
-	const captures: Array<Capture> = []
-	let properties: ReadonlyArray<string> = []
-	try {
-		await session.goto(state.path)
-		properties = await session.page.evaluate(() => window.__parity.propertyNames())
-		captures.push(await session.capture('00 open'))
-		for (const [index, step] of (state.steps ?? []).entries()) {
-			const label = `${String(index + 1).padStart(2, '0')} ${describeStep(step)}`
-			await runStep(session.page, step, {
-				goto: (path) => session.goto(path),
-				reload: () => session.reload(),
-				tick: (ms) => session.tick(ms),
-			})
-			await session.pass(MOTION_SLICES)
-			captures.push(await session.capture(`${label} @${MOTION_SLICES * SLICE_MS}ms`))
-			await session.settle()
-			captures.push(await session.capture(label))
-		}
-		return { captures, properties }
-	} catch (error) {
-		return { captures, properties, failure: error instanceof Error ? error.message : String(error) }
-	} finally {
-		await session.close()
-	}
-}
+process.exitCode = outcome.failed > 0 ? 1 : 0
 
 /**
- * Passes each capture when, for every kind of difference, `n` matches at least one of the two old
- * runs. A kind the old runs disagree on is noted, since either of their answers passes.
+ * The port of the server for this harness's code, started if none answers. A checkout with other
+ * harness code gets its own server, so a change to the harness never runs on an old one.
  */
-async function judge(
-	state: State,
-	a: Driven,
-	b: Driven,
-	n: Driven,
-	scratch: Page,
-	planted?: string,
-): Promise<StateResult> {
-	const folder = planted ? `${state.name}--${planted.replace(/[^a-z0-9]+/gi, '-')}` : state.name
-	const dir = NodePath.join(runDir, folder)
-	NodeFS.mkdirSync(dir, { recursive: true })
-	const base = { name: state.name, ...(planted ? { planted } : {}) }
-	if (a.failure || b.failure) {
-		return { ...base, invalid: (a.failure ?? b.failure)!, captures: [], passed: false }
-	}
-	if (a.captures.length !== b.captures.length) {
-		return {
-			...base,
-			invalid: 'the two old runs took different steps',
-			captures: [],
-			passed: false,
-		}
-	}
-	const captures: Array<CaptureResult> = []
-	for (const [index, oldA] of a.captures.entries()) {
-		const oldB = b.captures[index]!
-		const other = n.captures[index]
-		const slug = oldA.label.replace(/[^a-z0-9]+/gi, '-').slice(0, 60)
-		const files = { old: `${folder}/${slug}.old.png`, new: `${folder}/${slug}.new.png` }
-		NodeFS.writeFileSync(NodePath.join(runDir, files.old), oldA.png)
-		if (!other) {
-			captures.push({
-				label: oldA.label,
-				differences: [{ kind: 'page', message: `the step failed: ${n.failure ?? 'no capture'}` }],
-				notes: [],
-				differentPixels: 0,
-				warnings: oldA.warnings,
-				files,
-			})
-			break
-		}
-		NodeFS.writeFileSync(NodePath.join(runDir, files.new), other.png)
-		const vsA = await compare(scratch, a.properties, oldA, other)
-		const vsB = await compare(scratch, a.properties, oldB, other)
-		const noise = await compare(scratch, a.properties, oldA, oldB)
-		const differences: Array<Difference> = [
-			...oldA.problems.map((message) => ({ kind: 'page' as const, message: `old: ${message}` })),
-			...oldB.problems.map((message) => ({ kind: 'page' as const, message: `old: ${message}` })),
-			...other.problems.map((message) => ({ kind: 'page' as const, message })),
-		]
-		let closest: Comparison | undefined
-		for (const kind of kinds(vsA, vsB)) {
-			const fromA = vsA.differences.filter((d) => d.kind === kind)
-			const fromB = vsB.differences.filter((d) => d.kind === kind)
-			if (fromA.length === 0 || fromB.length === 0) continue
-			const nearer = fromA.length <= fromB.length ? vsA : vsB
-			if (kind === 'pixels') closest = nearer
-			differences.push(...(nearer === vsA ? fromA : fromB))
-		}
-		let diff: string | undefined
-		if (closest?.diffPng) {
-			diff = `${folder}/${slug}.diff.png`
-			NodeFS.writeFileSync(NodePath.join(runDir, diff), closest.diffPng)
-		}
-		NodeFS.writeFileSync(
-			NodePath.join(dir, `${slug}.json`),
-			JSON.stringify({ old: { ...oldA, png: undefined }, new: { ...other, png: undefined } }),
-		)
-		captures.push({
-			label: oldA.label,
-			differences,
-			notes: [
-				...noise.differences.map((d) => ({ ...d, message: `old runs differ: ${d.message}` })),
-				...(vsA.notes.length <= vsB.notes.length ? vsA.notes : vsB.notes),
+async function serverPort(): Promise<number> {
+	const info = machineCache('server', `${harnessVersion()}.json`)
+	try {
+		const { port }: { port: number } = JSON.parse(NodeFS.readFileSync(info, 'utf8'))
+		if ((await fetch(`http://127.0.0.1:${port}/ping`)).ok) return port
+	} catch {}
+	NodeFS.mkdirSync(NodePath.dirname(info), { recursive: true })
+	const script = NodePath.join(here, 'server.ts')
+	if (process.platform === 'win32') {
+		// Started with its own hidden console: a detached process has none, and Chromium's helpers
+		// then each open a visible one. Tied to this console instead, it would die with this run.
+		const quote = (text: string) => `'${text.replace(/'/g, "''")}'`
+		NodeChildProcess.spawnSync(
+			'powershell',
+			[
+				'-NoProfile',
+				'-Command',
+				`Start-Process -WindowStyle Hidden -FilePath ${quote(process.execPath)} -ArgumentList ${quote(`"${script}" "${info}"`)}`,
 			],
-			differentPixels: closest?.differentPixels ?? 0,
-			warnings: [...oldA.warnings, ...other.warnings],
-			files: { ...files, ...(diff ? { diff } : {}) },
-		})
+			{ stdio: 'ignore', windowsHide: true },
+		)
+	} else {
+		NodeChildProcess.spawn(process.execPath, [script, info], {
+			detached: true,
+			stdio: 'ignore',
+		}).unref()
 	}
-	const differs =
-		captures.some((capture) => capture.differences.length > 0) || n.failure !== undefined
-	// A planted change passes only when it is caught.
-	return { ...base, captures, passed: planted ? differs : !differs }
-}
-
-function kinds(...comparisons: ReadonlyArray<Comparison>): Set<Kind> {
-	return new Set(comparisons.flatMap((c) => c.differences.map((d) => d.kind)))
+	for (let tries = 0; tries < 1200; tries++) {
+		try {
+			const { port }: { port: number } = JSON.parse(NodeFS.readFileSync(info, 'utf8'))
+			if ((await fetch(`http://127.0.0.1:${port}/ping`)).ok) return port
+		} catch {}
+		await new Promise((resolve) => setTimeout(resolve, 100))
+	}
+	throw new Error(`The parity server did not start; see ${machineCache('server')}`)
 }

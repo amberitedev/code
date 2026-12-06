@@ -3,7 +3,7 @@
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 
-import type { StateResult } from './run.ts'
+import type { StateResult } from './engine.ts'
 
 const escape = (text: string) =>
 	text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)

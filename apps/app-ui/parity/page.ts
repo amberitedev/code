@@ -52,11 +52,11 @@ interface ParityApi {
 	/** Both storages and the cookies, sorted. */
 	readStorage(): string
 	/**
-	 * Starts every animation a style change is waiting to start, records the new ones, then moves
-	 * every running one `ms` forward. `getAnimations` flushes style first, so an animation starts
-	 * in the slice its cause landed in, not whenever the browser next drew.
+	 * Lets `ms` of virtual time pass in steps of one `frame`, painting before each. The fake clock
+	 * runs two frames' callbacks back to back where a browser draws between them; a step per
+	 * frame puts that draw back. Returns the animations that started and images that never loaded.
 	 */
-	advance(ms: number): Array<AnimationRecord>
+	run(ms: number, frame: number): Promise<{ started: Array<AnimationRecord>; stuck: Array<string> }>
 	/** Ends every finite animation and parks every endless one at its start. */
 	finish(): number
 	/** Shows the document `install` held hidden. */
@@ -64,8 +64,9 @@ interface ParityApi {
 	/**
 	 * Draws two real frames if anything changed, then hands resize and intersection observers
 	 * what they saw: they report here, at a fixed point, instead of whenever the browser drew.
+	 * Waits for every image load in flight first. Returns the images that never finished.
 	 */
-	paint(): Promise<void>
+	paint(): Promise<Array<string>>
 	/** What the page did outside its own document since the last call. Starts `advance`'s slices over. */
 	takeEffects(): Array<string>
 	propertyNames(): Array<string>
@@ -75,6 +76,8 @@ interface ParityApi {
 declare global {
 	interface Window {
 		__parity: ParityApi
+		/** Playwright's fake clock, installed in every document by `clock.pauseAt`. */
+		__pwClock: { controller: { runFor(ms: number): Promise<void> } }
 	}
 }
 
@@ -83,6 +86,8 @@ export function install(): void {
 	const realFrame = window.requestAnimationFrame.bind(window)
 	// Kept before the fake replaces it, so hashing an image asks the network, not the world.
 	const realFetch = window.fetch.bind(window)
+	const realTimeout = window.setTimeout.bind(window)
+	const realClearTimeout = window.clearTimeout.bind(window)
 
 	// Observers report in the browser's real frames, which land between the fake clock's timers
 	// at random. Their reports wait here until `paint` hands them over at a fixed point.
@@ -123,6 +128,52 @@ export function install(): void {
 		addEventListener(type, touch, true)
 	}
 	document.fonts.addEventListener('loadingdone', touch)
+
+	// Images load in real time, so a load handler would run at whatever virtual time the bytes
+	// arrived. Each load that started waits for `paint` instead, in the document or not (an
+	// `Image` made to probe pixels).
+	const IMAGE_WAIT_MS = 10_000
+	const loading = new Set<HTMLImageElement>()
+	const watched = new WeakSet<HTMLImageElement>()
+	const track = (image: HTMLImageElement) => {
+		loading.add(image)
+		if (watched.has(image)) return
+		watched.add(image)
+		const done = () => {
+			loading.delete(image)
+			touch()
+		}
+		image.addEventListener('load', done)
+		image.addEventListener('error', done)
+	}
+	for (const name of ['src', 'srcset'] as const) {
+		const descriptor = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, name)!
+		Object.defineProperty(HTMLImageElement.prototype, name, {
+			...descriptor,
+			set(this: HTMLImageElement, value: string) {
+				descriptor.set!.call(this, value)
+				track(this)
+			},
+		})
+	}
+	// Set through markup or `setAttribute`: a moved image that already loaded starts no load.
+	new MutationObserver((records) => {
+		for (const record of records) {
+			const images =
+				record.type === 'attributes'
+					? [record.target]
+					: Array.from(record.addedNodes).flatMap((node) =>
+							node instanceof Element
+								? [node, ...Array.from(node.getElementsByTagName('img'))]
+								: [],
+						)
+			for (const image of images) {
+				if (image instanceof HTMLImageElement && image.getAttribute('src') && !image.complete) {
+					track(image)
+				}
+			}
+		}
+	}).observe(document, { subtree: true, childList: true, attributeFilter: ['src', 'srcset'] })
 
 	// Hidden until the load's first answers are in. A load renders across several tasks, and
 	// whether the browser draws between two of them is up to real time; a drawn element that then
@@ -602,7 +653,7 @@ export function install(): void {
 		}
 	}
 
-	window.__parity = {
+	const api: ParityApi = {
 		readTree,
 		readStorage() {
 			const entries = (storage: Storage) =>
@@ -619,20 +670,30 @@ export function install(): void {
 					.map((line) => `cookie ${line}`),
 			].join('\n')
 		},
-		advance(ms) {
+		async run(ms, frame) {
 			const started: Array<AnimationRecord> = []
-			for (const animation of document.getAnimations()) {
-				if (!seen.has(animation)) {
-					seen.add(animation)
-					started.push(describeAnimation(animation))
+			const stuck: Array<string> = []
+			for (let left = ms; left > 0; left -= frame) {
+				const step = Math.min(frame, left)
+				stuck.push(...(await api.paint()))
+				// `getAnimations` flushes style first, so an animation starts in the step its cause
+				// landed in, not whenever the browser next drew.
+				for (const animation of document.getAnimations()) {
+					if (!seen.has(animation)) {
+						seen.add(animation)
+						started.push(describeAnimation(animation))
+					}
+					// A scroll-driven animation follows its scroller, not time.
+					if (animation.playState !== 'running' || animation.timeline !== document.timeline) {
+						continue
+					}
+					animation.currentTime = Number(animation.currentTime ?? 0) + step
+					dirty = true
 				}
-				// A scroll-driven animation follows its scroller, not time.
-				if (animation.playState !== 'running' || animation.timeline !== document.timeline) continue
-				animation.currentTime = Number(animation.currentTime ?? 0) + ms
-				dirty = true
+				slice++
+				await window.__pwClock.controller.runFor(step)
 			}
-			slice++
-			return started
+			return { started, stuck }
 		},
 		finish() {
 			let finished = 0
@@ -650,6 +711,24 @@ export function install(): void {
 			return finished
 		},
 		async paint() {
+			// A lazy image off screen starts no load until it scrolls in.
+			const waiting = Array.from(loading).filter((image) => image.loading !== 'lazy')
+			const stuck = await new Promise<Array<string>>((resolve) => {
+				const timer = realTimeout(
+					() => resolve(waiting.filter((image) => loading.has(image)).map((image) => image.src)),
+					IMAGE_WAIT_MS,
+				)
+				const check = () => {
+					if (waiting.some((image) => loading.has(image))) return
+					realClearTimeout(timer)
+					resolve([])
+				}
+				for (const image of waiting) {
+					image.addEventListener('load', check, { once: true })
+					image.addEventListener('error', check, { once: true })
+				}
+				check()
+			})
 			if (dirty) {
 				dirty = false
 				await new Promise((resolve) => realFrame(() => realFrame(resolve)))
@@ -661,8 +740,10 @@ export function install(): void {
 					reportError(error)
 				}
 			}
+			return stuck
 		},
 		show() {
+			touch()
 			document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== hold)
 		},
 		takeEffects() {
@@ -691,4 +772,5 @@ export function install(): void {
 			return out
 		},
 	}
+	window.__parity = api
 }

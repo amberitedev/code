@@ -19,7 +19,8 @@ export interface Viewport {
 
 export interface StaticFile {
 	readonly type: string
-	readonly body: Buffer
+	/** On disk, so a run does not hold every build in memory. */
+	readonly path: string
 }
 
 export interface SessionOptions {
@@ -79,6 +80,9 @@ export class Session {
 	private problems: Array<string> = []
 	private warnings: Array<string> = []
 	private properties: ReadonlyArray<string> = []
+	/** Virtual time passed since `epoch`, and what the clock was last paused at for new documents. */
+	private elapsed = 0
+	private paused = 0
 
 	private constructor(context: BrowserContext, page: Page, options: SessionOptions) {
 		this.context = context
@@ -103,19 +107,21 @@ export class Session {
 				options.files.get(pathname) ??
 				(/\.\w+$/.test(pathname) ? undefined : options.files.get('/index.html'))
 			if (!file) return route.fulfill({ status: 404 })
-			await route.fulfill({ status: 200, contentType: file.type, body: file.body })
+			await route.fulfill({ status: 200, contentType: file.type, path: file.path })
 		})
 		await options.external.attach(context)
 		await context.addInitScript(install)
 		await context.addInitScript(options.fake)
 		// After the fake, so a planted extra request goes through it like the App's own.
 		if (options.perturb) await context.addInitScript(options.perturb)
+		// Each document replays the clock's calls, adding the real time between them while it runs.
+		// `install` then `pauseAt` would start the frame grid at a random phase, so only `pauseAt`,
+		// before any page exists.
+		await context.clock.pauseAt(options.epoch)
 		const page = await context.newPage()
 		const cdp = await context.newCDPSession(page)
 		const session = new Session(context, page, options)
 		session.listen()
-		await page.clock.install({ time: options.epoch })
-		await page.clock.pauseAt(options.epoch + 1)
 		// CSS animations stand still in real time and move with the virtual clock (see `tick`), so a
 		// transition and a timer that waits on it always meet in the same order.
 		await cdp.send('Animation.enable')
@@ -161,7 +167,7 @@ export class Session {
 
 	async goto(path: string): Promise<void> {
 		const url = `${ORIGINS.page}${path}#local=${encodeURIComponent(ORIGINS.local)}`
-		await this.page.goto(url, { waitUntil: 'load' })
+		await this.navigate(() => this.page.goto(url, { waitUntil: 'load' }))
 		if (this.properties.length === 0) {
 			this.properties = await this.page.evaluate(() => window.__parity.propertyNames())
 		}
@@ -171,6 +177,11 @@ export class Session {
 	/** Shows a freshly loaded page once its first answers are in, then settles it. */
 	private async show(): Promise<void> {
 		await this.networkIdle()
+		// Every font the page declares, loaded before anything draws: a font that arrives mid-run
+		// moves text at whatever virtual time it happened to land.
+		await this.page.evaluate(() =>
+			Promise.all(Array.from(document.fonts, (font) => font.load().catch(() => undefined))),
+		)
 		await this.page.evaluate(() => window.__parity.show())
 		await this.settle()
 	}
@@ -216,26 +227,39 @@ export class Session {
 	/** Every answer in, then every observer told: what the page does next depends only on time. */
 	private async quiet(): Promise<void> {
 		await this.networkIdle()
-		await this.page.evaluate(() => window.__parity.paint())
+		await this.paint()
+	}
+
+	private async paint(): Promise<void> {
+		const stuck = await this.page.evaluate(() => window.__parity.paint())
+		for (const src of stuck) this.problems.push(`unsettled: the image ${src} never loaded`)
 	}
 
 	async reload(): Promise<void> {
-		await this.page.reload({ waitUntil: 'load' })
+		await this.navigate(() => this.page.reload({ waitUntil: 'load' }))
 		await this.show()
+	}
+
+	/** Opens a new document at the virtual time this one reached. */
+	private async navigate(open: () => Promise<unknown>): Promise<void> {
+		if (this.elapsed !== this.paused) {
+			await this.context.clock.pauseAt(this.options.epoch + this.elapsed)
+			this.paused = this.elapsed
+		}
+		await open()
 	}
 
 	/** Moves timers and every running CSS or Web animation forward by `ms` of virtual time. */
 	async tick(ms: number): Promise<void> {
-		// The fake clock runs two frames' callbacks back to back where a browser draws between
-		// them. Steps of one frame each, with a draw between, put that draw back.
-		for (let left = ms; left > 0; left -= FRAME_MS) {
-			const step = Math.min(FRAME_MS, left)
-			if (left < ms) await this.page.evaluate(() => window.__parity.paint())
-			this.animations.push(
-				...(await this.page.evaluate((step) => window.__parity.advance(step), step)),
-			)
-			await this.page.clock.runFor(step)
-		}
+		// The clock's own `runFor` would keep an init script per call for the next document to
+		// replay, so the page runs it; navigating carries the time over instead (see `navigate`).
+		const { started, stuck } = await this.page.evaluate(
+			([ms, frame]) => window.__parity.run(ms, frame),
+			[ms, FRAME_MS] as const,
+		)
+		for (const src of stuck) this.problems.push(`unsettled: the image ${src} never loaded`)
+		this.animations.push(...started)
+		this.elapsed += ms
 	}
 
 	/**
