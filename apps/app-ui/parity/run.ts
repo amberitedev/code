@@ -1,34 +1,30 @@
 #!/usr/bin/env node
 
-// `vp run parity [options] [state name filters...]`: drives every state in `states.ts` on this
-// checkout's dev stack, twice on the old UI and once on the new one, and fails on any difference
-// in pixels, render tree, accessibility tree, storage, side effects, requests, animations or
-// errors. The new UI must match one of the two old runs in each of those; where the two old runs
-// already disagree, the report says so. Every side runs on the same data, one after the other, so
-// a state must leave the data as it found it.
+// `vp run parity [options] [state name filters...]`: drives every state in `states.ts` twice on the
+// old UI and once on the new one, both built statically and answered by the fake from the state's
+// world, and fails on any difference in pixels, render tree, accessibility tree, storage, side
+// effects, requests, animations or errors. The new UI must match one of the two old runs in each
+// of those; where the two old runs already disagree, the report says so. No dev stack runs.
 //
 //   --self-test     a third old run in place of the new UI: every failure is the harness's own.
 //   --sensitivity   old runs with one small change planted per state; each must be caught.
-//   --new <origin>  the new UI's dev server, when one already runs; otherwise this starts one.
-//   --keep-fixture  use the stack's data as it is for the first fixture instead of applying it.
 //
 // Captures and a report go to `.data/parity/<run>/`.
 
-import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
-import * as NodeNet from 'node:net'
 import * as NodePath from 'node:path'
-import * as NodeURL from 'node:url'
 
 import { type Browser, chromium, type Page } from 'playwright'
 
-import { holdStack, resolveWorktreePaths } from '../../../scripts/dev-runner.ts'
+import { resolveWorktreePaths } from '../../../scripts/dev-runner.ts'
+import { machineCache, newBuild, oldBuild, readBuild } from './builds.ts'
 import { compare, type Comparison, type Difference, type Kind } from './compare.ts'
 import { externalCache } from './external.ts'
+import { bundleFake, fakeScript } from './fake/bundle.ts'
 import { describeStep, run as runStep, type State } from './flow.ts'
 import { PERTURBATIONS } from './perturb.ts'
 import { writeReport } from './report.ts'
-import { type Capture, Session, type Side, SLICE_MS } from './session.ts'
+import { type Capture, Session, type Side, SLICE_MS, type StaticFile } from './session.ts'
 import { STATES } from './states.ts'
 
 export interface CaptureResult {
@@ -53,11 +49,8 @@ export interface StateResult {
 
 /** Virtual time after a step at which a capture sees it mid-motion. */
 const MOTION_SLICES = 2
-/** The page's clock starts this long after the fixture was applied, as if a person came back. */
-const EPOCH_AFTER_FIXTURE_MS = 90 * 60_000
 const DEFAULT_VIEWPORT = { width: 1280, height: 800 }
 
-const here = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url))
 const args = process.argv.slice(2)
 const flag = (name: string) => {
 	const index = args.indexOf(name)
@@ -65,15 +58,7 @@ const flag = (name: string) => {
 	args.splice(index, 1)
 	return true
 }
-const option = (name: string) => {
-	const index = args.indexOf(name)
-	if (index === -1) return undefined
-	const [, value] = args.splice(index, 2)
-	return value
-}
 const mode = flag('--self-test') ? 'self-test' : flag('--sensitivity') ? 'sensitivity' : 'parity'
-const keepFixture = flag('--keep-fixture')
-let newOrigin = option('--new')
 const filters = args
 const states = STATES.filter(
 	(state) => filters.length === 0 || filters.some((filter) => state.name.includes(filter)),
@@ -86,29 +71,22 @@ for (const state of STATES) {
 }
 
 const paths = resolveWorktreePaths()
-const held = await holdStack(paths)
-const runtimeFile = NodePath.join(paths.data, 'runtime.json')
-const readRuntime = () =>
-	JSON.parse(NodeFS.readFileSync(runtimeFile, 'utf8')) as {
-		apps: Array<{ name: string; tabUrl?: string }>
-		cores: Array<{ url: string }>
-		urls: { backend: string }
-	}
 const runDir = NodePath.join(
 	paths.data,
 	'parity',
 	`${new Date().toISOString().replace(/[:.]/g, '-')}-${mode}`,
 )
 NodeFS.mkdirSync(runDir, { recursive: true })
-const external = externalCache(NodePath.join(paths.data, 'parity', 'external'))
+const external = externalCache(machineCache('external'))
+const files: Record<Side, ReadonlyMap<string, StaticFile>> = {
+	old: readBuild(oldBuild(paths.worktree)),
+	new: mode === 'parity' ? readBuild(newBuild(paths.worktree, paths.data)) : new Map(),
+}
+const fakeCode = await bundleFake()
 
-let newServer: NodeChildProcess.ChildProcess | undefined
 let browser: Browser | undefined
 const results: Array<StateResult> = []
 try {
-	if (mode === 'parity' && !newOrigin) {
-		;({ origin: newOrigin, child: newServer } = await startNewUi())
-	}
 	// Software rendering with every raster shortcut off: a layer an animation left behind otherwise
 	// antialiases an edge differently from one drawn in place, with the same layout.
 	browser = await chromium.launch({
@@ -123,20 +101,7 @@ try {
 		],
 	})
 	const scratch = await (await browser.newContext()).newPage()
-	let applied: string | undefined = keepFixture ? states[0]!.fixture : undefined
-	const apply = (fixture: string) => {
-		console.log(`[parity] applying fixture ${fixture}`)
-		const result = NodeChildProcess.spawnSync(
-			process.execPath,
-			[NodePath.join(paths.worktree, 'scripts', 'dev-runner.ts'), 'fixture', fixture],
-			{ cwd: paths.worktree, stdio: 'inherit', windowsHide: true },
-		)
-		if (result.status !== 0) throw new Error(`Fixture ${fixture} failed`)
-		applied = fixture
-	}
-	const ordered = [...states].sort((a, b) => a.fixture.localeCompare(b.fixture))
-	for (const state of ordered) {
-		if (applied !== state.fixture) apply(state.fixture)
+	for (const state of states) {
 		console.log(`[parity] ${state.name}`)
 		const a = await drive(state, 'old')
 		const b = await drive(state, 'old')
@@ -153,8 +118,6 @@ try {
 	}
 } finally {
 	await browser?.close()
-	newServer?.kill()
-	await held.release()
 }
 
 const report = writeReport(runDir, mode, results)
@@ -192,27 +155,13 @@ interface Driven {
 
 /** Runs `state` on one side, capturing after it opens, and mid-motion and after every step. */
 async function drive(state: State, side: Side, perturb?: string): Promise<Driven> {
-	const runtime = readRuntime()
-	const tabUrl = runtime.apps.find((app) => app.name === state.app)?.tabUrl
-	if (!tabUrl) throw new Error(`No App named ${state.app} runs in this stack`)
-	const local = new URLSearchParams(new URL(tabUrl).hash.slice(1)).get('local')!
-	const secret = new URL(local).pathname.split('/').findLast(Boolean)!
 	const session = await Session.open({
 		browser: browser!,
 		side,
-		tabUrl,
-		newUiOrigin: newOrigin ?? '',
+		files: files[side],
+		fake: fakeScript(fakeCode, state.world),
 		external,
-		replace: [
-			[local, '<local>'],
-			[encodeURIComponent(local), '<local>'],
-			// The App serves its Cores' traffic on other ports, behind the same secret.
-			[secret, '<secret>'],
-			[runtime.urls.backend, '<backend>'],
-			...runtime.cores.map((core, i) => [core.url, `<core:${i + 1}>`] as const),
-		],
-		// Fixtures date what they make from when they run, so the clock follows them.
-		epoch: NodeFS.statSync(paths.stack).mtimeMs + EPOCH_AFTER_FIXTURE_MS,
+		epoch: state.world.now,
 		viewport: state.viewport ?? DEFAULT_VIEWPORT,
 		...(perturb ? { perturb } : {}),
 	})
@@ -334,30 +283,4 @@ async function judge(
 
 function kinds(...comparisons: ReadonlyArray<Comparison>): Set<Kind> {
 	return new Set(comparisons.flatMap((c) => c.differences.map((d) => d.kind)))
-}
-
-/** Starts the new UI's dev server on a free port, and resolves once it serves the page. */
-async function startNewUi(): Promise<{ origin: string; child: NodeChildProcess.ChildProcess }> {
-	const port = await new Promise<number>((resolve) => {
-		const server = NodeNet.createServer()
-		server.listen(0, '127.0.0.1', () => {
-			const { port } = server.address() as NodeNet.AddressInfo
-			server.close(() => resolve(port))
-		})
-	})
-	const child = NodeChildProcess.spawn('vp', ['dev', '--port', String(port), '--strictPort'], {
-		cwd: NodePath.join(here, '..'),
-		shell: true,
-		stdio: 'ignore',
-		windowsHide: true,
-	})
-	const origin = `http://127.0.0.1:${port}`
-	for (let tries = 0; tries < 240; tries++) {
-		try {
-			if ((await fetch(origin)).ok) return { origin, child }
-		} catch {}
-		await new Promise((resolve) => setTimeout(resolve, 250))
-	}
-	child.kill()
-	throw new Error('The new UI dev server did not start')
 }

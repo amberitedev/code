@@ -28,7 +28,7 @@ export interface Tree {
 	readonly assets: ReadonlyArray<string>
 }
 
-export interface TreeInput {
+interface TreeInput {
 	/** Origin-specific prefixes (the local API's secret, the backend) and what to print instead. */
 	readonly replace: ReadonlyArray<readonly [string, string]>
 	/** Property names to read, in a fixed order. */
@@ -47,7 +47,7 @@ export interface AnimationRecord {
 	readonly keyframes: string
 }
 
-export interface ParityApi {
+interface ParityApi {
 	readTree(input: TreeInput): Tree
 	/** Both storages and the cookies, sorted. */
 	readStorage(): string
@@ -81,6 +81,8 @@ declare global {
 export function install(): void {
 	// Kept before Playwright's clock replaces it: its init script runs after this one.
 	const realFrame = window.requestAnimationFrame.bind(window)
+	// Kept before the fake replaces it, so hashing an image asks the network, not the world.
+	const realFetch = window.fetch.bind(window)
 
 	// Observers report in the browser's real frames, which land between the fake clock's timers
 	// at random. Their reports wait here until `paint` hands them over at a fixed point.
@@ -136,6 +138,27 @@ export function install(): void {
 		let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
 		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
 		return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+	}
+	// Ids too: an op's id is sent and matched against the events that end it. Their own sequence,
+	// so drawing an id does not move `Math.random`'s.
+	let idSeed = 0x85ebca6b
+	const nextByte = () => {
+		idSeed = (Math.imul(idSeed, 1664525) + 1013904223) | 0
+		return (idSeed >>> 24) & 0xff
+	}
+	crypto.getRandomValues = <T extends ArrayBufferView | null>(array: T): T => {
+		if (array) {
+			const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength)
+			for (let i = 0; i < bytes.length; i++) bytes[i] = nextByte()
+		}
+		return array
+	}
+	crypto.randomUUID = () => {
+		const bytes = crypto.getRandomValues(new Uint8Array(16))
+		bytes[6] = (bytes[6]! & 0x0f) | 0x40
+		bytes[8] = (bytes[8]! & 0x3f) | 0x80
+		const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+		return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 	}
 
 	// Tailwind 4 writes colors as oklab/oklch where Tailwind 3 wrote rgb. What reaches the screen is
@@ -656,7 +679,7 @@ export function install(): void {
 			await Promise.all(
 				urls.map(async (url) => {
 					try {
-						const body = await (await fetch(url)).arrayBuffer()
+						const body = await (await realFetch(url)).arrayBuffer()
 						const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', body))
 						out[url] =
 							`asset:${Array.from(digest.slice(0, 8), (b) => b.toString(16).padStart(2, '0')).join('')}`

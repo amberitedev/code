@@ -2,6 +2,7 @@
 
 import type { Locator, Page } from 'playwright'
 
+import type { World } from './fake/world.ts'
 import type { Viewport } from './session.ts'
 
 type Role = Parameters<Page['getByRole']>[0]
@@ -34,10 +35,8 @@ export type Step =
 export interface State {
 	/** Unique, and the folder its captures go in. */
 	readonly name: string
-	/** A fixture in `packages/fixtures/fixtures`. */
-	readonly fixture: string
-	/** Which App's tab, by account name. */
-	readonly app: string
+	/** What the fake answers with. */
+	readonly world: World
 	readonly path: string
 	readonly steps?: ReadonlyArray<Step>
 	/** 1280 by 800 unless set. */

@@ -20,6 +20,11 @@
 			// The root's `scripts` command.
 			"ignoreBinaries": ["i18n-icu-contract"],
 		},
+		"apps/app-ui": {
+			// The seed runs by path; `runtime.ts` is bundled into the page; `flow.ts` is the vocabulary
+			// states are written in.
+			"entry": ["parity/fake/seed.ts", "parity/fake/runtime.ts", "parity/flow.ts"],
+		},
 		"apps/backend": {
 			// `accounts.mjs` is run by hand against a running backend.
 			"entry": ["tests/*.mjs"],

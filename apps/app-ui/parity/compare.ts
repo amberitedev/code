@@ -69,16 +69,9 @@ export async function compare(
 	const counts = multisetDifference(calls.before, calls.after).filter(
 		(message) => !/^missing \d+x: (GET|WS) /.test(message),
 	)
-	// How often a UI fetches the same thing again follows what the stack pushed it in real time.
-	// Given the same pushes, the counts must agree.
-	const sameInput = before.live.join('\n') === after.live.join('\n')
 	for (const message of distinct) differences.push({ kind: 'wire', message })
-	if (distinct.length === 0) {
-		for (const message of counts) {
-			if (sameInput) differences.push({ kind: 'wire', message })
-			else notes.push({ kind: 'wire', message: `the stack pushed different events: ${message}` })
-		}
-	}
+	if (distinct.length === 0)
+		for (const message of counts) differences.push({ kind: 'wire', message })
 	const animation = (a: Capture['animations'][number]) => JSON.stringify(a)
 	for (const message of multisetDifference(
 		before.animations.map(animation),
@@ -164,7 +157,7 @@ function align(a: ReadonlyArray<TreeNode>, b: ReadonlyArray<TreeNode>): Array<[n
 	return pairs
 }
 
-export function compareTrees(
+function compareTrees(
 	properties: ReadonlyArray<string>,
 	before: Tree,
 	after: Tree,

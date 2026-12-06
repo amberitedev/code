@@ -1,10 +1,14 @@
-// One browser tab on one UI: opens it on the App's origin, drives it in virtual time, and records
-// what a capture compares.
+// One browser tab on one UI: serves its build, answers it from a world through the fake, drives it
+// in virtual time, and records what a capture compares. No dev stack is involved.
 
 import type { Browser, BrowserContext, Page, Request } from 'playwright'
 
 import { type ExternalCache } from './external.ts'
+import type { WireCall } from './fake/runtime.ts'
+import { ORIGINS } from './fake/world.ts'
 import { type AnimationRecord, install, type Tree } from './page.ts'
+
+export type { WireCall }
 
 export type Side = 'old' | 'new'
 
@@ -13,27 +17,24 @@ export interface Viewport {
 	readonly height: number
 }
 
+export interface StaticFile {
+	readonly type: string
+	readonly body: Buffer
+}
+
 export interface SessionOptions {
 	readonly browser: Browser
 	readonly side: Side
-	/** `http://alice.localhost:1474/#local=...`, the tab the runner prints. */
-	readonly tabUrl: string
-	/** Where the new UI's server listens; requests for the App's origin go there for `new`. */
-	readonly newUiOrigin: string
+	/** The side's built UI, by path. */
+	readonly files: ReadonlyMap<string, StaticFile>
+	/** The fake with its world, from `fakeScript`. */
+	readonly fake: string
 	readonly external: ExternalCache
-	/** Text to swap out of every recorded value, longest first: the local secret and the like. */
-	readonly replace: ReadonlyArray<readonly [string, string]>
 	/** What the page's clock starts at. */
 	readonly epoch: number
 	readonly viewport: Viewport
 	/** A script run in the page before the App's, for the harness's own sensitivity checks. */
 	readonly perturb?: string
-}
-
-export interface WireCall {
-	readonly method: string
-	readonly url: string
-	readonly body?: string
 }
 
 export interface Capture {
@@ -45,11 +46,6 @@ export interface Capture {
 	/** History entries, dialogs, clipboard, new windows and the like, in order. */
 	readonly effects: ReadonlyArray<string>
 	readonly wire: ReadonlyArray<WireCall>
-	/**
-	 * What servers pushed over sockets, and when sockets closed: input from the real stack in real
-	 * time, which can make a UI fetch again. Not compared; it says whether two runs had one input.
-	 */
-	readonly live: ReadonlyArray<string>
 	readonly animations: ReadonlyArray<AnimationRecord>
 	/** Uncaught exceptions and `console.error`. */
 	readonly errors: ReadonlyArray<string>
@@ -68,28 +64,16 @@ const NETWORK_WAIT_MS = 20_000
 /** Rounds of ending animations, for leave transitions that start more when they end. */
 const FINISH_ROUNDS = 10
 
-/** Requests the harness never records: the UI's own modules and assets, and its dev server. */
-function isUiRequest(url: string, appOrigin: string): boolean {
-	return (
-		url.startsWith(appOrigin) ||
-		url.startsWith('ws://') ||
-		url.startsWith('data:') ||
-		url.startsWith('blob:')
-	)
-}
-
 export class Session {
 	readonly page: Page
 	readonly context: BrowserContext
 	private readonly options: SessionOptions
-	private readonly appOrigin: string
 	/** Each request in flight, and when it started in real time. */
 	private inflight = new Map<Request, number>()
 	/** Requests started so far, to tell a quiet page from one between two requests. */
 	private started = 0
 	private idleWaiters: Array<() => void> = []
 	private wire: Array<WireCall> = []
-	private live: Array<string> = []
 	private animations: Array<AnimationRecord> = []
 	private errors: Array<string> = []
 	private problems: Array<string> = []
@@ -100,7 +84,6 @@ export class Session {
 		this.context = context
 		this.page = page
 		this.options = options
-		this.appOrigin = new URL(options.tabUrl).origin
 	}
 
 	static async open(options: SessionOptions): Promise<Session> {
@@ -113,19 +96,19 @@ export class Session {
 			reducedMotion: 'no-preference',
 			serviceWorkers: 'block',
 		})
-		const appOrigin = new URL(options.tabUrl).origin
-		if (options.side === 'new') {
-			// The App only answers its frontend's origin, so the new UI is served under that same origin.
-			await context.route(`${appOrigin}/**`, async (route) => {
-				const url = new URL(route.request().url())
-				const response = await route.fetch({
-					url: options.newUiOrigin + url.pathname + url.search,
-				})
-				await route.fulfill({ response })
-			})
-		}
+		await context.route(`${ORIGINS.page}/**`, async (route) => {
+			const { pathname } = new URL(route.request().url())
+			// A path with no file is a page of the single-page app.
+			const file =
+				options.files.get(pathname) ??
+				(/\.\w+$/.test(pathname) ? undefined : options.files.get('/index.html'))
+			if (!file) return route.fulfill({ status: 404 })
+			await route.fulfill({ status: 200, contentType: file.type, body: file.body })
+		})
 		await options.external.attach(context)
 		await context.addInitScript(install)
+		await context.addInitScript(options.fake)
+		// After the fake, so a planted extra request goes through it like the App's own.
 		if (options.perturb) await context.addInitScript(options.perturb)
 		const page = await context.newPage()
 		const cdp = await context.newCDPSession(page)
@@ -150,12 +133,14 @@ export class Session {
 				this.inflight.set(request, Date.now())
 				this.started++
 			}
-			if (isUiRequest(url, this.appOrigin)) return
+			// What the browser loads itself, such as an image from a CDN. The App's own requests go
+			// through the fake and are logged there.
+			if (url.startsWith(ORIGINS.page) || !url.startsWith('http')) return
 			const body = request.postData()
 			this.wire.push({
 				method: request.method(),
-				url: this.normalize(url),
-				...(body ? { body: this.normalizeBody(body) } : {}),
+				url,
+				...(body ? { body } : {}),
 			})
 		})
 		const done = (request: Request) => {
@@ -166,54 +151,17 @@ export class Session {
 		}
 		page.on('requestfinished', done)
 		page.on('requestfailed', done)
-		page.on('websocket', (socket) => {
-			// The dev server's own socket is the UI's tooling, not the App's wire.
-			if (new URL(socket.url()).host === new URL(this.appOrigin).host) return
-			const url = this.normalize(socket.url())
-			socket.on('framereceived', ({ payload }) => {
-				this.live.push(
-					`${url} ${typeof payload === 'string' ? this.normalizeBody(payload) : 'binary'}`,
-				)
-			})
-			socket.on('close', () => this.live.push(`${url} closed`))
-			socket.on('framesent', ({ payload }) => {
-				this.wire.push({
-					method: 'WS',
-					url: this.normalize(socket.url()),
-					body:
-						typeof payload === 'string'
-							? this.normalizeBody(payload)
-							: `binary ${payload.toString('base64')}`,
-				})
-			})
-		})
-		page.on('pageerror', (error) => this.errors.push(this.normalize(error.message)))
+		page.on('pageerror', (error) => this.errors.push(error.message))
 		page.on('console', (message) => {
-			const text = this.normalize(message.text()).slice(0, 300)
+			const text = message.text().slice(0, 300)
 			if (message.type() === 'error') this.errors.push(`console.error: ${text}`)
 			if (message.type() === 'warning') this.warnings.push(`warning: ${text}`)
 		})
 	}
 
-	normalize(value: string): string {
-		let out = value
-		for (const [from, to] of this.options.replace) out = out.split(from).join(to)
-		return out
-	}
-
-	private normalizeBody(body: string): string {
-		let text = body
-		try {
-			text = JSON.stringify(sortKeys(JSON.parse(body)))
-		} catch {}
-		return this.normalize(text)
-	}
-
 	async goto(path: string): Promise<void> {
-		const tab = new URL(this.options.tabUrl)
-		const url = new URL(path, tab)
-		url.hash = tab.hash
-		await this.page.goto(url.href, { waitUntil: 'load' })
+		const url = `${ORIGINS.page}${path}#local=${encodeURIComponent(ORIGINS.local)}`
+		await this.page.goto(url, { waitUntil: 'load' })
 		if (this.properties.length === 0) {
 			this.properties = await this.page.evaluate(() => window.__parity.propertyNames())
 		}
@@ -319,7 +267,7 @@ export class Session {
 				for (const [request, since] of this.inflight) {
 					if (now - since < NETWORK_WAIT_MS) continue
 					this.inflight.delete(request)
-					this.problems.push(`unsettled: no answer to ${this.normalize(request.url())}`)
+					this.problems.push(`unsettled: no answer to ${request.url()}`)
 				}
 				resolve()
 			}, NETWORK_WAIT_MS)
@@ -332,7 +280,7 @@ export class Session {
 
 	/** Records the page as it is now, and everything it did since the last capture. */
 	async capture(label: string): Promise<Capture> {
-		const input = { replace: this.options.replace, properties: this.properties }
+		const input = { replace: [], properties: this.properties }
 		const read = () => this.page.evaluate((input) => window.__parity.readTree(input), input)
 		// No virtual time passes here, so only a late answer can change the page between reads.
 		let tree = await read()
@@ -360,11 +308,13 @@ export class Session {
 				break
 			}
 		}
-		const aria = this.normalize(await this.page.locator('body').ariaSnapshot())
-		const storage = this.normalize(await this.page.evaluate(() => window.__parity.readStorage()))
-		const effects = (await this.page.evaluate(() => window.__parity.takeEffects())).map((line) =>
-			this.normalize(line),
-		)
+		const aria = await this.page.locator('body').ariaSnapshot()
+		const storage = await this.page.evaluate(() => window.__parity.readStorage())
+		const effects = await this.page.evaluate(() => window.__parity.takeEffects())
+		const fake = await this.page.evaluate(() => ({
+			wire: window.__fake.takeWire(),
+			problems: window.__fake.takeProblems(),
+		}))
 		return {
 			label,
 			png,
@@ -372,11 +322,10 @@ export class Session {
 			aria,
 			storage,
 			effects,
-			wire: this.wire.splice(0),
-			live: this.live.splice(0),
+			wire: [...fake.wire, ...this.wire.splice(0)],
 			animations: this.animations.splice(0),
 			errors: this.errors.splice(0),
-			problems: this.problems.splice(0),
+			problems: [...this.problems.splice(0), ...fake.problems],
 			warnings: this.warnings.splice(0),
 		}
 	}
@@ -384,18 +333,6 @@ export class Session {
 	async close(): Promise<void> {
 		await this.context.close()
 	}
-}
-
-function sortKeys(value: unknown): unknown {
-	if (Array.isArray(value)) return value.map(sortKeys)
-	if (value && typeof value === 'object') {
-		return Object.fromEntries(
-			Object.entries(value)
-				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-				.map(([key, inner]) => [key, sortKeys(inner)]),
-		)
-	}
-	return value
 }
 
 function withAssetHashes(tree: Tree, hashes: Readonly<Record<string, string>>): Tree {

@@ -17,6 +17,7 @@
 		"effect": "4.2.0"
 	},
 	"devDependencies": {
+		"@amberite/contracts": "workspace:*",
 		"@tailwindcss/vite": "4.3.5",
 		"@types/node": "^24",
 		"playwright": "1.65.2",
