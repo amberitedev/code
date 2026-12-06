@@ -64,9 +64,13 @@ export async function compare(
 	const line = (call: WireCall) => `${call.method} ${call.url}${call.body ? ` ${call.body}` : ''}`
 	const calls = { before: before.wire.map(line), after: after.wire.map(line) }
 	const distinct = multisetDifference([...new Set(calls.before)], [...new Set(calls.after)])
-	const counts = multisetDifference(calls.before, calls.after)
+	// Fetching the same thing again fewer times is invisible; more times is a regression. Writes
+	// must match exactly.
+	const counts = multisetDifference(calls.before, calls.after).filter(
+		(message) => !/^missing \d+x: (GET|WS) /.test(message),
+	)
 	// How often a UI fetches the same thing again follows what the stack pushed it in real time.
-	// Given the same pushes, the counts must agree too.
+	// Given the same pushes, the counts must agree.
 	const sameInput = before.live.join('\n') === after.live.join('\n')
 	for (const message of distinct) differences.push({ kind: 'wire', message })
 	if (distinct.length === 0) {

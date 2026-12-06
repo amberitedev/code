@@ -61,6 +61,8 @@ export interface Capture {
 /** Virtual time that passes after each step, in slices so every timer and answer interleaves. */
 const SETTLE_SLICES = 40
 export const SLICE_MS = 50
+/** The fake clock's frame: it runs animation frame callbacks every 16ms. */
+const FRAME_MS = 16
 /** How long an answer may take in real time before the capture is unsettled. */
 const NETWORK_WAIT_MS = 20_000
 /** Rounds of ending animations, for leave transitions that start more when they end. */
@@ -116,7 +118,9 @@ export class Session {
 			// The App only answers its frontend's origin, so the new UI is served under that same origin.
 			await context.route(`${appOrigin}/**`, async (route) => {
 				const url = new URL(route.request().url())
-				const response = await route.fetch({ url: options.newUiOrigin + url.pathname + url.search })
+				const response = await route.fetch({
+					url: options.newUiOrigin + url.pathname + url.search,
+				})
 				await route.fulfill({ response })
 			})
 		}
@@ -230,7 +234,7 @@ export class Session {
 	async settle(): Promise<void> {
 		await this.pass(SETTLE_SLICES)
 		for (let round = 0; round < FINISH_ROUNDS; round++) {
-			await this.networkIdle()
+			await this.quiet()
 			await this.page.evaluate(async () => {
 				await document.fonts.ready
 				await Promise.all(
@@ -253,12 +257,18 @@ export class Session {
 		await this.networkIdle()
 	}
 
-	/** Lets `slices` of virtual time pass, waiting for every answer before each. */
+	/** Lets `slices` of virtual time pass, waiting for every answer and a real frame before each. */
 	async pass(slices: number): Promise<void> {
 		for (let i = 0; i < slices; i++) {
-			await this.networkIdle()
+			await this.quiet()
 			await this.tick(SLICE_MS)
 		}
+	}
+
+	/** Every answer in, then every observer told: what the page does next depends only on time. */
+	private async quiet(): Promise<void> {
+		await this.networkIdle()
+		await this.page.evaluate(() => window.__parity.paint())
 	}
 
 	async reload(): Promise<void> {
@@ -268,8 +278,16 @@ export class Session {
 
 	/** Moves timers and every running CSS or Web animation forward by `ms` of virtual time. */
 	async tick(ms: number): Promise<void> {
-		this.animations.push(...(await this.page.evaluate((ms) => window.__parity.advance(ms), ms)))
-		await this.page.clock.runFor(ms)
+		// The fake clock runs two frames' callbacks back to back where a browser draws between
+		// them. Steps of one frame each, with a draw between, put that draw back.
+		for (let left = ms; left > 0; left -= FRAME_MS) {
+			const step = Math.min(FRAME_MS, left)
+			if (left < ms) await this.page.evaluate(() => window.__parity.paint())
+			this.animations.push(
+				...(await this.page.evaluate((step) => window.__parity.advance(step), step)),
+			)
+			await this.page.clock.runFor(step)
+		}
 	}
 
 	/**

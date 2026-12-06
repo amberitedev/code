@@ -61,6 +61,11 @@ export interface ParityApi {
 	finish(): number
 	/** Shows the document `install` held hidden. */
 	show(): void
+	/**
+	 * Draws two real frames if anything changed, then hands resize and intersection observers
+	 * what they saw: they report here, at a fixed point, instead of whenever the browser drew.
+	 */
+	paint(): Promise<void>
 	/** What the page did outside its own document since the last call. Starts `advance`'s slices over. */
 	takeEffects(): Array<string>
 	propertyNames(): Array<string>
@@ -74,6 +79,49 @@ declare global {
 }
 
 export function install(): void {
+	// Kept before Playwright's clock replaces it: its init script runs after this one.
+	const realFrame = window.requestAnimationFrame.bind(window)
+
+	// Observers report in the browser's real frames, which land between the fake clock's timers
+	// at random. Their reports wait here until `paint` hands them over at a fixed point.
+	const reports: Array<() => void> = []
+	window.ResizeObserver = class extends ResizeObserver {
+		constructor(callback: ResizeObserverCallback) {
+			super((entries) => reports.push(() => callback.call(this, entries, this)))
+		}
+	}
+	window.IntersectionObserver = class extends IntersectionObserver {
+		constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+			super((entries) => reports.push(() => callback.call(this, entries, this)), options)
+		}
+	}
+	// Whether anything could have moved since the last real frame, so idle frames cost nothing.
+	let dirty = true
+	const touch = () => {
+		dirty = true
+	}
+	new MutationObserver(touch).observe(document, {
+		subtree: true,
+		childList: true,
+		attributes: true,
+		characterData: true,
+	})
+	for (const type of [
+		'load',
+		'scroll',
+		'resize',
+		'input',
+		'pointermove',
+		'pointerdown',
+		'pointerup',
+		'keydown',
+		'focusin',
+		'focusout',
+	]) {
+		addEventListener(type, touch, true)
+	}
+	document.fonts.addEventListener('loadingdone', touch)
+
 	// Hidden until the load's first answers are in. A load renders across several tasks, and
 	// whether the browser draws between two of them is up to real time; a drawn element that then
 	// changes class starts a transition. Hidden elements have no style to transition from.
@@ -558,6 +606,7 @@ export function install(): void {
 				// A scroll-driven animation follows its scroller, not time.
 				if (animation.playState !== 'running' || animation.timeline !== document.timeline) continue
 				animation.currentTime = Number(animation.currentTime ?? 0) + ms
+				dirty = true
 			}
 			slice++
 			return started
@@ -576,6 +625,19 @@ export function install(): void {
 				}
 			}
 			return finished
+		},
+		async paint() {
+			if (dirty) {
+				dirty = false
+				await new Promise((resolve) => realFrame(() => realFrame(resolve)))
+			}
+			for (const report of reports.splice(0)) {
+				try {
+					report()
+				} catch (error) {
+					reportError(error)
+				}
+			}
 		},
 		show() {
 			document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== hold)
