@@ -2,7 +2,7 @@ packages:
   - 'apps/*'
   - 'packages/*'
 overrides:
-  vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
   # vue-tsc 2 fails the App typecheck on newer vue, and vue-tsc 3 needs fixes across upstream components.
   vue: 3.5.27
 minimumReleaseAge: 1440 # 1 day
