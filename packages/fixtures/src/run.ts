@@ -57,7 +57,12 @@ export async function checkTypes(worktree: string, file: string): Promise<boolea
 		}),
 	)
 	// The compiler itself, not through `vp exec`, which takes longer to start than the check runs.
-	const compiler = createRequire(import.meta.url).resolve('typescript/lib/tsc.js')
+	// TypeScript 7 no longer exports the file, so it is found next to the package's manifest.
+	const compiler = NodePath.join(
+		NodePath.dirname(createRequire(import.meta.url).resolve('typescript/package.json')),
+		'lib',
+		'tsc.js',
+	)
 	const result = NodeChildProcess.spawnSync(process.execPath, [compiler, '-p', config], {
 		cwd: worktree,
 		encoding: 'utf8',
