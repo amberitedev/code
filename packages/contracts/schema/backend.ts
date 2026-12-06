@@ -76,18 +76,18 @@ const SHA256 = /^[0-9a-f]{64}$/
  */
 const CheckedList = <T, E = T>(
 	read: (value: unknown) => T | undefined,
-	max: number,
 	expected: string,
+	max = Infinity,
 ) =>
 	Schema.declareConstructor<ReadonlyArray<T>, ReadonlyArray<E>>()(
 		[],
 		() => (input, ast, options) => {
-			const wrong = Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
-			if (!Array.isArray(input) || input.length > max) return wrong
+			const wrong = () => Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
+			if (!Array.isArray(input) || input.length > max) return wrong()
 			const items: T[] = []
 			for (const value of input) {
 				const item = read(value)
-				if (item === undefined) return wrong
+				if (item === undefined) return wrong()
 				items.push(item)
 			}
 			return Effect.succeed(items)
@@ -122,8 +122,8 @@ export const StorageReport = Schema.Struct({
 			const { root, bytes } = value
 			if (isText(root, SHA256) && isCount(bytes)) return { root, bytes }
 		},
-		10_000,
 		'versions with a hash and a size',
+		10_000,
 	),
 })
 export type StorageReport = typeof StorageReport.Type
@@ -522,14 +522,15 @@ function fileOf(value: unknown): ExternalFile | undefined {
 /** A pushed version's files. Past `MAX_VERSION_FILES`, the backend says how many it takes. */
 const PushedFiles = CheckedList<ExternalFile, typeof ExternalFile.Encoded>(
 	fileOf,
-	Infinity,
 	'files with names, types, sizes and hashes',
 )
 
-/** Files the backend checked when they were pushed, answered without checking each again. */
-const StoredFiles = Schema.declare((value: unknown): value is ReadonlyArray<ExternalFile> =>
-	Array.isArray(value),
-)
+/**
+ * A list the backend checked when a version was pushed, answered without checking each item
+ * again: encoding thousands as structs costs as much CPU as decoding them.
+ */
+const StoredList = <T>() =>
+	Schema.declare((value: unknown): value is ReadonlyArray<T> => Array.isArray(value))
 
 export const RemovedFile = Schema.Union([
 	Schema.Struct({
@@ -556,13 +557,13 @@ export const InstanceVersion = Schema.Struct({
 	reports: Schema.optionalKey(VersionReports),
 	/** The hash of its sorted distinct object hashes, which names it on the stores. */
 	version_hash: Hash,
-	external_files: StoredFiles,
+	external_files: StoredList<ExternalFile>(),
 	/** The Modrinth versions of its content. */
 	modrinth_ids: Schema.Array(Schema.String),
 	/** The Modrinth version of the modpack it is based on. */
 	modpack_id: Nullable(Schema.String),
 	/** Files of the modpack that members do not get. Only with a modpack. */
-	removed_files: Schema.Array(RemovedFile),
+	removed_files: StoredList<RemovedFile>(),
 	game_version: Schema.String,
 	/** `vanilla`, `fabric`, `forge`, `quilt` or `neoforge`. */
 	loader: Schema.String,
@@ -600,7 +601,7 @@ export const VersionContent = Schema.Struct({
 	/** The Modrinth version of the modpack it is based on. */
 	modpack_id: Nullable(Schema.String),
 	/** Files of the modpack that members do not get. Only with a modpack. */
-	removed_files: Schema.Array(RemovedFile),
+	removed_files: StoredList<RemovedFile>(),
 	game_version: Schema.String,
 	/** `vanilla`, `fabric`, `forge`, `quilt` or `neoforge`. */
 	loader: Schema.String,
@@ -612,13 +613,13 @@ export type VersionContent = typeof VersionContent.Type
 export const VersionManifest = Schema.Struct({
 	/** The hash of its sorted distinct object hashes, which names it on the stores. */
 	version_hash: Hash,
-	external_files: StoredFiles,
+	external_files: StoredList<ExternalFile>(),
 	/** The Modrinth versions of its content. */
 	modrinth_ids: Schema.Array(Schema.String),
 	/** The Modrinth version of the modpack it is based on. */
 	modpack_id: Nullable(Schema.String),
 	/** Files of the modpack that members do not get. Only with a modpack. */
-	removed_files: Schema.Array(RemovedFile),
+	removed_files: StoredList<RemovedFile>(),
 	game_version: Schema.String,
 	/** `vanilla`, `fabric`, `forge`, `quilt` or `neoforge`. */
 	loader: Schema.String,
@@ -647,8 +648,8 @@ export const NewInstanceVersion = Schema.Struct({
 			if (type === 'path' && typeof parent === 'string' && typeof filename === 'string')
 				return { type, parent, filename }
 		},
-		MAX_VERSION_FILES,
 		'removed versions and paths',
+		MAX_VERSION_FILES,
 	),
 	game_version: Text(),
 	/** `vanilla`, `fabric`, `forge`, `quilt` or `neoforge`. */

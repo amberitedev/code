@@ -211,7 +211,6 @@ const payloadOf = (request: Request, route: Route, raw: Params, bytes: Uint8Arra
 		const fields: Record<string, Wire> =
 			'fields' in schema ? (schema.fields as Record<string, Wire>) : {}
 		const values: Record<string, unknown> = {}
-		if (route.body === 'raw') values.image = bytes
 		if (route.body === 'json') {
 			const body = yield* Effect.try({
 				try: (): unknown => JSON.parse(new TextDecoder().decode(bytes)),
@@ -221,13 +220,15 @@ const payloadOf = (request: Request, route: Route, raw: Params, bytes: Uint8Arra
 			else if (body && typeof body === 'object' && !Array.isArray(body)) Object.assign(values, body)
 			else return yield* invalid('Expected a JSON object')
 		}
-		// Only routes without a JSON body take a query. Path params go last, so the URL names what a
-		// call acts on. They arrive as text, so `5` and `true` decode to what the call holds.
+		// Only routes without a JSON body take a query. Path params override the body, so the URL
+		// names what a call acts on, and nothing overrides an upload. Path and query values arrive as
+		// text, so `5` and `true` decode to what the call holds.
 		const query = route.body === 'json' ? {} : Object.fromEntries(new URL(request.url).searchParams)
 		for (const [key, value] of Object.entries({ ...query, ...raw })) {
 			const field = fields[key]
 			if (field) values[key] = yield* decodeWith(Schema.toCodecStringTree(field))(value, key)
 		}
+		if (route.body === 'raw') values.image = bytes
 		if (!Object.keys(fields).length && !Object.keys(values).length) return undefined
 		return yield* decodeWith(schema)(values, 'body')
 	})

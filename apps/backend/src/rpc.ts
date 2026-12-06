@@ -46,8 +46,8 @@ const callLayer = (site: (tag: string) => CallSite) =>
 export const MAX_RPC_BODY = 6 * 1024 * 1024
 
 /**
- * The most calls one request carries. A Worker request has a fixed budget of CPU and D1 queries
- * that its calls share, so a larger batch would fail partway instead.
+ * The most calls one request carries. A Worker request's calls share one budget of CPU and D1
+ * queries, which heavy calls can still exhaust, so this bounds how much one failed request loses.
  */
 const MAX_CALLS = 10
 
