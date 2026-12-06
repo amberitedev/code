@@ -67,7 +67,7 @@ export interface StateResult {
 
 /** Virtual time after a step at which a capture sees it mid-motion. */
 const MOTION_SLICES = 2
-const DEFAULT_VIEWPORT = { width: 1280, height: 800 }
+export const DEFAULT_VIEWPORT = { width: 1280, height: 800 }
 
 /** Runs a task that holds a browser tab once the machine has room for one. */
 export type Tabs = <T>(task: () => Promise<T>) => Promise<T>

@@ -14,6 +14,7 @@ import * as NodeOS from 'node:os'
 import { chromium } from 'playwright'
 
 import { type RunRequest, runStates, type Tabs } from './engine.ts'
+import { scrape, type ScrapeRequest } from './scrape.ts'
 
 const IDLE_MS = 10 * 60_000
 /** About what a tab of either UI takes at its peak, with its share of the browser. */
@@ -66,7 +67,7 @@ const rest = () => {
 
 const server = NodeHttp.createServer((request, response) => {
 	if (request.method === 'GET' && request.url === '/ping') return response.end('ok')
-	if (request.method !== 'POST' || request.url !== '/run') {
+	if (request.method !== 'POST' || (request.url !== '/run' && request.url !== '/scrape')) {
 		response.statusCode = 404
 		return response.end()
 	}
@@ -76,10 +77,20 @@ const server = NodeHttp.createServer((request, response) => {
 		active++
 		clearTimeout(idle)
 		response.writeHead(200, { 'content-type': 'text/plain' })
+		// A client gives up on a response whose headers have not come in minutes.
+		response.flushHeaders()
 		try {
 			// Sent by `run.ts` from the same checkout's code.
-			const run: RunRequest = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-			const summary = await runStates(browser, tabs, run, (line) => response.write(`${line}\n`))
+			const body = Buffer.concat(chunks).toString('utf8')
+			const print = (line: string) => response.write(`${line}\n`)
+			if (request.url === '/scrape') {
+				const scraped: ScrapeRequest = JSON.parse(body)
+				const report = await scrape(browser, tabs, scraped, print)
+				response.end(`RESULT ${JSON.stringify({ failed: 0, total: 0, report })}\n`)
+				return
+			}
+			const run: RunRequest = JSON.parse(body)
+			const summary = await runStates(browser, tabs, run, print)
 			const failed = summary.results.filter((result) => !result.passed).length
 			response.end(
 				`RESULT ${JSON.stringify({ failed, total: summary.results.length, report: summary.report })}\n`,

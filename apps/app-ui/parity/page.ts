@@ -714,10 +714,12 @@ export function install(): void {
 			// A lazy image off screen starts no load until it scrolls in.
 			const waiting = Array.from(loading).filter((image) => image.loading !== 'lazy')
 			const stuck = await new Promise<Array<string>>((resolve) => {
-				const timer = realTimeout(
-					() => resolve(waiting.filter((image) => loading.has(image)).map((image) => image.src)),
-					IMAGE_WAIT_MS,
-				)
+				// Reported once, then no longer waited for.
+				const timer = realTimeout(() => {
+					const stuck = waiting.filter((image) => loading.has(image))
+					for (const image of stuck) loading.delete(image)
+					resolve(stuck.map((image) => image.src))
+				}, IMAGE_WAIT_MS)
 				const check = () => {
 					if (waiting.some((image) => loading.has(image))) return
 					realClearTimeout(timer)

@@ -8,18 +8,23 @@
 //
 //   --self-test     a third old run in place of the new UI: every failure is the harness's own.
 //   --sensitivity   old runs with one small change planted per state; each must be caught.
+//   --scrape        explores the old UI from each state instead, and prints the states that cover
+//                   the most of it, ready for `states.ts` (see `scrape.ts`). `--budget <tabs>`,
+//                   `--depth <clicks>` and `--pick <states>` bound it.
 //
 // The machine's parity server does the driving (see `server.ts`), so runs from every checkout go at
 // once on one browser. Captures and a report go to `.data/parity/<run>/`.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
+import * as NodeHttp from 'node:http'
 import * as NodePath from 'node:path'
 import * as NodeURL from 'node:url'
 
 import { resolveWorktreePaths } from '../../../scripts/dev-runner.ts'
 import { harnessVersion, machineCache, newBuild, oldBuild, pruneMachineCache } from './builds.ts'
 import type { Mode, RunRequest } from './engine.ts'
+import type { ScrapeRequest } from './scrape.ts'
 import { bundleFake } from './fake/bundle.ts'
 import { STATES } from './states.ts'
 
@@ -31,6 +36,16 @@ const flag = (name: string) => {
 	args.splice(index, 1)
 	return true
 }
+const option = (name: string, fallback: number) => {
+	const index = args.indexOf(name)
+	if (index === -1) return fallback
+	const [, value] = args.splice(index, 2)
+	return Number(value)
+}
+const scraping = flag('--scrape')
+const budget = option('--budget', 40)
+const depth = option('--depth', 2)
+const most = option('--pick', 10)
 const mode: Mode = flag('--self-test')
 	? 'self-test'
 	: flag('--sensitivity')
@@ -49,30 +64,51 @@ for (const state of STATES) {
 
 pruneMachineCache()
 const paths = resolveWorktreePaths()
-const request: RunRequest = {
-	mode,
-	states,
-	runDir: NodePath.join(
-		paths.data,
-		'parity',
-		`${new Date().toISOString().replace(/[:.]/g, '-')}-${mode}`,
-	),
-	builds: {
-		old: oldBuild(paths.worktree),
-		...(mode === 'parity' ? { new: newBuild(paths.worktree, paths.data) } : {}),
-	},
-	fakeCode: await bundleFake(),
-}
+const runDir = NodePath.join(
+	paths.data,
+	'parity',
+	`${new Date().toISOString().replace(/[:.]/g, '-')}-${scraping ? 'scrape' : mode}`,
+)
+const fakeCode = await bundleFake()
+const body: RunRequest | ScrapeRequest = scraping
+	? {
+			roots: states,
+			runDir,
+			oldBuild: oldBuild(paths.worktree),
+			fakeCode,
+			budget,
+			depth,
+			pick: most,
+		}
+	: {
+			mode,
+			states,
+			runDir,
+			builds: {
+				old: oldBuild(paths.worktree),
+				...(mode === 'parity' ? { new: newBuild(paths.worktree, paths.data) } : {}),
+			},
+			fakeCode,
+		}
 
-const response = await fetch(`http://127.0.0.1:${await serverPort()}/run`, {
-	method: 'POST',
-	body: JSON.stringify(request),
+// Plain HTTP: `fetch` gives up on a response that goes quiet for five minutes, and a run can.
+const response = await new Promise<NodeHttp.IncomingMessage>((resolve, reject) => {
+	const port = serverPort()
+	void port.then((port) =>
+		NodeHttp.request(
+			{ host: '127.0.0.1', port, path: `/${scraping ? 'scrape' : 'run'}`, method: 'POST' },
+			resolve,
+		)
+			.on('error', reject)
+			.end(JSON.stringify(body)),
+	)
+	port.catch(reject)
 })
 let outcome: { failed: number; total: number; report: string } | undefined
 let pending = ''
-const decoder = new TextDecoder()
-for await (const chunk of response.body!) {
-	pending += decoder.decode(chunk, { stream: true })
+response.setEncoding('utf8')
+for await (const chunk of response) {
+	pending += chunk
 	const lines = pending.split('\n')
 	pending = lines.pop()!
 	for (const line of lines) {
@@ -82,7 +118,9 @@ for await (const chunk of response.body!) {
 }
 if (!outcome) throw new Error('The parity server ended the run without a result')
 console.log(
-	`[parity] ${mode}: ${outcome.total - outcome.failed}/${outcome.total} passed. Report: ${outcome.report}`,
+	scraping
+		? `[parity] scrape written to ${outcome.report}`
+		: `[parity] ${mode}: ${outcome.total - outcome.failed}/${outcome.total} passed. Report: ${outcome.report}`,
 )
 process.exitCode = outcome.failed > 0 ? 1 : 0
 
