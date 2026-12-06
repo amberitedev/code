@@ -226,7 +226,8 @@ const payloadOf = (request: Request, route: Route, raw: Params, bytes: Uint8Arra
 		const query = route.body === 'json' ? {} : Object.fromEntries(new URL(request.url).searchParams)
 		for (const [key, value] of Object.entries({ ...query, ...raw })) {
 			const field = fields[key]
-			if (field) values[key] = yield* decodeWith(Schema.toCodecStringTree(field))(value, key)
+			if (!field || (route.body === 'raw' && key === 'image')) continue
+			values[key] = yield* decodeWith(Schema.toCodecStringTree(field))(value, key)
 		}
 		if (route.body === 'raw') values.image = bytes
 		if (!Object.keys(fields).length && !Object.keys(values).length) return undefined
