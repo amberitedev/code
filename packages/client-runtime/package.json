@@ -1,0 +1,21 @@
+{
+	"name": "@amberite/client-runtime",
+	"version": "0.0.0",
+	"private": true,
+	"license": "AGPL-3.0-only",
+	"type": "module",
+	"exports": {
+		"./*": "./src/*.ts"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+	},
+	"dependencies": {
+		"@amberite/contracts": "workspace:*",
+		"@modrinth/api-client": "workspace:^",
+		"effect": "4.2.0"
+	},
+	"devDependencies": {
+		"typescript": "^7.0.2"
+	}
+}
