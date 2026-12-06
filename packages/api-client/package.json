@@ -41,7 +41,7 @@
 		"@modrinth/tooling-config": "workspace:*",
 		"@tauri-apps/plugin-http": "~2.5.7",
 		"esbuild": "0.28.2",
-		"typescript": "^5.9.3",
+		"typescript": "^7.0.2",
 		"unplugin-dts": "^1.1.2"
 	},
 	"peerDependencies": {
