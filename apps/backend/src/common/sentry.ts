@@ -1,4 +1,3 @@
-import type { CallSite } from '../rpc'
 import type { Env } from './types'
 
 // The DSN's public key and project, posted to as the browser SDK does. Not a secret.
@@ -7,6 +6,9 @@ const ENVELOPE_URL =
 // Session tokens, Core keys and tickets, wherever an error message or stack happens to quote one.
 const SECRETS = /\b(?:mra|amc)_[A-Za-z0-9]+|\beyJ[\w-]+\.[\w-]+\.[\w-]*/g
 const FRAME = /^\s*at (?:async )?(?:(.+?) \()?(.+?):(\d+):(\d+)\)?$/
+
+/** Where an error report says a failed call was made. */
+export type CallSite = { method: string; url: string }
 
 /**
  * Sends an unexpected error to Sentry without delaying the response, only where `SENTRY_ENABLED`

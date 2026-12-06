@@ -1,7 +1,6 @@
 import type { SharedIconConfig, SharedInstanceUpdate } from '@amberite/contracts/schema/backend'
 import { ALLOWANCE_BYTES } from '@amberite/contracts/schema/protocol'
 import { Effect } from 'effect'
-import type { Headers } from 'effect/http'
 
 import { CurrentUser } from '../common/auth'
 import { invalid, refuse } from '../common/failure'
@@ -94,7 +93,7 @@ export const setIcon = (item: InstanceRow, url: string | null, config: SharedIco
 	})
 
 /** Replaces the share's icon with `image`, served from this backend as the image its bytes are. */
-export const uploadIcon = (headers: Headers.Headers, item: InstanceRow, image: Uint8Array) =>
+export const uploadIcon = (item: InstanceRow, image: Uint8Array) =>
 	Effect.gen(function* () {
 		const env = yield* Bindings
 		const contentType = imageType(image)
@@ -195,9 +194,9 @@ export const shareHandlers = {
 			yield* owned(id, user.id)
 			yield* deleteShare(id)
 		}),
-	SetIcon: ({ id, image }, { headers }) =>
+	SetIcon: ({ id, image }) =>
 		Effect.gen(function* () {
-			yield* uploadIcon(headers, yield* ownShare(id), image)
+			yield* uploadIcon(yield* ownShare(id), image)
 		}),
 	SetGeneratedIcon: ({ id, ...config }) =>
 		Effect.gen(function* () {

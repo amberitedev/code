@@ -99,9 +99,9 @@ export const coreKeyHandlers = {
 			yield* coreShare(yield* sharingCore(true), id)
 			yield* deleteShare(id)
 		}),
-	SetServerShareIcon: ({ id, image }, { headers }) =>
+	SetServerShareIcon: ({ id, image }) =>
 		Effect.gen(function* () {
-			yield* uploadIcon(headers, yield* ownShare(id), image)
+			yield* uploadIcon(yield* ownShare(id), image)
 		}),
 	SetServerShareGeneratedIcon: ({ id, ...config }) =>
 		Effect.gen(function* () {

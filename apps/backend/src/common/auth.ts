@@ -5,7 +5,7 @@ import { RpcMiddleware } from 'effect/rpc'
 
 import { digest, randomId } from './crypto'
 import { invalidCredentials, notFound, refuse } from './failure'
-import { Bindings, Db } from './services'
+import { Bindings, CallerIp, Db } from './services'
 import type { UserRow } from './types'
 
 export interface SessionRow {
@@ -116,6 +116,7 @@ export class CoreAuth extends RpcMiddleware.Service<
 export const requireLocal = (headers: Headers.Headers) =>
 	Effect.gen(function* () {
 		const env = yield* Bindings
+		// A call's own headers come after the request's, so they can only spoil this match.
 		const hostname = (headers.host ?? '').replace(/:\d+$/, '')
 		if (
 			env.LOCAL_DEV !== 'true' ||
@@ -222,7 +223,7 @@ export const issueSession = (
 			refresh_expires:
 				previous?.refresh_expires ?? new Date(Date.now() + 60 * 86400000).toISOString(),
 			user_agent: headers['user-agent'] ?? 'Unknown',
-			ip: headers['cf-connecting-ip'] ?? '127.0.0.1',
+			ip: (yield* CallerIp) ?? '127.0.0.1',
 		}
 		if (previous) {
 			// Replacing the old row in one statement makes rotation atomic and rejects replays.

@@ -95,7 +95,7 @@ const followShare = (userId: string, coreId: string, serverId: string, followed:
 			))
 		if ((item.core_id !== null && !own) || !joined)
 			return yield* refuse(
-				'not_member',
+				'members_only',
 				'A server can only follow your own share or one you joined',
 			)
 		if (item.quarantine) return yield* quarantined()

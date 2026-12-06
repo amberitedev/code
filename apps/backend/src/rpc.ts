@@ -5,7 +5,7 @@ import { type RpcGroup, RpcSerialization, RpcServer, RpcTest } from 'effect/rpc'
 import { accountHandlers } from './accounts'
 import { authLayer } from './common/auth'
 import { internalError } from './common/failure'
-import { reportError } from './common/sentry'
+import { type CallSite, reportError } from './common/sentry'
 import { Bindings, WaitUntil } from './common/services'
 import { coreHandlers } from './cores'
 import { devHandlers } from './dev'
@@ -20,9 +20,6 @@ const handlers = Served.toLayer({
 	...sharingHandlers,
 	...socialHandlers,
 })
-
-/** Where an error report says a failed call was made: the RPC endpoint names the call. */
-export type CallSite = { method: string; url: string }
 
 const reported = (site: (tag: string) => CallSite) =>
 	Layer.effect(Reported)(
@@ -49,6 +46,29 @@ const callLayer = (site: (tag: string) => CallSite) =>
 export const MAX_RPC_BODY = 6 * 1024 * 1024
 
 /**
+ * The most calls one request carries. A Worker request has a fixed budget of CPU and D1 queries
+ * that its calls share, so a larger batch would fail partway instead.
+ */
+const MAX_CALLS = 10
+
+/** JSON, refusing a batch of more than {@link MAX_CALLS} calls. */
+const serialization = Layer.succeed(RpcSerialization.RpcSerialization)({
+	...RpcSerialization.json,
+	makeUnsafe: () => {
+		const parser = RpcSerialization.json.makeUnsafe()
+		return {
+			...parser,
+			decode: (data) => {
+				const messages = parser.decode(data)
+				if (messages.length > MAX_CALLS)
+					throw new Error(`A request carries at most ${MAX_CALLS} calls`)
+				return messages
+			},
+		}
+	},
+})
+
+/**
  * Answers a request to the RPC endpoint. A server per request: Workers ties every promise to the
  * request that made it, so a server shared across requests would hang on another's I/O.
  */
@@ -60,13 +80,15 @@ export const serveRpc = (request: Request, origin: string) =>
 			HttpServerRequest.HttpServerRequest,
 			HttpServerRequest.fromWeb(request),
 		)
-		return HttpServerResponse.toWeb(response)
+		return HttpServerResponse.toWeb(
+			HttpServerResponse.setHeader(response, 'cache-control', 'no-store'),
+		)
 	}).pipe(
 		Effect.scoped,
 		Effect.provide(
 			Layer.mergeAll(
 				callLayer((tag) => ({ method: 'POST', url: `${origin}/rpc/${tag}` })),
-				RpcSerialization.layerJson,
+				serialization,
 			),
 		),
 	)

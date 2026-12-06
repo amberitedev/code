@@ -4,7 +4,6 @@ import { emailProblem } from '@amberite/shared/email'
 import { passwordProblem } from '@amberite/shared/password'
 import { usernameProblem } from '@amberite/shared/username'
 import { Effect, Exit } from 'effect'
-import type { Headers } from 'effect/http'
 import zxcvbn from 'zxcvbn'
 
 import {
@@ -30,7 +29,7 @@ import {
 } from '../common/crypto'
 import { invalid, invalidCredentials, notFound, refuse } from '../common/failure'
 import { addNotification } from '../common/notifications'
-import { Bindings, Db } from '../common/services'
+import { Bindings, CallerIp, Db, Origin } from '../common/services'
 import type { UserRow } from '../common/types'
 import type { Handlers } from '../served'
 import { USER_ICON_BYTES } from '../social'
@@ -119,43 +118,38 @@ const queueEmail = (user: UserRow, kind: 'verify_email' | 'reset_password') =>
 		)
 	})
 
-const throttle = (headers: Headers.Headers) =>
-	Effect.gen(function* () {
-		const db = yield* Db
-		const key = `auth:${headers['cf-connecting-ip'] ?? 'local'}`
-		const now = Date.now()
-		const nowIso = new Date(now).toISOString()
-		yield* db.batch([
-			db.prepare('DELETE FROM auth_attempts WHERE expires < ?', now),
-			db.prepare('DELETE FROM auth_flows WHERE expires <= ?', nowIso),
-			// An expired access token may still be refreshable, so keep it until refresh expires.
-			db.prepare('DELETE FROM sessions WHERE refresh_expires <= ?', nowIso),
-		])
-		const result = yield* db.first<{ count: number }>(
-			'INSERT INTO auth_attempts (key,count,expires) VALUES (?,1,?) ON CONFLICT(key) DO UPDATE SET count = CASE WHEN expires < ? THEN 1 ELSE count + 1 END, expires = CASE WHEN expires < ? THEN excluded.expires ELSE expires END RETURNING count',
-			key,
-			now + 60000,
-			now,
-			now,
-		)
-		if (result && result.count > 30)
-			return yield* refuse(
-				'rate_limited',
-				'Too many authentication attempts. Try again in a minute.',
-			)
-	})
+const throttle = Effect.gen(function* () {
+	const db = yield* Db
+	const key = `auth:${(yield* CallerIp) ?? 'local'}`
+	const now = Date.now()
+	const nowIso = new Date(now).toISOString()
+	yield* db.batch([
+		db.prepare('DELETE FROM auth_attempts WHERE expires < ?', now),
+		db.prepare('DELETE FROM auth_flows WHERE expires <= ?', nowIso),
+		// An expired access token may still be refreshable, so keep it until refresh expires.
+		db.prepare('DELETE FROM sessions WHERE refresh_expires <= ?', nowIso),
+	])
+	const result = yield* db.first<{ count: number }>(
+		'INSERT INTO auth_attempts (key,count,expires) VALUES (?,1,?) ON CONFLICT(key) DO UPDATE SET count = CASE WHEN expires < ? THEN 1 ELSE count + 1 END, expires = CASE WHEN expires < ? THEN excluded.expires ELSE expires END RETURNING count',
+		key,
+		now + 60000,
+		now,
+		now,
+	)
+	if (result && result.count > 30)
+		return yield* refuse('rate_limited', 'Too many authentication attempts. Try again in a minute.')
+})
 
-const challenge = (headers: Headers.Headers) =>
-	Effect.gen(function* () {
-		yield* throttle(headers)
-		const hostname = (headers.host ?? '').replace(/:\d+$/, '')
-		if (
-			(yield* Bindings).LOCAL_DEV === 'true' &&
-			['127.0.0.1', 'localhost', '[::1]'].includes(hostname)
-		)
-			return
-		return yield* refuse('configuration_error', 'Captcha verification is not configured')
-	})
+const challenge = Effect.gen(function* () {
+	yield* throttle
+	const hostname = new URL(yield* Origin).hostname
+	if (
+		(yield* Bindings).LOCAL_DEV === 'true' &&
+		['127.0.0.1', 'localhost', '[::1]'].includes(hostname)
+	)
+		return
+	return yield* refuse('configuration_error', 'Captcha verification is not configured')
+})
 
 const validateCode = (user: UserRow, code: string, secret = user.totp_secret, backups = true) =>
 	Effect.gen(function* () {
@@ -229,7 +223,7 @@ export const accountHandlers = {
 	CreateAccount: (account, { headers }) =>
 		Effect.gen(function* () {
 			yield* requireNewAccount(account)
-			yield* challenge(headers)
+			yield* challenge
 			if (!account.account_consent)
 				return yield* invalid('You must accept the terms and privacy policy to create an account')
 			yield* requireMail
@@ -258,7 +252,7 @@ export const accountHandlers = {
 		}),
 	LogIn: ({ username, password, app_session }, { headers }) =>
 		Effect.gen(function* () {
-			yield* challenge(headers)
+			yield* challenge
 			const db = yield* Db
 			const user = yield* db.first<UserRow>(
 				'SELECT * FROM users WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE',
@@ -281,7 +275,7 @@ export const accountHandlers = {
 		}),
 	LogInTwoFactor: (login, { headers }) =>
 		Effect.gen(function* () {
-			yield* throttle(headers)
+			yield* throttle
 			const flow = yield* getFlow(login.flow, 'login_2fa')
 			const user = yield* findUser(flow.user_id)
 			if (!user) return yield* invalidCredentials()
@@ -323,9 +317,9 @@ export const accountHandlers = {
 			)
 			if (deleted.changes) yield* revalidateSessions(user.id)
 		}),
-	RequestPasswordReset: ({ username }, { headers }) =>
+	RequestPasswordReset: ({ username }) =>
 		Effect.gen(function* () {
-			yield* challenge(headers)
+			yield* challenge
 			const db = yield* Db
 			const user = yield* db.first<UserRow>(
 				'SELECT * FROM users WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE',
@@ -337,7 +331,7 @@ export const accountHandlers = {
 	// A reset email's flow stands in for the session, so this authenticates itself.
 	ChangePassword: (update, { headers }) =>
 		Effect.gen(function* () {
-			yield* throttle(headers)
+			yield* throttle
 			const db = yield* Db
 			const flow =
 				update.flow === undefined
@@ -379,9 +373,9 @@ export const accountHandlers = {
 			const secret = totpSecret()
 			return { secret, flow: yield* createFlow('initialize_2fa', user.id, secret) }
 		}),
-	EnableTwoFactor: (setup, { headers }) =>
+	EnableTwoFactor: (setup) =>
 		Effect.gen(function* () {
-			yield* throttle(headers)
+			yield* throttle
 			const user = yield* CurrentUser
 			const flow = yield* getFlow(setup.flow, 'initialize_2fa')
 			if (flow.user_id !== user.id || user.totp_secret || !flow.payload)
@@ -401,9 +395,9 @@ export const accountHandlers = {
 			yield* addNotification(user.id, { type: 'two_factor_enabled' })
 			return { backup_codes: codes }
 		}),
-	DisableTwoFactor: ({ code }, { headers }) =>
+	DisableTwoFactor: ({ code }) =>
 		Effect.gen(function* () {
-			yield* throttle(headers)
+			yield* throttle
 			const user = yield* CurrentUser
 			yield* validateCode(user, code)
 			const db = yield* Db
@@ -424,9 +418,9 @@ export const accountHandlers = {
 				flow.payload,
 			)
 		}),
-	ResendVerifyEmail: (_, { headers }) =>
+	ResendVerifyEmail: () =>
 		Effect.gen(function* () {
-			yield* throttle(headers)
+			yield* throttle
 			const user = yield* CurrentUser
 			if (!user.email_verified) yield* queueEmail(user, 'verify_email')
 		}),

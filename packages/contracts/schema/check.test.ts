@@ -82,6 +82,22 @@ describe('backend', () => {
 		for (const [route, endpoint] of Object.entries(plain))
 			expect(pick(endpoint), route).toEqual(pick(generatedRoutes[route] ?? {}))
 	})
+
+	it('checks each call by the credential its route takes', () => {
+		// Public calls that check a credential themselves, as each may also go without one.
+		const selfChecked = ['PollSignIn', 'RefreshSession', 'GetUsers', 'GetUser', 'ChangePassword']
+		const groups = [
+			[backend.AccountRpcs, 'account'],
+			[backend.CoreRpcs, 'core_key'],
+			[backend.DevRpcs, 'none'],
+			[backend.PublicRpcs, 'none'],
+		] as const
+		for (const [group, auth] of groups)
+			for (const tag of group.requests.keys())
+				if (!selfChecked.includes(tag))
+					expect(pick(generatedRoutes[tag] ?? {}).auth, tag).toBe(auth)
+		for (const tag of selfChecked) expect(backend.PublicRpcs.requests.has(tag), tag).toBe(true)
+	})
 })
 
 describe('ERROR_STATUS', () => {

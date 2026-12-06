@@ -60,6 +60,41 @@ export const StateReport = Schema.Struct({
 })
 export type StateReport = typeof StateReport.Type
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value)
+const isText = (value: unknown, pattern: RegExp): value is string =>
+	typeof value === 'string' && pattern.test(value)
+const isCount = (value: unknown): value is number =>
+	typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+const SHA1 = /^[0-9a-f]{40}$/
+const SHA256 = /^[0-9a-f]{64}$/
+
+/**
+ * A list of up to `max` items, each read in one plain loop by `read`, which gives undefined for a
+ * wrong one. Decoding thousands of items as structs costs a Worker more CPU than a request may
+ * spend, so a list that long is checked this way.
+ */
+const CheckedList = <T, E = T>(
+	read: (value: unknown) => T | undefined,
+	max: number,
+	expected: string,
+) =>
+	Schema.declareConstructor<ReadonlyArray<T>, ReadonlyArray<E>>()(
+		[],
+		() => (input, ast, options) => {
+			const wrong = Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
+			if (!Array.isArray(input) || input.length > max) return wrong
+			const items: T[] = []
+			for (const value of input) {
+				const item = read(value)
+				if (item === undefined) return wrong
+				items.push(item)
+			}
+			return Effect.succeed(items)
+		},
+		{ expected },
+	)
+
 export const HeldVersion = Schema.Struct({
 	/** The version's hash. */
 	root: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
@@ -81,7 +116,15 @@ export const StorageReport = Schema.Struct({
 	egress_cap: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 	egress_today: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 	/** Every version the store holds whole. */
-	versions: Schema.Array(HeldVersion).check(Schema.isMaxLength(10_000)),
+	versions: CheckedList(
+		(value): HeldVersion | undefined => {
+			if (!isRecord(value)) return
+			const { root, bytes } = value
+			if (isText(root, SHA256) && isCount(bytes)) return { root, bytes }
+		},
+		10_000,
+		'versions with a hash and a size',
+	),
 })
 export type StorageReport = typeof StorageReport.Type
 
@@ -438,15 +481,8 @@ export const ExternalFile = Schema.Struct({
 })
 export type ExternalFile = typeof ExternalFile.Type
 
-const isText = (value: unknown, pattern: RegExp): value is string =>
-	typeof value === 'string' && pattern.test(value)
-const isCount = (value: unknown): value is number =>
-	typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-const SHA1 = /^[0-9a-f]{40}$/
-const SHA256 = /^[0-9a-f]{64}$/
-
 function fileOf(value: unknown): ExternalFile | undefined {
-	if (typeof value !== 'object' || value === null || Array.isArray(value)) return
+	if (!isRecord(value)) return
 	const {
 		file_name,
 		file_type,
@@ -457,7 +493,7 @@ function fileOf(value: unknown): ExternalFile | undefined {
 		object,
 		object_size,
 		key,
-	} = value as Partial<Record<keyof ExternalFile, unknown>>
+	} = value
 	if (
 		isText(file_name, /\S/) &&
 		file_name.length <= 1024 &&
@@ -483,23 +519,11 @@ function fileOf(value: unknown): ExternalFile | undefined {
 		}
 }
 
-/**
- * A pushed version's files, checked in one plain loop: a version carries up to
- * `MAX_VERSION_FILES`, and decoding each as a struct costs a Worker more CPU than a request may
- * spend.
- */
-const PushedFiles = Schema.declareConstructor<
-	ReadonlyArray<ExternalFile>,
-	ReadonlyArray<typeof ExternalFile.Encoded>
->()(
-	[],
-	() => (input, ast, options) => {
-		const files = Array.isArray(input) ? input.map(fileOf) : []
-		return Array.isArray(input) && files.every((file) => file !== undefined)
-			? Effect.succeed(files)
-			: Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
-	},
-	{ expected: 'files with names, types, sizes and hashes' },
+/** A pushed version's files. Past `MAX_VERSION_FILES`, the backend says how many it takes. */
+const PushedFiles = CheckedList<ExternalFile, typeof ExternalFile.Encoded>(
+	fileOf,
+	Infinity,
+	'files with names, types, sizes and hashes',
 )
 
 /** Files the backend checked when they were pushed, answered without checking each again. */
@@ -614,7 +638,18 @@ export const NewInstanceVersion = Schema.Struct({
 	/** The Modrinth version of the modpack it is based on. */
 	modpack_id: Nullable(Text()),
 	/** Files of the modpack that members do not get. Only with a modpack. */
-	removed_files: Schema.Array(RemovedFile).check(Schema.isMaxLength(MAX_VERSION_FILES)),
+	removed_files: CheckedList(
+		(value): RemovedFile | undefined => {
+			if (!isRecord(value)) return
+			const { type, version_id, parent, filename } = value
+			if (type === 'version' && isText(version_id, /\S/) && version_id.length <= 256)
+				return { type, version_id }
+			if (type === 'path' && typeof parent === 'string' && typeof filename === 'string')
+				return { type, parent, filename }
+		},
+		MAX_VERSION_FILES,
+		'removed versions and paths',
+	),
 	game_version: Text(),
 	/** `vanilla`, `fabric`, `forge`, `quilt` or `neoforge`. */
 	loader: Schema.String.check(Schema.isPattern(/^(vanilla|fabric|forge|quilt|neoforge)$/)),
@@ -1058,7 +1093,8 @@ export type Globals = typeof Globals.Type
 
 export const NewAccount = Schema.Struct({
 	username: Schema.String.check(Schema.isBetweenLength(1, 39)),
-	password: Schema.String.check(Schema.isBetweenLength(1, 256)),
+	/** Its length and strength are the backend's to check, which answers `weak_password`. */
+	password: Schema.String,
 	email: Schema.String.check(Schema.isBetweenLength(1, 254)),
 	account_consent: Schema.optionalKey(Schema.Boolean),
 	/** Also issue the App a session of its own. */

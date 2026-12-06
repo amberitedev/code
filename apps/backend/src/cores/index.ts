@@ -5,7 +5,7 @@ import { isPrivateHost } from '../common/address'
 import { CallingCore, CurrentUser, tokenOf } from '../common/auth'
 import { digest, randomId } from '../common/crypto'
 import { invalidCredentials, notFound, refuse } from '../common/failure'
-import { Bindings, Db } from '../common/services'
+import { Bindings, CallerIp, Db } from '../common/services'
 import type { Handlers } from '../served'
 import { forgetServer, sweepFiles } from '../sharing'
 import { reportStorage } from './storage'
@@ -204,7 +204,7 @@ export const coreHandlers = {
 	 * approves. Only the key's hash is stored, and the key does nothing until approval. A Core has
 	 * one pending code at a time; asking again replaces it.
 	 */
-	RequestSignInCode: (body, { headers }) =>
+	RequestSignInCode: (body) =>
 		Effect.gen(function* () {
 			const db = yield* Db
 			const env = yield* Bindings
@@ -220,8 +220,7 @@ export const coreHandlers = {
 					'This Core is still listed under an account. Remove it in the App under Settings, Cores.',
 				)
 
-			// Cloudflare sets the header itself, so a caller cannot choose it.
-			const caller = env.LOCAL_DEV === 'true' ? '127.0.0.1' : (headers['cf-connecting-ip'] ?? '')
+			const caller = env.LOCAL_DEV === 'true' ? '127.0.0.1' : ((yield* CallerIp) ?? '')
 			const byCore = yield* countInWindow(`code:${coreId}`, REQUEST_WINDOW_MS, now)
 			const byAddress = yield* countInWindow(`ip:${caller}`, REQUEST_WINDOW_MS, now)
 			if (byCore.count > MAX_CORE_REQUESTS || byAddress.count > MAX_ADDRESS_REQUESTS)

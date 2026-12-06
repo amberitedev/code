@@ -12,7 +12,8 @@ import { invalid, notFound, refuse } from './common/failure'
 import { Bindings, Db } from './common/services'
 import { linkCore } from './cores/link'
 import { waitForSignIn } from './cores/sign-in'
-import { type CallSite, callRpc } from './rpc'
+import type { CallSite } from './common/sentry'
+import { callRpc } from './rpc'
 import { Served } from './served'
 import { getIcon } from './sharing/shares'
 import {
@@ -210,12 +211,6 @@ const payloadOf = (request: Request, route: Route, raw: Params, bytes: Uint8Arra
 		const fields: Record<string, Wire> =
 			'fields' in schema ? (schema.fields as Record<string, Wire>) : {}
 		const values: Record<string, unknown> = {}
-		// Path and query values arrive as text, so `5` and `true` decode to what the call holds.
-		const strings = { ...Object.fromEntries(new URL(request.url).searchParams), ...raw }
-		for (const [key, value] of Object.entries(strings)) {
-			const field = fields[key]
-			if (field) values[key] = yield* decodeWith(Schema.toCodecStringTree(field))(value, key)
-		}
 		if (route.body === 'raw') values.image = bytes
 		if (route.body === 'json') {
 			const body = yield* Effect.try({
@@ -225,6 +220,13 @@ const payloadOf = (request: Request, route: Route, raw: Params, bytes: Uint8Arra
 			if ('body' in fields) values.body = body
 			else if (body && typeof body === 'object' && !Array.isArray(body)) Object.assign(values, body)
 			else return yield* invalid('Expected a JSON object')
+		}
+		// Only routes without a JSON body take a query. Path params go last, so the URL names what a
+		// call acts on. They arrive as text, so `5` and `true` decode to what the call holds.
+		const query = route.body === 'json' ? {} : Object.fromEntries(new URL(request.url).searchParams)
+		for (const [key, value] of Object.entries({ ...query, ...raw })) {
+			const field = fields[key]
+			if (field) values[key] = yield* decodeWith(Schema.toCodecStringTree(field))(value, key)
 		}
 		if (!Object.keys(fields).length && !Object.keys(values).length) return undefined
 		return yield* decodeWith(schema)(values, 'body')

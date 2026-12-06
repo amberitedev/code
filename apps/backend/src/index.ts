@@ -2,7 +2,7 @@ import { Cause, Effect } from 'effect'
 
 import { internalError, notFound } from './common/failure'
 import { reportError } from './common/sentry'
-import { Origin, WaitUntil, requestServices } from './common/services'
+import { CallerIp, Origin, WaitUntil, requestServices } from './common/services'
 import type { Env } from './common/types'
 import { failureResponse, readBytes, serveRest, tooLarge } from './rest'
 import { MAX_RPC_BODY, serveRpc } from './rpc'
@@ -62,6 +62,7 @@ export default {
 			answer(request, env).pipe(
 				Effect.provideContext(requestServices(env, waitUntil)),
 				Effect.provideService(Origin, new URL(request.url).origin),
+				Effect.provideService(CallerIp, request.headers.get('cf-connecting-ip')),
 			),
 		)
 		if (response.status === 101) return response

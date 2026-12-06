@@ -40,7 +40,7 @@ const PACKAGES = [
 		name: '@amberite/backend',
 		folder: 'apps/backend',
 		test: true,
-		reachedBy: ['apps/backend', 'packages/contracts'],
+		reachedBy: ['apps/backend', 'packages/contracts', 'packages/shared'],
 	},
 	// Its typecheck holds the hand-written schemas to the types generated from Rust.
 	{

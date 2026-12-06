@@ -13,6 +13,12 @@ export class WaitUntil extends Context.Service<WaitUntil, (promise: Promise<unkn
 /** The backend's origin as the caller reached it, for links back to it. */
 export class Origin extends Context.Service<Origin, string>()('Origin') {}
 
+/**
+ * The caller's IP, as Cloudflare set it on the HTTP request. Never read it from a call's headers:
+ * an RPC call adds headers of its own to the request's, so a caller could choose them.
+ */
+export class CallerIp extends Context.Service<CallerIp, string | null>()('CallerIp') {}
+
 type Param = string | number | boolean | null
 
 /**

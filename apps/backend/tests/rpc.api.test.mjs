@@ -80,6 +80,29 @@ test('an Effect client calls the backend over RPC, batched, with each call check
 			'1.0.0',
 		)
 
+		// A call's own headers cannot choose the caller's IP, which rate limits and sessions use.
+		await withClient(fetch, (client) =>
+			client.RefreshSession(undefined, {
+				headers: { authorization: 'Bearer mra_owner', 'cf-connecting-ip': '203.0.113.9' },
+			}),
+		)
+		const ips = await backend.db.prepare("SELECT ip FROM sessions WHERE user_id = 'owner'").all()
+		assert.deepEqual(
+			ips.results.map(({ ip }) => ip),
+			['127.0.0.1'],
+		)
+
+		// A batch past the cap is refused whole, before any call runs.
+		const before = requests
+		const capped = await withClient(fetch, (client) =>
+			Effect.all(
+				Array.from({ length: 11 }, () => Effect.exit(client.ListCores(undefined, as('mra_x')))),
+				{ concurrency: 'unbounded' },
+			),
+		)
+		assert.equal(requests, before + 1)
+		for (const exit of capped) assert.match(String(exit.cause), /at most 10 calls/)
+
 		// A broken call is answered as `internal_error`, not with what broke.
 		await backend.db.prepare('DROP TABLE core_storage').run()
 		const broken = await withClient(fetch, (client) =>
