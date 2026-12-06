@@ -23,7 +23,7 @@ const { Effect, withClient } = await import(
 const as = (token) => ({ headers: { authorization: `Bearer ${token}` } })
 const refusal = (effect) => Effect.map(Effect.flip(effect), ({ _tag, code }) => ({ _tag, code }))
 
-test('an Effect client calls the backend over RPC, batched, with each call checked on its own', async () => {
+test('an Effect client calls the backend over RPC, each call checked on its own', async () => {
 	const backend = await startBackend('rpc')
 	try {
 		await backend.account('owner')
@@ -47,7 +47,7 @@ test('an Effect client calls the backend over RPC, batched, with each call check
 			return backend.fetch(url, init)
 		}
 
-		// One request carries all four, and each answers by its own credential.
+		// Each call answers by its own credential.
 		const [cores, signedOut, state, poll] = await withClient(fetch, (client) =>
 			Effect.all(
 				[
@@ -67,7 +67,7 @@ test('an Effect client calls the backend over RPC, batched, with each call check
 				{ concurrency: 'unbounded' },
 			),
 		)
-		assert.equal(requests, 1)
+		assert.equal(requests, 4)
 		assert.deepEqual(
 			cores.map(({ id, name }) => ({ id, name })),
 			[{ id: 'core', name: 'Core' }],
@@ -92,16 +92,19 @@ test('an Effect client calls the backend over RPC, batched, with each call check
 			['127.0.0.1'],
 		)
 
-		// A batch past the cap is refused whole, before any call runs.
+		// Cloudflare's limits are per request, so a batch is refused whole, before any call runs.
 		const before = requests
-		const capped = await withClient(fetch, (client) =>
-			Effect.all(
-				Array.from({ length: 11 }, () => Effect.exit(client.ListCores(undefined, as('mra_x')))),
-				{ concurrency: 'unbounded' },
-			),
+		const batched = await withClient(
+			fetch,
+			(client) =>
+				Effect.all(
+					[0, 1].map(() => Effect.exit(client.ListCores(undefined, as('mra_owner')))),
+					{ concurrency: 'unbounded' },
+				),
+			{ batch: true },
 		)
 		assert.equal(requests, before + 1)
-		for (const exit of capped) assert.match(String(exit.cause), /at most 10 calls/)
+		for (const exit of batched) assert.match(String(exit.cause), /A request carries one call/)
 
 		// A broken call is answered as `internal_error`, not with what broke.
 		await backend.db.prepare('DROP TABLE core_storage').run()

@@ -9,13 +9,17 @@ const wranglerRequire = createRequire(require.resolve('wrangler'))
 const { Miniflare, convertV4MiniflareOptions } = wranglerRequire('miniflare')
 const { build } = wranglerRequire('esbuild')
 
+// What the Free plan allows one invocation, as `metered.ts` counts it.
+const MAX_D1 = 50
+const MAX_SUBREQUESTS = 50
+
 /**
  * Runs the real Worker in wrangler's local runtime with a fresh, fully migrated D1 and an empty R2.
  * `bindings` adds secrets such as `TICKET_KEY`. `outboundService` answers the Worker's own fetches.
  */
 export async function startBackend(name, bindings = {}, outboundService) {
 	const bundle = await build({
-		entryPoints: [fileURLToPath(new URL('../src/index.ts', import.meta.url))],
+		entryPoints: [fileURLToPath(new URL('metered.ts', import.meta.url))],
 		bundle: true,
 		write: false,
 		format: 'esm',
@@ -84,7 +88,19 @@ export async function startBackend(name, bindings = {}, outboundService) {
 				.run()
 			await session(user)
 		},
-		fetch: (url, init) => runtime.dispatchFetch(url, init),
+		/** Fails a request that asked Cloudflare for more than one invocation may on the Free plan. */
+		async fetch(url, init) {
+			const response = await runtime.dispatchFetch(url, init)
+			const cost = Object.fromEntries(
+				(response.headers.get('x-cost') ?? '').split(' ').map((part) => part.split('=')),
+			)
+			const [d1, r2, objects] = [cost.d1, cost.r2, cost.objects].map(Number)
+			if (d1 > MAX_D1 || d1 + r2 + objects > MAX_SUBREQUESTS)
+				throw new Error(
+					`${init?.method ?? 'GET'} ${url} passed the Free plan's limits: ${response.headers.get('x-cost')}`,
+				)
+			return response
+		},
 		dispose: () => runtime.dispose(),
 	}
 }

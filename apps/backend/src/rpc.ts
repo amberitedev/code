@@ -46,12 +46,9 @@ const callLayer = (site: (tag: string) => CallSite) =>
 export const MAX_RPC_BODY = 6 * 1024 * 1024
 
 /**
- * The most calls one request carries. A Worker request's calls share one budget of CPU and D1
- * queries, which heavy calls can still exhaust, so this bounds how much one failed request loses.
+ * JSON, one call per request. Cloudflare's limits (D1 queries, subrequests, CPU) are per request,
+ * so calls batched into one would share one call's budget and could pass it together.
  */
-const MAX_CALLS = 10
-
-/** JSON, refusing a batch of more than {@link MAX_CALLS} calls. */
 const serialization = Layer.succeed(RpcSerialization.RpcSerialization)({
 	...RpcSerialization.json,
 	makeUnsafe: () => {
@@ -60,8 +57,7 @@ const serialization = Layer.succeed(RpcSerialization.RpcSerialization)({
 			...parser,
 			decode: (data) => {
 				const messages = parser.decode(data)
-				if (messages.length > MAX_CALLS)
-					throw new Error(`A request carries at most ${MAX_CALLS} calls`)
+				if (messages.length > 1) throw new Error('A request carries one call')
 				return messages
 			},
 		}
