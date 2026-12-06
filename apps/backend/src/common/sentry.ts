@@ -1,3 +1,4 @@
+import type { CallSite } from '../rpc'
 import type { Env } from './types'
 
 // The DSN's public key and project, posted to as the browser SDK does. Not a secret.
@@ -13,13 +14,13 @@ const FRAME = /^\s*at (?:async )?(?:(.+?) \()?(.+?):(\d+):(\d+)\)?$/
  */
 export function reportError(
 	error: unknown,
-	request: Request,
+	site: CallSite,
 	env: Env,
-	ctx: ExecutionContext,
+	waitUntil: (promise: Promise<unknown>) => void,
 ): void {
 	if (env.SENTRY_ENABLED !== 'true') return
 	const exception = error instanceof Error ? error : new Error(String(error))
-	const url = new URL(request.url)
+	const url = new URL(site.url)
 	const eventId = crypto.randomUUID().replaceAll('-', '')
 	// Sentry wants the oldest frame first.
 	const frames = (exception.stack ?? '')
@@ -37,7 +38,7 @@ export function reportError(
 		platform: 'javascript',
 		level: 'error',
 		environment: 'production',
-		request: { method: request.method, url: `${url.origin}${url.pathname}` },
+		request: { method: site.method, url: `${url.origin}${url.pathname}` },
 		exception: {
 			values: [
 				{
@@ -52,7 +53,7 @@ export function reportError(
 		.map((part) => JSON.stringify(part))
 		.join('\n')
 		.replace(SECRETS, '[redacted]')
-	ctx.waitUntil(
+	waitUntil(
 		fetch(ENVELOPE_URL, { method: 'POST', body: envelope })
 			.then((response) => response.body?.cancel())
 			.catch(() => undefined),

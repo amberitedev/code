@@ -15,6 +15,8 @@
 	},
 	"dependencies": {
 		"@amberite/contracts": "workspace:*",
+		"@amberite/shared": "workspace:*",
+		"effect": "4.2.0",
 		"zxcvbn": "4.4.2"
 	},
 	"devDependencies": {

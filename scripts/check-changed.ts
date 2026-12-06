@@ -42,6 +42,13 @@ const PACKAGES = [
 		test: true,
 		reachedBy: ['apps/backend', 'packages/contracts'],
 	},
+	// Its typecheck holds the hand-written schemas to the types generated from Rust.
+	{
+		name: '@amberite/contracts',
+		folder: 'packages/contracts',
+		test: false,
+		reachedBy: ['packages/contracts'],
+	},
 	{
 		name: '@modrinth/api-client',
 		folder: 'packages/api-client',

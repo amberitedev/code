@@ -1,22 +1,21 @@
-import type { StoreHost } from '@amberite/contracts/protocol'
+import type { StoreHost } from '@amberite/contracts/schema/protocol'
 import type {
 	ExternalFile,
 	StoredShare,
 	VersionDownload,
 	VersionUpload,
-} from '@amberite/contracts/backend'
+} from '@amberite/contracts/schema/backend'
+import { Effect } from 'effect'
 
 import { isPrivateHost } from '../common/address'
-import { ApiError } from '../common/http'
-import type { Env } from '../common/types'
+import { refuse } from '../common/failure'
+import { Bindings, Db } from '../common/services'
 import { fetchTicket, storeTicket } from '../cores/tickets'
 
 // The pool side of sharing: which Core holds a share, the manifest an owner's App sends, and the
 // tickets that let Apps talk to stores. The backend never
 // carries a file byte: it keeps manifests in R2, one row per version in D1, and signs tickets.
 
-/** The manifest request body; `MAX_VERSION_FILES` entries with keys are about 1 MB. */
-export const MAX_MANIFEST_BODY = 4 * 1024 * 1024
 /** Ready versions a share keeps, files included. */
 export const KEPT_VERSIONS = 5
 /** How long an unconfirmed version blocks the next push: the store ticket's life. */
@@ -25,71 +24,26 @@ export const UNCONFIRMED_TTL_MS = 60 * 60_000
 const REPORT_FRESH_MS = 2 * 86_400_000
 /** The hash of a version with no files: SHA-256 of nothing. */
 export const EMPTY_ROOT = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
-/** Files encrypted with a key derived from their own content, so one copy serves every share. */
-const CONTENT_TYPES = new Set(['mod', 'resourcepack', 'shader', 'datapack'])
-const HASH = /^[0-9a-f]{64}$/
-const SHA1 = /^[0-9a-f]{40}$/
 
 export const manifestKey = (instanceId: string, version: number) =>
 	`manifests/${instanceId}/${version}`
-
-/** One `external_files` entry as the owner's App sends it. `name` is already validated. */
-export function externalFile(
-	entry: Record<string, unknown>,
-	file_name: string,
-	file_type: string,
-): ExternalFile {
-	const count = (field: string) => {
-		const value = entry[field]
-		if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
-			throw new ApiError(400, 'invalid_input', `Invalid ${field} for ${file_name}`)
-		return value
-	}
-	const hash = (field: string, pattern = HASH) => {
-		const value = entry[field]
-		if (typeof value !== 'string' || !pattern.test(value))
-			throw new ApiError(400, 'invalid_input', `Invalid ${field} for ${file_name}`)
-		return value
-	}
-	const size = count('file_size')
-	const object_size = count('object_size')
-	// Every chunk of 1 MiB, and the last one even when empty, carries a 16-byte tag.
-	if (object_size !== size + 16 * Math.max(1, Math.ceil(size / 1_048_576)))
-		throw new ApiError(400, 'invalid_input', `Invalid object_size for ${file_name}`)
-	const object = hash('object')
-	const file: ExternalFile = {
-		file_name,
-		file_type,
-		url: null,
-		file_size: size,
-		sha1: hash('sha1', SHA1),
-		sha256: hash('sha256'),
-		object,
-		object_size,
-	}
-	if (CONTENT_TYPES.has(file_type)) {
-		if (entry.key !== undefined)
-			throw new ApiError(400, 'invalid_input', `${file_name} must not carry a key`)
-	} else file.key = hash('key')
-	return file
-}
 
 const hex = (bytes: ArrayBuffer) =>
 	Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
 
 /** A version's hash: the hash of its distinct object hashes, sorted, as raw bytes. */
-export async function versionHash(objects: Iterable<string>): Promise<string> {
+export const versionHash = (objects: Iterable<string>) => {
 	const sorted = [...new Set(objects)].sort()
 	const bytes = new Uint8Array(sorted.length * 32)
 	sorted.forEach((object, index) => {
 		for (let byte = 0; byte < 32; byte++)
 			bytes[index * 32 + byte] = Number.parseInt(object.slice(byte * 2, byte * 2 + 2), 16)
 	})
-	return hex(await crypto.subtle.digest('SHA-256', bytes))
+	return Effect.promise(() => crypto.subtle.digest('SHA-256', bytes)).pipe(Effect.map(hex))
 }
 
 /** The distinct object bytes of a version. */
-export function versionBytes(files: ExternalFile[]): number {
+export function versionBytes(files: readonly ExternalFile[]): number {
 	const seen = new Map<string, number>()
 	for (const file of files) seen.set(file.object, file.object_size)
 	let total = 0
@@ -106,18 +60,20 @@ type Candidate = StoreHost & { owner_id: string; room: number }
  * not on a private network (neither required in local development), room under their cap, and a
  * storage report within two days.
  */
-async function eligibleCores(env: Env): Promise<Candidate[]> {
+const eligibleCores = Effect.gen(function* () {
+	const env = yield* Bindings
+	const db = yield* Db
 	const local = env.LOCAL_DEV === 'true'
-	const rows = await env.DB.prepare(
+	const rows = yield* db.all<Candidate>(
 		`SELECT c.${HOLDER_COLUMNS.replaceAll(', ', ', c.')}, c.owner_id, s.cap - s.used AS room FROM cores c JOIN core_storage s ON s.core_id = c.id WHERE s.enabled = 1 AND s.cap > s.used AND s.reported > ?1 AND (?2 OR (s.service = 1 AND c.public_address IS NOT NULL)) AND c.cert_fingerprint IS NOT NULL`,
+		new Date(Date.now() - REPORT_FRESH_MS).toISOString(),
+		local ? 1 : 0,
 	)
-		.bind(new Date(Date.now() - REPORT_FRESH_MS).toISOString(), local ? 1 : 0)
-		.all<Candidate>()
-	if (local) return rows.results
-	return rows.results.filter(
+	if (local) return rows
+	return rows.filter(
 		(core) => core.public_address && !isPrivateHost(new URL(core.public_address).hostname),
 	)
-}
+})
 
 /** A share's two copies. Either is null while it has none. */
 export type Placement = { home: string | null; replica: string | null }
@@ -143,50 +99,50 @@ function draw(cores: Candidate[], exclude: string[]): string | null {
  * with no members takes no replica: only its server reads it. Copies on a Core that still qualifies stay put, so a push moves nothing it need not.
  * `home` is null when no Core can take the share.
  */
-export async function place(
-	env: Env,
+export const place = (
 	ownerId: string,
 	current: Placement,
 	{ serverCore, members }: { serverCore: string | null; members: boolean },
-): Promise<Placement> {
-	const own = (
-		await env.DB.prepare(
+) =>
+	Effect.gen(function* () {
+		const db = yield* Db
+		const own = yield* db.all<{ id: string; enabled: number }>(
 			'SELECT c.id, s.enabled FROM cores c JOIN core_storage s ON s.core_id = c.id WHERE c.owner_id = ? AND s.reported > ? AND c.cert_fingerprint IS NOT NULL',
+			ownerId,
+			new Date(Date.now() - REPORT_FRESH_MS).toISOString(),
 		)
-			.bind(ownerId, new Date(Date.now() - REPORT_FRESH_MS).toISOString())
-			.all<{ id: string; enabled: number }>()
-	).results
-	const privateCores = own.filter((core) => !core.enabled).map((core) => core.id)
-	if (privateCores.length) {
-		const home =
-			[serverCore, current.home].find((id) => id && privateCores.includes(id)) ?? privateCores[0]
-		return { home: home ?? null, replica: null }
-	}
-	const server = own.find((core) => core.id === serverCore)?.id ?? null
-	const held = [current.home, current.replica].filter((id): id is string => id !== null)
-	const offering = held.length
-		? new Set(
-				(
-					await env.DB.prepare(
+		const privateCores = own.filter((core) => !core.enabled).map((core) => core.id)
+		if (privateCores.length) {
+			const home =
+				[serverCore, current.home].find((id) => id && privateCores.includes(id)) ?? privateCores[0]
+			return { home: home ?? null, replica: null } satisfies Placement
+		}
+		const server = own.find((core) => core.id === serverCore)?.id ?? null
+		const held = [current.home, current.replica].filter((id): id is string => id !== null)
+		const offering = held.length
+			? new Set(
+					(yield* db.all<{ id: string }>(
 						'SELECT c.id FROM cores c JOIN core_storage s ON s.core_id = c.id WHERE s.enabled = 1 AND c.owner_id != ? AND c.id IN (SELECT value FROM json_each(?))',
-					)
-						.bind(ownerId, JSON.stringify(held))
-						.all<{ id: string }>()
-				).results.map((row) => row.id),
-			)
-		: new Set<string>()
-	const kept = held.filter((id) => offering.has(id))
-	// Read only when a copy needs a new Core, so a push whose copies stay put reads no other Core.
-	let eligible: Promise<Candidate[]> | undefined
-	const candidates = async (mine: boolean) =>
-		(await (eligible ??= eligibleCores(env))).filter((core) => (core.owner_id === ownerId) === mine)
-	// With no one else's Core to take it, the owner's own Core that offers storage does, as the
-	// pool's first Core must for its owner; a later push moves it once another Core can.
-	const home =
-		server ?? kept[0] ?? draw(await candidates(false), []) ?? draw(await candidates(true), [])
-	if (!home || !members) return { home, replica: null }
-	return { home, replica: kept.find((id) => id !== home) ?? draw(await candidates(false), [home]) }
-}
+						ownerId,
+						JSON.stringify(held),
+					)).map((row) => row.id),
+				)
+			: new Set<string>()
+		const kept = held.filter((id) => offering.has(id))
+		// Read only when a copy needs a new Core, so a push whose copies stay put reads no other Core.
+		const eligible = yield* Effect.cached(eligibleCores)
+		const candidates = (mine: boolean) =>
+			Effect.map(eligible, (cores) => cores.filter((core) => (core.owner_id === ownerId) === mine))
+		// With no one else's Core to take it, the owner's own Core that offers storage does, as the
+		// pool's first Core must for its owner; a later push moves it once another Core can.
+		const home =
+			server ?? kept[0] ?? draw(yield* candidates(false), []) ?? draw(yield* candidates(true), [])
+		if (!home || !members) return { home, replica: null } satisfies Placement
+		return {
+			home,
+			replica: kept.find((id) => id !== home) ?? draw(yield* candidates(false), [home]),
+		} satisfies Placement
+	})
 
 /** A Core as `cores` holds it: one that does not serve HTTPS yet has no fingerprint. */
 type HolderRow = Omit<StoreHost, 'cert_fingerprint'> & { cert_fingerprint: string | null }
@@ -201,74 +157,61 @@ function reachable(ids: string[], rows: HolderRow[]): StoreHost[] {
 }
 
 /** The Cores with these ids, in the given order, as the App reaches them. */
-export async function holders(env: Env, ids: (string | null)[]): Promise<StoreHost[]> {
-	const wanted = ids.filter((id): id is string => id !== null)
-	if (!wanted.length) return []
-	const rows = await env.DB.prepare(
-		`SELECT ${HOLDER_COLUMNS} FROM cores WHERE id IN (SELECT value FROM json_each(?))`,
-	)
-		.bind(JSON.stringify(wanted))
-		.all<HolderRow>()
-	return reachable(wanted, rows.results)
-}
+export const holders = (ids: (string | null)[]) =>
+	Effect.gen(function* () {
+		const wanted = ids.filter((id): id is string => id !== null)
+		if (!wanted.length) return []
+		const db = yield* Db
+		const rows = yield* db.all<HolderRow>(
+			`SELECT ${HOLDER_COLUMNS} FROM cores WHERE id IN (SELECT value FROM json_each(?))`,
+			JSON.stringify(wanted),
+		)
+		return reachable(wanted, rows)
+	})
 
 /** The Cores that confirmed holding `root` among `ids`. */
-export async function confirmedHolders(
-	env: Env,
-	ids: (string | null)[],
-	root: string,
-): Promise<StoreHost[]> {
-	const wanted = ids.filter((id): id is string => id !== null)
-	if (!wanted.length) return []
-	const rows = await env.DB.prepare(
-		`SELECT ${HOLDER_COLUMNS.replaceAll(', ', ', c.').replace('id', 'c.id')} FROM cores c JOIN core_holdings h ON h.core_id = c.id WHERE h.version_hash = ? AND c.id IN (SELECT value FROM json_each(?))`,
-	)
-		.bind(root, JSON.stringify(wanted))
-		.all<HolderRow>()
-	return reachable(wanted, rows.results)
-}
+export const confirmedHolders = (ids: (string | null)[], root: string) =>
+	Effect.gen(function* () {
+		const wanted = ids.filter((id): id is string => id !== null)
+		if (!wanted.length) return []
+		const db = yield* Db
+		const rows = yield* db.all<HolderRow>(
+			`SELECT ${HOLDER_COLUMNS.replaceAll(', ', ', c.').replace('id', 'c.id')} FROM cores c JOIN core_holdings h ON h.core_id = c.id WHERE h.version_hash = ? AND c.id IN (SELECT value FROM json_each(?))`,
+			root,
+			JSON.stringify(wanted),
+		)
+		return reachable(wanted, rows)
+	})
 
 /** What a member needs to fetch a ready version: who holds it and a fetch ticket for it. */
-export async function versionDownload(
-	env: Env,
-	holderList: StoreHost[],
-	root: string,
-): Promise<VersionDownload> {
-	return {
-		holders: holderList,
-		ticket: await fetchTicket(
-			env,
+export const versionDownload = (holderList: StoreHost[], root: string) =>
+	Effect.map(
+		fetchTicket(
 			holderList.map((core) => core.id),
 			root,
 		),
-	}
-}
+		(ticket): VersionDownload => ({ holders: holderList, ticket }),
+	)
 
 /** What the owner needs to upload a version: the home Core and a store ticket for it. */
-export async function versionUpload(
-	env: Env,
-	homeId: string,
-	root: string,
-	bytes: number,
-): Promise<VersionUpload> {
-	const [core] = await holders(env, [homeId])
-	if (!core) throw new ApiError(503, 'no_storage', 'The Core holding this share is gone')
-	const { ticket, expires } = await storeTicket(env, core.id, root, bytes)
-	return { core, ticket, expires }
-}
+export const versionUpload = (homeId: string, root: string, bytes: number) =>
+	Effect.gen(function* () {
+		const [core] = yield* holders([homeId])
+		if (!core) return yield* refuse('no_storage', 'The Core holding this share is gone')
+		const { ticket, expires } = yield* storeTicket(core.id, root, bytes)
+		return { core, ticket, expires } satisfies VersionUpload
+	})
 
 /** The object names of a stored version, read from its manifest. */
-export async function versionObjects(
-	env: Env,
-	instanceId: string,
-	version: number,
-): Promise<Map<string, number>> {
-	const stored = await env.FILES.get(manifestKey(instanceId, version))
-	const files = stored
-		? ((await stored.json()) as { external_files: ExternalFile[] }).external_files
-		: []
-	return new Map(files.map((file) => [file.object, file.object_size]))
-}
+export const versionObjects = (instanceId: string, version: number) =>
+	Effect.gen(function* () {
+		const env = yield* Bindings
+		const files = yield* Effect.promise(async () => {
+			const stored = await env.FILES.get(manifestKey(instanceId, version))
+			return stored ? (await stored.json<{ external_files: ExternalFile[] }>()).external_files : []
+		})
+		return new Map(files.map((file) => [file.object, file.object_size]))
+	})
 
 /** The bytes of `objects` that `before` did not have. */
 export function addedBytes(objects: Map<string, number>, before: Map<string, number>): number {
@@ -296,58 +239,71 @@ export function shareUsage(versions: CountedVersion[]): number {
  * within its store ticket's life, so pushes to several shares at once cannot each see the others
  * as empty.
  */
-export async function ownerShares(env: Env, ownerId: string): Promise<StoredShare[]> {
-	const [rows, own] = await Promise.all([
-		env.DB.prepare(
-			`SELECT i.id, i.name, i.home, i.replica, v.version, v.bytes, v.added, v.ready, v.created
-			FROM shared_instances i LEFT JOIN shared_instance_versions v ON v.instance_id = i.id AND (v.ready = 1 OR v.created > ?2)
-			WHERE i.owner_id = ?1 ORDER BY i.created, i.id, v.version`,
+export const ownerShares = (ownerId: string) =>
+	Effect.gen(function* () {
+		const db = yield* Db
+		const [rows, own] = yield* Effect.all(
+			[
+				db.all<{
+					id: string
+					name: string
+					home: string | null
+					replica: string | null
+					version: number | null
+					bytes: number
+					added: number | null
+					ready: number
+					created: string
+				}>(
+					`SELECT i.id, i.name, i.home, i.replica, v.version, v.bytes, v.added, v.ready, v.created
+				FROM shared_instances i LEFT JOIN shared_instance_versions v ON v.instance_id = i.id AND (v.ready = 1 OR v.created > ?2)
+				WHERE i.owner_id = ?1 ORDER BY i.created, i.id, v.version`,
+					ownerId,
+					new Date(Date.now() - UNCONFIRMED_TTL_MS).toISOString(),
+				),
+				db.all<{ id: string }>('SELECT id FROM cores WHERE owner_id = ?', ownerId),
+			],
+			{ concurrency: 'unbounded' },
 		)
-			.bind(ownerId, new Date(Date.now() - UNCONFIRMED_TTL_MS).toISOString())
-			.all<{
-				id: string
-				name: string
-				home: string | null
-				replica: string | null
-				version: number | null
-				bytes: number
-				added: number | null
-				ready: number
-				created: string
-			}>(),
-		env.DB.prepare('SELECT id FROM cores WHERE owner_id = ?').bind(ownerId).all<{ id: string }>(),
-	])
-	const ownIds = new Set(own.results.map((core) => core.id))
-	const shares = new Map<string, StoredShare & { kept: CountedVersion[] }>()
-	for (const row of rows.results) {
-		let share = shares.get(row.id)
-		if (!share) {
-			share = {
-				id: row.id,
-				name: row.name,
-				counted: [row.home, row.replica].some((id) => id !== null && !ownIds.has(id)),
-				used: 0,
-				size: 0,
-				cores: [row.home, row.replica].filter((id): id is string => id !== null && ownIds.has(id)),
-				versions: [],
-				kept: [],
+		const ownIds = new Set(own.map((core) => core.id))
+		const shares = new Map<
+			string,
+			StoredShare & { versions: StoredShare['versions'][number][]; kept: CountedVersion[] }
+		>()
+		for (const row of rows) {
+			let share = shares.get(row.id)
+			if (!share) {
+				share = {
+					id: row.id,
+					name: row.name,
+					counted: [row.home, row.replica].some((id) => id !== null && !ownIds.has(id)),
+					used: 0,
+					size: 0,
+					cores: [row.home, row.replica].filter(
+						(id): id is string => id !== null && ownIds.has(id),
+					),
+					versions: [],
+					kept: [],
+				}
+				shares.set(row.id, share)
 			}
-			shares.set(row.id, share)
+			if (row.version === null) continue
+			share.kept.push({ bytes: row.bytes, added: row.added })
+			share.versions.unshift({
+				version: row.version,
+				created: row.created,
+				bytes: row.bytes,
+				ready: row.ready === 1,
+				current: false,
+			})
 		}
-		if (row.version === null) continue
-		share.kept.push({ bytes: row.bytes, added: row.added })
-		share.versions.unshift({
-			version: row.version,
-			created: row.created,
-			bytes: row.bytes,
-			ready: row.ready === 1,
-			current: false,
+		return [...shares.values()].map(({ kept, ...share }): StoredShare => {
+			const current = share.versions.findIndex((version) => version.ready)
+			const versions = share.versions.map((version, index) => ({
+				...version,
+				current: index === current,
+			}))
+			const size = shareUsage(kept)
+			return { ...share, versions, size, used: share.counted ? size : 0 }
 		})
-	}
-	return [...shares.values()].map(({ kept, ...share }) => {
-		const current = share.versions.find((version) => version.ready)
-		if (current) current.current = true
-		const size = shareUsage(kept)
-		return { ...share, size, used: share.counted ? size : 0 }
 	})
-}

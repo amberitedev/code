@@ -112,6 +112,7 @@ jobs:
     env:
       TYPECHECK_CACHE: |
         apps/backend/node_modules/.cache/typecheck.tsbuildinfo
+        packages/contracts/node_modules/.cache/typecheck.tsbuildinfo
         packages/fixtures/node_modules/.cache/typecheck.tsbuildinfo
         packages/api-client/node_modules/.cache/typecheck.tsbuildinfo
         packages/ui/node_modules/.cache/typecheck.tsbuildinfo
@@ -171,7 +172,7 @@ jobs:
             name=$1; shift
             if "$@" > "$RUNNER_TEMP/$name.log" 2>&1; then echo 0; else echo $?; fi > "$RUNNER_TEMP/$name.status"
           }
-          lane typecheck sh -c "pnpm --filter @amberite/backend --filter @amberite/fixtures --filter @modrinth/api-client --filter @modrinth/ui --filter @modrinth/app-frontend typecheck && pnpm --filter @amberite/backend test" &
+          lane typecheck sh -c "pnpm --filter @amberite/backend --filter @amberite/contracts --filter @amberite/fixtures --filter @modrinth/api-client --filter @modrinth/ui --filter @modrinth/app-frontend typecheck && pnpm --filter @amberite/backend test" &
           lane unit pnpm test:unit &
           wait
           tail --pid="$(cat "$RUNNER_TEMP/text.pid")" -f /dev/null

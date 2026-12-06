@@ -1,0 +1,16 @@
+{
+	"name": "@amberite/shared",
+	"version": "0.0.0",
+	"private": true,
+	"license": "AGPL-3.0-only",
+	"type": "module",
+	"exports": {
+		"./*": "./src/*.ts"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+	},
+	"devDependencies": {
+		"typescript": "^7.0.2"
+	}
+}

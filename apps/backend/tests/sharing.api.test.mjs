@@ -18,6 +18,7 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const manifest = {
 	modrinth_ids: ['AABBCCDD'],
 	modpack_id: null,
+	removed_files: [],
 	game_version: '1.21.1',
 	loader: 'fabric',
 	loader_version: '0.16.9',
@@ -1018,6 +1019,7 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 			asCore(`/${serverShare.id}/versions`, 'POST', {
 				...manifest,
 				external_files: [],
+				version_hash: EMPTY_ROOT,
 				removed_files,
 				...body,
 			})

@@ -11,6 +11,17 @@
 		"./backend": "./ts/backend.ts",
 		"./core": "./ts/core.ts",
 		"./engine": "./ts/engine.ts",
-		"./protocol": "./ts/protocol.ts"
+		"./protocol": "./ts/protocol.ts",
+		"./schema/*": "./schema/*.ts"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+	},
+	"dependencies": {
+		"effect": "4.2.0"
+	},
+	"devDependencies": {
+		"@types/node": "^24",
+		"typescript": "^7.0.2"
 	}
 }
