@@ -29,6 +29,8 @@
 				"parity/fake/seed.ts",
 				"parity/fake/runtime.ts",
 				"parity/flow.ts",
+				// The root vite.config.ts runs its tests.
+				"src/**/*.test.ts",
 			],
 		},
 		"apps/backend": {

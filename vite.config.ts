@@ -31,6 +31,7 @@ export default defineConfig({
 					include: [
 						'scripts/**/*.test.ts',
 						'apps/app-frontend/src/**/*.test.ts',
+						'apps/app-ui/src/**/*.test.ts',
 						'packages/api-client/src/**/*.test.ts',
 						'packages/client-runtime/src/**/*.test.ts',
 						'packages/effect-ui/src/**/*.test.ts',

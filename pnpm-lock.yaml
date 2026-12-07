@@ -410,6 +410,9 @@ importers:
       '@modrinth/assets':
         specifier: workspace:*
         version: link:../../packages/assets
+      '@sfirew/minecraft-motd-parser':
+        specifier: ^1.1.6
+        version: 1.1.6
       '@tauri-apps/api':
         specifier: ~2.11.1
         version: 2.11.1
