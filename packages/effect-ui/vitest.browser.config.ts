@@ -2,6 +2,7 @@
 // transition timing, and `*.twin.test.ts` files that render a port next to its Vue original
 // (`src/testing/twin.ts`). See docs/internals/testing.md.
 import * as NodeFs from 'node:fs'
+import * as NodeModule from 'node:module'
 import * as NodePath from 'node:path'
 
 import vue from '@vitejs/plugin-vue'
@@ -9,11 +10,20 @@ import autoprefixer from 'autoprefixer'
 import tailwindcss from 'tailwindcss'
 import { playwright } from 'vite-plus/test/browser-playwright'
 import { defineProject } from 'vite-plus/test/config'
+import { registerTS } from 'vue/compiler-sfc'
 import svgLoader from 'vite-svg-loader'
 
 import { svgViews } from './src/icons/vite.ts'
 
 const oldApp = NodePath.resolve(import.meta.dirname, '../../apps/app-frontend')
+
+// Vue's SFC compiler resolves prop types with TypeScript 5's API, which this package's TypeScript 7
+// lacks. Hand it the repo root's TypeScript 5, as the old App's build does.
+registerTS(() =>
+	NodeModule.createRequire(NodePath.resolve(import.meta.dirname, '../../package.json'))(
+		'typescript',
+	),
+)
 
 export default defineProject({
 	plugins: [
