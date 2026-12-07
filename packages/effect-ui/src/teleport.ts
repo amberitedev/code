@@ -77,3 +77,22 @@ const forward = (anchor: Element, target: Element) => {
 		end.remove()
 	}
 }
+
+/**
+ * Moves `element` itself into `to` (between two empty text nodes, as Vue 3.5 marks a Teleport's
+ * range) and calls `keep(target)` so a wrapping `Transition` still runs its leave before removal.
+ * Used when a component has no `<span hidden>` anchor in the original DOM (e.g. `FloatingMenu`).
+ */
+export const teleportNode = (element: Element, to: string): (() => void) => {
+	const doc = element.ownerDocument
+	const target = doc.querySelector(to)
+	if (target === null) return () => {}
+	const start = target.appendChild(doc.createTextNode(''))
+	const end = target.appendChild(doc.createTextNode(''))
+	keep(target)
+	target.insertBefore(element, end)
+	return () => {
+		start.remove()
+		end.remove()
+	}
+}

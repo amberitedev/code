@@ -176,7 +176,7 @@ export const TooltipDirective = Html.component({
 		LeftPanel: ($) => $.run(LeavePanel.make({})),
 	},
 	view: (h, model) => {
-		const { reference, text, placement, theme, panelClass, interactive } = h.reads.tooltip
+		const { reference, text, placement, theme, panelClass, interactive, owner } = h.reads.tooltip
 		const side = SIDES[sideOf(model.placement)]
 		return h.span
 			.attr('hidden', '')
@@ -187,6 +187,7 @@ export const TooltipDirective = Html.component({
 					view: (transition) =>
 						transition.el(
 							reference !== null &&
+								owner === null &&
 								!!text &&
 								h.div
 									.key(String(model.jumpKey))

@@ -1,0 +1,74 @@
+import type { View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { TooltipMount } from '../../../directives/tooltip.ts'
+import { AutoLink } from '../AutoLink.ts'
+import type { PageHeaderIconProps, PageHeaderInteractiveProps } from './types.ts'
+
+const badgeBaseClass =
+	'inline-flex items-center gap-1 rounded-full border border-solid border-surface-5 bg-button-bg px-2 py-1 text-sm font-semibold leading-none text-secondary text-nowrap'
+const defaultIconClass = 'block size-4 shrink-0 text-current'
+
+/** A pill badge placed next to a `PageHeader` title, rendered as a link, button, or static div. */
+export const PageHeaderBadgeItem = <M, R = never>(
+	h: Html.H<M>,
+	{
+		icon,
+		iconProps,
+		iconClass,
+		tooltip,
+		ariaLabel,
+		to,
+		action,
+		disabled = false,
+		children,
+	}: PageHeaderIconProps &
+		PageHeaderInteractiveProps<M> & {
+			readonly children?: View.Children<M, R>
+		},
+) => {
+	const interactive = Boolean(to) || action !== undefined
+	const badgeClassString = [
+		badgeBaseClass,
+		interactive ? 'm-0 cursor-pointer hover:underline' : '',
+		disabled ? 'cursor-not-allowed opacity-60' : '',
+	]
+		.filter(Boolean)
+		.join(' ')
+	const renderedIcon =
+		icon &&
+		icon(h)
+			.class(iconClass ?? defaultIconClass)
+			.attr('aria-hidden', 'true')
+			.attrs(iconProps ?? {})
+
+	if (to && !disabled) {
+		return AutoLink(h, { to, linkClass: badgeClassString })
+			.attr('aria-label', ariaLabel)
+			.onMount(TooltipMount({ text: tooltip }))
+			.children(renderedIcon, children)
+	}
+	if (action !== undefined || disabled) {
+		const button = h.button
+			.attr('type', 'button')
+			.disabled(disabled)
+			.attr('aria-label', ariaLabel)
+			.class(
+				badgeBaseClass,
+				interactive && 'm-0 cursor-pointer hover:underline',
+				disabled && 'cursor-not-allowed opacity-60',
+			)
+			.onMount(TooltipMount({ text: tooltip }))
+			.children(renderedIcon, children)
+		return action !== undefined ? button.on('click', action) : button
+	}
+	return h.div
+		.attr('aria-label', ariaLabel)
+		.class(
+			badgeBaseClass,
+			interactive && 'm-0 cursor-pointer hover:underline',
+			disabled && 'cursor-not-allowed opacity-60',
+		)
+		.onMount(TooltipMount({ text: tooltip }))
+		.children(renderedIcon, children)
+}

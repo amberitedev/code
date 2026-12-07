@@ -13,11 +13,13 @@ export type TooltipProps =
 	| undefined
 
 /** What an element with a tooltip shows, kept per element while its tooltip is bound. */
-// PORT: components/floating/Tooltip.vue's `popper` slot, a `render` here that draws content
-// instead of text.
 export interface TooltipSource {
 	placement: TooltipPlacement
 	getText: () => string | null
+	/** True when a `Tooltip` component supplies a `popper` slot drawn under its own owner id. */
+	hasContent?: boolean | undefined
+	/** Owner id for a `Tooltip` drawing its own teleported `popper` slot; omitted for `TooltipDirective`. */
+	owner?: string | undefined
 	delay?: number | undefined
 	theme?: string | undefined
 	pinned?: boolean | undefined
@@ -25,7 +27,7 @@ export interface TooltipSource {
 	interactive?: boolean | undefined
 }
 
-/** The one tooltip the App shows, which `TooltipDirective` draws. */
+/** The one tooltip the App shows, drawn by `TooltipDirective` when `owner` is null or by the owning `Tooltip`. */
 export interface TooltipState {
 	readonly reference: HTMLElement | null
 	readonly text: string | null
@@ -33,6 +35,7 @@ export interface TooltipState {
 	readonly theme: string
 	readonly panelClass: string | undefined
 	readonly interactive: boolean
+	readonly owner: string | null
 }
 
 const SHOW_DELAY = 300
@@ -45,6 +48,7 @@ const CLOSED: TooltipState = {
 	theme: 'tooltip',
 	panelClass: undefined,
 	interactive: false,
+	owner: null,
 }
 
 // One tooltip per page, as the old module's `activeTooltip` ref. Its readers follow it through
@@ -92,14 +96,16 @@ function clear() {
 }
 
 function hasTooltipContent(el: HTMLElement) {
-	return !!sources.get(el)?.getText()
+	const source = sources.get(el)
+	return !!(source?.getText() || source?.hasContent)
 }
 
 function open(el: HTMLElement) {
 	const source = sources.get(el)
 	pending = undefined
 	const text = source?.getText() ?? null
-	if (!text) {
+	const hasContent = !!source?.hasContent
+	if (!text && !hasContent) {
 		if (active.reference === el) {
 			clear()
 		}
@@ -115,6 +121,7 @@ function open(el: HTMLElement) {
 		theme: source?.theme ?? 'tooltip',
 		panelClass: source?.panelClass,
 		interactive: !!source?.interactive,
+		owner: hasContent ? (source?.owner ?? null) : null,
 	})
 	lastOpen = Date.now()
 }

@@ -33,7 +33,9 @@ export interface TwinOptions {
 		readonly setup?: (app: App) => unknown
 	}
 	/** Messages are plain strings, which the twin ignores: `.on('click', 'clicked')`. */
-	readonly effect: (h: Html.H<string>) => View.Content<string, Scope.Scope>
+	readonly effect: (
+		h: Html.H<string>,
+	) => View.Content<string, AtomRegistry.AtomRegistry | Scope.Scope>
 	readonly steps?: ReadonlyArray<TwinStep>
 	/** Each side's width in pixels. */
 	readonly width?: number
@@ -41,7 +43,9 @@ export interface TwinOptions {
 
 /** For a port that needs services: `layer` gives them, such as fakes of its Commands. */
 export interface TwinOptionsWith<R> extends Omit<TwinOptions, 'effect'> {
-	readonly effect: (h: Html.H<string>) => View.Content<string, R | Scope.Scope>
+	readonly effect: (
+		h: Html.H<string>,
+	) => View.Content<string, R | AtomRegistry.AtomRegistry | Scope.Scope>
 	readonly layer: Layer.Layer<R>
 }
 
