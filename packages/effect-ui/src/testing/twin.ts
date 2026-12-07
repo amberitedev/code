@@ -209,8 +209,11 @@ const useStyles = (side: Side | 'both') => {
 }
 
 /** Reads a side as it rests: transitions and animations jump to their end. */
-const capture = (side: Side, root: HTMLElement) => {
+const capture = async (side: Side, root: HTMLElement) => {
 	useStyles(side)
+	// Switching stylesheets can expose a different @font-face; let it load before measuring boxes.
+	root.getBoundingClientRect()
+	await document.fonts.ready
 	for (const animation of root.getAnimations({ subtree: true })) {
 		try {
 			animation.finish()
@@ -374,7 +377,7 @@ export async function twin<R>({
 	const fiber = await mountEffect(roots.effect, effect, layer ?? (Layer.empty as Layer.Layer<R>))
 	try {
 		await rendered()
-		check('once mounted', capture('vue', roots.vue), capture('effect', roots.effect))
+		check('once mounted', await capture('vue', roots.vue), await capture('effect', roots.effect))
 		for (const [index, step] of steps.entries()) {
 			const name = `after step ${index + 1} ${JSON.stringify(step)}`
 			// Each side is read right after its own step: the other side's moves the pointer away.

@@ -10,6 +10,7 @@ import {
 	tooltipLeave,
 	unbindTooltipSource,
 } from '../providers/tooltip.ts'
+import { truncatedTooltip } from '../utils/truncate.ts'
 
 const TooltipArgs = {
 	/** Nothing (null, undefined or '') shows no tooltip. */
@@ -17,6 +18,8 @@ const TooltipArgs = {
 	delay: Schema.optional(Schema.Number),
 	class: Schema.optional(Schema.String),
 	placement: Schema.optional(TooltipSide),
+	/** When true, only binds the tooltip if the element's text is visually truncated. */
+	truncated: Schema.optional(Schema.Boolean),
 }
 type TooltipArgs = Schema.Struct.Type<typeof TooltipArgs>
 
@@ -40,8 +43,15 @@ export const TooltipMount = Mount.make(
 		Effect.gen(function* () {
 			let addedTabIndex = false
 			let addedAriaLabel = false
-			const sync = ({ text, delay, class: panelClass, placement = 'top' }: TooltipArgs) => {
-				if (!text) {
+			const sync = ({
+				text,
+				delay,
+				class: panelClass,
+				placement = 'top',
+				truncated = false,
+			}: TooltipArgs) => {
+				const resolvedText = text && truncated ? truncatedTooltip(el, text) : text
+				if (!resolvedText) {
 					release()
 					unbindTooltipSource(el)
 					return
@@ -56,18 +66,18 @@ export const TooltipMount = Mount.make(
 					addedTabIndex = true
 				}
 				if (addedAriaLabel) {
-					el.setAttribute('aria-label', text)
+					el.setAttribute('aria-label', resolvedText)
 				} else if (
 					!el.hasAttribute('aria-label') &&
 					!el.hasAttribute('aria-labelledby') &&
 					!el.querySelector('[aria-label], [aria-labelledby]')
 				) {
-					el.setAttribute('aria-label', text)
+					el.setAttribute('aria-label', resolvedText)
 					addedAriaLabel = true
 				}
 				bindTooltipSource(el, {
 					placement,
-					getText: () => text,
+					getText: () => (truncated ? (truncatedTooltip(el, text ?? '') ?? null) : resolvedText),
 					delay: delay !== undefined && Number.isFinite(delay) ? Math.max(0, delay) : undefined,
 					panelClass,
 				})
