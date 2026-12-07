@@ -102,6 +102,31 @@ Page states use `area: 'page'`. They compare only the page area, so a page can b
 - Every read (GET) the new UI sends must also be sent by the old UI, and no more often. Writes and storage must match exactly, except what only the old shell writes, listed in `SHELL_ONLY` in `parity/compare.ts`. That list goes when the shell lands.
 - Errors, history and other effects are checked across the whole page.
 
+## Twin tests for base components
+
+Parity judges whole pages, so a `packages/ui` component ported into `packages/effect-ui` is checked by a twin test before any page uses it. `twin` (`packages/effect-ui/src/testing/twin.ts`) mounts the Vue original and the port side by side in Chromium, with the App's global CSS and English i18n, and fails unless they match in tags, attributes (scope ids included), class sets, text, boxes and every computed style. It checks once mounted and again after each step.
+
+Put `<Name>.twin.test.ts` next to the port:
+
+```ts
+import OldButton from '@modrinth/ui/src/components/base/buttons/Button.vue'
+
+test('a colored Button matches the original', () =>
+	twin({
+		vue: { component: OldButton, props: { type: 'colored' }, slots: { default: 'Save' } },
+		effect: (h) => Button(h, { type: 'colored' }).children('Save'),
+		steps: [{ hover: 'button' }, { click: 'button' }],
+	}))
+```
+
+- Run it with `vp test run --project effect-ui-browser <files>`.
+- A failure lists each differing node by path, such as `/div[1]/span[2] <span class="text-2xl ...">`, then one line per difference. Fix the first one: the rest often follow from it.
+- Steps are `hover`, `unhover`, `click` and `type` (with `text`). Each one takes a selector, which runs inside each side.
+- A slot is a string, or a function that returns Vue nodes (`() => h(OldButton, ...)`). `vue.setup` installs anything else the original injects.
+- The Vue file is compiled with the scope id the old build gave it, so the port must copy `data-v-*` exactly. Each side is read with only its own component CSS on, so the original's styles can't hide a rule the port forgot.
+- Transitions and animations are read at their end. `transition.browser.test.ts` checks timing.
+- Not covered: content teleported out of the root (modals, menus), keyboard focus (`:focus-visible`), async work beyond two frames, Vue prop types (the `.vue` import is untyped), and locales other than English.
+
 ## Memory etiquette
 
 The machine is shared with other agents.

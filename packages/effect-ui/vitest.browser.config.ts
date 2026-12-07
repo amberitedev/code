@@ -1,16 +1,75 @@
-// effect-ui's browser tests: `*.browser.test.ts` files that need a real Chromium, such as
-// transition timing. See docs/internals/testing.md.
+// effect-ui's browser tests, in a real Chromium: `*.browser.test.ts` files that need one, such as
+// transition timing, and `*.twin.test.ts` files that render a port next to its Vue original
+// (`src/testing/twin.ts`). See docs/internals/testing.md.
+import * as NodeFs from 'node:fs'
+import * as NodePath from 'node:path'
+
+import vue from '@vitejs/plugin-vue'
+import autoprefixer from 'autoprefixer'
+import tailwindcss from 'tailwindcss'
 import { playwright } from 'vite-plus/test/browser-playwright'
 import { defineProject } from 'vite-plus/test/config'
+import svgLoader from 'vite-svg-loader'
+
+import { svgViews } from './src/icons/vite.ts'
+
+const oldApp = NodePath.resolve(import.meta.dirname, '../../apps/app-frontend')
 
 export default defineProject({
+	plugins: [
+		svgViews(),
+		vue({
+			// For the types `defineProps` imports. Vue's default reads them through TypeScript's
+			// `ts.sys`, which this package's TypeScript 7 does not have.
+			script: {
+				fs: {
+					fileExists: NodeFs.existsSync,
+					readFile: (file) => NodeFs.readFileSync(file, 'utf8'),
+					realpath: NodeFs.realpathSync,
+				},
+			},
+			features: {
+				// The scope id the old App's production build gave each SFC, which ports copy.
+				componentIdGenerator: (path, source, _production, hash) =>
+					hash(
+						NodePath.relative(oldApp, NodePath.resolve(import.meta.dirname, path)).replaceAll(
+							'\\',
+							'/',
+						) + source,
+					),
+			},
+		}),
+		// The old App's SVG loader and SVGO setup (apps/app-frontend/vite.config.ts).
+		svgLoader({
+			svgoConfig: {
+				plugins: [
+					{
+						name: 'preset-default',
+						params: { overrides: { removeViewBox: false, cleanupIds: { minify: false } } },
+					},
+				],
+			},
+		}),
+	],
+	css: {
+		postcss: {
+			plugins: [
+				tailwindcss({
+					config: NodePath.join(import.meta.dirname, 'src/testing/tailwind.config.ts'),
+				}),
+				autoprefixer(),
+			],
+		},
+	},
 	test: {
 		name: 'effect-ui-browser',
-		include: ['src/**/*.browser.test.ts'],
+		include: ['src/**/*.browser.test.ts', 'src/**/*.twin.test.ts'],
 		browser: {
 			enabled: true,
 			headless: true,
 			provider: playwright(),
+			// The App's default window, so breakpoints match it.
+			viewport: { width: 1280, height: 800 },
 			instances: [{ browser: 'chromium' }],
 			screenshotFailures: false,
 		},

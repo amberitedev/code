@@ -39,6 +39,7 @@ export default defineConfig({
 					],
 					exclude: [
 						'**/*.browser.test.ts',
+						'**/*.twin.test.ts',
 						'**/.data/**',
 						'**/.repos/**',
 						'**/dist/**',
