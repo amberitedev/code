@@ -1,0 +1,26 @@
+/* Scoped CSS of Chips.vue, with the scope id (`data-v-9ffd87b0`) its build gave it. */
+
+.chips[data-v-9ffd87b0] {
+	grid-gap: 0.5rem;
+	flex-wrap: wrap;
+	display: flex;
+}
+.chips .btn[data-v-9ffd87b0] {
+	border: 1px solid #0000;
+	border-radius: 9999px;
+}
+.chips .btn.capitalize[data-v-9ffd87b0] {
+	text-transform: capitalize;
+}
+.chips .btn svg[data-v-9ffd87b0] {
+	width: 1em;
+	height: 1em;
+}
+.chips .btn[data-v-9ffd87b0]:focus-visible {
+	outline: 0.25rem solid var(--color-focus-ring);
+}
+.chips .selected[data-v-9ffd87b0] {
+	color: var(--color-button-text-selected);
+	background-color: var(--color-button-bg-selected);
+	font-weight: 600;
+}

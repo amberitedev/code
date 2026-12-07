@@ -1,6 +1,6 @@
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import OldInput from '@modrinth/ui/src/components/base/inputs/Input.vue'
-import { SearchIcon as OldSearchIcon } from '@modrinth/assets'
+import OldSearchIcon from '@modrinth/assets/icons/search.svg?component'
 import { test } from 'vite-plus/test'
 import { h as vh } from 'vue'
 
