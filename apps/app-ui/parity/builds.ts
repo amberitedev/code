@@ -47,7 +47,7 @@ export function harnessVersion(): string {
 	const hash = NodeCrypto.createHash('sha256')
 	for (const dir of [here, NodePath.join(here, 'fake')]) {
 		for (const name of NodeFS.readdirSync(dir).sort()) {
-			if (!name.endsWith('.ts') || name === 'run.ts' || name === 'states.ts') continue
+			if (!name.endsWith('.ts') || name === 'run.ts') continue
 			hash.update(name).update(NodeFS.readFileSync(NodePath.join(dir, name)))
 		}
 	}

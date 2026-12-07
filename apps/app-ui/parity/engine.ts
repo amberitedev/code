@@ -111,12 +111,12 @@ export async function runStates(
 		const results = await Promise.all(
 			request.states.map(async (state) => {
 				const [a, b] = await oldRuns(run, state)
+				const wire = a.captures.flatMap((capture) => capture.wire)
+				const plants = perturbations(state.area ?? 'window')
+				const fits = (planted: Perturbation) => !planted.needs || planted.needs(wire)
 				const seconds =
 					request.mode === 'sensitivity'
-						? perturbations(state.area ?? 'window').map((planted) => ({
-								side: 'old' as const,
-								planted,
-							}))
+						? plants.filter(fits).map((planted) => ({ side: 'old' as const, planted }))
 						: [
 								{
 									side: request.mode === 'parity' ? ('new' as const) : ('old' as const),
@@ -131,6 +131,11 @@ export async function runStates(
 				)
 				const lines = [`[parity] ${state.name}${state.area === 'page' ? ' (page area only)' : ''}`]
 				for (const result of results) log(result, (line) => lines.push(line))
+				if (request.mode === 'sensitivity') {
+					for (const planted of plants.filter((planted) => !fits(planted))) {
+						lines.push(`[parity]   [${planted.name}] not planted: the state never does this`)
+					}
+				}
 				print(lines.join('\n'))
 				return results
 			}),

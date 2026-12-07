@@ -50,16 +50,21 @@ export async function compare(
 	if (before.aria !== after.aria) {
 		differences.push({ kind: 'aria', message: firstLineDifference(before.aria, after.aria) })
 	}
-	// On the page area the shell's writes can't be told from the page's, as with requests.
-	const storage =
-		area === 'page'
-			? multisetDifference(before.storage.split('\n'), after.storage.split('\n')).filter(
-					(message) => message.startsWith('extra'),
-				)
-			: before.storage === after.storage
-				? []
-				: [firstLineDifference(before.storage, after.storage)]
-	for (const message of storage) differences.push({ kind: 'storage', message })
+	const stored = (capture: Capture) =>
+		capture.storage
+			.split('\n')
+			.filter(
+				(line) =>
+					line !== '' &&
+					!(area === 'page' && SHELL_ONLY.storage.some((key) => line.startsWith(`${key}=`))),
+			)
+			.join('\n')
+	if (stored(before) !== stored(after)) {
+		differences.push({
+			kind: 'storage',
+			message: firstLineDifference(stored(before), stored(after)),
+		})
+	}
 	if (before.effects.join('\n') !== after.effects.join('\n')) {
 		differences.push({
 			kind: 'effects',
@@ -84,23 +89,62 @@ export async function compare(
 }
 
 /**
+ * What only the old shell writes, left out of page states while the shell is unported. Delete it
+ * when the shell lands: window states judge these exactly all along.
+ */
+export const SHELL_ONLY = {
+	wire: [
+		// App.vue: connecting the account's Cores, its friends' users, and `useCoreWatch`.
+		/^POST \S+\/cores\/connect /,
+		/^POST \S+\/cache\/users /,
+		/^WS \S+\/events \{"topic":\{"type":"servers"\},"type":"subscribe"\}$/,
+	],
+	// By key. Linked servers, theme, account appearance, onboarding, and vue-router's scroll memory.
+	storage: [
+		'local hosting-instance-metadata',
+		'local modrinth-theme',
+		'local modrinth-account-appearances',
+		'local onboarding-checklist-dismissed',
+		'session vue-router:scroll',
+	],
+}
+
+const wireLine = (call: WireCall) => `${call.method} ${call.url}${call.body ? ` ${call.body}` : ''}`
+
+export const shellOnly = (call: WireCall) =>
+	SHELL_ONLY.wire.some((pattern) => pattern.test(wireLine(call)))
+
+/**
  * Fetching the same thing again fewer times is invisible; more times is a regression. Writes must
- * match exactly. On the page area the shell's requests can't be told from the page's, so each one
- * only has to be one the old UI sent too, no more times than it did; the window states still
- * judge them exactly.
+ * match exactly. On the page area the shell's reads can't be told from the page's, so a read only
+ * has to be one the old UI made too, no more times than it did; writes, but for `SHELL_ONLY`'s,
+ * still match exactly.
  */
 function compareWire(
 	area: Area,
 	before: ReadonlyArray<WireCall>,
 	after: ReadonlyArray<WireCall>,
 ): Array<string> {
-	const line = (call: WireCall) => `${call.method} ${call.url}${call.body ? ` ${call.body}` : ''}`
-	const calls = { before: before.map(line), after: after.map(line) }
-	const counts = multisetDifference(calls.before, calls.after)
-	if (area === 'page') return counts.filter((message) => message.startsWith('extra'))
-	const distinct = multisetDifference([...new Set(calls.before)], [...new Set(calls.after)])
+	if (area === 'window') return exactly(before.map(wireLine), after.map(wireLine))
+	const read = (call: WireCall) => call.method === 'GET'
+	const reads = multisetDifference(
+		before.filter(read).map(wireLine),
+		after.filter(read).map(wireLine),
+	)
+	const writes = (calls: ReadonlyArray<WireCall>) =>
+		calls.filter((call) => !read(call) && !shellOnly(call)).map(wireLine)
+	return [
+		...reads.filter((message) => message.startsWith('extra')),
+		...exactly(writes(before), writes(after)),
+	]
+}
+
+function exactly(before: ReadonlyArray<string>, after: ReadonlyArray<string>): Array<string> {
+	const distinct = multisetDifference([...new Set(before)], [...new Set(after)])
 	if (distinct.length > 0) return distinct
-	return counts.filter((message) => !/^missing \d+x: (GET|WS) /.test(message))
+	return multisetDifference(before, after).filter(
+		(message) => !/^missing \d+x: (GET|WS) /.test(message),
+	)
 }
 
 function comparePage(before: Tree, after: Tree): Array<Difference> {

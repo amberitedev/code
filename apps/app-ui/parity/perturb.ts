@@ -1,7 +1,8 @@
 // Small changes `--sensitivity` plants in one side, one kind of difference each. The harness is
 // only trusted while it catches every one of them.
 
-import { type Area, PAGE_AREA } from './session.ts'
+import { SHELL_ONLY, shellOnly } from './compare.ts'
+import { type Area, PAGE_AREA, type WireCall } from './session.ts'
 
 export interface Perturbation {
 	readonly name: string
@@ -9,6 +10,8 @@ export interface Perturbation {
 	readonly script: string
 	/** Planted outside the judged area, so it must not be caught. */
 	readonly outside?: boolean
+	/** Planted only on a state whose clean run sends this: elsewhere there is nothing to catch. */
+	readonly needs?: (wire: ReadonlyArray<WireCall>) => boolean
 }
 
 /**
@@ -27,11 +30,34 @@ const once = (selector: string, body: string) => `(() => {
 	requestAnimationFrame(frame)
 })()`
 
+/**
+ * Leaves the first request or socket message matching `match`, about `call`, out of the record.
+ * `match` may ask `shellOnly(call)`.
+ */
+const dropWire = (match: string) => `(() => {
+	const shell = ${JSON.stringify(SHELL_ONLY.wire.map((pattern) => pattern.source))}.map((source) => new RegExp(source))
+	const shellOnly = (call) => {
+		const line = call.method + ' ' + call.url + (call.body ? ' ' + call.body : '')
+		return shell.some((pattern) => pattern.test(line))
+	}
+	const take = window.__fake.takeWire
+	let dropped = false
+	window.__fake.takeWire = () => take().filter((call) => {
+		if (dropped || !(${match})) return true
+		dropped = true
+		return false
+	})
+})()`
+
 const localBase = `new URLSearchParams(location.hash.slice(1)).get('local') || sessionStorage.getItem('amberite:local')`
 
 /** One change of each kind, planted inside the judged area where it lands in the document. */
 export function perturbations(area: Area): ReadonlyArray<Perturbation> {
-	const root = area === 'page' ? PAGE_AREA.box : '#app'
+	const page = area === 'page'
+	const root = page ? PAGE_AREA.box : '#app'
+	// What a page state lets the old shell alone write.
+	const ownWrite = page ? `call.method !== 'GET' && !shellOnly(call)` : `call.method !== 'GET'`
+	const shellStorage = page ? SHELL_ONLY.storage : []
 	const css = (rule: string) =>
 		once(
 			root,
@@ -102,8 +128,30 @@ export function perturbations(area: Area): ReadonlyArray<Perturbation> {
 				}
 			})()`,
 		},
+		{
+			// Sent, so the App goes on as before, but never recorded.
+			name: 'one write missing',
+			script: dropWire(ownWrite),
+			needs: (wire) => wire.some((call) => call.method !== 'GET' && !(page && shellOnly(call))),
+		},
 		{ name: 'one console error', script: once(root, `console.error('planted')`) },
 		{ name: 'one stored value', script: once(root, `localStorage.setItem('parity-planted', '1')`) },
+		{
+			name: 'one stored value missing',
+			script: `(() => {
+				const shell = ${JSON.stringify(shellStorage)}
+				const original = Storage.prototype.setItem
+				let dropped = false
+				Storage.prototype.setItem = function (key, value) {
+					const where = this === sessionStorage ? 'session ' : 'local '
+					if (!dropped && !shell.includes(where + key)) {
+						dropped = true
+						return
+					}
+					return original.call(this, key, value)
+				}
+			})()`,
+		},
 		{
 			name: 'one more history entry',
 			script: once(root, `history.pushState(history.state, '', location.href)`),
@@ -115,7 +163,7 @@ export function perturbations(area: Area): ReadonlyArray<Perturbation> {
 				`const extra = document.createElement('span'); extra.hidden = true; root.append(extra)`,
 			),
 		},
-		...(area === 'page'
+		...(page
 			? [
 					// What a page teleports out of the app root, such as a modal, is part of its area.
 					{
@@ -124,6 +172,20 @@ export function perturbations(area: Area): ReadonlyArray<Perturbation> {
 							root,
 							`const extra = document.createElement('div'); extra.innerHTML = '<button>planted</button>'; document.body.append(extra)`,
 						),
+					},
+					{
+						name: 'one more element in the sidebar teleport target',
+						script: once(
+							root,
+							`document.getElementById('sidebar-teleport-target').append(document.createElement('div'))`,
+						),
+					},
+					// The old shell's own writes, which the new UI's page may leave out.
+					{
+						name: 'a shell-only write missing',
+						outside: true,
+						script: dropWire(`shellOnly(call)`),
+						needs: (wire: ReadonlyArray<WireCall>) => wire.some(shellOnly),
 					},
 					// A shell that differs: a button in the app root over everything left of the page.
 					{

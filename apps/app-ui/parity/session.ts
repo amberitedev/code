@@ -15,14 +15,20 @@ export type Side = 'old' | 'new'
 /**
  * What a state judges. `window` is everything. `page` is the page area alone, so a page can pass
  * before the shell around it is ported: render tree, accessibility tree and animations inside
- * `PAGE_AREA`, and pixels inside its box, which keeps its size anywhere in the window. Requests
- * are judged loosely, since the shell's own can't be told apart (see `compare`). Everything else
- * stays page-wide.
+ * `PAGE_AREA`, and pixels inside its box, which keeps its size anywhere in the window. What the
+ * old shell alone reads and writes is let through (see `compare`). Everything else stays
+ * page-wide.
  */
 export type Area = 'window' | 'page'
 
-/** The page container in both UIs, and what pages teleport out of the app root (modals). */
-export const PAGE_AREA: AreaSelectors = { box: '.router-view', teleports: 'body > :not(#app)' }
+/**
+ * The page container in both UIs, and what pages teleport out of it: to `body` (modals, menus) and
+ * into the shell's own targets. Only the teleported elements count, not the shell's targets.
+ */
+export const PAGE_AREA: AreaSelectors = {
+	box: '.router-view',
+	teleports: 'body > :not(#app), #sidebar-teleport-target > *, #teleports > *',
+}
 
 export interface Viewport {
 	readonly width: number

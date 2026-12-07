@@ -1,4 +1,4 @@
-// Finds the states of a feature worth checking: from a state in `states.ts`, clicks everything a
+// Finds the states of a feature worth checking: from a state in `states/`, clicks everything a
 // person could click on the old UI, a few clicks deep, and keeps each page that looks new. It
 // records which of the old UI's code and CSS rules each one ran, then picks the few states that
 // together run the most of it. Hovers are probed in an open tab instead of a fresh one each.
@@ -434,7 +434,7 @@ function report(
 	return lines.join('\n')
 }
 
-/** A step as `states.ts` writes it. */
+/** A step as a `states/` file writes it. */
 function code(step: Step): string {
 	const target = (t: Target) =>
 		typeof t === 'string'

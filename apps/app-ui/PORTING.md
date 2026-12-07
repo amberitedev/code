@@ -4,7 +4,7 @@ The old Vue UI is the answer key. The parity harness (`apps/app-ui/parity`) open
 
 ## The loop
 
-1. **Scrape.** Find the states worth checking (below). Paste the ones it prints into `parity/states.ts`.
+1. **Scrape.** Find the states worth checking (below). Paste the ones it prints into your feature's own file, `parity/states/<feature>.ts`.
 2. **Write fake data.** Fill the world for your feature so the pages show real content, not errors.
 3. **Add states.** One state per look a user can see: the page, a hover, an open dialog, an empty list.
 4. **Port.** Build the feature in `apps/app-ui`. Look at the old code in `apps/app-frontend` and `packages/ui`, but never edit it.
@@ -17,6 +17,7 @@ Run from the repo root.
 - `node apps/app-ui/parity/run.ts --scrape <state> [--budget N --depth N --pick N]` explores the old UI from a state (clicks, hovers) and prints the states that cover the most. `--budget` is how many tabs it may open (default 40), `--depth` how many clicks deep (2), `--pick` how many states to print (10).
 - `node apps/app-ui/parity/run.ts --self-test` drives the old UI three times and fails on any difference. Run it after every world or state change. A failure here is the harness or the world, not your port: usually something random or time-based on the page.
 - `node apps/app-ui/parity/run.ts [filters...]` is a parity run: old UI twice, new UI once. A filter keeps the states whose name contains it, so `run.ts servers-new` runs every `servers-new*` state.
+- `--final` judges every page state on the whole window: the gate once the shell is ported.
 - `npx tsc -p apps/app-ui/parity` type-checks worlds and states.
 
 Old UI runs are cached by world, so the first run after a world change is slow and the next ones are fast.
@@ -93,18 +94,19 @@ Fix: add an answer for that route key (matching the printed params and query), o
 
 Page states use `area: 'page'`. They compare only the page area, so a page can be ported before the shell around it is. Shell states leave `area` off and compare the whole window.
 
-- The page area is the `.router-view` element plus every child of `body` outside `#app`, which is where the old UI teleports modals (`.modal-root`). Their render tree, accessibility tree and animations are compared. Pixels are compared only inside the `.router-view` box.
+- The page area is the `.router-view` element plus what pages teleport out of it: every child of `body` outside `#app` (modals, menus) and the children of the shell's `#sidebar-teleport-target` and `#teleports`. Their render tree, accessibility tree and animations are compared.
+- Pixels are compared only inside the `.router-view` box, give or take one per channel, and not in its 12px corners, where the shell shows through. A teleport's pixels outside that box (a modal's backdrop over the shell) are left to window states.
 - Mount into `#app`, put the class `router-view` on exactly one element, and give it the old box's size: 916×753 in the default 1280×800 window. Its position may differ.
 - The old `.router-view` also holds shell parts: the loading bar, `#background-teleport-target` and the OverlayScrollbars scrollbars. A page state passes only once those match too.
-- Render what the old UI teleports, such as a modal, as a child of `body` outside `#app`, in the same structure.
-- Requests are judged loosely: every request the new UI sends, read or write, must also be sent by the old UI, and no more often. A request only the old shell sends does not fail a page state. Window states still check every request exactly.
-- Errors, storage, history and other effects are still checked across the whole page.
+- Teleport what the old UI teleports to the same target, in the same structure.
+- Every read (GET) the new UI sends must also be sent by the old UI, and no more often. Writes and storage must match exactly, except what only the old shell writes, listed in `SHELL_ONLY` in `parity/compare.ts`. That list goes when the shell lands.
+- Errors, history and other effects are checked across the whole page.
 
 ## Memory etiquette
 
 The machine is shared with other agents.
 
-- Runs go through one machine-wide parity server that holds a queue and waits for free memory before opening tabs. Expect a wait when others are running. Do not retry or start a second run to speed it up.
+- Runs go through one machine-wide parity server that holds a queue and waits for free memory before opening tabs, and builds wait for a machine-wide build slot. Expect a wait when others are running. Do not retry or start a second run to speed it up.
 - Do not start your own browsers or Playwright sessions for parity work.
 - Never kill a process by name or path. Another worktree may own it. Stop only what you started.
 - Scrape with a small `--budget` first. Do not run the whole suite: filter to your states, and leave the full run to CI and the orchestrator.

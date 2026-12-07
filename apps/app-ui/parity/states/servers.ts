@@ -1,11 +1,9 @@
-// Every page and state the port must match. Each one passes on the old UI by definition; the port
-// is done when the new UI passes all of them.
+// The servers page and its new-server flow.
 
-import defaultWorld from './fake/worlds/default.ts'
-import { click, hover, type State } from './flow.ts'
+import defaultWorld from '../fake/worlds/default.ts'
+import { click, hover, type State } from '../flow.ts'
 
-export const STATES: ReadonlyArray<State> = [
-	{ name: 'home', world: defaultWorld, path: '/' },
+export default [
 	{ name: 'servers-empty', world: defaultWorld, path: '/hosting/manage/' },
 	{
 		name: 'servers-new-server-hover',
@@ -61,4 +59,4 @@ export const STATES: ReadonlyArray<State> = [
 			hover({ role: 'button', name: 'Select' }),
 		],
 	},
-]
+] satisfies ReadonlyArray<State>

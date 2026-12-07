@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// `vp run parity [options] [state name filters...]`: drives every state in `states.ts` twice on the
+// `vp run parity [options] [state name filters...]`: drives every state in `states/` twice on the
 // old UI and once on the new one, both built statically and answered by the fake from the state's
 // world, and fails on any difference in pixels, render tree, accessibility tree, storage, side
 // effects, requests, animations or errors. The new UI must match one of the two old runs in each
@@ -8,8 +8,9 @@
 //
 //   --self-test     a third old run in place of the new UI: every failure is the harness's own.
 //   --sensitivity   old runs with one small change planted per state; each must be caught.
+//   --final         judges every page state on the whole window too: the gate once the shell lands.
 //   --scrape        explores the old UI from each state instead, and prints the states that cover
-//                   the most of it, ready for `states.ts` (see `scrape.ts`). `--budget <tabs>`,
+//                   the most of it, ready for `states/` (see `scrape.ts`). `--budget <tabs>`,
 //                   `--depth <clicks>` and `--pick <states>` bound it.
 //
 // The machine's parity server does the driving (see `server.ts`), so runs from every checkout go at
@@ -24,9 +25,9 @@ import * as NodeURL from 'node:url'
 import { resolveWorktreePaths } from '../../../scripts/dev-runner.ts'
 import { harnessVersion, machineCache, newBuild, oldBuild, pruneMachineCache } from './builds.ts'
 import type { Mode, RunRequest } from './engine.ts'
+import type { State } from './flow.ts'
 import type { ScrapeRequest } from './scrape.ts'
 import { bundleFake } from './fake/bundle.ts'
-import { STATES } from './states.ts'
 
 const here = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url))
 const args = process.argv.slice(2)
@@ -51,7 +52,21 @@ const mode: Mode = flag('--self-test')
 	: flag('--sensitivity')
 		? 'sensitivity'
 		: 'parity'
+const final = flag('--final')
 const filters = args
+// One file per feature, so units add states without touching each other's.
+const statesDir = NodePath.join(here, 'states')
+const STATES: Array<State> = []
+for (const file of NodeFS.readdirSync(statesDir)
+	.filter((name) => name.endsWith('.ts'))
+	.sort()) {
+	const loaded: { default: ReadonlyArray<State> } = await import(
+		NodeURL.pathToFileURL(NodePath.join(statesDir, file)).href
+	)
+	STATES.push(
+		...loaded.default.map((state) => (final ? { ...state, area: 'window' as const } : state)),
+	)
+}
 const states = STATES.filter(
 	(state) => filters.length === 0 || filters.some((filter) => state.name.includes(filter)),
 )
