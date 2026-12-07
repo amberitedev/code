@@ -20,7 +20,13 @@ import {
 import { TooltipMount } from '../../directives/tooltip.ts'
 import { I18n } from '../../providers/i18n.ts'
 import { ModalBehavior } from '../../providers/modal-behavior.ts'
+import {
+	initialScrollIndicatorState,
+	ScrollIndicatorMount,
+	ScrollIndicatorState,
+} from '../../composables/scroll-indicator.ts'
 import { Teleport } from '../../teleport.ts'
+import { Transition } from '../../transition.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
 import { IconButton } from '../base/buttons/IconButton.ts'
 
@@ -37,6 +43,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedOutside: {},
 	Stacked: { depth: Schema.Number },
 	Pointed: { x: Schema.Number, y: Schema.Number },
+	Scrolled: { fades: ScrollIndicatorState },
 })
 
 export const NewModalEvents = UiSchema.TaggedEnum({
@@ -241,8 +248,17 @@ export const NewModal = Html.component({
 		width: Schema.optional(Schema.String),
 		actionsDivider: Schema.optional(Schema.Boolean),
 		hasActions: Schema.optional(Schema.Boolean),
-		// PORT: scrollable, maxContentHeight, animateResize, mobileSheet, warnOnClose, beforeHide,
-		// initialFocus, and `transitionContent`.
+		/** The body scrolls inside `maxContentHeight` (70vh), with fades at the edges. */
+		scrollable: Schema.optional(Schema.Boolean),
+		maxContentHeight: Schema.optional(Schema.String),
+		mobileSheet: Schema.optional(Schema.Boolean),
+		/** The old `beforeHide` answering false: a close request does nothing. */
+		blockHide: Schema.optional(Schema.Boolean),
+		/** Classes and a label the old `$attrs` put on the dialog. */
+		bodyClass: Schema.optional(Schema.String),
+		ariaLabelledby: Schema.optional(Schema.String),
+		// PORT: animateResize, the mobile sheet's drag to dismiss, warnOnClose, initialFocus, and
+		// `transitionContent`.
 	}),
 	model: Schema.Struct({
 		id: Schema.String,
@@ -250,6 +266,7 @@ export const NewModal = Html.component({
 		depth: Schema.Number,
 		mouseX: Schema.Number,
 		mouseY: Schema.Number,
+		fades: ScrollIndicatorState,
 	}),
 	message: Message,
 	events: NewModalEvents,
@@ -262,11 +279,15 @@ export const NewModal = Html.component({
 		depth: 0,
 		mouseX: 0,
 		mouseY: 0,
+		fades: initialScrollIndicatorState,
 	}),
 	update: ($, message) => {
 		const { phase } = $.model
 		const shown = phase === 'opening' || phase === 'visible'
-		const hide = () => $.evolve({ phase: 'hiding' }).emit(NewModalEvents.Hide())
+		const hide = () =>
+			$.props.blockHide
+				? $.model
+				: $.evolve({ phase: 'hiding' }).emit(NewModalEvents.Hide())
 		const closable = $.props.closable !== false && $.props.disableClose !== true
 		return Message.match(message, {
 			ChangedOpen: ({ open }) =>
@@ -287,6 +308,7 @@ export const NewModal = Html.component({
 				shown && closable && $.props.closeOnClickOutside !== false ? hide() : $.model,
 			Stacked: ({ depth }) => $.evolve({ depth }),
 			Pointed: ({ x, y }) => $.evolve({ mouseX: x, mouseY: y }),
+			Scrolled: ({ fades }) => $.evolve({ fades }),
 		})
 	},
 	subscriptions: ({ props, model }) => [
@@ -314,6 +336,8 @@ export const NewModal = Html.component({
 			noPadding = false,
 			actionsDivider = false,
 			hasActions = false,
+			scrollable = false,
+			mobileSheet = false,
 		} = h.props
 		const visible = model.phase === 'visible'
 		const noblur = h.props.noblur ?? h.reads.behavior?.noblur ?? false
@@ -321,6 +345,29 @@ export const NewModal = Html.component({
 		const zBase = getModalStackZBase(model.depth)
 		const headerId = `${model.id}-header`
 		const closeLabel = h.reads.intl.formatMessage(commonMessages.closeButton)
+		const edgeFade = (shown: boolean, edge: 'top' | 'bottom') =>
+			Transition(h, {
+				key: `${edge}-fade`,
+				props: {
+					enterActiveClass: 'transition-all duration-200 ease-out',
+					enterFromClass: 'opacity-0 max-h-0',
+					enterToClass: 'opacity-100 max-h-6',
+					leaveActiveClass: 'transition-all duration-200 ease-in',
+					leaveFromClass: 'opacity-100 max-h-6',
+					leaveToClass: 'opacity-0 max-h-0',
+				},
+				view: (transition) =>
+					transition.el(
+						shown &&
+							h.div
+								.attr(scoped, '')
+								.class(
+									edge === 'top'
+										? 'pointer-events-none absolute left-0 right-0 top-0 z-10 h-6 bg-gradient-to-b from-bg-raised to-transparent'
+										: 'pointer-events-none absolute bottom-0 left-0 right-0 z-10 h-6 bg-gradient-to-t from-bg-raised to-transparent',
+								),
+					),
+			})
 		const closeButton = (type: 'base' | 'quiet' = 'base') =>
 			IconButton(h, { label: closeLabel, type, disabled: disableClose })
 				.attr(scoped, '')
@@ -362,7 +409,7 @@ export const NewModal = Html.component({
 					.on('click', Message.ClickedOutside()),
 				h.div
 					.attr(scoped, '')
-					.class('modal-container', visible && 'shown')
+					.class('modal-container', visible && 'shown', mobileSheet && 'mobile-sheet')
 					.style({ zIndex: String(zBase + MODAL_CONTAINER_Z_OFFSET) })
 					.children(
 						h.div
@@ -371,13 +418,20 @@ export const NewModal = Html.component({
 								role: 'dialog',
 								'aria-modal': 'true',
 								tabindex: '-1',
-								'aria-labelledby': hideHeader ? undefined : headerId,
+								'aria-labelledby': h.props.ariaLabelledby ?? (hideHeader ? undefined : headerId),
 								'aria-label': hideHeader ? header : undefined,
 							})
 							.class(
 								'modal-body flex flex-col bg-bg-raised rounded-2xl border border-solid border-surface-5 outline-none',
+								h.props.bodyClass,
 							)
 							.children(
+								mobileSheet &&
+									h.div
+										.attr(scoped, '')
+										.attr('aria-hidden', 'true')
+										.class('sheet-handle')
+										.attr('data-sheet-drag-handle', ''),
 								!hideHeader &&
 									h.div
 										.attr(scoped, '')
@@ -410,16 +464,42 @@ export const NewModal = Html.component({
 										.attr(scoped, '')
 										.class('absolute top-4 right-4 z-10')
 										.children(closeButton('quiet')),
-								h.div
-									.attr(scoped, '')
-									.attr('data-modal-content', '')
-									.class(
-										'min-h-0',
-										!noPadding && 'overflow-y-auto p-6',
-										hasActions && !actionsDivider && !noPadding && '!pb-1',
-										mergeHeader && closable && !noPadding && 'pt-12',
-									)
-									.children(h.slots.body),
+								scrollable
+									? h.div
+											.key('scrollable')
+											.attr(scoped, '')
+											.class('relative flex-1 min-h-0 flex flex-col')
+											.children(
+												edgeFade(model.fades.showTopFade, 'top'),
+												h.div
+													.attr(scoped, '')
+													.attr('data-modal-content', '')
+													.class(
+														'flex-1 min-h-0 overflow-y-auto',
+														!noPadding && 'p-6',
+														hasActions && !actionsDivider && !noPadding && '!pb-1',
+														mergeHeader && closable && !noPadding && 'pt-12',
+													)
+													.style({ maxHeight: h.props.maxContentHeight ?? '70vh' })
+													.onMount(
+														ScrollIndicatorMount({}).pipe(
+															Mount.map((fades) => Message.Scrolled({ fades })),
+														),
+													)
+													.children(h.slots.body),
+												edgeFade(model.fades.showBottomFade, 'bottom'),
+											)
+									: h.div
+											.key('content')
+											.attr(scoped, '')
+											.attr('data-modal-content', '')
+											.class(
+												'min-h-0',
+												!noPadding && 'overflow-y-auto p-6',
+												hasActions && !actionsDivider && !noPadding && '!pb-1',
+												mergeHeader && closable && !noPadding && 'pt-12',
+											)
+											.children(h.slots.body),
 								hasActions &&
 									h.div
 										.attr(scoped, '')

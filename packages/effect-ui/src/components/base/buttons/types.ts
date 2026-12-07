@@ -19,11 +19,11 @@ export type ButtonColor =
 export type ButtonNativeType = 'button' | 'submit' | 'reset'
 
 export interface ButtonProps {
-	readonly type?: ButtonType
-	readonly color?: ButtonColor
-	readonly size?: ButtonSize
-	readonly interaction?: ButtonInteraction
-	readonly nativeType?: ButtonNativeType
-	readonly disabled?: boolean
-	readonly loading?: boolean
+	readonly type?: ButtonType | undefined
+	readonly color?: ButtonColor | undefined
+	readonly size?: ButtonSize | undefined
+	readonly interaction?: ButtonInteraction | undefined
+	readonly nativeType?: ButtonNativeType | undefined
+	readonly disabled?: boolean | undefined
+	readonly loading?: boolean | undefined
 }

@@ -1,0 +1,4 @@
+/* Scoped CSS of Admonition.vue, with the scope id (`data-v-99b683a1`) its build gave it. */
+
+.admonition-inline-content[data-v-99b683a1]{min-width:min(100%,16rem)}
+.admonition-progress--waiting[data-v-99b683a1]{width:20%;animation:1s linear infinite admonition-progress-waiting-99b683a1;position:relative}
