@@ -589,6 +589,9 @@ importers:
       intl-messageformat:
         specifier: ^12.2.1
         version: 12.2.1
+      three:
+        specifier: ^0.187.0
+        version: 0.187.0
     devDependencies:
       '@modrinth/tooling-config':
         specifier: workspace:*
@@ -599,6 +602,9 @@ importers:
       '@types/node':
         specifier: ^24
         version: 24.12.2
+      '@types/three':
+        specifier: ^0.187.0
+        version: 0.187.0
       '@vitejs/plugin-vue':
         specifier: ^6.0.11
         version: 6.1.1(@voidzero-dev/vite-plus-core@8.4.0(@types/node@24.12.2)(@volar/typescript@2.4.15(typescript@7.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.108.2)(terser@5.46.0)(tsrs@7.1.0-beta.tsrs7)(typescript@7.0.2)(yaml@2.9.1))(vue@3.5.27(typescript@7.0.2))

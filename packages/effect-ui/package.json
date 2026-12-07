@@ -24,12 +24,14 @@
 		"@xterm/xterm": "^6.0.0",
 		"ace-builds": "^1.45.2",
 		"effect": "4.2.0",
-		"intl-messageformat": "^12.2.1"
+		"intl-messageformat": "^12.2.1",
+		"three": "^0.187.0"
 	},
 	"devDependencies": {
 		"@modrinth/tooling-config": "workspace:*",
 		"@modrinth/ui": "workspace:*",
 		"@types/node": "^24",
+		"@types/three": "^0.187.0",
 		"@vitejs/plugin-vue": "^6.0.11",
 		"autoprefixer": "^10.7.0",
 		"svgo": "3.3.5",

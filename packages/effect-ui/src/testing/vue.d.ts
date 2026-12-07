@@ -5,3 +5,11 @@ declare module '*.vue' {
 	const component: Component
 	export default component
 }
+
+// An icon as the old App drew it, for a twin test's Vue slot.
+declare module '*.svg?component' {
+	import type { Component } from 'vue'
+
+	const component: Component
+	export default component
+}

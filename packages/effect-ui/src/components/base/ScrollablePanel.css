@@ -1,0 +1,52 @@
+@property --_top-fade-height {
+	syntax: '<length-percentage>';
+	inherits: false;
+	initial-value: 0%;
+}
+@property --_bottom-fade-height {
+	syntax: '<length-percentage>';
+	inherits: false;
+	initial-value: 0%;
+}
+.scrollable-pane-wrapper[data-v-bed94dec] {
+	flex-direction: column;
+	display: flex;
+	position: relative;
+}
+.wrapper-wrapper[data-v-bed94dec] {
+	--_fade-height: 3rem;
+	-webkit-mask-image: linear-gradient(
+		transparent,
+		#000 var(--_top-fade-height, 0%),
+		#000 calc(100% - var(--_bottom-fade-height, 0%)),
+		transparent 100%
+	);
+	mask-image: linear-gradient(
+		transparent,
+		#000 var(--_top-fade-height, 0%),
+		#000 calc(100% - var(--_bottom-fade-height, 0%)),
+		transparent 100%
+	);
+	flex-grow: 1;
+	transition:
+		--_top-fade-height 50ms linear,
+		--_bottom-fade-height 50ms linear;
+	display: flex;
+	position: relative;
+	overflow: hidden;
+}
+.wrapper-wrapper.top-fade[data-v-bed94dec] {
+	--_top-fade-height: var(--_fade-height);
+}
+.wrapper-wrapper.bottom-fade[data-v-bed94dec] {
+	--_bottom-fade-height: var(--_fade-height);
+}
+.scrollable-pane[data-v-bed94dec] {
+	flex-direction: column;
+	gap: 0.25rem;
+	width: 100%;
+	height: 100%;
+	display: flex;
+	position: relative;
+	overflow: hidden auto;
+}

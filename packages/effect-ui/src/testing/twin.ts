@@ -31,7 +31,8 @@ export interface TwinOptions {
 		/** Installs what else the original needs. English i18n is already there. */
 		readonly setup?: (app: App) => void
 	}
-	readonly effect: (h: Html.H<never>) => View.Content<never>
+	/** Messages are plain strings, which the twin ignores: `.on('click', 'clicked')`. */
+	readonly effect: (h: Html.H<string>) => View.Content<string>
 	readonly steps?: ReadonlyArray<TwinStep>
 	/** Each side's width in pixels. */
 	readonly width?: number
@@ -300,7 +301,7 @@ const mountEffect = async (root: HTMLElement, render: TwinOptions['effect']) => 
 		name: 'Twin',
 		props: Schema.Struct({}),
 		model: Schema.Struct({}),
-		message: Schema.Never,
+		message: Schema.String,
 	}).make({ init: () => ({}), update: ($) => $.model, view: (h) => render(h) })
 	const mounted = Promise.withResolvers<void>()
 	const fiber = Effect.runFork(
