@@ -1,13 +1,14 @@
 import { boot } from '@amberite/contracts/app'
 import { social } from '@amberite/contracts/backend'
-import { Effect, Layer, Schema } from 'effect'
+import { Effect, Fiber, Layer, Schema } from 'effect'
+import { TestClock } from 'effect/testing'
 import { Command, Query, UiSchema } from 'effect/ui'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 
 import { Backend, makeBackend } from './backend.ts'
 import { Local, makeLocal } from './local.ts'
 import { recorder } from './testing.ts'
-import { callOn, endpoint } from './wire.ts'
+import { callOn, endpoint, retryQuery } from './wire.ts'
 
 class GetBoot extends Query.Service<GetBoot>()('app/GetBoot', {
 	...endpoint(boot.getBoot),
@@ -87,4 +88,32 @@ it('declares a query and a command for an endpoint, each sending its one request
 	expect(backend.sent.map(({ method, url }) => `${method} ${url}`)).toEqual([
 		'DELETE https://backend.example/friend/friend',
 	])
+})
+
+it('retries a query as vue-query did: 3 more tries, 1, 2 and 4 seconds apart', async () => {
+	const tries = await Effect.runPromise(
+		Effect.gen(function* () {
+			let count = 0
+			const fetch = Effect.suspend(() => {
+				count++
+				return Effect.fail('down')
+			})
+			const fiber = yield* Effect.forkChild(retryQuery()(fetch))
+			yield* Effect.yieldNow
+			const seen = [count]
+			for (const wait of [
+				'999 millis',
+				'1 millis',
+				'1999 millis',
+				'1 millis',
+				'4 seconds',
+			] as const) {
+				yield* TestClock.adjust(wait)
+				seen.push(count)
+			}
+			yield* Fiber.await(fiber)
+			return seen
+		}).pipe(Effect.provide(TestClock.layer())),
+	)
+	expect(tries).toEqual([1, 1, 2, 2, 3, 4])
 })

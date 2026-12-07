@@ -1,0 +1,37 @@
+/* Scoped CSS of LoadingBar.vue, with the scope id (`data-v-a0278a6a`) its build gave it. */
+
+.modrinth-loading-bar[data-v-a0278a6a] {
+	z-index: 999999;
+	pointer-events: none;
+	transform-origin: left;
+	opacity: 0;
+	transition: opacity 0.4s;
+}
+
+/* Dropping the animation snaps the bar to full width, so a finished load fades out complete. */
+.modrinth-loading-bar.active[data-v-a0278a6a] {
+	opacity: 1;
+	transition: opacity 0.1s linear var(--loading-bar-delay);
+	animation: modrinth-loading-bar-fill-a0278a6a var(--loading-bar-duration) ease-out
+		var(--loading-bar-delay) both;
+}
+
+.modrinth-loading-bar[data-v-a0278a6a]::before {
+	content: '';
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	width: 100%;
+	background-image: radial-gradient(80% 100% at 20% 0%, var(--color-brand) 0%, transparent 80%);
+	opacity: 0.1;
+	z-index: -1;
+	pointer-events: none;
+}
+
+@keyframes modrinth-loading-bar-fill-a0278a6a {
+	from {
+		transform: scaleX(0);
+	}
+}

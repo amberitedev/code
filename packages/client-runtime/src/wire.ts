@@ -1,5 +1,5 @@
 import type { Endpoint } from '@amberite/contracts/protocol'
-import { type Context, Effect, Schema } from 'effect'
+import { type Context, Duration, Effect, Schedule, Schema } from 'effect'
 
 import {
 	ApiCallError,
@@ -25,7 +25,7 @@ export const wire = <T>() => Schema.declare((_: unknown): _ is T => true) // oxl
  *   ...endpoint(boot.getBoot),
  *   staleTime: 'Infinity',
  * }) {
- *   static readonly layer = this.toLayer(callOn(Local, boot.getBoot))
+ *   static readonly layer = this.toLayer(queryOn(Local, boot.getBoot))
  * }
  * // queries: { boot: { query: GetBoot, args: () => ({ input: {} }) } }
  *
@@ -51,7 +51,10 @@ export const coreEndpoint = <E extends Endpoint>(route: E) => ({
 	error: ApiCallError,
 })
 
-/** The fetcher or Command body of `endpoint(e)`: calls `e` on the `host` service. */
+/**
+ * The Command body of `endpoint(e)`: calls `e` on the `host` service once. A query's fetcher is
+ * `queryOn`, which retries.
+ */
 export const callOn = <Id, E extends Endpoint>(
 	host: Context.Key<Id, ContractClient>,
 	endpoint: E,
@@ -64,13 +67,63 @@ export const callOn = <Id, E extends Endpoint>(
 				(client.call as Call<E>)(endpoint, input, options),
 	)
 
-/** The fetcher or Command body of `coreEndpoint(e)`. */
+/** The Command body of `coreEndpoint(e)`. A query's fetcher is `queryOnCore`. */
 export const callOnCore = <E extends Endpoint>(endpoint: E, options?: CallOptions) =>
 	Effect.map(
 		Cores,
 		(cores) =>
 			({ coreId, input }: { readonly coreId: string; readonly input: InputOf<E> }) =>
 				(cores.routes(coreId).call as Call<E>)(endpoint, input, options),
+	)
+
+/** Whether and how often a query's fetch is tried again after it fails. */
+export interface QueryCallOptions extends CallOptions {
+	/** Tries after the first, or `false` for none. 3 by default, as in vue-query. */
+	readonly retry?: number | false
+}
+
+/**
+ * Tries a query's fetch again as vue-query did by default: 3 more times, 1, 2 and 4 seconds apart
+ * (`min(1000 * 2 ** n, 30_000)`). The query cache never retries, so the old App's queries keep
+ * their retries here. Commands are not retried, as vue-query's mutations were not.
+ */
+export const retryQuery =
+	(retry: number | false = 3) =>
+	<A, E, R>(fetch: Effect.Effect<A, E, R>) =>
+		retry === false || retry <= 0
+			? fetch
+			: Effect.retry(fetch, {
+					times: retry,
+					schedule: Schedule.exponential('1 second').pipe(
+						Schedule.modifyDelay(({ duration }) =>
+							Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+						),
+					),
+				})
+
+/**
+ * The fetcher of a `Query.Service` made with `endpoint(e)`: `callOn` with vue-query's retries.
+ * Pass `{ retry: false }` where the old query set `retry: false`.
+ */
+export const queryOn = <Id, E extends Endpoint>(
+	host: Context.Key<Id, ContractClient>,
+	endpoint: E,
+	{ retry, ...options }: QueryCallOptions = {},
+) =>
+	Effect.map(
+		callOn(host, endpoint, options),
+		(call) => (args: { readonly input: InputOf<E> }) => retryQuery(retry)(call(args)),
+	)
+
+/** The fetcher of a `Query.Service` made with `coreEndpoint(e)`: `callOnCore` with retries. */
+export const queryOnCore = <E extends Endpoint>(
+	endpoint: E,
+	{ retry, ...options }: QueryCallOptions = {},
+) =>
+	Effect.map(
+		callOnCore(endpoint, options),
+		(call) => (args: { readonly coreId: string; readonly input: InputOf<E> }) =>
+			retryQuery(retry)(call(args)),
 	)
 
 /** How a route's input shows in logs and DevTools. */

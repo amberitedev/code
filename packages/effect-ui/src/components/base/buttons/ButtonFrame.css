@@ -1,0 +1,34 @@
+/* Scoped CSS of ButtonFrame.vue, with the scope id (`data-v-2bf8d9f5`) its build gave it. */
+
+/* Neutral buttons sit on a faint edge; filled ones keep a clear raised edge for the main action. */
+.button-frame--base[data-v-2bf8d9f5],
+.button-frame--colored-text[data-v-2bf8d9f5],
+.button-frame--outlined[data-v-2bf8d9f5] {
+	box-shadow: var(--shadow-key);
+}
+
+.button-frame--colored[data-v-2bf8d9f5] {
+	box-shadow:
+		0 2px 0 color-mix(in srgb, var(--button-color) 60%, #000),
+		0 2px 6px rgba(0, 0, 0, 0.14);
+}
+
+:is(
+		.button-frame--base[data-v-2bf8d9f5],
+		.button-frame--colored-text[data-v-2bf8d9f5],
+		.button-frame--colored[data-v-2bf8d9f5],
+		.button-frame--outlined[data-v-2bf8d9f5]
+	):not(:disabled):not([aria-disabled='true']):active {
+	box-shadow: var(--shadow-key-pressed);
+}
+
+/* A faded accent reads as broken, so a disabled filled button turns into a flat grey one. */
+.button-frame--colored[data-v-2bf8d9f5]:is(:disabled, [aria-disabled='true']) {
+	background-color: var(--color-button-bg);
+	color: var(--color-secondary);
+	box-shadow: none;
+}
+
+.button-frame--quiet[data-v-2bf8d9f5] {
+	color: var(--button-color, var(--color-base));
+}
