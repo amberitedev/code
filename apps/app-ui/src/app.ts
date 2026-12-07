@@ -16,6 +16,7 @@ import { ListCores } from './features/cores/use-cores.ts'
 import { ListServers } from './features/servers/linked-servers.ts'
 import { BootLoaded } from './platform/os.ts'
 import { AppNotificationsLive } from './providers/app-notifications.ts'
+import { ProvidersLayers } from './providers/layers.ts'
 import { GetAuthLive } from './providers/setup/auth.ts'
 import { AppRoute } from './routes.ts'
 
@@ -165,6 +166,7 @@ export const App = Html.component({
 				ListCores.layer,
 				ListServers.layer,
 				AppNotificationsLive,
+				ProvidersLayers,
 			).pipe(
 				Layer.provideMerge(Cores.layer),
 				Layer.provideMerge(Backend.layer),

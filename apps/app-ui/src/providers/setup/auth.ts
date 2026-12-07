@@ -23,3 +23,7 @@ export const GetAuthLive = GetAuth.toLayer(
 			}).pipe(Effect.orElseSucceed(() => ({ session_token: null, user: null }))),
 	),
 )
+
+// PORT: the auth provider's `requestSignIn(redirectPath, flow, options)`, a Command.Service in
+// packages/effect-ui auth (UB04) that the App provides from ROOT's sign-in flow. A component that
+// changes the user invalidates `GetAuth` in place of the old write-back `watch`.
