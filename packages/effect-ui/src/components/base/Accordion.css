@@ -1,0 +1,25 @@
+/* Scoped CSS of Accordion.vue, with the scope id (`data-v-f55f5905`) its build gave it. */
+
+.accordion-content[data-v-f55f5905] {
+	grid-template-rows: 0fr;
+	transition: grid-template-rows 0.3s ease-in-out;
+	display: grid;
+}
+
+@media (prefers-reduced-motion) {
+	.accordion-content[data-v-f55f5905] {
+		transition: none !important;
+	}
+}
+
+.accordion-content.open[data-v-f55f5905] {
+	grid-template-rows: 1fr;
+}
+
+.accordion-content > div[data-v-f55f5905] {
+	overflow: hidden;
+}
+
+.accordion-content.overflow-visible > div[data-v-f55f5905] {
+	overflow: visible;
+}

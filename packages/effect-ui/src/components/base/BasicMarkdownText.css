@@ -1,0 +1,22 @@
+/* Scoped CSS of BasicMarkdownText.vue, with the scope id (`data-v-0385a78d`) its build gave it. */
+
+.basic-markdown-text[data-v-0385a78d] {
+	overflow-wrap: break-word;
+	max-width: 100%;
+	display: block;
+}
+
+.basic-markdown-text[data-v-0385a78d] a {
+	color: var(--color-link);
+}
+
+.basic-markdown-text[data-v-0385a78d] a:hover {
+	text-decoration: underline;
+}
+
+.basic-markdown-text[data-v-0385a78d] code {
+	background-color: var(--surface-4);
+	border-radius: 4px;
+	padding: 2px 4px;
+	font-size: 12px;
+}

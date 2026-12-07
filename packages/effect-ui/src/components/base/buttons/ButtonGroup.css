@@ -1,0 +1,111 @@
+/* Scoped CSS of ButtonGroup.vue, with the scope id (`data-v-e18dc6ee`) its build gave it. */
+
+.button-group[data-v-e18dc6ee]
+	[data-button].button-frame--colored:first-child:not(:last-child):not(:focus-visible) {
+	clip-path: inset(-4rem var(--button-group-inner-clip, 1px) -4rem -4rem);
+}
+
+.button-group[data-v-e18dc6ee]
+	[data-button].button-frame--colored:not(:first-child):not(:last-child):not(:focus-visible) {
+	clip-path: inset(
+		-4rem var(--button-group-inner-clip, 1px) -4rem var(--button-group-leading-clip, 0px)
+	);
+}
+
+.button-group[data-v-e18dc6ee]
+	[data-button].button-frame--colored:last-child:not(:first-child):not(:focus-visible) {
+	clip-path: inset(-4rem -4rem -4rem var(--button-group-leading-clip, 0px));
+}
+
+:is(
+		:lang(ae),
+		:lang(ar),
+		:lang(arc),
+		:lang(bcc),
+		:lang(bqi),
+		:lang(ckb),
+		:lang(dv),
+		:lang(fa),
+		:lang(glk),
+		:lang(he),
+		:lang(ku),
+		:lang(mzn),
+		:lang(nqo),
+		:lang(pnb),
+		:lang(ps),
+		:lang(sd),
+		:lang(ug),
+		:lang(ur),
+		:lang(yi)
+	)
+	.button-group[data-v-e18dc6ee]
+	[data-button].button-frame--colored:first-child:not(:last-child):not(:focus-visible) {
+	clip-path: inset(-4rem -4rem -4rem var(--button-group-inner-clip, 1px));
+}
+
+:is(
+		:lang(ae),
+		:lang(ar),
+		:lang(arc),
+		:lang(bcc),
+		:lang(bqi),
+		:lang(ckb),
+		:lang(dv),
+		:lang(fa),
+		:lang(glk),
+		:lang(he),
+		:lang(ku),
+		:lang(mzn),
+		:lang(nqo),
+		:lang(pnb),
+		:lang(ps),
+		:lang(sd),
+		:lang(ug),
+		:lang(ur),
+		:lang(yi)
+	)
+	.button-group[data-v-e18dc6ee]
+	[data-button].button-frame--colored:not(:first-child):not(:last-child):not(:focus-visible) {
+	clip-path: inset(
+		-4rem var(--button-group-leading-clip, 0px) -4rem var(--button-group-inner-clip, 1px)
+	);
+}
+
+:is(
+		:lang(ae),
+		:lang(ar),
+		:lang(arc),
+		:lang(bcc),
+		:lang(bqi),
+		:lang(ckb),
+		:lang(dv),
+		:lang(fa),
+		:lang(glk),
+		:lang(he),
+		:lang(ku),
+		:lang(mzn),
+		:lang(nqo),
+		:lang(pnb),
+		:lang(ps),
+		:lang(sd),
+		:lang(ug),
+		:lang(ur),
+		:lang(yi)
+	)
+	.button-group[data-v-e18dc6ee]
+	[data-button].button-frame--colored:last-child:not(:first-child):not(:focus-visible) {
+	clip-path: inset(-4rem var(--button-group-leading-clip, 0px) -4rem -4rem);
+}
+
+.button-group[data-v-e18dc6ee] [data-button].button-frame--colored:active,
+.button-group[data-v-e18dc6ee]
+	[data-button].button-frame--colored:not(:disabled):not([aria-disabled='true']):hover {
+	--button-group-inner-clip: 0;
+}
+
+/* The seam is drawn by the right button; hovering the left one makes it draw the seam instead. */
+.button-group[data-v-e18dc6ee]
+	[data-button].button-frame--colored:not(:disabled):not([aria-disabled='true']):hover:not(:active)
+	+ [data-button] {
+	--button-group-leading-clip: 1px;
+}

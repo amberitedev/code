@@ -1,0 +1,17 @@
+/* Scoped CSS of ProgressSpinner.vue, with the scope id (`data-v-84996c4b`) its build gave it. */
+
+@property --_progress {
+	syntax: '<percentage>';
+	inherits: false;
+	initial-value: 0%;
+}
+
+.progress-circle[data-v-84996c4b] {
+	mask-image: conic-gradient(
+		black 0%,
+		black var(--_progress),
+		transparent calc(var(--_progress) + 1%),
+		transparent 100%
+	);
+	transition: --_progress 0.125s ease-in-out;
+}

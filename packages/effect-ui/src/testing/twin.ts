@@ -27,16 +27,22 @@ export interface TwinOptions {
 	readonly vue: {
 		readonly component: Component
 		readonly props?: object
-		/** A string is a text slot, as `<Button>Save</Button>` writes it. */
-		readonly slots?: Readonly<Record<string, string | (() => VNodeChild)>>
-		/** Installs what else the original needs. English i18n and `v-tooltip` are already there. */
-		readonly setup?: (app: App) => void
+		/** A string is a text slot, as `<Button>Save</Button>` writes it. A scoped slot takes its props. */
+		readonly slots?: Readonly<Record<string, string | ((props: never) => VNodeChild)>>
+		/** Installs what else the original needs, such as a router. English i18n and `v-tooltip` are already there. */
+		readonly setup?: (app: App) => unknown
 	}
 	/** Messages are plain strings, which the twin ignores: `.on('click', 'clicked')`. */
 	readonly effect: (h: Html.H<string>) => View.Content<string, Scope.Scope>
 	readonly steps?: ReadonlyArray<TwinStep>
 	/** Each side's width in pixels. */
 	readonly width?: number
+}
+
+/** For a port that needs services: `layer` gives them, such as fakes of its Commands. */
+export interface TwinOptionsWith<R> extends Omit<TwinOptions, 'effect'> {
+	readonly effect: (h: Html.H<string>) => View.Content<string, R | Scope.Scope>
+	readonly layer: Layer.Layer<R>
 }
 
 type Side = 'vue' | 'effect'
@@ -138,13 +144,14 @@ const snapChildren = (parent: Element, origin: DOMRect): Array<Snap> => {
 		const text = preserve ? raw : raw.replace(/\s+/g, ' ')
 		run = []
 		// Whitespace that draws nothing is markup formatting.
-		if (text.trim() === '' && range.getClientRects().length === 0) return
+		const drawn = range.getClientRects().length > 0
+		if (text.trim() === '' && !drawn) return
 		out.push({
 			tag: '#text',
 			text,
 			attributes: {},
 			classes: [],
-			box: boxOf(range.getBoundingClientRect(), origin),
+			box: drawn ? boxOf(range.getBoundingClientRect(), origin) : '',
 			style: {},
 			children: [],
 		})
@@ -171,7 +178,8 @@ const snap = (element: Element, origin: DOMRect): Snap => ({
 	tag: element.tagName.toLowerCase(),
 	attributes: attributesOf(element),
 	classes: Array.from(element.classList),
-	box: boxOf(element.getBoundingClientRect(), origin),
+	// An element with no boxes (display none or contents) reports the viewport origin, not a place.
+	box: element.getClientRects().length === 0 ? '' : boxOf(element.getBoundingClientRect(), origin),
 	style: styleOf(getComputedStyle(element)),
 	children: [
 		...pseudo(element, '::before'),
@@ -297,7 +305,11 @@ const act = (step: TwinStep, element: Element) =>
 				? userEvent.click(element)
 				: userEvent.type(element, step.text)
 
-const mountEffect = async (root: HTMLElement, render: TwinOptions['effect']) => {
+const mountEffect = async <R>(
+	root: HTMLElement,
+	render: TwinOptionsWith<R>['effect'],
+	layer: Layer.Layer<R>,
+) => {
 	const Twin = Html.component({
 		name: 'Twin',
 		props: Schema.Struct({}),
@@ -311,7 +323,7 @@ const mountEffect = async (root: HTMLElement, render: TwinOptions['effect']) => 
 				Effect.andThen(Effect.sync(() => mounted.resolve())),
 				Effect.andThen(Effect.never),
 			),
-		).pipe(Effect.provide(effectServices)),
+		).pipe(Effect.provide(Layer.merge(effectServices, layer))),
 	)
 	// A port that fails to mount rejects here instead of hanging.
 	await Promise.race([mounted.promise, Effect.runPromise(Fiber.join(fiber))])
@@ -321,9 +333,18 @@ const mountEffect = async (root: HTMLElement, render: TwinOptions['effect']) => 
 /**
  * Mounts the Vue original and the port side by side and throws, naming each differing node,
  * unless they match in tags, attributes (scope ids included), class sets, text, boxes and every
- * computed style: once mounted, and again after each step.
+ * computed style: once mounted, and again after each step. A port that needs services gets them
+ * from `layer`.
  */
-export const twin = async ({ vue, effect, steps = [], width = 800 }: TwinOptions) => {
+export function twin(options: TwinOptions): Promise<void>
+export function twin<R>(options: TwinOptionsWith<R>): Promise<void>
+export async function twin<R>({
+	vue,
+	effect,
+	layer,
+	steps = [],
+	width = 800,
+}: Omit<TwinOptionsWith<R>, 'layer'> & { readonly layer?: Layer.Layer<R> }) {
 	await userEvent.hover(parking)
 	const area = () => {
 		const root = document.body.appendChild(document.createElement('div'))
@@ -343,9 +364,10 @@ export const twin = async ({ vue, effect, steps = [], width = 800 }: TwinOptions
 			vh(OldTooltips, null, { default: () => vh(vue.component, { ...vue.props }, slots) }),
 	})
 	installI18n(app)
-	vue.setup?.(app)
+	await vue.setup?.(app)
 	app.mount(roots.vue)
-	const fiber = await mountEffect(roots.effect, effect)
+	// The overloads take a layer whenever `R` is not never.
+	const fiber = await mountEffect(roots.effect, effect, layer ?? (Layer.empty as Layer.Layer<R>))
 	try {
 		await rendered()
 		check('once mounted', capture('vue', roots.vue), capture('effect', roots.effect))
