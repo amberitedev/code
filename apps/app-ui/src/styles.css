@@ -1,3 +1,13 @@
-@import 'tailwindcss/preflight.css' layer(base);
-@import '@amberite/effect-ui/styles/theme.css';
-@import 'tailwindcss/utilities.css' layer(utilities);
+/* The old App's global CSS, in the order its build emitted it. Omorphia comes last:
+   @modrinth/assets imports it from JS as well, and that later copy is the one that won. */
+@import '@amberite/effect-ui/styles/tailwind-utilities.css';
+@import '@amberite/effect-ui/styles/global.css';
+@import '@amberite/effect-ui/styles/global-inputs.css';
+@import 'overlayscrollbars/overlayscrollbars.css';
+@import '@amberite/effect-ui/styles/omorphia/variables.css';
+@import '@amberite/effect-ui/styles/omorphia/normalize.css';
+@import '@amberite/effect-ui/styles/omorphia/classes.css';
+@import '@amberite/effect-ui/styles/omorphia/defaults.css';
+@import '@amberite/effect-ui/styles/omorphia/highlightjs.css';
+@import '@amberite/effect-ui/styles/omorphia/accessibility.css';
+@import '@amberite/effect-ui/styles/omorphia/inter.css';
