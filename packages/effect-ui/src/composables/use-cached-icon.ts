@@ -29,7 +29,13 @@ export class CachedIcon extends Query.Service<CachedIcon>()('ui/CachedIcon', {
 	/** No icon cache: every source shows as it is. */
 	static readonly passthrough = Layer.provide(
 		this.layer,
-		Layer.succeed(IconCache, { cacheIcon: Effect.succeed, peekIcon: () => undefined }),
+		Layer.succeed(IconCache, {
+			cacheIcon: (source) =>
+				typeof source === 'string'
+					? Effect.succeed(source)
+					: Effect.sync(() => URL.createObjectURL(source)),
+			peekIcon: () => undefined,
+		}),
 	)
 }
 
