@@ -4,6 +4,8 @@ import * as NodePath from 'node:path'
 
 import { defineConfig } from 'vite-plus'
 
+import { svgViews } from './packages/effect-ui/src/icons/vite.ts'
+
 // docs/internals/testing.md: a test asserts on events and counts, never on elapsed time.
 const CLOCKS = [
 	['Date', 'now'],
@@ -25,6 +27,8 @@ export default defineConfig({
 			{
 				// The App's own import shortcut, for the logic its UI calls.
 				resolve: { alias: { '@': NodePath.resolve(import.meta.dirname, 'apps/app-frontend/src') } },
+				// `*.svg?view` icons, for tests of the new App's components.
+				plugins: [svgViews()],
 				test: {
 					name: 'unit',
 					environment: 'node',

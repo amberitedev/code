@@ -2,6 +2,7 @@ import './styles.css'
 
 import { isNativeWindow } from '@amberite/client-runtime/local'
 import { I18n } from '@amberite/effect-ui/providers/i18n'
+import { loadingStateAtom } from '@amberite/effect-ui/providers/loading-state'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Effect, Layer } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
@@ -15,9 +16,12 @@ import { AppRoute } from './routes.ts'
 // One registry for the window, so the App's shared atoms are set before anything reads them.
 const registry = AtomRegistry.make()
 registry.set(I18n.atom, englishIntl)
+// The splash screen covers the first loads, so the bar starts off.
+registry.set(loadingStateAtom, { _tag: 'Enabled', enabled: false })
 
-// vue-router kept scroll positions in `sessionStorage` and rewrote them on the first navigation.
-// PORT: routes.js `saveScroll` meta, which stored positions there.
+// vue-router wrote its `sessionStorage` scroll key on the first navigation. It never saved a
+// position in it: with no `scrollBehavior` it left scrolling alone, and `RouteLoading` restores
+// the page's own scroller.
 try {
 	let saved: unknown = {}
 	try {
@@ -44,7 +48,8 @@ const WindowFocus = Layer.effect(
 const Main = Layer.effectDiscard(Renderer.mount(App, Router.props(AppRoute), document.body)).pipe(
 	Layer.provide([
 		// vue-router neither announced a navigation nor moved focus, and the parity judge sees both.
-		BrowserRouter.layer({ routes: AppRoute, announce: false, focus: false }),
+		// Nor did it scroll the window: pages scroll inside `.app-viewport`.
+		BrowserRouter.layer({ routes: AppRoute, announce: false, focus: false, scroll: false }),
 		Layer.succeed(AtomRegistry.AtomRegistry, registry),
 	]),
 	Layer.provide(

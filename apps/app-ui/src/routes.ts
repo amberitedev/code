@@ -77,6 +77,19 @@ function project<const T extends { readonly _tag: string; readonly params: objec
 /** The pages vue-router declared with a trailing slash, which their URLs keep. */
 const SLASHED: ReadonlySet<string> = new Set(['Servers'])
 
+/**
+ * `routes.js`'s `meta`. `saveScroll`: back and forward to the page restore its scroll offset.
+ * `manualScroll`: the page handles its own scroll position.
+ */
+export const ROUTE_META: {
+	readonly [Tag in AnyRoute['_tag']]?: { readonly saveScroll?: true; readonly manualScroll?: true }
+} = {
+	Home: { manualScroll: true },
+	Browse: { saveScroll: true },
+	InstanceContent: { saveScroll: true },
+	InstanceContentFilter: { saveScroll: true },
+}
+
 const splitUrl = (url: string) => {
 	const at = url.search(/[?#]/)
 	return at < 0 ? ([url, ''] as const) : ([url.slice(0, at), url.slice(at)] as const)

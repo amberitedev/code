@@ -5,7 +5,7 @@ import type { Config } from 'tailwindcss'
 export default {
 	content: {
 		relative: true,
-		files: ['../**/*.ts', '../../../ui/src/**/*.{vue,ts}'],
+		files: ['../**/*.ts', '../../../ui/src/**/*.{vue,ts}', '../../../../apps/app-ui/src/**/*.ts'],
 	},
 	presets: [preset],
 } satisfies Config

@@ -21,6 +21,7 @@
 		"src",
 		"vite.config.ts",
 		"tailwind.config.ts",
-		"../../packages/effect-ui/src/icons/svg.d.ts"
+		"../../packages/effect-ui/src/icons/svg.d.ts",
+		"../../packages/effect-ui/src/testing/vue.d.ts"
 	]
 }

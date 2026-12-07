@@ -3,16 +3,17 @@ import './app.css'
 import { Backend } from '@amberite/client-runtime/backend'
 import { Cores } from '@amberite/client-runtime/cores'
 import { Boot, Local } from '@amberite/client-runtime/local'
-import { LoadingBar } from '@amberite/effect-ui/components/base/LoadingBar'
 import { TooltipDirective } from '@amberite/effect-ui/components/floating/TooltipDirective'
 import { NotificationPanel } from '@amberite/effect-ui/components/nav/NotificationPanel'
 import { ProvideModalBehavior } from '@amberite/effect-ui/providers/modal-behavior'
 import { Layer, Schema } from 'effect'
-import { Component, Router, UiSchema, View } from 'effect/ui'
+import { Component, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { RouteLoading } from './app/runtime/use-route-loading.ts'
 import { OverlayScrollbarsMount } from './directives/overlayScrollbars.ts'
 import { ListCores } from './features/cores/use-cores.ts'
+import { AppVersion, crashablePage } from './features/crash/index.ts'
 import { ListServers } from './features/servers/linked-servers.ts'
 import { BootLoaded } from './platform/os.ts'
 import { AppNotificationsLive } from './providers/app-notifications.ts'
@@ -27,7 +28,14 @@ const ServersPage = Component.lazy('ServersPage', () =>
 
 const Message = UiSchema.TaggedEnum({
 	ChangedRoute: { route: AppRoute },
+	RetriedPage: {},
 })
+
+/** What each page takes: `ServersPage(h, page(h, model))`. A page that cannot show crashes. */
+const page = (
+	h: Html.H<typeof Message.Type>,
+	{ route, generation }: { readonly route: typeof AppRoute.Type; readonly generation: number },
+) => crashablePage(h, { generation, route: AppRoute.print(route), retried: Message.RetriedPage() })
 
 /** App.vue's scope id, on each element it renders, for `app.css`. */
 const scoped = 'data-v-a166a1aa'
@@ -36,13 +44,18 @@ const scoped = 'data-v-a166a1aa'
 export const App = Html.component({
 	name: 'App',
 	props: Schema.Struct({ route: AppRoute }),
-	model: Schema.Struct({ route: AppRoute }),
+	model: Schema.Struct({
+		route: AppRoute,
+		// Keys the page, so the crash screen's "Try again" builds it again from scratch.
+		generation: Schema.Number,
+	}),
 	message: Message,
 })
 	.make({
-		init: ($) => ({ route: $.props.route }),
+		init: ($) => ({ route: $.props.route, generation: 0 }),
 		update: {
 			ChangedRoute: ($, { route }) => $.evolve({ route }),
+			RetriedPage: ($) => $.evolve({ generation: (generation) => generation + 1 }),
 		},
 		subscriptions: ({ model }) => [
 			Router.subscription(AppRoute, model.route, (route) => Message.ChangedRoute({ route })),
@@ -71,17 +84,7 @@ export const App = Html.component({
 										OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } }),
 									)
 									.children(
-										h.div
-											.attr(scoped, '')
-											.class('loading-indicator-container h-8 fixed z-50 pointer-events-none')
-											.style({
-												top: 'calc(var(--top-bar-height))',
-												left: 'calc(var(--left-bar-width))',
-												width: 'calc(100% - var(--left-bar-width) - var(--right-bar-width))',
-											})
-											.children(
-												LoadingBar(h, { active: false, position: 'absolute', throttle: 300 }),
-											),
+										RouteLoading(h, { props: { route: model.route } }),
 										h.div
 											.attr(scoped, '')
 											.id('background-teleport-target')
@@ -91,7 +94,7 @@ export const App = Html.component({
 										AppRoute.match(model.route, {
 											// PORT: pages/Index.vue
 											Home: () => null,
-											Servers: () => ServersPage(h, { fallback: () => View.text('') }),
+											Servers: () => ServersPage(h, page(h, model)),
 											// PORT: platform/adapters/hosting/manage/layout.vue with overview-page.vue
 											ServerManageOverview: () => null,
 											// PORT: platform/adapters/hosting/manage/play-page.vue
@@ -167,6 +170,7 @@ export const App = Html.component({
 				ListServers.layer,
 				AppNotificationsLive,
 				ProvidersLayers,
+				AppVersion.layer,
 			).pipe(
 				Layer.provideMerge(Cores.layer),
 				Layer.provideMerge(Backend.layer),

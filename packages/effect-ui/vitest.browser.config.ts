@@ -63,7 +63,12 @@ export default defineProject({
 	},
 	test: {
 		name: 'effect-ui-browser',
-		include: ['src/**/*.browser.test.ts', 'src/**/*.twin.test.ts'],
+		// The App's own ports have twins too, such as its crash screen.
+		include: [
+			'src/**/*.browser.test.ts',
+			'src/**/*.twin.test.ts',
+			'../../apps/app-ui/src/**/*.twin.test.ts',
+		],
 		browser: {
 			enabled: true,
 			headless: true,
