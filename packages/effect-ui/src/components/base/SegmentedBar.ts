@@ -1,5 +1,7 @@
 import type { Html } from 'effect/ui/html'
 
+import { TooltipMount } from '../../directives/tooltip.ts'
+
 // A bar split into colored parts by size, like the content storage bar in Resources. Each part
 // names itself on hover; `legend` also lists them under the bar with their values. Without `max`
 // the parts fill the bar; with it, what they leave of `max` stays empty.
@@ -38,15 +40,18 @@ export const SegmentedBar = <M>(
 				segments.map(
 					(segment) =>
 						segment.value > 0 &&
-						// PORT: packages/ui/src/providers/tooltip.ts (v-tooltip: the label, and the
-						// display after a middle dot).
 						h.div
 							.key(segment.id)
 							.class(
 								'h-full min-w-0 bg-gradient-to-b from-white/10 to-black/10 motion-safe:transition-[flex-grow] motion-safe:duration-300',
 								segment.color,
 							)
-							.style({ flexGrow: String(segment.value), flexBasis: '0%' }),
+							.style({ flexGrow: String(segment.value), flexBasis: '0%' })
+							.onMount(
+								TooltipMount({
+									text: segment.display ? `${segment.label} · ${segment.display}` : segment.label,
+								}),
+							),
 				),
 				rest > 0 &&
 					h.div

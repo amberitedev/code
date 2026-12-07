@@ -3,6 +3,8 @@ import './CapeButton.css'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { TooltipMount } from '../../directives/tooltip.ts'
+
 const scoped = 'data-v-c440d28c'
 
 /**
@@ -12,6 +14,7 @@ const scoped = 'data-v-c440d28c'
 export const CapeButton = <M>(
 	h: Html.H<M>,
 	{
+		name,
 		texture,
 		isEquipped = false,
 		selected,
@@ -32,10 +35,10 @@ export const CapeButton = <M>(
 	},
 ) => {
 	const highlighted = selected ?? isEquipped
-	// PORT: packages/ui/src/providers/tooltip.ts (v-tooltip="name").
 	const button = h.button
 		.attr(scoped, '')
 		.class('block border-0 m-0 p-0 bg-transparent group cursor-pointer')
+		.onMount(TooltipMount({ text: name }))
 		.children(
 			h.span
 				.attr(scoped, '')

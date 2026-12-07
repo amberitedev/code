@@ -17,7 +17,7 @@ for (const [name, props] of [
 		twin({
 			vue: {
 				component: OldSkinLikeTextButton,
-				props: { ...props, class: 'aspect-[31/40] w-48' },
+				props: { ...props, tooltip: 'Add a skin', class: 'aspect-[31/40] w-48' },
 				slots: {
 					icon: () => vh(PlusIcon, { class: 'size-8' }),
 					default: 'Add a skin',
@@ -27,6 +27,7 @@ for (const [name, props] of [
 			effect: (h) =>
 				SkinLikeTextButton(h, {
 					...props,
+					tooltip: 'Add a skin',
 					icon: PlusIconView(h).class('size-8'),
 					label: 'Add a skin',
 					subtitle: 'or drop a file',

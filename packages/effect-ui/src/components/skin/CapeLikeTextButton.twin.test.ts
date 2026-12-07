@@ -12,12 +12,13 @@ for (const highlighted of [true, false]) {
 		twin({
 			vue: {
 				component: OldCapeLikeTextButton,
-				props: { highlighted },
+				props: { highlighted, tooltip: 'No cape' },
 				slots: { icon: () => vh(XIcon), default: () => vh('span', 'None') },
 			},
 			effect: (h) =>
 				CapeLikeTextButton(h, {
 					highlighted,
+					tooltip: 'No cape',
 					icon: XIconView(h),
 					label: h.span('None'),
 					onClick: 'clicked',

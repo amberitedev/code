@@ -4,7 +4,7 @@ import '../../../../apps/app-ui/src/styles.css'
 
 import englishUi from '@modrinth/ui/src/locales/en-US/index.json'
 import { I18N_INJECTION_KEY } from '@modrinth/ui/src/providers/i18n.ts'
-import { Effect, Fiber, Layer, Schema } from 'effect'
+import { Effect, Fiber, Layer, Schema, type Scope } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import type { View } from 'effect/ui'
 import { BrowserHost, Html } from 'effect/ui/html'
@@ -14,6 +14,7 @@ import { type App, type Component, createApp, h as vh, nextTick, ref, type VNode
 
 import { buildLocaleMessages, FALLBACK_LOCALE, makeVIntl } from '../composables/i18n.ts'
 import { I18n } from '../providers/i18n.ts'
+import OldTooltips from './OldTooltips.vue'
 
 /** One interaction, run on the element its selector matches inside each side. */
 export type TwinStep =
@@ -28,11 +29,11 @@ export interface TwinOptions {
 		readonly props?: object
 		/** A string is a text slot, as `<Button>Save</Button>` writes it. */
 		readonly slots?: Readonly<Record<string, string | (() => VNodeChild)>>
-		/** Installs what else the original needs. English i18n is already there. */
+		/** Installs what else the original needs. English i18n and `v-tooltip` are already there. */
 		readonly setup?: (app: App) => void
 	}
 	/** Messages are plain strings, which the twin ignores: `.on('click', 'clicked')`. */
-	readonly effect: (h: Html.H<string>) => View.Content<string>
+	readonly effect: (h: Html.H<string>) => View.Content<string, Scope.Scope>
 	readonly steps?: ReadonlyArray<TwinStep>
 	/** Each side's width in pixels. */
 	readonly width?: number
@@ -337,7 +338,10 @@ export const twin = async ({ vue, effect, steps = [], width = 800 }: TwinOptions
 			typeof slot === 'string' ? () => slot : slot,
 		]),
 	)
-	const app = createApp({ render: () => vh(vue.component, { ...vue.props }, slots) })
+	const app = createApp({
+		render: () =>
+			vh(OldTooltips, null, { default: () => vh(vue.component, { ...vue.props }, slots) }),
+	})
 	installI18n(app)
 	vue.setup?.(app)
 	app.mount(roots.vue)
