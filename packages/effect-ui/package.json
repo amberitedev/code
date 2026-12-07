@@ -16,6 +16,7 @@
 	},
 	"dependencies": {
 		"@amberite/contracts": "workspace:*",
+		"@amberite/shared": "workspace:*",
 		"@modrinth/assets": "workspace:*",
 		"effect": "4.2.0",
 		"intl-messageformat": "^12.2.1"

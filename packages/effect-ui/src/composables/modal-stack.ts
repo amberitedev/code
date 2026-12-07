@@ -1,0 +1,36 @@
+export const MODAL_STACK_BASE_Z = 100
+export const MODAL_STACK_STEP_Z = 10
+export const MODAL_OVERLAY_Z_OFFSET = 19
+export const MODAL_TAURI_Z_OFFSET = 20
+export const MODAL_CONTAINER_Z_OFFSET = 21
+
+export const getModalStackZBase = (stackDepth: number) =>
+	MODAL_STACK_BASE_Z + stackDepth * MODAL_STACK_STEP_Z
+
+// One stack per document, as the old one kept on `globalThis` for every copy of `@modrinth/ui`.
+const stacks = new WeakMap<Document, Array<symbol>>()
+
+/** The open modals of a document, oldest first. Only the topmost answers Escape and Tab. */
+export const modalStack = (document: Document) => {
+	let stack = stacks.get(document)
+	if (stack === undefined) stacks.set(document, (stack = []))
+	return stack
+}
+
+// PORT: providers/tooltip.ts `dismissTooltip` and providers/floating-menu.ts `dismissFloatingMenus`,
+// which opening a modal called.
+export const pushModal = (document: Document, id: symbol) => {
+	const stack = modalStack(document)
+	if (!stack.includes(id)) stack.push(id)
+}
+
+export const popModal = (document: Document, id: symbol) => {
+	const stack = modalStack(document)
+	const index = stack.indexOf(id)
+	if (index !== -1) stack.splice(index, 1)
+}
+
+export const isTopmostModal = (document: Document, id: symbol) => {
+	const stack = modalStack(document)
+	return stack.length === 0 || stack.at(-1) === id
+}

@@ -1,13 +1,8 @@
 import { localAccounts } from '@amberite/contracts/app'
+import type { ApiCallError } from '@amberite/shared/errors'
 import { Context, Effect, Layer } from 'effect'
 
-import {
-	type ApiCallError,
-	type ContractClient,
-	type Fetch,
-	makeClient,
-	trimBase,
-} from './contract.ts'
+import { type ContractClient, type Fetch, makeClient, trimBase } from './contract.ts'
 import { Boot, isNativeWindow, Local } from './local.ts'
 
 /**

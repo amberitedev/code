@@ -272,10 +272,13 @@ export interface VIntl {
 	 * locale it was found in, as written when formatting fails, or `id` when no locale has it.
 	 */
 	readonly translate: (id: string, values?: MessageValues) => string
-	/** `source` formatted in the current locale, or `undefined` when it cannot be. */
+	/** The loaded message for `id` as written, and the locale it was found in. */
+	readonly raw: (id: string) => { readonly source: string; readonly locale: string } | undefined
+	/** `source` formatted in `target` (the current locale by default), or `undefined` when it can't be. */
 	readonly formatRich: <T>(
 		source: string,
 		values: RichValues<T>,
+		target?: string,
 	) => ReadonlyArray<string | T> | undefined
 }
 
@@ -314,12 +317,16 @@ export function makeVIntl(locale: string, messages: LocaleMessages): VIntl {
 	/** A message formatted with plain values, or as written when it cannot be. */
 	const plain = (source: string, target: string, values: MessageValues) =>
 		format<never>(source, target, values)?.join('') ?? source
-	const translate: VIntl['translate'] = (id, values = {}) => {
+	const raw: VIntl['raw'] = (id) => {
 		for (const target of [locale, FALLBACK_LOCALE]) {
 			const source = Object.hasOwn(messages, target) ? messages[target]?.[id] : undefined
-			if (typeof source === 'string') return plain(source, target, values)
+			if (typeof source === 'string') return { source, locale: target }
 		}
-		return id
+		return undefined
+	}
+	const translate: VIntl['translate'] = (id, values = {}) => {
+		const found = raw(id)
+		return found ? plain(found.source, found.locale, values) : id
 	}
 	return {
 		locale,
@@ -329,6 +336,7 @@ export function makeVIntl(locale: string, messages: LocaleMessages): VIntl {
 			if (translation && translation !== descriptor.id) return translation
 			return plain(descriptor.defaultMessage ?? descriptor.id, locale, values)
 		},
-		formatRich: (source, values) => format(source, locale, values),
+		raw,
+		formatRich: (source, values, target = locale) => format(source, target, values),
 	}
 }

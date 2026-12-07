@@ -10,6 +10,10 @@
 	"scripts": {
 		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
 	},
+	"dependencies": {
+		"@amberite/contracts": "workspace:*",
+		"effect": "4.2.0"
+	},
 	"devDependencies": {
 		"typescript": "^7.0.2"
 	}

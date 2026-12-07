@@ -1,7 +1,8 @@
 // The servers page and its new-server flow.
 
 import defaultWorld from '../fake/worlds/default.ts'
-import { click, hover, type State } from '../flow.ts'
+import twoCoresWorld from '../fake/worlds/two-cores.ts'
+import { click, hover, press, type State, wait } from '../flow.ts'
 
 export default [
 	{ name: 'servers-empty', world: defaultWorld, path: '/hosting/manage/' },
@@ -11,9 +12,10 @@ export default [
 		path: '/hosting/manage/',
 		steps: [hover('New server')],
 	},
+	// With one Core, New server goes straight to setup; the Core is asked for with two.
 	{
 		name: 'servers-choose-core',
-		world: defaultWorld,
+		world: twoCoresWorld,
 		path: '/hosting/manage/',
 		steps: [click('New server')],
 	},
@@ -27,9 +29,41 @@ export default [
 	},
 	{
 		name: 'servers-choose-core-page',
-		world: defaultWorld,
+		world: twoCoresWorld,
 		path: '/hosting/manage',
 		steps: [click('New server')],
+		area: 'page',
+	},
+	{
+		name: 'servers-choose-core-hover-page',
+		world: twoCoresWorld,
+		path: '/hosting/manage',
+		steps: [
+			click('New server'),
+			hover({ role: 'button', name: 'BASEMENT-NAS https://core1.amberite.test' }),
+		],
+		area: 'page',
+	},
+	// Mid-leave: the modal is still in `body`, fading out.
+	{
+		name: 'servers-choose-core-closing-page',
+		world: twoCoresWorld,
+		path: '/hosting/manage',
+		steps: [click('New server'), press('Escape'), wait(100)],
+		area: 'page',
+	},
+	{
+		name: 'servers-choose-core-closed-page',
+		world: twoCoresWorld,
+		path: '/hosting/manage',
+		steps: [click('New server'), click({ role: 'button', name: 'Close' }), wait(400)],
+		area: 'page',
+	},
+	{
+		name: 'servers-choose-core-reopen-page',
+		world: twoCoresWorld,
+		path: '/hosting/manage',
+		steps: [click('New server'), press('Escape'), wait(400), click('New server')],
 		area: 'page',
 	},
 	// Picked by `--scrape` from servers-empty as what covers the most of the new-server flow.

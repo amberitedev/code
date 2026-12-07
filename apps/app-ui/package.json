@@ -15,6 +15,7 @@
 		"@amberite/effect-ui": "workspace:*",
 		"@amberite/shared": "workspace:*",
 		"@modrinth/assets": "workspace:*",
+		"@tauri-apps/api": "~2.11.1",
 		"effect": "4.2.0",
 		"overlayscrollbars": "^2.17.1"
 	},

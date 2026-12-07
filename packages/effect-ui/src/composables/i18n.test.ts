@@ -84,3 +84,38 @@ it('draws the tags of a message with the caller’s markup', () =>
 			}),
 		),
 	))
+
+const Quoted = Html.component({
+	name: 'Quoted',
+	model: Schema.Null,
+	message: Schema.Never,
+	reads: { intl: I18n },
+}).make({
+	init: () => null,
+	update: ($) => $.model,
+	view: (h) =>
+		h.p(
+			IntlFormatted(h, {
+				intl: h.reads.intl,
+				messageId: { id: 'rich.quoted' },
+				values: { n: 1234.5 },
+				tags: { b: (chunks) => h.strong.children(chunks) },
+			}),
+		),
+})
+
+it('formats a tagged message once, in the locale it was found in', () =>
+	Effect.runPromise(
+		Effect.scoped(
+			Effect.gen(function* () {
+				const scene = yield* HtmlScene.make(Quoted, {})
+				scene
+					.shared(
+						I18n,
+						makeVIntl('de-DE', { 'en-US': { 'rich.quoted': "Don''t <b>touch</b> {n, number}" } }),
+					)
+					.expect(HtmlLocator.role('paragraph'))
+					.toHaveText("Don't touch 1,234.5")
+			}),
+		),
+	))

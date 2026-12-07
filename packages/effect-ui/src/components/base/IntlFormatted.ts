@@ -32,11 +32,10 @@ export const IntlFormatted = <M, R = never>(
 	},
 ) => {
 	const { intl, messageId, values = {}, tags = {} } = options
-	const translation = intl.translate(messageId.id)
-	let message =
-		translation && translation !== messageId.id
-			? translation
-			: (messageId.defaultMessage ?? messageId.id)
+	// The message as written, formatted once below in the locale it came from.
+	const found = intl.raw(messageId.id)
+	let message = found?.source || (messageId.defaultMessage ?? messageId.id)
+	const target = found?.source ? found.locale : intl.locale
 	// Each tag is renamed to a handler name no value uses, so a value and a tag can share a name.
 	const handlers: Record<string, FormatXMLElementFn<View.Content<M, R>>> = {}
 	for (const [tag, draw] of Object.entries(tags)) {
@@ -50,8 +49,10 @@ export const IntlFormatted = <M, R = never>(
 		if (!Object.hasOwn(values, name))
 			message = message.replaceAll(`{${name}}`, `<${handler}></${handler}>`)
 	}
-	const parts = intl.formatRich<View.Content<M, R>>(message, { ...values, ...handlers }) ?? [
+	const parts = intl.formatRich<View.Content<M, R>>(
 		message,
-	]
+		{ ...values, ...handlers },
+		target,
+	) ?? [message]
 	return h.span.style({ display: 'contents' }).children(parts)
 }

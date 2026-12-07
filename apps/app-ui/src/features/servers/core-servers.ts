@@ -11,12 +11,14 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { ChooseCoreModal } from '../cores/choose-core-modal.ts'
 import { ListCores } from '../cores/use-cores.ts'
 import { coreOffline, CoreSocketsKey, ListServers } from './linked-servers.ts'
 
 const Message = UiSchema.TaggedEnum({
 	WaitedForAnswer: {},
 	ClickedNewServer: {},
+	PickedCore: {},
 	ClickedAddCore: {},
 	ClickedRetry: {},
 	ClickedCoreSettings: {},
@@ -47,6 +49,8 @@ export const CoreServers = Html.component({
 		waitedForAnswer: Schema.Boolean,
 		// Ghost rows were shown, so the answer fades in over them.
 		hadGhosts: Schema.Boolean,
+		// The ChooseCoreModal is finding the Core a new server goes on.
+		picking: Schema.Boolean,
 	}),
 	message: Message,
 	queries: {
@@ -56,15 +60,17 @@ export const CoreServers = Html.component({
 	},
 	reads: { sockets: CoreSocketsKey },
 }).make({
-	init: ($) => $.set({ waitedForAnswer: false, hadGhosts: false }).run(WaitForAnswer.make({})),
+	init: ($) =>
+		$.set({ waitedForAnswer: false, hadGhosts: false, picking: false }).run(WaitForAnswer.make({})),
 	update: {
 		WaitedForAnswer: ($) =>
 			$.evolve({
 				waitedForAnswer: true,
 				hadGhosts: Option.isNone(AsyncResult.value($.queries.servers)),
 			}),
-		// PORT: features/cores/choose-core-modal.vue, then packages/ui CreationFlowModal.
-		ClickedNewServer: ($) => $.model,
+		ClickedNewServer: ($) => $.evolve({ picking: true }),
+		// PORT: packages/ui CreationFlowModal, shown for the picked Core.
+		PickedCore: ($) => $.evolve({ picking: false }),
 		// PORT: features/cores/use-cores.ts `openAddCore`, from the App root.
 		ClickedAddCore: ($) => $.model,
 		ClickedRetry: ($) =>
@@ -179,8 +185,11 @@ export const CoreServers = Html.component({
 										)
 									: // PORT: packages/ui ServerListing rows and the no-search-result state.
 										data && h.div.class('flex flex-col gap-3').class(reveal),
-				// PORT: the closed ChooseCoreModal and CreationFlowModal, whose NewModal leaves these anchors.
-				h.span.attr('hidden', ''),
+				ChooseCoreModal(h, {
+					props: { picking: model.picking },
+					onEmit: { Picked: () => Message.PickedCore() },
+				}),
+				// PORT: packages/ui CreationFlowModal, whose closed NewModal leaves this anchor.
 				h.span.attr('hidden', ''),
 			)
 	},

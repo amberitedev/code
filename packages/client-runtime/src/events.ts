@@ -1,6 +1,5 @@
+import { ApiCallError } from '@amberite/shared/errors'
 import { Effect, Queue, type Scope, Stream } from 'effect'
-
-import { ApiCallError } from './contract.ts'
 
 /** An event as a host's `/events` socket sends it: a `type`, and a `payload` unless it has none. */
 type Typed = { readonly type: string }

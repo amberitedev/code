@@ -71,17 +71,20 @@ export const svgViews = (): Plugin => ({
 		})
 		const svg = root?.children.find((node) => node.type === 'element' && node.name === 'svg')
 		if (svg?.type !== 'element') throw new Error(`${path} has no <svg> root`)
+		const view = element(svg)
 		return {
-			code: `${CSS}\nexport default (h) => ${element(svg)}\n`,
+			code: `${view.includes('css(') ? CSS : ''}\nexport default (h) => ${view}\n`,
 			moduleSideEffects: false,
 		}
 	},
 })
 
 // Vue wrote a static `style` through the element's style object, so the attribute holds the
-// browser's serialization of it (`fill: rgb(88, 101, 242);`), not the source text.
+// browser's serialization of it (`fill: rgb(88, 101, 242);`), not the source text. Only an icon
+// with a style gets this; with no document, as in a unit test, the style stays as written.
 const CSS = `let scratch
 const css = (text) => {
+	if (typeof document === 'undefined') return text
 	scratch ??= document.createElement('div').style
 	scratch.cssText = text
 	return scratch.cssText

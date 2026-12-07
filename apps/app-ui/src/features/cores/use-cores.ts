@@ -1,5 +1,5 @@
 import type { ListedCore } from '@amberite/contracts/backend'
-import { ApiCallError } from '@amberite/client-runtime/contract'
+import { ApiCallError } from '@amberite/shared/errors'
 import { Cores } from '@amberite/client-runtime/cores'
 import { retryQuery, wire } from '@amberite/client-runtime/wire'
 import { Effect } from 'effect'

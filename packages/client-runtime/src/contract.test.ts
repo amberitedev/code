@@ -1,12 +1,13 @@
 import { localAccounts } from '@amberite/contracts/app'
 import { social } from '@amberite/contracts/backend'
 import type { Endpoint } from '@amberite/contracts/protocol'
+import { ApiCallError } from '@amberite/shared/errors'
 import { Effect, Exit, Fiber } from 'effect'
 import { TestClock } from 'effect/testing'
 import { describe, expect, it } from 'vite-plus/test'
 
 import { makeBackend, sessionToken } from './backend.ts'
-import { ApiCallError, makeClient } from './contract.ts'
+import { makeClient } from './contract.ts'
 import { recorder } from './testing.ts'
 
 const renameFile = {

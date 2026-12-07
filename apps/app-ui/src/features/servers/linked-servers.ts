@@ -1,5 +1,5 @@
 import type { Server } from '@amberite/contracts/core'
-import { ApiCallError } from '@amberite/client-runtime/contract'
+import { ApiCallError } from '@amberite/shared/errors'
 import { Cores } from '@amberite/client-runtime/cores'
 import { wire } from '@amberite/client-runtime/wire'
 import { rememberServerNames, ServersTag } from '@amberite/effect-ui/composables/server-queries'

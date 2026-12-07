@@ -12,11 +12,11 @@ import {
 } from '@amberite/contracts/core'
 import type { EngineEvent } from '@amberite/contracts/engine'
 import { type Endpoint, PROTOCOL_VERSION } from '@amberite/contracts/protocol'
+import { ApiCallError } from '@amberite/shared/errors'
 import { Clock, Context, Deferred, Effect, Layer, Result, type Scope } from 'effect'
 
 import { Backend, platformFetch } from './backend.ts'
 import {
-	ApiCallError,
 	answered,
 	type ContractClient,
 	type Fetch,

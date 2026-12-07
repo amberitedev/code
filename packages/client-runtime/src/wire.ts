@@ -1,13 +1,8 @@
 import type { Endpoint } from '@amberite/contracts/protocol'
+import { ApiCallError } from '@amberite/shared/errors'
 import { type Context, Duration, Effect, Schedule, Schema } from 'effect'
 
-import {
-	ApiCallError,
-	type CallOptions,
-	type ContractClient,
-	type InputOf,
-	type ResponseOf,
-} from './contract.ts'
+import { type CallOptions, type ContractClient, type InputOf, type ResponseOf } from './contract.ts'
 import { Cores } from './cores.ts'
 
 /**
