@@ -545,7 +545,8 @@ export function install(): void {
 			const out: Record<string, string> = {}
 			const svg = element instanceof SVGElement
 			for (const attribute of Array.from(element.attributes)) {
-				const name = attribute.name
+				// Effect UI can't set namespaced attributes, so its icons write `href` for `xlink:href`.
+				const name = attribute.name === 'xlink:href' ? 'href' : attribute.name
 				if (REFERENCES.has(name)) {
 					references.push({ node: at, name, ids: attribute.value })
 					continue

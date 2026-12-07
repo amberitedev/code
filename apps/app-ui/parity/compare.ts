@@ -43,19 +43,23 @@ export async function compare(
 ): Promise<Comparison> {
 	const differences: Array<Difference> = []
 	const notes: Array<Difference> = []
-	const { count, diff } = await diffPixels(page, before.png, after.png)
+	const { count, diff } = await diffPixels(page, before.png, after.png, area === 'page')
 	if (count > 0) differences.push({ kind: 'pixels', message: `${count} pixels differ` })
 	differences.push(...comparePage(before.tree, after.tree))
 	differences.push(...compareTrees(properties, before.tree, after.tree))
 	if (before.aria !== after.aria) {
 		differences.push({ kind: 'aria', message: firstLineDifference(before.aria, after.aria) })
 	}
-	if (before.storage !== after.storage) {
-		differences.push({
-			kind: 'storage',
-			message: firstLineDifference(before.storage, after.storage),
-		})
-	}
+	// On the page area the shell's writes can't be told from the page's, as with requests.
+	const storage =
+		area === 'page'
+			? multisetDifference(before.storage.split('\n'), after.storage.split('\n')).filter(
+					(message) => message.startsWith('extra'),
+				)
+			: before.storage === after.storage
+				? []
+				: [firstLineDifference(before.storage, after.storage)]
+	for (const message of storage) differences.push({ kind: 'storage', message })
 	if (before.effects.join('\n') !== after.effects.join('\n')) {
 		differences.push({
 			kind: 'effects',
@@ -259,12 +263,13 @@ async function diffPixels(
 	page: () => Promise<Page>,
 	before: Buffer,
 	after: Buffer,
+	pageArea: boolean,
 ): Promise<{ count: number; diff: Buffer }> {
 	if (before.equals(after)) return { count: 0, diff: Buffer.alloc(0) }
 	const result = await (
 		await page()
 	).evaluate(
-		async ([a, b]) => {
+		async ([a, b, pageArea]) => {
 			const load = async (base64: string) => {
 				const blob = await (await fetch(`data:image/png;base64,${base64}`)).blob()
 				return createImageBitmap(blob)
@@ -283,13 +288,20 @@ async function diffPixels(
 			const canvas = new OffscreenCanvas(width, height)
 			const context = canvas.getContext('2d')!
 			const out = context.createImageData(width, height)
+			// The shell around the page area, unported while pages are, shows through its rounded,
+			// anti-aliased corners and edges: off by one per channel, or anything in a corner.
+			const tolerance = pageArea ? 1 : 0
+			const corner = pageArea ? 12 : 0
+			const inCorner = (x: number, y: number) =>
+				(x < corner || x >= width - corner) && (y < corner || y >= height - corner)
 			let count = 0
 			for (let i = 0; i < da.length; i += 4) {
 				const same =
-					da[i] === db[i] &&
-					da[i + 1] === db[i + 1] &&
-					da[i + 2] === db[i + 2] &&
-					da[i + 3] === db[i + 3]
+					inCorner((i / 4) % width, Math.floor(i / 4 / width)) ||
+					(Math.abs(da[i]! - db[i]!) <= tolerance &&
+						Math.abs(da[i + 1]! - db[i + 1]!) <= tolerance &&
+						Math.abs(da[i + 2]! - db[i + 2]!) <= tolerance &&
+						Math.abs(da[i + 3]! - db[i + 3]!) <= tolerance)
 				if (!same) count++
 				out.data[i] = same ? db[i]! * 0.3 : 255
 				out.data[i + 1] = same ? db[i + 1]! * 0.3 : 0
@@ -303,7 +315,7 @@ async function diffPixels(
 			for (const byte of bytes) binary += String.fromCharCode(byte)
 			return { count, diff: btoa(binary) }
 		},
-		[before.toString('base64'), after.toString('base64')] as const,
+		[before.toString('base64'), after.toString('base64'), pageArea] as const,
 	)
 	return { count: result.count, diff: Buffer.from(result.diff, 'base64') }
 }
