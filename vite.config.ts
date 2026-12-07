@@ -33,6 +33,7 @@ export default defineConfig({
 						'apps/app-frontend/src/**/*.test.ts',
 						'packages/api-client/src/**/*.test.ts',
 						'packages/client-runtime/src/**/*.test.ts',
+						'packages/effect-ui/src/**/*.test.ts',
 						'packages/fixtures/src/**/*.test.ts',
 						'packages/ui/src/**/*.test.ts',
 					],
@@ -49,6 +50,7 @@ export default defineConfig({
 				},
 			},
 			'apps/app-frontend/vitest.browser.config.ts',
+			'packages/effect-ui/vitest.browser.config.ts',
 		],
 	},
 	staged: {

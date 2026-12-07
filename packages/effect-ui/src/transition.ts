@@ -107,6 +107,7 @@ interface Position {
 
 interface Owner {
 	readonly id: string
+	readonly group: boolean
 	closed: boolean
 	readonly send: (message: Message) => void
 	/** Rendered children, not leaving: the group's `prevChildren`. */
@@ -406,6 +407,15 @@ const drop = (parent: Node, child: Node): void => {
 		owner.held = undefined
 		return removeNode(parent, child)
 	}
+	// Inserted before the element it replaces: Vue's goes after.
+	if (owner !== undefined && !owner.group) {
+		for (const shown of owner.present) {
+			if (shown.parentNode !== parent) continue
+			if (shown.compareDocumentPosition(child) & Node.DOCUMENT_POSITION_FOLLOWING) {
+				parent.insertBefore(shown, child.nextSibling)
+			}
+		}
+	}
 	leave(child, state, () => {
 		if (child.parentNode === parent) removeNode(parent, child)
 		if (owner !== undefined && owner.blocking === child) release(owner)
@@ -455,6 +465,20 @@ const release = (owner: Owner): void => {
 
 const ownerOf = (id: string | null): Owner | undefined => (id === null ? undefined : owners.get(id))
 
+// Vue mounts a `<Transition>`'s new element after the ones leaving its place, where Effect UI
+// inserts it before them. Only the new element moves: it was inserted in this flush.
+const afterLeaving = (el: Element, owner: Owner): void => {
+	let next = el.nextSibling
+	let past = false
+	while (next !== null) {
+		const state = next instanceof Element ? tracked.get(next) : undefined
+		if (state?.owner === owner && state.leaveCb !== undefined) past = true
+		else if (!(next instanceof Text && next.data === '')) break
+		next = next.nextSibling
+	}
+	if (past) el.parentNode?.insertBefore(el, next)
+}
+
 // A tracked element was committed. Before its owner's first message, it's in the owner's first
 // render, which doesn't enter unless `appear`.
 const start = (el: Element, options: Options): void => {
@@ -479,6 +503,7 @@ const start = (el: Element, options: Options): void => {
 		return
 	}
 	owner.present.add(el)
+	if (!owner.group) afterLeaving(el, owner)
 	const blocking = owner.blocking ?? owner.starting
 	if (blocking !== undefined) {
 		// out-in: Vue renders nothing in this element's place until the leave ends.
@@ -599,37 +624,46 @@ const TrackTransition = Mount.make(
 
 // Lives as long as the instance: its first message says the instance mounted, its end that it
 // unmounted. Hooks report through it, since an element's own mount ends when the view drops it.
-const RunOwner = Command.make('TransitionOwner', { stream: true }, () =>
-	Stream.callback<Message>((queue) =>
-		Effect.acquireRelease(
-			Effect.sync(() => {
-				const owner: Owner = {
-					id: `transition-${++ownerCount}`,
-					closed: false,
-					send: (message) => {
-						if (!owner.closed) Queue.offerUnsafe(queue, message)
-					},
-					present: new Set(),
-					leaving: new Map(),
-					starting: undefined,
-					blocking: undefined,
-					held: undefined,
-					positions: undefined,
-				}
-				owners.set(owner.id, owner)
-				owner.send(TransitionMessage.Started({ owner: owner.id }))
-				return owner
-			}),
-			(owner) =>
+const RunOwner = Command.make(
+	'TransitionOwner',
+	{ args: { group: Schema.Boolean }, stream: true },
+	({ group }) =>
+		Stream.callback<Message>((queue) =>
+			Effect.acquireRelease(
 				Effect.sync(() => {
-					owner.closed = true
-					owners.delete(owner.id)
+					const owner: Owner = {
+						id: `transition-${++ownerCount}`,
+						group,
+						closed: false,
+						send: (message) => {
+							if (!owner.closed) Queue.offerUnsafe(queue, message)
+						},
+						present: new Set(),
+						leaving: new Map(),
+						starting: undefined,
+						blocking: undefined,
+						held: undefined,
+						positions: undefined,
+					}
+					owners.set(owner.id, owner)
+					owner.send(TransitionMessage.Started({ owner: owner.id }))
+					return owner
 				}),
+				(owner) =>
+					Effect.sync(() => {
+						owner.closed = true
+						owners.delete(owner.id)
+					}),
+			),
 		),
-	),
 )
 
-const define = <const Name extends string, P extends Schema.Struct<typeof options>>(
+type Target = View.PartTarget<string> & { readonly elementKey?: string | undefined }
+
+const define = <
+	const Name extends string,
+	P extends typeof TransitionProps | typeof TransitionGroupProps,
+>(
 	name: Name,
 	props: P,
 	group: boolean,
@@ -642,7 +676,7 @@ const define = <const Name extends string, P extends Schema.Struct<typeof option
 		events: TransitionEvents,
 		restore: false,
 	}).make({
-		init: ($) => $.set({ owner: null }).run(RunOwner.make()),
+		init: ($) => $.set({ owner: null }).run(RunOwner.make({ group })),
 		update: {
 			Started: ($, { owner }) => $.evolve({ owner }),
 			Entered: ($, { key }) => $.emit(TransitionEvents.AfterEnter({ key })),
@@ -654,16 +688,15 @@ const define = <const Name extends string, P extends Schema.Struct<typeof option
 			const part = p.part((b, key: string) =>
 				b.onMount(TrackTransition({ ...p.props, owner: model.owner, key })),
 			)
-			return {
-				// A headless view must give a node, so nothing is an empty text node, as Vue's comment.
-				el: View.wrapPart(
-					part,
-					<B extends View.PartTarget<string> & { readonly elementKey?: string | undefined }>(
-						element: B | false | null | undefined,
-					): ReturnType<B['attr']> | View.Text =>
-						element ? part(element, element.elementKey ?? '') : View.text(''),
-				),
+			// A headless view must give a node, so nothing is an empty text node, as Vue's comment.
+			function el<B extends Target>(element: B): ReturnType<B['attr']>
+			function el<B extends Target>(
+				element: B | false | null | undefined,
+			): ReturnType<B['attr']> | View.Text
+			function el<B extends Target>(element: B | false | null | undefined) {
+				return element ? part(element, element.elementKey ?? '') : View.text('')
 			}
+			return { el: View.wrapPart(part, el) }
 		},
 	})
 
