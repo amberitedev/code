@@ -17,6 +17,8 @@ export default defineConfig({
 		},
 	},
 	clearScreen: false,
+	// The old App's, so `config.ts` reads the same variables.
+	envPrefix: ['VITE_', 'TAURI_', 'MODRINTH_'],
 	build: {
 		target: 'es2023',
 		// The old App's CSS targets, which decide the prefixes its build added.

@@ -1,5 +1,6 @@
 import { boot } from '@amberite/contracts/app'
 import { social } from '@amberite/contracts/backend'
+import { ApiCallError } from '@amberite/shared/errors'
 import { Effect, Fiber, Layer, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Command, Query, UiSchema } from 'effect/ui'
@@ -8,7 +9,7 @@ import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { Backend, makeBackend } from './backend.ts'
 import { Local, makeLocal } from './local.ts'
 import { recorder } from './testing.ts'
-import { callOn, endpoint, retryQuery } from './wire.ts'
+import { callOn, endpoint, retryQuery, withServices } from './wire.ts'
 
 class GetBoot extends Query.Service<GetBoot>()('app/GetBoot', {
 	...endpoint(boot.getBoot),
@@ -116,4 +117,39 @@ it('retries a query as vue-query did: 3 more tries, 1, 2 and 4 seconds apart', a
 		}).pipe(Effect.provide(TestClock.layer())),
 	)
 	expect(tries).toEqual([1, 1, 2, 2, 3, 4])
+})
+
+const removeFriendById = (id: string) =>
+	Backend.use((backend) => backend.call(social.RemoveFriend, { params: { id } }))
+
+class RemoveFriendById extends Command.Service<RemoveFriendById>()('social/RemoveFriendById', {
+	args: { id: Schema.String },
+	error: ApiCallError,
+}) {
+	static readonly layer = this.toLayer(withServices(({ id }) => removeFriendById(id)))
+}
+
+it('builds a command body from a function that needs services, taking them once', async () => {
+	const backend = recorder(() => new Response(null, { status: 204 }))
+	const backendLayer = Layer.succeed(
+		Backend,
+		makeBackend({
+			base: 'https://backend.example',
+			userAgent: 'amberite/1.0.0',
+			session: Effect.succeed(undefined),
+			fetch: backend.fetch,
+		}),
+	)
+	// The layer needs only `Backend`, which the root provides.
+	const layer: Layer.Layer<RemoveFriendById, never, Backend> = RemoveFriendById.layer
+	await Effect.runPromise(
+		Effect.gen(function* () {
+			// The body `RemoveFriendById.layer` runs.
+			const body = yield* withServices(({ id }: { id: string }) => removeFriendById(id))
+			yield* body({ id: 'friend' })
+		}).pipe(Effect.provide(Layer.provideMerge(layer, backendLayer))),
+	)
+	expect(backend.sent.map(({ method, url }) => `${method} ${url}`)).toEqual([
+		'DELETE https://backend.example/friend/friend',
+	])
 })

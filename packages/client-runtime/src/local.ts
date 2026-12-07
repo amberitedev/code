@@ -41,7 +41,37 @@ function readLocalBase(): string | undefined {
 	}
 }
 
+let base: string | undefined
+
+/**
+ * The App's local server, `http://127.0.0.1:<port>/<secret>`, read once. Empty when the page was
+ * given none. A view builds file URLs from it without `Local`.
+ */
+export const localBase = (): string => (base ??= readLocalBase() ?? '')
+
 export const isNativeWindow = (): boolean => window.__AMBERITE_LOCAL__ !== undefined
+
+const localUrl = (
+	base: string,
+	route: string,
+	query: Record<string, string>,
+	revision?: string | number,
+) => {
+	if (revision !== undefined) query.revision = String(revision)
+	return `${base}${route}?${new URLSearchParams(query)}`
+}
+
+/** `LocalShape.fileUrl` on the local server at `base`. */
+export const fileUrlAt = (base: string, path: string, revision?: string | number) =>
+	localUrl(base, localFiles.getLocalFile.path, { path }, revision)
+
+/** `LocalShape.thumbnailUrl` on the local server at `base`. */
+export const thumbnailUrlAt = (
+	base: string,
+	path: string,
+	size: number,
+	revision?: string | number,
+) => localUrl(base, localFiles.getThumbnail.path, { path, size: String(size) }, revision)
 
 export interface LocalShape extends ContractClient {
 	/** `http://127.0.0.1:<port>/<secret>`: the App's local server. Empty when the page was given none. */
@@ -62,7 +92,7 @@ export class Local extends Context.Service<Local, LocalShape>()('client-runtime/
 	/** At the base the page was given (see `readLocalBase`). */
 	static readonly layer = Layer.effect(
 		Local,
-		Effect.suspend(() => makeLocal(readLocalBase() ?? '')),
+		Effect.suspend(() => makeLocal(localBase())),
 	)
 }
 
@@ -80,17 +110,12 @@ export const makeLocal = (base: string) =>
 			),
 		})
 		yield* Effect.addFinalizer(() => Effect.sync(() => socket.close()))
-		const localUrl = (route: string, query: Record<string, string>, revision?: string | number) => {
-			if (revision !== undefined) query.revision = String(revision)
-			return `${base}${route}?${new URLSearchParams(query)}`
-		}
 		return Local.of({
 			...client,
 			base,
 			events: makeEvents(socket),
-			fileUrl: (path, revision) => localUrl(localFiles.getLocalFile.path, { path }, revision),
-			thumbnailUrl: (path, size, revision) =>
-				localUrl(localFiles.getThumbnail.path, { path, size: String(size) }, revision),
+			fileUrl: (path, revision) => fileUrlAt(base, path, revision),
+			thumbnailUrl: (path, size, revision) => thumbnailUrlAt(base, path, size, revision),
 		})
 	})
 

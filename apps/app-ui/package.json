@@ -15,10 +15,14 @@
 		"@amberite/effect-ui": "workspace:*",
 		"@amberite/shared": "workspace:*",
 		"@modrinth/assets": "workspace:*",
+		"@sentry/browser": "^11.23.0",
 		"@sfirew/minecraft-motd-parser": "^1.1.6",
 		"@tauri-apps/api": "~2.11.1",
+		"@tauri-apps/plugin-window-state": "~2.4.1",
+		"dayjs": "^1.11.23",
 		"effect": "4.2.0",
-		"overlayscrollbars": "^2.17.1"
+		"overlayscrollbars": "^2.17.1",
+		"posthog-js": "^1.457.5"
 	},
 	"devDependencies": {
 		"@amberite/contracts": "workspace:*",

@@ -13,6 +13,7 @@ import { Html } from 'effect/ui/html'
 import { OverlayScrollbarsMount } from './directives/overlayScrollbars.ts'
 import { ListCores } from './features/cores/use-cores.ts'
 import { ListServers } from './features/servers/linked-servers.ts'
+import { BootLoaded } from './platform/os.ts'
 import { AppNotificationsLive } from './providers/app-notifications.ts'
 import { GetAuthLive } from './providers/setup/auth.ts'
 import { AppRoute } from './routes.ts'
@@ -156,7 +157,13 @@ export const App = Html.component({
 	})
 	.pipe(
 		Component.provide(
-			Layer.mergeAll(GetAuthLive, ListCores.layer, ListServers.layer, AppNotificationsLive).pipe(
+			Layer.mergeAll(
+				BootLoaded,
+				GetAuthLive,
+				ListCores.layer,
+				ListServers.layer,
+				AppNotificationsLive,
+			).pipe(
 				Layer.provideMerge(Cores.layer),
 				Layer.provideMerge(Backend.layer),
 				Layer.provideMerge(Boot.layer),

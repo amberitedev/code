@@ -121,6 +121,29 @@ export const queryOnCore = <E extends Endpoint>(
 			retryQuery(retry)(call(args)),
 	)
 
+/**
+ * A Command body from an Effect function that needs services, such as the App's helpers, which
+ * need `Local`. The services are taken once when the layer builds, as `callOn` takes its host.
+ *
+ * ```ts
+ * class KillProcess extends Command.Service<KillProcess>()('instances/KillProcess', {
+ *   args: { uuid: Schema.String },
+ *   error: ApiCallError,
+ * }) {
+ *   static readonly layer = this.toLayer(withServices(({ uuid }) => kill(uuid)))
+ * }
+ * ```
+ */
+export const withServices = <Args extends ReadonlyArray<unknown>, A, E, R>(
+	body: (...args: Args) => Effect.Effect<A, E, R>,
+) =>
+	Effect.map(
+		Effect.context<R>(),
+		(context) =>
+			(...args: Args) =>
+				Effect.provide(body(...args), context),
+	)
+
 /** How a route's input shows in logs and DevTools. */
 const name = (route: Endpoint) => `${route.method} ${route.path}`
 
