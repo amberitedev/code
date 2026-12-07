@@ -2,6 +2,7 @@ import './NewModal.css'
 
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import { Effect, Queue, Schema, Stream } from 'effect'
+import { AtomRegistry } from 'effect/reactivity'
 import { Mount, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -11,6 +12,7 @@ import {
 	MODAL_CONTAINER_Z_OFFSET,
 	MODAL_OVERLAY_Z_OFFSET,
 	MODAL_TAURI_Z_OFFSET,
+	modalCountAtom,
 	modalStack,
 	popModal,
 	pushModal,
@@ -122,8 +124,9 @@ const ModalWindow = Mount.makeStream(
 	'ModalWindow',
 	{ args: { hiding: Schema.Boolean, visible: Schema.Boolean, escapes: Schema.Boolean } },
 	(root: HTMLElement, first, changes) =>
-		Stream.callback<typeof Message.Type>((queue) =>
+		Stream.callback<typeof Message.Type, never, AtomRegistry.AtomRegistry>((queue) =>
 			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
 				const document = root.ownerDocument
 				const window = document.defaultView ?? globalThis.window
 				const id = Symbol()
@@ -162,6 +165,7 @@ const ModalWindow = Mount.makeStream(
 					)
 					previousFocus = document.activeElement
 					pushModal(document, id)
+					registry.set(modalCountAtom, modalStack(document).length)
 					document.body.style.overflow = 'hidden'
 					window.addEventListener('keydown', onKeydown)
 					window.addEventListener('mousedown', onMousedown)
@@ -172,6 +176,7 @@ const ModalWindow = Mount.makeStream(
 					if (!held) return
 					held = false
 					popModal(document, id)
+					registry.set(modalCountAtom, modalStack(document).length)
 					if (modalStack(document).length === 0) document.body.style.overflow = ''
 					window.removeEventListener('keydown', onKeydown)
 					window.removeEventListener('mousedown', onMousedown)

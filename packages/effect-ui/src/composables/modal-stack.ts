@@ -1,3 +1,6 @@
+import { Atom } from 'effect/reactivity'
+import { UiAtom } from 'effect/ui'
+
 export const MODAL_STACK_BASE_Z = 100
 export const MODAL_STACK_STEP_Z = 10
 export const MODAL_OVERLAY_Z_OFFSET = 19
@@ -34,3 +37,7 @@ export const isTopmostModal = (document: Document, id: symbol) => {
 	const stack = modalStack(document)
 	return stack.length === 0 || stack.at(-1) === id
 }
+
+/** How many modals are open, for `useModalStack().hasModal`: `reads: { modals: ModalCount }`. */
+export const modalCountAtom = Atom.make(0).pipe(Atom.keepAlive)
+export const ModalCount = UiAtom.share(modalCountAtom, { name: 'ModalCount' })

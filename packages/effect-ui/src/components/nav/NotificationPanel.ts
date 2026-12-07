@@ -17,6 +17,7 @@ import {
 	Notifications,
 	type WebNotification,
 } from '../../providers/web-notifications.ts'
+import { ModalCount } from '../../composables/modal-stack.ts'
 import { TransitionGroup } from '../../transition.ts'
 import { IconButton } from '../base/buttons/IconButton.ts'
 
@@ -93,6 +94,7 @@ export const NotificationPanel = Html.component({
 	}),
 	message: Message,
 	reads: {
+		modals: ModalCount,
 		notifications: {
 			owner: Notifications,
 			onChange: ({ notifications }) =>
@@ -127,8 +129,7 @@ export const NotificationPanel = Html.component({
 	view: (h, model) => {
 		const { notifications, location } = h.reads.notifications
 		const { hasSidebar = false, exitAnimation = 'slide' } = h.props
-		// PORT: composables/modal-stack.ts `useModalStack().hasModal`.
-		const hasModalActive = false
+		const hasModalActive = h.reads.modals > 0
 		return TransitionGroup(h, {
 			props: { name: 'notifs' },
 			view: (group) =>

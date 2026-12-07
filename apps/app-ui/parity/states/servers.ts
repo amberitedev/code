@@ -2,7 +2,7 @@
 
 import defaultWorld from '../fake/worlds/default.ts'
 import twoCoresWorld from '../fake/worlds/two-cores.ts'
-import { click, hover, press, type State, wait } from '../flow.ts'
+import { click, hover, mouse, press, type State, wait } from '../flow.ts'
 
 export default [
 	{ name: 'servers-empty', world: defaultWorld, path: '/hosting/manage/' },
@@ -52,11 +52,13 @@ export default [
 		steps: [click('New server'), press('Escape'), wait(100)],
 		area: 'page',
 	},
+	// Closed by Escape with the mouse off the New server button. Clicking the X captures the old
+	// "Close" tooltip under the mouse before it can move away (PORT: v-tooltip, a base unit).
 	{
 		name: 'servers-choose-core-closed-page',
 		world: twoCoresWorld,
 		path: '/hosting/manage',
-		steps: [click('New server'), click({ role: 'button', name: 'Close' }), wait(400)],
+		steps: [click('New server'), mouse(400, 150), press('Escape'), wait(400)],
 		area: 'page',
 	},
 	{
