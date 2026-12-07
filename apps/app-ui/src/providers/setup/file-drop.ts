@@ -1,15 +1,12 @@
 import { Local } from '@amberite/client-runtime/local'
-import { Effect, Stream } from 'effect'
+import { FileDrop, type NativeFileDropEvent } from '@amberite/effect-ui/providers/file-drop'
+import { Effect, Layer, Stream } from 'effect'
 
 import { listenNativeDragDrop } from '../../helpers/native-drag-drop.ts'
 import { statFile } from '../../platform/files.ts'
 import { createFileFromPath } from './file-picker.ts'
 
-export interface NativeFileDropEvent {
-	readonly type: 'enter' | 'over' | 'drop' | 'leave'
-	readonly paths: ReadonlyArray<string>
-	readonly position: { readonly x: number; readonly y: number }
-}
+export type { NativeFileDropEvent }
 
 /**
  * Native drops with their paths on every event: the paths from `enter` ride along on each `over`,
@@ -30,8 +27,6 @@ export const listenNativeFileDrop = Stream.suspend(() => {
 })
 
 /** Files dropped on the App's native window, `setupFileDropProvider`. */
-// PORT: provide as packages/effect-ui `FileDrop` (UB04, `provideFileDrop`) once it lands, in the
-// native window only; a tab's drop zones read the browser's own drop events.
 export const makeFileDrop = Effect.map(Local, (local) => {
 	const withLocal = Effect.provideService(Local, local)
 	return {
@@ -49,3 +44,5 @@ export const makeFileDrop = Effect.map(Local, (local) => {
 			).pipe(withLocal),
 	}
 })
+
+export const FileDropLive = Layer.effect(FileDrop, makeFileDrop)

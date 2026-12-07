@@ -4,6 +4,8 @@
 
 import IntlMessageFormat, { type FormatXMLElementFn, type PrimitiveType } from 'intl-messageformat'
 
+import { i18nDebugAtom, type I18nDebugContext } from './i18n-debug.ts'
+
 export interface MessageDescriptor {
 	readonly id: string
 	readonly defaultMessage?: string
@@ -260,13 +262,16 @@ export type RichValues<T> = Readonly<Record<string, PrimitiveType | T | FormatXM
 export type LocaleMessages = Readonly<Record<string, Readonly<Record<string, string>>>>
 
 /** Formats messages in one locale. What `useVIntl()` returned; views get it from `I18n`. */
-export interface VIntl {
-	readonly locale: string
+export interface VIntlFormatters {
 	/**
 	 * The message in the current locale, else in `FALLBACK_LOCALE`, else its `defaultMessage`
 	 * formatted in the current locale. A message that cannot be formatted shows as written.
 	 */
 	readonly formatMessage: (descriptor: MessageDescriptor, values?: MessageValues) => string
+}
+
+export interface VIntl extends VIntlFormatters {
+	readonly locale: string
 	/**
 	 * What the old App's vue-i18n `t(id, values)` returned: the loaded message formatted in the
 	 * locale it was found in, as written when formatting fails, or `id` when no locale has it.
@@ -286,7 +291,11 @@ export interface VIntl {
  * The formatter for `locale` over `messages`, which holds the current locale and
  * `FALLBACK_LOCALE` once they are loaded.
  */
-export function makeVIntl(locale: string, messages: LocaleMessages): VIntl {
+export function makeVIntl(
+	locale: string,
+	messages: LocaleMessages,
+	debug?: I18nDebugContext,
+): VIntl {
 	// vue-i18n compiled each message once per locale. One that does not parse is shown as written.
 	const compiled = new Map<string, IntlMessageFormat | undefined>()
 	const compile = (source: string, target: string) => {
@@ -333,8 +342,25 @@ export function makeVIntl(locale: string, messages: LocaleMessages): VIntl {
 		translate,
 		formatMessage: (descriptor, values = {}) => {
 			const translation = translate(descriptor.id, values)
-			if (translation && translation !== descriptor.id) return translation
-			return plain(descriptor.defaultMessage ?? descriptor.id, locale, values)
+			const result =
+				translation && translation !== descriptor.id
+					? translation
+					: plain(descriptor.defaultMessage ?? descriptor.id, locale, values)
+			if (debug) {
+				const debugState = debug.atoms.get(i18nDebugAtom)
+				if (debugState.enabled) {
+					debug.registry.register({
+						key: descriptor.id,
+						value: result,
+						...(descriptor.defaultMessage !== undefined
+							? { defaultMessage: descriptor.defaultMessage }
+							: {}),
+						timestamp: Date.now(),
+					})
+					if (debugState.keyReveal) return `\u300C${descriptor.id}\u300D`
+				}
+			}
+			return result
 		},
 		raw,
 		formatRich: (source, values, target = locale) => format(source, target, values),

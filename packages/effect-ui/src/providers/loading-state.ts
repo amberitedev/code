@@ -1,4 +1,4 @@
-import { Effect, Stream } from 'effect'
+import { Duration, Effect, Stream } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { Subscription, UiAtom } from 'effect/ui'
 
@@ -33,6 +33,9 @@ export const applyLoadingChange = (
 			return state.barEnabled === change.enabled ? state : { ...state, barEnabled: change.enabled }
 	}
 }
+
+/** Whether any load token is active: the old `LoadingStateProvider.pending`. */
+export const isLoadingPending = ({ tokens }: LoadingStateValue) => tokens.length > 0
 
 /** Whether the bar shows: the old `LoadingBar`'s `pending && barEnabled`. */
 export const loadingBarActive = ({ tokens, barEnabled }: LoadingStateValue) =>
@@ -71,3 +74,14 @@ export const withLoading = <A, E, R>(name: string, effect: Effect.Effect<A, E, R
  */
 export const holdLoading = (name: string) =>
 	Subscription.make(name, Stream.fromEffectDrain(withLoading(name, Effect.never)))
+
+/**
+ * Fires a synthetic load token that auto-releases after `durationMs` (default 500ms), for manual
+ * refresh buttons (`LoadingStateProvider.beginManual`).
+ */
+export const beginManualLoading = (durationMs = 500) =>
+	withLoading('manual', Effect.sleep(Duration.millis(durationMs)))
+
+/** Toggles the loading bar at the host level (`LoadingStateProvider.setEnabled`). */
+export const setLoadingBarEnabled = (enabled: boolean) =>
+	LoadingState.set({ _tag: 'Enabled', enabled })

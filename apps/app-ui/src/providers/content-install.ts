@@ -28,6 +28,7 @@ import {
 import type { ModLoader, ReleaseChannel } from '@amberite/contracts/protocol'
 import { Local } from '@amberite/client-runtime/local'
 import { defineMessage } from '@amberite/effect-ui/composables/i18n'
+import { newestVersionForChannel } from '@amberite/effect-ui/layouts/shared/content-tab/utils/update-channels'
 import { vintlAtom } from '@amberite/effect-ui/providers/i18n'
 import { makeQuestion } from '@amberite/effect-ui/providers/question'
 import { ApiCallError } from '@amberite/shared/errors'
@@ -325,30 +326,8 @@ export const isVersionCompatible = (
 		? version.loaders.includes(instance.loader) || version.loaders.includes('datapack')
 		: true)
 
-const CHANNEL_FALLBACKS: { readonly [C in ReleaseChannel]: ReadonlyArray<ReadonlyArray<string>> } =
-	{
-		release: [['release'], ['beta'], ['alpha']],
-		beta: [['release', 'beta'], ['alpha']],
-		alpha: [['release', 'beta', 'alpha']],
-	}
-
-const normalizeChannel = (type: string) => (type === 'alpha' || type === 'beta' ? type : 'release')
-
 const byNewest = (a: ModrinthVersion, b: ModrinthVersion) =>
 	Date.parse(b.date_published) - Date.parse(a.date_published)
-
-// PORT: packages/ui/src/layouts/shared/content-tab/utils/update-channels.ts `newestVersionForChannel`
-const newestVersionForChannel = (
-	versions: ReadonlyArray<ModrinthVersion>,
-	channel: ReleaseChannel,
-) => {
-	const sorted = versions.toSorted(byNewest)
-	for (const types of CHANNEL_FALLBACKS[channel]) {
-		const version = sorted.find((v) => types.includes(normalizeChannel(v.version_type)))
-		if (version) return version
-	}
-	return undefined
-}
 
 // PORT: packages/ui/src/layouts/shared/browse-tab/composables/install-logic.ts
 // `getLatestMatchingInstallVersion`, which also matches loader aliases.

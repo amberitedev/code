@@ -1,20 +1,16 @@
 import { Local } from '@amberite/client-runtime/local'
+import {
+	FilePicker,
+	type PickedFile,
+	type PickedModpackFile,
+} from '@amberite/effect-ui/providers/file-picker'
 import type { ApiCallError } from '@amberite/shared/errors'
-import { Effect } from 'effect'
+import { Effect, Layer } from 'effect'
 
 import { open } from '../../platform/dialog.ts'
 import { readFile } from '../../platform/files.ts'
 
-export interface PickedFile {
-	readonly file: File
-	readonly path?: string
-	readonly previewUrl: string
-}
-
-export interface PickedModpackFile extends Omit<PickedFile, 'file'> {
-	/** Left out for native imports, which stream the pack from its path. */
-	readonly file?: File
-}
+export type { PickedFile, PickedModpackFile }
 
 const fileName = (path: string, fallback: string) => path.split(/[\\/]/).pop() || fallback
 
@@ -26,7 +22,6 @@ export const createFileFromPath = (path: string, fallbackName: string, type?: st
 	)
 
 /** The App's native file picker, `setupFilePickerProvider`. */
-// PORT: provide as packages/effect-ui `FilePicker` (UB04, `provideFilePicker`) once it lands.
 export const makeFilePicker = Effect.map(Local, (local) => {
 	const withLocal = Effect.provideService(Local, local)
 	return {
@@ -73,3 +68,5 @@ export const makeFilePicker = Effect.map(Local, (local) => {
 			).pipe(withLocal),
 	}
 })
+
+export const FilePickerLive = Layer.effect(FilePicker, makeFilePicker)

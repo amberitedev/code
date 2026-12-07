@@ -42,6 +42,11 @@ export const isTopmostModal = (document: Document, id: symbol) => {
 	return stack.length === 0 || stack.at(-1) === id
 }
 
+export const modalStackSize = (document: Document) => modalStack(document).length
+
 /** How many modals are open, for `useModalStack().hasModal`: `reads: { modals: ModalCount }`. */
 export const modalCountAtom = Atom.make(0).pipe(Atom.keepAlive)
 export const ModalCount = UiAtom.share(modalCountAtom, { name: 'ModalCount' })
+
+export const hasModalAtom = Atom.map(modalCountAtom, (count) => count > 0).pipe(Atom.keepAlive)
+export const HasModal = UiAtom.share(hasModalAtom, { name: 'HasModal' })

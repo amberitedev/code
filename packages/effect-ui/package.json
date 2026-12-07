@@ -5,7 +5,9 @@
 	"license": "AGPL-3.0-only",
 	"type": "module",
 	"sideEffects": [
-		"**/*.css"
+		"**/*.css",
+		"./src/utils/ace-theme.ts",
+		"./src/utils/ace-mode-log.ts"
 	],
 	"exports": {
 		"./*": "./src/*.ts",
@@ -24,7 +26,9 @@
 		"@xterm/xterm": "^6.0.0",
 		"ace-builds": "^1.45.2",
 		"effect": "4.2.0",
+		"fuse.js": "^7.5.0",
 		"intl-messageformat": "^12.2.1",
+		"lru-cache": "^11.5.3",
 		"markdown-it": "^14.1.0",
 		"three": "^0.187.0"
 	},

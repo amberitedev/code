@@ -1,22 +1,12 @@
 import type { Local } from '@amberite/client-runtime/local'
+import type { FileDownload } from '@amberite/effect-ui/providers/file-download'
 import { ApiCallError, type ErrorCode } from '@amberite/shared/errors'
 import { Effect } from 'effect'
 
 import { save } from '../dialog.ts'
 import { cancelOp, type ExternalFileProgress, saveExternal } from '../ops.ts'
 
-// PORT: packages/ui providers/file-download.ts `FileDownload`, from effect-ui once its batch lands.
-/**
- * A file of a server to save on this computer: `url` is the Core's download route, through the
- * App's Core proxy, which adds this device's session (`Cores.downloadUrl`).
- */
-export type FileDownload = {
-	type: 'server-file' | 'server-backup' | 'server-world' | 'server-mrpack'
-	url: string
-	filename: string
-	serverId: string
-	serverName?: string
-}
+export type { FileDownload }
 
 interface FileDownloadTask {
 	update: (progress: ExternalFileProgress) => void

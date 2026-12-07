@@ -1,6 +1,10 @@
 import type { ImportLauncherType } from '@amberite/contracts/engine'
 import { Local } from '@amberite/client-runtime/local'
-import { Effect } from 'effect'
+import {
+	type ImportableLauncher,
+	InstanceImport,
+} from '@amberite/effect-ui/providers/instance-import'
+import { Effect, Layer } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 
 import {
@@ -11,6 +15,8 @@ import {
 import { open } from '../../platform/dialog.ts'
 import { handleError } from '../app-notifications.ts'
 
+export type { ImportableLauncher }
+
 const launcherNames = [
 	'MultiMC',
 	'GDLauncher',
@@ -19,18 +25,11 @@ const launcherNames = [
 	'PrismLauncher',
 ] as const satisfies ReadonlyArray<ImportLauncherType>
 
-export interface ImportableLauncher {
-	readonly name: string
-	readonly path: string
-	readonly instances: ReadonlyArray<string>
-}
-
 /** The picker passes launcher names through as strings; an unknown one imports as `Unknown`. */
 const launcherType = (name: string): ImportLauncherType =>
 	launcherNames.find((launcher) => launcher === name) ?? 'Unknown'
 
 /** Importing instances from other launchers, `setupInstanceImportProvider`. */
-// PORT: provide as packages/effect-ui `InstanceImport` (UB04, `provideInstanceImport`) once it lands.
 export const makeInstanceImport = Effect.gen(function* () {
 	const local = yield* Local
 	const registry = yield* AtomRegistry.AtomRegistry
@@ -74,3 +73,5 @@ export const makeInstanceImport = Effect.gen(function* () {
 		selectDirectory: open({ multiple: false, directory: true }).pipe(withLocal),
 	}
 })
+
+export const InstanceImportLive = Layer.effect(InstanceImport, makeInstanceImport)
