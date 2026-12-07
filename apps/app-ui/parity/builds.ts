@@ -142,7 +142,7 @@ export const RESERVE_BYTES = 512 * 2 ** 20
  * file each, as many as free memory allows and always at least one, so a full machine builds one
  * at a time instead of running out of memory.
  */
-async function buildSlot(build: () => void): Promise<void> {
+export async function buildSlot(build: () => void): Promise<void> {
 	const dir = machineCache('locks')
 	NodeFS.mkdirSync(dir, { recursive: true })
 	let waited = false
