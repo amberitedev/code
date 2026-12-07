@@ -25,7 +25,8 @@ export default defineConfig({
 	test: {
 		projects: [
 			{
-				// The App's own import shortcut, for the logic its UI calls.
+				// The App's own import shortcut, for the logic its UI calls. `?view` icons, for the new App's.
+				plugins: [svgViews()],
 				resolve: { alias: { '@': NodePath.resolve(import.meta.dirname, 'apps/app-frontend/src') } },
 				// `*.svg?view` icons, for tests of the new App's components.
 				plugins: [svgViews()],

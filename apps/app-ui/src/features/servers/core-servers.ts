@@ -13,7 +13,13 @@ import { Html } from 'effect/ui/html'
 
 import { ChooseCoreModal } from '../cores/choose-core-modal.ts'
 import { ListCores } from '../cores/use-cores.ts'
-import { coreOffline, CoreSocketsKey, ListServers } from './linked-servers.ts'
+import {
+	coreOffline,
+	ListServers,
+	NO_CORE_SOCKETS,
+	RetryCoreServers,
+	WatchCores,
+} from './linked-servers.ts'
 
 const Message = UiSchema.TaggedEnum({
 	WaitedForAnswer: {},
@@ -34,11 +40,6 @@ const RetryCores = Command.make('RetryCores', {}, () =>
 	ListCores.invalidate().pipe(Effect.as(Component.noop)),
 )
 
-// PORT: features/cores/use-core-watch.ts reopens each Core's socket now, as `coreEvents(id).ready()`.
-const RetryServers = Command.make('RetryServers', {}, () =>
-	ListServers.invalidate().pipe(Effect.as(Component.noop)),
-)
-
 const REVEAL =
 	'transition-opacity duration-150 motion-reduce:transition-none [@starting-style]:opacity-0'
 
@@ -57,8 +58,8 @@ export const CoreServers = Html.component({
 		auth: { query: GetAuth, args: () => ({}) },
 		cores: { query: ListCores, args: () => ({}) },
 		servers: { query: ListServers, args: () => ({}) },
+		sockets: { query: WatchCores, args: () => ({}) },
 	},
-	reads: { sockets: CoreSocketsKey },
 }).make({
 	init: ($) =>
 		$.set({ waitedForAnswer: false, hadGhosts: false, picking: false }).run(WaitForAnswer.make({})),
@@ -77,7 +78,11 @@ export const CoreServers = Html.component({
 			$.run(
 				AsyncResult.isFailure($.queries.cores) && Option.isNone(AsyncResult.value($.queries.cores))
 					? RetryCores.make({})
-					: RetryServers.make({}),
+					: RetryCoreServers.make({
+							coreIds: Option.getOrElse(AsyncResult.value($.queries.cores), () => []).map(
+								(core) => core.id,
+							),
+						}),
 			),
 		// PORT: features/settings/settings-actions.ts `openCores`, from the App root.
 		ClickedCoreSettings: ($) => $.model,
@@ -100,7 +105,7 @@ export const CoreServers = Html.component({
 						description: 'Check your connection, then try again.',
 						retrying: h.queries.cores.waiting,
 					}
-				: coreOffline(h.reads.sockets)
+				: coreOffline(Option.getOrElse(AsyncResult.value(h.queries.sockets), () => NO_CORE_SOCKETS))
 					? {
 							type: 'no-connection' as const,
 							heading: "Can't reach your Core",
@@ -109,7 +114,9 @@ export const CoreServers = Html.component({
 							retrying: h.queries.servers.waiting,
 						}
 					: undefined
-		const centered = h.div.class('flex min-h-[60vh] grow items-center justify-center')
+		// Keyed like the old template's `v-if` branches, so one state never patches into the next.
+		const centered = (branch: string) =>
+			h.div.key(branch).class('flex min-h-[60vh] grow items-center justify-center')
 
 		return h.div
 			.attr('data-pyro-server-list-root', '')
@@ -118,9 +125,9 @@ export const CoreServers = Html.component({
 				// PORT: the list header (Input, search) with packages/ui ServerListing, for a list.
 				!auth?.session_token
 					? // PORT: features/cores/account-required.vue
-						centered
+						centered('signed-out')
 					: needsCore
-						? centered.children(
+						? centered('needs-core').children(
 								EmptyState(h, {
 									type: 'empty',
 									heading: 'Add a Core to host servers',
@@ -133,7 +140,7 @@ export const CoreServers = Html.component({
 								}),
 							)
 						: problem
-							? centered.children(
+							? centered('problem').children(
 									EmptyState(h, {
 										type: problem.type,
 										heading: problem.heading,
@@ -150,6 +157,7 @@ export const CoreServers = Html.component({
 								)
 							: !data && model.waitedForAnswer
 								? h.div
+										.key('loading')
 										.class('flex flex-col gap-3')
 										.attr('aria-busy', 'true')
 										.children(
@@ -171,20 +179,22 @@ export const CoreServers = Html.component({
 											),
 										)
 								: data && allServers.length === 0
-									? centered.class(reveal).children(
-											EmptyState(h, {
-												type: 'empty',
-												heading: 'No servers yet',
-												description: 'Create a server on your Core and play with your friends.',
-												actions: [
-													Button(h, { type: 'colored', color: 'brand', size: 'lg' })
-														.on('click', Message.ClickedNewServer())
-														.children(PlusIcon(h), ' New server '),
-												],
-											}),
-										)
+									? centered('empty')
+											.class(reveal)
+											.children(
+												EmptyState(h, {
+													type: 'empty',
+													heading: 'No servers yet',
+													description: 'Create a server on your Core and play with your friends.',
+													actions: [
+														Button(h, { type: 'colored', color: 'brand', size: 'lg' })
+															.on('click', Message.ClickedNewServer())
+															.children(PlusIcon(h), ' New server '),
+													],
+												}),
+											)
 									: // PORT: packages/ui ServerListing rows and the no-search-result state.
-										data && h.div.class('flex flex-col gap-3').class(reveal),
+										data && h.div.key('list').class('flex flex-col gap-3').class(reveal),
 				ChooseCoreModal(h, {
 					props: { picking: model.picking },
 					onEmit: { Picked: () => Message.PickedCore() },

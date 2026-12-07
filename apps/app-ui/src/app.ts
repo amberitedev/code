@@ -14,7 +14,8 @@ import { RouteLoading } from './app/runtime/use-route-loading.ts'
 import { OverlayScrollbarsMount } from './directives/overlayScrollbars.ts'
 import { ListCores } from './features/cores/use-cores.ts'
 import { AppVersion, crashablePage } from './features/crash/index.ts'
-import { ListServers } from './features/servers/linked-servers.ts'
+import { ServersLayers } from './features/servers/layers.ts'
+import { ListServers, WatchCores } from './features/servers/linked-servers.ts'
 import { BootLoaded } from './platform/os.ts'
 import { AppNotificationsLive } from './providers/app-notifications.ts'
 import { ProvidersLayers } from './providers/layers.ts'
@@ -50,6 +51,12 @@ export const App = Html.component({
 		generation: Schema.Number,
 	}),
 	message: Message,
+	// The old `useCoreWatch`: the server list and the Cores' sockets stay current while the App is
+	// open, so a page that shows them already knows.
+	queries: {
+		servers: { query: ListServers, args: () => ({}) },
+		sockets: { query: WatchCores, args: () => ({}) },
+	},
 })
 	.make({
 		init: ($) => ({ route: $.props.route, generation: 0 }),
@@ -167,7 +174,7 @@ export const App = Html.component({
 				BootLoaded,
 				GetAuthLive,
 				ListCores.layer,
-				ListServers.layer,
+				ServersLayers,
 				AppNotificationsLive,
 				ProvidersLayers,
 				AppVersion.layer,
