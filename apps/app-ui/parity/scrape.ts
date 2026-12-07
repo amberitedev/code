@@ -199,6 +199,7 @@ async function visit(options: {
 		external: options.external,
 		epoch: root.world.now,
 		viewport: root.viewport ?? DEFAULT_VIEWPORT,
+		area: 'window',
 	})
 	try {
 		const coverage = await Coverage.start(session.context.newCDPSession(session.page))

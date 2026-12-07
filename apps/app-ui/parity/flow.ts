@@ -3,7 +3,7 @@
 import type { Locator, Page } from 'playwright'
 
 import type { World } from './fake/world.ts'
-import type { Viewport } from './session.ts'
+import type { Area, Viewport } from './session.ts'
 
 type Role = Parameters<Page['getByRole']>[0]
 
@@ -41,6 +41,8 @@ export interface State {
 	readonly steps?: ReadonlyArray<Step>
 	/** 1280 by 800 unless set. */
 	readonly viewport?: Viewport
+	/** What is judged: the whole window unless set. See `Area`. */
+	readonly area?: Area
 }
 
 export const click = (target: Target): Step => ({ do: 'click', target })

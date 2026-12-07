@@ -13,9 +13,16 @@ import { compare, type Comparison, type Difference, type Kind } from './compare.
 import { type ExternalCache, externalCache } from './external.ts'
 import { fakeScript } from './fake/bundle.ts'
 import { describeStep, run as runStep, type State } from './flow.ts'
-import { PERTURBATIONS } from './perturb.ts'
+import { type Perturbation, perturbations } from './perturb.ts'
 import { writeReport } from './report.ts'
-import { type Capture, Session, type Side, SLICE_MS, type StaticFile } from './session.ts'
+import {
+	type Area,
+	type Capture,
+	Session,
+	type Side,
+	SLICE_MS,
+	type StaticFile,
+} from './session.ts'
 
 export type Mode = 'parity' | 'self-test' | 'sensitivity'
 
@@ -57,10 +64,13 @@ interface CaptureResult {
 
 export interface StateResult {
 	readonly name: string
+	readonly area: Area
 	/** The state cannot run on the old UI, so it proves nothing until it is fixed. */
 	readonly invalid?: string
 	/** For --sensitivity: the change that was planted. */
 	readonly planted?: string
+	/** The planted change is outside the judged area, so it passes only when it is not caught. */
+	readonly outside?: boolean
 	readonly captures: ReadonlyArray<CaptureResult>
 	readonly passed: boolean
 }
@@ -103,7 +113,10 @@ export async function runStates(
 				const [a, b] = await oldRuns(run, state)
 				const seconds =
 					request.mode === 'sensitivity'
-						? PERTURBATIONS.map((planted) => ({ side: 'old' as const, planted }))
+						? perturbations(state.area ?? 'window').map((planted) => ({
+								side: 'old' as const,
+								planted,
+							}))
 						: [
 								{
 									side: request.mode === 'parity' ? ('new' as const) : ('old' as const),
@@ -113,10 +126,10 @@ export async function runStates(
 				const results = await Promise.all(
 					seconds.map(async ({ side, planted }) => {
 						const n = await drive(run, state, side, planted?.script)
-						return judge(run, state, a, b, n, run.scratch, planted?.name)
+						return judge(run, state, a, b, n, run.scratch, planted)
 					}),
 				)
-				const lines = [`[parity] ${state.name}`]
+				const lines = [`[parity] ${state.name}${state.area === 'page' ? ' (page area only)' : ''}`]
 				for (const result of results) log(result, (line) => lines.push(line))
 				print(lines.join('\n'))
 				return results
@@ -139,6 +152,7 @@ function log(result: StateResult, print: (line: string) => void): void {
 		print(`${head}the two old runs differ in ${[...noisy].join(', ')}; see the report`)
 	}
 	if (result.passed) return print(`${head}pass`)
+	if (result.outside) return print(`${head}FAIL: a change outside the judged area was caught`)
 	if (result.planted) return print(`${head}FAIL: the planted change was not caught`)
 	const lines = result.captures.flatMap((c) =>
 		c.differences.length === 0
@@ -217,6 +231,7 @@ async function driveTab(run: Run, state: State, side: Side, perturb?: string): P
 		external: run.external,
 		epoch: state.world.now,
 		viewport: state.viewport ?? DEFAULT_VIEWPORT,
+		area: state.area ?? 'window',
 		...(perturb ? { perturb } : {}),
 	})
 	const captures: Array<Capture> = []
@@ -256,12 +271,20 @@ async function judge(
 	b: Driven,
 	n: Driven,
 	scratch: () => Promise<Page>,
-	planted?: string,
+	planted?: Perturbation,
 ): Promise<StateResult> {
-	const folder = planted ? `${state.name}--${planted.replace(/[^a-z0-9]+/gi, '-')}` : state.name
+	const area = state.area ?? 'window'
+	const folder = planted
+		? `${state.name}--${planted.name.replace(/[^a-z0-9]+/gi, '-')}`
+		: state.name
 	const dir = NodePath.join(run.request.runDir, folder)
 	NodeFS.mkdirSync(dir, { recursive: true })
-	const base = { name: state.name, ...(planted ? { planted } : {}) }
+	const base = {
+		name: state.name,
+		area,
+		...(planted ? { planted: planted.name } : {}),
+		...(planted?.outside ? { outside: true } : {}),
+	}
 	if (a.failure || b.failure) {
 		return { ...base, invalid: (a.failure ?? b.failure)!, captures: [], passed: false }
 	}
@@ -292,9 +315,9 @@ async function judge(
 			break
 		}
 		NodeFS.writeFileSync(NodePath.join(run.request.runDir, files.new), other.png)
-		const vsA = await compare(scratch, a.properties, oldA, other)
-		const vsB = await compare(scratch, a.properties, oldB, other)
-		const noise = await compare(scratch, a.properties, oldA, oldB)
+		const vsA = await compare(scratch, a.properties, area, oldA, other)
+		const vsB = await compare(scratch, a.properties, area, oldB, other)
+		const noise = await compare(scratch, a.properties, area, oldA, oldB)
 		const differences: Array<Difference> = [
 			...oldA.problems.map((message) => ({ kind: 'page' as const, message: `old: ${message}` })),
 			...oldB.problems.map((message) => ({ kind: 'page' as const, message: `old: ${message}` })),
@@ -332,8 +355,8 @@ async function judge(
 	}
 	const differs =
 		captures.some((capture) => capture.differences.length > 0) || n.failure !== undefined
-	// A planted change passes only when it is caught.
-	return { ...base, captures, passed: planted ? differs : !differs }
+	// A planted change passes only when it is caught, unless it is outside the judged area.
+	return { ...base, captures, passed: planted && !planted.outside ? differs : !differs }
 }
 
 function kinds(...comparisons: ReadonlyArray<Comparison>): Set<Kind> {

@@ -12,6 +12,17 @@ export type { WireCall }
 
 export type Side = 'old' | 'new'
 
+/**
+ * What a state judges. `window` is everything. `page` is the page area alone, so a page can pass
+ * before the shell around it is ported: pixels, render tree, accessibility tree and animations
+ * inside `PAGE_AREA`, at the same size anywhere in the window. Its requests are judged loosely,
+ * since the shell's own can't be told apart (see `compare`). Everything else stays page-wide.
+ */
+export type Area = 'window' | 'page'
+
+/** The page container in both UIs. */
+export const PAGE_AREA = '.router-view'
+
 export interface Viewport {
 	readonly width: number
 	readonly height: number
@@ -34,6 +45,7 @@ export interface SessionOptions {
 	/** What the page's clock starts at. */
 	readonly epoch: number
 	readonly viewport: Viewport
+	readonly area: Area
 	/** A script run in the page before the App's, for the harness's own sensitivity checks. */
 	readonly perturb?: string
 }
@@ -254,8 +266,8 @@ export class Session {
 		// The clock's own `runFor` would keep an init script per call for the next document to
 		// replay, so the page runs it; navigating carries the time over instead (see `navigate`).
 		const { started, stuck } = await this.page.evaluate(
-			([ms, frame]) => window.__parity.run(ms, frame),
-			[ms, FRAME_MS] as const,
+			([ms, frame, area]) => window.__parity.run(ms, frame, area),
+			[ms, FRAME_MS, this.options.area === 'page' ? PAGE_AREA : undefined] as const,
 		)
 		for (const src of stuck) this.problems.push(`unsettled: the image ${src} never loaded`)
 		this.animations.push(...started)
@@ -304,7 +316,8 @@ export class Session {
 
 	/** Records the page as it is now, and everything it did since the last capture. */
 	async capture(label: string): Promise<Capture> {
-		const input = { replace: [], properties: this.properties }
+		const page = this.options.area === 'page'
+		const input = { replace: [], properties: this.properties, ...(page ? { root: PAGE_AREA } : {}) }
 		const read = () => this.page.evaluate((input) => window.__parity.readTree(input), input)
 		// No virtual time passes here, so only a late answer can change the page between reads.
 		let tree = await read()
@@ -320,8 +333,11 @@ export class Session {
 		}
 		const hashes = await this.page.evaluate((urls) => window.__parity.hashAssets(urls), tree.assets)
 		tree = withAssetHashes(tree, hashes)
+		const [x = 0, y = 0, width = 0, height = 0] = tree.box ?? []
+		const clip = tree.box ? { clip: { x, y, width, height } } : {}
 		// A frame can still be rasterizing; two shots in a row that agree are the settled picture.
-		const shoot = () => this.page.screenshot({ caret: 'hide', animations: 'allow', scale: 'css' })
+		const shoot = () =>
+			this.page.screenshot({ caret: 'hide', animations: 'allow', scale: 'css', ...clip })
 		let png = await shoot()
 		for (let shot = 0; ; shot++) {
 			const again = await shoot()
@@ -332,7 +348,7 @@ export class Session {
 				break
 			}
 		}
-		const aria = await this.page.locator('body').ariaSnapshot()
+		const aria = await this.page.locator(page ? PAGE_AREA : 'body').ariaSnapshot()
 		const storage = await this.page.evaluate(() => window.__parity.readStorage())
 		const effects = await this.page.evaluate(() => window.__parity.takeEffects())
 		const fake = await this.page.evaluate(() => ({

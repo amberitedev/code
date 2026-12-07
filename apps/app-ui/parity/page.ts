@@ -2,11 +2,11 @@
 // own body; the harness reaches it through `window.__parity`.
 
 export interface TreeNode {
-	/** Depth under `<html>`, so two trees compare as flat lists. */
+	/** Depth under the tree's root, so two trees compare as flat lists. */
 	readonly d: number
 	/** Tag name, `#text`, `#shadow`, or a pseudo-element such as `::before`. */
 	readonly t: string
-	/** Border box, or the text's line boxes, in CSS pixels to 1/64. */
+	/** Border box, or the text's line boxes, in CSS pixels to 1/64 from the root's corner. */
 	readonly r: ReadonlyArray<number>
 	/** Index into `Tree.styles`. */
 	readonly s?: number
@@ -26,6 +26,8 @@ export interface Tree {
 	readonly nodes: ReadonlyArray<TreeNode>
 	/** Every `url(...)` and `src` of the page's own origin, which a capture replaces by content. */
 	readonly assets: ReadonlyArray<string>
+	/** When the tree is one element's alone: that element's box in the window. */
+	readonly box?: ReadonlyArray<number>
 }
 
 interface TreeInput {
@@ -33,16 +35,21 @@ interface TreeInput {
 	readonly replace: ReadonlyArray<readonly [string, string]>
 	/** Property names to read, in a fixed order. */
 	readonly properties: ReadonlyArray<string>
+	/** A selector for the one element to read instead of the whole document. */
+	readonly root?: string
 }
 
 /** One CSS transition, CSS animation or Web animation, as it was when it started. */
 export interface AnimationRecord {
 	readonly type: string
 	readonly name: string
-	/** Element indexes from `<html>`, and the pseudo-element. */
+	/** Element indexes from `<html>`, or from the judged area's element, and the pseudo-element. */
 	readonly target: string
-	/** Which slice of the capture it started in. */
-	readonly slice: number
+	/**
+	 * Which slice of the capture it started in. None for a scroll-driven one: it follows its
+	 * scroller, so when it was made shows nowhere, and that moves with any change to the document.
+	 */
+	readonly slice?: number
 	readonly timing: string
 	readonly keyframes: string
 }
@@ -56,7 +63,12 @@ interface ParityApi {
 	 * runs two frames' callbacks back to back where a browser draws between them; a step per
 	 * frame puts that draw back. Returns the animations that started and images that never loaded.
 	 */
-	run(ms: number, frame: number): Promise<{ started: Array<AnimationRecord>; stuck: Array<string> }>
+	run(
+		ms: number,
+		frame: number,
+		/** A selector for the judged area: animations outside it are left out. */
+		area?: string,
+	): Promise<{ started: Array<AnimationRecord>; stuck: Array<string> }>
 	/** Ends every finite animation and parks every endless one at its start. */
 	finish(): number
 	/** Shows the document `install` held hidden. */
@@ -262,15 +274,15 @@ export function install(): void {
 		return out
 	}
 
-	/** Element indexes from `<html>`: what an animation runs on, in any build. */
-	const pathOf = (element: Element | null) => {
+	/** Element indexes from `root`: what an animation runs on, in any build. */
+	const pathOf = (element: Element | null, root: Element) => {
 		const parts: Array<number> = []
 		let node = element
-		while (node && node.parentElement) {
+		while (node && node !== root && node.parentElement) {
 			parts.unshift(Array.prototype.indexOf.call(node.parentElement.children, node))
 			node = node.parentElement
 		}
-		return node === document.documentElement ? parts.join('/') : 'detached'
+		return node === root ? parts.join('/') : undefined
 	}
 
 	const effects: Array<string> = []
@@ -334,8 +346,15 @@ export function install(): void {
 
 	const seen = new WeakSet<Animation>()
 	let slice = 0
-	const describeAnimation = (animation: Animation): AnimationRecord => {
+	/** Nothing for one outside `area`. The path is taken now, as the document keeps changing. */
+	const describeAnimation = (
+		animation: Animation,
+		area: string | undefined,
+	): AnimationRecord | undefined => {
 		const effect = animation.effect instanceof KeyframeEffect ? animation.effect : undefined
+		const root = area ? document.querySelector(area) : document.documentElement
+		const path = root ? pathOf(effect?.target ?? null, root) : undefined
+		if (area && path === undefined) return undefined
 		const name =
 			animation instanceof CSSTransition
 				? animation.transitionProperty
@@ -354,8 +373,8 @@ export function install(): void {
 		return {
 			type: animation.constructor.name,
 			name,
-			target: `${pathOf(effect?.target ?? null)}${effect?.pseudoElement ?? ''}`,
-			slice,
+			target: `${path ?? 'detached'}${effect?.pseudoElement ?? ''}`,
+			...(animation.timeline === document.timeline ? { slice } : {}),
 			timing: JSON.stringify(timing ?? {}),
 			keyframes: JSON.stringify(keyframes),
 		}
@@ -498,9 +517,12 @@ export function install(): void {
 			}
 			return index
 		}
+		const root = input.root ? document.querySelector(input.root) : document.documentElement
+		if (!root) throw new Error(`Nothing matches ${input.root}, the area this state judges`)
+		const corner = input.root ? root.getBoundingClientRect() : { x: 0, y: 0 }
 		const rect = (element: Element) => {
 			const box = element.getBoundingClientRect()
-			return [round(box.x), round(box.y), round(box.width), round(box.height)]
+			return [round(box.x - corner.x), round(box.y - corner.y), round(box.width), round(box.height)]
 		}
 
 		const nodes: Array<TreeNode> = []
@@ -562,7 +584,12 @@ export function install(): void {
 				const range = document.createRange()
 				range.selectNodeContents(node)
 				for (const box of Array.from(range.getClientRects())) {
-					boxes.push(round(box.x), round(box.y), round(box.width), round(box.height))
+					boxes.push(
+						round(box.x - corner.x),
+						round(box.y - corner.y),
+						round(box.width),
+						round(box.height),
+					)
 				}
 			}
 			let content = run.map((node) => node.textContent ?? '').join('')
@@ -626,7 +653,7 @@ export function install(): void {
 			}
 			children(element, element, depth + 1)
 		}
-		walk(document.documentElement, 0)
+		walk(root, 0)
 
 		const resolved = nodes.map((node) => node)
 		for (const { node, name, ids } of references) {
@@ -650,6 +677,7 @@ export function install(): void {
 			styles,
 			nodes: resolved,
 			assets: Array.from(assets),
+			...(input.root ? { box: [round(corner.x), round(corner.y), ...rect(root).slice(2)] } : {}),
 		}
 	}
 
@@ -670,7 +698,7 @@ export function install(): void {
 					.map((line) => `cookie ${line}`),
 			].join('\n')
 		},
-		async run(ms, frame) {
+		async run(ms, frame, area) {
 			const started: Array<AnimationRecord> = []
 			const stuck: Array<string> = []
 			for (let left = ms; left > 0; left -= frame) {
@@ -681,7 +709,8 @@ export function install(): void {
 				for (const animation of document.getAnimations()) {
 					if (!seen.has(animation)) {
 						seen.add(animation)
-						started.push(describeAnimation(animation))
+						const record = describeAnimation(animation, area)
+						if (record) started.push(record)
 					}
 					// A scroll-driven animation follows its scroller, not time.
 					if (animation.playState !== 'running' || animation.timeline !== document.timeline) {

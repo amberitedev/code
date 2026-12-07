@@ -74,7 +74,7 @@ const body: RunRequest | ScrapeRequest = scraping
 	? {
 			roots: states,
 			runDir,
-			oldBuild: oldBuild(paths.worktree),
+			oldBuild: await oldBuild(paths.worktree),
 			fakeCode,
 			budget,
 			depth,
@@ -85,8 +85,8 @@ const body: RunRequest | ScrapeRequest = scraping
 			states,
 			runDir,
 			builds: {
-				old: oldBuild(paths.worktree),
-				...(mode === 'parity' ? { new: newBuild(paths.worktree, paths.data) } : {}),
+				old: await oldBuild(paths.worktree),
+				...(mode === 'parity' ? { new: await newBuild(paths.worktree, paths.data) } : {}),
 			},
 			fakeCode,
 		}

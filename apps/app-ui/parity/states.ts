@@ -19,6 +19,13 @@ export const STATES: ReadonlyArray<State> = [
 		path: '/hosting/manage/',
 		steps: [click('New server')],
 	},
+	{
+		name: 'servers-choose-core-page',
+		world: defaultWorld,
+		path: '/hosting/manage/',
+		steps: [click('New server')],
+		area: 'page',
+	},
 	// Picked by `--scrape` from servers-empty as what covers the most of the new-server flow.
 	{
 		name: 'servers-new-custom-fabric-hover',

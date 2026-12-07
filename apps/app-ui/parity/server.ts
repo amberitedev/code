@@ -13,14 +13,13 @@ import * as NodeOS from 'node:os'
 
 import { chromium } from 'playwright'
 
+import { claimLock, RESERVE_BYTES } from './builds.ts'
 import { type RunRequest, runStates, type Tabs } from './engine.ts'
 import { scrape, type ScrapeRequest } from './scrape.ts'
 
 const IDLE_MS = 10 * 60_000
 /** About what a tab of either UI takes at its peak, with its share of the browser. */
 const TAB_BYTES = 300 * 2 ** 20
-/** Left free for everything else on the machine. */
-const RESERVE_BYTES = 512 * 2 ** 20
 /** How long a new tab takes to show up in the machine's free memory. */
 const RAMP_MS = 5_000
 
@@ -37,7 +36,7 @@ process.on('uncaughtException', (error) => {
 })
 // Clients that start at once each start a server; the lock lets one of them run.
 const lock = `${info}.lock`
-if (!claim()) process.exit(0)
+if (!claimLock(lock)) process.exit(0)
 
 // Software rendering with every raster shortcut off: a layer an animation left behind otherwise
 // antialiases an edge differently from one drawn in place, with the same layout.
@@ -119,22 +118,6 @@ async function shutdown(): Promise<void> {
 	NodeFS.rmSync(info, { force: true })
 	NodeFS.rmSync(lock, { force: true })
 	process.exit(0)
-}
-
-function claim(): boolean {
-	try {
-		NodeFS.writeFileSync(lock, String(process.pid), { flag: 'wx' })
-		return true
-	} catch {}
-	const holder = Number(NodeFS.readFileSync(lock, 'utf8'))
-	try {
-		process.kill(holder, 0)
-		return false
-	} catch {
-		// Its server died without cleaning up.
-		NodeFS.rmSync(lock, { force: true })
-		return claim()
-	}
 }
 
 /**

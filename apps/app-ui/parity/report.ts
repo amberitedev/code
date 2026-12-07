@@ -4,6 +4,7 @@ import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 
 import type { StateResult } from './engine.ts'
+import { PAGE_AREA } from './session.ts'
 
 const escape = (text: string) =>
 	text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
@@ -41,7 +42,7 @@ export function writeReport(
 					return `<section><h3>${escape(capture.label)}</h3><ul>${differences}${notes}${warnings}</ul><div class="images">${images}</div></section>`
 				})
 				.join('')
-			return `<details ${status === 'pass' ? '' : 'open'}><summary class="${status}">${escape(result.name)}${result.planted ? ` [${escape(result.planted)}]` : ''}: ${status}${result.invalid ? ` (${escape(result.invalid)})` : ''}</summary>${captures}</details>`
+			return `<details ${status === 'pass' ? '' : 'open'}><summary class="${status}">${escape(result.name)}${result.area === 'page' ? ' (page area only)' : ''}${result.planted ? ` [${escape(result.planted)}]` : ''}: ${status}${result.invalid ? ` (${escape(result.invalid)})` : ''}</summary>${captures}</details>`
 		})
 		.join('')
 	const file = NodePath.join(dir, 'index.html')
@@ -59,7 +60,7 @@ ul{margin:4px 0;padding-left:16px}
 h3{font-size:13px;margin:8px 0 2px}
 </style>
 <h1>${escape(mode)}: ${passed}/${results.length} passed</h1>
-<p>Each capture: old, new, and the pixels that differ in red.</p>
+<p>Each capture: old, new, and the pixels that differ in red. A page-area state judges only the page container, <code>${PAGE_AREA}</code>, plus page-wide errors, storage, effects and writes.</p>
 ${rows}`,
 	)
 	return file

@@ -4,7 +4,7 @@
 import type { Page } from 'playwright'
 
 import type { Tree, TreeNode } from './page.ts'
-import type { Capture, WireCall } from './session.ts'
+import type { Area, Capture, WireCall } from './session.ts'
 
 export type Kind =
 	| 'pixels'
@@ -33,10 +33,11 @@ export interface Comparison {
 
 const MAX_TREE_DIFFERENCES = 40
 
-/** Everything `after` does differently from `before`. */
+/** Everything `after` does differently from `before`, judged on `area`. */
 export async function compare(
 	page: () => Promise<Page>,
 	properties: ReadonlyArray<string>,
+	area: Area,
 	before: Capture,
 	after: Capture,
 ): Promise<Comparison> {
@@ -61,17 +62,9 @@ export async function compare(
 			message: firstLineDifference(before.effects.join('\n'), after.effects.join('\n')),
 		})
 	}
-	const line = (call: WireCall) => `${call.method} ${call.url}${call.body ? ` ${call.body}` : ''}`
-	const calls = { before: before.wire.map(line), after: after.wire.map(line) }
-	const distinct = multisetDifference([...new Set(calls.before)], [...new Set(calls.after)])
-	// Fetching the same thing again fewer times is invisible; more times is a regression. Writes
-	// must match exactly.
-	const counts = multisetDifference(calls.before, calls.after).filter(
-		(message) => !/^missing \d+x: (GET|WS) /.test(message),
-	)
-	for (const message of distinct) differences.push({ kind: 'wire', message })
-	if (distinct.length === 0)
-		for (const message of counts) differences.push({ kind: 'wire', message })
+	for (const message of compareWire(area, before.wire, after.wire)) {
+		differences.push({ kind: 'wire', message })
+	}
 	const animation = (a: Capture['animations'][number]) => JSON.stringify(a)
 	for (const message of multisetDifference(
 		before.animations.map(animation),
@@ -86,8 +79,40 @@ export async function compare(
 	return { differences, notes, differentPixels: count, ...(count > 0 ? { diffPng: diff } : {}) }
 }
 
+/**
+ * Fetching the same thing again fewer times is invisible; more times is a regression. Writes must
+ * match exactly. On the page area the shell's reads can't be told from the page's, so a read only
+ * has to be one the old UI made too, no more times than it did.
+ */
+function compareWire(
+	area: Area,
+	before: ReadonlyArray<WireCall>,
+	after: ReadonlyArray<WireCall>,
+): Array<string> {
+	const line = (call: WireCall) => `${call.method} ${call.url}${call.body ? ` ${call.body}` : ''}`
+	const read = (call: WireCall) => call.method === 'GET'
+	const judged = (calls: ReadonlyArray<WireCall>) =>
+		(area === 'page' ? calls.filter((call) => !read(call)) : calls).map(line)
+	const calls = { before: judged(before), after: judged(after) }
+	const distinct = multisetDifference([...new Set(calls.before)], [...new Set(calls.after)])
+	const counts = multisetDifference(calls.before, calls.after).filter(
+		(message) => !/^missing \d+x: (GET|WS) /.test(message),
+	)
+	const reads =
+		area === 'page'
+			? multisetDifference(before.filter(read).map(line), after.filter(read).map(line)).filter(
+					(message) => message.startsWith('extra'),
+				)
+			: []
+	return [...reads, ...distinct, ...(distinct.length === 0 ? counts : [])]
+}
+
 function comparePage(before: Tree, after: Tree): Array<Difference> {
 	const out: Array<Difference> = []
+	const size = (tree: Tree) => tree.box?.slice(2).join('x')
+	if (size(before) !== size(after)) {
+		out.push({ kind: 'page', message: `page area size: ${size(before)} -> ${size(after)}` })
+	}
 	for (const key of ['url', 'title', 'focus'] as const) {
 		if (before[key] !== after[key]) {
 			out.push({ kind: 'page', message: `${key}: ${String(before[key])} -> ${String(after[key])}` })
