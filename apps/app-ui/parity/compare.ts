@@ -43,8 +43,21 @@ export async function compare(
 ): Promise<Comparison> {
 	const differences: Array<Difference> = []
 	const notes: Array<Difference> = []
-	const { count, diff } = await diffPixels(page, before.png, after.png, area === 'page')
+	const blurs = area === 'page' ? [...(before.tree.blurs ?? []), ...(after.tree.blurs ?? [])] : []
+	const { count, masked, diff } = await diffPixels(
+		page,
+		before.png,
+		after.png,
+		area === 'page',
+		blurs,
+	)
 	if (count > 0) differences.push({ kind: 'pixels', message: `${count} pixels differ` })
+	if (masked > 0) {
+		notes.push({
+			kind: 'pixels',
+			message: `${masked} differing pixels not compared: a backdrop blur there samples the shell outside the page area`,
+		})
+	}
 	differences.push(...comparePage(before.tree, after.tree))
 	differences.push(...compareTrees(properties, before.tree, after.tree))
 	if (before.aria !== after.aria) {
@@ -302,18 +315,24 @@ function firstLineDifference(before: string, after: string): string {
 	return 'differs'
 }
 
-/** Counts differing pixels in a browser canvas, and draws them red over a dimmed copy of `after`. */
+/**
+ * Counts differing pixels in a browser canvas, and draws them red over a dimmed copy of `after`.
+ * On the page area, `blurs` (`Tree.blurs`) that cross its edge mask a band inside that edge, as wide
+ * as the blur reaches (3 radii): those pixels blend in the shell outside. Masked differences are
+ * counted apart and drawn blue.
+ */
 async function diffPixels(
 	page: () => Promise<Page>,
 	before: Buffer,
 	after: Buffer,
 	pageArea: boolean,
-): Promise<{ count: number; diff: Buffer }> {
-	if (before.equals(after)) return { count: 0, diff: Buffer.alloc(0) }
+	blurs: ReadonlyArray<ReadonlyArray<number>>,
+): Promise<{ count: number; masked: number; diff: Buffer }> {
+	if (before.equals(after)) return { count: 0, masked: 0, diff: Buffer.alloc(0) }
 	const result = await (
 		await page()
 	).evaluate(
-		async ([a, b, pageArea]) => {
+		async ([a, b, pageArea, blurs]) => {
 			const load = async (base64: string) => {
 				const blob = await (await fetch(`data:image/png;base64,${base64}`)).blob()
 				return createImageBitmap(blob)
@@ -338,7 +357,23 @@ async function diffPixels(
 			const corner = pageArea ? 12 : 0
 			const inCorner = (x: number, y: number) =>
 				(x < corner || x >= width - corner) && (y < corner || y >= height - corner)
+			const mask = new Uint8Array(width * height)
+			const fill = (x0: number, y0: number, x1: number, y1: number) => {
+				for (let y = Math.max(0, Math.floor(y0)); y < Math.min(height, Math.ceil(y1)); y++) {
+					for (let x = Math.max(0, Math.floor(x0)); x < Math.min(width, Math.ceil(x1)); x++) {
+						mask[y * width + x] = 1
+					}
+				}
+			}
+			for (const [x = 0, y = 0, w = 0, h = 0, radius = 0] of blurs) {
+				const reach = Math.ceil(3 * radius)
+				if (x < 0) fill(0, y, reach, y + h)
+				if (x + w > width) fill(width - reach, y, width, y + h)
+				if (y < 0) fill(x, 0, x + w, reach)
+				if (y + h > height) fill(x, height - reach, x + w, height)
+			}
 			let count = 0
+			let masked = 0
 			for (let i = 0; i < da.length; i += 4) {
 				const same =
 					inCorner((i / 4) % width, Math.floor(i / 4 / width)) ||
@@ -346,10 +381,12 @@ async function diffPixels(
 						Math.abs(da[i + 1]! - db[i + 1]!) <= tolerance &&
 						Math.abs(da[i + 2]! - db[i + 2]!) <= tolerance &&
 						Math.abs(da[i + 3]! - db[i + 3]!) <= tolerance)
-				if (!same) count++
-				out.data[i] = same ? db[i]! * 0.3 : 255
+				const hidden = !same && mask[i / 4] === 1
+				if (hidden) masked++
+				else if (!same) count++
+				out.data[i] = same ? db[i]! * 0.3 : hidden ? 0 : 255
 				out.data[i + 1] = same ? db[i + 1]! * 0.3 : 0
-				out.data[i + 2] = same ? db[i + 2]! * 0.3 : 0
+				out.data[i + 2] = same ? db[i + 2]! * 0.3 : hidden ? 255 : 0
 				out.data[i + 3] = 255
 			}
 			context.putImageData(out, 0, 0)
@@ -357,9 +394,9 @@ async function diffPixels(
 			const bytes = new Uint8Array(await blob.arrayBuffer())
 			let binary = ''
 			for (const byte of bytes) binary += String.fromCharCode(byte)
-			return { count, diff: btoa(binary) }
+			return { count, masked, diff: btoa(binary) }
 		},
-		[before.toString('base64'), after.toString('base64'), pageArea] as const,
+		[before.toString('base64'), after.toString('base64'), pageArea, blurs] as const,
 	)
-	return { count: result.count, diff: Buffer.from(result.diff, 'base64') }
+	return { count: result.count, masked: result.masked, diff: Buffer.from(result.diff, 'base64') }
 }

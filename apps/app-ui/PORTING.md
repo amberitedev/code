@@ -95,7 +95,7 @@ Fix: add an answer for that route key (matching the printed params and query), o
 Page states use `area: 'page'`. They compare only the page area, so a page can be ported before the shell around it is. Shell states leave `area` off and compare the whole window.
 
 - The page area is the `.router-view` element plus what pages teleport out of it: every child of `body` outside `#app` (modals, menus) and the children of the shell's `#sidebar-teleport-target` and `#teleports`. Their render tree, accessibility tree and animations are compared.
-- Pixels are compared only inside the `.router-view` box, give or take one per channel, and not in its 12px corners, where the shell shows through. A teleport's pixels outside that box (a modal's backdrop over the shell) are left to window states.
+- Pixels are compared only inside the `.router-view` box, give or take one per channel, and not in its 12px corners, where the shell shows through. Where an element with a backdrop `blur(r)` crosses the box's edge, a band 3r wide inside that edge is masked too, since the blur mixes in the shell; the report counts the differing pixels it hid. A teleport's pixels outside that box (a modal's backdrop over the shell) are left to window states.
 - Mount into `#app`, put the class `router-view` on exactly one element, and give it the old box's size: 916×753 in the default 1280×800 window. Its position may differ.
 - The old `.router-view` also holds shell parts: the loading bar, `#background-teleport-target` and the OverlayScrollbars scrollbars. A page state passes only once those match too.
 - Teleport what the old UI teleports to the same target, in the same structure.

@@ -28,6 +28,11 @@ export interface Tree {
 	readonly assets: ReadonlyArray<string>
 	/** When the tree is an area's alone: its box element's box in the window. */
 	readonly box?: ReadonlyArray<number>
+	/**
+	 * When the tree is an area's alone: every element with a backdrop blur, as its box from the
+	 * area's corner and the blur's radius. Never compared; the pixel diff masks what they blur in.
+	 */
+	readonly blurs?: ReadonlyArray<ReadonlyArray<number>>
 }
 
 interface TreeInput {
@@ -682,6 +687,28 @@ export function install(): void {
 				.join(' ')
 			resolved[node] = { ...resolved[node]!, a: { ...resolved[node]!.a, [name]: target } }
 		}
+		const blurs: Array<ReadonlyArray<number>> = []
+		if (input.area) {
+			const radiusOf = (filter: unknown) => {
+				let radius = 0
+				if (typeof filter !== 'string') return radius
+				for (const match of filter.matchAll(/blur\(([\d.]+)px\)/g)) radius += Number(match[1])
+				return radius
+			}
+			for (const element of Array.from(document.body.querySelectorAll('*'))) {
+				// Mid-transition the computed value lags what is painted, so take the most it animates to.
+				const radius = Math.max(
+					radiusOf(getComputedStyle(element).backdropFilter),
+					...element
+						.getAnimations()
+						.flatMap(({ effect }) =>
+							effect instanceof KeyframeEffect ? effect.getKeyframes() : [],
+						)
+						.map((keyframe) => radiusOf(keyframe['backdropFilter'])),
+				)
+				if (radius > 0) blurs.push([...rect(element), radius])
+			}
+		}
 		const focused = document.activeElement
 		return {
 			url: replace(location.pathname + location.search + location.hash),
@@ -691,7 +718,9 @@ export function install(): void {
 			styles,
 			nodes: resolved,
 			assets: Array.from(assets),
-			...(input.area ? { box: [round(corner.x), round(corner.y), ...rect(root).slice(2)] } : {}),
+			...(input.area
+				? { box: [round(corner.x), round(corner.y), ...rect(root).slice(2)], blurs }
+				: {}),
 		}
 	}
 

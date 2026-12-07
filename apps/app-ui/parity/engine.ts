@@ -55,7 +55,7 @@ interface Run {
 interface CaptureResult {
 	readonly label: string
 	readonly differences: ReadonlyArray<Difference>
-	/** Where the two old runs disagree with each other, so either answer passes. */
+	/** Where the two old runs disagree with each other, so either answer passes, and what was masked. */
 	readonly notes: ReadonlyArray<Difference>
 	readonly differentPixels: number
 	readonly warnings: ReadonlyArray<string>
@@ -152,7 +152,11 @@ export async function runStates(
 function log(result: StateResult, print: (line: string) => void): void {
 	const head = `[parity]   ${result.planted ? `[${result.planted}] ` : ''}`
 	if (result.invalid) return print(`${head}INVALID: ${result.invalid}`)
-	const noisy = new Set(result.captures.flatMap((c) => c.notes.map((d) => d.kind)))
+	const noisy = new Set(
+		result.captures.flatMap((c) =>
+			c.notes.filter((d) => d.message.startsWith('old runs differ')).map((d) => d.kind),
+		),
+	)
 	if (noisy.size > 0 && !result.planted) {
 		print(`${head}the two old runs differ in ${[...noisy].join(', ')}; see the report`)
 	}
