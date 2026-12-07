@@ -40,7 +40,16 @@ import { Html } from 'effect/ui/html'
 /** A JavaScript hook, as Vue's `@enter`/`@leave` with `:css="false"`: call `done` when finished. */
 export type TransitionHook = (element: Element, done: () => void) => void
 
-const Hook = Schema.declare((u: unknown): u is TransitionHook => typeof u === 'function')
+// Any two hooks are equal, so an inline arrow doesn't publish new args every render: the owner
+// keeps the latest ones instead.
+const Hook = Schema.declare((u: unknown): u is TransitionHook => typeof u === 'function', {
+	toEquivalence: () => () => true,
+})
+
+interface Hooks {
+	readonly onEnter?: TransitionHook | undefined
+	readonly onLeave?: TransitionHook | undefined
+}
 
 const Duration = Schema.Union([
 	Schema.Number,
@@ -121,6 +130,8 @@ interface Owner {
 	held: Element | undefined
 	/** Group: positions recorded at the last render, moved after its patch. */
 	positions: Map<Element, Position> | undefined
+	/** The hooks of the last render. */
+	hooks: Hooks | undefined
 }
 
 interface Tracked {
@@ -132,7 +143,11 @@ interface Tracked {
 	isLeaving: boolean
 	enterCancelled: boolean
 	endId: number
+	/** Cancels the frames, timers and listeners still to come. */
+	readonly pending: Set<() => void>
 }
+
+const hooksOf = (state: Tracked): Hooks => state.owner?.hooks ?? state.options
 
 const owners = new Map<string, Owner>()
 const tracked = new WeakMap<Element, Tracked>()
@@ -165,52 +180,83 @@ const durationOf = (options: Options, phase: 'enter' | 'leave'): number | undefi
 	return duration === undefined || typeof duration === 'number' ? duration : duration[phase]
 }
 
-// Vue's `_vtc`: the transition classes on an element. Vue writes them into every class patch; here
-// the renderer rewrites `class` without them, so an observer puts them back before the next style.
-const vtc = new WeakMap<
-	Element,
-	{ readonly classes: Set<string>; readonly guard: MutationObserver }
->()
+// Vue's `_vtc`: the transition classes on an element. Vue writes them into every class patch. The
+// renderer writes `class` whole with `setAttribute`, so the element's own `setAttribute` and
+// `removeAttribute` add them back in the same write, before anything reads layout.
+const vtc = new WeakMap<Element, Set<string>>()
 
 const tokens = (cls: string): Array<string> => cls.split(/\s+/).filter((c) => c !== '')
 
-const restoreTransitionClasses = (el: Element): void => {
-	const entry = vtc.get(el)
-	if (entry === undefined) return
-	for (const cls of entry.classes) {
-		for (const c of tokens(cls)) if (!el.classList.contains(c)) el.classList.add(c)
-	}
+const withTransitionClasses = (el: Element, value: string): string => {
+	const own = new Set(tokens(value))
+	for (const cls of vtc.get(el) ?? []) for (const c of tokens(cls)) own.add(c)
+	return [...own].join(' ')
+}
+
+const guard = (el: Element): void => {
+	Object.defineProperties(el, {
+		setAttribute: {
+			configurable: true,
+			value: (name: string, value: string) => {
+				const next = name.toLowerCase() === 'class' ? withTransitionClasses(el, value) : value
+				Element.prototype.setAttribute.call(el, name, next)
+			},
+		},
+		removeAttribute: {
+			configurable: true,
+			value: (name: string) => {
+				if (name.toLowerCase() === 'class') el.setAttribute('class', '')
+				else Element.prototype.removeAttribute.call(el, name)
+			},
+		},
+	})
+}
+
+const unguard = (el: Element): void => {
+	vtc.delete(el)
+	Reflect.deleteProperty(el, 'setAttribute')
+	Reflect.deleteProperty(el, 'removeAttribute')
 }
 
 const addTransitionClass = (el: Element, cls: string): void => {
 	for (const c of tokens(cls)) el.classList.add(c)
-	let entry = vtc.get(el)
-	if (entry === undefined) {
-		const guard = new MutationObserver(() => restoreTransitionClasses(el))
-		guard.observe(el, { attributes: true, attributeFilter: ['class'] })
-		vtc.set(el, (entry = { classes: new Set(), guard }))
+	let classes = vtc.get(el)
+	if (classes === undefined) {
+		vtc.set(el, (classes = new Set()))
+		guard(el)
 	}
-	entry.classes.add(cls)
+	classes.add(cls)
 }
 
 const removeTransitionClass = (el: Element, cls: string): void => {
 	for (const c of tokens(cls)) el.classList.remove(c)
-	const entry = vtc.get(el)
-	if (entry === undefined) return
-	entry.classes.delete(cls)
-	if (entry.classes.size === 0) {
-		entry.guard.disconnect()
-		vtc.delete(el)
-	}
+	const classes = vtc.get(el)
+	if (classes === undefined) return
+	classes.delete(cls)
+	if (classes.size === 0) unguard(el)
 }
 
-const nextFrame = (cb: () => void): void => {
-	requestAnimationFrame(() => {
-		requestAnimationFrame(cb)
+// Registers a cancel for work still to come; the returned function marks it done.
+const later = (state: Tracked, cancel: () => void): (() => void) => {
+	state.pending.add(cancel)
+	return () => state.pending.delete(cancel)
+}
+
+const nextFrame = (state: Tracked, cb: () => void): void => {
+	let id = requestAnimationFrame(() => {
+		id = requestAnimationFrame(() => {
+			done()
+			cb()
+		})
 	})
+	const done = later(state, () => cancelAnimationFrame(id))
 }
 
-const forceReflow = (el: Element): number => el.ownerDocument.body.offsetHeight
+const forceReflow = (el: Element): number => {
+	// Typed as always there, but a document can have no body.
+	const body: HTMLElement | null = el.ownerDocument.body
+	return body?.offsetHeight ?? 0
+}
 
 const toMs = (s: string): number =>
 	s === 'auto' ? 0 : Number(s.slice(0, -1).replace(',', '.')) * 1000
@@ -253,21 +299,31 @@ const whenTransitionEnds = (
 		if (id === state.endId) resolve()
 	}
 	if (explicitTimeout !== undefined) {
-		setTimeout(resolveIfNotStale, explicitTimeout)
+		const timer = setTimeout(() => {
+			done()
+			resolveIfNotStale()
+		}, explicitTimeout)
+		const done = later(state, () => clearTimeout(timer))
 		return
 	}
 	const { type, timeout, propCount } = getTransitionInfo(el)
 	if (type === null) return resolve()
 	const endEvent = `${type}end`
 	let ended = 0
-	const end = () => {
+	const stop = () => {
 		el.removeEventListener(endEvent, onEnd)
+		clearTimeout(timer)
+	}
+	const done = later(state, stop)
+	const end = () => {
+		stop()
+		done()
 		resolveIfNotStale()
 	}
 	const onEnd = (event: Event) => {
 		if (event.target === el && ++ended >= propCount) end()
 	}
-	setTimeout(() => {
+	const timer = setTimeout(() => {
 		if (ended < propCount) end()
 	}, timeout + 1)
 	el.addEventListener(endEvent, onEnd)
@@ -301,7 +357,7 @@ const enter = (el: Element, state: Tracked): void => {
 		} else state.owner?.send(TransitionMessage.Entered({ key: options.key }))
 		state.enterCb = undefined
 	})
-	const hook = options.onEnter
+	const hook = hooksOf(state).onEnter
 	if (options.css === false) {
 		if (hook === undefined) return done()
 		hook(el, done)
@@ -310,7 +366,7 @@ const enter = (el: Element, state: Tracked): void => {
 	}
 	const resolve = () => finishEnter(el, state, classes, false, done)
 	hook?.(el, resolve)
-	nextFrame(() => {
+	nextFrame(state, () => {
 		removeTransitionClass(el, classes.enterFrom)
 		addTransitionClass(el, classes.enterTo)
 		if (!explicit(hook)) whenTransitionEnds(el, state, durationOf(options, 'enter'), resolve)
@@ -352,7 +408,7 @@ const leave = (el: Element, state: Tracked, remove: () => void): void => {
 			if (owner.starting === el) owner.starting = undefined
 		})
 	}
-	const hook = options.onLeave
+	const hook = hooksOf(state).onLeave
 	if (options.css === false) {
 		if (hook === undefined) return done()
 		hook(el, done)
@@ -376,7 +432,7 @@ const leave = (el: Element, state: Tracked, remove: () => void): void => {
 		addTransitionClass(el, classes.leaveActive)
 		forceReflow(el)
 	}
-	nextFrame(() => {
+	nextFrame(state, () => {
 		if (!state.isLeaving) return
 		removeTransitionClass(el, classes.leaveFrom)
 		addTransitionClass(el, classes.leaveTo)
@@ -394,6 +450,23 @@ const removeNode = (parent: Node, child: Node): void => {
 	Node.prototype.removeChild.call(parent, child)
 }
 
+// A kept parent with no tracked children left goes back to the DOM's own methods.
+const settle = (parent: Node | null): void => {
+	if (parent === null || !kept.has(parent)) return
+	for (const child of parent.childNodes) if (child instanceof Element && tracked.has(child)) return
+	kept.delete(parent)
+	Reflect.deleteProperty(parent, 'removeChild')
+	Reflect.deleteProperty(parent, 'textContent')
+}
+
+// Removes the node from where it is now, which a Teleport may have changed.
+const finish = (via: Node, child: Node): void => {
+	const at = child.parentNode
+	if (at !== null) removeNode(at, child)
+	settle(via)
+	if (at !== via) settle(at)
+}
+
 // Takes the node out, unless a leave keeps it.
 const drop = (parent: Node, child: Node): void => {
 	const state = child instanceof Element ? tracked.get(child) : undefined
@@ -405,7 +478,7 @@ const drop = (parent: Node, child: Node): void => {
 	if (owner !== undefined && owner.held === child) {
 		// Never shown: an out-in swap replaced it while it waited.
 		owner.held = undefined
-		return removeNode(parent, child)
+		return finish(parent, child)
 	}
 	// Inserted before the element it replaces: Vue's goes after.
 	if (owner !== undefined && !owner.group) {
@@ -417,12 +490,18 @@ const drop = (parent: Node, child: Node): void => {
 		}
 	}
 	leave(child, state, () => {
-		if (child.parentNode === parent) removeNode(parent, child)
+		finish(parent, child)
 		if (owner !== undefined && owner.blocking === child) release(owner)
 	})
 }
 
-const keep = (parent: Node): void => {
+/**
+ * Makes `parent.removeChild` and `parent.textContent` keep a transitioning child until its leave
+ * ends, then remove it from wherever it is by then. The renderer removes a node through its current
+ * parent, so a Teleport keeps the parent it moves a node into, and leaves the node there for the
+ * renderer to remove. A kept parent goes back to normal once no tracked children are left in it.
+ */
+export const keep = (parent: Node): void => {
 	if (kept.has(parent)) return
 	kept.add(parent)
 	const text = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')
@@ -465,6 +544,18 @@ const release = (owner: Owner): void => {
 
 const ownerOf = (id: string | null): Owner | undefined => (id === null ? undefined : owners.get(id))
 
+// Stops all work still to come on an element that left the page with its owner.
+const dispose = (el: Element): void => {
+	const state = tracked.get(el)
+	if (state === undefined) return
+	state.endId = ++endId
+	for (const cancel of state.pending) cancel()
+	state.pending.clear()
+	state.enterCb = state.leaveCb = state.moveCb = undefined
+	state.isLeaving = false
+	unguard(el)
+}
+
 // Vue mounts a `<Transition>`'s new element after the ones leaving its place, where Effect UI
 // inserts it before them. Only the new element moves: it was inserted in this flush.
 const afterLeaving = (el: Element, owner: Owner): void => {
@@ -492,6 +583,7 @@ const start = (el: Element, options: Options): void => {
 		isLeaving: false,
 		enterCancelled: false,
 		endId: 0,
+		pending: new Set(),
 	}
 	tracked.set(el, state)
 	if (el.parentNode !== null) keep(el.parentNode)
@@ -545,10 +637,7 @@ const recordPositions = (owner: Owner): void => {
 
 const hasCSSTransform = (el: Element, root: Node, moveClass: string): boolean => {
 	const clone = el.cloneNode() as Element
-	const entry = vtc.get(el)
-	if (entry !== undefined) {
-		for (const cls of entry.classes) for (const c of tokens(cls)) clone.classList.remove(c)
-	}
+	for (const cls of vtc.get(el) ?? []) for (const c of tokens(cls)) clone.classList.remove(c)
 	for (const c of tokens(moveClass)) clone.classList.add(c)
 	if (clone instanceof HTMLElement) clone.style.display = 'none'
 	root.appendChild(clone)
@@ -595,11 +684,13 @@ const move = (owner: Owner): void => {
 				(event instanceof TransitionEvent && event.propertyName.endsWith('transform'))
 			) {
 				el.removeEventListener('transitionend', cb)
+				done()
 				state.moveCb = undefined
 				removeTransitionClass(el, moveClass)
 			}
 		})
 		el.addEventListener('transitionend', cb)
+		const done = later(state, () => el.removeEventListener('transitionend', cb))
 	}
 }
 
@@ -644,6 +735,7 @@ const RunOwner = Command.make(
 						blocking: undefined,
 						held: undefined,
 						positions: undefined,
+						hooks: undefined,
 					}
 					owners.set(owner.id, owner)
 					owner.send(TransitionMessage.Started({ owner: owner.id }))
@@ -653,6 +745,12 @@ const RunOwner = Command.make(
 					Effect.sync(() => {
 						owner.closed = true
 						owners.delete(owner.id)
+						// The renderer removes the nodes after this. One still in the page leaves as in
+						// Vue; one that went with an ancestor is never seen again.
+						const children = [...owner.present, ...owner.leaving.values()]
+						queueMicrotask(() => {
+							for (const el of children) if (!el.isConnected) dispose(el)
+						})
 					}),
 			),
 		),
@@ -684,6 +782,7 @@ const define = <
 		},
 		parts: (p, model) => {
 			const owner = ownerOf(model.owner)
+			if (owner !== undefined) owner.hooks = { onEnter: p.props.onEnter, onLeave: p.props.onLeave }
 			if (group && owner !== undefined) recordPositions(owner)
 			const part = p.part((b, key: string) =>
 				b.onMount(TrackTransition({ ...p.props, owner: model.owner, key })),
