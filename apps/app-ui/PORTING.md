@@ -91,7 +91,14 @@ Fix: add an answer for that route key (matching the printed params and query), o
 
 ## Page area
 
-Page states use `area: 'page'`. They compare only the `.router-view` page area, so a page can be ported before the shell around it is. The new UI must give its `.router-view` container the same box (position and size) as the old one, or the page states fail on pixels. Shell states leave `area` off and compare the whole window.
+Page states use `area: 'page'`. They compare only the page area, so a page can be ported before the shell around it is. Shell states leave `area` off and compare the whole window.
+
+- The page area is the `.router-view` element plus every child of `body` outside `#app`, which is where the old UI teleports modals (`.modal-root`). Their render tree, accessibility tree and animations are compared. Pixels are compared only inside the `.router-view` box.
+- Mount into `#app`, put the class `router-view` on exactly one element, and give it the old box's size: 916×753 in the default 1280×800 window. Its position may differ.
+- The old `.router-view` also holds shell parts: the loading bar, `#background-teleport-target` and the OverlayScrollbars scrollbars. A page state passes only once those match too.
+- Render what the old UI teleports, such as a modal, as a child of `body` outside `#app`, in the same structure.
+- Requests are judged loosely: every request the new UI sends, read or write, must also be sent by the old UI, and no more often. A request only the old shell sends does not fail a page state. Window states still check every request exactly.
+- Errors, storage, history and other effects are still checked across the whole page.
 
 ## Memory etiquette
 

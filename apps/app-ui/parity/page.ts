@@ -26,7 +26,7 @@ export interface Tree {
 	readonly nodes: ReadonlyArray<TreeNode>
 	/** Every `url(...)` and `src` of the page's own origin, which a capture replaces by content. */
 	readonly assets: ReadonlyArray<string>
-	/** When the tree is one element's alone: that element's box in the window. */
+	/** When the tree is an area's alone: its box element's box in the window. */
 	readonly box?: ReadonlyArray<number>
 }
 
@@ -35,15 +35,21 @@ interface TreeInput {
 	readonly replace: ReadonlyArray<readonly [string, string]>
 	/** Property names to read, in a fixed order. */
 	readonly properties: ReadonlyArray<string>
-	/** A selector for the one element to read instead of the whole document. */
-	readonly root?: string
+	/** The elements to read instead of the whole document. */
+	readonly area?: AreaSelectors
+}
+
+/** A part of the window judged alone: its `box` element, then every element `teleports` names. */
+export interface AreaSelectors {
+	readonly box: string
+	readonly teleports: string
 }
 
 /** One CSS transition, CSS animation or Web animation, as it was when it started. */
 export interface AnimationRecord {
 	readonly type: string
 	readonly name: string
-	/** Element indexes from `<html>`, or from the judged area's element, and the pseudo-element. */
+	/** Which root (`<html>`, or one of the area's), its element indexes, and the pseudo-element. */
 	readonly target: string
 	/**
 	 * Which slice of the capture it started in. None for a scroll-driven one: it follows its
@@ -66,8 +72,8 @@ interface ParityApi {
 	run(
 		ms: number,
 		frame: number,
-		/** A selector for the judged area: animations outside it are left out. */
-		area?: string,
+		/** The judged area: animations outside it are left out. */
+		area?: AreaSelectors,
 	): Promise<{ started: Array<AnimationRecord>; stuck: Array<string> }>
 	/** Ends every finite animation and parks every endless one at its start. */
 	finish(): number
@@ -274,15 +280,22 @@ export function install(): void {
 		return out
 	}
 
-	/** Element indexes from `root`: what an animation runs on, in any build. */
-	const pathOf = (element: Element | null, root: Element) => {
+	/** What is read: the whole document, or the area's box element (null when absent) and teleports. */
+	const rootsOf = (area: AreaSelectors | undefined): Array<Element | null> =>
+		area
+			? [document.querySelector(area.box), ...Array.from(document.querySelectorAll(area.teleports))]
+			: [document.documentElement]
+
+	/** The root an element is under and its indexes from there: what an animation runs on. */
+	const pathOf = (element: Element | null, roots: ReadonlyArray<Element | null>) => {
 		const parts: Array<number> = []
 		let node = element
-		while (node && node !== root && node.parentElement) {
+		while (node && !roots.includes(node) && node.parentElement) {
 			parts.unshift(Array.prototype.indexOf.call(node.parentElement.children, node))
 			node = node.parentElement
 		}
-		return node === root ? parts.join('/') : undefined
+		const root = node ? roots.indexOf(node) : -1
+		return root === -1 ? undefined : [root, ...parts].join('/')
 	}
 
 	const effects: Array<string> = []
@@ -349,11 +362,10 @@ export function install(): void {
 	/** Nothing for one outside `area`. The path is taken now, as the document keeps changing. */
 	const describeAnimation = (
 		animation: Animation,
-		area: string | undefined,
+		area: AreaSelectors | undefined,
 	): AnimationRecord | undefined => {
 		const effect = animation.effect instanceof KeyframeEffect ? animation.effect : undefined
-		const root = area ? document.querySelector(area) : document.documentElement
-		const path = root ? pathOf(effect?.target ?? null, root) : undefined
+		const path = pathOf(effect?.target ?? null, rootsOf(area))
 		if (area && path === undefined) return undefined
 		const name =
 			animation instanceof CSSTransition
@@ -517,9 +529,9 @@ export function install(): void {
 			}
 			return index
 		}
-		const root = input.root ? document.querySelector(input.root) : document.documentElement
-		if (!root) throw new Error(`Nothing matches ${input.root}, the area this state judges`)
-		const corner = input.root ? root.getBoundingClientRect() : { x: 0, y: 0 }
+		const [root, ...teleports] = rootsOf(input.area)
+		if (!root) throw new Error(`Nothing matches ${input.area?.box}, the area this state judges`)
+		const corner = input.area ? root.getBoundingClientRect() : { x: 0, y: 0 }
 		const rect = (element: Element) => {
 			const box = element.getBoundingClientRect()
 			return [round(box.x - corner.x), round(box.y - corner.y), round(box.width), round(box.height)]
@@ -654,6 +666,7 @@ export function install(): void {
 			children(element, element, depth + 1)
 		}
 		walk(root, 0)
+		for (const teleport of teleports) if (teleport) walk(teleport, 0)
 
 		const resolved = nodes.map((node) => node)
 		for (const { node, name, ids } of references) {
@@ -677,7 +690,7 @@ export function install(): void {
 			styles,
 			nodes: resolved,
 			assets: Array.from(assets),
-			...(input.root ? { box: [round(corner.x), round(corner.y), ...rect(root).slice(2)] } : {}),
+			...(input.area ? { box: [round(corner.x), round(corner.y), ...rect(root).slice(2)] } : {}),
 		}
 	}
 

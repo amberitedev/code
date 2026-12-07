@@ -81,8 +81,9 @@ export async function compare(
 
 /**
  * Fetching the same thing again fewer times is invisible; more times is a regression. Writes must
- * match exactly. On the page area the shell's reads can't be told from the page's, so a read only
- * has to be one the old UI made too, no more times than it did.
+ * match exactly. On the page area the shell's requests can't be told from the page's, so each one
+ * only has to be one the old UI sent too, no more times than it did; the window states still
+ * judge them exactly.
  */
 function compareWire(
 	area: Area,
@@ -90,21 +91,12 @@ function compareWire(
 	after: ReadonlyArray<WireCall>,
 ): Array<string> {
 	const line = (call: WireCall) => `${call.method} ${call.url}${call.body ? ` ${call.body}` : ''}`
-	const read = (call: WireCall) => call.method === 'GET'
-	const judged = (calls: ReadonlyArray<WireCall>) =>
-		(area === 'page' ? calls.filter((call) => !read(call)) : calls).map(line)
-	const calls = { before: judged(before), after: judged(after) }
+	const calls = { before: before.map(line), after: after.map(line) }
+	const counts = multisetDifference(calls.before, calls.after)
+	if (area === 'page') return counts.filter((message) => message.startsWith('extra'))
 	const distinct = multisetDifference([...new Set(calls.before)], [...new Set(calls.after)])
-	const counts = multisetDifference(calls.before, calls.after).filter(
-		(message) => !/^missing \d+x: (GET|WS) /.test(message),
-	)
-	const reads =
-		area === 'page'
-			? multisetDifference(before.filter(read).map(line), after.filter(read).map(line)).filter(
-					(message) => message.startsWith('extra'),
-				)
-			: []
-	return [...reads, ...distinct, ...(distinct.length === 0 ? counts : [])]
+	if (distinct.length > 0) return distinct
+	return counts.filter((message) => !/^missing \d+x: (GET|WS) /.test(message))
 }
 
 function comparePage(before: Tree, after: Tree): Array<Difference> {

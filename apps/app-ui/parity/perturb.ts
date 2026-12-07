@@ -31,7 +31,7 @@ const localBase = `new URLSearchParams(location.hash.slice(1)).get('local') || s
 
 /** One change of each kind, planted inside the judged area where it lands in the document. */
 export function perturbations(area: Area): ReadonlyArray<Perturbation> {
-	const root = area === 'page' ? PAGE_AREA : '#app'
+	const root = area === 'page' ? PAGE_AREA.box : '#app'
 	const css = (rule: string) =>
 		once(
 			root,
@@ -115,15 +115,23 @@ export function perturbations(area: Area): ReadonlyArray<Perturbation> {
 				`const extra = document.createElement('span'); extra.hidden = true; root.append(extra)`,
 			),
 		},
-		// A shell that differs: a button drawn over everything left of the page area.
 		...(area === 'page'
 			? [
+					// What a page teleports out of the app root, such as a modal, is part of its area.
+					{
+						name: 'one more teleported element',
+						script: once(
+							root,
+							`const extra = document.createElement('div'); extra.innerHTML = '<button>planted</button>'; document.body.append(extra)`,
+						),
+					},
+					// A shell that differs: a button in the app root over everything left of the page.
 					{
 						name: 'a change outside the page area',
 						outside: true,
 						script: once(
 							root,
-							`const mark = document.createElement('div'); mark.style.cssText = 'position: fixed; z-index: 99999; left: 0; top: 0; height: 100vh; background: red; width: ' + root.getBoundingClientRect().left + 'px'; mark.innerHTML = '<button>planted</button>'; document.body.append(mark)`,
+							`const mark = document.createElement('div'); mark.style.cssText = 'position: fixed; z-index: 99999; left: 0; top: 0; height: 100vh; background: red; width: ' + root.getBoundingClientRect().left + 'px'; mark.innerHTML = '<button>planted</button>'; document.getElementById('app').append(mark)`,
 						),
 					},
 				]

@@ -60,7 +60,7 @@ ul{margin:4px 0;padding-left:16px}
 h3{font-size:13px;margin:8px 0 2px}
 </style>
 <h1>${escape(mode)}: ${passed}/${results.length} passed</h1>
-<p>Each capture: old, new, and the pixels that differ in red. A page-area state judges only the page container, <code>${PAGE_AREA}</code>, plus page-wide errors, storage, effects and writes.</p>
+<p>Each capture: old, new, and the pixels that differ in red. A page-area state judges only the page container, <code>${PAGE_AREA.box}</code>, and what pages teleport, <code>${PAGE_AREA.teleports}</code>, plus page-wide errors, storage and effects.</p>
 ${rows}`,
 	)
 	return file

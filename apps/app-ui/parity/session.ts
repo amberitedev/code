@@ -6,7 +6,7 @@ import type { Browser, BrowserContext, Page, Request } from 'playwright'
 import { type ExternalCache } from './external.ts'
 import type { WireCall } from './fake/runtime.ts'
 import { ORIGINS } from './fake/world.ts'
-import { type AnimationRecord, install, type Tree } from './page.ts'
+import { type AnimationRecord, type AreaSelectors, install, type Tree } from './page.ts'
 
 export type { WireCall }
 
@@ -14,14 +14,15 @@ export type Side = 'old' | 'new'
 
 /**
  * What a state judges. `window` is everything. `page` is the page area alone, so a page can pass
- * before the shell around it is ported: pixels, render tree, accessibility tree and animations
- * inside `PAGE_AREA`, at the same size anywhere in the window. Its requests are judged loosely,
- * since the shell's own can't be told apart (see `compare`). Everything else stays page-wide.
+ * before the shell around it is ported: render tree, accessibility tree and animations inside
+ * `PAGE_AREA`, and pixels inside its box, which keeps its size anywhere in the window. Requests
+ * are judged loosely, since the shell's own can't be told apart (see `compare`). Everything else
+ * stays page-wide.
  */
 export type Area = 'window' | 'page'
 
-/** The page container in both UIs. */
-export const PAGE_AREA = '.router-view'
+/** The page container in both UIs, and what pages teleport out of the app root (modals). */
+export const PAGE_AREA: AreaSelectors = { box: '.router-view', teleports: 'body > :not(#app)' }
 
 export interface Viewport {
 	readonly width: number
@@ -317,7 +318,7 @@ export class Session {
 	/** Records the page as it is now, and everything it did since the last capture. */
 	async capture(label: string): Promise<Capture> {
 		const page = this.options.area === 'page'
-		const input = { replace: [], properties: this.properties, ...(page ? { root: PAGE_AREA } : {}) }
+		const input = { replace: [], properties: this.properties, ...(page ? { area: PAGE_AREA } : {}) }
 		const read = () => this.page.evaluate((input) => window.__parity.readTree(input), input)
 		// No virtual time passes here, so only a late answer can change the page between reads.
 		let tree = await read()
@@ -348,7 +349,10 @@ export class Session {
 				break
 			}
 		}
-		const aria = await this.page.locator(page ? PAGE_AREA : 'body').ariaSnapshot()
+		const roots = page
+			? [this.page.locator(PAGE_AREA.box), ...(await this.page.locator(PAGE_AREA.teleports).all())]
+			: [this.page.locator('body')]
+		const aria = (await Promise.all(roots.map((root) => root.ariaSnapshot()))).join('\n')
 		const storage = await this.page.evaluate(() => window.__parity.readStorage())
 		const effects = await this.page.evaluate(() => window.__parity.takeEffects())
 		const fake = await this.page.evaluate(() => ({
