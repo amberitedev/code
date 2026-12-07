@@ -1,5 +1,4 @@
 /// <reference types="node" />
-/// <reference path="./svg.d.ts" />
 import { readFile } from 'node:fs/promises'
 
 import { type Config, optimize } from 'svgo'
