@@ -4,6 +4,7 @@ import { Backend } from '@amberite/client-runtime/backend'
 import { Cores } from '@amberite/client-runtime/cores'
 import { Boot, Local } from '@amberite/client-runtime/local'
 import { LoadingBar } from '@amberite/effect-ui/components/base/LoadingBar'
+import { TooltipDirective } from '@amberite/effect-ui/components/floating/TooltipDirective'
 import { NotificationPanel } from '@amberite/effect-ui/components/nav/NotificationPanel'
 import { ProvideModalBehavior } from '@amberite/effect-ui/providers/modal-behavior'
 import { Layer, Schema } from 'effect'
@@ -52,7 +53,8 @@ export const App = Html.component({
 				props: { noblur: false },
 				view: () =>
 					h.div.id('app').children(
-						// PORT: TooltipDirective, SplashScreen.
+						TooltipDirective(h, {}),
+						// PORT: SplashScreen.
 						h.div.id('teleports'),
 						// PORT: AccountSwitchOverlay, the title bar, nav, sidebar, panels and the root modals.
 						h.div.attr(scoped, '').class('app-grid-layout relative'),

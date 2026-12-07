@@ -1,6 +1,9 @@
 import { Atom } from 'effect/reactivity'
 import { UiAtom } from 'effect/ui'
 
+import { dismissFloatingMenus } from '../providers/floating-menu.ts'
+import { dismissTooltip } from '../providers/tooltip.ts'
+
 export const MODAL_STACK_BASE_Z = 100
 export const MODAL_STACK_STEP_Z = 10
 export const MODAL_OVERLAY_Z_OFFSET = 19
@@ -20,11 +23,12 @@ export const modalStack = (document: Document) => {
 	return stack
 }
 
-// PORT: providers/tooltip.ts `dismissTooltip` and providers/floating-menu.ts `dismissFloatingMenus`,
-// which opening a modal called.
 export const pushModal = (document: Document, id: symbol) => {
 	const stack = modalStack(document)
-	if (!stack.includes(id)) stack.push(id)
+	if (stack.includes(id)) return
+	dismissTooltip()
+	dismissFloatingMenus()
+	stack.push(id)
 }
 
 export const popModal = (document: Document, id: symbol) => {

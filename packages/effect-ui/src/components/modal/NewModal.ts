@@ -17,6 +17,7 @@ import {
 	popModal,
 	pushModal,
 } from '../../composables/modal-stack.ts'
+import { TooltipMount } from '../../directives/tooltip.ts'
 import { I18n } from '../../providers/i18n.ts'
 import { ModalBehavior } from '../../providers/modal-behavior.ts'
 import { Teleport } from '../../teleport.ts'
@@ -320,10 +321,10 @@ export const NewModal = Html.component({
 		const zBase = getModalStackZBase(model.depth)
 		const headerId = `${model.id}-header`
 		const closeLabel = h.reads.intl.formatMessage(commonMessages.closeButton)
-		// PORT: v-tooltip="closeLabel" on both close buttons.
 		const closeButton = (type: 'base' | 'quiet' = 'base') =>
 			IconButton(h, { label: closeLabel, type, disabled: disableClose })
 				.attr(scoped, '')
+				.onMount(TooltipMount({ text: closeLabel }))
 				.on('click', Message.RequestedClose())
 				.children(XIcon(h).attr(scoped, '').attr('aria-hidden', 'true'))
 

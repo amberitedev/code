@@ -18,6 +18,7 @@ import {
 	type WebNotification,
 } from '../../providers/web-notifications.ts'
 import { ModalCount } from '../../composables/modal-stack.ts'
+import { TooltipMount } from '../../directives/tooltip.ts'
 import { TransitionGroup } from '../../transition.ts'
 import { IconButton } from '../base/buttons/IconButton.ts'
 
@@ -220,10 +221,10 @@ export const NotificationPanel = Html.component({
 																	.attr(scoped, '')
 																	.class('text-xs font-bold text-contrast')
 																	.children(`x${item.count}`),
-															// PORT: v-tooltip (providers/tooltip.ts) on both buttons.
 															item.copyable !== false &&
 																IconButton(h, { label: copyLabel, size: 'xs' })
 																	.attr(scoped, '')
+																	.onMount(TooltipMount({ text: copyLabel }))
 																	.on(
 																		'click',
 																		Message.ClickedCopy({
@@ -242,6 +243,7 @@ export const NotificationPanel = Html.component({
 															item.dismissible !== false &&
 																IconButton(h, { label: 'Dismiss', size: 'xs' })
 																	.attr(scoped, '')
+																	.onMount(TooltipMount({ text: 'Dismiss' }))
 																	.on('click', Message.ClickedDismiss({ id: item.id }))
 																	.children(XIcon(h).attr(scoped, '')),
 														),

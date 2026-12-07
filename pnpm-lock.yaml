@@ -565,9 +565,24 @@ importers:
       '@amberite/shared':
         specifier: workspace:*
         version: link:../shared
+      '@floating-ui/dom':
+        specifier: ^1.8.0
+        version: 1.8.0
       '@modrinth/assets':
         specifier: workspace:*
         version: link:../assets
+      '@xterm/addon-fit':
+        specifier: ^0.11.0
+        version: 0.11.0
+      '@xterm/addon-search':
+        specifier: ^0.16.0
+        version: 0.16.0
+      '@xterm/xterm':
+        specifier: ^6.0.0
+        version: 6.0.0
+      ace-builds:
+        specifier: ^1.45.2
+        version: 1.45.2
       effect:
         specifier: 4.2.0
         version: 4.2.0

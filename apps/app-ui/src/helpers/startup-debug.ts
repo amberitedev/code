@@ -1,7 +1,7 @@
+import { useDebugLogger } from '@amberite/effect-ui/composables/debug-logger'
 import { Cause, Effect } from 'effect'
 
-// PORT: packages/ui composables/debug-logger.ts `useDebugLogger('Startup')`, which also names the caller.
-const debug = (...args: unknown[]) => console.debug('[Startup]', ...args)
+const debug = useDebugLogger('Startup')
 
 export function debugStartup(event: string, details: Record<string, unknown> = {}): void {
 	if (!import.meta.env.DEV) return
