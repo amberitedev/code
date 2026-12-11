@@ -932,7 +932,7 @@ const ShareId = { id: Schema.String }
 const ShareVersionId = { id: Schema.String, version: I32 }
 
 /** Calls anyone may make. Some read a credential from the `authorization` header themselves. */
-const PublicRpcs = RpcGroup.make(
+export const PublicRpcs = RpcGroup.make(
 	/** Answers once the backend reaches its database. */
 	Rpc.make('CheckHealth'),
 	/** Sent with the Core's key before approval makes it a Core's key. */
@@ -1000,7 +1000,7 @@ const PublicRpcs = RpcGroup.make(
 )
 
 /** Calls made with an account's session. */
-const AccountRpcs = RpcGroup.make(
+export const AccountRpcs = RpcGroup.make(
 	/** What the code a Core shows would sign in, before the owner approves it. */
 	Rpc.make('LookUpSignInCode', {
 		payload: { code: Schema.String.check(Schema.isBetweenLength(1, 32)) },

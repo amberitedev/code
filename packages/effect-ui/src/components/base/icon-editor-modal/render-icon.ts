@@ -12,8 +12,8 @@ export async function renderIcon(config: IconConfig, symbolAsset: string): Promi
 		context.fillStyle = config.background.value
 	} else {
 		const gradient = context.createLinearGradient(0, 0, 0, size - 1)
-		gradient.addColorStop(0, config.background.top_color)
-		gradient.addColorStop(1, config.background.bottom_color)
+		gradient.addColorStop(0, config.background.topColor)
+		gradient.addColorStop(1, config.background.bottomColor)
 		context.fillStyle = gradient
 	}
 	context.fillRect(0, 0, size, size)
