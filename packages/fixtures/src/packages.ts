@@ -5,16 +5,21 @@ import * as NodeFS from 'node:fs'
 import { registerHooks } from 'node:module'
 import * as NodePath from 'node:path'
 
-const CONTRACTS = new URL('../../contracts/ts/', import.meta.url)
+const CONTRACTS = new URL('../../contracts/', import.meta.url)
+const contracts: { exports: Record<string, string> } = JSON.parse(
+	NodeFS.readFileSync(new URL('package.json', CONTRACTS), 'utf8'),
+)
 
 /** Package names to files, as tsconfig `paths` take them: a `*` stands for the rest of the name. */
-export const PACKAGES = {
+export const PACKAGES: Record<string, string> = {
 	'@amberite/fixtures': new URL('./index.ts', import.meta.url).href,
-	'@amberite/contracts': new URL('index.ts', CONTRACTS).href,
-	// The backend's contract is written by hand, not generated.
-	'@amberite/contracts/backend': new URL('../src/backend.ts', CONTRACTS).href,
-	// One generated file, such as `@amberite/contracts/core`.
-	'@amberite/contracts/*': new URL('*.ts', CONTRACTS).href,
+	// The contracts' own `exports`, so a fixture imports exactly what the workspace does.
+	...Object.fromEntries(
+		Object.entries(contracts.exports).map(([path, file]) => [
+			`@amberite/contracts${path.slice(1)}`,
+			new URL(file, CONTRACTS).href,
+		]),
+	),
 }
 
 /** The file `specifier` names in `PACKAGES`, if it names one. */

@@ -160,7 +160,9 @@ pub fn router(state: Arc<CoreState>, rpc: &RpcServer) -> Router {
         ))
         .merge(untimed_routes(Router::new()))
         // A call can stream or install for as long as it takes; the body is capped above.
+        // Effect's HTTP protocol posts to `/rpc/`.
         .route("/rpc", rpc_route(rpc))
+        .route("/rpc/", rpc_route(rpc))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         // Uploads stream to disk with their own cap: the disk's free space (`archive::room`).
         .endpoint::<InstallModpackFile, _, _>(servers::install_modpack_file)

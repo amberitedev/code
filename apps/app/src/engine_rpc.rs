@@ -96,31 +96,31 @@ pub fn plugin<R: Runtime>(rpc: EngineRpc, cores: Arc<Cores>) -> impl Plugin<R> {
 /// `POST /rpc` on the local API: the engine's RPCs as NDJSON, for what reaches the App without a
 /// window, such as the dev fixtures.
 pub fn routes(rpc: EngineRpc) -> Router {
-    Router::new().route(
-        "/rpc",
-        post(move |request: Request| {
-            let rpc = rpc.clone();
-            async move {
-                let server = match rpc.server().await {
-                    Ok(server) => server,
-                    Err(error) => return error.into_response(),
-                };
-                let (parts, body) = request.into_parts();
-                let Ok(body) = axum::body::to_bytes(body, MAX_BODY).await
-                else {
-                    return StatusCode::PAYLOAD_TOO_LARGE.into_response();
-                };
-                let request =
-                    Request::from_parts(parts, rsfx::http::Body::full(body));
-                server
-                    .http_handler(RpcSerialization::Ndjson)
-                    .call(request)
-                    .await
-                    .map(axum::body::Body::new)
-                    .into_response()
-            }
-        }),
-    )
+    let handler = post(move |request: Request| {
+        let rpc = rpc.clone();
+        async move {
+            let server = match rpc.server().await {
+                Ok(server) => server,
+                Err(error) => return error.into_response(),
+            };
+            let (parts, body) = request.into_parts();
+            let Ok(body) = axum::body::to_bytes(body, MAX_BODY).await else {
+                return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+            };
+            let request =
+                Request::from_parts(parts, rsfx::http::Body::full(body));
+            server
+                .http_handler(RpcSerialization::Ndjson)
+                .call(request)
+                .await
+                .map(axum::body::Body::new)
+                .into_response()
+        }
+    });
+    // Effect's HTTP protocol posts to `/rpc/`.
+    Router::new()
+        .route("/rpc", handler.clone())
+        .route("/rpc/", handler)
 }
 
 /// The App's one local user may do everything.
