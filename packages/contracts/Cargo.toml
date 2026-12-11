@@ -11,10 +11,9 @@ ignored = ["contracts"]
 # The protocol: the Endpoint machinery, the one error body, the protocol version, and the limits and
 # share rules. `client` and `server` add the transport glue, `export-ts` the TypeScript generator, and
 # `sqlx` and `clap` the derives the Core stores and parses a few enums with. It imports none of our
-# crates, only upstream's ariadne for the friends socket's messages and modrinth-content-management
-# for a shared instance's icon.
+# crates, only upstream's modrinth-content-management for a shared instance's icon, which the REST
+# routes carry.
 [dependencies]
-ariadne = { workspace = true }
 axum = { version = "0.8.4", default-features = false, features = ["json", "query"], optional = true }
 bytes = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }
@@ -39,7 +38,7 @@ tower = { version = "0.5.2", features = ["util"] }
 [features]
 clap = ["dep:clap"]
 client = ["dep:http", "dep:reqwest", "dep:serde_urlencoded", "dep:thiserror"]
-export-ts = ["ariadne/ts", "dep:ts-rs", "modrinth-content-management/ts"]
+export-ts = ["dep:ts-rs", "modrinth-content-management/ts"]
 server = ["dep:axum"]
 sqlx = ["dep:sqlx"]
 

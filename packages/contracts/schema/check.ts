@@ -104,6 +104,16 @@ export type ProtocolTypes = None<
 		StoreHost: [generatedProtocol.StoreHost, typeof protocol.StoreHost]
 		PublicKeys: [generatedProtocol.PublicKeys, typeof protocol.PublicKeys]
 		PublicKey: [generatedProtocol.PublicKey, typeof protocol.PublicKey]
+		SharedIconBackground: [
+			generatedProtocol.SharedIconBackground,
+			typeof protocol.SharedIconBackground,
+		]
+		SharedIconConfig: [generatedProtocol.SharedIconConfig, typeof protocol.SharedIconConfig]
+		UserStatus: [generatedProtocol.UserStatus, typeof protocol.UserStatus]
+		UserFriend: [generatedProtocol.UserFriend, typeof protocol.UserFriend]
+		Dialer: [generatedProtocol.Dialer, typeof protocol.Dialer]
+		RemovedFile: [generatedProtocol.RemovedFile, typeof protocol.RemovedFile]
+		UserIds: [generatedProtocol.UserIds, typeof protocol.UserIds]
 	}>
 >
 export type ProtocolValues = None<WrongValues<typeof generatedProtocol, typeof protocol>>

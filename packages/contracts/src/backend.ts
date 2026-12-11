@@ -391,7 +391,7 @@ export const UserPreferences = Schema.Struct({
 })
 export type UserPreferences = typeof UserPreferences.Type
 
-const partial = <S extends Schema.Struct<Schema.Struct.Fields>>(schema: S) =>
+const partial = <Fields extends Schema.Struct.Fields>(schema: Schema.Struct<Fields>) =>
 	Schema.optionalKey(schema.mapFields(Struct.map(Schema.optionalKey)))
 
 /** Each preference group, with only the fields that change. */
@@ -970,7 +970,7 @@ const PublicRpcs = RpcGroup.make(
 	Rpc.make('CreateAccount', {
 		payload: NewAccount,
 		success: AuthSession,
-		error: Schema.Union([InvalidInput, UsernameTaken, Conflict, Unavailable]),
+		error: Schema.Union([InvalidInput, UsernameTaken, Conflict, Unavailable, RateLimited]),
 	}),
 	/** Checks a sign-up without making the account. */
 	Rpc.make('ValidateNewAccount', {
@@ -980,7 +980,7 @@ const PublicRpcs = RpcGroup.make(
 	Rpc.make('LogIn', {
 		payload: LoginCredentials,
 		success: LoginAnswer,
-		error: Schema.Union([InvalidCredentials, AccountLocked, RateLimited]),
+		error: Schema.Union([InvalidCredentials, AccountLocked, RateLimited, Unavailable]),
 	}),
 	Rpc.make('LogInTwoFactor', {
 		payload: TwoFactorLogin,
@@ -989,12 +989,12 @@ const PublicRpcs = RpcGroup.make(
 	}),
 	Rpc.make('RequestPasswordReset', {
 		payload: { username: Schema.String.check(Schema.isBetweenLength(1, 254)) },
-		error: Unavailable,
+		error: Schema.Union([Unavailable, RateLimited]),
 	}),
 	/** Sent with a session, or signed out with a reset email's `flow`. */
 	Rpc.make('ChangePassword', {
 		payload: PasswordUpdate,
-		error: Schema.Union([InvalidInput, InvalidCredentials, AccountLocked]),
+		error: Schema.Union([InvalidInput, InvalidCredentials, AccountLocked, RateLimited]),
 	}),
 	Rpc.make('VerifyEmail', { payload: { flow: Code }, error: InvalidInput }),
 )
@@ -1030,6 +1030,7 @@ const AccountRpcs = RpcGroup.make(
 	Rpc.make('ListSharedInstances', {
 		payload: { includeJoined: Schema.optionalKey(Schema.Boolean) },
 		success: Schema.Array(Schema.String),
+		error: Forbidden,
 	}),
 	Rpc.make('CreateSharedInstance', {
 		payload: { name: Text() },
@@ -1040,14 +1041,17 @@ const AccountRpcs = RpcGroup.make(
 	Rpc.make('GetSharedInstance', {
 		payload: ShareId,
 		success: SharedInstance,
-		error: Schema.Union([NotFound, NotMember]),
+		error: Schema.Union([NotFound, NotMember, Forbidden]),
 	}),
 	Rpc.make('UpdateSharedInstance', {
 		payload: { ...ShareId, name: Text() },
 		error: Schema.Union([NotFound, Forbidden]),
 	}),
 	/** Its files go once no version names them. */
-	Rpc.make('DeleteSharedInstance', { payload: ShareId, error: Schema.Union([NotFound, Forbidden]) }),
+	Rpc.make('DeleteSharedInstance', {
+		payload: ShareId,
+		error: Schema.Union([NotFound, Forbidden]),
+	}),
 	/** Joined members only; players get the content, not who it is shared with. */
 	Rpc.make('ListInstanceUsers', {
 		payload: ShareId,
@@ -1123,12 +1127,11 @@ const AccountRpcs = RpcGroup.make(
 	}),
 	Rpc.make('RemoveIcon', { payload: ShareId, error: Schema.Union([NotFound, Forbidden]) }),
 	Rpc.make('GetShareStorage', { success: ShareStorage }),
-	/** Moderators only. */
 	Rpc.make('GetBlacklistStatus', {
 		payload: { userId: Schema.String },
 		success: Schema.Struct({ blacklisted: Schema.Boolean }),
-		error: Forbidden,
 	}),
+	/** This and the next two are for moderators only. */
 	Rpc.make('BlacklistUsers', { payload: { userIds: IdList }, error: Forbidden }),
 	Rpc.make('UnblacklistUsers', { payload: { userIds: IdList }, error: Forbidden }),
 	Rpc.make('DeleteModeratedFile', {
@@ -1175,14 +1178,20 @@ const AccountRpcs = RpcGroup.make(
 	/** Removes a friend, or declines or cancels a request. */
 	Rpc.make('RemoveFriend', { payload: { id: Schema.String }, error: NotFound }),
 	Rpc.make('ListBlocks', { success: Schema.Array(Schema.String) }),
-	Rpc.make('BlockUser', { payload: { id: Schema.String }, error: Schema.Union([NotFound, Conflict]) }),
+	Rpc.make('BlockUser', {
+		payload: { id: Schema.String },
+		error: Schema.Union([NotFound, Conflict]),
+	}),
 	Rpc.make('UnblockUser', { payload: { id: Schema.String }, error: NotFound }),
 	/** The caller's own profile. */
 	Rpc.make('EditUser', {
 		payload: { id: Schema.String, ...UserUpdate.fields },
 		error: Schema.Union([NotFound, Forbidden, UsernameTaken]),
 	}),
-	Rpc.make('DeleteUser', { payload: { id: Schema.String }, error: Schema.Union([NotFound, Forbidden]) }),
+	Rpc.make('DeleteUser', {
+		payload: { id: Schema.String },
+		error: Schema.Union([NotFound, Forbidden]),
+	}),
 	Rpc.make('GetPreferences', {
 		payload: { id: Schema.String },
 		success: UserPreferences,
@@ -1224,13 +1233,13 @@ const AccountRpcs = RpcGroup.make(
 	Rpc.make('EnableTwoFactor', {
 		payload: { code: Code, flow: Code },
 		success: BackupCodes,
-		error: Schema.Union([InvalidInput, InvalidCredentials]),
+		error: Schema.Union([InvalidInput, InvalidCredentials, RateLimited]),
 	}),
 	Rpc.make('DisableTwoFactor', {
 		payload: { code: Code },
-		error: Schema.Union([InvalidInput, InvalidCredentials]),
+		error: Schema.Union([InvalidInput, InvalidCredentials, RateLimited]),
 	}),
-	Rpc.make('ResendVerifyEmail', { error: Schema.Union([Conflict, Unavailable]) }),
+	Rpc.make('ResendVerifyEmail', { error: Schema.Union([Conflict, Unavailable, RateLimited]) }),
 	Rpc.make('ChangeEmail', {
 		payload: { email: Schema.String.check(Schema.isBetweenLength(1, 254)) },
 		error: Schema.Union([InvalidInput, Conflict, Unavailable]),
@@ -1239,9 +1248,12 @@ const AccountRpcs = RpcGroup.make(
 	/** Admins only, for the rest of this group. */
 	Rpc.make('LockUser', {
 		payload: { id: Schema.String, reason: Schema.String.check(Schema.isBetweenLength(1, 65536)) },
+		error: Schema.Union([NotFound, Forbidden, InvalidInput]),
+	}),
+	Rpc.make('UnlockUser', {
+		payload: { id: Schema.String },
 		error: Schema.Union([NotFound, Forbidden]),
 	}),
-	Rpc.make('UnlockUser', { payload: { id: Schema.String }, error: Schema.Union([NotFound, Forbidden]) }),
 	Rpc.make('RevokeUserSessions', {
 		payload: { id: Schema.String },
 		error: Schema.Union([NotFound, Forbidden]),
@@ -1249,7 +1261,7 @@ const AccountRpcs = RpcGroup.make(
 	/** Mails a reset link, to `email` when given. */
 	Rpc.make('ForcePasswordReset', {
 		payload: { id: Schema.String, email: Schema.optionalKey(Schema.String) },
-		error: Schema.Union([NotFound, Forbidden, Unavailable]),
+		error: Schema.Union([NotFound, Forbidden, Unavailable, InvalidInput]),
 	}),
 	Rpc.make('ResetUserTwoFactor', {
 		payload: { id: Schema.String },
@@ -1259,7 +1271,7 @@ const AccountRpcs = RpcGroup.make(
 
 /** Calls a paired Core makes with its key. A Core acts for its owner on shares of its servers. */
 const CoreRpcs = RpcGroup.make(
-	Rpc.make('ReportState', { payload: StateReport }),
+	Rpc.make('ReportState', { payload: StateReport, error: InvalidInput }),
 	/** Answers what to drop and what to pull. */
 	Rpc.make('ReportStorage', { payload: StorageReport, success: StorageAnswer }),
 	/** The server is gone: its players and links go too, and with `shareId` its share. */
@@ -1336,90 +1348,48 @@ const DevRpcs = RpcGroup.make(
 export const BackendRpcs = PublicRpcs.merge(AccountRpcs, CoreRpcs, DevRpcs)
 
 // ------------------------------------------------------------------------------- friends socket
-// The socket at `Paths.friends` keeps the messages of Modrinth's launcher socket, as `ariadne`
-// spells them: the App reads them with `ariadne`'s types.
+// The App holds the socket at `Paths.friends` open while signed in. Messages are JSON, one per
+// frame, in these shapes.
 
-const SocketStatus = Schema.Struct({
-	user_id: Schema.String,
-	profile_name: Nullable(Schema.String),
-	last_update: Schema.String,
-})
+/** An account's id. */
+export const UserId = Schema.String
+export type UserId = typeof UserId.Type
 
-export const ServerToClientMessage = Schema.Union([
-	Schema.Struct({ type: Schema.Literal('status_update'), status: SocketStatus }),
-	Schema.Struct({ type: Schema.Literal('user_offline'), id: Schema.String }),
-	Schema.Struct({ type: Schema.Literal('friend_statuses'), statuses: Schema.Array(SocketStatus) }),
-	Schema.Struct({ type: Schema.Literal('friend_request'), from: Schema.String }),
-	Schema.Struct({ type: Schema.Literal('friend_request_rejected'), from: Schema.String }),
-	Schema.Struct({
-		type: Schema.Literal('friend_socket_listening'),
-		user: Schema.String,
-		socket: Schema.String,
-	}),
-	Schema.Struct({ type: Schema.Literal('friend_socket_stopped_listening'), user: Schema.String }),
-	Schema.Struct({
-		type: Schema.Literal('socket_connected'),
-		to_socket: Schema.String,
-		new_socket: Schema.String,
-	}),
-	Schema.Struct({ type: Schema.Literal('socket_closed'), socket: Schema.String }),
-	Schema.Struct({
-		type: Schema.Literal('socket_data'),
-		socket: Schema.String,
-		data: Schema.Array(Schema.Number),
+/** A relay socket between two friends' Apps, named by the App that opens it. */
+const SocketId = Schema.String
+
+/** What the backend sends the App. */
+export const FriendsServerMessage = Schema.Union([
+	/** A friend's presence changed. */
+	Schema.TaggedStruct('StatusUpdate', { status: UserStatus }),
+	Schema.TaggedStruct('UserOffline', { id: UserId }),
+	/** Every online friend's presence, on connecting. */
+	Schema.TaggedStruct('FriendStatuses', { statuses: Schema.Array(UserStatus) }),
+	Schema.TaggedStruct('FriendRequest', { from: UserId }),
+	Schema.TaggedStruct('FriendRequestRejected', { from: UserId }),
+	Schema.TaggedStruct('FriendSocketListening', { user: UserId, socket: SocketId }),
+	Schema.TaggedStruct('FriendSocketStoppedListening', { user: UserId }),
+	Schema.TaggedStruct('SocketConnected', { toSocket: SocketId, newSocket: SocketId }),
+	Schema.TaggedStruct('SocketClosed', { socket: SocketId }),
+	Schema.TaggedStruct('SocketData', { socket: SocketId, data: Schema.Uint8Array }),
+	Schema.TaggedStruct('Notified', { notification: Notification }),
+	/** A list of a share the account is in changed: a page showing it fetches it again. */
+	Schema.TaggedStruct('SharedInstanceChanged', {
+		sharedInstanceId: Schema.String,
+		list: Schema.Literals(['users', 'versions']),
 	}),
 ])
-export type ServerToClientMessage = typeof ServerToClientMessage.Type
+export type FriendsServerMessage = typeof FriendsServerMessage.Type
 
-export const ClientToServerMessage = Schema.Union([
-	Schema.Struct({ type: Schema.Literal('status_update'), profile_name: Nullable(Schema.String) }),
-	Schema.Struct({ type: Schema.Literal('socket_listen'), socket: Schema.String }),
-	Schema.Struct({ type: Schema.Literal('socket_close'), socket: Schema.String }),
-	Schema.Struct({
-		type: Schema.Literal('socket_send'),
-		socket: Schema.String,
-		data: Schema.Array(Schema.Number),
-	}),
+/** What the App sends the backend. */
+export const FriendsClientMessage = Schema.Union([
+	/** What the account plays now, or null. */
+	Schema.TaggedStruct('StatusUpdate', { profileName: Schema.NullOr(Schema.String) }),
+	Schema.TaggedStruct('SocketListen', { socket: SocketId }),
+	Schema.TaggedStruct('SocketClose', { socket: SocketId }),
+	Schema.TaggedStruct('SocketSend', { socket: SocketId, data: Schema.Uint8Array }),
 ])
-export type ClientToServerMessage = typeof ClientToServerMessage.Type
-
-/** A `Notification` as the socket sends it, in labrinth's spelling. */
-export const SocketNotification = Schema.Struct({
-	id: Schema.String,
-	user_id: Schema.String,
-	read: Schema.Boolean,
-	created: Schema.String,
-	body: Notification.fields.body,
-	name: Schema.String,
-	text: Schema.String,
-	link: Schema.String,
-	actions: Schema.Array(
-		Schema.Struct({
-			name: Schema.String,
-			action_route: Schema.Tuple([Schema.String, Schema.String]),
-		}),
-	),
-})
-export type SocketNotification = typeof SocketNotification.Type
-
-/** The lists of a share whose change a member's page fetches again. */
-export const SharedInstanceList = Schema.Literals([
-	'shared_instance_users',
-	'shared_instance_versions',
-])
-export type SharedInstanceList = typeof SharedInstanceList.Type
-
-export const SharedInstanceChange = Schema.Struct({
-	body: Schema.Struct({ type: SharedInstanceList, shared_instance_id: Schema.String }),
-})
-export type SharedInstanceChange = typeof SharedInstanceChange.Type
-
-export const FriendsSocketMessage = Schema.Union([
-	ServerToClientMessage,
-	SocketNotification,
-	SharedInstanceChange,
-])
-export type FriendsSocketMessage = typeof FriendsSocketMessage.Type
+export type FriendsClientMessage = typeof FriendsClientMessage.Type
 
 // ------------------------------------------------------------------------------------ plain HTTP
 
@@ -1433,7 +1403,7 @@ export const Paths = {
 	waitForSignIn: '/core/auth/wait',
 	/** A paired Core keeps this socket open: `Introduction`s in, `Introduced`s out. */
 	linkCore: '/core/link',
-	/** The App's friends socket, `?code=<session>`. */
+	/** The App's friends socket, `?code=<session>`: `FriendsServerMessage`s in, `FriendsClientMessage`s out. */
 	friends: '/_internal/launcher_socket',
 	keys: '/core/keys.json',
 } as const
