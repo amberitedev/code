@@ -79,7 +79,8 @@ jobs:
               - .github/workflows/ci.yml
       # Builds are cached per architecture and toolchain, and only main saves one. With a saved build,
       # the Rust job recompiles what changed on the cheapest runner; without one, it compiles
-      # everything on a larger runner. Without the token, as on a fork, it assumes a saved build.
+      # everything on a larger runner. Only Blacksmith's API can see its cache from here, so this is
+      # the one step that needs the token. Without it, as on a fork, it assumes a saved build.
       - id: rust-build
         if: steps.filter.outcome == 'skipped' || steps.filter.outputs.rust == 'true'
         # If Blacksmith's API is down, the Rust job still runs, on the cheapest runner.
@@ -98,8 +99,7 @@ jobs:
             chmod +x "$RUNNER_TEMP/blacksmith"
             echo "$BLACKSMITH_API_TOKEN" | "$RUNNER_TEMP/blacksmith" auth login --api-token - --non-interactive --organization ${{ github.repository_owner }}
             saved=$("$RUNNER_TEMP/blacksmith" cache list --repo ${{ github.repository }} --search "$CACHE" |
-              jq --arg cache "$CACHE" --arg branch "${{ github.ref_name }}" \
-                '[.entries[] | select((.key | startswith($cache)) and (.scope == "main" or .scope == $branch))] | length')
+              jq --arg cache "$CACHE" '[.entries[] | select((.key | startswith($cache)) and .scope == "main")] | length')
             if [ "$saved" = 0 ]; then runner=blacksmith-8vcpu-ubuntu-2604; fi
           fi
           echo "runner=$runner" >> "$GITHUB_OUTPUT"
@@ -226,8 +226,6 @@ jobs:
           sudo mkdir -p ~/apt/lists/partial ~/apt/archives/partial
           # Nothing reads the manual pages, so skip rebuilding their index.
           sudo rm -f /var/lib/man-db/auto-update
-          # On main, also Blacksmith's CLI for "Delete the build this run started from", which may fail
-          # alone. The binary itself: Blacksmith's install script may run `apt-get update` for rsync.
           # No single quotes inside the script below.
           nohup bash -ec '
             # The toolchain rust-toolchain.toml names, without its docs.
@@ -238,13 +236,6 @@ jobs:
             $apt install -y -o Dpkg::Options::=--force-unsafe-io libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
             # The cache saves only what it can read.
             sudo chown -R "$USER" ~/apt
-            if [ "$GITHUB_EVENT_NAME" = push ]; then
-              cli=https://clireleases.blacksmith.sh/cli/latest/linux/$(dpkg --print-architecture)/blacksmith
-              curl -fsSL "$cli" -o "$RUNNER_TEMP/blacksmith" &&
-                echo "$(curl -fsSL "$cli.sha256" | cut -d" " -f1)  $RUNNER_TEMP/blacksmith" | sha256sum -c - &&
-                chmod +x "$RUNNER_TEMP/blacksmith" ||
-                rm -f "$RUNNER_TEMP/blacksmith"
-            fi
             wait "$rustup"
             touch "$RUNNER_TEMP/setup.ok"
           ' > "$RUNNER_TEMP/setup.log" 2>&1 &
@@ -307,7 +298,8 @@ jobs:
           for crate in target/debug/incremental/*/; do
             ls -dt "$crate"s-*/ | tail -n +2 | xargs -r rm -rf
           done
-      # Only main saves; every other run starts from main's.
+      # Only main saves; every other run starts from main's. The cache drops the least recently used
+      # entries when it fills, and old builds are never restored again, so they go first.
       - if: github.event_name == 'push' && steps.rust-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         env:
@@ -319,15 +311,3 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
           key: ${{ needs.changes.outputs.rust-cache }}${{ github.sha }}
-      # The free cache holds 25 GB and a build is 4 GB, so only the newest is kept. Only Blacksmith's
-      # API can delete an entry; if this fails, the old one still expires after 7 days unused.
-      - name: Delete the build this run started from
-        if: github.event_name == 'push' && steps.rust-cache.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-matched-key != ''
-        continue-on-error: true
-        env:
-          BLACKSMITH_API_TOKEN: ${{ secrets.BLACKSMITH_API_TOKEN }}
-          BLACKSMITH_DISABLE_AUTO_UPDATE: 1
-          OLD_KEY: ${{ steps.rust-cache.outputs.cache-matched-key }}
-        run: |
-          echo "$BLACKSMITH_API_TOKEN" | "$RUNNER_TEMP/blacksmith" auth login --api-token - --non-interactive --organization ${{ github.repository_owner }}
-          echo y | "$RUNNER_TEMP/blacksmith" cache delete --repo ${{ github.repository }} --key "$OLD_KEY"
