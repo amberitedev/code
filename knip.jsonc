@@ -2,11 +2,16 @@
 	"$schema": "https://unpkg.com/knip@6/schema.json",
 	// Commands the OS provides.
 	"ignoreBinaries": ["tasklist", "x-terminal-emulator"],
+	// rsfx, a submodule with its own rules.
+	"ignoreWorkspaces": ["packages/effect-rs/**"],
 	"workspaces": {
 		".": {
 			// Run by path: from package.json, t3.json, CI and one another. CodeRabbit reads its
 			// config by name.
 			"entry": ["scripts/*.{ts,mjs}", ".coderabbit.config.ts"],
+			// The Rust build runs `rsfx::import!`'s half from here, and it loads contracts with this
+			// `effect`.
+			"ignoreDependencies": ["@rsfx/codegen", "effect"],
 		},
 		"apps/app": {
 			// The webview runs it, through `include_str!`.

@@ -14,6 +14,7 @@ import {
 	createStackSpecs,
 	findFirstAvailableOffset,
 	fixtureTurn,
+	importedPackages,
 	isBrowserAllowedPort,
 	parseInput,
 	terminalCommand,
@@ -369,6 +370,50 @@ describe('dev runner program cache', () => {
 		).not.toBe(key)
 		expect(programKey(process.cwd(), { ...build, env: { TAURI_CONFIG: '{}' } })).not.toBe(key)
 		expect(programKey(process.cwd(), { ...build, cargoArgs: ['build', '--release'] })).not.toBe(key)
+	})
+
+	it('keys a program by the files in its submodule and the TypeScript it imports', () => {
+		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'dev-runner-'))
+		const library = NodePath.join(scratch, 'rsfx')
+		const app = NodePath.join(scratch, 'app')
+		const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+			NodeChildProcess.execFileSync(
+				'git',
+				['-c', 'user.name=a', '-c', 'user.email=a@a', '-c', 'protocol.file.allow=always', ...args],
+				{ cwd, stdio: 'pipe' },
+			)
+		const write = (file: string, content: string) => {
+			NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true })
+			NodeFS.writeFileSync(file, content)
+		}
+		try {
+			write(NodePath.join(library, 'src', 'lib.rs'), 'library')
+			git(scratch, 'init', '-q', library)
+			git(library, 'add', '.')
+			git(library, 'commit', '-q', '-m', 'a')
+			write(
+				NodePath.join(app, 'crate', 'src', 'main.rs'),
+				'import!({ Todo } from "@acme/contracts/todos");',
+			)
+			write(NodePath.join(app, 'contracts', 'package.json'), '{ "name": "@acme/contracts" }')
+			write(NodePath.join(app, 'contracts', 'todos.ts'), 'todos')
+			git(scratch, 'init', '-q', app)
+			git(app, 'submodule', 'add', '-q', library, 'vendor/rsfx')
+			git(app, 'add', '.')
+			git(app, 'commit', '-q', '-m', 'a')
+
+			expect(importedPackages(app, ['crate'])).toEqual(['contracts'])
+			const inputs = ['crate', 'vendor/rsfx', ...importedPackages(app, ['crate'])]
+			const key = programKey(app, { ...build, inputs })
+			write(NodePath.join(app, 'vendor', 'rsfx', 'src', 'lib.rs'), 'library edited')
+			expect(programKey(app, { ...build, inputs })).not.toBe(key)
+			write(NodePath.join(app, 'vendor', 'rsfx', 'src', 'lib.rs'), 'library')
+			expect(programKey(app, { ...build, inputs })).toBe(key)
+			write(NodePath.join(app, 'contracts', 'todos.ts'), 'todos edited')
+			expect(programKey(app, { ...build, inputs })).not.toBe(key)
+		} finally {
+			NodeFS.rmSync(scratch, { recursive: true, force: true })
+		}
 	})
 
 	it("starts a build output from another checkout's, never from a running one", async () => {

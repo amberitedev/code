@@ -51,8 +51,8 @@ The most common defect in this repo is a change that works on the path you teste
 
 ## Dev servers
 
-- `vp i` installs. Worktrees get this from the t3.json setup script; if module resolution looks broken, it probably did not run.
-- Setup runs in the background. While `.data/setup.json` says `running` and its PID is alive, wait for it and do not run `vp i`. It ends as `done` or `failed` (with the error). After a failure, or with no file, run `vp i` yourself.
+- `vp run setup` checks out the rsfx submodule and installs. Worktrees get this from the t3.json setup script; if module resolution looks broken, it probably did not run.
+- Setup runs in the background. While `.data/setup.json` says `running` and its PID is alive, wait for it and do not run `vp i`. It ends as `done` or `failed` (with the error). After a failure, or with no file, run `vp run setup` yourself.
 - Whoever starts a stack holds it, and it stops when they do. Start yours as a background task with `vp run dev --hide-windows`, or `vp run dev <fixture> --hide-windows` to seed it, then run `vp run status --wait`: it returns once the stack is ready and prints each App's `tab:` URL, or fails saying why. The first build takes minutes.
 - `vp run fixture <name>` replaces the running stack's data and waits until it is ready. Tab URLs stay the same across fixtures and restarts.
 - Nothing rebuilds Rust for you. After a Rust edit, run `vp run rs <name>`.
@@ -100,6 +100,7 @@ The App and a Core do the same things to an instance with one engine and one pro
 - `apps/backend` - TypeScript on Cloudflare Workers. Accounts, friends and share details.
 - `packages/contracts` - Wire types and `Endpoint` declarations. No logic.
 - `packages/connect` - Rust. Direct connections between Apps and Cores with no port forwarded. Imports none of our crates.
+- `packages/effect-rs` - rsfx, the bridge between Rust and TypeScript Effect, as a git submodule. To use rsfx, read `packages/effect-rs/LLMS.md`. Fix an rsfx bug in rsfx, never around it: the submodule checks out with no branch, so switch to one, commit, push it to effect-rs and open a pull request there, then commit the moved submodule in Amberite. Push rsfx first, or Amberite points at a commit nobody else can fetch.
 - `apps/app-frontend` - Vue. The App's UI.
 - `packages/ui` - Modrinth's shared Vue components. Reuse before adding.
 - `packages/api-client` - The one TypeScript client.

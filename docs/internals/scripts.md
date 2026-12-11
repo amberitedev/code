@@ -117,6 +117,10 @@ The key is a hash of everything that goes into the build:
   and the folders of both programs' crates and every local crate they build with, as
   `cargo metadata` reports them. Crates they do not use, such as `toasty`, can change without a
   rebuild.
+- All of a submodule holding one of those crates (rsfx). Git lists a submodule as one commit, so its
+  own files are hashed, edits included.
+- The TypeScript packages that `rsfx::import!` names in those crates, since Rust compiles their
+  contracts in.
 - `packages/engine/.env` and the variables named in that file and `.env.prod`, which the engine's
   build compiles in.
 - `apps/app-frontend/package.json` (the App's version) and `apps/app/tauri-local.conf.json`.
