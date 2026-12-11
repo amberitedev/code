@@ -21,13 +21,13 @@ pub fn error_code(error: &engine::Error) -> &'static str {
     }
 }
 
-/// [`engine::routes::api_error`], coding Minecraft sign-in failures too.
+/// [`crate::local_api::api_error`], coding Minecraft sign-in failures too.
 pub fn api_error(error: engine::Error) -> ApiError {
     if error
         .downcast_ref::<MinecraftAuthenticationError>()
         .is_none()
     {
-        return engine::routes::api_error(error);
+        return crate::local_api::api_error(error);
     }
     tracing::warn!("{error:?}");
     let code = ErrorCode::deserialize(StrDeserializer::<Error>::new(

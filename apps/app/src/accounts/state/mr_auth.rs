@@ -199,7 +199,7 @@ impl ModrinthCredentials {
 
     pub(crate) async fn refresh_all(
         pool: &SqlitePool,
-        cache: &SqlitePool,
+        cache: &rsfx::sql_sqlite::SqliteClient,
         fetch_semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> engine::Result<()> {

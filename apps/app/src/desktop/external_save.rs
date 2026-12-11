@@ -7,12 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::local_api::api_error;
 use axum::{Router, extract::State, http::StatusCode};
 use contracts::{
     ApiError, ErrorCode,
     server::{Mount, Req},
 };
-use engine::routes::api_error;
 use tauri_plugin_http::reqwest;
 use tokio::io::AsyncWriteExt;
 

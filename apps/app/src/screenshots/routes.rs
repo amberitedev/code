@@ -2,6 +2,7 @@
 
 use crate::state::Desktop;
 
+use crate::local_api::api_error;
 use axum::{
     Router,
     extract::{DefaultBodyLimit, State},
@@ -11,7 +12,6 @@ use contracts::{
     ApiError, Empty, Json,
     server::{Mount, Req},
 };
-use engine::routes::api_error;
 
 use super::{ScreenshotGroup, ScreenshotKey};
 

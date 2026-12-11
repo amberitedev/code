@@ -14,6 +14,8 @@ mod processes;
 mod shared;
 mod sharing;
 mod store;
+#[cfg(test)]
+mod tests;
 mod worlds;
 
 use std::sync::Arc;

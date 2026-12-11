@@ -1,9 +1,10 @@
+use crate::local_api::api_error;
 use axum::Router;
 use contracts::{
     ApiError, Json,
     server::{Mount, Req},
 };
-use engine::{jre, routes::api_error};
+use engine::jre;
 
 use crate::local_api::endpoints::desktop::{GetJavaAt, JavaAtPath, TestJavaAt};
 

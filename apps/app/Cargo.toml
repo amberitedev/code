@@ -52,7 +52,8 @@ quartz_nbt = { workspace = true, features = ["serde"] }
 rand = { workspace = true }
 reqwest = { workspace = true, features = ["json", "multipart", "stream"] }
 rgb = { workspace = true }
-rsfx = { workspace = true }
+rsfx = { workspace = true, features = ["import", "socket", "sql-sqlite"] }
+rsfx-platform-tauri = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

@@ -18,19 +18,16 @@ use std::{
 
 use axum::{
     Router,
-    extract::{DefaultBodyLimit, FromRef, Request, State},
-    http::request::Parts,
+    extract::{FromRef, Request, State},
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
 use contracts::{
-    ApiError, Empty, Json,
+    ApiError, Empty, ErrorCode, Json,
     server::{Mount, Req},
 };
-use engine::{
-    Engine, EventSink,
-    access::{Access, BoxFuture, Caller},
-};
+use engine::{Engine, EventSink};
+use serde::Deserialize;
 use tauri::{Runtime, plugin::TauriPlugin};
 use url::Url;
 
@@ -121,7 +118,6 @@ impl LocalServer {
         let state = AppState {
             engine: engine.clone(),
             presence,
-            access: Arc::new(AppAccess),
             ops,
             updater,
             app: app.clone(),
@@ -136,10 +132,7 @@ impl LocalServer {
         // wait_for_engine.
         let waiting = Router::new()
             .merge(
-                engine::routes::routes()
-                    // Only this desktop reaches it, and a Files tab upload can be any size.
-                    .layer(DefaultBodyLimit::disable())
-                    .merge(library::routes::routes())
+                library::routes::routes()
                     .merge(library::install::routes())
                     .merge(library::sharing::routes())
                     .merge(synced_options::routes::routes())
@@ -228,7 +221,6 @@ impl LocalServer {
 pub struct AppState {
     engine: EngineHandle,
     presence: Arc<Presence>,
-    access: Arc<dyn Access>,
     ops: Arc<ops::Ops>,
     updater: Arc<Updater>,
     app: AppSlot,
@@ -256,12 +248,6 @@ impl FromRef<AppState> for Arc<Presence> {
     }
 }
 
-impl FromRef<AppState> for Arc<dyn Access> {
-    fn from_ref(state: &AppState) -> Self {
-        Arc::clone(&state.access)
-    }
-}
-
 impl FromRef<AppState> for Arc<ops::Ops> {
     fn from_ref(state: &AppState) -> Self {
         Arc::clone(&state.ops)
@@ -286,24 +272,32 @@ impl FromRef<AppState> for AppSlot {
     }
 }
 
-/// The App's one local user may do everything.
-struct AppAccess;
+/// An engine failure as the local API reports it, coded by [`engine::error_code`].
+pub fn api_error(error: engine::Error) -> ApiError {
+    tracing::warn!("{error:?}");
+    let code = engine::error_code(&error);
+    let code = ErrorCode::deserialize(serde::de::value::StrDeserializer::<
+        serde::de::value::Error,
+    >::new(code))
+    .unwrap_or(ErrorCode::Unknown);
+    ApiError::new(code, format!("{error:#}"))
+}
 
-impl Access for AppAccess {
-    fn caller<'a>(
-        &'a self,
-        _: &'a Parts,
-    ) -> BoxFuture<'a, Result<Caller, ApiError>> {
-        Box::pin(async { Ok(Caller::Local) })
+/// [`api_error`], with a person's bad input as `InvalidInput` and a readable reason.
+pub fn input_error(error: engine::Error) -> ApiError {
+    if engine::error_kinds(&error)
+        .any(|kind| matches!(kind, engine::ErrorKind::InputError(_)))
+    {
+        // Upstream's "invalid input: " tells the person reading the reason nothing.
+        let reason = format!("{error:#}").replace("invalid input: ", "");
+        let mut chars = reason.chars();
+        let reason = chars
+            .next()
+            .map(|first| first.to_uppercase().chain(chars).collect())
+            .unwrap_or(reason);
+        return ApiError::new(ErrorCode::InvalidInput, reason);
     }
-
-    fn require<'a>(
-        &'a self,
-        _: &'a Caller,
-        _: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<(), ApiError>> {
-        Box::pin(async { Ok(()) })
-    }
+    api_error(error)
 }
 
 async fn wait_for_engine(

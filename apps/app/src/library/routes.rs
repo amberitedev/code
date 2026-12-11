@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::local_api::api_error;
 use axum::{
     Router,
     extract::{DefaultBodyLimit, State},
@@ -8,7 +9,6 @@ use contracts::{
     ApiError, Empty, ErrorCode, Json,
     server::{Mount, Req},
 };
-use engine::routes::api_error;
 use engine::worlds::{self, DisplayStatus, World, WorldWithInstance};
 use enumset::EnumSet;
 
@@ -63,7 +63,7 @@ async fn list_recent_icon_configs(
     super::recent_icons::list(engine.db())
         .await
         .map(|configs| Json(RecentIconConfigs(configs)))
-        .map_err(engine::routes::api_error)
+        .map_err(crate::local_api::api_error)
 }
 
 async fn list_hidden_instances(
@@ -73,7 +73,7 @@ async fn list_hidden_instances(
     crate::library::get_hidden_instance_ids(&engine)
         .await
         .map(Json)
-        .map_err(engine::routes::api_error)
+        .map_err(crate::local_api::api_error)
 }
 
 async fn set_instance_hidden(
@@ -83,7 +83,7 @@ async fn set_instance_hidden(
     crate::library::set_instance_hidden(&engine, &body.instance_id, body.hidden)
         .await
         .map(|()| Empty)
-        .map_err(engine::routes::api_error)
+        .map_err(crate::local_api::api_error)
 }
 
 async fn cache_icon(
@@ -93,7 +93,7 @@ async fn cache_icon(
     engine::instance::cache_icon_bytes(&engine, request.body.bytes.to_vec())
         .await
         .map(Json)
-        .map_err(engine::routes::input_error)
+        .map_err(crate::local_api::input_error)
 }
 
 async fn cache_generated_icon(
@@ -106,11 +106,11 @@ async fn cache_generated_icon(
         body.symbol_bytes,
     )
     .await
-    .map_err(engine::routes::input_error)?;
+    .map_err(crate::local_api::input_error)?;
     if body.add_to_recents {
         super::recent_icons::record(&body.config, engine.db())
             .await
-            .map_err(engine::routes::api_error)?;
+            .map_err(crate::local_api::api_error)?;
     }
     Ok(Json(icon))
 }
@@ -138,11 +138,11 @@ async fn set_generated_instance_icon(
         .await
         .map(Some)
     }
-    .map_err(engine::routes::input_error)?;
+    .map_err(crate::local_api::input_error)?;
     if icon.is_some() {
         super::recent_icons::record(&body.config, engine.db())
             .await
-            .map_err(engine::routes::api_error)?;
+            .map_err(crate::local_api::api_error)?;
     }
     Ok(Json(icon))
 }

@@ -3,15 +3,13 @@
 use crate::state::Desktop;
 use std::sync::Arc;
 
+use crate::local_api::api_error;
 use axum::{Router, extract::State, http::StatusCode};
 use contracts::{
     ApiError,
     server::{Mount, Req},
 };
-use engine::{
-    debug_info::{DebugInfoExportStage, export_debug_info},
-    routes::api_error,
-};
+use engine::debug_info::{DebugInfoExportStage, export_debug_info};
 
 use crate::local_api::{
     AppState,

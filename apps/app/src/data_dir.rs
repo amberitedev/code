@@ -32,12 +32,14 @@ pub async fn open(
     app_events: broadcast::Sender<AppEvent>,
     accounts: Option<AccountEndpoints>,
 ) -> anyhow::Result<Desktop> {
-    let db = crate::db::open(&settings_dir).await?;
+    let sql = crate::db::open(&settings_dir).await?;
+    let db = sql.pool().clone();
     let settings = Settings::get(&db).await?;
     let data_dir = engine::settings::prepare_data_dir(
         &settings_dir,
         settings.custom_dir.as_deref().map(Path::new),
         settings.prev_custom_dir.as_deref().map(Path::new),
+        &sql,
         &events,
         async |dir: &Path| {
             let mut settings = Settings::get(&db).await?;
@@ -50,6 +52,7 @@ pub async fn open(
     .await?;
     let state = Arc::new(DesktopState::new(db, app_events));
     let config = EngineConfig {
+        db: sql,
         instances_dir: data_dir.join(engine::INSTANCES_FOLDER_NAME),
         data_dir,
         logs_dir: Some(settings_dir.join(LOGS_FOLDER)),
@@ -70,17 +73,18 @@ pub async fn open(
 /// Drops a pending data-directory move, so the next start opens the previous directory.
 pub async fn cancel_directory_change(identifier: &str) -> anyhow::Result<()> {
     let settings_dir = resolve(identifier)?;
-    let db = crate::db::open(&settings_dir).await?;
-    let mut settings = Settings::get(&db).await?;
+    let sql = crate::db::open(&settings_dir).await?;
+    let db = sql.pool();
+    let mut settings = Settings::get(db).await?;
     engine::settings::cancel_directory_change(
-        &settings_dir,
+        &sql,
         settings.prev_custom_dir.as_deref().map(Path::new),
     )
     .await?;
     if let Some(previous) = settings.prev_custom_dir.take() {
         settings.custom_dir = Some(previous);
     }
-    settings.update(&db).await?;
+    settings.update(db).await?;
     db.close().await;
     Ok(())
 }

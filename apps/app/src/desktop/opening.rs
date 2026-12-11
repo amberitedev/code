@@ -31,7 +31,7 @@ async fn opening_route(
     get_opening_command(app.wait().await)
         .await
         .map(Json)
-        .map_err(engine::routes::api_error)
+        .map_err(crate::local_api::api_error)
 }
 
 /// The Amberite command behind a deep link, or `None` for anything else.

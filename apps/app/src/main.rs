@@ -18,6 +18,7 @@ mod desktop;
 mod dev;
 mod discord;
 mod engine_handle;
+mod engine_rpc;
 mod friends;
 mod hooks;
 mod import;
@@ -239,7 +240,9 @@ fn main() {
     );
     runtime.spawn(local.serve(router));
 
-    let mut builder = tauri::Builder::default().plugin(local_init);
+    let mut builder = tauri::Builder::default()
+        .plugin(local_init)
+        .plugin(engine_rpc::plugin(engine.clone()));
 
     #[cfg(target_os = "macos")]
     {

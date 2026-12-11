@@ -6,14 +6,13 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use crate::local_api::api_error;
 use axum::{Router, extract::State, http::StatusCode};
 use contracts::{
     ApiError, Empty, ErrorCode, Json,
     server::{Mount, Req},
 };
-use engine::{
-    EventSink, LoadingBarType, emit_loading, init_loading, routes::api_error,
-};
+use engine::{EventSink, LoadingBarType, emit_loading, init_loading};
 use tauri::http::{HeaderValue, header::ACCEPT};
 use tauri_plugin_http::reqwest::{self, ClientBuilder};
 use tauri_plugin_updater::{Update, UpdaterExt};

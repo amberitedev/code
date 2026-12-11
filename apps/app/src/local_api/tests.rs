@@ -403,7 +403,6 @@ async fn a_failed_start_answers_engine_unavailable() {
     handle.set(Err(anyhow::anyhow!("the data folder is in use")));
     let local = local_with(handle);
     for path in [
-        "instances",
         "app/library/recent-icon-configs",
         "app/settings",
         "app/onboarding/checklist",
@@ -447,7 +446,7 @@ async fn a_failed_directory_move_keeps_its_code() {
     })
     .context(engine::ErrorKind::DirectoryMoveFailed)));
     let local = local_with(handle);
-    let response = local.send(local.get("instances", &[])).await;
+    let response = local.send(local.get("app/settings", &[])).await;
     assert_eq!(response.status(), StatusCode::INSUFFICIENT_STORAGE);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap();
@@ -474,7 +473,7 @@ async fn opening_the_socket_retries_a_failed_start() {
     });
     let local = local_with(handle.clone());
 
-    let probe = local.send(local.get("instances", &[])).await;
+    let probe = local.send(local.get("app/settings", &[])).await;
     assert_eq!(probe.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
 
@@ -484,7 +483,7 @@ async fn opening_the_socket_retries_a_failed_start() {
         next_event(&mut socket).await,
         json!({ "type": "engine_started", "payload": { "error": null } })
     );
-    let instances = local.send(local.get("instances", &[])).await;
+    let instances = local.send(local.get("app/settings", &[])).await;
     assert_eq!(instances.status(), StatusCode::OK);
 }
 

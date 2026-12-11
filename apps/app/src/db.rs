@@ -1,8 +1,9 @@
-//! app.db: the App's own tables, in its settings folder. Rows about an instance keep its id
-//! without a foreign key, since instances live in the engine's database.
+//! app.db, in the App's settings folder: the App's own tables beside the engine's. Rows about
+//! an instance keep its id without a foreign key, since the engine owns its tables.
 
 use crate::settings::Settings;
 use crate::state::Desktop;
+use rsfx::sql_sqlite::SqliteClient;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions,
@@ -13,8 +14,9 @@ use std::time::Duration;
 
 const DB_FILE: &str = "app.db";
 
-/// Opens and migrates `settings_dir`'s app.db, backing it up first when this is a new version.
-pub async fn open(settings_dir: &Path) -> engine::Result<SqlitePool> {
+/// Opens and migrates `settings_dir`'s app.db, the App's tables and then the engine's, backing it
+/// up first when this is a new version.
+pub async fn open(settings_dir: &Path) -> engine::Result<SqliteClient> {
     let path = settings_dir.join(DB_FILE);
     if let Err(err) =
         crate::db_backup::maybe_backup_existing_app_db(&path).await
@@ -43,7 +45,9 @@ pub async fn open(settings_dir: &Path) -> engine::Result<SqlitePool> {
     }
     Settings::migrate(&pool).await?;
     record_current_app_version(&pool).await?;
-    Ok(pool)
+    let sql = rsfx::sql_sqlite::sqlite_client::from_pool(pool);
+    engine::state::db::migrate(&sql).await?;
+    Ok(sql)
 }
 
 async fn record_current_app_version(pool: &SqlitePool) -> engine::Result<()> {
