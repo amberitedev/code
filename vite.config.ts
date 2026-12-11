@@ -65,6 +65,8 @@ export default defineConfig({
 		ignorePatterns: [
 			'.data/**',
 			'.repos/**',
+			// rsfx, a submodule with its own rules.
+			'packages/effect-rs/**',
 			'.turbo/**',
 			'**/.nuxt/**',
 			'**/.output/**',
@@ -90,6 +92,8 @@ export default defineConfig({
 			'**/generated/**',
 			'.data/**',
 			'.repos/**',
+			// rsfx, a submodule with its own rules.
+			'packages/effect-rs/**',
 			'.turbo/**',
 			'**/.nuxt/**',
 			'**/.output/**',

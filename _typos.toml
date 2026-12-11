@@ -12,6 +12,8 @@ extend-exclude = [
   "packages/modrinth-sandbox/agent/src/main/resources/com/modrinth/sandboxagent/*.csv",
   # vendored
   "packages/toasty",
+  # rsfx, a submodule with its own rules
+  "packages/effect-rs/",
   # ticket public keys, which are base64
   "apps/backend/public*/core/keys.json",
 ]

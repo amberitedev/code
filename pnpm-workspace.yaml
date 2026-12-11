@@ -1,6 +1,11 @@
 packages:
   - 'apps/*'
   - 'packages/*'
+  # rsfx, a git submodule: its own repo root is not ours, only the packages we use.
+  - '!packages/effect-rs'
+  - 'packages/effect-rs/packages/codegen'
+  - 'packages/effect-rs/packages/vitest'
+  - 'packages/effect-rs/packages/platform/tauri'
 overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
   # vue-tsc 2 fails the App typecheck on newer vue, and vue-tsc 3 needs fixes across upstream components.

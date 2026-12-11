@@ -17,6 +17,8 @@ import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 
+import { importedPackages, submodules } from './dev-runner.ts'
+
 const root = git(['rev-parse', '--show-toplevel'])
 const base = git(['merge-base', 'HEAD', process.argv[2] ?? 'origin/main'])
 // Deletions still decide which packages and builds run; only checks that read files skip them.
@@ -184,9 +186,20 @@ else {
 	linted.push(...changedCrates)
 	rustTests.push(...tested)
 }
+// Rust also compiles rsfx, a submodule that shows as one path, and the TypeScript packages it
+// imports.
+const rustReads = under('apps', 'packages')
+	? [...submodules(root), ...importedPackages(root, ['apps', 'packages'])]
+	: []
 // One step: the build, Clippy and tests share this checkout's build output, where Cargo runs one
 // at a time.
-if (touched.some((file) => /\.rs$|(?:^|\/)Cargo\.(?:toml|lock)$/.test(file))) {
+if (
+	touched.some(
+		(file) =>
+			/\.rs$|(?:^|\/)Cargo\.(?:toml|lock)$/.test(file) ||
+			rustReads.some((folder) => file === folder || file.startsWith(`${folder}/`)),
+	)
+) {
 	steps.push({
 		name: linted.length > 0 ? 'rust build, clippy and tests' : 'rust build',
 		command: 'node',

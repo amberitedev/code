@@ -1790,10 +1790,74 @@ function workspaceInputs(
 	visit(root.folder)
 	if (options?.tests) for (const dependency of root.devDependencies) visit(dependency)
 	const checkout = NodeFS.realpathSync.native(paths.worktree)
-	return [
-		...settings,
-		...[...folders].map((folder) => NodePath.relative(checkout, folder).replaceAll('\\', '/')),
-	]
+	const nested = submodules(paths.worktree)
+	// A crate inside a submodule (rsfx) counts its whole submodule, which `inputContents` hashes.
+	const own = [...folders].map((folder) => {
+		const file = NodePath.relative(checkout, folder).replaceAll('\\', '/')
+		return nested.find((submodule) => file.startsWith(`${submodule}/`)) ?? file
+	})
+	return [...settings, ...new Set(own), ...importedPackages(paths.worktree, own)]
+}
+
+/** The checkout's submodules, by path from it. */
+export function submodules(worktree: string): ReadonlyArray<string> {
+	const listed = NodeChildProcess.spawnSync(
+		'git',
+		['config', '--file', '.gitmodules', '--get-regexp', String.raw`\.path$`],
+		{ cwd: worktree, encoding: 'utf8', windowsHide: true },
+	)
+	if (listed.status !== 0) return []
+	return listed.stdout.split(/\r?\n/).flatMap((line) => line.split(' ')[1] ?? [])
+}
+
+/**
+ * The folders of the JavaScript workspace packages that `rsfx::import!` names in the Rust under
+ * `folders`, found by name the way rsfx finds them. Rust compiles their TypeScript in.
+ */
+export function importedPackages(
+	worktree: string,
+	folders: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+	const found = NodeChildProcess.spawnSync(
+		'git',
+		[
+			'grep',
+			'--untracked',
+			'-h',
+			'-o',
+			'-E',
+			'from "[^".][^"]*"',
+			'--',
+			...folders.map((folder) => `${folder}/*.rs`),
+		],
+		{ cwd: worktree, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true },
+	)
+	const names = new Set(
+		found.stdout.split(/\r?\n/).flatMap((line) => {
+			const specifier = /^from "(.+)"$/.exec(line)?.[1]
+			if (!specifier) return []
+			return [
+				specifier
+					.split('/')
+					.slice(0, specifier.startsWith('@') ? 2 : 1)
+					.join('/'),
+			]
+		}),
+	)
+	if (names.size === 0) return []
+	return git(['ls-files', '-z', '--', 'package.json', '*/package.json'], worktree)
+		.split('\0')
+		.flatMap((manifest) => {
+			if (!manifest) return []
+			try {
+				const { name } = JSON.parse(
+					NodeFS.readFileSync(NodePath.join(worktree, manifest), 'utf8'),
+				) as { name?: unknown }
+				return typeof name === 'string' && names.has(name) ? [NodePath.posix.dirname(manifest)] : []
+			} catch {
+				return []
+			}
+		})
 }
 
 type LocalCrate = {
@@ -1911,8 +1975,23 @@ function inputContents(
 	)
 		.split('\0')
 		.filter(Boolean)
-	const present = edited.filter((file) => NodeFS.existsSync(NodePath.join(worktree, file)))
+	// Git lists a submodule as one commit, which misses its edits, so its own files are hashed.
+	const within = submodules(worktree).filter((submodule) =>
+		build.inputs.some((input) => submodule === input || submodule.startsWith(`${input}/`)),
+	)
+	const present = edited.filter(
+		(file) => !within.includes(file) && NodeFS.existsSync(NodePath.join(worktree, file)),
+	)
 	for (const file of edited) contents.delete(file)
+	for (const submodule of within) {
+		contents.delete(submodule)
+		const folder = NodePath.join(worktree, submodule)
+		if (!NodeFS.existsSync(NodePath.join(folder, '.git'))) contents.set(submodule, 'missing')
+		else {
+			const files = inputContents(folder, { ignoredInputs: [], inputs: ['.'] })
+			for (const [file, hash] of files) contents.set(`${submodule}/${file}`, hash)
+		}
+	}
 	if (present.length > 0) {
 		const hashes = git(['hash-object', '--stdin-paths'], worktree, present.join('\n')).split('\n')
 		present.forEach((file, index) => contents.set(file, hashes[index]!.trim()))
