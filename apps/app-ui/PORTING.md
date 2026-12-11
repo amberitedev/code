@@ -28,14 +28,15 @@ code, never edit it.
 ## Checking against the old App
 
 The port slices remove the REST routes the old App calls, so the old App on this branch stops
-working. The reference is the old App as it is on `main`, run from its own worktree and its own
-stack. Show both the same fixture.
+working. The reference is the old App at the tag `effect-port-reference`, the last
+`refactor/effect` commit where it works, run from its own worktree and its own stack. Show both the
+same fixture.
 
 1. Make the reference worktree once, outside this checkout, and set it up:
 
    ```sh
-   git fetch origin main
-   git worktree add --detach ../amberite-reference origin/main
+   git fetch origin tag effect-port-reference
+   git worktree add --detach ../amberite-reference effect-port-reference
    cd ../amberite-reference && vp run setup
    ```
 
