@@ -6,7 +6,7 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { IconConfig } from '../generated/modrinth-content-management'
-import { EngineError, ModLoader, Num } from './shared'
+import { EngineError, ModLoader, Num, Remote } from './shared'
 import {
 	SharedHistorySettings,
 	SharedInstanceHistoryEntry,
@@ -201,7 +201,7 @@ export const InstallRpcs = RpcGroup.make(
 				Schema.Struct({ projectPath: Schema.String, versionId: Schema.String }),
 			),
 		}),
-	),
+	).annotate(Remote, true),
 	/** `null` when the instance follows no share. */
 	Rpc.make('GetSharedInstanceUpdatePreview', {
 		payload: Instance,
@@ -214,14 +214,17 @@ export const InstallRpcs = RpcGroup.make(
 		payload: Instance,
 		success: Schema.Array(SharedInstanceHistoryEntry),
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** Puts the instance back to a version from its history, leaving it to push. */
-	Rpc.make('RestoreSharedInstanceVersion', job({ ...Instance, version: Num.i32 })),
+	Rpc.make('RestoreSharedInstanceVersion', job({ ...Instance, version: Num.i32 })).annotate(
+		Remote,
+		true,
+	),
 	/** The latest version stays. */
 	Rpc.make('DeleteSharedInstanceVersion', {
 		payload: { ...Instance, version: Num.i32 },
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	Rpc.make('GetSharedInstanceInstallPreview', {
 		payload: {
 			sharedInstanceId: Schema.String,
@@ -270,13 +273,13 @@ export const InstallRpcs = RpcGroup.make(
 		payload: { includeFinished: Schema.Boolean },
 		success: Schema.Array(InstallJobSnapshot),
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** The caller's unfinished jobs, then each job as it changes. */
 	Rpc.make('WatchInstallJobs', {
 		success: InstallJobSnapshot,
 		error: EngineError,
 		stream: true,
-	}),
+	}).annotate(Remote, true),
 	Rpc.make('GetInstallJob', job(Job)),
 	Rpc.make('RetryInstallJob', job(Job)),
 	Rpc.make('PauseInstallJob', job(Job)),

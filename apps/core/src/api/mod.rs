@@ -111,12 +111,13 @@ impl FromRef<Shared> for Arc<Engine> {
 
 rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
 
-/// The engine's RPCs on this Core, behind [`CoreAccess`](crate::access::CoreAccess): over Connect
-/// for the App, and at `/rpc` on the router.
+/// The engine's RPCs on this Core, behind [`CoreAccess`](crate::access::CoreAccess) and
+/// [`RemoteRpcs`](crate::access::RemoteRpcs): over Connect for the App, and at `/rpc` on the router.
 pub fn engine_rpcs(state: &CoreState) -> Result<RpcServer> {
     let access: Arc<dyn engine::access::Access> = state.access.clone();
     engine::rpc::handlers(
-        RpcServer::builder::<EngineRpcs>(),
+        RpcServer::builder::<EngineRpcs>()
+            .middleware(crate::access::RemoteRpcs),
         Arc::clone(&state.engine),
         access,
     )

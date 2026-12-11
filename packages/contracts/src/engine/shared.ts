@@ -1,5 +1,5 @@
 /** What every part of the engine's contract shares: its errors, numbers and common shapes. */
-import { Effect, Schema } from 'effect'
+import { Context, Effect, Schema } from 'effect'
 
 // ---------------------------------------------------------------------------------------- errors
 
@@ -86,6 +86,17 @@ export const EngineError = Schema.Union([
 	EngineFailure,
 ])
 export type EngineError = typeof EngineError.Type
+
+// ---------------------------------------------------------------------------------------- access
+
+/**
+ * Marks an RPC a Core answers over the network: one on a server's content, files and logs. The
+ * rest reach the machine itself, such as launch hooks, Java or the store, and a Core answers them
+ * only on its own socket. A new RPC is local-only until it is marked.
+ */
+export const Remote = Context.Reference<boolean>('amberite/engine/Remote', {
+	defaultValue: () => false,
+})
 
 // --------------------------------------------------------------------------------------- numbers
 

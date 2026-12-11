@@ -2,7 +2,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
-import { EngineError, Num } from './shared'
+import { EngineError, Num, Remote } from './shared'
 
 export const LogType = Schema.Literals(['infoLog', 'crashReport'])
 export type LogType = typeof LogType.Type
@@ -43,13 +43,13 @@ export const LogRpcs = RpcGroup.make(
 		},
 		success: Schema.Array(Log),
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	Rpc.make('GetInstanceLogOutput', {
 		payload: LogFile,
 		success: Schema.String,
 		error: EngineError,
-	}),
-	Rpc.make('DeleteInstanceLog', { payload: LogFile, error: EngineError }),
+	}).annotate(Remote, true),
+	Rpc.make('DeleteInstanceLog', { payload: LogFile, error: EngineError }).annotate(Remote, true),
 	Rpc.make('WatchLiveLog', {
 		payload: { instanceId: Schema.String },
 		success: LiveLog,

@@ -5,7 +5,7 @@ import { Rpc, RpcGroup } from 'effect/rpc'
 import { InstanceUser, RemovedFile } from '../../schema/backend'
 import { IconConfig } from '../generated/modrinth-content-management'
 import { SharedInstanceAttachment } from './instances'
-import { EngineError, ModLoader, Num } from './shared'
+import { EngineError, ModLoader, Num, Remote } from './shared'
 
 /** Empty when the instance has no share. */
 export const SharedInstanceUsers = Schema.Struct({
@@ -208,7 +208,7 @@ export const SharingRpcs = RpcGroup.make(
 		payload: Instance,
 		success: Schema.NullOr(SharedInstancePublishPreview),
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** A plain-text report of the instance's last publish, for a support request. */
 	Rpc.make('GetSharedInstancePublishSupportDetails', {
 		payload: Instance,
@@ -222,9 +222,15 @@ export const SharingRpcs = RpcGroup.make(
 		error: EngineError,
 	}),
 	/** Deletes the share for everyone. */
-	Rpc.make('UnpublishSharedInstance', { payload: Instance, error: EngineError }),
+	Rpc.make('UnpublishSharedInstance', { payload: Instance, error: EngineError }).annotate(
+		Remote,
+		true,
+	),
 	/** Detaches the instance from its share and keeps its files. */
-	Rpc.make('UnlinkSharedInstance', { payload: Instance, error: EngineError }),
+	Rpc.make('UnlinkSharedInstance', { payload: Instance, error: EngineError }).annotate(
+		Remote,
+		true,
+	),
 	/** Resolves a pasted invite link or id to the share relinking would attach the instance to. */
 	Rpc.make('GetSharedInstanceRelinkPreview', {
 		payload: { ...Instance, input: Schema.String },

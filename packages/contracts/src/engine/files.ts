@@ -7,7 +7,7 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { IconConfig } from '../generated/modrinth-content-management'
-import { EngineError, Num } from './shared'
+import { EngineError, Num, Remote } from './shared'
 
 export const InstanceFileItem = Schema.Struct({
 	name: Schema.String,
@@ -91,14 +91,14 @@ export const FileRpcs = RpcGroup.make(
 		payload: Path,
 		success: Schema.Array(InstanceFileItem),
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** The file's bytes, in chunks. */
 	Rpc.make('ReadInstanceFile', {
 		payload: Path,
 		success: Schema.Uint8Array,
 		error: EngineError,
 		stream: true,
-	}),
+	}).annotate(Remote, true),
 	Rpc.make('WriteInstanceFile', {
 		payload: {
 			...Path,
@@ -107,13 +107,13 @@ export const FileRpcs = RpcGroup.make(
 			bytes: Schema.Uint8Array,
 		},
 		error: EngineError,
-	}),
-	Rpc.make('CreateInstanceDirectory', { payload: Path, error: EngineError }),
+	}).annotate(Remote, true),
+	Rpc.make('CreateInstanceDirectory', { payload: Path, error: EngineError }).annotate(Remote, true),
 	/** Renames or moves; refused when something is at `destination` already. */
 	Rpc.make('MoveInstanceFile', {
 		payload: { ...Instance, source: Schema.String, destination: Schema.String },
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	Rpc.make('DeleteInstanceFile', {
 		payload: {
 			...Path,
@@ -121,7 +121,7 @@ export const FileRpcs = RpcGroup.make(
 			recursive: Schema.Boolean,
 		},
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/**
 	 * Extracts a zip into `target`, its own folder when null. A dry run extracts nothing and
 	 * answers which files it would replace; a real run answers null.
@@ -135,14 +135,18 @@ export const FileRpcs = RpcGroup.make(
 		},
 		success: Schema.NullOr(ExtractDryRunResult),
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** What is at `path`, without following a link there. */
-	Rpc.make('StatInstanceFile', { payload: Path, success: InstanceFileStat, error: EngineError }),
+	Rpc.make('StatInstanceFile', {
+		payload: Path,
+		success: InstanceFileStat,
+		error: EngineError,
+	}).annotate(Remote, true),
 	/** Writes a zip of a folder, or of some paths in one folder, skipping links. */
 	Rpc.make('ZipInstanceFiles', {
 		payload: { ...Instance, request: InstanceZipRequest },
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/**
 	 * Opens an upload for the caller, ending any open one they had in its scope. Files wait outside
 	 * the instance until it is finalized.
@@ -151,13 +155,13 @@ export const FileRpcs = RpcGroup.make(
 		payload: { ...Instance, scope: UploadScope },
 		success: InstanceUpload,
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** The caller's open upload in a scope, if any. */
 	Rpc.make('GetInstanceUpload', {
 		payload: { ...Instance, scope: UploadScope },
 		success: Schema.NullOr(InstanceUpload),
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/**
 	 * Adds a chunk of a file: `path` is where it goes for `files`, its file name for `content`.
 	 * Offset 0 starts the file over; any other offset must be where the file ends so far.
@@ -166,33 +170,33 @@ export const FileRpcs = RpcGroup.make(
 		payload: { ...Upload, path: Schema.String, offset: Num.u64, bytes: Schema.Uint8Array },
 		success: InstanceUpload,
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** Puts every file in place, never over a Core's own files; content goes through the instance's content. */
 	Rpc.make('FinalizeInstanceUpload', {
 		payload: Upload,
 		success: InstanceUpload,
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	Rpc.make('CancelInstanceUpload', {
 		payload: Upload,
 		success: InstanceUpload,
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** The instance's icon as a PNG, up to 512x512. */
 	Rpc.make('GetInstanceIcon', {
 		payload: Instance,
 		success: Schema.Uint8Array,
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** A PNG, JPEG, GIF or WebP image. Clears the icon editor's settings. */
 	Rpc.make('SetInstanceIcon', {
 		payload: { ...Instance, image: Schema.Uint8Array },
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** An icon made in the icon editor, kept with the settings it was made from. */
 	Rpc.make('SetEditedInstanceIcon', {
 		payload: { ...Instance, config: IconConfig, image: Schema.Uint8Array },
 		error: EngineError,
-	}),
-	Rpc.make('RemoveInstanceIcon', { payload: Instance, error: EngineError }),
+	}).annotate(Remote, true),
+	Rpc.make('RemoveInstanceIcon', { payload: Instance, error: EngineError }).annotate(Remote, true),
 )

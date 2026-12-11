@@ -18,7 +18,7 @@ import {
 	ModrinthProject,
 	ModrinthVersion,
 } from './modrinth'
-import { EngineError, ModLoader, Num, ProjectType, ReleaseChannel } from './shared'
+import { EngineError, ModLoader, Num, ProjectType, ReleaseChannel, Remote } from './shared'
 
 export const ContentSourceKind = Schema.Literals([
 	'local',
@@ -211,8 +211,11 @@ export const ContentRpcs = RpcGroup.make(
 		payload: Cached,
 		success: Schema.Array(ContentItem),
 		error: EngineError,
-	}),
-	Rpc.make('RefreshContentUpdates', { payload: Instance, error: EngineError }),
+	}).annotate(Remote, true),
+	Rpc.make('RefreshContentUpdates', { payload: Instance, error: EngineError }).annotate(
+		Remote,
+		true,
+	),
 	/** Indexes content files added or removed on disk. */
 	Rpc.make('SyncContentFiles', { payload: Instance, error: EngineError }),
 	Rpc.make('ListDependencyContentItems', {
@@ -228,12 +231,12 @@ export const ContentRpcs = RpcGroup.make(
 		payload: Cached,
 		success: Schema.NullOr(LinkedModpackInfo),
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	Rpc.make('ListLinkedModpackContent', {
 		payload: Cached,
 		success: Schema.Array(ContentItem),
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** How many files of each project type the linked modpack holds. */
 	Rpc.make('CountLinkedModpackContent', {
 		payload: Instance,
@@ -250,7 +253,7 @@ export const ContentRpcs = RpcGroup.make(
 		},
 		success: Schema.String,
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	Rpc.make('InstallProjectWithDependencies', {
 		payload: {
 			...Instance,
@@ -261,15 +264,19 @@ export const ContentRpcs = RpcGroup.make(
 		},
 		success: ResolveContentPlan,
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** Answers the new file's path. */
-	Rpc.make('UpdateProject', { payload: Project, success: Schema.String, error: EngineError }),
+	Rpc.make('UpdateProject', {
+		payload: Project,
+		success: Schema.String,
+		error: EngineError,
+	}).annotate(Remote, true),
 	/** Answers the new file's path. */
 	Rpc.make('SwitchProjectVersion', {
 		payload: { ...Project, versionId: Schema.String },
 		success: Schema.String,
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** Answers the file's path, which disabling renames. */
 	Rpc.make('ToggleProject', {
 		payload: {
@@ -279,26 +286,30 @@ export const ContentRpcs = RpcGroup.make(
 		},
 		success: Schema.String,
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	Rpc.make('SetProjectLocked', {
 		payload: { ...Project, locked: Schema.Boolean },
 		error: EngineError,
 	}),
-	Rpc.make('RemoveProject', { payload: Project, error: EngineError }),
+	Rpc.make('RemoveProject', { payload: Project, error: EngineError }).annotate(Remote, true),
 	/** Installs a Modrinth modpack version over the instance, which then follows it. */
 	Rpc.make('InstallModpack', {
 		payload: { ...Instance, projectId: Schema.String, versionId: Schema.String },
 		success: InstallJobSnapshot,
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	Rpc.make('UpdateModpackVersion', {
 		payload: { ...Instance, versionId: Schema.String },
 		success: InstallJobSnapshot,
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** Stops following the modpack. Its files stay. */
-	Rpc.make('UnlinkModpack', { payload: Instance, error: EngineError }),
-	Rpc.make('RepairModpack', { payload: Instance, success: InstallJobSnapshot, error: EngineError }),
+	Rpc.make('UnlinkModpack', { payload: Instance, error: EngineError }).annotate(Remote, true),
+	Rpc.make('RepairModpack', {
+		payload: Instance,
+		success: InstallJobSnapshot,
+		error: EngineError,
+	}).annotate(Remote, true),
 	/** The direct children of `parent`, the instance's folder when null, an mrpack export can hold. */
 	Rpc.make('ListPackExportCandidates', {
 		payload: { ...Instance, parent: Schema.NullOr(Schema.String) },
@@ -309,11 +320,11 @@ export const ContentRpcs = RpcGroup.make(
 	Rpc.make('SetSide', {
 		payload: { ...Project, side: ContentSide, enabled: Schema.Boolean },
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	Rpc.make('SetSidesUnlocked', {
 		payload: { ...Project, unlocked: Schema.Boolean },
 		error: EngineError,
-	}),
+	}).annotate(Remote, true),
 	/** Installs the followed pack again, placing every file of it that is missing or changed. */
-	Rpc.make('RepairContent', { payload: Instance, error: EngineError }),
+	Rpc.make('RepairContent', { payload: Instance, error: EngineError }).annotate(Remote, true),
 )

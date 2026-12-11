@@ -30,7 +30,8 @@ use axum::{
 use contracts::{ApiError, ErrorCode, core::TICKET_HEADER};
 pub use engine::access::Caller;
 use engine::access::{Access, BoxFuture};
-use rsfx::rpc::RpcContext;
+use rsfx::rpc::{RpcContext, RpcMiddleware};
+use rsfx::schema::JsonCodec as _;
 use sqlx::SqlitePool;
 use tokio::sync::{Notify, broadcast};
 
@@ -41,6 +42,7 @@ use crate::{
 
 rsfx::import!({
     Conflict, EngineError, EngineFailure, EngineFailureKind, Forbidden, InvalidInput, NotFound,
+    RemoteRpc,
 } from "@amberite/contracts/engine");
 
 /// `/events` sockets one session may hold.
@@ -246,6 +248,25 @@ impl CoreAccess {
 /// The session token a Connect RPC stream opened with (`network::connect`).
 #[derive(Debug, Clone)]
 pub struct SessionToken(pub String);
+
+/// Lets a caller over the network reach only the engine RPCs the contract marks `Remote`. The rest
+/// reach this machine, such as launch hooks or Java, and answer the local socket only.
+pub struct RemoteRpcs;
+
+impl RpcMiddleware for RemoteRpcs {
+    type Error = EngineError;
+
+    async fn call(&self, call: &mut RpcContext) -> Result<(), EngineError> {
+        let local = call.client().get::<local::Local>().is_some();
+        if local || RemoteRpc::from_json(call.tag().into()).is_ok() {
+            return Ok(());
+        }
+        Err(Forbidden {
+            message: "Only this Core's own computer can do that.".into(),
+        }
+        .into())
+    }
+}
 
 /// The engine's RPCs: a call on the local socket is the Core's own user's. Any other carries its
 /// session's bearer token, as a route does, or arrived on a stream that opened with it.

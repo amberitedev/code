@@ -1808,11 +1808,22 @@ async fn engine_rpcs_answer_the_cli_and_a_session_stream() {
     use rsfx::socket::Socket;
     use tokio::io::AsyncWriteExt;
 
-    use super::{EngineRpcs, engine_rpcs::GetInstance};
+    use super::{
+        EngineRpcs,
+        engine_rpcs::{GetInstance, ListInstanceLogs},
+    };
+
+    rsfx::import!({ EngineError } from "@amberite/contracts/engine");
 
     let core = core().await;
+    // Reaches this machine, so it is not marked `Remote`.
     let get = || GetInstance {
         id: core.server.clone(),
+    };
+    // A server's logs, which the contract marks `Remote`.
+    let logs = || ListInstanceLogs {
+        instance_id: core.server.clone(),
+        without_output: Some(true),
     };
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1827,17 +1838,28 @@ async fn engine_rpcs_answer_the_cli_and_a_session_stream() {
     let stream = async |token: &str| {
         let (mut app, ours) = tokio::io::duplex(1 << 16);
         tokio::spawn(crate::network::connect::serve_rpc(rpc.clone(), ours));
-        app.write_all(format!("{token}\n").as_bytes())
-            .await
-            .unwrap();
+        app.write_all(
+            format!(
+                "{token}
+"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
         RpcClient::<EngineRpcs>::socket(
             Socket::from_stream(app),
             RpcSerialization::Ndjson,
         )
     };
     let owner = stream(&core.sign_in("owner").await).await;
-    assert_eq!(owner.call(get()).await.unwrap().id, core.server);
+    owner.call(logs()).await.unwrap();
+    let machine = owner.call(get()).await;
+    assert!(
+        matches!(machine, Err(RpcError::Failure(EngineError::Forbidden(_)))),
+        "{machine:?}"
+    );
     let stranger = stream("not-a-session").await;
-    let refused = stranger.call(get()).await;
+    let refused = stranger.call(logs()).await;
     assert!(matches!(refused, Err(RpcError::Failure(_))), "{refused:?}");
 }

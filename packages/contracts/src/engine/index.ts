@@ -3,6 +3,8 @@
  * Each part lives in `./engine/`, and `EngineRpcs` merges them. Types whose home is a Modrinth
  * crate come from `../generated/`, which that crate's tests write.
  */
+import { Context, Schema } from 'effect'
+
 import { ContentRpcs } from './content'
 import { EventRpcs } from './events'
 import { FileRpcs } from './files'
@@ -12,6 +14,7 @@ import { JavaRpcs } from './java'
 import { LogRpcs } from './logs'
 import { ModrinthRpcs } from './modrinth'
 import { ProcessRpcs } from './processes'
+import { Remote } from './shared'
 import { SharingRpcs } from './sharing'
 import { StoreRpcs } from './store'
 import { WorldRpcs } from './worlds'
@@ -44,4 +47,11 @@ export const EngineRpcs = InstanceRpcs.merge(
 	JavaRpcs,
 	StoreRpcs,
 	ModrinthRpcs,
+)
+
+/** The tags of the RPCs marked `Remote`, for Rust, whose `import!` carries no RPC annotations. */
+export const RemoteRpc = Schema.Literals(
+	[...EngineRpcs.requests.values()]
+		.filter((rpc) => Context.get(rpc.annotations, Remote))
+		.map((rpc) => rpc._tag),
 )
