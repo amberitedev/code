@@ -14,9 +14,6 @@ import {
 import { Teleport } from '../../teleport.ts'
 import { Transition } from '../../transition.ts'
 
-// Tooltip.vue's scope id: TooltipDirective drew a hosted Tooltip.
-const scoped = 'data-v-e49524e0'
-
 const SIDES = {
 	top: { origin: 'center bottom', arrow: 'bottom', rotate: 45 },
 	right: { origin: 'left center', arrow: 'left', rotate: 135 },
@@ -191,7 +188,6 @@ export const TooltipDirective = Html.component({
 								!!text &&
 								h.div
 									.key(String(model.jumpKey))
-									.attr(scoped, '')
 									.class(
 										'v-popper__inner z-[100010] rounded-lg border border-solid border-surface-5 bg-surface-3 px-3 py-1.5 text-sm font-medium text-contrast card-shadow',
 										`v-popper--theme-${theme}`,
@@ -210,7 +206,6 @@ export const TooltipDirective = Html.component({
 									.children(
 										text,
 										h.div
-											.attr(scoped, '')
 											.class(
 												'tooltip-arrow absolute size-2 border-b border-r border-0 border-solid border-surface-5 bg-surface-3',
 											)

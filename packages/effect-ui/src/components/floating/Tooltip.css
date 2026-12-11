@@ -1,7 +1,5 @@
-/* Scoped CSS of components/floating/Tooltip.vue (`data-v-e49524e0`). */
-
-.tooltip-moving[data-v-e49524e0],
-.tooltip-moving .tooltip-arrow[data-v-e49524e0] {
+.tooltip-moving,
+.tooltip-moving .tooltip-arrow {
 	transition:
 		left 0.15s var(--ease-out-expo),
 		top 0.15s var(--ease-out-expo);

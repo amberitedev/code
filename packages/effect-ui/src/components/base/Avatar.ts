@@ -8,7 +8,6 @@ import { Html } from 'effect/ui/html'
 import { useDebugLogger } from '../../composables/debug-logger.ts'
 import { CachedIcon, cachedIconArgs, cachedIconState } from '../../composables/use-cached-icon.ts'
 
-const scoped = 'data-v-64cf055d'
 const debug = useDebugLogger('Avatar')
 
 const DETECTION_TIMEOUT_MS = 2000
@@ -324,7 +323,6 @@ export const Avatar = Html.component({
 			const read = model.corners?.src === cachedSrc ? model.corners.transparent : undefined
 			const transparent = read ?? knownTransparentCorners.get(cachedSrc)
 			return h.img
-				.attr(scoped, '')
 				.attr('src', cachedSrc)
 				.attrs({
 					crossorigin: isCachedIcon ? 'anonymous' : undefined,
@@ -355,7 +353,6 @@ export const Avatar = Html.component({
 		if (pending) {
 			return h.span
 				.key('pending')
-				.attr(scoped, '')
 				.class(
 					'avatar shrink-0 animate-pulse',
 					h.props.class,
@@ -369,7 +366,6 @@ export const Avatar = Html.component({
 		const tint = tintBy ? hash(tintBy) % 360 : null
 		return h.svg
 			.key('placeholder')
-			.attr(scoped, '')
 			.class(
 				'avatar shrink-0',
 				h.props.class,
@@ -384,8 +380,8 @@ export const Avatar = Html.component({
 			})
 			.attrs(PLACEHOLDER_ATTRIBUTES)
 			.children(
-				h.path.attr(scoped, '').attrs({ fill: 'none', d: 'M0 0h103.4v103.4H0z' }),
-				h.path.attr(scoped, '').attrs({
+				h.path.attrs({ fill: 'none', d: 'M0 0h103.4v103.4H0z' }),
+				h.path.attrs({
 					fill: 'none',
 					stroke: '#9a9a9a',
 					'stroke-width': '5',

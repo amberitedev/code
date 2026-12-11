@@ -1,5 +1,3 @@
-/* Scoped CSS of FilterPills.vue, with the scope id (`data-v-77a9441c`) its build gave it. */
-
-.filter-pills__chips[data-v-77a9441c] {
+.filter-pills__chips {
 	filter: drop-shadow(0 1px 1.5px #00000026);
 }

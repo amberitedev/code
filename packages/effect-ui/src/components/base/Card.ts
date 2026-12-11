@@ -7,8 +7,6 @@ import { Html } from 'effect/ui/html'
 
 import { IconButton } from './buttons/IconButton.ts'
 
-const scoped = 'data-v-973b457c'
-
 const Message = UiSchema.TaggedEnum({ ToggledCollapsed: {} })
 
 /**
@@ -33,26 +31,21 @@ export const Card = Html.component({
 	view: (h, model) => {
 		const collapsible = h.props.collapsible ?? false
 		return h.div
-			.attr(scoped, '')
 			.class('card', h.props.class)
 			.children(
 				(h.props.hasHeader || collapsible) &&
 					h.div
-						.attr(scoped, '')
 						.class('header')
 						.children(
 							h.slots.header,
 							collapsible &&
 								h.div
-									.attr(scoped, '')
 									.class('btn-group')
 									.children(
 										IconButton(h, { label: 'Toggle details' })
-											.attr(scoped, '')
 											.on('click', Message.ToggledCollapsed())
 											.children(
 												DropdownIcon(h)
-													.attr(scoped, '')
 													.style({ transform: `rotate(${model.collapsed ? 0 : 180}deg)` }),
 											),
 									),

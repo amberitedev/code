@@ -72,7 +72,7 @@ export const PageCrash = Html.component({
 			.onMount(Teleport({ to: 'body' }))
 			.children(
 				Option.isSome(version) &&
-					h.div.attr('data-v-app', '').children(
+					h.div.children(
 						CrashScreen(h, {
 							props: crashReport({
 								error: h.props.error,

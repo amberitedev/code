@@ -11,4 +11,4 @@ const decimalToHexColor = (decimal: number) =>
 export const ProjectBackgroundGradient = <M>(
 	h: Html.H<M>,
 	{ project }: { readonly project: { readonly body: string; readonly color: number } },
-) => h.div.attr('data-v-0e8e9edc', '').style({ '--_color': decimalToHexColor(project.color) })
+) => h.div.style({ '--_color': decimalToHexColor(project.color) })

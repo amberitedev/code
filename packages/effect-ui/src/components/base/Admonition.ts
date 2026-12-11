@@ -14,8 +14,6 @@ import { getSeverityIcon } from '../../utils/auto-icons.ts'
 import { IconButton } from './buttons/IconButton.ts'
 import type { ButtonColor } from './buttons/types.ts'
 
-const scoped = 'data-v-99b683a1'
-
 export type AdmonitionType =
 	| 'info'
 	| 'warning'
@@ -109,11 +107,10 @@ const AdmonitionTimestamp = Html.component({
 			timestamp,
 		)
 		return h.span
-			.attr(scoped, '')
 			.class('flex items-center gap-1.5 text-base font-medium leading-normal text-secondary')
 			.onMount(TooltipMount({ text: tooltip }))
 			.children(
-				ClockIcon(h).attr(scoped, '').class('size-4'),
+				ClockIcon(h).class('size-4'),
 				` ${useRelativeTime(h.reads.intl)(timestamp)}`,
 			)
 	},
@@ -190,12 +187,10 @@ export const Admonition = <M, R = never>(
 		interaction: dismissHover ? 'none' : undefined,
 		nativeType: 'button',
 	})
-		.attr(scoped, '')
 		.class(dismissHover)
-		.children(XIcon(h).attr(scoped, ''))
+		.children(XIcon(h))
 
 	return h.div
-		.attr(scoped, '')
 		.class(
 			'relative grid grid-cols-[1.5rem_minmax(0,1fr)_auto] gap-x-2 rounded-2xl border border-solid p-4 text-contrast',
 			centerContent ? 'items-center' : 'items-start',
@@ -203,9 +198,8 @@ export const Admonition = <M, R = never>(
 			typeClasses[type],
 		)
 		.children(
-			icon ? icon(iconClass) : getSeverityIcon(type)(h).attr(scoped, '').class(iconClass),
+			icon ? icon(iconClass) : getSeverityIcon(type)(h).class(iconClass),
 			h.div
-				.attr(scoped, '')
 				.class(
 					'col-start-2 min-w-0',
 					inline
@@ -214,12 +208,10 @@ export const Admonition = <M, R = never>(
 				)
 				.children(
 					h.div
-						.attr(scoped, '')
 						.class('flex min-w-0 flex-1 flex-col gap-2', inline && 'admonition-inline-content')
 						.children(
 							(header || headerContent !== undefined || normalizedTimestamp) &&
 								h.div
-									.attr(scoped, '')
 									.class('flex flex-wrap items-center gap-2 text-lg font-semibold leading-6')
 									.children(
 										headerContent ?? header,
@@ -228,22 +220,19 @@ export const Admonition = <M, R = never>(
 									),
 							(children !== undefined || body) &&
 								h.div
-									.attr(scoped, '')
 									.class('font-normal text-contrast/85 leading-tight')
 									.children(children ?? body),
 						),
 					inline
 						? h.div
 								.key('inline-actions')
-								.attr(scoped, '')
 								.class('ml-auto flex shrink-0 items-center justify-end self-center')
 								.children(actions)
 						: (showActionsUnderneath || hasActions) &&
-								h.div.key('actions').attr(scoped, '').class('mt-2').children(actions),
+								h.div.key('actions').class('mt-2').children(actions),
 				),
 			(topRightActions !== undefined || dismissible) &&
 				h.div
-					.attr(scoped, '')
 					.class('col-start-3 row-start-1 flex shrink-0 items-center gap-2 self-start')
 					.children(
 						topRightActions,
@@ -251,7 +240,6 @@ export const Admonition = <M, R = never>(
 					),
 			progress != null &&
 				h.div
-					.attr(scoped, '')
 					.class('absolute inset-x-0 bottom-0 h-1 overflow-hidden', progressTrackClasses[type])
 					.attrs({
 						role: 'progressbar',
@@ -261,7 +249,6 @@ export const Admonition = <M, R = never>(
 					})
 					.children(
 						h.div
-							.attr(scoped, '')
 							.class(
 								'h-full rounded-r-full transition-[width] duration-200 ease-in-out',
 								progressFillClasses[progressColor ?? type],

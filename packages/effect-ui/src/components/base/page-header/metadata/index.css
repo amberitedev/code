@@ -1,9 +1,7 @@
-/* Scoped CSS of page-header/metadata/index.vue, with the scope id (`data-v-49ee96df`) its build gave it. */
-
-.page-header-metadata[data-v-49ee96df]
+.page-header-metadata
 	[data-page-header-metadata-item]:first-child
 	.page-header-metadata-item-divider,
-.page-header-metadata[data-v-49ee96df]
+.page-header-metadata
 	[data-page-header-metadata-row-start]
 	.page-header-metadata-item-divider {
 	display: none;

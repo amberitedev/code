@@ -8,7 +8,6 @@ import type { Html } from 'effect/ui/html'
  */
 export const ButtonGroup = <M>(h: Html.H<M>, { label }: { readonly label?: string } = {}) =>
 	h.div
-		.attr('data-v-e18dc6ee', '')
 		.attr('role', label ? 'group' : undefined)
 		.attr('aria-label', label)
 		.class(

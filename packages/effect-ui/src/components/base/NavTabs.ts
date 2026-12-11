@@ -7,8 +7,6 @@ import { Html } from 'effect/ui/html'
 import type { Icon } from '../../icons/Icon.ts'
 import { Transition, type TransitionHook } from '../../transition.ts'
 
-const scoped = 'data-v-eae32096'
-
 // Icons compare by identity.
 const IconSchema = Schema.declare((u: unknown): u is Icon => typeof u === 'function')
 
@@ -388,10 +386,8 @@ export const NavTabs = Html.component({
 		const tabContent = (link: NavTab, index: number) => [
 			link
 				.icon?.(h)
-				.attr(scoped, '')
 				.class('tab-color', navigation && 'hidden sm:block', 'size-5', colorClass(index)),
 			h.span
-				.attr(scoped, '')
 				.class('tab-color text-nowrap', colorClass(index))
 				.children(link.label),
 		]
@@ -405,7 +401,6 @@ export const NavTabs = Html.component({
 			if (!navigation) {
 				return h.div
 					.key(link.href)
-					.attr(scoped, '')
 					.class(...tabClasses(index))
 					.on('click', Message.ClickedLocalTab({ index }))
 					.children(...tabContent(link, index))
@@ -418,7 +413,6 @@ export const NavTabs = Html.component({
 			const active = exact || path.startsWith(`${linkPath}/`)
 			return h.a
 				.key(link.href)
-				.attr(scoped, '')
 				.attrs({
 					href,
 					draggable: 'false',
@@ -445,7 +439,6 @@ export const NavTabs = Html.component({
 			model.ready &&
 			model.active !== -1 &&
 			h.div
-				.attr(scoped, '')
 				.class(
 					'pointer-events-none absolute inset-0 z-[2]',
 					model.subpage ? 'bg-button-bg' : 'bg-button-bgSelected',
@@ -465,29 +458,25 @@ export const NavTabs = Html.component({
 					// the real labels never change and the text flips exactly where it covers them.
 					!model.subpage &&
 						h.div
-							.attr(scoped, '')
 							.class('absolute inset-0 flex p-1')
 							.children(
 								...filtered.map((link) =>
 									h.span
 										.key(link.href)
-										.attr(scoped, '')
 										.class('flex flex-row items-center gap-2 px-4 py-2 text-button-textSelected')
 										.children(
 											link
 												.icon?.(h)
-												.attr(scoped, '')
 												.class(
 													'size-5 text-[--color-selected-icon]',
 													navigation && 'hidden sm:block',
 												),
-											h.span.attr(scoped, '').class('text-nowrap').children(link.label),
+											h.span.class('text-nowrap').children(link.label),
 										),
 								),
 							),
 				)
 		const nav = h.nav
-			.attr(scoped, '')
 			.class(
 				'relative flex w-fit rounded-full bg-bg-raised p-1 text-xs sm:text-sm font-medium',
 				navigation && 'card-shadow border border-solid border-divider',
@@ -505,7 +494,6 @@ export const NavTabs = Html.component({
 				transition.el(
 					filtered.length > 1 &&
 						h.div
-							.attr(scoped, '')
 							.class(
 								pageNav
 									? '-mx-6 -mt-2 mb-1 overflow-x-auto px-6 py-2'

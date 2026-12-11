@@ -5,8 +5,6 @@ import type { Html } from 'effect/ui/html'
 
 import type { InputAppearance, InputSize } from './types.ts'
 
-const scoped = 'data-v-22b64754'
-
 const SIZE_CLASSES: Record<InputSize, string> = {
 	small: 'inline-flex h-8 items-center gap-1.5 rounded-lg px-3',
 	standard: 'inline-flex h-9 items-center gap-2 rounded-lg px-3',
@@ -47,7 +45,6 @@ export const InputFrame = <M, R = never>(
 			: 'border-transparent bg-[--color-input-bg]'
 
 	return h.div
-		.attr(scoped, '')
 		.class(
 			'group/input min-w-0 touch-manipulation border border-solid font-medium text-primary shadow-none transition-[background-color,border-color,box-shadow,color]',
 			multiline ? 'flex w-full items-start gap-2 rounded-xl px-3 py-2' : SIZE_CLASSES[size],

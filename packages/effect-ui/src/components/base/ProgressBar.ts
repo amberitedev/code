@@ -4,8 +4,6 @@ import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-const scoped = 'data-v-797073aa'
-
 const colors = {
 	brand: { fg: 'bg-brand', bg: 'bg-brand-highlight' },
 	green: { fg: 'bg-green', bg: 'bg-bg-green' },
@@ -54,30 +52,25 @@ export const ProgressBar = <M, R = never>(
 ) => {
 	const percent = progress / max
 	return h.div
-		.attr(scoped, '')
 		.class('flex w-full flex-col gap-2', !fullWidth && 'max-w-[15rem]')
 		.children(
 			(label || showProgress) &&
 				h.div
-					.attr(scoped, '')
 					.class('flex items-center justify-between')
 					.children(
-						label && h.span.attr(scoped, '').class(labelClass).children(label),
+						label && h.span.class(labelClass).children(label),
 						showProgress &&
 							h.div
-								.attr(scoped, '')
 								.class('flex items-center gap-1 text-sm text-secondary')
 								.children(
-									h.span.attr(scoped, '').children(`${Math.round(percent * 100)}%`),
+									h.span.children(`${Math.round(percent * 100)}%`),
 									progressIcon ??
 										SpinnerIcon(h)
-											.attr(scoped, '')
 											.class('size-5 animate-spin')
 											.attr('aria-hidden', 'true'),
 								),
 					),
 			h.div
-				.attr(scoped, '')
 				.attrs({
 					role: 'progressbar',
 					'aria-valuenow': waiting ? undefined : String(Math.round(percent * 100)),
@@ -88,7 +81,6 @@ export const ProgressBar = <M, R = never>(
 				.class('flex h-2 w-full overflow-hidden rounded-full', colors[color].bg)
 				.children(
 					h.div
-						.attr(scoped, '')
 						.class(
 							'rounded-full progress-bar',
 							colors[color].fg,

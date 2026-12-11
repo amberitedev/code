@@ -4,8 +4,6 @@ import FilterIcon from '@modrinth/assets/icons/filter.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-const scoped = 'data-v-77a9441c'
-
 export interface FilterPillOption {
 	readonly id: string
 	readonly label: string
@@ -38,19 +36,16 @@ export const FilterPills = <M, R = never>(
 ) => {
 	const pill = (active: boolean, next: ReadonlyArray<string>) => {
 		const button = h.button
-			.attr(scoped, '')
 			.attr('type', 'button')
 			.class(...pillClass(active))
 			.attr('aria-pressed', active ? 'true' : 'false')
 		return onInput ? button.on('click', onInput(next)) : button
 	}
 	return h.div
-		.attr(scoped, '')
 		.class('flex items-center gap-2')
 		.children(
-			FilterIcon(h).attr(scoped, '').class('size-5 shrink-0 text-secondary'),
+			FilterIcon(h).class('size-5 shrink-0 text-secondary'),
 			h.div
-				.attr(scoped, '')
 				.class('filter-pills__chips flex flex-wrap items-center gap-1.5')
 				.children(
 					pill(value.length === 0, []).children(all ?? ' All '),

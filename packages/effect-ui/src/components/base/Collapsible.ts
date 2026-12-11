@@ -4,8 +4,6 @@ import { Effect, Queue, Schema, Stream } from 'effect'
 import { Command, Mount, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-const scoped = 'data-v-58868924'
-
 const Message = UiSchema.TaggedEnum({
 	Mounted: {},
 	ChangedCollapsed: { collapsed: Schema.Boolean },
@@ -99,7 +97,6 @@ export const Collapsible = Html.component({
 	],
 	view: (h, model) =>
 		h.div
-			.attr(scoped, '')
 			.class(
 				'accordion-content',
 				h.props.baseClass ?? '',
@@ -111,7 +108,6 @@ export const Collapsible = Html.component({
 			.onMount(TransitionEnds())
 			.children(
 				h.div
-					.attr(scoped, '')
 					.class(h.props.class)
 					.attr('inert', h.props.collapsed ? '' : undefined)
 					.children(h.slots.body),

@@ -1,15 +1,13 @@
-/* Scoped CSS of Card.vue, with the scope id (`data-v-973b457c`) its build gave it. */
-
-.header[data-v-973b457c] {
+.header {
 	display: flex;
 }
-.header[data-v-973b457c] h1 {
+.header h1 {
 	margin-block: 0;
 }
-.header[data-v-973b457c]:not(:last-child) {
+.header:not(:last-child) {
 	margin-bottom: var(--gap-lg);
 }
-.btn-group[data-v-973b457c] {
+.btn-group {
 	margin-left: auto;
 	margin-right: 0;
 }

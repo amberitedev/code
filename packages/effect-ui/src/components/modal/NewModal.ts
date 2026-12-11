@@ -30,8 +30,6 @@ import { Transition } from '../../transition.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
 import { IconButton } from '../base/buttons/IconButton.ts'
 
-const scoped = 'data-v-e274a1f1'
-
 // closed: nothing rendered. opening: rendered, not yet shown (50 ms). hiding: fading out (300 ms).
 const Phase = Schema.Literals(['closed', 'opening', 'visible', 'hiding'])
 
@@ -360,7 +358,6 @@ export const NewModal = Html.component({
 					transition.el(
 						shown &&
 							h.div
-								.attr(scoped, '')
 								.class(
 									edge === 'top'
 										? 'pointer-events-none absolute left-0 right-0 top-0 z-10 h-6 bg-gradient-to-b from-bg-raised to-transparent'
@@ -370,13 +367,11 @@ export const NewModal = Html.component({
 			})
 		const closeButton = (type: 'base' | 'quiet' = 'base') =>
 			IconButton(h, { label: closeLabel, type, disabled: disableClose })
-				.attr(scoped, '')
 				.onMount(TooltipMount({ text: closeLabel }))
 				.on('click', Message.RequestedClose())
-				.children(XIcon(h).attr(scoped, '').attr('aria-hidden', 'true'))
+				.children(XIcon(h).attr('aria-hidden', 'true'))
 
 		const root = h.div
-			.attr(scoped, '')
 			.class('modal-root')
 			.style({
 				'--modal-max-width': h.props.maxWidth ?? '60rem',
@@ -397,23 +392,19 @@ export const NewModal = Html.component({
 			.children(
 				// PORT: the drag threshold (4px of screen movement), which needs the click's screenX.
 				h.div
-					.attr(scoped, '')
 					.class(visible && 'shown', 'tauri-overlay')
 					.style({ zIndex: String(zBase + MODAL_TAURI_Z_OFFSET) })
 					.attr('data-tauri-drag-region', '')
 					.on('click', Message.ClickedOutside()),
 				h.div
-					.attr(scoped, '')
 					.class('modal-overlay', visible && 'shown', noblur && 'noblur', fade)
 					.style({ zIndex: String(zBase + MODAL_OVERLAY_Z_OFFSET) })
 					.on('click', Message.ClickedOutside()),
 				h.div
-					.attr(scoped, '')
 					.class('modal-container', visible && 'shown', mobileSheet && 'mobile-sheet')
 					.style({ zIndex: String(zBase + MODAL_CONTAINER_Z_OFFSET) })
 					.children(
 						h.div
-							.attr(scoped, '')
 							.attrs({
 								role: 'dialog',
 								'aria-modal': 'true',
@@ -428,51 +419,43 @@ export const NewModal = Html.component({
 							.children(
 								mobileSheet &&
 									h.div
-										.attr(scoped, '')
 										.attr('aria-hidden', 'true')
 										.class('sheet-handle')
 										.attr('data-sheet-drag-handle', ''),
 								!hideHeader &&
 									h.div
-										.attr(scoped, '')
 										.attr('data-tauri-drag-region', '')
 										.class(
 											'grid grid-cols-[1fr_auto] items-center gap-4 p-6 border-solid border-0 border-b-[1px] border-surface-5 max-w-full',
 										)
 										.children(
 											h.div
-												.attr(scoped, '')
 												.id(headerId)
 												.class('flex text-wrap break-words items-center gap-3 min-w-0')
 												.children(
 													// PORT: the `title` slot's fallback; a modal fills the slot or gives `header`.
 													header !== undefined
 														? h.span
-																.attr(scoped, '')
 																.class('text-2xl font-semibold text-contrast')
 																.children(header)
 														: h.slots.title,
 												),
 											h.div
-												.attr(scoped, '')
 												.class('flex items-center gap-2')
 												.children(h.slots.headerActions, closable && closeButton()),
 										),
 								mergeHeader &&
 									closable &&
 									h.div
-										.attr(scoped, '')
 										.class('absolute top-4 right-4 z-10')
 										.children(closeButton('quiet')),
 								scrollable
 									? h.div
 											.key('scrollable')
-											.attr(scoped, '')
 											.class('relative flex-1 min-h-0 flex flex-col')
 											.children(
 												edgeFade(model.fades.showTopFade, 'top'),
 												h.div
-													.attr(scoped, '')
 													.attr('data-modal-content', '')
 													.class(
 														'flex-1 min-h-0 overflow-y-auto',
@@ -491,7 +474,6 @@ export const NewModal = Html.component({
 											)
 									: h.div
 											.key('content')
-											.attr(scoped, '')
 											.attr('data-modal-content', '')
 											.class(
 												'min-h-0',
@@ -502,7 +484,6 @@ export const NewModal = Html.component({
 											.children(h.slots.body),
 								hasActions &&
 									h.div
-										.attr(scoped, '')
 										.class(
 											actionsDivider && 'pt-4 border-0 border-t border-solid border-surface-5',
 											!actionsDivider && !noPadding && 'pt-3',
@@ -515,7 +496,6 @@ export const NewModal = Html.component({
 
 		// The anchor stays where the modal was declared; the modal shows at the end of `body`.
 		return h.span
-			.attr(scoped, '')
 			.attr('hidden', '')
 			.onMount(Teleport({ to: 'body' }))
 			.children(model.phase !== 'closed' && root)

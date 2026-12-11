@@ -1,6 +1,4 @@
-/* Scoped CSS of Avatar.vue, with the scope id (`data-v-64cf055d`) its build gave it. */
-
-.avatar[data-v-64cf055d] {
+.avatar {
 	--_size: 2rem;
 	outline: 1px solid var(--color-divider-dark);
 	outline-offset: -1px;
@@ -14,33 +12,33 @@
 	min-width: var(--_override-size, var(--_size));
 	position: relative;
 }
-.avatar.circle[data-v-64cf055d] {
+.avatar.circle {
 	border-radius: 50%;
 }
-.avatar[data-v-64cf055d]:not(.no-shadow) {
+.avatar:not(.no-shadow) {
 	box-shadow: var(--shadow-card);
 }
-.avatar.no-shadow[data-v-64cf055d] {
+.avatar.no-shadow {
 	box-shadow: none;
 }
-.avatar.pixelated[data-v-64cf055d] {
+.avatar.pixelated {
 	image-rendering: pixelated;
 }
-.avatar.fade-in[data-v-64cf055d] {
+.avatar.fade-in {
 	transition: opacity 0.2s ease-out;
 }
-.avatar.fade-in-pending[data-v-64cf055d] {
+.avatar.fade-in-pending {
 	opacity: 0;
 }
-.avatar.detecting[data-v-64cf055d] {
+.avatar.detecting {
 	visibility: hidden;
 }
-.avatar.padded[data-v-64cf055d] {
+.avatar.padded {
 	padding: calc(0.0625 * var(--_override-size, var(--_size)));
 }
-.avatar.raised[data-v-64cf055d] {
+.avatar.raised {
 	background-color: var(--color-raised-bg);
 }
-.avatar.tint[data-v-64cf055d] {
+.avatar.tint {
 	background-color: color-mix(in srgb, var(--color-button-bg) 94%, var(--_tint) 6%);
 }

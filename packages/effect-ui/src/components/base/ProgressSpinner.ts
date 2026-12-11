@@ -2,8 +2,6 @@ import './ProgressSpinner.css'
 
 import type { Html } from 'effect/ui/html'
 
-const scoped = 'data-v-84996c4b'
-
 /** A ring that fills clockwise with `progress` out of `max`. */
 export const ProgressSpinner = <M>(
 	h: Html.H<M>,
@@ -11,7 +9,6 @@ export const ProgressSpinner = <M>(
 ) => {
 	const ring = (opacity: string) =>
 		h.svg
-			.attr(scoped, '')
 			.attrs({
 				width: '24',
 				height: '24',
@@ -20,7 +17,7 @@ export const ProgressSpinner = <M>(
 				viewBox: '0 0 24 24',
 			})
 			.children(
-				h.circle.attr(scoped, '').attrs({
+				h.circle.attrs({
 					opacity,
 					cx: '12',
 					cy: '12',
@@ -30,7 +27,6 @@ export const ProgressSpinner = <M>(
 				}),
 			)
 	return h.span
-		.attr(scoped, '')
 		.class('relative flex items-center justify-center')
 		.children(
 			ring('0.25').class('absolute'),

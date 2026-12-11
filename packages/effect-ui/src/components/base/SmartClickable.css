@@ -1,95 +1,95 @@
-.smart-clickable[data-v-d9d196a0] {
+.smart-clickable {
 	display: grid;
 }
-.smart-clickable[data-v-d9d196a0] > * {
+.smart-clickable > * {
 	grid-area: 1/1;
 }
 .smart-clickable
-	.smart-clickable__contents[data-v-d9d196a0]
+	.smart-clickable__contents
 	.smart-clickable\:allow-pointer-events {
 	pointer-events: all;
 }
-.smart-clickable .smart-clickable__contents[data-v-d9d196a0] .ease-brightness {
+.smart-clickable .smart-clickable__contents .ease-brightness {
 	opacity: 1;
 	transition: opacity 0.125s ease-out;
 }
-.smart-clickable.smart-clickable--has-clickable .smart-clickable__contents[data-v-d9d196a0] {
+.smart-clickable.smart-clickable--has-clickable .smart-clickable__contents {
 	transition: scale 0.125s ease-out;
 }
 .smart-clickable.smart-clickable--has-clickable
 	:first-child:hover
-	+ .smart-clickable__contents[data-v-d9d196a0]
+	+ .smart-clickable__contents
 	.smart-clickable\:underline-on-hover,
 .smart-clickable.smart-clickable--has-clickable
 	:first-child:focus-visible
-	+ .smart-clickable__contents[data-v-d9d196a0]
+	+ .smart-clickable__contents
 	.smart-clickable\:underline-on-hover,
 .smart-clickable.smart-clickable--has-clickable
-	.smart-clickable__contents[data-v-d9d196a0]:hover
+	.smart-clickable__contents:hover
 	.smart-clickable\:underline-on-hover {
 	text-decoration: underline;
 }
 .smart-clickable.smart-clickable--has-clickable
 	:first-child:hover
-	+ .smart-clickable__contents[data-v-d9d196a0]
+	+ .smart-clickable__contents
 	.smart-clickable\:highlight-on-hover,
 .smart-clickable.smart-clickable--has-clickable
 	:first-child:focus-visible
-	+ .smart-clickable__contents[data-v-d9d196a0]
+	+ .smart-clickable__contents
 	.smart-clickable\:highlight-on-hover,
 .smart-clickable.smart-clickable--has-clickable
-	.smart-clickable__contents[data-v-d9d196a0]:hover
+	.smart-clickable__contents:hover
 	.smart-clickable\:highlight-on-hover {
 	filter: brightness(var(--hover-brightness, 1.25));
 }
 .smart-clickable.smart-clickable--has-clickable
 	:first-child:hover
-	+ .smart-clickable__contents[data-v-d9d196a0]
+	+ .smart-clickable__contents
 	.smart-clickable\:surface-4-on-hover,
 .smart-clickable.smart-clickable--has-clickable
 	:first-child:focus-visible
-	+ .smart-clickable__contents[data-v-d9d196a0]
+	+ .smart-clickable__contents
 	.smart-clickable\:surface-4-on-hover,
 .smart-clickable.smart-clickable--has-clickable
-	.smart-clickable__contents[data-v-d9d196a0]:hover
+	.smart-clickable__contents:hover
 	.smart-clickable\:surface-4-on-hover {
 	background-color: var(--surface-4);
 }
 .smart-clickable.smart-clickable--has-clickable
 	:first-child:hover
-	+ .smart-clickable__contents[data-v-d9d196a0]
+	+ .smart-clickable__contents
 	.smart-clickable\:surface-5-on-hover,
 .smart-clickable.smart-clickable--has-clickable
 	:first-child:focus-visible
-	+ .smart-clickable__contents[data-v-d9d196a0]
+	+ .smart-clickable__contents
 	.smart-clickable\:surface-5-on-hover,
 .smart-clickable.smart-clickable--has-clickable
-	.smart-clickable__contents[data-v-d9d196a0]:hover
+	.smart-clickable__contents:hover
 	.smart-clickable\:surface-5-on-hover {
 	background-color: var(--surface-5);
 }
 .smart-clickable.smart-clickable--has-clickable
 	:first-child:hover
-	+ .smart-clickable__contents[data-v-d9d196a0]
+	+ .smart-clickable__contents
 	.ease-brightness,
 .smart-clickable.smart-clickable--has-clickable
 	:first-child:focus-visible
-	+ .smart-clickable__contents[data-v-d9d196a0]
+	+ .smart-clickable__contents
 	.ease-brightness,
 .smart-clickable.smart-clickable--has-clickable
-	.smart-clickable__contents[data-v-d9d196a0]:hover
+	.smart-clickable__contents:hover
 	.ease-brightness {
 	opacity: 0.85;
 	transition: opacity 0.125s ease-out;
 }
 .smart-clickable.smart-clickable--has-clickable
 	:first-child:focus-visible
-	+ .smart-clickable__contents[data-v-d9d196a0]
+	+ .smart-clickable__contents
 	.smart-clickable\:outline-on-focus {
 	outline: 0.25rem solid var(--color-focus-ring);
 }
 .smart-clickable.smart-clickable--has-clickable
 	:first-child:active
-	+ .smart-clickable__contents[data-v-d9d196a0]:not(.smart-clickable__contents--disabled) {
+	+ .smart-clickable__contents:not(.smart-clickable__contents--disabled) {
 	scale: var(--active-scale, 0.98);
 }

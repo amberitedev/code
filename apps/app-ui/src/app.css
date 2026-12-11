@@ -1,12 +1,11 @@
-/* App.vue's scoped styles. The attribute is the scope id the old build gave App.vue. */
-.app-grid-layout[data-v-a166a1aa],
-.app-contents[data-v-a166a1aa] {
+.app-grid-layout,
+.app-contents {
 	--top-bar-height: 3rem;
 	--left-bar-width: 4rem;
 	--right-bar-width: 300px;
 }
 
-.app-grid-layout[data-v-a166a1aa] {
+.app-grid-layout {
 	display: grid;
 	grid-template: 'status status' 'nav dummy';
 	grid-template-columns: auto 1fr;
@@ -16,7 +15,7 @@
 	height: 100vh;
 }
 
-.app-contents[data-v-a166a1aa] {
+.app-contents {
 	position: absolute;
 	z-index: 1;
 	left: var(--left-bar-width);
@@ -30,31 +29,31 @@
 	grid-template-columns: 1fr 0px;
 }
 
-.app-contents.sidebar-enabled[data-v-a166a1aa] {
+.app-contents.sidebar-enabled {
 	grid-template-columns: 1fr 300px;
 }
 
-.loading-indicator-container[data-v-a166a1aa] {
+.loading-indicator-container {
 	border-top-left-radius: var(--radius-xl);
 	overflow: hidden;
 }
 
-.disable-advanced-rendering.app-contents[data-v-a166a1aa]::before {
+.disable-advanced-rendering.app-contents::before {
 	box-shadow: none;
 }
 
-.disable-advanced-rendering[data-v-a166a1aa] *,
-.disable-advanced-rendering[data-v-a166a1aa] * {
+.disable-advanced-rendering *,
+.disable-advanced-rendering * {
 	box-shadow: none !important;
 	--tw-drop-shadow:;
 }
 
-.app-viewport[data-v-a166a1aa] {
+.app-viewport {
 	flex-grow: 1;
 	height: 100%;
 }
 
-.app-contents[data-v-a166a1aa]::before {
+.app-contents::before {
 	z-index: 30;
 	content: '';
 	position: fixed;

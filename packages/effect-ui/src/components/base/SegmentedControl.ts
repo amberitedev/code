@@ -6,7 +6,6 @@ import { Html } from 'effect/ui/html'
 
 import { Button } from './buttons/Button.ts'
 
-const scoped = 'data-v-2537d0a8'
 const STAGGER_DELAY = '175ms'
 
 const Indicator = Schema.Struct({ left: Schema.Number, right: Schema.Number })
@@ -139,7 +138,6 @@ export const SegmentedControl = Html.component({
 				? 'flex w-full'
 				: 'inline-flex'
 		return h.div
-			.attr(scoped, '')
 			.attrs({ role: 'radiogroup', 'aria-label': ariaLabel })
 			.class(
 				'relative h-9 items-center gap-0.5 rounded-xl border border-solid border-surface-5 p-px shadow-[0_1px_3px_rgba(0,0,0,0.15)]',
@@ -153,7 +151,6 @@ export const SegmentedControl = Html.component({
 				model.indicator &&
 					h.div
 						.key('indicator')
-						.attr(scoped, '')
 						.class(
 							'indicator pointer-events-none absolute inset-y-px rounded-md',
 							model.transitions && 'indicator-transition',
@@ -169,7 +166,6 @@ export const SegmentedControl = Html.component({
 						disabled,
 					})
 						.key(label)
-						.attr(scoped, '')
 						.attrs({ role: 'radio', 'aria-checked': index === selected ? 'true' : 'false' })
 						.class(
 							'relative z-[1] !rounded-md !px-3 !font-medium disabled:!opacity-100',

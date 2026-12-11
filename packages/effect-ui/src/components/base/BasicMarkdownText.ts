@@ -5,8 +5,6 @@ import type Token from 'markdown-it/lib/token.mjs'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-const scoped = 'data-v-0385a78d'
-
 // The old `renderBasicInlineMarkdown` (@modrinth/utils): inline markdown with links and line breaks,
 // no images or strikethrough.
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true })
@@ -92,7 +90,6 @@ export const BasicMarkdownText = <M>(
 	{ text, target = '_blank' }: { readonly text: string; readonly target?: string },
 ) =>
 	h.span
-		.attr(scoped, '')
 		.class('basic-markdown-text')
 		.children(
 			...build(

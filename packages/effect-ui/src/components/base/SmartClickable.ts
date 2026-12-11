@@ -3,8 +3,6 @@ import './SmartClickable.css'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-const scoped = 'data-v-d9d196a0'
-
 /**
  * A card with a link or button laid over it: `clickable` fills the card, and the contents show its
  * hover, focus and press through `smart-clickable:*` classes on their children. `class` goes on
@@ -25,12 +23,10 @@ export const SmartClickable = <M, C extends View.Children<M> = []>(
 	},
 ) =>
 	h.div
-		.attr(scoped, '')
 		.class('smart-clickable', clickable !== undefined && 'smart-clickable--has-clickable')
 		.children(
 			clickable,
 			h.div
-				.attr(scoped, '')
 				.class(
 					contentsClass,
 					'smart-clickable__contents',

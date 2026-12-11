@@ -6,8 +6,6 @@ import type { Html } from 'effect/ui/html'
 import { TooltipMount } from '../../directives/tooltip.ts'
 import { Button } from './buttons/Button.ts'
 
-const scoped = 'data-v-9ffd87b0'
-
 /**
  * A row of pill buttons picking one item. With `neverEmpty` (the default) and nothing selected,
  * the first item shows selected; the owner should start its value there, as the old setup did.
@@ -42,7 +40,6 @@ export const Chips = <M, T>(
 ) => {
 	const current = selected ?? (neverEmpty ? items[0] : undefined)
 	return h.div
-		.attr(scoped, '')
 		.class('chips')
 		.attrs({ role: 'radiogroup', 'aria-label': ariaLabel })
 		.children(
@@ -51,7 +48,6 @@ export const Chips = <M, T>(
 				const isSelected = current === item
 				const button = Button(h, { disabled })
 					.key(formatLabel(item))
-					.attr(scoped, '')
 					.attrs({ role: 'radio', 'aria-checked': isSelected ? 'true' : 'false' })
 					.class(
 						'btn !brightness-100 hover:!brightness-125',
@@ -64,10 +60,9 @@ export const Chips = <M, T>(
 						isSelected &&
 							!hideCheckmarkIcon &&
 							CheckIcon(h)
-								.attr(scoped, '')
 								.class('text-[--color-selected-icon]')
 								.attr('aria-hidden', 'true'),
-						h.span.attr(scoped, '').children(formatLabel(item)),
+						h.span.children(formatLabel(item)),
 					)
 				return onInput && !disabled
 					? button.on('click', onInput(isSelected && !neverEmpty ? null : item))

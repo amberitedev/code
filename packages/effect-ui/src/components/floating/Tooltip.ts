@@ -20,8 +20,6 @@ import {
 import { teleportNode } from '../../teleport.ts'
 import { Transition } from '../../transition.ts'
 
-const scoped = 'data-v-e49524e0'
-
 export const FloatingPlacement = Schema.Literals([
 	'top',
 	'top-start',
@@ -318,7 +316,6 @@ export const Tooltip = Html.component({
 		const side = SIDES[sideOf(model.placement)]
 
 		return h.div
-			.attr(scoped, '')
 			.class(triggerClass)
 			.onMount(
 				BindTooltipTrigger({
@@ -344,7 +341,6 @@ export const Tooltip = Html.component({
 								panelOpen &&
 									active.reference !== null &&
 									h.div
-										.attr(scoped, '')
 										.class(
 											'v-popper__inner z-[100010] rounded-lg border border-solid border-surface-5 bg-surface-3 px-3 py-1.5 text-sm font-medium text-contrast card-shadow',
 											`v-popper--theme-${theme}`,
@@ -370,7 +366,6 @@ export const Tooltip = Html.component({
 											h.slots.popper,
 											showArrow &&
 												h.div
-													.attr(scoped, '')
 													.class(
 														'tooltip-arrow absolute size-2 border-b border-r border-0 border-solid border-surface-5 bg-surface-3',
 													)

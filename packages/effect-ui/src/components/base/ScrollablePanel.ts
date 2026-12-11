@@ -4,8 +4,6 @@ import { Effect, Queue, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-const scoped = 'data-v-bed94dec'
-
 const Message = UiSchema.TaggedEnum({
 	Scrolled: { atTop: Schema.Boolean, atBottom: Schema.Boolean },
 })
@@ -56,11 +54,9 @@ export const ScrollablePanel = Html.component({
 	view: (h, model) => {
 		const scrolling = h.props.disableScrolling !== true
 		return h.div
-			.attr(scoped, '')
 			.class('scrollable-pane-wrapper', h.props.class)
 			.children(
 				h.div
-					.attr(scoped, '')
 					.class(
 						'wrapper-wrapper',
 						!model.atTop && scrolling && 'top-fade',
@@ -68,7 +64,6 @@ export const ScrollablePanel = Html.component({
 					)
 					.children(
 						h.div
-							.attr(scoped, '')
 							.class(scrolling && 'max-h-[19rem]', 'scrollable-pane')
 							.onMount(ScrollEdges())
 							.children(h.slots.default),

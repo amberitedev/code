@@ -38,9 +38,6 @@ const page = (
 	{ route, generation }: { readonly route: typeof AppRoute.Type; readonly generation: number },
 ) => crashablePage(h, { generation, route: AppRoute.print(route), retried: Message.RetriedPage() })
 
-/** App.vue's scope id, on each element it renders, for `app.css`. */
-const scoped = 'data-v-a166a1aa'
-
 /** The App's window: the shell around the page the route shows. */
 export const App = Html.component({
 	name: 'App',
@@ -78,13 +75,11 @@ export const App = Html.component({
 						// PORT: SplashScreen.
 						h.div.id('teleports'),
 						// PORT: AccountSwitchOverlay, the title bar, nav, sidebar, panels and the root modals.
-						h.div.attr(scoped, '').class('app-grid-layout relative'),
+						h.div.class('app-grid-layout relative'),
 						h.div
-							.attr(scoped, '')
 							.class('app-contents sidebar-enabled')
 							.children(
 								h.div
-									.attr(scoped, '')
 									.class('app-viewport flex-grow router-view')
 									.attr('data-overlayscrollbars-initialize', '')
 									.onMount(
@@ -93,7 +88,6 @@ export const App = Html.component({
 									.children(
 										RouteLoading(h, { props: { route: model.route } }),
 										h.div
-											.attr(scoped, '')
 											.id('background-teleport-target')
 											.class('absolute h-full -z-10 rounded-tl-[--radius-xl] overflow-hidden')
 											.style({ width: 'calc(100% - var(--right-bar-width))' }),

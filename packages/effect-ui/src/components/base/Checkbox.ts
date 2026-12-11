@@ -5,8 +5,6 @@ import MinusIcon from '@modrinth/assets/icons/minus.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-const scoped = 'data-v-dfe141ce'
-
 /**
  * A checkbox drawn as a `<button>`. The owner keeps `value` and flips it on `onInput`. `children`
  * replaces the label, as the old default slot did.
@@ -36,7 +34,6 @@ export const Checkbox = <M, R = never>(
 	},
 ) => {
 	const button = h.button
-		.attr(scoped, '')
 		.attr('type', 'button')
 		.class(
 			'group bg-transparent border-none p-0 m-0 flex items-center text-left gap-3 checkbox-outer outline-offset-4 text-contrast',
@@ -52,7 +49,6 @@ export const Checkbox = <M, R = never>(
 		})
 		.children(
 			h.span
-				.attr(scoped, '')
 				.class(
 					'aspect-square flex shrink-0 items-center justify-center border-[1px] border-solid',
 					...(color === 'white'
@@ -73,13 +69,13 @@ export const Checkbox = <M, R = never>(
 				)
 				.children(
 					indeterminate
-						? MinusIcon(h).attr(scoped, '').attrs({ 'aria-hidden': 'true', 'stroke-width': '3' })
+						? MinusIcon(h).attrs({ 'aria-hidden': 'true', 'stroke-width': '3' })
 						: value &&
-								CheckIcon(h).attr(scoped, '').attrs({ 'aria-hidden': 'true', 'stroke-width': '3' }),
+								CheckIcon(h).attrs({ 'aria-hidden': 'true', 'stroke-width': '3' }),
 				),
 			// aria-hidden, so screen readers read only the button's aria-label.
 			label
-				? h.span.attr(scoped, '').class(labelClass).attr('aria-hidden', 'true').children(label)
+				? h.span.class(labelClass).attr('aria-hidden', 'true').children(label)
 				: children,
 		)
 	return onInput && !disabled ? button.on('click', onInput(!value)) : button

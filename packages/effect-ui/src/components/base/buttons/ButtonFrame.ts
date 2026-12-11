@@ -109,7 +109,6 @@ export const ButtonFrame = <B extends Framed<B>>(
 			? {}
 			: { '--button-color': colorVariables[color ?? 'brand'] }
 	return element
-		.attr('data-v-2bf8d9f5', '')
 		.attr('data-button', '')
 		.attr('type', nativeType)
 		.class(

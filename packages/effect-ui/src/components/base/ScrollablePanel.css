@@ -8,12 +8,12 @@
 	inherits: false;
 	initial-value: 0%;
 }
-.scrollable-pane-wrapper[data-v-bed94dec] {
+.scrollable-pane-wrapper {
 	flex-direction: column;
 	display: flex;
 	position: relative;
 }
-.wrapper-wrapper[data-v-bed94dec] {
+.wrapper-wrapper {
 	--_fade-height: 3rem;
 	-webkit-mask-image: linear-gradient(
 		transparent,
@@ -35,13 +35,13 @@
 	position: relative;
 	overflow: hidden;
 }
-.wrapper-wrapper.top-fade[data-v-bed94dec] {
+.wrapper-wrapper.top-fade {
 	--_top-fade-height: var(--_fade-height);
 }
-.wrapper-wrapper.bottom-fade[data-v-bed94dec] {
+.wrapper-wrapper.bottom-fade {
 	--_bottom-fade-height: var(--_fade-height);
 }
-.scrollable-pane[data-v-bed94dec] {
+.scrollable-pane {
 	flex-direction: column;
 	gap: 0.25rem;
 	width: 100%;

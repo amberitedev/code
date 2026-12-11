@@ -2,8 +2,6 @@ import './Toggle.css'
 
 import type { Html } from 'effect/ui/html'
 
-const scoped = 'data-v-59f9b930'
-
 /**
  * A switch: `Toggle(h, { value: model.on, onInput: (on) => Message.Toggled({ on }) })`.
  * `indeterminate` shows a half state, as a mixed checkbox.
@@ -46,7 +44,6 @@ export const Toggle = <M>(
 					? 'group-active:w-6 group-active:translate-x-4'
 					: 'group-active:w-6'
 	const button = h.button
-		.attr(scoped, '')
 		.attrs({
 			id,
 			type: 'button',
@@ -68,7 +65,6 @@ export const Toggle = <M>(
 		)
 		.children(
 			h.span
-				.attr(scoped, '')
 				.class(
 					'toggle-knob rounded-[calc(var(--radius-control)-2px)] bg-white transition-[transform,width] duration-200 ease-out',
 					small ? 'size-4' : 'size-5',

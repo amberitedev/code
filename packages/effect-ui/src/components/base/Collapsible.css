@@ -1,29 +1,27 @@
-/* Scoped CSS of Collapsible.vue, with the scope id (`data-v-58868924`) its build gave it. */
-
-.accordion-content[data-v-58868924] {
+.accordion-content {
 	grid-template-rows: 0fr;
 	transition: grid-template-rows 0.3s ease-in-out;
 	display: grid;
 }
 
-.accordion-content.no-transition[data-v-58868924] {
+.accordion-content.no-transition {
 	transition: none !important;
 }
 
 @media (prefers-reduced-motion) {
-	.accordion-content[data-v-58868924] {
+	.accordion-content {
 		transition: none !important;
 	}
 }
 
-.accordion-content.open[data-v-58868924] {
+.accordion-content.open {
 	grid-template-rows: 1fr;
 }
 
-.accordion-content > div[data-v-58868924] {
+.accordion-content > div {
 	overflow: hidden;
 }
 
-.accordion-content.overflow-visible > div[data-v-58868924] {
+.accordion-content.overflow-visible > div {
 	overflow: visible;
 }

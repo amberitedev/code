@@ -58,6 +58,5 @@ const TrackRows = Mount.make('PageHeaderMetadataRows', {}, (root: HTMLElement) =
 /** The metadata row under a page title. Items carry `data-page-header-metadata-item`. */
 export const PageHeaderMetadata = <M>(h: Html.H<M>) =>
 	h.div
-		.attr('data-v-49ee96df', '')
 		.class('page-header-metadata flex min-w-0 flex-wrap items-center gap-x-[1.625rem] gap-y-2')
 		.onMount(TrackRows())

@@ -43,9 +43,6 @@ const SettleNavigation = Command.make(
 	({ seq }) => Effect.sleep('100 millis').pipe(Effect.as(Message.SettledNavigation({ seq }))),
 )
 
-/** App.vue's scope id, for the container's rules in `app.css`. */
-const scoped = 'data-v-a166a1aa'
-
 /**
  * The App's route loading: the bar at the top of the page while a navigation settles, the
  * viewport's scroll on navigation, and where history can go. App.vue's `loading-indicator-container`,
@@ -116,7 +113,6 @@ export const RouteLoading = Html.component({
 	],
 	view: (h, model) =>
 		h.div
-			.attr(scoped, '')
 			.class('loading-indicator-container h-8 fixed z-50 pointer-events-none')
 			.style({
 				top: 'calc(var(--top-bar-height))',

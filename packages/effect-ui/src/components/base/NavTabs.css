@@ -1,22 +1,20 @@
-/* Scoped CSS of NavTabs.vue, with the scope id (`data-v-eae32096`) its build gave it. */
-
-.tab-color[data-v-eae32096] {
+.tab-color {
 	transition:
 		color 0.1s cubic-bezier(0.4, 0, 0.2, 1),
 		transform 50ms ease-in-out;
 }
 
 /* The press shrinks the label and icon, not the tab, so a release near its edge still lands. */
-.navtab-link.button-animation[data-v-eae32096]:active:not(:disabled) {
+.navtab-link.button-animation:active:not(:disabled) {
 	transform: none;
 }
 
-.navtab-link:active .tab-color[data-v-eae32096] {
+.navtab-link:active .tab-color {
 	transform: scale(0.95);
 }
 
 @media (prefers-reduced-motion) {
-	.navtab-link:active .tab-color[data-v-eae32096] {
+	.navtab-link:active .tab-color {
 		transform: none;
 	}
 }

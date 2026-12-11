@@ -22,8 +22,6 @@ import { TooltipMount } from '../../directives/tooltip.ts'
 import { TransitionGroup } from '../../transition.ts'
 import { IconButton } from '../base/buttons/IconButton.ts'
 
-const scoped = 'data-v-fcb2210d'
-
 const Id = Schema.Union([Schema.String, Schema.Number])
 
 // A shown notification's close timer: a new count restarts it, as a repeated notification did.
@@ -135,7 +133,6 @@ export const NotificationPanel = Html.component({
 			props: { name: 'notifs' },
 			view: (group) =>
 				h.div
-					.attr(scoped, '')
 					// Intercom never loads in the App, so `intercom-present` is left out.
 					.class(
 						'vue-notification-group',
@@ -152,19 +149,17 @@ export const NotificationPanel = Html.component({
 								: 'Copy to clipboard'
 							return group
 								.el(h.div.key(String(item.id)))
-								.attr(scoped, '')
 								.class('vue-notification-wrapper')
 								.on('pointerenter', Message.EnteredNotification({ id: item.id }))
 								.on('pointerleave', Message.LeftNotification({ id: item.id }))
 								.children(
 									h.div
-										.attr(scoped, '')
 										.class(
 											'flex w-full gap-2 overflow-hidden rounded-lg bg-bg-raised border border-solid border-surface-5',
 											item.containerClass,
 										)
 										.children(
-											h.div.attr(scoped, '').class(
+											h.div.class(
 												'w-2',
 												typeClass(item.type, {
 													error: 'bg-red',
@@ -175,14 +170,12 @@ export const NotificationPanel = Html.component({
 												}),
 											),
 											h.div
-												.attr(scoped, '')
 												.class(
 													'grid w-full grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1 py-2 pl-1 pr-3',
 												)
 												.children(
 													!item.noIcon &&
 														h.div
-															.attr(scoped, '')
 															.class(
 																'flex items-center',
 																typeClass(item.type, {
@@ -202,28 +195,23 @@ export const NotificationPanel = Html.component({
 																			? XCircleIcon(h)
 																			: InfoIcon(h)
 																)
-																	.attr(scoped, '')
 																	.class('h-6 w-6'),
 															),
 													h.div
-														.attr(scoped, '')
 														.class(
 															'm-0 text-wrap font-bold text-contrast',
 															item.noIcon && 'col-span-2',
 														)
 														.children(item.title ?? ''),
 													h.div
-														.attr(scoped, '')
 														.class('flex items-center gap-1')
 														.children(
 															item.count > 1 &&
 																h.div
-																	.attr(scoped, '')
 																	.class('text-xs font-bold text-contrast')
 																	.children(`x${item.count}`),
 															item.copyable !== false &&
 																IconButton(h, { label: copyLabel, size: 'xs' })
-																	.attr(scoped, '')
 																	.onMount(TooltipMount({ text: copyLabel }))
 																	.on(
 																		'click',
@@ -235,29 +223,23 @@ export const NotificationPanel = Html.component({
 																		}),
 																	)
 																	.children(
-																		(model.copied.includes(key) ? CheckIcon(h) : CopyIcon(h)).attr(
-																			scoped,
-																			'',
-																		),
+																		(model.copied.includes(key) ? CheckIcon(h) : CopyIcon(h)),
 																	),
 															item.dismissible !== false &&
 																IconButton(h, { label: 'Dismiss', size: 'xs' })
-																	.attr(scoped, '')
 																	.onMount(TooltipMount({ text: 'Dismiss' }))
 																	.on('click', Message.ClickedDismiss({ id: item.id }))
-																	.children(XIcon(h).attr(scoped, '')),
+																	.children(XIcon(h)),
 														),
-													item.type !== 'neutral' && h.div.attr(scoped, ''),
+													item.type !== 'neutral' && h.div,
 													h.div
-														.attr(scoped, '')
 														.class(
 															'col-span-2 whitespace-pre-wrap text-sm text-primary max-h-[80vh] overflow-y-auto',
 														)
 														.children(item.text ?? ''),
 													item.errorCode && [
-														h.div.attr(scoped, ''),
+														h.div,
 														h.div
-															.attr(scoped, '')
 															.class('m-0 text-wrap text-xs font-medium text-secondary')
 															.children(item.errorCode),
 													],

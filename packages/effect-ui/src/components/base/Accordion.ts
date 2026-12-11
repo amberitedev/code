@@ -5,8 +5,6 @@ import { Effect, Queue, Schema, Stream } from 'effect'
 import { Mount, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-const scoped = 'data-v-f55f5905'
-
 const Message = UiSchema.TaggedEnum({
 	ClickedToggle: {},
 	ChangedOpenByDefault: { open: Schema.Boolean },
@@ -107,25 +105,21 @@ export const Accordion = Html.component({
 		const dropdown = (classes: string) =>
 			!forceOpen &&
 			DropdownIcon(h)
-				.attr(scoped, '')
 				.class(classes, isOpen && 'rotate-180')
 		const header = (classes: string, icon: string) =>
 			hasButton
 				? h.slots.button
-				: h.div.attr(scoped, '').class(classes).children(h.slots.title, dropdown(icon))
+				: h.div.class(classes).children(h.slots.title, dropdown(icon))
 		const toggle = (classes: string) =>
 			h.button
-				.attr(scoped, '')
 				.class(buttonClass ?? classes)
 				.on('click', Message.ClickedToggle())
 		return h.div
-			.attr(scoped, '')
 			.class(h.props.class)
 			.children(
 				(hasTitle || hasButton) &&
 					(divider
 						? h.div
-								.attr(scoped, '')
 								.class('flex items-center gap-4 mb-4')
 								.children(
 									toggle(
@@ -137,7 +131,6 @@ export const Accordion = Html.component({
 										),
 									),
 									h.hr
-										.attr(scoped, '')
 										.class('h-px w-full border-none bg-divider')
 										.attr('aria-hidden', 'true'),
 								)
@@ -149,7 +142,6 @@ export const Accordion = Html.component({
 								h.slots.summary,
 							)),
 				h.div
-					.attr(scoped, '')
 					.class(
 						'accordion-content',
 						isOpen && 'open',
@@ -157,9 +149,8 @@ export const Accordion = Html.component({
 					)
 					.onMount(TransitionEnds())
 					.children(
-						h.div.attr(scoped, '').children(
+						h.div.children(
 							h.div
-								.attr(scoped, '')
 								.class(contentClass)
 								.attr('inert', isOpen ? undefined : '')
 								.children(h.slots.body),

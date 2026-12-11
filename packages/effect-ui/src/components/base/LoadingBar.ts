@@ -40,7 +40,6 @@ export const LoadingBar = <M>(
 	}: LoadingBarProps,
 ) =>
 	h.div
-		.attr('data-v-a0278a6a', '')
 		.class('modrinth-loading-bar', active && 'active')
 		.style({
 			position,
