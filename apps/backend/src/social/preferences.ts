@@ -1,7 +1,8 @@
-import type { PreferencesUpdate, UserPreferences } from '@amberite/contracts/backend'
+import type { PreferencesUpdate, UserPreferences } from '@amberite/contracts/schema/backend'
+import { Effect } from 'effect'
 
-import { invalid, objectBody } from '../common/http'
-import type { Env, UserRow } from '../common/types'
+import { Db } from '../common/services'
+import type { UserRow } from '../common/types'
 
 const defaultPreferences: UserPreferences = {
 	appearance: { auto: false, theme: 'cocoa' },
@@ -53,7 +54,7 @@ function merged(base: UserPreferences, update: PreferencesUpdate): UserPreferenc
 }
 
 export function preferences(user: UserRow): UserPreferences {
-	// Only `EditPreferences` writes it, with values `parsePreferencesUpdate` checked.
+	// Only `EditPreferences` writes it, with values the contract checked.
 	const stored: PreferencesUpdate = JSON.parse(user.preferences)
 	return merged(defaultPreferences, stored)
 }
@@ -62,90 +63,40 @@ export function patchPreferences(user: UserRow, update: PreferencesUpdate): User
 	return merged(preferences(user), update)
 }
 
-export function parsePreferencesUpdate(raw: unknown): PreferencesUpdate {
-	const body = objectBody(raw)
-	assertPreferencesUpdate(body)
-	return body
-}
-
-function assertPreferencesUpdate(body: Record<string, unknown>): asserts body is PreferencesUpdate {
-	const defaults: Record<string, Record<string, unknown>> = defaultPreferences
-	for (const [section, value] of Object.entries(body)) {
-		if (
-			!Object.hasOwn(defaults, section) ||
-			!value ||
-			typeof value !== 'object' ||
-			Array.isArray(value)
-		)
-			invalid('Invalid preferences')
-		for (const [key, item] of Object.entries(value)) {
-			if (!Object.hasOwn(defaults[section], key)) invalid('Invalid preference')
-			if (typeof defaults[section][key] !== typeof item) invalid('Invalid preference value')
-			if (
-				section === 'behavior' &&
-				key === 'quick_instance_count' &&
-				(typeof item !== 'number' || !Number.isInteger(item) || item < 0 || item > 255)
-			)
-				invalid('Invalid quick instance count')
-			if (
-				section === 'appearance' &&
-				key === 'theme' &&
-				!['light', 'dark', 'oled', 'cocoa', 'retro'].includes(String(item))
-			)
-				invalid('Invalid theme')
-			if (section === 'layouts' && !['grid', 'rows'].includes(String(item)))
-				invalid('Invalid layout')
-			if (
-				section === 'social' &&
-				!(
-					key === 'friend_privacy'
-						? ['none', 'mutual', 'everyone']
-						: ['none', 'friends', 'everyone']
-				).includes(String(item))
-			)
-				invalid('Invalid privacy setting')
-			if (
-				section === 'localization' &&
-				(typeof item !== 'string' || item.length > 35 || !/^[a-zA-Z0-9-]+$/.test(item))
-			)
-				invalid('Invalid locale')
-		}
-	}
-}
-
-export async function blockedEitherWay(env: Env, first: string, second: string) {
-	return Boolean(
-		await env.DB.prepare(
+export const blockedEitherWay = (first: string, second: string) =>
+	Effect.gen(function* () {
+		const db = yield* Db
+		const block = yield* db.first(
 			'SELECT 1 FROM blocks WHERE (user_id = ? AND blocked_id = ?) OR (user_id = ? AND blocked_id = ?)',
+			first,
+			second,
+			second,
+			first,
 		)
-			.bind(first, second, second, first)
-			.first(),
-	)
-}
+		return Boolean(block)
+	})
 
 /**
  * Which of `recipientIds` `senderId` may invite to a shared instance: neither blocks the other,
  * and each recipient's `shared_instances_privacy` lets the sender in. One read for the whole list.
  */
-export async function invitableUsers(
-	env: Env,
-	senderId: string,
-	recipientIds: string[],
-): Promise<Set<string>> {
-	if (!recipientIds.length) return new Set()
-	const { results } = await env.DB.prepare(
-		`SELECT u.*, EXISTS (SELECT 1 FROM friends f WHERE f.accepted = 1 AND ((f.user_id = ?1 AND f.friend_id = u.id) OR (f.user_id = u.id AND f.friend_id = ?1))) AS friend
+export const invitableUsers = (senderId: string, recipientIds: readonly string[]) =>
+	Effect.gen(function* () {
+		if (!recipientIds.length) return new Set<string>()
+		const db = yield* Db
+		const users = yield* db.all<UserRow & { friend: number }>(
+			`SELECT u.*, EXISTS (SELECT 1 FROM friends f WHERE f.accepted = 1 AND ((f.user_id = ?1 AND f.friend_id = u.id) OR (f.user_id = u.id AND f.friend_id = ?1))) AS friend
 		FROM users u WHERE u.id IN (SELECT value FROM json_each(?2)) AND u.id != ?1
 		AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.user_id = ?1 AND b.blocked_id = u.id) OR (b.user_id = u.id AND b.blocked_id = ?1))`,
-	)
-		.bind(senderId, JSON.stringify(recipientIds))
-		.all<UserRow & { friend: number }>()
-	return new Set(
-		results
-			.filter((user) => {
-				const privacy = preferences(user).social.shared_instances_privacy
-				return privacy === 'everyone' || (privacy === 'friends' && user.friend === 1)
-			})
-			.map((user) => user.id),
-	)
-}
+			senderId,
+			JSON.stringify(recipientIds),
+		)
+		return new Set(
+			users
+				.filter((user) => {
+					const privacy = preferences(user).social.shared_instances_privacy
+					return privacy === 'everyone' || (privacy === 'friends' && user.friend === 1)
+				})
+				.map((user) => user.id),
+		)
+	})

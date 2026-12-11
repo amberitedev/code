@@ -7,19 +7,22 @@ const ENVELOPE_URL =
 const SECRETS = /\b(?:mra|amc)_[A-Za-z0-9]+|\beyJ[\w-]+\.[\w-]+\.[\w-]*/g
 const FRAME = /^\s*at (?:async )?(?:(.+?) \()?(.+?):(\d+):(\d+)\)?$/
 
+/** Where an error report says a failed call was made. */
+export type CallSite = { method: string; url: string }
+
 /**
  * Sends an unexpected error to Sentry without delaying the response, only where `SENTRY_ENABLED`
  * is set: the production Worker. Carries the method and path, never headers, query or body.
  */
 export function reportError(
 	error: unknown,
-	request: Request,
+	site: CallSite,
 	env: Env,
-	ctx: ExecutionContext,
+	waitUntil: (promise: Promise<unknown>) => void,
 ): void {
 	if (env.SENTRY_ENABLED !== 'true') return
 	const exception = error instanceof Error ? error : new Error(String(error))
-	const url = new URL(request.url)
+	const url = new URL(site.url)
 	const eventId = crypto.randomUUID().replaceAll('-', '')
 	// Sentry wants the oldest frame first.
 	const frames = (exception.stack ?? '')
@@ -37,7 +40,7 @@ export function reportError(
 		platform: 'javascript',
 		level: 'error',
 		environment: 'production',
-		request: { method: request.method, url: `${url.origin}${url.pathname}` },
+		request: { method: site.method, url: `${url.origin}${url.pathname}` },
 		exception: {
 			values: [
 				{
@@ -52,7 +55,7 @@ export function reportError(
 		.map((part) => JSON.stringify(part))
 		.join('\n')
 		.replace(SECRETS, '[redacted]')
-	ctx.waitUntil(
+	waitUntil(
 		fetch(ENVELOPE_URL, { method: 'POST', body: envelope })
 			.then((response) => response.body?.cancel())
 			.catch(() => undefined),

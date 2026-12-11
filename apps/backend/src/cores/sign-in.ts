@@ -1,7 +1,9 @@
 import { DurableObject } from 'cloudflare:workers'
-import { tokenFrom } from '../common/auth'
+import { Effect } from 'effect'
+
 import { digest } from '../common/crypto'
-import { ApiError, unauthorized } from '../common/http'
+import { invalidCredentials, refuse } from '../common/failure'
+import { Bindings, Db } from '../common/services'
 import type { Env } from '../common/types'
 
 /**
@@ -34,19 +36,20 @@ export class CoreSignIn extends DurableObject<Env> {
 }
 
 /**
- * Core, signed out: wait for approval on a WebSocket, sent with the key from `requestCode`. 410
- * when the code is gone, like `/core/auth/poll`.
+ * Core, signed out: wait for approval on a WebSocket, sent with the key from `RequestSignInCode`.
+ * `code_expired` when the code is gone, like `PollSignIn`.
  */
-export async function waitForApproval(request: Request, env: Env): Promise<Response> {
-	if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
-		return new Response('WebSocket required', { status: 426 })
-	const key = tokenFrom(request)
-	if (!key.startsWith('amc_')) unauthorized()
-	const pending = await env.DB.prepare(
-		'SELECT core_id FROM core_auth_codes WHERE key_hash = ? AND expires > ?',
-	)
-		.bind(await digest(key), new Date().toISOString())
-		.first<{ core_id: string }>()
-	if (!pending) throw new ApiError(410, 'code_expired', 'That code has expired')
-	return env.CORE_SIGN_IN.getByName(pending.core_id).fetch(request)
-}
+export const waitForSignIn = (request: Request, key: string) =>
+	Effect.gen(function* () {
+		if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
+			return new Response('WebSocket required', { status: 426 })
+		if (!key.startsWith('amc_')) return yield* invalidCredentials()
+		const pending = yield* (yield* Db).first<{ core_id: string }>(
+			'SELECT core_id FROM core_auth_codes WHERE key_hash = ? AND expires > ?',
+			yield* Effect.promise(() => digest(key)),
+			new Date().toISOString(),
+		)
+		if (!pending) return yield* refuse('code_expired', 'That code has expired')
+		const env = yield* Bindings
+		return yield* Effect.promise(() => env.CORE_SIGN_IN.getByName(pending.core_id).fetch(request))
+	})

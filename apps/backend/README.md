@@ -12,6 +12,12 @@ bucket and ticket keys, for testing what `wrangler dev --local` cannot show. The
 account, and the free plan counts requests per account, so heavy testing on `dev` uses up
 production's day. Local development uses the top-level configuration and touches neither.
 
+The backend is an Effect RPC server at `POST /rpc`, with every call declared in
+`packages/contracts/schema/backend.ts` and checked there against the types generated from Rust.
+The REST routes below are a shim (`src/rest.ts`) that decodes each route into the same call, so the
+App and Cores keep working until they call over RPC. The shim keeps the REST status codes the Rust
+clients read, which `ERROR_STATUS` and the shim's overrides give.
+
 Wrangler is pinned to 4.113.0 to avoid the local ProxyWorker connection-loss regression observed
 with 4.115.0. See the [upstream report](https://github.com/cloudflare/workers-sdk/issues/15002).
 

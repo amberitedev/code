@@ -5,13 +5,12 @@ import {
 	type StoreHost,
 	type StoreTicket,
 	TICKET_ISSUER,
-} from '@amberite/contracts/protocol'
-import type { CoreTicket } from '@amberite/contracts/backend'
+} from '@amberite/contracts/schema/protocol'
+import { Effect } from 'effect'
 
-import { requireUser } from '../common/auth'
 import { randomId } from '../common/crypto'
-import { ApiError } from '../common/http'
-import type { Env } from '../common/types'
+import { refuse } from '../common/failure'
+import { Bindings } from '../common/services'
 
 // Tickets (`contracts::tickets`): short Ed25519 JWTs a Core verifies with the public keys in
 // `public/core/keys.json`. The private key is the `TICKET_KEY` secret, an Ed25519 JWK with its
@@ -30,13 +29,14 @@ interface SigningKey {
 // Imported once per isolate. Keyed by the secret so a rotated secret is picked up.
 let cached: { secret: string; key: Promise<SigningKey> } | undefined
 
-function signingKey(env: Env): Promise<SigningKey> {
-	const secret = env.TICKET_KEY
+const signingKey = Effect.gen(function* () {
+	const secret = (yield* Bindings).TICKET_KEY
 	if (!secret)
-		throw new ApiError(503, 'tickets_unavailable', 'This backend has no ticket key configured')
+		return yield* refuse('tickets_unavailable', 'This backend has no ticket key configured')
 	if (cached?.secret !== secret) cached = { secret, key: importKey(secret) }
-	return cached.key
-}
+	const { key } = cached
+	return yield* Effect.promise(() => key)
+})
 
 async function importKey(secret: string): Promise<SigningKey> {
 	const { kid, kty, crv, x, d }: Record<string, unknown> = JSON.parse(secret)
@@ -62,62 +62,56 @@ const encodeJson = (value: unknown) => base64url(new TextEncoder().encode(JSON.s
 type Ticket = SessionTicket | StoreTicket | FetchTicket | PullTicket
 
 /** `claims` signed, good for `ttl` seconds from now. */
-async function sign<T extends Ticket>(
-	env: Env,
-	claims: Omit<T, 'iss' | 'iat' | 'exp' | 'jti'>,
-	ttl: number,
-): Promise<{ ticket: string; expires: string }> {
-	const { kid, key } = await signingKey(env)
-	const iat = Math.floor(Date.now() / 1000)
-	const body = { iss: TICKET_ISSUER, ...claims, iat, exp: iat + ttl, jti: randomId(32) }
-	const signed = `${encodeJson({ alg: 'EdDSA', typ: 'JWT', kid })}.${encodeJson(body)}`
-	const signature = await crypto.subtle.sign('Ed25519', key, new TextEncoder().encode(signed))
-	return {
-		ticket: `${signed}.${base64url(new Uint8Array(signature))}`,
-		expires: new Date(body.exp * 1000).toISOString(),
-	}
-}
+const sign = <T extends Ticket>(claims: Omit<T, 'iss' | 'iat' | 'exp' | 'jti'>, ttl: number) =>
+	Effect.gen(function* () {
+		const { kid, key } = yield* signingKey
+		const iat = Math.floor(Date.now() / 1000)
+		const body = { iss: TICKET_ISSUER, ...claims, iat, exp: iat + ttl, jti: randomId(32) }
+		const signed = `${encodeJson({ alg: 'EdDSA', typ: 'JWT', kid })}.${encodeJson(body)}`
+		const signature = yield* Effect.promise(() =>
+			crypto.subtle.sign('Ed25519', key, new TextEncoder().encode(signed)),
+		)
+		return {
+			ticket: `${signed}.${base64url(new Uint8Array(signature))}`,
+			expires: new Date(body.exp * 1000).toISOString(),
+		}
+	})
 
-export async function storeTicket(env: Env, coreId: string, root: string, bytes: number) {
-	return sign<StoreTicket>(env, { kind: 'store', aud: coreId, root, bytes }, STORE_TTL_S)
-}
+export const storeTicket = (coreId: string, root: string, bytes: number) =>
+	sign<StoreTicket>({ kind: 'store', aud: coreId, root, bytes }, STORE_TTL_S)
 
-export async function fetchTicket(env: Env, coreIds: string[], root: string) {
-	return (await sign<FetchTicket>(env, { kind: 'fetch', aud: coreIds, root }, FETCH_TTL_S)).ticket
-}
+export const fetchTicket = (coreIds: readonly string[], root: string) =>
+	Effect.map(
+		sign<FetchTicket>({ kind: 'fetch', aud: coreIds, root }, FETCH_TTL_S),
+		(signed) => signed.ticket,
+	)
 
 /** A ticket for `coreId` to copy `root` from `source`, which holds it. */
-export async function pullTicket(env: Env, coreId: string, root: string, source: StoreHost) {
-	const ticket = await fetchTicket(env, [source.id], root)
-	return (
-		await sign<PullTicket>(
-			env,
+export const pullTicket = (coreId: string, root: string, source: StoreHost) =>
+	Effect.gen(function* () {
+		const ticket = yield* fetchTicket([source.id], root)
+		const pull = yield* sign<PullTicket>(
 			{ kind: 'pull', aud: coreId, root, source: { core: source, ticket } },
 			PULL_TTL_S,
 		)
-	).ticket
-}
+		return pull.ticket
+	})
 
-/**
- * App: a session ticket for one Core, for its owner. Anyone else gets the same 404 as for a Core
- * that does not exist.
- */
-export async function issueTicket(request: Request, env: Env, coreId: string): Promise<CoreTicket> {
-	const user = await requireUser(request, env)
-	const allowed = await env.DB.prepare('SELECT 1 FROM cores WHERE id = ? AND owner_id = ?')
-		.bind(coreId, user.id)
-		.first()
-	if (!allowed) throw new ApiError(404, 'not_found', 'Core not found')
-	const { ticket } = await sign<SessionTicket>(
-		env,
-		{
-			kind: 'session',
-			sub: user.id,
-			name: user.username,
-			avatar_url: user.avatar_url,
-			aud: coreId,
-		},
-		SESSION_TTL_S,
+/** A session ticket for `user` to call one of their Cores. */
+export const sessionTicket = (
+	user: { id: string; username: string; avatar_url: string | null },
+	coreId: string,
+) =>
+	Effect.map(
+		sign<SessionTicket>(
+			{
+				kind: 'session',
+				sub: user.id,
+				name: user.username,
+				avatar_url: user.avatar_url,
+				aud: coreId,
+			},
+			SESSION_TTL_S,
+		),
+		({ ticket }) => ({ ticket }),
 	)
-	return { ticket }
-}

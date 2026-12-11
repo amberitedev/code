@@ -1,42 +1,39 @@
-import { backend } from '@amberite/contracts/backend'
+import { Cause, Effect } from 'effect'
 
-import { accountRoutes } from './accounts'
-import { ApiError, errorResponse, routePath } from './common/http'
-import { noBody, route, serve } from './common/router'
+import { internalError, notFound } from './common/failure'
 import { reportError } from './common/sentry'
+import { CallerIp, Origin, WaitUntil, requestServices } from './common/services'
 import type { Env } from './common/types'
-import { coreRoutes } from './cores'
-import { devRoutes } from './dev'
-import { handleSharing } from './sharing'
-import { socialRoutes } from './social'
+import { failureResponse, readBytes, serveRest, tooLarge } from './rest'
+import { MAX_RPC_BODY, serveRpc } from './rpc'
 export { CoreLink } from './cores/link'
 export { CoreSignIn } from './cores/sign-in'
 export { FriendsHub } from './social/socket'
 
-const routes = [
-	route(backend.CheckHealth, noBody, async ({ env }) => {
-		await env.DB.prepare('SELECT 1 FROM users LIMIT 1').first()
-	}),
-	...devRoutes,
-	...coreRoutes,
-]
-
-const labrinthRoutes = [...accountRoutes, ...socialRoutes]
-
-/**
- * labrinth's routes, under any of the `/v2`, `/v3` and `/_internal` prefixes upstream uses. Any
- * other `/auth/` route is refused here, so no sign-in falls through to another handler.
- */
-async function serveLabrinth(request: Request, env: Env): Promise<Response | null> {
-	const path = routePath(request).replace(/^\/_internal(?=\/)/, '')
-	const response = await serve(labrinthRoutes, request, env, path)
-	if (response || !path.startsWith('/auth/')) return response
-	throw new ApiError(
-		501,
-		'unsupported',
-		'This authentication method has not been configured on this backend',
+/** The Worker's answer to `request`: an RPC call, or a route of the REST wire. */
+const answer = (request: Request, env: Env) =>
+	Effect.gen(function* () {
+		if (request.method === 'OPTIONS') return new Response(null, { status: 204 })
+		const url = new URL(request.url)
+		// Effect's HTTP client asks for `/rpc/` when given `/rpc`.
+		if (/^\/rpc\/?$/.test(url.pathname) && request.method === 'POST') {
+			const body = yield* readBytes(request, MAX_RPC_BODY)
+			if (!body) return tooLarge()
+			return yield* serveRpc(new Request(request, { body }), url.origin)
+		}
+		return (yield* serveRest(request)) ?? failureResponse(notFound())
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.map(WaitUntil, (waitUntil) => {
+				const error = Cause.squash(cause)
+				const url = new URL(request.url)
+				const site = { method: request.method, url: url.origin + url.pathname }
+				console.error('Backend request failed', site.method, url.pathname, error)
+				reportError(error, site, env, waitUntil)
+				return failureResponse(internalError())
+			}),
+		),
 	)
-}
 
 function corsOrigin(request: Request, env: Env): string | null {
 	const origin = request.headers.get('Origin')
@@ -60,30 +57,16 @@ function corsOrigin(request: Request, env: Env): string | null {
 
 export default {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-		const origin = corsOrigin(request, env)
-		let response: Response
-		try {
-			if (request.method === 'OPTIONS') response = new Response(null, { status: 204 })
-			else
-				response =
-					(await handleSharing(request, env)) ??
-					(await serve(routes, request, env)) ??
-					(await serveLabrinth(request, env)) ??
-					errorResponse(new ApiError(404, 'not_found', 'Not found'))
-		} catch (error) {
-			if (error instanceof ApiError) response = errorResponse(error)
-			else {
-				console.error(
-					'Backend request failed',
-					request.method,
-					new URL(request.url).pathname,
-					error,
-				)
-				reportError(error, request, env, ctx)
-				response = errorResponse(new ApiError(500, 'internal_error', 'An internal error occurred'))
-			}
-		}
+		const waitUntil = (promise: Promise<unknown>) => ctx.waitUntil(promise)
+		const response = await Effect.runPromise(
+			answer(request, env).pipe(
+				Effect.provideContext(requestServices(env, waitUntil)),
+				Effect.provideService(Origin, new URL(request.url).origin),
+				Effect.provideService(CallerIp, request.headers.get('cf-connecting-ip')),
+			),
+		)
 		if (response.status === 101) return response
+		const origin = corsOrigin(request, env)
 		if (origin) {
 			response.headers.set('Access-Control-Allow-Origin', origin)
 			response.headers.set('Vary', 'Origin')
