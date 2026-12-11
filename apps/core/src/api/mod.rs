@@ -132,9 +132,8 @@ fn rpc_route(rpc: &RpcServer) -> MethodRouter<Shared> {
         let handler = handler.clone();
         async move {
             let (parts, body) = request.into_parts();
-            let body = match axum::body::to_bytes(body, MAX_BODY).await {
-                Ok(body) => body,
-                Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+            let Ok(body) = axum::body::to_bytes(body, MAX_BODY).await else {
+                return StatusCode::PAYLOAD_TOO_LARGE.into_response();
             };
             let request = axum::http::Request::from_parts(
                 parts,
