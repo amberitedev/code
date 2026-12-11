@@ -52,10 +52,11 @@ export default Alchemy.Stack(
 			compatibility: { date: worker.compatibilityDate, flags: [...worker.compatibilityFlags] },
 			assets: fromHere(assets),
 			workersDev: true,
-			// Spans reach Cloudflare through `CloudflareTracer`; recording them stays off.
+			// Off, as before Alchemy, to stay within the free plan. Spans reach Cloudflare through
+			// `CloudflareTracer` but are recorded only with traces on.
 			observability: {
-				enabled: true,
-				logs: { enabled: true, invocationLogs: true },
+				enabled: false,
+				logs: { enabled: false, invocationLogs: false },
 				traces: { enabled: false },
 			},
 			env,
