@@ -1,28 +1,18 @@
 use super::TunnelSocket;
 use super::tunnel::InternalTunnelSocket;
-use crate::accounts::self_hosted::{backend, remote};
+use crate::accounts::self_hosted::{backend, client};
 use crate::accounts::state::ModrinthCredentials;
 use crate::presence::Presence;
 use crate::state::Desktop;
 use anyhow::bail;
-use ariadne::ids::UserId;
-use ariadne::networking::message::{
-    ClientToServerMessage, ServerToClientMessage,
-};
-use ariadne::users::UserStatus;
 use async_tungstenite::WebSocketSender;
 use async_tungstenite::tokio::{ConnectStream, connect_async};
 use async_tungstenite::tungstenite::Message;
 use async_tungstenite::tungstenite::client::IntoClientRequest;
 use bytes::Bytes;
 use chrono::Utc;
-use contracts::backend::social::{
-    AddFriend, ListFriends, RemoveFriend, UserFriend, UserRef,
-};
-use contracts::client::{CallError, call};
-use contracts::{Empty, ErrorCode};
+use contracts::rest::UserFriend;
 use dashmap::DashMap;
-use either::Either;
 use engine::LabrinthError;
 use engine::{
     FetchSemaphore, ProcessManager, Sessions, fetch_advanced, fetch_json,
@@ -34,7 +24,7 @@ use crate::local_api::events::AppEvent;
 use futures::{SinkExt, StreamExt};
 use reqwest::Method;
 use reqwest::header::HeaderValue;
-use serde_json::Value;
+use rsfx::schema::Uint8Array;
 use std::net::SocketAddr;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -45,6 +35,11 @@ use tokio::net::tcp::OwnedReadHalf;
 use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
+rsfx::import!({
+    BackendError, BackendRpcs, FriendsClientMessage, FriendsServerMessage, Paths,
+    UserFriend as BackendUserFriend, UserStatus
+} from "@amberite/contracts/backend");
+
 pub(super) type WriteSocket =
     Arc<RwLock<Option<WebSocketSender<ConnectStream>>>>;
 pub(super) type TunnelSockets = Arc<DashMap<Uuid, Arc<InternalTunnelSocket>>>;
@@ -53,7 +48,7 @@ pub struct FriendsSocket {
     write: WriteSocket,
     connection_lock: Mutex<()>,
     connection_generation: Arc<AtomicU64>,
-    user_statuses: Arc<DashMap<UserId, UserStatus>>,
+    user_statuses: Arc<DashMap<String, UserStatus>>,
     tunnel_sockets: TunnelSockets,
 }
 
@@ -94,8 +89,10 @@ impl FriendsSocket {
 
         if let Some(credentials) = credentials {
             let mut request = format!(
-                "{}_internal/launcher_socket?code={}",
-                engine::self_hosted::accounts::socket_base(sessions),
+                "{}{}?code={}",
+                engine::self_hosted::accounts::socket_base(sessions)
+                    .trim_end_matches('/'),
+                Paths.friends,
                 credentials.session
             )
             .into_client_request()?;
@@ -148,32 +145,17 @@ impl FriendsSocket {
                                 Ok(msg) => {
                                     let server_message = match msg {
                                         Message::Text(text) => {
-                                            match ServerToClientMessage::deserialize(
-                                                Either::Left(&text),
+                                            match serde_json::from_str::<
+                                                FriendsServerMessage,
+                                            >(
+                                                &text
                                             ) {
-                                                Ok(message) => Some(message),
-                                                Err(_) => {
-                                                    if let Ok(notification) =
-                                                        serde_json::from_str::<Value>(&text)
-                                                    {
-                                                        let _ = Self::handle_notification(&events, notification).await;
-                                                    }
-                                                    None
-                                                }
-                                            }
-                                        }
-                                        Message::Binary(bytes) => {
-                                            match ServerToClientMessage::deserialize(
-                                                Either::Right(&bytes),
-                                            ) {
-                                                Ok(message) => Some(message),
-                                                Err(_) => {
-                                                    if let Ok(notification) =
-                                                        serde_json::from_slice::<Value>(&bytes)
-                                                    {
-                                                        let _ = Self::handle_notification(&events, notification).await;
-                                                    }
-                                                    None
+                                                Ok(message) => message,
+                                                Err(error) => {
+                                                    tracing::warn!(
+                                                        "Unreadable friends socket message: {error}"
+                                                    );
+                                                    continue;
                                                 }
                                             }
                                         }
@@ -190,60 +172,79 @@ impl FriendsSocket {
 
                                             continue;
                                         }
-                                        Message::Pong(_)
+                                        Message::Binary(_)
+                                        | Message::Pong(_)
                                         | Message::Frame(_) => continue,
                                         Message::Close(_) => break,
                                     };
 
-                                    if let Some(server_message) = server_message
-                                    {
-                                        match server_message {
-                                            ServerToClientMessage::StatusUpdate { status } => {
-                                                statuses.insert(status.user_id, status.clone());
-                                                let _ = events.send(AppEvent::Friend(FriendPayload::StatusUpdate { user_status: FriendStatusPayload { user_id: status.user_id.to_string(), profile_name: status.profile_name, last_update: status.last_update.to_rfc3339() } }));
-                                            },
-                                            ServerToClientMessage::UserOffline { id } => {
-                                                statuses.remove(&id);
-                                                let _ = events.send(AppEvent::Friend(FriendPayload::UserOffline { id: id.to_string() }));
-                                            }
-                                            ServerToClientMessage::FriendStatuses { statuses: new_statuses } => {
-                                                statuses.clear();
-                                                new_statuses.into_iter().for_each(|status| {
-                                                    statuses.insert(status.user_id, status);
-                                                });
-                                                let _ = events.send(AppEvent::Friend(FriendPayload::StatusSync));
-                                            }
-                                            ServerToClientMessage::FriendRequest { from } => {
-                                                let _ = events.send(AppEvent::Friend(FriendPayload::FriendRequest { from: from.to_string() }));
-                                            }
-                                            ServerToClientMessage::FriendRequestRejected { from } => {
-                                                statuses.remove(&from);
-                                                let _ = events.send(AppEvent::Friend(FriendPayload::FriendRequestRejected { from: from.to_string() }));
-                                            },
+                                    match server_message {
+                                        FriendsServerMessage::StatusUpdate { status } => {
+                                            statuses.insert(status.user_id.clone(), status.clone());
+                                            let _ = events.send(AppEvent::Friend(FriendPayload::StatusUpdate { user_status: FriendStatusPayload { user_id: status.user_id, profile_name: status.profile_name, last_update: status.last_update } }));
+                                        },
+                                        FriendsServerMessage::UserOffline { id } => {
+                                            statuses.remove(&id);
+                                            let _ = events.send(AppEvent::Friend(FriendPayload::UserOffline { id }));
+                                        }
+                                        FriendsServerMessage::FriendStatuses { statuses: new_statuses } => {
+                                            statuses.clear();
+                                            new_statuses.into_iter().for_each(|status| {
+                                                statuses.insert(status.user_id.clone(), status);
+                                            });
+                                            let _ = events.send(AppEvent::Friend(FriendPayload::StatusSync));
+                                        }
+                                        FriendsServerMessage::FriendRequest { from } => {
+                                            let _ = events.send(AppEvent::Friend(FriendPayload::FriendRequest { from }));
+                                        }
+                                        FriendsServerMessage::FriendRequestRejected { from } => {
+                                            statuses.remove(&from);
+                                            let _ = events.send(AppEvent::Friend(FriendPayload::FriendRequestRejected { from }));
+                                        },
 
-                                            ServerToClientMessage::FriendSocketListening { .. } => {}, // TODO
-                                            ServerToClientMessage::FriendSocketStoppedListening { .. } => {}, // TODO
+                                        FriendsServerMessage::FriendSocketListening { .. } => {}, // TODO
+                                        FriendsServerMessage::FriendSocketStoppedListening { .. } => {}, // TODO
 
-                                            ServerToClientMessage::SocketConnected { to_socket, new_socket } => {
-                                                if let Some(connected_to) = sockets.get(&to_socket)
-                                                    && let InternalTunnelSocket::Listening(local_addr) = *connected_to.value().clone()
-                                                        && let Ok(new_stream) = TcpStream::connect(local_addr).await {
-                                                            let (read, write) = new_stream.into_split();
-                                                            sockets.insert(new_socket, Arc::new(InternalTunnelSocket::Connected(Mutex::new(write))));
-                                                            Self::socket_read_loop(write_handle.clone(), read, new_socket);
-                                                            continue;
-                                                        }
-                                                let _ = Self::send_message(&write_handle, ClientToServerMessage::SocketClose { socket: new_socket }).await;
-                                            },
-                                            ServerToClientMessage::SocketClosed { socket } => {
-                                                sockets.remove_if(&socket, |_, x| matches!(*x.clone(), InternalTunnelSocket::Connected(_)));
-                                            },
-                                            ServerToClientMessage::SocketData { socket, data } => {
-                                                if let Some(mut socket) = sockets.get_mut(&socket)
-                                                    && let InternalTunnelSocket::Connected(ref stream) = *socket.value_mut().clone() {
-                                                        let _ = stream.lock().await.write_all(&data).await;
+                                        FriendsServerMessage::SocketConnected { to_socket, new_socket } => {
+                                            let (Ok(to_socket), Ok(new_socket)) = (Uuid::parse_str(&to_socket), Uuid::parse_str(&new_socket)) else {
+                                                continue;
+                                            };
+                                            if let Some(connected_to) = sockets.get(&to_socket)
+                                                && let InternalTunnelSocket::Listening(local_addr) = *connected_to.value().clone()
+                                                    && let Ok(new_stream) = TcpStream::connect(local_addr).await {
+                                                        let (read, write) = new_stream.into_split();
+                                                        sockets.insert(new_socket, Arc::new(InternalTunnelSocket::Connected(Mutex::new(write))));
+                                                        Self::socket_read_loop(write_handle.clone(), read, new_socket);
+                                                        continue;
                                                     }
-                                            },
+                                            let _ = Self::send_message(&write_handle, FriendsClientMessage::SocketClose { socket: new_socket.to_string() }).await;
+                                        },
+                                        FriendsServerMessage::SocketClosed { socket } => {
+                                            if let Ok(socket) = Uuid::parse_str(&socket) {
+                                                sockets.remove_if(&socket, |_, x| matches!(*x.clone(), InternalTunnelSocket::Connected(_)));
+                                            }
+                                        },
+                                        FriendsServerMessage::SocketData { socket, data } => {
+                                            if let Ok(socket) = Uuid::parse_str(&socket)
+                                                && let Some(mut socket) = sockets.get_mut(&socket)
+                                                && let InternalTunnelSocket::Connected(ref stream) = *socket.value_mut().clone() {
+                                                    let _ = stream.lock().await.write_all(&data.0).await;
+                                                }
+                                        },
+                                        FriendsServerMessage::Notified { notification } => {
+                                            if let Ok(notification) = serde_json::to_value(notification) {
+                                                let _ = events.send(AppEvent::Notification(notification));
+                                            }
+                                        }
+                                        // The UI reads a share's change as a notification whose body names it.
+                                        FriendsServerMessage::SharedInstanceChanged { shared_instance_id, list } => {
+                                            let list = serde_json::to_value(list).unwrap_or_default();
+                                            let _ = events.send(AppEvent::Notification(serde_json::json!({
+                                                "body": {
+                                                    "type": format!("shared_instance_{}", list.as_str().unwrap_or_default()),
+                                                    "shared_instance_id": shared_instance_id,
+                                                },
+                                            })));
                                         }
                                     }
                                 }
@@ -277,27 +278,6 @@ impl FriendsSocket {
                     return Err(engine::Error::from(e));
                 }
             }
-        }
-
-        Ok(())
-    }
-
-    async fn handle_notification(
-        events: &broadcast::Sender<AppEvent>,
-        notification: Value,
-    ) -> engine::Result<()> {
-        tracing::info!(
-            notification = %notification,
-            "Received websocket notification payload"
-        );
-
-        if notification
-            .get("body")
-            .and_then(|body| body.get("type"))
-            .and_then(Value::as_str)
-            .is_some()
-        {
-            let _ = events.send(AppEvent::Notification(notification));
         }
 
         Ok(())
@@ -375,7 +355,7 @@ impl FriendsSocket {
     ) -> engine::Result<()> {
         Self::send_message(
             &self.write,
-            ClientToServerMessage::StatusUpdate {
+            FriendsClientMessage::StatusUpdate {
                 profile_name: instance_name,
             },
         )
@@ -388,8 +368,9 @@ impl FriendsSocket {
         sessions: &Sessions,
     ) -> engine::Result<Vec<UserFriend>> {
         if let Some(session) = backend(sessions)? {
-            let backend = remote(&session.base_url, &session.bearer);
-            return Ok(call::<ListFriends>(&backend, &(), &(), Empty).await?);
+            let backend = client(&session.base_url, &session.bearer)?;
+            let friends = backend.call(backend_rpcs::ListFriends).await?;
+            return friends.into_iter().map(user_friend).collect();
         }
         fetch_json(
             Method::GET,
@@ -418,11 +399,14 @@ impl FriendsSocket {
         sessions: &Sessions,
     ) -> engine::Result<()> {
         if let Some(session) = backend(sessions)? {
-            let backend = remote(&session.base_url, &session.bearer);
-            let user = UserRef { id: user_id.into() };
-            return match call::<AddFriend>(&backend, &user, &(), Empty).await {
-                Err(CallError::Api { error, .. })
-                    if error.error == ErrorCode::NotFound =>
+            let backend = client(&session.base_url, &session.bearer)?;
+            let id = user_id.to_owned();
+            return match backend.call(backend_rpcs::AddFriend { id }).await {
+                Err(error)
+                    if matches!(
+                        error.refused(),
+                        Some(BackendError::NotFound(_))
+                    ) =>
                 {
                     bail!("no user found with username \"{user_id}\"")
                 }
@@ -461,9 +445,9 @@ impl FriendsSocket {
         sessions: &Sessions,
     ) -> engine::Result<()> {
         if let Some(session) = backend(sessions)? {
-            let backend = remote(&session.base_url, &session.bearer);
-            let user = UserRef { id: user_id.into() };
-            call::<RemoveFriend>(&backend, &user, &(), Empty).await?;
+            let backend = client(&session.base_url, &session.bearer)?;
+            let id = user_id.to_owned();
+            backend.call(backend_rpcs::RemoveFriend { id }).await?;
             return Ok(());
         }
         fetch_advanced(
@@ -494,7 +478,9 @@ impl FriendsSocket {
         ));
         Self::send_message(
             &self.write,
-            ClientToServerMessage::SocketListen { socket: socket_id },
+            FriendsClientMessage::SocketListen {
+                socket: socket_id.to_string(),
+            },
         )
         .await?;
         self.create_tunnel_socket(socket_id, socket)
@@ -530,9 +516,9 @@ impl FriendsSocket {
                     Ok(n) => {
                         let _ = Self::send_message(
                             &write,
-                            ClientToServerMessage::SocketSend {
-                                socket: socket_id,
-                                data: read_buffer[..n].to_vec(),
+                            FriendsClientMessage::SocketSend {
+                                socket: socket_id.to_string(),
+                                data: Uint8Array(read_buffer[..n].to_vec()),
                             },
                         )
                         .await;
@@ -545,12 +531,9 @@ impl FriendsSocket {
     #[tracing::instrument(skip(write))]
     pub(super) async fn send_message(
         write: &WriteSocket,
-        message: ClientToServerMessage,
+        message: FriendsClientMessage,
     ) -> engine::Result<()> {
-        let serialized = match message.serialize()? {
-            Either::Left(text) => Message::text(text),
-            Either::Right(bytes) => Message::binary(bytes),
-        };
+        let serialized = Message::text(serde_json::to_string(&message)?);
 
         let mut write_lock = write.write().await;
         if let Some(ref mut write_half) = *write_lock {
@@ -559,4 +542,15 @@ impl FriendsSocket {
 
         Ok(())
     }
+}
+
+/// A friendship as the App's REST route carries it.
+fn user_friend(friend: BackendUserFriend) -> engine::Result<UserFriend> {
+    Ok(UserFriend {
+        id: friend.id,
+        friend_id: friend.friend_id,
+        accepted: friend.accepted,
+        created: chrono::DateTime::parse_from_rfc3339(&friend.created)?
+            .with_timezone(&Utc),
+    })
 }

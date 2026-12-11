@@ -3,69 +3,71 @@ import test from 'node:test'
 
 import { startBackend } from './worker.mjs'
 
-test('friend refusals keep labrinth codes and text, avatars live in R2 under immutable URLs', async () => {
+test('friend refusals keep labrinth text, avatars live in R2 under immutable URLs', async () => {
 	const backend = await startBackend('social-contract')
 	try {
 		await backend.account('alice')
 		await backend.account('bob')
-		async function call(path, { method = 'GET', user = 'alice', body, expected = 204 } = {}) {
-			const response = await backend.fetch(`http://localhost${path}`, {
-				method,
-				headers: { authorization: `Bearer mra_${user}` },
-				body,
-			})
-			const text = await response.text()
-			assert.equal(response.status, expected, `${method} ${path}: ${text}`)
-			return text
-		}
-		const refusal = async (path, user) =>
-			JSON.parse(await call(path, { method: 'POST', user, expected: 400 }))
+		const as = (user) => ({ token: `mra_${user}` })
+		const { call } = backend
+		const refusal = (id, user) =>
+			call('AddFriend', { id }, as(user)).then(
+				() => assert.fail('the request was accepted'),
+				({ _tag, message }) => ({ _tag, message }),
+			)
 
 		// Labrinth's descriptions, which upstream's pages expect.
-		assert.deepEqual(await refusal('/v3/friend/alice', 'alice'), {
-			error: 'cannot_friend_self',
-			description: 'You cannot add yourself as a friend!',
+		assert.deepEqual(await refusal('alice', 'alice'), {
+			_tag: 'Forbidden',
+			message: 'You cannot add yourself as a friend!',
 		})
-		await call('/v3/friend/bob', { method: 'POST' })
-		assert.deepEqual(await refusal('/v3/friend/bob', 'alice'), {
-			error: 'own_friend_request',
-			description: 'You cannot accept your own friend request!',
+		await call('AddFriend', { id: 'bob' }, as('alice'))
+		assert.deepEqual(await refusal('bob', 'alice'), {
+			_tag: 'Conflict',
+			message: 'You cannot accept your own friend request!',
 		})
-		await call('/v3/friend/alice', { method: 'POST', user: 'bob' })
-		assert.deepEqual(await refusal('/v2/friend/alice', 'bob'), {
-			error: 'already_friends',
-			description: 'You are already friends with this user!',
+		await call('AddFriend', { id: 'alice' }, as('bob'))
+		assert.deepEqual(await refusal('alice', 'bob'), {
+			_tag: 'Conflict',
+			message: 'You are already friends with this user!',
 		})
 
 		// An avatar is an R2 object under a URL that changes with every upload, so it caches forever.
 		const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])
 		const avatarUrl = async (user = 'alice') =>
-			JSON.parse(await call(`/v3/user/${user}`, { expected: 200 })).avatar_url
+			(await call('GetUser', { id: user }, as('alice'))).avatarUrl
 		const stored = async () =>
 			(await backend.files.list({ prefix: 'avatars/' })).objects.map((object) => object.key)
-		await call('/v3/user/alice/icon?ext=png', { method: 'PATCH', body: png })
-		await call('/v3/user/alice/icon?ext=gif', { method: 'PATCH', body: png, expected: 400 })
+		await call('ChangeAvatar', { id: 'alice', ext: 'png', image: png }, as('alice'))
+		await assert.rejects(
+			call('ChangeAvatar', { id: 'alice', ext: 'gif', image: png }, as('alice')),
+			{ _tag: 'InvalidInput' },
+		)
+		await assert.rejects(call('ChangeAvatar', { id: 'bob', ext: 'png', image: png }, as('alice')), {
+			_tag: 'Forbidden',
+		})
 		const first = await avatarUrl()
 		const avatar = await backend.fetch(first)
 		assert.equal(avatar.headers.get('content-type'), 'image/png')
 		assert.equal(avatar.headers.get('cache-control'), 'public, max-age=31536000, immutable')
 		assert.deepEqual(new Uint8Array(await avatar.arrayBuffer()), png)
 		// A new upload replaces the object; removing the avatar and deleting the account drop it.
-		await call('/v3/user/alice/icon?ext=png', { method: 'PATCH', body: png })
+		await call('ChangeAvatar', { id: 'alice', ext: 'png', image: png }, as('alice'))
 		const second = await avatarUrl()
 		assert.notEqual(second, first)
 		assert.equal((await backend.fetch(first)).status, 404)
 		assert.deepEqual(await stored(), [`avatars/alice/${second.split('/').pop()}`])
-		await call('/v3/user/alice/icon', { method: 'DELETE' })
+		await call('RemoveAvatar', { id: 'alice' }, as('alice'))
 		assert.equal(await avatarUrl(), null)
 		assert.deepEqual(await stored(), [])
-		await call('/v3/user/bob/icon?ext=png', { method: 'PATCH', body: png, user: 'bob' })
+		await call('ChangeAvatar', { id: 'bob', ext: 'png', image: png }, as('bob'))
 		assert.equal((await stored()).length, 1)
-		await call('/v3/user/bob', { method: 'DELETE', user: 'bob' })
+		await call('DeleteUser', { id: 'bob' }, as('bob'))
 		assert.deepEqual(await stored(), [])
 
 		// The App reaches the friends socket under labrinth's internal prefix.
-		await call('/_internal/launcher_socket?code=mra_alice', { expected: 426 })
+		const plain = await backend.fetch('http://localhost/_internal/launcher_socket?code=mra_alice')
+		assert.equal(plain.status, 426)
 	} finally {
 		await backend.dispose()
 	}
@@ -110,27 +112,27 @@ test('presence reaches the friends online, both ways, after each learns the othe
 			)
 			.run()
 		const alice = await connect(backend, 'alice')
-		await alice.next((message) => message.type === 'friend_statuses')
+		await alice.next((message) => message._tag === 'FriendStatuses')
 		// Bob learns Alice is online from her answer; Alice learns of Bob from his message.
 		const bob = await connect(backend, 'bob')
-		const synced = await bob.next((message) => message.type === 'friend_statuses')
+		const synced = await bob.next((message) => message._tag === 'FriendStatuses')
 		assert.deepEqual(
-			synced.statuses.map((status) => status.user_id),
+			synced.statuses.map((status) => status.userId),
 			['alice'],
 		)
 		await alice.next(
-			(message) => message.type === 'status_update' && message.status.user_id === 'bob',
+			(message) => message._tag === 'StatusUpdate' && message.status.userId === 'bob',
 		)
 		const playing = (user) => (message) =>
-			message.type === 'status_update' &&
-			message.status.user_id === user &&
-			message.status.profile_name === 'Survival'
-		alice.socket.send(JSON.stringify({ type: 'status_update', profile_name: 'Survival' }))
+			message._tag === 'StatusUpdate' &&
+			message.status.userId === user &&
+			message.status.profileName === 'Survival'
+		alice.socket.send(JSON.stringify({ _tag: 'StatusUpdate', profileName: 'Survival' }))
 		await bob.next(playing('alice'))
-		bob.socket.send(JSON.stringify({ type: 'status_update', profile_name: 'Survival' }))
+		bob.socket.send(JSON.stringify({ _tag: 'StatusUpdate', profileName: 'Survival' }))
 		await alice.next(playing('bob'))
 		bob.socket.close()
-		await alice.next((message) => message.type === 'user_offline' && message.id === 'bob')
+		await alice.next((message) => message._tag === 'UserOffline' && message.id === 'bob')
 		alice.socket.close()
 	} finally {
 		await backend.dispose()

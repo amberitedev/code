@@ -312,8 +312,8 @@ mod tests {
 
     use crate::{
         ApiError, Auth, BodyKind, Empty, Endpoint, ErrorCode, Hash, Json,
-        Method, ModLoader, PROTOCOL_VERSION, ReleaseChannel, StoreUsage,
-        backend, core, limits, rules, tickets,
+        Method, ModLoader, PROTOCOL_VERSION, ReleaseChannel, StoreUsage, core,
+        limits, rest, rules, tickets,
     };
 
     // Relative to the crate, where `cargo test` runs: a build copied from another checkout
@@ -334,7 +334,8 @@ export interface Endpoint<P = unknown, Q = unknown, B = unknown, R = unknown> {
 }
 ";
 
-    /// Shared primitives: the Endpoint machinery, errors, limits, rules and tickets.
+    /// Shared primitives: the Endpoint machinery, errors, limits, rules, tickets, and the
+    /// backend's shapes the REST routes carry.
     fn protocol() -> String {
         let cfg = super::config();
         let declarations = [
@@ -350,6 +351,7 @@ export interface Endpoint<P = unknown, Q = unknown, B = unknown, R = unknown> {
         ]
         .into_iter()
         .chain(tickets::ts_types())
+        .chain(rest::ts_types())
         .map(|declaration| format!("\nexport {declaration}\n"))
         .collect::<String>();
         let body = format!(
@@ -361,31 +363,12 @@ export interface Endpoint<P = unknown, Q = unknown, B = unknown, R = unknown> {
         super::file("contracts", &body, &[])
     }
 
-    fn backend(protocol: &str) -> String {
-        let body = [
-            backend::cores::ts(),
-            backend::sharing::ts(),
-            backend::social::ts(),
-            backend::accounts::ts(),
-            backend::dev::ts(),
-            backend::ts(),
-        ]
-        .concat();
-        super::file("contracts", &body, &[("protocol", protocol)])
-    }
-
     #[test]
     fn ts_is_up_to_date() {
         let protocol = protocol();
-        let backend = backend(&protocol);
-        let core = super::file(
-            "contracts",
-            &core::ts(),
-            &[("protocol", &protocol), ("backend", &backend)],
-        );
-        for (name, file) in
-            [("protocol", protocol), ("backend", backend), ("core", core)]
-        {
+        let core =
+            super::file("contracts", &core::ts(), &[("protocol", &protocol)]);
+        for (name, file) in [("protocol", protocol), ("core", core)] {
             super::check(&format!("{DIR}/{name}.ts"), &file);
         }
     }

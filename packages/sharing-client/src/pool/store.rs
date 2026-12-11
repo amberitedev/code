@@ -13,7 +13,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use contracts::backend::sharing::FaultKind;
 use contracts::client::{CallError, Remote, call, call_limited, call_stream};
 use contracts::store::{
     GetObject, ListVersion, MissingObjects, ObjectHashes, UploadStatus,
@@ -24,10 +23,13 @@ use contracts::{Empty, ErrorCode, Hash, Json};
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt, TryStreamExt};
+use rsfx::import;
 use tokio::io::AsyncReadExt;
 
 use crate::crypto::{DecryptError, Decryptor};
 use crate::net::{CoreAddress, tls};
+
+import!({ FaultKind } from "@amberite/contracts/backend");
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {

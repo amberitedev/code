@@ -64,7 +64,6 @@ jobs:
               # Whole crate folders: crates compile in or test against files of every type.
               - apps/app/**
               - apps/core/**
-              - packages/ariadne/**
               - packages/async-minecraft-ping/**
               - packages/contracts/**
               # rsfx, a submodule: a moved commit shows as the folder itself.

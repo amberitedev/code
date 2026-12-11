@@ -15,18 +15,11 @@ use std::{
     time::Duration,
 };
 
-use contracts::{
-    Endpoint, Json,
-    backend::cores::{
-        DeleteServerShare, ForgetPlayers, ReportState, ReportStorage,
-        StateReport,
-    },
-    client::{Body, CallError, Remote, Reply, call},
-    core::{Action, ActionUser},
-};
+use contracts::core::{Action, ActionUser};
 use engine::{BackendSession, BackendSessionKind, Sessions};
-use reqwest::StatusCode;
-use sharing_client::shares::Caller;
+use rsfx::rpc::{Member, Rpc, Unary};
+use sharing_client::backend::{Backend, BackendCallError};
+use sharing_client::shares::{Caller, ShareBackend};
 use sqlx::{SqliteConnection, SqlitePool};
 use tokio::sync::watch;
 use tracing::{info, warn};
@@ -38,6 +31,8 @@ use crate::{
     network::{connect::Connect, forward::Network, public_ip},
     storage::Storage,
 };
+
+rsfx::import!({ BackendError, BackendRpcs, StateReport } from "@amberite/contracts/backend");
 
 /// How often Core looks for a new address.
 const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -120,35 +115,23 @@ enum Failure {
     Refused(String),
 }
 
-/// How a call the backend answered with `status` failed. 410 means the backend no longer knows
-/// this Core. A refused key is retried: only that 410 un-pairs, so a single 401 wipes nothing.
-fn failure(status: StatusCode, problem: String) -> Failure {
-    if status == StatusCode::GONE {
-        Failure::Lost(Lost::Removed)
-    } else if status.is_server_error()
-        || matches!(
-            status,
-            StatusCode::UNAUTHORIZED
-                | StatusCode::REQUEST_TIMEOUT
-                | StatusCode::TOO_MANY_REQUESTS
-        )
-    {
-        Failure::Lost(Lost::Unreachable(problem))
-    } else {
-        Failure::Refused(problem)
+/// How a call to the backend failed. `CoreRemoved` means the backend no longer knows this Core. A
+/// refused key is retried: only that un-pairs, so a single refusal wipes nothing. A call that
+/// breaks the contract never succeeds, so it is dropped.
+fn failure(error: BackendCallError) -> Failure {
+    let problem = error.to_string();
+    if let BackendCallError::Invalid(_) = error {
+        return Failure::Refused(problem);
     }
-}
-
-fn call_failure(path: &str, error: CallError) -> Failure {
-    let problem = format!("{path} failed: {error}");
-    match error {
-        CallError::Api { status, .. } | CallError::Decode { status, .. } => {
-            match StatusCode::from_u16(status) {
-                Ok(status) => failure(status, problem),
-                Err(_) => Failure::Refused(problem),
-            }
-        }
-        _ => Failure::Lost(Lost::Unreachable(problem)),
+    match error.refused() {
+        Some(BackendError::CoreRemoved(_)) => Failure::Lost(Lost::Removed),
+        Some(
+            BackendError::InvalidCredentials(_)
+            | BackendError::RateLimited(_)
+            | BackendError::Unavailable(_),
+        )
+        | None => Failure::Lost(Lost::Unreachable(problem)),
+        Some(_) => Failure::Refused(problem),
     }
 }
 
@@ -337,7 +320,7 @@ impl Sync {
                     Failure::Lost(Lost::Unreachable(error.to_string()))
                 })?;
             let state = self.state(&addresses.borrow());
-            self.call::<ReportState>(key, Json(state)).await
+            self.call(key, backend_rpcs::ReportState(state)).await
         };
         match result.await {
             Ok(()) => Ok(()),
@@ -447,28 +430,35 @@ impl Sync {
         match call {
             OwedCall::DeleteShare { share_id } => {
                 // A share already gone counts as deleted.
-                sharing_client::shares::delete_share(
-                    Caller::Core,
-                    &self.remote(key),
-                    share_id,
-                )
-                .await
-                .map_err(|error| call_failure(DeleteServerShare::PATH, error))
+                let shares = ShareBackend {
+                    backend: self.backend(key).map_err(failure)?,
+                    caller: Caller::Core,
+                };
+                sharing_client::shares::delete_share(&shares, share_id)
+                    .await
+                    .map_err(failure)
             }
-            OwedCall::ForgetPlayers(forget) => {
-                self.call::<ForgetPlayers>(key, Json(forget.clone())).await
+            OwedCall::ForgetPlayers {
+                server_id,
+                share_id,
+            } => {
+                let forget = backend_rpcs::ForgetPlayers {
+                    server_id: server_id.clone(),
+                    share_id: share_id.clone(),
+                };
+                self.call(key, forget).await
             }
             OwedCall::ReportState => {
-                self.call::<ReportState>(key, Json(self.state(addresses)))
-                    .await
+                let state = self.state(addresses);
+                self.call(key, backend_rpcs::ReportState(state)).await
             }
             OwedCall::ReportStorage => {
                 // A store that does not answer owes a report again once it runs.
                 let Some(report) = self.storage.report().await else {
                     return Ok(());
                 };
-                let answer =
-                    self.call::<ReportStorage>(key, Json(report)).await?;
+                let report = backend_rpcs::ReportStorage(report);
+                let answer = self.call(key, report).await?;
                 self.storage.answer(answer);
                 Ok(())
             }
@@ -476,29 +466,28 @@ impl Sync {
     }
 
     /// Send one call with this Core's key and return the backend's answer when it succeeded.
-    async fn call<E>(
+    async fn call<R>(
         &self,
         key: &str,
-        body: <E::Body as Body>::Input,
-    ) -> Result<<E::Response as Reply>::Output, Failure>
+        payload: R,
+    ) -> Result<R::Success, Failure>
     where
-        E: Endpoint<Params = (), Query = ()>,
-        E::Body: Body,
-        E::Response: Reply,
+        R: Rpc<Kind = Unary> + Member<BackendRpcs>,
     {
-        call::<E>(&self.remote(key), &(), &(), body)
+        self.backend(key)
+            .map_err(failure)?
+            .call(payload)
             .await
-            .map_err(|error| call_failure(E::PATH, error))
+            .map_err(failure)
     }
 
-    fn remote<'a>(&'a self, key: &'a str) -> Remote<'a> {
-        Remote {
-            http: &self.http,
-            base: &self.backend_url,
-            bearer: Some(key),
-            ticket: None,
-            timeout: Some(CALL_TIMEOUT),
-        }
+    fn backend(&self, key: &str) -> Result<Backend, BackendCallError> {
+        let backend = Backend::new(
+            &self.backend_url,
+            Some(key),
+            crate::daemon::USER_AGENT,
+        )?;
+        Ok(backend.timeout(CALL_TIMEOUT))
     }
 
     /// Forget the owner and everything that came from them: their key, owed calls and every
@@ -542,63 +531,28 @@ impl Sync {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
-    use axum::{
-        Router,
-        body::Bytes,
-        extract::State,
-        http::{HeaderMap, Method as AxumMethod, StatusCode as AxumStatus},
-        routing::any,
-    };
-
-    use contracts::backend::cores::ForgottenServer;
+    use rsfx::rpc::{RpcServer, rpc_group};
+    use sharing_client::backend::fake::FakeBackend;
 
     use super::*;
     use crate::db;
 
-    /// A backend that records every call and answers with the status at the front of `answers`,
-    /// or 204 once it is empty.
-    #[derive(Default)]
-    struct Backend {
-        calls: Mutex<Vec<(String, String, serde_json::Value)>>,
-        answers: Mutex<Vec<u16>>,
-    }
+    rsfx::import!({
+        CoreRemoved, InvalidInput, Unavailable
+    } from "@amberite/contracts/backend");
+    use backend_rpcs::{DeleteServerShare, ForgetPlayers, ReportState};
 
-    async fn backend(answers: Vec<u16>) -> (Arc<Backend>, String) {
-        let backend = Arc::new(Backend {
-            answers: Mutex::new(answers),
-            ..Backend::default()
-        });
-        let app = Router::new()
-            .fallback(any(
-                |State(backend): State<Arc<Backend>>,
-                 method: AxumMethod,
-                 uri: axum::http::Uri,
-                 headers: HeaderMap,
-                 body: Bytes| async move {
-                    assert_eq!(headers["authorization"], "Bearer amc_key");
-                    backend.calls.lock().unwrap().push((
-                        method.to_string(),
-                        uri.path().into(),
-                        serde_json::from_slice(&body)
-                            .unwrap_or(serde_json::Value::Null),
-                    ));
-                    let mut answers = backend.answers.lock().unwrap();
-                    let status = if answers.is_empty() {
-                        204
-                    } else {
-                        answers.remove(0)
-                    };
-                    AxumStatus::from_u16(status).unwrap()
-                },
-            ))
-            .with_state(Arc::clone(&backend));
-        let listener =
-            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await });
-        (backend, url)
+    rpc_group!(struct CoreCalls { ReportState, ForgetPlayers, DeleteServerShare });
+
+    /// A backend that records every call and answers from `fake`, and its URL.
+    async fn backend(fake: &FakeBackend) -> String {
+        let server = RpcServer::builder::<CoreCalls>()
+            .handle(fake.handler::<ReportState>())
+            .handle(fake.handler::<ForgetPlayers>())
+            .handle(fake.handler::<DeleteServerShare>())
+            .build()
+            .unwrap();
+        FakeBackend::serve(server).await
     }
 
     async fn sync(url: String) -> Sync {
@@ -665,10 +619,17 @@ mod tests {
         .1
     }
 
+    #[test]
+    fn a_call_that_breaks_the_contract_is_dropped() {
+        let failed =
+            failure(BackendCallError::Invalid("too many versions".into()));
+        assert!(matches!(failed, Failure::Refused(_)), "{failed:?}");
+    }
+
     #[tokio::test]
     async fn connecting_reports_state() {
-        let (backend, url) = backend(Vec::new()).await;
-        let sync = sync(url).await;
+        let fake = FakeBackend::default();
+        let sync = sync(backend(&fake).await).await;
         let mut conn = sync.db.acquire().await.unwrap();
         owe(&mut conn, &OwedCall::ReportState).await.unwrap();
         owe(&mut conn, &OwedCall::ReportState).await.unwrap();
@@ -680,11 +641,11 @@ mod tests {
         );
 
         sync.connect("amc_key", &addresses()).await.unwrap();
-        let calls = backend.calls.lock().unwrap().clone();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].1, "/core/state");
-        assert_eq!(calls[0].2["address"], "https://127.0.0.1:16662");
-        assert_eq!(calls[0].2["cert_fingerprint"], "f".repeat(64));
+        let calls = fake.calls();
+        assert_eq!(fake.tags(), ["ReportState"]);
+        assert_eq!(calls[0].authorization.as_deref(), Some("Bearer amc_key"));
+        assert_eq!(calls[0].payload["address"], "https://127.0.0.1:16662");
+        assert_eq!(calls[0].payload["certFingerprint"], "f".repeat(64));
         assert!(
             owed(&sync).await.is_empty(),
             "the report covered the owed one"
@@ -693,13 +654,14 @@ mod tests {
 
     #[tokio::test]
     async fn owed_calls_retry_with_backoff_until_the_backend_answers() {
-        let (backend, url) = backend(vec![503]).await;
-        let sync = sync(url).await;
-        let forget = |server_id: &str| {
-            OwedCall::ForgetPlayers(ForgottenServer {
-                server_id: server_id.into(),
-                share_id: None,
-            })
+        let fake = FakeBackend::default();
+        fake.fail::<ForgetPlayers>(BackendError::Unavailable(Unavailable {
+            message: "down".into(),
+        }));
+        let sync = sync(backend(&fake).await).await;
+        let forget = |server_id: &str| OwedCall::ForgetPlayers {
+            server_id: server_id.into(),
+            share_id: None,
         };
         let mut conn = sync.db.acquire().await.unwrap();
         owe(&mut conn, &forget("s1")).await.unwrap();
@@ -719,11 +681,7 @@ mod tests {
         assert!(matches!(lost, Lost::Unreachable(_)));
         assert_eq!(owed(&sync).await[0].1, 1);
         let wait = sync.send_due("amc_key", &addresses()).await.unwrap();
-        assert_eq!(
-            backend.calls.lock().unwrap().len(),
-            1,
-            "held behind the retry"
-        );
+        assert_eq!(fake.calls().len(), 1, "held behind the retry");
         assert!(wait > Duration::from_secs(5) && wait <= backoff(1));
 
         // Once due, all go in order, and the list is empty.
@@ -733,29 +691,40 @@ mod tests {
             .unwrap();
         sync.send_due("amc_key", &addresses()).await.unwrap();
         assert!(owed(&sync).await.is_empty());
-        let calls = backend.calls.lock().unwrap().clone();
-        assert_eq!(calls.len(), 4);
-        let sent: Vec<_> = calls
-            .iter()
-            .map(|(method, path, body)| {
-                (method.as_str(), path.as_str(), body["server_id"].as_str())
+        let sent: Vec<_> = fake
+            .calls()
+            .into_iter()
+            .map(|call| {
+                let id =
+                    call.payload.get("serverId").or(call.payload.get("id"));
+                (call.tag, id.and_then(|id| id.as_str()).map(str::to_owned))
             })
             .collect();
+        let sent: Vec<_> =
+            sent.iter().map(|(tag, id)| (*tag, id.as_deref())).collect();
         assert_eq!(
             sent,
             [
-                ("DELETE", "/core/players", Some("s1")),
-                ("DELETE", "/core/players", Some("s1")),
-                ("DELETE", "/core/players", Some("s2")),
-                ("DELETE", "/core/shares/share-1", None),
+                ("ForgetPlayers", Some("s1")),
+                ("ForgetPlayers", Some("s1")),
+                ("ForgetPlayers", Some("s2")),
+                ("DeleteServerShare", Some("share-1")),
             ]
         );
     }
 
     #[tokio::test]
     async fn a_refused_call_is_dropped_and_a_removed_core_unpairs() {
-        let (_backend, url) = backend(vec![404, 410]).await;
-        let sync = sync(url).await;
+        let fake = FakeBackend::default();
+        fake.fail::<ReportState>(BackendError::InvalidInput(InvalidInput {
+            message: "no".into(),
+        }))
+        .fail::<ReportState>(BackendError::CoreRemoved(
+            CoreRemoved {
+                message: "removed".into(),
+            },
+        ));
+        let sync = sync(backend(&fake).await).await;
         sqlx::query(
             "INSERT INTO servers (id, port) VALUES ('s1', 25565); \
              INSERT INTO sessions VALUES ('x', x'00', 'owner', 'Laptop', 0, 0, 9999999999)",
@@ -767,7 +736,7 @@ mod tests {
         owe(&mut conn, &OwedCall::ReportState).await.unwrap();
         drop(conn);
         sync.send_due("amc_key", &addresses()).await.unwrap();
-        assert!(owed(&sync).await.is_empty(), "a 404 is never retried");
+        assert!(owed(&sync).await.is_empty(), "a refusal is never retried");
 
         assert_eq!(sync.key().await.as_deref(), Some("amc_key"));
         assert_eq!(sync.sessions.backend().unwrap().bearer, "amc_key");

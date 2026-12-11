@@ -4,6 +4,7 @@ import { core, type Server } from '@amberite/contracts/core'
 import { describe, expect, it } from 'vite-plus/test'
 
 import { ModrinthApiError } from '../core/errors'
+import { answerRpc } from '../tests/fake-backend'
 import { GenericModrinthClient } from '../platform/generic'
 import type { RequestOptions } from '../types/request'
 import { AuthFeature } from './auth'
@@ -46,10 +47,10 @@ const CORE: ListedCore = {
 	name: 'Core',
 	version: null,
 	address: 'https://192.168.1.2:16662',
-	public_address: null,
-	cert_fingerprint: 'ab'.repeat(32),
+	publicAddress: null,
+	certFingerprint: 'ab'.repeat(32),
 	created: '',
-	last_seen: '',
+	lastSeen: '',
 }
 
 type Sent = {
@@ -109,18 +110,28 @@ class FakeClient extends GenericModrinthClient {
 		})
 	}
 
-	/** The backend, and the Core as `client.core(id)` reaches it. */
+	/** The backend, its RPCs recorded as `rpc:<tag>`, and the Core as `client.core(id)` reaches it. */
 	protected async platformFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
 		const url = String(input)
+		if (url.startsWith(`${ACCOUNTS}/rpc`))
+			return answerRpc(init, ({ tag, payload, headers }) => {
+				this.sent.push({
+					url: `rpc:${tag}`,
+					method: 'POST',
+					headers: Object.fromEntries(headers),
+					body: payload,
+				})
+				if (tag === 'ListCores') return [CORE]
+				if (tag === 'IssueTicket') return { ticket: `ticket-${++this.tickets}` }
+				if (tag === 'Introduce') return { candidates: ['203.0.113.5:16662'] }
+				return null
+			})
 		this.sent.push({
 			url,
 			method: init?.method ?? 'GET',
 			headers: { ...(init?.headers as Record<string, string>) },
 			body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body,
 		})
-		if (url === `${ACCOUNTS}/cores`) return Response.json([CORE])
-		if (url.endsWith('/ticket')) return Response.json({ ticket: `ticket-${++this.tickets}` })
-		if (url.endsWith('/introduce')) return Response.json({ candidates: ['203.0.113.5:16662'] })
 		if (!url.startsWith(PROXY)) return new Response(null, { status: 204 })
 		const answer = this.answer(this.sent.at(-1)!)
 		if (answer instanceof ModrinthApiError)
@@ -172,11 +183,11 @@ describe('Core sessions', () => {
 	it('signs in with a fresh ticket when this device has no session', async () => {
 		const api = new FakeClient()
 		await api.cores.ensureSession(CORE)
-		expect(api.signIns).toEqual([[CORE.id, CORE.cert_fingerprint, 'ticket-1']])
+		expect(api.signIns).toEqual([[CORE.id, CORE.certFingerprint, 'ticket-1']])
 
 		await api.cores.ensureSession(CORE)
 		expect(api.signIns).toHaveLength(1)
-		expect(api.sent.filter((request) => request.url.endsWith('/ticket'))).toHaveLength(1)
+		expect(api.sent.filter((request) => request.url === 'rpc:IssueTicket')).toHaveLength(1)
 	})
 
 	it('signs in once and retries a Core request its session no longer works for', async () => {
@@ -203,7 +214,7 @@ describe('Core sessions', () => {
 		api.connected = false
 		api.answers = [coreError('core_offline', 503), []]
 		expect(await api.core(CORE.id).call(core.ListSessions)).toEqual([])
-		expect(api.sent.filter((request) => request.url.endsWith('/introduce'))).toHaveLength(1)
+		expect(api.sent.filter((request) => request.url === 'rpc:Introduce')).toHaveLength(1)
 		expect(api.toCore().map((request) => request.url)).toEqual([
 			`${PROXY}/sessions`,
 			`${PROXY}/sessions`,
@@ -247,9 +258,9 @@ describe('Core sessions', () => {
 		const events = api.coreEvents(CORE.id)
 		await api.cores.revoke(CORE)
 		const calls = api.sent
-			.filter((request) => !request.url.endsWith('/ticket'))
+			.filter((request) => request.url !== 'rpc:IssueTicket')
 			.map((request) => `${request.method} ${request.url}`)
-		expect(calls.slice(-2)).toEqual([`DELETE ${PROXY}/pairing`, `DELETE ${ACCOUNTS}/cores/core`])
+		expect(calls.slice(-2)).toEqual([`DELETE ${PROXY}/pairing`, 'POST rpc:RemoveCore'])
 		expect(api.hasSession).toBe(false)
 		// Its socket and routes are dropped with it.
 		expect(api.coreEvents(CORE.id)).not.toBe(events)
@@ -259,7 +270,7 @@ describe('Core sessions', () => {
 		const api = new FakeClient()
 		api.answers = [new ModrinthApiError('Network error')]
 		await api.cores.revoke(CORE)
-		expect(api.sent.at(-1)?.url).toBe(`${ACCOUNTS}/cores/core`)
+		expect(api.sent.at(-1)?.url).toBe('rpc:RemoveCore')
 	})
 
 	it('never sends the account token to a Core', async () => {
@@ -269,7 +280,7 @@ describe('Core sessions', () => {
 		expect(api.toCore()).toHaveLength(2)
 		for (const { headers } of api.sent.filter((request) => request.url.startsWith(PROXY)))
 			expect(Object.values(headers).some((value) => value.includes(ACCOUNT))).toBe(false)
-		const ticket = api.sent.find((request) => request.url.endsWith('/ticket'))
+		const ticket = api.sent.find((request) => request.url === 'rpc:IssueTicket')
 		expect(header(ticket!.headers, 'Authorization')).toBe(`Bearer ${ACCOUNT}`)
 	})
 })

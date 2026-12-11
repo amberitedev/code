@@ -19,7 +19,9 @@ use modrinth_content_management::{
 
 use crate::install::{ModpackFile, split_content};
 use crate::rules::{CONFIG_FILE_TYPE, content_type};
-use contracts::backend::sharing::{ExternalFile, VersionContent};
+use rsfx::import;
+
+import!({ ExternalFile, VersionContent } from "@amberite/contracts/backend");
 
 pub use model::{SharedInstanceUpdateDiff, SharedInstanceUpdateDiffType};
 

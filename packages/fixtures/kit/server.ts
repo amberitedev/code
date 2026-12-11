@@ -1,8 +1,8 @@
 import * as NodeFS from 'node:fs'
-import { sharing } from '@amberite/contracts/backend'
 import { core as coreApi, type Loader } from '@amberite/contracts/core'
 import { installs } from '@amberite/contracts/engine'
 
+import { rpc } from '../src/backend.ts'
 import { call } from '../src/call.ts'
 import { type App, type Core, FixtureError, step, until } from '../src/context.ts'
 import { finished } from './instance.ts'
@@ -109,18 +109,15 @@ async function invite(core: Core, id: string, name: string, players: ReadonlyArr
 		{ file_paths: [], removed_paths: [], restart: false },
 	)
 	const { net } = await call(core, coreApi.GetServer, { id })
-	const invited = await call(
-		owner,
-		sharing.InvitePlayers,
-		{ core_id: core.id, server_id: id },
-		{
-			user_ids: players.map((player) => player.account.id),
-			instance_id: share,
-			name,
-			port: net.game_port,
-			outside: null,
-		},
-	)
+	const invited = await rpc(owner, 'InvitePlayers', {
+		coreId: core.id,
+		serverId: id,
+		userIds: players.map((player) => player.account.id),
+		instanceId: share,
+		name,
+		port: net.game_port,
+		outside: null,
+	})
 	if (invited.failed.length > 0)
 		throw new FixtureError(
 			`${owner.name} could not invite players to "${name}": ${invited.failed.join(', ')}. An invite needs them to be friends.`,

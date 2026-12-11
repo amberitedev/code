@@ -4,10 +4,10 @@ import test from 'node:test'
 
 import { startBackend } from './worker.mjs'
 
-// Every request here is one the App sends from `packages/engine/src/api/instance/shared` or a
-// Core sends from `apps/core/src/storage.rs`, with the same method, path and body, and
-// every response is checked for the fields that code reads. Files never reach the backend: the
-// App sends a manifest of encrypted objects and the Core reports which versions it holds.
+// Every call here is one the App makes from `packages/engine/src/api/instance/shared` or a Core
+// makes from `apps/core/src/storage.rs`, and every answer is checked for the fields that code
+// reads. Files never reach the backend: the App sends a manifest of encrypted objects and the
+// Core reports which versions it holds.
 
 const GB = 1024 ** 3
 const EMPTY_ROOT = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
@@ -15,13 +15,13 @@ const { privateKey, publicKey } = generateKeyPairSync('ed25519')
 const kid = 'test-key'
 const TICKET_KEY = JSON.stringify({ ...privateKey.export({ format: 'jwk' }), kid })
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
-const manifest = {
-	modrinth_ids: ['AABBCCDD'],
-	modpack_id: null,
-	removed_files: [],
-	game_version: '1.21.1',
+const content = {
+	modrinthIds: ['AABBCCDD'],
+	modpackId: null,
+	removedFiles: [],
+	gameVersion: '1.21.1',
 	loader: 'fabric',
-	loader_version: '0.16.9',
+	loaderVersion: '0.16.9',
 }
 
 /** The claims of a ticket, and whether the backend's key signed it. */
@@ -40,16 +40,16 @@ function decode(ticket) {
 }
 
 /** A file as the App's push describes it, with `size` plain bytes behind a random object name. */
-function file(file_name, file_type, size, key = file_type === 'config') {
+function file(fileName, fileType, size, key = fileType === 'config') {
 	const object = sha256(randomBytes(32))
 	return {
-		file_name,
-		file_type,
-		file_size: size,
+		fileName,
+		fileType,
+		fileSize: size,
 		sha1: createHash('sha1').update(randomBytes(16)).digest('hex'),
 		sha256: sha256(randomBytes(16)),
 		object,
-		object_size: size + 16 * Math.max(1, Math.ceil(size / 1_048_576)),
+		objectSize: size + 16 * Math.max(1, Math.ceil(size / 1_048_576)),
 		...(key ? { key: randomBytes(32).toString('hex') } : {}),
 	}
 }
@@ -64,9 +64,23 @@ function root(files) {
 const png = () => Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), randomBytes(56)])
 
 const bytes = (files) => {
-	const seen = new Map(files.map((entry) => [entry.object, entry.object_size]))
+	const seen = new Map(files.map((entry) => [entry.object, entry.objectSize]))
 	return [...seen.values()].reduce((sum, size) => sum + size, 0)
 }
+
+/** Rejects with the contract error `_tag`. */
+const refused = (promise, _tag, message) => assert.rejects(promise, { _tag }, message)
+
+/**
+ * Rejects as invalid: by the backend, or by the contract's schema before the client sends it,
+ * which the backend's own decoding would refuse the same way.
+ */
+const invalid = (promise, message) =>
+	assert.rejects(
+		promise,
+		(error) => error._tag === 'InvalidInput' || error.message === 'Schema validation failed',
+		message,
+	)
 
 test('sharing API as the App and Cores use it, with files in the pool', async () => {
 	const backend = await startBackend('sharing-contract', { TICKET_KEY })
@@ -99,30 +113,9 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 					'2026-01-01',
 				)
 				.run()
-		const send = (url, method, user, body, headers = {}) =>
-			backend.fetch(url, {
-				method,
-				headers: { ...(user ? { authorization: `Bearer ${user}` } : {}), ...headers },
-				body,
-			})
-		const call = (path, method = 'GET', body, user = 'mra_owner') =>
-			send(
-				`http://local.test/v1${path}`,
-				method,
-				user,
-				body && JSON.stringify(body),
-				body ? { 'content-type': 'application/json' } : {},
-			)
-		const ok = async (response) => {
-			if (!response.ok)
-				assert.fail(`expected success, got ${response.status} ${await response.text()}`)
-			return response.status === 204 ? null : response.json()
-		}
-		const code = async (response, status, code) => {
-			assert.equal(response.status, status)
-			assert.equal((await response.json()).error, code)
-		}
-		/** `user`'s friends socket, and a wait for it to be told a share's `type` list changed. */
+		/** Makes the call `tag` as `user`, a session or a Core key. */
+		const call = (tag, payload, user = 'mra_owner') => backend.call(tag, payload, { token: user })
+		/** `user`'s friends socket, and a wait for it to be told a share's `list` changed. */
 		const listen = async (user) => {
 			const connection = await backend.fetch(
 				`http://local.test/_internal/launcher_socket?code=mra_${user}`,
@@ -132,12 +125,15 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 			live.accept()
 			const events = []
 			live.addEventListener('message', (event) => events.push(JSON.parse(event.data)))
-			const told = (share, type = 'shared_instance_users') =>
+			const told = (share, list = 'users') =>
 				new Promise((resolve) => {
 					const check = () => {
 						if (
 							events.some(
-								(event) => event.body?.type === type && event.body.shared_instance_id === share,
+								(event) =>
+									event._tag === 'SharedInstanceChanged' &&
+									event.sharedInstanceId === share &&
+									event.list === list,
 							)
 						) {
 							live.removeEventListener('message', check)
@@ -149,33 +145,33 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 				})
 			return { live, events, told }
 		}
-		/** `create_remote_version`: the manifest with its files already encrypted and named. */
+		/** A version's manifest, with its files already encrypted and named. */
+		const manifest = (externalFiles, overrides = {}) => ({
+			content: { ...content, ...overrides },
+			versionHash: root(externalFiles),
+			externalFiles,
+		})
+		/** `create_remote_version`. */
 		const push = (id, external, user = 'mra_owner') =>
-			call(
-				`/instances/${id}/versions`,
-				'POST',
-				{ ...manifest, external_files: external, version_hash: root(external) },
-				user,
-			)
+			call('CreateVersion', { id, manifest: manifest(external) }, user)
 		/** A Core's storage report, as `copal` sends it after an upload and once an hour. */
 		const report = (core, versions, extra = {}) =>
-			send(
-				'http://local.test/core/storage',
-				'POST',
-				`amc_${core}`,
-				JSON.stringify({
+			call(
+				'ReportStorage',
+				{
 					enabled: true,
 					service: false,
 					cap: 20 * GB,
 					used: versions.reduce((sum, entry) => sum + entry.bytes, 0),
 					free: 100 * GB,
-					egress_cap: 50 * GB,
-					egress_today: 0,
+					egressCap: 50 * GB,
+					egressToday: 0,
 					versions: versions.map((entry) => ({ root: entry.root, bytes: entry.bytes })),
 					...extra,
-				}),
-				{ 'content-type': 'application/json' },
+				},
+				`amc_${core}`,
 			)
+		const latestVersion = (id, user) => call('GetLatestVersion', { id }, user)
 		const manifests = async (id) =>
 			(await files.list({ prefix: `manifests/${id}/` })).objects.map((object) => object.key).sort()
 		const notifications = async () =>
@@ -192,62 +188,51 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 			).count
 
 		// Share an instance: create it, name it, give it an icon, invite a friend.
-		const { id } = await ok(await call('/instances', 'POST', { name: 'Proof' }))
-		await ok(await call(`/instances/${id}`, 'PATCH', { name: 'Proof pack' }))
-		// An icon is served as the image its bytes are, whatever type the upload claimed.
-		const putIcon = (body) =>
-			send(`http://local.test/v1/instances/${id}/icon`, 'PUT', 'mra_owner', body, {
-				'content-type': 'text/html',
-			})
-		await code(await putIcon('<script>alert(1)</script>'), 400, 'invalid_input')
+		const { id } = await call('CreateSharedInstance', { name: 'Proof' })
+		await call('UpdateSharedInstance', { id, name: 'Proof pack' })
+		// An icon is served as the image its bytes are.
+		const putIcon = (image) => call('SetIcon', { id, image })
+		await refused(putIcon(new TextEncoder().encode('<script>alert(1)</script>')), 'InvalidInput')
 		const icon = png()
-		await ok(await putIcon(icon))
-		const info = await ok(await call(`/instances/${id}`))
+		await putIcon(icon)
+		const info = await call('GetSharedInstance', { id })
 		assert.equal(info.name, 'Proof pack')
-		const image = await send(info.icon, 'GET')
+		const image = await backend.fetch(info.icon)
 		assert.equal(image.headers.get('content-type'), 'image/png')
 		assert.equal(image.headers.get('x-content-type-options'), 'nosniff')
 		assert.deepEqual(Buffer.from(await image.arrayBuffer()), icon)
-		assert.equal(info.installed_once, false)
-		assert.equal(info.linked_server, null)
-		assert.equal(info.icon_config, null, 'an uploaded image has no icon editor settings')
+		assert.equal(info.installedOnce, false)
+		assert.equal(info.linkedServer, null)
+		assert.equal(info.iconConfig, null, 'an uploaded image has no icon editor settings')
 		// An icon made in the icon editor is only its settings, and replaces the uploaded image.
 		const iconConfig = { background: { type: 'color', value: '#c78aff' }, symbol: 'dusk_block' }
-		const generated = (config) =>
-			send(
-				`http://local.test/v1/instances/${id}/icon/generated`,
-				'PUT',
-				'mra_owner',
-				JSON.stringify(config),
-				{ 'content-type': 'application/json' },
-			)
-		assert.equal((await generated({ ...iconConfig, symbol: 'Not A Symbol' })).status, 400)
-		await ok(await generated(iconConfig))
-		const drawn = await ok(await call(`/instances/${id}`))
-		assert.deepEqual([drawn.icon, drawn.icon_config], [null, iconConfig])
-		assert.equal((await send(info.icon, 'GET')).status, 404, 'the replaced image is gone')
+		const generated = (config) => call('SetGeneratedIcon', { id, icon: config })
+		await invalid(generated({ ...iconConfig, symbol: 'Not A Symbol' }))
+		await generated(iconConfig)
+		const drawn = await call('GetSharedInstance', { id })
+		assert.deepEqual([drawn.icon, drawn.iconConfig], [null, iconConfig])
+		assert.equal((await backend.fetch(info.icon)).status, 404, 'the replaced image is gone')
 		assert.equal((await files.list({ prefix: `icons/${id}/` })).objects.length, 0)
 		// Inviting a batch invites those who accept invitations and names the rest.
-		assert.deepEqual(
-			await ok(await call(`/instances/${id}/users`, 'POST', { user_ids: ['friend', 'stranger'] })),
-			{ failed: ['stranger'] },
-		)
+		assert.deepEqual(await call('InviteInstanceUsers', { id, userIds: ['friend', 'stranger'] }), {
+			failed: ['stranger'],
+		})
 		assert.equal(await notifications(), 0, 'no invitation before there is something to install')
 
 		// An invite link previews the share without signing in; there is no version to show yet.
-		const link = await ok(await call(`/instances/${id}/invites`, 'POST', {}))
-		const preview = async (search = '?version=true') =>
-			ok(await send(`http://local.test/v1/invites/${link.id}${search}`, 'GET'))
+		const link = await call('CreateInvite', { id })
+		const preview = (version = true) =>
+			backend.call('GetInvite', { id: link.id, ...(version ? { version } : {}) })
 		const empty = await preview()
 		assert.deepEqual(empty.inviter, { id: 'owner', name: 'owner', avatar: null })
 		assert.equal(empty.version, undefined)
 
 		// A version with only Modrinth content needs no Core and is ready at once.
-		const first = await ok(await push(id, []))
+		const first = await push(id, [])
 		assert.equal(first.version, 1)
 		assert.equal(first.ready, true)
-		assert.equal(first.version_hash, EMPTY_ROOT)
-		assert.deepEqual(first.external_files, [])
+		assert.equal(first.manifest.versionHash, EMPTY_ROOT)
+		assert.deepEqual(first.manifest.externalFiles, [])
 		assert.equal(first.upload, undefined)
 		assert.equal(first.download, undefined)
 		assert.deepEqual(first.reports, { content: 0 })
@@ -256,43 +241,28 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		// A version with files needs a Core. None has reported storage yet.
 		const jar = file('private-mod.jar', 'mod', 300_000)
 		const config = file('config/private-mod/client.toml', 'config', 20)
-		await code(await push(id, [jar, config]), 503, 'no_storage')
-		assert.deepEqual(await ok(await report('core2', [])), { drop: [], pull: [] })
+		await refused(push(id, [jar, config]), 'NoStorage')
+		assert.deepEqual(await report('core2', []), { drop: [], pull: [] })
 
 		// The push: the backend keeps the manifest, picks another person's Core, and hands out a
 		// store ticket. Nothing is ready until the Core confirms.
-		const second = await ok(await push(id, [jar, config]))
+		const second = await push(id, [jar, config])
 		assert.equal(second.version, 2)
 		assert.equal(second.ready, false)
-		assert.equal(second.version_hash, root([jar, config]))
+		assert.equal(second.manifest.versionHash, root([jar, config]))
 		assert.equal(second.download, undefined)
 		assert.equal(second.upload.core.id, 'core2')
-		assert.equal(second.upload.core.cert_fingerprint, 'f'.repeat(64))
+		assert.equal(second.upload.core.certFingerprint, 'f'.repeat(64))
 		const store = decode(second.upload.ticket)
 		assert.ok(store.valid)
 		assert.equal(Date.parse(second.upload.expires), store.claims.exp * 1000)
 		assert.equal(store.claims.kind, 'store')
 		assert.equal(store.claims.aud, 'core2')
-		assert.equal(store.claims.root, second.version_hash)
+		assert.equal(store.claims.root, second.manifest.versionHash)
 		assert.equal(store.claims.bytes, bytes([jar, config]))
 		assert.ok(store.claims.iat > 0)
 		assert.equal(store.claims.exp - store.claims.iat, 3600)
-		assert.deepEqual(
-			second.external_files.map(
-				({ file_name, file_type, url, file_size, sha1, sha256, object, object_size, key }) => ({
-					file_name,
-					file_type,
-					url,
-					file_size,
-					sha1,
-					sha256,
-					object,
-					object_size,
-					key,
-				}),
-			),
-			[jar, config].map((entry) => ({ url: null, ...entry, key: entry.key })),
-		)
+		assert.deepEqual(second.manifest.externalFiles, [jar, config])
 		assert.deepEqual(await manifests(id), [`manifests/${id}/1`, `manifests/${id}/2`])
 		assert.deepEqual(
 			{
@@ -306,211 +276,153 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		)
 		assert.equal(await unread('friend', id), 1)
 		assert.equal(
-			(await ok(await call(`/instances/${id}/versions`, 'GET', undefined, 'mra_friend'))).version,
+			(await latestVersion(id, 'mra_friend')).version,
 			1,
 			'the App previews what an invite installs before it is accepted',
 		)
-		await ok(await call(`/instances/${id}/invites/pending`, 'POST', undefined, 'mra_friend'))
+		await call('AcceptPendingInvite', { id }, 'mra_friend')
 		assert.equal(await unread('friend', id), 0, 'joining answers the invitation')
-		// The Library lists a member's joined shares, and only an owner's own without `include_joined`.
-		assert.deepEqual(
-			await ok(await call('/instances?user=friend', 'GET', undefined, 'mra_friend')),
-			[],
-		)
+		// The Library lists a member's joined shares, and only an owner's own without `includeJoined`.
+		assert.deepEqual(await call('ListSharedInstances', {}, 'mra_friend'), [])
 		assert.ok(
-			(
-				await ok(
-					await call('/instances?user=friend&include_joined=true', 'GET', undefined, 'mra_friend'),
-				)
-			).includes(id),
+			(await call('ListSharedInstances', { includeJoined: true }, 'mra_friend')).includes(id),
 		)
-		assert.ok((await ok(await call('/instances?user=owner'))).includes(id))
+		assert.ok((await call('ListSharedInstances', {})).includes(id))
 		assert.equal(
-			(await ok(await call(`/instances/${id}/versions`, 'GET', undefined, 'mra_friend'))).version,
+			(await latestVersion(id, 'mra_friend')).version,
 			1,
 			'members get the latest ready version',
 		)
-		assert.equal(
-			(await call(`/instances/${id}/versions/2`, 'GET', undefined, 'mra_friend')).status,
-			404,
+		await refused(
+			call('GetVersion', { id, version: 2 }, 'mra_friend'),
+			'NotFound',
 			'members do not see a version before it is ready',
 		)
-		assert.equal(
-			(await ok(await call(`/instances/${id}`, 'GET', undefined, 'mra_friend'))).installed_once,
-			true,
-		)
+		assert.equal((await call('GetSharedInstance', { id }, 'mra_friend')).installedOnce, true)
 
 		// Pushing the same files again resumes the upload; other files wait for it.
-		const resumed = await ok(await push(id, [jar, config]))
+		const resumed = await push(id, [jar, config])
 		assert.equal(resumed.version, 2)
 		assert.notEqual(resumed.upload.ticket, second.upload.ticket)
-		await code(await push(id, [jar]), 409, 'push_in_flight')
+		await refused(push(id, [jar]), 'PushInFlight')
 
 		// The Core confirms: the version is ready, and members get holders and a fetch ticket.
-		const held = [{ root: second.version_hash, bytes: bytes([jar, config]) }]
-		assert.deepEqual(await ok(await report('core2', held)), { drop: [], pull: [] })
-		const latest = await ok(await call(`/instances/${id}/versions`, 'GET', undefined, 'mra_friend'))
+		const held = [{ root: second.manifest.versionHash, bytes: bytes([jar, config]) }]
+		assert.deepEqual(await report('core2', held), { drop: [], pull: [] })
+		const latest = await latestVersion(id, 'mra_friend')
 		assert.equal(latest.version, 2)
 		assert.equal(latest.ready, true)
-		assert.deepEqual(
-			{ ...latest, external_files: undefined, download: undefined },
-			{
-				...manifest,
-				removed_files: [],
-				version_hash: second.version_hash,
-				version: 2,
-				ready: true,
-				external_files: undefined,
-				download: undefined,
-			},
-		)
+		assert.deepEqual(latest.manifest.content, content)
+		assert.equal(latest.manifest.versionHash, second.manifest.versionHash)
 		assert.deepEqual(
 			latest.download.holders.map((core) => core.id),
 			['core2'],
 		)
-		const fetch = decode(latest.download.ticket)
-		assert.ok(fetch.valid)
-		assert.equal(fetch.claims.kind, 'fetch')
-		assert.deepEqual(fetch.claims.aud, ['core2'])
-		assert.equal(fetch.claims.root, second.version_hash)
-		assert.equal(fetch.claims.exp - fetch.claims.iat, 6 * 3600)
-		assert.equal(
-			latest.external_files.find((entry) => entry.file_type === 'config').key,
-			config.key,
-		)
-		assert.equal(latest.external_files.find((entry) => entry.file_type === 'mod').key, undefined)
-		assert.equal(
-			(await call(`/instances/${id}/versions`, 'GET', undefined, 'mra_stranger')).status,
-			401,
-		)
+		const fetched = decode(latest.download.ticket)
+		assert.ok(fetched.valid)
+		assert.equal(fetched.claims.kind, 'fetch')
+		assert.deepEqual(fetched.claims.aud, ['core2'])
+		assert.equal(fetched.claims.root, second.manifest.versionHash)
+		assert.equal(fetched.claims.exp - fetched.claims.iat, 6 * 3600)
+		const kept = latest.manifest.externalFiles
+		assert.equal(kept.find((entry) => entry.fileType === 'config').key, config.key)
+		assert.equal(kept.find((entry) => entry.fileType === 'mod').key, undefined)
+		await refused(latestVersion(id, 'mra_stranger'), 'NotMember')
 
 		// The preview shows the ready version, but never file keys or pool access.
 		const shown = (await preview()).version
 		assert.equal(shown.version, 2)
 		assert.equal(shown.ready, true)
 		assert.deepEqual(
-			shown.external_files.map((entry) => entry.file_name),
-			[jar.file_name, config.file_name],
+			shown.manifest.externalFiles.map((entry) => entry.fileName),
+			[jar.fileName, config.fileName],
 		)
-		assert.ok(shown.external_files.every((entry) => entry.key === undefined))
+		assert.ok(shown.manifest.externalFiles.every((entry) => entry.key === undefined))
 		assert.equal(shown.download, undefined)
 		assert.equal(shown.upload, undefined)
 		assert.doesNotMatch(JSON.stringify(shown), /ticket/)
-		assert.equal((await preview('')).version, undefined)
+		assert.equal((await preview(false)).version, undefined)
 
 		// A member reports broken files; the owner sees it and nobody else.
-		await ok(
-			await call(
-				`/instances/${id}/versions/2/reports`,
-				'POST',
-				{ core_id: 'core', kind: 'content' },
-				'mra_friend',
-			),
-		)
-		await ok(
-			await call(
-				`/instances/${id}/versions/2/reports`,
-				'POST',
-				{ core_id: 'core', kind: 'content' },
-				'mra_friend',
-			),
-		)
-		assert.deepEqual((await ok(await call(`/instances/${id}/versions/2`))).reports, { content: 1 })
-		assert.equal(
-			(
-				await call(
-					`/instances/${id}/versions/2/reports`,
-					'POST',
-					{ core_id: 'core', kind: 'odd' },
-					'mra_friend',
-				)
-			).status,
-			400,
-		)
+		const reportVersion = (kind) =>
+			call('ReportVersion', { id, version: 2, coreId: 'core', kind }, 'mra_friend')
+		await reportVersion('content')
+		await reportVersion('content')
+		assert.deepEqual((await call('GetVersion', { id, version: 2 })).reports, { content: 1 })
+		await invalid(reportVersion('odd'))
 
 		// What a manifest may not say.
-		for (const [external, status] of [
-			[[{ ...jar, key: randomBytes(32).toString('hex') }], 400],
-			[[{ ...config, key: undefined }], 400],
-			[[{ ...jar, object_size: jar.object_size + 1 }], 400],
-			[[{ ...jar, sha1: undefined }], 400],
-			[[{ ...jar, file_name: '../escape.jar' }], 400],
-			[[jar, jar], 400],
+		const { key: _key, ...keyless } = config
+		const { sha1: _sha1, ...unhashed } = jar
+		for (const external of [
+			[{ ...jar, key: randomBytes(32).toString('hex') }],
+			[keyless],
+			[{ ...jar, objectSize: jar.objectSize + 1 }],
+			[unhashed],
+			[{ ...jar, fileName: '../escape.jar' }],
+			[jar, jar],
 		])
-			assert.equal((await push(id, external)).status, status, JSON.stringify(external[0]))
-		await code(
-			await push(
+			await invalid(push(id, external), JSON.stringify(external[0]))
+		await refused(
+			push(
 				id,
 				Array.from({ length: 4097 }, (_, index) => file(`${index}.jar`, 'mod', 1)),
 			),
-			413,
-			'too_many_files',
+			'LimitReached',
 		)
-		assert.equal(
-			(
-				await call(`/instances/${id}/versions`, 'POST', {
-					...manifest,
-					external_files: [jar],
-					version_hash: root([config]),
-				})
-			).status,
-			400,
+		await refused(
+			call('CreateVersion', { id, manifest: { ...manifest([jar]), versionHash: root([config]) } }),
+			'InvalidInput',
 			'the root must match the files',
 		)
-		await code(await push(id, [file('huge.jar', 'mod', GB)]), 413, 'share_too_large')
+		await refused(push(id, [file('huge.jar', 'mod', GB)]), 'LimitReached')
 
 		// An unchanged file keeps its object. Five versions are kept by default, files included:
 		// the sixth ready version prunes the first manifest, and the Core is told to drop the
 		// roots of versions no longer kept.
-		const pushed = [second.version_hash]
+		const pushed = [second.manifest.versionHash]
 		for (let push_ = 0; push_ < 5; push_++) {
-			const changed = file(config.file_name, 'config', 30 + push_)
-			const version = await ok(await push(id, [jar, changed]))
+			const changed = file(config.fileName, 'config', 30 + push_)
+			const version = await push(id, [jar, changed])
 			assert.equal(version.ready, false)
-			pushed.push(version.version_hash)
-			const answer = await ok(
-				await report(
-					'core2',
-					pushed.map((root) => ({ root, bytes: 1 })),
-				),
+			pushed.push(version.manifest.versionHash)
+			const answer = await report(
+				'core2',
+				pushed.map((root) => ({ root, bytes: 1 })),
 			)
 			assert.deepEqual(answer.pull, [])
 			assert.deepEqual(
-				answer.drop.sort(),
+				[...answer.drop].sort(),
 				pushed.slice(0, Math.max(0, pushed.length - 5)).sort(),
 				'the files of kept versions stay',
 			)
 		}
-		const current = await ok(await call(`/instances/${id}/versions`))
+		const current = await latestVersion(id)
 		assert.equal(current.version, 7)
 		assert.equal(current.ready, true)
-		assert.equal((await call(`/instances/${id}/versions/1`)).status, 404)
-		assert.equal((await call(`/instances/${id}/versions/2`)).status, 404)
-		assert.equal((await ok(await call(`/instances/${id}/versions/3`))).version, 3)
+		await refused(call('GetVersion', { id, version: 1 }), 'NotFound')
+		await refused(call('GetVersion', { id, version: 2 }), 'NotFound')
+		assert.equal((await call('GetVersion', { id, version: 3 })).version, 3)
 		assert.deepEqual(
 			await manifests(id),
 			[3, 4, 5, 6, 7].map((version) => `manifests/${id}/${version}`),
 		)
 
 		// A home that already holds the exact objects makes a version ready at once.
-		const again = await ok(await report('core2', [{ root: current.version_hash, bytes: 1 }]))
+		const currentRoot = current.manifest.versionHash
+		const again = await report('core2', [{ root: currentRoot, bytes: 1 }])
 		assert.deepEqual(again.drop, [])
-		const same = await ok(
-			await push(
-				id,
-				current.external_files.map(({ url: _url, ...entry }) => entry),
-			),
-		)
+		const same = await push(id, current.manifest.externalFiles)
 		assert.equal(same.version, 8)
 		assert.equal(same.ready, true)
-		assert.equal(same.version_hash, current.version_hash)
+		assert.equal(same.manifest.versionHash, currentRoot)
 
 		// A replica is told to pull the kept versions it lacks from the home. Versions 7 and 8
 		// have the same files, so that is one root.
 		await db.prepare('UPDATE shared_instances SET replica = ? WHERE id = ?').bind('core', id).run()
-		const replica = await ok(await report('core', []))
+		const replica = await report('core', [])
 		assert.equal(replica.pull.length, 1)
-		assert.equal(replica.pull[0].root, current.version_hash)
+		assert.equal(replica.pull[0].root, currentRoot)
 		const pull = decode(replica.pull[0].ticket)
 		assert.ok(pull.valid)
 		assert.equal(pull.claims.kind, 'pull')
@@ -520,8 +432,8 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		const inner = decode(pull.claims.source.ticket)
 		assert.equal(inner.claims.kind, 'fetch')
 		assert.deepEqual(inner.claims.aud, ['core2'])
-		await ok(await report('core', [{ root: current.version_hash, bytes: 1 }]))
-		const both = await ok(await call(`/instances/${id}/versions`, 'GET', undefined, 'mra_friend'))
+		await report('core', [{ root: currentRoot, bytes: 1 }])
+		const both = await latestVersion(id, 'mra_friend')
 		assert.deepEqual(
 			both.download.holders.map((core) => core.id),
 			['core2', 'core'],
@@ -532,14 +444,11 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		const { live, events, told } = await listen('friend')
 
 		// Leaving and removal revoke access to versions.
-		await ok(await call(`/instances/${id}/users`, 'DELETE', { user_ids: ['friend'] }))
+		await call('RemoveInstanceUsers', { id, userIds: ['friend'] })
 		await told(id)
+		await refused(latestVersion(id, 'mra_friend'), 'NotMember')
 		assert.equal(
-			(await call(`/instances/${id}/versions`, 'GET', undefined, 'mra_friend')).status,
-			401,
-		)
-		assert.equal(
-			(await ok(await call(`/instances/${id}`))).installed_once,
+			(await call('GetSharedInstance', { id })).installedOnce,
 			true,
 			'a share stays installed once after its last friend leaves',
 		)
@@ -549,66 +458,60 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		assert.equal((await preview()).version, undefined)
 
 		// Deleting a share removes its manifests.
-		await ok(await call(`/instances/${id}`, 'DELETE'))
+		await call('DeleteSharedInstance', { id })
 		assert.deepEqual(await manifests(id), [])
 
 		// Its members are told when a share they joined is deleted.
-		const gone = await ok(await call('/instances', 'POST', { name: 'Gone' }))
-		await ok(await push(gone.id, []))
-		await ok(await call(`/instances/${gone.id}/users`, 'POST', { user_ids: ['friend'] }))
-		await ok(await call(`/instances/${gone.id}/invites/pending`, 'POST', undefined, 'mra_friend'))
-		await ok(await call(`/instances/${gone.id}`, 'DELETE'))
+		const gone = await call('CreateSharedInstance', { name: 'Gone' })
+		await push(gone.id, [])
+		await call('InviteInstanceUsers', { id: gone.id, userIds: ['friend'] })
+		await call('AcceptPendingInvite', { id: gone.id }, 'mra_friend')
+		await call('DeleteSharedInstance', { id: gone.id })
 		await told(gone.id)
 
 		// A 3 GB allowance on other people's Cores, across every share's kept versions.
 		// Each exactly 1 GiB once encrypted: 1,024 chunks of 16 tag bytes each.
 		const shares = []
 		for (const name of ['A', 'B', 'C']) {
-			const share = await ok(await call('/instances', 'POST', { name }))
+			const share = await call('CreateSharedInstance', { name })
 			const big = file(`${name}.jar`, 'mod', GB - 16 * 1024)
-			const version = await ok(await push(share.id, [big]))
-			shares.push({ id: share.id, root: version.version_hash, big })
+			const version = await push(share.id, [big])
+			shares.push({ id: share.id, root: version.manifest.versionHash, big })
 		}
 		// Versions still uploading count too, so pushes to several shares at once cannot pass.
-		const full = await ok(await call('/instances', 'POST', { name: 'Full' }))
-		await code(await push(full.id, [file('one.jar', 'mod', 1)]), 413, 'storage_quota')
-		await ok(
-			await report(
-				'core2',
-				shares.map((share) => ({ root: share.root, bytes: GB })),
-			),
+		const full = await call('CreateSharedInstance', { name: 'Full' })
+		await refused(push(full.id, [file('one.jar', 'mod', 1)]), 'LimitReached')
+		await report(
+			'core2',
+			shares.map((share) => ({ root: share.root, bytes: GB })),
 		)
-		await code(await push(full.id, [file('one.jar', 'mod', 1)]), 413, 'storage_quota')
-		assert.equal(
-			(await push(shares[0].id, [shares[0].big])).status,
-			200,
-			"replacing a share's own version is fine",
-		)
+		await refused(push(full.id, [file('one.jar', 'mod', 1)]), 'LimitReached')
+		// Replacing a share's own version is fine.
+		await push(shares[0].id, [shares[0].big])
 
 		// Deleting a share removes its manifests; the Core drops its files at its next report.
-		await ok(await call(`/instances/${shares[2].id}`, 'DELETE'))
-		assert.equal((await call(`/instances/${shares[2].id}`)).status, 404)
+		await call('DeleteSharedInstance', { id: shares[2].id })
+		await refused(call('GetSharedInstance', { id: shares[2].id }), 'NotFound')
 		assert.deepEqual(await manifests(shares[2].id), [])
-		const after = await ok(
-			await report(
-				'core2',
-				shares.map((share) => ({ root: share.root, bytes: 1 })),
-			),
+		const after = await report(
+			'core2',
+			shares.map((share) => ({ root: share.root, bytes: 1 })),
 		)
 		assert.ok(after.drop.includes(shares[2].root))
 		assert.ok(!after.drop.includes(shares[0].root))
 
 		// A new file in B's next version adds to usage; the same file again in A's did not. Over
 		// the allowance, deleting an old version frees the space.
-		const usage = async () => ok(await call('/storage'))
+		const usage = () => call('GetShareStorage', undefined)
 		assert.equal((await usage()).used, 2 * GB)
 		const bigger = file('B2.jar', 'mod', GB - 16 * 1024)
-		const b2 = await ok(await push(shares[1].id, [bigger]))
-		await ok(
-			await report(
-				'core2',
-				[shares[0].root, shares[1].root, b2.version_hash].map((root) => ({ root, bytes: GB })),
-			),
+		const b2 = await push(shares[1].id, [bigger])
+		await report(
+			'core2',
+			[shares[0].root, shares[1].root, b2.manifest.versionHash].map((root) => ({
+				root,
+				bytes: GB,
+			})),
 		)
 		const overview = await usage()
 		assert.equal(overview.used, 3 * GB)
@@ -622,36 +525,29 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 				{ version: 1, ready: true, current: false },
 			],
 		)
-		const over = await push(full.id, [file('one.jar', 'mod', 1)])
-		assert.equal(over.status, 413)
-		assert.match((await over.json()).description, /Delete old versions to free space/)
-		await code(
-			await call(`/instances/${shares[1].id}/versions/2`, 'DELETE'),
-			409,
-			'current_version',
+		await assert.rejects(push(full.id, [file('one.jar', 'mod', 1)]), {
+			_tag: 'LimitReached',
+			message: /Delete old versions to free space/,
+		})
+		await refused(call('DeleteVersion', { id: shares[1].id, version: 2 }), 'Conflict')
+		await refused(
+			call('DeleteVersion', { id: shares[1].id, version: 1 }, 'mra_friend'),
+			'Forbidden',
 		)
-		assert.equal(
-			(await call(`/instances/${shares[1].id}/versions/1`, 'DELETE', undefined, 'mra_friend'))
-				.status,
-			401,
-		)
-		await ok(await call(`/instances/${shares[1].id}/versions/1`, 'DELETE'))
+		await call('DeleteVersion', { id: shares[1].id, version: 1 })
 		assert.equal((await usage()).used, 2 * GB)
 		assert.deepEqual(await manifests(shares[1].id), [`manifests/${shares[1].id}/2`])
 
 		// An instance with a server on the owner's Core is homed there, its replica on a Core
 		// friends can reach.
-		const served = await ok(await call('/instances', 'POST', { name: 'Served' }))
-		await ok(await call(`/instances/${served.id}/users`, 'POST', { user_ids: ['friend'] }))
+		const served = await call('CreateSharedInstance', { name: 'Served' })
+		await call('InviteInstanceUsers', { id: served.id, userIds: ['friend'] })
 		const world = file('world.jar', 'mod', 1000)
-		const servedVersion = await ok(
-			await call(`/instances/${served.id}/versions`, 'POST', {
-				...manifest,
-				external_files: [world],
-				version_hash: root([world]),
-				server_core: 'core',
-			}),
-		)
+		const servedVersion = await call('CreateVersion', {
+			id: served.id,
+			manifest: manifest([world]),
+			serverCore: 'core',
+		})
 		assert.equal(servedVersion.upload.core.id, 'core')
 		const placed = async () => ({
 			...(await db
@@ -662,71 +558,62 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		assert.deepEqual(await placed(), { home: 'core', replica: 'core2' })
 
 		// A Core whose owner turns storage off runs privately: other people's shares move off it.
-		await ok(await report('core2', [], { enabled: false }))
+		await report('core2', [], { enabled: false })
 		assert.deepEqual(await placed(), { home: 'core', replica: null })
 
 		// With no one else's Core offering storage, the owner's own takes a share without a server.
-		const fallback = await ok(await call('/instances', 'POST', { name: 'Fallback' }))
-		const fallbackVersion = await ok(await push(fallback.id, [file('fallback.jar', 'mod', 1000)]))
+		const fallback = await call('CreateSharedInstance', { name: 'Fallback' })
+		const fallbackVersion = await push(fallback.id, [file('fallback.jar', 'mod', 1000)])
 		assert.equal(fallbackVersion.upload.core.id, 'core')
 
 		// An owner whose Core runs privately keeps every share there alone, using no allowance.
-		await ok(await report('core', [], { enabled: false }))
-		const alone = await ok(await call('/instances', 'POST', { name: 'Alone' }))
-		const aloneVersion = await ok(await push(alone.id, [file('alone.jar', 'mod', 1000)]))
+		await report('core', [], { enabled: false })
+		const alone = await call('CreateSharedInstance', { name: 'Alone' })
+		const aloneVersion = await push(alone.id, [file('alone.jar', 'mod', 1000)])
 		assert.equal(aloneVersion.upload.core.id, 'core')
 		const aloneShare = (await usage()).shares.find((share) => share.id === alone.id)
 		assert.deepEqual([aloneShare.counted, aloneShare.used], [false, 0])
 
 		// Declining, or joining by link instead, answers the invitation too.
 		for (const answer of ['decline', 'link']) {
-			const invited = await ok(await call('/instances', 'POST', { name: answer }))
-			await ok(await push(invited.id, []))
-			await ok(await call(`/instances/${invited.id}/users`, 'POST', { user_ids: ['friend'] }))
+			const invited = await call('CreateSharedInstance', { name: answer })
+			await push(invited.id, [])
+			await call('InviteInstanceUsers', { id: invited.id, userIds: ['friend'] })
 			assert.equal(await unread('friend', invited.id), 1)
-			const path =
-				answer === 'decline'
-					? 'pending'
-					: (await ok(await call(`/instances/${invited.id}/invites`, 'POST', {}))).id
-			await ok(
-				await call(
-					`/instances/${invited.id}/invites/${path}`,
-					answer === 'decline' ? 'DELETE' : 'POST',
-					undefined,
-					'mra_friend',
-				),
-			)
+			if (answer === 'decline') await call('DeclinePendingInvite', { id: invited.id }, 'mra_friend')
+			else {
+				const { id: inviteId } = await call('CreateInvite', { id: invited.id })
+				await call('AcceptInvite', { id: invited.id, inviteId }, 'mra_friend')
+			}
 			assert.equal(await unread('friend', invited.id), 0, answer)
 		}
 
 		// Players of a server read the share it follows without being members, until removed.
-		const smp = await ok(await call('/instances', 'POST', { name: 'SMP' }))
-		await ok(await push(smp.id, []))
-		const server = { instance_id: smp.id, name: 'SMP server', port: 25570 }
-		assert.deepEqual(
-			await ok(
-				await call('/servers/core/srv1/players', 'POST', { ...server, user_ids: ['friend'] }),
-			),
-			{ failed: [] },
-		)
-		const asFriend = (path) => call(path, 'GET', undefined, 'mra_friend')
+		const smp = await call('CreateSharedInstance', { name: 'SMP' })
+		await push(smp.id, [])
+		const srv1 = { coreId: 'core', serverId: 'srv1' }
+		const server = { instanceId: smp.id, name: 'SMP server', port: 25570, outside: null }
+		assert.deepEqual(await call('InvitePlayers', { ...srv1, ...server, userIds: ['friend'] }), {
+			failed: [],
+		})
 		assert.equal(
-			(await ok(await asFriend(`/instances/${smp.id}/versions`))).version,
+			(await latestVersion(smp.id, 'mra_friend')).version,
 			1,
 			'an invited player previews it before accepting',
 		)
 		assert.equal(await unread('friend', smp.id), 1)
-		await ok(await call(`/instances/${smp.id}/invites/pending`, 'POST', undefined, 'mra_friend'))
+		await call('AcceptPendingInvite', { id: smp.id }, 'mra_friend')
 		assert.equal(await unread('friend', smp.id), 0)
-		assert.equal((await ok(await asFriend(`/instances/${smp.id}/versions`))).version, 1)
+		assert.equal((await latestVersion(smp.id, 'mra_friend')).version, 1)
 		// Players join at the Core's last reported address with the server's port.
-		const linkedDomain = async () =>
-			(await ok(await asFriend(`/instances/${smp.id}`))).linked_server.domain
-		assert.deepEqual((await ok(await asFriend(`/instances/${smp.id}`))).linked_server, {
+		const linkedServer = async () =>
+			(await call('GetSharedInstance', { id: smp.id }, 'mra_friend')).linkedServer
+		assert.deepEqual(await linkedServer(), {
 			domain: '192.168.1.2:25570',
 			region: '',
-			online_status: null,
+			onlineStatus: null,
 		})
+		const linkedDomain = async () => (await linkedServer()).domain
 		await db
 			.prepare('UPDATE cores SET public_address = ? WHERE id = ?')
 			.bind('https://203.0.113.7:16662', 'core')
@@ -735,133 +622,99 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		// The router's port is used while it is on the Core's public IP, and a write without one
 		// keeps it. A stale outside on another IP loses to the public address the Core reports.
 		const writePlayers = (outside) =>
-			call('/servers/core/srv1/players', 'POST', { ...server, outside, user_ids: [] })
-		await ok(await writePlayers({ ip: '203.0.113.7', port: 40000 }))
+			call('InvitePlayers', { ...srv1, ...server, outside, userIds: [] })
+		await writePlayers({ ip: '203.0.113.7', port: 40000 })
 		assert.equal(await linkedDomain(), '203.0.113.7:40000')
-		await ok(await writePlayers(null))
+		await writePlayers(null)
 		assert.equal(await linkedDomain(), '203.0.113.7:40000')
-		await ok(await writePlayers({ ip: '198.51.100.4', port: 40000 }))
+		await writePlayers({ ip: '198.51.100.4', port: 40000 })
 		assert.equal(await linkedDomain(), '203.0.113.7:25570')
-		assert.equal((await writePlayers({ ip: 'evil.example', port: 1 })).status, 400)
+		await invalid(writePlayers({ ip: 'evil.example', port: 1 }))
 		await db.prepare('UPDATE hosted_servers SET outside = NULL').run()
 		await db.prepare('UPDATE cores SET public_address = NULL WHERE id = ?').bind('core').run()
-		assert.deepEqual(
-			(await ok(await call(`/instances/${smp.id}/users`))).users.map((user) => user.id),
-			['owner'],
-			'a player is not a member',
-		)
-		assert.deepEqual(
-			(await ok(await call('/servers/core/srv1/players'))).users.map((user) => user.id),
-			['friend'],
-		)
+		const members = async (share) =>
+			(await call('ListInstanceUsers', { id: share })).users.map((user) => user.id)
+		const players = async (ref = srv1) =>
+			(await call('ListPlayers', ref)).users.map((user) => user.id)
+		assert.deepEqual(await members(smp.id), ['owner'], 'a player is not a member')
+		assert.deepEqual(await players(), ['friend'])
 		// A member by the share's link, and a player by the server's link.
-		const shareLink = await ok(await call(`/instances/${smp.id}/invites`, 'POST', {}))
-		await ok(
-			await call(`/instances/${smp.id}/invites/${shareLink.id}`, 'POST', undefined, 'mra_stranger'),
-		)
-		const serverLink = await ok(
-			await call('/servers/core/srv1/invites', 'POST', { ...server, max_uses: 5 }),
-		)
+		const shareLink = await call('CreateInvite', { id: smp.id })
+		await call('AcceptInvite', { id: smp.id, inviteId: shareLink.id }, 'mra_stranger')
+		const serverLink = await call('CreatePlayerLink', { ...srv1, ...server, maxUses: 5 })
 		assert.deepEqual(
-			(await ok(await call(`/instances/${smp.id}/invites`))).map((invite) => invite.id),
+			(await call('ListInvites', { id: smp.id })).map((invite) => invite.id),
 			[shareLink.id],
 			"a server's links are listed with its players",
 		)
-		await ok(
-			await call(`/instances/${smp.id}/invites/${serverLink.id}`, 'POST', undefined, 'mra_other'),
-		)
-		assert.equal(
-			(await ok(await call(`/instances/${smp.id}/versions`, 'GET', undefined, 'mra_other')))
-				.version,
-			1,
-		)
+		await call('AcceptInvite', { id: smp.id, inviteId: serverLink.id }, 'mra_other')
+		assert.equal((await latestVersion(smp.id, 'mra_other')).version, 1)
 		// A member joins the share, a player the server.
-		assert.deepEqual(
-			(await ok(await call(`/instances/${smp.id}/users`))).users.map((user) => user.id),
-			['owner', 'stranger'],
-		)
-		assert.deepEqual(
-			(await ok(await call('/servers/core/srv1/players'))).users.map((user) => user.id),
-			['friend', 'other'],
-		)
+		assert.deepEqual(await members(smp.id), ['owner', 'stranger'])
+		assert.deepEqual(await players(), ['friend', 'other'])
 		// A new version reaches its players and members live, so an open page shows the update.
 		const stranger = await listen('stranger')
-		await ok(await push(smp.id, []))
-		await Promise.all([
-			told(smp.id, 'shared_instance_versions'),
-			stranger.told(smp.id, 'shared_instance_versions'),
-		])
+		await push(smp.id, [])
+		await Promise.all([told(smp.id, 'versions'), stranger.told(smp.id, 'versions')])
 		stranger.live.close()
 		// Only the Core's owner or the share's owner removes a player; removal ends their access.
-		assert.equal(
-			(await call('/servers/core/srv1/players', 'DELETE', { user_ids: ['friend'] }, 'mra_stranger'))
-				.status,
-			403,
+		await refused(
+			call('RemovePlayers', { ...srv1, userIds: ['friend'] }, 'mra_stranger'),
+			'Forbidden',
 		)
 		// Every earlier event came before the version's on this socket, so all have landed.
 		events.length = 0
-		await ok(await call('/servers/core/srv1/players', 'DELETE', { user_ids: ['friend'] }))
+		await call('RemovePlayers', { ...srv1, userIds: ['friend'] })
 		await told(smp.id)
 		// A server's players are told when the share it follows is deleted.
-		const closing = await ok(await call('/instances', 'POST', { name: 'Closing' }))
-		await ok(await push(closing.id, []))
-		await ok(
-			await call('/servers/core/srv9/players', 'POST', {
-				instance_id: closing.id,
-				name: 'Closing server',
-				port: 25571,
-				user_ids: ['friend'],
-			}),
-		)
-		await ok(
-			await call(`/instances/${closing.id}/invites/pending`, 'POST', undefined, 'mra_friend'),
-		)
-		await ok(await call(`/instances/${closing.id}`, 'DELETE'))
+		const closing = await call('CreateSharedInstance', { name: 'Closing' })
+		await push(closing.id, [])
+		await call('InvitePlayers', {
+			coreId: 'core',
+			serverId: 'srv9',
+			instanceId: closing.id,
+			name: 'Closing server',
+			port: 25571,
+			outside: null,
+			userIds: ['friend'],
+		})
+		await call('AcceptPendingInvite', { id: closing.id }, 'mra_friend')
+		await call('DeleteSharedInstance', { id: closing.id })
 		await told(closing.id)
 		live.close()
-		assert.equal((await asFriend(`/instances/${smp.id}/versions`)).status, 401)
-		assert.equal((await asFriend(`/instances/${smp.id}`)).status, 401)
+		await refused(latestVersion(smp.id, 'mra_friend'), 'NotMember')
+		await refused(call('GetSharedInstance', { id: smp.id }, 'mra_friend'), 'NotMember')
 		// A member's server passes the share on to its players only while its owner is a member.
-		await ok(
-			await call(`/instances/${smp.id}/invites/${shareLink.id}`, 'POST', undefined, 'mra_other'),
-		)
-		const memberServer = { instance_id: smp.id, name: 'Other SMP', port: 25565 }
-		const memberLink = await ok(
-			await call(
-				'/servers/core2/srv2/invites',
-				'POST',
-				{ ...memberServer, max_uses: 5 },
-				'mra_other',
-			),
+		await call('AcceptInvite', { id: smp.id, inviteId: shareLink.id }, 'mra_other')
+		const srv2 = { coreId: 'core2', serverId: 'srv2' }
+		const memberServer = { instanceId: smp.id, name: 'Other SMP', port: 25565, outside: null }
+		const memberLink = await call(
+			'CreatePlayerLink',
+			{ ...srv2, ...memberServer, maxUses: 5 },
+			'mra_other',
 		)
 		// Its link shows the server and its owner, not the instance's members.
-		const serverPreview = await ok(
-			await send(`http://local.test/v1/invites/${memberLink.id}`, 'GET'),
-		)
+		const serverPreview = await backend.call('GetInvite', { id: memberLink.id })
 		assert.deepEqual(
 			[
-				serverPreview.instance_id,
-				serverPreview.instance_name,
+				serverPreview.instanceId,
+				serverPreview.instanceName,
 				serverPreview.inviter.id,
-				serverPreview.instance_users,
+				serverPreview.instanceUsers,
 			],
 			[smp.id, 'Other SMP', 'other', []],
 		)
-		await ok(
-			await call(`/instances/${smp.id}/invites/${memberLink.id}`, 'POST', undefined, 'mra_friend'),
-		)
-		assert.equal((await ok(await asFriend(`/instances/${smp.id}/versions`))).version, 2)
+		await call('AcceptInvite', { id: smp.id, inviteId: memberLink.id }, 'mra_friend')
+		assert.equal((await latestVersion(smp.id, 'mra_friend')).version, 2)
 		// Players do not see the member list.
-		await code(await asFriend(`/instances/${smp.id}/users`), 403, 'members_only')
+		await refused(call('ListInstanceUsers', { id: smp.id }, 'mra_friend'), 'Forbidden')
 		// Each Core's owner sees their server's links.
 		assert.deepEqual(
-			(await ok(await call('/servers/core2/srv2/invites', 'GET', undefined, 'mra_other'))).map(
-				(invite) => invite.id,
-			),
+			(await call('ListPlayerLinks', srv2, 'mra_other')).map((invite) => invite.id),
 			[memberLink.id],
 		)
 		assert.deepEqual(
-			(await ok(await call('/servers/core/srv1/invites'))).map((invite) => invite.id),
+			(await call('ListPlayerLinks', srv1)).map((invite) => invite.id),
 			[serverLink.id],
 		)
 		// Checked when read: a member whose membership lapses no longer passes it on.
@@ -873,12 +726,12 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 				.bind(value, smp.id, 'other')
 				.run()
 		await setJoined(null)
-		assert.equal((await asFriend(`/instances/${smp.id}/versions`)).status, 401)
+		await refused(latestVersion(smp.id, 'mra_friend'), 'NotMember')
 		await setJoined(new Date().toISOString())
-		assert.equal((await asFriend(`/instances/${smp.id}/versions`)).status, 200)
+		await latestVersion(smp.id, 'mra_friend')
 		// Kicking the member drops their server, its players, and its links.
-		await ok(await call(`/instances/${smp.id}/users`, 'DELETE', { user_ids: ['other'] }))
-		assert.equal((await asFriend(`/instances/${smp.id}/versions`)).status, 401)
+		await call('RemoveInstanceUsers', { id: smp.id, userIds: ['other'] })
+		await refused(latestVersion(smp.id, 'mra_friend'), 'NotMember')
 		assert.equal(
 			await db
 				.prepare('SELECT 1 FROM hosted_servers WHERE core_id = ? AND server_id = ?')
@@ -886,78 +739,34 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 				.first(),
 			null,
 		)
-		assert.equal((await send(`http://local.test/v1/invites/${memberLink.id}`, 'GET')).status, 404)
+		await refused(backend.call('GetInvite', { id: memberLink.id }), 'NotFound')
 		// A Core that deletes or unlinks a server drops its players and links.
-		assert.equal(
-			(await call(`/instances/${smp.id}/versions`, 'GET', undefined, 'mra_other')).status,
-			200,
-			'still a player of srv1',
-		)
-		const forget = await send(
-			'http://local.test/core/players',
-			'DELETE',
-			'amc_core',
-			JSON.stringify({ server_id: 'srv1' }),
-			{ 'content-type': 'application/json' },
-		)
-		assert.equal(forget.status, 204)
-		assert.equal(
-			(await call(`/instances/${smp.id}/versions`, 'GET', undefined, 'mra_other')).status,
-			401,
-		)
-		assert.equal((await send(`http://local.test/v1/invites/${serverLink.id}`, 'GET')).status, 404)
+		await latestVersion(smp.id, 'mra_other') // still a player of srv1
+		await call('ForgetPlayers', { serverId: 'srv1', shareId: null }, 'amc_core')
+		await refused(latestVersion(smp.id, 'mra_other'), 'NotMember')
+		await refused(backend.call('GetInvite', { id: serverLink.id }), 'NotFound')
 		// A server that follows another share drops its players: they were given the old one.
-		const asOther = (path, method = 'GET') => call(path, method, undefined, 'mra_other')
-		const rejoin = await ok(
-			await call('/servers/core/srv1/invites', 'POST', { ...server, max_uses: 1 }),
-		)
-		await ok(await asOther(`/instances/${smp.id}/invites/${rejoin.id}`, 'POST'))
-		assert.equal((await asOther(`/instances/${smp.id}/versions`)).status, 200)
-		const next = await ok(await call('/instances', 'POST', { name: 'Next' }))
-		await ok(
-			await call('/servers/core/srv1/invites', 'POST', {
-				...server,
-				instance_id: next.id,
-				max_uses: 1,
-			}),
-		)
-		assert.equal((await asOther(`/instances/${smp.id}/versions`)).status, 401)
-		assert.deepEqual((await ok(await call('/servers/core/srv1/players'))).users, [])
+		const rejoin = await call('CreatePlayerLink', { ...srv1, ...server, maxUses: 1 })
+		await call('AcceptInvite', { id: smp.id, inviteId: rejoin.id }, 'mra_other')
+		await latestVersion(smp.id, 'mra_other')
+		const next = await call('CreateSharedInstance', { name: 'Next' })
+		await call('CreatePlayerLink', { ...srv1, ...server, instanceId: next.id, maxUses: 1 })
+		await refused(latestVersion(smp.id, 'mra_other'), 'NotMember')
+		assert.deepEqual((await call('ListPlayers', srv1)).users, [])
 		// The Core's late forget of the old share keeps the players of the one it follows now.
-		await ok(
-			await call('/servers/core/srv1/players', 'POST', {
-				...server,
-				instance_id: next.id,
-				user_ids: ['friend'],
-			}),
-		)
-		const forgetShare = (share_id) =>
-			send(
-				'http://local.test/core/players',
-				'DELETE',
-				'amc_core',
-				JSON.stringify({ server_id: 'srv1', share_id }),
-				{ 'content-type': 'application/json' },
-			)
-		assert.equal((await forgetShare(smp.id)).status, 204)
-		const players = async () =>
-			(await ok(await call('/servers/core/srv1/players'))).users.map((user) => user.id)
+		await call('InvitePlayers', { ...srv1, ...server, instanceId: next.id, userIds: ['friend'] })
+		const forgetShare = (shareId) =>
+			call('ForgetPlayers', { serverId: 'srv1', shareId }, 'amc_core')
+		await forgetShare(smp.id)
 		assert.deepEqual(await players(), ['friend'])
-		assert.equal((await forgetShare(next.id)).status, 204)
+		await forgetShare(next.id)
 		assert.deepEqual(await players(), [])
 
-		// A Core writes the share of its own server-first server with its key, on its own routes.
-		const asCore = (path, method = 'GET', body, core = 'core') =>
-			send(
-				`http://local.test/core/shares${path}`,
-				method,
-				`amc_${core}`,
-				body && JSON.stringify(body),
-				body ? { 'content-type': 'application/json' } : {},
-			)
-		const serverShare = await ok(await asCore('', 'POST', { name: 'Server', server_id: 'server' }))
+		// A Core writes the share of its own server-first server with its key, on its own calls.
+		const asCore = (tag, payload, core = 'core') => call(tag, payload, `amc_${core}`)
+		const serverShare = await asCore('CreateServerShare', { name: 'Server', serverId: 'server' })
 		assert.deepEqual(
-			await ok(await asCore('', 'POST', { name: 'Server', server_id: 'server' })),
+			await asCore('CreateServerShare', { name: 'Server', serverId: 'server' }),
 			serverShare,
 		)
 		// Its owner hears of its members as they would of a share they made.
@@ -968,76 +777,60 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 			)
 			.bind(serverShare.id, 'friend', new Date().toISOString())
 			.run()
-		await ok(
-			await call(
-				`/instances/${serverShare.id}/users`,
-				'DELETE',
-				{ user_ids: ['friend'] },
-				'mra_friend',
-			),
-		)
+		await call('RemoveInstanceUsers', { id: serverShare.id, userIds: ['friend'] }, 'mra_friend')
 		await owner.told(serverShare.id)
 		owner.live.close()
 		// The Core sets its server's share icon with its key, as the owner would with their session.
 		const serverIcon = png()
-		await ok(
-			await send(
-				`http://local.test/core/shares/${serverShare.id}/icon`,
-				'PUT',
-				'amc_core',
-				serverIcon,
-				{ 'content-type': 'image/png' },
-			),
-		)
-		const uploaded = await ok(await call(`/instances/${serverShare.id}`))
+		await asCore('SetServerShareIcon', { id: serverShare.id, image: serverIcon })
+		const uploaded = await call('GetSharedInstance', { id: serverShare.id })
 		assert.deepEqual(
-			Buffer.from(await (await send(uploaded.icon, 'GET')).arrayBuffer()),
+			Buffer.from(await (await backend.fetch(uploaded.icon)).arrayBuffer()),
 			serverIcon,
 		)
-		await ok(await asCore(`/${serverShare.id}/icon/generated`, 'PUT', iconConfig))
-		assert.deepEqual((await ok(await call(`/instances/${serverShare.id}`))).icon_config, iconConfig)
-		assert.equal((await send(uploaded.icon, 'GET')).status, 404, 'the replaced image is gone')
-		await ok(await asCore(`/${serverShare.id}/icon`, 'DELETE'))
-		assert.equal((await ok(await call(`/instances/${serverShare.id}`))).icon_config, null)
-		// A Core key is no session, and a session is no Core key.
-		await code(
-			await call('/instances', 'POST', { name: 'Server' }, 'amc_core'),
-			401,
-			'invalid_credentials',
+		await asCore('SetServerShareGeneratedIcon', { id: serverShare.id, icon: iconConfig })
+		assert.deepEqual(
+			(await call('GetSharedInstance', { id: serverShare.id })).iconConfig,
+			iconConfig,
 		)
-		assert.equal(
-			(await send(`http://local.test/core/shares/${serverShare.id}/versions`, 'GET', 'mra_owner'))
-				.status,
-			401,
+		assert.equal((await backend.fetch(uploaded.icon)).status, 404, 'the replaced image is gone')
+		await asCore('RemoveServerShareIcon', { id: serverShare.id })
+		assert.equal((await call('GetSharedInstance', { id: serverShare.id })).iconConfig, null)
+		// A Core key is no session, and a session is no Core key.
+		await refused(
+			call('CreateSharedInstance', { name: 'Server' }, 'amc_core'),
+			'InvalidCredentials',
+		)
+		await refused(
+			call('GetLatestShareVersion', { id: serverShare.id }, 'mra_owner'),
+			'InvalidCredentials',
 		)
 		// A server installed from a modpack shares it, with the pack files players do not get.
-		const removed_files = [
-			{ type: 'version', version_id: 'PACKMOD1' },
+		const removedFiles = [
+			{ type: 'version', versionId: 'PACKMOD1' },
 			{ type: 'path', parent: 'mods', filename: 'server-only.jar' },
 		]
-		const packVersion = (body) =>
-			asCore(`/${serverShare.id}/versions`, 'POST', {
-				...manifest,
-				external_files: [],
-				version_hash: EMPTY_ROOT,
-				removed_files,
-				...body,
+		const packVersion = (overrides) =>
+			asCore('CreateServerShareVersion', {
+				id: serverShare.id,
+				manifest: manifest([], { removedFiles, ...overrides }),
 			})
-		assert.equal((await packVersion({})).status, 400)
+		await refused(packVersion({}), 'InvalidInput')
 		const outside = { type: 'path', parent: 'config', filename: 'a.toml' }
 		const notAddon = { type: 'path', parent: 'mods', filename: 'notes.txt' }
 		// The App refuses a name that is not one safe file name.
 		const backslash = { type: 'path', parent: 'mods', filename: 'a\\b.jar' }
 		const device = { type: 'path', parent: 'mods', filename: 'con.jar' }
 		for (const bad of [outside, notAddon, backslash, device])
-			assert.equal(
-				(await packVersion({ modpack_id: 'PACKVER1', removed_files: [bad] })).status,
-				400,
+			await refused(
+				packVersion({ modpackId: 'PACKVER1', removedFiles: [bad] }),
+				'InvalidInput',
+				JSON.stringify(bad),
 			)
-		await ok(await packVersion({ modpack_id: 'PACKVER1' }))
-		const shared = await ok(await asCore(`/${serverShare.id}/versions`))
-		assert.equal(shared.modpack_id, 'PACKVER1')
-		assert.deepEqual(shared.removed_files, removed_files)
+		await packVersion({ modpackId: 'PACKVER1' })
+		const shared = await asCore('GetLatestShareVersion', { id: serverShare.id })
+		assert.equal(shared.manifest.content.modpackId, 'PACKVER1')
+		assert.deepEqual(shared.manifest.content.removedFiles, removedFiles)
 		// A Core picks its own id when it pairs, so a matching core_id is not enough: a share whose
 		// owner is not the Core's owner stays out of its reach.
 		const moveShare = (core) =>
@@ -1046,39 +839,29 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 				.bind(core, serverShare.id)
 				.run()
 		await moveShare('core2')
-		await code(
-			await asCore(`/${serverShare.id}`, 'PATCH', { name: 'Taken' }, 'core2'),
-			403,
-			'not_owner',
-		)
-		await code(
-			await asCore(`/${serverShare.id}/icon`, 'DELETE', undefined, 'core2'),
-			403,
-			'not_owner',
-		)
-		await code(
-			await asCore(`/${serverShare.id}/versions`, 'GET', undefined, 'core2'),
-			401,
-			'not_member',
-		)
-		await code(
-			await asCore('', 'POST', { name: 'Taken', server_id: 'server' }, 'core2'),
-			403,
-			'not_owner',
+		for (const [tag, payload] of [
+			['RenameServerShare', { id: serverShare.id, name: 'Taken' }],
+			['RemoveServerShareIcon', { id: serverShare.id }],
+			['CreateServerShare', { name: 'Taken', serverId: 'server' }],
+		])
+			await refused(asCore(tag, payload, 'core2'), 'Forbidden', tag)
+		// Reading is a member's, so a Core whose owner is not one learns that and stops following.
+		await refused(
+			asCore('GetLatestShareVersion', { id: serverShare.id }, 'core2'),
+			'NotMember',
+			'GetLatestShareVersion',
 		)
 		await moveShare('core')
 		// An owner who may not share any more can still delete a share.
-		const leaving = await ok(await asCore('', 'POST', { name: 'Leaving', server_id: 'leaving' }))
+		const leaving = await asCore('CreateServerShare', { name: 'Leaving', serverId: 'leaving' })
 		await db.prepare('INSERT INTO sharing_blacklist (user_id) VALUES (?)').bind('owner').run()
-		await code(await asCore(`/${leaving.id}`, 'PATCH', { name: 'Still' }), 403, 'blacklisted')
-		await ok(await asCore(`/${leaving.id}`, 'DELETE'))
+		await refused(asCore('RenameServerShare', { id: leaving.id, name: 'Still' }), 'Forbidden')
+		await asCore('DeleteServerShare', { id: leaving.id })
 		await db.prepare('DELETE FROM sharing_blacklist WHERE user_id = ?').bind('owner').run()
 
 		// A server following a share: the Core reads it as its owner, who must read it now.
-		const readAs = (share, core = 'core') => asCore(`/${share}/versions`, 'GET', undefined, core)
-		const strangers = await ok(
-			await call('/instances', 'POST', { name: 'Private' }, 'mra_stranger'),
-		)
+		const readAs = (share, core = 'core') => asCore('GetLatestShareVersion', { id: share }, core)
+		const strangers = await call('CreateSharedInstance', { name: 'Private' }, 'mra_stranger')
 		const join = (share, user) =>
 			db
 				.prepare(
@@ -1091,46 +874,44 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 				.prepare('DELETE FROM shared_instance_users WHERE instance_id = ? AND user_id = ?')
 				.bind(share, user)
 				.run()
-		await code(await readAs(strangers.id), 401, 'not_member')
+		await refused(readAs(strangers.id), 'NotMember')
 		await join(strangers.id, 'owner')
-		await code(await readAs(strangers.id), 404, 'version_not_found')
+		await refused(readAs(strangers.id), 'NotFound')
 		// Another account's Core reads for its own owner only, not for a member's.
-		await code(await readAs(strangers.id, 'core2'), 401, 'not_member')
+		await refused(readAs(strangers.id, 'core2'), 'NotMember')
 		await leave(strangers.id, 'owner')
-		await code(await readAs(strangers.id), 401, 'not_member')
+		await refused(readAs(strangers.id), 'NotMember')
 		// A Core's read gets no owner extras, even of its owner's share still uploading.
-		const coreRead = await ok(await readAs(alone.id))
+		const coreRead = await readAs(alone.id)
 		assert.equal(coreRead.ready, false)
 		assert.equal(coreRead.upload, undefined)
 		assert.equal(coreRead.reports, undefined)
-		assert.ok((await ok(await call(`/instances/${alone.id}/versions`))).upload)
+		assert.ok((await latestVersion(alone.id)).upload)
 		// A member's Core sees a version once it is ready, as the member does.
-		const unready = `/${alone.id}/versions/${coreRead.version}`
+		const unready = { id: alone.id, version: coreRead.version }
 		await join(alone.id, 'other')
-		await code(await asCore(unready, 'GET', undefined, 'core2'), 404, 'version_not_found')
-		assert.equal((await ok(await asCore(unready))).ready, false, "the owner's Core reads it")
+		await refused(asCore('GetShareVersion', unready, 'core2'), 'NotFound')
+		assert.equal(
+			(await asCore('GetShareVersion', unready)).ready,
+			false,
+			"the owner's Core reads it",
+		)
 		await leave(alone.id, 'other')
 
 		// Removing the Core from the account deletes its server-first shares.
-		await ok(await send('http://local.test/cores/core', 'DELETE', 'mra_owner'))
+		await call('RemoveCore', { id: 'core' })
 		assert.equal(
 			await db.prepare('SELECT 1 FROM shared_instances WHERE id = ?').bind(serverShare.id).first(),
 			null,
 		)
 		// Modpack files the owner turned off are kept with the version, by the App's own rules.
-		const pack = await ok(await call('/instances', 'POST', { name: 'Pack' }))
+		const pack = await call('CreateSharedInstance', { name: 'Pack' })
 		const removed = [
-			{ type: 'version', version_id: 'AAAABBBB' },
+			{ type: 'version', versionId: 'AAAABBBB' },
 			{ type: 'path', parent: 'mods', filename: 'extra.jar.disabled' },
 		]
-		const withRemoved = (removed_files, modpack_id = 'PACKPACK') =>
-			call(`/instances/${pack.id}/versions`, 'POST', {
-				...manifest,
-				modpack_id,
-				removed_files,
-				external_files: [],
-				version_hash: EMPTY_ROOT,
-			})
+		const withRemoved = (removedFiles, modpackId = 'PACKPACK') =>
+			call('CreateVersion', { id: pack.id, manifest: manifest([], { modpackId, removedFiles }) })
 		for (const [bad, modpack] of [
 			[[removed[0]], null],
 			[[{ type: 'path', parent: 'config', filename: 'a.jar' }]],
@@ -1138,12 +919,9 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 			[[{ type: 'path', parent: 'mods', filename: '../a.jar' }]],
 			[[{ type: 'other' }]],
 		])
-			assert.equal((await withRemoved(bad, modpack)).status, 400, JSON.stringify(bad))
-		await ok(await withRemoved(removed))
-		assert.deepEqual(
-			(await ok(await call(`/instances/${pack.id}/versions`))).removed_files,
-			removed,
-		)
+			await invalid(withRemoved(bad, modpack), JSON.stringify(bad))
+		await withRemoved(removed)
+		assert.deepEqual((await latestVersion(pack.id)).manifest.content.removedFiles, removed)
 
 		// One invite names many users in one write: the inviter is skipped, someone who blocked
 		// them or keeps invites to friends fails, and each invitee is told once, when it is ready.
@@ -1151,33 +929,32 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 			await backend.account(user)
 			await db
 				.prepare('UPDATE users SET preferences = ? WHERE id = ?')
-				.bind(JSON.stringify({ social: { shared_instances_privacy: 'everyone' } }), user)
+				.bind(JSON.stringify({ social: { sharedInstancesPrivacy: 'everyone' } }), user)
 				.run()
 		}
 		await db.prepare("INSERT INTO blocks (user_id,blocked_id) VALUES ('blocker','owner')").run()
-		const batch = await ok(await call('/instances', 'POST', { name: 'Batch' }))
+		const batch = await call('CreateSharedInstance', { name: 'Batch' })
 		assert.deepEqual(
-			await ok(
-				await call(`/instances/${batch.id}/users`, 'POST', {
-					user_ids: ['owner', 'friend', 'open', 'stranger', 'blocker'],
-				}),
-			),
+			await call('InviteInstanceUsers', {
+				id: batch.id,
+				userIds: ['owner', 'friend', 'open', 'stranger', 'blocker'],
+			}),
 			{ failed: ['stranger', 'blocker'] },
 		)
-		await ok(await push(batch.id, []))
-		await ok(await call(`/instances/${batch.id}/users`, 'POST', { user_ids: ['open'] }))
+		await push(batch.id, [])
+		await call('InviteInstanceUsers', { id: batch.id, userIds: ['open'] })
 		assert.deepEqual(
 			await Promise.all(['friend', 'open', 'stranger'].map((user) => unread(user, batch.id))),
 			[1, 1, 0],
 		)
 
 		// Making a link drops the share's expired ones.
-		const stale = await ok(await call(`/instances/${batch.id}/invites`, 'POST', {}))
+		const stale = await call('CreateInvite', { id: batch.id })
 		await db
 			.prepare("UPDATE shared_instance_invites SET expiration = '2020-01-01' WHERE id = ?")
 			.bind(stale.id)
 			.run()
-		const fresh = await ok(await call(`/instances/${batch.id}/invites`, 'POST', {}))
+		const fresh = await call('CreateInvite', { id: batch.id })
 		assert.deepEqual(
 			(
 				await db
@@ -1189,18 +966,15 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		)
 
 		// A moderator bars accounts from sharing in one write; a barred account's session is
-		// refused on every sharing route, and lifting the ban lets it back in.
+		// refused on every sharing call, and lifting the ban lets it back in.
 		await db.prepare("UPDATE users SET role = 'moderator' WHERE id = 'stranger'").run()
-		const barred = { user_ids: ['friend', 'open'] }
-		await ok(await call('/moderation/blacklist', 'POST', barred, 'mra_stranger'))
+		const barred = { userIds: ['friend', 'open'] }
+		await call('BlacklistUsers', barred, 'mra_stranger')
 		for (const user of ['mra_friend', 'mra_open'])
-			await code(await call(`/instances/${batch.id}`, 'GET', undefined, user), 403, 'blacklisted')
-		await ok(await call('/moderation/blacklist', 'DELETE', barred, 'mra_stranger'))
-		await ok(await call(`/instances/${batch.id}/invites/pending`, 'POST', undefined, 'mra_open'))
-		assert.equal(
-			(await ok(await call(`/instances/${batch.id}`, 'GET', undefined, 'mra_open'))).name,
-			'Batch',
-		)
+			await refused(call('GetSharedInstance', { id: batch.id }, user), 'Forbidden', user)
+		await call('UnblacklistUsers', barred, 'mra_stranger')
+		await call('AcceptPendingInvite', { id: batch.id }, 'mra_open')
+		assert.equal((await call('GetSharedInstance', { id: batch.id }, 'mra_open')).name, 'Batch')
 	} finally {
 		await backend.dispose()
 	}

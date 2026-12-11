@@ -851,8 +851,7 @@ pub(super) async fn publish_current_content(
     );
     let backend = push_backend(&state.sessions)?;
     let result = push::push(
-        backend.caller,
-        &backend.remote(),
+        &backend,
         &pool::STORE,
         shared_instance_id,
         &content,

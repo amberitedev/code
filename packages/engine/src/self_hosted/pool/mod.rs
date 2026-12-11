@@ -32,7 +32,7 @@ where
     let backend = crate::api::instance::share_backend(sessions)?;
     sharing_client::pool::fetch(
         &STORE,
-        &backend.remote(),
+        &backend.backend,
         file,
         downloaded,
         sink,

@@ -21,19 +21,8 @@ export function reportError(
 	waitUntil: (promise: Promise<unknown>) => void,
 ): void {
 	if (env.SENTRY_ENABLED !== 'true') return
-	const exception = error instanceof Error ? error : new Error(String(error))
 	const url = new URL(site.url)
 	const eventId = crypto.randomUUID().replaceAll('-', '')
-	// Sentry wants the oldest frame first.
-	const frames = (exception.stack ?? '')
-		.split('\n')
-		.flatMap((line) => {
-			const match = FRAME.exec(line)
-			if (!match) return []
-			const [, fn, filename, lineno, colno] = match
-			return [{ function: fn, filename, lineno: Number(lineno), colno: Number(colno) }]
-		})
-		.reverse()
 	const event = {
 		event_id: eventId,
 		timestamp: Date.now() / 1000,
@@ -41,15 +30,8 @@ export function reportError(
 		level: 'error',
 		environment: 'production',
 		request: { method: site.method, url: `${url.origin}${url.pathname}` },
-		exception: {
-			values: [
-				{
-					type: exception.name,
-					value: exception.message,
-					...(frames.length > 0 && { stacktrace: { frames } }),
-				},
-			],
-		},
+		// The error and what caused it, such as the D1 error under a `SqlError`, oldest first.
+		exception: { values: causes(error).map(exceptionValue).reverse() },
 	}
 	const envelope = [{ event_id: eventId }, { type: 'event' }, event]
 		.map((part) => JSON.stringify(part))
@@ -60,4 +42,30 @@ export function reportError(
 			.then((response) => response.body?.cancel())
 			.catch(() => undefined),
 	)
+}
+
+/** `error` and the chain of errors that caused it, newest first. */
+function causes(error: unknown): Error[] {
+	const chain = [error instanceof Error ? error : new Error(String(error))]
+	for (let cause = chain[0]?.cause; cause instanceof Error && chain.length < 5; cause = cause.cause)
+		chain.push(cause)
+	return chain
+}
+
+function exceptionValue(exception: Error) {
+	// Sentry wants the oldest frame first.
+	const frames = (exception.stack ?? '')
+		.split('\n')
+		.flatMap((line) => {
+			const match = FRAME.exec(line)
+			if (!match) return []
+			const [, fn, filename, lineno, colno] = match
+			return [{ function: fn, filename, lineno: Number(lineno), colno: Number(colno) }]
+		})
+		.reverse()
+	return {
+		type: exception.name,
+		value: exception.message,
+		...(frames.length > 0 && { stacktrace: { frames } }),
+	}
 }

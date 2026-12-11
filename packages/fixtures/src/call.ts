@@ -1,14 +1,12 @@
 // One typed endpoint, sent to whichever program the first argument names.
 
 import * as NodeCrypto from 'node:crypto'
-import * as NodeFS from 'node:fs'
 import * as NodeHttp from 'node:http'
 import * as NodeHttps from 'node:https'
-import * as NodePath from 'node:path'
 import type { Endpoint } from '@amberite/contracts/protocol'
-import { cores as coresApi, dev } from '@amberite/contracts/backend'
 import { core as coreApi } from '@amberite/contracts/core'
 
+import { rpc } from './backend.ts'
 import {
 	type Account,
 	type App,
@@ -20,13 +18,13 @@ import {
 	state,
 } from './context.ts'
 
-/** Who a call goes to: an App's own API, the backend as an account, or a Core as its owner. */
-export type Who = App | Account | Core
+/** Who a call goes to: an App's own API, or a Core as its owner. The backend is `rpc`'s. */
+export type Who = App | Core
 
 /**
  * Calls `endpoint` and returns what it answers. An App is reached on its local API, the way its
- * own frontend reaches it; an account goes straight to the backend; a Core is called as its
- * owner. An error answer throws with the program's own message.
+ * own frontend reaches it; a Core is called as its owner. An error answer throws with the
+ * program's own message.
  */
 export async function call<P, Q, B, R>(
 	who: Who,
@@ -86,14 +84,6 @@ async function reach(who: Who, endpoint: Endpoint): Promise<Target> {
 		await restartIfPatched(`app:${who.index}`)
 		return { base: appUrl(who), headers: {}, name: `${who.name}'s App` }
 	}
-	if (who.kind === 'account') {
-		const { session } = await backendSession(who.name)
-		return {
-			base: runtime().urls.backend,
-			headers: { authorization: session },
-			name: `the backend as ${who.name}`,
-		}
-	}
 	const account = who.owner
 	await restartIfPatched(`core:${who.index}`)
 	const base = coreUrl(who.index)
@@ -122,42 +112,8 @@ function coreUrl(index: number): string {
 	return url
 }
 
-/** A backend session for the account of that name, which the backend creates on first use. */
-export async function backendSession(
-	name: string,
-): Promise<{ readonly session: string; readonly userId: string }> {
-	const known = state.backendSessions.get(name)
-	if (known) return known
-	const { session, user_id } = await devCall(dev.Session, { username: name })
-	const made = { session, userId: user_id }
-	state.backendSessions.set(name, made)
-	return made
-}
-
-/**
- * Calls one of the backend's `/_dev` routes, which ask for the dev runner's secret instead of an
- * account.
- */
-export async function devCall<B, R>(
-	endpoint: Endpoint<null, null, B, R>,
-	body: NoInfer<B>,
-): Promise<R> {
-	const secret = NodePath.join(current().data, 'backend', 'dev-secret')
-	const answer = await send(`${runtime().urls.backend}${endpoint.path}`, {
-		method: endpoint.method,
-		headers: { 'x-local-dev-secret': NodeFS.readFileSync(secret, 'utf8').trim() },
-		body: JSON.stringify(body),
-	})
-	if (answer.status >= 400) {
-		throw new FixtureError(
-			`${endpoint.method} ${endpoint.path} on the backend answered ${answer.status}: ${describe(answer.text)}`,
-		)
-	}
-	return JSON.parse(answer.text) as R
-}
-
 async function ticket(core: Core, account: Account): Promise<string> {
-	return (await call(account, coresApi.IssueTicket, { id: core.id })).ticket
+	return (await rpc(account, 'IssueTicket', { id: core.id })).ticket
 }
 
 async function coreToken(core: Core, account: Account): Promise<string> {

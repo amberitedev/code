@@ -37,7 +37,8 @@ use install::InstallRecord;
 use paths::Paths;
 
 /// Every request the Core makes, to the backend and to Modrinth, names it with this.
-const USER_AGENT: &str = concat!("copal/", env!("CARGO_PKG_VERSION"));
+pub(crate) const USER_AGENT: &str =
+    concat!("copal/", env!("CARGO_PKG_VERSION"));
 
 const CRASH_REPORTS_DSN: &str = "https://960d83957aef3243d9406cbeb3542214@o4511631054733312.ingest.de.sentry.io/4512543945326672";
 

@@ -1,17 +1,23 @@
-import type {
-	InstanceVersion,
-	NewInstanceVersion,
-	VersionFault,
-	VersionManifest,
-} from '@amberite/contracts/schema/backend'
+import { D1Client } from '@effect/sql-d1/D1Client'
+import { Statement } from 'effect/sql'
+import {
+	Conflict,
+	type FaultKind,
+	type InstanceVersion,
+	InvalidInput,
+	LimitReached,
+	NoStorage,
+	NotFound,
+	PushInFlight,
+	type VersionManifest,
+} from '@amberite/contracts/backend'
 import { ALLOWANCE_BYTES, MAX_SHARE_BYTES } from '@amberite/contracts/schema/protocol'
 import { Effect } from 'effect'
 
-import { invalid, refuse } from '../common/failure'
 import { notifyUsers } from '../common/notifications'
-import { Bindings, Db } from '../common/services'
+import { all, Bindings, first, run } from '../common/services'
 import type { Handlers } from '../served'
-import { type InstanceRow, PLAYERS, now, owner, quarantined, readable, sharer } from './access'
+import { type InstanceRow, PLAYERS, now, owned, quarantined, readable, sharer } from './access'
 import { notifyReadyInvites } from './invites'
 import { checkNewVersion } from './parse'
 import {
@@ -44,12 +50,11 @@ export type VersionRow = {
 	created: string
 }
 
-const versionNotFound = () => refuse('version_not_found', 'Shared version was not found')
+const versionNotFound = (message = 'Shared version was not found') => new NotFound({ message })
 const pushInFlight = () =>
-	refuse(
-		'push_in_flight',
-		'Another push of this instance is still uploading. Try again when it finishes.',
-	)
+	new PushInFlight({
+		message: 'Another push of this instance is still uploading. Try again when it finishes.',
+	})
 
 /** The manifest of a version, as stored in R2. */
 export const readManifest = (item: Pick<VersionRow, 'instance_id' | 'version'>) =>
@@ -87,16 +92,12 @@ export const versionResponse = (item: InstanceRow, version: VersionRow, userId: 
 				? yield* versionUpload(item.home, version.version_hash, version.bytes)
 				: undefined
 		const reports = ownerRead
-			? yield* Effect.flatMap(Db, (db) =>
-					db.first<{ content: number }>(
-						"SELECT COUNT(*) AS content FROM shared_instance_reports WHERE instance_id = ? AND version = ? AND kind = 'content'",
-						item.id,
-						version.version,
-					),
-				)
+			? yield* first<{
+					content: number
+				}>`SELECT COUNT(*) AS content FROM shared_instance_reports WHERE instance_id = ${item.id} AND version = ${version.version} AND kind = 'content'`
 			: null
 		return {
-			...manifest,
+			manifest,
 			version: version.version,
 			ready: version.ready === 1,
 			...(download ? { download } : {}),
@@ -108,12 +109,9 @@ export const versionResponse = (item: InstanceRow, version: VersionRow, userId: 
 /** The newest complete version, or the one being uploaded when none is complete yet. */
 const latestVersion = (id: string) =>
 	Effect.gen(function* () {
-		const db = yield* Db
-		const result = yield* db.first<VersionRow>(
-			'SELECT * FROM shared_instance_versions WHERE instance_id = ? ORDER BY ready DESC, version DESC LIMIT 1',
-			id,
-		)
-		if (!result) return yield* refuse('version_not_found', 'Shared instance has no version')
+		const result =
+			yield* first<VersionRow>`SELECT * FROM shared_instance_versions WHERE instance_id = ${id} ORDER BY ready DESC, version DESC LIMIT 1`
+		if (!result) return yield* versionNotFound('Shared instance has no version')
 		return result
 	})
 
@@ -125,15 +123,12 @@ const latestVersion = (id: string) =>
 const pruneVersions = (id: string) =>
 	Effect.gen(function* () {
 		const env = yield* Bindings
-		const db = yield* Db
-		const results = yield* db.all<{ version: number }>(
-			`DELETE FROM shared_instance_versions WHERE instance_id = ?1 AND (
-				version < (SELECT MIN(version) FROM (SELECT version FROM shared_instance_versions WHERE instance_id = ?1 AND ready = 1 ORDER BY version DESC LIMIT ?2))
-				OR (ready = 0 AND version < (SELECT MAX(version) FROM shared_instance_versions WHERE instance_id = ?1 AND ready = 1)))
-			RETURNING version`,
-			id,
-			KEPT_VERSIONS,
-		)
+		const results = yield* all<{
+			version: number
+		}>`DELETE FROM shared_instance_versions WHERE instance_id = ${id} AND (
+				version < (SELECT MIN(version) FROM (SELECT version FROM shared_instance_versions WHERE instance_id = ${id} AND ready = 1 ORDER BY version DESC LIMIT ${KEPT_VERSIONS}))
+				OR (ready = 0 AND version < (SELECT MAX(version) FROM shared_instance_versions WHERE instance_id = ${id} AND ready = 1)))
+			RETURNING version`
 		if (results.length)
 			yield* Effect.promise(() =>
 				env.FILES.delete(results.map((row) => manifestKey(id, row.version))),
@@ -147,22 +142,17 @@ const pruneVersions = (id: string) =>
  */
 export const versionReady = (id: string, version: number) =>
 	Effect.gen(function* () {
-		const db = yield* Db
-		const result = yield* db.run(
-			'UPDATE shared_instance_versions SET ready = 1 WHERE instance_id = ? AND version = ? AND ready = 0',
-			id,
-			version,
-		)
-		if (!result.changes) return
+		const updated =
+			yield* first`UPDATE shared_instance_versions SET ready = 1 WHERE instance_id = ${id} AND version = ${version} AND ready = 0 RETURNING 1`
+		if (!updated) return
 		yield* notifyReadyInvites(id)
-		const results = yield* db.all<{ user_id: string }>(
-			`SELECT user_id FROM shared_instance_users WHERE instance_id = ?1 AND joined_at IS NOT NULL UNION SELECT owner_id FROM shared_instances WHERE id = ?1 UNION SELECT p.user_id FROM ${PLAYERS} WHERE s.instance_id = ?1 AND p.joined_at IS NOT NULL`,
-			id,
-		)
+		const results = yield* all<{
+			user_id: string
+		}>`SELECT user_id FROM shared_instance_users WHERE instance_id = ${id} AND joined_at IS NOT NULL UNION SELECT owner_id FROM shared_instances WHERE id = ${id} UNION SELECT p.user_id FROM ${Statement.literal(PLAYERS)} WHERE s.instance_id = ${id} AND p.joined_at IS NOT NULL`
 		yield* notifyUsers(
 			results.map((row) => row.user_id),
 			id,
-			'shared_instance_versions',
+			'versions',
 		)
 		yield* pruneVersions(id)
 	})
@@ -171,48 +161,44 @@ export const versionReady = (id: string, version: number) =>
  * The owner's App pushed: it sends the manifest with every file already encrypted and named, and
  * gets back the home Core and a store ticket to upload to. The version is ready once that Core
  * confirms. A push with the same files as an unconfirmed version resumes it; one with other files
- * waits until that version is confirmed or an hour old. `server_core` names the owner's Core
+ * waits until that version is confirmed or an hour old. `serverCore` names the owner's Core
  * running a server of this instance, where the share is then homed (see `place`). A Core pushing
  * its own server's share passes itself as `core`, which is that server's Core.
  */
 export const createVersion = (
 	item: InstanceRow,
 	userId: string,
-	{ server_core, ...body }: NewInstanceVersion,
+	pushed: VersionManifest,
+	pushedServerCore: string | undefined,
 	core: string | null = null,
 ) =>
 	Effect.gen(function* () {
 		const env = yield* Bindings
-		const db = yield* Db
-		const external = body.external_files
+		const external = pushed.externalFiles
 		const manifest: VersionManifest = {
-			...body,
-			version_hash: yield* versionHash(external.map((file) => file.object)),
+			...pushed,
+			versionHash: yield* versionHash(external.map((file) => file.object)),
 		}
-		if (external.length && body.version_hash !== manifest.version_hash)
-			return yield* invalid('version_hash does not match the files')
+		if (external.length && pushed.versionHash !== manifest.versionHash)
+			return yield* new InvalidInput({ message: 'versionHash does not match the files' })
 		const bytes = versionBytes(external)
 		if (bytes > MAX_SHARE_BYTES)
-			return yield* refuse('share_too_large', 'A shared instance can hold at most 1 GB of files')
-		const serverCore = core ?? server_core ?? null
+			return yield* new LimitReached({
+				message: 'A shared instance can hold at most 1 GB of files',
+			})
+		const serverCore = core ?? pushedServerCore ?? null
 		const putManifest = (version: number) =>
 			Effect.promise(() => env.FILES.put(manifestKey(item.id, version), JSON.stringify(manifest)))
 		const removeRow = (version: number) =>
-			db.run(
-				'DELETE FROM shared_instance_versions WHERE instance_id = ? AND version = ?',
-				item.id,
-				version,
-			)
+			run`DELETE FROM shared_instance_versions WHERE instance_id = ${item.id} AND version = ${version}`
 
 		// One push at a time: an unconfirmed version younger than its store ticket is still being
 		// uploaded, unless this push is the same version again, which resumes it.
-		const pending = yield* db.first<VersionRow>(
-			'SELECT * FROM shared_instance_versions WHERE instance_id = ? AND ready = 0 ORDER BY version DESC LIMIT 1',
-			item.id,
-		)
+		const pending =
+			yield* first<VersionRow>`SELECT * FROM shared_instance_versions WHERE instance_id = ${item.id} AND ready = 0 ORDER BY version DESC LIMIT 1`
 		if (pending) {
 			const fresh = Date.parse(pending.created) > Date.now() - UNCONFIRMED_TTL_MS
-			if (fresh && pending.version_hash === manifest.version_hash) {
+			if (fresh && pending.version_hash === manifest.versionHash) {
 				yield* putManifest(pending.version)
 				return yield* versionResponse(item, pending, userId)
 			}
@@ -225,35 +211,28 @@ export const createVersion = (
 		let share = item
 		let added = bytes
 		if (bytes) {
-			const members = yield* db.first(
-				`SELECT 1 FROM shared_instance_users WHERE instance_id = ?1 AND join_type != 'owner' UNION ALL SELECT 1 FROM ${PLAYERS} WHERE s.instance_id = ?1 LIMIT 1`,
-				item.id,
-			)
+			const members =
+				yield* first`SELECT 1 FROM shared_instance_users WHERE instance_id = ${item.id} AND join_type != 'owner' UNION ALL SELECT 1 FROM ${Statement.literal(PLAYERS)} WHERE s.instance_id = ${item.id} LIMIT 1`
 			const placement = yield* place(
 				userId,
 				{ home: item.home, replica: item.replica },
 				{ serverCore, members: members !== null },
 			)
 			if (!placement.home)
-				return yield* refuse(
-					'no_storage',
-					'No storage is available for shared files right now. Try again later.',
-				)
-			const ready = yield* db.all<Pick<VersionRow, 'version' | 'bytes' | 'added'>>(
-				'SELECT version, bytes, added FROM shared_instance_versions WHERE instance_id = ? AND ready = 1 ORDER BY version',
-				item.id,
-			)
+				return yield* new NoStorage({
+					message: 'No storage is available for shared files right now. Try again later.',
+				})
+			const ready = yield* all<
+				Pick<VersionRow, 'version' | 'bytes' | 'added'>
+			>`SELECT version, bytes, added FROM shared_instance_versions WHERE instance_id = ${item.id} AND ready = 1 ORDER BY version`
 			const previous = ready.at(-1)
 			if (previous)
 				added = addedBytes(
-					new Map(external.map((file) => [file.object, file.object_size])),
+					new Map(external.map((file) => [file.object, file.objectSize])),
 					yield* versionObjects(item.id, previous.version),
 				)
 			const [shares, own] = yield* Effect.all(
-				[
-					ownerShares(userId),
-					db.all<{ id: string }>('SELECT id FROM cores WHERE owner_id = ?', userId),
-				],
+				[ownerShares(userId), all<{ id: string }>`SELECT id FROM cores WHERE owner_id = ${userId}`],
 				{ concurrency: 'unbounded' },
 			)
 			const counted = [placement.home, placement.replica].some(
@@ -265,18 +244,12 @@ export const createVersion = (
 					.filter((other) => other.id !== item.id)
 					.reduce((sum, other) => sum + other.used, 0)
 				if (others + shareUsage(after.slice(-KEPT_VERSIONS)) > ALLOWANCE_BYTES)
-					return yield* refuse(
-						'storage_quota',
-						`This push needs more than your ${ALLOWANCE_BYTES / 1024 ** 3} GB of shared storage. Delete old versions to free space.`,
-					)
+					return yield* new LimitReached({
+						message: `This push needs more than your ${ALLOWANCE_BYTES / 1024 ** 3} GB of shared storage. Delete old versions to free space.`,
+					})
 			}
 			if (placement.home !== item.home || placement.replica !== item.replica) {
-				yield* db.run(
-					'UPDATE shared_instances SET home = ?, replica = ? WHERE id = ?',
-					placement.home,
-					placement.replica,
-					item.id,
-				)
+				yield* run`UPDATE shared_instances SET home = ${placement.home}, replica = ${placement.replica} WHERE id = ${item.id}`
 				share = { ...item, ...placement }
 			}
 		}
@@ -285,25 +258,14 @@ export const createVersion = (
 		// the insert refuses while another version is still uploading, so two pushes cannot both get
 		// a store ticket. The row starts unready, so nobody reads it before its manifest is in R2; a
 		// failed write takes the row back.
-		const version = yield* db.first<VersionRow>(
-			'INSERT INTO shared_instance_versions (instance_id,version,version_hash,bytes,added,ready,created) SELECT ?1,COALESCE(m,0)+1,?2,?3,?6,0,?4 FROM (SELECT MAX(version) AS m FROM shared_instance_versions WHERE instance_id = ?1) WHERE NOT EXISTS (SELECT 1 FROM shared_instance_versions WHERE instance_id = ?1 AND ready = 0 AND created > ?5) RETURNING *',
-			item.id,
-			manifest.version_hash,
-			bytes,
-			now(),
-			new Date(Date.now() - UNCONFIRMED_TTL_MS).toISOString(),
-			added,
-		)
+		const version =
+			yield* first<VersionRow>`INSERT INTO shared_instance_versions (instance_id,version,version_hash,bytes,added,ready,created) SELECT ${item.id},COALESCE(m,0)+1,${manifest.versionHash},${bytes},${added},0,${now()} FROM (SELECT MAX(version) AS m FROM shared_instance_versions WHERE instance_id = ${item.id}) WHERE NOT EXISTS (SELECT 1 FROM shared_instance_versions WHERE instance_id = ${item.id} AND ready = 0 AND created > ${new Date(Date.now() - UNCONFIRMED_TTL_MS).toISOString()}) RETURNING *`
 		if (!version) return yield* pushInFlight()
 		yield* putManifest(version.version).pipe(Effect.onError(() => removeRow(version.version)))
 		// Ready at once with no files, or when the home already holds these exact objects.
 		const held =
 			bytes && home
-				? yield* db.first(
-						'SELECT 1 FROM core_holdings WHERE core_id = ? AND version_hash = ?',
-						home,
-						manifest.version_hash,
-					)
+				? yield* first`SELECT 1 FROM core_holdings WHERE core_id = ${home} AND version_hash = ${manifest.versionHash}`
 				: null
 		if (!bytes || held) {
 			yield* versionReady(item.id, version.version)
@@ -321,19 +283,9 @@ const reportVersion = (
 	item: InstanceRow,
 	version: VersionRow,
 	userId: string,
-	fault: VersionFault,
+	fault: { coreId: string; kind: FaultKind },
 ) =>
-	Effect.flatMap(Db, (db) =>
-		db.run(
-			'INSERT OR REPLACE INTO shared_instance_reports (instance_id,version,user_id,core_id,kind,created) VALUES (?,?,?,?,?,?)',
-			item.id,
-			version.version,
-			userId,
-			fault.core_id,
-			fault.kind,
-			now(),
-		),
-	)
+	run`INSERT OR REPLACE INTO shared_instance_reports (instance_id,version,user_id,core_id,kind,created) VALUES (${item.id},${version.version},${userId},${fault.coreId},${fault.kind},${now()})`
 
 /**
  * The owner deletes an older version to free space. The current version, which members install,
@@ -343,55 +295,41 @@ const reportVersion = (
 const deleteVersion = (item: InstanceRow, version: VersionRow) =>
 	Effect.gen(function* () {
 		const env = yield* Bindings
-		const db = yield* Db
+		const sql = yield* D1Client
 		const current = yield* latestVersion(item.id)
 		if (!version.ready || current.version === version.version)
-			return yield* refuse(
-				'current_version',
-				version.ready
+			return yield* new Conflict({
+				message: version.ready
 					? 'The current version cannot be deleted.'
 					: 'This version is still uploading.',
-			)
+			})
 		const neighbour = (direction: '<' | '>') =>
-			db.first<{ version: number }>(
-				`SELECT version FROM shared_instance_versions WHERE instance_id = ? AND ready = 1 AND version ${direction} ? ORDER BY version ${direction === '<' ? 'DESC' : 'ASC'} LIMIT 1`,
-				item.id,
-				version.version,
-			)
+			first<{
+				version: number
+			}>`SELECT version FROM shared_instance_versions WHERE instance_id = ${item.id} AND ready = 1 AND version ${Statement.literal(direction)} ${version.version} ORDER BY version ${Statement.literal(direction === '<' ? 'DESC' : 'ASC')} LIMIT 1`
 		const [previous, next] = yield* Effect.all([neighbour('<'), neighbour('>')], {
 			concurrency: 'unbounded',
 		})
-		const remove = db.prepare(
-			'DELETE FROM shared_instance_versions WHERE instance_id = ? AND version = ?',
-			item.id,
-			version.version,
-		)
+		const remove = sql`DELETE FROM shared_instance_versions WHERE instance_id = ${item.id} AND version = ${version.version}`
 		if (previous && next) {
 			const [after, before] = yield* Effect.all(
 				[versionObjects(item.id, next.version), versionObjects(item.id, previous.version)],
 				{ concurrency: 'unbounded' },
 			)
-			yield* db.batch([
-				remove,
-				db.prepare(
-					'UPDATE shared_instance_versions SET added = ? WHERE instance_id = ? AND version = ?',
-					addedBytes(after, before),
-					item.id,
-					next.version,
-				),
-			])
-		} else yield* db.batch([remove])
+			yield* Effect.orDie(
+				sql.batch([
+					remove,
+					sql`UPDATE shared_instance_versions SET added = ${addedBytes(after, before)} WHERE instance_id = ${item.id} AND version = ${next.version}`,
+				]),
+			)
+		} else yield* Effect.orDie(sql.batch([remove]))
 		yield* Effect.promise(() => env.FILES.delete(manifestKey(item.id, version.version)))
 	})
 
 const versionRow = (id: string, version: number) =>
 	Effect.gen(function* () {
-		const db = yield* Db
-		const row = yield* db.first<VersionRow>(
-			'SELECT * FROM shared_instance_versions WHERE instance_id = ? AND version = ?',
-			id,
-			version,
-		)
+		const row =
+			yield* first<VersionRow>`SELECT * FROM shared_instance_versions WHERE instance_id = ${id} AND version = ${version}`
 		if (!row) return yield* versionNotFound()
 		return row
 	})
@@ -423,21 +361,18 @@ export const versionHandlers = {
 			const item = yield* readable(id, user.id)
 			return yield* versionResponse(item, yield* memberVersion(item, user.id, version), user.id)
 		}),
-	CreateVersion: ({ id, ...push }) =>
+	CreateVersion: ({ id, manifest, serverCore }) =>
 		Effect.gen(function* () {
 			const user = yield* sharer
-			const item = yield* readable(id, user.id)
+			const item = yield* owned(id, user.id)
 			if (item.quarantine) return yield* quarantined()
-			yield* owner(item, user.id)
-			return yield* createVersion(item, user.id, yield* checkNewVersion(push))
+			return yield* createVersion(item, user.id, yield* checkNewVersion(manifest), serverCore)
 		}),
 	DeleteVersion: ({ id, version }) =>
 		Effect.gen(function* () {
 			const user = yield* sharer
-			const item = yield* readable(id, user.id)
-			const row = yield* memberVersion(item, user.id, version)
-			yield* owner(item, user.id)
-			yield* deleteVersion(item, row)
+			const item = yield* owned(id, user.id)
+			yield* deleteVersion(item, yield* memberVersion(item, user.id, version))
 		}),
 	ReportVersion: ({ id, version, ...fault }) =>
 		Effect.gen(function* () {

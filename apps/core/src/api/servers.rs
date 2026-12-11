@@ -617,12 +617,10 @@ async fn remove_server(
     // Its players, if it had any, lose what it shared with them.
     crate::access::sync::owe(
         &mut tx,
-        &crate::access::owed::OwedCall::ForgetPlayers(
-            contracts::backend::cores::ForgottenServer {
-                server_id: id.into(),
-                share_id: None,
-            },
-        ),
+        &crate::access::owed::OwedCall::ForgetPlayers {
+            server_id: id.into(),
+            share_id: None,
+        },
     )
     .await
     .map_err(internal)?;

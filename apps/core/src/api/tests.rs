@@ -1048,32 +1048,26 @@ async fn removing_the_core_from_its_account_ends_every_session() {
 
 #[tokio::test]
 async fn the_cli_leaves_the_account_before_it_unpairs() {
-    use std::sync::atomic::{AtomicU16, Ordering};
+    rsfx::import!({
+        BackendError, BackendRpcs, CoreRemoved, Unavailable
+    } from "@amberite/contracts/backend");
+    use backend_rpcs::LeaveAccount;
+    use sharing_client::backend::fake::FakeBackend;
+    rsfx::rpc::rpc_group!(struct Leave { LeaveAccount });
 
-    // The backend's answer to `DELETE /core`.
-    let answer = Arc::new(AtomicU16::new(503));
-    let app = Router::new()
-        .route(
-            "/core",
-            axum::routing::delete(
-                |axum::extract::State(answer): axum::extract::State<
-                    Arc<AtomicU16>,
-                >| async move {
-                    let status =
-                        StatusCode::from_u16(answer.load(Ordering::SeqCst))
-                            .unwrap();
-                    let body = json!({
-                        "error": if status == StatusCode::GONE { "core_removed" } else { "internal_error" },
-                        "description": "",
-                    });
-                    (status, axum::Json(body))
-                },
-            ),
-        )
-        .with_state(Arc::clone(&answer));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    // The backend is down for the first `LeaveAccount`, then has already removed the Core.
+    let fake = FakeBackend::default();
+    fake.fail::<LeaveAccount>(BackendError::Unavailable(Unavailable {
+        message: "down".into(),
+    }))
+    .fail::<LeaveAccount>(BackendError::CoreRemoved(CoreRemoved {
+        message: "removed".into(),
+    }));
+    let server = rsfx::rpc::RpcServer::builder::<Leave>()
+        .handle(fake.handler::<LeaveAccount>())
+        .build()
+        .unwrap();
+    let url = FakeBackend::serve(server).await;
 
     let core = core_with_backend(Some(&url)).await;
     sqlx::query("UPDATE core SET backend_key = 'amc_key'")
@@ -1113,7 +1107,6 @@ async fn the_cli_leaves_the_account_before_it_unpairs() {
     );
 
     // Already gone from the backend: unpair here too.
-    answer.store(410, Ordering::SeqCst);
     assert_eq!(pairing(Method::DELETE).await.0, StatusCode::NO_CONTENT);
     let (_, status) = pairing(Method::GET).await;
     assert_eq!(
@@ -1329,7 +1322,7 @@ async fn deleting_a_shared_server_owes_its_shares_deletion_and_forgets_its_histo
     let entry = json!({
         "version": 1,
         "created": 0,
-        "content": { "modrinth_ids": [], "modpack_id": null, "removed_files": [], "game_version": "1.21.1", "loader": "vanilla", "loader_version": "" },
+        "content": { "modrinthIds": [], "modpackId": null, "removedFiles": [], "gameVersion": "1.21.1", "loader": "vanilla", "loaderVersion": "" },
         "files": [],
         "diffs": [],
     });
@@ -1999,61 +1992,51 @@ async fn a_lagged_subscriber_gets_resync_and_the_servers_state_again() {
 }
 
 /// A backend whose Core's owner reads share `share` alone: its latest version is `version`, read
-/// with the Core's key on the Core's own route.
+/// with the Core's key through the Core's own RPC.
 async fn share_versions(version: Arc<std::sync::atomic::AtomicI32>) -> String {
-    use axum::{
-        extract::{Path, State},
-        http::HeaderMap,
-        routing::get,
-    };
-    use contracts::backend::sharing::{
-        InstanceVersion, VersionContent, VersionManifest,
-    };
+    rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
+    use backend_rpcs::GetLatestShareVersion;
+    rsfx::rpc::rpc_group!(struct LatestShareVersion { GetLatestShareVersion });
 
-    let app = Router::new()
-        .route(
-            "/core/shares/{id}/versions",
-            get(
-                |State(version): State<Arc<std::sync::atomic::AtomicI32>>,
-                 Path(id): Path<String>,
-                 headers: HeaderMap| async move {
-                    if headers
-                        .get("authorization")
-                        .is_none_or(|bearer| bearer != "Bearer amc_key")
-                    {
-                        return Err(StatusCode::UNAUTHORIZED);
-                    }
-                    if id != "share" {
-                        return Err(StatusCode::FORBIDDEN);
-                    }
-                    Ok(axum::Json(InstanceVersion {
-                        manifest: VersionManifest {
-                            content: VersionContent {
-                                modrinth_ids: Vec::new(),
-                                modpack_id: None,
-                                removed_files: Vec::new(),
-                                game_version: "1.21.1".into(),
-                                loader: "fabric".into(),
-                                loader_version: "0.16.0".into(),
-                            },
-                            version_hash: contracts::Hash([0; 32]),
-                            external_files: Vec::new(),
+    let latest = move |request: GetLatestShareVersion,
+                       context: rsfx::rpc::RpcContext| {
+        let refused = |tag: &str| {
+            serde_json::from_value(json!({ "_tag": tag, "message": "no" }))
+                .unwrap()
+        };
+        std::future::ready(
+            if context.headers().get("authorization") != Some("Bearer amc_key")
+            {
+                Err(refused("InvalidCredentials"))
+            } else if request.id != "share" {
+                Err(refused("Forbidden"))
+            } else {
+                let version = version.load(std::sync::atomic::Ordering::SeqCst);
+                Ok(serde_json::from_value(json!({
+                    "manifest": {
+                        "content": {
+                            "modrinthIds": [],
+                            "modpackId": null,
+                            "removedFiles": [],
+                            "gameVersion": "1.21.1",
+                            "loader": "fabric",
+                            "loaderVersion": "0.16.0",
                         },
-                        version: version
-                            .load(std::sync::atomic::Ordering::SeqCst),
-                        ready: true,
-                        download: None,
-                        upload: None,
-                        reports: None,
-                    }))
-                },
-            ),
+                        "versionHash": "0".repeat(64),
+                        "externalFiles": [],
+                    },
+                    "version": version,
+                    "ready": true,
+                }))
+                .unwrap())
+            },
         )
-        .with_state(version);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    };
+    let server = rsfx::rpc::RpcServer::builder::<LatestShareVersion>()
+        .handle(latest)
+        .build()
+        .unwrap();
+    sharing_client::backend::fake::FakeBackend::serve(server).await
 }
 
 /// The App's body.

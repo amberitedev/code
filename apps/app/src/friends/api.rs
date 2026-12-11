@@ -1,8 +1,7 @@
 use crate::friends::state::FriendsSocket;
 use crate::presence::Presence;
 use crate::state::Desktop;
-use ariadne::users::UserStatus;
-use contracts::backend::social::UserFriend;
+use contracts::rest::{UserFriend, UserStatus};
 
 #[tracing::instrument(skip(state))]
 pub async fn friends(state: &Desktop) -> engine::Result<Vec<UserFriend>> {
@@ -17,7 +16,14 @@ pub async fn friend_statuses(
 ) -> engine::Result<Vec<UserStatus>> {
     let statuses = presence.friends_socket.friend_statuses();
 
-    Ok(statuses)
+    Ok(statuses
+        .into_iter()
+        .map(|status| UserStatus {
+            user_id: status.user_id,
+            profile_name: status.profile_name,
+            last_update: status.last_update,
+        })
+        .collect())
 }
 
 #[tracing::instrument(skip(state))]

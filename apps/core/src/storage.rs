@@ -1,6 +1,6 @@
 //! Core's side of the store ([`sharing_storage`]): keep `copal store` running, restarting it when
 //! it dies, forward `/store/...` to it, keep it to the owner's settings over its local API, and
-//! report what it holds to the backend (`POST /core/storage`, sent by `access::sync`).
+//! report what it holds to the backend (`ReportStorage`, sent by `access::sync`).
 //!
 //! The store always runs. The owner's setting only says whether this Core offers storage to
 //! other people's shares; off, the Core runs privately and the backend places only its owner's
@@ -25,7 +25,6 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
-use contracts::backend::cores::{PullOrder, StorageAnswer, StorageReport};
 use contracts::client::{Remote, call};
 use contracts::store::{PullVersion, VersionHash};
 use contracts::{ApiError, Empty, ErrorCode, Hash};
@@ -41,6 +40,10 @@ use tokio::{
     sync::{Notify, watch},
 };
 use tracing::{info, warn};
+
+rsfx::import!({
+    PullOrder, StorageAnswer, StorageReport
+} from "@amberite/contracts/backend");
 
 use crate::{
     access::{owed::OwedCall, sync},
@@ -415,7 +418,7 @@ impl Storage {
         }
     }
 
-    /// What `POST /core/storage` sends now: what the store holds, whether or not this Core offers
+    /// What `ReportStorage` sends now: what the store holds, whether or not this Core offers
     /// storage to others. `None` while the store does not answer: its next start owes a report
     /// again.
     pub async fn report(&self) -> Option<StorageReport> {

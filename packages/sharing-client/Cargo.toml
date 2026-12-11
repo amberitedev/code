@@ -23,6 +23,8 @@ path-util = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true, features = ["json", "rustls-no-provider", "stream"] }
 ring = "0.17.14"
+# The backend's RPC client (`backend`). `tls` needs `websocket` to compile.
+rsfx = { workspace = true, features = ["http", "tls", "websocket"] }
 # The ring backend avoids aws-lc-sys's CMake build on Windows.
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 serde = { workspace = true, features = ["derive", "rc"] }
@@ -40,6 +42,7 @@ tracing = { workspace = true }
 ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
+sharing-client = { path = ".", features = ["testing"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt", "time"] }
 
@@ -51,8 +54,8 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Stora
 
 [features]
 export-ts = ["dep:ts-rs"]
-# `keys::test_support`, for the store's and Core's tests.
-testing = []
+# `keys::test_support` and `backend::fake`, for the store's and Core's tests.
+testing = ["tokio/rt"]
 
 [lints]
 workspace = true

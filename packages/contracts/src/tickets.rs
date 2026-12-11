@@ -1,5 +1,5 @@
 //! Tickets: short Ed25519-signed JWTs (`alg: EdDSA`, `kid` naming the key) that the backend issues
-//! and a Core or its store checks with the keys [`crate::backend::cores::Keys`] serves. Every
+//! and a Core or its store checks with the keys `/core/keys.json` serves. Every
 //! ticket names its `kind`, and each kind is taken on its own routes only. Signing stores nothing.
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};

@@ -1,8 +1,11 @@
-//! A share version (`contracts::backend::sharing::InstanceVersion`) as the App and Core read it.
+//! A share version (the backend's `InstanceVersion`) as the App and Core read it.
 
 mod removed_file;
 
-use contracts::backend::sharing::{ExternalFile, InstanceVersion};
+use rsfx::import;
+use serde::de::DeserializeOwned;
+
+import!({ ExternalFile, InstanceVersion, VersionContent } from "@amberite/contracts/backend");
 pub use removed_file::{InvalidRemovedFile, RemovedFileRules, removed_path};
 
 /// The manifest's config files: single files the owner picked, by their path.
@@ -35,4 +38,18 @@ pub fn check_removed_files(
         return Err(InvalidRemovedFile);
     }
     removed.iter().try_for_each(RemovedFileRules::validate)
+}
+
+/// The version's loader by its name, such as `fabric`. The contract spells the loader as an inline
+/// union of names, which `import!` cannot name, so it is read and written through its name.
+pub fn loader_name(content: &VersionContent) -> String {
+    serde_json::to_value(&content.loader)
+        .ok()
+        .and_then(|name| name.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// [`VersionContent::loader`] for the loader `name`, or `None` for one a share cannot run on.
+pub fn loader<L: DeserializeOwned>(name: &str) -> Option<L> {
+    serde_json::from_value(name.into()).ok()
 }

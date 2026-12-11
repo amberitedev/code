@@ -1,5 +1,5 @@
-//! The protocol between the App, Cores, their stores and the backend. A shape is written once here
-//! and generated to TypeScript in `ts/protocol.ts`, `ts/backend.ts` and `ts/core.ts`, which
+//! The protocol between the App, Cores and their stores. A shape is written once here and generated
+//! to TypeScript in `ts/protocol.ts` and `ts/core.ts`, which
 //! `cargo test -p contracts` keeps fresh. Regenerate them with `WRITE_TS=1 node scripts/dev-runner.ts test contracts`.
 
 use std::marker::PhantomData;
@@ -7,7 +7,6 @@ use std::marker::PhantomData;
 use bytes::Bytes;
 use serde::{Serialize, de::DeserializeOwned};
 
-pub mod backend;
 #[cfg(feature = "client")]
 pub mod client;
 mod content_store;
@@ -16,6 +15,7 @@ pub mod error;
 mod hash;
 mod instance;
 pub mod limits;
+pub mod rest;
 pub mod rules;
 #[cfg(feature = "server")]
 pub mod server;

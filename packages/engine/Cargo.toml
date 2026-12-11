@@ -66,6 +66,7 @@ reqwest = { workspace = true, features = [
   "stream",
   "system-proxy",
 ] }
+rsfx = { workspace = true }
 rustls = { workspace = true, features = ["logging", "ring", "std", "tls12"] }
 same-file = { workspace = true }
 sentry = { workspace = true, features = [

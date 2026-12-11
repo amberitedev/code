@@ -11,10 +11,6 @@ use crate::state::{
     ContentSourceKind, EditInstance, Engine, IconConfig, ModLoader,
     ProjectType, SharedInstanceRole,
 };
-use crate::util::fetch::{
-    INSECURE_NO_TIMEOUT_REQWEST_CLIENT, INSECURE_REQWEST_CLIENT,
-    NO_TIMEOUT_REQWEST_CLIENT, REQWEST_CLIENT,
-};
 use anyhow::{Context, bail};
 use chrono::{DateTime, Utc};
 use modrinth_content_management::{
@@ -25,7 +21,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::collections::{HashMap, HashSet};
 
-use contracts::backend::sharing::RemovedFile;
+rsfx::import!({
+    BackendRpcs, ExternalFile, InstanceUser, InstanceVersion, Invite, InviteManager, JoinType,
+    RemovedFile, SharedInstance, VersionContent, VersionManifest
+} from "@amberite/contracts/backend");
 pub(crate) use contracts::rules::SHAREABLE_CONFIG_EXTENSIONS as CONFIG_FILE_EXTENSIONS;
 pub(crate) use sharing_client::rules::CONFIG_FILE_TYPE;
 use sharing_client::rules::ShareScope;

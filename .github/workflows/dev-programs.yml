@@ -16,7 +16,6 @@ on:
       - apps/app/**
       - apps/core/**
       - apps/app-frontend/package.json
-      - packages/ariadne/**
       - packages/async-minecraft-ping/**
       - packages/contracts/**
       - packages/engine/**

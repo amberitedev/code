@@ -1,12 +1,30 @@
-import { ApiFailure } from '@amberite/contracts/schema/protocol'
-import { Context, Effect, Layer } from 'effect'
-import { Headers } from 'effect/http'
-import { RpcMiddleware } from 'effect/rpc'
+import { D1Client } from '@effect/sql-d1/D1Client'
+import {
+	AccountAuth,
+	AccountLocked,
+	type AuthSession,
+	CoreAuth,
+	CoreRemoved,
+	CurrentAccount,
+	CurrentCore,
+	DevAuth,
+	InvalidCredentials,
+	NotFound,
+	type User,
+	type UserLock,
+	type UserSession,
+} from '@amberite/contracts/backend'
+import { Effect, Layer } from 'effect'
+import type { Headers } from 'effect/http'
 
 import { digest, randomId } from './crypto'
-import { invalidCredentials, notFound, refuse } from './failure'
-import { Bindings, CallerIp, Db } from './services'
-import type { UserRow } from './types'
+import { Bindings, CallerIp, first, Origin, run } from './services'
+import type { Env, UserRow } from './types'
+
+declare module '@amberite/contracts/backend' {
+	interface SignedInAccount extends Account {}
+	interface SignedInCore extends CoreRow {}
+}
 
 export interface SessionRow {
 	id: string
@@ -24,8 +42,11 @@ export interface SessionRow {
 export const tokenOf = (headers: Headers.Headers) =>
 	(headers.authorization ?? '').replace(/^Bearer /i, '')
 
+export const invalidCredentials = () =>
+	new InvalidCredentials({ message: 'Invalid Authentication Credentials' })
+
 const accountLocked = () =>
-	refuse('account_locked', 'Your account is locked and cannot perform this action')
+	new AccountLocked({ message: 'Your account is locked and cannot perform this action' })
 
 /** The signed-in account: its user, its session, and whether sharing is closed to it. */
 export interface Account extends UserRow {
@@ -36,8 +57,6 @@ export interface Account extends UserRow {
 	blacklisted: number
 }
 
-export class CurrentUser extends Context.Service<CurrentUser, Account>()('CurrentUser') {}
-
 /**
  * The account a session token belongs to, read with its session and locks in one statement, since
  * every signed-in call pays for it. `refresh` accepts a session past its expiry but not its
@@ -46,22 +65,14 @@ export class CurrentUser extends Context.Service<CurrentUser, Account>()('Curren
 export const accountFor = (token: string, refresh = false) =>
 	Effect.gen(function* () {
 		if (!token.startsWith('mra_')) return yield* invalidCredentials()
-		const db = yield* Db
-		const row = yield* db.first<Account & { locked: number }>(
-			'SELECT u.*, s.id AS session_id, s.created AS session_created, s.expires, s.refresh_expires, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = u.id) AS locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = u.id) AS blacklisted FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?',
-			yield* Effect.promise(() => digest(token)),
-		)
+		const row = yield* first<
+			Account & { locked: number }
+		>`SELECT u.*, s.id AS session_id, s.created AS session_created, s.expires, s.refresh_expires, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = u.id) AS locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = u.id) AS blacklisted FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ${yield* Effect.promise(() => digest(token))}`
 		if (!row || (refresh ? row.refresh_expires : row.expires) <= new Date().toISOString())
 			return yield* invalidCredentials()
 		if (row.locked) return yield* accountLocked()
-		return row as Account
+		return row
 	})
-
-/** Calls made with a session. */
-export class AccountAuth extends RpcMiddleware.Service<
-	AccountAuth,
-	{ provides: CurrentUser; requires: Db }
->()('AccountAuth', { error: ApiFailure }) {}
 
 /** The Core a Core key belongs to, with whether its owner is locked or may not use sharing. */
 export interface CoreRow {
@@ -79,138 +90,110 @@ export interface CoreRow {
 	owner_blacklisted: number
 }
 
-export class CallingCore extends Context.Service<CallingCore, CoreRow>()('CallingCore') {}
-
-/** The Core a key belongs to, or null for a key no Core has. */
-const coreFor = (key: string) =>
-	Effect.gen(function* () {
-		if (!key.startsWith('amc_')) return yield* invalidCredentials()
-		const db = yield* Db
-		return yield* db.first<CoreRow>(
-			'SELECT c.*, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = c.owner_id) AS owner_locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = c.owner_id) AS owner_blacklisted FROM cores c WHERE c.key_hash = ?',
-			yield* Effect.promise(() => digest(key)),
-		)
-	})
-
 /**
  * The listed Core a key belongs to. A key of a Core since removed from its account gets
- * `core_removed`, so the Core un-pairs on that answer and on no other.
+ * `CoreRemoved`, so the Core un-pairs on that answer and on no other.
  */
 export const listedCoreFor = (key: string) =>
-	Effect.flatMap(coreFor(key), (core) =>
-		core
-			? Effect.succeed(core)
-			: refuse('core_removed', 'This Core was removed from its account. Pair it again.'),
-	)
-
-/** Calls a signed-in Core makes with its key. */
-export class CoreAuth extends RpcMiddleware.Service<
-	CoreAuth,
-	{ provides: CallingCore; requires: Db }
->()('CoreAuth', { error: ApiFailure }) {}
-
-/**
- * The dev runner's calls: only on a local dev backend, from this machine, with its secret.
- * Anything else gets `not_found`, as if the call did not exist.
- */
-export const requireLocal = (headers: Headers.Headers) =>
 	Effect.gen(function* () {
-		const env = yield* Bindings
-		// A call's own headers come after the request's, so they can only spoil this match.
-		const hostname = (headers.host ?? '').replace(/:\d+$/, '')
-		if (
-			env.LOCAL_DEV !== 'true' ||
-			!['localhost', '127.0.0.1', '[::1]'].includes(hostname) ||
-			!env.LOCAL_DEV_SECRET ||
-			headers['x-local-dev-secret'] !== env.LOCAL_DEV_SECRET
-		)
-			return yield* notFound()
+		if (!key.startsWith('amc_')) return yield* invalidCredentials()
+		const core =
+			yield* first<CoreRow>`SELECT c.*, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = c.owner_id) AS owner_locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = c.owner_id) AS owner_blacklisted FROM cores c WHERE c.key_hash = ${yield* Effect.promise(() => digest(key))}`
+		if (!core)
+			return yield* new CoreRemoved({
+				message: 'This Core was removed from its account. Pair it again.',
+			})
+		return core
 	})
 
-export class DevAuth extends RpcMiddleware.Service<DevAuth, { requires: Bindings }>()('DevAuth', {
-	error: ApiFailure,
-}) {}
+/**
+ * The dev runner's calls: only on a local dev backend reached on this machine, with its secret.
+ * The hostname is the one the request reached, never a header a call could set.
+ */
+const requireLocal = (env: Env, origin: string, headers: Headers.Headers) =>
+	env.LOCAL_DEV === 'true' &&
+	['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname) &&
+	!!env.LOCAL_DEV_SECRET &&
+	headers['x-local-dev-secret'] === env.LOCAL_DEV_SECRET
+		? Effect.void
+		: Effect.fail(new NotFound({ message: 'Not found' }))
 
-/** The three credentials, checked from the call's headers. */
+/**
+ * The three credentials, checked from each call's headers. A middleware cannot require a service,
+ * so each reads the request's once: the server is built per request.
+ */
 export const authLayer = Layer.mergeAll(
-	Layer.succeed(AccountAuth)((effect, { headers }) =>
-		Effect.flatMap(accountFor(tokenOf(headers)), (account) =>
-			Effect.provideService(effect, CurrentUser, account),
+	Layer.effect(AccountAuth)(
+		Effect.map(
+			D1Client,
+			(sql) =>
+				(effect, { headers }) =>
+					accountFor(tokenOf(headers)).pipe(
+						Effect.provideService(D1Client, sql),
+						Effect.flatMap((account) => Effect.provideService(effect, CurrentAccount, account)),
+					),
 		),
 	),
-	Layer.succeed(CoreAuth)((effect, { headers }) =>
-		Effect.flatMap(listedCoreFor(tokenOf(headers)), (core) =>
-			Effect.provideService(effect, CallingCore, core),
+	Layer.effect(CoreAuth)(
+		Effect.map(
+			D1Client,
+			(sql) =>
+				(effect, { headers }) =>
+					listedCoreFor(tokenOf(headers)).pipe(
+						Effect.provideService(D1Client, sql),
+						Effect.flatMap((core) => Effect.provideService(effect, CurrentCore, core)),
+					),
 		),
 	),
-	Layer.succeed(DevAuth)((effect, { headers }) => Effect.andThen(requireLocal(headers), effect)),
+	Layer.effect(DevAuth)(
+		Effect.gen(function* () {
+			const env = yield* Bindings
+			const origin = yield* Origin
+			return (effect, { headers }) => Effect.andThen(requireLocal(env, origin, headers), effect)
+		}),
+	),
 )
 
 export const accountLock = (userId: string) =>
-	Effect.flatMap(Db, (db) =>
-		db.first<{ locked_by: string; reason: string; created: string }>(
-			'SELECT locked_by,reason,created FROM user_locks WHERE user_id = ?',
-			userId,
-		),
-	)
+	first<UserLock>`SELECT locked_by AS lockedBy,reason,created FROM user_locks WHERE user_id = ${userId}`
 
 export const requireUnlocked = (userId: string) =>
-	Effect.flatMap(accountLock(userId), (lock) => (lock ? accountLocked() : Effect.void))
+	Effect.flatMap(accountLock(userId), (lock) => (lock ? Effect.fail(accountLocked()) : Effect.void))
 
-export function publicUser(user: UserRow, full = false) {
+/** A profile. The account's own fields only with `full`. */
+export function publicUser(user: UserRow, full = false): User {
 	return {
 		id: user.id,
 		username: user.username,
-		avatar_url: user.avatar_url,
-		raw_avatar_url: user.avatar_url,
+		avatarUrl: user.avatar_url,
 		bio: user.bio,
 		created: user.created,
 		role: user.role,
-		badges: 0,
-		campaigns: { pride_26: null },
-		auth_providers: full ? [] : null,
 		email: full ? user.email : null,
-		email_verified: full ? Boolean(user.email_verified) : null,
-		has_password: full ? Boolean(user.password_hash) : null,
-		has_totp: full ? Boolean(user.totp_secret) : null,
-		payout_data: null,
-		stripe_customer_id: null,
-		github_id: null,
-		allow_friend_requests: full ? Boolean(user.allow_friend_requests) : null,
-		eligibility_verified_at: full ? user.created : null,
+		emailVerified: full ? Boolean(user.email_verified) : null,
+		hasPassword: full ? Boolean(user.password_hash) : null,
+		hasTotp: full ? Boolean(user.totp_secret) : null,
+		allowFriendRequests: full ? Boolean(user.allow_friend_requests) : null,
 	}
 }
 
-export function sessionDetails(row: SessionRow, current = false) {
+export function sessionDetails(row: SessionRow, current = false): UserSession {
 	return {
 		id: row.id,
-		user_id: row.user_id,
+		userId: row.user_id,
 		created: row.created,
-		last_login: row.last_login,
+		lastLogin: row.last_login,
 		expires: row.expires,
-		refresh_expires: row.refresh_expires,
-		user_agent: row.user_agent,
+		refreshExpires: row.refresh_expires,
+		userAgent: row.user_agent,
 		ip: row.ip,
-		os: null,
-		platform: null,
-		city: null,
-		country: null,
 		current,
 	}
 }
 
-/**
- * A new session for `userId`, described by the call's headers. With `previous`, it replaces that
- * session and keeps its refresh expiry.
- */
-export const issueSession = (
-	headers: Headers.Headers,
-	userId: string,
-	previous?: { id: string; refresh_expires: string },
-) =>
+/** A new session row for `userId`, described by the call's headers, and its token. */
+const newSession = (headers: Headers.Headers, userId: string, refreshExpires?: string) =>
 	Effect.gen(function* () {
-		yield* requireUnlocked(userId)
-		const db = yield* Db
 		const token = `mra_${randomId(60)}`
 		const now = new Date().toISOString()
 		const row: SessionRow = {
@@ -220,43 +203,34 @@ export const issueSession = (
 			created: now,
 			last_login: now,
 			expires: new Date(Date.now() + 14 * 86400000).toISOString(),
-			refresh_expires:
-				previous?.refresh_expires ?? new Date(Date.now() + 60 * 86400000).toISOString(),
+			refresh_expires: refreshExpires ?? new Date(Date.now() + 60 * 86400000).toISOString(),
 			user_agent: headers['user-agent'] ?? 'Unknown',
 			ip: (yield* CallerIp) ?? '127.0.0.1',
 		}
-		if (previous) {
-			// Replacing the old row in one statement makes rotation atomic and rejects replays.
-			const claimed = yield* db.first(
-				'UPDATE sessions SET id = ?, token_hash = ?, created = ?, last_login = ?, expires = ?, user_agent = ?, ip = ? WHERE id = ? AND refresh_expires > ? RETURNING id',
-				row.id,
-				row.token_hash,
-				row.created,
-				row.last_login,
-				row.expires,
-				row.user_agent,
-				row.ip,
-				previous.id,
-				now,
-			)
-			if (!claimed) return yield* invalidCredentials()
-		} else
-			yield* db.run(
-				'INSERT INTO sessions (id,token_hash,user_id,created,last_login,expires,refresh_expires,user_agent,ip) VALUES (?,?,?,?,?,?,?,?,?)',
-				row.id,
-				row.token_hash,
-				row.user_id,
-				row.created,
-				row.last_login,
-				row.expires,
-				row.refresh_expires,
-				row.user_agent,
-				row.ip,
-			)
-		return { ...sessionDetails(row), session: token }
+		return { row, token }
 	})
 
-// Port of labrinth's issue_auth_sessions. The website asks for `app_session` when it signs the App
+/** A new session for `userId`, described by the call's headers. */
+export const issueSession = (headers: Headers.Headers, userId: string) =>
+	Effect.gen(function* () {
+		yield* requireUnlocked(userId)
+		const { row, token } = yield* newSession(headers, userId)
+		yield* run`INSERT INTO sessions (id,token_hash,user_id,created,last_login,expires,refresh_expires,user_agent,ip) VALUES (${row.id},${row.token_hash},${row.user_id},${row.created},${row.last_login},${row.expires},${row.refresh_expires},${row.user_agent},${row.ip})`
+		return { ...sessionDetails(row), session: token } satisfies AuthSession
+	})
+
+/** A session that replaces `account`'s, keeping its refresh expiry. */
+export const rotateSession = (headers: Headers.Headers, account: Account) =>
+	Effect.gen(function* () {
+		const { row, token } = yield* newSession(headers, account.id, account.refresh_expires)
+		// Replacing the old row in one statement makes rotation atomic and rejects replays.
+		const claimed =
+			yield* first`UPDATE sessions SET id = ${row.id}, token_hash = ${row.token_hash}, created = ${row.created}, last_login = ${row.last_login}, expires = ${row.expires}, user_agent = ${row.user_agent}, ip = ${row.ip} WHERE id = ${account.session_id} AND refresh_expires > ${row.created} RETURNING id`
+		if (!claimed) return yield* invalidCredentials()
+		return { ...sessionDetails(row), session: token } satisfies AuthSession
+	})
+
+// Port of labrinth's issue_auth_sessions. The website asks for `appSession` when it signs the App
 // in, so the App keeps a session of its own instead of sharing the browser's.
 export const issueAuthSessions = (
 	headers: Headers.Headers,
@@ -266,10 +240,11 @@ export const issueAuthSessions = (
 	Effect.gen(function* () {
 		const session = yield* issueSession(headers, userId)
 		if (!appSession) return session
-		return { ...session, app_session: (yield* issueSession(headers, userId)).session }
+		return {
+			...session,
+			appSession: (yield* issueSession(headers, userId)).session,
+		} satisfies AuthSession
 	})
 
 export const findUser = (id: string) =>
-	Effect.flatMap(Db, (db) =>
-		db.first<UserRow>('SELECT * FROM users WHERE id = ? OR username = ? COLLATE NOCASE', id, id),
-	)
+	first<UserRow>`SELECT * FROM users WHERE id = ${id} OR username = ${id} COLLATE NOCASE`

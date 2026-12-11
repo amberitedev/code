@@ -334,7 +334,7 @@ fn file() -> String {
     ]
     .map(|module| module.ts(false))
     .concat();
-    let earlier = ["protocol", "backend", "core"].map(|name| {
+    let earlier = ["protocol", "core"].map(|name| {
         let path = format!("{DIR}/{name}.ts");
         (name, std::fs::read_to_string(path).unwrap_or_default())
     });

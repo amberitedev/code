@@ -339,7 +339,7 @@ mod tests {
         ]
         .map(|module| module.ts(true))
         .concat();
-        let earlier = ["protocol", "backend", "core", "engine"].map(|name| {
+        let earlier = ["protocol", "core", "engine"].map(|name| {
             let path = format!("{DIR}/{name}.ts");
             (name, std::fs::read_to_string(path).unwrap_or_default())
         });

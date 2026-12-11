@@ -1,6 +1,6 @@
-import { sharing } from '@amberite/contracts/backend'
 import { core } from '@amberite/contracts/core'
 
+import { snake } from '../../backend/case'
 import { AbstractModule } from '../../core/abstract-module'
 import type { SharedInstances } from '../../modules/shared-instances/types'
 
@@ -20,7 +20,7 @@ export class SharedInstancesPlayersV1Module extends AbstractModule {
 		serverId: string,
 		_instanceId: string,
 	): Promise<SharedInstances.Instances.v1.InstanceUsers> {
-		return this.client.backend.call(sharing.ListPlayers, { params: await this.ids(serverId) })
+		return snake(await this.client.backend.call('ListPlayers', await this.ids(serverId)))
 	}
 
 	/** Players whose privacy settings refuse the invite come back in `failed`. */
@@ -29,17 +29,16 @@ export class SharedInstancesPlayersV1Module extends AbstractModule {
 		instanceId: string,
 		userIds: string[],
 	): Promise<{ failed: string[] }> {
-		return this.client.backend.call(sharing.InvitePlayers, {
-			params: await this.ids(serverId),
-			body: { ...(await this.server(serverId, instanceId)), user_ids: userIds },
+		const { failed } = await this.client.backend.call('InvitePlayers', {
+			...(await this.ids(serverId)),
+			...(await this.server(serverId, instanceId)),
+			userIds,
 		})
+		return { failed: [...failed] }
 	}
 
 	public async remove(serverId: string, instanceId: string, userIds: string[]): Promise<void> {
-		return this.client.backend.call(sharing.RemovePlayers, {
-			params: await this.ids(serverId),
-			body: { user_ids: userIds },
-		})
+		await this.client.backend.call('RemovePlayers', { ...(await this.ids(serverId)), userIds })
 	}
 
 	/** Invite links that make whoever opens them a player. */
@@ -47,7 +46,7 @@ export class SharedInstancesPlayersV1Module extends AbstractModule {
 		serverId: string,
 		_instanceId: string,
 	): Promise<SharedInstances.Invites.v1.InviteLink[]> {
-		return this.client.backend.call(sharing.ListPlayerLinks, { params: await this.ids(serverId) })
+		return snake(await this.client.backend.call('ListPlayerLinks', await this.ids(serverId)))
 	}
 
 	public async createLink(
@@ -55,21 +54,24 @@ export class SharedInstancesPlayersV1Module extends AbstractModule {
 		instanceId: string,
 		options: { max_age?: number; max_uses: number },
 	): Promise<{ id: string }> {
-		return this.client.backend.call(sharing.CreatePlayerLink, {
-			params: await this.ids(serverId),
-			body: { ...(await this.server(serverId, instanceId)), ...options },
+		return this.client.backend.call('CreatePlayerLink', {
+			...(await this.ids(serverId)),
+			...(await this.server(serverId, instanceId)),
+			maxAge: options.max_age,
+			maxUses: options.max_uses,
 		})
 	}
 
 	public async deleteLink(serverId: string, instanceId: string, inviteId: string): Promise<void> {
-		return this.client.backend.call(sharing.DeletePlayerLink, {
-			params: { ...(await this.ids(serverId)), invite_id: inviteId },
+		await this.client.backend.call('DeletePlayerLink', {
+			...(await this.ids(serverId)),
+			inviteId,
 		})
 	}
 
 	private async ids(serverId: string) {
 		const core = await this.client.cores.coreOf(serverId)
-		return { core_id: core.id, server_id: serverId }
+		return { coreId: core.id, serverId }
 	}
 
 	/**
@@ -81,6 +83,6 @@ export class SharedInstancesPlayersV1Module extends AbstractModule {
 		const { name, net } = await (
 			await this.client.cores.serverRoutes(serverId)
 		).call(core.GetServer, { params: { id: serverId } })
-		return { instance_id: instanceId, name, port: net.game_port, outside: net.outside }
+		return { instanceId, name, port: net.game_port, outside: net.outside }
 	}
 }

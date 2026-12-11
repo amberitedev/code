@@ -6,5 +6,7 @@ mod model;
 mod store;
 
 pub use fetch::fetch;
-pub use model::{InvalidPoolEntry, PoolAccess, PoolFile, pool_access};
+pub use model::{
+    InvalidPoolEntry, PoolAccess, PoolFile, pool_access, store_host,
+};
 pub use store::{Fault, FetchError, PoolObject, StoreClient, StoreError};

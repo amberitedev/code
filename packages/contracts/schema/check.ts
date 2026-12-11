@@ -2,15 +2,11 @@
 // drift. A mismatch fails the typecheck with the names that differ. `check.test.ts` keeps the lists
 // below complete and compares the values types cannot carry.
 
-import type { Rpc, RpcGroup } from 'effect/rpc'
-
 import type * as generatedProtocol from '../ts/protocol'
-import type * as generatedBackend from '../ts/backend'
 import type * as generatedCore from '../ts/core'
 import type * as generatedEngine from '../ts/engine'
 import type * as generatedApp from '../ts/app'
 import type * as protocol from './protocol'
-import type * as backend from './backend'
 import type * as core from './core'
 import type * as engine from './engine'
 import type * as app from './app'
@@ -106,233 +102,19 @@ export type ProtocolTypes = None<
 		StoreHost: [generatedProtocol.StoreHost, typeof protocol.StoreHost]
 		PublicKeys: [generatedProtocol.PublicKeys, typeof protocol.PublicKeys]
 		PublicKey: [generatedProtocol.PublicKey, typeof protocol.PublicKey]
+		SharedIconBackground: [
+			generatedProtocol.SharedIconBackground,
+			typeof protocol.SharedIconBackground,
+		]
+		SharedIconConfig: [generatedProtocol.SharedIconConfig, typeof protocol.SharedIconConfig]
+		UserStatus: [generatedProtocol.UserStatus, typeof protocol.UserStatus]
+		UserFriend: [generatedProtocol.UserFriend, typeof protocol.UserFriend]
+		Dialer: [generatedProtocol.Dialer, typeof protocol.Dialer]
+		RemovedFile: [generatedProtocol.RemovedFile, typeof protocol.RemovedFile]
+		UserIds: [generatedProtocol.UserIds, typeof protocol.UserIds]
 	}>
 >
 export type ProtocolValues = None<WrongValues<typeof generatedProtocol, typeof protocol>>
-
-export type BackendTypes = None<
-	WrongTypes<{
-		NewSignInCode: [generatedBackend.NewSignInCode, typeof backend.NewSignInCode]
-		SignInCode: [generatedBackend.SignInCode, typeof backend.SignInCode]
-		SignInStatus: [generatedBackend.SignInStatus, typeof backend.SignInStatus]
-		CoreOwner: [generatedBackend.CoreOwner, typeof backend.CoreOwner]
-		StateReport: [generatedBackend.StateReport, typeof backend.StateReport]
-		StorageReport: [generatedBackend.StorageReport, typeof backend.StorageReport]
-		HeldVersion: [generatedBackend.HeldVersion, typeof backend.HeldVersion]
-		StorageAnswer: [generatedBackend.StorageAnswer, typeof backend.StorageAnswer]
-		PullOrder: [generatedBackend.PullOrder, typeof backend.PullOrder]
-		ForgottenServer: [generatedBackend.ForgottenServer, typeof backend.ForgottenServer]
-		EnteredCode: [generatedBackend.EnteredCode, typeof backend.EnteredCode]
-		PendingCore: [generatedBackend.PendingCore, typeof backend.PendingCore]
-		ApprovedCore: [generatedBackend.ApprovedCore, typeof backend.ApprovedCore]
-		ListedCore: [generatedBackend.ListedCore, typeof backend.ListedCore]
-		CoreTicket: [generatedBackend.CoreTicket, typeof backend.CoreTicket]
-		CoreId: [generatedBackend.CoreId, typeof backend.CoreId]
-		Dialer: [generatedBackend.Dialer, typeof backend.Dialer]
-		Listener: [generatedBackend.Listener, typeof backend.Listener]
-		Introduction: [generatedBackend.Introduction, typeof backend.Introduction]
-		Introduced: [generatedBackend.Introduced, typeof backend.Introduced]
-		NewServerShare: [generatedBackend.NewServerShare, typeof backend.NewServerShare]
-		SharedIconConfig: [generatedBackend.SharedIconConfig, typeof backend.SharedIconConfig]
-		SharedIconBackground: [
-			generatedBackend.SharedIconBackground,
-			typeof backend.SharedIconBackground,
-		]
-		SharedInstanceId: [generatedBackend.SharedInstanceId, typeof backend.SharedInstanceId]
-		InstanceInviteId: [generatedBackend.InstanceInviteId, typeof backend.InstanceInviteId]
-		InstanceVersionId: [generatedBackend.InstanceVersionId, typeof backend.InstanceVersionId]
-		InviteId: [generatedBackend.InviteId, typeof backend.InviteId]
-		IconUpload: [generatedBackend.IconUpload, typeof backend.IconUpload]
-		BlacklistedUser: [generatedBackend.BlacklistedUser, typeof backend.BlacklistedUser]
-		ModeratedFile: [generatedBackend.ModeratedFile, typeof backend.ModeratedFile]
-		CoreServerId: [generatedBackend.CoreServerId, typeof backend.CoreServerId]
-		ServerInviteId: [generatedBackend.ServerInviteId, typeof backend.ServerInviteId]
-		SharedInstanceFilter: [
-			generatedBackend.SharedInstanceFilter,
-			typeof backend.SharedInstanceFilter,
-		]
-		NewSharedInstance: [generatedBackend.NewSharedInstance, typeof backend.NewSharedInstance]
-		CreatedId: [generatedBackend.CreatedId, typeof backend.CreatedId]
-		SharedInstanceUpdate: [
-			generatedBackend.SharedInstanceUpdate,
-			typeof backend.SharedInstanceUpdate,
-		]
-		SharedInstance: [generatedBackend.SharedInstance, typeof backend.SharedInstance]
-		LinkedServer: [generatedBackend.LinkedServer, typeof backend.LinkedServer]
-		OnlineStatus: [generatedBackend.OnlineStatus, typeof backend.OnlineStatus]
-		InstanceUsers: [generatedBackend.InstanceUsers, typeof backend.InstanceUsers]
-		InstanceUser: [generatedBackend.InstanceUser, typeof backend.InstanceUser]
-		JoinType: [generatedBackend.JoinType, typeof backend.JoinType]
-		UserIds: [generatedBackend.UserIds, typeof backend.UserIds]
-		FailedInvites: [generatedBackend.FailedInvites, typeof backend.FailedInvites]
-		InviteLink: [generatedBackend.InviteLink, typeof backend.InviteLink]
-		NewInviteLink: [generatedBackend.NewInviteLink, typeof backend.NewInviteLink]
-		Invite: [generatedBackend.Invite, typeof backend.Invite]
-		Inviter: [generatedBackend.Inviter, typeof backend.Inviter]
-		InviteManager: [generatedBackend.InviteManager, typeof backend.InviteManager]
-		InviteUser: [generatedBackend.InviteUser, typeof backend.InviteUser]
-		InvitePreviewQuery: [generatedBackend.InvitePreviewQuery, typeof backend.InvitePreviewQuery]
-		RemovedFile: [generatedBackend.RemovedFile, typeof backend.RemovedFile]
-		VersionContent: [generatedBackend.VersionContent, typeof backend.VersionContent]
-		VersionManifest: [generatedBackend.VersionManifest, typeof backend.VersionManifest]
-		ExternalFile: [generatedBackend.ExternalFile, typeof backend.ExternalFile]
-		InstanceVersion: [generatedBackend.InstanceVersion, typeof backend.InstanceVersion]
-		VersionDownload: [generatedBackend.VersionDownload, typeof backend.VersionDownload]
-		VersionUpload: [generatedBackend.VersionUpload, typeof backend.VersionUpload]
-		VersionReports: [generatedBackend.VersionReports, typeof backend.VersionReports]
-		NewInstanceVersion: [generatedBackend.NewInstanceVersion, typeof backend.NewInstanceVersion]
-		VersionFault: [generatedBackend.VersionFault, typeof backend.VersionFault]
-		FaultKind: [generatedBackend.FaultKind, typeof backend.FaultKind]
-		ShareStorage: [generatedBackend.ShareStorage, typeof backend.ShareStorage]
-		StoredShare: [generatedBackend.StoredShare, typeof backend.StoredShare]
-		StoredVersion: [generatedBackend.StoredVersion, typeof backend.StoredVersion]
-		BlacklistStatus: [generatedBackend.BlacklistStatus, typeof backend.BlacklistStatus]
-		FollowedShare: [generatedBackend.FollowedShare, typeof backend.FollowedShare]
-		OutsideAddress: [generatedBackend.OutsideAddress, typeof backend.OutsideAddress]
-		NewPlayers: [generatedBackend.NewPlayers, typeof backend.NewPlayers]
-		NewPlayerLink: [generatedBackend.NewPlayerLink, typeof backend.NewPlayerLink]
-		Never: [generatedBackend.Never, typeof backend.Never]
-		Role: [generatedBackend.Role, typeof backend.Role]
-		UserCampaigns: [generatedBackend.UserCampaigns, typeof backend.UserCampaigns]
-		UserLock: [generatedBackend.UserLock, typeof backend.UserLock]
-		User: [generatedBackend.User, typeof backend.User]
-		SearchUser: [generatedBackend.SearchUser, typeof backend.SearchUser]
-		UserFriend: [generatedBackend.UserFriend, typeof backend.UserFriend]
-		UserUpdate: [generatedBackend.UserUpdate, typeof backend.UserUpdate]
-		AllProjects: [generatedBackend.AllProjects, typeof backend.AllProjects]
-		Theme: [generatedBackend.Theme, typeof backend.Theme]
-		LayoutOption: [generatedBackend.LayoutOption, typeof backend.LayoutOption]
-		FriendPrivacy: [generatedBackend.FriendPrivacy, typeof backend.FriendPrivacy]
-		InvitePrivacy: [generatedBackend.InvitePrivacy, typeof backend.InvitePrivacy]
-		AppearancePreferences: [
-			generatedBackend.AppearancePreferences,
-			typeof backend.AppearancePreferences,
-		]
-		BehaviorPreferences: [generatedBackend.BehaviorPreferences, typeof backend.BehaviorPreferences]
-		LocalizationPreferences: [
-			generatedBackend.LocalizationPreferences,
-			typeof backend.LocalizationPreferences,
-		]
-		LayoutPreferences: [generatedBackend.LayoutPreferences, typeof backend.LayoutPreferences]
-		SidebarPreferences: [generatedBackend.SidebarPreferences, typeof backend.SidebarPreferences]
-		SocialPreferences: [generatedBackend.SocialPreferences, typeof backend.SocialPreferences]
-		UserPreferences: [generatedBackend.UserPreferences, typeof backend.UserPreferences]
-		PreferencesUpdate: [generatedBackend.PreferencesUpdate, typeof backend.PreferencesUpdate]
-		NotificationAction: [generatedBackend.NotificationAction, typeof backend.NotificationAction]
-		Notification: [generatedBackend.Notification, typeof backend.Notification]
-		SharedInstanceList: [generatedBackend.SharedInstanceList, typeof backend.SharedInstanceList]
-		SharedInstanceChangeBody: [
-			generatedBackend.SharedInstanceChangeBody,
-			typeof backend.SharedInstanceChangeBody,
-		]
-		SharedInstanceChange: [
-			generatedBackend.SharedInstanceChange,
-			typeof backend.SharedInstanceChange,
-		]
-		UserStatus: [generatedBackend.UserStatus, typeof backend.UserStatus]
-		ServerToClientMessage: [
-			generatedBackend.ServerToClientMessage,
-			typeof backend.ServerToClientMessage,
-		]
-		ClientToServerMessage: [
-			generatedBackend.ClientToServerMessage,
-			typeof backend.ClientToServerMessage,
-		]
-		FriendsSocketMessage: [
-			generatedBackend.FriendsSocketMessage,
-			typeof backend.FriendsSocketMessage,
-		]
-		UserRef: [generatedBackend.UserRef, typeof backend.UserRef]
-		NotificationRef: [generatedBackend.NotificationRef, typeof backend.NotificationRef]
-		AvatarRevision: [generatedBackend.AvatarRevision, typeof backend.AvatarRevision]
-		IdList: [generatedBackend.IdList, typeof backend.IdList]
-		UserSearch: [generatedBackend.UserSearch, typeof backend.UserSearch]
-		IconFormat: [generatedBackend.IconFormat, typeof backend.IconFormat]
-		SocketCode: [generatedBackend.SocketCode, typeof backend.SocketCode]
-		Globals: [generatedBackend.Globals, typeof backend.Globals]
-		NewAccount: [generatedBackend.NewAccount, typeof backend.NewAccount]
-		LoginCredentials: [generatedBackend.LoginCredentials, typeof backend.LoginCredentials]
-		TwoFactorLogin: [generatedBackend.TwoFactorLogin, typeof backend.TwoFactorLogin]
-		TwoFactorRequired: [generatedBackend.TwoFactorRequired, typeof backend.TwoFactorRequired]
-		TwoFactorChallenge: [generatedBackend.TwoFactorChallenge, typeof backend.TwoFactorChallenge]
-		LoginAnswer: [generatedBackend.LoginAnswer, typeof backend.LoginAnswer]
-		UserSession: [generatedBackend.UserSession, typeof backend.UserSession]
-		AuthSession: [generatedBackend.AuthSession, typeof backend.AuthSession]
-		SessionRef: [generatedBackend.SessionRef, typeof backend.SessionRef]
-		PasswordReset: [generatedBackend.PasswordReset, typeof backend.PasswordReset]
-		PasswordUpdate: [generatedBackend.PasswordUpdate, typeof backend.PasswordUpdate]
-		TwoFactorSecret: [generatedBackend.TwoFactorSecret, typeof backend.TwoFactorSecret]
-		TwoFactorSetup: [generatedBackend.TwoFactorSetup, typeof backend.TwoFactorSetup]
-		BackupCodes: [generatedBackend.BackupCodes, typeof backend.BackupCodes]
-		TwoFactorCode: [generatedBackend.TwoFactorCode, typeof backend.TwoFactorCode]
-		EmailVerification: [generatedBackend.EmailVerification, typeof backend.EmailVerification]
-		EmailUpdate: [generatedBackend.EmailUpdate, typeof backend.EmailUpdate]
-		LockReason: [generatedBackend.LockReason, typeof backend.LockReason]
-		ForcedPasswordReset: [generatedBackend.ForcedPasswordReset, typeof backend.ForcedPasswordReset]
-		ScenarioLogin: [generatedBackend.ScenarioLogin, typeof backend.ScenarioLogin]
-		EmailKind: [generatedBackend.EmailKind, typeof backend.EmailKind]
-		OutboxEmail: [generatedBackend.OutboxEmail, typeof backend.OutboxEmail]
-		SqlStatement: [generatedBackend.SqlStatement, typeof backend.SqlStatement]
-		SqlAnswer: [generatedBackend.SqlAnswer, typeof backend.SqlAnswer]
-	}>
->
-/**
- * The backend's calls are Rpcs. Each takes the REST route's params, query and body fields as one
- * payload (raw bytes as `image`, a body that is not an object as `body`) and answers its response.
- */
-type BackendRpc = RpcGroup.Rpcs<
-	| typeof backend.PublicRpcs
-	| typeof backend.AccountRpcs
-	| typeof backend.CoreRpcs
-	| typeof backend.DevRpcs
->
-type PlainRoutes = typeof backend.http & typeof backend.labrinth
-
-type Part<T> = [T] extends [null] ? {} : T
-/** A body's fields join the payload, unless it is no object or a field's name is taken. */
-type BodyPart<B, Taken> = [B] extends [void]
-	? {}
-	: [B] extends [Blob]
-		? { image: Uint8Array }
-		: [B] extends [readonly unknown[]]
-			? { body: B }
-			: [B] extends [object]
-				? [keyof B & Taken] extends [never]
-					? B
-					: { body: B }
-				: { body: B }
-type Merged<T> = T extends { params: infer P; query: infer Q; body: infer B }
-	? Part<P> & Part<Q> & BodyPart<B, keyof Part<P> | keyof Part<Q>>
-	: never
-type RestPayload<T> = [keyof Merged<T>] extends [never] ? void : Merged<T>
-
-type RpcFits<T, R> = T extends { response: infer Response }
-	? [Same<RestPayload<T>, Rpc.Payload<R>>, Same<Response, Rpc.Success<R>>] extends [true, true]
-		? true
-		: false
-	: false
-
-/** Each route of `Group` whose Rpc, or plain route, differs from it. */
-type WrongBackendRoutes<Group> = {
-	[K in keyof Group]: K extends BackendRpc['_tag']
-		? RpcFits<RouteTypes<Group[K]>, Extract<BackendRpc, { readonly _tag: K }>> extends true
-			? never
-			: K
-		: K extends keyof PlainRoutes
-			? Same<RouteTypes<Group[K]>, RouteTypes<PlainRoutes[K]>> extends true
-				? never
-				: K
-			: K
-}[keyof Group]
-
-export type BackendRoutes = None<
-	| WrongBackendRoutes<typeof generatedBackend.cores>
-	| WrongBackendRoutes<typeof generatedBackend.sharing>
-	| WrongBackendRoutes<typeof generatedBackend.social>
-	| WrongBackendRoutes<typeof generatedBackend.accounts>
-	| WrongBackendRoutes<typeof generatedBackend.dev>
-	| WrongBackendRoutes<typeof generatedBackend.backend>
->
 
 export type CoreTypes = None<
 	WrongTypes<{

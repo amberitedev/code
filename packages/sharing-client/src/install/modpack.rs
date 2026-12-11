@@ -1,7 +1,7 @@
 use crate::rules::{CONFIG_FILE_TYPE, content_folder, content_type};
-use contracts::backend::sharing::{
-    InstanceVersion, RemovedFile, VersionContent,
-};
+use rsfx::import;
+
+import!({ InstanceVersion, RemovedFile, VersionContent } from "@amberite/contracts/backend");
 
 use crate::versions::RemovedFileRules;
 
@@ -139,7 +139,7 @@ pub fn split_content<'a, S>(
 mod tests {
     use super::*;
     use contracts::Hash;
-    use contracts::backend::sharing::{ExternalFile, VersionManifest};
+    import!({ ExternalFile, VersionManifest } from "@amberite/contracts/backend");
 
     use crate::versions::removed_path;
 
@@ -157,18 +157,17 @@ mod tests {
                     modpack_id: Some("pack".into()),
                     removed_files: removed,
                     game_version: "1.21.1".into(),
-                    loader: "fabric".into(),
+                    loader: crate::versions::loader("fabric").unwrap(),
                     loader_version: "0.16.0".into(),
                 },
-                version_hash: Hash([0; 32]),
+                version_hash: Hash([0; 32]).to_string(),
                 external_files: vec![ExternalFile {
                     file_name: "carried.jar".into(),
                     file_type: "mod".into(),
-                    url: None,
                     file_size: 1,
                     sha1: String::new(),
-                    sha256: Hash([0; 32]),
-                    object: Hash([0; 32]),
+                    sha256: Hash([0; 32]).to_string(),
+                    object: Hash([0; 32]).to_string(),
                     object_size: 17,
                     key: None,
                 }],

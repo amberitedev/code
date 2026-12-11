@@ -1,4 +1,4 @@
-use super::client::{ExternalFile, InstanceVersion, check_removed_files};
+use super::client::check_removed_files;
 use super::diff::remote_configuration;
 use super::*;
 use crate::api::pack::install_from::{

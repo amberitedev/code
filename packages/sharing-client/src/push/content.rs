@@ -7,7 +7,9 @@
 use std::collections::HashSet;
 
 use crate::install::ModpackFile;
-use contracts::backend::sharing::RemovedFile;
+use rsfx::import;
+
+import!({ RemovedFile } from "@amberite/contracts/backend");
 
 use crate::versions::removed_path;
 

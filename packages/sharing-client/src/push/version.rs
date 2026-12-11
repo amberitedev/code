@@ -6,9 +6,10 @@ use std::collections::HashSet;
 
 use super::PushFile;
 use crate::rules::{CONFIG_FILE_TYPE, ShareScope};
-use contracts::backend::sharing::{RemovedFile, VersionContent};
+use crate::versions::{InvalidRemovedFile, RemovedFileRules, loader};
+use rsfx::import;
 
-use crate::versions::{InvalidRemovedFile, RemovedFileRules};
+import!({ RemovedFile, VersionContent } from "@amberite/contracts/backend");
 
 /// A new version as one side reads it from its own state.
 pub struct VersionInput {
@@ -19,7 +20,7 @@ pub struct VersionInput {
     /// Files of the modpack that members do not get.
     pub removed_files: Vec<RemovedFile>,
     pub game_version: String,
-    /// The loader's name as the backend takes it (see [`VersionContent::loader`]).
+    /// The loader's name, such as `fabric` (see [`VersionContent::loader`]).
     pub loader: String,
     pub loader_version: Option<String>,
     /// Content files without a Modrinth version, and the config files the owner picked, staged
@@ -34,6 +35,8 @@ pub enum BuildError {
     RemovedFile(#[from] InvalidRemovedFile),
     #[error("{0} cannot be shared.")]
     NotShareable(String),
+    #[error("{0} is not a loader a share can run on.")]
+    UnknownLoader(String),
 }
 
 /// The content and files of the version `input` describes, for a share of `scope`. The modpack
@@ -73,13 +76,15 @@ pub fn build_version(
             files.push(file);
         }
     }
+    let loader = loader(&input.loader)
+        .ok_or_else(|| BuildError::UnknownLoader(input.loader.clone()))?;
     Ok((
         VersionContent {
             modrinth_ids,
             modpack_id,
             removed_files,
             game_version: input.game_version,
-            loader: input.loader,
+            loader,
             loader_version: input.loader_version.unwrap_or_default(),
         },
         files,

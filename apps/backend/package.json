@@ -16,6 +16,8 @@
 	"dependencies": {
 		"@amberite/contracts": "workspace:*",
 		"@amberite/shared": "workspace:*",
+		"@effect/platform-cloudflare": "4.2.0",
+		"@effect/sql-d1": "4.2.0",
 		"effect": "4.2.0",
 		"zxcvbn": "4.4.2"
 	},

@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { cores, type PendingCore } from '@amberite/contracts/backend'
-import { ApiCallError } from '@modrinth/api-client'
+import { ApiCallError, type BackendSuccess } from '@modrinth/api-client'
 import { RightArrowIcon } from '@modrinth/assets'
 import { Button, injectModrinthClient, NewModal } from '@modrinth/ui'
 import { useQueryClient } from '@tanstack/vue-query'
@@ -19,7 +18,7 @@ const modal = ref<InstanceType<typeof NewModal> | null>(null)
 const code = ref('')
 // The code that was looked up and the Core behind it. Approval is the second step and always
 // sends this code, never whatever the inputs hold by then.
-const pending = ref<{ code: string; core: PendingCore } | null>(null)
+const pending = ref<{ code: string; core: BackendSuccess<'LookUpSignInCode'> } | null>(null)
 const error = ref('')
 const working = ref(false)
 let settle: ((added: boolean) => void) | null = null
@@ -80,7 +79,7 @@ async function lookup() {
 	working.value = true
 	error.value = ''
 	try {
-		const core = await client.backend.call(cores.LookUpSignInCode, { body: { code: typed } })
+		const core = await client.backend.call('LookUpSignInCode', { code: typed })
 		if (started === opening) pending.value = { code: typed, core }
 	} catch (reason) {
 		if (started === opening) error.value = approvalMessage(reason)
@@ -96,7 +95,7 @@ async function approve() {
 	working.value = true
 	error.value = ''
 	try {
-		await client.backend.call(cores.ApproveSignInCode, { body: { code: current.code } })
+		await client.backend.call('ApproveSignInCode', { code: current.code })
 		// The Core list is fetched again first: servers are found through it.
 		await queryClient.invalidateQueries({ queryKey: coresQueryKey })
 		await queryClient.invalidateQueries({ queryKey: ['servers'] })
@@ -118,10 +117,12 @@ function approvalMessage(reason: unknown) {
 			return 'Code invalid. Please check your Core and try again.'
 		case 'code_expired':
 			return 'That code has expired. Use the new code shown on your Core.'
-		case 'too_many_attempts':
+		case 'rate_limited':
 			return 'Too many wrong codes. Wait a few minutes and try again.'
 		case 'already_signed_in':
 			return 'That Core is already signed in to another account.'
+		case 'forbidden':
+			return reason.description
 		case 'invalid_credentials':
 			return 'Sign in to add a Core.'
 		default:

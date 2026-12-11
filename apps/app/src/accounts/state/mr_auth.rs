@@ -1,14 +1,13 @@
-use crate::accounts::self_hosted::remote;
+use crate::accounts::self_hosted::client;
 use chrono::{DateTime, Duration, TimeZone, Utc};
-use contracts::Empty;
-use contracts::backend::accounts::{GetCurrentUser, RefreshSession};
-use contracts::client::call;
 use engine::data::{CacheBehaviour, CachedEntry, User};
 use engine::self_hosted::accounts::api;
 use engine::{FetchSemaphore, Sessions, fetch_advanced};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
+
+rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
@@ -35,15 +34,14 @@ impl ModrinthCredentials {
                 }
 
                 let refreshed = match api(sessions) {
-                    Some(api) => call::<RefreshSession>(
-                        &remote(api, &creds.session),
-                        &(),
-                        &(),
-                        Empty,
-                    )
-                    .await
-                    .ok()
-                    .map(|answer| answer.session),
+                    Some(api) => match client(api, &creds.session) {
+                        Ok(backend) => backend
+                            .call(backend_rpcs::RefreshSession)
+                            .await
+                            .ok()
+                            .map(|answer| answer.session),
+                        Err(_) => None,
+                    },
                     None => fetch_advanced(
                         Method::POST,
                         concat!(env!("MODRINTH_API_URL"), "session/refresh"),
@@ -212,7 +210,6 @@ impl ModrinthCredentials {
         if engine::self_hosted::accounts::enabled(sessions) {
             engine::self_hosted::accounts::users(
                 &user_ids.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
-                fetch_semaphore,
                 sessions,
             )
             .await?;
@@ -266,7 +263,8 @@ async fn fetch_user_id(
     sessions: &Sessions,
 ) -> engine::Result<String> {
     if let Some(api) = api(sessions) {
-        let user = call::<GetCurrentUser>(&remote(api, token), &(), &(), Empty)
+        let user = client(api, token)?
+            .call(backend_rpcs::GetCurrentUser)
             .await?;
         return Ok(user.id);
     }

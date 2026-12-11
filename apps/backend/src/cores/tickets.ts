@@ -1,15 +1,14 @@
+import { type StoreHost, Unavailable } from '@amberite/contracts/backend'
 import {
 	type FetchTicket,
 	type PullTicket,
 	type SessionTicket,
-	type StoreHost,
 	type StoreTicket,
 	TICKET_ISSUER,
 } from '@amberite/contracts/schema/protocol'
 import { Effect } from 'effect'
 
 import { randomId } from '../common/crypto'
-import { refuse } from '../common/failure'
 import { Bindings } from '../common/services'
 
 // Tickets (`contracts::tickets`): short Ed25519 JWTs a Core verifies with the public keys in
@@ -32,7 +31,7 @@ let cached: { secret: string; key: Promise<SigningKey> } | undefined
 const signingKey = Effect.gen(function* () {
 	const secret = (yield* Bindings).TICKET_KEY
 	if (!secret)
-		return yield* refuse('tickets_unavailable', 'This backend has no ticket key configured')
+		return yield* new Unavailable({ message: 'This backend has no ticket key configured' })
 	if (cached?.secret !== secret) cached = { secret, key: importKey(secret) }
 	const { key } = cached
 	return yield* Effect.promise(() => key)
@@ -77,22 +76,42 @@ const sign = <T extends Ticket>(claims: Omit<T, 'iss' | 'iat' | 'exp' | 'jti'>, 
 		}
 	})
 
+// A backend without a ticket key serves no share at all, so outside `IssueTicket` a missing key
+// is a defect, not the caller's error.
+
 export const storeTicket = (coreId: string, root: string, bytes: number) =>
-	sign<StoreTicket>({ kind: 'store', aud: coreId, root, bytes }, STORE_TTL_S)
+	Effect.orDie(sign<StoreTicket>({ kind: 'store', aud: coreId, root, bytes }, STORE_TTL_S))
 
 export const fetchTicket = (coreIds: readonly string[], root: string) =>
-	Effect.map(
-		sign<FetchTicket>({ kind: 'fetch', aud: coreIds, root }, FETCH_TTL_S),
-		(signed) => signed.ticket,
+	Effect.orDie(
+		Effect.map(
+			sign<FetchTicket>({ kind: 'fetch', aud: coreIds, root }, FETCH_TTL_S),
+			(signed) => signed.ticket,
+		),
 	)
 
 /** A ticket for `coreId` to copy `root` from `source`, which holds it. */
 export const pullTicket = (coreId: string, root: string, source: StoreHost) =>
 	Effect.gen(function* () {
 		const ticket = yield* fetchTicket([source.id], root)
-		const pull = yield* sign<PullTicket>(
-			{ kind: 'pull', aud: coreId, root, source: { core: source, ticket } },
-			PULL_TTL_S,
+		const pull = yield* Effect.orDie(
+			sign<PullTicket>(
+				{
+					kind: 'pull',
+					aud: coreId,
+					root,
+					source: {
+						core: {
+							id: source.id,
+							address: source.address,
+							public_address: source.publicAddress,
+							cert_fingerprint: source.certFingerprint,
+						},
+						ticket,
+					},
+				},
+				PULL_TTL_S,
+			),
 		)
 		return pull.ticket
 	})

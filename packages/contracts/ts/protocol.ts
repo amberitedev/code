@@ -129,6 +129,28 @@ kid: string,
  */
 x: string, };
 
+export type SharedIconBackground = { "type": "color", value: string, } | { "type": "linear-top-down-gradient", top_color: string, bottom_color: string, };
+
+export type SharedIconConfig = { background: SharedIconBackground, symbol: string, };
+
+export type UserStatus = { user_id: string, profile_name: string | null, last_update: string, };
+
+export type UserFriend = { id: string, friend_id: string, accepted: boolean, created: string, };
+
+export type Dialer = { 
+/**
+ * SHA-256 of the certificate it will show, lowercase hex.
+ */
+id: string, 
+/**
+ * Where it might be reached, `ip:port` on UDP, best first. At most eight.
+ */
+candidates: Array<string>, };
+
+export type RemovedFile = { "type": "version", version_id: string, } | { "type": "path", parent: string, filename: string, };
+
+export type UserIds = { user_ids: Array<string>, };
+
 /** A route, as `ContractClient` calls it. `_types` only carries its Rust types. */
 export interface Endpoint<P = unknown, Q = unknown, B = unknown, R = unknown> {
 	method: Method

@@ -3,16 +3,16 @@
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { dev, type SqlAnswer, type SqlStatement } from '@amberite/contracts/backend'
+import type { SqlAnswer } from '@amberite/contracts/backend'
 
-import { devCall } from './call.ts'
+import { devRpc } from './backend.ts'
 import { type App, type Core, FixtureError, state } from './context.ts'
 
 /** The backend's database, or the two an App or a Core keeps in its data folder. */
 export type Store = 'backend' | App | Core
-/** A row and a value as the backend's `/_dev/sql` route defines them, for every store alike. */
+/** A row and a value as the backend's `Sql` call defines them, for every store alike. */
 export type Row = SqlAnswer['rows'][number]
-export type Value = SqlStatement['params'][number]
+export type Value = Row[string]
 
 /**
  * Runs one statement and returns the rows it read. On an App or a Core it runs in whichever of
@@ -23,7 +23,7 @@ export async function sql(
 	statement: string,
 	values: ReadonlyArray<Value> = [],
 ): Promise<Row[]> {
-	if (store === 'backend') return (await backend(statement, values)).rows
+	if (store === 'backend') return [...(await backend(statement, values)).rows]
 	// `all` also runs a statement that returns no rows, so nothing here guesses which kind it is.
 	return local(store, (db) =>
 		db
@@ -85,7 +85,7 @@ function noRow(where: string, table: string, match: Row): FixtureError {
 
 /** Through the backend itself: its database file belongs to the process serving it. */
 function backend(statement: string, values: ReadonlyArray<Value>): Promise<SqlAnswer> {
-	return devCall(dev.Sql, { sql: statement, params: [...values] })
+	return devRpc('Sql', { sql: statement, params: [...values] })
 }
 
 function label(store: App | Core): string {

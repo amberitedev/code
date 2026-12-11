@@ -3,6 +3,10 @@ import { readdir, readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
+import { client } from './client.mjs'
+
+export { client }
+
 const require = createRequire(import.meta.url)
 const wranglerRequire = createRequire(require.resolve('wrangler'))
 // Miniflare 5 takes a new options shape; this test keeps the documented v4 one and converts it.
@@ -77,9 +81,27 @@ export async function startBackend(name, bindings = {}, outboundService) {
 			)
 			.run()
 	}
+	/** Fails a request that asked Cloudflare for more than one invocation may on the Free plan. */
+	async function meteredFetch(url, init) {
+		const response = await runtime.dispatchFetch(url, init)
+		const cost = Object.fromEntries(
+			(response.headers.get('x-cost') ?? '').split(' ').map((part) => part.split('=')),
+		)
+		const [d1, r2, objects] = [cost.d1, cost.r2, cost.objects].map(Number)
+		if (d1 > MAX_D1 || d1 + r2 + objects > MAX_SUBREQUESTS)
+			throw new Error(
+				`${init?.method ?? 'GET'} ${url} passed the Free plan's limits: ${response.headers.get('x-cost')}`,
+			)
+		return response
+	}
 	return {
 		db,
 		files: await runtime.getR2Bucket('FILES'),
+		/**
+		 * Makes one call, `call(tag, payload, { token, headers })`: resolves with its answer, rejects
+		 * with its contract error (`{ _tag, message }`) or defect.
+		 */
+		call: client.caller(meteredFetch),
 		session,
 		async account(user) {
 			await db
@@ -88,19 +110,7 @@ export async function startBackend(name, bindings = {}, outboundService) {
 				.run()
 			await session(user)
 		},
-		/** Fails a request that asked Cloudflare for more than one invocation may on the Free plan. */
-		async fetch(url, init) {
-			const response = await runtime.dispatchFetch(url, init)
-			const cost = Object.fromEntries(
-				(response.headers.get('x-cost') ?? '').split(' ').map((part) => part.split('=')),
-			)
-			const [d1, r2, objects] = [cost.d1, cost.r2, cost.objects].map(Number)
-			if (d1 > MAX_D1 || d1 + r2 + objects > MAX_SUBREQUESTS)
-				throw new Error(
-					`${init?.method ?? 'GET'} ${url} passed the Free plan's limits: ${response.headers.get('x-cost')}`,
-				)
-			return response
-		},
+		fetch: meteredFetch,
 		dispose: () => runtime.dispose(),
 	}
 }

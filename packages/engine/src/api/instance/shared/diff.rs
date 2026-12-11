@@ -298,7 +298,7 @@ fn published_configuration(
             .map(str::to_owned),
         game_version: content.game_version.clone(),
         loader: LoaderReference {
-            name: content.loader.clone(),
+            name: sharing_client::versions::loader_name(content),
             version: (!content.loader_version.is_empty())
                 .then(|| content.loader_version.clone()),
         },
@@ -339,7 +339,6 @@ pub(super) fn shared_external_file_key(
 mod tests {
     use super::*;
     use contracts::Hash;
-    use contracts::backend::sharing::{VersionContent, VersionManifest};
 
     fn vanilla() -> InstanceVersion {
         InstanceVersion {
@@ -349,10 +348,11 @@ mod tests {
                     modpack_id: None,
                     removed_files: Vec::new(),
                     game_version: "1.21.1".into(),
-                    loader: "vanilla".into(),
+                    loader: sharing_client::versions::loader("vanilla")
+                        .unwrap(),
                     loader_version: String::new(),
                 },
-                version_hash: Hash([0; 32]),
+                version_hash: Hash([0; 32]).to_string(),
                 external_files: Vec::new(),
             },
             version: 1,

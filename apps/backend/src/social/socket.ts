@@ -1,19 +1,25 @@
-import type {
-	ClientToServerMessage,
-	FriendsSocketMessage,
-	ServerToClientMessage,
-	UserStatus,
-} from '@amberite/contracts/schema/backend'
+import {
+	FriendsClientMessage,
+	FriendsServerMessage,
+	type UserStatus,
+} from '@amberite/contracts/backend'
 import { DurableObject } from 'cloudflare:workers'
-import { Cause, Effect } from 'effect'
+import { Cause, Effect, Option, Schema } from 'effect'
 import { Headers as HttpHeaders } from 'effect/http'
 
 import { accountFor, tokenOf } from '../common/auth'
-import { Bindings, Db, type Services, requestServices } from '../common/services'
+import { all, Bindings, requestServices, type Services } from '../common/services'
 import type { Env } from '../common/types'
 
 /** What each socket keeps through hibernation. */
 type Connection = { userId: string; sessionId: string; expires: string; presence: UserStatus }
+
+const encodeMessage = Schema.encodeSync(
+	Schema.fromJsonString(Schema.toCodecJson(FriendsServerMessage)),
+)
+const decodeMessage = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.toCodecJson(FriendsClientMessage)),
+)
 
 /** Storage key of the friends this account knows are online, kept while it is online itself. */
 const ONLINE_FRIENDS = 'online-friends'
@@ -41,11 +47,7 @@ export class FriendsHub extends DurableObject<Env> {
 			userId: account.id,
 			sessionId: account.session_id,
 			expires: account.expires,
-			presence: {
-				user_id: account.id,
-				profile_name: null,
-				last_update: new Date().toISOString(),
-			},
+			presence: { userId: account.id, profileName: null, lastUpdate: new Date().toISOString() },
 		}
 		pair[1].serializeAttachment(connection)
 		this.ctx.acceptWebSocket(pair[1])
@@ -58,15 +60,14 @@ export class FriendsHub extends DurableObject<Env> {
 		const statuses = (
 			await this.broadcast(
 				account.id,
-				{ type: 'status_update', status: connection.presence },
+				{ _tag: 'StatusUpdate', status: connection.presence },
 				!wasOnline,
 			)
 		).filter((status) => status !== null)
 		const known = new Set(await this.knownOnline())
-		for (const status of statuses) known.add(status.user_id)
+		for (const status of statuses) known.add(status.userId)
 		await this.remember(known, !wasOnline)
-		const sync: ServerToClientMessage = { type: 'friend_statuses', statuses }
-		pair[1].send(JSON.stringify(sync))
+		pair[1].send(encodeMessage({ _tag: 'FriendStatuses', statuses }))
 		return new Response(null, { status: 101, webSocket: pair[0] })
 	}
 
@@ -80,16 +81,15 @@ export class FriendsHub extends DurableObject<Env> {
 	 * Sends each message to every online installation of this account, and keeps the friends
 	 * known online up to date from the presence messages among them.
 	 */
-	async notify(...messages: FriendsSocketMessage[]): Promise<void> {
+	async notify(...messages: FriendsServerMessage[]): Promise<void> {
 		const sockets = this.online()
 		if (!sockets.length) return
-		const texts = messages.map((message) => JSON.stringify(message))
+		const texts = messages.map((message) => encodeMessage(message))
 		for (const socket of sockets) for (const text of texts) socket.send(text)
 		const changes = messages.flatMap((message): [string, boolean][] => {
-			if (!('type' in message)) return []
-			if (message.type === 'status_update') return [[message.status.user_id, true]]
-			if (message.type === 'user_offline') return [[message.id, false]]
-			if (message.type === 'friend_request_rejected') return [[message.from, false]]
+			if (message._tag === 'StatusUpdate') return [[message.status.userId, true]]
+			if (message._tag === 'UserOffline') return [[message.id, false]]
+			if (message._tag === 'FriendRequestRejected') return [[message.from, false]]
 			return []
 		})
 		if (!changes.length) return
@@ -104,7 +104,7 @@ export class FriendsHub extends DurableObject<Env> {
 	}
 
 	/** A friend's presence changed: passes it on and answers with this account's own. */
-	async friendPresence(message: ServerToClientMessage): Promise<UserStatus | null> {
+	async friendPresence(message: FriendsServerMessage): Promise<UserStatus | null> {
 		await this.notify(message)
 		return this.status()
 	}
@@ -119,25 +119,22 @@ export class FriendsHub extends DurableObject<Env> {
 			socket.close(1009, 'Invalid message')
 			return
 		}
-		let message: unknown
-		try {
-			message = JSON.parse(raw)
-		} catch {
-			socket.close(1007, 'Invalid JSON')
+		const message = decodeMessage(raw)
+		if (Option.isNone(message)) {
+			socket.close(1007, 'Invalid message')
 			return
 		}
-		const update = statusUpdate(message)
-		if (!update) return
+		// The App's other messages tunnel sockets between friends, which this backend does not do.
+		if (message.value._tag !== 'StatusUpdate') return
+		const { profileName } = message.value
+		if (profileName !== null && profileName.length > 256) return
 		connection.presence = {
-			user_id: connection.userId,
-			profile_name: update.profile_name,
-			last_update: new Date().toISOString(),
+			userId: connection.userId,
+			profileName,
+			lastUpdate: new Date().toISOString(),
 		}
 		socket.serializeAttachment(connection)
-		await this.broadcast(connection.userId, {
-			type: 'status_update',
-			status: connection.presence,
-		})
+		await this.broadcast(connection.userId, { _tag: 'StatusUpdate', status: connection.presence })
 	}
 
 	async webSocketClose(socket: WebSocket): Promise<void> {
@@ -169,13 +166,9 @@ export class FriendsHub extends DurableObject<Env> {
 		const sockets = this.online()
 		if (!sockets.length) return
 		const results = await this.run(
-			Effect.flatMap(Db, (db) =>
-				db.all<{ id: string }>(
-					'SELECT id FROM sessions WHERE id IN (SELECT value FROM json_each(?)) AND expires > ?',
-					JSON.stringify(sockets.map((socket) => attachment(socket).sessionId)),
-					new Date().toISOString(),
-				),
-			),
+			all<{
+				id: string
+			}>`SELECT id FROM sessions WHERE id IN (SELECT value FROM json_each(${JSON.stringify(sockets.map((socket) => attachment(socket).sessionId))})) AND expires > ${new Date().toISOString()}`,
 		)
 		const live = new Set(results.map((row) => row.id))
 		const revoked = sockets.filter((socket) => !live.has(attachment(socket).sessionId))
@@ -186,7 +179,7 @@ export class FriendsHub extends DurableObject<Env> {
 	private run<A, E>(effect: Effect.Effect<A, E, Services>): Promise<A> {
 		return Effect.runPromise(
 			effect.pipe(
-				Effect.provideContext(requestServices(this.env, (promise) => this.ctx.waitUntil(promise))),
+				Effect.provide(requestServices(this.env, (promise) => this.ctx.waitUntil(promise))),
 			),
 		)
 	}
@@ -203,7 +196,7 @@ export class FriendsHub extends DurableObject<Env> {
 	}
 
 	private async wentOffline(userId: string): Promise<void> {
-		await this.broadcast(userId, { type: 'user_offline', id: userId })
+		await this.broadcast(userId, { _tag: 'UserOffline', id: userId })
 		// A reconnect during the broadcast already rebuilt the set.
 		if (this.online().length) return
 		// Offline, it hears of no friend coming online, so what it knew goes stale.
@@ -218,7 +211,7 @@ export class FriendsHub extends DurableObject<Env> {
 	 */
 	private async broadcast(
 		userId: string,
-		message: ServerToClientMessage,
+		message: FriendsServerMessage,
 		everyone = false,
 	): Promise<(UserStatus | null)[]> {
 		const known = everyone ? null : await this.knownOnline()
@@ -258,41 +251,18 @@ function attachment(socket: WebSocket): Connection {
 	return socket.deserializeAttachment() as Connection
 }
 
-/**
- * `message` when it is a valid status update. The App's other messages tunnel sockets between
- * friends, which this backend does not do.
- */
-function statusUpdate(
-	message: unknown,
-): Extract<ClientToServerMessage, { type: 'status_update' }> | null {
-	if (
-		message &&
-		typeof message === 'object' &&
-		'type' in message &&
-		message.type === 'status_update' &&
-		'profile_name' in message &&
-		(message.profile_name === null ||
-			(typeof message.profile_name === 'string' && message.profile_name.length <= 256))
-	)
-		return { type: 'status_update', profile_name: message.profile_name }
-	return null
-}
-
 const friendIds = (userId: string) =>
-	Effect.flatMap(Db, (db) =>
-		db.all<{ id: string }>(
-			'SELECT CASE WHEN user_id = ? THEN friend_id ELSE user_id END AS id FROM friends WHERE accepted = 1 AND (user_id = ? OR friend_id = ?)',
-			userId,
-			userId,
-			userId,
-		),
-	).pipe(Effect.map((rows) => rows.map((row) => row.id)))
+	all<{
+		id: string
+	}>`SELECT CASE WHEN user_id = ${userId} THEN friend_id ELSE user_id END AS id FROM friends WHERE accepted = 1 AND (user_id = ${userId} OR friend_id = ${userId})`.pipe(
+		Effect.map((rows) => rows.map((row) => row.id)),
+	)
 
 /**
  * Sends `messages` to the online Apps of `userId`. A failure is logged, not raised: persisted
  * state remains authoritative if a live connection disappears.
  */
-export const notifyUser = (userId: string, ...messages: FriendsSocketMessage[]) =>
+export const notifyUser = (userId: string, ...messages: FriendsServerMessage[]) =>
 	Effect.flatMap(Bindings, (env) =>
 		Effect.promise(() => env.FRIENDS.getByName(userId).notify(...messages)),
 	).pipe(

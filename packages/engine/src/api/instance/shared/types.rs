@@ -71,7 +71,7 @@ pub struct SharedInstanceInstallPreview {
     pub content_version_ids: Vec<String>,
     pub external_files: Vec<SharedInstanceExternalFilePreview>,
     #[serde(default)]
-    pub removed_files: Vec<RemovedFile>,
+    pub removed_files: Vec<contracts::rest::RemovedFile>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

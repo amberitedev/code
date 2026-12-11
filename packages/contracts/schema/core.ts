@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { Socket, Stream, endpoint } from './endpoint'
 import { ApiError, ReleaseChannel, StoreUsage } from './protocol'
-import { SharedIconConfig } from './backend'
+import { SharedIconConfig } from './protocol'
 
 /** The header a dangerous route's fresh ticket travels in. */
 export const TICKET_HEADER = 'x-amberite-ticket'

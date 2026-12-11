@@ -1,6 +1,6 @@
 use super::FriendsSocket;
 use super::friends::{TunnelSockets, WriteSocket};
-use ariadne::networking::message::ClientToServerMessage;
+rsfx::import!({ FriendsClientMessage } from "@amberite/contracts/backend");
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
@@ -29,8 +29,8 @@ impl TunnelSocket {
         if self.sockets.remove(&self.socket_id).is_some() {
             FriendsSocket::send_message(
                 &self.write,
-                ClientToServerMessage::SocketClose {
-                    socket: self.socket_id,
+                FriendsClientMessage::SocketClose {
+                    socket: self.socket_id.to_string(),
                 },
             )
             .await?;
@@ -52,7 +52,9 @@ impl Drop for TunnelSocket {
             tokio::spawn(async move {
                 let _ = FriendsSocket::send_message(
                     &write,
-                    ClientToServerMessage::SocketClose { socket: socket_id },
+                    FriendsClientMessage::SocketClose {
+                        socket: socket_id.to_string(),
+                    },
                 )
                 .await;
             });

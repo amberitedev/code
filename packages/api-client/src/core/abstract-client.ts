@@ -22,6 +22,7 @@ import type { AbstractFeature } from './abstract-feature'
 import type { AbstractModule } from './abstract-module'
 import { coreSessionTransport, protocolChecked } from '../features/core-session'
 import { SelfHostedFeature } from '../features/self-hosted'
+import type { Backend } from '../backend/client'
 import { AbstractUploadClient } from './abstract-upload-client'
 import { ModrinthApiError, ModrinthServerError } from './errors'
 
@@ -62,19 +63,9 @@ export abstract class AbstractModrinthClient extends AbstractUploadClient {
 		return this.config.coreSessions
 	}
 
-	/** Our account backend's routes, at the URL and with the session the client's `SelfHostedFeature` uses. */
-	public get backend(): ContractClient {
-		const transport = this.selfHosted().transport((input, init) => this.platformFetch(input, init))
-		return new ContractClient({
-			...transport,
-			headers: async (endpoint) => {
-				const userAgent = await this.resolveUserAgent()
-				return {
-					...(userAgent ? { 'User-Agent': userAgent } : {}),
-					...(await transport.headers(endpoint)),
-				}
-			},
-		})
+	/** Our account backend's RPCs, at the URL and with the session the client's `SelfHostedFeature` uses. */
+	public get backend(): Backend {
+		return this.selfHosted().backend
 	}
 
 	/** The account's Cores, and the servers on them. */
@@ -157,6 +148,7 @@ export abstract class AbstractModrinthClient extends AbstractUploadClient {
 			...config,
 		}
 		this.features = config.features ?? []
+		for (const feature of this.features) this.attach(feature)
 		this.initializeModules()
 	}
 
@@ -511,7 +503,7 @@ export abstract class AbstractModrinthClient extends AbstractUploadClient {
 		return typeof userAgent === 'function' ? await userAgent() : userAgent
 	}
 
-	/** The fetch `client.backend` calls with. A platform whose requests skip the page's fetch overrides it. */
+	/** The fetch the backend and Cores are called with. A platform whose requests skip the page's fetch overrides it. */
 	protected platformFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
 		return fetch(input, init)
 	}
@@ -596,8 +588,21 @@ export abstract class AbstractModrinthClient extends AbstractUploadClient {
 	 * ```
 	 */
 	addFeature(feature: AbstractFeature): this {
+		this.attach(feature)
 		this.features.push(feature)
 		return this
+	}
+
+	/** Gives a `SelfHostedFeature` this platform's fetch and headers for the backend. */
+	private attach(feature: AbstractFeature): void {
+		if (!(feature instanceof SelfHostedFeature)) return
+		feature.usePlatform({
+			fetch: (input, init) => this.platformFetch(input, init),
+			headers: async (): Promise<Record<string, string>> => {
+				const userAgent = await this.resolveUserAgent()
+				return userAgent ? { 'User-Agent': userAgent } : {}
+			},
+		})
 	}
 
 	/**

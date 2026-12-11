@@ -473,3 +473,58 @@ export const PublicKeys = Schema.Struct({
 	keys: Schema.Array(PublicKey),
 })
 export type PublicKeys = typeof PublicKeys.Type
+
+// Shapes the App's, the engine's and the Core's REST still use from the backend's old wire. The
+// backend's own contract is `src/backend.ts`.
+
+const IconColor = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/))
+
+export const SharedIconBackground = Schema.Union([
+	Schema.Struct({ type: Schema.Literal('color'), value: IconColor }),
+	Schema.Struct({
+		type: Schema.Literal('linear-top-down-gradient'),
+		top_color: IconColor,
+		bottom_color: IconColor,
+	}),
+])
+export type SharedIconBackground = typeof SharedIconBackground.Type
+
+export const SharedIconConfig = Schema.Struct({
+	background: SharedIconBackground,
+	symbol: Schema.String.check(Schema.isPattern(/^[a-z0-9_]{1,64}$/)),
+})
+export type SharedIconConfig = typeof SharedIconConfig.Type
+
+export const UserStatus = Schema.Struct({
+	user_id: Schema.String,
+	profile_name: Schema.NullOr(Schema.String),
+	last_update: Schema.String,
+})
+export type UserStatus = typeof UserStatus.Type
+
+export const UserFriend = Schema.Struct({
+	id: Schema.String,
+	friend_id: Schema.String,
+	accepted: Schema.Boolean,
+	created: Schema.String,
+})
+export type UserFriend = typeof UserFriend.Type
+
+export const Dialer = Schema.Struct({
+	/** SHA-256 of the certificate it will show, lowercase hex. */
+	id: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+	/** Where it might be reached, `ip:port` on UDP, best first. At most eight. */
+	candidates: Schema.Array(Schema.String).check(Schema.isMaxLength(8)),
+})
+export type Dialer = typeof Dialer.Type
+
+export const RemovedFile = Schema.Union([
+	Schema.Struct({ type: Schema.Literal('version'), version_id: Schema.String }),
+	Schema.Struct({ type: Schema.Literal('path'), parent: Schema.String, filename: Schema.String }),
+])
+export type RemovedFile = typeof RemovedFile.Type
+
+export const UserIds = Schema.Struct({
+	user_ids: Schema.Array(Schema.String).check(Schema.isMaxLength(100)),
+})
+export type UserIds = typeof UserIds.Type

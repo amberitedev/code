@@ -36,10 +36,11 @@ use std::{
 };
 
 use color_eyre::eyre::{Result, WrapErr};
-use contracts::{
-    ApiError, ErrorCode, Hash, backend::cores::HeldVersion, store::VersionList,
-};
+use contracts::{ApiError, ErrorCode, Hash, store::VersionList};
+use rsfx::import;
 use tracing::{info, warn};
+
+import!({ HeldVersion } from "@amberite/contracts/backend");
 
 use keys::Keys;
 use limits::Limits;

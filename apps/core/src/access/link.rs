@@ -1,5 +1,5 @@
 //! The link: a WebSocket this Core holds to the backend while it is paired, so its owner's devices
-//! can be introduced to it at any time (`contracts::backend::cores::LinkCore`).
+//! can be introduced to it at any time (`Paths.linkCore` in `@amberite/contracts/backend`).
 //!
 //! Nobody reaches a Core at an address they looked up. For each device that wants to connect, the
 //! backend sends an introduction; Core lets that device's addresses in, sends toward them so the
@@ -10,10 +10,6 @@
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use contracts::{
-    Endpoint,
-    backend::cores::{Introduced, Introduction, LinkCore},
-};
 use futures::{SinkExt, StreamExt};
 use reqwest::{
     StatusCode,
@@ -26,6 +22,10 @@ use tokio_tungstenite::{
 use tracing::{debug, info};
 
 use super::sync::Sync;
+
+rsfx::import!({
+    BackendError, Introduced, Introduction, Paths
+} from "@amberite/contracts/backend");
 
 /// Ping this often, so nothing between here and the backend drops the link as idle. A link that
 /// stays silent from one ping to the next is dead.
@@ -108,7 +108,11 @@ async fn open(
 ) -> Result<WebSocketStream<reqwest::Upgraded>, Refused> {
     let other = |error: reqwest::Error| Refused::Other(error.to_string());
     let response = http
-        .get(format!("{}{}", sync.backend_url, LinkCore::PATH))
+        .get(format!(
+            "{}{}",
+            sync.backend_url.trim_end_matches('/'),
+            Paths.link_core
+        ))
         .bearer_auth(key)
         .header(CONNECTION, "upgrade")
         .header(UPGRADE, "websocket")
@@ -117,14 +121,13 @@ async fn open(
         .send()
         .await
         .map_err(other)?;
-    match response.status() {
-        StatusCode::SWITCHING_PROTOCOLS => {}
-        StatusCode::GONE => return Err(Refused::Removed),
-        status => {
-            return Err(Refused::Other(format!(
-                "the backend answered {status}"
-            )));
-        }
+    let status = response.status();
+    if status != StatusCode::SWITCHING_PROTOCOLS {
+        let body = response.bytes().await.unwrap_or_default();
+        return Err(match serde_json::from_slice(&body) {
+            Ok(BackendError::CoreRemoved(_)) => Refused::Removed,
+            _ => Refused::Other(format!("the backend answered {status}")),
+        });
     }
     let upgraded = response.upgrade().await.map_err(other)?;
     Ok(WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await)
@@ -154,8 +157,20 @@ async fn serve(sync: &Sync, mut socket: WebSocketStream<reqwest::Upgraded>) {
                     debug!("the backend sent an introduction this Core cannot read");
                     continue;
                 };
+                let dialer: Vec<_> = introduction
+                    .dialer
+                    .candidates
+                    .iter()
+                    .filter_map(|candidate| candidate.parse().ok())
+                    .collect();
                 let answer = Introduced {
-                    candidates: sync.connect.introduce(id, &introduction.dialer.candidates).await,
+                    candidates: sync
+                        .connect
+                        .introduce(id, &dialer)
+                        .await
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect(),
                     request: introduction.request,
                 };
                 let answer = serde_json::to_string(&answer).expect("serializes");

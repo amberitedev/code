@@ -1,10 +1,15 @@
 use std::sync::Arc;
 
+use contracts::Hash;
 use contracts::tickets::StoreHost;
+use rsfx::import;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto;
-use contracts::backend::sharing::{ExternalFile, InstanceVersion};
+
+import!({
+    ExternalFile, InstanceVersion, StoreHost as BackendStoreHost
+} from "@amberite/contracts/backend");
 
 /// What a reader needs to fetch one version's files: where they are, and the ticket.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,10 +53,20 @@ pub fn pool_access(
     Some(Arc::new(PoolAccess {
         share_id: share_id.to_owned(),
         version: version.version,
-        root: version.manifest.version_hash.0,
-        holders: download.holders.clone(),
+        root: Hash::parse(&version.manifest.version_hash)?.0,
+        holders: download.holders.iter().map(store_host).collect(),
         ticket: download.ticket.clone(),
     }))
+}
+
+/// A Core as the backend names it, as the store client reaches it.
+pub fn store_host(host: &BackendStoreHost) -> StoreHost {
+    StoreHost {
+        id: host.id.clone(),
+        address: host.address.clone(),
+        public_address: host.public_address.clone(),
+        cert_fingerprint: host.cert_fingerprint.clone(),
+    }
 }
 
 impl PoolFile {
@@ -61,21 +76,26 @@ impl PoolFile {
         file: &ExternalFile,
         access: Arc<PoolAccess>,
     ) -> Result<Self, InvalidPoolEntry> {
-        let key = match file.key {
-            Some(key) => key.0,
+        let invalid = || InvalidPoolEntry(file.file_name.clone());
+        let hash = |text: &str| {
+            Hash::parse(text).map(|hash| hash.0).ok_or_else(invalid)
+        };
+        let sha256 = hash(&file.sha256)?;
+        let key = match &file.key {
+            Some(key) => hash(key)?,
             None if crypto::is_content_type(&file.file_type) => {
-                crypto::content_key(&file.sha256.0)
+                crypto::content_key(&sha256)
             }
-            None => return Err(InvalidPoolEntry(file.file_name.clone())),
+            None => return Err(invalid()),
         };
         if crypto::object_size(file.file_size) != file.object_size {
-            return Err(InvalidPoolEntry(file.file_name.clone()));
+            return Err(invalid());
         }
         Ok(Self {
-            object: file.object.0,
+            object: hash(&file.object)?,
             object_size: file.object_size,
             key,
-            sha256: file.sha256.0,
+            sha256,
             access,
         })
     }

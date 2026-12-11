@@ -13,11 +13,8 @@ export {
 } from './features/circuit-breaker'
 export { protocolMismatch, ProtocolMismatch } from './features/core-session'
 export { type BackoffStrategy, type RetryConfig, RetryFeature } from './features/retry'
-export {
-	routeSelfHostedRequest,
-	type SelfHostedConfig,
-	SelfHostedFeature,
-} from './features/self-hosted'
+export { type SelfHostedConfig, SelfHostedFeature } from './features/self-hosted'
+export type { BackendSuccess } from './backend/client'
 export { type VerboseLoggingConfig, VerboseLoggingFeature } from './features/verbose-logging'
 export type { InferredClientModules } from './modules'
 export * from './modules/types'

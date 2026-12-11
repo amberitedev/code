@@ -10,7 +10,9 @@ use std::hash::Hash;
 use serde::{Deserialize, Serialize};
 
 use super::RestorePlan;
-use contracts::backend::sharing::ExternalFile;
+use rsfx::import;
+
+import!({ ExternalFile } from "@amberite/contracts/backend");
 
 /// Where content on disk came from, as an update weighs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

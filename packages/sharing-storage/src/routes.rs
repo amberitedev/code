@@ -321,7 +321,6 @@ async fn pull_version(
 #[cfg(test)]
 pub mod tests {
     use axum::http::{Method, Request};
-    use contracts::backend::cores::HeldVersion;
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
     use sha2::{Digest, Sha256};
@@ -329,6 +328,8 @@ pub mod tests {
 
     use super::*;
     use sharing_client::keys::test_support::Signer;
+
+    rsfx::import!({ HeldVersion } from "@amberite/contracts/backend");
 
     use crate::{
         keys,

@@ -1,11 +1,23 @@
-import type { EnteredCode } from '@amberite/contracts/schema/backend'
-import { Effect, Exit } from 'effect'
+import { D1Client } from '@effect/sql-d1/D1Client'
+import {
+	AlreadySignedIn,
+	CodeExpired,
+	CurrentAccount,
+	CurrentCore,
+	Forbidden,
+	InvalidInput,
+	type ListedCore,
+	NotFound,
+	RateLimited,
+	Unavailable,
+	WrongCode,
+} from '@amberite/contracts/backend'
+import { Effect } from 'effect'
 
 import { isPrivateHost } from '../common/address'
-import { CallingCore, CurrentUser, tokenOf } from '../common/auth'
+import { invalidCredentials, tokenOf } from '../common/auth'
 import { digest, randomId } from '../common/crypto'
-import { invalidCredentials, notFound, refuse } from '../common/failure'
-import { Bindings, CallerIp, Db } from '../common/services'
+import { all, Bindings, CallerIp, first, run } from '../common/services'
 import type { Handlers } from '../served'
 import { forgetServer, sweepFiles } from '../sharing'
 import { reportStorage } from './storage'
@@ -57,19 +69,19 @@ interface ListedRow {
 	last_seen: string
 }
 
-const codeExpired = () =>
-	refuse('code_expired', 'That code has expired. Use the new one on your Core.')
+const codeExpired = (message = 'That code has expired. Use the new one on your Core.') =>
+	new CodeExpired({ message })
+const invalidAddress = (message: string) => new InvalidInput({ message })
 
 /** A Core address must be HTTPS unless it is loopback or on a private network. */
 const coreAddress = (value: string) =>
 	Effect.gen(function* () {
 		const url = URL.parse(value)
-		if (!url) return yield* refuse('invalid_address', 'The Core address is not a valid URL')
+		if (!url) return yield* invalidAddress('The Core address is not a valid URL')
 		const allowed =
 			url.protocol === 'https:' || (url.protocol === 'http:' && isPrivateHost(url.hostname))
 		if (!allowed || url.username || url.password)
-			return yield* refuse(
-				'invalid_address',
+			return yield* invalidAddress(
 				'A Core address must use HTTPS unless it is on this computer or a private network',
 			)
 		return url.origin + url.pathname.replace(/\/$/, '')
@@ -80,22 +92,22 @@ const httpsAddress = (value: string) =>
 	Effect.flatMap(coreAddress(value), (address) =>
 		address.startsWith('https:')
 			? Effect.succeed(address)
-			: refuse('invalid_address', 'A Core address must use HTTPS'),
+			: Effect.fail(invalidAddress('A Core address must use HTTPS')),
 	)
 
-const publicCore = (row: ListedRow) => ({
+const publicCore = (row: ListedRow): ListedCore => ({
 	id: row.id,
 	name: row.name,
 	address: row.address,
-	cert_fingerprint: row.cert_fingerprint,
-	public_address: row.public_address,
+	certFingerprint: row.cert_fingerprint,
+	publicAddress: row.public_address,
 	version: row.version,
 	created: row.created,
-	last_seen: row.last_seen,
+	lastSeen: row.last_seen,
 })
 
 /** The code as the user typed it: the dash and case do not matter. */
-const authCode = ({ code }: EnteredCode) => code.replace(/[^a-z0-9]/gi, '').toLowerCase()
+const authCode = ({ code }: { code: string }) => code.replace(/[^a-z0-9]/gi, '').toLowerCase()
 
 const generateCode = () =>
 	Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => CODE_ALPHABET[byte & 31]).join('')
@@ -107,12 +119,10 @@ const generateCode = () =>
  */
 const countInWindow = (scope: string, windowMs: number, now: number) =>
 	Effect.gen(function* () {
-		const row = yield* (yield* Db).first<{ count: number; window_start: string }>(
-			'INSERT INTO core_auth_limits (scope,count,window_start) VALUES (?1,1,?2) ON CONFLICT(scope) DO UPDATE SET count = CASE WHEN window_start <= ?3 THEN 1 ELSE count + 1 END, window_start = CASE WHEN window_start <= ?3 THEN ?2 ELSE window_start END RETURNING count, window_start',
-			scope,
-			new Date(now).toISOString(),
-			new Date(now - windowMs).toISOString(),
-		)
+		const row = yield* first<{
+			count: number
+			window_start: string
+		}>`INSERT INTO core_auth_limits (scope,count,window_start) VALUES (${scope},1,${new Date(now).toISOString()}) ON CONFLICT(scope) DO UPDATE SET count = CASE WHEN window_start <= ${new Date(now - windowMs).toISOString()} THEN 1 ELSE count + 1 END, window_start = CASE WHEN window_start <= ${new Date(now - windowMs).toISOString()} THEN ${new Date(now).toISOString()} ELSE window_start END RETURNING count, window_start`
 		if (!row) return yield* Effect.die(new Error('Could not count the request'))
 		return { count: row.count, windowEnds: Date.parse(row.window_start) + windowMs }
 	})
@@ -123,26 +133,26 @@ const countInWindow = (scope: string, windowMs: number, now: number) =>
  */
 const pendingCore = (userId: string, code: string) =>
 	Effect.gen(function* () {
-		const db = yield* Db
 		const now = Date.now()
 		const scope = `approve:${userId}`
-		const tries = yield* db.first<{ count: number; window_start: string }>(
-			'SELECT count, window_start FROM core_auth_limits WHERE scope = ?',
-			scope,
-		)
+		const tries = yield* first<{
+			count: number
+			window_start: string
+		}>`SELECT count, window_start FROM core_auth_limits WHERE scope = ${scope}`
 		const windowEnds = tries ? Date.parse(tries.window_start) + GUESS_WINDOW_MS : 0
 		if (tries && windowEnds > now && tries.count >= MAX_WRONG_GUESSES)
-			return yield* refuse(
-				'too_many_attempts',
-				`Too many wrong codes. Try again in ${Math.ceil((windowEnds - now) / 60_000)} minutes.`,
-			)
-		const row = yield* db.first<PendingRow>('SELECT * FROM core_auth_codes WHERE code = ?', code)
+			return yield* new RateLimited({
+				message: `Too many wrong codes. Try again in ${Math.ceil((windowEnds - now) / 60_000)} minutes.`,
+			})
+		const row = yield* first<PendingRow>`SELECT * FROM core_auth_codes WHERE code = ${code}`
 		const expired = row && row.expires <= new Date(now).toISOString()
 		if (!row || expired) yield* countInWindow(scope, GUESS_WINDOW_MS, now)
-		if (!row) return yield* refuse('wrong_code', 'That code does not match any Core')
+		if (!row) return yield* new WrongCode({ message: 'That code does not match any Core' })
 		if (expired) return yield* codeExpired()
 		return row
 	})
+
+const coreNotFound = () => new NotFound({ message: 'Core not found' })
 
 /** What a state report may change on a Core's row. */
 const STATE_FIELDS = ['address', 'public_address', 'cert_fingerprint', 'version'] as const
@@ -153,22 +163,15 @@ const STATE_FIELDS = ['address', 'public_address', 'cert_fingerprint', 'version'
  */
 const deleteCore = (id: string, ownerId: string, keyHash: string | null = null) =>
 	Effect.gen(function* () {
-		const db = yield* Db
 		const env = yield* Bindings
 		// With a key: only the pairing that key belongs to, not one made again since under another.
-		const deleted = yield* db.run(
-			'DELETE FROM cores WHERE id = ?1 AND owner_id = ?2 AND (?3 IS NULL OR key_hash = ?3)',
-			id,
-			ownerId,
-			keyHash,
-		)
-		if (!deleted.changes) return false
+		const deleted =
+			yield* first`DELETE FROM cores WHERE id = ${id} AND owner_id = ${ownerId} AND (${keyHash} IS NULL OR key_hash = ${keyHash}) RETURNING 1`
+		if (!deleted) return false
 		yield* Effect.gen(function* () {
-			const shares = yield* db.all<{ id: string }>(
-				'DELETE FROM shared_instances WHERE core_id = ? AND owner_id = ? RETURNING id',
-				id,
-				ownerId,
-			)
+			const shares = yield* all<{
+				id: string
+			}>`DELETE FROM shared_instances WHERE core_id = ${id} AND owner_id = ${ownerId} RETURNING id`
 			for (const share of shares) yield* sweepFiles(share.id)
 		}).pipe(
 			// Without it the Core learns on its next call to the backend.
@@ -185,16 +188,12 @@ const deleteCore = (id: string, ownerId: string, keyHash: string | null = null) 
 		return true
 	})
 
-/** The account's Core `id`, or `not_found` for anyone else's, as for one that does not exist. */
+/** The account's Core `id`, or `NotFound` for anyone else's, as for one that does not exist. */
 const ownCore = (id: string) =>
 	Effect.gen(function* () {
-		const user = yield* CurrentUser
-		const owned = yield* (yield* Db).first(
-			'SELECT 1 FROM cores WHERE id = ? AND owner_id = ?',
-			id,
-			user.id,
-		)
-		if (!owned) return yield* notFound('Core not found')
+		const user = yield* CurrentAccount
+		const owned = yield* first`SELECT 1 FROM cores WHERE id = ${id} AND owner_id = ${user.id}`
+		if (!owned) return yield* coreNotFound()
 		return user
 	})
 
@@ -206,98 +205,78 @@ export const coreHandlers = {
 	 */
 	RequestSignInCode: (body) =>
 		Effect.gen(function* () {
-			const db = yield* Db
+			const sql = yield* D1Client
 			const env = yield* Bindings
-			const { core_id: coreId, name, cert_fingerprint: fingerprint } = body
+			const { coreId, name, certFingerprint: fingerprint } = body
 			const address = yield* coreAddress(body.address)
 			const now = Date.now()
 
 			// Checked before counting: a listed Core keeps asking until it is removed in the App, and
 			// must not use up the requests it needs right after.
-			if (yield* db.first('SELECT 1 FROM cores WHERE id = ?', coreId))
-				return yield* refuse(
-					'already_signed_in',
-					'This Core is still listed under an account. Remove it in the App under Settings, Cores.',
-				)
+			if (yield* first`SELECT 1 FROM cores WHERE id = ${coreId}`)
+				return yield* new AlreadySignedIn({
+					message:
+						'This Core is still listed under an account. Remove it in the App under Settings, Cores.',
+				})
 
 			const caller = env.LOCAL_DEV === 'true' ? '127.0.0.1' : ((yield* CallerIp) ?? '')
 			const byCore = yield* countInWindow(`code:${coreId}`, REQUEST_WINDOW_MS, now)
 			const byAddress = yield* countInWindow(`ip:${caller}`, REQUEST_WINDOW_MS, now)
 			if (byCore.count > MAX_CORE_REQUESTS || byAddress.count > MAX_ADDRESS_REQUESTS)
-				return yield* refuse(
-					'rate_limited',
-					'Too many sign-in codes were asked for. Try again later.',
-				)
+				return yield* new RateLimited({
+					message: 'Too many sign-in codes were asked for. Try again later.',
+				})
 
-			yield* db.batch([
-				db.prepare(
-					'DELETE FROM core_auth_codes WHERE expires < ?',
-					new Date(now - EXPIRED_GRACE_MS).toISOString(),
-				),
-				db.prepare(
-					'DELETE FROM core_auth_limits WHERE window_start < ?',
-					new Date(now - Math.max(GUESS_WINDOW_MS, REQUEST_WINDOW_MS)).toISOString(),
-				),
-			])
+			yield* Effect.orDie(
+				sql.batch([
+					sql`DELETE FROM core_auth_codes WHERE expires < ${new Date(now - EXPIRED_GRACE_MS).toISOString()}`,
+					sql`DELETE FROM core_auth_limits WHERE window_start < ${new Date(now - Math.max(GUESS_WINDOW_MS, REQUEST_WINDOW_MS)).toISOString()}`,
+				]),
+			)
 
 			const key = `amc_${randomId(48)}`
 			const keyHash = yield* Effect.promise(() => digest(key))
 			const expires = new Date(now + CODE_TTL_MS).toISOString()
 			// A code still held by another Core is not reused; a new one is drawn instead.
-			for (let attempt = 0; ; attempt++) {
+			const code = yield* Effect.suspend(() => {
 				const code = generateCode()
-				const stored = yield* Effect.exit(
-					db.batch([
-						db.prepare('DELETE FROM core_auth_codes WHERE core_id = ?', coreId),
-						db.prepare(
-							'INSERT INTO core_auth_codes (code,core_id,name,address,cert_fingerprint,key_hash,expires) VALUES (?,?,?,?,?,?,?)',
-							code,
-							coreId,
-							name,
-							address,
-							fingerprint,
-							keyHash,
-							expires,
-						),
+				return Effect.as(
+					sql.batch([
+						sql`DELETE FROM core_auth_codes WHERE core_id = ${coreId}`,
+						sql`INSERT INTO core_auth_codes (code,core_id,name,address,cert_fingerprint,key_hash,expires) VALUES (${code},${coreId},${name},${address},${fingerprint},${keyHash},${expires})`,
 					]),
+					code,
 				)
-				if (Exit.isFailure(stored)) {
-					if (attempt < 3) continue
-					return yield* Effect.failCause(stored.cause)
-				}
-				return { code, key, expires_in: CODE_TTL_MS / 1000, poll_interval: POLL_INTERVAL_S }
-			}
+			}).pipe(Effect.retry({ times: 3 }), Effect.orDie)
+			return { code, key, expiresIn: CODE_TTL_MS / 1000, pollInterval: POLL_INTERVAL_S }
 		}),
 
 	/**
 	 * Core, signed out: has the owner approved yet? Sent with the key from `RequestSignInCode`.
 	 * Approval is what makes that key a Core's key, so an approved key is recognised here like on
-	 * every other Core call. `code_expired` tells the Core to ask for a new code.
+	 * every other Core call. `CodeExpired` tells the Core to ask for a new code.
 	 */
 	PollSignIn: (_, { headers }) =>
 		Effect.gen(function* () {
 			const key = tokenOf(headers)
 			if (!key.startsWith('amc_')) return yield* invalidCredentials()
-			const db = yield* Db
 			const keyHash = yield* Effect.promise(() => digest(key))
-			const account = yield* db.first<{ id: string; username: string }>(
-				'SELECT u.id, u.username FROM cores c JOIN users u ON u.id = c.owner_id WHERE c.key_hash = ?',
-				keyHash,
-			)
-			if (account) return { status: 'approved' as const, account }
-			const pending = yield* db.first<{ expires: string }>(
-				'SELECT expires FROM core_auth_codes WHERE key_hash = ?',
-				keyHash,
-			)
-			if (pending && pending.expires > new Date().toISOString())
-				return { status: 'pending' as const }
-			return yield* refuse('code_expired', 'That code has expired')
+			const account = yield* first<{
+				id: string
+				username: string
+			}>`SELECT u.id, u.username FROM cores c JOIN users u ON u.id = c.owner_id WHERE c.key_hash = ${keyHash}`
+			if (account) return { _tag: 'Approved' as const, account }
+			const pending = yield* first<{
+				expires: string
+			}>`SELECT expires FROM core_auth_codes WHERE key_hash = ${keyHash}`
+			if (pending && pending.expires > new Date().toISOString()) return { _tag: 'Pending' as const }
+			return yield* codeExpired('That code has expired')
 		}),
 
 	/** App: which machine is behind this code, so the user can check before approving. */
 	LookUpSignInCode: (entered) =>
 		Effect.gen(function* () {
-			const user = yield* CurrentUser
+			const user = yield* CurrentAccount
 			const row = yield* pendingCore(user.id, authCode(entered))
 			return { name: row.name }
 		}),
@@ -310,27 +289,21 @@ export const coreHandlers = {
 	 */
 	ApproveSignInCode: (entered) =>
 		Effect.gen(function* () {
-			const user = yield* CurrentUser
-			const db = yield* Db
+			const user = yield* CurrentAccount
 			const env = yield* Bindings
 			const row = yield* pendingCore(user.id, authCode(entered))
 			const now = new Date().toISOString()
-			const stored = yield* db.first<{ id: string; name: string }>(
-				'INSERT INTO cores (id,owner_id,name,address,cert_fingerprint,key_hash,created,last_seen) SELECT core_id, ?1, name, address, cert_fingerprint, key_hash, ?2, ?2 FROM core_auth_codes WHERE code = ?3 AND expires > ?2 ON CONFLICT(id) DO UPDATE SET key_hash = excluded.key_hash, name = excluded.name, address = excluded.address, cert_fingerprint = excluded.cert_fingerprint, public_address = NULL, last_seen = excluded.last_seen WHERE owner_id = excluded.owner_id RETURNING id, name',
-				user.id,
-				now,
-				row.code,
-			)
+			const stored = yield* first<{
+				id: string
+				name: string
+			}>`INSERT INTO cores (id,owner_id,name,address,cert_fingerprint,key_hash,created,last_seen) SELECT core_id, ${user.id}, name, address, cert_fingerprint, key_hash, ${now}, ${now} FROM core_auth_codes WHERE code = ${row.code} AND expires > ${now} ON CONFLICT(id) DO UPDATE SET key_hash = excluded.key_hash, name = excluded.name, address = excluded.address, cert_fingerprint = excluded.cert_fingerprint, public_address = NULL, last_seen = excluded.last_seen WHERE owner_id = excluded.owner_id RETURNING id, name`
 			if (!stored) {
-				const pending = yield* db.first(
-					'SELECT 1 FROM core_auth_codes WHERE code = ? AND expires > ?',
-					row.code,
-					now,
-				)
+				const pending =
+					yield* first`SELECT 1 FROM core_auth_codes WHERE code = ${row.code} AND expires > ${now}`
 				if (!pending) return yield* codeExpired()
-				return yield* refuse('already_signed_in', 'That Core belongs to another account')
+				return yield* new Forbidden({ message: 'That Core belongs to another account' })
 			}
-			yield* db.run('DELETE FROM core_auth_codes WHERE code = ?', row.code)
+			yield* run`DELETE FROM core_auth_codes WHERE code = ${row.code}`
 			// A Core that cannot be woken still learns of the approval when its code would expire.
 			yield* Effect.promise(() =>
 				env.CORE_SIGN_IN.getByName(stored.id)
@@ -343,11 +316,9 @@ export const coreHandlers = {
 	/** App: the account's Cores. Nobody else is told where a Core is. */
 	ListCores: () =>
 		Effect.gen(function* () {
-			const user = yield* CurrentUser
-			const rows = yield* (yield* Db).all<ListedRow>(
-				'SELECT * FROM cores WHERE owner_id = ? ORDER BY created',
-				user.id,
-			)
+			const user = yield* CurrentAccount
+			const rows =
+				yield* all<ListedRow>`SELECT * FROM cores WHERE owner_id = ${user.id} ORDER BY created`
 			return rows.map(publicCore)
 		}),
 
@@ -355,13 +326,15 @@ export const coreHandlers = {
 	IssueTicket: ({ id }) => Effect.flatMap(ownCore(id), (user) => sessionTicket(user, id)),
 
 	/** App: introduce this device to one of the account's Cores. Nothing is written. */
-	Introduce: ({ id, body: dialer }) =>
+	Introduce: ({ id, dialer }) =>
 		Effect.gen(function* () {
 			yield* ownCore(id)
 			const env = yield* Bindings
 			const listener = yield* Effect.promise(() => env.CORE_LINK.getByName(id).introduce(dialer))
 			if (!listener)
-				return yield* refuse('core_offline', 'This Core is not connected to Amberite right now.')
+				return yield* new Unavailable({
+					message: 'This Core is not connected to Amberite right now.',
+				})
 			return listener
 		}),
 
@@ -371,8 +344,8 @@ export const coreHandlers = {
 	 */
 	RemoveCore: ({ id }) =>
 		Effect.gen(function* () {
-			const user = yield* CurrentUser
-			if (!(yield* deleteCore(id, user.id))) return yield* notFound('Core not found')
+			const user = yield* CurrentAccount
+			if (!(yield* deleteCore(id, user.id))) return yield* coreNotFound()
 		}),
 
 	/**
@@ -382,39 +355,31 @@ export const coreHandlers = {
 	 */
 	ReportState: (report) =>
 		Effect.gen(function* () {
-			const core = yield* CallingCore
+			const core = yield* CurrentCore
 			const next = {
 				address: yield* httpsAddress(report.address),
 				public_address:
-					report.public_address === null ? null : yield* httpsAddress(report.public_address),
-				cert_fingerprint: report.cert_fingerprint,
+					report.publicAddress === null ? null : yield* httpsAddress(report.publicAddress),
+				cert_fingerprint: report.certFingerprint,
 				version: report.version,
 			}
 			if (STATE_FIELDS.every((field) => core[field] === next[field])) return
-			yield* (yield* Db).run(
-				'UPDATE cores SET address = ?, public_address = ?, cert_fingerprint = ?, version = ?, last_seen = ? WHERE id = ?',
-				next.address,
-				next.public_address,
-				next.cert_fingerprint,
-				next.version,
-				new Date().toISOString(),
-				core.id,
-			)
+			yield* run`UPDATE cores SET address = ${next.address}, public_address = ${next.public_address}, cert_fingerprint = ${next.cert_fingerprint}, version = ${next.version}, last_seen = ${new Date().toISOString()} WHERE id = ${core.id}`
 		}),
 
 	/** Core, signed in: its storage now. */
-	ReportStorage: (report) => Effect.flatMap(CallingCore, (core) => reportStorage(core, report)),
+	ReportStorage: (report) => Effect.flatMap(CurrentCore, (core) => reportStorage(core, report)),
 
 	/**
 	 * A server was deleted or stopped following an instance: its players and links go. With
-	 * `share_id`, only while it still follows that share.
+	 * `shareId`, only while it still follows that share.
 	 */
-	ForgetPlayers: ({ server_id: serverId, share_id: shareId }) =>
-		Effect.flatMap(CallingCore, (core) => forgetServer(core.id, serverId, shareId)),
+	ForgetPlayers: ({ serverId, shareId }) =>
+		Effect.flatMap(CurrentCore, (core) => forgetServer(core.id, serverId, shareId)),
 
 	/** The Core's own CLI unpairs it. */
 	LeaveAccount: () =>
-		Effect.flatMap(CallingCore, (core) =>
+		Effect.flatMap(CurrentCore, (core) =>
 			Effect.asVoid(deleteCore(core.id, core.owner_id, core.key_hash)),
 		),
 } satisfies Handlers

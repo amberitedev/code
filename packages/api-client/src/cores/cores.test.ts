@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vite-plus/test'
 import type { AbstractModrinthClient } from '../core/abstract-client'
 import { ApiCallError } from '../contracts/errors'
 import { READY_MS } from '../events/event-stream'
+import { answerRpc, Refusal } from '../tests/fake-backend'
 import { Cores } from './cores'
 
 import { SelfHostedFeature } from '../features/self-hosted'
@@ -18,10 +19,10 @@ const CORE: ListedCore = {
 	name: 'Core',
 	version: null,
 	address: 'https://192.168.1.2:16662',
-	public_address: 'https://203.0.113.5:16662',
-	cert_fingerprint: 'ab'.repeat(32),
+	publicAddress: 'https://203.0.113.5:16662',
+	certFingerprint: 'ab'.repeat(32),
 	created: '',
-	last_seen: '',
+	lastSeen: '',
 }
 const SERVER = {
 	server_id: '00000000-0000-4000-8000-000000000001',
@@ -105,15 +106,16 @@ class FakeClient extends GenericModrinthClient {
 
 	protected async platformFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
 		const url = String(input)
-		if (url === `${ACCOUNTS}/cores`) return Response.json([CORE])
-		if (url === `${ACCOUNTS}/cores/${CORE.id}/introduce`) {
-			this.introductions++
-			expect(JSON.parse(String(init?.body))).toEqual(DIALER)
-			return this.off
-				? Response.json({ error: 'core_offline', description: '' }, { status: 503 })
-				: Response.json({ candidates: INTRODUCED })
-		}
-		if (url === `${ACCOUNTS}/cores/${CORE.id}/ticket`) return Response.json({ ticket: 'ticket' })
+		if (url.startsWith(`${ACCOUNTS}/rpc`))
+			return answerRpc(init, ({ tag, payload }) => {
+				if (tag === 'ListCores') return [CORE]
+				if (tag === 'IssueTicket') return { ticket: 'ticket' }
+				if (tag !== 'Introduce') return null
+				this.introductions++
+				expect(payload).toEqual({ id: CORE.id, dialer: DIALER })
+				if (this.off) throw new Refusal('Unavailable')
+				return { candidates: INTRODUCED }
+			})
 		if (url.endsWith('/health')) return Response.json({ protocol: PROTOCOL_VERSION })
 		if (url.endsWith('/servers')) return Response.json([LISTED])
 		return new Response(null, { status: 404 })
@@ -168,7 +170,8 @@ describe('connecting to a Core', () => {
 	})
 
 	it('asks the backend again for a Core that is off only after a wait that doubles', async () => {
-		vi.useFakeTimers()
+		// Only the clock: the backend's Effect client schedules its work on real timers.
+		vi.useFakeTimers({ toFake: ['Date'] })
 		try {
 			const client = new FakeClient(false)
 			client.off = true

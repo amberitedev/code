@@ -7,11 +7,11 @@ import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { cores as coresApi } from '@amberite/contracts/backend'
 import { core as coreApi } from '@amberite/contracts/core'
 import { localAccounts } from '@amberite/contracts/app'
 
-import { answers, appUrl, backendSession, call, send } from './call.ts'
+import { backendSession, rpc } from './backend.ts'
+import { answers, appUrl, call, send } from './call.ts'
 import {
 	type Account,
 	type App,
@@ -305,7 +305,7 @@ async function pair(index: number, dir: string, owner: Account | null): Promise<
 	)
 	const core: Core = { kind: 'core', index, dir, id, owner }
 	if (!owner) return core
-	await call(owner, coresApi.ApproveSignInCode, null, { code })
+	await rpc(owner, 'ApproveSignInCode', { code })
 	await until(
 		`Core ${index} learns it belongs to ${owner.name}`,
 		() => coreValue(dir, 'SELECT owner_user_id FROM core WHERE id = 1'),
