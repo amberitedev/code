@@ -1,0 +1,26 @@
+{
+	"name": "@amberite/app-ui",
+	"version": "0.0.0",
+	"private": true,
+	"license": "AGPL-3.0-only",
+	"type": "module",
+	"scripts": {
+		"dev": "vp dev",
+		"build": "vp build",
+		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+	},
+	"dependencies": {
+		"@amberite/effect-ui": "workspace:*",
+		"@modrinth/assets": "workspace:*",
+		"@rsfx/platform-tauri": "workspace:*",
+		"@tauri-apps/api": "~2.11.1",
+		"effect": "4.2.0",
+		"overlayscrollbars": "^2.17.1"
+	},
+	"devDependencies": {
+		"@tailwindcss/vite": "4.3.5",
+		"@types/node": "^24",
+		"typescript": "^7.0.2",
+		"vite": "^8.0.0"
+	}
+}

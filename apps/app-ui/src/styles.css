@@ -1,0 +1,16 @@
+/* The old App's global CSS, in the order its build emitted it. Omorphia comes after the
+   utilities, as it did. */
+@import '@amberite/effect-ui/styles/tailwind.css';
+@import '@amberite/effect-ui/styles/tailwind-utilities.css';
+@import '@amberite/effect-ui/styles/global.css';
+@import '@amberite/effect-ui/styles/global-inputs.css';
+@import 'overlayscrollbars/overlayscrollbars.css';
+@import '@amberite/effect-ui/styles/omorphia/variables.css';
+@import '@amberite/effect-ui/styles/omorphia/normalize.css';
+@import '@amberite/effect-ui/styles/omorphia/classes.css';
+@import '@amberite/effect-ui/styles/omorphia/defaults.css';
+@import '@amberite/effect-ui/styles/omorphia/highlightjs.css';
+@import '@amberite/effect-ui/styles/omorphia/accessibility.css';
+@import '@amberite/effect-ui/styles/omorphia/inter.css';
+
+@source '.';

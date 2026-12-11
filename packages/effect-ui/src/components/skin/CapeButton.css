@@ -1,0 +1,32 @@
+.magical-cape-transform {
+	aspect-ratio: 10/16;
+	box-sizing: content-box;
+	width: 60px;
+	min-height: 96px;
+	position: relative;
+	overflow: hidden;
+}
+.magical-cape-transform img {
+	-o-object-fit: cover;
+	object-fit: cover;
+	image-rendering: pixelated;
+	transform-origin: 7.8125% 25%;
+	width: 640%;
+	height: 200%;
+	position: absolute;
+	top: -6.25%;
+	left: -10%;
+	scale: 1.01;
+}
+.highlighted-inner-shadow:before {
+	content: '';
+	z-index: 2;
+	position: absolute;
+	inset: 0;
+	box-shadow: inset 0 0 4px 4px #0006;
+}
+@supports (background-color: color-mix(in srgb, transparent, transparent)) {
+	.highlighted-glow:before {
+		box-shadow: inset 0 0 2px 4px color-mix(in srgb, var(--color-brand), transparent 10%);
+	}
+}

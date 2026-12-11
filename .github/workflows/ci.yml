@@ -118,6 +118,9 @@ jobs:
         packages/api-client/node_modules/.cache/typecheck.tsbuildinfo
         packages/ui/node_modules/.cache/typecheck.tsbuildinfo
         apps/app-frontend/node_modules/.cache/typecheck.tsbuildinfo
+        packages/effect-ui/node_modules/.cache/typecheck.tsbuildinfo
+        packages/client-runtime/node_modules/.cache/typecheck.tsbuildinfo
+        apps/app-ui/node_modules/.cache/typecheck.tsbuildinfo
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -173,7 +176,7 @@ jobs:
             name=$1; shift
             if "$@" > "$RUNNER_TEMP/$name.log" 2>&1; then echo 0; else echo $?; fi > "$RUNNER_TEMP/$name.status"
           }
-          lane typecheck sh -c "pnpm --filter @amberite/backend --filter @amberite/contracts --filter @amberite/shared --filter @amberite/fixtures --filter @modrinth/api-client --filter @modrinth/ui --filter @modrinth/app-frontend typecheck && pnpm --filter @amberite/backend test" &
+          lane typecheck sh -c "pnpm --filter @amberite/backend --filter @amberite/contracts --filter @amberite/shared --filter @amberite/fixtures --filter @modrinth/api-client --filter @modrinth/ui --filter @modrinth/app-frontend --filter @amberite/effect-ui --filter @amberite/client-runtime --filter @amberite/app-ui typecheck && pnpm --filter @amberite/backend test" &
           lane unit pnpm test:unit &
           wait
           tail --pid="$(cat "$RUNNER_TEMP/text.pid")" -f /dev/null

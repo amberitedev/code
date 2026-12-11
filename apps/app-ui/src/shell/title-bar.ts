@@ -1,0 +1,65 @@
+import { IconButton } from '@amberite/effect-ui/components/base/buttons/IconButton'
+import { defineMessages, type VIntl } from '@amberite/effect-ui/composables/i18n'
+import ChevronLeftIcon from '@modrinth/assets/icons/chevron-left.svg?view'
+import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
+import type { Html } from 'effect/ui/html'
+
+import { WINDOW_CONTROLS_WIDTH } from './window-controls.ts'
+
+const messages = defineMessages({
+	goBack: { id: 'app.navigation.go-back', defaultMessage: 'Go back' },
+	goForward: { id: 'app.navigation.go-forward', defaultMessage: 'Go forward' },
+})
+
+const historyButton = 'h-7! w-7! min-w-7! p-0! opacity-100!'
+
+/** The bar across the window's top: the wordmark, back and forward, and the page's breadcrumbs. */
+export const TitleBar = <M>(
+	h: Html.H<M>,
+	{
+		intl,
+		windowControls,
+		onBack,
+		onForward,
+	}: {
+		readonly intl: VIntl
+		/** The App draws its own window controls at the right. */
+		readonly windowControls: boolean
+		readonly onBack: M
+		readonly onForward: M
+	},
+) =>
+	h.header
+		.class(
+			'app-title-bar relative z-[2] flex h-(--top-bar-height) bg-bg-chrome pl-1 [grid-area:status] [.mac-traffic-lights_&]:pl-20',
+		)
+		.style({ paddingRight: windowControls ? WINDOW_CONTROLS_WIDTH : '0px' })
+		.attr('data-tauri-drag-region', '')
+		.children(
+			h.div
+				.class('flex min-w-0 flex-1 items-center overflow-hidden p-2')
+				.attr('data-tauri-drag-region', '')
+				.children(
+					h.span
+						.class(
+							'pointer-events-none shrink-0 px-1 text-2xl font-extrabold leading-7 tracking-tight text-contrast',
+						)
+						.children('amberite'),
+					h.div
+						.class('ml-2 flex shrink-0 items-center gap-0.5')
+						.attr('data-tauri-drag-region', '')
+						.children(
+							IconButton(h, { label: intl.formatMessage(messages.goBack), type: 'quiet' })
+								.class(historyButton)
+								.on('click', onBack)
+								.children(ChevronLeftIcon(h).class('size-4! text-primary!')),
+							IconButton(h, { label: intl.formatMessage(messages.goForward), type: 'quiet' })
+								.class(historyButton)
+								.on('click', onForward)
+								.children(ChevronRightIcon(h).class('size-4! text-primary!')),
+						),
+					// PORT: the page's breadcrumbs (app/shell/title-bar/breadcrumbs.vue).
+				),
+			// PORT: the sidebar toggle and the action bar (downloads, running instances).
+			h.section.class('ml-auto flex shrink-0 items-center').attr('data-tauri-drag-region', ''),
+		)

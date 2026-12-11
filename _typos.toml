@@ -29,6 +29,8 @@ extend-ignore-re = [
 ]
 
 [default.extend-words]
+# three.js material property
+metalness = "metalness"
 # Jasmine's skipped suite, which the lint plugin rejects
 xdescribe = "xdescribe"
 # Terms Of Use in `tou-link`

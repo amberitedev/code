@@ -1,0 +1,24 @@
+.chips {
+	grid-gap: 0.5rem;
+	flex-wrap: wrap;
+	display: flex;
+}
+.chips .btn {
+	border: 1px solid #0000;
+	border-radius: 9999px;
+}
+.chips .btn.capitalize {
+	text-transform: capitalize;
+}
+.chips .btn svg {
+	width: 1em;
+	height: 1em;
+}
+.chips .btn:focus-visible {
+	outline: 0.25rem solid var(--color-focus-ring);
+}
+.chips .selected {
+	color: var(--color-button-text-selected);
+	background-color: var(--color-button-bg-selected);
+	font-weight: 600;
+}

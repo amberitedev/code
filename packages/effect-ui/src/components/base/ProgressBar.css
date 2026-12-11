@@ -1,0 +1,143 @@
+.progress-bar--animated {
+	transition: width 0.2s ease-in-out;
+}
+
+.progress-bar--waiting {
+	animation: 1s linear infinite progress-bar-waiting;
+	position: relative;
+}
+
+@keyframes progress-bar-waiting {
+	0% {
+		width: 20%;
+		left: -50%;
+	}
+	50% {
+		width: 60%;
+	}
+	to {
+		width: 20%;
+		left: 100%;
+	}
+}
+
+.progress-bar--gradient-border {
+	position: relative;
+}
+
+.progress-bar--gradient-border:after {
+	content: '';
+	border-radius: inherit;
+	mask:
+		linear-gradient(#fff 0 0) content-box,
+		linear-gradient(#fff 0 0);
+	mask-composite: xor;
+	pointer-events: none;
+	background: linear-gradient(#ffffff4d, #0000);
+	padding: 2px;
+	position: absolute;
+	inset: 0;
+}
+
+.progress-bar--striped--gray,
+.progress-bar--striped--purple,
+.progress-bar--striped--blue,
+.progress-bar--striped--orange,
+.progress-bar--striped--red,
+.progress-bar--striped--green,
+.progress-bar--striped--brand {
+	background-position: 0 0;
+	background-size: 9.38px 9.38px;
+	background-attachment: scroll;
+}
+
+.progress-bar--striped--brand {
+	background-image: linear-gradient(
+		135deg,
+		var(--color-brand) 11.54%,
+		transparent 11.54%,
+		transparent 50%,
+		var(--color-brand) 50%,
+		var(--color-brand) 61.54%,
+		transparent 61.54%,
+		transparent 100%
+	);
+}
+
+.progress-bar--striped--green {
+	background-image: linear-gradient(
+		135deg,
+		var(--color-green) 11.54%,
+		transparent 11.54%,
+		transparent 50%,
+		var(--color-green) 50%,
+		var(--color-green) 61.54%,
+		transparent 61.54%,
+		transparent 100%
+	);
+}
+
+.progress-bar--striped--red {
+	background-image: linear-gradient(
+		135deg,
+		var(--color-red) 11.54%,
+		transparent 11.54%,
+		transparent 50%,
+		var(--color-red) 50%,
+		var(--color-red) 61.54%,
+		transparent 61.54%,
+		transparent 100%
+	);
+}
+
+.progress-bar--striped--orange {
+	background-image: linear-gradient(
+		135deg,
+		var(--color-orange) 11.54%,
+		transparent 11.54%,
+		transparent 50%,
+		var(--color-orange) 50%,
+		var(--color-orange) 61.54%,
+		transparent 61.54%,
+		transparent 100%
+	);
+}
+
+.progress-bar--striped--blue {
+	background-image: linear-gradient(
+		135deg,
+		var(--color-blue) 11.54%,
+		transparent 11.54%,
+		transparent 50%,
+		var(--color-blue) 50%,
+		var(--color-blue) 61.54%,
+		transparent 61.54%,
+		transparent 100%
+	);
+}
+
+.progress-bar--striped--purple {
+	background-image: linear-gradient(
+		135deg,
+		var(--color-purple) 11.54%,
+		transparent 11.54%,
+		transparent 50%,
+		var(--color-purple) 50%,
+		var(--color-purple) 61.54%,
+		transparent 61.54%,
+		transparent 100%
+	);
+}
+
+.progress-bar--striped--gray {
+	background-image: linear-gradient(
+		135deg,
+		var(--color-divider-dark) 11.54%,
+		transparent 11.54%,
+		transparent 50%,
+		var(--color-divider-dark) 50%,
+		var(--color-divider-dark) 61.54%,
+		transparent 61.54%,
+		transparent 100%
+	);
+}

@@ -1,0 +1,44 @@
+.avatar {
+	--_size: 2rem;
+	outline: 1px solid var(--color-divider-dark);
+	outline-offset: -1px;
+	background-color: var(--color-button-bg);
+	-o-object-fit: contain;
+	object-fit: contain;
+	border-radius: min(0.166667 * var(--_override-size, var(--_size)), var(--radius-control));
+	height: var(--_override-size, var(--_size));
+	width: var(--_override-size, var(--_size));
+	min-height: var(--_override-size, var(--_size));
+	min-width: var(--_override-size, var(--_size));
+	position: relative;
+}
+.avatar.circle {
+	border-radius: 50%;
+}
+.avatar:not(.no-shadow) {
+	box-shadow: var(--shadow-card);
+}
+.avatar.no-shadow {
+	box-shadow: none;
+}
+.avatar.pixelated {
+	image-rendering: pixelated;
+}
+.avatar.fade-in {
+	transition: opacity 0.2s ease-out;
+}
+.avatar.fade-in-pending {
+	opacity: 0;
+}
+.avatar.detecting {
+	visibility: hidden;
+}
+.avatar.padded {
+	padding: calc(0.0625 * var(--_override-size, var(--_size)));
+}
+.avatar.raised {
+	background-color: var(--color-raised-bg);
+}
+.avatar.tint {
+	background-color: color-mix(in srgb, var(--color-button-bg) 94%, var(--_tint) 6%);
+}

@@ -1,0 +1,197 @@
+/*
+ * Tailwind 4 for the App, with the old App's theme (`tooling-config/tailwind/tailwind-preset.ts`).
+ * No preflight: `omorphia/normalize.css` is the reset, as it was. Utilities are not in a cascade
+ * layer, so they keep the old order: they beat element rules, and omorphia's classes, which load
+ * after them, still win a tie.
+ *
+ * `inline` puts each value straight into its utility: the names below are the theme CSS
+ * variables in `omorphia/variables.css` (`--color-brand`, `--radius-xl`), and some mean something
+ * else here (`rounded-xl` is `--radius-panel`), so Tailwind must not define them.
+ */
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css';
+
+@source '..';
+
+@theme inline {
+	--radius-sm: var(--radius-xs);
+	--radius: var(--radius-control);
+	--radius-md: var(--radius-control);
+	--radius-lg: var(--radius-control);
+	--radius-xl: var(--radius-panel);
+	--radius-2xl: var(--radius-panel);
+	--radius-3xl: var(--radius-panel);
+
+	--color-surface-1: var(--surface-1);
+	--color-surface-1\.5: var(--surface-1-5);
+	--color-surface-2: var(--surface-2);
+	--color-surface-2\.5: var(--surface-2-5);
+	--color-surface-3: var(--surface-3);
+	--color-surface-4: var(--surface-4);
+	--color-surface-5: var(--surface-5);
+
+	--color-primary: var(--color-text-default);
+	--color-contrast: var(--color-text-primary);
+	--color-secondary: var(--color-text-tertiary);
+
+	--color-red: var(--color-red);
+	--color-red-50: var(--color-red-50);
+	--color-red-100: var(--color-red-100);
+	--color-red-200: var(--color-red-200);
+	--color-red-300: var(--color-red-300);
+	--color-red-400: var(--color-red-400);
+	--color-red-500: var(--color-red-500);
+	--color-red-600: var(--color-red-600);
+	--color-red-700: var(--color-red-700);
+	--color-red-800: var(--color-red-800);
+	--color-red-900: var(--color-red-900);
+	--color-red-950: var(--color-red-950);
+	--color-yellow: var(--color-yellow);
+	--color-orange: var(--color-warning);
+	--color-orange-50: var(--color-orange-50);
+	--color-orange-100: var(--color-orange-100);
+	--color-orange-200: var(--color-orange-200);
+	--color-orange-300: var(--color-orange-300);
+	--color-orange-400: var(--color-orange-400);
+	--color-orange-500: var(--color-orange-500);
+	--color-orange-600: var(--color-orange-600);
+	--color-orange-700: var(--color-orange-700);
+	--color-orange-800: var(--color-orange-800);
+	--color-orange-900: var(--color-orange-900);
+	--color-orange-950: var(--color-orange-950);
+	--color-green: var(--color-green);
+	--color-green-50: var(--color-green-50);
+	--color-green-100: var(--color-green-100);
+	--color-green-200: var(--color-green-200);
+	--color-green-300: var(--color-green-300);
+	--color-green-400: var(--color-green-400);
+	--color-green-500: var(--color-green-500);
+	--color-green-600: var(--color-green-600);
+	--color-green-700: var(--color-green-700);
+	--color-green-800: var(--color-green-800);
+	--color-green-900: var(--color-green-900);
+	--color-green-950: var(--color-green-950);
+	--color-blue: var(--color-blue);
+	--color-blue-50: var(--color-blue-50);
+	--color-blue-100: var(--color-blue-100);
+	--color-blue-200: var(--color-blue-200);
+	--color-blue-300: var(--color-blue-300);
+	--color-blue-400: var(--color-blue-400);
+	--color-blue-500: var(--color-blue-500);
+	--color-blue-600: var(--color-blue-600);
+	--color-blue-700: var(--color-blue-700);
+	--color-blue-800: var(--color-blue-800);
+	--color-blue-900: var(--color-blue-900);
+	--color-blue-950: var(--color-blue-950);
+	--color-purple: var(--color-purple);
+	--color-purple-50: var(--color-purple-50);
+	--color-purple-100: var(--color-purple-100);
+	--color-purple-200: var(--color-purple-200);
+	--color-purple-300: var(--color-purple-300);
+	--color-purple-400: var(--color-purple-400);
+	--color-purple-500: var(--color-purple-500);
+	--color-purple-600: var(--color-purple-600);
+	--color-purple-700: var(--color-purple-700);
+	--color-purple-800: var(--color-purple-800);
+	--color-purple-900: var(--color-purple-900);
+	--color-purple-950: var(--color-purple-950);
+	--color-gray: var(--color-gray);
+	--color-gray-50: var(--color-gray-50);
+	--color-gray-100: var(--color-gray-100);
+	--color-gray-200: var(--color-gray-200);
+	--color-gray-300: var(--color-gray-300);
+	--color-gray-400: var(--color-gray-400);
+	--color-gray-500: var(--color-gray-500);
+	--color-gray-600: var(--color-gray-600);
+	--color-gray-700: var(--color-gray-700);
+	--color-gray-800: var(--color-gray-800);
+	--color-gray-900: var(--color-gray-900);
+	--color-gray-950: var(--color-gray-950);
+
+	--color-icon: var(--color-base);
+	--color-inactive: var(--color-text-inactive);
+	--color-dark: var(--color-text-dark);
+	--color-inverted: var(--color-text-inverted);
+	--color-heading: var(--color-heading);
+	--color-bg: var(--surface-1);
+	--color-bg-red: var(--color-red-bg);
+	--color-bg-orange: var(--color-warning-bg);
+	--color-bg-green: var(--color-green-bg);
+	--color-bg-blue: var(--color-blue-bg);
+	--color-bg-purple: var(--color-purple-bg);
+	--color-bg-raised: var(--surface-3);
+	--color-bg-chrome: var(--color-chrome);
+	--color-banners-error-bg: var(--banner-error-bg);
+	--color-banners-error-text: var(--banner-error-text);
+	--color-banners-error-border: var(--banner-error-border);
+	--color-banners-warning-bg: var(--banner-warning-bg);
+	--color-banners-warning-text: var(--banner-warning-text);
+	--color-banners-warning-border: var(--banner-warning-border);
+	--color-banners-info-bg: var(--banner-info-bg);
+	--color-banners-info-text: var(--banner-info-text);
+	--color-banners-info-border: var(--banner-info-border);
+	--color-highlight: var(--color-brand-highlight);
+	--color-highlight-red: var(--color-red-highlight);
+	--color-highlight-orange: var(--color-warning-highlight);
+	--color-highlight-green: var(--color-green-highlight);
+	--color-highlight-blue: var(--color-blue-highlight);
+	--color-highlight-purple: var(--color-purple-highlight);
+	--color-divider: var(--color-divider);
+	--color-divider-dark: var(--color-divider-dark);
+	--color-brand: var(--color-brand);
+	--color-brand-red: var(--color-red);
+	--color-brand-orange: var(--color-orange);
+	--color-brand-green: var(--color-green);
+	--color-brand-blue: var(--color-blue);
+	--color-brand-purple: var(--color-purple);
+	--color-brand-highlight: var(--color-brand-highlight);
+	--color-brand-shadow: var(--color-brand-shadow);
+	--color-brand-inverted: var(--color-accent-contrast);
+	--color-tabUnderlineHovered: var(--tab-underline-hovered);
+	--color-button-bg: var(--color-button-bg);
+	--color-button-text: var(--color-button-text);
+	--color-button-bgHover: var(--color-button-bg-hover);
+	--color-button-textHover: var(--color-button-text-hover);
+	--color-button-bgActive: var(--color-button-bg-active);
+	--color-button-textActive: var(--color-button-text-active);
+	--color-button-border: var(--color-button-border);
+	--color-button-bgSelected: var(--color-button-bg-selected);
+	--color-button-textSelected: var(--color-button-text-selected);
+	--color-toggleHandle: var(--color-toggle-handle);
+	--color-dropdown-bg: var(--color-dropdown-bg);
+	--color-dropdown-text: var(--color-dropdown-text);
+	--color-tooltip-bg: var(--color-tooltip-bg);
+	--color-tooltip-text: var(--color-tooltip-text);
+	--color-code-bg: var(--color-code-bg);
+	--color-code-text: var(--color-code-text);
+	--color-kbdShadow: var(--color-kbd-shadow);
+	--color-ad: var(--color-ad);
+	--color-ad-raised: var(--color-ad-raised);
+	--color-ad-contrast: var(--color-ad-contrast);
+	--color-ad-highlight: var(--color-ad-highlight);
+	--color-greyLink: var(--color-grey-link);
+	--color-greyLink-hover: var(--color-grey-link-hover);
+	--color-greyLink-active: var(--color-grey-link-active);
+	--color-link: var(--color-link);
+	--color-link-hover: var(--color-link-hover);
+	--color-link-active: var(--color-link-active);
+	--color-warning: var(--color-warning);
+	--color-warning-bg: var(--color-warning-bg);
+	--color-warning-text: var(--color-warning);
+	--color-warning-banner-text: var(--color-warning);
+	--color-warning-banner-bg: var(--color-warning-bg);
+	--color-warning-banner-side: var(--color-warning);
+	--color-infoBanner-text: var(--color-info-banner-text);
+	--color-infoBanner-bg: var(--color-info-banner-bg);
+	--color-infoBanner-side: var(--color-info-banner-side);
+	--color-blockQuote: var(--color-block-quote);
+	--color-headerUnderline: var(--color-header-underline);
+	--color-hr: var(--color-hr);
+	--color-table-border: var(--color-table-border);
+	--color-table-alternateRow: var(--color-table-alternate-row);
+}
+
+/* Orange is for filled actions only, never a border: `border-brand` is a soft neutral line. */
+@utility border-brand {
+	border-color: color-mix(in srgb, var(--color-contrast) 35%, transparent);
+}

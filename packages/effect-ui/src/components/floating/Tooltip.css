@@ -1,0 +1,6 @@
+.tooltip-moving,
+.tooltip-moving .tooltip-arrow {
+	transition:
+		left 0.15s var(--ease-out-expo),
+		top 0.15s var(--ease-out-expo);
+}

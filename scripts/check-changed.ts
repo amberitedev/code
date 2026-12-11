@@ -93,6 +93,32 @@ const PACKAGES = [
 			'packages/utils',
 		],
 	},
+	{
+		name: '@amberite/effect-ui',
+		folder: 'packages/effect-ui',
+		test: false,
+		reachedBy: ['packages/effect-ui', 'packages/assets', 'packages/contracts'],
+	},
+	{
+		name: '@amberite/client-runtime',
+		folder: 'packages/client-runtime',
+		test: false,
+		reachedBy: ['packages/client-runtime', 'packages/api-client', 'packages/contracts'],
+	},
+	{
+		name: '@amberite/app-ui',
+		folder: 'apps/app-ui',
+		test: false,
+		// It reads the old App's and `packages/ui`'s translations.
+		reachedBy: [
+			'apps/app-ui',
+			'packages/effect-ui',
+			'packages/assets',
+			'packages/contracts',
+			'apps/app-frontend/src/locales',
+			'packages/ui/src/locales',
+		],
+	},
 ] as const
 
 type Step = {
@@ -155,11 +181,11 @@ for (const pack of PACKAGES) {
 		})
 	}
 }
-// The root test run (vite.config.ts) covers scripts/, the unit tests of api-client, fixtures and
-// ui, and the App frontend's unit and browser tests. A test sits beside the file it covers.
+// The root test run (vite.config.ts) covers scripts/, the unit tests of api-client, fixtures, ui,
+// effect-ui, client-runtime and app-ui, and the App frontend's unit and browser tests. A test sits beside the file it covers.
 const unitTests = changed.flatMap((file) => {
 	if (
-		!/^(?:scripts|apps\/app-frontend\/src|packages\/(?:api-client|fixtures|ui)\/src)\/.+\.(?:ts|vue)$/.test(
+		!/^(?:scripts|apps\/app-(?:frontend|ui)\/src|packages\/(?:api-client|client-runtime|effect-ui|fixtures|ui)\/src)\/.+\.(?:ts|vue)$/.test(
 			file,
 		)
 	)

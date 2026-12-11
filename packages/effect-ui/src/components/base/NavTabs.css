@@ -1,0 +1,20 @@
+.tab-color {
+	transition:
+		color 0.1s cubic-bezier(0.4, 0, 0.2, 1),
+		transform 50ms ease-in-out;
+}
+
+/* The press shrinks the label and icon, not the tab, so a release near its edge still lands. */
+.navtab-link.button-animation:active:not(:disabled) {
+	transform: none;
+}
+
+.navtab-link:active .tab-color {
+	transform: scale(0.95);
+}
+
+@media (prefers-reduced-motion) {
+	.navtab-link:active .tab-color {
+		transform: none;
+	}
+}

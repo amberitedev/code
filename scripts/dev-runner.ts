@@ -1047,7 +1047,7 @@ async function main(): Promise<void> {
 		}
 		await finished
 	} finally {
-		await stop(process.exitCode || 1)
+		await stop(Number(process.exitCode) || 1)
 	}
 }
 

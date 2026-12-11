@@ -1,0 +1,21 @@
+import type { Html } from 'effect/ui/html'
+
+/**
+ * The column on the window's right. A page puts its own sidebar in `#sidebar-teleport-target`;
+ * with none, the App's default content shows.
+ */
+export const Sidebar = <M>(h: Html.H<M>, { visible }: { readonly visible: boolean }) =>
+	h.aside
+		.class(
+			"app-sidebar relative mt-px flex h-[calc(100vh-var(--top-bar-height))] w-[300px] shrink-0 flex-col overflow-visible border-0 border-l border-solid border-divider before:pointer-events-none before:absolute before:inset-y-0 before:-left-8 before:w-8 before:content-[''] before:shadow-[-15px_0_15px_-15px_rgba(0,0,0,0.1)_inset]",
+		)
+		.children(
+			h.div.class('relative flex min-h-0 grow flex-col').children(
+				// PORT: the onboarding checklist.
+				h.div.id('sidebar-teleport-target').class('sidebar-teleport-content empty:hidden'),
+				h.div.class('sidebar-default-content hidden', visible && 'sidebar-enabled').children(
+					// PORT: "Playing as" with the Minecraft accounts card, the friends list and the
+					// campaign banner, each in a `p-4 border-b border-divider` section.
+				),
+			),
+		)

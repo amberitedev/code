@@ -1,0 +1,122 @@
+.app-grid-layout,
+.app-contents {
+	--top-bar-height: 3rem;
+	--left-bar-width: 4rem;
+	--right-bar-width: 300px;
+}
+
+.app-grid-layout {
+	display: grid;
+	grid-template: 'status status' 'nav dummy';
+	grid-template-columns: auto 1fr;
+	grid-template-rows: auto minmax(0, 1fr);
+	position: relative;
+	background-color: var(--color-chrome);
+	height: 100vh;
+}
+
+.app-grid-navbar {
+	grid-area: nav;
+	min-height: 0;
+	position: relative;
+	z-index: 2;
+}
+
+[data-tauri-drag-region-exclude] {
+	-webkit-app-region: no-drag;
+}
+
+.app-contents {
+	position: absolute;
+	z-index: 1;
+	left: var(--left-bar-width);
+	top: var(--top-bar-height);
+	right: 0;
+	bottom: 0;
+	height: calc(100vh - var(--top-bar-height));
+	background-color: var(--color-bg);
+	border-top-left-radius: var(--radius-xl);
+	display: grid;
+	grid-template-columns: 1fr 0px;
+}
+
+.app-contents.sidebar-enabled {
+	grid-template-columns: 1fr 300px;
+}
+
+.loading-indicator-container {
+	border-top-left-radius: var(--radius-xl);
+	overflow: hidden;
+}
+
+.disable-advanced-rendering.app-contents::before {
+	box-shadow: none;
+}
+
+.disable-advanced-rendering *,
+.disable-advanced-rendering * {
+	box-shadow: none !important;
+	--tw-drop-shadow:;
+}
+
+.app-viewport {
+	flex-grow: 1;
+	height: 100%;
+}
+
+.app-contents::before {
+	z-index: 30;
+	content: '';
+	position: fixed;
+	left: var(--left-bar-width);
+	top: var(--top-bar-height);
+	right: calc(-1 * var(--left-bar-width));
+	bottom: calc(-1 * var(--left-bar-width));
+	border-radius: var(--radius-xl);
+	box-shadow: 1px 1px 15px rgba(0, 0, 0, 0.1) inset;
+	border-color: var(--color-divider);
+	border-width: 1px;
+	border-style: solid;
+	pointer-events: none;
+}
+
+/* The selected page's rail button grows a backdrop in. */
+.nav-button {
+	position: relative;
+}
+
+.nav-button::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	background-color: var(--color-button-bg-selected);
+	border-radius: var(--radius-control);
+	opacity: 0;
+	scale: 0.4;
+	z-index: -1;
+	transition:
+		opacity 0.25s var(--ease-out-expo),
+		scale 0.25s var(--ease-out-expo);
+}
+
+.nav-button--active {
+	color: var(--color-selected-icon);
+}
+
+.nav-button--active::before {
+	scale: 1;
+	opacity: 1;
+}
+
+.app-sidebar {
+	background: var(--brand-gradient-bg);
+	--color-button-bg: var(--brand-gradient-button);
+	--surface-4: var(--brand-gradient-button);
+	--color-button-bg-hover: var(--brand-gradient-border);
+	--surface-5: var(--brand-gradient-border);
+}
+
+/* A page's own sidebar replaces the default content. */
+.sidebar-teleport-content:empty + .sidebar-default-content.sidebar-enabled {
+	display: contents;
+}

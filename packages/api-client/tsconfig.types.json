@@ -1,0 +1,13 @@
+{
+	// Declarations for `./effect`, so packages with stricter options than upstream's code passes
+	// read its types without checking its source.
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"noEmit": false,
+		"declaration": true,
+		"emitDeclarationOnly": true,
+		"outDir": ".types",
+		"rootDir": "src"
+	},
+	"include": ["src/effect.ts"]
+}
