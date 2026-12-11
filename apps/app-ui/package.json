@@ -10,6 +10,7 @@
 		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
 	},
 	"dependencies": {
+		"@amberite/client-runtime": "workspace:*",
 		"@amberite/effect-ui": "workspace:*",
 		"@modrinth/assets": "workspace:*",
 		"@rsfx/platform-tauri": "workspace:*",
