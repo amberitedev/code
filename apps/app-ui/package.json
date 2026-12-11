@@ -10,7 +10,6 @@
 		"typecheck": "tsc -p ."
 	},
 	"dependencies": {
-		"@amberite/client-runtime": "workspace:*",
 		"@amberite/effect-ui": "workspace:*",
 		"@modrinth/assets": "workspace:*",
 		"@rsfx/platform-tauri": "workspace:*",
@@ -21,7 +20,6 @@
 	"devDependencies": {
 		"@tailwindcss/vite": "4.3.5",
 		"@types/node": "^24",
-		"tailwindcss": "4.3.5",
 		"typescript": "^7.0.2",
 		"vite": "^8.0.0"
 	}

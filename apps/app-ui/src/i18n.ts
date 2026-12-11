@@ -42,6 +42,7 @@ const fetchMessages = (url: string | undefined) =>
  * Loads a language's catalog, as the old `setLocale` did before switching. The latest load wins.
  * A caller switches by writing the result: `$.run(I18n.set(intl))`. A catalog that fails to load
  * gives `undefined`, and the language stays as it was.
+ * @public
  */
 export const LoadLocale = Command.make(
 	'LoadLocale',

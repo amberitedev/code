@@ -1,4 +1,4 @@
-import { Option, Schema } from 'effect'
+import { Schema } from 'effect'
 import { Route } from 'effect/ui'
 
 const id = { params: { id: Schema.String } }
@@ -8,7 +8,7 @@ const PROJECT_TYPES = new Set(['mod', 'plugin', 'datapack', 'resourcepack', 'sha
 
 // The old `routes.js`, one variant per page. A layout's child pages are variants of their own,
 // and the layout component is keyed by the parent's id, so switching tabs keeps its state.
-const routes = Route.union(
+export const AppRoute = Route.union(
 	{
 		Home: Route.make('/'),
 		Servers: Route.make('/hosting/manage'),
@@ -73,58 +73,3 @@ function project<const T extends { readonly _tag: string; readonly params: objec
 		? { ...page, search: {} }
 		: { _tag: 'NotFound' as const, params: { '*': path }, search: {} }
 }
-
-/** The pages vue-router declared with a trailing slash, which their URLs keep. */
-const SLASHED: ReadonlySet<string> = new Set(['Servers'])
-
-/**
- * `routes.js`'s `meta`. `saveScroll`: back and forward to the page restore its scroll offset.
- * `manualScroll`: the page handles its own scroll position.
- */
-export const ROUTE_META: {
-	readonly [Tag in AnyRoute['_tag']]?: { readonly saveScroll?: true; readonly manualScroll?: true }
-} = {
-	Home: { manualScroll: true },
-	Browse: { saveScroll: true },
-	InstanceContent: { saveScroll: true },
-	InstanceContentFilter: { saveScroll: true },
-}
-
-const splitUrl = (url: string) => {
-	const at = url.search(/[?#]/)
-	return at < 0 ? ([url, ''] as const) : ([url.slice(0, at), url.slice(at)] as const)
-}
-
-const withSlash = (url: string) => {
-	const [path, rest] = splitUrl(url)
-	return path.endsWith('/') ? url : `${path}/${rest}`
-}
-
-type AnyRoute = typeof routes.Type
-
-const print = (route: AnyRoute) =>
-	SLASHED.has(route._tag) ? withSlash(routes.print(route)) : routes.print(route)
-
-/**
- * The App's pages. Matching works as vue-router's did: a URL keeps its trailing slash or lacks
- * one, as it was written, and a page declared with one prints with one.
- */
-export const AppRoute: typeof routes = Object.assign(Object.create(routes), {
-	resolve: (url: string) =>
-		Option.map(routes.resolve(url), (resolved) => {
-			if (!resolved.redirected) return resolved
-			const [path, rest] = splitUrl(url)
-			const bare = Option.getOrUndefined(routes.resolve(path.replace(/\/+$/, '') + rest))
-			// Only the slash changed it: vue-router left such a URL as it was.
-			return bare && !bare.redirected && bare.route._tag === resolved.route._tag
-				? { ...resolved, redirected: false }
-				: resolved
-		}),
-	print,
-	printPath: (route: AnyRoute) =>
-		SLASHED.has(route._tag) ? withSlash(routes.printPath(route)) : routes.printPath(route),
-	Servers: Object.assign((...args: Parameters<typeof routes.Servers>) => routes.Servers(...args), {
-		href: (...args: Parameters<typeof routes.Servers.href>) =>
-			withSlash(routes.Servers.href(...args)),
-	}),
-})

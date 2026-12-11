@@ -25,19 +25,6 @@
 			// The root's `scripts` command.
 			"ignoreBinaries": ["i18n-icu-contract"],
 		},
-		"apps/app-ui": {
-			// The server, the seed and the old build config run by path; `runtime.ts` is bundled into the page;
-			// `flow.ts` is the vocabulary states are written in.
-			"entry": [
-				"parity/server.ts",
-				"parity/old.vite.config.ts",
-				"parity/fake/seed.ts",
-				"parity/fake/runtime.ts",
-				"parity/flow.ts",
-				// The root vite.config.ts runs its tests.
-				"src/**/*.test.ts",
-			],
-		},
 		"apps/backend": {
 			// `accounts.mjs` is run by hand against a running backend.
 			"entry": ["tests/*.mjs"],
@@ -68,6 +55,10 @@
 			// `require` inside `ace.define` is ace's module loader, not a package import.
 			"ignoreDependencies": ["ace"],
 			"ignoreBinaries": ["i18n-icu-contract"],
+		},
+		"packages/effect-ui": {
+			// `require` inside `ace.define` is ace's module loader, not a package import.
+			"ignoreDependencies": ["ace"],
 		},
 		"packages/utils": {
 			// It has no typescript of its own, which knip needs before it reads the tsconfig it extends.

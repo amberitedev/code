@@ -18,7 +18,6 @@
 	},
 	"dependencies": {
 		"@amberite/contracts": "workspace:*",
-		"@amberite/shared": "workspace:*",
 		"@floating-ui/dom": "^1.8.0",
 		"@modrinth/assets": "workspace:*",
 		"@xterm/addon-fit": "^0.11.0",

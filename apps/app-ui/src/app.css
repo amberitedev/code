@@ -15,6 +15,17 @@
 	height: 100vh;
 }
 
+.app-grid-navbar {
+	grid-area: nav;
+	min-height: 0;
+	position: relative;
+	z-index: 2;
+}
+
+[data-tauri-drag-region-exclude] {
+	-webkit-app-region: no-drag;
+}
+
 .app-contents {
 	position: absolute;
 	z-index: 1;
@@ -67,4 +78,45 @@
 	border-width: 1px;
 	border-style: solid;
 	pointer-events: none;
+}
+
+/* The selected page's rail button grows a backdrop in. */
+.nav-button {
+	position: relative;
+}
+
+.nav-button::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	background-color: var(--color-button-bg-selected);
+	border-radius: var(--radius-control);
+	opacity: 0;
+	scale: 0.4;
+	z-index: -1;
+	transition:
+		opacity 0.25s var(--ease-out-expo),
+		scale 0.25s var(--ease-out-expo);
+}
+
+.nav-button--active {
+	color: var(--color-selected-icon);
+}
+
+.nav-button--active::before {
+	scale: 1;
+	opacity: 1;
+}
+
+.app-sidebar {
+	background: var(--brand-gradient-bg);
+	--color-button-bg: var(--brand-gradient-button);
+	--surface-4: var(--brand-gradient-button);
+	--color-button-bg-hover: var(--brand-gradient-border);
+	--surface-5: var(--brand-gradient-border);
+}
+
+/* A page's own sidebar replaces the default content. */
+.sidebar-teleport-content:empty + .sidebar-default-content.sidebar-enabled {
+	display: contents;
 }
