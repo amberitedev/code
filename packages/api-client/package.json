@@ -22,7 +22,11 @@
 	"types": "./src/index.ts",
 	"exports": {
 		".": "./src/index.ts",
-		"./package.json": "./package.json"
+		"./package.json": "./package.json",
+		"./effect": {
+			"types": "./.types/effect.d.ts",
+			"default": "./src/effect.ts"
+		}
 	},
 	"publishConfig": {
 		"access": "public"
@@ -30,11 +34,13 @@
 	"scripts": {
 		"clean": "node --eval \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
 		"build": "pnpm run clean && node esbuild.config.mjs",
-		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo",
+		"prepare": "tsc -p tsconfig.types.json"
 	},
 	"dependencies": {
 		"@amberite/contracts": "workspace:*",
-		"ofetch": "^1.5.1"
+		"ofetch": "^1.5.1",
+		"effect": "4.2.0"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.1",

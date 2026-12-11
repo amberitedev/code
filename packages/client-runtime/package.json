@@ -8,12 +8,13 @@
 		"./*": "./src/*.ts"
 	},
 	"scripts": {
-		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+		"typecheck": "tsc -p ../api-client/tsconfig.types.json && tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
 	},
 	"dependencies": {
 		"@amberite/contracts": "workspace:*",
-		"@amberite/shared": "workspace:*",
-		"@tauri-apps/plugin-http": "~2.5.7",
+		"@modrinth/api-client": "workspace:*",
+		"@rsfx/platform-tauri": "workspace:*",
+		"@tauri-apps/api": "~2.11.1",
 		"effect": "4.2.0"
 	},
 	"devDependencies": {
