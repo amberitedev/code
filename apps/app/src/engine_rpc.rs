@@ -1,6 +1,7 @@
 //! The engine's RPCs for the App's windows, through rsfx's Tauri plugin. The engine starts after
 //! the plugin registers, so its RPCs are not the plugin's app server: a window opens the `engine`
-//! socket, which waits for the engine and then speaks NDJSON.
+//! socket, which waits for the engine and then speaks NDJSON. `core/<id>` reaches the same RPCs on
+//! a paired Core, over Connect.
 
 use std::sync::Arc;
 
@@ -10,7 +11,7 @@ use rsfx::socket::Socket;
 use tauri::{Runtime, plugin::Plugin};
 use tokio::sync::OnceCell;
 
-use crate::engine_handle::EngineHandle;
+use crate::{cores::Cores, engine_handle::EngineHandle};
 
 rsfx::import!({ EngineError, EngineRpcs } from "@amberite/contracts/engine");
 
@@ -21,7 +22,10 @@ rsfx::rpc_group!(
 /// A window's NDJSON frames can carry a whole file chunk.
 const SOCKET_BUFFER: usize = 1 << 20;
 
-pub fn plugin<R: Runtime>(engine: EngineHandle) -> impl Plugin<R> {
+pub fn plugin<R: Runtime>(
+    engine: EngineHandle,
+    cores: Arc<Cores>,
+) -> impl Plugin<R> {
     let server = Arc::new(OnceCell::<RpcServer>::new());
     let app_server = RpcServer::builder::<DesktopRpcs>()
         .build()
@@ -57,6 +61,10 @@ pub fn plugin<R: Runtime>(engine: EngineHandle) -> impl Plugin<R> {
                 ));
                 Ok::<_, String>(window)
             }
+        })
+        .socket("core", move |request| {
+            let cores = Arc::clone(&cores);
+            async move { cores.open_rpc(&request.path).await }
         })
         .build()
 }

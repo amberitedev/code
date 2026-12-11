@@ -85,6 +85,10 @@ impl LocalServer {
         })
     }
 
+    pub fn cores(&self) -> Arc<Cores> {
+        Arc::clone(&self.cores)
+    }
+
     pub fn port(&self) -> u16 {
         self.listener
             .local_addr()

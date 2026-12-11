@@ -219,6 +219,7 @@ fn main() {
     )
     .expect("failed to bind the App's local server");
     let local_init = local.init_plugin();
+    let cores = local.cores();
     let events = local_api::events::Events::default();
     let engine = engine_handle::EngineHandle::default();
     let presence = Arc::new(
@@ -242,7 +243,7 @@ fn main() {
 
     let mut builder = tauri::Builder::default()
         .plugin(local_init)
-        .plugin(engine_rpc::plugin(engine.clone()));
+        .plugin(engine_rpc::plugin(engine.clone(), cores));
 
     #[cfg(target_os = "macos")]
     {

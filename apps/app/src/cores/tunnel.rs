@@ -1,5 +1,6 @@
 //! One Core as one account reaches it: a direct connection (the `connect` crate) to the program
-//! holding the certificate the App learned at pairing, with a stream per HTTP connection.
+//! holding the certificate the App learned at pairing, with a stream per HTTP connection, and one
+//! beside it for the engine's RPCs.
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -9,7 +10,7 @@ use std::{
 
 use bytes::Bytes;
 use connect::{
-    API, Connection, Endpoint, Identity, PeerId, Stream, ip::is_private,
+    API, Connection, Endpoint, Identity, PeerId, RPC, Stream, ip::is_private,
 };
 use http_body_util::{BodyExt, Full};
 use hyper::{
@@ -81,6 +82,8 @@ pub struct Tunnel {
     /// Held while dialing the Core on this computer or its network, so requests that fail
     /// together dial once. Holds where and when it last did not answer there.
     dialing_here: tokio::sync::Mutex<Option<(SocketAddr, Instant)>>,
+    /// The connection for the engine's RPCs, dialed where the API's reached the Core.
+    rpc: tokio::sync::Mutex<Option<Connection>>,
 }
 
 impl Tunnel {
@@ -91,6 +94,7 @@ impl Tunnel {
             dialers,
             connection: Mutex::default(),
             dialing_here: tokio::sync::Mutex::default(),
+            rpc: tokio::sync::Mutex::default(),
         }
     }
 
@@ -167,6 +171,27 @@ impl Tunnel {
             return None;
         }
         self.connection()?.open().await.ok()
+    }
+
+    /// A new stream for the engine's RPCs ([`RPC`]). Its connection is dialed where the API's
+    /// reached the Core, so it needs no introduction of its own.
+    pub async fn rpc_stream(&self) -> Option<Stream> {
+        let mut rpc = self.rpc.lock().await;
+        if let Some(held) = rpc.as_ref().filter(|held| held.is_open())
+            && let Ok(stream) = held.open().await
+        {
+            return Some(stream);
+        }
+        let at = self.connection()?.remote();
+        let loopback = matches!(at.ip(), IpAddr::V4(ip) if ip.is_loopback());
+        let endpoint = self.dialers.toward(loopback).await.ok()?;
+        let connection = endpoint
+            .dial(self.core, &[at], RPC, CALL_TIMEOUT)
+            .await
+            .ok()?;
+        let stream = connection.open().await.ok()?;
+        *rpc = Some(connection);
+        Some(stream)
     }
 
     /// A new HTTP/1.1 connection to the Core, on a stream of its own. It runs until the sender

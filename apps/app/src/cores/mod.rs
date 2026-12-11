@@ -36,6 +36,7 @@ use contracts::{
 use http_body_util::Full;
 use hyper::header::{HOST, HeaderValue};
 use sharing_client::net::CoreAddress;
+use tokio::io::AsyncWriteExt;
 
 use self::{
     sessions::{Key, Sessions},
@@ -149,6 +150,37 @@ impl Cores {
             reached: tunnel.reached(),
             dialer,
         })
+    }
+
+    /// A stream for the engine's RPCs on the Core `core_id`, as this device's session there. Its
+    /// first line is the session's token ([`connect::RPC`]), so the WebView never holds it.
+    pub async fn open_rpc(
+        &self,
+        core_id: &str,
+    ) -> Result<connect::Stream, String> {
+        let tunnels: Vec<_> = self
+            .tunnels
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .filter(|tunnel| tunnel.key.core_id == core_id)
+            .cloned()
+            .collect();
+        for tunnel in tunnels {
+            let Some(token) = self.sessions.token(&tunnel.key).await else {
+                continue;
+            };
+            let mut stream = tunnel
+                .rpc_stream()
+                .await
+                .ok_or("The Core did not answer.")?;
+            stream
+                .write_all(format!("{token}\n").as_bytes())
+                .await
+                .map_err(|error| error.to_string())?;
+            return Ok(stream);
+        }
+        Err("This device is not signed in to that Core.".into())
     }
 
     /// This device as the backend introduces it to a Core on another network.

@@ -34,7 +34,8 @@ use axum::{
     Router,
     extract::{DefaultBodyLimit, FromRef},
     http::StatusCode,
-    routing::any,
+    response::IntoResponse,
+    routing::{MethodRouter, any, post},
 };
 use color_eyre::eyre::{Result, eyre};
 use contracts::{ApiError, ErrorCode, core::*, server::Mount};
@@ -44,7 +45,8 @@ use hyper_util::{
     server::conn::auto::Builder,
     service::TowerToHyperService,
 };
-use rsfx::rpc::RpcServer;
+use rsfx::http::Handler as _;
+use rsfx::rpc::{RpcSerialization, RpcServer};
 use serde::Deserialize;
 use sqlx::SqlitePool;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -109,7 +111,8 @@ impl FromRef<Shared> for Arc<Engine> {
 
 rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
 
-/// The engine's RPCs on this Core, for Connect, behind [`CoreAccess`](crate::access::CoreAccess).
+/// The engine's RPCs on this Core, behind [`CoreAccess`](crate::access::CoreAccess): over Connect
+/// for the App, and at `/rpc` on the router.
 pub fn engine_rpcs(state: &CoreState) -> Result<RpcServer> {
     let access: Arc<dyn engine::access::Access> = state.access.clone();
     engine::rpc::handlers(
@@ -121,9 +124,34 @@ pub fn engine_rpcs(state: &CoreState) -> Result<RpcServer> {
     .map_err(|missing| eyre!("{missing}"))
 }
 
+/// `rpc` as NDJSON POSTs, for whoever reaches the router: the CLI on the local socket, which is
+/// the Core's own user, and the dev fixtures on this computer's HTTPS.
+fn rpc_route(rpc: &RpcServer) -> MethodRouter<Shared> {
+    let handler = rpc.http_handler(RpcSerialization::Ndjson);
+    post(move |request: axum::extract::Request| {
+        let handler = handler.clone();
+        async move {
+            let (parts, body) = request.into_parts();
+            let body = match axum::body::to_bytes(body, MAX_BODY).await {
+                Ok(body) => body,
+                Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+            };
+            let request = axum::http::Request::from_parts(
+                parts,
+                rsfx::http::Body::full(body),
+            );
+            handler
+                .call(request)
+                .await
+                .map(axum::body::Body::new)
+                .into_response()
+        }
+    })
+}
+
 /// Every route. Each one checks its caller itself (see `access`); the network listener adds its
 /// own checks on top (see `network::tls`).
-pub fn router(state: Arc<CoreState>) -> Router {
+pub fn router(state: Arc<CoreState>, rpc: &RpcServer) -> Router {
     timed_routes(Router::new())
         // Applies to the routes above only.
         .layer(TimeoutLayer::with_status_code(
@@ -131,6 +159,8 @@ pub fn router(state: Arc<CoreState>) -> Router {
             REQUEST_TIMEOUT,
         ))
         .merge(untimed_routes(Router::new()))
+        // A call can stream or install for as long as it takes; the body is capped above.
+        .route("/rpc", rpc_route(rpc))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         // Uploads stream to disk with their own cap: the disk's free space (`archive::room`).
         .endpoint::<InstallModpackFile, _, _>(servers::install_modpack_file)

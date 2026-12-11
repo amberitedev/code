@@ -120,7 +120,10 @@ async fn core_with_backend(backend: Option<&str>) -> Core {
     });
     Core {
         _dir: dir,
-        router: router(Arc::clone(&state)),
+        router: router(
+            Arc::clone(&state),
+            &super::engine_rpcs(&state).unwrap(),
+        ),
         state,
         signer,
         core_id,
@@ -1795,4 +1798,46 @@ async fn the_doctor_and_disk_usage_are_the_owners() {
             StatusCode::UNAUTHORIZED
         );
     }
+}
+
+/// The engine's RPCs reach a Core at `/rpc` on its router, where the local socket's caller is its
+/// own user, and on a Connect stream that opens with a session's token.
+#[tokio::test]
+async fn engine_rpcs_answer_the_cli_and_a_session_stream() {
+    use rsfx::rpc::{RpcClient, RpcError, RpcSerialization};
+    use rsfx::socket::Socket;
+    use tokio::io::AsyncWriteExt;
+
+    use super::{EngineRpcs, engine_rpcs::GetInstance};
+
+    let core = core().await;
+    let get = || GetInstance {
+        id: core.server.clone(),
+    };
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/rpc", listener.local_addr().unwrap());
+    let cli = core.router.clone().layer(axum::Extension(Local));
+    tokio::spawn(axum::serve(listener, cli).into_future());
+    let cli =
+        RpcClient::<EngineRpcs>::http(&url, RpcSerialization::Ndjson).unwrap();
+    assert_eq!(cli.call(get()).await.unwrap().id, core.server);
+
+    let rpc = super::engine_rpcs(&core.state).unwrap();
+    let stream = async |token: &str| {
+        let (mut app, ours) = tokio::io::duplex(1 << 16);
+        tokio::spawn(crate::network::connect::serve_rpc(rpc.clone(), ours));
+        app.write_all(format!("{token}\n").as_bytes())
+            .await
+            .unwrap();
+        RpcClient::<EngineRpcs>::socket(
+            Socket::from_stream(app),
+            RpcSerialization::Ndjson,
+        )
+    };
+    let owner = stream(&core.sign_in("owner").await).await;
+    assert_eq!(owner.call(get()).await.unwrap().id, core.server);
+    let stranger = stream("not-a-session").await;
+    let refused = stranger.call(get()).await;
+    assert!(matches!(refused, Err(RpcError::Failure(_))), "{refused:?}");
 }

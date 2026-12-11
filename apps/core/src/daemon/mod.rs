@@ -215,7 +215,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     tokio::spawn(api::events::watch_power(Arc::clone(&state)));
     tokio::spawn(api::follow::apply_on_stop(Arc::clone(&state)));
     let rpc = api::engine_rpcs(&state)?;
-    let router = api::router(Arc::clone(&state));
+    let router = api::router(Arc::clone(&state), &rpc);
     let address = SocketAddr::new(config.bind, config.port);
     let connect = Arc::new(crate::network::connect::Connect::open(
         address,

@@ -243,15 +243,26 @@ impl CoreAccess {
     }
 }
 
-/// The engine's RPCs, over Connect (`network::connect`): every call carries its session's bearer
-/// token, as a route does.
+/// The session token a Connect RPC stream opened with (`network::connect`).
+#[derive(Debug, Clone)]
+pub struct SessionToken(pub String);
+
+/// The engine's RPCs: a call on the local socket is the Core's own user's. Any other carries its
+/// session's bearer token, as a route does, or arrived on a stream that opened with it.
 impl Access for CoreAccess {
     fn caller<'a>(
         &'a self,
         call: &'a RpcContext,
     ) -> BoxFuture<'a, Result<Caller, EngineError>> {
         Box::pin(async move {
-            self.authenticate(call.headers().get("authorization"))
+            if call.client().get::<local::Local>().is_some() {
+                return Ok(Caller::Local);
+            }
+            let authorization = match call.client().get::<SessionToken>() {
+                Some(SessionToken(token)) => Some(format!("Bearer {token}")),
+                None => call.headers().get("authorization").map(str::to_owned),
+            };
+            self.authenticate(authorization.as_deref())
                 .await
                 .map_err(engine_error)
         })

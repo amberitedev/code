@@ -14,9 +14,12 @@ use std::{net::SocketAddr, sync::Arc};
 use axum::{Extension, Router};
 use color_eyre::eyre::{Result, WrapErr};
 use connect::{Endpoint, Gate, Identity, PeerId};
-use rsfx::rpc::{RpcSerialization, RpcServer, serve_socket};
+use rsfx::rpc::{RpcSerialization, RpcServer, serve_socket_annotated};
 use rsfx::socket::Socket;
-use tokio::sync::Semaphore;
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite},
+    sync::Semaphore,
+};
 use tracing::debug;
 
 use super::{
@@ -87,11 +90,7 @@ impl Connect {
                 let peer = connection.remote();
                 if connection.alpn().as_deref() == Some(connect::RPC) {
                     while let Some(stream) = connection.accept().await {
-                        tokio::spawn(serve_socket(
-                            rpc.clone(),
-                            Socket::from_stream(stream),
-                            RpcSerialization::Ndjson,
-                        ));
+                        tokio::spawn(serve_rpc(rpc.clone(), stream));
                     }
                     return;
                 }
@@ -108,5 +107,46 @@ impl Connect {
                 }
             });
         }
+    }
+}
+
+/// Serve one RPC client on `stream`, once its first line names its session (see [`connect::RPC`]).
+/// Every call still authenticates with it, as a request does.
+pub(crate) async fn serve_rpc<S>(rpc: RpcServer, mut stream: S)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let Ok(Ok(Some(token))) =
+        tokio::time::timeout(HANDSHAKE_TIMEOUT, first_line(&mut stream)).await
+    else {
+        return;
+    };
+    let mut annotations = rsfx::http::http::Extensions::new();
+    annotations.insert(crate::access::SessionToken(token));
+    serve_socket_annotated(
+        rpc,
+        Socket::from_stream(stream),
+        RpcSerialization::Ndjson,
+        annotations,
+    )
+    .await;
+}
+
+/// The stream's first line, read a byte at a time so nothing after it is taken. `None` past a
+/// token's length.
+async fn first_line(
+    stream: &mut (impl AsyncRead + Unpin),
+) -> std::io::Result<Option<String>> {
+    const MAX: usize = 1024;
+    let mut line = Vec::new();
+    loop {
+        let byte = stream.read_u8().await?;
+        if byte == b'\n' {
+            return Ok(String::from_utf8(line).ok());
+        }
+        if line.len() == MAX {
+            return Ok(None);
+        }
+        line.push(byte);
     }
 }

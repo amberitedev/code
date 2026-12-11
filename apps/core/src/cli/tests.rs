@@ -309,7 +309,8 @@ async fn core() -> (tempfile::TempDir, Arc<CoreState>, Client) {
         ops: crate::api::ops::Ops::default(),
         db,
     });
-    let router = api::router(Arc::clone(&state));
+    let router =
+        api::router(Arc::clone(&state), &api::engine_rpcs(&state).unwrap());
     let owner = accounts::current_id().unwrap();
     let socket = paths.clone();
     let mut serving = Box::pin(async move {
