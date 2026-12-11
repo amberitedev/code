@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, TimeZone, Utc};
 use rsfx::import;
-use rsfx::schema::{self, DateTimeUtc, Schema};
+use rsfx::schema::{self, DateTimeUtc, JsonCodec, Schema};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -109,4 +109,22 @@ where
         .unwrap_or_else(|error| {
             rsfx::die(format!("a Modrinth type and its copy disagree: {error}"))
         })
+}
+
+/// Moves an engine value into the contract's copy of the same JSON shape, such as a Modrinth API
+/// type the engine caches as Modrinth sends it.
+pub(super) fn to_wire<T: Serialize, U: JsonCodec>(
+    value: &T,
+) -> Result<U, super::EngineError> {
+    let json = serde_json::to_value(value)
+        .map_err(|error| super::failed(error.into()))?;
+    U::from_json(json).map_err(|error| super::failed(error.into()))
+}
+
+/// [`to_wire`]'s way back.
+pub(super) fn from_wire<T: JsonCodec, U: DeserializeOwned>(
+    value: &T,
+) -> Result<U, super::EngineError> {
+    serde_json::from_value(value.to_json())
+        .map_err(|error| super::failed(error.into()))
 }

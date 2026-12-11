@@ -1,4 +1,31 @@
-/** The content store: what it takes on disk, and cleaning it. */
-import { RpcGroup } from 'effect/rpc'
+/** The content store: the files instances link to, kept once. */
+import { Schema } from 'effect'
+import { Rpc, RpcGroup } from 'effect/rpc'
 
-export const StoreRpcs = RpcGroup.make()
+import { EngineError, Num } from './shared'
+
+export const StoreUsage = Schema.Struct({
+	/** What the store takes on disk, each file once, game files and Java included. */
+	uniqueBytes: Num.u64,
+	/** Files more than one instance links to. */
+	sharedBytes: Num.u64,
+	/** Files no instance uses, which cleanup deletes. */
+	unusedCacheBytes: Num.u64,
+	/** What linking saves over a copy in every instance. */
+	estimatedSavedBytes: Num.u64,
+	/** Files copied into an instance because they could not be linked. */
+	privateCopyBytes: Num.u64,
+	objectCount: Num.u64,
+	damagedObjects: Num.u64,
+	/** How much unused files may take before cleanup deletes the oldest. */
+	cacheLimitBytes: Num.u64,
+})
+export type StoreUsage = typeof StoreUsage.Type
+
+export const StoreRpcs = RpcGroup.make(
+	Rpc.make('GetStoreUsage', { success: StoreUsage, error: EngineError }),
+	/** Deletes cached files no instance uses, and answers the bytes freed. */
+	Rpc.make('CleanStore', { success: Num.u64, error: EngineError }),
+	/** The bytes unused cached files may take before cleanup deletes them. */
+	Rpc.make('SetStoreCacheLimit', { payload: { bytes: Num.u64 }, error: EngineError }),
+)

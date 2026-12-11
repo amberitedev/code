@@ -11,6 +11,10 @@ use std::sync::LazyLock;
 #[serde(transparent)]
 pub struct CensoredString(String);
 impl CensoredString {
+    pub fn into_string(self) -> String {
+        self.0
+    }
+
     pub(crate) fn censor(
         mut s: String,
         credentials_list: &[SavedMinecraftAccount],
