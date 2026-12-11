@@ -210,7 +210,6 @@ impl ModrinthCredentials {
         if engine::self_hosted::accounts::enabled(sessions) {
             engine::self_hosted::accounts::users(
                 &user_ids.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
-                fetch_semaphore,
                 sessions,
             )
             .await?;
