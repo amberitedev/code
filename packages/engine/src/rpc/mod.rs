@@ -217,3 +217,18 @@ fn conflict(message: impl Into<String>) -> EngineError {
     }
     .into()
 }
+
+/// A caller's path stays inside the instance's folder. The engine refuses one that leaves it too,
+/// but as an internal error. A leading `/` is the folder itself, as the engine reads it.
+fn inside_instance(path: &str) -> Result<&str, EngineError> {
+    let relative = path.trim_start_matches('/');
+    if relative.is_empty()
+        || crate::state::content_store::validate_relative(relative).is_ok()
+    {
+        Ok(path)
+    } else {
+        Err(invalid_input(format!(
+            "{path:?} is not a path inside the instance's folder"
+        )))
+    }
+}
