@@ -26,8 +26,8 @@
 			"ignoreBinaries": ["i18n-icu-contract"],
 		},
 		"apps/backend": {
-			// `accounts.mjs` is run by hand against a running backend.
-			"entry": ["tests/*.mjs"],
+			// `accounts.mjs` is run by hand against a running backend; `alchemy deploy` runs `alchemy.run.ts`.
+			"entry": ["tests/*.mjs", "alchemy.run.ts"],
 		},
 		"packages/assets": {
 			// `icons:add` copies icons out of its folder.

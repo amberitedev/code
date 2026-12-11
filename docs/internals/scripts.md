@@ -191,7 +191,8 @@ on its first request and keeps that session in the OS keychain; set `CORE_PROXY_
 starting an App to log the head of every request its Core proxy sends, with the session token left
 out.
 
-The Worker runs through `wrangler dev --local`; D1, Durable Objects, and the R2 bucket that holds
+The Worker runs through `wrangler dev --local`, with a config the runner writes from
+`apps/backend/src/bindings.ts`; D1, Durable Objects, and the R2 bucket that holds
 shared version manifests persist in `.data/backend`. Shared files themselves are in a Core's
 store, `.data/cores/<n>/store`.
 A fixture gives the Worker a database with every migration applied and no rows, made once per

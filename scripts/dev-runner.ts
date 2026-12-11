@@ -9,6 +9,7 @@ import * as NodePath from 'node:path'
 import * as NodeReadline from 'node:readline'
 import * as NodeURL from 'node:url'
 import * as NodeUtil from 'node:util'
+import { writeLocalWranglerConfig } from '../apps/backend/src/bindings.ts'
 import {
 	type CargoTimings,
 	recordTiming,
@@ -1594,12 +1595,15 @@ export function createSharedSpecs(input: {
 	readonly paths: WorktreePaths
 	readonly ports: DevPorts
 }): ReadonlyArray<ProcessSpec> {
+	const backend = NodePath.join(input.paths.worktree, 'apps', 'backend')
 	return [
 		{
 			args: [
 				'exec',
 				'wrangler',
 				'dev',
+				'--config',
+				writeLocalWranglerConfig(backend),
 				'--local',
 				'--ip',
 				'127.0.0.1',
@@ -1612,7 +1616,7 @@ export function createSharedSpecs(input: {
 				'--assets',
 				NodePath.join(input.paths.data, 'backend', 'assets'),
 			],
-			cwd: NodePath.join(input.paths.worktree, 'apps', 'backend'),
+			cwd: backend,
 			env: input.env,
 			label: 'backend',
 		},
@@ -3242,7 +3246,8 @@ function prepareLocalBackend(paths: WorktreePaths, env: NodeJS.ProcessEnv): void
 function migrateLocalBackend(paths: WorktreePaths, env: NodeJS.ProcessEnv): void {
 	// Asking wrangler takes about 4 seconds even with nothing to apply. The stamp sits in the
 	// storage folder, so it goes wherever that folder's data goes.
-	const migrations = NodePath.join(paths.worktree, 'apps', 'backend', 'migrations')
+	const backend = NodePath.join(paths.worktree, 'apps', 'backend')
+	const migrations = NodePath.join(backend, 'migrations')
 	const stampPath = NodePath.join(paths.data, 'backend', 'v3', 'migrations.stamp')
 	const stamp = NodeCrypto.createHash('sha256')
 	for (const file of NodeFS.readdirSync(migrations).sort()) {
@@ -3263,12 +3268,14 @@ function migrateLocalBackend(paths: WorktreePaths, env: NodeJS.ProcessEnv): void
 			'migrations',
 			'apply',
 			'accounts',
+			'--config',
+			writeLocalWranglerConfig(backend),
 			'--local',
 			'--persist-to',
 			NodePath.join(paths.data, 'backend'),
 		],
 		{
-			cwd: NodePath.join(paths.worktree, 'apps', 'backend'),
+			cwd: backend,
 			encoding: 'utf8',
 			env,
 			windowsHide: true,
