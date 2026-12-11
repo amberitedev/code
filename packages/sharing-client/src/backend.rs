@@ -31,6 +31,10 @@ pub enum BackendCallError {
     /// The backend crashed, or answered with something this client cannot read.
     #[error("the backend failed: {0}")]
     Defect(String),
+    /// The payload breaks the contract, so the call was never sent. Sending it again fails the
+    /// same way.
+    #[error("the call breaks the backend's contract: {0}")]
+    Invalid(String),
 }
 
 impl Backend {
@@ -86,6 +90,10 @@ impl Backend {
     where
         R: Rpc<Kind = Unary> + Member<BackendRpcs>,
     {
+        // A contract type refuses to serialize what its schema rejects. The client does the same,
+        // but reports it as a defect, as Effect's does, so it is caught here first.
+        serde_json::to_value(&payload)
+            .map_err(|error| BackendCallError::Invalid(error.to_string()))?;
         let call = self.client.call(payload);
         let result = match self.timeout {
             Some(timeout) => {

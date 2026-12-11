@@ -436,7 +436,7 @@ export const UserStatus = Schema.Struct({
 })
 export type UserStatus = typeof UserStatus.Type
 
-const IdList = Schema.Array(Schema.String).check(Schema.isMaxLength(100))
+const IdList = Schema.Array(Schema.String.check(Schema.isMaxLength(64))).check(Schema.isMaxLength(100))
 
 // --------------------------------------------------------------------------------------- cores
 
@@ -1314,12 +1314,12 @@ const CoreRpcs = RpcGroup.make(
 	Rpc.make('GetLatestShareVersion', {
 		payload: ShareId,
 		success: InstanceVersion,
-		error: Schema.Union([NotFound, Forbidden]),
+		error: Schema.Union([NotFound, NotMember, Forbidden]),
 	}),
 	Rpc.make('GetShareVersion', {
 		payload: ShareVersionId,
 		success: InstanceVersion,
-		error: Schema.Union([NotFound, Forbidden]),
+		error: Schema.Union([NotFound, NotMember, Forbidden]),
 	}),
 ).middleware(CoreAuth)
 

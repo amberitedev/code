@@ -116,9 +116,13 @@ enum Failure {
 }
 
 /// How a call to the backend failed. `CoreRemoved` means the backend no longer knows this Core. A
-/// refused key is retried: only that un-pairs, so a single refusal wipes nothing.
+/// refused key is retried: only that un-pairs, so a single refusal wipes nothing. A call that
+/// breaks the contract never succeeds, so it is dropped.
 fn failure(error: BackendCallError) -> Failure {
     let problem = error.to_string();
+    if let BackendCallError::Invalid(_) = error {
+        return Failure::Refused(problem);
+    }
     match error.refused() {
         Some(BackendError::CoreRemoved(_)) => Failure::Lost(Lost::Removed),
         Some(
@@ -613,6 +617,13 @@ mod tests {
             public: None,
         })
         .1
+    }
+
+    #[test]
+    fn a_call_that_breaks_the_contract_is_dropped() {
+        let failed =
+            failure(BackendCallError::Invalid("too many versions".into()));
+        assert!(matches!(failed, Failure::Refused(_)), "{failed:?}");
     }
 
     #[tokio::test]

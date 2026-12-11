@@ -23,6 +23,7 @@ use backend_rpcs::*;
 
 rpc_group!(struct AccountPush { GetLatestVersion, GetVersion, CreateVersion });
 rpc_group!(struct CorePush { GetLatestShareVersion, GetShareVersion, CreateServerShareVersion });
+rpc_group!(struct Users { GetUsers });
 rpc_group!(struct AccountShares { DeleteSharedInstance, SetIcon, SetGeneratedIcon, RemoveIcon });
 rpc_group!(struct CoreShares {
     DeleteServerShare, SetServerShareIcon, SetServerShareGeneratedIcon, RemoveServerShareIcon
@@ -96,10 +97,11 @@ fn not_found() -> BackendError {
 
 #[tokio::test]
 async fn a_revoked_member_fails_the_push() {
-    let fake = FakeBackend::default();
-    fake.fail::<GetLatestVersion>(BackendError::NotMember(NotMember {
+    let not_member = BackendError::NotMember(NotMember {
         message: "x".into(),
-    }));
+    });
+    let fake = FakeBackend::default();
+    fake.fail::<GetLatestVersion>(not_member.clone());
     let result = push_against(Caller::Account, &fake).await;
     assert!(
         matches!(
@@ -109,6 +111,19 @@ async fn a_revoked_member_fails_the_push() {
         "{result:?}"
     );
     assert_eq!(fake.tags(), ["GetLatestVersion"], "no version is created");
+
+    // A Core learns its owner lost access the same way, so it stops following the share.
+    let fake = FakeBackend::default();
+    fake.fail::<GetLatestShareVersion>(not_member);
+    let result = push_against(Caller::Core, &fake).await;
+    assert!(
+        matches!(
+            result,
+            Err(PushError::Unavailable(Unavailable::AccessRevoked))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(fake.tags(), ["GetLatestShareVersion"]);
 }
 
 #[tokio::test]
@@ -244,4 +259,18 @@ async fn a_cores_key_sets_the_icon_with_its_own_rpcs() {
             })
         );
     }
+}
+
+#[tokio::test]
+async fn a_call_that_breaks_the_contract_is_never_sent() {
+    let fake = FakeBackend::default();
+    let server = RpcServer::builder::<Users>()
+        .handle(fake.handler::<GetUsers>())
+        .build()
+        .unwrap();
+    let backend = share_backend(Caller::Account, server).await.backend;
+    let ids = (0..101).map(|id| id.to_string()).collect();
+    let error = backend.call(GetUsers { ids }).await.unwrap_err();
+    assert!(matches!(error, BackendCallError::Invalid(_)), "{error:?}");
+    assert!(fake.tags().is_empty(), "nothing reached the backend");
 }

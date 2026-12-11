@@ -86,9 +86,14 @@ pub async fn users(
     let Some(api) = api(sessions) else {
         return Ok(Vec::new());
     };
-    let backend =
-        Backend::new(api.as_str(), None, &crate::launcher_user_agent())
-            .map_err(anyhow::Error::new)?;
+    // Signed in, staff see each account's lock.
+    let session = sessions.modrinth_token(api.as_str());
+    let backend = Backend::new(
+        api.as_str(),
+        session.as_deref(),
+        &crate::launcher_user_agent(),
+    )
+    .map_err(anyhow::Error::new)?;
     let users = backend
         .call(backend_rpcs::GetUsers {
             ids: ids.iter().map(|id| (*id).to_owned()).collect(),

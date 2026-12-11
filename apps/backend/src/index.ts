@@ -1,6 +1,6 @@
 import { Paths } from '@amberite/contracts/backend'
 import * as CloudflareTracer from '@effect/platform-cloudflare/CloudflareTracer'
-import { Cause, Effect, Layer } from 'effect'
+import { Cause, Context, Effect, Layer } from 'effect'
 import {
 	Headers,
 	HttpMiddleware,
@@ -11,7 +11,7 @@ import {
 
 import { tokenOf } from './common/auth'
 import { reportError } from './common/sentry'
-import { Bindings, CallerIp, Origin, WaitUntil, requestServices } from './common/services'
+import { Bindings, CallerIp, isolateServices, Origin, WaitUntil } from './common/services'
 import type { Env } from './common/types'
 import { linkCore } from './cores/link'
 import { waitForSignIn } from './cores/sign-in'
@@ -140,23 +140,26 @@ const reported = HttpRouter.middleware(
 
 const app = Layer.mergeAll(routes, cors, reported)
 
+/**
+ * The app, built once per isolate on its first request: Workers forbids timers at global scope.
+ * What changes with each request comes with it as context.
+ */
+const makeHandler = (env: Env) =>
+	HttpRouter.toWebHandler(Layer.mergeAll(app, isolateServices(env), CloudflareTracer.layer), {
+		disableLogger: true,
+	}).handler
+
+let handler: ReturnType<typeof makeHandler> | undefined
+
 export default {
-	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-		// Built per request, like the RPC server: Workers forbids timers at global scope, and a
-		// handler built while one request runs would hand later ones promises tied to it.
-		const services = Layer.mergeAll(
-			requestServices(env, (promise) => ctx.waitUntil(promise)),
-			Layer.succeed(Origin)(new URL(request.url).origin),
-			Layer.succeed(CallerIp)(request.headers.get('cf-connecting-ip')),
-			CloudflareTracer.layer,
+	fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+		handler ??= makeHandler(env)
+		return handler(
+			request,
+			Context.make(Origin, new URL(request.url).origin).pipe(
+				Context.add(CallerIp, request.headers.get('cf-connecting-ip')),
+				Context.add(WaitUntil, (promise: Promise<unknown>) => ctx.waitUntil(promise)),
+			),
 		)
-		const { handler, dispose } = HttpRouter.toWebHandler(Layer.mergeAll(app, services), {
-			disableLogger: true,
-		})
-		try {
-			return await handler(request)
-		} finally {
-			ctx.waitUntil(dispose())
-		}
 	},
 } satisfies ExportedHandler<Env>

@@ -9,6 +9,7 @@ import {
 	NotFound,
 	SearchUser,
 	type UserFriend,
+	type UserLock,
 	type UserUpdate,
 	UsernameTaken,
 } from '@amberite/contracts/backend'
@@ -80,12 +81,14 @@ const unfriended = (userId: string, targetId: string) =>
 const viewerOf = (headers: Headers.Headers) =>
 	accountFor(tokenOf(headers)).pipe(Effect.orElseSucceed(() => null))
 
-const visibleUser = (viewer: UserRow | null, target: UserRow) =>
-	Effect.gen(function* () {
-		const staff = viewer?.role === 'admin' || viewer?.role === 'moderator'
-		const lock = staff ? yield* accountLock(target.id) : null
-		return { ...publicUser(target, viewer?.role === 'admin'), ...(lock ? { lock } : {}) }
-	})
+const isStaff = (viewer: UserRow | null) =>
+	viewer?.role === 'admin' || viewer?.role === 'moderator'
+
+/** `target` as `viewer` sees them. `lock` is shown to staff only. */
+const visibleUser = (viewer: UserRow | null, target: UserRow, lock: UserLock | null) => ({
+	...publicUser(target, viewer?.role === 'admin'),
+	...(lock && isStaff(viewer) ? { lock } : {}),
+})
 
 /**
  * Sends a friend request, or accepts the one `target` sent. The refusals keep labrinth's text
@@ -254,9 +257,14 @@ export const socialHandlers = {
 			// Each App asks for every user it shows here, so this is one query whatever the count.
 			const users =
 				yield* all<UserRow>`SELECT * FROM users WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)})) OR username IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`
-			return yield* Effect.forEach(users, (user) => visibleUser(viewer, user), {
-				concurrency: 'unbounded',
-			})
+			// Staff also see locks: one more query, whatever the count.
+			const locks = isStaff(viewer)
+				? yield* all<
+						UserLock & { userId: string }
+					>`SELECT user_id AS userId,locked_by AS lockedBy,reason,created FROM user_locks WHERE user_id IN (SELECT value FROM json_each(${JSON.stringify(users.map((user) => user.id))}))`
+				: []
+			const lockOf = new Map(locks.map(({ userId, ...lock }) => [userId, lock]))
+			return users.map((user) => visibleUser(viewer, user, lockOf.get(user.id) ?? null))
 		}),
 	ListFriends: () =>
 		Effect.gen(function* () {
@@ -310,7 +318,9 @@ export const socialHandlers = {
 	GetUser: ({ id }, { headers }) =>
 		Effect.gen(function* () {
 			const target = yield* requireTarget(id)
-			return yield* visibleUser(yield* viewerOf(headers), target)
+			const viewer = yield* viewerOf(headers)
+			const lock = isStaff(viewer) ? yield* accountLock(target.id) : null
+			return visibleUser(viewer, target, lock)
 		}),
 	EditUser: ({ id, ...update }) =>
 		Effect.flatMap(ownTarget(id), (target) => editUser(target, update)),
@@ -326,7 +336,7 @@ export const socialHandlers = {
 	ChangeAvatar: ({ id, ext, image }) =>
 		Effect.gen(function* () {
 			const target = yield* ownTarget(id)
-			if (!image.length) return yield* invalid('Icons must be smaller than 512KiB')
+			if (!image.length) return yield* invalid('The image is empty')
 			const format = ext.toLowerCase()
 			const type = Object.hasOwn(ICON_TYPES, format) && ICON_TYPES[format]
 			if (!type) return yield* invalid('Unsupported image format')

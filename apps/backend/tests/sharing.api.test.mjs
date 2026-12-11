@@ -842,10 +842,15 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		for (const [tag, payload] of [
 			['RenameServerShare', { id: serverShare.id, name: 'Taken' }],
 			['RemoveServerShareIcon', { id: serverShare.id }],
-			['GetLatestShareVersion', { id: serverShare.id }],
 			['CreateServerShare', { name: 'Taken', serverId: 'server' }],
 		])
 			await refused(asCore(tag, payload, 'core2'), 'Forbidden', tag)
+		// Reading is a member's, so a Core whose owner is not one learns that and stops following.
+		await refused(
+			asCore('GetLatestShareVersion', { id: serverShare.id }, 'core2'),
+			'NotMember',
+			'GetLatestShareVersion',
+		)
 		await moveShare('core')
 		// An owner who may not share any more can still delete a share.
 		const leaving = await asCore('CreateServerShare', { name: 'Leaving', serverId: 'leaving' })
@@ -869,13 +874,13 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 				.prepare('DELETE FROM shared_instance_users WHERE instance_id = ? AND user_id = ?')
 				.bind(share, user)
 				.run()
-		await refused(readAs(strangers.id), 'Forbidden')
+		await refused(readAs(strangers.id), 'NotMember')
 		await join(strangers.id, 'owner')
 		await refused(readAs(strangers.id), 'NotFound')
 		// Another account's Core reads for its own owner only, not for a member's.
-		await refused(readAs(strangers.id, 'core2'), 'Forbidden')
+		await refused(readAs(strangers.id, 'core2'), 'NotMember')
 		await leave(strangers.id, 'owner')
-		await refused(readAs(strangers.id), 'Forbidden')
+		await refused(readAs(strangers.id), 'NotMember')
 		// A Core's read gets no owner extras, even of its owner's share still uploading.
 		const coreRead = await readAs(alone.id)
 		assert.equal(coreRead.ready, false)

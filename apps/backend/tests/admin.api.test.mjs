@@ -34,6 +34,21 @@ test('admin permissions, locked accounts, and forced recovery preserve upstream 
 		await refused(call('GetCurrentUser', undefined, as('member')), 'AccountLocked')
 		assert.equal((await call('GetUser', { id: 'member' }, as('admin'))).lock.reason, 'proof')
 		assert.equal((await call('GetUser', { id: 'member' }, as('member'))).lock, undefined)
+		// Staff see every lock in a full page of users within one invocation's limits.
+		const others = Array.from({ length: 99 }, (_, index) => `user-${index}`)
+		await db.batch(
+			others.map((id) =>
+				db
+					.prepare('INSERT INTO users (id,username,email,created) VALUES (?,?,?,?)')
+					.bind(id, id, `${id}@example.test`, '2026-01-01'),
+			),
+		)
+		const page = await call('GetUsers', { ids: ['member', ...others] }, as('moderator'))
+		assert.equal(page.length, 100)
+		assert.deepEqual(
+			page.filter((user) => user.lock).map((user) => [user.id, user.lock.reason]),
+			[['member', 'proof']],
+		)
 		await call('ForcePasswordReset', { id: 'member', email: 'recovery@example.test' }, as('admin'))
 		const target = await db
 			.prepare("SELECT email,password_hash FROM users WHERE id = 'member'")

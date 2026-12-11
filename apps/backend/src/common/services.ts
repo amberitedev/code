@@ -40,11 +40,12 @@ export const first = <A extends object = Row>(strings: TemplateStringsArray, ...
 export const run = (strings: TemplateStringsArray, ...args: Argument[]) =>
 	Effect.asVoid(all(strings, ...args))
 
-/** D1 for one request. Its statement cache lives in the request's scope. */
-const database = (env: Env) => Layer.orDie(d1Layer({ db: env.DB }))
+/** The services that outlive a request: the bindings, and D1 through them. */
+export const isolateServices = (env: Env) =>
+	Layer.mergeAll(Layer.succeed(Bindings)(env), Layer.orDie(d1Layer({ db: env.DB })))
 
 /** The services every handler may use, for one request. */
 export const requestServices = (env: Env, waitUntil: (promise: Promise<unknown>) => void) =>
-	Layer.mergeAll(Layer.succeed(Bindings)(env), Layer.succeed(WaitUntil)(waitUntil), database(env))
+	Layer.merge(isolateServices(env), Layer.succeed(WaitUntil)(waitUntil))
 
 export type Services = Layer.Success<ReturnType<typeof requestServices>>

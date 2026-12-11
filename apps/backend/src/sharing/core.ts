@@ -4,7 +4,7 @@ import { Effect } from 'effect'
 import type { CoreRow } from '../common/auth'
 import { first, run } from '../common/services'
 import type { Handlers } from '../served'
-import { blacklisted, instance, member, now, quarantined, revokedForbidden } from './access'
+import { blacklisted, instance, member, now, quarantined } from './access'
 import { checkNewVersion } from './parse'
 import { deleteShare, renameShare, setIcon, uploadIcon } from './shares'
 import { createVersion, memberVersion, versionResponse } from './versions'
@@ -47,7 +47,8 @@ const ownShare = (id: string) => Effect.flatMap(sharingCore(), (core) => coreSha
 /**
  * A version a Core reads for its owner: of its own server's share, or of a share a server follows.
  * The owner must read the share, so a Core reads nothing its owner cannot, an unready version
- * included. Its owner's lock and sharing ban come with its key.
+ * included. Its owner's lock and sharing ban come with its key. An owner removed from the share
+ * gets `NotMember`, which is how a Core learns to stop following it.
  */
 const coreVersion = (id: string, version?: number) =>
 	Effect.gen(function* () {
@@ -55,7 +56,7 @@ const coreVersion = (id: string, version?: number) =>
 		const item = yield* instance(id)
 		yield* member(item, core.owner_id)
 		return yield* versionResponse(item, yield* memberVersion(item, core.owner_id, version), null)
-	}).pipe(Effect.catchTag('NotMember', revokedForbidden))
+	})
 
 /**
  * A Core, with its key, writing the share of one of its server-first servers (a server that
