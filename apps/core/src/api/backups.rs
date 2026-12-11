@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 use super::{CoreState, internal};
 use crate::{
-    access::{Caller, Dangerous, activity, at},
+    access::{Caller, CoreCaller, Dangerous, activity, at},
     backups::{
         self, SLOTS,
         records::{self, Kind, OpKind, OpState, State as BackupRowState},
@@ -121,7 +121,7 @@ fn active(op: &records::Operation) -> bool {
 }
 
 pub async fn list(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, .. }: Req<ListBackups>,
 ) -> Result<Json<BackupsQueue>, ApiError> {
@@ -238,7 +238,7 @@ pub async fn list(
 /// the oldest: without `ar` the answer only names them; with it, this is the owner's, with a
 /// fresh ticket, as deleting them by hand would be.
 pub async fn change_options(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     headers: HeaderMap,
     Req {
@@ -321,7 +321,7 @@ pub async fn change_options(
 }
 
 pub async fn create(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, body, .. }: Req<CreateBackup>,
 ) -> Result<Json<PostBackupResponse>, ApiError> {
@@ -343,7 +343,7 @@ pub async fn create(
 }
 
 pub async fn rename(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, body, .. }: Req<RenameBackup>,
 ) -> Result<Empty, ApiError> {
@@ -427,7 +427,7 @@ pub async fn restore(
 }
 
 pub async fn retry(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, .. }: Req<RetryBackup>,
 ) -> Result<StatusCode, ApiError> {
@@ -438,7 +438,7 @@ pub async fn retry(
 }
 
 pub async fn ack(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, .. }: Req<AckOperation>,
 ) -> Result<Empty, ApiError> {
@@ -446,7 +446,7 @@ pub async fn ack(
 }
 
 pub async fn cancel(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, .. }: Req<CancelOperation>,
 ) -> Result<Empty, ApiError> {
@@ -564,7 +564,7 @@ impl Drop for Temporary {
 
 /// A backup's zip, streamed.
 pub async fn download_backup(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, .. }: Req<DownloadBackup>,
 ) -> Result<Response, ApiError> {
@@ -595,7 +595,7 @@ pub async fn download_backup(
 /// The world and settings as they are now, copied as a backup is (hot when the server runs) and
 /// streamed, then removed.
 pub async fn download_world(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, .. }: Req<DownloadWorld>,
 ) -> Result<Response, ApiError> {

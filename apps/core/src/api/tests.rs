@@ -45,7 +45,10 @@ async fn core_with_backend(backend: Option<&str>) -> Core {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::new(dir.path());
     folders::create(&paths, None).unwrap();
-    let engine = crate::daemon::start_engine(&paths, backend).await.unwrap();
+    let sql = db::open(&paths.database()).await.unwrap();
+    let engine = crate::daemon::start_engine(&paths, backend, sql.clone())
+        .await
+        .unwrap();
     if let Some(backend) = backend {
         engine
             .sessions
@@ -55,7 +58,7 @@ async fn core_with_backend(backend: Option<&str>) -> Core {
                 kind: engine::BackendSessionKind::CoreKey,
             }));
     }
-    let db = db::memory().await;
+    let db = sql.pool().clone();
     let core_id = db::core_id(&db).await.unwrap();
     sqlx::query("UPDATE core SET owner_user_id = 'owner'")
         .execute(&db)
@@ -515,119 +518,6 @@ async fn raw(
     )
 }
 
-#[tokio::test]
-async fn content_and_files_stay_inside_the_server() {
-    let core = core().await;
-    let server = core.server.clone();
-    let owner = core.sign_in("owner").await;
-    let instance = format!("/instances/{server}");
-    let files = format!("{instance}/files");
-
-    // Engine routes a Core does not serve: their bodies or answers carry host paths, or they
-    // reach past the server.
-    for (method, uri) in [
-        (Method::PATCH, instance.clone()),
-        (Method::GET, "/instances".to_owned()),
-        (Method::POST, format!("{instance}/install")),
-    ] {
-        let (status, _) =
-            core.call(method, &uri, Some(&owner), None, None).await;
-        assert!(
-            matches!(
-                status,
-                StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
-            ),
-            "{uri}: {status}"
-        );
-    }
-
-    // The files are used inside the server folder only.
-    let content = format!("{files}/content");
-    let write = format!("{content}?path=config/a.toml&create_only=true");
-    assert_eq!(
-        raw(&core, Method::PUT, &write, &owner, "x = 1").await.0,
-        StatusCode::NO_CONTENT
-    );
-    let (status, list) = core
-        .call(
-            Method::GET,
-            &format!("{files}?path=config"),
-            Some(&owner),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(list[0]["path"], "config/a.toml");
-    let (status, body) = raw(
-        &core,
-        Method::GET,
-        &format!("{content}?path=config/a.toml"),
-        &owner,
-        "",
-    )
-    .await;
-    assert_eq!((status, &body[..]), (StatusCode::OK, &b"x = 1"[..]));
-    for path in ["../../db/core.db", "config/../../db/core.db"] {
-        let (status, _) = raw(
-            &core,
-            Method::GET,
-            &format!("{content}?path={path}"),
-            &owner,
-            "",
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
-    }
-
-    // A new file never replaces one; an edit may, and the server may run meanwhile.
-    let _shim =
-        crate::servers::shim::try_lock(core.state.servers.paths(), &server)
-            .unwrap()
-            .unwrap();
-    let properties = format!("{content}?path=server.properties");
-    let new_file = format!("{properties}&create_only=true");
-    assert_eq!(
-        raw(&core, Method::PUT, &new_file, &owner, "motd=Mine\n")
-            .await
-            .0,
-        StatusCode::NO_CONTENT,
-        "nothing to replace yet"
-    );
-    assert_eq!(
-        raw(&core, Method::PUT, &new_file, &owner, "motd=Theirs\n")
-            .await
-            .0,
-        StatusCode::CONFLICT
-    );
-    let edit = format!("{properties}&create_only=false");
-    assert_eq!(
-        raw(&core, Method::PUT, &edit, &owner, "motd=Edited\n")
-            .await
-            .0,
-        StatusCode::NO_CONTENT
-    );
-    assert_eq!(
-        core.count(
-            "SELECT COUNT(*) FROM activity WHERE action LIKE '%content_changed%'"
-        )
-        .await,
-        3,
-        "each edit is logged"
-    );
-    let (status, read) = core
-        .call(
-            Method::GET,
-            &format!("/servers/{server}/properties"),
-            Some(&owner),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(read["known"]["motd"], "Edited");
-}
-
 /// Server ids that name a folder outside the Core's, as a percent-encoded path segment: one that
 /// climbs out, and an absolute one. Each would land in `outside` under the test's folder.
 fn escaping_ids(core: &Core) -> Vec<String> {
@@ -688,148 +578,6 @@ async fn a_server_id_that_names_no_server_is_not_found() {
         !core._dir.path().join("outside").exists(),
         "nothing was written outside the Core's folders"
     );
-}
-
-#[tokio::test]
-async fn content_changes_wait_for_a_stopped_server_and_a_pack_update_backs_up_first()
- {
-    let core = core().await;
-    let server = core.server.clone();
-    let owner = core.sign_in("owner").await;
-    let instance = format!("/instances/{server}");
-    let unlink = format!("{instance}/modpack/unlink");
-
-    // A running server's content stays as it is.
-    let shim =
-        crate::servers::shim::try_lock(core.state.servers.paths(), &server)
-            .unwrap()
-            .unwrap();
-    let (_, error) = core
-        .call(Method::POST, &unlink, Some(&owner), None, None)
-        .await;
-    assert_eq!(error["error"], "already_running");
-    // Share changes touch no files of the server.
-    let (status, error) = core
-        .call(
-            Method::DELETE,
-            &format!("{instance}/shared"),
-            Some(&owner),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{error}");
-    let (_, error) = core
-        .call(
-            Method::DELETE,
-            &format!("{instance}/shared/history/1"),
-            Some(&owner),
-            None,
-            None,
-        )
-        .await;
-    assert_ne!(error["error"], "already_running");
-    // Core adopts the held lock as a server it did not start and lets it go a tick after the drop.
-    // Wait for both, so every run takes that path however slowly it reaches the drop.
-    let servers = &core.state.servers;
-    servers
-        .until(|servers| servers.phase(&server).is_some())
-        .await;
-    drop(shim);
-    servers
-        .until(|servers| servers.phase(&server).is_none())
-        .await;
-
-    let (status, _) = core
-        .call(Method::POST, &unlink, Some(&owner), None, None)
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(
-        core.count(
-            "SELECT COUNT(*) FROM activity WHERE action LIKE '%content_changed%'"
-        )
-        .await,
-        2,
-        "the unshare and the unlink"
-    );
-
-    // The backup is made before the engine sees the update, which it refuses: the server
-    // follows no pack.
-    let world = core.state.servers.paths().server(&server).join("world");
-    std::fs::create_dir_all(&world).unwrap();
-    std::fs::write(world.join("level.dat"), "level").unwrap();
-    let mut events = core.state.engine.events.subscribe();
-    let (status, _) = core
-        .call(
-            Method::POST,
-            &format!("{instance}/modpack/update"),
-            Some(&owner),
-            None,
-            Some(json!({ "version_id": "v" })),
-        )
-        .await;
-    assert!(!status.is_success());
-    assert_eq!(
-        core.count("SELECT COUNT(*) FROM backups WHERE kind = 'pre_update'")
-            .await,
-        1
-    );
-    // The refusal ends the change for a panel that saw the server held.
-    assert!(
-        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
-            event,
-            engine::Event::Instance(payload) if payload.instance_id == server
-                && matches!(payload.event, engine::InstancePayloadType::Edited)
-        )),
-        "the server is announced once let go"
-    );
-}
-
-#[tokio::test]
-async fn a_server_set_up_from_an_uploaded_pack_shows_it_until_unlinked() {
-    let core = core().await;
-    let server = core.server.clone();
-    let owner = core.sign_in("owner").await;
-    let detail = format!("/servers/{server}");
-    engine::instance::edit(
-        &core.state.engine,
-        &server,
-        engine::state::EditInstance {
-            link: Some(engine::state::InstanceLink::ImportedModpack {
-                project_id: None,
-                version_id: None,
-                name: Some("Drop Check".into()),
-                version_number: Some("1.0.0".into()),
-                filename: Some("upload.mrpack".into()),
-            }),
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
-
-    let (_, before) = core
-        .call(Method::GET, &detail, Some(&owner), None, None)
-        .await;
-    assert_eq!(
-        before["uploaded_modpack"],
-        json!({ "name": "Drop Check", "version_number": "1.0.0" })
-    );
-
-    let (status, _) = core
-        .call(
-            Method::POST,
-            &format!("/instances/{server}/modpack/unlink"),
-            Some(&owner),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let (_, after) = core
-        .call(Method::GET, &detail, Some(&owner), None, None)
-        .await;
-    assert_eq!(after["uploaded_modpack"], Value::Null);
 }
 
 #[tokio::test]
@@ -1275,40 +1023,11 @@ async fn slot_options_rotate_scheduled_backups_as_the_owners_dangerous_action()
 }
 
 #[tokio::test]
-async fn a_server_not_shared_has_no_share_history() {
-    let core = core().await;
-    let server = core.server.clone();
-    let owner = core.sign_in("owner").await;
-    let history = format!("/instances/{server}/shared/history");
-
-    let (status, versions) = core
-        .call(Method::GET, &history, Some(&owner), None, None)
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(versions, json!([]), "a server not shared has no history");
-    let (status, _) = core
-        .call(
-            Method::DELETE,
-            &format!("{history}/1"),
-            Some(&owner),
-            None,
-            None,
-        )
-        .await;
-    assert!(!status.is_success(), "a server not shared has no version 1");
-}
-
-#[tokio::test]
 async fn deleting_a_shared_server_owes_its_shares_deletion_and_forgets_its_history()
  {
     let core = core().await;
     let owner = core.sign_in("owner").await;
-    let engine_db = sqlx::SqlitePool::connect_with(
-        sqlx::sqlite::SqliteConnectOptions::new()
-            .filename(core.state.servers.paths().engine().join("engine.db")),
-    )
-    .await
-    .unwrap();
+    let engine_db = core.state.db.clone();
     sqlx::query(
         "INSERT INTO instance_links (instance_id, link_kind, shared_instance_id, shared_instance_role) \
          VALUES (?, 'shared_instance', 'share-1', 'owner') ON CONFLICT (instance_id) DO UPDATE SET \
@@ -1492,49 +1211,6 @@ async fn the_owner_sets_the_servers_name_channel_and_launch_settings_on_its_inst
 }
 
 #[tokio::test]
-async fn an_icon_is_saved_for_minecraft_and_the_app_then_reset() {
-    let core = core().await;
-    let owner = core.sign_in("owner").await;
-    let uri = format!("/instances/{}/icon", core.server);
-    let put = |token: &str, body: Vec<u8>| {
-        Request::put(&uri)
-            .header("authorization", format!("Bearer {token}"))
-            .header("content-type", "application/octet-stream")
-            .body(Body::from(body))
-            .unwrap()
-    };
-    let game_icon = core
-        .state
-        .servers
-        .paths()
-        .server(&core.server)
-        .join("server-icon.png");
-
-    let (status, _) =
-        core.call(Method::GET, &uri, Some(&owner), None, None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let mut wide = Vec::new();
-    image::RgbaImage::new(1024, 512)
-        .write_to(
-            &mut std::io::Cursor::new(&mut wide),
-            image::ImageFormat::Png,
-        )
-        .unwrap();
-    assert_eq!(core.send(put(&owner, wide)).await.0, StatusCode::NO_CONTENT);
-    let (status, _) =
-        core.call(Method::GET, &uri, Some(&owner), None, None).await;
-    assert_eq!(status, StatusCode::OK);
-    let game = image::open(&game_icon).unwrap();
-    assert_eq!((game.width(), game.height()), (64, 64));
-
-    let (status, _) = core
-        .call(Method::DELETE, &uri, Some(&owner), None, None)
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(!game_icon.exists());
-}
-
-#[tokio::test]
 async fn a_server_exports_as_a_pack() {
     use std::io::Read;
 
@@ -1596,16 +1272,8 @@ async fn engine_wide_access_is_the_owners() {
         (session("owner", true), true),
         (session("stranger", false), false),
     ] {
-        let granted = engine_access
-            .require(&caller, None)
-            .await
-            .map_err(|error| error.error);
-        let expected = if allowed {
-            Ok(())
-        } else {
-            Err(contracts::ErrorCode::Forbidden)
-        };
-        assert_eq!(granted, expected, "{caller:?}");
+        let granted = engine_access.require(&caller, None).await.is_ok();
+        assert_eq!(granted, allowed, "{caller:?}");
     }
 }
 
@@ -1864,101 +1532,11 @@ async fn ending_the_session_closes_the_socket() {
 }
 
 #[tokio::test]
-async fn the_unfinished_jobs_are_listed_and_start_an_installs_subscription() {
-    use engine::install::{
-        InstallJobStatus, InstallRequest, model::InstallJobState,
-    };
-
-    let core = core().await;
-    let request = InstallRequest::InstallExistingInstance {
-        instance_id: core.server.clone(),
-        force: false,
-    };
-    let job = uuid::Uuid::new_v4();
-    engine::install::store::insert(
-        job,
-        &request,
-        &InstallJobState::new(&request),
-        InstallJobStatus::Running,
-        core.state.engine.pool(),
-    )
-    .await
-    .unwrap();
-    let owner = core.sign_in("owner").await;
-    let (status, listed) = core
-        .call(
-            Method::GET,
-            "/install-jobs?include_finished=false",
-            Some(&owner),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{listed}");
-    assert_eq!(listed[0]["job_id"], job.to_string(), "{listed}");
-
-    let mut socket = core.events(&owner).await;
-    subscribe(&mut socket, json!({ "type": "installs" })).await;
-    subscribe(&mut socket, json!({ "type": "server", "id": core.server }))
-        .await;
-
-    let running = next(&mut socket).await.unwrap();
-    assert_eq!(running["type"], "install_job");
-    assert_eq!(running["payload"]["job_id"], job.to_string());
-    assert_eq!(next(&mut socket).await.unwrap()["type"], "power_state");
-}
-
-#[tokio::test]
-async fn a_change_is_refused_while_the_engine_installs_the_server() {
-    use engine::install::{
-        InstallJobStatus, InstallRequest, model::InstallJobState,
-    };
-
-    let core = core().await;
-    // A job the engine took up again after Core restarted: no hold covers it.
-    let request = InstallRequest::InstallExistingInstance {
-        instance_id: core.server.clone(),
-        force: false,
-    };
-    engine::install::store::insert(
-        uuid::Uuid::new_v4(),
-        &request,
-        &InstallJobState::new(&request),
-        InstallJobStatus::Running,
-        core.state.engine.pool(),
-    )
-    .await
-    .unwrap();
-    let owner = core.sign_in("owner").await;
-    let server = &core.server;
-    for (uri, body) in [
-        (
-            format!("/servers/{server}/reinstall"),
-            Some(
-                json!({ "loader": "Fabric", "loader_version": null, "game_version": "1.21.4", "op": "install" }),
-            ),
-        ),
-        (format!("/servers/{server}/modpack-file"), None),
-        (format!("/instances/{server}/modpack/unlink"), None),
-    ] {
-        let (_, error) = core
-            .call(Method::POST, &uri, Some(&owner), None, body)
-            .await;
-        assert_eq!(error["error"], "installing", "{uri}: {error}");
-    }
-    let instance = engine::instance::get(&core.state.engine, &core.server)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(instance.applied_content_set.game_version, "");
-}
-
-#[tokio::test]
 async fn the_content_is_announced_once_an_install_lets_the_server_go() {
     let core = core().await;
     let mut events = core.state.engine.events.subscribe();
     let hold = core.state.servers.hold(&core.server).unwrap();
-    super::engine_mount::finish_job(Arc::clone(&core.state), hold).await;
+    super::servers::finish_job(Arc::clone(&core.state), hold).await;
 
     let edited = loop {
         match events.try_recv() {

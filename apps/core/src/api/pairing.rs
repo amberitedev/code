@@ -19,7 +19,8 @@ use sqlx::SqlitePool;
 
 use super::{CoreState, internal};
 use crate::access::{
-    Caller, Changed, Dangerous, activity, pairing, require_owner, sync,
+    Caller, Changed, CoreCaller, Dangerous, activity, pairing, require_owner,
+    sync,
 };
 
 /// How long `POST /pairing/code` waits for the new code.
@@ -58,7 +59,7 @@ async fn status(db: &SqlitePool) -> Result<PairingStatus, ApiError> {
 }
 
 pub async fn get(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<GetPairing>,
 ) -> Result<Json<PairingStatus>, ApiError> {
@@ -67,7 +68,7 @@ pub async fn get(
 }
 
 pub async fn new_code(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<RequestPairingCode>,
 ) -> Result<Json<PairingStatus>, ApiError> {

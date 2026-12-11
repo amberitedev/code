@@ -2,7 +2,7 @@
 //! backend sync. A Core answers its owner only. The request and response shapes are in
 //! `api::sessions`, `api::activity`, and, for the backend, `@amberite/contracts/backend`.
 //!
-//! Every route takes a [`Caller`] and checks it: [`CoreAccess::require`] for one server,
+//! Every route takes a [`CoreCaller`] and checks it: [`CoreAccess::require`] for one server,
 //! [`require_owner`] for the Core itself, and [`Dangerous`] for the owner's actions that need a
 //! fresh ticket.
 
@@ -30,6 +30,7 @@ use axum::{
 use contracts::{ApiError, ErrorCode, core::TICKET_HEADER};
 pub use engine::access::Caller;
 use engine::access::{Access, BoxFuture};
+use rsfx::rpc::RpcContext;
 use sqlx::SqlitePool;
 use tokio::sync::{Notify, broadcast};
 
@@ -37,6 +38,10 @@ use crate::{
     api::{CoreState, Shared, internal},
     db,
 };
+
+rsfx::import!({
+    Conflict, EngineError, EngineFailure, EngineFailureKind, Forbidden, InvalidInput, NotFound,
+} from "@amberite/contracts/engine");
 
 /// `/events` sockets one session may hold.
 const STREAMS_PER_SESSION: usize = 4;
@@ -199,27 +204,56 @@ impl CoreAccess {
     }
 }
 
+/// The caller of one of Core's own routes: the local CLI on its socket, else the session its
+/// bearer token names.
+pub struct CoreCaller(pub Caller);
+
+impl FromRequestParts<Shared> for CoreCaller {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &Shared,
+    ) -> Result<Self, ApiError> {
+        if parts.extensions.get::<local::Local>().is_some() {
+            return Ok(Self(Caller::Local));
+        }
+        let authorization = parts
+            .headers
+            .get(AUTHORIZATION)
+            .and_then(|value| value.to_str().ok());
+        state.0.access.authenticate(authorization).await.map(Self)
+    }
+}
+
+impl CoreAccess {
+    async fn authenticate(
+        &self,
+        authorization: Option<&str>,
+    ) -> Result<Caller, ApiError> {
+        let token = authorization
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::InvalidCredentials,
+                    "Sign in to this Core with a ticket first.",
+                )
+            })?;
+        sessions::authenticate(&self.db, token, now()).await
+    }
+}
+
+/// The engine's RPCs, over Connect (`network::connect`): every call carries its session's bearer
+/// token, as a route does.
 impl Access for CoreAccess {
     fn caller<'a>(
         &'a self,
-        request: &'a Parts,
-    ) -> BoxFuture<'a, Result<Caller, ApiError>> {
+        call: &'a RpcContext,
+    ) -> BoxFuture<'a, Result<Caller, EngineError>> {
         Box::pin(async move {
-            if request.extensions.get::<local::Local>().is_some() {
-                return Ok(Caller::Local);
-            }
-            let token = request
-                .headers
-                .get(AUTHORIZATION)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.strip_prefix("Bearer "))
-                .ok_or_else(|| {
-                    ApiError::new(
-                        ErrorCode::InvalidCredentials,
-                        "Sign in to this Core with a ticket first.",
-                    )
-                })?;
-            sessions::authenticate(&self.db, token, now()).await
+            self.authenticate(call.headers().get("authorization"))
+                .await
+                .map_err(engine_error)
         })
     }
 
@@ -228,13 +262,30 @@ impl Access for CoreAccess {
         &'a self,
         caller: &'a Caller,
         instance: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<(), ApiError>> {
+    ) -> BoxFuture<'a, Result<(), EngineError>> {
         Box::pin(async move {
             match instance {
                 Some(server_id) => Self::require(self, caller, server_id).await,
                 None => require_owner(caller),
             }
+            .map_err(engine_error)
         })
+    }
+}
+
+/// An access check's refusal, as the engine's contract says it.
+fn engine_error(error: ApiError) -> EngineError {
+    let message = error.description;
+    match error.error {
+        ErrorCode::NotFound => NotFound { message }.into(),
+        ErrorCode::InvalidInput => InvalidInput { message }.into(),
+        ErrorCode::Conflict => Conflict { message }.into(),
+        ErrorCode::InternalError => EngineFailure {
+            kind: EngineFailureKind::Internal,
+            message,
+        }
+        .into(),
+        _ => Forbidden { message }.into(),
     }
 }
 
@@ -251,7 +302,8 @@ impl FromRequestParts<Shared> for Dangerous {
         parts: &mut Parts,
         state: &Shared,
     ) -> Result<Self, ApiError> {
-        let caller = Caller::from_request_parts(parts, state).await?;
+        let CoreCaller(caller) =
+            CoreCaller::from_request_parts(parts, state).await?;
         Self::check(&state.0, caller, &parts.headers).await
     }
 }

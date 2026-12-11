@@ -2,16 +2,16 @@
 //! `network::connect`), HTTPS and the local socket (see `access::local`).
 //!
 //! Routes only a Core has are `contracts::core` Endpoints, in Modrinth Hosting's shapes. A server's
-//! content, share, files, icon and logs are the engine's routes (`engine_mount`).
+//! content, share, files, icon and logs are the engine's RPCs, over Connect (`network::connect`).
 
 pub mod activity;
 pub mod backups;
 pub mod console;
 pub mod disk;
 pub mod doctor;
-mod engine_mount;
 pub mod eula;
 pub mod events;
+mod export;
 pub mod follow;
 pub mod health;
 pub mod insight;
@@ -38,17 +38,30 @@ use axum::{
 };
 use color_eyre::eyre::{Result, eyre};
 use contracts::{ApiError, ErrorCode, core::*, server::Mount};
-use engine::{Engine, access::Access};
+use engine::Engine;
 use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
     server::conn::auto::Builder,
     service::TowerToHyperService,
 };
+use rsfx::rpc::RpcServer;
+use serde::Deserialize;
 use sqlx::SqlitePool;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tower_http::{timeout::TimeoutLayer, trace::TraceLayer};
 
 /// A failure on the Core's side, such as a database or disk error, described by its cause.
+/// The engine failed: its error as the API's, coded as the engine classes it.
+pub fn api_error(error: engine::Error) -> ApiError {
+    tracing::warn!("{error:?}");
+    let code = engine::error_code(&error);
+    let code = ErrorCode::deserialize(serde::de::value::StrDeserializer::<
+        serde::de::value::Error,
+    >::new(code))
+    .unwrap_or(ErrorCode::Unknown);
+    ApiError::new(code, format!("{error:#}"))
+}
+
 pub fn internal(error: impl std::fmt::Display) -> ApiError {
     ApiError::new(ErrorCode::InternalError, format!("{error:#}"))
 }
@@ -77,8 +90,8 @@ pub struct CoreState {
     pub ops: ops::Ops,
 }
 
-/// The router's state. Routes take `State<Arc<CoreState>>`; the engine's extractors find
-/// [`Access`] through it.
+/// The router's state. Routes take `State<Arc<CoreState>>`; [`CoreCaller`](crate::access::CoreCaller)
+/// finds the caller through it.
 #[derive(Clone)]
 pub struct Shared(pub Arc<CoreState>);
 
@@ -94,10 +107,18 @@ impl FromRef<Shared> for Arc<Engine> {
     }
 }
 
-impl FromRef<Shared> for Arc<dyn Access> {
-    fn from_ref(shared: &Shared) -> Self {
-        Arc::clone(&shared.0.access) as Self
-    }
+rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
+
+/// The engine's RPCs on this Core, for Connect, behind [`CoreAccess`](crate::access::CoreAccess).
+pub fn engine_rpcs(state: &CoreState) -> Result<RpcServer> {
+    let access: Arc<dyn engine::access::Access> = state.access.clone();
+    engine::rpc::handlers(
+        RpcServer::builder::<EngineRpcs>(),
+        Arc::clone(&state.engine),
+        access,
+    )
+    .build()
+    .map_err(|missing| eyre!("{missing}"))
 }
 
 /// Every route. Each one checks its caller itself (see `access`); the network listener adds its
@@ -113,7 +134,6 @@ pub fn router(state: Arc<CoreState>) -> Router {
         .layer(DefaultBodyLimit::max(MAX_BODY))
         // Uploads stream to disk with their own cap: the disk's free space (`archive::room`).
         .endpoint::<InstallModpackFile, _, _>(servers::install_modpack_file)
-        .merge(engine_mount::upload_routes(Router::new()))
         // The pool's store streams uploads and downloads of any size, with its own caps. It is a
         // pass-through to the `copal store` process, which mounts its own Endpoints.
         .route("/store/{*rest}", any(storage::forward))
@@ -132,7 +152,7 @@ pub fn router(state: Arc<CoreState>) -> Router {
 
 /// The routes that answer within the request timeout.
 fn timed_routes<M: Mount<Shared>>(mount: M) -> M {
-    let mount = mount
+    mount
         .endpoint::<CheckHealth, _, _>(health::get)
         .endpoint::<EventSocket, _, _>(events::socket)
         .endpoint::<SignIn, _, _>(sessions::sign_in)
@@ -186,13 +206,12 @@ fn timed_routes<M: Mount<Shared>>(mount: M) -> M {
         .endpoint::<ListOps, _, _>(ops::list)
         .endpoint::<ChangePower, _, _>(servers::power)
         .endpoint::<CheckReachability, _, _>(insight::check)
-        .endpoint::<InstallLoader, _, _>(servers::install);
-    engine_mount::routes(mount)
+        .endpoint::<InstallLoader, _, _>(servers::install)
 }
 
 /// The `untimed` routes but uploads: each answers once its work is done.
 fn untimed_routes<M: Mount<Shared>>(mount: M) -> M {
-    let mount = mount
+    mount
         // An update answers once it is installed, just before the Core restarts into it.
         .endpoint::<InstallUpdate, _, _>(update::apply)
         // A push uploads the server's files and waits for the store to confirm them.
@@ -201,15 +220,11 @@ fn untimed_routes<M: Mount<Shared>>(mount: M) -> M {
         .endpoint::<FollowInstance, _, _>(follow::follow)
         // Asks the router and the backend, and measures folders, now.
         .endpoint::<GetDoctor, _, _>(doctor::get)
-        .endpoint::<GetDiskUsage, _, _>(disk::get);
-    // Adding and updating addons download them first, as does taking the pack's version of an
-    // edited file, and a pack's install or update backs the world up first. Reading, unpacking,
-    // zipping, uploading and exporting files go through them whole.
-    engine_mount::long_routes(mount)
+        .endpoint::<GetDiskUsage, _, _>(disk::get)
         // Downloads stream for as long as they take.
         .endpoint::<DownloadBackup, _, _>(backups::download_backup)
         .endpoint::<DownloadWorld, _, _>(backups::download_world)
-        .endpoint::<ExportModpack, _, _>(engine_mount::export_mrpack)
+        .endpoint::<ExportModpack, _, _>(export::export_mrpack)
 }
 
 /// Serve HTTP/1 or HTTP/2, with upgrades for the `/events` socket, on one connection. A connection

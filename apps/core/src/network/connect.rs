@@ -3,8 +3,9 @@
 //!
 //! The socket answers nobody the backend did not introduce (`access::link`), except this
 //! computer and its own networks, so the owner reaches a Core at home with the internet down. A
-//! connection carries the same API as the local socket, one request per stream, and every route
-//! still checks its caller. Core also asks the router to forward this port (`forward`): a
+//! connection carries either the same API as the local socket, one request per stream, or the
+//! engine's RPCs, one client per stream ([`connect::RPC`]). Every route and RPC still checks its
+//! caller. Core also asks the router to forward this port (`forward`): a
 //! forwarded port is reached from any network, while a path opened by both sides sending at once
 //! needs the dialer's router to cooperate.
 
@@ -13,6 +14,8 @@ use std::{net::SocketAddr, sync::Arc};
 use axum::{Extension, Router};
 use color_eyre::eyre::{Result, WrapErr};
 use connect::{Endpoint, Gate, Identity, PeerId};
+use rsfx::rpc::{RpcSerialization, RpcServer, serve_socket};
+use rsfx::socket::Socket;
 use tokio::sync::Semaphore;
 use tracing::debug;
 
@@ -37,7 +40,7 @@ impl Connect {
         let endpoint = Endpoint::listener(
             address,
             identity,
-            &[connect::API],
+            &[connect::API, connect::RPC],
             Gate::IntroducedOrLocal,
         )
         .wrap_err_with(|| format!("could not listen on UDP {address}"))?;
@@ -62,8 +65,9 @@ impl Connect {
         self.endpoint.close().await;
     }
 
-    /// Serve `router` to every connection until the process ends.
-    pub async fn serve(&self, router: Router) {
+    /// Serve `router`, or `rpc` to a connection that asks for it, to every connection until the
+    /// process ends.
+    pub async fn serve(&self, router: Router, rpc: RpcServer) {
         let open = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         while let Some(incoming) = self.endpoint.accept().await {
             let Ok(permit) = Arc::clone(&open).try_acquire_owned() else {
@@ -71,6 +75,7 @@ impl Connect {
                 continue;
             };
             let router = router.clone();
+            let rpc = rpc.clone();
             tokio::spawn(async move {
                 let _permit = permit;
                 let Ok(Ok(connection)) =
@@ -80,6 +85,16 @@ impl Connect {
                     return;
                 };
                 let peer = connection.remote();
+                if connection.alpn().as_deref() == Some(connect::RPC) {
+                    while let Some(stream) = connection.accept().await {
+                        tokio::spawn(serve_socket(
+                            rpc.clone(),
+                            Socket::from_stream(stream),
+                            RpcSerialization::Ndjson,
+                        ));
+                    }
+                    return;
+                }
                 let router = router.layer(Extension(Peer(peer.ip())));
                 while let Some(stream) = connection.accept().await {
                     let router = router.clone();

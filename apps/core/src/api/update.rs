@@ -14,7 +14,9 @@ use contracts::{
 
 use super::{CoreState, internal};
 use crate::{
-    access::{Caller, Dangerous, activity, fresh_ticket, require_owner},
+    access::{
+        Caller, CoreCaller, Dangerous, activity, fresh_ticket, require_owner,
+    },
     update::UpdateError,
 };
 
@@ -35,7 +37,7 @@ impl From<UpdateError> for ApiError {
 }
 
 pub async fn get(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<GetUpdate>,
 ) -> Result<Json<UpdateStatus>, ApiError> {
@@ -44,7 +46,7 @@ pub async fn get(
 }
 
 pub async fn settings(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     headers: HeaderMap,
     Req { body: request, .. }: Req<ChangeUpdateSettings>,
@@ -67,7 +69,7 @@ pub async fn settings(
 }
 
 pub async fn check(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<CheckForUpdate>,
 ) -> Result<Json<UpdateStatus>, ApiError> {

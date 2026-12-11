@@ -32,7 +32,7 @@ use tokio::sync::{
 
 use super::{CoreState, servers::power_state};
 use crate::{
-    access::{Caller, Changed, StreamGuard, now, require_owner},
+    access::{Caller, Changed, CoreCaller, StreamGuard, now, require_owner},
     servers::{Phase, console, restarts::run_started_at},
 };
 
@@ -55,7 +55,7 @@ pub fn sender() -> broadcast::Sender<CoreEvent> {
 }
 
 pub async fn socket(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     upgrade: WebSocketUpgrade,
 ) -> Response {

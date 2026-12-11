@@ -18,16 +18,13 @@ use contracts::{
     },
     server::Req,
 };
-use engine::{
-    routes::api_error,
-    state::{InstanceLink, SharedInstanceRole},
-};
+use engine::state::{InstanceLink, SharedInstanceRole};
 use futures::TryStreamExt;
 use tokio::io::AsyncWriteExt;
 
-use super::{CoreState, engine_mount, internal, ops};
+use super::{CoreState, api_error, internal, ops};
 use crate::{
-    access::{Caller, Dangerous, activity, require_owner},
+    access::{Caller, CoreCaller, Dangerous, activity, require_owner},
     servers::{
         Phase, ServerError,
         platform::{self, Platform},
@@ -210,7 +207,7 @@ async fn server(
 }
 
 pub async fn list(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<ListServers>,
 ) -> Result<Json<Vec<Server>>, ApiError> {
@@ -226,7 +223,7 @@ pub async fn list(
 }
 
 pub async fn get(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, .. }: Req<GetServer>,
 ) -> Result<Json<Server>, ApiError> {
@@ -240,7 +237,7 @@ pub async fn get(
 }
 
 pub async fn create(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { body, .. }: Req<CreateServer>,
 ) -> Result<Json<ServerId>, ApiError> {
@@ -270,7 +267,7 @@ fn server_name(name: &str) -> Result<&str, ApiError> {
 }
 
 pub async fn change(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, body, .. }: Req<ChangeServer>,
 ) -> Result<Empty, ApiError> {
@@ -314,7 +311,7 @@ pub async fn change(
 /// A long op. What it cannot do at all, such as starting before the EULA is accepted or
 /// restarting a stopped server, is refused before it starts.
 pub async fn power(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, body, .. }: Req<ChangePower>,
 ) -> Result<StatusCode, ApiError> {
@@ -361,7 +358,7 @@ pub async fn power(
 /// A long op: install a loader on a stopped server through the engine's install job for it, held
 /// until the job is done. Its progress reaches the event socket as the job's events.
 pub async fn install(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, body, .. }: Req<InstallLoader>,
 ) -> Result<StatusCode, ApiError> {
@@ -404,7 +401,7 @@ pub async fn install(
 /// Install the `.mrpack` in the body over the stopped server, in the background. It is staged in
 /// the server's run folder, which the server cannot write, with the disk's free space as its cap.
 pub async fn install_modpack_file(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, body, .. }: Req<InstallModpackFile>,
 ) -> Result<Empty, ApiError> {
@@ -449,14 +446,14 @@ pub async fn install_modpack_file(
     .await
     .map_err(api_error)?;
     activity::log(&state.db, &caller, Some(&id), Action::ContentChanged).await;
-    tokio::spawn(engine_mount::finish_job(Arc::clone(&state), hold));
+    tokio::spawn(finish_job(Arc::clone(&state), hold));
     Ok(Empty)
 }
 
 /// Push a version of the server's own share. The first push makes the share with a version of
 /// its own; the files it picks go out in a second.
 pub async fn share(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, body, .. }: Req<ShareServer>,
 ) -> Result<Json<SharedServer>, ApiError> {
@@ -666,5 +663,70 @@ mod tests {
             ),
             (Some(wan), 41000)
         );
+    }
+}
+
+/// Owes the backend word that the share's players lose this server.
+pub(super) async fn forget_players(
+    state: &CoreState,
+    id: &str,
+    share_id: String,
+) -> Result<(), ApiError> {
+    let mut conn = state.db.acquire().await.map_err(internal)?;
+    crate::access::sync::owe(
+        &mut conn,
+        &crate::access::owed::OwedCall::ForgetPlayers(
+            contracts::backend::cores::ForgottenServer {
+                server_id: id.to_owned(),
+                share_id: Some(share_id),
+            },
+        ),
+    )
+    .await
+    .map_err(internal)?;
+    state.access.owed.notify_one();
+    Ok(())
+}
+
+/// Keeps `hold` until the server's install jobs end, then says the server changed.
+pub(super) async fn finish_job(
+    state: Arc<CoreState>,
+    hold: crate::servers::Hold,
+) {
+    let id = hold.id().to_owned();
+    wait_for_jobs(&state, &id).await;
+    drop(hold);
+    let _ = engine::emit_instance(
+        &state.engine.events,
+        &id,
+        engine::InstancePayloadType::Edited,
+    )
+    .await;
+}
+
+async fn wait_for_jobs(state: &CoreState, id: &str) {
+    loop {
+        match engine::install::store::list_active_for_instance(
+            id,
+            state.engine.pool(),
+        )
+        .await
+        {
+            Ok(jobs) if jobs.is_empty() => break,
+            Ok(jobs) => {
+                for job in jobs {
+                    // Returns once the job ended, however it ended.
+                    let _ = engine::install::runner::wait_for_job(
+                        job.id,
+                        &state.engine,
+                    )
+                    .await;
+                }
+            }
+            Err(error) => {
+                tracing::warn!(server = %id, %error, "could not follow the install");
+                return;
+            }
+        }
     }
 }

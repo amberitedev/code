@@ -172,15 +172,11 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Each database's folder and its file name: Core's own, and the engine's with each server's
-/// instance, content and share history.
-fn databases(paths: &Paths) -> [(PathBuf, &'static str); 2] {
+/// Each database's folder and its file name: Core's, which also holds the engine's tables.
+fn databases(paths: &Paths) -> [(PathBuf, &'static str); 1] {
     let db = paths.database();
     let db_dir = db.parent().expect("the database has a folder");
-    [
-        (db_dir.to_owned(), "core.db"),
-        (paths.engine(), engine::state::db::DB_FILE),
-    ]
+    [(db_dir.to_owned(), "core.db")]
 }
 
 /// A database and its WAL files, which only make sense together.
@@ -331,25 +327,14 @@ mod tests {
         let (_dir, paths) = paths();
         let db = paths.database();
         let wal = db.with_file_name("core.db-wal");
-        let engine_db = paths.engine().join("engine.db");
-        let engine_wal = paths.engine().join("engine.db-wal");
-        std::fs::create_dir_all(paths.engine()).unwrap();
         std::fs::write(&db, "before").unwrap();
-        std::fs::write(&engine_db, "engine before").unwrap();
         save_database(&paths).unwrap();
         // The new version migrates and leaves a WAL the old one never had.
         std::fs::write(&db, "migrated").unwrap();
         std::fs::write(&wal, "migrated wal").unwrap();
-        std::fs::write(&engine_db, "engine migrated").unwrap();
-        std::fs::write(&engine_wal, "engine migrated wal").unwrap();
         restore_database(&paths).unwrap();
         assert_eq!(std::fs::read_to_string(&db).unwrap(), "before");
         assert!(!wal.exists());
-        assert_eq!(
-            std::fs::read_to_string(&engine_db).unwrap(),
-            "engine before"
-        );
-        assert!(!engine_wal.exists());
     }
 
     #[test]

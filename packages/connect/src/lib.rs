@@ -36,5 +36,8 @@ pub use tls::{Identity, PeerId};
 /// The Core's HTTP API, a request per stream.
 pub const API: &[u8] = b"amberite/api/1";
 
+/// The engine's RPCs, as rsfx NDJSON, one client per stream.
+pub const RPC: &[u8] = b"amberite/rpc/1";
+
 #[cfg(test)]
 mod tests;

@@ -15,7 +15,7 @@ use contracts::{
 
 use super::{CoreState, internal};
 use crate::access::{
-    Caller, Dangerous, Peer, activity, now, require_owner, sessions,
+    Caller, CoreCaller, Dangerous, Peer, activity, now, require_owner, sessions,
 };
 
 pub async fn sign_in(
@@ -43,7 +43,7 @@ pub async fn sign_in(
 }
 
 pub async fn list(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<ListSessions>,
 ) -> Result<Json<Vec<CoreSession>>, ApiError> {
@@ -75,7 +75,7 @@ pub async fn revoke(
 }
 
 pub async fn sign_out(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<SignOut>,
 ) -> Result<Empty, ApiError> {

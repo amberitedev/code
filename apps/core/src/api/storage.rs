@@ -16,10 +16,10 @@ use contracts::{
 };
 
 use super::CoreState;
-use crate::access::{Caller, Peer, require_owner};
+use crate::access::{CoreCaller, Peer, require_owner};
 
 pub async fn get(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<GetStorage>,
 ) -> Result<Json<StorageStatus>, ApiError> {
@@ -28,7 +28,7 @@ pub async fn get(
 }
 
 pub async fn settings(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     request: Req<ChangeStorage>,
 ) -> Result<Json<StorageStatus>, ApiError> {
