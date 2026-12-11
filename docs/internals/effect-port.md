@@ -21,7 +21,7 @@ packages/sharing-storage  Rust leaf. A Core's storage for shares
 packages/(Modrinth's)     Rust leaves such as ariadne and modrinth-content-management
 packages/client-runtime   TypeScript. The Effect services the App and the website call
 packages/ui               Effect UI components. Looks only
-packages/api-client       Modrinth's client, as upstream, plus one file that wraps it in Effect
+packages/api-client       Modrinth's client, as upstream, wrapped in Effect
 apps/backend              Effect on Cloudflare Workers
 apps/desktop              Rust and Tauri host (today apps/app)
 apps/core                 the Core
@@ -41,16 +41,14 @@ almost everything imports `shared`.
   sign-in, queries and commands) lives here, not in the App.
 - **`ui` never imports `client-runtime`.** Components take values and send messages. Logic sits at
   the adapter boundary, in `client-runtime` and the App's pages.
-- **A rule both languages run lives in `shared`, written in both.** One file of cases (input and
-  expected answer) is read by both test suites, so the two cannot drift apart. Simple rules belong
-  in `contracts` as Effect checks instead, because rsfx carries those into Rust.
+- **A rule both languages run lives in `shared`, written in both,** with tests that prove the two
+  give the same answers. Effect checks in `contracts` already reach Rust through rsfx.
 - **`sharing-client` splits** into `shared` and `engine`.
 
 ## How a call works
 
 Calls are `effect/rpc` by default, with typed errors and streams, and each transport is a Layer.
-Where RPC fits badly, such as images and other large files, use plain HTTP through Effect, or
-`FileUrls` from `@rsfx/platform-tauri` for files on the desktop.
+Use something else where it fits better, for example HTTP for large files.
 
 - **Desktop host:** the Tauri pipe (`@rsfx/platform-tauri`). No hand-written `invoke`.
 - **A Core:** an RPC client over `TauriSocket`. The host's Rust opens the `connect` tunnel and
@@ -76,8 +74,8 @@ normal browser tab.
 - **Removed:** Vue, REST, axum, `tauri-plugin-http`, the loopback proxy, `ts-rs`, the hand-written
   Rust contracts and the checker that compared them.
 - **Modrinth's packages stay where they are, our additions included,** so their changes keep
-  arriving. Nothing has to match upstream exactly. `assets` gets an export Effect UI can use
-  beside its Vue one, so Modrinth's icon changes still reach us.
+  arriving. Nothing has to match upstream exactly. The new UI still takes its icons from
+  `assets`, so Modrinth's icon changes reach us.
 - **Everything that crosses the wire is in `contracts`,** including Modrinth's Rust types, such
   as `ariadne`'s `UserStatus` and `modrinth-content-management`'s `IconConfig`. Their crates get
   `#[derive(Schema)]` where they have `ts-rs` tags today, and `contracts` imports and re-exports
@@ -92,16 +90,16 @@ normal browser tab.
 ## rsfx
 
 rsfx is how TypeScript and Rust meet. Rust imports TypeScript types with `rsfx::import!`, and
-TypeScript imports Rust types that have `#[derive(Schema)]`. When the port needs something from the Tauri platform that
-it lacks, add it to `@rsfx/platform-tauri` as Effect would build that service for any platform,
-never as an Amberite-only shortcut. Anything else rsfx lacks goes to ilai before it is built.
+TypeScript imports Rust types that have `#[derive(Schema)]`. When the port needs something from
+the Tauri platform that it lacks, add it to `@rsfx/platform-tauri` as Effect would build that
+service for any platform, never as an Amberite-only shortcut. Anything else rsfx lacks goes to ilai before it is built.
 
 ## Not in the port
 
 Rust that already works stays as it is unless the port changes what crosses between programs.
 `rsfx::sql` is the one exception. Also later:
 
-- the website and reaching a Core from it (WebRTC);
+- the website, and reaching a Core from it;
 - syncing a Core's data while it is offline;
 - installs that resume after a crash;
 - one trace across TypeScript and Rust.
