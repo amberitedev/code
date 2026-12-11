@@ -1,4 +1,5 @@
-use contracts::{Empty, Json, backend::sharing::UserIds};
+use contracts::rest::UserIds;
+use contracts::{Empty, Json};
 use serde::{Deserialize, Serialize};
 
 use super::{

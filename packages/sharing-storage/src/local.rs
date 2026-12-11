@@ -12,7 +12,8 @@
 
 use std::{io, sync::Arc, time::Duration};
 
-use contracts::{Hash, backend::cores::HeldVersion};
+use contracts::Hash;
+use rsfx::import;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{
     AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines,
@@ -20,6 +21,8 @@ use tokio::io::{
 use tracing::warn;
 
 use crate::Store;
+
+import!({ HeldVersion } from "@amberite/contracts/backend");
 
 /// How long a call may take before Copal gives up on it.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);

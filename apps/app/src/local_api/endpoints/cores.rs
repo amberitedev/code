@@ -3,7 +3,8 @@
 
 use std::net::SocketAddr;
 
-use contracts::{Empty, Json, backend::cores::Dialer, core::CoreSession};
+use contracts::rest::Dialer;
+use contracts::{Empty, Json, core::CoreSession};
 use serde::{Deserialize, Serialize};
 
 contracts::endpoints! {

@@ -1,24 +1,18 @@
-use contracts::Empty;
-use contracts::backend::accounts::{DeleteSession, ListSessions, SessionRef};
-use contracts::client::{Remote, call};
 use engine::self_hosted::accounts::{api, enabled, origin};
 use engine::{
-    BackendSession, BackendSessionKind, ErrorKind, INSECURE_REQWEST_CLIENT,
-    ModrinthSession, Sessions,
+    BackendSession, BackendSessionKind, ErrorKind, ModrinthSession, Sessions,
 };
 use reqwest::Url;
+use sharing_client::backend::Backend;
 
 use crate::accounts::state::ModrinthCredentials;
 
+rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
+
 /// The backend at `base`, called as `bearer`.
-pub(crate) fn remote<'a>(base: &'a Url, bearer: &'a str) -> Remote<'a> {
-    Remote {
-        http: &INSECURE_REQWEST_CLIENT,
-        base: base.as_str(),
-        bearer: Some(bearer),
-        ticket: None,
-        timeout: None,
-    }
+pub(crate) fn client(base: &Url, bearer: &str) -> engine::Result<Backend> {
+    let backend = Backend::new(base.as_str(), Some(bearer), &crate::user_agent())?;
+    Ok(backend.timeout(std::time::Duration::from_secs(30)))
 }
 
 /// The signed-in account's backend session, or `None` when accounts go to Modrinth.
@@ -90,20 +84,11 @@ pub(crate) async fn revoke(
     let Some(api) = api(sessions) else {
         return Ok(());
     };
-    let backend = remote(api, &credentials.session);
-    let listed = call::<ListSessions>(&backend, &(), &(), Empty).await?;
-    if let Some(session) =
-        listed.into_iter().find(|session| session.details.current)
-    {
-        call::<DeleteSession>(
-            &backend,
-            &SessionRef {
-                id: session.details.id,
-            },
-            &(),
-            Empty,
-        )
-        .await?;
+    let backend = client(api, &credentials.session)?;
+    let listed = backend.call(backend_rpcs::ListSessions).await?;
+    if let Some(session) = listed.into_iter().find(|session| session.current) {
+        let id = session.id;
+        backend.call(backend_rpcs::DeleteSession { id }).await?;
     }
     Ok(())
 }
@@ -123,22 +108,18 @@ mod tests {
 
     #[tokio::test]
     async fn account_calls_go_to_the_backend_with_the_session() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use backend_rpcs::ListFriends;
+        use sharing_client::backend::fake::FakeBackend;
+        rsfx::rpc::rpc_group!(struct Friends { ListFriends });
 
         engine::install_crypto_provider();
-        let listener =
-            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let api = format!("http://{}/api", listener.local_addr().unwrap());
-        let request = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut head = vec![0; 4096];
-            let read = socket.read(&mut head).await.unwrap();
-            socket
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]")
-                .await
-                .unwrap();
-            String::from_utf8_lossy(&head[..read]).to_lowercase()
-        });
+        let fake = FakeBackend::default();
+        fake.succeed::<ListFriends>(serde_json::json!([]));
+        let server = rsfx::rpc::RpcServer::builder::<Friends>()
+            .handle(fake.handler::<ListFriends>())
+            .build()
+            .unwrap();
+        let api = FakeBackend::serve(server).await;
         let dir = tempfile::tempdir().unwrap();
         let engine = crate::data_dir::tests::open(
             dir.path(),
@@ -156,11 +137,11 @@ mod tests {
         .unwrap();
 
         assert!(friends.is_empty());
-        let request = request.await.unwrap();
-        assert!(request.starts_with("get /api/friends "), "{request}");
-        assert!(
-            request.contains("\r\nauthorization: bearer imported-session\r\n"),
-            "{request}"
+        let calls = fake.calls();
+        assert_eq!(fake.tags(), ["ListFriends"]);
+        assert_eq!(
+            calls[0].authorization.as_deref(),
+            Some("Bearer imported-session")
         );
         assert_eq!(
             engine

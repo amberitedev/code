@@ -26,7 +26,9 @@ use crate::diff::SharedInstanceUpdateDiff;
 use crate::install::{ConfigUpdate, config_update};
 use crate::push::Pushed;
 use crate::rules::CONFIG_FILE_TYPE;
-use contracts::backend::sharing::{ExternalFile, VersionContent};
+use rsfx::import;
+
+import!({ ExternalFile, VersionContent } from "@amberite/contracts/backend");
 
 /// The `share_history` table. The App and Core apply it after their own migrations; it only
 /// creates what is missing.
@@ -370,7 +372,7 @@ mod tests {
             modpack_id: None,
             removed_files: Vec::new(),
             game_version: "1.21.1".into(),
-            loader: "fabric".into(),
+            loader: crate::versions::loader("fabric").unwrap(),
             loader_version: "0.16.0".into(),
         }
     }
@@ -384,13 +386,12 @@ mod tests {
                 .map(|name| ExternalFile {
                     file_name: (*name).into(),
                     file_type: "config".into(),
-                    url: None,
                     file_size: 1,
-                    sha1: "s".into(),
-                    sha256: Hash([1; 32]),
-                    object: Hash([2; 32]),
+                    sha1: "5".repeat(40),
+                    sha256: Hash([1; 32]).to_string(),
+                    object: Hash([2; 32]).to_string(),
                     object_size: 17,
-                    key: Some(Hash([3; 32])),
+                    key: Some(Hash([3; 32]).to_string()),
                 })
                 .collect(),
             paths: files

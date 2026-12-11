@@ -2,13 +2,11 @@
 //! App's content store (`sharing_client::history`). The History tab reads it, and restoring a
 //! version reads only it, never the pool.
 
-use super::client::*;
 use super::diff::*;
 use super::install::shared_instance_install_data;
 use super::publish::*;
 use super::types::*;
 use super::*;
-use contracts::backend::sharing::{VersionContent, VersionManifest};
 use sharing_client::history::{
     self, HistoryEntry, HistoryError, HistoryStore, SharedInstanceHistoryEntry,
     restore::Carried,
@@ -92,7 +90,7 @@ pub(super) async fn record_push(
     let after = InstanceVersion {
         manifest: VersionManifest {
             content: content.clone(),
-            version_hash: contracts::Hash([0; 32]),
+            version_hash: contracts::Hash([0; 32]).to_string(),
             external_files: pushed.external_files.clone(),
         },
         version: pushed.version,
@@ -144,7 +142,7 @@ fn entry_version(entry: &HistoryEntry) -> InstanceVersion {
     InstanceVersion {
         manifest: VersionManifest {
             content: entry.content.clone(),
-            version_hash: contracts::Hash([0; 32]),
+            version_hash: contracts::Hash([0; 32]).to_string(),
             external_files: entry.manifest().cloned().collect(),
         },
         version: entry.version,

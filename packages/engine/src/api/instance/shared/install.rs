@@ -177,7 +177,8 @@ pub async fn get_shared_instance_invite_install_preview(
         name: inviter.name,
         avatar: inviter.avatar,
     });
-    let instance_icon_config = invite.instance_icon_config;
+    let instance_icon_config =
+        invite.instance_icon_config.map(sharing_client::shares::icon_config);
     let (manager_id, server_manager_name, server_manager_icon_url) =
         shared_instance_invite_manager(invite.managers);
     let name = shared_instance_invite_install_name(
@@ -187,6 +188,15 @@ pub async fn get_shared_instance_invite_install_preview(
     let version = invite.version.ok_or(crate::ErrorKind::InputError(
         "invite preview has no ready version".to_string(),
     ))?;
+    // rsfx names the invite's optional `InstanceVersion` apart, as `InviteVersion`.
+    let version = InstanceVersion {
+        manifest: version.manifest,
+        version: version.version,
+        ready: version.ready,
+        download: version.download,
+        upload: version.upload,
+        reports: version.reports,
+    };
     let mut preview = shared_instance_install_preview_from_version(
         shared_instance_id.clone(),
         name,
@@ -231,9 +241,8 @@ pub async fn accept_shared_instance_invite_for_install(
 }
 
 pub(super) fn shared_instance_invite_manager(
-    managers: Vec<contracts::backend::sharing::InviteManager>,
+    managers: Vec<InviteManager>,
 ) -> (Option<String>, Option<String>, Option<String>) {
-    use contracts::backend::sharing::InviteManager;
     match managers.into_iter().next() {
         Some(InviteManager::User { id, .. }) => (Some(id), None, None),
         Some(InviteManager::Server { name, icon }) => (None, Some(name), icon),
@@ -282,7 +291,20 @@ pub(super) async fn shared_instance_install_preview_from_version(
         modpack_version_id,
         content_version_ids,
         external_files,
-        removed_files: version.manifest.content.removed_files,
+        removed_files: version
+            .manifest
+            .content
+            .removed_files
+            .into_iter()
+            .map(|file| match file {
+                RemovedFile::Version { version_id } => {
+                    contracts::rest::RemovedFile::Version { version_id }
+                }
+                RemovedFile::Path { parent, filename } => {
+                    contracts::rest::RemovedFile::Path { parent, filename }
+                }
+            })
+            .collect(),
     })
 }
 
@@ -786,7 +808,7 @@ pub(super) async fn shared_instance_install_data(
 
     // A Core's key reads a share's versions but not its record, which holds nothing for a server.
     let remote = if state.side == contracts::Side::Server {
-        contracts::backend::sharing::SharedInstance {
+        SharedInstance {
             name: String::new(),
             icon: None,
             icon_config: None,

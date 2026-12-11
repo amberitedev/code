@@ -17,6 +17,8 @@ color-eyre = { workspace = true }
 contracts = { workspace = true, features = ["client", "server"] }
 futures = { workspace = true }
 reqwest = { workspace = true, features = ["json", "rustls-no-provider", "stream"] }
+# The backend's `HeldVersion`, which the store reports to its Core.
+rsfx = { workspace = true }
 rustls = { version = "0.23.32", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

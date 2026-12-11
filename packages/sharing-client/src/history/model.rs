@@ -5,10 +5,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::diff::{SharedInstanceUpdateDiff, SharedInstanceUpdateDiffType};
 use crate::rules::CONFIG_FILE_TYPE;
-use contracts::backend::sharing::{ExternalFile, VersionContent};
+use crate::versions::loader_name;
+use rsfx::import;
+
+import!({ ExternalFile, VersionContent } from "@amberite/contracts/backend");
 
 /// One push of a share, kept by the App or Core that made it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HistoryEntry {
     pub version: i32,
     /// When the push finished, in milliseconds since the Unix epoch.
@@ -21,7 +24,7 @@ pub struct HistoryEntry {
 }
 
 /// A file of a history entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HistoryFile {
     #[serde(flatten)]
     pub manifest: ExternalFile,
@@ -73,11 +76,12 @@ impl From<HistoryEntry> for SharedInstanceHistoryEntry {
             })
             .map(|diff| diff.config_file_names.clone())
             .unwrap_or_default();
+        let loader = loader_name(&entry.content);
         Self {
             version: entry.version,
             created: entry.created,
             game_version: entry.content.game_version,
-            loader: entry.content.loader,
+            loader,
             loader_version: entry.content.loader_version,
             content_count,
             diffs: entry.diffs,

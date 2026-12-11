@@ -1,7 +1,9 @@
 use contracts::Side;
 
 use crate::rules::CONFIG_FILE_TYPE;
-use contracts::backend::sharing::{ExternalFile, InstanceVersion};
+use rsfx::import;
+
+import!({ ExternalFile, InstanceVersion } from "@amberite/contracts/backend");
 
 use super::{ConfigUpdate, ModpackFile, content_path, version_files};
 
@@ -147,7 +149,7 @@ mod tests {
     use super::*;
     use crate::install::config_update;
     use contracts::Hash;
-    use contracts::backend::sharing::{VersionContent, VersionManifest};
+    import!({ VersionContent, VersionManifest } from "@amberite/contracts/backend");
 
     use crate::versions::removed_path;
 
@@ -155,11 +157,10 @@ mod tests {
         ExternalFile {
             file_name: file_name.into(),
             file_type: file_type.into(),
-            url: None,
             file_size: 1,
             sha1: format!("{sha256}"),
-            sha256: Hash([sha256; 32]),
-            object: Hash([0; 32]),
+            sha256: Hash([sha256; 32]).to_string(),
+            object: Hash([0; 32]).to_string(),
             object_size: 17,
             key: None,
         }
@@ -179,10 +180,10 @@ mod tests {
                         removed_path("mods", "gone.jar").unwrap(),
                     ],
                     game_version: "1.21.1".into(),
-                    loader: "fabric".into(),
+                    loader: crate::versions::loader("fabric").unwrap(),
                     loader_version: "0.16.0".into(),
                 },
-                version_hash: Hash([0; 32]),
+                version_hash: Hash([0; 32]).to_string(),
                 external_files: files,
             },
             version: 2,

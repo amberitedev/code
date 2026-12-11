@@ -28,7 +28,7 @@ use axum::{Router, extract::State};
 use connect::{PeerId, on_own_network};
 use contracts::{
     ApiError, Empty, Endpoint, ErrorCode, Json,
-    backend::cores::Dialer,
+    rest::Dialer,
     client::{CallError, Encode, Reply, request, response},
     core::{CoreSession, NewSession, SignIn, SignOut},
     server::{Mount, Req},

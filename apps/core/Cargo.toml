@@ -43,6 +43,7 @@ rcgen = "0.14.7"
 reqwest = { workspace = true, features = ["json", "rustls-no-provider", "stream"] }
 # Already in the build through rustls: Ed25519 for tickets and random session tokens.
 ring = "0.17.14"
+rsfx = { workspace = true }
 # The ring backend avoids aws-lc-sys's CMake build on Windows.
 rustls = { version = "0.23.32", default-features = false, features = ["ring", "std", "tls12"] }
 semver = { version = "1.0.28", features = ["serde"] }

@@ -1,6 +1,7 @@
 //! What the App and Core share about sharing. Laid out like app-lib,
 //! one folder per concern:
 //!
+//! - `backend`: the backend's RPC client, which every call to the backend goes through.
 //! - `shares`: what both read the same way from the backend's share routes.
 //! - `versions`: a share version as both read it.
 //! - `rules`: which files a share may carry, and what a blocked file is.
@@ -14,6 +15,7 @@
 //! - `net`: reaching a Core.
 //! - `disk`: free disk space, checked before the store and Core write.
 
+pub mod backend;
 pub mod crypto;
 pub mod diff;
 pub mod disk;

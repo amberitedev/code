@@ -3,11 +3,10 @@
 use crate::state::Desktop;
 use std::sync::Arc;
 
-use ariadne::users::UserStatus;
 use axum::{Router, extract::State};
 use contracts::{
     ApiError, Empty, Json,
-    backend::social::UserFriend,
+    rest::{UserFriend, UserStatus},
     server::{Mount, Req},
 };
 use engine::routes::api_error;

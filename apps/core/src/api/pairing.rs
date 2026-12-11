@@ -11,11 +11,10 @@ use std::{
 use axum::extract::State;
 use contracts::{
     ApiError, Empty, ErrorCode, Json,
-    backend::cores::LeaveAccount,
-    client::{CallError, Remote, call},
     core::{Action, GetPairing, PairingStatus, RequestPairingCode, Unpair},
     server::Req,
 };
+use sharing_client::backend::Backend;
 use sqlx::SqlitePool;
 
 use super::{CoreState, internal};
@@ -27,6 +26,8 @@ use crate::access::{
 const NEW_CODE_WAIT: Duration = Duration::from_secs(20);
 /// How long `DELETE /pairing` from the CLI waits for the backend.
 const LEAVE_TIMEOUT: Duration = Duration::from_secs(10);
+
+rsfx::import!({ BackendError, BackendRpcs } from "@amberite/contracts/backend");
 
 /// The owner's name, while the Core has one.
 pub async fn owner(db: &SqlitePool) -> Result<Option<String>, ApiError> {
@@ -159,20 +160,15 @@ pub async fn leave(
 
 /// Whether the backend took the Core with `key` off its account.
 async fn told(base: &str, key: &str) -> bool {
-    let Ok(http) = crate::network::http().build() else {
+    let Ok(backend) = Backend::new(base, Some(key), crate::daemon::USER_AGENT)
+    else {
         return false;
     };
-    let remote = Remote {
-        http: &http,
-        base,
-        bearer: Some(key),
-        ticket: None,
-        timeout: Some(LEAVE_TIMEOUT),
-    };
-    match call::<LeaveAccount>(&remote, &(), &(), Empty).await {
-        Ok(_) => true,
-        Err(CallError::Api { error, .. })
-            if error.error == ErrorCode::CoreRemoved =>
+    let backend = backend.timeout(LEAVE_TIMEOUT);
+    match backend.call(backend_rpcs::LeaveAccount).await {
+        Ok(()) => true,
+        Err(error)
+            if matches!(error.refused(), Some(BackendError::CoreRemoved(_))) =>
         {
             true
         }

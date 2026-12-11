@@ -285,7 +285,7 @@ pub struct SharedInstanceInstallData {
     pub loader_version: Option<String>,
     /// The version's whole manifest, which a member keeps once it applied the version.
     #[serde(default)]
-    pub applied_files: Vec<contracts::backend::sharing::ExternalFile>,
+    pub applied_files: Vec<ExternalFile>,
     /// An owner's restore: what the share carried at the last push or carries in the restored
     /// version, which the restore may replace (`sharing_client::history::restore`). `None` for a
     /// member's install or update.
@@ -324,8 +324,7 @@ pub struct SharedInstanceRemovedConfig {
     pub sha1: String,
 }
 
-/// A file of the shared modpack members do not get, as the share version names it.
-pub use contracts::backend::sharing::RemovedFile;
+rsfx::import!({ ExternalFile, RemovedFile } from "@amberite/contracts/backend");
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SharedInstanceInstallModpack {

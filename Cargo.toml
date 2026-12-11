@@ -4,7 +4,6 @@ members = [
   "apps/app",
   "apps/core",
   "apps/server-meta",
-  "packages/ariadne",
   "packages/connect",
   "packages/contracts",
   "packages/engine",
@@ -28,7 +27,6 @@ repository = "https://github.com/modrinth/code"
 [workspace.dependencies]
 aes-gcm = "0.11.1"
 anyhow = "1.0.104"
-ariadne = { path = "packages/ariadne" }
 ashpd = { version = "0.11.0", default-features = false, features = ["tokio"] }
 async-minecraft-ping = { path = "packages/async-minecraft-ping" }
 async-recursion = "1.2.0"

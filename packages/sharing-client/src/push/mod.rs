@@ -26,25 +26,27 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use contracts::backend::cores::{
-    CreateServerShareVersion, GetLatestShareVersion, GetShareVersion,
-};
-use contracts::backend::sharing::{
-    CreateVersion, ExternalFile, GetLatestVersion, GetVersion, InstanceVersion,
-    InstanceVersionId, NewInstanceVersion, SharedInstanceId, VersionContent,
-    VersionManifest,
-};
-use contracts::client::{CallError, Remote};
+use contracts::Hash;
 use contracts::limits::MAX_SHARE_BYTES;
-use contracts::{Empty, ErrorCode, Hash, Json};
 use futures::future::BoxFuture;
 use futures::{StreamExt, TryStreamExt};
+use rsfx::import;
 
+use crate::backend::BackendCallError;
 use crate::crypto;
-use crate::pool::{StoreClient, StoreError};
+use crate::pool::{StoreClient, StoreError, store_host};
 use crate::rules::ShareScope;
-use crate::shares::{Caller, Unavailable, call_as};
+use crate::shares::{Caller, ShareBackend, Unavailable};
 use crate::versions::configs;
+
+import!({
+    BackendError, BackendRpcs, ExternalFile, InstanceVersion, VersionContent, VersionManifest
+} from "@amberite/contracts/backend");
+
+use backend_rpcs::{
+    CreateServerShareVersion, CreateVersion, GetLatestShareVersion,
+    GetLatestVersion, GetShareVersion, GetVersion,
+};
 
 /// Files hashed or encrypted at once.
 const CONCURRENCY: usize = 4;
@@ -70,7 +72,7 @@ pub enum PushError {
     #[error(transparent)]
     Unavailable(Unavailable),
     #[error(transparent)]
-    Backend(CallError),
+    Backend(BackendCallError),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error("the Core did not accept every shared file; push again")]
@@ -81,8 +83,8 @@ pub enum PushError {
     Io(#[from] std::io::Error),
 }
 
-impl From<CallError> for PushError {
-    fn from(error: CallError) -> Self {
+impl From<BackendCallError> for PushError {
+    fn from(error: BackendCallError) -> Self {
         match Unavailable::of(&error) {
             Some(reason) => Self::Unavailable(reason),
             None => Self::Backend(error),
@@ -154,15 +156,13 @@ struct Object {
 }
 
 /// Pushes a new version of the share `share_id` holding `files`, plus the configs of the latest
-/// version that `kept` keeps, and returns it once members can install it. `caller` is who
-/// `backend`'s token is.
+/// version that `kept` keeps, and returns it once members can install it.
 /// `server_core` is a Core of the owner running a server of this share, which the backend makes
 /// its home. Encrypted files wait in a folder of their own under `scratch` until the Core has
 /// them.
 #[allow(clippy::too_many_arguments)]
 pub async fn push(
-    caller: Caller,
-    backend: &Remote<'_>,
+    backend: &ShareBackend,
     store: &StoreClient,
     share_id: &str,
     content: &VersionContent,
@@ -172,7 +172,7 @@ pub async fn push(
     scratch: &Path,
     on_event: &mut (dyn FnMut(PushEvent<'_>) + Send),
 ) -> Result<Pushed, PushError> {
-    let previous = previous_versions(caller, backend, share_id).await?;
+    let previous = previous_versions(backend, share_id).await?;
     let files = with_kept_configs(&previous, files, kept, on_event).await?;
     let hashed = hash::hash_files(&files).await?;
     on_event(PushEvent::Hashed(&hashed));
@@ -188,7 +188,6 @@ pub async fn push(
 
     let folder = scratch.join(hex::encode(rand::random::<[u8; 16]>()));
     let result = push_hashed(
-        caller,
         backend,
         store,
         share_id,
@@ -223,8 +222,7 @@ pub async fn push(
 
 #[allow(clippy::too_many_arguments)]
 async fn push_hashed(
-    caller: Caller,
-    backend: &Remote<'_>,
+    backend: &ShareBackend,
     store: &StoreClient,
     share_id: &str,
     content: &VersionContent,
@@ -265,36 +263,41 @@ async fn push_hashed(
         .map(|((file, key), object)| ExternalFile {
             file_name: file.file_name.clone(),
             file_type: file.file_type.clone(),
-            url: None,
             file_size: file.size,
             sha1: file.sha1.clone(),
-            sha256: Hash(file.sha256),
-            object: Hash(object.object),
+            sha256: Hash(file.sha256).to_string(),
+            object: Hash(object.object).to_string(),
             object_size: object.size,
             key: (!crypto::is_content_type(&file.file_type))
-                .then_some(Hash(*key)),
+                .then(|| Hash(*key).to_string()),
         })
         .collect::<Vec<_>>();
     let root = Hash(crypto::root(objects.iter().map(|o| o.object)));
 
-    let share = SharedInstanceId {
-        id: share_id.to_owned(),
+    let (id, server_core) = (share_id.to_owned(), server_core.map(str::to_owned));
+    let manifest = VersionManifest {
+        content: content.clone(),
+        version_hash: root.to_string(),
+        external_files: external_files.clone(),
     };
-    let created = call_as::<CreateVersion, CreateServerShareVersion>(
-        caller,
-        backend,
-        &share,
-        &(),
-        Json(NewInstanceVersion {
-            manifest: VersionManifest {
-                content: content.clone(),
-                version_hash: root,
-                external_files: external_files.clone(),
-            },
-            server_core: server_core.map(str::to_owned),
-        }),
-    )
-    .await
+    let created = match backend.caller {
+        Caller::Account => {
+            let push = CreateVersion {
+                id,
+                manifest,
+                server_core,
+            };
+            backend.backend.call(push).await
+        }
+        Caller::Core => {
+            let push = CreateServerShareVersion {
+                id,
+                manifest,
+                server_core,
+            };
+            backend.backend.call(push).await
+        }
+    }
     .map_err(refusal)?;
     on_event(PushEvent::Created(created.version));
     if created.ready {
@@ -304,7 +307,7 @@ async fn push_hashed(
     if let Some(grant) = &created.upload {
         let sent = upload::store_version(
             store,
-            &grant.core,
+            &store_host(&grant.core),
             &grant.ticket,
             root,
             &objects,
@@ -315,7 +318,10 @@ async fn push_hashed(
             objects: sent.len(),
             files: external_files
                 .iter()
-                .filter(|file| sent.contains(&file.object))
+                .filter(|file| {
+                    Hash::parse(&file.object)
+                        .is_some_and(|object| sent.contains(&object))
+                })
                 .map(|file| file.file_name.clone())
                 .collect(),
         });
@@ -323,7 +329,7 @@ async fn push_hashed(
 
     for _ in 0..CONFIRM_ATTEMPTS {
         tokio::time::sleep(CONFIRM_INTERVAL).await;
-        match version(caller, backend, share_id, created.version).await {
+        match version(backend, share_id, created.version).await {
             Ok(version) if version.ready => {
                 on_event(PushEvent::Confirmed);
                 return Ok((created.version, external_files));
@@ -337,51 +343,56 @@ async fn push_hashed(
     Err(PushError::Unconfirmed)
 }
 
-/// The pool's refusals of a new version, named by the backend's code. Every refusal over a
-/// limit (413) carries a description naming the limit, which is shown as is.
-fn refusal(error: CallError) -> PushError {
-    if let CallError::Api {
-        status,
-        error: body,
-    } = &error
-    {
-        match body.error {
-            ErrorCode::NoStorage => return PushError::NoStorage,
-            ErrorCode::PushInFlight => return PushError::PushInFlight,
-            _ if *status == 413 => {
-                return PushError::Refused(body.description.clone());
-            }
-            _ => {}
+/// The pool's refusals of a new version. A limit's message names the limit, and is shown as is.
+fn refusal(error: BackendCallError) -> PushError {
+    match error.refused() {
+        Some(BackendError::NoStorage(_)) => PushError::NoStorage,
+        Some(BackendError::PushInFlight(_)) => PushError::PushInFlight,
+        Some(BackendError::LimitReached(limit)) => {
+            PushError::Refused(limit.message.clone())
         }
+        _ => error.into(),
     }
-    error.into()
 }
 
-/// Version `number` of the share.
+/// Version `version` of the share.
 async fn version(
-    caller: Caller,
-    backend: &Remote<'_>,
+    backend: &ShareBackend,
     share_id: &str,
-    number: i32,
-) -> Result<InstanceVersion, CallError> {
-    let id = InstanceVersionId {
-        id: share_id.to_owned(),
-        version: number,
-    };
-    call_as::<GetVersion, GetShareVersion>(caller, backend, &id, &(), Empty)
-        .await
+    version: i32,
+) -> Result<InstanceVersion, BackendCallError> {
+    let id = share_id.to_owned();
+    match backend.caller {
+        Caller::Account => backend.backend.call(GetVersion { id, version }).await,
+        Caller::Core => {
+            backend.backend.call(GetShareVersion { id, version }).await
+        }
+    }
+}
+
+/// The latest version of the share.
+async fn latest_version(
+    backend: &ShareBackend,
+    share_id: &str,
+) -> Result<InstanceVersion, BackendCallError> {
+    let id = share_id.to_owned();
+    match backend.caller {
+        Caller::Account => backend.backend.call(GetLatestVersion { id }).await,
+        Caller::Core => {
+            backend.backend.call(GetLatestShareVersion { id }).await
+        }
+    }
 }
 
 /// The versions a push builds on: the latest one, then the version a crashed push left
-/// unconfirmed one past it, if there is one. A share without a version (404) is a new share; a
-/// token that no longer reaches it (401) fails the push.
+/// unconfirmed one past it, if there is one. A share without a version (`NotFound`) is a new
+/// share; a caller that no longer reaches it fails the push.
 async fn previous_versions(
-    caller: Caller,
-    backend: &Remote<'_>,
+    backend: &ShareBackend,
     share_id: &str,
 ) -> Result<Vec<InstanceVersion>, PushError> {
     let unless_missing =
-        |result: Result<InstanceVersion, CallError>| match result {
+        |result: Result<InstanceVersion, BackendCallError>| match result {
             Ok(version) => Ok(Some(version)),
             Err(error)
                 if Unavailable::of(&error) == Some(Unavailable::Deleted) =>
@@ -390,24 +401,12 @@ async fn previous_versions(
             }
             Err(error) => Err(PushError::from(error)),
         };
-    let share = SharedInstanceId {
-        id: share_id.to_owned(),
-    };
-    let latest = call_as::<GetLatestVersion, GetLatestShareVersion>(
-        caller,
-        backend,
-        &share,
-        &(),
-        Empty,
-    )
-    .await;
+    let latest = latest_version(backend, share_id).await;
     let Some(latest) = unless_missing(latest)? else {
         return Ok(Vec::new());
     };
     let pending = if latest.ready {
-        unless_missing(
-            version(caller, backend, share_id, latest.version + 1).await,
-        )?
+        unless_missing(version(backend, share_id, latest.version + 1).await)?
     } else {
         None
     };
@@ -482,8 +481,9 @@ fn file_keys(
         .rev()
         .flat_map(|version| &version.manifest.external_files)
     {
-        if let Some(key) = file.key {
-            keys.entry(file.sha256).or_insert(key);
+        let key = file.key.as_deref().and_then(Hash::parse);
+        if let (Some(key), Some(plain)) = (key, Hash::parse(&file.sha256)) {
+            keys.entry(plain).or_insert(key);
         }
     }
 
@@ -534,13 +534,12 @@ mod tests {
         ExternalFile {
             file_name: file_name.into(),
             file_type: file_type.into(),
-            url: None,
             file_size: 1,
             sha1: "sha1".into(),
-            sha256: Hash([p; 32]),
-            object: Hash([p ^ 0xff; 32]),
+            sha256: Hash([p; 32]).to_string(),
+            object: Hash([p ^ 0xff; 32]).to_string(),
             object_size: 17,
-            key: Some(Hash([key; 32])),
+            key: Some(Hash([key; 32]).to_string()),
         }
     }
 
@@ -556,10 +555,10 @@ mod tests {
                     modpack_id: None,
                     removed_files: Vec::new(),
                     game_version: "1.21.1".into(),
-                    loader: "fabric".into(),
+                    loader: crate::versions::loader("fabric").unwrap(),
                     loader_version: String::new(),
                 },
-                version_hash: Hash([0; 32]),
+                version_hash: Hash([0; 32]).to_string(),
                 external_files: files,
             },
             version,

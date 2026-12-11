@@ -1,6 +1,6 @@
 //! Who can do what: tickets, sessions, the local socket, the activity log, and
 //! backend sync. A Core answers its owner only. The request and response shapes are in
-//! `api::sessions`, `api::activity`, and, for the backend, `contracts::backend::cores`.
+//! `api::sessions`, `api::activity`, and, for the backend, `@amberite/contracts/backend`.
 //!
 //! Every route takes a [`Caller`] and checks it: [`CoreAccess::require`] for one server,
 //! [`require_owner`] for the Core itself, and [`Dangerous`] for the owner's actions that need a

@@ -6,13 +6,12 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use axum::extract::State;
 use contracts::{
-    ApiError, Endpoint, Json,
-    backend::CheckHealth,
+    ApiError, Json,
     core::{CheckDetail, CheckState, Doctor, DoctorCheck, GetDoctor},
     limits::DISK_MARGIN_BYTES,
     server::Req,
 };
-use sharing_client::disk::label;
+use sharing_client::{backend::Backend, disk::label};
 
 use super::{CoreState, internal};
 use crate::{
@@ -171,19 +170,14 @@ async fn backend(
 }
 
 async fn reachable(url: &str) -> Result<(), String> {
-    let http = crate::network::http()
-        .timeout(BACKEND_WAIT)
-        .build()
-        .map_err(|error| error.to_string())?;
-    match http.get(format!("{url}{}", CheckHealth::PATH)).send().await {
-        Ok(response) if response.status().is_success() => Ok(()),
-        Ok(response) => Err(format!("it answered {}", response.status())),
-        Err(error) if error.is_timeout() => Err(format!(
-            "no answer within {} seconds",
-            BACKEND_WAIT.as_secs()
-        )),
-        Err(error) => Err(error.without_url().to_string()),
-    }
+    rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
+    let backend = Backend::new(url, None, crate::daemon::USER_AGENT)
+        .map_err(|error| error.to_string())?
+        .timeout(BACKEND_WAIT);
+    backend
+        .call(backend_rpcs::CheckHealth)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 const FORWARDING_OFF: &str = "port forwarding is switched off on this Core";

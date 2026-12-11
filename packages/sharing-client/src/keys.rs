@@ -13,16 +13,14 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use contracts::{
-    Empty,
-    backend::cores,
-    client::{Remote, call},
-    tickets::PublicKeys,
-};
+use contracts::tickets::PublicKeys;
 use ring::signature::{ED25519, UnparsedPublicKey};
+use rsfx::import;
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::sync::Mutex;
 use tracing::{debug, warn};
+
+import!({ Paths } from "@amberite/contracts/backend");
 
 /// How far apart this machine's clock and the backend's may be.
 pub const LEEWAY_S: i64 = 60;
@@ -144,16 +142,18 @@ impl<P: Persist> Keys<P> {
         let Some(base) = &self.backend_url else {
             return Err("this Core has no backend".into());
         };
-        let remote = Remote {
-            http: &self.http,
-            base,
-            bearer: None,
-            ticket: None,
-            timeout: Some(Duration::from_secs(20)),
-        };
-        let keys = call::<cores::Keys>(&remote, &(), &(), Empty)
+        let url = format!("{}{}", base.trim_end_matches('/'), Paths.keys);
+        let keys = self
+            .http
+            .get(url)
+            .timeout(Duration::from_secs(20))
+            .send()
             .await
-            .map_err(|error| error.to_string())?;
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|error| error.without_url().to_string())?
+            .json::<PublicKeys>()
+            .await
+            .map_err(|error| error.without_url().to_string())?;
         let mut state = self.state.lock().await;
         self.store(&mut state, &keys).await
     }

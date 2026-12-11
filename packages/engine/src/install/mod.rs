@@ -18,7 +18,7 @@ pub use model::{
     InstallJavaStep, InstallJobEventKind, InstallJobKind, InstallJobSnapshot,
     InstallJobStatus, InstallJobSupportDetails, InstallModpackPreview,
     InstallPhaseDetails, InstallPhaseId, InstallPostInstallEdit,
-    InstallProgress, InstallProgressSecondary, InstallRequest, RemovedFile,
+    InstallProgress, InstallProgressSecondary, InstallRequest,
     SharedInstanceExternalFileData, SharedInstanceInstallData,
     SharedInstanceInstallModpack, SharedInstanceRemovedConfig,
 };

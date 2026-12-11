@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 
 use crate::rules::CONFIG_FILE_TYPE;
-use contracts::backend::sharing::ExternalFile;
+use rsfx::import;
+
+import!({ ExternalFile } from "@amberite/contracts/backend");
 
 /// The config files an update from `applied` to `latest` touches.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ConfigUpdate {
     /// Configs of `latest` that are new or changed since `applied`, by path. Every version lists
     /// all configs it shares, so the rest stay as the member has them.
@@ -35,8 +37,8 @@ pub fn config_update(
         write: latest
             .iter()
             .filter(|(path, file)| {
-                applied.get(*path).map(|applied| applied.sha256)
-                    != Some(file.sha256)
+                applied.get(*path).map(|applied| &applied.sha256)
+                    != Some(&file.sha256)
             })
             .map(|(_, file)| file.clone())
             .collect(),
@@ -58,11 +60,10 @@ mod tests {
         ExternalFile {
             file_name: file_name.to_string(),
             file_type: file_type.to_string(),
-            url: None,
             file_size: 1,
             sha1: String::new(),
-            sha256: Hash([sha256; 32]),
-            object: Hash([0; 32]),
+            sha256: Hash([sha256; 32]).to_string(),
+            object: Hash([0; 32]).to_string(),
             object_size: 17,
             key: None,
         }

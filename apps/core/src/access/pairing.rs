@@ -10,20 +10,14 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
-use contracts::{
-    Empty, Endpoint, ErrorCode, Json,
-    backend::cores::{
-        CoreOwner, NewSignInCode, PollSignIn, RequestSignInCode, SignInStatus,
-        WaitForSignIn,
-    },
-    client::{CallError, Remote, call},
-    core::{Action, ActionUser},
-};
+use contracts::core::{Action, ActionUser};
 use futures::{SinkExt, StreamExt};
 use reqwest::{
     StatusCode, Upgraded,
     header::{CONNECTION, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, UPGRADE},
 };
+use rsfx::rpc::{Member, Rpc, Unary};
+use sharing_client::backend::{Backend, BackendCallError};
 use sqlx::SqlitePool;
 use tokio::sync::Notify;
 use tokio_tungstenite::{
@@ -31,6 +25,10 @@ use tokio_tungstenite::{
     tungstenite::{Message, handshake::client::generate_key, protocol::Role},
 };
 use tracing::warn;
+
+rsfx::import!({
+    BackendError, BackendRpcs, CoreOwner, NewSignInCode, Paths, SignInStatus
+} from "@amberite/contracts/backend");
 
 /// Wait between attempts to reach the backend.
 const RETRY: Duration = Duration::from_secs(10);
@@ -200,7 +198,11 @@ async fn open_socket(
 ) -> Option<WebSocketStream<Upgraded>> {
     let response = state
         .http
-        .get(format!("{}{}", state.backend_url, WaitForSignIn::PATH))
+        .get(format!(
+            "{}{}",
+            state.backend_url.trim_end_matches('/'),
+            Paths.wait_for_sign_in
+        ))
         .bearer_auth(key)
         .header(CONNECTION, "upgrade")
         .header(UPGRADE, "websocket")
@@ -316,35 +318,24 @@ async fn request_code(state: &Pairing<'_>) -> Result<Pending, String> {
         address: state.address.into(),
         cert_fingerprint: Some(state.cert_fingerprint.into()),
     };
-    let issued = call::<RequestSignInCode>(
-        &remote(state, None),
-        &(),
-        &(),
-        Json(request),
-    )
-    .await
-    .map_err(|error| match error {
-        CallError::Api { status, error } => match error.error {
-            ErrorCode::AlreadySignedIn => "this Core is still listed under an account. Remove it in the App under Settings, Cores.".into(),
-            ErrorCode::InvalidAddress => format!(
-                "this Core's address {} is not allowed. {}",
-                state.address, error.description
+    let issued = call(state, None, backend_rpcs::RequestSignInCode(request))
+        .await
+        .map_err(|error| match error.refused() {
+            Some(BackendError::AlreadySignedIn(_)) => "this Core is still listed under an account. Remove it in the App under Settings, Cores.".into(),
+            Some(BackendError::InvalidInput(_)) => format!(
+                "this Core's address {} is not allowed. {error}",
+                state.address
             ),
-            ErrorCode::RateLimited => "this Core asked for too many codes in a short time".into(),
-            _ => format!("Amberite answered {status}. {}", error.description),
-        },
-        CallError::Decode { status, .. }
-            if !StatusCode::from_u16(status)
-                .is_ok_and(|status| status.is_success()) =>
-        {
-            format!("Amberite answered {status}.")
-        }
-        CallError::Http(error) => format!(
-            "Amberite could not be reached at {} ({error})",
-            state.backend_url
-        ),
-        error => format!("Amberite gave an unexpected answer ({error})"),
-    })?;
+            Some(BackendError::RateLimited(_)) => "this Core asked for too many codes in a short time".into(),
+            Some(_) => format!("Amberite refused. {error}"),
+            None => match error {
+                BackendCallError::Unreachable(_) => format!(
+                    "Amberite could not be reached at {} ({error})",
+                    state.backend_url
+                ),
+                _ => format!("Amberite gave an unexpected answer ({error})"),
+            },
+        })?;
     let pending = Pending {
         code: issued.code,
         key: issued.key,
@@ -374,38 +365,31 @@ enum Poll {
 }
 
 async fn poll(state: &Pairing<'_>, key: &str) -> Poll {
-    match call::<PollSignIn>(&remote(state, Some(key)), &(), &(), Empty).await {
+    match call(state, Some(key), backend_rpcs::PollSignIn).await {
         Ok(SignInStatus::Approved { account }) => Poll::Approved(account),
-        Ok(SignInStatus::Pending) => Poll::Pending,
-        Err(CallError::Api { error, .. })
-            if error.error == ErrorCode::CodeExpired =>
-        {
-            Poll::Gone
-        }
-        Err(
-            CallError::Api { status, .. } | CallError::Decode { status, .. },
-        ) if !StatusCode::from_u16(status)
-            .is_ok_and(|status| status.is_success()) =>
-        {
-            Poll::Unavailable(format!("Amberite answered {status}"))
-        }
-        Err(CallError::Http(error)) => Poll::Unavailable(format!(
-            "Amberite could not be reached ({error})"
-        )),
-        Err(error) => Poll::Unavailable(format!(
-            "Amberite gave an unexpected answer ({error})"
-        )),
+        Ok(SignInStatus::Pending {}) => Poll::Pending,
+        Err(error) => match error.refused() {
+            Some(BackendError::CodeExpired(_)) => Poll::Gone,
+            Some(_) => Poll::Unavailable(format!("Amberite refused: {error}")),
+            None => Poll::Unavailable(format!(
+                "Amberite could not be reached ({error})"
+            )),
+        },
     }
 }
 
-fn remote<'a>(state: &Pairing<'a>, key: Option<&'a str>) -> Remote<'a> {
-    Remote {
-        http: state.http,
-        base: state.backend_url,
-        bearer: key,
-        ticket: None,
-        timeout: None,
-    }
+/// One call to the backend, with `key` once there is one.
+async fn call<R>(
+    state: &Pairing<'_>,
+    key: Option<&str>,
+    payload: R,
+) -> Result<R::Success, BackendCallError>
+where
+    R: Rpc<Kind = Unary> + Member<BackendRpcs>,
+{
+    Backend::new(state.backend_url, key, crate::daemon::USER_AGENT)?
+        .call(payload)
+        .await
 }
 
 /// `abcdefgh` as `ABCD-EFGH`, how the code is shown and typed.

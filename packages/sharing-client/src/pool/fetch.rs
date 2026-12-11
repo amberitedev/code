@@ -1,12 +1,12 @@
 use std::future::Future;
 
-use contracts::backend::sharing::{
-    InstanceVersionId, ReportVersion, VersionFault,
-};
-use contracts::client::{Remote, call};
-use contracts::{Hash, Json};
+use contracts::Hash;
+use rsfx::import;
 
 use super::{FetchError, PoolFile, PoolObject, StoreClient};
+use crate::backend::Backend;
+
+import!({ BackendRpcs } from "@amberite/contracts/backend");
 
 /// Fetches one file from the first holder that serves it correctly (see
 /// [`StoreClient::fetch_file`]), and reports each holder that served bad bytes to the backend
@@ -14,7 +14,7 @@ use super::{FetchError, PoolFile, PoolObject, StoreClient};
 /// called afresh for each holder; it must fail unless it reads the file's full size.
 pub async fn fetch<T, E, Fut>(
     store: &StoreClient,
-    backend: &Remote<'_>,
+    backend: &Backend,
     file: &PoolFile,
     downloaded: &(dyn Fn(u64) + Sync),
     sink: impl FnMut(tokio::io::DuplexStream) -> Fut,
@@ -37,18 +37,14 @@ where
         .fetch_file(&object, downloaded, &mut faults, sink)
         .await;
     // Best effort: the read goes on either way.
-    let version = InstanceVersionId {
-        id: access.share_id.clone(),
-        version: access.version,
-    };
     for fault in faults {
-        let report = Json(VersionFault {
+        let report = backend_rpcs::ReportVersion {
+            id: access.share_id.clone(),
+            version: access.version,
             core_id: fault.core.clone(),
-            kind: fault.kind,
-        });
-        if let Err(error) =
-            call::<ReportVersion>(backend, &version, &(), report).await
-        {
+            kind: fault.kind.clone(),
+        };
+        if let Err(error) = backend.call(report).await {
             tracing::warn!(
                 share_id = access.share_id,
                 version = access.version,

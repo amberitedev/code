@@ -10,7 +10,6 @@ license = "GPL-3.0-only"
 [dependencies]
 aes-gcm = { workspace = true }
 anyhow = { workspace = true }
-ariadne = { workspace = true }
 async-tungstenite = { workspace = true, features = ["tokio-runtime", "tokio-rustls-webpki-roots"] }
 axum = { version = "0.8.4", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 
@@ -26,7 +25,6 @@ dashmap = { workspace = true }
 data-url = { workspace = true }
 dirs = { workspace = true }
 discord-rich-presence = { workspace = true }
-either = { workspace = true }
 encoding_rs = { workspace = true }
 engine = { workspace = true }
 enumset = { workspace = true }
@@ -54,6 +52,7 @@ quartz_nbt = { workspace = true, features = ["serde"] }
 rand = { workspace = true }
 reqwest = { workspace = true, features = ["json", "multipart", "stream"] }
 rgb = { workspace = true }
+rsfx = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
@@ -89,6 +88,7 @@ workspace = true
 features = ["devtools", "macos-private-api", "unstable"]
 
 [dev-dependencies]
+sharing-client = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tower = { version = "0.5.2", features = ["util"] }
 

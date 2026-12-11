@@ -15,7 +15,6 @@ use axum::{
 };
 use contracts::{
     ApiError, ErrorCode, Json,
-    backend::cores::ForgottenServer,
     core::{Action, ExportModpack},
     server::{Mount, Req},
 };
@@ -407,10 +406,10 @@ pub(super) async fn forget_players(
     let mut conn = state.db.acquire().await.map_err(internal)?;
     crate::access::sync::owe(
         &mut conn,
-        &OwedCall::ForgetPlayers(ForgottenServer {
+        &OwedCall::ForgetPlayers {
             server_id: id.to_owned(),
             share_id: Some(share_id),
-        }),
+        },
     )
     .await
     .map_err(internal)?;

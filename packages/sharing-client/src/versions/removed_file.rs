@@ -1,4 +1,6 @@
-use contracts::backend::sharing::RemovedFile;
+use rsfx::import;
+
+import!({ RemovedFile } from "@amberite/contracts/backend");
 use contracts::rules::{REMOVED_FILE_FOLDERS, REMOVED_FILE_SUFFIXES};
 
 /// A removed file the App and the backend would refuse.
