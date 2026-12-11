@@ -6,12 +6,12 @@ use crate::state::instances::{
     SharedInstanceRole,
 };
 use chrono::Utc;
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
 
 pub(crate) async fn attach_shared_instance(
     instance_id: &str,
     input: SharedInstanceAttachmentInput,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     let metadata =
         instance_rows::get_instance_metadata_by_id(instance_id, pool)
@@ -24,31 +24,34 @@ pub(crate) async fn attach_shared_instance(
     let sync_state =
         shared_sync_state(&content_set_id, &attachment, Some(Utc::now()));
 
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    instance_rows::set_shared_instance_attachment(
-        instance_id,
-        Some(&attachment),
-        &mut tx,
-    )
+    pool.with_transaction(async |tx| {
+        instance_rows::set_shared_instance_attachment(
+            instance_id,
+            Some(&attachment),
+            &mut *tx,
+        )
+        .await?;
+        content_rows::upsert_content_set_remote_ref(
+            &ContentSetRemoteRef {
+                content_set_id: content_set_id.clone(),
+                ref_type: ContentSetRemoteRefType::SharedContentSet,
+                ref_id: attachment.id.clone(),
+            },
+            &mut *tx,
+        )
+        .await?;
+        content_rows::upsert_content_set_sync_state(&sync_state, &mut *tx)
+            .await?;
+        Ok::<_, crate::Error>(())
+    })
     .await?;
-    content_rows::upsert_content_set_remote_ref(
-        &ContentSetRemoteRef {
-            content_set_id: content_set_id.clone(),
-            ref_type: ContentSetRemoteRefType::SharedContentSet,
-            ref_id: attachment.id.clone(),
-        },
-        &mut tx,
-    )
-    .await?;
-    content_rows::upsert_content_set_sync_state(&sync_state, &mut tx).await?;
-    tx.commit().await?;
 
     Ok(())
 }
 
 pub(crate) async fn clear_shared_instance(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     let Some(metadata) =
         instance_rows::get_instance_metadata_by_id(instance_id, pool).await?
@@ -67,21 +70,28 @@ pub(crate) async fn clear_shared_instance(
         _ => None,
     };
 
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    instance_rows::set_shared_instance_attachment(instance_id, None, &mut tx)
+    pool.with_transaction(async |tx| {
+        instance_rows::set_shared_instance_attachment(
+            instance_id,
+            None,
+            &mut *tx,
+        )
         .await?;
-    if let Some(link) = retained_modpack_link.as_ref() {
-        instance_rows::upsert_instance_link(instance_id, link, &mut tx).await?;
-    }
-    content_rows::delete_content_set_remote_ref(
-        &content_set_id,
-        ContentSetRemoteRefType::SharedContentSet,
-        &mut tx,
-    )
+        if let Some(link) = retained_modpack_link.as_ref() {
+            instance_rows::upsert_instance_link(instance_id, link, &mut *tx)
+                .await?;
+        }
+        content_rows::delete_content_set_remote_ref(
+            &content_set_id,
+            ContentSetRemoteRefType::SharedContentSet,
+            &mut *tx,
+        )
+        .await?;
+        content_rows::delete_content_set_sync_state(&content_set_id, &mut *tx)
+            .await?;
+        Ok::<_, crate::Error>(())
+    })
     .await?;
-    content_rows::delete_content_set_sync_state(&content_set_id, &mut tx)
-        .await?;
-    tx.commit().await?;
 
     Ok(())
 }
@@ -89,12 +99,18 @@ pub(crate) async fn clear_shared_instance(
 pub(crate) async fn set_shared_instance_quarantined(
     instance_id: &str,
     quarantined: bool,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    instance_rows::set_instance_quarantined(instance_id, quarantined, &mut tx)
+    pool.with_transaction(async |tx| {
+        instance_rows::set_instance_quarantined(
+            instance_id,
+            quarantined,
+            &mut *tx,
+        )
         .await?;
-    tx.commit().await?;
+        Ok::<_, crate::Error>(())
+    })
+    .await?;
 
     Ok(())
 }
@@ -102,7 +118,7 @@ pub(crate) async fn set_shared_instance_quarantined(
 pub(crate) async fn set_shared_instance_restored_from_remote(
     instance_id: &str,
     restored_from_remote: bool,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     instance_rows::set_shared_instance_restored_from_remote(
         instance_id,
@@ -117,7 +133,7 @@ pub(crate) async fn set_shared_instance_sync_status(
     status: ContentSetSyncStatus,
     applied_version: Option<i32>,
     latest_version: Option<i32>,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     let metadata =
         instance_rows::get_instance_metadata_by_id(instance_id, pool)
@@ -138,29 +154,34 @@ pub(crate) async fn set_shared_instance_sync_status(
         &attachment,
         Some(Utc::now()),
     );
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    content_rows::upsert_content_set_sync_state(&sync_state, &mut tx).await?;
-    tx.commit().await?;
+    pool.with_transaction(async |tx| {
+        content_rows::upsert_content_set_sync_state(&sync_state, &mut *tx)
+            .await?;
+        Ok::<_, crate::Error>(())
+    })
+    .await?;
 
     Ok(())
 }
 
 pub(crate) async fn mark_shared_instance_stale(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     if let Some(sync_state) = stale_sync_state(instance_id, pool).await? {
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        content_rows::upsert_content_set_sync_state(&sync_state, &mut tx)
-            .await?;
-        tx.commit().await?;
+        pool.with_transaction(async |tx| {
+            content_rows::upsert_content_set_sync_state(&sync_state, &mut *tx)
+                .await?;
+            Ok::<_, crate::Error>(())
+        })
+        .await?;
     }
     Ok(())
 }
 
 pub(super) async fn stale_sync_state(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<ContentSetSyncState>> {
     let Some(metadata) =
         instance_rows::get_instance_metadata_by_id(instance_id, pool).await?

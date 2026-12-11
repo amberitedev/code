@@ -19,7 +19,7 @@ use crate::util::fetch::{DownloadMeta, DownloadReason, FetchSemaphore};
 use crate::{Engine, ErrorKind};
 use anyhow::{Context, bail};
 use dashmap::DashMap;
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug)]
@@ -51,7 +51,7 @@ enum ContentFilter<'a> {
 
 pub(crate) async fn list_content_sets(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<ContentSet>> {
     let instance = sqlite::instance_rows::get_instance_by_id(instance_id, pool)
         .await?
@@ -116,7 +116,7 @@ pub(crate) async fn get_instance_install_candidates(
     project_id: &str,
     project_type: ProjectType,
     targets: &[InstanceInstallTarget],
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<InstanceInstallCandidate>> {
     let rows = sqlx::query_as!(
         InstanceInstallCandidateRow,
@@ -645,7 +645,7 @@ pub(crate) async fn get_linked_modpack_info(
 pub(crate) async fn dependencies_to_content_items(
     dependencies: &[Dependency],
     cache_behaviour: Option<CacheBehaviour>,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     fetch_semaphore: &FetchSemaphore,
     sessions: &Sessions,
 ) -> crate::Result<Vec<ContentItem>> {
@@ -741,7 +741,7 @@ pub(crate) async fn dependencies_to_content_items(
 async fn resolve_content_scope_with_instance(
     instance_id: &str,
     content_set_id: Option<&str>,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<ResolvedContentScope> {
     let instance = sqlite::instance_rows::get_instance_by_id(instance_id, pool)
         .await?
@@ -1032,7 +1032,7 @@ fn excluded_before_lookup(
 async fn get_installed_update_channels(
     file_info_by_hash: &HashMap<String, CachedFile>,
     cache_behaviour: Option<CacheBehaviour>,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     fetch_semaphore: &FetchSemaphore,
     sessions: &Sessions,
 ) -> crate::Result<HashMap<String, ReleaseChannel>> {
@@ -1260,7 +1260,7 @@ async fn resolve_metadata(
     project_ids: &HashSet<String>,
     version_ids: &HashSet<String>,
     cache_behaviour: Option<CacheBehaviour>,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     fetch_semaphore: &FetchSemaphore,
     sessions: &Sessions,
 ) -> crate::Result<ResolvedMetadata> {
@@ -1450,7 +1450,7 @@ fn is_imported_modpack_scope(link: &InstanceLink) -> bool {
 
 async fn linked_modpack_ids_for_instance(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<(String, String)>> {
     let link =
         sqlite::instance_rows::get_instance_link(instance_id, pool).await?;
@@ -1600,7 +1600,7 @@ impl ModpackIdentifiers {
 
 async fn get_cached_modpack_identifiers(
     version_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     fetch_semaphore: &FetchSemaphore,
     sessions: &Sessions,
 ) -> crate::Result<Option<ModpackIdentifiers>> {
@@ -1629,7 +1629,7 @@ async fn get_modpack_identifiers(
     version_id: &str,
     content_set: &ContentSet,
     state: &Engine,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     fetch_semaphore: &FetchSemaphore,
     sessions: &Sessions,
 ) -> crate::Result<ModpackIdentifiers> {

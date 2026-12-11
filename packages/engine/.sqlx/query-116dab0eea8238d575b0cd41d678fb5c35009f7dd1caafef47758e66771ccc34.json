@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT value FROM app_metadata WHERE key = ?",
+  "query": "SELECT value FROM engine_metadata WHERE key = ?",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "app_metadata",
+            "table": "engine_metadata",
             "name": "value"
           }
         }
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "7910c1ad01f960e2cc87769d332eb13fe8d6beaa5b78a308397bcb82a51d3b0f"
+  "hash": "116dab0eea8238d575b0cd41d678fb5c35009f7dd1caafef47758e66771ccc34"
 }

@@ -38,8 +38,8 @@ use crate::state::{Instance, JavaVersion};
 use crate::util::content_hash::{copy_and_hash, hash_file_with_progress};
 use anyhow::bail;
 use futures::stream::{self, StreamExt, TryStreamExt};
+use rsfx::sql_sqlite::SqliteClient;
 use serde_json::Value;
-use sqlx::SqlitePool;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -494,7 +494,7 @@ fn rewrite_value(value: &mut Value, mappings: &[(PathBuf, PathBuf)]) {
 }
 
 async fn rewrite_database_paths(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     mappings: &[(PathBuf, PathBuf)],
     checkpoint: &str,
 ) -> crate::Result<()> {
@@ -508,60 +508,64 @@ async fn rewrite_database_paths(
                 .await?,
         );
     }
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    for (_, mut java) in java_versions {
-        java.path = dunce::simplified(&remap(Path::new(&java.path), mappings))
-            .to_string_lossy()
-            .into_owned();
-        java.upsert(&mut *tx).await?;
-    }
-    for instance in instances {
-        let mut value = serde_json::to_value(&instance)?;
-        rewrite_value(&mut value, mappings);
-        let updated: Instance = serde_json::from_value(value)?;
-        let overrides = overrides_by_instance.remove(&instance.id).flatten();
-        instance_rows::update_instance(&updated, &mut tx).await?;
-        if let Some(overrides) = overrides {
-            let mut value = serde_json::to_value(&overrides)?;
+    pool.with_transaction(async |tx| {
+        for (_, mut java) in java_versions {
+            java.path =
+                dunce::simplified(&remap(Path::new(&java.path), mappings))
+                    .to_string_lossy()
+                    .into_owned();
+            java.upsert(&mut *tx).await?;
+        }
+        for instance in instances {
+            let mut value = serde_json::to_value(&instance)?;
             rewrite_value(&mut value, mappings);
-            instance_rows::upsert_instance_launch_overrides(
-                &serde_json::from_value(value)?,
-                &mut tx,
+            let updated: Instance = serde_json::from_value(value)?;
+            let overrides =
+                overrides_by_instance.remove(&instance.id).flatten();
+            instance_rows::update_instance(&updated, &mut *tx).await?;
+            if let Some(overrides) = overrides {
+                let mut value = serde_json::to_value(&overrides)?;
+                rewrite_value(&mut value, mappings);
+                instance_rows::upsert_instance_launch_overrides(
+                    &serde_json::from_value(value)?,
+                    &mut *tx,
+                )
+                .await?;
+            }
+        }
+        let jobs = sqlx::query!(
+            "SELECT id, json(state) AS \"state!: String\" FROM install_jobs"
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        for job in jobs {
+            let mut state: Value = serde_json::from_str(&job.state)?;
+            rewrite_value(&mut state, mappings);
+            let state = serde_json::to_string(&state)?;
+            sqlx::query!(
+                "UPDATE install_jobs SET state = jsonb(?) WHERE id = ?",
+                state,
+                job.id
             )
+            .execute(&mut *tx)
             .await?;
         }
-    }
-    let jobs = sqlx::query!(
-        "SELECT id, json(state) AS \"state!: String\" FROM install_jobs"
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    for job in jobs {
-        let mut state: Value = serde_json::from_str(&job.state)?;
-        rewrite_value(&mut state, mappings);
-        let state = serde_json::to_string(&state)?;
-        sqlx::query!(
-            "UPDATE install_jobs SET state = jsonb(?) WHERE id = ?",
-            state,
-            job.id
+        content_store::set_setting(
+            &mut *tx,
+            "store_directory_move_copied",
+            checkpoint,
         )
-        .execute(&mut *tx)
         .await?;
-    }
-    content_store::set_setting(
-        &mut *tx,
-        "store_directory_move_copied",
-        checkpoint,
-    )
+        Ok::<_, crate::Error>(())
+    })
     .await?;
-    tx.commit().await?;
     Ok(())
 }
 
 pub(crate) async fn move_app_directory(
     from: &Path,
     to: &Path,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     events: &EventSink,
 ) -> crate::Result<()> {
     let original_from = normalize(from);
@@ -714,7 +718,7 @@ pub(crate) async fn move_app_directory(
 pub(crate) async fn finish_app_directory_move(
     from: &Path,
     to: &Path,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     let from = fs::canonicalize(from).await?;
     let to = fs::canonicalize(to).await?;
@@ -748,7 +752,6 @@ pub(crate) async fn finish_app_directory_move(
             remove_migrated_tree(&source).await?;
         }
     }
-    crate::state::db::remove(&from).await?;
     content_store::set_setting(pool, "store_directory_move", "").await?;
     content_store::set_setting(pool, "store_directory_move_copied", "").await?;
     content_store::set_setting(pool, PROTECTED_TARGETS_KEY, "").await?;
@@ -768,7 +771,7 @@ fn ensure_move_space(destination: &Path, required: u64) -> crate::Result<()> {
 
 pub(crate) async fn resume_completed_move(
     destination: &Path,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     if let Some(checkpoint) =
         content_store::setting(pool, "store_directory_move").await?
@@ -784,7 +787,7 @@ pub(crate) async fn resume_completed_move(
 }
 
 pub(crate) async fn cancel_move(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     prev_custom_dir: Option<&Path>,
 ) -> crate::Result<()> {
     if let Some(checkpoint) =

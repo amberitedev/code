@@ -27,8 +27,8 @@ use contracts::Side;
 use minecraft_meta_manifest as d;
 use minecraft_meta_manifest::fabriclike::{LoaderVersion, Manifest};
 use minecraft_meta_manifest::minecraft::RuleAction;
+use rsfx::sql_sqlite::SqliteClient;
 use serde::Deserialize;
-use sqlx::SqlitePool;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -149,7 +149,7 @@ pub fn get_recommended_java_major_version(version_info: &VersionInfo) -> u32 {
 pub async fn get_java_version_from_launch_context(
     context: &InstanceLaunchContext,
     version_info: &VersionInfo,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<JavaVersion>> {
     if let Some(java) = context.launch_overrides.java_path.as_ref() {
         let java =

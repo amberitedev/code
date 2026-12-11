@@ -26,12 +26,12 @@ use crate::util::fetch::{DownloadReason, REQWEST_CLIENT};
 use anyhow::{Context, bail};
 use futures::StreamExt;
 use path_util::SafeRelativeUtf8UnixPathBuf;
+use rsfx::sql_sqlite::SqliteClient;
 use sharing_client::history::restore::{Carried, Origin, replaced};
 use sharing_client::install::{
     ContentChanges, ContentProject, CurrentFile, DesiredFile, content_changes,
 };
 use sharing_client::versions::RemovedFileRules;
-use sqlx::SqlitePool;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,7 +51,7 @@ const SHARED_INSTANCE_PROGRESS_INTERVAL: Duration = Duration::from_millis(500);
 pub(super) async fn attach_pending_shared_instance(
     instance_id: &str,
     data: &SharedInstanceInstallData,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     crate::state::attach_shared_instance(
         instance_id,

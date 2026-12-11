@@ -26,7 +26,7 @@ impl HistoryStore for AppHistory<'_> {
     type Error = crate::Error;
 
     fn db(&self) -> &sqlx::SqlitePool {
-        &self.0.pool
+        self.0.pool.pool()
     }
 
     async fn kept(&self) -> crate::Result<Option<usize>> {
@@ -219,7 +219,7 @@ pub async fn get_shared_history_settings(
 ) -> crate::Result<SharedHistorySettings> {
     Ok(SharedHistorySettings {
         kept: AppHistory(state).kept().await?,
-        entries: history::counts(&state.pool).await?,
+        entries: history::counts(state.pool.pool()).await?,
     })
 }
 
@@ -234,7 +234,7 @@ pub async fn set_shared_history_kept(
     crate::state::content_store::set_setting(&state.pool, KEPT_SETTING, &value)
         .await?;
     let store = AppHistory(state);
-    for share_id in history::counts(&state.pool).await?.into_keys() {
+    for share_id in history::counts(state.pool.pool()).await?.into_keys() {
         history::prune(&store, &share_id, kept).await?;
     }
     get_shared_history_settings(state).await

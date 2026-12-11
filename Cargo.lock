@@ -8557,6 +8557,7 @@ dependencies = [
  "rsfx-build",
  "rsfx-core",
  "rsfx-macros",
+ "rsfx-sql-sqlite",
  "serde",
 ]
 
@@ -8589,6 +8590,9 @@ dependencies = [
  "ryu",
  "serde",
  "serde_json",
+ "sqlx",
+ "sqlx-core",
+ "sqlx-sqlite",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.28.0",
@@ -8605,6 +8609,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "rsfx-sql-sqlite"
+version = "0.1.0"
+dependencies = [
+ "rsfx-core",
+ "sqlx",
 ]
 
 [[package]]

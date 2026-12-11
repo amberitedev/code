@@ -8,9 +8,9 @@ use anyhow::{Context, bail};
 use chrono::{DateTime, Utc};
 use dashmap::DashSet;
 use reqwest::Method;
+use rsfx::sql_sqlite::SqliteClient;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::env;
 use std::fmt::Display;
@@ -937,7 +937,7 @@ macro_rules! impl_cache_methods {
                     pub async fn [<get_ $variant:snake>](
                         id: &str,
                         cache_behaviour: Option<CacheBehaviour>,
-                        pool: &SqlitePool,
+                        pool: &SqliteClient,
                         fetch_semaphore: &FetchSemaphore,
                         sessions: &Sessions,
                     ) -> crate::Result<Option<$type>>
@@ -949,7 +949,7 @@ macro_rules! impl_cache_methods {
                     pub async fn [<get_ $variant:snake _many>](
                         ids: &[&str],
                         cache_behaviour: Option<CacheBehaviour>,
-                        pool: &SqlitePool,
+                        pool: &SqliteClient,
                         fetch_semaphore: &FetchSemaphore,
                         sessions: &Sessions,
                     ) -> crate::Result<Vec<$type>>
@@ -967,7 +967,7 @@ macro_rules! impl_cache_methods {
                     #[tracing::instrument(skip(pool))]
                     pub async fn [<get_cached_ $variant:snake _many>](
                         ids: &[&str],
-                        pool: &SqlitePool,
+                        pool: &SqliteClient,
                     ) -> crate::Result<Vec<$type>>
                     {
                         let entry =
@@ -993,7 +993,7 @@ macro_rules! impl_cache_method_singular {
                     #[tracing::instrument(skip(pool, fetch_semaphore, sessions))]
                     pub async fn [<get_ $variant:snake>] (
                         cache_behaviour: Option<CacheBehaviour>,
-                        pool: &SqlitePool,
+                        pool: &SqliteClient,
                         fetch_semaphore: &FetchSemaphore,
                         sessions: &Sessions,
                     ) -> crate::Result<Option<$type>>
@@ -1047,7 +1047,7 @@ impl CachedEntry {
         type_: CacheValueType,
         key: &str,
         cache_behaviour: Option<CacheBehaviour>,
-        pool: &SqlitePool,
+        pool: &SqliteClient,
         fetch_semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> crate::Result<Option<Self>> {
@@ -1071,7 +1071,7 @@ impl CachedEntry {
         keys: &[&str],
         instances_dir: &Path,
         cache_behaviour: Option<CacheBehaviour>,
-        pool: &SqlitePool,
+        pool: &SqliteClient,
         fetch_semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> crate::Result<Vec<CachedFileHash>> {
@@ -1101,7 +1101,7 @@ impl CachedEntry {
         keys: &[&str],
         instances_dir: Option<&Path>,
         cache_behaviour: Option<CacheBehaviour>,
-        pool: &SqlitePool,
+        pool: &SqliteClient,
         fetch_semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> crate::Result<Vec<Self>> {
@@ -1119,7 +1119,7 @@ impl CachedEntry {
     pub async fn get_cached_many(
         type_: CacheValueType,
         keys: &[&str],
-        pool: &SqlitePool,
+        pool: &SqliteClient,
     ) -> crate::Result<Vec<Self>> {
         Self::get_many_inner(type_, keys, None, pool, None).await
     }
@@ -1129,7 +1129,7 @@ impl CachedEntry {
         type_: CacheValueType,
         keys: &[&str],
         cache_behaviour: Option<CacheBehaviour>,
-        pool: &SqlitePool,
+        pool: &SqliteClient,
         fetch: Option<(Option<&Path>, &FetchSemaphore, &Sessions)>,
     ) -> crate::Result<Vec<Self>> {
         if keys.is_empty() {
@@ -2356,7 +2356,7 @@ impl CachedEntry {
         file_hashes: Vec<String>,
         project_ids: Vec<String>,
         paths: Vec<String>,
-        pool: &SqlitePool,
+        pool: &SqliteClient,
     ) -> crate::Result<()> {
         let data = CachedModpackFiles {
             version_id: version_id.to_string(),
@@ -2380,7 +2380,7 @@ impl CachedEntry {
     /// Get modpack file hashes from cache
     pub async fn get_modpack_files(
         version_id: &str,
-        pool: &SqlitePool,
+        pool: &SqliteClient,
         fetch_semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> crate::Result<Option<CachedModpackFiles>> {
@@ -2408,7 +2408,7 @@ impl CachedEntry {
     pub async fn cache_shared_instance_library(
         user_id: &str,
         instances: Vec<CachedSharedInstanceSummary>,
-        pool: &SqlitePool,
+        pool: &SqliteClient,
     ) -> crate::Result<()> {
         let entry = CachedEntry {
             id: user_id.to_string(),
@@ -2429,7 +2429,7 @@ impl CachedEntry {
 
     pub async fn get_shared_instance_library(
         user_id: &str,
-        pool: &SqlitePool,
+        pool: &SqliteClient,
         fetch_semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> crate::Result<Vec<CachedSharedInstanceSummary>> {
@@ -2459,7 +2459,7 @@ impl CachedEntry {
     pub async fn get_project_versions(
         project_id: &str,
         cache_behaviour: Option<CacheBehaviour>,
-        pool: &SqlitePool,
+        pool: &SqliteClient,
         fetch_semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> crate::Result<Option<Vec<Version>>> {

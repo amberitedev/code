@@ -6,8 +6,8 @@ use crate::state::content_store::{
 };
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
 use anyhow::bail;
+use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
@@ -28,7 +28,7 @@ struct MovedFileBinding {
 }
 
 pub(super) async fn prepare(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     from: &Path,
     to: &Path,
 ) -> crate::Result<Vec<ManagedContentMove>> {
@@ -79,7 +79,7 @@ pub(super) async fn prepare(
 }
 
 pub(super) async fn checkpoint(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     files: Vec<ManagedContentMove>,
     from: &Path,
     to: &Path,
@@ -123,7 +123,7 @@ pub(super) async fn checkpoint(
 /// Records how files are stored on the destination filesystem after the app switches to it.
 /// Until then, the records must describe the original files so cancelling the move leaves
 /// storage accounting and recovery consistent with the directory the app still uses.
-pub(super) async fn commit(pool: &SqlitePool) -> crate::Result<()> {
+pub(super) async fn commit(pool: &SqliteClient) -> crate::Result<()> {
     let Some(checkpoint) = content_store::setting(pool, CHECKPOINT_KEY)
         .await?
         .filter(|value| !value.is_empty())
@@ -131,20 +131,22 @@ pub(super) async fn commit(pool: &SqlitePool) -> crate::Result<()> {
         return Ok(());
     };
     let bindings: Vec<MovedFileBinding> = serde_json::from_str(&checkpoint)?;
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    for binding in bindings {
-        content_store::set_file_storage(
-            &mut tx,
-            &binding.file_id,
-            &binding.sha512,
-            binding.storage_kind,
-        )
-        .await?;
-    }
-    tx.commit().await?;
+    pool.with_transaction(async |tx| {
+        for binding in bindings {
+            content_store::set_file_storage(
+                &mut *tx,
+                &binding.file_id,
+                &binding.sha512,
+                binding.storage_kind,
+            )
+            .await?;
+        }
+        Ok::<_, crate::Error>(())
+    })
+    .await?;
     Ok(())
 }
 
-pub(super) async fn clear_checkpoint(pool: &SqlitePool) -> crate::Result<()> {
+pub(super) async fn clear_checkpoint(pool: &SqliteClient) -> crate::Result<()> {
     content_store::set_setting(pool, CHECKPOINT_KEY, "").await
 }

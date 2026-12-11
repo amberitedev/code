@@ -16,7 +16,7 @@ use notify::{
 use notify_debouncer_full::{
     DebounceEventResult, Debouncer, RecommendedCache, new_debouncer_opt,
 };
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Weak;
@@ -439,7 +439,7 @@ pub(crate) fn watch_instance_events(
 pub(crate) async fn watch_instances_init(
     watcher: &FileWatcher,
     dirs: &DirectoryInfo,
-    pool: &sqlx::SqlitePool,
+    pool: &rsfx::sql_sqlite::SqliteClient,
 ) {
     let Ok(instances) = instance_rows::list_instances(pool).await else {
         return;
@@ -565,7 +565,7 @@ pub(crate) async fn unwatch_instance_folder(
     watching.unwatch(&full_instance_path);
 }
 
-fn crash_task(instance_id: String, pool: SqlitePool, events: EventSink) {
+fn crash_task(instance_id: String, pool: SqliteClient, events: EventSink) {
     tokio::task::spawn(async move {
         let res = async {
             let Some(instance) =

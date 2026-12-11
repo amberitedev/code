@@ -1,4 +1,4 @@
-//! SQLite snapshots: engine.db's copies and the support bundle use them, and so do the App's
+//! SQLite snapshots: the support bundle uses them, and so do the App's
 //! database backups.
 
 use crate::ErrorKind;

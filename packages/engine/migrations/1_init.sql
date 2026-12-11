@@ -219,7 +219,7 @@ CREATE TABLE attached_world_data (
 	FOREIGN KEY (instance_id) REFERENCES instances(id) ON DELETE CASCADE
 );
 
-CREATE TABLE app_metadata (
+CREATE TABLE engine_metadata (
 	key TEXT NOT NULL,
 	value TEXT NOT NULL,
 	updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
@@ -398,5 +398,5 @@ CREATE INDEX store_operations_instance ON store_operations(instance_id);
 
 CREATE INDEX cache_expires ON cache (expires);
 
-INSERT INTO app_metadata (key, value, updated_at)
+INSERT INTO engine_metadata (key, value, updated_at)
 VALUES ('store_cache_limit_bytes', '5368709120', unixepoch());

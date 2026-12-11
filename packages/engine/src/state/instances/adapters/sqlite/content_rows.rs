@@ -11,7 +11,9 @@ use crate::state::instances::{
 use crate::state::{ModLoader, ProjectType, ReleaseChannel};
 use anyhow::bail;
 use chrono::{DateTime, TimeZone, Utc};
-use sqlx::{Executor, Sqlite, SqliteConnection, SqlitePool, Transaction};
+use rsfx::sql::Transaction;
+use rsfx::sql_sqlite::SqliteClient;
+use sqlx::{Executor, Sqlite};
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -266,7 +268,7 @@ where
 
 pub(crate) async fn insert_content_set(
     content_set: &ContentSet,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     let id = content_set.id.as_str();
     let instance_id = content_set.instance_id.as_str();
@@ -310,7 +312,7 @@ pub(crate) async fn insert_content_set(
         created,
         modified,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(())
@@ -318,7 +320,7 @@ pub(crate) async fn insert_content_set(
 
 pub(crate) async fn update_content_set(
     content_set: &ContentSet,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     let id = content_set.id.as_str();
     let name = content_set.name.as_str();
@@ -355,7 +357,7 @@ pub(crate) async fn update_content_set(
         modified,
         id,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(())
@@ -386,7 +388,7 @@ where
 
 pub(crate) async fn upsert_content_set_remote_ref(
     remote_ref: &ContentSetRemoteRef,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     let content_set_id = remote_ref.content_set_id.as_str();
     let ref_type = remote_ref.ref_type.as_str();
@@ -407,7 +409,7 @@ pub(crate) async fn upsert_content_set_remote_ref(
         ref_type,
         ref_id,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(())
@@ -416,7 +418,7 @@ pub(crate) async fn upsert_content_set_remote_ref(
 pub(crate) async fn delete_content_set_remote_ref(
     content_set_id: &str,
     ref_type: ContentSetRemoteRefType,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     let ref_type = ref_type.as_str();
 
@@ -428,7 +430,7 @@ pub(crate) async fn delete_content_set_remote_ref(
         content_set_id,
         ref_type,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(())
@@ -458,7 +460,7 @@ where
 
 pub(crate) async fn upsert_content_set_sync_state(
     sync_state: &ContentSetSyncState,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     let content_set_id = sync_state.content_set_id.as_str();
     let provider = sync_state.provider.as_str();
@@ -498,7 +500,7 @@ pub(crate) async fn upsert_content_set_sync_state(
         status,
         applied_backtrack_version,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(())
@@ -506,7 +508,7 @@ pub(crate) async fn upsert_content_set_sync_state(
 
 pub(crate) async fn delete_content_set_sync_state(
     content_set_id: &str,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     sqlx::query!(
         "
@@ -515,7 +517,7 @@ pub(crate) async fn delete_content_set_sync_state(
 		",
         content_set_id,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(())
@@ -546,7 +548,7 @@ where
 
 pub async fn get_locked_instance_file_ids(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<HashSet<String>> {
     let file_ids = sqlx::query_scalar::<_, String>(
         "
@@ -566,7 +568,7 @@ pub async fn get_locked_instance_file_ids(
 pub(crate) async fn is_instance_file_locked(
     instance_id: &str,
     relative_path: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<bool> {
     let locked = sqlx::query_scalar::<_, i64>(
         "
@@ -590,7 +592,7 @@ pub(crate) async fn set_instance_file_locked(
     instance_id: &str,
     relative_path: &str,
     locked: bool,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     let file =
         get_instance_file_by_relative_path(instance_id, relative_path, pool)
@@ -628,7 +630,7 @@ pub(crate) async fn set_instance_file_locked(
 pub(crate) async fn set_instance_file_missing(
     file_id: &str,
     missing: bool,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<Option<InstanceFile>> {
     let missing = i64::from(missing);
     let modified_at = Utc::now().timestamp();
@@ -656,7 +658,7 @@ pub(crate) async fn set_instance_file_missing(
         modified_at,
         file_id,
     )
-    .fetch_optional(&mut **tx)
+    .fetch_optional(&mut *tx)
     .await?;
 
     row.map(TryInto::try_into).transpose()
@@ -664,7 +666,7 @@ pub(crate) async fn set_instance_file_missing(
 
 pub(crate) async fn upsert_instance_file(
     file: &InstanceFile,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<InstanceFile> {
     let id = file.id.as_str();
     let instance_id = file.instance_id.as_str();
@@ -723,7 +725,7 @@ pub(crate) async fn upsert_instance_file(
         added_at,
         modified_at,
     )
-    .fetch_one(&mut **tx)
+    .fetch_one(&mut *tx)
     .await?;
 
     row.try_into()
@@ -731,7 +733,7 @@ pub(crate) async fn upsert_instance_file(
 
 async fn insert_content_entry(
     entry: &ContentEntry,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     let id = entry.id.as_str();
     let instance_id = entry.instance_id.as_str();
@@ -786,7 +788,7 @@ async fn insert_content_entry(
     .bind(server_override)
     .bind(added_at)
     .bind(modified_at)
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(())
@@ -796,36 +798,38 @@ pub(crate) async fn restore_instance_content_snapshot(
     instance_id: &str,
     files: &[InstanceFile],
     entries: &[ContentEntry],
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query(
-        "
+    pool.with_transaction(async |tx| {
+        sqlx::query(
+            "
 		DELETE FROM instance_content_entries
 		WHERE instance_id = ?
 		",
-    )
-    .bind(instance_id)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "
+        )
+        .bind(instance_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "
 		DELETE FROM instance_files
 		WHERE instance_id = ?
 		",
-    )
-    .bind(instance_id)
-    .execute(&mut *tx)
+        )
+        .bind(instance_id)
+        .execute(&mut *tx)
+        .await?;
+
+        for file in files {
+            upsert_instance_file(file, &mut *tx).await?;
+        }
+        for entry in entries {
+            insert_content_entry(entry, &mut *tx).await?;
+        }
+
+        Ok::<_, crate::Error>(())
+    })
     .await?;
-
-    for file in files {
-        upsert_instance_file(file, &mut tx).await?;
-    }
-    for entry in entries {
-        insert_content_entry(entry, &mut tx).await?;
-    }
-
-    tx.commit().await?;
     Ok(())
 }
 
@@ -890,7 +894,7 @@ pub(crate) struct UpsertInstanceFile<'a> {
 pub async fn get_instance_file_by_relative_path(
     instance_id: &str,
     relative_path: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<InstanceFile>> {
     let row = sqlx::query_as!(
         InstanceFileRow,
@@ -910,7 +914,7 @@ pub async fn get_instance_file_by_relative_path(
 
 pub(crate) async fn upsert_instance_file_from_parts(
     input: UpsertInstanceFile<'_>,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<InstanceFile> {
     let now = Utc::now();
     let file = InstanceFile {
@@ -935,7 +939,7 @@ pub(crate) async fn rename_instance_file(
     new_relative_path: &str,
     new_file_name: &str,
     enabled: bool,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<Option<InstanceFile>> {
     let enabled = i64::from(enabled);
     let modified_at = Utc::now().timestamp();
@@ -949,7 +953,7 @@ pub(crate) async fn rename_instance_file(
         instance_id,
         old_relative_path,
     )
-    .fetch_optional(&mut **tx)
+    .fetch_optional(&mut *tx)
     .await?;
     let target_id = sqlx::query_scalar!(
         "
@@ -960,7 +964,7 @@ pub(crate) async fn rename_instance_file(
         instance_id,
         new_relative_path,
     )
-    .fetch_optional(&mut **tx)
+    .fetch_optional(&mut *tx)
     .await?;
 
     if let (Some(source_id), Some(target_id)) =
@@ -972,7 +976,7 @@ pub(crate) async fn rename_instance_file(
 			source_id,
 			target_id,
 		)
-		.execute(&mut **tx)
+		.execute(&mut *tx)
 		.await?;
 
         sqlx::query!(
@@ -996,7 +1000,7 @@ pub(crate) async fn rename_instance_file(
             target_id,
             source_id,
         )
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
 
         sqlx::query!(
@@ -1010,7 +1014,7 @@ pub(crate) async fn rename_instance_file(
             instance_id,
             target_id,
         )
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
 
         sqlx::query!(
@@ -1020,7 +1024,7 @@ pub(crate) async fn rename_instance_file(
 				",
             target_id,
         )
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
     }
 
@@ -1042,7 +1046,7 @@ pub(crate) async fn rename_instance_file(
         instance_id,
         old_relative_path,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     let row = sqlx::query_as!(
@@ -1055,7 +1059,7 @@ pub(crate) async fn rename_instance_file(
         instance_id,
         new_relative_path,
     )
-    .fetch_optional(&mut **tx)
+    .fetch_optional(&mut *tx)
     .await?;
 
     row.map(TryInto::try_into).transpose()
@@ -1064,7 +1068,7 @@ pub(crate) async fn rename_instance_file(
 pub(crate) async fn remove_instance_file_by_relative_path(
     instance_id: &str,
     relative_path: &str,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     sqlx::query!(
         "
@@ -1074,7 +1078,7 @@ pub(crate) async fn remove_instance_file_by_relative_path(
         instance_id,
         relative_path,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(())
@@ -1095,7 +1099,7 @@ pub(crate) struct UpsertContentEntry<'a> {
 
 pub(crate) async fn get_content_entry_by_id(
     id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<ContentEntry>> {
     let row = sqlx::query_as!(
         ContentEntryRow,
@@ -1118,7 +1122,7 @@ pub(crate) async fn get_content_entry_by_id(
 pub(crate) async fn get_content_entry_by_file(
     content_set_id: &str,
     file_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<ContentEntry>> {
     let row = sqlx::query_as!(
         ContentEntryRow,
@@ -1143,7 +1147,7 @@ pub(crate) async fn get_content_entry_by_file(
 
 pub(crate) async fn upsert_content_entry_from_parts(
     input: UpsertContentEntry<'_>,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<ContentEntry> {
     let id = format!("content-entry:{}", Uuid::new_v4());
     let project_type = input.project_type.get_name();
@@ -1215,7 +1219,7 @@ pub(crate) async fn upsert_content_entry_from_parts(
             now,
             now,
         )
-        .fetch_one(&mut **tx)
+        .fetch_one(&mut *tx)
         .await?
     } else if let (Some(project_id), Some(version_id)) =
         (input.project_id, input.version_id)
@@ -1281,7 +1285,7 @@ pub(crate) async fn upsert_content_entry_from_parts(
             now,
             now,
         )
-        .fetch_one(&mut **tx)
+        .fetch_one(&mut *tx)
         .await?
     } else {
         sqlx::query_as!(
@@ -1333,7 +1337,7 @@ pub(crate) async fn upsert_content_entry_from_parts(
             now,
             now,
         )
-        .fetch_one(&mut **tx)
+        .fetch_one(&mut *tx)
         .await?
     };
 
@@ -1344,7 +1348,7 @@ pub(crate) async fn set_content_entry_enabled_for_file(
     content_set_id: &str,
     file_id: &str,
     enabled: bool,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<bool> {
     let enabled = i64::from(enabled);
     let modified_at = Utc::now().timestamp();
@@ -1360,7 +1364,7 @@ pub(crate) async fn set_content_entry_enabled_for_file(
         content_set_id,
         file_id,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(result.rows_affected() > 0)
@@ -1369,7 +1373,7 @@ pub(crate) async fn set_content_entry_enabled_for_file(
 pub(crate) async fn remove_content_entries_for_file(
     content_set_id: &str,
     file_id: &str,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     sqlx::query!(
         "
@@ -1379,7 +1383,7 @@ pub(crate) async fn remove_content_entries_for_file(
         content_set_id,
         file_id,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(())
@@ -1389,7 +1393,7 @@ pub(crate) async fn upsert_content_update_check(
     content_entry_id: &str,
     update_channel: ReleaseChannel,
     update_version_id: Option<&str>,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     let update_channel = update_channel.key();
     let checked_at = Utc::now().timestamp();
@@ -1553,7 +1557,7 @@ fn server_signed(value: u64) -> i64 {
 /// Every file the engine tracks on the server, with its sides, by path. The pack's client-only
 /// files are not among them.
 pub(crate) async fn tracked_files(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     instance_id: &str,
 ) -> crate::Result<Vec<(TrackedFile, EntrySides)>> {
     let rows: Vec<TrackedRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -1566,7 +1570,7 @@ pub(crate) async fn tracked_files(
 }
 
 pub(crate) async fn tracked_file(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     instance_id: &str,
     relative_path: &str,
 ) -> crate::Result<Option<(TrackedFile, EntrySides)>> {
@@ -1581,7 +1585,7 @@ pub(crate) async fn tracked_file(
 }
 
 async fn remove_file_rows(
-    tx: &mut SqliteConnection,
+    tx: &mut Transaction<Sqlite>,
     instance_id: &str,
     relative_path: &str,
     missing: bool,
@@ -1610,14 +1614,14 @@ async fn remove_file_rows(
 /// sides, which stay with the path. A client-only row of the pack at the path gives way to it. A
 /// new hash drops the file's content store binding, which names the old content.
 pub(crate) async fn upsert_tracked_file(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     instance_id: &str,
     content_set_id: &str,
     file: &TrackedFile,
 ) -> crate::Result<()> {
     let now = Utc::now().timestamp();
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    remove_file_rows(&mut tx, instance_id, &file.relative_path, true).await?;
+    pool.with_transaction(async |tx| {
+    remove_file_rows(&mut *tx, instance_id, &file.relative_path, true).await?;
     let previous: Option<(String, String)> = sqlx::query_as(
         "SELECT id, sha1 FROM instance_files WHERE instance_id = ? AND relative_path = ? \
          AND missing = 0",
@@ -1629,7 +1633,7 @@ pub(crate) async fn upsert_tracked_file(
     if let Some((id, sha1)) = previous
         && sha1 != file.sha1
     {
-        crate::state::content_store::remove_file_storage(&mut tx, &id).await?;
+        crate::state::content_store::remove_file_storage(&mut *tx, &id).await?;
     }
     let file_id: String = sqlx::query_scalar(
         "INSERT INTO instance_files (id, instance_id, relative_path, file_name, enabled, sha1, \
@@ -1677,30 +1681,33 @@ pub(crate) async fn upsert_tracked_file(
     .bind(now)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
+        Ok::<_, crate::Error>(())
+    }).await?;
     Ok(())
 }
 
 /// Forget a tracked file, its sides with it.
 pub(crate) async fn remove_tracked_file(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     instance_id: &str,
     relative_path: &str,
 ) -> crate::Result<()> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    remove_file_rows(&mut tx, instance_id, relative_path, false).await?;
-    tx.commit().await?;
+    pool.with_transaction(async |tx| {
+        remove_file_rows(&mut *tx, instance_id, relative_path, false).await?;
+        Ok::<_, crate::Error>(())
+    })
+    .await?;
     Ok(())
 }
 
 /// Record a tracked file's sides. `false` when the engine does not track the file.
 pub(crate) async fn set_entry_sides(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     instance_id: &str,
     relative_path: &str,
     sides: &EntrySides,
 ) -> crate::Result<bool> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    pool.with_transaction(async |tx| {
     let file_id: Option<String> = sqlx::query_scalar(
         "SELECT id FROM instance_files WHERE instance_id = ? AND relative_path = ? AND missing = 0",
     )
@@ -1735,19 +1742,19 @@ pub(crate) async fn set_entry_sides(
         .bind(&file_id)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    Ok(true)
+        Ok::<_, crate::Error>(true)
+    }).await
 }
 
 /// Record the client-only files of the pack the server follows, in place of those recorded
 /// before. A path the engine already tracks keeps its row.
 pub(crate) async fn set_skipped_files(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     instance_id: &str,
     content_set_id: &str,
     skipped: &[SkippedFile],
 ) -> crate::Result<()> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    pool.with_transaction(async |tx| {
     sqlx::query(
         "DELETE FROM instance_content_entries WHERE file_id IN (SELECT id FROM instance_files \
          WHERE instance_id = ? AND missing = 1)",
@@ -1762,15 +1769,16 @@ pub(crate) async fn set_skipped_files(
     .execute(&mut *tx)
     .await?;
     for file in skipped {
-        insert_skipped_file(&mut tx, instance_id, content_set_id, file).await?;
+        insert_skipped_file(&mut *tx, instance_id, content_set_id, file).await?;
     }
-    tx.commit().await?;
+        Ok::<_, crate::Error>(())
+    }).await?;
     Ok(())
 }
 
 /// Record one client-only file of the pack, unless the engine tracks its path.
 async fn insert_skipped_file(
-    tx: &mut SqliteConnection,
+    tx: &mut Transaction<Sqlite>,
     instance_id: &str,
     content_set_id: &str,
     file: &SkippedFile,
@@ -1818,21 +1826,25 @@ async fn insert_skipped_file(
 /// Forget the tracked file at `file`'s path and record it as a client-only file of the pack
 /// again: someone turned the server side of an [`EntrySides::server_override`] file off.
 pub(crate) async fn return_to_client_only(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     instance_id: &str,
     content_set_id: &str,
     file: &SkippedFile,
 ) -> crate::Result<()> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    remove_file_rows(&mut tx, instance_id, &file.relative_path, false).await?;
-    insert_skipped_file(&mut tx, instance_id, content_set_id, file).await?;
-    tx.commit().await?;
+    pool.with_transaction(async |tx| {
+        remove_file_rows(&mut *tx, instance_id, &file.relative_path, false)
+            .await?;
+        insert_skipped_file(&mut *tx, instance_id, content_set_id, file)
+            .await?;
+        Ok::<_, crate::Error>(())
+    })
+    .await?;
     Ok(())
 }
 
 /// The pack's client-only files someone turned on for the server.
 pub(crate) async fn server_overrides(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     instance_id: &str,
 ) -> crate::Result<ServerOn> {
     let rows: Vec<(String, Option<String>)> = sqlx::query_as(
@@ -1855,7 +1867,7 @@ pub(crate) async fn server_overrides(
 /// Mark the pack files at `paths` as turned on for the server by hand
 /// ([`EntrySides::server_override`]): a pack update placed them only because they were.
 pub(crate) async fn set_server_overrides(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     instance_id: &str,
     paths: &HashSet<String>,
 ) -> crate::Result<()> {
@@ -1875,7 +1887,7 @@ pub(crate) async fn set_server_overrides(
 
 /// The client-only files of the pack the server follows, by path.
 pub(crate) async fn skipped_files(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     instance_id: &str,
 ) -> crate::Result<Vec<SkippedFile>> {
     let rows: Vec<(String, String, i64, Option<String>, Option<String>)> =

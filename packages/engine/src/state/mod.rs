@@ -11,7 +11,7 @@ use tokio::sync::Semaphore;
 
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::watcher::FileWatcher;
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
 
 // Submodules
 mod dirs;
@@ -53,6 +53,8 @@ pub mod db_backup;
 pub mod attached_world_data;
 
 pub struct EngineConfig {
+    /// The host's database, with the engine's migrations run ([`db::migrate`]).
+    pub db: SqliteClient,
     pub data_dir: PathBuf,
     pub instances_dir: PathBuf,
     pub logs_dir: Option<PathBuf>,
@@ -345,7 +347,7 @@ pub struct Engine {
     /// Process manager
     pub process_manager: ProcessManager,
 
-    pub(crate) pool: SqlitePool,
+    pub(crate) pool: SqliteClient,
 
     pub(crate) file_watcher: FileWatcher,
 
@@ -375,8 +377,8 @@ impl Engine {
         Ok(state)
     }
 
-    /// engine.db.
-    pub fn pool(&self) -> &SqlitePool {
+    /// The host's database, which holds the engine's tables.
+    pub fn pool(&self) -> &SqliteClient {
         &self.pool
     }
 
@@ -408,6 +410,7 @@ impl Engine {
         tokio::sync::mpsc::Receiver<notify_debouncer_full::DebounceEventResult>,
     )> {
         let EngineConfig {
+            db: pool,
             data_dir,
             instances_dir,
             logs_dir,
@@ -429,11 +432,9 @@ impl Engine {
         )
         .await?;
 
-        tracing::info!("Connecting to the engine database");
         let store_lock =
             content_store::ContentStore::lock_process(&directories.config_dir)
                 .await?;
-        let pool = db::open(&directories.config_dir).await?;
 
         let fetch_semaphore =
             FetchSemaphore(Arc::new(Semaphore::new(max_concurrent_downloads)));
@@ -593,64 +594,71 @@ pub(crate) mod tests {
     pub(crate) async fn add_instance(state: &Engine, id: &str, path: &str) {
         let now = chrono::Utc::now();
         let content_set_id = format!("content-set:{id}");
-        let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
-        instance_rows::insert_instance(
-            &Instance {
-                id: id.to_string(),
-                path: path.to_string(),
-                applied_content_set_id: Some(content_set_id.clone()),
-                install_stage: InstanceInstallStage::Installed,
-                launcher_feature_version: LauncherFeatureVersion::MOST_RECENT,
-                update_channel: ReleaseChannel::Release,
-                name: id.to_string(),
-                icon_path: None,
-                created: now,
-                modified: now,
-                last_played: None,
-                submitted_time_played: 0,
-                recent_time_played: 0,
-            },
-            &mut tx,
-        )
-        .await
-        .unwrap();
-        content_rows::insert_content_set(
-            &ContentSet {
-                id: content_set_id,
-                instance_id: id.to_string(),
-                name: "Default".to_string(),
-                source_kind: ContentSourceKind::Local,
-                status: ContentSetStatus::Available,
-                game_version: "1.21.1".to_string(),
-                protocol_version: None,
-                loader: ModLoader::Fabric,
-                loader_version: None,
-                created: now,
-                modified: now,
-            },
-            &mut tx,
-        )
-        .await
-        .unwrap();
-        instance_rows::upsert_instance_link(
-            id,
-            &InstanceLink::Unmanaged,
-            &mut tx,
-        )
-        .await
-        .unwrap();
-        instance_rows::upsert_instance_launch_overrides(
-            &InstanceLaunchOverrides::empty(id.to_string()),
-            &mut tx,
-        )
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
+        state
+            .pool
+            .with_transaction(async |tx| {
+                instance_rows::insert_instance(
+                    &Instance {
+                        id: id.to_string(),
+                        path: path.to_string(),
+                        applied_content_set_id: Some(content_set_id.clone()),
+                        install_stage: InstanceInstallStage::Installed,
+                        launcher_feature_version:
+                            LauncherFeatureVersion::MOST_RECENT,
+                        update_channel: ReleaseChannel::Release,
+                        name: id.to_string(),
+                        icon_path: None,
+                        created: now,
+                        modified: now,
+                        last_played: None,
+                        submitted_time_played: 0,
+                        recent_time_played: 0,
+                    },
+                    &mut *tx,
+                )
+                .await
+                .unwrap();
+                content_rows::insert_content_set(
+                    &ContentSet {
+                        id: content_set_id,
+                        instance_id: id.to_string(),
+                        name: "Default".to_string(),
+                        source_kind: ContentSourceKind::Local,
+                        status: ContentSetStatus::Available,
+                        game_version: "1.21.1".to_string(),
+                        protocol_version: None,
+                        loader: ModLoader::Fabric,
+                        loader_version: None,
+                        created: now,
+                        modified: now,
+                    },
+                    &mut *tx,
+                )
+                .await
+                .unwrap();
+                instance_rows::upsert_instance_link(
+                    id,
+                    &InstanceLink::Unmanaged,
+                    &mut *tx,
+                )
+                .await
+                .unwrap();
+                instance_rows::upsert_instance_launch_overrides(
+                    &InstanceLaunchOverrides::empty(id.to_string()),
+                    &mut *tx,
+                )
+                .await
+                .unwrap();
+                Ok::<_, crate::Error>(())
+            })
+            .await
+            .unwrap();
     }
 
     /// An App engine keeping everything in `dir`.
-    pub(crate) fn config(dir: PathBuf) -> EngineConfig {
+    pub(crate) async fn config(dir: PathBuf) -> EngineConfig {
         EngineConfig {
+            db: db::open_in(&dir).await,
             instances_dir: dir.join(INSTANCES_FOLDER_NAME),
             data_dir: dir,
             logs_dir: None,
@@ -666,7 +674,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) async fn engine(dir: PathBuf) -> Arc<Engine> {
-        Engine::new(config(dir)).await.unwrap()
+        Engine::new(config(dir).await).await.unwrap()
     }
 
     /// Make `link` a link to the folder `target`: a symlink on Unix, a junction on Windows, which

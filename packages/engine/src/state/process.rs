@@ -13,9 +13,9 @@ use modrinth_sandbox::{
 };
 use quick_xml::Reader;
 use quick_xml::events::Event;
+use rsfx::sql_sqlite::SqliteClient;
 use serde::Deserialize;
 use serde::Serialize;
-use sqlx::SqlitePool;
 use std::collections::VecDeque;
 use std::fmt::Debug;
 use std::fs::File;
@@ -72,7 +72,7 @@ fn push_log_line(log_buffers: &LogBuffers, instance_id: &str, line: String) {
 }
 
 async fn clear_persisted_process(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     process: Option<(i64, i64)>,
 ) {
     let Some((pid, start_time)) = process else {
@@ -1051,7 +1051,7 @@ impl Process {
             last_updated_playtime: &mut Instant,
             instance_id: &str,
             force_update: bool,
-            pool: &SqlitePool,
+            pool: &SqliteClient,
         ) {
             let elapsed = last_updated_playtime.elapsed().as_secs();
             if elapsed == 0 || (!force_update && elapsed < 60) {

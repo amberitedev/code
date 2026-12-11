@@ -1,8 +1,10 @@
 use crate::state::content_store::{FileStorageKind, InstanceFileStorage};
-use sqlx::{Sqlite, SqlitePool, Transaction};
+use rsfx::sql::Transaction;
+use rsfx::sql_sqlite::SqliteClient;
+use sqlx::Sqlite;
 
 pub(crate) async fn instance_storage(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     instance_id: &str,
 ) -> crate::Result<Vec<InstanceFileStorage>> {
     Ok(sqlx::query_as!(
@@ -13,7 +15,7 @@ pub(crate) async fn instance_storage(
 }
 
 pub(crate) async fn file_storage(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     file_id: &str,
 ) -> crate::Result<Option<InstanceFileStorage>> {
     Ok(sqlx::query_as!(
@@ -24,25 +26,25 @@ pub(crate) async fn file_storage(
 }
 
 pub(crate) async fn set_file_storage(
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
     file_id: &str,
     sha512: &str,
     storage_kind: FileStorageKind,
 ) -> crate::Result<()> {
     sqlx::query!("INSERT INTO store_instance_files (file_id, blob_sha512, materialization_kind) VALUES (?, ?, ?) ON CONFLICT(file_id) DO UPDATE SET blob_sha512 = excluded.blob_sha512, materialization_kind = excluded.materialization_kind", file_id, sha512, storage_kind as _)
-		.execute(&mut **tx).await?;
+		.execute(&mut *tx).await?;
     Ok(())
 }
 
 pub(crate) async fn remove_file_storage(
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
     file_id: &str,
 ) -> crate::Result<()> {
     sqlx::query!(
         "DELETE FROM store_instance_files WHERE file_id = ?",
         file_id
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
     Ok(())
 }
@@ -54,7 +56,7 @@ pub(in crate::state::content_store) struct InstalledStorage {
 }
 
 pub(in crate::state::content_store) async fn installed_storage(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<InstalledStorage>> {
     let rows = sqlx::query!(r#"SELECT binding.blob_sha512, binding.materialization_kind AS "materialization_kind: FileStorageKind", file.size FROM store_instance_files binding INNER JOIN instance_files file ON file.id = binding.file_id WHERE file.missing = 0"#).fetch_all(pool).await?;
     Ok(rows

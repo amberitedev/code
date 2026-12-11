@@ -425,7 +425,11 @@ pub fn error_code(error: &Error) -> &'static str {
         || error.is::<serde_json::Error>()
     {
         "parse_error"
-    } else if error.is::<sqlx::Error>() || error.is::<MigrateError>() {
+    } else if error.is::<sqlx::Error>()
+        || error.is::<MigrateError>()
+        || error.is::<rsfx::sql::SqlError>()
+        || error.is::<rsfx::sql_sqlite::sqlite_migrator::MigratorError>()
+    {
         "database_error"
     } else {
         "internal_error"

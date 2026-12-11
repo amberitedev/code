@@ -6,7 +6,7 @@ use crate::ErrorKind;
 use crate::state::Installs;
 use anyhow::{Context, bail};
 use chrono::{DateTime, TimeZone, Utc};
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, MutexGuard, Weak};
@@ -216,7 +216,7 @@ pub(super) fn update_live_progress(
 /// Reads back a job that was just written.
 async fn get_written(
     id: Uuid,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     installs: &Installs,
 ) -> crate::Result<InstallJobRecord> {
     let record = get_required(id, pool).await?;
@@ -229,7 +229,7 @@ pub async fn insert(
     request: &InstallRequest,
     state: &InstallJobState,
     status: InstallJobStatus,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<InstallJobRecord> {
     let now = Utc::now();
     let kind = request.kind();
@@ -242,35 +242,37 @@ pub async fn insert(
     let created = now.timestamp();
     let modified = created;
 
-    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query!(
-        "
+    pool.with_transaction(async |transaction| {
+        sqlx::query!(
+            "
 		INSERT INTO install_jobs (
 			id, instance_id, kind, status, state, created, modified, finished, dismissed
 		)
 		VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0)
 		",
-        id_value,
-        instance_id,
-        kind_value,
-        status_value,
-        json,
-        created,
-        modified,
-    )
-    .execute(&mut *transaction)
-    .await?;
-    sqlx::query!(
-        "
+            id_value,
+            instance_id,
+            kind_value,
+            status_value,
+            json,
+            created,
+            modified,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query!(
+            "
 		INSERT INTO install_job_requests (job_id, request)
 		VALUES (?, ?)
 		",
-        id_value,
-        request_json,
-    )
-    .execute(&mut *transaction)
+            id_value,
+            request_json,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        Ok::<_, crate::Error>(())
+    })
     .await?;
-    transaction.commit().await?;
 
     get(id, pool)
         .await?
@@ -281,7 +283,7 @@ pub async fn insert(
 /// no longer have one, since they cannot be retried.
 pub async fn get_request(
     id: Uuid,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<InstallRequest>> {
     let id = id.to_string();
     let request = sqlx::query_scalar!(
@@ -302,7 +304,7 @@ pub async fn get_request(
 
 pub async fn get_required_request(
     id: Uuid,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<InstallRequest> {
     get_request(id, pool).await?.ok_or(
         ErrorKind::InputError(format!(
@@ -317,7 +319,7 @@ pub async fn get_required_request(
 async fn release_request(
     id: Uuid,
     status: InstallJobStatus,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     if !matches!(
         status,
@@ -340,7 +342,7 @@ async fn release_request(
 
 pub async fn get(
     id: Uuid,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<InstallJobRecord>> {
     let id = id.to_string();
     let row = sqlx::query_as!(
@@ -369,7 +371,7 @@ pub async fn get(
 
 pub async fn list(
     include_finished: bool,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<InstallJobRecord>> {
     Ok(deserialize_rows(list_rows(pool).await?)
         .into_iter()
@@ -388,7 +390,7 @@ pub async fn list(
 }
 
 pub(crate) async fn list_all(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<InstallJobRecord>> {
     list_rows(pool)
         .await?
@@ -397,7 +399,7 @@ pub(crate) async fn list_all(
         .collect()
 }
 
-async fn list_rows(pool: &SqlitePool) -> crate::Result<Vec<InstallJobRow>> {
+async fn list_rows(pool: &SqliteClient) -> crate::Result<Vec<InstallJobRow>> {
     let rows = sqlx::query_as!(
         InstallJobRow,
         "
@@ -424,7 +426,7 @@ async fn list_rows(pool: &SqlitePool) -> crate::Result<Vec<InstallJobRow>> {
 pub(crate) async fn ensure_no_pending_recovery(
     instance_id: &str,
     except_job: Option<Uuid>,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     if list_all(pool).await?.iter().any(|job| {
         job.instance_id.as_deref() == Some(instance_id)
@@ -440,7 +442,7 @@ pub(crate) async fn ensure_no_pending_recovery(
 }
 
 pub async fn list_interrupted_candidates(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<InstallJobRecord>> {
     let rows = sqlx::query_as!(
         InstallJobRow,
@@ -468,7 +470,7 @@ pub async fn list_interrupted_candidates(
 
 pub async fn list_active_for_instance(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<InstallJobRecord>> {
     Ok(list_interrupted_candidates(pool)
         .await?
@@ -480,7 +482,7 @@ pub async fn list_active_for_instance(
 pub(crate) async fn update_state(
     id: Uuid,
     state: &InstallJobState,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     installs: &Installs,
 ) -> crate::Result<InstallJobRecord> {
     let now = Utc::now();
@@ -520,7 +522,7 @@ pub(crate) async fn update_status(
     id: Uuid,
     status: InstallJobStatus,
     state: &InstallJobState,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     installs: &Installs,
 ) -> crate::Result<InstallJobRecord> {
     let now = Utc::now();
@@ -566,7 +568,7 @@ pub(crate) async fn update_status_if(
     expected_status: InstallJobStatus,
     status: InstallJobStatus,
     state: &InstallJobState,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     installs: &Installs,
 ) -> crate::Result<Option<InstallJobRecord>> {
     let now = Utc::now();
@@ -617,7 +619,7 @@ pub(crate) async fn finish_active(
     id: Uuid,
     status: InstallJobStatus,
     state: &InstallJobState,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     installs: &Installs,
 ) -> crate::Result<Option<InstallJobRecord>> {
     let now = Utc::now();
@@ -665,7 +667,7 @@ pub(crate) async fn finish_active(
 pub(crate) async fn complete_success(
     id: Uuid,
     state: &InstallJobState,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     installs: &Installs,
 ) -> crate::Result<Option<InstallJobRecord>> {
     let Some(instance_id) = instance_id(state) else {
@@ -676,10 +678,10 @@ pub(crate) async fn complete_success(
     let now = Utc::now().timestamp();
     let json = serde_json::to_string(state)?;
     let id_value = id.to_string();
-    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
-
-    let job_result = sqlx::query(
-        "
+    let succeeded = pool
+        .with_transaction(async |transaction| {
+            let job_result = sqlx::query(
+                "
 		UPDATE install_jobs
 		SET
 			instance_id = (SELECT id FROM instances WHERE id = ?),
@@ -690,46 +692,49 @@ pub(crate) async fn complete_success(
 			support_paste_url = NULL
 		WHERE id = ? AND status = 'running'
 		",
-    )
-    .bind(&instance_id)
-    .bind(json)
-    .bind(now)
-    .bind(now)
-    .bind(id_value)
-    .execute(&mut *transaction)
-    .await?;
+            )
+            .bind(&instance_id)
+            .bind(json)
+            .bind(now)
+            .bind(now)
+            .bind(id_value)
+            .execute(&mut *transaction)
+            .await?;
 
-    if job_result.rows_affected() == 0 {
-        transaction.rollback().await?;
-        return Ok(None);
-    }
+            if job_result.rows_affected() == 0 {
+                return Ok(false);
+            }
 
-    let instance_result = sqlx::query(
-        "
+            let instance_result = sqlx::query(
+                "
 		UPDATE instances
 		SET install_stage = 'installed', modified = ?
 		WHERE id = ?
 		",
-    )
-    .bind(now)
-    .bind(&instance_id)
-    .execute(&mut *transaction)
-    .await?;
+            )
+            .bind(now)
+            .bind(&instance_id)
+            .execute(&mut *transaction)
+            .await?;
 
-    if instance_result.rows_affected() == 0 {
-        transaction.rollback().await?;
-        bail!(ErrorKind::InputError(format!(
-            "unknown instance {instance_id}"
-        )));
+            if instance_result.rows_affected() == 0 {
+                bail!(ErrorKind::InputError(format!(
+                    "unknown instance {instance_id}"
+                )));
+            }
+
+            Ok::<_, crate::Error>(true)
+        })
+        .await?;
+    if !succeeded {
+        return Ok(None);
     }
-
-    transaction.commit().await?;
     release_request(id, InstallJobStatus::Succeeded, pool).await?;
     notify_completion(id, installs);
     get_written(id, pool, installs).await.map(Some)
 }
 
-pub async fn dismiss(id: Uuid, pool: &SqlitePool) -> crate::Result<()> {
+pub async fn dismiss(id: Uuid, pool: &SqliteClient) -> crate::Result<()> {
     let job = get_required(id, pool).await?;
     if job.instance_id.is_some() && job.needs_recovery() {
         bail!(ErrorKind::InputError(
@@ -756,7 +761,7 @@ pub async fn dismiss(id: Uuid, pool: &SqlitePool) -> crate::Result<()> {
 
 pub async fn get_support_paste_url(
     id: Uuid,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<String>> {
     let id = id.to_string();
     let url = sqlx::query_scalar!(
@@ -777,7 +782,7 @@ pub async fn set_support_paste_url(
     id: Uuid,
     url: &str,
     finished_modified: i64,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     let id = id.to_string();
     sqlx::query!(
@@ -798,7 +803,7 @@ pub async fn set_support_paste_url(
 
 pub async fn get_required(
     id: Uuid,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<InstallJobRecord> {
     get(id, pool).await?.ok_or(
         ErrorKind::InputError(format!("unknown install job {id}")).into(),
@@ -876,7 +881,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = crate::Engine::new(EngineConfig {
             side: Side::Server,
-            ..tests::config(dir.path().to_path_buf())
+            ..tests::config(dir.path().to_path_buf()).await
         })
         .await
         .unwrap();

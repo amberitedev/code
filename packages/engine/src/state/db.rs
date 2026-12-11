@@ -1,19 +1,18 @@
-use sqlx::sqlite::{
-    SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions,
-};
-use sqlx::{Pool, Sqlite};
-use std::path::Path;
-use std::time::Duration;
+//! The engine's tables, in the host's database. A host opens one database, runs [`migrate`] on
+//! it beside its own migrations, and hands the client to the engine in `EngineConfig`.
 
-/// The engine's database, in its data directory.
-pub const DB_FILE: &str = "engine.db";
+use rsfx::sql_sqlite::SqliteClient;
+use rsfx::sql_sqlite::sqlite_migrator::{self, MigratorError, MigratorOptions};
 
-/// Every table of engine.db. A host keeps its own tables in its own database.
+/// Where the engine records its migrations, apart from the host's.
+pub const MIGRATIONS_TABLE: &str = "engine_migrations";
+
+/// Every table the engine adds to the host's database.
 pub const TABLES: &[&str] = &[
-    "_sqlx_migrations",
-    "app_metadata",
     "attached_world_data",
     "cache",
+    "engine_metadata",
+    "engine_migrations",
     "install_job_requests",
     "install_jobs",
     "instance_content_entries",
@@ -38,71 +37,50 @@ pub const TABLES: &[&str] = &[
     "store_retained_refs",
 ];
 
-/// Opens and migrates `data_dir`'s engine.db.
-pub(crate) async fn open(data_dir: &Path) -> crate::Result<Pool<Sqlite>> {
-    crate::util::io::create_dir_all(data_dir).await?;
-    let conn_options = SqliteConnectOptions::new()
-        .filename(data_dir.join(DB_FILE))
-        .busy_timeout(Duration::from_secs(30))
-        .journal_mode(SqliteJournalMode::Wal)
-        .optimize_on_close(true, None)
-        .create_if_missing(true);
-
-    let pool = SqlitePoolOptions::new()
-        .max_connections(10)
-        .min_connections(1)
-        .idle_timeout(Duration::from_secs(120))
-        .connect_with(conn_options)
-        .await?;
-
-    sqlx::migrate!().run(&pool).await?;
-    // The share history table is sharing-client's, the same as Core's.
-    sqlx::raw_sql(sharing_client::history::SCHEMA)
-        .execute(&pool)
-        .await?;
-
-    Ok(pool)
-}
-
-/// Replaces `data_dir`'s engine.db with a copy of `pool`'s.
-pub(crate) async fn copy(
-    pool: &Pool<Sqlite>,
-    data_dir: &Path,
-) -> crate::Result<()> {
-    let copy = data_dir.join(format!("{DB_FILE}.{}.tmp", uuid::Uuid::new_v4()));
-    super::db_backup::create_sqlite_snapshot(
-        &mut *pool.acquire().await?,
-        &copy,
+/// Adds the engine's tables to `sql`'s database, or catches them up.
+pub async fn migrate(sql: &SqliteClient) -> Result<(), MigratorError> {
+    let migrations = sqlite_migrator::from_record([
+        ("1_init", include_str!("../../migrations/1_init.sql")),
+        // The share history table is sharing-client's, the same as Core's.
+        ("2_share_history", sharing_client::history::SCHEMA),
+    ]);
+    sqlite_migrator::run(
+        sql,
+        MigratorOptions {
+            table: MIGRATIONS_TABLE.to_owned(),
+            ..MigratorOptions::new(migrations)
+        },
     )
-    .await?;
-    remove(data_dir).await?;
-    crate::util::io::rename_or_move(&copy, &data_dir.join(DB_FILE)).await?;
-    Ok(())
+    .await
+    .map(drop)
 }
 
-/// Deletes `data_dir`'s engine.db, which must be closed.
-pub(crate) async fn remove(data_dir: &Path) -> crate::Result<()> {
-    for file in [DB_FILE, "engine.db-wal", "engine.db-shm"] {
-        match tokio::fs::remove_file(data_dir.join(file)).await {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(error.into());
-            }
-            _ => {}
-        }
-    }
-    Ok(())
+/// A database in `dir` with the engine's tables, for tests.
+#[cfg(test)]
+pub(crate) async fn open_in(dir: &std::path::Path) -> SqliteClient {
+    std::fs::create_dir_all(dir).unwrap();
+    let sql = rsfx::sql_sqlite::sqlite_client::make(
+        rsfx::sql_sqlite::SqliteClientConfig {
+            filename: dir.join("test.db"),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    migrate(&sql).await.unwrap();
+    sql
 }
 
 #[cfg(test)]
 mod tests {
     #[tokio::test]
-    async fn engine_db_holds_only_engine_tables() {
+    async fn the_engine_adds_only_its_tables() {
         let dir = tempfile::tempdir().unwrap();
-        let pool = super::open(dir.path()).await.unwrap();
+        let sql = super::open_in(dir.path()).await;
         let tables: Vec<String> = sqlx::query_scalar(
             "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
         )
-        .fetch_all(&pool)
+        .fetch_all(&sql)
         .await
         .unwrap();
         assert_eq!(tables, super::TABLES);

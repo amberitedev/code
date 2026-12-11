@@ -15,7 +15,8 @@ use crate::state::content_store::{
 use crate::state::instances as content_rows;
 use crate::state::{Instance, InstanceFile};
 use anyhow::bail;
-use sqlx::{Sqlite, Transaction};
+use rsfx::sql::Transaction;
+use sqlx::Sqlite;
 
 pub(crate) struct PendingFileChange {
     journal: FileChangeJournal,
@@ -233,26 +234,29 @@ impl ContentStore {
         &self,
         journal: &FileChangeJournal,
     ) -> crate::Result<()> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        for file_status in
-            [&journal.before, &journal.after].into_iter().flatten()
-        {
-            catalog::retain(
-                &mut tx,
-                "operation",
-                &journal.id,
-                &file_status.sha512,
-            )
+        self.pool
+            .with_transaction(async |tx| {
+                for file_status in
+                    [&journal.before, &journal.after].into_iter().flatten()
+                {
+                    catalog::retain(
+                        &mut *tx,
+                        "operation",
+                        &journal.id,
+                        &file_status.sha512,
+                    )
+                    .await?;
+                }
+                catalog::save_file_change(
+                    &mut *tx,
+                    &journal.id,
+                    &journal.instance_id,
+                    journal,
+                )
+                .await?;
+                Ok::<_, crate::Error>(())
+            })
             .await?;
-        }
-        catalog::save_file_change(
-            &mut tx,
-            &journal.id,
-            &journal.instance_id,
-            journal,
-        )
-        .await?;
-        tx.commit().await?;
         Ok(())
     }
 }
@@ -357,7 +361,7 @@ impl PendingFileChange {
 
     pub(crate) async fn commit(
         &self,
-        tx: &mut Transaction<'_, Sqlite>,
+        tx: &mut Transaction<Sqlite>,
         file_id: Option<&str>,
     ) -> crate::Result<()> {
         if let (Some(file_id), Some(after)) = (file_id, &self.journal.after) {
