@@ -90,12 +90,7 @@ pub async fn get_user_many(
     cache_behaviour: Option<CacheBehaviour>,
 ) -> crate::Result<Vec<User>> {
     if crate::self_hosted::accounts::enabled(&state.sessions) {
-        return crate::self_hosted::accounts::users(
-            ids,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await;
+        return crate::self_hosted::accounts::users(ids, &state.sessions).await;
     }
     CachedEntry::get_user_many(
         ids,

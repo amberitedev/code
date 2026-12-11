@@ -11,6 +11,8 @@ const CONTRACTS = new URL('../../contracts/ts/', import.meta.url)
 export const PACKAGES = {
 	'@amberite/fixtures': new URL('./index.ts', import.meta.url).href,
 	'@amberite/contracts': new URL('index.ts', CONTRACTS).href,
+	// The backend's contract is written by hand, not generated.
+	'@amberite/contracts/backend': new URL('../src/backend.ts', CONTRACTS).href,
 	// One generated file, such as `@amberite/contracts/core`.
 	'@amberite/contracts/*': new URL('*.ts', CONTRACTS).href,
 }

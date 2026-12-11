@@ -1,6 +1,9 @@
 use crate::state::{Sessions, User};
-use crate::util::fetch::{FetchSemaphore, fetch_json};
-use reqwest::{Method, Url};
+use chrono::{DateTime, Utc};
+use reqwest::Url;
+use sharing_client::backend::Backend;
+
+rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
 
 /// The account service the host routes Modrinth account calls to.
 #[derive(Debug)]
@@ -78,20 +81,36 @@ pub(crate) fn may_send_credentials(sessions: &Sessions, url: &str) -> bool {
 /// to a completely different person embedded in a Modrinth project team.
 pub async fn users(
     ids: &[&str],
-    semaphore: &FetchSemaphore,
     sessions: &Sessions,
 ) -> crate::Result<Vec<User>> {
-    let ids = urlencoding::encode(&serde_json::to_string(ids)?).into_owned();
-    fetch_json(
-        Method::GET,
-        &format!("{}users?ids={ids}", origin(sessions)),
-        None,
-        None,
-        None,
-        semaphore,
-        sessions,
-    )
-    .await
+    let Some(api) = api(sessions) else {
+        return Ok(Vec::new());
+    };
+    let backend =
+        Backend::new(api.as_str(), None, &crate::launcher_user_agent())
+            .map_err(anyhow::Error::new)?;
+    let users = backend
+        .call(backend_rpcs::GetUsers {
+            ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+        })
+        .await
+        .map_err(anyhow::Error::new)?;
+    Ok(users
+        .into_iter()
+        .map(|user| User {
+            created: DateTime::parse_from_rfc3339(&user.created)
+                .map_or_else(|_| Utc::now(), |date| date.with_timezone(&Utc)),
+            role: serde_json::to_value(&user.role)
+                .ok()
+                .and_then(|role| role.as_str().map(str::to_owned))
+                .unwrap_or_default(),
+            id: user.id,
+            username: user.username,
+            avatar_url: user.avatar_url,
+            bio: user.bio,
+            badges: 0,
+        })
+        .collect())
 }
 
 pub fn origin(sessions: &Sessions) -> &str {
