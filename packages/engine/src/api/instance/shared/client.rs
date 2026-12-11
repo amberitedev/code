@@ -87,7 +87,11 @@ fn backend_with(
     )
     .map_err(backend_error)?;
     Ok(ShareBackend {
-        backend: if long { backend } else { backend.timeout(TIMEOUT) },
+        backend: if long {
+            backend
+        } else {
+            backend.timeout(TIMEOUT)
+        },
         caller: match session.kind {
             BackendSessionKind::User { .. } => Caller::Account,
             BackendSessionKind::CoreKey => Caller::Core,
@@ -194,11 +198,9 @@ pub(super) async fn create_remote_instance(
     let shares = share_backend(&state.sessions)?;
     let backend = &shares.backend;
     let created = match shares.caller {
-        Caller::Account => {
-            send(state, backend, CreateSharedInstance { name })
-                .await?
-                .map(|created| created.id)
-        }
+        Caller::Account => send(state, backend, CreateSharedInstance { name })
+            .await?
+            .map(|created| created.id),
         Caller::Core => {
             let server_id = instance_id.to_owned();
             send(state, backend, CreateServerShare { name, server_id })
@@ -271,8 +273,7 @@ pub(super) async fn update_remote_instance_icon(
         }
         (None, None) => Icon::None,
     };
-    let shares =
-        backend_with(&state.sessions, matches!(icon, Icon::Image(_)))?;
+    let shares = backend_with(&state.sessions, matches!(icon, Icon::Image(_)))?;
     let _permit = state.api_semaphore.0.acquire().await?;
     set_icon(&shares, shared_instance_id, icon)
         .await
@@ -295,7 +296,9 @@ pub(super) async fn get_remote_users(
     ))
 }
 
-fn shared_instance_user(user: InstanceUser) -> crate::Result<SharedInstanceUser> {
+fn shared_instance_user(
+    user: InstanceUser,
+) -> crate::Result<SharedInstanceUser> {
     Ok(SharedInstanceUser {
         id: user.id,
         joined_at: user.joined_at.as_deref().map(date).transpose()?,
@@ -332,7 +335,9 @@ pub(super) async fn get_latest_remote_version_optional_unavailable(
     let shares = share_backend(&state.sessions)?;
     let (backend, id) = (&shares.backend, shared_instance_id.to_owned());
     let result = match shares.caller {
-        Caller::Account => send(state, backend, GetLatestVersion { id }).await?,
+        Caller::Account => {
+            send(state, backend, GetLatestVersion { id }).await?
+        }
         Caller::Core => {
             send(state, backend, GetLatestShareVersion { id }).await?
         }

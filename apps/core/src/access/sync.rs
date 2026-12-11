@@ -462,7 +462,11 @@ impl Sync {
     }
 
     /// Send one call with this Core's key and return the backend's answer when it succeeded.
-    async fn call<R>(&self, key: &str, payload: R) -> Result<R::Success, Failure>
+    async fn call<R>(
+        &self,
+        key: &str,
+        payload: R,
+    ) -> Result<R::Success, Failure>
     where
         R: Rpc<Kind = Unary> + Member<BackendRpcs>,
     {
@@ -474,8 +478,11 @@ impl Sync {
     }
 
     fn backend(&self, key: &str) -> Result<Backend, BackendCallError> {
-        let backend =
-            Backend::new(&self.backend_url, Some(key), crate::daemon::USER_AGENT)?;
+        let backend = Backend::new(
+            &self.backend_url,
+            Some(key),
+            crate::daemon::USER_AGENT,
+        )?;
         Ok(backend.timeout(CALL_TIMEOUT))
     }
 
@@ -677,7 +684,8 @@ mod tests {
             .calls()
             .into_iter()
             .map(|call| {
-                let id = call.payload.get("serverId").or(call.payload.get("id"));
+                let id =
+                    call.payload.get("serverId").or(call.payload.get("id"));
                 (call.tag, id.and_then(|id| id.as_str()).map(str::to_owned))
             })
             .collect();
@@ -700,9 +708,11 @@ mod tests {
         fake.fail::<ReportState>(BackendError::InvalidInput(InvalidInput {
             message: "no".into(),
         }))
-        .fail::<ReportState>(BackendError::CoreRemoved(CoreRemoved {
-            message: "removed".into(),
-        }));
+        .fail::<ReportState>(BackendError::CoreRemoved(
+            CoreRemoved {
+                message: "removed".into(),
+            },
+        ));
         let sync = sync(backend(&fake).await).await;
         sqlx::query(
             "INSERT INTO servers (id, port) VALUES ('s1', 25565); \

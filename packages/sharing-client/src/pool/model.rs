@@ -77,7 +77,9 @@ impl PoolFile {
         access: Arc<PoolAccess>,
     ) -> Result<Self, InvalidPoolEntry> {
         let invalid = || InvalidPoolEntry(file.file_name.clone());
-        let hash = |text: &str| Hash::parse(text).map(|hash| hash.0).ok_or_else(invalid);
+        let hash = |text: &str| {
+            Hash::parse(text).map(|hash| hash.0).ok_or_else(invalid)
+        };
         let sha256 = hash(&file.sha256)?;
         let key = match &file.key {
             Some(key) => hash(key)?,

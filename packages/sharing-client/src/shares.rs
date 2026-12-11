@@ -62,7 +62,9 @@ pub async fn delete_share(
 ) -> Result<(), BackendCallError> {
     let id = share_id.to_owned();
     let deleted = match shares.caller {
-        Caller::Account => shares.backend.call(DeleteSharedInstance { id }).await,
+        Caller::Account => {
+            shares.backend.call(DeleteSharedInstance { id }).await
+        }
         Caller::Core => shares.backend.call(DeleteServerShare { id }).await,
     };
     match deleted {

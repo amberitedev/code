@@ -312,8 +312,8 @@ mod tests {
 
     use crate::{
         ApiError, Auth, BodyKind, Empty, Endpoint, ErrorCode, Hash, Json,
-        Method, ModLoader, PROTOCOL_VERSION, ReleaseChannel, StoreUsage,
-        core, limits, rest, rules, tickets,
+        Method, ModLoader, PROTOCOL_VERSION, ReleaseChannel, StoreUsage, core,
+        limits, rest, rules, tickets,
     };
 
     // Relative to the crate, where `cargo test` runs: a build copied from another checkout

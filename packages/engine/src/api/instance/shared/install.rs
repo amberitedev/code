@@ -177,8 +177,9 @@ pub async fn get_shared_instance_invite_install_preview(
         name: inviter.name,
         avatar: inviter.avatar,
     });
-    let instance_icon_config =
-        invite.instance_icon_config.map(sharing_client::shares::icon_config);
+    let instance_icon_config = invite
+        .instance_icon_config
+        .map(sharing_client::shares::icon_config);
     let (manager_id, server_manager_name, server_manager_icon_url) =
         shared_instance_invite_manager(invite.managers);
     let name = shared_instance_invite_install_name(

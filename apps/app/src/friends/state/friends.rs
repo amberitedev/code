@@ -145,10 +145,16 @@ impl FriendsSocket {
                                 Ok(msg) => {
                                     let server_message = match msg {
                                         Message::Text(text) => {
-                                            match serde_json::from_str::<FriendsServerMessage>(&text) {
+                                            match serde_json::from_str::<
+                                                FriendsServerMessage,
+                                            >(
+                                                &text
+                                            ) {
                                                 Ok(message) => message,
                                                 Err(error) => {
-                                                    tracing::warn!("Unreadable friends socket message: {error}");
+                                                    tracing::warn!(
+                                                        "Unreadable friends socket message: {error}"
+                                                    );
                                                     continue;
                                                 }
                                             }
@@ -539,9 +545,7 @@ impl FriendsSocket {
 }
 
 /// A friendship as the App's REST route carries it.
-fn user_friend(
-    friend: BackendUserFriend,
-) -> engine::Result<UserFriend> {
+fn user_friend(friend: BackendUserFriend) -> engine::Result<UserFriend> {
     Ok(UserFriend {
         id: friend.id,
         friend_id: friend.friend_id,

@@ -1048,32 +1048,26 @@ async fn removing_the_core_from_its_account_ends_every_session() {
 
 #[tokio::test]
 async fn the_cli_leaves_the_account_before_it_unpairs() {
-    use std::sync::atomic::{AtomicU16, Ordering};
+    rsfx::import!({
+        BackendError, BackendRpcs, CoreRemoved, Unavailable
+    } from "@amberite/contracts/backend");
+    use backend_rpcs::LeaveAccount;
+    use sharing_client::backend::fake::FakeBackend;
+    rsfx::rpc::rpc_group!(struct Leave { LeaveAccount });
 
-    // The backend's answer to `DELETE /core`.
-    let answer = Arc::new(AtomicU16::new(503));
-    let app = Router::new()
-        .route(
-            "/core",
-            axum::routing::delete(
-                |axum::extract::State(answer): axum::extract::State<
-                    Arc<AtomicU16>,
-                >| async move {
-                    let status =
-                        StatusCode::from_u16(answer.load(Ordering::SeqCst))
-                            .unwrap();
-                    let body = json!({
-                        "error": if status == StatusCode::GONE { "core_removed" } else { "internal_error" },
-                        "description": "",
-                    });
-                    (status, axum::Json(body))
-                },
-            ),
-        )
-        .with_state(Arc::clone(&answer));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    // The backend is down for the first `LeaveAccount`, then has already removed the Core.
+    let fake = FakeBackend::default();
+    fake.fail::<LeaveAccount>(BackendError::Unavailable(Unavailable {
+        message: "down".into(),
+    }))
+    .fail::<LeaveAccount>(BackendError::CoreRemoved(CoreRemoved {
+        message: "removed".into(),
+    }));
+    let server = rsfx::rpc::RpcServer::builder::<Leave>()
+        .handle(fake.handler::<LeaveAccount>())
+        .build()
+        .unwrap();
+    let url = FakeBackend::serve(server).await;
 
     let core = core_with_backend(Some(&url)).await;
     sqlx::query("UPDATE core SET backend_key = 'amc_key'")
@@ -1113,7 +1107,6 @@ async fn the_cli_leaves_the_account_before_it_unpairs() {
     );
 
     // Already gone from the backend: unpair here too.
-    answer.store(410, Ordering::SeqCst);
     assert_eq!(pairing(Method::DELETE).await.0, StatusCode::NO_CONTENT);
     let (_, status) = pairing(Method::GET).await;
     assert_eq!(
@@ -1329,7 +1322,7 @@ async fn deleting_a_shared_server_owes_its_shares_deletion_and_forgets_its_histo
     let entry = json!({
         "version": 1,
         "created": 0,
-        "content": { "modrinth_ids": [], "modpack_id": null, "removed_files": [], "game_version": "1.21.1", "loader": "vanilla", "loader_version": "" },
+        "content": { "modrinthIds": [], "modpackId": null, "removedFiles": [], "gameVersion": "1.21.1", "loader": "vanilla", "loaderVersion": "" },
         "files": [],
         "diffs": [],
     });
@@ -2012,7 +2005,8 @@ async fn share_versions(version: Arc<std::sync::atomic::AtomicI32>) -> String {
                 .unwrap()
         };
         std::future::ready(
-            if context.headers().get("authorization") != Some("Bearer amc_key") {
+            if context.headers().get("authorization") != Some("Bearer amc_key")
+            {
                 Err(refused("InvalidCredentials"))
             } else if request.id != "share" {
                 Err(refused("Forbidden"))

@@ -2,8 +2,6 @@
 // drift. A mismatch fails the typecheck with the names that differ. `check.test.ts` keeps the lists
 // below complete and compares the values types cannot carry.
 
-import type { Rpc, RpcGroup } from 'effect/rpc'
-
 import type * as generatedProtocol from '../ts/protocol'
 import type * as generatedCore from '../ts/core'
 import type * as generatedEngine from '../ts/engine'

@@ -213,7 +213,10 @@ async fn a_cores_key_sets_the_icon_with_its_own_rpcs() {
     )
     .unwrap();
     for (caller, tags) in [
-        (Caller::Account, ["SetIcon", "SetGeneratedIcon", "RemoveIcon"]),
+        (
+            Caller::Account,
+            ["SetIcon", "SetGeneratedIcon", "RemoveIcon"],
+        ),
         (
             Caller::Core,
             [

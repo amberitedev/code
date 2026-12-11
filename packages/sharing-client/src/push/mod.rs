@@ -274,7 +274,8 @@ async fn push_hashed(
         .collect::<Vec<_>>();
     let root = Hash(crypto::root(objects.iter().map(|o| o.object)));
 
-    let (id, server_core) = (share_id.to_owned(), server_core.map(str::to_owned));
+    let (id, server_core) =
+        (share_id.to_owned(), server_core.map(str::to_owned));
     let manifest = VersionManifest {
         content: content.clone(),
         version_hash: root.to_string(),
@@ -363,7 +364,9 @@ async fn version(
 ) -> Result<InstanceVersion, BackendCallError> {
     let id = share_id.to_owned();
     match backend.caller {
-        Caller::Account => backend.backend.call(GetVersion { id, version }).await,
+        Caller::Account => {
+            backend.backend.call(GetVersion { id, version }).await
+        }
         Caller::Core => {
             backend.backend.call(GetShareVersion { id, version }).await
         }

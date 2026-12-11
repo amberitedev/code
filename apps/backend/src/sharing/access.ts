@@ -33,7 +33,7 @@ export type InstanceRow = {
 export const now = () => new Date().toISOString()
 export const quarantined = () => new Forbidden({ message: 'Shared instance is quarantined' })
 export const blacklisted = () => new Forbidden({ message: 'This account cannot use sharing' })
-export const notOwner = () =>
+const notOwner = () =>
 	new Forbidden({ message: 'Only the owner can change this shared instance' })
 
 /**

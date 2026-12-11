@@ -348,7 +348,8 @@ mod tests {
                     modpack_id: None,
                     removed_files: Vec::new(),
                     game_version: "1.21.1".into(),
-                    loader: sharing_client::versions::loader("vanilla").unwrap(),
+                    loader: sharing_client::versions::loader("vanilla")
+                        .unwrap(),
                     loader_version: String::new(),
                 },
                 version_hash: Hash([0; 32]).to_string(),

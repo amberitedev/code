@@ -11,7 +11,8 @@ rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
 
 /// The backend at `base`, called as `bearer`.
 pub(crate) fn client(base: &Url, bearer: &str) -> engine::Result<Backend> {
-    let backend = Backend::new(base.as_str(), Some(bearer), &crate::user_agent())?;
+    let backend =
+        Backend::new(base.as_str(), Some(bearer), &crate::user_agent())?;
     Ok(backend.timeout(std::time::Duration::from_secs(30)))
 }
 

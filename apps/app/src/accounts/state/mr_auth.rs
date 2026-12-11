@@ -264,8 +264,9 @@ async fn fetch_user_id(
     sessions: &Sessions,
 ) -> engine::Result<String> {
     if let Some(api) = api(sessions) {
-        let user =
-            client(api, token)?.call(backend_rpcs::GetCurrentUser).await?;
+        let user = client(api, token)?
+            .call(backend_rpcs::GetCurrentUser)
+            .await?;
         return Ok(user.id);
     }
     let result = fetch_advanced(

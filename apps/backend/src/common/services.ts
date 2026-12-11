@@ -41,7 +41,7 @@ export const run = (strings: TemplateStringsArray, ...args: Argument[]) =>
 	Effect.asVoid(all(strings, ...args))
 
 /** D1 for one request. Its statement cache lives in the request's scope. */
-export const database = (env: Env) => Layer.orDie(d1Layer({ db: env.DB }))
+const database = (env: Env) => Layer.orDie(d1Layer({ db: env.DB }))
 
 /** The services every handler may use, for one request. */
 export const requestServices = (env: Env, waitUntil: (promise: Promise<unknown>) => void) =>

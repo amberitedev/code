@@ -45,7 +45,7 @@ export const tokenOf = (headers: Headers.Headers) =>
 export const invalidCredentials = () =>
 	new InvalidCredentials({ message: 'Invalid Authentication Credentials' })
 
-export const accountLocked = () =>
+const accountLocked = () =>
 	new AccountLocked({ message: 'Your account is locked and cannot perform this action' })
 
 /** The signed-in account: its user, its session, and whether sharing is closed to it. */

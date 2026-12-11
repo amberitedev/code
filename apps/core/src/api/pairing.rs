@@ -168,7 +168,10 @@ async fn told(base: &str, key: &str) -> bool {
     match backend.call(backend_rpcs::LeaveAccount).await {
         Ok(()) => true,
         Err(error)
-            if matches!(error.refused(), Some(BackendError::CoreRemoved(_))) =>
+            if matches!(
+                error.refused(),
+                Some(BackendError::CoreRemoved(_))
+            ) =>
         {
             true
         }

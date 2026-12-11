@@ -79,26 +79,35 @@ impl Backend {
         &self.base
     }
 
-    pub async fn call<R>(&self, payload: R) -> Result<R::Success, BackendCallError>
+    pub async fn call<R>(
+        &self,
+        payload: R,
+    ) -> Result<R::Success, BackendCallError>
     where
         R: Rpc<Kind = Unary> + Member<BackendRpcs>,
     {
         let call = self.client.call(payload);
         let result = match self.timeout {
-            Some(timeout) => rsfx::clock::timeout(timeout, call)
-                .await
-                .map_err(|_| {
-                    BackendCallError::Unreachable("it did not answer in time".into())
-                })?,
+            Some(timeout) => {
+                rsfx::clock::timeout(timeout, call).await.map_err(|_| {
+                    BackendCallError::Unreachable(
+                        "it did not answer in time".into(),
+                    )
+                })?
+            }
             None => call.await,
         };
         result.map_err(|error| match error {
             RpcError::Failure(error) => refused(&error),
-            RpcError::Defect(defect) => BackendCallError::Defect(defect.to_string()),
+            RpcError::Defect(defect) => {
+                BackendCallError::Defect(defect.to_string())
+            }
             RpcError::Interrupted => {
                 BackendCallError::Unreachable("the call was interrupted".into())
             }
-            RpcError::Client(error) => BackendCallError::Unreachable(error.to_string()),
+            RpcError::Client(error) => {
+                BackendCallError::Unreachable(error.to_string())
+            }
         })
     }
 }
