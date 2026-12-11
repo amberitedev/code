@@ -14,16 +14,15 @@ pub mod util;
 pub mod access;
 mod api;
 pub mod crash_reports;
-pub mod endpoints;
+
 mod error;
 mod event;
 pub mod install;
 mod launcher;
-pub mod routes;
+pub mod rpc;
+
 pub mod self_hosted;
 pub mod state;
-#[cfg(all(test, feature = "export-ts"))]
-mod ts;
 
 pub use api::*;
 pub use error::*;

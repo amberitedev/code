@@ -1,0 +1,219 @@
+//! `EngineRpcs`, the engine's contract in `@amberite/contracts/engine`, served by every host.
+//! [`handlers`] registers every RPC; each part of the contract has its module here, which turns
+//! the engine's own types into the contract's.
+
+mod content;
+mod events;
+mod files;
+mod installs;
+mod instances;
+mod java;
+mod logs;
+mod modrinth;
+mod processes;
+mod shared;
+mod sharing;
+mod store;
+mod worlds;
+
+use std::sync::Arc;
+
+use rsfx::import;
+use rsfx::rpc::{RpcContext, RpcServerBuilder};
+
+use crate::{
+    Engine, ErrorKind,
+    access::{Access, Caller},
+};
+
+import!({
+    Conflict, EngineError, EngineFailure, EngineFailureKind, EngineRpcs, InvalidInput, NotFound,
+    SharedInstanceUnavailable, SharedInstanceUnavailableReason,
+} from "@amberite/contracts/engine");
+
+/// Registers every engine RPC on `builder`, answering for `engine` to the callers `access` lets
+/// in. The host adds its own middleware and options, builds the server and serves it.
+pub fn handlers(
+    builder: RpcServerBuilder<EngineRpcs>,
+    engine: Arc<Engine>,
+    access: Arc<dyn Access>,
+) -> RpcServerBuilder<EngineRpcs> {
+    let rpc = Handlers { engine, access };
+    let builder = instances::register(builder, &rpc);
+    let builder = events::register(builder, &rpc);
+    let builder = content::register(builder, &rpc);
+    let builder = files::register(builder, &rpc);
+    let builder = installs::register(builder, &rpc);
+    let builder = sharing::register(builder, &rpc);
+    let builder = worlds::register(builder, &rpc);
+    let builder = logs::register(builder, &rpc);
+    let builder = processes::register(builder, &rpc);
+    let builder = java::register(builder, &rpc);
+    let builder = store::register(builder, &rpc);
+    modrinth::register(builder, &rpc)
+}
+
+/// What every handler holds. Each module adds its handlers as methods.
+#[derive(Clone)]
+struct Handlers {
+    engine: Arc<Engine>,
+    access: Arc<dyn Access>,
+}
+
+impl Handlers {
+    async fn caller(&self, call: &RpcContext) -> Result<Caller, EngineError> {
+        self.access.caller(call).await
+    }
+
+    /// The caller, allowed on `instance`.
+    async fn instance(
+        &self,
+        call: &RpcContext,
+        instance: &str,
+    ) -> Result<Caller, EngineError> {
+        let caller = self.caller(call).await?;
+        self.access.require(&caller, Some(instance)).await?;
+        Ok(caller)
+    }
+
+    /// The caller, allowed over the whole engine, such as its settings and Java.
+    async fn host(&self, call: &RpcContext) -> Result<Caller, EngineError> {
+        let caller = self.caller(call).await?;
+        self.access.require(&caller, None).await?;
+        Ok(caller)
+    }
+}
+
+/// Adds unary handlers that are methods of [`Handlers`]: `async fn(&self, Payload, RpcContext)
+/// -> Result<Success, EngineError>`.
+macro_rules! unary {
+    ($builder:expr, $rpc:expr, [$($method:ident),+ $(,)?]) => {{
+        let builder = $builder;
+        $(
+            let builder = builder.handle({
+                let rpc = $rpc.clone();
+                move |payload, call| {
+                    let rpc = rpc.clone();
+                    async move { rpc.$method(payload, call).await }
+                }
+            });
+        )+
+        builder
+    }};
+}
+
+/// Adds stream handlers that are methods of [`Handlers`]: `fn(&self, Payload, RpcContext) ->
+/// impl Stream<Item = Result<Success, EngineError>> + Send + 'static`.
+macro_rules! streams {
+    ($builder:expr, $rpc:expr, [$($method:ident),+ $(,)?]) => {{
+        let builder = $builder;
+        $(
+            let builder = builder.handle_stream({
+                let rpc = $rpc.clone();
+                move |payload, call| rpc.$method(payload, call)
+            });
+        )+
+        builder
+    }};
+}
+
+use {streams, unary};
+
+/// The engine failed: its error as the contract's, classed as the UI shows it.
+fn failed(error: crate::Error) -> EngineError {
+    tracing::warn!("{error:?}");
+    let message = format!("{error:#}");
+    let unavailable = |reason| {
+        SharedInstanceUnavailable {
+            reason,
+            message: message.clone(),
+        }
+        .into()
+    };
+    let kind = match crate::error_code(&error) {
+        "shared_instance_deleted" => {
+            return unavailable(SharedInstanceUnavailableReason::Deleted);
+        }
+        "shared_instance_access_revoked" => {
+            return unavailable(SharedInstanceUnavailableReason::AccessRevoked);
+        }
+        "shared_instance_quarantined" => {
+            return unavailable(SharedInstanceUnavailableReason::Quarantined);
+        }
+        "network_error" => EngineFailureKind::Network,
+        "filesystem_error" => EngineFailureKind::Filesystem,
+        "permission_denied" | "directory_move_permission_denied" => {
+            EngineFailureKind::PermissionDenied
+        }
+        "java_error" => EngineFailureKind::Java,
+        "archive_error" => EngineFailureKind::Archive,
+        "parse_error" => EngineFailureKind::Parse,
+        "path_error" => EngineFailureKind::Path,
+        "database_error" => EngineFailureKind::Database,
+        "metadata_error" => EngineFailureKind::Metadata,
+        "launcher_error" => EngineFailureKind::Launcher,
+        "hash_error" => EngineFailureKind::Hash,
+        "not_logged_in" => EngineFailureKind::NotLoggedIn,
+        "login_canceled" => EngineFailureKind::LoginCanceled,
+        "minecraft_auth_no_profile" => EngineFailureKind::NoMinecraftProfile,
+        "no_loader_version" => EngineFailureKind::NoLoaderVersion,
+        "api_error" => EngineFailureKind::ModrinthApi,
+        "shared_instances_api_error" => EngineFailureKind::SharingApi,
+        "shared_instance_file_not_allowed" => {
+            EngineFailureKind::ShareFileNotAllowed
+        }
+        "shared_instance_owner_behind" => EngineFailureKind::ShareOwnerBehind,
+        "shared_instance_limit_reached" => EngineFailureKind::ShareLimitReached,
+        "pool_too_large" => EngineFailureKind::ShareTooLarge,
+        "pool_no_storage" => EngineFailureKind::NoStorage,
+        "pool_push_in_flight" => EngineFailureKind::PushInFlight,
+        "pool_push_unconfirmed" => EngineFailureKind::PushUnconfirmed,
+        "pool_disk_full" | "directory_move_no_space" => {
+            EngineFailureKind::DiskFull
+        }
+        "pool_egress_spent" => EngineFailureKind::EgressSpent,
+        "pool_files_broken" => EngineFailureKind::FilesBroken,
+        "pool_files_unavailable" => EngineFailureKind::FilesUnavailable,
+        _ => EngineFailureKind::Internal,
+    };
+    EngineFailure { kind, message }.into()
+}
+
+/// [`failed`] for a call whose every `InputError` is about what the caller sent. Upstream also
+/// raises `InputError` for its own failures, so [`failed`] cannot call it invalid input.
+fn invalid(error: crate::Error) -> EngineError {
+    if crate::error_kinds(&error)
+        .any(|kind| matches!(kind, ErrorKind::InputError(_)))
+    {
+        // Upstream's "invalid input: " tells the person reading the reason nothing.
+        let reason = format!("{error:#}").replace("invalid input: ", "");
+        let mut chars = reason.chars();
+        let message = chars
+            .next()
+            .map(|first| first.to_uppercase().chain(chars).collect())
+            .unwrap_or(reason);
+        return InvalidInput { message }.into();
+    }
+    failed(error)
+}
+
+fn invalid_input(message: impl Into<String>) -> EngineError {
+    InvalidInput {
+        message: message.into(),
+    }
+    .into()
+}
+
+fn not_found(message: impl Into<String>) -> EngineError {
+    NotFound {
+        message: message.into(),
+    }
+    .into()
+}
+
+fn conflict(message: impl Into<String>) -> EngineError {
+    Conflict {
+        message: message.into(),
+    }
+    .into()
+}

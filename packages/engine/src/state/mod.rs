@@ -340,7 +340,6 @@ pub struct Engine {
     pub(crate) installs: Arc<Installs>,
     pub(crate) instance_locks: InstanceLocks,
     pub(crate) publish_reports: crate::api::instance::PublishReports,
-    pub(crate) uploads: crate::routes::Uploads,
 
     /// Process manager
     pub process_manager: ProcessManager,
@@ -482,7 +481,6 @@ impl Engine {
                 instance_locks: InstanceLocks::default(),
                 publish_reports: crate::api::instance::PublishReports::default(
                 ),
-                uploads: crate::routes::Uploads::default(),
                 process_manager: ProcessManager::new(),
                 pool,
                 file_watcher,

@@ -11,6 +11,7 @@ hex = { workspace = true }
 indexmap = { workspace = true, features = ["serde"] }
 jiff = { workspace = true, features = ["serde"] }
 regex = { workspace = true }
+rsfx = { workspace = true, features = ["derive"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 serde_path_to_error = { workspace = true }
@@ -22,6 +23,9 @@ ts-rs = { workspace = true, features = [
   "url-impl",
 ], optional = true }
 url = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+rsfx = { workspace = true, features = ["typescript"] }
 
 [features]
 default = []

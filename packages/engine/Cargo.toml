@@ -10,9 +10,10 @@ async-minecraft-ping = { workspace = true, features = ["srv"] }
 async-recursion = { workspace = true }
 async-trait = { workspace = true }
 async-walkdir = { workspace = true }
-axum = { version = "0.8.4", default-features = false, features = ["json", "query"] }
+
 
 bon = { workspace = true }
+rsfx = { workspace = true, features = ["import", "socket"] }
 bytes = { workspace = true, features = ["serde"] }
 cap-fs-ext = "3.4"
 cap-std = "3.4"
@@ -125,8 +126,6 @@ whoami = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
-http-body-util = "0.1.3"
-tower = { version = "0.5.2", features = ["util"] }
 
 [build-dependencies]
 dotenvy = { workspace = true }

@@ -1,14 +1,10 @@
-//! Who may call an engine route. The engine asks its host through [`Access`]; the App allows its
+//! Who may call an engine RPC. The engine asks its host through [`Access`]; the App allows its
 //! one local user everything, a Core lets in its owner only.
 
-use std::sync::Arc;
-
-use axum::{
-    extract::{FromRef, FromRequestParts, RawPathParams},
-    http::request::Parts,
-};
-use contracts::{ApiError, ErrorCode};
 pub use futures::future::BoxFuture;
+use rsfx::rpc::RpcContext;
+
+rsfx::import!({ EngineError } from "@amberite/contracts/engine");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Caller {
@@ -37,83 +33,17 @@ impl Caller {
 }
 
 pub trait Access: Send + Sync + 'static {
+    /// Who made `call`: from its connection, which the host's transport annotates, or from its
+    /// headers.
     fn caller<'a>(
         &'a self,
-        request: &'a Parts,
-    ) -> BoxFuture<'a, Result<Caller, ApiError>>;
+        call: &'a RpcContext,
+    ) -> BoxFuture<'a, Result<Caller, EngineError>>;
 
     /// Whether `caller` may use `instance`, or the whole engine when it is `None`.
     fn require<'a>(
         &'a self,
         caller: &'a Caller,
         instance: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<(), ApiError>>;
-}
-
-/// A caller allowed on the instance in the route's `{id}`.
-pub struct InstanceAccess {
-    pub id: String,
-    pub caller: Caller,
-}
-
-impl<S: Send + Sync> FromRequestParts<S> for InstanceAccess
-where
-    Arc<dyn Access>: FromRef<S>,
-{
-    type Rejection = ApiError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &S,
-    ) -> Result<Self, ApiError> {
-        let params = RawPathParams::from_request_parts(parts, state)
-            .await
-            .map_err(|rejection| {
-                ApiError::new(ErrorCode::InvalidInput, rejection.body_text())
-            })?;
-        let id = params
-            .iter()
-            .find_map(|(name, value)| (name == "id").then(|| value.to_owned()))
-            .expect("an instance route has an {id} segment");
-        let access = Arc::<dyn Access>::from_ref(state);
-        let caller = access.caller(parts).await?;
-        access.require(&caller, Some(&id)).await?;
-        Ok(Self { id, caller })
-    }
-}
-
-/// A caller allowed over the whole engine, such as its loading bars.
-pub struct EngineAccess {
-    pub caller: Caller,
-}
-
-impl<S: Send + Sync> FromRequestParts<S> for EngineAccess
-where
-    Arc<dyn Access>: FromRef<S>,
-{
-    type Rejection = ApiError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &S,
-    ) -> Result<Self, ApiError> {
-        let access = Arc::<dyn Access>::from_ref(state);
-        let caller = access.caller(parts).await?;
-        access.require(&caller, None).await?;
-        Ok(Self { caller })
-    }
-}
-
-impl<S: Send + Sync> FromRequestParts<S> for Caller
-where
-    Arc<dyn Access>: FromRef<S>,
-{
-    type Rejection = ApiError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &S,
-    ) -> Result<Self, ApiError> {
-        Arc::<dyn Access>::from_ref(state).caller(parts).await
-    }
+    ) -> BoxFuture<'a, Result<(), EngineError>>;
 }

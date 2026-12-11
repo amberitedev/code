@@ -10,7 +10,7 @@
 		"./app": "./ts/app.ts",
 		"./backend": "./src/backend.ts",
 		"./core": "./ts/core.ts",
-		"./engine": "./ts/engine.ts",
+		"./engine": "./src/engine/index.ts",
 		"./protocol": "./ts/protocol.ts",
 		"./schema/*": "./schema/*.ts"
 	},
