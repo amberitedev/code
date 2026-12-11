@@ -21,7 +21,7 @@ packages/sharing-storage  Rust leaf. A Core's storage for shares
 packages/(Modrinth's)     Rust leaves such as ariadne and modrinth-content-management
 packages/client-runtime   TypeScript. The Effect services the App and the website call
 packages/ui               Effect UI components. Looks only
-packages/api-client       Modrinth's client, as upstream, wrapped in Effect
+packages/api-client       Modrinth's client, as upstream, plus one file that wraps it in Effect
 apps/backend              Effect on Cloudflare Workers
 apps/desktop              Rust and Tauri host (today apps/app)
 apps/core                 the Core
@@ -41,8 +41,9 @@ almost everything imports `shared`.
   sign-in, queries and commands) lives here, not in the App.
 - **`ui` never imports `client-runtime`.** Components take values and send messages. Logic sits at
   the adapter boundary, in `client-runtime` and the App's pages.
-- **A rule both languages run lives in `shared`, written in both,** with tests that prove the two
-  give the same answers. Effect checks in `contracts` already reach Rust through rsfx.
+- **A rule both languages run lives in `shared`, written in both.** One file of cases (input and
+  expected answer) is read by both test suites, so the two cannot drift apart. Effect checks in
+  `contracts` already reach Rust through rsfx.
 - **`sharing-client` splits** into `shared` and `engine`.
 
 ## How a call works
@@ -74,8 +75,8 @@ normal browser tab.
 - **Removed:** Vue, REST, axum, `tauri-plugin-http`, the loopback proxy, `ts-rs`, the hand-written
   Rust contracts and the checker that compared them.
 - **Modrinth's packages stay where they are, our additions included,** so their changes keep
-  arriving. Nothing has to match upstream exactly. The new UI still takes its icons from
-  `assets`, so Modrinth's icon changes reach us.
+  arriving. Nothing has to match upstream exactly. `assets` is wrapped for Effect UI the way
+  `api-client` is wrapped in Effect, so Modrinth's icon changes still reach us.
 - **Everything that crosses the wire is in `contracts`,** including Modrinth's Rust types, such
   as `ariadne`'s `UserStatus` and `modrinth-content-management`'s `IconConfig`. Their crates get
   `#[derive(Schema)]` where they have `ts-rs` tags today, and `contracts` imports and re-exports
@@ -99,7 +100,7 @@ service for any platform, never as an Amberite-only shortcut. Anything else rsfx
 Rust that already works stays as it is unless the port changes what crosses between programs.
 `rsfx::sql` is the one exception. Also later:
 
-- the website, and reaching a Core from it;
+- the website, and reaching a Core from it (WebRTC);
 - syncing a Core's data while it is offline;
 - installs that resume after a crash;
 - one trace across TypeScript and Rust.
