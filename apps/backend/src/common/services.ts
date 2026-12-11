@@ -1,4 +1,7 @@
-import { Context, Effect } from 'effect'
+import { D1Client, layer as d1Layer } from '@effect/sql-d1/D1Client'
+import { Context, Effect, Layer } from 'effect'
+import type { Statement } from 'effect/sql'
+import type { Row } from 'effect/sql/SqlConnection'
 
 import type { Env } from './types'
 
@@ -19,40 +22,29 @@ export class Origin extends Context.Service<Origin, string>()('Origin') {}
  */
 export class CallerIp extends Context.Service<CallerIp, string | null>()('CallerIp') {}
 
-type Param = string | number | boolean | null
+/** What a query interpolates: a bound value, or SQL text from `Statement.literal` or `sql`. */
+type Argument = string | number | null | Statement.Fragment | Statement.Segment
 
-/**
- * D1, with each statement's parameters bound in place. A failed statement is a defect, answered
- * as an internal error; the few callers that expect one catch it with `Effect.exit`.
- */
-export class Db extends Context.Service<Db, ReturnType<typeof makeDb>>()('Db') {}
+// D1 through `D1Client`. A failed statement is a defect, answered as an internal error; the few
+// callers that expect one run the client's statement themselves and catch its `SqlError`.
 
-export function makeDb(db: D1Database) {
-	const prepare = (sql: string, ...params: Param[]) =>
-		params.length ? db.prepare(sql).bind(...params) : db.prepare(sql)
-	return {
-		/** For `batch`. */
-		prepare,
-		first: <Row = Record<string, unknown>>(sql: string, ...params: Param[]) =>
-			Effect.promise(() => prepare(sql, ...params).first<Row>()),
-		all: <Row = Record<string, unknown>>(sql: string, ...params: Param[]) =>
-			Effect.promise(() => prepare(sql, ...params).all<Row>()).pipe(
-				Effect.map((result) => result.results),
-			),
-		run: (sql: string, ...params: Param[]) =>
-			Effect.promise(() => prepare(sql, ...params).run()).pipe(Effect.map((result) => result.meta)),
-		/** Every statement in one transaction. */
-		batch: <Row = Record<string, unknown>>(statements: D1PreparedStatement[]) =>
-			Effect.promise(() => db.batch<Row>(statements)),
-	}
-}
+/** The rows a query answers. */
+export const all = <A extends object = Row>(strings: TemplateStringsArray, ...args: Argument[]) =>
+	Effect.flatMap(D1Client, (sql) => Effect.orDie(sql<A>(strings, ...args)))
 
-/** The services of one request, which every handler may use. */
-export type Services = Bindings | WaitUntil | Db
+/** The first row a query answers, or null. */
+export const first = <A extends object = Row>(strings: TemplateStringsArray, ...args: Argument[]) =>
+	Effect.map(all<A>(strings, ...args), (rows): A | null => rows[0] ?? null)
 
-/** {@link Services} for one request. */
+/** Runs a statement for what it writes. */
+export const run = (strings: TemplateStringsArray, ...args: Argument[]) =>
+	Effect.asVoid(all(strings, ...args))
+
+/** D1 for one request. Its statement cache lives in the request's scope. */
+export const database = (env: Env) => Layer.orDie(d1Layer({ db: env.DB }))
+
+/** The services every handler may use, for one request. */
 export const requestServices = (env: Env, waitUntil: (promise: Promise<unknown>) => void) =>
-	Context.make(Bindings, env).pipe(
-		Context.add(Db, makeDb(env.DB)),
-		Context.add(WaitUntil, waitUntil),
-	)
+	Layer.mergeAll(Layer.succeed(Bindings)(env), Layer.succeed(WaitUntil)(waitUntil), database(env))
+
+export type Services = Layer.Success<ReturnType<typeof requestServices>>

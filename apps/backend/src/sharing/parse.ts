@@ -1,16 +1,14 @@
 import {
+	InvalidInput,
+	LimitReached,
 	MAX_VERSION_FILES,
-	REMOVED_FILE_FOLDERS,
-	REMOVED_FILE_SUFFIXES,
-} from '@amberite/contracts/schema/protocol'
-import type {
-	ExternalFile,
-	NewInstanceVersion,
-	RemovedFile,
-} from '@amberite/contracts/schema/backend'
+	type RemovedFile,
+	type VersionManifest,
+} from '@amberite/contracts/backend'
+import { REMOVED_FILE_FOLDERS, REMOVED_FILE_SUFFIXES } from '@amberite/contracts/schema/protocol'
 import { Effect } from 'effect'
 
-import { invalid, refuse } from '../common/failure'
+const invalid = (message: string) => new InvalidInput({ message })
 
 // The rules of a pushed version that its contract schema cannot state, checked as far as they
 // can be without hashing.
@@ -46,7 +44,7 @@ function safeFileName(name: string): boolean {
 	)
 }
 
-/** A `removed_files` entry by the App's own rules (`SharedInstanceRemovedFile::validate` in app-lib). */
+/** A `removedFiles` entry by the App's own rules (`SharedInstanceRemovedFile::validate` in app-lib). */
 const removable = (file: RemovedFile) =>
 	file.type === 'version' ||
 	(REMOVED_FILE_FOLDERS.includes(file.parent) &&
@@ -54,38 +52,36 @@ const removable = (file: RemovedFile) =>
 		safeFileName(file.filename) &&
 		REMOVED_FILE_SUFFIXES.some((suffix) => file.filename.endsWith(suffix)))
 
-/** A push's body, with its Modrinth ids deduplicated and its files' `url` cleared. */
-export const checkNewVersion = (body: NewInstanceVersion) =>
+/** A pushed manifest, with its Modrinth ids deduplicated. */
+export const checkNewVersion = (manifest: VersionManifest) =>
 	Effect.gen(function* () {
-		if (body.external_files.length > MAX_VERSION_FILES)
-			return yield* refuse(
-				'too_many_files',
-				`A shared instance can hold at most ${MAX_VERSION_FILES} files`,
-			)
+		const { content, externalFiles } = manifest
+		if (externalFiles.length > MAX_VERSION_FILES)
+			return yield* new LimitReached({
+				message: `A shared instance can hold at most ${MAX_VERSION_FILES} files`,
+			})
 		const seen = new Set<string>()
-		const external_files: ExternalFile[] = []
-		for (const file of body.external_files) {
-			if (!safePath(file.file_name)) return yield* invalid('Invalid file path')
-			const name = `${file.file_type}:${file.file_name}`
+		for (const file of externalFiles) {
+			if (!safePath(file.fileName)) return yield* invalid('Invalid file path')
+			const name = `${file.fileType}:${file.fileName}`
 			if (seen.has(name)) return yield* invalid('Duplicate external file')
 			seen.add(name)
 			// Every chunk of 1 MiB, and the last one even when empty, carries a 16-byte tag.
-			const tags = Math.max(1, Math.ceil(file.file_size / 1_048_576))
-			if (file.object_size !== file.file_size + 16 * tags)
-				return yield* invalid(`Invalid object_size for ${file.file_name}`)
-			const content = CONTENT_TYPES.has(file.file_type)
-			if (content && file.key !== undefined)
-				return yield* invalid(`${file.file_name} must not carry a key`)
-			if (!content && file.key === undefined)
-				return yield* invalid(`Invalid key for ${file.file_name}`)
-			external_files.push({ ...file, url: null })
+			const tags = Math.max(1, Math.ceil(file.fileSize / 1_048_576))
+			if (file.objectSize !== file.fileSize + 16 * tags)
+				return yield* invalid(`Invalid objectSize for ${file.fileName}`)
+			const contentFile = CONTENT_TYPES.has(file.fileType)
+			if (contentFile && file.key !== undefined)
+				return yield* invalid(`${file.fileName} must not carry a key`)
+			if (!contentFile && file.key === undefined)
+				return yield* invalid(`Invalid key for ${file.fileName}`)
 		}
-		if (body.removed_files.length && !body.modpack_id)
-			return yield* invalid('Removed modpack files require a modpack_id')
-		if (!body.removed_files.every(removable)) return yield* invalid('Invalid removed modpack file')
+		if (content.removedFiles.length && !content.modpackId)
+			return yield* invalid('Removed modpack files require a modpackId')
+		if (!content.removedFiles.every(removable))
+			return yield* invalid('Invalid removed modpack file')
 		return {
-			...body,
-			external_files,
-			modrinth_ids: [...new Set(body.modrinth_ids)],
-		} satisfies NewInstanceVersion
+			...manifest,
+			content: { ...content, modrinthIds: [...new Set(content.modrinthIds)] },
+		} satisfies VersionManifest
 	})

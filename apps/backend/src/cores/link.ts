@@ -3,7 +3,7 @@ import {
 	Introduced,
 	type Introduction,
 	type Listener,
-} from '@amberite/contracts/schema/backend'
+} from '@amberite/contracts/backend'
 import { DurableObject } from 'cloudflare:workers'
 import { Effect, Option, Schema } from 'effect'
 import { Headers } from 'effect/http'

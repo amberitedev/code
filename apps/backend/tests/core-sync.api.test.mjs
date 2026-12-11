@@ -42,12 +42,8 @@ async function withCore(name, run) {
 					`CREATE TRIGGER count_${table}_${event} AFTER ${event} ON ${table} BEGIN INSERT INTO writes VALUES ('${table}'); END`,
 				)
 				.run()
-		const call = (method, path, body, token = 'amc_test') =>
-			backend.fetch(`http://local.test${path}`, {
-				method,
-				headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-				body: body === undefined ? undefined : JSON.stringify(body),
-			})
+		const call = (tag, payload, token = 'amc_test') =>
+			backend.call(tag, payload, token ? { token } : {})
 		const writes = async () =>
 			(await backend.db.prepare('SELECT COUNT(*) AS n FROM writes').first()).n
 		await run({ backend, call, writes })
@@ -73,16 +69,18 @@ function decode(ticket) {
 
 test('a signed-out Core waits on a socket that approval closes', async () => {
 	await withCore('core-sign-in', async ({ backend, call }) => {
-		const { code, key } = await (
-			await call(
-				'POST',
-				'/core/auth/code',
-				{ core_id: 'new-core', name: 'Box', address: 'https://192.168.1.3:16662' },
-				'',
-			)
-		).json()
+		const { code, key } = await call(
+			'RequestSignInCode',
+			{
+				coreId: 'new-core',
+				name: 'Box',
+				address: 'https://192.168.1.3:16662',
+				certFingerprint: null,
+			},
+			'',
+		)
 		const wait = () =>
-			backend.fetch('http://local.test/core/auth/wait', {
+			backend.fetch('http://localhost/core/auth/wait', {
 				headers: { upgrade: 'websocket', authorization: `Bearer ${key}` },
 			})
 		const waiting = await wait()
@@ -92,14 +90,19 @@ test('a signed-out Core waits on a socket that approval closes', async () => {
 			waiting.webSocket.addEventListener('message', (event) => resolve(event.data)),
 		)
 
-		assert.equal((await call('POST', '/cores/approve', { code }, 'mra_owner')).status, 200)
+		assert.deepEqual(await call('ApproveSignInCode', { code }, 'mra_owner'), {
+			id: 'new-core',
+			name: 'Box',
+		})
 		assert.equal(await woken, 'approved')
-		assert.deepEqual(await (await call('POST', '/core/auth/poll', undefined, key)).json(), {
-			status: 'approved',
+		assert.deepEqual(await call('PollSignIn', undefined, key), {
+			_tag: 'Approved',
 			account: { id: 'owner', username: 'owner' },
 		})
 		// The code is used up, so there is nothing left to wait for.
-		assert.equal((await wait()).status, 410)
+		const used = await wait()
+		assert.equal(used.status, 410)
+		assert.equal((await used.json())._tag, 'CodeExpired')
 	})
 })
 
@@ -107,14 +110,13 @@ test('the backend introduces the owner to a Core over its link, and writes nothi
 	await withCore('core-link', async ({ backend, call, writes }) => {
 		const before = await writes()
 		const dialer = { id: 'ab'.repeat(32), candidates: ['203.0.113.9:40000', '[2001:db8::1]:40000'] }
-		const introduce = (token, body = dialer) => call('POST', '/cores/core/introduce', body, token)
+		const introduce = (token, body = dialer) =>
+			call('Introduce', { id: 'core', dialer: body }, token)
 
 		// No link: the Core is off, or cannot reach the backend.
-		const off = await introduce('mra_owner')
-		assert.equal(off.status, 503)
-		assert.equal((await off.json()).error, 'core_offline')
+		await assert.rejects(introduce('mra_owner'), { _tag: 'Unavailable' })
 
-		const link = await backend.fetch('http://local.test/core/link', {
+		const link = await backend.fetch('http://localhost/core/link', {
 			headers: { upgrade: 'websocket', authorization: 'Bearer amc_test' },
 		})
 		assert.equal(link.status, 101)
@@ -128,30 +130,26 @@ test('the backend introduces the owner to a Core over its link, and writes nothi
 			)
 		})
 
-		const answer = await introduce('mra_owner')
-		assert.equal(answer.status, 200)
-		assert.deepEqual(await answer.json(), { candidates: ['198.51.100.7:16662'] })
+		assert.deepEqual(await introduce('mra_owner'), { candidates: ['198.51.100.7:16662'] })
 		assert.deepEqual(introduced, [dialer])
 
 		// Nobody but the owner is introduced, and the Core is not told about them.
-		assert.equal((await introduce('mra_friend')).status, 404)
-		assert.equal((await introduce('mra_owner', { id: 'short', candidates: [] })).status, 400)
-		assert.equal(
-			(await introduce('mra_owner', { ...dialer, candidates: ['core.example:1'] })).status,
-			400,
-		)
+		await assert.rejects(introduce('mra_friend'), { _tag: 'NotFound' })
+		await assert.rejects(introduce('mra_owner', { id: 'short', candidates: [] }))
+		await assert.rejects(introduce('mra_owner', { ...dialer, candidates: ['core.example:1'] }))
 		assert.deepEqual(introduced, [dialer])
 		assert.equal(await writes(), before)
 
 		// A key no Core has cannot hold a link.
-		const stranger = await backend.fetch('http://local.test/core/link', {
+		const stranger = await backend.fetch('http://localhost/core/link', {
 			headers: { upgrade: 'websocket', authorization: 'Bearer amc_other' },
 		})
 		assert.equal(stranger.status, 410)
+		assert.equal((await stranger.json())._tag, 'CoreRemoved')
 
 		// Removing the Core drops its link, so it learns at once.
 		const closed = new Promise((resolve) => link.webSocket.addEventListener('close', resolve))
-		assert.equal((await call('DELETE', '/cores/core', undefined, 'mra_owner')).status, 204)
+		await call('RemoveCore', { id: 'core' }, 'mra_owner')
 		await closed
 	})
 })
@@ -160,9 +158,7 @@ test('tickets carry the user and the Core, for the owner only', async () => {
 	await withCore('core-tickets', async ({ call, writes }) => {
 		const before = await writes()
 
-		const response = await call('POST', '/cores/core/ticket', undefined, 'mra_owner')
-		assert.equal(response.status, 200)
-		const { ticket } = await response.json()
+		const { ticket } = await call('IssueTicket', { id: 'core' }, 'mra_owner')
 		const { header, claims, valid } = decode(ticket)
 		assert.ok(valid, 'the signature verifies with the public key')
 		assert.deepEqual(header, { alg: 'EdDSA', typ: 'JWT', kid })
@@ -195,12 +191,14 @@ test('tickets carry the user and the Core, for the owner only', async () => {
 			'Core verifies session-ticket.json: sign a new one with WRITE_TICKET=1',
 		)
 
-		const again = await call('POST', '/cores/core/ticket', undefined, 'mra_owner')
-		assert.notEqual(decode((await again.json()).ticket).claims.jti, claims.jti)
+		const again = await call('IssueTicket', { id: 'core' }, 'mra_owner')
+		assert.notEqual(decode(again.ticket).claims.jti, claims.jti)
 
-		assert.equal((await call('POST', '/cores/core/ticket', undefined, 'mra_friend')).status, 404)
-		assert.equal((await call('POST', '/cores/nope/ticket', undefined, 'mra_owner')).status, 404)
-		assert.equal((await call('POST', '/cores/core/ticket', undefined, 'amc_test')).status, 401)
+		await assert.rejects(call('IssueTicket', { id: 'core' }, 'mra_friend'), { _tag: 'NotFound' })
+		await assert.rejects(call('IssueTicket', { id: 'nope' }, 'mra_owner'), { _tag: 'NotFound' })
+		await assert.rejects(call('IssueTicket', { id: 'core' }, 'amc_test'), {
+			_tag: 'InvalidCredentials',
+		})
 		assert.equal(await writes(), before)
 	})
 })
@@ -210,69 +208,74 @@ test('state reports write only what changed', async () => {
 		const state = {
 			version: '0.1.0',
 			address: 'https://192.168.1.2:16662',
-			public_address: null,
-			cert_fingerprint: 'a'.repeat(64),
+			publicAddress: null,
+			certFingerprint: 'a'.repeat(64),
 		}
 		const core = () => backend.db.prepare("SELECT * FROM cores WHERE id = 'core'").first()
 
 		const before = await writes()
-		assert.equal((await call('POST', '/core/state', state)).status, 204)
+		await call('ReportState', state)
 		assert.equal((await core()).cert_fingerprint, 'a'.repeat(64))
 		assert.equal((await core()).version, '0.1.0')
 		const first = await writes()
 		assert.ok(first > before)
 
-		assert.equal((await call('POST', '/core/state', state)).status, 204)
+		await call('ReportState', state)
 		assert.equal(await writes(), first, 'the same report again writes nothing')
 
-		const moved = { ...state, public_address: 'https://203.0.113.5:16662' }
-		assert.equal((await call('POST', '/core/state', moved)).status, 204)
+		const moved = { ...state, publicAddress: 'https://203.0.113.5:16662' }
+		await call('ReportState', moved)
 		assert.equal((await core()).public_address, 'https://203.0.113.5:16662')
 		assert.equal(await writes(), first + 1, 'one changed field is one write')
 
 		const plain = { ...state, address: 'http://192.168.1.2:16662' }
-		assert.equal((await call('POST', '/core/state', plain)).status, 400)
-		assert.equal(
-			(await call('POST', '/core/state', { ...state, cert_fingerprint: null })).status,
-			400,
-		)
+		await assert.rejects(call('ReportState', plain), { _tag: 'InvalidInput' })
 
-		assert.equal((await call('DELETE', '/cores/core', undefined, 'mra_owner')).status, 204)
-		const removed = await call('POST', '/core/state', state)
-		assert.equal(removed.status, 410)
-		assert.equal((await removed.json()).error, 'core_removed')
+		await call('RemoveCore', { id: 'core' }, 'mra_owner')
+		await assert.rejects(call('ReportState', state), { _tag: 'CoreRemoved' })
 	})
 })
 
 test('a Core leaves its account with its own key, once', async () => {
 	await withCore('core-leave', async ({ backend, call }) => {
-		assert.equal((await call('DELETE', '/core', undefined, 'mra_owner')).status, 401)
-		assert.equal((await call('DELETE', '/core')).status, 204)
+		await assert.rejects(call('LeaveAccount', undefined, 'mra_owner'), {
+			_tag: 'InvalidCredentials',
+		})
+		await call('LeaveAccount', undefined)
 		assert.equal(await backend.db.prepare("SELECT 1 FROM cores WHERE id = 'core'").first(), null)
-		const again = await call('DELETE', '/core')
-		assert.equal(again.status, 410)
-		assert.equal((await again.json()).error, 'core_removed')
+		await assert.rejects(call('LeaveAccount', undefined), { _tag: 'CoreRemoved' })
 	})
 })
 
-test('the old Core routes are gone, and a removed Core is told so on every route it calls', async () => {
-	await withCore('core-old-routes', async ({ call }) => {
-		for (const [method, path] of [
-			['POST', '/core/address'],
-			['DELETE', '/core/auth'],
-			['POST', '/core/reachability'],
-			['PUT', '/core/servers'],
+test('a removed Core is told so on every call it makes', async () => {
+	await withCore('core-removed', async ({ call }) => {
+		const storage = {
+			enabled: false,
+			service: false,
+			cap: 0,
+			used: 0,
+			free: 0,
+			egressCap: 0,
+			egressToday: 0,
+			versions: [],
+		}
+		await call('RemoveCore', { id: 'core' }, 'mra_owner')
+		for (const [tag, payload] of [
+			[
+				'ReportState',
+				{
+					version: '1',
+					address: 'https://192.168.1.2:16662',
+					publicAddress: null,
+					certFingerprint: 'a'.repeat(64),
+				},
+			],
+			['ReportStorage', storage],
+			['ForgetPlayers', { serverId: 'server', shareId: null }],
 		])
-			assert.equal((await call(method, path, {})).status, 404, `${method} ${path}`)
-
-		assert.equal((await call('DELETE', '/cores/core', undefined, 'mra_owner')).status, 204)
-		// The key is checked before the body is read, so a body that does not fit is not the answer.
-		for (const [method, path] of [
-			['POST', '/core/state'],
-			['POST', '/core/storage'],
-			['DELETE', '/core/players'],
-		])
-			assert.equal((await call(method, path, {})).status, 410, `${method} ${path}`)
-		assert.equal((await call('POST', '/core/storage', {}, 'not_a_key')).status, 401)
+			await assert.rejects(call(tag, payload), { _tag: 'CoreRemoved' }, tag)
+		await assert.rejects(call('ReportStorage', storage, 'not_a_key'), {
+			_tag: 'InvalidCredentials',
+		})
 	})
 })

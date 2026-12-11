@@ -22,12 +22,10 @@ test('expired sign-in flows and sessions are swept, and refreshable sessions sta
 				"INSERT INTO sessions SELECT 'refreshable-session','refreshable-hash',user_id,created,last_login,'2020-01-01','2099-01-01',user_agent,ip FROM sessions WHERE id = 'friend'",
 			)
 			.run()
-		const response = await backend.fetch('http://local.test/auth/password', {
-			method: 'PATCH',
-			headers: { authorization: 'Bearer mra_friend', 'content-type': 'application/json' },
-			body: JSON.stringify({ flow: 'invalid-flow' }),
-		})
-		assert.equal(response.status, 401)
+		await assert.rejects(
+			backend.call('ChangePassword', { flow: 'invalid-flow' }, { token: 'mra_friend' }),
+			{ _tag: 'InvalidCredentials' },
+		)
 		assert.equal(
 			await backend.db.prepare("SELECT id FROM auth_flows WHERE id = 'expired-flow'").first(),
 			null,

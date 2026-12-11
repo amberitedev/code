@@ -1,15 +1,16 @@
-import type { StoreHost } from '@amberite/contracts/schema/protocol'
+import { Statement } from 'effect/sql'
 import type {
 	ExternalFile,
+	StoreHost,
 	StoredShare,
 	VersionDownload,
+	VersionManifest,
 	VersionUpload,
-} from '@amberite/contracts/schema/backend'
+} from '@amberite/contracts/backend'
 import { Effect } from 'effect'
 
 import { isPrivateHost } from '../common/address'
-import { refuse } from '../common/failure'
-import { Bindings, Db } from '../common/services'
+import { all, Bindings } from '../common/services'
 import { fetchTicket, storeTicket } from '../cores/tickets'
 
 // The pool side of sharing: which Core holds a share, the manifest an owner's App sends, and the
@@ -45,13 +46,14 @@ export const versionHash = (objects: Iterable<string>) => {
 /** The distinct object bytes of a version. */
 export function versionBytes(files: readonly ExternalFile[]): number {
 	const seen = new Map<string, number>()
-	for (const file of files) seen.set(file.object, file.object_size)
+	for (const file of files) seen.set(file.object, file.objectSize)
 	let total = 0
 	for (const size of seen.values()) total += size
 	return total
 }
 
-const HOLDER_COLUMNS = 'id, address, public_address, cert_fingerprint'
+const HOLDER_COLUMNS =
+	'id, address, public_address AS publicAddress, cert_fingerprint AS certFingerprint'
 
 type Candidate = StoreHost & { owner_id: string; room: number }
 
@@ -62,16 +64,12 @@ type Candidate = StoreHost & { owner_id: string; room: number }
  */
 const eligibleCores = Effect.gen(function* () {
 	const env = yield* Bindings
-	const db = yield* Db
 	const local = env.LOCAL_DEV === 'true'
-	const rows = yield* db.all<Candidate>(
-		`SELECT c.${HOLDER_COLUMNS.replaceAll(', ', ', c.')}, c.owner_id, s.cap - s.used AS room FROM cores c JOIN core_storage s ON s.core_id = c.id WHERE s.enabled = 1 AND s.cap > s.used AND s.reported > ?1 AND (?2 OR (s.service = 1 AND c.public_address IS NOT NULL)) AND c.cert_fingerprint IS NOT NULL`,
-		new Date(Date.now() - REPORT_FRESH_MS).toISOString(),
-		local ? 1 : 0,
-	)
+	const rows =
+		yield* all<Candidate>`SELECT c.${Statement.literal(HOLDER_COLUMNS.replaceAll(', ', ', c.'))}, c.owner_id, s.cap - s.used AS room FROM cores c JOIN core_storage s ON s.core_id = c.id WHERE s.enabled = 1 AND s.cap > s.used AND s.reported > ${new Date(Date.now() - REPORT_FRESH_MS).toISOString()} AND (${local ? 1 : 0} OR (s.service = 1 AND c.public_address IS NOT NULL)) AND c.cert_fingerprint IS NOT NULL`
 	if (local) return rows
 	return rows.filter(
-		(core) => core.public_address && !isPrivateHost(new URL(core.public_address).hostname),
+		(core) => core.publicAddress && !isPrivateHost(new URL(core.publicAddress).hostname),
 	)
 })
 
@@ -105,12 +103,10 @@ export const place = (
 	{ serverCore, members }: { serverCore: string | null; members: boolean },
 ) =>
 	Effect.gen(function* () {
-		const db = yield* Db
-		const own = yield* db.all<{ id: string; enabled: number }>(
-			'SELECT c.id, s.enabled FROM cores c JOIN core_storage s ON s.core_id = c.id WHERE c.owner_id = ? AND s.reported > ? AND c.cert_fingerprint IS NOT NULL',
-			ownerId,
-			new Date(Date.now() - REPORT_FRESH_MS).toISOString(),
-		)
+		const own = yield* all<{
+			id: string
+			enabled: number
+		}>`SELECT c.id, s.enabled FROM cores c JOIN core_storage s ON s.core_id = c.id WHERE c.owner_id = ${ownerId} AND s.reported > ${new Date(Date.now() - REPORT_FRESH_MS).toISOString()} AND c.cert_fingerprint IS NOT NULL`
 		const privateCores = own.filter((core) => !core.enabled).map((core) => core.id)
 		if (privateCores.length) {
 			const home =
@@ -121,11 +117,11 @@ export const place = (
 		const held = [current.home, current.replica].filter((id): id is string => id !== null)
 		const offering = held.length
 			? new Set(
-					(yield* db.all<{ id: string }>(
-						'SELECT c.id FROM cores c JOIN core_storage s ON s.core_id = c.id WHERE s.enabled = 1 AND c.owner_id != ? AND c.id IN (SELECT value FROM json_each(?))',
-						ownerId,
-						JSON.stringify(held),
-					)).map((row) => row.id),
+					(yield* all<{
+						id: string
+					}>`SELECT c.id FROM cores c JOIN core_storage s ON s.core_id = c.id WHERE s.enabled = 1 AND c.owner_id != ${ownerId} AND c.id IN (SELECT value FROM json_each(${JSON.stringify(held)}))`).map(
+						(row) => row.id,
+					),
 				)
 			: new Set<string>()
 		const kept = held.filter((id) => offering.has(id))
@@ -145,13 +141,13 @@ export const place = (
 	})
 
 /** A Core as `cores` holds it: one that does not serve HTTPS yet has no fingerprint. */
-type HolderRow = Omit<StoreHost, 'cert_fingerprint'> & { cert_fingerprint: string | null }
+type HolderRow = Omit<StoreHost, 'certFingerprint'> & { certFingerprint: string | null }
 
 /** The rows among `rows` with these ids, in the given order, that the App can reach. */
-function reachable(ids: string[], rows: HolderRow[]): StoreHost[] {
+function reachable(ids: string[], rows: readonly HolderRow[]): StoreHost[] {
 	return ids.flatMap((id) =>
-		rows.flatMap(({ cert_fingerprint, ...row }) =>
-			row.id === id && cert_fingerprint !== null ? [{ ...row, cert_fingerprint }] : [],
+		rows.flatMap(({ certFingerprint, ...row }) =>
+			row.id === id && certFingerprint !== null ? [{ ...row, certFingerprint }] : [],
 		),
 	)
 }
@@ -161,11 +157,8 @@ export const holders = (ids: (string | null)[]) =>
 	Effect.gen(function* () {
 		const wanted = ids.filter((id): id is string => id !== null)
 		if (!wanted.length) return []
-		const db = yield* Db
-		const rows = yield* db.all<HolderRow>(
-			`SELECT ${HOLDER_COLUMNS} FROM cores WHERE id IN (SELECT value FROM json_each(?))`,
-			JSON.stringify(wanted),
-		)
+		const rows =
+			yield* all<HolderRow>`SELECT ${Statement.literal(HOLDER_COLUMNS)} FROM cores WHERE id IN (SELECT value FROM json_each(${JSON.stringify(wanted)}))`
 		return reachable(wanted, rows)
 	})
 
@@ -174,12 +167,8 @@ export const confirmedHolders = (ids: (string | null)[], root: string) =>
 	Effect.gen(function* () {
 		const wanted = ids.filter((id): id is string => id !== null)
 		if (!wanted.length) return []
-		const db = yield* Db
-		const rows = yield* db.all<HolderRow>(
-			`SELECT ${HOLDER_COLUMNS.replaceAll(', ', ', c.').replace('id', 'c.id')} FROM cores c JOIN core_holdings h ON h.core_id = c.id WHERE h.version_hash = ? AND c.id IN (SELECT value FROM json_each(?))`,
-			root,
-			JSON.stringify(wanted),
-		)
+		const rows =
+			yield* all<HolderRow>`SELECT ${Statement.literal(HOLDER_COLUMNS.replaceAll(', ', ', c.').replace('id', 'c.id'))} FROM cores c JOIN core_holdings h ON h.core_id = c.id WHERE h.version_hash = ${root} AND c.id IN (SELECT value FROM json_each(${JSON.stringify(wanted)}))`
 		return reachable(wanted, rows)
 	})
 
@@ -193,11 +182,14 @@ export const versionDownload = (holderList: StoreHost[], root: string) =>
 		(ticket): VersionDownload => ({ holders: holderList, ticket }),
 	)
 
-/** What the owner needs to upload a version: the home Core and a store ticket for it. */
+/**
+ * What the owner needs to upload a version: the home Core and a store ticket for it. None once
+ * that Core is gone; the owner's next push places the share again.
+ */
 export const versionUpload = (homeId: string, root: string, bytes: number) =>
 	Effect.gen(function* () {
 		const [core] = yield* holders([homeId])
-		if (!core) return yield* refuse('no_storage', 'The Core holding this share is gone')
+		if (!core) return undefined
 		const { ticket, expires } = yield* storeTicket(core.id, root, bytes)
 		return { core, ticket, expires } satisfies VersionUpload
 	})
@@ -208,9 +200,9 @@ export const versionObjects = (instanceId: string, version: number) =>
 		const env = yield* Bindings
 		const files = yield* Effect.promise(async () => {
 			const stored = await env.FILES.get(manifestKey(instanceId, version))
-			return stored ? (await stored.json<{ external_files: ExternalFile[] }>()).external_files : []
+			return stored ? (await stored.json<VersionManifest>()).externalFiles : []
 		})
-		return new Map(files.map((file) => [file.object, file.object_size]))
+		return new Map(files.map((file) => [file.object, file.objectSize]))
 	})
 
 /** The bytes of `objects` that `before` did not have. */
@@ -241,10 +233,9 @@ export function shareUsage(versions: CountedVersion[]): number {
  */
 export const ownerShares = (ownerId: string) =>
 	Effect.gen(function* () {
-		const db = yield* Db
 		const [rows, own] = yield* Effect.all(
 			[
-				db.all<{
+				all<{
 					id: string
 					name: string
 					home: string | null
@@ -254,14 +245,10 @@ export const ownerShares = (ownerId: string) =>
 					added: number | null
 					ready: number
 					created: string
-				}>(
-					`SELECT i.id, i.name, i.home, i.replica, v.version, v.bytes, v.added, v.ready, v.created
-				FROM shared_instances i LEFT JOIN shared_instance_versions v ON v.instance_id = i.id AND (v.ready = 1 OR v.created > ?2)
-				WHERE i.owner_id = ?1 ORDER BY i.created, i.id, v.version`,
-					ownerId,
-					new Date(Date.now() - UNCONFIRMED_TTL_MS).toISOString(),
-				),
-				db.all<{ id: string }>('SELECT id FROM cores WHERE owner_id = ?', ownerId),
+				}>`SELECT i.id, i.name, i.home, i.replica, v.version, v.bytes, v.added, v.ready, v.created
+				FROM shared_instances i LEFT JOIN shared_instance_versions v ON v.instance_id = i.id AND (v.ready = 1 OR v.created > ${new Date(Date.now() - UNCONFIRMED_TTL_MS).toISOString()})
+				WHERE i.owner_id = ${ownerId} ORDER BY i.created, i.id, v.version`,
+				all<{ id: string }>`SELECT id FROM cores WHERE owner_id = ${ownerId}`,
 			],
 			{ concurrency: 'unbounded' },
 		)

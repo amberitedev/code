@@ -1,21 +1,184 @@
-import { AccountRpcs, CoreRpcs, DevRpcs, PublicRpcs } from '@amberite/contracts/schema/backend'
-import { ApiFailure } from '@amberite/contracts/schema/protocol'
-import { RpcMiddleware, type RpcGroup } from 'effect/rpc'
+import {
+	BackendRpcs,
+	ExternalFile,
+	HeldVersion,
+	InstanceVersion,
+	Invite,
+	MAX_VERSION_FILES,
+	RemovedFile,
+	StorageReport,
+	VersionContent,
+	VersionManifest,
+} from '@amberite/contracts/backend'
+import { Effect, Schema, SchemaIssue } from 'effect'
+import { RpcGroup, RpcMiddleware } from 'effect/rpc'
 
-import { AccountAuth, CoreAuth, DevAuth } from './common/auth'
+// Decoding or encoding thousands of files as structs costs a Worker more CPU than a Free-plan
+// request may spend. The calls that carry a version's files are served with schemas that have the
+// contract's Type and Encoded, so the wire is the contract's, but check each long list in one
+// plain loop (`checked`) or, for what the backend checked when it was pushed, not at all
+// (`stored`).
 
-/** Answers a defect as `internal_error` and reports it, so no call fails any other way. */
-export class Reported extends RpcMiddleware.Service<Reported>()('Reported', {
-	error: ApiFailure,
-}) {}
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value)
+const isText = (value: unknown, pattern: RegExp, max = Infinity): value is string =>
+	typeof value === 'string' && value.length <= max && pattern.test(value)
+const isCount = (value: unknown): value is number =>
+	typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+const SHA1 = /^[0-9a-f]{40}$/
+const SHA256 = /^[0-9a-f]{64}$/
 
-/** Every call the backend answers, each checked by the credential its group needs. */
-export const Served = PublicRpcs.merge(
-	AccountRpcs.middleware(AccountAuth),
-	CoreRpcs.middleware(CoreAuth),
-	DevRpcs.middleware(DevAuth),
+/** A list of up to `max` items, each read by `read`, which gives undefined for a wrong one. */
+const checked = <S extends Schema.Top>(
+	read: (value: unknown) => S['Type'] | undefined,
+	expected: string,
+	max = Infinity,
+) =>
+	Schema.declareConstructor<ReadonlyArray<S['Type']>, ReadonlyArray<S['Encoded']>>()(
+		[],
+		() => (input, ast, options) => {
+			const wrong = () => Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
+			if (!Array.isArray(input) || input.length > max) return wrong()
+			const items: S['Type'][] = []
+			for (const value of input) {
+				const item = read(value)
+				if (item === undefined) return wrong()
+				items.push(item)
+			}
+			return Effect.succeed(items)
+		},
+		{ expected },
+	)
+
+/** A list the backend checked when it was pushed, answered without checking each item again. */
+const stored = <S extends Schema.Top>() =>
+	Schema.declareConstructor<ReadonlyArray<S['Type']>, ReadonlyArray<S['Encoded']>>()(
+		[],
+		() => (input, ast, options) =>
+			Array.isArray(input)
+				? Effect.succeed(input)
+				: Effect.fail(new SchemaIssue.InvalidType(ast, input, options)),
+	)
+
+const pushedFile = (value: unknown): ExternalFile | undefined => {
+	if (!isRecord(value)) return
+	const { fileName, fileType, fileSize, sha1, sha256, object, objectSize, key } = value
+	if (
+		isText(fileName, /\S/, 1024) &&
+		isText(fileType, /^[a-z0-9_-]{1,64}$/) &&
+		isCount(fileSize) &&
+		isText(sha1, SHA1) &&
+		isText(sha256, SHA256) &&
+		isText(object, SHA256) &&
+		isCount(objectSize) &&
+		(key === undefined || isText(key, SHA256))
+	)
+		return {
+			fileName,
+			fileType,
+			fileSize,
+			sha1,
+			sha256,
+			object,
+			objectSize,
+			...(key === undefined ? {} : { key }),
+		}
+}
+
+const removedFile = (value: unknown): RemovedFile | undefined => {
+	if (!isRecord(value)) return
+	const { type, versionId, parent, filename } = value
+	if (type === 'version' && isText(versionId, /\S/, 256)) return { type, versionId }
+	if (type === 'path' && typeof parent === 'string' && typeof filename === 'string')
+		return { type, parent, filename }
+}
+
+const heldVersion = (value: unknown): HeldVersion | undefined => {
+	if (!isRecord(value)) return
+	const { root, bytes } = value
+	if (isText(root, SHA256) && isCount(bytes)) return { root, bytes }
+}
+
+const manifestWith = <F extends Schema.Top, R extends Schema.Top>(
+	externalFiles: F,
+	removedFiles: R,
+) =>
+	Schema.Struct({
+		...VersionManifest.fields,
+		content: Schema.Struct({ ...VersionContent.fields, removedFiles }),
+		externalFiles,
+	})
+
+const PushedManifest = manifestWith(
+	checked<typeof ExternalFile>(pushedFile, 'files with names, types, sizes and hashes'),
+	checked<typeof RemovedFile>(removedFile, 'removed versions and paths', MAX_VERSION_FILES),
+)
+
+const StoredVersion = Schema.Struct({
+	...InstanceVersion.fields,
+	manifest: manifestWith(stored<typeof ExternalFile>(), stored<typeof RemovedFile>()),
+})
+
+const StoredInvite = Schema.Struct({
+	...Invite.fields,
+	version: Schema.optionalKey(StoredVersion),
+})
+
+type Rpcs = RpcGroup.Rpcs<typeof BackendRpcs>
+
+/** The contract's call `tag`. */
+const contract = <const Tag extends Rpcs['_tag']>(tag: Tag) =>
+	// `requests` is keyed by tag, but its type is every call's.
+	BackendRpcs.requests.get(tag) as Extract<Rpcs, { readonly _tag: Tag }>
+
+const push = contract('CreateVersion')
+const Push = Schema.Struct({ ...push.payloadSchema.fields, manifest: PushedManifest })
+const Storage = Schema.Struct({
+	...StorageReport.fields,
+	versions: checked<typeof HeldVersion>(heldVersion, 'versions with a hash and a size', 10_000),
+})
+
+/** Fails to compile unless `A` and `B` have the same Type and the same Encoded. */
+type Same<A extends Schema.Top, B extends Schema.Top> = [
+	[A['Type'], A['Encoded']],
+	[B['Type'], B['Encoded']],
+] extends [[B['Type'], B['Encoded']], [A['Type'], A['Encoded']]]
+	? true
+	: false
+const sameWire: [
+	Same<typeof Push, typeof push.payloadSchema>,
+	Same<typeof Storage, typeof StorageReport>,
+	Same<typeof StoredVersion, typeof InstanceVersion>,
+	Same<typeof StoredInvite, typeof Invite>,
+] = [true, true, true, true]
+void sameWire
+
+/** Answers a defect as one with a generic message and reports it, so no internals leak. */
+export class Reported extends RpcMiddleware.Service<Reported>()('Reported') {}
+
+/** Every call the backend answers, as the contract declares it. */
+export const Served = BackendRpcs.omit(
+	'CreateVersion',
+	'CreateServerShareVersion',
+	'ReportStorage',
+	'GetLatestVersion',
+	'GetVersion',
+	'GetLatestShareVersion',
+	'GetShareVersion',
+	'GetInvite',
+)
+	.add(
+		push.setPayload(Push).setSuccess(StoredVersion),
+		contract('CreateServerShareVersion').setPayload(Push).setSuccess(StoredVersion),
+		contract('ReportStorage').setPayload(Storage),
+		contract('GetLatestVersion').setSuccess(StoredVersion),
+		contract('GetVersion').setSuccess(StoredVersion),
+		contract('GetLatestShareVersion').setSuccess(StoredVersion),
+		contract('GetShareVersion').setSuccess(StoredVersion),
+		contract('GetInvite').setSuccess(StoredInvite),
+	)
 	// Added last, so it wraps the credential checks too.
-).middleware(Reported)
+	.middleware(Reported)
 
 /** The handlers a domain answers: its share of {@link Served}, typed by each call. */
 export type Handlers = Partial<RpcGroup.HandlersFrom<RpcGroup.Rpcs<typeof Served>>>

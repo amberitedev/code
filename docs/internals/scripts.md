@@ -203,7 +203,7 @@ arguments. It also makes a local ticket key in `.data/backend/ticket-key.json`, 
 `TICKET_KEY`, and serves its public half from `.data/backend/assets/core/keys.json` in place of the
 production keys. No Cloudflare account, billing, remote D1, or remote R2 is used.
 
-`node apps/backend/tests/accounts.mjs <backend-url>` runs the focused HTTP and native WebSocket
+`node apps/backend/tests/accounts.mjs <backend-url>` runs the focused RPC and friends socket
 contract proof against the already-running backend. Its private test credentials stay in
 `.data/backend-proof/accounts.json`; rerunning after a restart verifies the same accounts persist.
 
