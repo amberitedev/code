@@ -27,7 +27,7 @@ export const CapeLikeTextButton = <M>(
 		.children(
 			h.span
 				.class(
-					'relative block overflow-hidden rounded-lg border-0 p-[3px] shadow-[var(--shadow-button)] transition-[transform,background,color,filter] duration-200 group-active:scale-95 group-hover:brightness-[--hover-brightness] group-focus-visible:brightness-[--hover-brightness]',
+					'relative block overflow-hidden rounded-lg border-0 p-[3px] shadow-[var(--shadow-button)] transition-[transform,background,color,filter] duration-200 group-active:scale-95 group-hover:brightness-(--hover-brightness) group-focus-visible:brightness-(--hover-brightness)',
 					highlighted ? 'bg-brand text-brand' : 'text-primary [background:var(--color-button-bg)]',
 				)
 				.children(

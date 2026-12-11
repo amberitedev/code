@@ -468,7 +468,7 @@ export const NavTabs = Html.component({
 											link
 												.icon?.(h)
 												.class(
-													'size-5 text-[--color-selected-icon]',
+													'size-5 text-(--color-selected-icon)',
 													navigation && 'hidden sm:block',
 												),
 											h.span.class('text-nowrap').children(link.label),

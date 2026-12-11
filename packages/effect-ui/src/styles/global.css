@@ -1,10 +1,6 @@
 /* The old App's global.scss (apps/app-frontend/src/assets/stylesheets), up to its omorphia import.
    The rest is global-inputs.css, which loads after omorphia. */
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
-
 @font-face {
 	font-family: 'bundled-minecraft-font-mrapp';
 	font-style: normal;

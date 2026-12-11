@@ -152,7 +152,7 @@ export const Input = <M, R = never>(
 		.disabled(disabled)
 		.attr('readonly', readonly ? '' : undefined)
 		.class(
-			'min-w-0 appearance-none !min-h-0 !border-0 !bg-transparent !p-0 font-medium text-primary !shadow-none !outline-none placeholder:text-secondary focus:ring-0',
+			'min-w-0 appearance-none !min-h-0 !border-0 !bg-transparent !p-0 font-medium text-primary !shadow-none !outline-hidden placeholder:text-secondary focus:ring-0',
 			hasSuffix ? 'col-start-1 row-start-1 w-0 !min-w-full' : 'w-full flex-1',
 			inputClass,
 			controlClass,

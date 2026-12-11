@@ -84,7 +84,7 @@ export const Textarea = <M, R = never>(
 		.disabled(disabled)
 		.attr('readonly', readonly ? '' : undefined)
 		.class(
-			'min-h-0 min-w-0 w-full flex-1 self-stretch appearance-none border-0 bg-transparent p-0 font-medium text-base text-primary shadow-none outline-none placeholder:text-secondary focus:text-contrast focus:ring-0',
+			'min-h-0 min-w-0 w-full flex-1 self-stretch appearance-none border-0 bg-transparent p-0 font-medium text-base text-primary shadow-none outline-hidden placeholder:text-secondary focus:text-contrast focus:ring-0',
 			inputClass,
 			controlClass,
 			RESIZE[resize],

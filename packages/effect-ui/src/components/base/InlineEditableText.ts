@@ -196,7 +196,7 @@ export const InlineEditableText = Html.component({
 								placeholder,
 							})
 							.class(
-								'absolute inset-0 top-px w-full !h-full !min-h-0 min-w-0 truncate bg-transparent !p-0 text-inherit !border-b-2 border-0 !border-brand !border-solid !shadow-none [font:inherit] !outline-none',
+								'absolute inset-0 top-px w-full !h-full !min-h-0 min-w-0 truncate bg-transparent !p-0 text-inherit !border-b-2 border-0 !border-brand !border-solid !shadow-none [font:inherit] !outline-hidden',
 								h.props.inputClass,
 							)
 							.on('input', ({ value }) => Message.Typed({ value }))

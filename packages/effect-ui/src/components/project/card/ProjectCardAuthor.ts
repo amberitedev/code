@@ -20,12 +20,12 @@ export const ProjectCardAuthor = <M>(
 			AutoLink(h, { to: author.link })
 				.class(
 					author.link &&
-						'custom-focus-indicator text-inherit outline-none group focus-visible:text-[--color-focus-ring] smart-clickable:allow-pointer-events',
+						'custom-focus-indicator text-inherit outline-hidden group focus-visible:text-(--color-focus-ring) smart-clickable:allow-pointer-events',
 				)
 				.children(
 					h.span
 						.class(
-							'group-focus:underline group-focus:brightness-[--hover-brightness] group-hover:brightness-[--hover-brightness] group-hover:underline',
+							'group-focus:underline group-focus:brightness-(--hover-brightness) group-hover:brightness-(--hover-brightness) group-hover:underline',
 						)
 						.children(author.name),
 					author.link?.startsWith('http') && ExternalIcon(h).class('shrink-0 ml-1'),

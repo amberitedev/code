@@ -52,6 +52,3 @@ textarea::placeholder {
 	opacity: 0.6;
 }
 
-/* Tailwind 3 writes variants at the end of the file unless told where. global.scss was its own
-   file, so they came before overlayscrollbars and omorphia. */
-@tailwind variants;

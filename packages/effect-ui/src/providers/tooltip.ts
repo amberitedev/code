@@ -1,7 +1,7 @@
 import type { Placement } from '@floating-ui/dom'
-import { Effect, Schema } from 'effect'
-import { Atom } from 'effect/reactivity'
-import { Command, Component, UiAtom } from 'effect/ui'
+import { Effect, Queue, Schema, Stream } from 'effect'
+import { Command, Component, Subscription, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 export type TooltipPlacement = Placement
 
@@ -51,8 +51,8 @@ const CLOSED: TooltipState = {
 	owner: null,
 }
 
-// One tooltip per page, as the old module's `activeTooltip` ref. Its readers follow it through
-// `activeTooltipAtom`; elements drive it from their own DOM listeners.
+// One tooltip per page, as the old module's `activeTooltip` ref. Elements drive it from their
+// own DOM listeners; `ProvideActiveTooltip` follows it for its readers.
 let active = CLOSED
 const listeners = new Set<(state: TooltipState) => void>()
 const setActive = (next: TooltipState) => {
@@ -60,15 +60,41 @@ const setActive = (next: TooltipState) => {
 	for (const listener of listeners) listener(next)
 }
 
-const activeTooltipAtom = Atom.readable((get) => {
-	const listener = (state: TooltipState) => get.setSelf(state)
-	listeners.add(listener)
-	get.addFinalizer(() => listeners.delete(listener))
-	return active
-}).pipe(Atom.keepAlive)
+const TooltipStateSchema = Schema.declare(
+	(input: unknown): input is TooltipState => typeof input === 'object' && input !== null,
+)
+const ActiveTooltipMessage = UiSchema.TaggedEnum({ Changed: { state: TooltipStateSchema } })
 
 /** The shown tooltip as a shared key: `reads: { tooltip: ActiveTooltip }`. */
-export const ActiveTooltip = UiAtom.share(activeTooltipAtom, { name: 'ActiveTooltip' })
+export const ActiveTooltip = Component.sharedKey({ name: 'ActiveTooltip', schema: TooltipStateSchema })
+
+/** Follows the page's one tooltip for everything `view` draws. It adds no element. */
+export const ProvideActiveTooltip = Html.component({
+	name: 'ActiveTooltip',
+	model: TooltipStateSchema,
+	message: ActiveTooltipMessage,
+	shares: { key: ActiveTooltip, value: ({ model }) => model, schema: TooltipStateSchema },
+	restore: false,
+}).make({
+	init: () => active,
+	update: (_, { state }) => state,
+	subscriptions: () => [
+		Subscription.make('active', null, () =>
+			Stream.callback<typeof ActiveTooltipMessage.Type>((queue) =>
+				Effect.acquireRelease(
+					Effect.sync(() => {
+						const listener = (state: TooltipState) =>
+							Queue.offerUnsafe(queue, ActiveTooltipMessage.Changed({ state }))
+						listeners.add(listener)
+						return listener
+					}),
+					(listener) => Effect.sync(() => listeners.delete(listener)),
+				),
+			),
+		),
+	],
+	parts: () => ({}),
+})
 
 const sources = new WeakMap<HTMLElement, TooltipSource>()
 let showTimer: ReturnType<typeof setTimeout> | undefined

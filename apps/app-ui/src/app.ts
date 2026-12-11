@@ -89,7 +89,7 @@ export const App = Html.component({
 										RouteLoading(h, { props: { route: model.route } }),
 										h.div
 											.id('background-teleport-target')
-											.class('absolute h-full -z-10 rounded-tl-[--radius-xl] overflow-hidden')
+											.class('absolute h-full -z-10 rounded-tl-(--radius-xl) overflow-hidden')
 											.style({ width: 'calc(100% - var(--right-bar-width))' }),
 										// One case per page. Porting a page replaces its `null` with the lazy page.
 										AppRoute.match(model.route, {

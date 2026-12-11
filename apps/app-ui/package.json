@@ -7,31 +7,21 @@
 	"scripts": {
 		"dev": "vp dev",
 		"build": "vp build",
-		"typecheck": "tsc -p . && tsc -p parity",
-		"parity": "node parity/run.ts"
+		"typecheck": "tsc -p ."
 	},
 	"dependencies": {
 		"@amberite/client-runtime": "workspace:*",
 		"@amberite/effect-ui": "workspace:*",
-		"@amberite/shared": "workspace:*",
 		"@modrinth/assets": "workspace:*",
-		"@sentry/browser": "^11.23.0",
-		"@sfirew/minecraft-motd-parser": "^1.1.6",
+		"@rsfx/platform-tauri": "workspace:*",
 		"@tauri-apps/api": "~2.11.1",
-		"@tauri-apps/plugin-window-state": "~2.4.1",
-		"dayjs": "^1.11.23",
 		"effect": "4.2.0",
-		"overlayscrollbars": "^2.17.1",
-		"posthog-js": "^1.457.5"
+		"overlayscrollbars": "^2.17.1"
 	},
 	"devDependencies": {
-		"@amberite/contracts": "workspace:*",
-		"@modrinth/tooling-config": "workspace:*",
+		"@tailwindcss/vite": "4.3.5",
 		"@types/node": "^24",
-		"autoprefixer": "^10.7.0",
-		"playwright": "1.65.2",
-		"postcss": "^8.5.33",
-		"tailwindcss": "^3.4.4",
+		"tailwindcss": "4.3.5",
 		"typescript": "^7.0.2",
 		"vite": "^8.0.0"
 	}

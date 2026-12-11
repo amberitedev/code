@@ -43,7 +43,7 @@ export const SegmentedBar = <M>(
 						h.div
 							.key(segment.id)
 							.class(
-								'h-full min-w-0 bg-gradient-to-b from-white/10 to-black/10 motion-safe:transition-[flex-grow] motion-safe:duration-300',
+								'h-full min-w-0 bg-linear-to-b from-white/10 to-black/10 motion-safe:transition-[flex-grow] motion-safe:duration-300',
 								segment.color,
 							)
 							.style({ flexGrow: String(segment.value), flexBasis: '0%' })

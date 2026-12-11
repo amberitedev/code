@@ -25,8 +25,7 @@ export default defineConfig({
 	test: {
 		projects: [
 			{
-				// The App's own import shortcut, for the logic its UI calls. `?view` icons, for the new App's.
-				plugins: [svgViews()],
+				// The App's own import shortcut, for the logic its UI calls.
 				resolve: { alias: { '@': NodePath.resolve(import.meta.dirname, 'apps/app-frontend/src') } },
 				// `*.svg?view` icons, for tests of the new App's components.
 				plugins: [svgViews()],
@@ -46,7 +45,6 @@ export default defineConfig({
 					],
 					exclude: [
 						'**/*.browser.test.ts',
-						'**/*.twin.test.ts',
 						'**/.data/**',
 						'**/.repos/**',
 						'**/dist/**',
@@ -58,7 +56,6 @@ export default defineConfig({
 				},
 			},
 			'apps/app-frontend/vitest.browser.config.ts',
-			'packages/effect-ui/vitest.browser.config.ts',
 		],
 	},
 	staged: {

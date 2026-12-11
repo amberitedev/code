@@ -1,5 +1,3 @@
-import './InputFrame.css'
-
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -42,11 +40,11 @@ export const InputFrame = <M, R = never>(
 		? 'border-red bg-highlight-red'
 		: appearance === 'transparent'
 			? 'border-transparent bg-transparent'
-			: 'border-transparent bg-[--color-input-bg]'
+			: 'border-transparent bg-(--color-input-bg)'
 
 	return h.div
 		.class(
-			'group/input min-w-0 touch-manipulation border border-solid font-medium text-primary shadow-none transition-[background-color,border-color,box-shadow,color]',
+			'group/input min-w-0 touch-manipulation [&_input]:rounded-none border border-solid font-medium text-primary shadow-none transition-[background-color,border-color,box-shadow,color]',
 			multiline ? 'flex w-full items-start gap-2 rounded-xl px-3 py-2' : SIZE_CLASSES[size],
 			appearanceClass,
 			disabled && 'cursor-not-allowed opacity-50',

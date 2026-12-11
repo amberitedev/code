@@ -1,10 +1,8 @@
 import { Schema } from 'effect'
-import { Atom } from 'effect/reactivity'
-import { Command, UiAtom, UiSchema } from 'effect/ui'
+import { Component, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 export const NotificationType = Schema.Literals(['error', 'warning', 'success', 'info', 'neutral'])
-
-export type NotificationPanelLocation = 'left' | 'right'
 
 const NotificationId = Schema.Union([Schema.String, Schema.Number])
 
@@ -28,19 +26,24 @@ export const NotificationInput = Schema.Struct({
 })
 export type NotificationInput = typeof NotificationInput.Type
 
-export interface WebNotification extends NotificationInput {
-	readonly id: string | number
-	readonly count: number
-}
+const WebNotification = Schema.Struct({
+	...NotificationInput.fields,
+	id: NotificationId,
+	count: Schema.Number,
+})
+export type WebNotification = typeof WebNotification.Type
 
-export interface NotificationState {
-	readonly notifications: ReadonlyArray<WebNotification>
-	readonly location: NotificationPanelLocation
-}
+const NotificationState = Schema.Struct({
+	notifications: Schema.Array(WebNotification),
+	location: Schema.Literals(['left', 'right']),
+	// The id of the next notification added without one.
+	nextId: Schema.Number,
+})
+export type NotificationState = typeof NotificationState.Type
 
 /** How the shown notifications change: what the old manager's methods did. */
 export const NotificationChange = UiSchema.TaggedEnum({
-	Added: { notification: NotificationInput, at: Schema.Number },
+	Added: { notification: NotificationInput },
 	Removed: { id: NotificationId },
 	Cleared: {},
 	Moved: { location: Schema.Literals(['left', 'right']) },
@@ -58,55 +61,63 @@ export const applyNotificationChange = (
 	change: NotificationChange,
 ): NotificationState =>
 	NotificationChange.match(change, {
-		Added: ({ notification, at }) => {
+		Added: ({ notification }) => {
 			const existing = state.notifications.find(
 				(shown) =>
 					shown.text === notification.text &&
 					shown.title === notification.title &&
 					shown.type === notification.type,
 			)
+			if (existing)
+				return {
+					...state,
+					notifications: state.notifications.map((shown) =>
+						shown === existing ? { ...shown, count: shown.count + 1 } : shown,
+					),
+				}
+			const id = notification.id ?? state.nextId
 			return {
 				...state,
-				notifications: existing
-					? state.notifications.map((shown) =>
-							shown === existing ? { ...shown, count: shown.count + 1 } : shown,
-						)
-					: [...state.notifications, { ...notification, id: notification.id ?? at, count: 1 }],
+				notifications: [...state.notifications, { ...notification, id, count: 1 }],
+				nextId: state.nextId + 1,
 			}
 		},
-		Removed: ({ id }) => {
-			const index = state.notifications.findIndex((shown) => shown.id === id)
-			return index === -1
-				? state
-				: { ...state, notifications: state.notifications.toSpliced(index, 1) }
-		},
+		Removed: ({ id }) => ({
+			...state,
+			notifications: state.notifications.filter((shown) => shown.id !== id),
+		}),
 		Cleared: () => ({ ...state, notifications: [] }),
 		Moved: ({ location }) => ({ ...state, location }),
 	})
 
-const state = Atom.make<NotificationState>({ notifications: [], location: 'right' }).pipe(
-	Atom.keepAlive,
-)
-
-/** The shown notifications. Writing a `NotificationChange` applies it, so writes never race. */
-export const notificationsAtom = Atom.writable(
-	(get) => get(state),
-	(ctx, change: NotificationChange) =>
-		ctx.set(state, applyNotificationChange(ctx.get(state), change)),
-).pipe(Atom.keepAlive)
-
-/** `NotificationPanel` reads this; `Notifications.set(NotificationChange.Removed({ id }))` writes it. */
-export const Notifications = UiAtom.share(notificationsAtom, { name: 'Notifications' })
-
 /**
- * Shows a notification: `injectNotificationManager().addNotification(...)`. Fire and forget, so
- * `$.run(AddNotification.make({ title, text, type: 'error' }))` from any `update`. The App root
- * provides it (`apps/app-ui/src/providers/app-notifications.ts`); a test provides a fake.
+ * The shown notifications. `NotificationPanel` reads them; anything below `ProvideNotifications`
+ * adds one with `$.send(Notifications, NotificationChange.Added({ notification }))`.
  */
-export class AddNotification extends Command.Service<AddNotification>()(
-	'ui/notifications/AddNotification',
-	{ args: NotificationInput },
-) {}
+export const Notifications = Component.sharedKey({
+	name: 'Notifications',
+	schema: NotificationState,
+	message: NotificationChange,
+	receives: ['Added', 'Removed', 'Cleared', 'Moved'],
+})
+
+/** Owns the App's notifications for everything `view` draws. It adds no element. */
+export const ProvideNotifications = Html.component({
+	name: 'Notifications',
+	model: NotificationState,
+	message: NotificationChange,
+	shares: {
+		key: Notifications,
+		value: ({ model }) => model,
+		schema: NotificationState,
+		receives: ['Added', 'Removed', 'Cleared', 'Moved'],
+	},
+	restore: false,
+}).make({
+	init: () => ({ notifications: [], location: 'right', nextId: 0 }),
+	update: ($, change) => applyNotificationChange($.model, change),
+	parts: () => ({}),
+})
 
 /** The old deprecated `handleError`: an error as an "An error occurred" notification. */
 export const errorNotification = (error: unknown): NotificationInput => ({

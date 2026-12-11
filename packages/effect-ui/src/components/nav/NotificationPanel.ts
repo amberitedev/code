@@ -77,7 +77,10 @@ const typeClass = (
 	classes: { error: string; warning: string; success: string; info: string; neutral: string },
 ) => (type === undefined ? classes.info : classes[type])
 
-/** The App's notifications, bottom corner. `AddNotification` adds one; each closes on its own timer. */
+/**
+ * The App's notifications, bottom corner, from the nearest `ProvideNotifications`. Each closes on
+ * its own timer.
+ */
 export const NotificationPanel = Html.component({
 	name: 'NotificationPanel',
 	props: Schema.Struct({
@@ -113,8 +116,8 @@ export const NotificationPanel = Html.component({
 			$.evolve({ copied: (copied) => [...copied, key] }).run(Copy.make({ key, text })),
 		ClearedCopied: ($, { key }) =>
 			$.evolve({ copied: (copied) => copied.filter((copiedKey) => copiedKey !== key) }),
-		ClickedDismiss: ($, { id }) => $.run(Notifications.set(NotificationChange.Removed({ id }))),
-		TimedOut: ($, { id }) => $.run(Notifications.set(NotificationChange.Removed({ id }))),
+		ClickedDismiss: ($, { id }) => $.send(Notifications, NotificationChange.Removed({ id })),
+		TimedOut: ($, { id }) => $.send(Notifications, NotificationChange.Removed({ id })),
 	},
 	// Hovering stops a timer; leaving starts it again from the full delay.
 	subscriptions: ({ model }) =>

@@ -4,8 +4,6 @@
 
 import IntlMessageFormat, { type FormatXMLElementFn, type PrimitiveType } from 'intl-messageformat'
 
-import { i18nDebugAtom, type I18nDebugContext } from './i18n-debug.ts'
-
 export interface MessageDescriptor {
 	readonly id: string
 	readonly defaultMessage?: string
@@ -294,7 +292,6 @@ export interface VIntl extends VIntlFormatters {
 export function makeVIntl(
 	locale: string,
 	messages: LocaleMessages,
-	debug?: I18nDebugContext,
 ): VIntl {
 	// vue-i18n compiled each message once per locale. One that does not parse is shown as written.
 	const compiled = new Map<string, IntlMessageFormat | undefined>()
@@ -342,25 +339,9 @@ export function makeVIntl(
 		translate,
 		formatMessage: (descriptor, values = {}) => {
 			const translation = translate(descriptor.id, values)
-			const result =
-				translation && translation !== descriptor.id
-					? translation
-					: plain(descriptor.defaultMessage ?? descriptor.id, locale, values)
-			if (debug) {
-				const debugState = debug.atoms.get(i18nDebugAtom)
-				if (debugState.enabled) {
-					debug.registry.register({
-						key: descriptor.id,
-						value: result,
-						...(descriptor.defaultMessage !== undefined
-							? { defaultMessage: descriptor.defaultMessage }
-							: {}),
-						timestamp: Date.now(),
-					})
-					if (debugState.keyReveal) return `\u300C${descriptor.id}\u300D`
-				}
-			}
-			return result
+			return translation && translation !== descriptor.id
+				? translation
+				: plain(descriptor.defaultMessage ?? descriptor.id, locale, values)
 		},
 		raw,
 		formatRich: (source, values, target = locale) => format(source, target, values),

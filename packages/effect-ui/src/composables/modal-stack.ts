@@ -1,5 +1,6 @@
-import { Atom } from 'effect/reactivity'
-import { UiAtom } from 'effect/ui'
+import { Schema } from 'effect'
+import { Component, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 import { dismissFloatingMenus } from '../providers/floating-menu.ts'
 import { dismissTooltip } from '../providers/tooltip.ts'
@@ -44,9 +45,28 @@ export const isTopmostModal = (document: Document, id: symbol) => {
 
 export const modalStackSize = (document: Document) => modalStack(document).length
 
-/** How many modals are open, for `useModalStack().hasModal`: `reads: { modals: ModalCount }`. */
-export const modalCountAtom = Atom.make(0).pipe(Atom.keepAlive)
-export const ModalCount = UiAtom.share(modalCountAtom, { name: 'ModalCount' })
+export const ModalStackChange = UiSchema.TaggedEnum({ Counted: { count: Schema.Number } })
 
-export const hasModalAtom = Atom.map(modalCountAtom, (count) => count > 0).pipe(Atom.keepAlive)
-export const HasModal = UiAtom.share(hasModalAtom, { name: 'HasModal' })
+/**
+ * How many modals are open, for `useModalStack().hasModal`: `reads: { modals: ModalCount }`.
+ * NewModal reports each change.
+ */
+export const ModalCount = Component.sharedKey({
+	name: 'ModalCount',
+	schema: Schema.Number,
+	message: ModalStackChange,
+	receives: ['Counted'],
+})
+
+/** Owns the open-modal count for everything `view` draws. It adds no element. */
+export const ProvideModalStack = Html.component({
+	name: 'ModalCount',
+	model: Schema.Number,
+	message: ModalStackChange,
+	shares: { key: ModalCount, value: ({ model }) => model, schema: Schema.Number, receives: ['Counted'] },
+	restore: false,
+}).make({
+	init: () => 0,
+	update: (_, { count }) => count,
+	parts: () => ({}),
+})

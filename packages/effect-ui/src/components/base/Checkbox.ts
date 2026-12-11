@@ -39,7 +39,7 @@ export const Checkbox = <M, R = never>(
 			'group bg-transparent border-none p-0 m-0 flex items-center text-left gap-3 checkbox-outer outline-offset-4 text-contrast',
 			disabled
 				? 'cursor-not-allowed opacity-50'
-				: 'cursor-pointer hover:brightness-[--hover-brightness] focus-visible:brightness-[--hover-brightness]',
+				: 'cursor-pointer hover:brightness-(--hover-brightness) focus-visible:brightness-(--hover-brightness)',
 		)
 		.disabled(disabled)
 		.attrs({

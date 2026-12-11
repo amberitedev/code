@@ -1,5 +1,3 @@
-import './ProjectBackgroundGradient.css'
-
 import type { Html } from 'effect/ui/html'
 
 const toHex = (value: number) => Math.max(0, Math.min(255, value)).toString(16).padStart(2, '0')
@@ -11,4 +9,7 @@ const decimalToHexColor = (decimal: number) =>
 export const ProjectBackgroundGradient = <M>(
 	h: Html.H<M>,
 	{ project }: { readonly project: { readonly body: string; readonly color: number } },
-) => h.div.style({ '--_color': decimalToHexColor(project.color) })
+) =>
+	h.div
+		.class('h-[60rem] w-full bg-linear-to-b from-(--_color) to-transparent opacity-[0.075]')
+		.style({ '--_color': decimalToHexColor(project.color) })

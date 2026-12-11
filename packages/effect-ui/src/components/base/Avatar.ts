@@ -1,12 +1,10 @@
 import './Avatar.css'
 
 import { Effect, Queue, Schema, Stream } from 'effect'
-import { AsyncResult } from 'effect/reactivity'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { useDebugLogger } from '../../composables/debug-logger.ts'
-import { CachedIcon, cachedIconArgs, cachedIconState } from '../../composables/use-cached-icon.ts'
 
 const debug = useDebugLogger('Avatar')
 
@@ -225,7 +223,6 @@ const AvatarImage = Mount.makeStream(
 )
 
 const Message = UiSchema.TaggedEnum({
-	SawPending: {},
 	Image: { event: ImageEvent },
 })
 
@@ -250,8 +247,9 @@ function hash(str: string): number {
 }
 
 /**
- * An icon or profile picture, or the cube placeholder when there is none or it fails. `cacheIcon`
- * shows a remote icon through the App's icon cache. Style its root with the `class` prop.
+ * An icon or profile picture, or the cube placeholder when there is none or it fails. `pending`
+ * shows a pulsing blank while the caller is still fetching `src`. Style its root with the `class`
+ * prop.
  */
 export const Avatar = Html.component({
 	name: 'Avatar',
@@ -266,31 +264,20 @@ export const Avatar = Html.component({
 		loading: Schema.optional(Schema.Literals(['eager', 'lazy'])),
 		raised: Schema.optional(Schema.Boolean),
 		tintBy: Schema.optional(Schema.NullOr(Schema.String)),
-		cacheIcon: Schema.optional(Schema.Boolean),
+		pending: Schema.optional(Schema.Boolean),
 		class: Schema.optional(Schema.String),
 	}),
 	model: Schema.Struct({
-		fadeIn: Schema.Boolean,
 		// Each one holds for the source it was read from, so a new source starts fresh.
 		loaded: Schema.NullOr(Schema.Struct({ src: Schema.String, pixelated: Schema.Boolean })),
 		corners: Schema.NullOr(Schema.Struct({ src: Schema.String, transparent: Schema.Boolean })),
 		failed: Schema.NullOr(Schema.String),
 	}),
 	message: Message,
-	queries: {
-		icon: {
-			query: CachedIcon,
-			args: ({ props }) => (props.cacheIcon ? cachedIconArgs(props.src) : undefined),
-			dropPrevious: true,
-			onChange: (result) =>
-				AsyncResult.isSuccess(result) && !result.waiting ? undefined : Message.SawPending(),
-		},
-	},
 }).make({
-	init: () => ({ fadeIn: false, loaded: null, corners: null, failed: null }),
+	init: () => ({ loaded: null, corners: null, failed: null }),
 	update: ($, message) =>
 		Message.match(message, {
-			SawPending: () => ($.model.fadeIn ? $.model : $.evolve({ fadeIn: true })),
 			Image: ({ event }) =>
 				ImageEvent.match(event, {
 					Loaded: ({ src, pixelated }) => $.evolve({ loaded: { src, pixelated } }),
@@ -310,13 +297,10 @@ export const Avatar = Html.component({
 			loading = 'eager',
 			raised = false,
 			tintBy = null,
-			cacheIcon = false,
+			pending = false,
 		} = h.props
 		const cssSize = LEGACY_PRESETS[size] ?? size
-		const cached = cachedIconState(src, h.queries.icon)
-		const cachedSrc = cacheIcon ? cached.src : (src ?? undefined)
-		const pending = cacheIcon && cached.pending
-		const isCachedIcon = cacheIcon && !!cachedSrc && cachedSrc !== src
+		const cachedSrc = pending ? undefined : (src ?? undefined)
 
 		if (cachedSrc && model.failed !== cachedSrc) {
 			const loaded = model.loaded?.src === cachedSrc ? model.loaded : null
@@ -324,11 +308,7 @@ export const Avatar = Html.component({
 			const transparent = read ?? knownTransparentCorners.get(cachedSrc)
 			return h.img
 				.attr('src', cachedSrc)
-				.attrs({
-					crossorigin: isCachedIcon ? 'anonymous' : undefined,
-					alt,
-					loading,
-				})
+				.attrs({ alt, loading })
 				.class(
 					'avatar shrink-0',
 					h.props.class,
@@ -338,14 +318,12 @@ export const Avatar = Html.component({
 					padTransparentCorners && transparent === true && 'padded',
 					raised && 'raised',
 					loaded?.pixelated === true && 'pixelated',
-					model.fadeIn && 'fade-in',
-					model.fadeIn && !loaded && 'fade-in-pending',
 				)
 				.style({ '--_size': cssSize })
 				.onMount(
 					AvatarImage({
 						src: cachedSrc,
-						rawSrc: rawSrc ?? (isCachedIcon ? src : null),
+						rawSrc,
 						pad: padTransparentCorners,
 					}).pipe(Mount.map((event) => Message.Image({ event }))),
 				)

@@ -17,9 +17,9 @@ const baseClasses = [
 	// Interactions
 	'touch-manipulation cursor-pointer select-none transition-[background-color,color,box-shadow,filter,opacity,transform] duration-150 ease-out',
 	// Hovering
-	'[&:not(:disabled):not([aria-disabled=true]):hover]:brightness-[--hover-brightness]',
+	'[&:not(:disabled):not([aria-disabled=true]):hover]:brightness-(--hover-brightness)',
 	// Accessibility
-	'[&:not(:disabled):not([aria-disabled=true]):focus-visible]:brightness-[--hover-brightness] focus-visible:outline-none [&:not(:disabled):not([aria-disabled=true]):focus-visible]:ring-4 [&:not(:disabled):not([aria-disabled=true]):focus-visible]:ring-brand-shadow',
+	'[&:not(:disabled):not([aria-disabled=true]):focus-visible]:brightness-(--hover-brightness) focus-visible:outline-hidden [&:not(:disabled):not([aria-disabled=true]):focus-visible]:ring-4 [&:not(:disabled):not([aria-disabled=true]):focus-visible]:ring-brand-shadow',
 	'disabled:cursor-not-allowed disabled:opacity-50',
 	'[&[aria-disabled=true]]:cursor-not-allowed [&[aria-disabled=true]]:opacity-50',
 ].join(' ')
@@ -45,8 +45,8 @@ const iconOnlySizeClasses: Record<ButtonSize, string> = {
 const pressable = 'enabled:active:translate-y-px'
 const typeClasses: Record<ButtonType, string> = {
 	base: `button-frame--base ${pressable} bg-button-bg text-contrast [&>svg]:text-primary`,
-	colored: `button-frame--colored enabled:active:translate-y-[2px] bg-[--button-color] font-semibold text-[var(--color-accent-contrast)] [&>svg]:text-inherit`,
-	'colored-text': `button-frame--colored-text ${pressable} bg-button-bg text-[--button-color] [&>svg]:text-inherit`,
+	colored: `button-frame--colored enabled:active:translate-y-[2px] bg-(--button-color) font-semibold text-[var(--color-accent-contrast)] [&>svg]:text-inherit`,
+	'colored-text': `button-frame--colored-text ${pressable} bg-button-bg text-(--button-color) [&>svg]:text-inherit`,
 	outlined: `button-frame--outlined ${pressable} bg-button-bg text-[var(--button-color,var(--color-contrast))] [&>svg]:text-[var(--button-color,var(--color-primary))]`,
 	quiet: 'button-frame--quiet enabled:active:scale-[0.97] bg-transparent [&>svg]:text-inherit',
 }
@@ -55,7 +55,7 @@ const interactionClasses: Record<ButtonInteraction, string> = {
 	surface:
 		'[&:not(:disabled):not([aria-disabled=true]):hover]:bg-button-bg [&:not(:disabled):not([aria-disabled=true]):focus-visible]:bg-button-bg',
 	filled:
-		'[&:not(:disabled):not([aria-disabled=true]):hover]:!bg-[--button-color] [&:not(:disabled):not([aria-disabled=true]):focus-visible]:!bg-[--button-color] [&:not(:disabled):not([aria-disabled=true]):hover]:!text-[var(--color-accent-contrast)] [&:not(:disabled):not([aria-disabled=true]):focus-visible]:!text-[var(--color-accent-contrast)]',
+		'[&:not(:disabled):not([aria-disabled=true]):hover]:!bg-(--button-color) [&:not(:disabled):not([aria-disabled=true]):focus-visible]:!bg-(--button-color) [&:not(:disabled):not([aria-disabled=true]):hover]:!text-[var(--color-accent-contrast)] [&:not(:disabled):not([aria-disabled=true]):focus-visible]:!text-[var(--color-accent-contrast)]',
 	none: '[&:not(:disabled):not([aria-disabled=true]):hover]:!brightness-100 [&:not(:disabled):not([aria-disabled=true]):focus-visible]:!brightness-100',
 }
 

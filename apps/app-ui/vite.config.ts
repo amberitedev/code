@@ -1,27 +1,12 @@
-import { fileURLToPath } from 'node:url'
-
 import { svgViews } from '@amberite/effect-ui/icons/vite'
-import autoprefixer from 'autoprefixer'
-import tailwindcss from 'tailwindcss'
+import { rsfxTauri } from '@rsfx/platform-tauri/vite'
+import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-	plugins: [svgViews()],
-	css: {
-		postcss: {
-			plugins: [
-				// By path: Tailwind otherwise looks for its config where the command runs.
-				tailwindcss({ config: fileURLToPath(new URL('tailwind.config.ts', import.meta.url)) }),
-				autoprefixer(),
-			],
-		},
-	},
+	plugins: [svgViews(), tailwindcss(), rsfxTauri()],
 	clearScreen: false,
 	// The old App's, so `config.ts` reads the same variables.
 	envPrefix: ['VITE_', 'TAURI_', 'MODRINTH_'],
-	build: {
-		target: 'es2023',
-		// The old App's CSS targets, which decide the prefixes its build added.
-		cssTarget: process.env.TAURI_ENV_PLATFORM === 'windows' ? 'chrome105' : 'safari13',
-	},
+	build: { target: 'es2023' },
 })

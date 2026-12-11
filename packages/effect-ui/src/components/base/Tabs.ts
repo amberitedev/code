@@ -87,7 +87,7 @@ export const Tabs = <M>(
 	const hasSelectedTab = tabs.some((tab) => tab.value === value)
 	const root = h.div
 		.class(
-			'inline-flex w-fit items-center gap-1 border border-solid border-surface-5 shadow-sm',
+			'inline-flex w-fit items-center gap-1 border border-solid border-surface-5 shadow-xs',
 			wrap ? 'h-auto max-w-full flex-wrap' : 'overflow-x-auto',
 			size === 'large' ? 'rounded-lg p-[3px]' : 'rounded-xl p-0.5',
 			!wrap && (size === 'large' ? 'h-[42px]' : 'h-[38px]'),
@@ -106,7 +106,7 @@ export const Tabs = <M>(
 					})
 					.disabled(disabled)
 					.class(
-						'flex min-h-6 shrink-0 cursor-pointer items-center justify-center gap-2 border border-solid outline-none transition-all active:scale-[0.97] focus-visible:ring-4 focus-visible:ring-brand-shadow disabled:cursor-not-allowed disabled:opacity-50',
+						'flex min-h-6 shrink-0 cursor-pointer items-center justify-center gap-2 border border-solid outline-hidden transition-all active:scale-[0.97] focus-visible:ring-4 focus-visible:ring-brand-shadow disabled:cursor-not-allowed disabled:opacity-50',
 						wrap ? 'h-8' : 'h-full',
 						size === 'large'
 							? 'rounded-xl px-3 text-base font-semibold'

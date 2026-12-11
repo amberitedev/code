@@ -1,5 +1,3 @@
-import './Card.css'
-
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
@@ -35,12 +33,12 @@ export const Card = Html.component({
 			.children(
 				(h.props.hasHeader || collapsible) &&
 					h.div
-						.class('header')
+						.class('flex [&_h1]:my-0 not-last:mb-(--gap-lg)')
 						.children(
 							h.slots.header,
 							collapsible &&
 								h.div
-									.class('btn-group')
+									.class('btn-group ml-auto mr-0')
 									.children(
 										IconButton(h, { label: 'Toggle details' })
 											.on('click', Message.ToggledCollapsed())

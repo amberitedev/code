@@ -60,7 +60,7 @@ export const Chips = <M, T>(
 						isSelected &&
 							!hideCheckmarkIcon &&
 							CheckIcon(h)
-								.class('text-[--color-selected-icon]')
+								.class('text-(--color-selected-icon)')
 								.attr('aria-hidden', 'true'),
 						h.span.children(formatLabel(item)),
 					)

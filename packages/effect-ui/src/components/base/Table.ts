@@ -272,7 +272,7 @@ export const Table = <
 				.children(
 					showSelection &&
 						h.td
-							.class('w-12 border-solid border-0 border-t border-surface-4 focus:outline-none')
+							.class('w-12 border-solid border-0 border-t border-surface-4 focus:outline-hidden')
 							.children(rowCheckbox),
 					...columns.map((column) => {
 						const customCell = cells?.[column.key]
@@ -318,7 +318,7 @@ export const Table = <
 	const headerCheckboxBase = Checkbox(h, {
 		value: allSelected,
 		indeterminate: someSelected,
-	}).class('shrink-0 p-4 focus-visible:!outline-none')
+	}).class('shrink-0 p-4 focus-visible:!outline-hidden')
 	const headerCheckbox = onSelect
 		? headerCheckboxBase.on('click', () =>
 				onSelect(allSelected ? [] : [...selectableRowIds], undefined),

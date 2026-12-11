@@ -2,7 +2,6 @@ import './NewModal.css'
 
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import { Effect, Queue, Schema, Stream } from 'effect'
-import { AtomRegistry } from 'effect/reactivity'
 import { Mount, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -12,7 +11,8 @@ import {
 	MODAL_CONTAINER_Z_OFFSET,
 	MODAL_OVERLAY_Z_OFFSET,
 	MODAL_TAURI_Z_OFFSET,
-	modalCountAtom,
+	ModalCount,
+	ModalStackChange,
 	modalStack,
 	popModal,
 	pushModal,
@@ -41,6 +41,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedOutside: {},
 	Stacked: { depth: Schema.Number },
 	Pointed: { x: Schema.Number, y: Schema.Number },
+	CountedModals: { count: Schema.Number },
 	Scrolled: { fades: ScrollIndicatorState },
 })
 
@@ -130,9 +131,8 @@ const ModalWindow = Mount.makeStream(
 	'ModalWindow',
 	{ args: { hiding: Schema.Boolean, visible: Schema.Boolean, escapes: Schema.Boolean } },
 	(root: HTMLElement, first, changes) =>
-		Stream.callback<typeof Message.Type, never, AtomRegistry.AtomRegistry>((queue) =>
+		Stream.callback<typeof Message.Type>((queue) =>
 			Effect.gen(function* () {
-				const registry = yield* AtomRegistry.AtomRegistry
 				const document = root.ownerDocument
 				const window = document.defaultView ?? globalThis.window
 				const id = Symbol()
@@ -171,7 +171,7 @@ const ModalWindow = Mount.makeStream(
 					)
 					previousFocus = document.activeElement
 					pushModal(document, id)
-					registry.set(modalCountAtom, modalStack(document).length)
+					Queue.offerUnsafe(queue, Message.CountedModals({ count: modalStack(document).length }))
 					document.body.style.overflow = 'hidden'
 					window.addEventListener('keydown', onKeydown)
 					window.addEventListener('mousedown', onMousedown)
@@ -182,7 +182,7 @@ const ModalWindow = Mount.makeStream(
 					if (!held) return
 					held = false
 					popModal(document, id)
-					registry.set(modalCountAtom, modalStack(document).length)
+					Queue.offerUnsafe(queue, Message.CountedModals({ count: modalStack(document).length }))
 					if (modalStack(document).length === 0) document.body.style.overflow = ''
 					window.removeEventListener('keydown', onKeydown)
 					window.removeEventListener('mousedown', onMousedown)
@@ -269,7 +269,11 @@ export const NewModal = Html.component({
 	message: Message,
 	events: NewModalEvents,
 	slots: ['title', 'headerActions', 'body', 'actions'],
-	reads: { intl: I18n, behavior: { owner: ModalBehavior, optional: true } },
+	reads: {
+		intl: I18n,
+		behavior: { owner: ModalBehavior, optional: true },
+		modals: { owner: ModalCount, optional: true },
+	},
 }).make({
 	init: () => ({
 		id: `modal-${Math.random().toString(36).slice(2, 9)}`,
@@ -306,6 +310,7 @@ export const NewModal = Html.component({
 				shown && closable && $.props.closeOnClickOutside !== false ? hide() : $.model,
 			Stacked: ({ depth }) => $.evolve({ depth }),
 			Pointed: ({ x, y }) => $.evolve({ mouseX: x, mouseY: y }),
+			CountedModals: ({ count }) => $.send(ModalCount, ModalStackChange.Counted({ count })),
 			Scrolled: ({ fades }) => $.evolve({ fades }),
 		})
 	},
@@ -360,8 +365,8 @@ export const NewModal = Html.component({
 							h.div
 								.class(
 									edge === 'top'
-										? 'pointer-events-none absolute left-0 right-0 top-0 z-10 h-6 bg-gradient-to-b from-bg-raised to-transparent'
-										: 'pointer-events-none absolute bottom-0 left-0 right-0 z-10 h-6 bg-gradient-to-t from-bg-raised to-transparent',
+										? 'pointer-events-none absolute left-0 right-0 top-0 z-10 h-6 bg-linear-to-b from-bg-raised to-transparent'
+										: 'pointer-events-none absolute bottom-0 left-0 right-0 z-10 h-6 bg-linear-to-t from-bg-raised to-transparent',
 								),
 					),
 			})
@@ -413,7 +418,7 @@ export const NewModal = Html.component({
 								'aria-label': hideHeader ? header : undefined,
 							})
 							.class(
-								'modal-body flex flex-col bg-bg-raised rounded-2xl border border-solid border-surface-5 outline-none',
+								'modal-body flex flex-col bg-bg-raised rounded-2xl border border-solid border-surface-5 outline-hidden',
 								h.props.bodyClass,
 							)
 							.children(
