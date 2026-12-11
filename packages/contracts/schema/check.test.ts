@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vite-plus/test'
 
 import * as generated from '../ts/index'
 import * as app from './app'
-import * as backend from './backend'
 import * as core from './core'
 import * as engine from './engine'
 import * as protocol from './protocol'
@@ -14,7 +13,6 @@ import * as protocol from './protocol'
 
 const written = {
 	protocol: [protocol, generated.protocol],
-	backend: [backend, generated.backend],
 	core: [core, generated.core],
 	engine: [engine, generated.engine],
 	app: [app, generated.app],
@@ -45,7 +43,6 @@ describe.each(Object.entries(written))('%s', (name, [module, source]) => {
 				expect(mine, key).toEqual(value)
 				continue
 			}
-			if (name === 'backend') continue
 			expect(isGroup(mine), key).toBe(true)
 			const routes = mine as Record<string, Record<string, unknown>>
 			expect(Object.keys(routes).sort(), key).toEqual(Object.keys(value).sort())
@@ -55,7 +52,6 @@ describe.each(Object.entries(written))('%s', (name, [module, source]) => {
 	})
 
 	it('has no routes the generated file lacks', () => {
-		if (name === 'backend') return
 		const groups = Object.entries(module).filter(([, value]) => isGroup(value))
 		for (const [key] of groups) expect(source, key).toHaveProperty(key)
 	})
@@ -63,42 +59,6 @@ describe.each(Object.entries(written))('%s', (name, [module, source]) => {
 
 const pick = (from: object) =>
 	Object.fromEntries(routeFields.map((field) => [field, from[field as keyof object]]))
-
-describe('backend', () => {
-	const generatedRoutes: Record<string, object> = Object.assign(
-		{},
-		...Object.values(generated.backend).filter(isGroup),
-	)
-	const rpcs = [backend.PublicRpcs, backend.AccountRpcs, backend.CoreRpcs, backend.DevRpcs].flatMap(
-		(group) => [...group.requests.keys()],
-	)
-	const plain: Record<string, object> = { ...backend.http, ...backend.labrinth }
-
-	it('has an Rpc or a plain route for each generated route, and nothing else', () => {
-		expect([...rpcs, ...Object.keys(plain)].sort()).toEqual(Object.keys(generatedRoutes).sort())
-	})
-
-	it('keeps each plain route where the generated one is', () => {
-		for (const [route, endpoint] of Object.entries(plain))
-			expect(pick(endpoint), route).toEqual(pick(generatedRoutes[route] ?? {}))
-	})
-
-	it('checks each call by the credential its route takes', () => {
-		// Public calls that check a credential themselves, as each may also go without one.
-		const selfChecked = ['PollSignIn', 'RefreshSession', 'GetUsers', 'GetUser', 'ChangePassword']
-		const groups = [
-			[backend.AccountRpcs, 'account'],
-			[backend.CoreRpcs, 'core_key'],
-			[backend.DevRpcs, 'none'],
-			[backend.PublicRpcs, 'none'],
-		] as const
-		for (const [group, auth] of groups)
-			for (const tag of group.requests.keys())
-				if (!selfChecked.includes(tag))
-					expect(pick(generatedRoutes[tag] ?? {}).auth, tag).toBe(auth)
-		for (const tag of selfChecked) expect(backend.PublicRpcs.requests.has(tag), tag).toBe(true)
-	})
-})
 
 describe('ERROR_STATUS', () => {
 	it('gives each code the status `ErrorCode::status()` gives it', () => {

@@ -8,7 +8,7 @@
 	"exports": {
 		".": "./ts/index.ts",
 		"./app": "./ts/app.ts",
-		"./backend": "./ts/backend.ts",
+		"./backend": "./src/backend.ts",
 		"./core": "./ts/core.ts",
 		"./engine": "./ts/engine.ts",
 		"./protocol": "./ts/protocol.ts",

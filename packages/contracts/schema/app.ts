@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { Raw, Socket, Stream, endpoint } from './endpoint'
 import { ApiError, ModLoader } from './protocol'
-import { Dialer, SharedIconConfig, UserFriend, UserStatus } from './backend'
+import { Dialer, SharedIconConfig, UserFriend, UserStatus } from './protocol'
 import { CoreSession } from './core'
 import {
 	CachedSharedInstanceSummary,

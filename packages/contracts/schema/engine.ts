@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { Raw, Stream, endpoint } from './endpoint'
 import { ModLoader, ReleaseChannel, StoreUsage } from './protocol'
-import { RemovedFile, SharedIconConfig, UserIds } from './backend'
+import { RemovedFile, SharedIconConfig, UserIds } from './protocol'
 
 export const LoadingBarType = Schema.Union([
 	Schema.Struct({
