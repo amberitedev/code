@@ -635,37 +635,6 @@ async fn remove_server(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn join_address_uses_the_routers_port_only_when_it_differs() {
-        let public: IpAddr = "203.0.113.5".parse().unwrap();
-        let wan: IpAddr = "198.51.100.7".parse().unwrap();
-        assert_eq!(
-            join_address(Some(public), 25565, None),
-            (Some(public), 25565)
-        );
-        assert_eq!(
-            join_address(
-                Some(public),
-                25565,
-                Some(SocketAddr::new(wan, 25565))
-            ),
-            (Some(public), 25565)
-        );
-        assert_eq!(
-            join_address(
-                Some(public),
-                25565,
-                Some(SocketAddr::new(wan, 41000))
-            ),
-            (Some(wan), 41000)
-        );
-    }
-}
-
 /// Owes the backend word that the share's players lose this server.
 pub(super) async fn forget_players(
     state: &CoreState,
@@ -728,5 +697,36 @@ async fn wait_for_jobs(state: &CoreState, id: &str) {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn join_address_uses_the_routers_port_only_when_it_differs() {
+        let public: IpAddr = "203.0.113.5".parse().unwrap();
+        let wan: IpAddr = "198.51.100.7".parse().unwrap();
+        assert_eq!(
+            join_address(Some(public), 25565, None),
+            (Some(public), 25565)
+        );
+        assert_eq!(
+            join_address(
+                Some(public),
+                25565,
+                Some(SocketAddr::new(wan, 25565))
+            ),
+            (Some(public), 25565)
+        );
+        assert_eq!(
+            join_address(
+                Some(public),
+                25565,
+                Some(SocketAddr::new(wan, 41000))
+            ),
+            (Some(wan), 41000)
+        );
     }
 }

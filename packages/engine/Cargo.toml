@@ -11,9 +11,7 @@ async-recursion = { workspace = true }
 async-trait = { workspace = true }
 async-walkdir = { workspace = true }
 
-
 bon = { workspace = true }
-rsfx = { workspace = true, features = ["import", "socket", "sql-sqlite"] }
 bytes = { workspace = true, features = ["serde"] }
 cap-fs-ext = "3.4"
 cap-std = "3.4"
@@ -67,7 +65,7 @@ reqwest = { workspace = true, features = [
   "stream",
   "system-proxy",
 ] }
-rsfx = { workspace = true }
+rsfx = { workspace = true, features = ["import", "socket", "sql-sqlite"] }
 rustls = { workspace = true, features = ["logging", "ring", "std", "tls12"] }
 same-file = { workspace = true }
 sentry = { workspace = true, features = [
