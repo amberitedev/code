@@ -1,0 +1,8 @@
+/* Scoped CSS of components/floating/Tooltip.vue, with the scope id (`data-v-e49524e0`) its build gave it. */
+
+.tooltip-moving[data-v-e49524e0],
+.tooltip-moving .tooltip-arrow[data-v-e49524e0] {
+	transition:
+		left 0.15s var(--ease-out-expo),
+		top 0.15s var(--ease-out-expo);
+}

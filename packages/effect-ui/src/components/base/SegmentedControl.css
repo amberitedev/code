@@ -1,0 +1,17 @@
+/* Scoped CSS of SegmentedControl.vue, with the scope id (`data-v-2537d0a8`) its build gave it. */
+
+.indicator[data-tone='brand'][data-v-2537d0a8] {
+	background-color: var(--color-brand-highlight);
+	box-shadow: inset 0 0 0 1px var(--surface-5);
+}
+.indicator[data-tone='neutral'][data-v-2537d0a8] {
+	background-color: var(--surface-4);
+	box-shadow: inset 0 0 0 1px var(--surface-5);
+}
+.indicator-transition[data-v-2537d0a8] {
+	transition:
+		left 80ms cubic-bezier(0.4, 0, 0.2, 1) var(--v1e54021c),
+		right 80ms cubic-bezier(0.4, 0, 0.2, 1) var(--v17bccf32),
+		background-color 0.1s ease,
+		box-shadow 0.1s ease;
+}

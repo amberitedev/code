@@ -1,0 +1,99 @@
+/* Scoped CSS of NotificationPanel.vue, with the scope id (`data-v-fcb2210d`) its build gave it. */
+
+.vue-notification-group[data-v-fcb2210d] {
+	position: fixed;
+	bottom: 1.5rem;
+	z-index: 200;
+	width: 460px;
+	transition: bottom 0.25s ease-in-out;
+}
+
+.vue-notification-group.location-right[data-v-fcb2210d] {
+	right: 1.5rem;
+	transition: right 0.25s ease-in-out;
+}
+
+.vue-notification-group.location-right.has-sidebar[data-v-fcb2210d] {
+	right: 325px;
+}
+
+.vue-notification-group.location-left[data-v-fcb2210d] {
+	left: 1.5rem;
+}
+
+@media screen and (max-width: 500px) {
+	.vue-notification-group[data-v-fcb2210d] {
+		width: calc(100% - 0.75rem * 2);
+		bottom: 0.75rem;
+	}
+
+	.vue-notification-group.location-right[data-v-fcb2210d] {
+		right: 0.75rem;
+		left: auto;
+	}
+
+	.vue-notification-group.location-left[data-v-fcb2210d] {
+		left: 0.75rem;
+		right: auto;
+	}
+}
+
+.vue-notification-group.intercom-present[data-v-fcb2210d] {
+	bottom: 5rem;
+}
+
+.vue-notification-group .vue-notification-wrapper[data-v-fcb2210d] {
+	width: 100%;
+	overflow: hidden;
+	margin-bottom: 10px;
+}
+
+.vue-notification-group .vue-notification-wrapper[data-v-fcb2210d]:last-child {
+	margin: 0;
+}
+
+@media screen and (max-width: 750px) {
+	.vue-notification-group[data-v-fcb2210d] {
+		transition: bottom 0.25s ease-in-out;
+		bottom: calc(var(--size-mobile-navbar-height) + 10px) !important;
+	}
+
+	.vue-notification-group.browse-menu-open[data-v-fcb2210d] {
+		bottom: calc(var(--size-mobile-navbar-height-expanded) + 10px) !important;
+	}
+}
+
+.notifs-enter-active[data-v-fcb2210d],
+.notifs-leave-active[data-v-fcb2210d],
+.notifs-move[data-v-fcb2210d] {
+	transition: all 0.25s ease-in-out;
+}
+
+.notifs-enter-from[data-v-fcb2210d],
+.notifs-leave-to[data-v-fcb2210d] {
+	opacity: 0;
+}
+
+.notifs-enter-from[data-v-fcb2210d] {
+	transform: translateY(100%) scale(0.8);
+}
+
+.location-right .notifs-leave-to[data-v-fcb2210d] {
+	transform: translateX(100%) scale(0.8);
+}
+
+.location-left .notifs-leave-to[data-v-fcb2210d] {
+	transform: translateX(-100%) scale(0.8);
+}
+
+.exit-fade .notifs-leave-active[data-v-fcb2210d] {
+	transition: opacity 0.25s ease-in-out;
+}
+
+.exit-fade .notifs-leave-to[data-v-fcb2210d] {
+	transform: none;
+}
+
+body.floating-action-bar-shown .vue-notification-group[data-v-fcb2210d] {
+	bottom: calc(90px);
+}

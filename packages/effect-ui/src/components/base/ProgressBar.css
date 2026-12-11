@@ -1,0 +1,145 @@
+/* Scoped CSS of ProgressBar.vue, with the scope id (`data-v-797073aa`) its build gave it. */
+
+.progress-bar--animated[data-v-797073aa] {
+	transition: width 0.2s ease-in-out;
+}
+
+.progress-bar--waiting[data-v-797073aa] {
+	animation: 1s linear infinite progress-bar-waiting-797073aa;
+	position: relative;
+}
+
+@keyframes progress-bar-waiting-797073aa {
+	0% {
+		width: 20%;
+		left: -50%;
+	}
+	50% {
+		width: 60%;
+	}
+	to {
+		width: 20%;
+		left: 100%;
+	}
+}
+
+.progress-bar--gradient-border[data-v-797073aa] {
+	position: relative;
+}
+
+.progress-bar--gradient-border[data-v-797073aa]:after {
+	content: '';
+	border-radius: inherit;
+	mask:
+		linear-gradient(#fff 0 0) content-box,
+		linear-gradient(#fff 0 0);
+	mask-composite: xor;
+	pointer-events: none;
+	background: linear-gradient(#ffffff4d, #0000);
+	padding: 2px;
+	position: absolute;
+	inset: 0;
+}
+
+.progress-bar--striped--gray[data-v-797073aa],
+.progress-bar--striped--purple[data-v-797073aa],
+.progress-bar--striped--blue[data-v-797073aa],
+.progress-bar--striped--orange[data-v-797073aa],
+.progress-bar--striped--red[data-v-797073aa],
+.progress-bar--striped--green[data-v-797073aa],
+.progress-bar--striped--brand[data-v-797073aa] {
+	background-position: 0 0;
+	background-size: 9.38px 9.38px;
+	background-attachment: scroll;
+}
+
+.progress-bar--striped--brand[data-v-797073aa] {
+	background-image: linear-gradient(
+		135deg,
+		var(--color-brand) 11.54%,
+		transparent 11.54%,
+		transparent 50%,
+		var(--color-brand) 50%,
+		var(--color-brand) 61.54%,
+		transparent 61.54%,
+		transparent 100%
+	);
+}
+
+.progress-bar--striped--green[data-v-797073aa] {
+	background-image: linear-gradient(
+		135deg,
+		var(--color-green) 11.54%,
+		transparent 11.54%,
+		transparent 50%,
+		var(--color-green) 50%,
+		var(--color-green) 61.54%,
+		transparent 61.54%,
+		transparent 100%
+	);
+}
+
+.progress-bar--striped--red[data-v-797073aa] {
+	background-image: linear-gradient(
+		135deg,
+		var(--color-red) 11.54%,
+		transparent 11.54%,
+		transparent 50%,
+		var(--color-red) 50%,
+		var(--color-red) 61.54%,
+		transparent 61.54%,
+		transparent 100%
+	);
+}
+
+.progress-bar--striped--orange[data-v-797073aa] {
+	background-image: linear-gradient(
+		135deg,
+		var(--color-orange) 11.54%,
+		transparent 11.54%,
+		transparent 50%,
+		var(--color-orange) 50%,
+		var(--color-orange) 61.54%,
+		transparent 61.54%,
+		transparent 100%
+	);
+}
+
+.progress-bar--striped--blue[data-v-797073aa] {
+	background-image: linear-gradient(
+		135deg,
+		var(--color-blue) 11.54%,
+		transparent 11.54%,
+		transparent 50%,
+		var(--color-blue) 50%,
+		var(--color-blue) 61.54%,
+		transparent 61.54%,
+		transparent 100%
+	);
+}
+
+.progress-bar--striped--purple[data-v-797073aa] {
+	background-image: linear-gradient(
+		135deg,
+		var(--color-purple) 11.54%,
+		transparent 11.54%,
+		transparent 50%,
+		var(--color-purple) 50%,
+		var(--color-purple) 61.54%,
+		transparent 61.54%,
+		transparent 100%
+	);
+}
+
+.progress-bar--striped--gray[data-v-797073aa] {
+	background-image: linear-gradient(
+		135deg,
+		var(--color-divider-dark) 11.54%,
+		transparent 11.54%,
+		transparent 50%,
+		var(--color-divider-dark) 50%,
+		var(--color-divider-dark) 61.54%,
+		transparent 61.54%,
+		transparent 100%
+	);
+}

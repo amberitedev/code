@@ -1,0 +1,46 @@
+/* Scoped CSS of Avatar.vue, with the scope id (`data-v-64cf055d`) its build gave it. */
+
+.avatar[data-v-64cf055d] {
+	--_size: 2rem;
+	outline: 1px solid var(--color-divider-dark);
+	outline-offset: -1px;
+	background-color: var(--color-button-bg);
+	-o-object-fit: contain;
+	object-fit: contain;
+	border-radius: min(0.166667 * var(--_override-size, var(--_size)), var(--radius-control));
+	height: var(--_override-size, var(--_size));
+	width: var(--_override-size, var(--_size));
+	min-height: var(--_override-size, var(--_size));
+	min-width: var(--_override-size, var(--_size));
+	position: relative;
+}
+.avatar.circle[data-v-64cf055d] {
+	border-radius: 50%;
+}
+.avatar[data-v-64cf055d]:not(.no-shadow) {
+	box-shadow: var(--shadow-card);
+}
+.avatar.no-shadow[data-v-64cf055d] {
+	box-shadow: none;
+}
+.avatar.pixelated[data-v-64cf055d] {
+	image-rendering: pixelated;
+}
+.avatar.fade-in[data-v-64cf055d] {
+	transition: opacity 0.2s ease-out;
+}
+.avatar.fade-in-pending[data-v-64cf055d] {
+	opacity: 0;
+}
+.avatar.detecting[data-v-64cf055d] {
+	visibility: hidden;
+}
+.avatar.padded[data-v-64cf055d] {
+	padding: calc(0.0625 * var(--_override-size, var(--_size)));
+}
+.avatar.raised[data-v-64cf055d] {
+	background-color: var(--color-raised-bg);
+}
+.avatar.tint[data-v-64cf055d] {
+	background-color: color-mix(in srgb, var(--color-button-bg) 94%, var(--_tint) 6%);
+}
