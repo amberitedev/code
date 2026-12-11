@@ -5,7 +5,13 @@
 
 use std::sync::Arc;
 
+use axum::{
+    Router, extract::Request, http::StatusCode, response::IntoResponse,
+    routing::post,
+};
+use contracts::{ApiError, ErrorCode};
 use engine::access::{Access, BoxFuture, Caller};
+use rsfx::http::Handler as _;
 use rsfx::rpc::{RpcContext, RpcSerialization, RpcServer, serve_socket};
 use rsfx::socket::Socket;
 use tauri::{Runtime, plugin::Plugin};
@@ -21,12 +27,44 @@ rsfx::rpc_group!(
 
 /// A window's NDJSON frames can carry a whole file chunk.
 const SOCKET_BUFFER: usize = 1 << 20;
+/// What one `/rpc` POST may carry: its calls, with their file chunks.
+const MAX_BODY: usize = 64 << 20;
 
-pub fn plugin<R: Runtime>(
+/// The engine's RPC server, built once the engine has started.
+#[derive(Clone)]
+pub struct EngineRpc {
     engine: EngineHandle,
-    cores: Arc<Cores>,
-) -> impl Plugin<R> {
-    let server = Arc::new(OnceCell::<RpcServer>::new());
+    server: Arc<OnceCell<RpcServer>>,
+}
+
+impl EngineRpc {
+    pub fn new(engine: EngineHandle) -> Self {
+        Self {
+            engine,
+            server: Arc::default(),
+        }
+    }
+
+    async fn server(&self) -> Result<RpcServer, ApiError> {
+        self.server
+            .get_or_try_init(async || {
+                let desktop = self.engine.ready().await?;
+                engine::rpc::handlers(
+                    RpcServer::builder::<EngineRpcs>(),
+                    Arc::clone(desktop.engine()),
+                    Arc::new(AppAccess),
+                )
+                .build()
+                .map_err(|missing| {
+                    ApiError::new(ErrorCode::InternalError, missing.to_string())
+                })
+            })
+            .await
+            .cloned()
+    }
+}
+
+pub fn plugin<R: Runtime>(rpc: EngineRpc, cores: Arc<Cores>) -> impl Plugin<R> {
     let app_server = RpcServer::builder::<DesktopRpcs>()
         .build()
         .expect("DesktopRpcs has no RPCs to miss");
@@ -36,23 +74,9 @@ pub fn plugin<R: Runtime>(
         .deep_links(false)
         .dev_port(0)
         .socket("engine", move |_| {
-            let engine = engine.clone();
-            let server = Arc::clone(&server);
+            let rpc = rpc.clone();
             async move {
-                let server = server
-                    .get_or_try_init(async || {
-                        let desktop =
-                            engine.ready().await.map_err(|e| e.description)?;
-                        engine::rpc::handlers(
-                            RpcServer::builder::<EngineRpcs>(),
-                            Arc::clone(desktop.engine()),
-                            Arc::new(AppAccess),
-                        )
-                        .build()
-                        .map_err(|missing| missing.to_string())
-                    })
-                    .await?
-                    .clone();
+                let server = rpc.server().await.map_err(|e| e.description)?;
                 let (window, ours) = tokio::io::duplex(SOCKET_BUFFER);
                 tokio::spawn(serve_socket(
                     server,
@@ -67,6 +91,36 @@ pub fn plugin<R: Runtime>(
             async move { cores.open_rpc(&request.path).await }
         })
         .build()
+}
+
+/// `POST /rpc` on the local API: the engine's RPCs as NDJSON, for what reaches the App without a
+/// window, such as the dev fixtures.
+pub fn routes(rpc: EngineRpc) -> Router {
+    Router::new().route(
+        "/rpc",
+        post(move |request: Request| {
+            let rpc = rpc.clone();
+            async move {
+                let server = match rpc.server().await {
+                    Ok(server) => server,
+                    Err(error) => return error.into_response(),
+                };
+                let (parts, body) = request.into_parts();
+                let Ok(body) = axum::body::to_bytes(body, MAX_BODY).await
+                else {
+                    return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+                };
+                let request =
+                    Request::from_parts(parts, rsfx::http::Body::full(body));
+                server
+                    .http_handler(RpcSerialization::Ndjson)
+                    .call(request)
+                    .await
+                    .map(axum::body::Body::new)
+                    .into_response()
+            }
+        }),
+    )
 }
 
 /// The App's one local user may do everything.

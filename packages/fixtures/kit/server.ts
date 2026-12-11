@@ -1,10 +1,10 @@
 import * as NodeFS from 'node:fs'
 import { core as coreApi, type Loader } from '@amberite/contracts/core'
-import { installs } from '@amberite/contracts/engine'
 
 import { rpc } from '../src/backend.ts'
 import { call } from '../src/call.ts'
 import { type App, type Core, FixtureError, step, until } from '../src/context.ts'
+import { engine } from '../src/engine.ts'
 import { finished } from './instance.ts'
 
 export interface Server {
@@ -73,9 +73,7 @@ export async function server(
 				{ timeoutMs: 15 * 60_000, everyMs: 500 },
 			)
 			// The server is let go however the install ended; its job says whether it worked.
-			const [job] = (
-				await call(core, installs.ListInstallJobs, null, undefined, { include_finished: true })
-			)
+			const [job] = (await engine(core, (rpc) => rpc.ListInstallJobs({ includeFinished: true })))
 				.filter(
 					(each) => each.instance_id === id && each.kind === 'install_pack_to_existing_instance',
 				)
@@ -123,22 +121,22 @@ async function invite(core: Core, id: string, name: string, players: ReadonlyArr
 			`${owner.name} could not invite players to "${name}": ${invited.failed.join(', ')}. An invite needs them to be friends.`,
 		)
 	for (const player of players) {
-		await call(player, installs.AcceptPendingSharedInstanceInvite, { id: share })
+		await engine(player, (rpc) =>
+			rpc.AcceptPendingSharedInstanceInvite({ sharedInstanceId: share }),
+		)
 		await step(`${player.name} joins "${name}"`, async () =>
 			finished(
 				player,
-				await call(
-					player,
-					installs.InstallSharedInstance,
-					{ id: share },
-					{
+				await engine(player, (rpc) =>
+					rpc.InstallSharedInstance({
+						sharedInstanceId: share,
 						name,
-						manager_id: null,
-						server_manager_name: name,
-						server_manager_icon_url: null,
-						instance_icon_url: null,
-						instance_icon_config: null,
-					},
+						managerId: null,
+						serverManagerName: name,
+						serverManagerIconUrl: null,
+						instanceIconUrl: null,
+						instanceIconConfig: null,
+					}),
 				),
 			),
 		)

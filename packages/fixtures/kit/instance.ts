@@ -2,17 +2,12 @@ import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 import type { ModLoader } from '@amberite/contracts/protocol'
-import {
-	installs,
-	instanceContent,
-	instances,
-	instanceSharing,
-	type InstallJobSnapshot,
-} from '@amberite/contracts/engine'
+import type { InstallJobSnapshot } from '@amberite/contracts/engine'
 import { localInstalls, localSharing } from '@amberite/contracts/app'
 
 import { call } from '../src/call.ts'
-import { type App, FixtureError, state, step, until } from '../src/context.ts'
+import { type App, type Core, FixtureError, state, step, until } from '../src/context.ts'
+import { engine } from '../src/engine.ts'
 import { ended } from '../src/ops.ts'
 import { pinnedVersion } from './mods.ts'
 
@@ -75,21 +70,25 @@ export async function instance(
 			}),
 		),
 	)
-	const made = (await call(owner, instances.ListInstances)).find(
+	const made = (await engine(owner, (rpc) => rpc.ListInstances())).find(
 		(entry) => entry.id === created.instance_id,
 	)
 	if (!made)
 		throw new FixtureError(`${owner.name}'s App installed "${spec.name}" but does not list it.`)
-	const ref = { id: made.id }
+	const ref = { instanceId: made.id }
 	const dir = NodePath.join(owner.dir, 'profiles', made.path)
 
 	for (const { mod, version } of mods) {
-		const before = (await call(owner, instanceContent.ListContentItems, ref)).length
+		const before = (await engine(owner, (rpc) => rpc.ListContentItems(ref))).length
 		try {
-			await call(owner, instanceContent.AddProjectFromVersion, ref, {
-				version_id: version,
-				reason: 'standalone',
-			})
+			await engine(owner, (rpc) =>
+				rpc.AddProjectFromVersion({
+					...ref,
+					versionId: version,
+					reason: 'standalone',
+					dependentOnVersionId: null,
+				}),
+			)
 		} catch (error) {
 			throw new FixtureError(
 				`The mod ${mod} (Modrinth version ${version}) did not install. If Modrinth no longer has that version, pin another in packages/fixtures/kit/mods.ts. ${error instanceof Error ? error.message : String(error)}`,
@@ -98,8 +97,8 @@ export async function instance(
 		// The App answers before it has listed the file it downloaded, and a publish reads that list.
 		await step(`${owner.name} adds the mod ${mod}`, () =>
 			until(`"${spec.name}" lists the mod ${mod}`, async () => {
-				await call(owner, instanceContent.SyncContentFiles, ref)
-				return (await call(owner, instanceContent.ListContentItems, ref)).length > before
+				await engine(owner, (rpc) => rpc.SyncContentFiles(ref))
+				return (await engine(owner, (rpc) => rpc.ListContentItems(ref))).length > before
 			}),
 		)
 	}
@@ -113,14 +112,17 @@ export async function instance(
 
 	// As in the App, the first invite creates the share and publishes its first version.
 	const invited = await step(`${owner.name} shares "${spec.name}"`, () =>
-		call(owner, instanceSharing.InviteSharedInstanceUsers, ref, {
-			user_ids: members.map((member) => member.account.id),
-		}),
+		engine(owner, (rpc) =>
+			rpc.InviteSharedInstanceUsers({
+				...ref,
+				userIds: members.map((member) => member.account.id),
+			}),
+		),
 	)
-	const share = await call(owner, instanceSharing.EnsureSharedInstance, ref)
+	const share = await engine(owner, (rpc) => rpc.EnsureSharedInstance(ref))
 	// That first version leaves loose files out; they go up in a second one, before anyone joins.
 	if (files.length > 0) {
-		const preview = await call(owner, instanceSharing.GetSharedInstancePublishPreview, ref)
+		const preview = await engine(owner, (rpc) => rpc.GetSharedInstancePublishPreview(ref))
 		const publish = NodeCrypto.randomUUID()
 		await step(`${owner.name} shares the files of "${spec.name}"`, () =>
 			ended(owner, publish, () =>
@@ -142,22 +144,22 @@ export async function instance(
 				`${owner.name} could not invite ${member.name} to "${spec.name}". An invite needs them to be friends: await friends(${owner.name}, ${member.name})`,
 			)
 		}
-		await call(member, installs.AcceptPendingSharedInstanceInvite, { id: share.id })
+		await engine(member, (rpc) =>
+			rpc.AcceptPendingSharedInstanceInvite({ sharedInstanceId: share.id }),
+		)
 		await step(`${member.name} joins "${spec.name}"`, async () =>
 			finished(
 				member,
-				await call(
-					member,
-					installs.InstallSharedInstance,
-					{ id: share.id },
-					{
+				await engine(member, (rpc) =>
+					rpc.InstallSharedInstance({
+						sharedInstanceId: share.id,
 						name: spec.name,
-						manager_id: owner.account.id,
-						server_manager_name: null,
-						server_manager_icon_url: null,
-						instance_icon_url: null,
-						instance_icon_config: null,
-					},
+						managerId: owner.account.id,
+						serverManagerName: null,
+						serverManagerIconUrl: null,
+						instanceIconUrl: null,
+						instanceIconConfig: null,
+					}),
 				),
 			),
 		)
@@ -165,16 +167,20 @@ export async function instance(
 	return { kind: 'instance', id: made.id, name: spec.name, owner, dir, share: share.id }
 }
 
-/** Waits for an install job, and fails with the App's own reason when the job does. */
-export async function finished(app: App, job: InstallJobSnapshot): Promise<InstallJobSnapshot> {
+/** Waits for an install job, and fails with the engine's own reason when the job does. */
+export async function finished(
+	who: App | Core,
+	job: { readonly job_id: string },
+): Promise<InstallJobSnapshot> {
+	const name = who.kind === 'app' ? `${who.name}'s App` : `Core ${who.index}`
 	return until(
-		`${app.name}'s App finishes installing`,
+		`${name} finishes installing`,
 		async () => {
-			const now = await call(app, installs.GetInstallJob, { id: job.job_id })
+			const now = await engine(who, (rpc) => rpc.GetInstallJob({ jobId: job.job_id }))
 			if (now.status === 'succeeded') return now
 			if (now.status === 'queued' || now.status === 'running') return undefined
 			throw new FixtureError(
-				`${app.name}'s App could not install: ${JSON.stringify(now.error ?? now.status)}`,
+				`${name} could not install: ${JSON.stringify(now.error ?? now.status)}`,
 			)
 		},
 		// A first install downloads Minecraft, the loader and Java.

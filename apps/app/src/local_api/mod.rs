@@ -150,7 +150,10 @@ impl LocalServer {
                     .merge(settings::routes::routes())
                     .merge(onboarding::routes::routes())
                     .merge(import::routes::routes())
-                    .with_state(state),
+                    .with_state(state)
+                    .merge(crate::engine_rpc::routes(
+                        crate::engine_rpc::EngineRpc::new(engine.clone()),
+                    )),
             )
             .route_layer(middleware::from_fn_with_state(
                 engine.clone(),

@@ -241,9 +241,9 @@ fn main() {
     );
     runtime.spawn(local.serve(router));
 
-    let mut builder = tauri::Builder::default()
-        .plugin(local_init)
-        .plugin(engine_rpc::plugin(engine.clone(), cores));
+    let mut builder = tauri::Builder::default().plugin(local_init).plugin(
+        engine_rpc::plugin(engine_rpc::EngineRpc::new(engine.clone()), cores),
+    );
 
     #[cfg(target_os = "macos")]
     {

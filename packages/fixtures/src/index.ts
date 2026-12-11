@@ -3,6 +3,7 @@
 
 export { call, type Who } from './call.ts'
 export { type Account, type App, type Core, FixtureError, until } from './context.ts'
+export { engine, type Engine } from './engine.ts'
 export { ended } from './ops.ts'
 export { patch, sql, type Row, type Store, type Value } from './rows.ts'
 export { stack } from './stack.ts'
