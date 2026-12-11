@@ -13,11 +13,12 @@ no Vue, no REST, the final names, and every check passing.
 
 ```
 packages/contracts        TypeScript. Effect schemas and RPC groups for every program. No logic
-packages/shared           Everything shared: between TypeScript packages, between Rust crates,
-                          and between the two languages
+packages/shared           TypeScript and Rust. Anything shared, inside one language or between
+                          the two
 packages/engine           Rust. What the App and a Core both do to an instance
 packages/connect          Rust leaf. Direct connections to a Core
 packages/sharing-storage  Rust leaf. A Core's storage for shares
+packages/(Modrinth's)     Rust leaves such as ariadne and modrinth-content-management
 packages/client-runtime   TypeScript. The Effect services the App and the website call
 packages/ui               Effect UI components. Looks only
 packages/api-client       Modrinth's client, as upstream, plus one file that wraps it in Effect
@@ -28,7 +29,12 @@ apps/app                  the Effect UI App (today apps/app-frontend)
 apps/web                  later: website with server control
 ```
 
-Imports go one way, and apps never import each other.
+Imports go one way, and apps never import each other. Everything imports `contracts`, and
+almost everything imports `shared`.
+
+- **Rust:** `shared`, then the leaves, then `engine`, then `desktop` and `core`.
+- **TypeScript:** `shared`, then `ui` and `client-runtime`, then `app` and `web`. The `backend`
+  imports only `contracts` and `shared`.
 
 - **`client-runtime` exists for the website.** The website will control servers too, so
   everything both UIs need (the clients for the backend, the desktop host, Cores and Modrinth,
@@ -42,7 +48,9 @@ Imports go one way, and apps never import each other.
 
 ## How a call works
 
-Every call is `effect/rpc`, with typed errors and streams, and each transport is a Layer.
+Calls are `effect/rpc` by default, with typed errors and streams, and each transport is a Layer.
+Where RPC fits badly, such as images and other large files, use plain HTTP through Effect, or
+`FileUrls` from `@rsfx/platform-tauri` for files on the desktop.
 
 - **Desktop host:** the Tauri pipe (`@rsfx/platform-tauri`). No hand-written `invoke`.
 - **A Core:** an RPC client over `TauriSocket`. The host's Rust opens the `connect` tunnel and
