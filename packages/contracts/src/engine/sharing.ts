@@ -2,21 +2,15 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
+import { InstanceUser, RemovedFile } from '../../schema/backend'
 import { IconConfig } from '../generated/modrinth-content-management'
 import { SharedInstanceAttachment } from './instances'
 import { EngineError, ModLoader, Num } from './shared'
 
-export const SharedInstanceUser = Schema.Struct({
-	id: Schema.String,
-	joined_at: Schema.NullOr(Schema.DateTimeUtc),
-	join_type: Schema.Literals(['owner', 'invite', 'link']),
-	last_played: Schema.NullOr(Schema.DateTimeUtc),
-})
-
 /** Empty when the instance has no share. */
 export const SharedInstanceUsers = Schema.Struct({
 	user_ids: Schema.Array(Schema.String),
-	users: Schema.Array(SharedInstanceUser),
+	users: Schema.Array(InstanceUser),
 	tokens: Num.i32,
 })
 export type SharedInstanceUsers = typeof SharedInstanceUsers.Type
@@ -45,12 +39,6 @@ export const SharedInstanceUpdateDiff = Schema.Struct({
 	disabled: Schema.optionalKey(Schema.Boolean),
 })
 export type SharedInstanceUpdateDiff = typeof SharedInstanceUpdateDiff.Type
-
-/** A modpack file members do not get: by its Modrinth version, or by folder and file name. */
-export const RemovedFile = Schema.Union([
-	Schema.Struct({ type: Schema.Literal('version'), version_id: Schema.String }),
-	Schema.Struct({ type: Schema.Literal('path'), parent: Schema.String, filename: Schema.String }),
-])
 
 export const SharedInstanceInstallPreview = Schema.Struct({
 	sharedInstanceId: Schema.String,

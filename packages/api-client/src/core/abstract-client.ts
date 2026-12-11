@@ -4,7 +4,7 @@ import {
 	type CoreEvent,
 	type Topic,
 } from '@amberite/contracts/core'
-import type { EngineEvent } from '@amberite/contracts/engine'
+import type { EngineEvent } from '@amberite/contracts/schema/engine'
 import { events as localRoutes, type LocalEvent } from '@amberite/contracts/app'
 
 import { ContractClient } from '../contracts/client'
