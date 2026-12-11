@@ -1,4 +1,3 @@
-import { sharing, social } from '@amberite/contracts/backend'
 import { ModrinthApiError } from '@modrinth/api-client'
 import {
 	injectAuth,
@@ -82,9 +81,7 @@ export function useSharedInstanceInviteHandler(
 
 	async function markNotificationRead(notification: AppNotification) {
 		try {
-			await client.backend.call(social.ReadNotification, {
-				params: { id: String(notification.id) },
-			})
+			await client.backend.call('ReadNotification', { id: String(notification.id) })
 		} catch (error) {
 			if (!(error instanceof ModrinthApiError && error.statusCode === 404)) throw error
 		}
@@ -268,7 +265,7 @@ export function useSharedInstanceInviteHandler(
 			// The backend answers the invite and marks it read, so it does not come back.
 			onDecline: () =>
 				client.backend
-					.call(sharing.DeclinePendingInvite, { params: { id: invite.sharedInstanceId } })
+					.call('DeclinePendingInvite', { id: invite.sharedInstanceId })
 					.catch((error) => handleError(toError(error))),
 			onOpenActor: () => {
 				if (invite.invitedByUsername) {

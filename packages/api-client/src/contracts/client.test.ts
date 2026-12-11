@@ -367,9 +367,9 @@ describe('client.backend', () => {
 			new SelfHostedFeature({ baseUrl, token: async () => undefined })
 		const first = backend('https://one.example')
 		const client = new GenericModrinthClient({ features: [first] })
-		expect(client.backend.url(deleteCache)).toBe('https://one.example/v1/cache')
+		expect(client.backend.url).toBe('https://one.example')
 
 		client.removeFeature(first).addFeature(backend('https://two.example'))
-		expect(client.backend.url(deleteCache)).toBe('https://two.example/v1/cache')
+		expect(client.backend.url).toBe('https://two.example')
 	})
 })

@@ -447,6 +447,12 @@ importers:
       '@amberite/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@effect/platform-cloudflare':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)
+      '@effect/sql-d1':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)
       effect:
         specifier: 4.2.0
         version: 4.2.0
@@ -674,6 +680,9 @@ importers:
       '@amberite/contracts':
         specifier: workspace:*
         version: link:../contracts
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
     devDependencies:
       '@e2e-dev/web':
         specifier: 0.17.2
@@ -1151,6 +1160,15 @@ packages:
       e2e:
         optional: true
 
+  '@effect/platform-cloudflare@4.2.0':
+    resolution: {integrity: sha512-v71372CYlCp+OV+mogoIm2WTcNr9qjmZwTh35qYiVIVKhSv6wS5/XH9UzNH56/Ivtpcq6EfLYW1wbZxY1HHVwQ==}
+    peerDependencies:
+      '@alchemy.run/cloudflare': '>=2.0.0-beta.85 <3'
+      effect: ^4.2.0
+    peerDependenciesMeta:
+      '@alchemy.run/cloudflare':
+        optional: true
+
   '@effect/platform-node-shared@4.2.0':
     resolution: {integrity: sha512-jDUwIMXXv+K0cGVg/3P/rFeDNbmPZw1gMwLBXIl8YWo4tExNtE2BI6fSpiFG2ivF8vQ80ee9IZZ0D2YMoTXIEg==}
     engines: {node: '>=22.19.0'}
@@ -1163,6 +1181,16 @@ packages:
     peerDependencies:
       effect: ^4.2.0
       redis: '>=5.1.0 <7.0.0'
+
+  '@effect/sql-d1@4.2.0':
+    resolution: {integrity: sha512-qsmn9m34NF6hSIlYTxQMtKd7Fe4MD3BRx9vNZjTWXeokaZ2HPY+7ej5u14YfiB8sE2xU+l3R9qG93cbsoP4dYA==}
+    peerDependencies:
+      effect: ^4.2.0
+
+  '@effect/sql-sqlite-do@4.2.1':
+    resolution: {integrity: sha512-ZtD6B4ngY0szcvwuwKVAdvdegIyHJTUMz4YD/N3nVRL4pCPhBcgN8jArNcIZt/ke08RpSEdxUaXPWWP3xi5vOg==}
+    peerDependencies:
+      effect: ^4.2.1
 
   '@effect/vitest@4.2.0':
     resolution: {integrity: sha512-Aifs7PrGY+6tSYrUjHsnWsdA/DY3RmPiwom0kIbF4U7pf3KwVPe5OllrBhUTQabdFiS4+trc76rPbPEwQBWIfA==}
@@ -6767,6 +6795,12 @@ snapshots:
     optionalDependencies:
       e2e: 0.26.1
 
+  '@effect/platform-cloudflare@4.2.0(effect@4.2.0)':
+    dependencies:
+      '@cloudflare/workers-types': 5.20261203.1
+      '@effect/sql-sqlite-do': 4.2.1(effect@4.2.0)
+      effect: 4.2.0
+
   '@effect/platform-node-shared@4.2.0(effect@4.2.0)':
     dependencies:
       '@types/ws': 8.18.2
@@ -6785,6 +6819,15 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
+
+  '@effect/sql-d1@4.2.0(effect@4.2.0)':
+    dependencies:
+      '@cloudflare/workers-types': 5.20261203.1
+      effect: 4.2.0
+
+  '@effect/sql-sqlite-do@4.2.1(effect@4.2.0)':
+    dependencies:
+      effect: 4.2.0
 
   '@effect/vitest@4.2.0(effect@4.2.0)(vitest@5.1.2)':
     dependencies:

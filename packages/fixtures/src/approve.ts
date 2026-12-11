@@ -1,9 +1,7 @@
 // `vp run approve`: what a person does in the App when `copal login` shows a code, for a stack
 // whose App is not open.
 
-import { cores as coresApi } from '@amberite/contracts/backend'
-
-import { call } from './call.ts'
+import { rpc } from './backend.ts'
 import { begin, FixtureError, type Runner, runtime } from './context.ts'
 import { coreValue } from './stack.ts'
 
@@ -26,6 +24,6 @@ export async function approve(
 			core ? 'Core 1 shows no code. Run copal login first.' : 'This stack has no Core.',
 		)
 	}
-	await call({ kind: 'account', name: account, id: '' }, coresApi.ApproveSignInCode, null, { code })
+	await rpc({ kind: 'account', name: account, id: '' }, 'ApproveSignInCode', { code })
 	return { code, account }
 }

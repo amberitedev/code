@@ -1,4 +1,4 @@
-import { sharing, type ShareStorage } from '@amberite/contracts/backend'
+import type { ShareStorage } from '@amberite/contracts/backend'
 import { injectModrinthClient, injectNotificationManager, shareHistoryKey } from '@modrinth/ui'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 
@@ -16,7 +16,7 @@ export function useSharedStorage() {
 	const client = injectModrinthClient()
 	return useQuery({
 		queryKey: sharedStorageKey,
-		queryFn: () => client.backend.call(sharing.GetShareStorage),
+		queryFn: () => client.backend.call('GetShareStorage'),
 	})
 }
 

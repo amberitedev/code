@@ -11,7 +11,7 @@ const client = injectModrinthClient()
 const { ensureCore } = injectCoreActions()
 const { addNotification } = injectNotificationManager()
 const modal = ref<InstanceType<typeof NewModal> | null>(null)
-const cores = ref<ListedCore[]>([])
+const cores = ref<readonly ListedCore[]>([])
 let settle: ((core: ListedCore | null) => void) | null = null
 
 /**

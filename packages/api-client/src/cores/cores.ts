@@ -1,6 +1,6 @@
 import type { CoreRoute } from '@amberite/contracts/app'
 import type { Endpoint } from '@amberite/contracts/protocol'
-import { cores, type ListedCore } from '@amberite/contracts/backend'
+import type { ListedCore } from '@amberite/contracts/backend'
 import { type CoreSession, core as coreRoutes, type Server } from '@amberite/contracts/core'
 
 import type { ContractClient, LocationOf } from '../contracts/client'
@@ -21,7 +21,7 @@ const FIRST_INTRODUCE_WAIT_MS = 15_000
 const MAX_INTRODUCE_WAIT_MS = 10 * 60_000
 
 /** What is needed to reach a Core: its own address and the certificate to trust there. */
-type CoreLocation = Pick<ListedCore, 'id' | 'address' | 'cert_fingerprint'>
+type CoreLocation = Pick<ListedCore, 'id' | 'address' | 'certFingerprint'>
 
 /** Where requests to a Core go (`base`), and how the Core is reached, null while it is not. */
 type Route = Pick<CoreRoute, 'base' | 'reached'>
@@ -36,11 +36,11 @@ type Route = Pick<CoreRoute, 'base' | 'reached'>
  * changes, such as when a Core is approved.
  */
 export class Cores {
-	private cores: Promise<ListedCore[]> | null = null
+	private cores: Promise<readonly ListedCore[]> | null = null
 	/** When the list was last dropped because a Core did not answer. See `servers`. */
 	private droppedAfterFailureAt = 0
 	/** The Cores of the last list. */
-	private listed: ListedCore[] = []
+	private listed: readonly ListedCore[] = []
 	/** Core id to where its requests go. See `route`. */
 	private routes = new Map<string, Route>()
 	/** Core id to its connection started by the last list, settled once it is made or failed. */
@@ -60,8 +60,8 @@ export class Cores {
 	 * Fetch the account's Cores from the backend and start connecting to each. Requests to a Core
 	 * wait for its own connection only, so one that takes long holds up nobody else.
 	 */
-	public list(): Promise<ListedCore[]> {
-		const listing = this.client.backend.call(cores.ListCores).then((list) => {
+	public list(): Promise<readonly ListedCore[]> {
+		const listing = this.client.backend.call('ListCores').then((list) => {
 			this.routing = new Map(
 				list.map((core) => [
 					core.id,
@@ -100,12 +100,10 @@ export class Cores {
 				)
 			})
 		await this.signOut(core.id).catch(() => undefined)
-		await this.client.backend
-			.call(cores.RemoveCore, { params: { id: core.id } })
-			.catch((error: unknown) => {
-				// Already gone, which is what was asked for.
-				if (!(error instanceof ApiCallError && error.code === 'not_found')) throw error
-			})
+		await this.client.backend.call('RemoveCore', { id: core.id }).catch((error: unknown) => {
+			// Already gone, which is what was asked for.
+			if (!(error instanceof ApiCallError && error.code === 'not_found')) throw error
+		})
 		for (const [serverId, coreId] of this.serverCores) {
 			if (coreId === core.id) this.serverCores.delete(serverId)
 		}
@@ -186,7 +184,7 @@ export class Cores {
 
 	/** A ticket for `coreId`, which only its owner gets. */
 	public async ticket(coreId: string): Promise<string> {
-		const { ticket } = await this.client.backend.call(cores.IssueTicket, { params: { id: coreId } })
+		const { ticket } = await this.client.backend.call('IssueTicket', { id: coreId })
 		return ticket
 	}
 
@@ -206,7 +204,7 @@ export class Cores {
 		const pending = this.signingIn.get(core.id)
 		if (pending) return pending
 		const signing = (async () => {
-			const fingerprint = core.cert_fingerprint
+			const fingerprint = core.certFingerprint
 			if (!fingerprint)
 				throw new ApiCallError(400, 'unsupported', 'This Core does not serve HTTPS yet')
 			const ticket = await this.ticket(core.id)
@@ -346,7 +344,7 @@ export class Cores {
 		return sessions
 	}
 
-	private known(): Promise<ListedCore[]> {
+	private known(): Promise<readonly ListedCore[]> {
 		return this.cores ?? this.list()
 	}
 
@@ -369,18 +367,18 @@ export class Cores {
 	 */
 	private async connect(core: CoreLocation): Promise<Route> {
 		const connect = this.client.connectCore
-		if (!connect || !core.cert_fingerprint) return { base: core.address, reached: null }
-		let route = await connect(core.id, core.address, core.cert_fingerprint)
+		if (!connect || !core.certFingerprint) return { base: core.address, reached: null }
+		let route = await connect(core.id, core.address, core.certFingerprint)
 		const waiting = this.unreached.get(core.id)
 		// Only the backend's part waits: dialing a Core on this network costs it nothing.
 		const mayAsk = !waiting || Date.now() >= waiting.retryAt
 		const dialer = !route.reached && mayAsk ? route.dialer : null
 		if (dialer) {
 			const listener = await this.client.backend
-				.call(cores.Introduce, { params: { id: core.id }, body: dialer })
+				.call('Introduce', { id: core.id, dialer })
 				.catch(() => null)
 			if (listener)
-				route = await connect(core.id, core.address, core.cert_fingerprint, listener.candidates)
+				route = await connect(core.id, core.address, core.certFingerprint, [...listener.candidates])
 		}
 		if (route.reached) this.unreached.delete(core.id)
 		else if (dialer) {

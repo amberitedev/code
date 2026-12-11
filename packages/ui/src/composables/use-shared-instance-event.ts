@@ -1,7 +1,9 @@
-import type { SharedInstanceList } from '@amberite/contracts/backend'
 import { type MaybeRefOrGetter, onScopeDispose, toValue } from 'vue'
 
 import { injectModrinthClient } from '#ui/providers'
+
+/** The lists of a share whose change a member's page fetches again. */
+type SharedInstanceList = 'shared_instance_users' | 'shared_instance_versions'
 
 /**
  * Calls `onChange` when the backend says `type` of the shared instance `sharedInstanceId` changed,

@@ -1,5 +1,4 @@
 <script setup>
-import { social } from '@amberite/contracts/backend'
 import { ModrinthApiError } from '@modrinth/api-client'
 import {
 	ArrowLeftRightIcon,
@@ -1268,8 +1267,8 @@ async function replayUnreadNotifications() {
 	const refreshId = credentialsRefreshId
 	const generation = liveNotificationGeneration
 	try {
-		const notifications = await tauriApiClient.backend.call(social.ListUserNotifications, {
-			params: { id: userId },
+		const notifications = await tauriApiClient.backend.call('ListUserNotifications', {
+			id: userId,
 		})
 		// The backend returns newest first; toasts should appear in the order they were sent.
 		for (const notification of notifications.filter((n) => !n.read).reverse()) {

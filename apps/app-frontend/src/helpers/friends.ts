@@ -1,4 +1,4 @@
-import type { UserFriend, UserStatus } from '@amberite/contracts/backend'
+import type { UserFriend, UserStatus } from '@amberite/contracts/schema/protocol'
 import { friends as friendRoutes } from '@amberite/contracts/app'
 import type { User } from '@modrinth/utils'
 import type { Dayjs } from 'dayjs'
