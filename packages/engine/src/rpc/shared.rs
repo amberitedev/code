@@ -1,6 +1,6 @@
 //! Conversions of the engine's types that every part of the contract shares.
 
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, Utc};
 use rsfx::import;
 use rsfx::schema::{self, DateTimeUtc, JsonCodec, Schema};
 use serde::Serialize;
@@ -21,12 +21,6 @@ pub(super) fn maybe_date_time(
     time: Option<DateTime<Utc>>,
 ) -> Option<DateTimeUtc> {
     time.map(date_time)
-}
-
-pub(super) fn to_engine_date_time(time: DateTimeUtc) -> DateTime<Utc> {
-    Utc.timestamp_millis_opt(time.epoch_millis())
-        .single()
-        .unwrap_or_default()
 }
 
 pub(super) fn loader(loader: state::ModLoader) -> ModLoader {
@@ -72,17 +66,6 @@ pub(super) fn to_engine_release_channel(
         ReleaseChannel::Release => Channel::Release,
         ReleaseChannel::Beta => Channel::Beta,
         ReleaseChannel::Alpha => Channel::Alpha,
-    }
-}
-
-pub(super) fn project_type(kind: state::ProjectType) -> ProjectType {
-    use state::ProjectType as Kind;
-    match kind {
-        Kind::Mod => ProjectType::Mod,
-        Kind::DataPack => ProjectType::Datapack,
-        Kind::ResourcePack => ProjectType::Resourcepack,
-        Kind::ShaderPack => ProjectType::Shaderpack,
-        Kind::Plugin => ProjectType::Plugin,
     }
 }
 

@@ -18,6 +18,8 @@ mod worlds;
 
 use std::sync::Arc;
 
+pub(crate) use self::files::Uploads;
+
 use rsfx::import;
 use rsfx::rpc::{RpcContext, RpcServerBuilder};
 
