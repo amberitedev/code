@@ -3,9 +3,17 @@
  * included. Job shapes are Modrinth's app's own, snake_case included.
  */
 import { Schema } from 'effect'
-import { RpcGroup } from 'effect/rpc'
+import { Rpc, RpcGroup } from 'effect/rpc'
 
-import { ModLoader, Num } from './shared'
+import { IconConfig } from '../generated/modrinth-content-management'
+import { EngineError, ModLoader, Num } from './shared'
+import {
+	SharedHistorySettings,
+	SharedInstanceHistoryEntry,
+	SharedInstanceInstallPreview,
+	SharedInstanceInviteInstallPreview,
+	SharedInstanceUpdatePreview,
+} from './sharing'
 
 export const InstallJobKind = Schema.Literals([
 	'create_instance',
@@ -166,4 +174,130 @@ export const InstallJobSnapshot = Schema.Struct({
 })
 export type InstallJobSnapshot = typeof InstallJobSnapshot.Type
 
-export const InstallRpcs = RpcGroup.make()
+/** A plain-text report of a job, for a support request. */
+export const InstallJobSupportDetails = Schema.Struct({
+	details: Schema.String,
+	finished_modified: Schema.NullOr(Num.i64),
+})
+export type InstallJobSupportDetails = typeof InstallJobSupportDetails.Type
+
+const Instance = { instanceId: Schema.String }
+const Job = { jobId: Schema.String }
+const job = <P extends Schema.Struct.Fields>(payload: P) => ({
+	payload,
+	success: InstallJobSnapshot,
+	error: EngineError,
+})
+
+export const InstallRpcs = RpcGroup.make(
+	Rpc.make('InstallInstance', job({ ...Instance, force: Schema.Boolean })),
+	Rpc.make('DuplicateInstance', job(Instance)),
+	Rpc.make(
+		'UpdateInstanceContent',
+		job({
+			...Instance,
+			/** At least one. */
+			selections: Schema.Array(
+				Schema.Struct({ projectPath: Schema.String, versionId: Schema.String }),
+			),
+		}),
+	),
+	/** `null` when the instance follows no share. */
+	Rpc.make('GetSharedInstanceUpdatePreview', {
+		payload: Instance,
+		success: Schema.NullOr(SharedInstanceUpdatePreview),
+		error: EngineError,
+	}),
+	Rpc.make('UpdateSharedInstance', job(Instance)),
+	/** The share's pushed versions, newest first. Empty for a member's instance. */
+	Rpc.make('GetSharedInstanceHistory', {
+		payload: Instance,
+		success: Schema.Array(SharedInstanceHistoryEntry),
+		error: EngineError,
+	}),
+	/** Puts the instance back to a version from its history, leaving it to push. */
+	Rpc.make('RestoreSharedInstanceVersion', job({ ...Instance, version: Num.i32 })),
+	/** The latest version stays. */
+	Rpc.make('DeleteSharedInstanceVersion', {
+		payload: { ...Instance, version: Num.i32 },
+		error: EngineError,
+	}),
+	Rpc.make('GetSharedInstanceInstallPreview', {
+		payload: {
+			sharedInstanceId: Schema.String,
+			/** The name the instance would get. */
+			name: Schema.String,
+		},
+		success: SharedInstanceInstallPreview,
+		error: EngineError,
+	}),
+	Rpc.make(
+		'InstallSharedInstance',
+		job({
+			sharedInstanceId: Schema.String,
+			name: Schema.String,
+			managerId: Schema.NullOr(Schema.String),
+			serverManagerName: Schema.NullOr(Schema.String),
+			serverManagerIconUrl: Schema.NullOr(Schema.String),
+			instanceIconUrl: Schema.NullOr(Schema.String),
+			instanceIconConfig: Schema.NullOr(IconConfig),
+		}),
+	),
+	/** Joins the share with the invite, unless the caller has access already. */
+	Rpc.make('AcceptSharedInstanceInvite', {
+		payload: { sharedInstanceId: Schema.String, inviteId: Schema.String },
+		error: EngineError,
+	}),
+	/** Accepts the invite the share's owner sent the caller. */
+	Rpc.make('AcceptPendingSharedInstanceInvite', {
+		payload: { sharedInstanceId: Schema.String },
+		error: EngineError,
+	}),
+	Rpc.make('GetSharedInstanceInvitePreview', {
+		payload: { inviteId: Schema.String },
+		success: SharedInstanceInviteInstallPreview,
+		error: EngineError,
+	}),
+	Rpc.make('GetSharedHistorySettings', { success: SharedHistorySettings, error: EngineError }),
+	/** Keeps the newest `kept` versions of every share's history, all when null, and deletes the rest. */
+	Rpc.make('SetSharedHistoryKept', {
+		payload: { kept: Schema.NullOr(Num.u64) },
+		success: SharedHistorySettings,
+		error: EngineError,
+	}),
+	/** The jobs whose instance the caller may view. */
+	Rpc.make('ListInstallJobs', {
+		payload: { includeFinished: Schema.Boolean },
+		success: Schema.Array(InstallJobSnapshot),
+		error: EngineError,
+	}),
+	/** The caller's unfinished jobs, then each job as it changes. */
+	Rpc.make('WatchInstallJobs', {
+		success: InstallJobSnapshot,
+		error: EngineError,
+		stream: true,
+	}),
+	Rpc.make('GetInstallJob', job(Job)),
+	Rpc.make('RetryInstallJob', job(Job)),
+	Rpc.make('PauseInstallJob', job(Job)),
+	Rpc.make('ResumeInstallJob', job(Job)),
+	Rpc.make('CancelInstallJob', job(Job)),
+	/** Hides a finished job from the list. */
+	Rpc.make('DismissInstallJob', { payload: Job, error: EngineError }),
+	Rpc.make('GetInstallJobSupportDetails', {
+		payload: Job,
+		success: InstallJobSupportDetails,
+		error: EngineError,
+	}),
+	/** The paste of the finished job's report: null until one is saved, or after the job reruns. */
+	Rpc.make('GetInstallJobSupportPasteUrl', {
+		payload: Job,
+		success: Schema.NullOr(Schema.String),
+		error: EngineError,
+	}),
+	/** Ignored unless the job is still the finished run `finishedModified` names. */
+	Rpc.make('SetInstallJobSupportPasteUrl', {
+		payload: { ...Job, url: Schema.String, finishedModified: Num.i64 },
+		error: EngineError,
+	}),
+)

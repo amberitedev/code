@@ -170,7 +170,7 @@ pub(super) fn allowed<T: Send + 'static>(
     allowed_with(async move { check.await.map(|()| stream) })
 }
 
-fn allowed_with<T: Send + 'static, S>(
+pub(super) fn allowed_with<T: Send + 'static, S>(
     stream: impl Future<Output = Result<S, EngineError>> + Send + 'static,
 ) -> impl Stream<Item = Result<T, EngineError>> + Send
 where

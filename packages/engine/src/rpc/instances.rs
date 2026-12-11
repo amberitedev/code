@@ -323,7 +323,7 @@ pub(super) fn to_engine_link(
     })
 }
 
-fn shared_instance(
+pub(super) fn shared_instance(
     attachment: state::SharedInstanceAttachment,
 ) -> SharedInstanceAttachment {
     SharedInstanceAttachment {
