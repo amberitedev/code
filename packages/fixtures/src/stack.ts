@@ -69,15 +69,7 @@ export async function stack<const A extends string = never, const U extends stri
 	const appDir = (index: number) => NodePath.join(runner.data, 'apps', String(index))
 	const coreDir = (index: number) => NodePath.join(runner.data, 'cores', String(index))
 	await step('stop the stack and clear its data', async () => {
-		runner.send('halt')
-		await until(
-			'the backend, Cores and Apps have stopped',
-			() =>
-				Object.entries(runtime().programs).every(
-					([label, program]) => !holdsData(label) || program === 'stopped' || program === 'failed',
-				),
-			{ timeoutMs: 60_000 },
-		)
+		await runner.halt()
 		clearData(runner.data)
 		NodeFS.cpSync(
 			emptyBackend(runner.worktree, runner.primary),
@@ -94,7 +86,8 @@ export async function stack<const A extends string = never, const U extends stri
 		`${JSON.stringify({ apps: apps.map((name) => ({ name })), cores: cores.length, id }, null, '\t')}\n`,
 	)
 	await step('start the backend', async () => {
-		runner.send('stack')
+		await runner.startStack()
+		// The status this checkout reads arrives beside the answer, so wait to see the new stack.
 		await until('the dev runner starts the stack', () => runtime().stackId === id, {
 			timeoutMs: 60_000,
 		})
@@ -141,11 +134,6 @@ export async function stack<const A extends string = never, const U extends stri
 	}
 	state.stack = { apps: madeApps, cores: madeCores }
 	return made as Stack<A, U>
-}
-
-/** Whether a program keeps the data a fixture replaces. */
-function holdsData(label: string): boolean {
-	return label === 'backend' || label.startsWith('core:') || label.startsWith('app:')
 }
 
 /** Empties the backend's storage and every App's and Core's folder, down to what is kept. */

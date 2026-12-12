@@ -201,6 +201,9 @@ importers:
       '@crowdin/crowdin-api-client':
         specifier: ^1.60.0
         version: 1.60.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
+      '@effect/platform-node':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)(redis@6.4.0)
       '@formatjs/icu-messageformat-parser':
         specifier: ^3.5.23
         version: 3.5.23
