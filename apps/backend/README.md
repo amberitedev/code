@@ -26,7 +26,7 @@ Every request must stay under the Free plan's 10 ms of CPU. `vp run backend:cpu`
 before a deploy: it deploys `dev`, calls each RPC alone in a few seconds of its own, cold first
 calls and the largest batches included, and reads each window's CPU p50, p99 and max from the
 Workers analytics, the numbers Cloudflare bills by. It fails if any p99 is over 10 ms, and removes
-its test data afterwards. It takes about twenty minutes and spends about 2,000 of the account's
+its test data afterwards. It takes about 35 minutes and spends about 2,000 of the account's
 daily requests, so it is not in CI. Production's numbers are on the dashboard, under Workers &
 Pages, `amberite-backend`, Metrics, CPU time.
 

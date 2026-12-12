@@ -72,6 +72,7 @@ const url = `https://${WORKER}.${subdomain}.workers.dev/rpc`
 
 /** Requests sent so far. A call the contract refuses before sending makes none. */
 let requests = 0
+const began = Date.now()
 const call = client.caller((...request) => {
 	requests++
 	return fetch(...request)
@@ -116,7 +117,7 @@ async function measure(name, run, prepare = (i) => i, runs = RUNS) {
 /** Each window's requests and CPU, once the analytics hold every request it sent. */
 async function readWindows() {
 	const fields = 'sum { requests } quantiles { cpuTimeP50 cpuTimeP99 } max { cpuTime }'
-	const second = (ms) => new Date(ms).toISOString().replace(/.d+Z$/, 'Z')
+	const second = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z')
 	const query = (batch) =>
 		`query($account: String!) { viewer { accounts(filter: { accountTag: $account }) { ${batch
 			.map(
@@ -735,7 +736,9 @@ try {
 		console.log(
 			`${row.name.padEnd(40)} ${String(row.sent).padStart(4)} ${String(row.seen).padStart(4)} ${ms(row.p50).padStart(6)} ${ms(row.p99).padStart(6)} ${ms(row.max).padStart(6)}  ${row.outcomes}${(row.p99 ?? 0) > BUDGET_US ? '  OVER' : ''}`,
 		)
-	console.log('CPU in ms, from the Workers analytics of each window.')
+	console.log(
+		`CPU in ms, from the Workers analytics of each window. ${requests} requests in ${Math.round((Date.now() - began) / 60_000)} minutes.`,
+	)
 	const over = rows.filter((row) => (row.p99 ?? 0) > BUDGET_US)
 	if (over.length) {
 		console.error(`${over.length} calls are over ${BUDGET_US / 1000} ms at p99.`)
