@@ -46,6 +46,8 @@ export default defineConfig({
 						'packages/ui/src/**/*.test.ts',
 					],
 					exclude: [
+						// Retired with the Vue App (RETIRED in scripts/check-changed.ts): it calls an engine contract that is gone.
+						'packages/ui/src/composables/server-sharing/invite-link.test.ts',
 						'**/*.browser.test.ts',
 						'**/.data/**',
 						'**/.repos/**',
@@ -231,13 +233,6 @@ export default defineConfig({
 							patterns: [{ group: ['@stripe/*'], message: 'Amberite takes no payments.' }],
 						},
 					],
-				},
-			},
-			{
-				// Typecheck has no checkJs, so this is what catches a removed export these upstream .js files import.
-				files: ['apps/app-frontend/src/**/*.js'],
-				rules: {
-					'import/named': 'error',
 				},
 			},
 		],

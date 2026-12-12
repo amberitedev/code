@@ -35,7 +35,6 @@ hickory-resolver = { workspace = true }
 httpdate = { workspace = true }
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 indexmap = { workspace = true }
-infer = { workspace = true }
 itertools = { workspace = true }
 json5 = { workspace = true }
 minecraft-meta-manifest = { workspace = true }
@@ -118,12 +117,9 @@ ts-rs = { workspace = true, features = [
   "uuid-impl",
 ], optional = true }
 url = { workspace = true, features = ["serde"] }
-urlencoding = { workspace = true }
 uuid = { workspace = true, features = ["serde", "v4"] }
 whoami = { workspace = true }
 zip = { workspace = true }
-
-[dev-dependencies]
 
 [build-dependencies]
 dotenvy = { workspace = true }

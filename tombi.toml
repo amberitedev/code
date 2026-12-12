@@ -1,6 +1,6 @@
 [files]
 # rsfx is a submodule with its own rules.
-exclude = ["target/", "**/node_modules/", "packages/effect-rs/"]
+exclude = ["target/", "**/node_modules/", "packages/effect-rs/**"]
 
 # required since Tauri doesn't support TOML v1.1.0
 # and breaks on inline tables with newlines

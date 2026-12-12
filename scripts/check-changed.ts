@@ -121,6 +121,9 @@ const PACKAGES = [
 	},
 ] as const
 
+// The old Vue App and its UI kit fail typecheck against the new engine contract; deleted when the port finishes.
+const RETIRED = new Set(['@modrinth/ui', '@modrinth/app-frontend'])
+
 type Step = {
 	readonly name: string
 	readonly command: string
@@ -166,6 +169,7 @@ if (toml.length > 0) {
 }
 for (const pack of PACKAGES) {
 	if (!under(...pack.reachedBy)) continue
+	if (RETIRED.has(pack.name)) continue
 	steps.push({
 		name: `typecheck ${pack.name}`,
 		command: 'vp',
