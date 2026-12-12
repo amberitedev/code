@@ -12,7 +12,6 @@ import {
 	Exit,
 	Layer,
 	ManagedRuntime,
-	Option,
 	Predicate,
 	Schema,
 	Scope,

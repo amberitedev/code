@@ -3,7 +3,7 @@
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 import { BackendRpcs } from '@amberite/contracts/backend'
-import { Effect, Layer, Predicate } from 'effect'
+import { Effect, Layer } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { type Rpc, RpcClient, type RpcGroup, RpcSerialization } from 'effect/rpc'
 
