@@ -14,7 +14,8 @@ pub async fn open(path: &Path) -> color_eyre::Result<SqliteClient> {
         .create_if_missing(true)
         .foreign_keys(true)
         .journal_mode(SqliteJournalMode::Wal)
-        .busy_timeout(Duration::from_secs(5));
+        // The engine shares this file and its write lock, and its long installs hold it.
+        .busy_timeout(Duration::from_secs(30));
     let pool = SqlitePool::connect_with(options).await?;
     migrate(&pool).await?;
     let sql = rsfx::sql_sqlite::sqlite_client::from_pool(pool);
