@@ -5,13 +5,10 @@
 	"license": "AGPL-3.0-only",
 	"type": "module",
 	"scripts": {
-		"deploy": "wrangler d1 migrations apply amberite-accounts --remote --env production -y && wrangler deploy --env production",
-		"deploy:dev": "wrangler d1 migrations apply amberite-accounts-dev --remote --env dev -y && wrangler deploy --env dev",
-		"dev": "wrangler dev --local --ip 127.0.0.1 --persist-to ../../.data/backend",
-		"migrate": "wrangler d1 migrations apply accounts --local --persist-to ../../.data/backend",
+		"deploy": "alchemy deploy --stage production",
+		"deploy:dev": "alchemy deploy --stage dev",
 		"test": "node --test --test-timeout=60000 \"tests/*.test.mjs\"",
-		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo",
-		"types": "wrangler types src/worker-configuration.d.ts --include-runtime=false"
+		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
 	},
 	"dependencies": {
 		"@amberite/contracts": "workspace:*",
@@ -22,9 +19,11 @@
 		"zxcvbn": "4.4.2"
 	},
 	"devDependencies": {
+		"@alchemy.run/cloudflare": "2.0.0-beta.88",
 		"@cloudflare/workers-types": "^5.20261203.1",
 		"@types/node": "^24",
 		"@types/zxcvbn": "^4.4.5",
+		"alchemy": "2.0.0-beta.88",
 		"typescript": "^7.0.2",
 		"wrangler": "4.171.0"
 	}

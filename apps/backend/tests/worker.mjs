@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
+import { buckets, databases, durableObjects, worker } from '../src/bindings.ts'
 import { client } from './client.mjs'
 
 export { client }
@@ -35,21 +36,22 @@ export async function startBackend(name, bindings = {}, outboundService) {
 		convertV4MiniflareOptions({
 			modules: true,
 			script: bundle.outputFiles[0].text,
-			compatibilityDate: '2026-07-22',
-			compatibilityFlags: ['nodejs_compat'],
-			d1Databases: { DB: name },
-			r2Buckets: { FILES: name },
-			durableObjects: {
-				FRIENDS: { className: 'FriendsHub', useSQLite: true },
-				CORE_SIGN_IN: { className: 'CoreSignIn', useSQLite: true },
-				CORE_LINK: { className: 'CoreLink', useSQLite: true },
-			},
+			compatibilityDate: worker.compatibilityDate,
+			compatibilityFlags: [...worker.compatibilityFlags],
+			d1Databases: Object.fromEntries(Object.keys(databases).map((binding) => [binding, name])),
+			r2Buckets: Object.fromEntries(Object.keys(buckets).map((binding) => [binding, name])),
+			durableObjects: Object.fromEntries(
+				Object.entries(durableObjects).map(([binding, className]) => [
+					binding,
+					{ className, useSQLite: true },
+				]),
+			),
 			bindings: { LOCAL_DEV: 'true', ...bindings },
 			outboundService,
 		}),
 	)
 	const db = await runtime.getD1Database('DB')
-	const migrations = new URL('../migrations/', import.meta.url)
+	const migrations = new URL(`../${databases.DB.migrations}/`, import.meta.url)
 	const statements = []
 	for (const file of (await readdir(migrations)).sort()) {
 		const sql = (await readFile(new URL(file, migrations), 'utf8')).replace(/^--.*$/gm, '')

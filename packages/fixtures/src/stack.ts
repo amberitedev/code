@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { core as coreApi } from '@amberite/contracts/core'
 import { localAccounts } from '@amberite/contracts/app'
 
+import { writeLocalWranglerConfig } from '../../../apps/backend/src/bindings.ts'
 import { backendSession, rpc } from './backend.ts'
 import { answers, appUrl, call, send } from './call.ts'
 import {
@@ -210,6 +211,8 @@ function emptyBackend(worktree: string, primary: string): string {
 					'migrations',
 					'apply',
 					'accounts',
+					'--config',
+					writeLocalWranglerConfig(backend),
 					'--local',
 					'--persist-to',
 					partial,

@@ -5,19 +5,22 @@ the Worker keeps each version's manifest, share icons and avatars in an R2 bucke
 wrangler emulates locally, and never carries a shared file's byte. The root development runner
 supplies local secrets and keeps persistent state under the worktree's `.data/`.
 
-`pnpm run deploy` applies the migrations to the production database and publishes the
-`production` environment of `wrangler.jsonc`, signed in with `pnpm exec wrangler login`.
-`pnpm run deploy:dev` does the same for `dev`, a second Worker on Cloudflare with its own database,
-bucket and ticket keys, for testing what `wrangler dev --local` cannot show. The two share one
-account, and the free plan counts requests per account, so heavy testing on `dev` uses up
-production's day. Local development uses the top-level configuration and touches neither.
+Every binding is named once, in `src/bindings.ts`. `alchemy.run.ts` deploys from it with
+[Alchemy](https://alchemy.run): `pnpm run deploy` publishes the `production` stage and
+`pnpm run deploy:dev` the `dev` stage, a second Worker with its own database, bucket and ticket
+keys, for testing what local development cannot show. Each applies the migrations first. The first
+deploy asks how to sign in to Cloudflare; `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the
+environment skip that. Alchemy keeps what it deployed in a state store Worker on the same account.
+Both stages share one account, and the free plan counts requests per account, so heavy testing on
+`dev` uses up production's day. Local development and the API tests run the Worker from the same
+bindings without Alchemy and touch neither stage.
 
 The backend is an Effect RPC server at `POST /rpc`, one call per request, with every call and its
 errors declared in `packages/contracts/src/backend.ts` (`@amberite/contracts/backend`). Only the
 sockets the Durable Objects hold and the images an `<img>` loads stay plain HTTP (`Paths` there).
 D1 goes through `@effect/sql-d1`, and Effect spans become Cloudflare spans through
 `@effect/platform-cloudflare`'s `CloudflareTracer`, recorded only if `observability.traces` is
-turned on in `wrangler.jsonc`.
+turned on in `alchemy.run.ts`.
 
 Wrangler is pinned to 4.113.0 to avoid the local ProxyWorker connection-loss regression observed
 with 4.115.0. See the [upstream report](https://github.com/cloudflare/workers-sdk/issues/15002).
@@ -103,9 +106,9 @@ The private key is the `TICKET_KEY` secret, an Ed25519 JWK with a `kid`. Make on
 node -e "const {privateKey}=require('node:crypto').generateKeyPairSync('ed25519');const jwk={...privateKey.export({format:'jwk'}),kid:new Date().toISOString().slice(0,10)};const {d,...pub}=jwk;console.log(JSON.stringify(jwk));console.log(JSON.stringify(pub))"
 ```
 
-The first line is the secret (`wrangler secret put TICKET_KEY --env production`); the second goes in
-the `keys` list of `public/core/keys.json`. For `dev` it is `--env dev` and
-`public-dev/core/keys.json`. Without `--env` the secret lands on a Worker nothing uses. Cores refresh
+The first line is the secret (`wrangler secret put TICKET_KEY --name amberite-backend`); the second
+goes in the `keys` list of `public/core/keys.json`. For `dev` it is `--name amberite-backend-dev` and
+`public-dev/core/keys.json`. Alchemy leaves secrets it did not set alone. Cores refresh
 the file daily and refetch it, at most every ten minutes, when a ticket names a `kid` they do not
 know.
 
