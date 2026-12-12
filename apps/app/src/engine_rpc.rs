@@ -1,5 +1,6 @@
-//! The engine's RPCs for the App's windows, through rsfx's Tauri plugin. The engine starts after
-//! the plugin registers, so its RPCs are not the plugin's app server: a window opens the `engine`
+//! The App's RPCs for its windows, through rsfx's Tauri plugin. The plugin's app server is the
+//! desktop host's own `DesktopRpcs`, which answer before the engine starts. The engine starts
+//! after the plugin registers, so its RPCs are not the app server: a window opens the `engine`
 //! socket, which waits for the engine and then speaks NDJSON. `core/<id>` reaches the same RPCs on
 //! a paired Core, over Connect.
 
@@ -11,6 +12,7 @@ use axum::{
 };
 use contracts::{ApiError, ErrorCode};
 use engine::access::{Access, BoxFuture, Caller};
+use futures::StreamExt as _;
 use rsfx::http::Handler as _;
 use rsfx::rpc::{RpcContext, RpcSerialization, RpcServer, serve_socket};
 use rsfx::socket::Socket;
@@ -20,10 +22,9 @@ use tokio::sync::OnceCell;
 use crate::{cores::Cores, engine_handle::EngineHandle};
 
 rsfx::import!({ EngineError, EngineRpcs } from "@amberite/contracts/engine");
+rsfx::import!({ DesktopRpcs } from "@amberite/contracts/desktop");
 
-rsfx::rpc_group!(
-    struct DesktopRpcs {}
-);
+use desktop_rpcs::{RetryStartup, WatchStartup};
 
 /// A window's NDJSON frames can carry a whole file chunk.
 const SOCKET_BUFFER: usize = 1 << 20;
@@ -65,9 +66,18 @@ impl EngineRpc {
 }
 
 pub fn plugin<R: Runtime>(rpc: EngineRpc, cores: Arc<Cores>) -> impl Plugin<R> {
+    let startup = rpc.engine.clone();
     let app_server = RpcServer::builder::<DesktopRpcs>()
+        .handle_stream({
+            let startup = startup.clone();
+            move |_: WatchStartup, _| startup.watch().map(Ok)
+        })
+        .handle(move |_: RetryStartup, _| {
+            startup.retry();
+            async { Ok(()) }
+        })
         .build()
-        .expect("DesktopRpcs has no RPCs to miss");
+        .expect("a handler for each of DesktopRpcs");
     rsfx_platform_tauri::Builder::new(app_server)
         // The App registers its own single-instance and deep-link plugins.
         .single_instance(false)

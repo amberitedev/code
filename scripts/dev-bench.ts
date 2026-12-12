@@ -192,7 +192,7 @@ class Bench {
 		console.log('[bench] building, testing and typechecking the snapshot (not timed)')
 		await this.exec('prime', 'build', this.primary, ['scripts/dev-runner.ts', 'build'])
 		// As check:changed does: Tauri only checks that the frontend's build folder exists.
-		NodeFS.mkdirSync(NodePath.join(this.primary, 'apps', 'app-frontend', 'dist'), {
+		NodeFS.mkdirSync(NodePath.join(this.primary, 'apps', 'app-ui', 'dist'), {
 			recursive: true,
 		})
 		await this.exec('prime', 'test', this.primary, [

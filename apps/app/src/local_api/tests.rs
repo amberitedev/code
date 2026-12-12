@@ -246,21 +246,6 @@ fn the_dev_origins_are_the_vite_port_on_loopback_names() {
     }
 }
 
-#[test]
-fn the_init_script_gets_the_base_and_the_main_window_origins() {
-    let server = LocalServer::bind(
-        None,
-        None,
-        Some("http://localhost:1420".parse().unwrap()),
-    )
-    .unwrap();
-    let call = format!(
-        r#"localInit("{}", ["tauri://localhost","http://tauri.localhost","https://tauri.localhost","http://localhost:1420"]);"#,
-        server.base_url()
-    );
-    assert!(server.init_script().contains(&call));
-}
-
 /// No engine exists in this test: boot answers as soon as the listener is bound.
 #[tokio::test]
 async fn boot_answers_from_bind() {

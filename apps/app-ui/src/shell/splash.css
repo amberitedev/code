@@ -1,0 +1,49 @@
+.splash-screen {
+	--splash-cube-image: url('./cube.png');
+}
+
+.light-mode .splash-screen {
+	--splash-cube-image: url('./cube-light.webp');
+}
+
+.splash-gradient {
+	background:
+		linear-gradient(180deg, var(--splash-tint-top) 0%, var(--splash-tint-bottom) 97.29%),
+		linear-gradient(0deg, var(--splash-overlay), var(--splash-overlay));
+}
+
+.splash-cube {
+	width: 180vw;
+	height: 180vh;
+	transform: translate(-50%, -50%);
+}
+
+.splash-cube::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	background: var(--splash-cube-image) center no-repeat;
+	background-size: contain;
+	opacity: var(--splash-cube-opacity);
+	mix-blend-mode: var(--splash-cube-blend);
+}
+
+/* The old splash filled its bar to 95% at once, then held it until the App was ready. */
+.splash-progress {
+	width: 95%;
+	animation: splash-fill 0.25s ease-out;
+}
+
+@keyframes splash-fill {
+	from {
+		width: 0;
+	}
+}
+
+.splash-fade-leave-active {
+	transition: opacity 0.3s ease-in-out;
+}
+
+.splash-fade-leave-to {
+	opacity: 0;
+}

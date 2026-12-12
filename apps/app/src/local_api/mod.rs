@@ -28,7 +28,6 @@ use contracts::{
 };
 use engine::{Engine, EventSink};
 use serde::Deserialize;
-use tauri::{Runtime, plugin::TauriPlugin};
 use url::Url;
 
 use crate::{
@@ -47,7 +46,7 @@ use endpoints::{
     boot::{Boot, GetBoot},
     health::CheckHealth,
 };
-use guard::{APP_ORIGINS, Guard};
+use guard::Guard;
 
 pub struct LocalServer {
     pub listener: TcpListener,
@@ -94,11 +93,6 @@ impl LocalServer {
             .local_addr()
             .expect("a bound listener has an address")
             .port()
-    }
-
-    /// Carries the secret: never log it.
-    pub fn base_url(&self) -> String {
-        format!("http://127.0.0.1:{}/{}", self.port(), self.secret)
     }
 
     /// `/health`, `/app/boot` and `/events` answer from bind; the routes over the engine wait for
@@ -176,33 +170,6 @@ impl LocalServer {
         Router::new()
             .nest(&format!("/{}", self.secret), routes)
             .layer(middleware::from_fn_with_state(guard, guard::guard))
-    }
-
-    /// Hands the main window the base URL before its scripts run. Every webview runs a plugin's
-    /// init script, the `signin` window on Microsoft's page included, so the script checks the
-    /// webview's label, frame and origin.
-    pub fn init_plugin<R: Runtime>(&self) -> TauriPlugin<R> {
-        tauri::plugin::Builder::new("local-server")
-            .js_init_script(self.init_script())
-            .build()
-    }
-
-    fn init_script(&self) -> String {
-        let origins: Vec<String> = APP_ORIGINS
-            .iter()
-            .map(ToString::to_string)
-            .chain(
-                self.dev_url
-                    .as_ref()
-                    .map(|url| url.origin().ascii_serialization()),
-            )
-            .collect();
-        format!(
-            "{{\n{}\nlocalInit({}, {});\n}}",
-            include_str!("local-init.js").trim_end(),
-            serde_json::Value::from(self.base_url()),
-            serde_json::Value::from(origins),
-        )
     }
 
     /// Serves the router and the Core proxy.

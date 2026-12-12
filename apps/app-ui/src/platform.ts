@@ -1,15 +1,18 @@
 import { CoreSocket } from '@amberite/client-runtime/core'
+import { Desktop } from '@amberite/client-runtime/desktop'
+import { DesktopRpcs } from '@amberite/contracts/desktop'
 import { AppEvents, AppWindow, TauriServices, TauriSocket } from '@rsfx/platform-tauri'
 import { Effect, Layer, Stream } from 'effect'
 import { FetchHttpClient } from 'effect/http'
+import { RpcTest } from 'effect/rpc'
 
 /** The desktop host serves this page: in its window, or in a dev tab its dev server opened. */
 const hosted = () => '__TAURI_INTERNALS__' in globalThis || globalThis.__RSFX_DEV__ !== undefined
 
 /**
  * A plain browser tab with no desktop host behind it, for looking at the App with `vp dev` alone:
- * the window stays as it is, no deep link arrives, HTTP is the page's own `fetch`, and there is no
- * tunnel to reach a Core through.
+ * the window stays as it is, no deep link arrives, the App has nothing to wait for before it is
+ * ready, HTTP is the page's own `fetch`, and there is no tunnel to reach a Core through.
  */
 const hostless = Layer.mergeAll(
 	Layer.succeed(AppWindow.AppWindow)({
@@ -31,6 +34,14 @@ const hostless = Layer.mergeAll(
 		events: Stream.never,
 	}),
 	Layer.succeed(AppEvents.AppEvents)({ deepLinks: Stream.empty, openedAgain: Stream.empty }),
+	Layer.effect(Desktop, RpcTest.makeClient(DesktopRpcs)).pipe(
+		Layer.provide(
+			DesktopRpcs.toLayer({
+				WatchStartup: () => Stream.make({ _tag: 'Ready' } as const),
+				RetryStartup: () => Effect.void,
+			}),
+		),
+	),
 	FetchHttpClient.layer,
 	Layer.succeed(CoreSocket)(() =>
 		Effect.die(new Error('A plain browser tab cannot reach a Core: run the desktop host.')),
@@ -42,7 +53,7 @@ export const Platform = Layer.unwrap(
 	Effect.sync(() =>
 		hosted()
 			? Layer.merge(
-					TauriServices.layer.pipe(Layer.orDie),
+					Desktop.layer.pipe(Layer.provideMerge(TauriServices.layer.pipe(Layer.orDie))),
 					Layer.succeed(CoreSocket)((coreId) => TauriSocket.make(`core/${coreId}`)),
 				)
 			: hostless,

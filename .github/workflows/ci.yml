@@ -275,7 +275,7 @@ jobs:
       - run: cp -p packages/engine/.env.staging packages/engine/.env
       # Tauri only checks that the frontend build folder exists; an empty one is enough to compile,
       # and an old one never looks changed.
-      - run: mkdir -p apps/app-frontend/dist && touch -d @0 apps/app-frontend/dist
+      - run: mkdir -p apps/app-ui/dist && touch -d @0 apps/app-ui/dist
       # `import!` loads the contracts, which import the Modrinth crates as packages rsfx writes.
       - run: corepack enable && pnpm install --frozen-lockfile
       - run: pnpm --filter @amberite/contracts codegen

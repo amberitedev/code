@@ -123,7 +123,7 @@ The key is a hash of everything that goes into the build:
   contracts in.
 - `packages/engine/.env` and the variables named in that file and `.env.prod`, which the engine's
   build compiles in.
-- `apps/app-frontend/package.json` (the App's version) and `apps/app/tauri-local.conf.json`.
+- `apps/app-ui/package.json` (the App's version) and `apps/app/tauri-local.conf.json`.
 
 Files are hashed by content as Git would store it, including edits and new files that are not
 committed, so the same Rust in two checkouts gives the same key. When the key already has a program,
