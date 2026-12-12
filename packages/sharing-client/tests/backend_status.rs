@@ -32,12 +32,14 @@ rpc_group!(struct CoreShares {
 /// The share calls of `caller`, against a backend serving them from `fake`.
 async fn serve(caller: Caller, fake: &FakeBackend) -> ShareBackend {
     let server = match caller {
-        Caller::Account => RpcServer::builder::<AccountPush>()
+        Caller::Account => fake
+            .server::<AccountPush>()
             .handle(fake.handler::<GetLatestVersion>())
             .handle(fake.handler::<GetVersion>())
             .handle(fake.handler::<CreateVersion>())
             .build(),
-        Caller::Core => RpcServer::builder::<CorePush>()
+        Caller::Core => fake
+            .server::<CorePush>()
             .handle(fake.handler::<GetLatestShareVersion>())
             .handle(fake.handler::<GetShareVersion>())
             .handle(fake.handler::<CreateServerShareVersion>())
@@ -162,13 +164,15 @@ async fn the_pool_refuses_a_version_by_its_error() {
 
 async fn shares(caller: Caller, fake: &FakeBackend) -> ShareBackend {
     let server = match caller {
-        Caller::Account => RpcServer::builder::<AccountShares>()
+        Caller::Account => fake
+            .server::<AccountShares>()
             .handle(fake.handler::<DeleteSharedInstance>())
             .handle(fake.handler::<SetIcon>())
             .handle(fake.handler::<SetGeneratedIcon>())
             .handle(fake.handler::<RemoveIcon>())
             .build(),
-        Caller::Core => RpcServer::builder::<CoreShares>()
+        Caller::Core => fake
+            .server::<CoreShares>()
             .handle(fake.handler::<DeleteServerShare>())
             .handle(fake.handler::<SetServerShareIcon>())
             .handle(fake.handler::<SetServerShareGeneratedIcon>())
@@ -249,7 +253,8 @@ async fn a_cores_key_sets_the_icon_with_its_own_rpcs() {
 #[tokio::test]
 async fn a_call_that_breaks_the_contract_is_never_sent() {
     let fake = FakeBackend::default();
-    let server = RpcServer::builder::<Users>()
+    let server = fake
+        .server::<Users>()
         .handle(fake.handler::<GetUsers>())
         .build()
         .unwrap();

@@ -814,7 +814,8 @@ async fn the_cli_leaves_the_account_before_it_unpairs() {
     .fail::<LeaveAccount>(BackendError::CoreRemoved(CoreRemoved {
         message: "removed".into(),
     }));
-    let server = rsfx::rpc::RpcServer::builder::<Leave>()
+    let server = fake
+        .server::<Leave>()
         .handle(fake.handler::<LeaveAccount>())
         .build()
         .unwrap();

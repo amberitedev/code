@@ -31,7 +31,6 @@ use contracts::{ApiError, ErrorCode, core::TICKET_HEADER};
 pub use engine::access::Caller;
 use engine::access::{Access, BoxFuture};
 use rsfx::rpc::{RpcContext, RpcMiddleware};
-use rsfx::schema::JsonCodec as _;
 use sqlx::SqlitePool;
 use tokio::sync::{Notify, broadcast};
 
@@ -42,7 +41,7 @@ use crate::{
 
 rsfx::import!({
     Conflict, EngineError, EngineFailure, EngineFailureKind, Forbidden, InvalidInput, NotFound,
-    RemoteRpc, SessionEnded,
+    SessionEnded,
 } from "@amberite/contracts/engine");
 
 /// `/events` sockets one session may hold.
@@ -250,15 +249,19 @@ impl CoreAccess {
 pub struct SessionToken(pub String);
 
 /// Lets a caller over the network reach only the engine RPCs the contract marks `Remote`. The rest
-/// reach this machine, such as launch hooks or Java, and answer the local socket only.
+/// reach this machine, such as launch hooks or Java, and answer the local socket only. An RPC
+/// that leaves the mark out is local-only, as its `Context.Reference` default says.
 pub struct RemoteRpcs;
+
+/// The key of the contract's `Remote` annotation (`packages/contracts/src/engine/shared.ts`).
+const REMOTE: &str = "amberite/engine/Remote";
 
 impl RpcMiddleware for RemoteRpcs {
     type Error = EngineError;
 
     async fn call(&self, call: &mut RpcContext) -> Result<(), EngineError> {
         let local = call.client().get::<local::Local>().is_some();
-        if local || RemoteRpc::from_json(call.tag().into()).is_ok() {
+        if local || call.annotation_as::<bool>(REMOTE) == Some(true) {
             return Ok(());
         }
         Err(Forbidden {

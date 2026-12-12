@@ -531,7 +531,7 @@ impl Sync {
 
 #[cfg(test)]
 mod tests {
-    use rsfx::rpc::{RpcServer, rpc_group};
+    use rsfx::rpc::rpc_group;
     use sharing_client::backend::fake::FakeBackend;
 
     use super::*;
@@ -546,7 +546,8 @@ mod tests {
 
     /// A backend that records every call and answers from `fake`, and its URL.
     async fn backend(fake: &FakeBackend) -> String {
-        let server = RpcServer::builder::<CoreCalls>()
+        let server = fake
+            .server::<CoreCalls>()
             .handle(fake.handler::<ReportState>())
             .handle(fake.handler::<ForgetPlayers>())
             .handle(fake.handler::<DeleteServerShare>())
