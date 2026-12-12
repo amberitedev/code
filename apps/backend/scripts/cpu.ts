@@ -7,6 +7,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -22,14 +23,19 @@ const backend = path.dirname(import.meta.dirname)
 
 // ------------------------------------------------------------------------------------ Cloudflare
 
-const wrangler = (...args: string[]) =>
-	execFileSync('npx', ['wrangler', ...args], { cwd: backend, shell: true, encoding: 'utf8' })
+// Run by this Node: under `vp run`, `npx wrangler` resolves Wrangler's shim from the wrong folder.
+const wranglerJs = path.join(
+	path.dirname(createRequire(import.meta.url).resolve('wrangler/package.json')),
+	'bin/wrangler.js',
+)
+const wrangler = (args: string[], input?: string) =>
+	execFileSync(process.execPath, [wranglerJs, ...args], { cwd: backend, encoding: 'utf8', input })
 /** Wrangler's sign-in token. It lapses within the hour, and Wrangler renews it when asked again. */
-const signIn = () => wrangler('auth', 'token').trim().split('\n').at(-1) ?? ''
+const signIn = () => wrangler(['auth', 'token']).trim().split('\n').at(-1) ?? ''
 const fixedToken = process.env.CLOUDFLARE_API_TOKEN
 let token = fixedToken ?? signIn()
 const account: string =
-	process.env.CLOUDFLARE_ACCOUNT_ID ?? JSON.parse(wrangler('whoami', '--json')).accounts[0].id
+	process.env.CLOUDFLARE_ACCOUNT_ID ?? JSON.parse(wrangler(['whoami', '--json'])).accounts[0].id
 
 type Answer = { errors?: { code: number }[]; data?: unknown; result?: unknown }
 
@@ -259,6 +265,7 @@ user('pool')
 const poolKey = core('pool', 'pool', true)
 const ownKey = core('own', 'owner')
 const friends = Array.from({ length: FRIENDS }, (_, i) => {
+	const token = user(`f${i}`)
 	statements.push(
 		insert('friends', {
 			user_id: named('owner'),
@@ -267,7 +274,7 @@ const friends = Array.from({ length: FRIENDS }, (_, i) => {
 			created: now,
 		}),
 	)
-	return user(`f${i}`)
+	return token
 })
 const many = (name: string, extra?: Record<string, string>) =>
 	RUNS.map((i) => user(`${name}${i}`, extra))
@@ -797,15 +804,12 @@ execFileSync('pnpm', ['run', 'deploy:dev', '--yes'], {
 })
 // A deploy with no changes keeps the warm isolates. A new secret is a new version, so the first
 // calls below meet fresh ones. Alchemy leaves secrets it did not set alone.
-execFileSync('npx', ['wrangler', 'secret', 'put', 'CPU_CHECK_RUN', '--name', WORKER], {
-	cwd: backend,
-	shell: true,
-	input: run,
-	stdio: ['pipe', 'ignore', 'inherit'],
-})
+wrangler(['secret', 'put', 'CPU_CHECK_RUN', '--name', WORKER], run)
 const began = Date.now()
-await sql(statements.join('\n'))
+// An interrupted run's storage Core would take some of this run's shares and never confirm them.
+await clean()
 try {
+	await sql(statements.join('\n'))
 	console.log(`Calling ${url}, ${RUNS.length} calls a window:`)
 	await calls()
 	console.log('\nWaiting for the analytics')
