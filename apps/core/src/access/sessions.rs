@@ -52,7 +52,7 @@ pub async fn sign_in(
     let core_id = db::core_id(db).await.map_err(internal)?;
     let claims = tickets::verify(keys, ticket, &core_id, now).await?;
 
-    let mut tx = db.begin().await.map_err(internal)?;
+    let mut tx = crate::db::write(db).await.map_err(internal)?;
     let owner: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM core WHERE id = 1 AND owner_user_id = ?)",
     )

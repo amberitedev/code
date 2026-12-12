@@ -595,7 +595,7 @@ async fn remove_server(
         .and_then(|instance| instance.shared_instance)
         .filter(|share| share.role == SharedInstanceRole::Owner)
         .map(|share| share.id);
-    let mut tx = state.db.begin().await.map_err(internal)?;
+    let mut tx = crate::db::write(&state.db).await.map_err(internal)?;
     if let Some(share_id) = &own_share {
         crate::access::sync::owe(
             &mut tx,

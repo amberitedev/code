@@ -110,7 +110,7 @@ pub async fn remove(
     if matches!(caller, Caller::Local) {
         leave_account(&state).await?;
     }
-    let mut tx = state.db.begin().await.map_err(internal)?;
+    let mut tx = crate::db::write(&state.db).await.map_err(internal)?;
     activity::record(&mut tx, &caller, None, &Action::CoreRemoved)
         .await
         .map_err(internal)?;

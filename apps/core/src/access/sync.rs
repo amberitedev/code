@@ -494,7 +494,7 @@ impl Sync {
     /// session. Servers and files stay. A new owner pairs the Core again.
     async fn unpair(&self) {
         let cleared = async {
-            let mut tx = self.db.begin().await?;
+            let mut tx = crate::db::write(&self.db).await?;
             // `DELETE /pairing` un-paired already, and recorded who did.
             let paired: bool = sqlx::query_scalar(
                 "SELECT owner_user_id IS NOT NULL FROM core WHERE id = 1",

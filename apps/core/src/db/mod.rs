@@ -4,7 +4,10 @@
 use std::{path::Path, time::Duration};
 
 use rsfx::sql_sqlite::SqliteClient;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool};
+use sqlx::{
+    Sqlite, Transaction,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool},
+};
 
 /// Open the database at `path`, creating it when missing, and apply Core's migrations and the
 /// engine's. Core's own code queries its pool.
@@ -21,6 +24,14 @@ pub async fn open(path: &Path) -> color_eyre::Result<SqliteClient> {
     let sql = rsfx::sql_sqlite::sqlite_client::from_pool(pool);
     engine::state::db::migrate(&sql).await?;
     Ok(sql)
+}
+
+/// A transaction holding the write lock from its start. A deferred one that reads before it writes
+/// fails at once, without waiting, when the engine writes in between.
+pub async fn write(
+    pool: &SqlitePool,
+) -> sqlx::Result<Transaction<'static, Sqlite>> {
+    pool.begin_with("BEGIN IMMEDIATE").await
 }
 
 /// A fresh migrated database in memory, for tests. One connection, because every in-memory

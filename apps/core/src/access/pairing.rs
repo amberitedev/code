@@ -263,7 +263,7 @@ async fn set_owner(
     owner: &CoreOwner,
     key: &str,
 ) -> sqlx::Result<()> {
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::write(db).await?;
     sqlx::query(
         "UPDATE core SET owner_user_id = ?, backend_key = ? WHERE id = 1",
     )
