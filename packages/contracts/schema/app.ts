@@ -1,7 +1,8 @@
 import { Schema } from 'effect'
 import { Raw, Socket, Stream, endpoint } from './endpoint'
 import { ApiError, ModLoader } from './protocol'
-import { Dialer, SharedIconConfig, UserFriend, UserStatus } from './protocol'
+import { IconConfig } from '@modrinth/content-management'
+import { Dialer, UserFriend, UserStatus } from './protocol'
 import { CoreSession } from './core'
 import {
 	CachedSharedInstanceSummary,
@@ -325,7 +326,7 @@ export type AppEvent = typeof AppEvent.Type
 export const LocalEvent = Schema.Union([EngineEvent, AppEvent])
 export type LocalEvent = typeof LocalEvent.Type
 
-export const RecentIconConfigs = Schema.Array(SharedIconConfig)
+export const RecentIconConfigs = Schema.Array(IconConfig)
 export type RecentIconConfigs = typeof RecentIconConfigs.Type
 
 export const IdParams = Schema.Struct({
@@ -1268,7 +1269,7 @@ export const InstallCreateInstanceRequest = Schema.Struct({
 	loader: ModLoader,
 	loaderVersion: Schema.NullOr(Schema.String),
 	iconPath: Schema.NullOr(Schema.String),
-	iconConfig: Schema.optionalKey(Schema.NullOr(SharedIconConfig)),
+	iconConfig: Schema.optionalKey(Schema.NullOr(IconConfig)),
 	link: Schema.optionalKey(Schema.NullOr(InstanceLink)),
 })
 export type InstallCreateInstanceRequest = typeof InstallCreateInstanceRequest.Type
@@ -1325,7 +1326,7 @@ export const LocalIcon = Schema.Struct({
 export type LocalIcon = typeof LocalIcon.Type
 
 export const GeneratedIcon = Schema.Struct({
-	config: SharedIconConfig,
+	config: IconConfig,
 	/** The symbol, a PNG. */
 	symbol_bytes: Schema.Array(Schema.Number),
 	add_to_recents: Schema.Boolean,
@@ -1333,7 +1334,7 @@ export const GeneratedIcon = Schema.Struct({
 export type GeneratedIcon = typeof GeneratedIcon.Type
 
 export const GeneratedInstanceIcon = Schema.Struct({
-	config: SharedIconConfig,
+	config: IconConfig,
 	/** The symbol, a PNG. */
 	symbol_bytes: Schema.Array(Schema.Number),
 	only_if_empty: Schema.Boolean,
