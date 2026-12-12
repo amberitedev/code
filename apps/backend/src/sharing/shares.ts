@@ -14,7 +14,7 @@ import { joinedMembers, notifyUsers } from '../common/notifications'
 import { all, Bindings, Origin, run } from '../common/services'
 import type { Handlers } from '../served'
 import { type InstanceRow, PLAYERS, iconConfig, now, owned, readable, sharer } from './access'
-import { manifestKey, ownerShares } from './pool'
+import { ownerShares, versionKeys } from './pool'
 import { cameThrough, joinAddress } from './servers'
 
 // A share itself: creating, naming, deleting it and its icon, and what it stores.
@@ -40,7 +40,7 @@ export const sweepFiles = (id: string) =>
 		const versions = yield* all<{
 			version: number
 		}>`SELECT version FROM shared_instance_versions WHERE instance_id = ${id}`
-		const used = new Set(versions.map((row) => manifestKey(id, row.version)))
+		const used = new Set(versions.flatMap((row) => versionKeys(id, row.version)))
 		const unused = stored.filter((key) => !used.has(key))
 		yield* Effect.promise(async () => {
 			if (unused.length) await env.FILES.delete(unused)

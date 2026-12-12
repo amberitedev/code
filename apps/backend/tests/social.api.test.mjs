@@ -32,6 +32,12 @@ test('friend refusals keep labrinth text, avatars live in R2 under immutable URL
 			message: 'You are already friends with this user!',
 		})
 
+		// A name search matches a prefix, and `_` in it is a character, not LIKE's wildcard.
+		const named = async (query) =>
+			(await call('SearchUsers', { query }, as('bob'))).map((user) => user.username)
+		assert.deepEqual(await named('al'), ['alice'])
+		assert.deepEqual(await named('a_'), [])
+
 		// An avatar is an R2 object under a URL that changes with every upload, so it caches forever.
 		const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])
 		const avatarUrl = async (user = 'alice') =>

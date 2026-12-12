@@ -3,16 +3,24 @@ import { Statement } from 'effect/sql'
 import {
 	Conflict,
 	type CreatedVersion,
+	type ExternalFile,
 	type FaultKind,
 	type InstanceVersion,
 	InvalidInput,
 	LimitReached,
+	MAX_VERSION_FILES,
+	type NewInstanceVersion,
 	NoStorage,
 	NotFound,
 	PushInFlight,
+	type VersionFiles,
 	type VersionManifest,
 } from '@amberite/contracts/backend'
-import { ALLOWANCE_BYTES, MAX_SHARE_BYTES } from '@amberite/contracts/schema/protocol'
+import {
+	ALLOWANCE_BYTES,
+	MAX_SHARE_BYTES,
+	PUSH_BATCH_FILES,
+} from '@amberite/contracts/schema/protocol'
 import { Effect } from 'effect'
 
 import { notifyUsers } from '../common/notifications'
@@ -20,7 +28,7 @@ import { all, Bindings, first, run } from '../common/services'
 import type { Handlers } from '../served'
 import { type InstanceRow, PLAYERS, now, owned, quarantined, readable, sharer } from './access'
 import { notifyReadyInvites } from './invites'
-import { checkNewVersion } from './parse'
+import { checkContent, checkFiles } from './parse'
 import {
 	EMPTY_ROOT,
 	KEPT_VERSIONS,
@@ -30,10 +38,12 @@ import {
 	manifestKey,
 	ownerShares,
 	place,
+	putVersion,
 	shareUsage,
 	versionBytes,
 	versionDownload,
 	versionHash,
+	versionKeys,
 	versionObjects,
 	versionUpload,
 } from './pool'
@@ -132,7 +142,7 @@ const pruneVersions = (id: string) =>
 			RETURNING version`
 		if (results.length)
 			yield* Effect.promise(() =>
-				env.FILES.delete(results.map((row) => manifestKey(id, row.version))),
+				env.FILES.delete(results.flatMap((row) => versionKeys(id, row.version))),
 			)
 	})
 
@@ -172,53 +182,131 @@ const created = (item: InstanceRow, version: VersionRow) =>
 		} satisfies CreatedVersion
 	})
 
+/** Where batch `batch` of the share's push waits for its last request. One push at a time. */
+const batchKey = (instanceId: string, batch: number) => `manifests/${instanceId}/batches/${batch}`
+/** Every batch a push may send, so one push clears what an abandoned one left. */
+const batchKeys = (instanceId: string) =>
+	Array.from({ length: Math.ceil(MAX_VERSION_FILES / PUSH_BATCH_FILES) }, (_, batch) =>
+		batchKey(instanceId, batch),
+	)
+
+/** A line per file: its object, the object's size and its name. Names hold no line breaks. */
+const fileLines = (files: readonly ExternalFile[]) =>
+	files.map((file) => `${file.object} ${file.objectSize} ${file.fileType}:${file.fileName}`)
+
+/** Files as the manifest lists them, which the last request joins without reading them. */
+const listed = (files: readonly ExternalFile[]) => JSON.stringify(files).slice(1, -1)
+
+/** An unconfirmed version younger than its store ticket, which is still being uploaded. */
+const pendingVersion = (id: string) =>
+	Effect.map(
+		first<VersionRow>`SELECT * FROM shared_instance_versions WHERE instance_id = ${id} AND ready = 0 ORDER BY version DESC LIMIT 1`,
+		(row) => ({ row, fresh: !!row && Date.parse(row.created) > Date.now() - UNCONFIRMED_TTL_MS }),
+	)
+
 /**
- * The owner's App pushed: it sends the manifest with every file already encrypted and named, and
- * gets back the home Core and a store ticket to upload to. The version is ready once that Core
- * confirms. A push with the same files as an unconfirmed version resumes it; one with other files
- * waits until that version is confirmed or an hour old. `serverCore` names the owner's Core
- * running a server of this instance, where the share is then homed (see `place`). A Core pushing
- * its own server's share passes itself as `core`, which is that server's Core.
+ * A batch of a push too large for one request. It waits in R2, as the version's hash, its
+ * `fileLines` and its `listed` files, a line each, for the push's last request.
+ */
+export const addVersionFiles = (item: InstanceRow, { versionHash, batch, files }: VersionFiles) =>
+	Effect.gen(function* () {
+		const env = yield* Bindings
+		yield* checkFiles(files)
+		// The first batch learns what the last request would: another push is still uploading.
+		if (batch === 0) {
+			const pending = yield* pendingVersion(item.id)
+			if (pending.fresh && pending.row?.version_hash !== versionHash) return yield* pushInFlight()
+		}
+		const text = [versionHash, ...fileLines(files), listed(files)].join('\n')
+		yield* Effect.promise(() => env.FILES.put(batchKey(item.id, batch), text))
+	})
+
+/** The pushed files: the earlier batches', then the last request's. */
+const pushedFiles = (item: InstanceRow, push: NewInstanceVersion) =>
+	Effect.gen(function* () {
+		const env = yield* Bindings
+		const batches = yield* Effect.promise(() =>
+			Promise.all(
+				Array.from({ length: push.batches }, async (_, batch) =>
+					(await env.FILES.get(batchKey(item.id, batch)))?.text(),
+				),
+			),
+		)
+		const lines: string[] = []
+		const lists: string[] = []
+		for (const text of batches) {
+			const batch = text?.split('\n')
+			if (batch?.[0] !== push.versionHash)
+				return yield* new InvalidInput({ message: 'A batch of this push is missing. Push again.' })
+			for (let line = 1; line < batch.length - 1; line++) lines.push(batch[line])
+			lists.push(batch[batch.length - 1])
+		}
+		lines.push(...fileLines(push.files))
+		lists.push(listed(push.files))
+		return { lines, list: lists.filter(Boolean).join(',') }
+	})
+
+/**
+ * The owner's App pushed: it sends the files with every one already encrypted and named, those
+ * past one request's in batches first (`addVersionFiles`), and gets back the home Core and a
+ * store ticket to upload to. The version is ready once that Core confirms. A push with the same
+ * files as an unconfirmed version resumes it; one with other files waits until that version is
+ * confirmed or an hour old. `serverCore` names the owner's Core running a server of this
+ * instance, where the share is then homed (see `place`). A Core pushing its own server's share
+ * passes itself as `core`, which is that server's Core.
  */
 export const createVersion = (
 	item: InstanceRow,
 	userId: string,
-	pushed: VersionManifest,
-	pushedServerCore: string | undefined,
+	push: NewInstanceVersion,
 	core: string | null = null,
 ) =>
 	Effect.gen(function* () {
 		const env = yield* Bindings
-		const external = pushed.externalFiles
-		const manifest: VersionManifest = {
-			...pushed,
-			versionHash: yield* versionHash(external.map((file) => file.object)),
+		yield* checkFiles(push.files)
+		const content = yield* checkContent(push.content)
+		const { lines, list } = yield* pushedFiles(item, push)
+		if (lines.length > MAX_VERSION_FILES)
+			return yield* new LimitReached({
+				message: `A shared instance can hold at most ${MAX_VERSION_FILES} files`,
+			})
+		const names = new Set<string>()
+		const objects = new Map<string, number>()
+		for (const line of lines) {
+			const space = line.indexOf(' ', 65)
+			const name = line.slice(space + 1)
+			if (names.has(name)) return yield* new InvalidInput({ message: 'Duplicate external file' })
+			names.add(name)
+			objects.set(line.slice(0, 64), Number(line.slice(65, space)))
 		}
-		if (external.length && pushed.versionHash !== manifest.versionHash)
+		const hash = yield* versionHash(objects.keys())
+		if (lines.length && push.versionHash !== hash)
 			return yield* new InvalidInput({ message: 'versionHash does not match the files' })
-		const bytes = versionBytes(external)
+		const bytes = versionBytes(objects)
 		if (bytes > MAX_SHARE_BYTES)
 			return yield* new LimitReached({
 				message: 'A shared instance can hold at most 1 GB of files',
 			})
-		const serverCore = core ?? pushedServerCore ?? null
-		const putManifest = (version: number) =>
-			Effect.promise(() => env.FILES.put(manifestKey(item.id, version), JSON.stringify(manifest)))
+		const serverCore = core ?? push.serverCore ?? null
+		const manifest = `{"content":${JSON.stringify(content)},"versionHash":"${hash}","externalFiles":[${list}]}`
+		const store = (version: number) =>
+			Effect.gen(function* () {
+				yield* putVersion(item.id, version, manifest, objects)
+				yield* Effect.promise(() => env.FILES.delete(batchKeys(item.id)))
+			})
 		const removeRow = (version: number) =>
 			run`DELETE FROM shared_instance_versions WHERE instance_id = ${item.id} AND version = ${version}`
 
 		// One push at a time: an unconfirmed version younger than its store ticket is still being
 		// uploaded, unless this push is the same version again, which resumes it.
-		const pending =
-			yield* first<VersionRow>`SELECT * FROM shared_instance_versions WHERE instance_id = ${item.id} AND ready = 0 ORDER BY version DESC LIMIT 1`
-		if (pending) {
-			const fresh = Date.parse(pending.created) > Date.now() - UNCONFIRMED_TTL_MS
-			if (fresh && pending.version_hash === manifest.versionHash) {
-				yield* putManifest(pending.version)
-				return yield* created(item, pending)
+		const pending = yield* pendingVersion(item.id)
+		if (pending.row) {
+			if (pending.fresh && pending.row.version_hash === hash) {
+				yield* store(pending.row.version)
+				return yield* created(item, pending.row)
 			}
-			if (fresh) return yield* pushInFlight()
-			yield* removeRow(pending.version)
+			if (pending.fresh) return yield* pushInFlight()
+			yield* removeRow(pending.row.version)
 		}
 
 		// Where the files go, and what they add to the owner's usage: the share's kept versions once
@@ -241,11 +329,7 @@ export const createVersion = (
 				Pick<VersionRow, 'version' | 'bytes' | 'added'>
 			>`SELECT version, bytes, added FROM shared_instance_versions WHERE instance_id = ${item.id} AND ready = 1 ORDER BY version`
 			const previous = ready.at(-1)
-			if (previous)
-				added = addedBytes(
-					new Map(external.map((file) => [file.object, file.objectSize])),
-					yield* versionObjects(item.id, previous.version),
-				)
+			if (previous) added = addedBytes(objects, yield* versionObjects(item.id, previous.version))
 			const [shares, own] = yield* Effect.all(
 				[ownerShares(userId), all<{ id: string }>`SELECT id FROM cores WHERE owner_id = ${userId}`],
 				{ concurrency: 'unbounded' },
@@ -274,13 +358,13 @@ export const createVersion = (
 		// a store ticket. The row starts unready, so nobody reads it before its manifest is in R2; a
 		// failed write takes the row back.
 		const version =
-			yield* first<VersionRow>`INSERT INTO shared_instance_versions (instance_id,version,version_hash,bytes,added,ready,created) SELECT ${item.id},COALESCE(m,0)+1,${manifest.versionHash},${bytes},${added},0,${now()} FROM (SELECT MAX(version) AS m FROM shared_instance_versions WHERE instance_id = ${item.id}) WHERE NOT EXISTS (SELECT 1 FROM shared_instance_versions WHERE instance_id = ${item.id} AND ready = 0 AND created > ${new Date(Date.now() - UNCONFIRMED_TTL_MS).toISOString()}) RETURNING *`
+			yield* first<VersionRow>`INSERT INTO shared_instance_versions (instance_id,version,version_hash,bytes,added,ready,created) SELECT ${item.id},COALESCE(m,0)+1,${hash},${bytes},${added},0,${now()} FROM (SELECT MAX(version) AS m FROM shared_instance_versions WHERE instance_id = ${item.id}) WHERE NOT EXISTS (SELECT 1 FROM shared_instance_versions WHERE instance_id = ${item.id} AND ready = 0 AND created > ${new Date(Date.now() - UNCONFIRMED_TTL_MS).toISOString()}) RETURNING *`
 		if (!version) return yield* pushInFlight()
-		yield* putManifest(version.version).pipe(Effect.onError(() => removeRow(version.version)))
+		yield* store(version.version).pipe(Effect.onError(() => removeRow(version.version)))
 		// Ready at once with no files, or when the home already holds these exact objects.
 		const held =
 			bytes && home
-				? yield* first`SELECT 1 FROM core_holdings WHERE core_id = ${home} AND version_hash = ${manifest.versionHash}`
+				? yield* first`SELECT 1 FROM core_holdings WHERE core_id = ${home} AND version_hash = ${hash}`
 				: null
 		if (!bytes || held) {
 			yield* versionReady(item.id, version.version)
@@ -338,7 +422,7 @@ const deleteVersion = (item: InstanceRow, version: VersionRow) =>
 				]),
 			)
 		} else yield* Effect.orDie(sql.batch([remove]))
-		yield* Effect.promise(() => env.FILES.delete(manifestKey(item.id, version.version)))
+		yield* Effect.promise(() => env.FILES.delete(versionKeys(item.id, version.version)))
 	})
 
 const versionRow = (id: string, version: number) =>
@@ -376,12 +460,19 @@ export const versionHandlers = {
 			const item = yield* readable(id, user.id)
 			return yield* versionResponse(item, yield* memberVersion(item, user.id, version), user.id)
 		}),
-	CreateVersion: ({ id, manifest, serverCore }) =>
+	AddVersionFiles: ({ id, ...batch }) =>
 		Effect.gen(function* () {
 			const user = yield* sharer
 			const item = yield* owned(id, user.id)
 			if (item.quarantine) return yield* quarantined()
-			return yield* createVersion(item, user.id, yield* checkNewVersion(manifest), serverCore)
+			yield* addVersionFiles(item, batch)
+		}),
+	CreateVersion: ({ id, ...push }) =>
+		Effect.gen(function* () {
+			const user = yield* sharer
+			const item = yield* owned(id, user.id)
+			if (item.quarantine) return yield* quarantined()
+			return yield* createVersion(item, user.id, push)
 		}),
 	DeleteVersion: ({ id, version }) =>
 		Effect.gen(function* () {

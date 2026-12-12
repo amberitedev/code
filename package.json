@@ -49,6 +49,7 @@
 		"i18n:coverage": "node scripts/run.mjs coverage-i18n --write packages/ui/src/layouts/wrapped/settings/language-settings/language-settings-coverage.generated.ts --quiet",
 		"knip": "knip",
 		"gen:ts": "node scripts/dev-runner.ts gen-ts",
+		"backend:cpu": "node apps/backend/scripts/cpu.ts",
 		"sqlx:prepare": "node scripts/sqlx-prepare.ts"
 	},
 	"devDependencies": {

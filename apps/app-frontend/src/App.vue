@@ -57,7 +57,6 @@ import {
 import { renderString } from '@modrinth/utils/parse'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { listen } from '@tauri-apps/api/event'
-import { fetch as tauriFetch } from '@tauri-apps/plugin-http'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 
@@ -86,7 +85,6 @@ import { useError } from '@/composables/use-error.js'
 import { useInstanceMetadataRefresh } from '@/composables/use-instance-metadata-refresh'
 import { useQuickInstanceLimit } from '@/composables/use-quick-instance-limit.ts'
 import { isDarkTheme, useTheme } from '@/composables/use-theme.ts'
-import { config } from '@/config'
 import AddCoreModal from '@/features/cores/add-core-modal.vue'
 import { createCoreActions, provideCoreActions, useCores } from '@/features/cores/use-cores'
 import { pageGeneration } from '@/features/crash'
@@ -994,19 +992,6 @@ watch(
 	{ immediate: true },
 )
 
-async function validateSession(sessionToken) {
-	try {
-		const response = await tauriFetch(`${config.accountApiUrl}/v2/user`, {
-			method: 'GET',
-			headers: { Authorization: sessionToken },
-		})
-		if (response.status === 401) return false
-		return true
-	} catch {
-		return true
-	}
-}
-
 async function fetchCredentials() {
 	const hadSession = !!credentials.value?.session
 	const refreshId = ++credentialsRefreshId
@@ -1017,21 +1002,6 @@ async function fetchCredentials() {
 	if (!creds && hadSession) clearLiveNotifications()
 
 	if (creds && creds.user_id) {
-		if (
-			creds.session &&
-			!(await traceStartupStep('Validate stored session', () => validateSession(creds.session)))
-		) {
-			if (refreshId !== credentialsRefreshId) return
-
-			clearLiveNotifications()
-			await removeUser(creds.user_id).catch(handleError)
-			if (refreshId !== credentialsRefreshId) return
-
-			credentials.value = null
-			liveNotificationsEnabled = false
-			await fetchStoredModrinthAccounts()
-			return
-		}
 		creds.user = await traceStartupStep('Fetch signed-in user', () =>
 			get_user(creds.user_id, 'bypass'),
 		).catch((error) => {

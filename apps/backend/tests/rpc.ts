@@ -6,6 +6,7 @@ import { type RpcClientError, type RpcGroup, RpcClient, RpcSerialization } from 
 // The client the API tests call the backend with: the contract's own, over the real endpoint.
 
 export { Cause, Effect, Exit }
+export { PUSH_BATCH_FILES } from '@amberite/contracts/schema/protocol'
 
 type Rpcs = RpcGroup.Rpcs<typeof BackendRpcs>
 export type Client = RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>

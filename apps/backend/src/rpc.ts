@@ -1,7 +1,7 @@
 import { Paths } from '@amberite/contracts/backend'
-import { Cause, Effect, Layer } from 'effect'
+import { Cause, Effect, Exit, Layer, Schema } from 'effect'
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
-import { RpcSerialization, RpcServer } from 'effect/rpc'
+import { Rpc, RpcSerialization, RpcServer } from 'effect/rpc'
 
 import { accountHandlers } from './accounts'
 import { authLayer } from './common/auth'
@@ -21,6 +21,17 @@ const handlers = Served.toLayer({
 	...sharingHandlers,
 	...socialHandlers,
 })
+
+// Compiles every call's payload decoder and answer encoders as the isolate starts, which Workers
+// don't bill, so no call's first request pays for it. Effect caches what it compiles by schema, and
+// the server's codecs are built from the same schemas. Each input is wrong on purpose: reaching the
+// check compiles it.
+for (const rpc of Served.requests.values()) {
+	Schema.decodeUnknownExit(RpcSerialization.json.codecFor(rpc.payloadSchema))(undefined)
+	const encode = Schema.encodeUnknownExit(RpcSerialization.json.codecFor(Rpc.exitSchema(rpc)))
+	encode(Exit.succeed(undefined))
+	encode(Exit.fail(undefined))
+}
 
 /**
  * A call that died is reported to Sentry with the call's name, never its payload or headers, and

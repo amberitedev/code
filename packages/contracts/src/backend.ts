@@ -7,6 +7,8 @@ import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import { IconConfig } from '@modrinth/content-management'
 
+import { PUSH_BATCH_FILES } from '../schema/protocol'
+
 // ---------------------------------------------------------------------------------------- errors
 
 /** A value the backend refuses, such as a malformed name or an expired link. */
@@ -769,9 +771,35 @@ export const CreatedVersion = Schema.Struct({
 })
 export type CreatedVersion = typeof CreatedVersion.Type
 
-/** A push. One with the same files as a version still uploading resumes it. */
+/** Files of one push request. */
+const PushFiles = Schema.Array(ExternalFile).check(Schema.isMaxLength(PUSH_BATCH_FILES))
+/** A push's requests before its last: enough for `MAX_VERSION_FILES` files. */
+const PushBatch = Schema.Int.check(
+	Schema.isBetween({ minimum: 0, maximum: Math.ceil(MAX_VERSION_FILES / PUSH_BATCH_FILES) - 1 }),
+)
+
+/**
+ * Files of a push too large for one request, sent before its last, numbered from 0. Sending a
+ * batch again replaces it.
+ */
+export const VersionFiles = Schema.Struct({
+	/** The version the files belong to. */
+	versionHash: Sha256,
+	batch: PushBatch,
+	files: PushFiles,
+})
+export type VersionFiles = typeof VersionFiles.Type
+
+/**
+ * A push, or its last request. The files `batches` earlier `VersionFiles` carried come first,
+ * then `files`; a push that fits sends them all here. One with the same files as a version still
+ * uploading resumes it.
+ */
 export const NewInstanceVersion = Schema.Struct({
-	manifest: VersionManifest,
+	content: VersionContent,
+	versionHash: Sha256,
+	files: PushFiles,
+	batches: PushBatch,
 	/** The owner's Core that runs a server of this share, which then holds its files. */
 	serverCore: Schema.optionalKey(Text(64)),
 })
@@ -1093,6 +1121,10 @@ export const AccountRpcs = RpcGroup.make(
 		success: InstanceVersion,
 		error: Schema.Union([NotFound, NotMember, Forbidden]),
 	}),
+	Rpc.make('AddVersionFiles', {
+		payload: { ...ShareId, ...VersionFiles.fields },
+		error: Schema.Union([NotFound, Forbidden, InvalidInput, PushInFlight]),
+	}),
 	Rpc.make('CreateVersion', {
 		payload: { ...ShareId, ...NewInstanceVersion.fields },
 		success: CreatedVersion,
@@ -1301,6 +1333,10 @@ const CoreRpcs = RpcGroup.make(
 	Rpc.make('RemoveServerShareIcon', {
 		payload: ShareId,
 		error: Schema.Union([NotFound, Forbidden]),
+	}),
+	Rpc.make('AddServerShareVersionFiles', {
+		payload: { ...ShareId, ...VersionFiles.fields },
+		error: Schema.Union([NotFound, Forbidden, InvalidInput, PushInFlight]),
 	}),
 	Rpc.make('CreateServerShareVersion', {
 		payload: { ...ShareId, ...NewInstanceVersion.fields },

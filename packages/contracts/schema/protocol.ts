@@ -38,6 +38,13 @@ export const MAX_VERSION_FILES = 4096
  */
 export const MAX_VERSION_LIST_BYTES = 4194304
 
+/**
+ * The most files one request of a push carries: as many as the backend handles within a
+ * Free-plan Worker's 10 ms of CPU, with room for a cold start. Measured by
+ * `vp run backend:cpu`.
+ */
+export const PUSH_BATCH_FILES = 256
+
 /** The folder a server's shared files live in. */
 export const SERVER_SHARE_FOLDER = 'config'
 

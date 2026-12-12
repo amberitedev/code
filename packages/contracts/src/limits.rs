@@ -20,4 +20,8 @@ crate::consts! {
     /// The most a version's object list in a store may weigh: [`MAX_VERSION_FILES`] objects take
     /// well under a megabyte.
     MAX_VERSION_LIST_BYTES: u64 = 4 * 1024 * 1024;
+    /// The most files one request of a push carries: as many as the backend handles within a
+    /// Free-plan Worker's 10 ms of CPU, with room for a cold start. Measured by
+    /// `vp run backend:cpu`.
+    PUSH_BATCH_FILES: usize = 256;
 }

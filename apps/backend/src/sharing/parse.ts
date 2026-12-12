@@ -1,9 +1,8 @@
 import {
+	type ExternalFile,
 	InvalidInput,
-	LimitReached,
-	MAX_VERSION_FILES,
 	type RemovedFile,
-	type VersionManifest,
+	type VersionContent,
 } from '@amberite/contracts/backend'
 import { REMOVED_FILE_FOLDERS, REMOVED_FILE_SUFFIXES } from '@amberite/contracts/schema/protocol'
 import { Effect } from 'effect'
@@ -52,20 +51,11 @@ const removable = (file: RemovedFile) =>
 		safeFileName(file.filename) &&
 		REMOVED_FILE_SUFFIXES.some((suffix) => file.filename.endsWith(suffix)))
 
-/** A pushed manifest, with its Modrinth ids deduplicated. */
-export const checkNewVersion = (manifest: VersionManifest) =>
+/** Pushed files, each by itself: that it repeats another is for the whole version to tell. */
+export const checkFiles = (files: readonly ExternalFile[]) =>
 	Effect.gen(function* () {
-		const { content, externalFiles } = manifest
-		if (externalFiles.length > MAX_VERSION_FILES)
-			return yield* new LimitReached({
-				message: `A shared instance can hold at most ${MAX_VERSION_FILES} files`,
-			})
-		const seen = new Set<string>()
-		for (const file of externalFiles) {
+		for (const file of files) {
 			if (!safePath(file.fileName)) return yield* invalid('Invalid file path')
-			const name = `${file.fileType}:${file.fileName}`
-			if (seen.has(name)) return yield* invalid('Duplicate external file')
-			seen.add(name)
 			// Every chunk of 1 MiB, and the last one even when empty, carries a 16-byte tag.
 			const tags = Math.max(1, Math.ceil(file.fileSize / 1_048_576))
 			if (file.objectSize !== file.fileSize + 16 * tags)
@@ -76,12 +66,14 @@ export const checkNewVersion = (manifest: VersionManifest) =>
 			if (!contentFile && file.key === undefined)
 				return yield* invalid(`Invalid key for ${file.fileName}`)
 		}
+	})
+
+/** A pushed version's content, with its Modrinth ids deduplicated. */
+export const checkContent = (content: VersionContent) =>
+	Effect.gen(function* () {
 		if (content.removedFiles.length && !content.modpackId)
 			return yield* invalid('Removed modpack files require a modpackId')
 		if (!content.removedFiles.every(removable))
 			return yield* invalid('Invalid removed modpack file')
-		return {
-			...manifest,
-			content: { ...content, modrinthIds: [...new Set(content.modrinthIds)] },
-		} satisfies VersionManifest
+		return { ...content, modrinthIds: [...new Set(content.modrinthIds)] } satisfies VersionContent
 	})
