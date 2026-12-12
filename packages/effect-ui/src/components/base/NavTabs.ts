@@ -1,7 +1,7 @@
 import './NavTabs.css'
 
 import { Effect, Queue, Schema, Stream } from 'effect'
-import { Command, Component, Mount, Router, Subscription, UiSchema } from 'effect/ui'
+import { Command, Mount, Router, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import type { Icon } from '../../icons/Icon.ts'
@@ -124,7 +124,7 @@ const SlideHighlight = Mount.make(
 			let previous: Rect = first
 			let animation: Animation | undefined
 			// Runs until the element goes, which interrupts it and cancels a running slide.
-			yield* Stream.runForEach(changes, (next) =>
+			return yield* Stream.runForEach(changes, (next) =>
 				Effect.sync(() => {
 					const from = previous
 					previous = next
@@ -171,7 +171,6 @@ const SlideHighlight = Mount.make(
 					)
 				}),
 			).pipe(Effect.andThen(Effect.never), Effect.ensuring(Effect.sync(() => animation?.cancel())))
-			return Component.noop
 		}),
 )
 

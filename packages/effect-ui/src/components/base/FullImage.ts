@@ -1,5 +1,5 @@
 import { Effect, Schema, Stream } from 'effect'
-import { Component, Mount } from 'effect/ui'
+import { Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 type Revert = { readonly target: EventTarget; readonly type: string; readonly capture?: boolean }
@@ -60,7 +60,9 @@ const SwapToRaw = Mount.make(
 			img.addEventListener('contextmenu', onContextMenu)
 			img.addEventListener('pointerdown', onPointerDown)
 			// Follows `rawSrc` until the element goes, which interrupts this and removes the listeners.
-			yield* Stream.runForEach(changes, (next) => Effect.sync(() => (rawSrc = next.rawSrc))).pipe(
+			return yield* Stream.runForEach(changes, (next) =>
+				Effect.sync(() => (rawSrc = next.rawSrc)),
+			).pipe(
 				Effect.andThen(Effect.never),
 				Effect.ensuring(
 					Effect.sync(() => {
@@ -69,7 +71,6 @@ const SwapToRaw = Mount.make(
 					}),
 				),
 			)
-			return Component.noop
 		}),
 )
 
