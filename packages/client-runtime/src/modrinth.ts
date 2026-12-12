@@ -1,4 +1,4 @@
-import { ModrinthApi, type Project, ProjectNotFound } from '@amberite/contracts/modrinth'
+import { ModrinthApi, Project, ProjectNotFound } from '@amberite/contracts/modrinth'
 import {
 	Context,
 	Effect,
@@ -11,7 +11,7 @@ import {
 } from 'effect'
 import { HttpClient, type HttpClientError, HttpClientRequest } from 'effect/http'
 import { HttpApiClient } from 'effect/http-api'
-import { RateLimiter } from 'effect/persistence'
+import { Persistable, Persistence, RateLimiter } from 'effect/persistence'
 
 interface GetProject extends Request.Request<
 	Project,
@@ -23,9 +23,21 @@ interface GetProject extends Request.Request<
 }
 const GetProject = Request.tagged<GetProject>('GetProject')
 
+/** What the cache keeps for a lookup: the project, or that there is none. */
+class CachedProject extends Persistable.Class<{ payload: { readonly id: string } }>()(
+	'GetProject',
+	{
+		// Modrinth matches ids and slugs without regard to case.
+		primaryKey: ({ id }) => `GetProject:${id.toLowerCase()}`,
+		success: Project,
+		error: ProjectNotFound,
+	},
+) {}
+
 /**
  * Modrinth's API, called straight from the page on desktop and web. `api` is every call in the
  * contract. `getProject` batches: lookups made in the same moment become one `projects?ids=` call.
+ * Found and not-found answers are kept for 5 minutes; network failures are not.
  *
  * ```ts
  * const modrinth = yield* Modrinth
@@ -42,7 +54,10 @@ export class Modrinth extends Context.Service<
 		readonly getProject: (id: string) => Effect.Effect<Project, Request.Error<GetProject>>
 	}
 >()('client-runtime/Modrinth') {
-	/** Needs an `HttpClient`: the browser's `fetch`, on desktop as on the web. */
+	/**
+	 * Needs an `HttpClient` (the browser's `fetch`, on desktop as on the web) and a `Persistence`:
+	 * `Persistence.layerMemory` on the web, `TauriPersistence.layerMemory` on desktop.
+	 */
 	static readonly layer = (options: { readonly userAgent: string }) =>
 		Layer.effect(
 			Modrinth,
@@ -66,26 +81,43 @@ export class Modrinth extends Context.Service<
 						),
 				})
 
-				// Caching goes here: `RequestResolver.persisted(projects, { storeId: 'modrinth',
-				// timeToLive: () => '5 minutes' })`, once rsfx has a Persistence layer.
-				const projects = RequestResolver.make<GetProject>((entries) =>
-					api.projects
-						.getProjects({ query: { ids: entries.map(({ request }) => request.id) } })
-						.pipe(
-							Effect.map((found) => {
-								for (const entry of entries) {
-									const wanted = entry.request.id.toLowerCase()
-									const project = found.find(
-										({ id, slug }) => id.toLowerCase() === wanted || slug?.toLowerCase() === wanted,
-									)
-									entry.completeUnsafe(
-										project === undefined
-											? Exit.fail(new ProjectNotFound())
-											: Exit.succeed(project),
-									)
-								}
-							}),
-						),
+				const store = yield* (yield* Persistence.Persistence).make({
+					storeId: 'modrinth',
+					timeToLive: () => '5 minutes',
+				})
+
+				// Not `RequestResolver.persisted`: it only takes requests whose errors are
+				// `PersistenceError | SchemaError`, so it can't cache `ProjectNotFound` and let
+				// `HttpClientError` through. Switch if Effect loosens that. A broken cache counts as empty.
+				const projects = RequestResolver.make<GetProject>(
+					Effect.fn('Modrinth.getProjects')(function* (entries) {
+						const keys = entries.map(({ request }) => new CachedProject({ id: request.id }))
+						const cached = yield* store
+							.getMany(keys)
+							.pipe(Effect.orElseSucceed(() => keys.map(() => undefined)))
+						const missing: Array<(typeof entries)[number]> = []
+						entries.forEach((entry, i) => {
+							const hit = cached[i]
+							if (hit === undefined) missing.push(entry)
+							else entry.completeUnsafe(hit)
+						})
+						if (missing.length === 0) return
+
+						const found = yield* api.projects.getProjects({
+							query: { ids: missing.map(({ request }) => request.id) },
+						})
+						const fresh = missing.map((entry) => {
+							const wanted = entry.request.id.toLowerCase()
+							const project = found.find(
+								({ id, slug }) => id.toLowerCase() === wanted || slug?.toLowerCase() === wanted,
+							)
+							const exit =
+								project === undefined ? Exit.fail(new ProjectNotFound()) : Exit.succeed(project)
+							entry.completeUnsafe(exit)
+							return [new CachedProject({ id: entry.request.id }), exit] as const
+						})
+						yield* Effect.ignore(store.setMany(fresh))
+					}),
 				)
 
 				return Modrinth.of({
