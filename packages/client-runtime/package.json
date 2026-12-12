@@ -8,11 +8,10 @@
 		"./*": "./src/*.ts"
 	},
 	"scripts": {
-		"typecheck": "tsc -p ../api-client/tsconfig.types.json && tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
 	},
 	"dependencies": {
 		"@amberite/contracts": "workspace:*",
-		"@modrinth/api-client": "workspace:*",
 		"effect": "4.2.0"
 	},
 	"devDependencies": {

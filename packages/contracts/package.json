@@ -12,6 +12,7 @@
 		"./core": "./ts/core.ts",
 		"./desktop": "./src/desktop.ts",
 		"./engine": "./src/engine/index.ts",
+		"./modrinth": "./src/modrinth.ts",
 		"./protocol": "./ts/protocol.ts",
 		"./schema/*": "./schema/*.ts"
 	},
