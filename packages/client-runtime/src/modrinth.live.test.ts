@@ -1,4 +1,5 @@
 import { Effect, Layer } from 'effect'
+import { Persistence } from 'effect/persistence'
 import { FetchHttpClient, HttpClient, UrlParams } from 'effect/http'
 import { describe, expect, it } from 'vite-plus/test'
 
@@ -17,7 +18,10 @@ const run = <A, E>(effect: Effect.Effect<A, E, Modrinth>) => {
 			),
 		),
 	).pipe(Layer.provide(FetchHttpClient.layer))
-	const layer = Modrinth.layer({ userAgent: 'amberite/tests' }).pipe(Layer.provide(recorded))
+	const layer = Modrinth.layer({ userAgent: 'amberite/tests' }).pipe(
+		Layer.provide(recorded),
+		Layer.provide(Persistence.layerMemory),
+	)
 	return Effect.runPromise(Effect.provide(effect, layer)).then((value) => ({ value, sent }))
 }
 
