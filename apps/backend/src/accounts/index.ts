@@ -203,12 +203,11 @@ export const accountHandlers = {
 		// A unique column refused it: someone took the name or email since the check above.
 		yield* sql`INSERT INTO users (id,username,email,password_hash,created) VALUES (${id},${account.username},${account.email},${passwordHash},${yield* nowIso})`.pipe(
 			Effect.catchTags({
-				SqlError: (error) =>
-					Effect.gen(function* () {
-						if (yield* findUser(account.username)) return yield* usernameTaken()
-						if (yield* emailOwner(account.email)) return yield* emailTaken()
-						return yield* Effect.die(error)
-					}),
+				SqlError: Effect.fn('accounts.createAccount.taken')(function* (error) {
+					if (yield* findUser(account.username)) return yield* usernameTaken()
+					if (yield* emailOwner(account.email)) return yield* emailTaken()
+					return yield* Effect.die(error)
+				}),
 			}),
 		)
 		const user = yield* findUser(id)
