@@ -31,8 +31,8 @@ use crate::{
 };
 
 import!({
-    Conflict, EngineError, EngineFailure, EngineFailureKind, EngineRpcs, InvalidInput, NotFound,
-    SharedInstanceUnavailable, SharedInstanceUnavailableReason,
+    Conflict, EngineError, EngineFailure, EngineFailureKind, EngineRpcs, InvalidInput, Lagged,
+    NotFound, SharedInstanceUnavailable, SharedInstanceUnavailableReason,
 } from "@amberite/contracts/engine");
 
 /// Registers every engine RPC on `builder`, answering for `engine` to the callers `access` lets

@@ -76,13 +76,28 @@ export class EngineFailure extends Schema.TaggedError<EngineFailure>()('EngineFa
 	message: Schema.String,
 }) {}
 
+/** The caller's session is unknown or has ended. Sign in again, then call again. */
+export class SessionEnded extends Schema.TaggedError<SessionEnded>()('SessionEnded', {
+	message: Schema.String,
+}) {}
+
+/**
+ * A stream of changes fell behind and missed some, so it ended. Subscribe again, and read the
+ * current state again too.
+ */
+export class Lagged extends Schema.TaggedError<Lagged>()('Lagged', {
+	message: Schema.String,
+}) {}
+
 /** Every error an engine call fails with. */
 export const EngineError = Schema.Union([
 	InvalidInput,
 	Forbidden,
+	SessionEnded,
 	NotFound,
 	Conflict,
 	SharedInstanceUnavailable,
+	Lagged,
 	EngineFailure,
 ])
 export type EngineError = typeof EngineError.Type

@@ -5,7 +5,7 @@ use rsfx::import;
 use rsfx::rpc::{RpcContext, RpcServerBuilder};
 use tokio::sync::broadcast::error::RecvError;
 
-use super::{EngineError, EngineRpcs, Handlers, streams};
+use super::{EngineError, EngineRpcs, Handlers, Lagged, streams};
 use crate::access::Caller;
 use crate::event::{
     Event, EventSink, InstancePayload, InstancePayloadType, LoadingBarType,
@@ -42,8 +42,15 @@ impl Handlers {
     ) -> impl Stream<Item = Result<Vec<LoadingBar>, EngineError>> + Send + use<>
     {
         let events = self.engine.events.clone();
-        let changes = receive(&events).filter_map(|event| {
-            ready(matches!(event, Event::Loading(_)).then_some(()))
+        // Missed changes only make the next list fresher.
+        let changes = receive(&events).filter_map(|received| {
+            ready(
+                matches!(
+                    received,
+                    Received::Event(Event::Loading(_)) | Received::Lagged
+                )
+                .then_some(()),
+            )
         });
         let bars = stream::once(ready(()))
             .chain(changes)
@@ -59,14 +66,12 @@ impl Handlers {
     ) -> impl Stream<Item = Result<InstanceEvent, EngineError>> + Send + use<>
     {
         let rpc = self.clone();
-        let events = receive(&self.engine.events).filter_map(|event| {
-            ready(match event {
-                Event::Instance(payload) => Some(instance_event(payload)),
-                Event::FilesChanged { instance_id } => {
-                    Some(InstanceEvent::FilesChanged { instance_id })
-                }
-                _ => None,
-            })
+        let events = changes(&self.engine.events, |event| match event {
+            Event::Instance(payload) => Some(instance_event(payload)),
+            Event::FilesChanged { instance_id } => {
+                Some(InstanceEvent::FilesChanged { instance_id })
+            }
+            _ => None,
         });
         let check = {
             let rpc = rpc.clone();
@@ -76,6 +81,7 @@ impl Handlers {
             events.filter_map(move |event| {
                 let (rpc, caller) = (rpc.clone(), caller.clone());
                 async move {
+                    let Ok(event) = event else { return Some(event) };
                     let instance = instance_of(&event).to_owned();
                     let allowed = rpc.access.require(&caller, Some(&instance));
                     allowed.await.is_ok().then_some(Ok(event))
@@ -91,11 +97,9 @@ impl Handlers {
     ) -> impl Stream<Item = Result<ProcessEvent, EngineError>> + Send + use<>
     {
         let rpc = self.clone();
-        let events = receive(&self.engine.events).filter_map(|event| {
-            ready(match event {
-                Event::Process(payload) => Some(process_event(payload)),
-                _ => None,
-            })
+        let events = changes(&self.engine.events, |event| match event {
+            Event::Process(payload) => Some(process_event(payload)),
+            _ => None,
         });
         let check = {
             let rpc = rpc.clone();
@@ -105,6 +109,7 @@ impl Handlers {
             events.filter_map(move |event| {
                 let (rpc, caller) = (rpc.clone(), caller.clone());
                 async move {
+                    let Ok(event) = event else { return Some(event) };
                     let instance = match &event {
                         ProcessEvent::Launched { instance_id, .. }
                         | ProcessEvent::Finished { instance_id, .. } => {
@@ -123,32 +128,61 @@ impl Handlers {
         _: WatchWarnings,
         call: RpcContext,
     ) -> impl Stream<Item = Result<Warning, EngineError>> + Send + use<> {
-        let warnings = receive(&self.engine.events).filter_map(|event| {
-            ready(match event {
-                Event::Warning(warning) => Some(Ok(Warning {
-                    message: warning.message,
-                })),
-                _ => None,
-            })
+        let warnings = changes(&self.engine.events, |event| match event {
+            Event::Warning(warning) => Some(Warning {
+                message: warning.message,
+            }),
+            _ => None,
         });
         let rpc = self.clone();
         allowed(async move { rpc.host(&call).await.map(drop) }, warnings)
     }
 }
 
-/// The engine's events from now on. A subscriber that falls behind skips what it missed.
+/// What a subscriber to the engine's events gets.
+pub(super) enum Received {
+    Event(Event),
+    /// It fell behind, and the events it missed are gone.
+    Lagged,
+}
+
+/// The engine's events from now on.
 pub(super) fn receive(
     events: &EventSink,
-) -> impl Stream<Item = Event> + Send + use<> {
+) -> impl Stream<Item = Received> + Send + use<> {
     stream::unfold(events.subscribe(), |mut receiver| async move {
-        loop {
-            match receiver.recv().await {
-                Ok(event) => return Some((event, receiver)),
-                Err(RecvError::Lagged(_)) => {}
-                Err(RecvError::Closed) => return None,
-            }
-        }
+        let received = match receiver.recv().await {
+            Ok(event) => Received::Event(event),
+            Err(RecvError::Lagged(_)) => Received::Lagged,
+            Err(RecvError::Closed) => return None,
+        };
+        Some((received, receiver))
     })
+}
+
+/// The events `pick` keeps, as a stream of changes. A change missed can't be sent again, so a
+/// subscriber that falls behind gets [`Lagged`], which ends the stream.
+fn changes<T, F>(
+    events: &EventSink,
+    pick: F,
+) -> impl Stream<Item = Result<T, EngineError>> + Send + use<T, F>
+where
+    T: Send + 'static,
+    F: Fn(Event) -> Option<T> + Send + 'static,
+{
+    receive(events).filter_map(move |received| {
+        ready(match received {
+            Received::Event(event) => pick(event).map(Ok),
+            Received::Lagged => Some(Err(lagged())),
+        })
+    })
+}
+
+pub(super) fn lagged() -> EngineError {
+    Lagged {
+        message: "The stream fell behind and missed changes.".into(),
+    }
+    .into()
 }
 
 /// `stream` made for the caller `caller` finds; else `caller`'s error alone.

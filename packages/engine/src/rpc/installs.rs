@@ -17,7 +17,7 @@ use super::engine_rpcs::{
     SetInstallJobSupportPasteUrl, SetSharedHistoryKept, UpdateInstanceContent,
     UpdateSharedInstance, WatchInstallJobs,
 };
-use super::events::{allowed_with, receive};
+use super::events::{Received, allowed_with, receive};
 use super::shared::{modrinth, to_wire};
 use super::{
     EngineError, EngineRpcs, Handlers, failed, invalid_input, streams, unary,
@@ -348,21 +348,46 @@ impl Handlers {
         call: RpcContext,
     ) -> impl Stream<Item = Result<InstallJobSnapshot, EngineError>> + Send + use<>
     {
-        let changes = receive(&self.engine.events).filter_map(|event| {
-            ready(match event {
-                Event::InstallJob(job) => Some((*job).clone()),
-                _ => None,
-            })
-        });
+        let engine = self.engine.clone();
+        let changes =
+            receive(&self.engine.events).filter_map(move |received| {
+                let engine = engine.clone();
+                async move {
+                    match received {
+                        Received::Event(Event::InstallJob(job)) => {
+                            Some(Ok(vec![(*job).clone()]))
+                        }
+                        Received::Event(_) => None,
+                        // What it missed comes again: every job as it is now, finished ones too.
+                        Received::Lagged => Some(
+                            install::list_jobs(true, &engine)
+                                .await
+                                .map_err(failed),
+                        ),
+                    }
+                }
+            });
         let rpc = self.clone();
         allowed_with(async move {
             let caller = rpc.caller(&call).await?;
             let current = install::list_jobs(false, &rpc.engine)
                 .await
                 .map_err(failed)?;
-            Ok(stream::iter(current).chain(changes).filter_map(move |job| {
+            let jobs = stream::once(ready(Ok(current)))
+                .chain(changes)
+                .flat_map(|batch| match batch {
+                    Ok(jobs) => {
+                        stream::iter(jobs.into_iter().map(Ok)).left_stream()
+                    }
+                    Err(error) => stream::iter([Err(error)]).right_stream(),
+                });
+            Ok(jobs.filter_map(move |job| {
                 let (rpc, caller) = (rpc.clone(), caller.clone());
                 async move {
+                    let job = match job {
+                        Ok(job) => job,
+                        Err(error) => return Some(Err(error)),
+                    };
                     let allowed = rpc.require_job(&caller, &job).await;
                     allowed.is_ok().then(|| to_wire(&job))
                 }

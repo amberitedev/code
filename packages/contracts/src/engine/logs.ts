@@ -18,7 +18,10 @@ export type Log = typeof Log.Type
 
 const LogFile = { instanceId: Schema.String, logType: LogType, filename: Schema.String }
 
-/** The running game's output: what it already wrote, then each line as it comes. */
+/**
+ * The running game's output: what it already wrote, then each line as it comes. `Buffered` replaces
+ * what came before, so a watcher that fell behind gets it again.
+ */
 export const LiveLog = Schema.TaggedUnion({
 	Buffered: { output: Schema.String },
 	Log4j: {

@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::StreamExt;
 use rsfx::rpc::{
@@ -9,10 +10,12 @@ use rsfx::socket::Socket;
 
 use super::engine_rpcs::{
     AddInstanceUploadChunk, FinalizeInstanceUpload, GetInstance, ListInstances,
-    OpenInstanceUpload, ReadInstanceFile,
+    OpenInstanceUpload, ReadInstanceFile, WatchLoadingBars, WatchWarnings,
 };
 use super::{EngineError, EngineRpcs};
+use crate::Engine;
 use crate::access::{Access, BoxFuture, Caller};
+use crate::event::{Event, WarningPayload};
 use crate::state::tests::{add_instance, engine};
 
 rsfx::import!({ Forbidden, UploadScope } from "@amberite/contracts/engine");
@@ -54,6 +57,26 @@ impl Access for OneInstance {
     }
 }
 
+/// The host's own user, who gets everything.
+struct Host;
+
+impl Access for Host {
+    fn caller<'a>(
+        &'a self,
+        _: &'a RpcContext,
+    ) -> BoxFuture<'a, Result<Caller, EngineError>> {
+        Box::pin(async { Ok(Caller::Local) })
+    }
+
+    fn require<'a>(
+        &'a self,
+        _: &'a Caller,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), EngineError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 /// A client of the engine on `dir`, served over NDJSON as the hosts serve it.
 async fn client(
     dir: &std::path::Path,
@@ -63,13 +86,17 @@ async fn client(
     for id in instances {
         add_instance(&engine, id, id).await;
     }
-    let server = super::handlers(
-        RpcServer::builder::<EngineRpcs>(),
-        engine,
-        Arc::new(OneInstance { allowed: "mine" }),
-    )
-    .build()
-    .unwrap();
+    serve(engine, Arc::new(OneInstance { allowed: "mine" }))
+}
+
+fn serve(
+    engine: Arc<Engine>,
+    access: Arc<dyn Access>,
+) -> RpcClient<EngineRpcs> {
+    let server =
+        super::handlers(RpcServer::builder::<EngineRpcs>(), engine, access)
+            .build()
+            .unwrap();
     let (ours, theirs) = tokio::io::duplex(1 << 20);
     tokio::spawn(serve_socket(
         server,
@@ -143,4 +170,50 @@ async fn an_upload_arrives_in_chunks_and_reads_back() {
         .collect()
         .await;
     assert_eq!(read, b"hello world");
+}
+
+/// More events than a subscriber holds, sent without yielding, so one that waits falls behind.
+fn flood(engine: &Engine) {
+    for n in 0..5000 {
+        engine.events.send(Event::Warning(WarningPayload {
+            message: n.to_string(),
+        }));
+    }
+}
+
+#[tokio::test]
+async fn a_lagging_snapshot_stream_sends_its_list_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let mut bars = client.stream(WatchLoadingBars);
+    assert!(bars.next().await.unwrap().unwrap().is_empty());
+
+    flood(&engine);
+    // A warning changes no loading bar, so only having missed some sends the list again.
+    let again = tokio::time::timeout(Duration::from_secs(10), bars.next())
+        .await
+        .expect("a fresh list after falling behind");
+    assert!(again.unwrap().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_lagging_change_stream_ends_with_lagged() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let mut warnings = client.stream(WatchWarnings);
+    // The first poll sends the request; a call answered after it means the stream subscribed.
+    assert!(futures::poll!(warnings.next()).is_pending());
+    client.call(ListInstances).await.unwrap();
+
+    flood(&engine);
+    let ended = tokio::time::timeout(Duration::from_secs(10), warnings.next())
+        .await
+        .expect("an answer after falling behind");
+    assert!(
+        matches!(ended, Some(Err(RpcError::Failure(EngineError::Lagged(_))))),
+        "{ended:?}"
+    );
+    assert!(warnings.next().await.is_none());
 }

@@ -1,4 +1,3 @@
-use std::future::ready;
 use std::path::{Component, Path};
 
 use futures::{Stream, StreamExt, stream};
@@ -9,7 +8,7 @@ use super::engine_rpcs::{
     ClearLiveLog, DeleteInstanceLog, GetInstanceLogOutput, ListInstanceLogs,
     WatchLiveLog,
 };
-use super::events::{allowed, receive};
+use super::events::{Received, allowed, receive};
 use super::{
     EngineError, EngineRpcs, Handlers, failed, invalid_input, streams, unary,
 };
@@ -117,36 +116,48 @@ impl Handlers {
         WatchLiveLog { instance_id }: WatchLiveLog,
         call: RpcContext,
     ) -> impl Stream<Item = Result<LiveLog, EngineError>> + Send + use<> {
+        let rpc = self.clone();
         let lines = {
-            let instance_id = instance_id.clone();
-            receive(&self.engine.events).filter_map(move |event| {
-                ready(match event {
-                    Event::Log(payload)
-                        if payload.instance_id == instance_id =>
-                    {
-                        Some(Ok(live_log(payload.event)))
+            let (rpc, instance_id) = (rpc.clone(), instance_id.clone());
+            receive(&self.engine.events).filter_map(move |received| {
+                let (rpc, instance_id) = (rpc.clone(), instance_id.clone());
+                async move {
+                    match received {
+                        Received::Event(Event::Log(payload))
+                            if payload.instance_id == instance_id =>
+                        {
+                            Some(Ok(live_log(payload.event)))
+                        }
+                        Received::Event(_) => None,
+                        // The lines it missed are in the buffer, which replaces what came before.
+                        Received::Lagged => {
+                            Some(rpc.buffered(&instance_id).await)
+                        }
                     }
-                    _ => None,
-                })
+                }
             })
         };
-        let rpc = self.clone();
         let buffered = {
-            let rpc = rpc.clone();
-            let instance_id = instance_id.clone();
-            stream::once(async move {
-                let output =
-                    logs::get_live_log_buffer(&rpc.engine, &instance_id)
-                        .await
-                        .map_err(failed)?;
-                Ok(LiveLog::Buffered {
-                    output: output.into_string(),
-                })
-            })
+            let (rpc, instance_id) = (rpc.clone(), instance_id.clone());
+            stream::once(async move { rpc.buffered(&instance_id).await })
         };
         let check =
             async move { rpc.instance(&call, &instance_id).await.map(drop) };
         allowed(check, buffered.chain(lines))
+    }
+}
+
+impl Handlers {
+    async fn buffered(
+        &self,
+        instance_id: &str,
+    ) -> Result<LiveLog, EngineError> {
+        let output = logs::get_live_log_buffer(&self.engine, instance_id)
+            .await
+            .map_err(failed)?;
+        Ok(LiveLog::Buffered {
+            output: output.into_string(),
+        })
     }
 }
 
