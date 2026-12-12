@@ -27,6 +27,8 @@ export default defineProject({
 	test: {
 		name: 'browser',
 		include: ['src/**/*.browser.test.ts'],
+		// Retired with the Vue App (RETIRED in scripts/check-changed.ts): it imports an engine contract that is gone.
+		exclude: ['src/app/shell/title-bar/breadcrumbs.browser.test.ts'],
 		setupFiles: ['./test/browser-setup.ts'],
 		browser: {
 			enabled: true,

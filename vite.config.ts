@@ -46,6 +46,8 @@ export default defineConfig({
 						'packages/ui/src/**/*.test.ts',
 					],
 					exclude: [
+						// Retired with the Vue App (RETIRED in scripts/check-changed.ts): it calls an engine contract that is gone.
+						'packages/ui/src/composables/server-sharing/invite-link.test.ts',
 						'**/*.browser.test.ts',
 						'**/.data/**',
 						'**/.repos/**',
