@@ -103,15 +103,20 @@ test('an Effect client calls the backend over RPC, each call checked on its own'
 			{ user_id: 'right', ip: '198.51.100.2' },
 		])
 
-		// A body over 6 MiB is refused, whether its length is declared or it streams in.
+		// A body over 6 MiB is refused, whether its length is declared or it streams in. The Worker
+		// answers before it reads the body, so the socket may close mid-upload: the client then sees a
+		// reset instead of the 413 (about 1 in 15 runs). Either way the body was refused.
 		const tooLarge = new Uint8Array(6 * 1024 * 1024 + 1)
-		const declared = await backend.fetch('http://localhost/rpc', {
-			method: 'POST',
-			body: tooLarge,
-		})
-		assert.equal(declared.status, 413)
-		const streamed = await backend.fetch('http://localhost/rpc', {
-			method: 'POST',
+		const refusedAsTooLarge = async (init) => {
+			const response = await backend.fetch('http://localhost/rpc', { method: 'POST', ...init }).catch(
+				(error) => {
+					assert.equal(error.cause?.code, 'ECONNRESET')
+				},
+			)
+			if (response) assert.equal(response.status, 413)
+		}
+		await refusedAsTooLarge({ body: tooLarge })
+		await refusedAsTooLarge({
 			body: new ReadableStream({
 				start(controller) {
 					controller.enqueue(tooLarge)
@@ -120,7 +125,6 @@ test('an Effect client calls the backend over RPC, each call checked on its own'
 			}),
 			duplex: 'half',
 		})
-		assert.equal(streamed.status, 413)
 
 		// Cloudflare's limits are per request, so a batch is refused whole, before any call runs.
 		const before = requests
