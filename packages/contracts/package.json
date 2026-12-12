@@ -15,7 +15,7 @@
 		"./schema/*": "./schema/*.ts"
 	},
 	"scripts": {
-		"codegen": "rsfx-codegen rust",
+		"prepare": "rsfx-codegen rust",
 		"typecheck": "rsfx-codegen rust && tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
 	},
 	"dependencies": {

@@ -148,9 +148,8 @@ jobs:
           path: ${{ steps.pnpm.outputs.store }}
           key: pnpm-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.arch }}-
+      # Also writes the packages the contracts import the Modrinth crates as, with cargo.
       - run: pnpm install --frozen-lockfile
-      # The contracts import the Modrinth crates as packages, which both lanes below read.
-      - run: pnpm --filter @amberite/contracts codegen
       # The App's browser tests render in Playwright's Chromium. The runner image has its libraries.
       - id: playwright
         run: echo "version=$(pnpm exec playwright --version)" >> "$GITHUB_OUTPUT"
@@ -278,7 +277,6 @@ jobs:
       - run: mkdir -p apps/app-frontend/dist && touch -d @0 apps/app-frontend/dist
       # `import!` loads the contracts, which import the Modrinth crates as packages rsfx writes.
       - run: corepack enable && pnpm install --frozen-lockfile
-      - run: pnpm --filter @amberite/contracts codegen
       - run: cargo fmt --all --check
       - run: node scripts/check-rust-tests.ts
       - run: cargo shear

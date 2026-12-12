@@ -82,8 +82,7 @@ function copyEnvFile(): void {
 	console.log(`[setup] copied ${ENV_FILE}`)
 }
 
-// rsfx is a submodule, and the install links packages from it, so it is checked out first. The
-// contracts import the Modrinth crates as packages, which rsfx writes once the install is done.
+// rsfx is a submodule, and the install links packages from it, so it is checked out first.
 // Both write the shared .git/config, so two worktrees set up at once can collide. One retry clears
 // that. A stale lockfile fails instead of being rewritten, and with stdin closed a prompt fails
 // instead of waiting forever.
@@ -91,7 +90,7 @@ async function installDependencies(): Promise<boolean> {
 	for (const attempt of [1, 2]) {
 		if (cancelled) return false
 		const install = 'git submodule update --init && vp i --frozen-lockfile -- --yes'
-		if ((await run(`${install} && vp run --filter @amberite/contracts codegen`)) === 0) {
+		if ((await run(install)) === 0) {
 			return true
 		}
 		if (cancelled) return false
