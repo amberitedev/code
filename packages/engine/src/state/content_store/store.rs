@@ -6,7 +6,7 @@ use crate::ErrorKind;
 use crate::state::DirectoryInfo;
 use anyhow::bail;
 use fs4::tokio::AsyncFileExt;
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ pub struct ContentStore {
     pub(crate) root: PathBuf,
     pub(crate) staging: PathBuf,
     pub(crate) profiles: PathBuf,
-    pub(crate) pool: SqlitePool,
+    pub(crate) pool: SqliteClient,
     pub(super) cleanup_lock: Arc<RwLock<()>>,
     pub(crate) runtime_cache_lock: RwLock<()>,
     /// Per Java major, held while it installs, with the Java the last install put in place.
@@ -55,7 +55,7 @@ impl ContentStore {
 
     pub(crate) async fn new(
         dirs: &DirectoryInfo,
-        pool: SqlitePool,
+        pool: SqliteClient,
         process_lock: File,
     ) -> crate::Result<Self> {
         fs::create_dir_all(dirs.content_store_dir()).await?;

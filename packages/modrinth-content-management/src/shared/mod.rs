@@ -1,5 +1,6 @@
 //! Common content types and errors used when installing or comparing content.
 
+use rsfx::schema::Schema;
 use serde::{Deserialize, Serialize};
 
 #[derive(thiserror::Error, Debug)]
@@ -39,6 +40,7 @@ pub enum Error {
     Ord,
     PartialEq,
     PartialOrd,
+    Schema,
     Serialize,
 )]
 #[serde(rename_all = "lowercase")]

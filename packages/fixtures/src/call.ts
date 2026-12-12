@@ -73,13 +73,17 @@ function describe(text: string): string {
 	return text.slice(0, 400) || 'no body'
 }
 
-interface Target {
+export interface Target {
 	readonly base: string
 	readonly headers: Record<string, string>
 	readonly name: string
 }
 
-async function reach(who: Who, endpoint: Endpoint): Promise<Target> {
+/** Where a call to `who` goes and how it is signed. Only a session route on a Core reads `endpoint`. */
+export async function reach(
+	who: Who,
+	endpoint: Pick<Endpoint, 'auth' | 'dangerous'>,
+): Promise<Target> {
 	if (who.kind === 'app') {
 		await restartIfPatched(`app:${who.index}`)
 		return { base: appUrl(who), headers: {}, name: `${who.name}'s App` }

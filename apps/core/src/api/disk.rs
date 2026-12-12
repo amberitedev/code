@@ -12,12 +12,12 @@ use contracts::{
     },
     server::Req,
 };
-use engine::routes::api_error;
+
 use walkdir::WalkDir;
 
-use super::{CoreState, internal};
+use super::{CoreState, api_error, internal};
 use crate::{
-    access::{Caller, at, require_owner},
+    access::{CoreCaller, at, require_owner},
     backups::records::{self, State as BackupState},
     daemon::paths::Paths,
     servers::server_rows,
@@ -54,7 +54,7 @@ struct Server {
 }
 
 pub async fn get(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<GetDiskUsage>,
 ) -> Result<Json<DiskUsage>, ApiError> {
@@ -95,7 +95,7 @@ pub async fn get(
 }
 
 pub async fn clean_content(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<CleanContent>,
 ) -> Result<Json<u64>, ApiError> {
@@ -107,7 +107,7 @@ pub async fn clean_content(
 }
 
 pub async fn set_keep_limit(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     request: Req<SetContentKeepLimit>,
 ) -> Result<Empty, ApiError> {

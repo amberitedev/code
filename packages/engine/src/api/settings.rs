@@ -1,13 +1,14 @@
 //! Theseus settings management interface
 
 use crate::event::EventSink;
+use crate::state::DirectoryInfo;
 use crate::state::content_store::ContentStore;
 pub use crate::state::content_store::StoreUsage;
-use crate::state::{DirectoryInfo, db};
 pub use crate::{
     Engine,
     state::{Hooks, MemorySettings, SandboxMode, SandboxSettings, WindowSize},
 };
+use rsfx::sql_sqlite::SqliteClient;
 use std::path::{Path, PathBuf};
 
 /// Why sandboxing can't be set up on this system, or [`None`] if it's available.
@@ -30,14 +31,15 @@ pub async fn store_set_cache_limit(
     state.content_store.set_cache_limit(bytes).await
 }
 
-/// Finishes a pending data-directory move before `Engine::new`, carrying engine.db, and returns
-/// the data directory: `custom_dir`, else `settings_dir`. `commit` records it in the host's
-/// settings as both the custom and the previous directory.
-#[tracing::instrument(skip(events, commit))]
+/// Finishes a pending data-directory move before `Engine::new`, and returns the data directory:
+/// `custom_dir`, else `settings_dir`. `commit` records it in the host's settings as both the
+/// custom and the previous directory.
+#[tracing::instrument(skip(sql, events, commit))]
 pub async fn prepare_data_dir(
     settings_dir: &Path,
     custom_dir: Option<&Path>,
     prev_custom_dir: Option<&Path>,
+    sql: &SqliteClient,
     events: &EventSink,
     commit: impl AsyncFnOnce(&Path) -> crate::Result<()>,
 ) -> crate::Result<PathBuf> {
@@ -47,6 +49,7 @@ pub async fn prepare_data_dir(
         prev_custom_dir,
         data_dir,
         settings_dir,
+        sql,
         events,
         commit,
     )
@@ -55,18 +58,13 @@ pub async fn prepare_data_dir(
 }
 
 /// Drops a pending data-directory move, so the next start opens the previous directory again.
-#[tracing::instrument]
+/// Called when a move fails, so there may be no engine yet.
+#[tracing::instrument(skip(sql))]
 pub async fn cancel_directory_change(
-    settings_dir: &Path,
+    sql: &SqliteClient,
     prev_custom_dir: Option<&Path>,
 ) -> crate::Result<()> {
-    // This is called to handle state initialization errors due to folder migrations
-    // failing, so there may be no engine to take a DB connection pool from
-    let pool = db::open(prev_custom_dir.unwrap_or(settings_dir)).await?;
-    crate::state::move_app_directory::cancel_move(&pool, prev_custom_dir)
-        .await?;
-    pool.close().await;
-    Ok(())
+    crate::state::move_app_directory::cancel_move(sql, prev_custom_dir).await
 }
 
 #[cfg(test)]
@@ -81,17 +79,14 @@ mod tests {
         let options = std::path::Path::new("profiles/Survival/options.txt");
         std::fs::create_dir_all(old.join(options).parent().unwrap()).unwrap();
         std::fs::write(old.join(options), "fov:90").unwrap();
-        let pool = db::open(&old).await.unwrap();
-        crate::state::content_store::set_setting(&pool, "moved", "yes")
-            .await
-            .unwrap();
-        pool.close().await;
+        let sql = crate::state::db::open_in(&settings_dir).await;
 
         let mut committed = None;
         let data_dir = prepare_data_dir(
             &settings_dir,
             Some(&new),
             Some(&old),
+            &sql,
             &EventSink::new(),
             async |dir: &Path| {
                 committed = Some(dir.to_path_buf());
@@ -108,14 +103,5 @@ mod tests {
             "fov:90"
         );
         assert!(!old.join("profiles").exists());
-        assert!(!old.join(db::DB_FILE).exists());
-        let pool = db::open(&new).await.unwrap();
-        assert_eq!(
-            crate::state::content_store::setting(&pool, "moved")
-                .await
-                .unwrap()
-                .as_deref(),
-            Some("yes")
-        );
     }
 }

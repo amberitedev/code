@@ -5,7 +5,7 @@ use super::model::{
 use super::store;
 use crate::event::{Event, EventSink};
 use crate::state::{Engine, Installs};
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -17,7 +17,7 @@ const CONTENT_PROGRESS_EMIT_STEPS: u64 = 25;
 #[derive(Clone, Debug)]
 pub struct InstallProgressReporter {
     job_id: Uuid,
-    pool: SqlitePool,
+    pool: SqliteClient,
     installs: Arc<Installs>,
     events: EventSink,
     state: Arc<Mutex<InstallProgressReporterState>>,

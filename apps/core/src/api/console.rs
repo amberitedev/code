@@ -11,13 +11,13 @@ use contracts::{
 };
 
 use super::CoreState;
-use crate::access::{Caller, activity};
+use crate::access::{CoreCaller, activity};
 
 /// The longest command Core passes on.
 const MAX_COMMAND: usize = 4096;
 
 pub async fn send(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, body, .. }: Req<SendCommand>,
 ) -> Result<Empty, ApiError> {

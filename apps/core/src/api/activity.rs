@@ -10,10 +10,10 @@ use contracts::{
 };
 
 use super::CoreState;
-use crate::access::{Caller, activity, require_owner};
+use crate::access::{CoreCaller, activity, require_owner};
 
 pub async fn list(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     request: Req<ListActivity>,
 ) -> Result<Json<ActionLogResponse>, ApiError> {
@@ -22,7 +22,7 @@ pub async fn list(
 }
 
 pub async fn events(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     request: Req<ListEventLog>,
 ) -> Result<Json<EventLogPage>, ApiError> {

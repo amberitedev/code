@@ -133,7 +133,8 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     let _lock = lock(&paths)?;
     engine::install_crypto_provider();
 
-    let db = db::open(&paths.database()).await?;
+    let sql = db::open(&paths.database()).await?;
+    let db = sql.pool().clone();
     let core_id = db::core_id(&db).await?;
     access::activity::log(
         &db,
@@ -157,7 +158,8 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     )
     .await?;
     let access = Arc::new(access::CoreAccess::new(db.clone(), keys));
-    let engine = start_engine(&paths, config.backend_url.as_deref()).await?;
+    let engine =
+        start_engine(&paths, config.backend_url.as_deref(), sql).await?;
     let storage = Arc::new(crate::storage::Storage::new(
         db.clone(),
         paths.clone(),
@@ -212,7 +214,8 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     });
     tokio::spawn(api::events::watch_power(Arc::clone(&state)));
     tokio::spawn(api::follow::apply_on_stop(Arc::clone(&state)));
-    let router = api::router(Arc::clone(&state));
+    let rpc = api::engine_rpcs(&state)?;
+    let router = api::router(Arc::clone(&state), &rpc);
     let address = SocketAddr::new(config.bind, config.port);
     let connect = Arc::new(crate::network::connect::Connect::open(
         address,
@@ -299,6 +302,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
 pub async fn start_engine(
     paths: &Paths,
     backend_url: Option<&str>,
+    db: rsfx::sql_sqlite::SqliteClient,
 ) -> Result<Arc<Engine>> {
     engine::install_crypto_provider();
     let accounts = backend_url
@@ -306,6 +310,7 @@ pub async fn start_engine(
         .transpose()
         .map_err(|error| eyre!("{error:#}"))?;
     Engine::new(engine::EngineConfig {
+        db,
         data_dir: paths.engine(),
         instances_dir: paths.servers(),
         logs_dir: None,
@@ -428,19 +433,5 @@ mod tests {
         assert!(lock(&paths).is_err());
         drop(first);
         assert!(lock(&paths).is_ok());
-    }
-
-    #[tokio::test]
-    async fn the_engine_database_holds_only_engine_tables() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::new(dir.path());
-        let engine = start_engine(&paths, None).await.unwrap();
-        let tables: Vec<String> = sqlx::query_scalar(
-            "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
-        )
-        .fetch_all(engine.pool())
-        .await
-        .unwrap();
-        assert_eq!(tables, engine::state::db::TABLES);
     }
 }

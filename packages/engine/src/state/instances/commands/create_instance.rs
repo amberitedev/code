@@ -13,8 +13,8 @@ use crate::util::fetch;
 use crate::util::io;
 use anyhow::bail;
 use chrono::Utc;
+use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
 use tracing::{info, trace};
 use uuid::Uuid;
 
@@ -111,25 +111,34 @@ pub(crate) async fn create_instance(
         let launch_overrides =
             InstanceLaunchOverrides::empty(instance_id.clone());
 
-        let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
-        instance_rows::insert_instance(&instance, &mut tx).await?;
-        if let Some(icon_config) = &input.icon_config {
-            instance_rows::update_instance_icon_config(
-                &instance_id,
-                Some(icon_config),
-                &mut tx,
-            )
+        state
+            .pool
+            .with_transaction(async |tx| {
+                instance_rows::insert_instance(&instance, &mut *tx).await?;
+                if let Some(icon_config) = &input.icon_config {
+                    instance_rows::update_instance_icon_config(
+                        &instance_id,
+                        Some(icon_config),
+                        &mut *tx,
+                    )
+                    .await?;
+                }
+                content_rows::insert_content_set(&content_set, &mut *tx)
+                    .await?;
+                instance_rows::upsert_instance_link(
+                    &instance_id,
+                    &input.link,
+                    &mut *tx,
+                )
+                .await?;
+                instance_rows::upsert_instance_launch_overrides(
+                    &launch_overrides,
+                    &mut *tx,
+                )
+                .await?;
+                Ok::<_, crate::Error>(())
+            })
             .await?;
-        }
-        content_rows::insert_content_set(&content_set, &mut tx).await?;
-        instance_rows::upsert_instance_link(&instance_id, &input.link, &mut tx)
-            .await?;
-        instance_rows::upsert_instance_launch_overrides(
-            &launch_overrides,
-            &mut tx,
-        )
-        .await?;
-        tx.commit().await?;
 
         crate::state::instances::watcher::watch_instance_folder(
             &instance.id,
@@ -191,7 +200,7 @@ async fn resolve_instance_path(
 async fn path_available(
     path: &str,
     full_path: &std::path::Path,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<bool> {
     if full_path.exists() {
         return Ok(false);
@@ -304,7 +313,7 @@ mod tests {
         let servers = tmp.path().join("servers");
         let state = Engine::new(crate::state::EngineConfig {
             instances_dir: servers.clone(),
-            ..crate::state::tests::config(tmp.path().join("engine"))
+            ..crate::state::tests::config(tmp.path().join("engine")).await
         })
         .await
         .unwrap();

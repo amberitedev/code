@@ -33,7 +33,7 @@ pub use endpoint::{
 pub use socket::Gate;
 pub use tls::{Identity, PeerId};
 
-/// The Core's HTTP API, a request per stream.
+/// The Core's HTTP API, an HTTP connection per stream.
 pub const API: &[u8] = b"amberite/api/1";
 
 #[cfg(test)]

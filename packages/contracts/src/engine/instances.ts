@@ -1,0 +1,201 @@
+/** Instances: list, read, edit, remove, and stop their game. */
+import { Schema } from 'effect'
+import { Rpc, RpcGroup } from 'effect/rpc'
+
+import { IconConfig } from '../generated/modrinth-content-management'
+import { EngineError, hostPath, ModLoader, Num, ReleaseChannel } from './shared'
+
+export const InstanceInstallStage = Schema.Literals([
+	'installed',
+	'minecraftInstalling',
+	'packInstalled',
+	'packInstalling',
+	'notInstalled',
+])
+export type InstanceInstallStage = typeof InstanceInstallStage.Type
+
+/** Where the instance's content comes from, when it follows something. */
+export const InstanceLink = Schema.TaggedUnion({
+	ModrinthModpack: { projectId: Schema.String, versionId: Schema.String },
+	ServerProject: { projectId: Schema.String },
+	/** A server project that points at a separate content project and version. */
+	ServerProjectModpack: {
+		serverProjectId: Schema.String,
+		contentProjectId: Schema.String,
+		contentVersionId: Schema.String,
+	},
+	ModrinthHosting: {
+		serverId: Schema.String,
+		instanceIds: Schema.Array(Schema.String),
+		activeInstanceId: Schema.NullOr(Schema.String),
+	},
+	/** A modpack from a file, without a Modrinth project and version. */
+	ImportedModpack: {
+		projectId: Schema.NullOr(Schema.String),
+		versionId: Schema.NullOr(Schema.String),
+		name: Schema.NullOr(Schema.String),
+		versionNumber: Schema.NullOr(Schema.String),
+		filename: Schema.NullOr(Schema.String),
+	},
+	/** The modpack a shared instance installed. */
+	SharedInstance: {
+		modpackProjectId: Schema.NullOr(Schema.String),
+		modpackVersionId: Schema.NullOr(Schema.String),
+	},
+})
+export type InstanceLink = typeof InstanceLink.Type
+
+export const SharedInstanceRole = Schema.Literals(['owner', 'member'])
+export type SharedInstanceRole = typeof SharedInstanceRole.Type
+
+export const ContentSetSyncStatus = Schema.Literals([
+	'unknown',
+	'upToDate',
+	'updateAvailable',
+	'applying',
+	'stale',
+	'notReady',
+	'error',
+])
+export type ContentSetSyncStatus = typeof ContentSetSyncStatus.Type
+
+/** The share an instance belongs to. */
+export const SharedInstanceAttachment = Schema.Struct({
+	id: Schema.String,
+	role: SharedInstanceRole,
+	managerId: Schema.NullOr(Schema.String),
+	serverManagerName: Schema.NullOr(Schema.String),
+	serverManagerIconUrl: Schema.NullOr(Schema.String),
+	linkedUserId: Schema.NullOr(Schema.String),
+	status: ContentSetSyncStatus,
+	appliedVersion: Schema.NullOr(Num.i32),
+	latestVersion: Schema.NullOr(Num.i32),
+	restoredFromRemote: Schema.Boolean,
+})
+export type SharedInstanceAttachment = typeof SharedInstanceAttachment.Type
+
+/** In MiB. */
+export const MemorySettings = Schema.Struct({ maximum: Num.u32 })
+export type MemorySettings = typeof MemorySettings.Type
+
+export const WindowSize = Schema.Struct({ width: Num.u16, height: Num.u16 })
+export type WindowSize = typeof WindowSize.Type
+
+/** Commands run around the game. */
+export const Hooks = Schema.Struct({
+	preLaunch: Schema.NullOr(Schema.String),
+	wrapper: Schema.NullOr(Schema.String),
+	postExit: Schema.NullOr(Schema.String),
+})
+export type Hooks = typeof Hooks.Type
+
+export const SandboxMode = Schema.Literals(['never', 'unrecognized', 'always'])
+export type SandboxMode = typeof SandboxMode.Type
+
+/** The instance's sandbox settings. Null follows the App's. */
+export const SandboxOverrides = Schema.Struct({
+	mode: Schema.NullOr(SandboxMode),
+	allowNetwork: Schema.NullOr(Schema.Boolean),
+	allowDownloads: Schema.NullOr(Schema.Boolean),
+	allowDocuments: Schema.NullOr(Schema.Boolean),
+	extraPaths: Schema.NullOr(Schema.Array(hostPath())),
+})
+export type SandboxOverrides = typeof SandboxOverrides.Type
+
+export const InstanceTabVisibility = Schema.Struct({
+	files: Schema.Boolean,
+	worlds: Schema.Boolean,
+	screenshots: Schema.Boolean,
+})
+export type InstanceTabVisibility = typeof InstanceTabVisibility.Type
+
+export const EnvironmentVariable = Schema.Struct({ name: Schema.String, value: Schema.String })
+export type EnvironmentVariable = typeof EnvironmentVariable.Type
+
+export const Instance = Schema.Struct({
+	id: Schema.String,
+	/** The instance's folder, relative to the instances folder. */
+	path: Schema.String,
+	installStage: InstanceInstallStage,
+	name: Schema.String,
+	iconPath: Schema.NullOr(hostPath()),
+	iconConfig: Schema.NullOr(IconConfig),
+	gameVersion: Schema.String,
+	protocolVersion: Schema.NullOr(Num.u32),
+	loader: ModLoader,
+	loaderVersion: Schema.NullOr(Schema.String),
+	link: Schema.NullOr(InstanceLink),
+	sharedInstance: Schema.NullOr(SharedInstanceAttachment),
+	quarantined: Schema.Boolean,
+	launchBlocked: Schema.Boolean,
+	contentLocked: Schema.Boolean,
+	updateChannel: ReleaseChannel,
+	created: Schema.DateTimeUtc,
+	modified: Schema.DateTimeUtc,
+	lastPlayed: Schema.NullOr(Schema.DateTimeUtc),
+	/** Seconds played, sent to Modrinth already and not yet. */
+	submittedTimePlayed: Num.u64,
+	recentTimePlayed: Num.u64,
+	javaPath: Schema.NullOr(hostPath()),
+	extraLaunchArgs: Schema.NullOr(Schema.Array(Schema.String)),
+	customEnvVars: Schema.NullOr(Schema.Array(EnvironmentVariable)),
+	memory: Schema.NullOr(MemorySettings),
+	forceFullscreen: Schema.NullOr(Schema.Boolean),
+	gameResolution: Schema.NullOr(WindowSize),
+	hooks: Hooks,
+	sandbox: SandboxOverrides,
+	visibleTabs: InstanceTabVisibility,
+})
+export type Instance = typeof Instance.Type
+
+/**
+ * The fields to change: a missing key stays. On a field that can be unset, `null` unsets it.
+ */
+export const InstanceUpdate = Schema.Struct({
+	name: Schema.optionalKey(Schema.String),
+	gameVersion: Schema.optionalKey(Schema.String),
+	loader: Schema.optionalKey(ModLoader),
+	loaderVersion: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	link: Schema.optionalKey(Schema.NullOr(InstanceLink)),
+	updateChannel: Schema.optionalKey(ReleaseChannel),
+	javaPath: Schema.optionalKey(Schema.NullOr(hostPath())),
+	extraLaunchArgs: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
+	customEnvVars: Schema.optionalKey(Schema.NullOr(Schema.Array(EnvironmentVariable))),
+	memory: Schema.optionalKey(Schema.NullOr(MemorySettings)),
+	forceFullscreen: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+	gameResolution: Schema.optionalKey(Schema.NullOr(WindowSize)),
+	hooks: Schema.optionalKey(Hooks),
+	sandbox: Schema.optionalKey(SandboxOverrides),
+	visibleTabs: Schema.optionalKey(InstanceTabVisibility),
+})
+export type InstanceUpdate = typeof InstanceUpdate.Type
+
+export const InstanceRpcs = RpcGroup.make(
+	/** Every instance the caller may view. */
+	Rpc.make('ListInstances', { success: Schema.Array(Instance), error: EngineError }),
+	/** The instances among `ids` that exist and the caller may view. */
+	Rpc.make('GetInstances', {
+		payload: { ids: Schema.Array(Schema.String) },
+		success: Schema.Array(Instance),
+		error: EngineError,
+	}),
+	Rpc.make('GetInstance', {
+		payload: { id: Schema.String },
+		success: Instance,
+		error: EngineError,
+	}),
+	/** Deletes the instance and its folder. */
+	Rpc.make('RemoveInstance', { payload: { id: Schema.String }, error: EngineError }),
+	Rpc.make('EditInstance', {
+		payload: { id: Schema.String, update: InstanceUpdate },
+		error: EngineError,
+	}),
+	/** Stops the instance's running game. */
+	Rpc.make('KillInstance', { payload: { id: Schema.String }, error: EngineError }),
+	/** The Java major version the instance's game version and loader run on. */
+	Rpc.make('GetRecommendedJavaVersion', {
+		payload: { id: Schema.String },
+		success: Num.u32,
+		error: EngineError,
+	}),
+)

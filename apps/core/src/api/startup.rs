@@ -15,7 +15,7 @@ use engine::state::InstanceLaunchOverridesPatch;
 
 use super::{CoreState, internal};
 use crate::{
-    access::{Caller, activity},
+    access::{Caller, CoreCaller, activity},
     servers::{ServerError, launch, platform, server_rows},
 };
 
@@ -45,7 +45,7 @@ async fn set_major(
     // to it after a game version change.
     let platform = platform::platform(&state.engine, id)
         .await
-        .map_err(engine::routes::api_error)?;
+        .map_err(super::api_error)?;
     let needed = match platform {
         Some(platform) => {
             engine::server::java_major(&state.engine, &platform.game_version)
@@ -63,7 +63,7 @@ async fn set_major(
 }
 
 pub async fn get(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, .. }: Req<GetStartup>,
 ) -> Result<Json<RuntimeOptions>, ApiError> {
@@ -75,7 +75,7 @@ pub async fn get(
         .ok_or_else(|| ServerError::NotFound(id.clone()))?;
     let Some(platform) = platform::platform(&state.engine, &id)
         .await
-        .map_err(engine::routes::api_error)?
+        .map_err(super::api_error)?
     else {
         return Ok(Json(RuntimeOptions {
             java_version: None,
@@ -109,7 +109,7 @@ pub async fn get(
 }
 
 pub async fn change(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, body, .. }: Req<ChangeStartup>,
 ) -> Result<Empty, ApiError> {
@@ -120,7 +120,7 @@ pub async fn change(
 
 /// A custom Java path, or null for Core's. It must be an absolute path to a file.
 pub async fn set_java_path(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, body, .. }: Req<SetJava>,
 ) -> Result<Empty, ApiError> {

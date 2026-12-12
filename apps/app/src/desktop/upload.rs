@@ -6,15 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::local_api::api_error;
 use axum::{Router, extract::State, http::StatusCode};
 use contracts::{
     ApiError, ErrorCode,
     server::{Mount, Req},
 };
-use engine::{
-    routes::api_error,
-    upload::{LocalFileUpload, upload_local_file},
-};
+use engine::upload::{LocalFileUpload, upload_local_file};
 
 use crate::local_api::{
     AppState,

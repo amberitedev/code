@@ -33,9 +33,18 @@ const SECRET: &str =
 /// What a stand-in Core saw of one request: its path and query, and its headers.
 type Seen = (String, HeaderMap);
 
-/// A Core on a random port that reports every request it gets. `/ws` switches protocols and
-/// echoes what it is sent. Returns its address, fingerprint, and the reports.
+/// A Core on a random port that reports every request it gets. `/ws` and `/rpc` switch protocols
+/// and echo what they are sent, but `/rpc` answers the session `ended` with 401. Returns its
+/// address, fingerprint, and the reports.
 async fn core() -> (String, String, mpsc::UnboundedReceiver<Seen>) {
+    core_admitting(usize::MAX).await
+}
+
+/// [`core`], refusing every connection after the first `connections`, as a Core on another
+/// network does once the backend's introduction has run out.
+async fn core_admitting(
+    connections: usize,
+) -> (String, String, mpsc::UnboundedReceiver<Seen>) {
     let listener = connect::Endpoint::listener(
         (std::net::Ipv4Addr::LOCALHOST, 0).into(),
         connect::Identity::generate().unwrap(),
@@ -47,7 +56,13 @@ async fn core() -> (String, String, mpsc::UnboundedReceiver<Seen>) {
     let fingerprint = listener.id().to_string();
     let (seen, reports) = mpsc::unbounded_channel();
     tokio::spawn(async move {
+        let mut admitted = 0;
         while let Some(incoming) = listener.accept().await {
+            if admitted == connections {
+                incoming.refuse();
+                continue;
+            }
+            admitted += 1;
             let seen = seen.clone();
             tokio::spawn(async move {
                 let connection = incoming.accept().await.unwrap();
@@ -67,10 +82,19 @@ async fn serve(stream: connect::Stream, seen: mpsc::UnboundedSender<Seen>) {
         async move {
             seen.send((request.uri().to_string(), request.headers().clone()))
                 .unwrap();
-            if request.uri().path() != "/ws" {
-                return Ok::<_, Infallible>(Response::new(
-                    Full::<Bytes>::from("ok"),
-                ));
+            let path = request.uri().path();
+            if path == "/rpc"
+                && request.headers()[AUTHORIZATION] == "Bearer ended"
+            {
+                return Ok::<_, Infallible>(
+                    Response::builder()
+                        .status(StatusCode::UNAUTHORIZED)
+                        .body(Full::default())
+                        .unwrap(),
+                );
+            }
+            if path != "/ws" && path != "/rpc" {
+                return Ok(Response::new(Full::<Bytes>::from("ok")));
             }
             let upgraded = hyper::upgrade::on(&mut request);
             tokio::spawn(async move {
@@ -391,6 +415,42 @@ async fn a_console_socket_upgrades_with_the_session() {
     let mut echoed = [0; 4];
     socket.read_exact(&mut echoed).await.unwrap();
     assert_eq!(&echoed, b"ping");
+}
+
+/// A Core on another network lets a device in only for a while after the backend introduces it,
+/// so the RPC socket rides the connection the API already holds.
+#[tokio::test]
+async fn an_rpc_socket_needs_no_new_connection() {
+    let (address, fingerprint, mut reports) = core_admitting(1).await;
+    let proxy = proxy().await;
+    proxy
+        .tunnel(&address, &fingerprint, Some("core-session"))
+        .await;
+
+    let mut socket = proxy.cores.open_rpc(&address).await.unwrap();
+    let (path, headers) = reports.recv().await.unwrap();
+    assert_eq!(path, "/rpc");
+    assert_eq!(headers[AUTHORIZATION], "Bearer core-session");
+    assert_eq!(headers[UPGRADE], contracts::core::RPC_PROTOCOL);
+    socket.write_all(b"ping").await.unwrap();
+    let mut echoed = [0; 4];
+    socket.read_exact(&mut echoed).await.unwrap();
+    assert_eq!(&echoed, b"ping");
+}
+
+/// A session the Core no longer knows is forgotten, so the WebView signs in again.
+#[tokio::test]
+async fn an_rpc_socket_for_an_ended_session_forgets_it() {
+    let (address, fingerprint, _reports) = core().await;
+    let proxy = proxy().await;
+    proxy.tunnel(&address, &fingerprint, Some("ended")).await;
+
+    assert!(proxy.cores.open_rpc(&address).await.is_err());
+    let key = Key {
+        account: "account".into(),
+        core_id: address,
+    };
+    assert_eq!(proxy.cores.sessions.token(&key).await, None);
 }
 
 /// Browsers share connections across the proxy's one origin, so one carries requests to any Core.

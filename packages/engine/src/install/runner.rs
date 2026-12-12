@@ -34,7 +34,7 @@ use crate::state::{
 };
 use crate::util::fetch::DownloadReason;
 use anyhow::{Context, bail};
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -2149,7 +2149,7 @@ async fn prepare_existing_rollback(
     job_id: Uuid,
     request: &InstallRequest,
     job_state: &mut InstallJobState,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     instance_id: &str,
 ) -> crate::Result<()> {
     if job_state.rollback.is_some() {

@@ -254,8 +254,11 @@ async fn core() -> (tempfile::TempDir, Arc<CoreState>, Client) {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::new(dir.path());
     folders::create(&paths, None).unwrap();
-    let engine = crate::daemon::start_engine(&paths, None).await.unwrap();
-    let db = db::memory().await;
+    let sql = db::open(&paths.database()).await.unwrap();
+    let engine = crate::daemon::start_engine(&paths, None, sql.clone())
+        .await
+        .unwrap();
+    let db = sql.pool().clone();
     let core_id = db::core_id(&db).await.unwrap();
     let keys = crate::access::keys::load(
         db.clone(),
@@ -306,7 +309,8 @@ async fn core() -> (tempfile::TempDir, Arc<CoreState>, Client) {
         ops: crate::api::ops::Ops::default(),
         db,
     });
-    let router = api::router(Arc::clone(&state));
+    let router =
+        api::router(Arc::clone(&state), &api::engine_rpcs(&state).unwrap());
     let owner = accounts::current_id().unwrap();
     let socket = paths.clone();
     let mut serving = Box::pin(async move {

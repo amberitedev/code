@@ -11,14 +11,13 @@ use contracts::{
     server::Req,
 };
 
-use engine::{
-    routes::api_error,
-    state::{EditInstance, InstanceLaunchOverridesPatch, MemorySettings},
+use engine::state::{
+    EditInstance, InstanceLaunchOverridesPatch, MemorySettings,
 };
 
-use super::{CoreState, internal};
+use super::{CoreState, api_error, internal};
 use crate::{
-    access::{Caller, activity},
+    access::{CoreCaller, activity},
     servers::{ServerError, memory, restarts, server_rows},
 };
 
@@ -47,7 +46,7 @@ async fn performance(
 }
 
 pub async fn get(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     request: Req<GetPerformance>,
 ) -> Result<Json<Performance>, ApiError> {
@@ -57,7 +56,7 @@ pub async fn get(
 }
 
 pub async fn set_memory(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req {
         params,
@@ -90,7 +89,7 @@ pub async fn set_memory(
 }
 
 pub async fn set_flags(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req {
         params,
@@ -147,7 +146,7 @@ pub(super) async fn edit_launch(
 }
 
 pub async fn set_restarts(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req {
         params,

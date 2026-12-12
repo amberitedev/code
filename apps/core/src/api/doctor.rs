@@ -15,7 +15,7 @@ use sharing_client::{backend::Backend, disk::label};
 
 use super::{CoreState, internal};
 use crate::{
-    access::{Caller, link::Link, pairing, require_owner},
+    access::{CoreCaller, link::Link, pairing, require_owner},
     network::{
         diagnosis::{Case, RouterFacts, diagnose},
         forward::Checked,
@@ -30,7 +30,7 @@ const LOW_DISK: u64 = 5 * 1024 * 1024 * 1024;
 const BACKEND_WAIT: Duration = Duration::from_secs(5);
 
 pub async fn get(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<GetDoctor>,
 ) -> Result<Json<Doctor>, ApiError> {

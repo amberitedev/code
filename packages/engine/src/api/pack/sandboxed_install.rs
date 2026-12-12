@@ -1096,7 +1096,7 @@ mod server_pack_tests {
         let tmp = tempfile::tempdir().unwrap();
         let state = Engine::new(crate::state::EngineConfig {
             side: Side::Server,
-            ..config(tmp.path().to_path_buf())
+            ..config(tmp.path().to_path_buf()).await
         })
         .await
         .unwrap();

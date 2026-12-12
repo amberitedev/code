@@ -20,8 +20,8 @@ use anyhow::{Context, bail};
 use async_walkdir::WalkDir;
 use chrono::Utc;
 use futures::StreamExt;
+use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -390,69 +390,74 @@ async fn restore_instance_update(
 
 async fn restore_instance_metadata(
     metadata: &InstanceMetadata,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     let content_set_id = metadata.applied_content_set.id.as_str();
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    instance_rows::update_instance(&metadata.instance, &mut tx).await?;
-    content_rows::update_content_set(&metadata.applied_content_set, &mut tx)
-        .await?;
-    instance_rows::upsert_instance_link(
-        &metadata.instance.id,
-        &metadata.link,
-        &mut tx,
-    )
-    .await?;
-    instance_rows::set_shared_instance_attachment(
-        &metadata.instance.id,
-        metadata.shared_instance.as_ref(),
-        &mut tx,
-    )
-    .await?;
-    instance_rows::upsert_instance_launch_overrides(
-        &metadata.launch_overrides,
-        &mut tx,
-    )
-    .await?;
-    content_rows::delete_content_set_remote_ref(
-        content_set_id,
-        ContentSetRemoteRefType::SharedContentSet,
-        &mut tx,
-    )
-    .await?;
-    content_rows::delete_content_set_sync_state(content_set_id, &mut tx)
-        .await?;
-    if let Some(attachment) = &metadata.shared_instance {
-        content_rows::upsert_content_set_remote_ref(
-            &ContentSetRemoteRef {
-                content_set_id: content_set_id.to_string(),
-                ref_type: ContentSetRemoteRefType::SharedContentSet,
-                ref_id: attachment.id.clone(),
-            },
-            &mut tx,
+    pool.with_transaction(async |tx| {
+        instance_rows::update_instance(&metadata.instance, &mut *tx).await?;
+        content_rows::update_content_set(
+            &metadata.applied_content_set,
+            &mut *tx,
         )
         .await?;
-        content_rows::upsert_content_set_sync_state(
-            &ContentSetSyncState {
-                content_set_id: content_set_id.to_string(),
-                provider: ContentSetSyncProvider::SharedInstance,
-                applied_update_id: attachment
-                    .applied_version
-                    .map(|value| value.to_string()),
-                applied_backtrack_version: attachment
-                    .applied_backtrack_version
-                    .clone(),
-                latest_available_update_id: attachment
-                    .latest_version
-                    .map(|value| value.to_string()),
-                checked_at: Some(Utc::now()),
-                status: attachment.status,
-            },
-            &mut tx,
+        instance_rows::upsert_instance_link(
+            &metadata.instance.id,
+            &metadata.link,
+            &mut *tx,
         )
         .await?;
-    }
-    tx.commit().await?;
+        instance_rows::set_shared_instance_attachment(
+            &metadata.instance.id,
+            metadata.shared_instance.as_ref(),
+            &mut *tx,
+        )
+        .await?;
+        instance_rows::upsert_instance_launch_overrides(
+            &metadata.launch_overrides,
+            &mut *tx,
+        )
+        .await?;
+        content_rows::delete_content_set_remote_ref(
+            content_set_id,
+            ContentSetRemoteRefType::SharedContentSet,
+            &mut *tx,
+        )
+        .await?;
+        content_rows::delete_content_set_sync_state(content_set_id, &mut *tx)
+            .await?;
+        if let Some(attachment) = &metadata.shared_instance {
+            content_rows::upsert_content_set_remote_ref(
+                &ContentSetRemoteRef {
+                    content_set_id: content_set_id.to_string(),
+                    ref_type: ContentSetRemoteRefType::SharedContentSet,
+                    ref_id: attachment.id.clone(),
+                },
+                &mut *tx,
+            )
+            .await?;
+            content_rows::upsert_content_set_sync_state(
+                &ContentSetSyncState {
+                    content_set_id: content_set_id.to_string(),
+                    provider: ContentSetSyncProvider::SharedInstance,
+                    applied_update_id: attachment
+                        .applied_version
+                        .map(|value| value.to_string()),
+                    applied_backtrack_version: attachment
+                        .applied_backtrack_version
+                        .clone(),
+                    latest_available_update_id: attachment
+                        .latest_version
+                        .map(|value| value.to_string()),
+                    checked_at: Some(Utc::now()),
+                    status: attachment.status,
+                },
+                &mut *tx,
+            )
+            .await?;
+        }
+        Ok::<_, crate::Error>(())
+    })
+    .await?;
 
     Ok(())
 }

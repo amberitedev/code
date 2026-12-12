@@ -11,9 +11,14 @@ use bytes::Bytes;
 use connect::{
     API, Connection, Endpoint, Identity, PeerId, Stream, ip::is_private,
 };
+use contracts::core::RPC_PROTOCOL;
 use http_body_util::{BodyExt, Full};
 use hyper::{
-    Request, StatusCode, body::Body, client::conn::http1::SendRequest,
+    Request, StatusCode,
+    body::Body,
+    client::conn::http1::SendRequest,
+    header::{AUTHORIZATION, CONNECTION, HOST, UPGRADE},
+    upgrade::Upgraded,
 };
 use hyper_util::rt::TokioIo;
 use tokio::sync::OnceCell;
@@ -170,7 +175,7 @@ impl Tunnel {
     }
 
     /// A new HTTP/1.1 connection to the Core, on a stream of its own. It runs until the sender
-    /// is dropped, and supports upgrades, which the console socket needs.
+    /// is dropped, and supports upgrades, which the console and RPC sockets need.
     pub async fn open<B>(&self) -> Result<SendRequest<B>, Unanswered>
     where
         B: Body + Send + 'static,
@@ -186,6 +191,43 @@ impl Tunnel {
             let _ = connection.with_upgrades().await;
         });
         Ok(sender)
+    }
+
+    /// A socket of the engine's RPCs as the session `token`: an upgrade ([`RPC_PROTOCOL`]) on a
+    /// stream of the connection the API holds, so it needs no introduction of its own. `None` when
+    /// the session ended.
+    pub async fn rpc(
+        &self,
+        token: &str,
+    ) -> Result<Option<TokioIo<Upgraded>>, Unanswered> {
+        let lost = |error: hyper::Error| Unanswered::Lost(error.to_string());
+        let open = async {
+            let mut sender = self.open().await?;
+            let request = Request::get("/rpc")
+                .header(HOST, connect::tls::SERVER_NAME)
+                .header(UPGRADE, RPC_PROTOCOL)
+                .header(CONNECTION, "upgrade")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .body(Full::<Bytes>::default())
+                .map_err(|error| Unanswered::Lost(error.to_string()))?;
+            let mut response =
+                sender.send_request(request).await.map_err(lost)?;
+            match response.status() {
+                StatusCode::SWITCHING_PROTOCOLS => {
+                    let upgraded = hyper::upgrade::on(&mut response)
+                        .await
+                        .map_err(lost)?;
+                    Ok(Some(TokioIo::new(upgraded)))
+                }
+                StatusCode::UNAUTHORIZED => Ok(None),
+                status => {
+                    Err(Unanswered::Lost(format!("the Core answered {status}")))
+                }
+            }
+        };
+        tokio::time::timeout(CALL_TIMEOUT, open)
+            .await
+            .map_err(|_| Unanswered::Lost("no answer in time".into()))?
     }
 
     /// Send one request with a JSON body on its own stream and read the whole answer, giving up

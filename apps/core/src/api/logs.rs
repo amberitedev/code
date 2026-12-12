@@ -17,12 +17,12 @@ use contracts::{
 
 use super::CoreState;
 use crate::{
-    access::{Caller, require_owner},
+    access::{CoreCaller, require_owner},
     servers::console,
 };
 
 pub async fn get(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     request: Req<GetLogs>,
 ) -> Result<Json<CoreLogs>, ApiError> {

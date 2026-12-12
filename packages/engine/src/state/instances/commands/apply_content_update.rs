@@ -15,7 +15,7 @@ use crate::state::{
 use crate::util::fetch::DownloadReason;
 use anyhow::bail;
 use futures::stream::{self, StreamExt};
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -722,7 +722,7 @@ fn installed_project_from_row(
 
 async fn is_shared_instance_member(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<bool> {
     let Some(metadata) =
         instance_rows::get_instance_metadata_by_id(instance_id, pool).await?

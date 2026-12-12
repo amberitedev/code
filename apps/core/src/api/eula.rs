@@ -12,7 +12,7 @@ use contracts::{
 use sqlx::SqlitePool;
 
 use super::{CoreState, internal};
-use crate::access::{Caller, activity, now, require_owner};
+use crate::access::{CoreCaller, activity, now, require_owner};
 
 /// Where the EULA is, to show before accepting it.
 pub const URL: &str = "https://aka.ms/MinecraftEULA";
@@ -40,7 +40,7 @@ pub async fn accept(db: &SqlitePool) -> sqlx::Result<()> {
 }
 
 pub async fn get(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<GetEula>,
 ) -> Result<Json<Eula>, ApiError> {
@@ -55,7 +55,7 @@ pub async fn get(
 }
 
 pub async fn post(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<AcceptEula>,
 ) -> Result<Json<Eula>, ApiError> {

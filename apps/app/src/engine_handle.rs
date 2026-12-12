@@ -114,7 +114,7 @@ impl EngineHandle {
 
 /// A failed directory move keeps its code, so the page can offer to retry or cancel it.
 fn startup_error(error: anyhow::Error) -> ApiError {
-    let error = engine::routes::api_error(error);
+    let error = crate::local_api::api_error(error);
     match error.error {
         ErrorCode::DirectoryMoveNoSpace
         | ErrorCode::DirectoryMovePermissionDenied

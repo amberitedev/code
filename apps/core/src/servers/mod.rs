@@ -1074,7 +1074,11 @@ impl Servers {
 impl Servers {
     /// A Core's servers in `paths`, on loopback, with an engine of their own.
     pub async fn open_for_test(paths: Paths, db: SqlitePool) -> Arc<Self> {
-        let engine = crate::daemon::start_engine(&paths, None).await.unwrap();
+        std::fs::create_dir_all(paths.database().parent().unwrap()).unwrap();
+        let sql = crate::db::open(&paths.database()).await.unwrap();
+        let engine = crate::daemon::start_engine(&paths, None, sql)
+            .await
+            .unwrap();
         Self::open(
             paths,
             db,

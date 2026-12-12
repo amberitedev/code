@@ -4,12 +4,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::local_api::api_error;
 use axum::{Router, extract::State, http::StatusCode};
 use contracts::{
     ApiError, Empty, Json,
     server::{Mount, Req},
 };
-use engine::{data::CachedSharedInstanceSummary, routes::api_error};
+use engine::data::CachedSharedInstanceSummary;
 
 use crate::local_api::{
     AppState,

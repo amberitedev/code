@@ -1,9 +1,12 @@
 use chrono::{DateTime, Utc};
+use rsfx::schema::Schema;
 use serde::{Deserialize, Serialize};
 
 use crate::shared::ContentType;
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(
+    Clone, Debug, Default, Deserialize, Eq, PartialEq, Schema, Serialize,
+)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ResolutionPreferences {
     #[serde(default)]
@@ -57,7 +60,7 @@ impl VersionType {
     pub const ALL: [Self; 3] = [Self::Release, Self::Beta, Self::Alpha];
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Schema, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ResolveContentPlan {
     pub primary: ResolvedContent,
@@ -65,7 +68,7 @@ pub struct ResolveContentPlan {
     pub skipped: Vec<SkippedContent>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Schema, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ResolvedContent {
     pub project_id: String,
@@ -73,7 +76,7 @@ pub struct ResolvedContent {
     pub dependent_on_version_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Schema, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SkippedContent {
     pub project_id: String,
@@ -82,7 +85,7 @@ pub struct SkippedContent {
     pub reason: SkippedReason,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Schema, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SkippedReason {

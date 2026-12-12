@@ -36,6 +36,7 @@ use contracts::{
 use http_body_util::Full;
 use hyper::header::{HOST, HeaderValue};
 use sharing_client::net::CoreAddress;
+use tokio::io::{AsyncRead, AsyncWrite};
 
 use self::{
     sessions::{Key, Sessions},
@@ -149,6 +150,39 @@ impl Cores {
             reached: tunnel.reached(),
             dialer,
         })
+    }
+
+    /// A socket of the engine's RPCs on the Core `core_id`, as this device's session there, so
+    /// the WebView never holds it. A session that ended is forgotten, so the WebView signs in
+    /// again before its next call.
+    pub async fn open_rpc(
+        &self,
+        core_id: &str,
+    ) -> Result<impl AsyncRead + AsyncWrite + Unpin + Send + use<>, String>
+    {
+        let tunnels: Vec<_> = self
+            .tunnels
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .filter(|tunnel| tunnel.key.core_id == core_id)
+            .cloned()
+            .collect();
+        for tunnel in tunnels {
+            let Some(token) = self.sessions.token(&tunnel.key).await else {
+                continue;
+            };
+            return match tunnel.rpc(&token).await {
+                Ok(Some(socket)) => Ok(socket),
+                Ok(None) => {
+                    self.sessions.forget(&tunnel.key).await;
+                    Err("This device's session on that Core ended. Sign in to it again.".into())
+                }
+                Err(Unanswered::Offline) => Err(offline().description),
+                Err(Unanswered::Lost(problem)) => Err(problem),
+            };
+        }
+        Err("This device is not signed in to that Core.".into())
     }
 
     /// This device as the backend introduces it to a Core on another network.

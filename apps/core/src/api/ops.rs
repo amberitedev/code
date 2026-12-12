@@ -13,7 +13,7 @@ use contracts::{
 use std::sync::Arc;
 
 use super::{CoreState, internal};
-use crate::access::{Caller, require_owner};
+use crate::access::{CoreCaller, require_owner};
 
 #[derive(Default)]
 pub struct Ops(Mutex<HashSet<String>>);
@@ -63,7 +63,7 @@ where
 }
 
 pub async fn list(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<ListOps>,
 ) -> Result<Json<Vec<String>>, ApiError> {

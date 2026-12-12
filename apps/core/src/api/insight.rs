@@ -14,7 +14,7 @@ use contracts::{
 
 use super::{CoreState, internal};
 use crate::{
-    access::{Caller, require_owner},
+    access::{CoreCaller, require_owner},
     network::{
         diagnosis::{Case, Mark},
         forward::{self, Report},
@@ -80,7 +80,7 @@ async fn insight(
 }
 
 pub async fn get(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     request: Req<GetInsight>,
 ) -> Result<Json<ServerInsight>, ApiError> {
@@ -91,7 +91,7 @@ pub async fn get(
 
 /// A long op; `GetInsight` has what it found.
 pub async fn check(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, body, .. }: Req<CheckReachability>,
 ) -> Result<axum::http::StatusCode, ApiError> {
@@ -109,7 +109,7 @@ pub async fn check(
 }
 
 pub async fn machine(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     _: Req<GetMachine>,
 ) -> Result<Json<Machine>, ApiError> {

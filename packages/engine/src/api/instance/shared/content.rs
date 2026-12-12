@@ -40,7 +40,7 @@ pub(super) async fn remote_config_update(
 pub(super) async fn applied_files(
     instance_id: &str,
     version: i32,
-    pool: &sqlx::SqlitePool,
+    pool: &rsfx::sql_sqlite::SqliteClient,
 ) -> crate::Result<Option<Vec<ExternalFile>>> {
     let files: Option<String> = sqlx::query_scalar(
         "SELECT files FROM shared_instance_applied_files WHERE instance_id = ? AND version = ?",
@@ -60,7 +60,7 @@ pub(crate) async fn set_applied_files(
     instance_id: &str,
     version: i32,
     files: &[ExternalFile],
-    pool: &sqlx::SqlitePool,
+    pool: &rsfx::sql_sqlite::SqliteClient,
 ) -> crate::Result<()> {
     sqlx::query(
         "INSERT INTO shared_instance_applied_files (instance_id, version, files) VALUES (?, ?, ?)          ON CONFLICT (instance_id) DO UPDATE SET version = excluded.version, files = excluded.files",

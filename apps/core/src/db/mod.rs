@@ -1,21 +1,37 @@
-//! The SQLite database in `db/core.db`. Code queries it directly with `sqlx`; there is no
-//! repository layer. Tests use [`memory`].
+//! The SQLite database in `db/core.db`, which also holds the engine's tables. Code queries it
+//! directly with `sqlx`; there is no repository layer. Tests use [`memory`].
 
 use std::{path::Path, time::Duration};
 
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool};
+use rsfx::sql_sqlite::SqliteClient;
+use sqlx::{
+    Sqlite, Transaction,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool},
+};
 
-/// Open the database at `path`, creating it when missing, and apply migrations.
-pub async fn open(path: &Path) -> sqlx::Result<SqlitePool> {
+/// Open the database at `path`, creating it when missing, and apply Core's migrations and the
+/// engine's. Core's own code queries its pool.
+pub async fn open(path: &Path) -> color_eyre::Result<SqliteClient> {
     let options = SqliteConnectOptions::new()
         .filename(path)
         .create_if_missing(true)
         .foreign_keys(true)
         .journal_mode(SqliteJournalMode::Wal)
-        .busy_timeout(Duration::from_secs(5));
+        // The engine shares this file and its write lock, and its long installs hold it.
+        .busy_timeout(Duration::from_secs(30));
     let pool = SqlitePool::connect_with(options).await?;
     migrate(&pool).await?;
-    Ok(pool)
+    let sql = rsfx::sql_sqlite::sqlite_client::from_pool(pool);
+    engine::state::db::migrate(&sql).await?;
+    Ok(sql)
+}
+
+/// A transaction holding the write lock from its start. A deferred one that reads before it writes
+/// fails at once, without waiting, when the engine writes in between.
+pub async fn write(
+    pool: &SqlitePool,
+) -> sqlx::Result<Transaction<'static, Sqlite>> {
+    pool.begin_with("BEGIN IMMEDIATE").await
 }
 
 /// A fresh migrated database in memory, for tests. One connection, because every in-memory

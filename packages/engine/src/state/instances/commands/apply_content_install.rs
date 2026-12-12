@@ -17,7 +17,7 @@ use modrinth_content_management::{
     ResolutionPreferences, ResolveContentPlan, ResolveContentRequest,
     ResolvedContent,
 };
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
 use std::path::{Path, PathBuf};
 
 use super::content_mutation::{
@@ -360,7 +360,7 @@ async fn add_resolved_content(
 pub(crate) async fn resolve_content_scope(
     instance_id: &str,
     content_set_id: Option<&str>,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<ContentScope> {
     let instance = instance_rows::get_instance_by_id(instance_id, pool)
         .await?
@@ -805,7 +805,7 @@ pub(super) async fn upsert_entry_for_file(
     project_id: Option<&str>,
     version_id: Option<&str>,
     source_kind: ContentSourceKind,
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut rsfx::sql::Transaction<sqlx::Sqlite>,
 ) -> crate::Result<()> {
     content_rows::upsert_content_entry_from_parts(
         content_rows::UpsertContentEntry {

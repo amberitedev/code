@@ -4,6 +4,7 @@
 	"local": true,
 	"windows": ["main"],
 	"permissions": [
+		"rsfx:default",
 		"dialog:allow-confirm",
 		"deep-link:default",
 		"window-state:default",

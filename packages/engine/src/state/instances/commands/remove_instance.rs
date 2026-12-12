@@ -86,7 +86,7 @@ mod tests {
         let gate = Arc::new(Gate::default());
         let engine = Engine::new(EngineConfig {
             hooks: Some(gate.clone()),
-            ..config(dir.path().to_path_buf())
+            ..config(dir.path().to_path_buf()).await
         })
         .await
         .unwrap();

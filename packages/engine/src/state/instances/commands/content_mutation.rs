@@ -525,106 +525,119 @@ impl<'a> InstanceContent<'a> {
             &self.state.pool,
         )
         .await?;
-        let mut tx = self.state.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let content_scope = self.content_scope()?;
-        let result = match &prepared.change {
-            PreparedChange::Install {
-                relative_path,
-                rename_from,
-                enabled,
-                stored_file,
-                project_type,
-                source_kind,
-                origin,
-                ..
-            } => {
-                let file_name = canonical_file_name(relative_path)?;
-                if let Some(rename_from) = rename_from {
-                    content_rows::rename_instance_file(
-                        &self.instance.id,
+        let result = self
+            .state
+            .pool
+            .with_transaction(async |tx| {
+                let content_scope = self.content_scope()?;
+                let result = match &prepared.change {
+                    PreparedChange::Install {
+                        relative_path,
                         rename_from,
-                        relative_path,
-                        file_name,
-                        *enabled,
-                        &mut tx,
-                    )
-                    .await?;
-                }
-                let file = content_rows::upsert_instance_file_from_parts(
-                    content_rows::UpsertInstanceFile {
-                        instance_id: &self.instance.id,
-                        relative_path,
-                        file_name,
-                        enabled: *enabled,
-                        sha1: legacy_sha1
-                            .as_deref()
-                            .expect("install requires a legacy file hash"),
-                        size: stored_file.metadata.size as u64,
-                        missing: false,
-                    },
-                    &mut tx,
-                )
-                .await?;
-                upsert_entry_for_file(
-                    &content_scope,
-                    &file,
-                    *project_type,
-                    origin.as_ref().map(|origin| origin.0.as_str()),
-                    origin.as_ref().map(|origin| origin.1.as_str()),
-                    *source_kind,
-                    &mut tx,
-                )
-                .await?;
-                prepared.file_change.commit(&mut tx, Some(&file.id)).await?;
-                ContentChangeResult::File(file)
-            }
-            PreparedChange::Toggle { file, enabled } => {
-                let mut updated = file.clone();
-                updated.enabled = *enabled;
-                updated.modified_at = Utc::now();
-                let updated =
-                    content_rows::upsert_instance_file(&updated, &mut tx)
+                        enabled,
+                        stored_file,
+                        project_type,
+                        source_kind,
+                        origin,
+                        ..
+                    } => {
+                        let file_name = canonical_file_name(relative_path)?;
+                        if let Some(rename_from) = rename_from {
+                            content_rows::rename_instance_file(
+                                &self.instance.id,
+                                rename_from,
+                                relative_path,
+                                file_name,
+                                *enabled,
+                                &mut *tx,
+                            )
+                            .await?;
+                        }
+                        let file =
+                            content_rows::upsert_instance_file_from_parts(
+                                content_rows::UpsertInstanceFile {
+                                    instance_id: &self.instance.id,
+                                    relative_path,
+                                    file_name,
+                                    enabled: *enabled,
+                                    sha1: legacy_sha1.as_deref().expect(
+                                        "install requires a legacy file hash",
+                                    ),
+                                    size: stored_file.metadata.size as u64,
+                                    missing: false,
+                                },
+                                &mut *tx,
+                            )
+                            .await?;
+                        upsert_entry_for_file(
+                            &content_scope,
+                            &file,
+                            *project_type,
+                            origin.as_ref().map(|origin| origin.0.as_str()),
+                            origin.as_ref().map(|origin| origin.1.as_str()),
+                            *source_kind,
+                            &mut *tx,
+                        )
                         .await?;
-                content_rows::set_content_entry_enabled_for_file(
-                    &content_scope.content_set_id,
-                    &updated.id,
-                    *enabled,
-                    &mut tx,
-                )
-                .await?;
-                prepared
-                    .file_change
-                    .commit(&mut tx, Some(&updated.id))
-                    .await?;
-                ContentChangeResult::File(updated)
-            }
-            PreparedChange::Remove {
-                relative_path,
-                file,
-            } => {
-                if let Some(file) = file {
-                    content_rows::remove_content_entries_for_file(
-                        &content_scope.content_set_id,
-                        &file.id,
-                        &mut tx,
-                    )
-                    .await?;
-                    content_rows::remove_instance_file_by_relative_path(
+                        prepared
+                            .file_change
+                            .commit(&mut *tx, Some(&file.id))
+                            .await?;
+                        ContentChangeResult::File(file)
+                    }
+                    PreparedChange::Toggle { file, enabled } => {
+                        let mut updated = file.clone();
+                        updated.enabled = *enabled;
+                        updated.modified_at = Utc::now();
+                        let updated = content_rows::upsert_instance_file(
+                            &updated, &mut *tx,
+                        )
+                        .await?;
+                        content_rows::set_content_entry_enabled_for_file(
+                            &content_scope.content_set_id,
+                            &updated.id,
+                            *enabled,
+                            &mut *tx,
+                        )
+                        .await?;
+                        prepared
+                            .file_change
+                            .commit(&mut *tx, Some(&updated.id))
+                            .await?;
+                        ContentChangeResult::File(updated)
+                    }
+                    PreparedChange::Remove {
+                        relative_path,
+                        file,
+                    } => {
+                        if let Some(file) = file {
+                            content_rows::remove_content_entries_for_file(
+                                &content_scope.content_set_id,
+                                &file.id,
+                                &mut *tx,
+                            )
+                            .await?;
+                            content_rows::remove_instance_file_by_relative_path(
                         &self.instance.id,
                         relative_path,
-                        &mut tx,
+                        &mut *tx,
+                    )
+                    .await?;
+                        }
+                        prepared.file_change.commit(&mut *tx, None).await?;
+                        ContentChangeResult::Removed
+                    }
+                };
+                if let Some(sync_state) = stale_state {
+                    content_rows::upsert_content_set_sync_state(
+                        &sync_state,
+                        &mut *tx,
                     )
                     .await?;
                 }
-                prepared.file_change.commit(&mut tx, None).await?;
-                ContentChangeResult::Removed
-            }
-        };
-        if let Some(sync_state) = stale_state {
-            content_rows::upsert_content_set_sync_state(&sync_state, &mut tx)
-                .await?;
-        }
-        tx.commit().await?;
+                Ok::<_, crate::Error>(result)
+            })
+            .await?;
         Ok(result)
     }
 

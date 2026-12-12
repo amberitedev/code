@@ -15,11 +15,14 @@ impl ContentStore {
         stored_files: &[String],
     ) -> crate::Result<()> {
         let _lease = self.lease().await;
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        for stored_file in stored_files {
-            catalog::retain(&mut tx, kind, owner, stored_file).await?;
-        }
-        tx.commit().await?;
+        self.pool
+            .with_transaction(async |tx| {
+                for stored_file in stored_files {
+                    catalog::retain(&mut *tx, kind, owner, stored_file).await?;
+                }
+                Ok::<_, crate::Error>(())
+            })
+            .await?;
         Ok(())
     }
 
@@ -30,19 +33,25 @@ impl ContentStore {
         stored_files: &[String],
     ) -> crate::Result<()> {
         let _lease = self.lease().await;
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        catalog::release(&mut tx, kind, owner).await?;
-        for stored_file in stored_files {
-            catalog::retain(&mut tx, kind, owner, stored_file).await?;
-        }
-        tx.commit().await?;
+        self.pool
+            .with_transaction(async |tx| {
+                catalog::release(&mut *tx, kind, owner).await?;
+                for stored_file in stored_files {
+                    catalog::retain(&mut *tx, kind, owner, stored_file).await?;
+                }
+                Ok::<_, crate::Error>(())
+            })
+            .await?;
         Ok(())
     }
 
     pub async fn release(&self, kind: &str, owner: &str) -> crate::Result<()> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        catalog::release(&mut tx, kind, owner).await?;
-        tx.commit().await?;
+        self.pool
+            .with_transaction(async |tx| {
+                catalog::release(&mut *tx, kind, owner).await?;
+                Ok::<_, crate::Error>(())
+            })
+            .await?;
         Ok(())
     }
     pub async fn usage(&self, state: &Engine) -> crate::Result<StoreUsage> {

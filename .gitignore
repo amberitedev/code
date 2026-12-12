@@ -62,6 +62,8 @@ apps/frontend/src/generated
 .turbo
 target
 generated
+# Written by Rust crates' tests, which compare it to the committed copy.
+!packages/contracts/src/generated/
 .env
 .env.local
 !apps/core/.env.local

@@ -15,18 +15,20 @@ use contracts::{
 };
 use engine::{
     install::{InstallJobStatus, SharedInstanceInstallData},
-    routes::api_error,
     state::{SharedInstanceAttachment, SharedInstanceRole},
 };
 
-use super::{CoreState, engine_mount, internal};
+use super::{
+    CoreState, api_error, internal,
+    servers::{finish_job, forget_players},
+};
 use crate::{
-    access::{Caller, activity},
+    access::{CoreCaller, activity},
     servers::{Hold, Lifecycle, Phase, ServerError},
 };
 
 pub async fn follow(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, body, .. }: Req<FollowInstance>,
 ) -> Result<Empty, ApiError> {
@@ -190,7 +192,7 @@ async fn apply(
             engine::instance::unlink_shared_instance(&state.engine, &id)
                 .await
                 .map_err(api_error)?;
-            engine_mount::forget_players(state, &id, followed.id).await?;
+            forget_players(state, &id, followed.id).await?;
         }
         _ => {}
     }
@@ -215,7 +217,7 @@ async fn apply(
             }
             Some(error) => failed(&state, &id, &error).await,
         }
-        engine_mount::finish_job(Arc::clone(&state), hold).await;
+        finish_job(Arc::clone(&state), hold).await;
         if start_after && let Err(error) = state.servers.start(&id).await {
             tracing::warn!(server = %id, %error, "could not start the server after its update");
         }
@@ -258,16 +260,6 @@ fn changed(state: &CoreState, id: &str) {
     let _ = state.events.send(CoreEvent::ServerChanged {
         server: id.to_owned(),
     });
-}
-
-/// Stop following: a server unlinked from its instance's share.
-pub(super) async fn forget(state: &CoreState, id: &str) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM follows WHERE server_id = ?")
-        .bind(id)
-        .execute(&state.db)
-        .await?;
-    changed(state, id);
-    Ok(())
 }
 
 /// The App instance server `id` follows, with `attachment`, its instance's share: shown while it

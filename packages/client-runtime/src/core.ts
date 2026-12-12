@@ -15,8 +15,8 @@ export class CoreSocket extends Context.Service<
 /**
  * The RPC protocol to the Core `coreId`, over the host's `CoreSocket`.
  *
- * The Core's and the engine's contracts have no RPC groups yet. When they land, a `Cores` service
- * here keeps one `RpcClient.make(CoreRpcs)` per connected Core, each over this layer.
+ * It carries the engine's `EngineRpcs`; the Core's own contract has no RPC group yet. A `Cores`
+ * service here will keep one client per connected Core, each over this layer.
  */
 export const coreProtocol = (coreId: string) =>
 	RpcClient.layerProtocolSocket({ retryTransientErrors: true }).pipe(

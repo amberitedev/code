@@ -3,6 +3,7 @@ pub(crate) mod move_app_directory;
 use crate::ErrorKind;
 use crate::event::EventSink;
 use anyhow::Context;
+use rsfx::sql_sqlite::SqliteClient;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
@@ -15,7 +16,7 @@ pub const STORE_FOLDER_NAME: &str = "store";
 
 #[derive(Clone, Debug)]
 pub struct DirectoryInfo {
-    pub config_dir: PathBuf, // Base config directory- engine.db, instances, minecraft downloads, etc. Changeable as a setting.
+    pub config_dir: PathBuf, // Base config directory: instances, minecraft downloads, etc. Changeable as a setting.
     instances_dir: PathBuf,
     logs_dir: Option<PathBuf>,
     metadata_dir: Option<PathBuf>,
@@ -199,14 +200,15 @@ impl DirectoryInfo {
         self.config_dir.join(CACHES_FOLDER_NAME)
     }
 
-    /// Finishes a pending move of the data directory from `previous` to `destination`, engine.db
-    /// with it. `commit` records `destination` as the data directory; until then the move can be
+    /// Finishes a pending move of the data directory from `previous` to `destination`.
+    /// `commit` records `destination` as the data directory; until then the move can be
     /// cancelled.
-    #[tracing::instrument(skip(events, commit))]
+    #[tracing::instrument(skip(sql, events, commit))]
     pub(crate) async fn move_launcher_directory(
         previous: Option<&Path>,
         destination: &Path,
         settings_dir: &Path,
+        sql: &SqliteClient,
         events: &EventSink,
         commit: impl AsyncFnOnce(&Path) -> crate::Result<()>,
     ) -> crate::Result<()> {
@@ -214,6 +216,7 @@ impl DirectoryInfo {
             previous,
             destination,
             settings_dir,
+            sql,
             events,
             commit,
         )
@@ -225,6 +228,7 @@ impl DirectoryInfo {
         previous: Option<&Path>,
         destination: &Path,
         initial: &Path,
+        pool: &SqliteClient,
         events: &EventSink,
         commit: impl AsyncFnOnce(&Path) -> crate::Result<()>,
     ) -> crate::Result<()> {
@@ -237,13 +241,8 @@ impl DirectoryInfo {
         let moving = previous_root
             .as_ref()
             .is_some_and(|root| root != &destination_root);
-        let pool = super::db::open(match previous {
-            Some(previous) if moving => previous,
-            _ => destination,
-        })
-        .await?;
         let pending_move =
-            super::content_store::setting(&pool, "store_directory_move")
+            super::content_store::setting(pool, "store_directory_move")
                 .await?
                 .filter(|checkpoint| !checkpoint.is_empty())
                 .map(|checkpoint| {
@@ -276,28 +275,24 @@ impl DirectoryInfo {
             move_app_directory::move_app_directory(
                 previous,
                 destination,
-                &pool,
+                pool,
                 events,
             )
             .await?;
-            super::db::copy(&pool, destination).await?;
         } else {
-            move_app_directory::resume_completed_move(destination, &pool)
+            move_app_directory::resume_completed_move(destination, pool)
                 .await?;
         }
-        pool.close().await;
         commit(destination).await?;
         if let Some(previous) = previous
             && moving
         {
-            let pool = super::db::open(destination).await?;
             move_app_directory::finish_app_directory_move(
                 previous,
                 destination,
-                &pool,
+                pool,
             )
             .await?;
-            pool.close().await;
         }
         drop(move_locks);
         Ok(())

@@ -1,12 +1,13 @@
 //! Icon editor configurations shared by instances, servers, and shared instances.
 
+use rsfx::schema::Schema;
 use serde::{Deserialize, Serialize};
 
 /// The maximum length of an icon symbol ID.
 pub const MAX_ICON_SYMBOL_LENGTH: usize = 64;
 
 /// The background drawn behind an icon's symbol.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Schema, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[cfg_attr(
@@ -28,7 +29,7 @@ pub enum IconBackground {
 /// An icon created with the icon editor: a symbol drawn over a background.
 ///
 /// Symbol IDs are defined by the frontend's symbol catalog, so only their format is validated.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Schema, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "SharedIconConfig"))]
 pub struct IconConfig {

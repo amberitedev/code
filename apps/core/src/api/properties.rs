@@ -14,12 +14,12 @@ use contracts::{
 
 use super::{CoreState, internal};
 use crate::{
-    access::{Caller, activity},
+    access::{CoreCaller, activity},
     servers::properties,
 };
 
 pub async fn get(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, .. }: Req<GetProperties>,
 ) -> Result<Json<PropertiesFields>, ApiError> {
@@ -30,7 +30,7 @@ pub async fn get(
 
 /// Takes effect at the next start.
 pub async fn change(
-    caller: Caller,
+    CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
     Req { params, body, .. }: Req<ChangeProperties>,
 ) -> Result<Json<PropertiesFields>, ApiError> {

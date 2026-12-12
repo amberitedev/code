@@ -5,9 +5,9 @@
 // past seven weeks. Its data folder is `.data/cores/1`; run the commands with `CORE_DATA_DIR`.
 
 import { core, type PowerAction, type ServerPower } from '@amberite/contracts/core'
-import { instanceContent } from '@amberite/contracts/engine'
 import {
 	call,
+	engine,
 	FixtureError,
 	patch,
 	type Server,
@@ -91,7 +91,7 @@ await call(machine, core.SetMemory, { id: minigames.id }, { memory_mb: 1536 })
 await call(machine, core.SetMemory, { id: skyblock.id }, { memory_mb: 1024 })
 // A share cannot carry an uploaded pack, so it is unlinked first, as the App offers. The config
 // goes out in a second version, whose home copy this Core keeps.
-await call(machine, instanceContent.UnlinkModpack, { id: smp.id })
+await engine(machine, (rpc) => rpc.UnlinkModpack({ instanceId: smp.id }))
 await call(
 	machine,
 	core.ShareServer,

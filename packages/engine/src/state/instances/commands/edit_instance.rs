@@ -176,36 +176,44 @@ pub(crate) async fn edit_instance(
         None => None,
     };
 
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    instance_rows::update_instance(&instance, &mut tx).await?;
+    pool.with_transaction(async |tx| {
+        instance_rows::update_instance(&instance, &mut *tx).await?;
 
-    if let Some(content_set) = content_set.as_mut() {
-        content_rows::update_content_set(content_set, &mut tx).await?;
-    }
+        if let Some(content_set) = content_set.as_mut() {
+            content_rows::update_content_set(content_set, &mut *tx).await?;
+        }
 
-    if let Some(link) = &patch.link {
-        instance_rows::upsert_instance_link(&instance.id, link, &mut tx)
+        if let Some(link) = &patch.link {
+            instance_rows::upsert_instance_link(&instance.id, link, &mut *tx)
+                .await?;
+        }
+
+        if let Some(overrides) = launch_overrides.as_mut() {
+            instance_rows::upsert_instance_launch_overrides(
+                overrides, &mut *tx,
+            )
             .await?;
-    }
+        }
 
-    if let Some(overrides) = launch_overrides.as_mut() {
-        instance_rows::upsert_instance_launch_overrides(overrides, &mut tx)
+        if let Some(icon_config) = &patch.icon_config {
+            instance_rows::update_instance_icon_config(
+                &instance.id,
+                icon_config.as_ref(),
+                &mut *tx,
+            )
             .await?;
-    }
-
-    if let Some(icon_config) = &patch.icon_config {
-        instance_rows::update_instance_icon_config(
-            &instance.id,
-            icon_config.as_ref(),
-            &mut tx,
-        )
-        .await?;
-    } else if patch.icon_path.is_some() {
-        instance_rows::update_instance_icon_config(&instance.id, None, &mut tx)
+        } else if patch.icon_path.is_some() {
+            instance_rows::update_instance_icon_config(
+                &instance.id,
+                None,
+                &mut *tx,
+            )
             .await?;
-    }
+        }
 
-    tx.commit().await?;
+        Ok::<_, crate::Error>(())
+    })
+    .await?;
 
     if should_mark_shared_instance_stale {
         super::mark_shared_instance_stale(instance_id, pool).await?;

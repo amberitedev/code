@@ -2,14 +2,13 @@
 
 use crate::state::Desktop;
 
+use crate::local_api::api_error;
 use axum::{Router, extract::State};
 use contracts::{
     ApiError, Json,
     server::{Mount, Req},
 };
-use engine::{
-    data::InstanceLink, install::InstallJobSnapshot, routes::api_error,
-};
+use engine::{data::InstanceLink, install::InstallJobSnapshot};
 
 use crate::local_api::{
     AppState,

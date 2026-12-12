@@ -1,5 +1,6 @@
 use indexmap::IndexMap;
 use jiff::Timestamp;
+use rsfx::schema::Schema;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -11,7 +12,7 @@ use crate::{
     profile::{Processor, SidedDataEntry},
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Schema, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(rename = "LoaderManifest"))]
@@ -21,7 +22,7 @@ pub struct Manifest {
     pub version_groups: Vec<VersionGroup>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Schema, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(rename = "LoaderGameVersion"))]
@@ -29,20 +30,22 @@ pub struct GameVersion {
     pub id: String,
     pub stable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(optional_key)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub version_group: Option<String>,
     pub loaders: Vec<LoaderVersion>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Schema, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LoaderVersion {
     pub id: String,
+    #[schema(as = String)]
     pub url: Url,
     pub stable: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Schema, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(rename = "LoaderVersionGroup"))]
 pub struct VersionGroup {

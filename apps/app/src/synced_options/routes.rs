@@ -4,12 +4,13 @@
 use crate::state::Desktop;
 use std::collections::HashMap;
 
+use crate::local_api::api_error;
 use axum::{Router, extract::State};
 use contracts::{
     ApiError, Empty, Json,
     server::{Mount, Req},
 };
-use engine::{data::InstanceSyncedOptions, routes::api_error};
+use engine::data::InstanceSyncedOptions;
 
 use super::{
     GameOptionsSourceCandidate, GameSettingLocaleLabels,
