@@ -274,12 +274,15 @@ export const InstallRpcs = RpcGroup.make(
 		success: Schema.Array(InstallJobSnapshot),
 		error: EngineError,
 	}).annotate(Remote, true),
-	/** The caller's unfinished jobs, then each job as it changes. */
+	/**
+	 * The caller's unfinished jobs, then each job as it changes. Not `Remote`: a stream checks its
+	 * session once, while a Core's `/events` closes when the session ends.
+	 */
 	Rpc.make('WatchInstallJobs', {
 		success: InstallJobSnapshot,
 		error: EngineError,
 		stream: true,
-	}).annotate(Remote, true),
+	}),
 	Rpc.make('GetInstallJob', job(Job)),
 	Rpc.make('RetryInstallJob', job(Job)),
 	Rpc.make('PauseInstallJob', job(Job)),
