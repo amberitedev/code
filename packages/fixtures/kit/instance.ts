@@ -58,14 +58,9 @@ export interface Instance {
 }
 
 /**
- * An instance in `owner`'s App, made by the App: installed, with its mods, and shared when
- * `sharedWith` names anyone. Each member's App accepts the invite and installs its own copy.
- * Returns once all of that has finished.
- *
- * - `mods`: names from the pinned list in `mods.ts`, or Modrinth version ids.
- * - `files`: loose files by their path in the instance, such as `config/example.toml`. Sharing
- *   them needs a paired Core in the stack, because a share's files are kept on one.
- * - `sharedWith`: Apps of the owner's friends.
+ * An instance in `owner`'s App, installed with `mods` (names from `mods.ts`, or Modrinth version
+ * ids) and loose `files`, and shared with `sharedWith` (Apps of the owner's friends), which accept
+ * the invite. Sharing files needs a paired Core. Returns once all of it has finished.
  */
 export async function instance(
 	owner: App,

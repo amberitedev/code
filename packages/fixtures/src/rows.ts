@@ -2,7 +2,7 @@
 
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import * as NodeSqlite from 'node:sqlite'
 import type { SqlAnswer } from '@amberite/contracts/backend'
 
 import { devRpc } from './backend.ts'
@@ -35,14 +35,8 @@ export async function sql(
 
 /**
  * Changes columns of rows a program already wrote: `where` picks them, `values` is what they
- * become. A column the table lacks fails by name, and so does a `where` that matches nothing.
- *
- * Patch the program that owns the data. Much of what the backend knows about a Core is a copy the
- * Core sends again whenever it starts.
- *
- * A Core or an App is restarted before it is next called, because it may hold what it read
- * earlier in memory. State that lives only in memory, such as a Core's download links, cannot be
- * patched at all.
+ * become. A missing column or a `where` that matches nothing fails by name. Patch the program that
+ * owns the data: a Core or an App restarts first, and state kept only in memory cannot be patched.
  */
 export async function patch(store: Store, table: string, where: Row, values: Row): Promise<void> {
 	const set = Object.keys(values)
@@ -93,7 +87,7 @@ function label(store: App | Core): string {
 }
 
 /** Runs `work` in the first of the program's databases that knows the tables it names. */
-function local<T>(store: App | Core, work: (db: DatabaseSync) => T): T {
+function local<T>(store: App | Core, work: (db: NodeSqlite.DatabaseSync) => T): T {
 	const files =
 		store.kind === 'app'
 			? ['app.db', 'engine.db']
@@ -102,7 +96,7 @@ function local<T>(store: App | Core, work: (db: DatabaseSync) => T): T {
 	for (const file of files) {
 		const path = NodePath.join(store.dir, file)
 		if (!NodeFS.existsSync(path)) continue
-		const db = new DatabaseSync(path)
+		const db = new NodeSqlite.DatabaseSync(path)
 		try {
 			// The program has the file open too.
 			db.exec('PRAGMA busy_timeout = 5000')

@@ -13,10 +13,6 @@ export type Engine = RpcClient.FromGroup<typeof EngineRpcs, RpcClientError.RpcCl
 /**
  * Runs `use` with a client of `who`'s engine: an App's as its user, a Core's as its owner. A
  * failure throws with the engine's own message.
- *
- * ```ts
- * const instances = await engine(app, (rpc) => rpc.ListInstances())
- * ```
  */
 export async function engine<A, E>(
 	who: App | Core,

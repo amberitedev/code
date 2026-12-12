@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 
 // Prepares a checkout for work: the rsfx submodule, dependencies and the engine's environment
-// file. Its data comes later, from the fixture its first dev start applies. T3 Code runs this when
-// it creates a worktree (see t3.json); it is safe to run again by hand.
-// Progress is recorded in .data/setup.json so an agent that starts before this finishes can tell
-// "still running" from "never ran". While running it names this process's pid: a pid that no longer
+// file. T3 Code runs this when it creates a worktree (see t3.json); it is safe to run again.
+// Progress goes to .data/setup.json, naming this process's pid while it runs: a pid that no longer
 // exists means setup was killed, so run it again.
 
 import * as NodeChildProcess from 'node:child_process'

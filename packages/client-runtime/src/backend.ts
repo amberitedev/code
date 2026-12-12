@@ -8,18 +8,11 @@ import { Session } from './session.ts'
 /** The calls the App makes to our backend: the public ones and a signed-in account's. */
 export const BackendRpcs = PublicRpcs.merge(AccountRpcs)
 
-/**
- * Our account backend: accounts, friends, shares and the Core list, as an RPC client.
- *
- * ```ts
- * const backend = yield* Backend
- * const users = yield* backend.SearchUsers({ query: 'ilai' })
- * ```
- */
+/** Our account backend: accounts, friends, shares and the Core list, as an RPC client. */
 export class Backend extends Context.Service<
 	Backend,
 	RpcClient.FromGroup<typeof BackendRpcs, RpcClientError.RpcClientError>
->()('client-runtime/Backend') {
+>()('@amberite/client-runtime/backend') {
 	/**
 	 * The backend at `url`, over HTTP: one call per request, as the backend wants. Each call
 	 * carries the `Session`'s token. Needs an `HttpClient`, which the desktop gets from Rust.

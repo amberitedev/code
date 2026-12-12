@@ -10,7 +10,7 @@ import { Socket } from 'effect/socket'
 export class CoreSocket extends Context.Service<
 	CoreSocket,
 	(coreId: string) => Effect.Effect<Socket.Socket>
->()('client-runtime/CoreSocket') {}
+>()('@amberite/client-runtime/core/CoreSocket') {}
 
 /**
  * The RPC protocol to the Core `coreId`, over the host's `CoreSocket`.

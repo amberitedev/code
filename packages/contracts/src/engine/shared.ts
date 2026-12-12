@@ -1,8 +1,6 @@
 /** What every part of the engine's contract shares: its errors, numbers and common shapes. */
 import { Context, Effect, Schema } from 'effect'
 
-// ---------------------------------------------------------------------------------------- errors
-
 /** The caller sent something the engine refuses, such as a path outside the instance. */
 export class InvalidInput extends Schema.TaggedError<InvalidInput>()('InvalidInput', {
 	message: Schema.String,
@@ -102,8 +100,6 @@ export const EngineError = Schema.Union([
 ])
 export type EngineError = typeof EngineError.Type
 
-// ---------------------------------------------------------------------------------------- access
-
 /**
  * Marks an RPC a Core answers over the network: one on a server's content, files and logs. The
  * rest reach the machine itself, such as launch hooks, Java or the store, and a Core answers them
@@ -130,8 +126,6 @@ declare module 'effect/Schema' {
 export const hostPath = (reach: 'local' | 'omittedRemotely' = 'local') =>
 	Schema.String.annotate({ hostPath: reach })
 
-// --------------------------------------------------------------------------------------- numbers
-
 /**
  * Numbers, each with exactly the range of the Rust integer `import!` maps it to. Kept in an
  * object, not exported one by one: an exported schema becomes a Rust type of its own.
@@ -149,8 +143,6 @@ export const Num = {
 /** A key the caller may leave out, which reads as null. */
 export const Nullable = <S extends Schema.Top>(schema: S) =>
 	Schema.NullOr(schema).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null)))
-
-// ---------------------------------------------------------------------------------------- shapes
 
 export const ModLoader = Schema.Literals([
 	'vanilla',

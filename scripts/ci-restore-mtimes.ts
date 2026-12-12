@@ -1,14 +1,9 @@
 #!/usr/bin/env node
 
-// Cargo rebuilds a crate when a source file, or a folder a build script watches, is newer than its
-// last build, and a fresh checkout makes every one new. CI keeps its target folder between runs, so
-// this gives each tracked file whose content matches the manifest, and each folder whose entries do,
-// the mtime it had then, and makes the rest new.
-//
-//   node scripts/ci-restore-mtimes.ts <manifest>
-//
-// The manifest is rewritten before anything compiles, so no kept artifact is older than the manifest
-// that describes its sources.
+// Cargo rebuilds a crate when a source file or watched folder is newer than its last build, and a
+// fresh checkout makes every one new. This gives each tracked file and folder that matches the
+// manifest the mtime it had then, and makes the rest new: `node scripts/ci-restore-mtimes.ts <manifest>`.
+// The manifest is rewritten before anything compiles.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeCrypto from 'node:crypto'

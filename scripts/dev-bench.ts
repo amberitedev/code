@@ -1,23 +1,9 @@
 #!/usr/bin/env node
 
-// How fast the dev loop is for an agent in a new worktree, as one score. Each scenario is timed
-// the way an agent waits on it: worktree setup, `dev` until the App is usable, and for a change
-// that would ship, `check:changed`. A scenario scores 100 when it takes its target time, 200 at
-// half of it. The overall score is their harmonic mean, so one slow scenario holds it down: a
-// 20 minute cold start cannot be bought back with a 1 second warm one.
-//
-//   node scripts/dev-bench.ts                  the quick scenarios, about 12 minutes
-//   node scripts/dev-bench.ts --full           every scenario, about 40 minutes
-//   node scripts/dev-bench.ts app rebuild      only these
-//
-// Scenarios not run keep their last result in the score, marked with the snapshot they ran on.
-//
-// It benchmarks this checkout's current files, uncommitted ones included, in a sandbox: a clone
-// of the primary checkout at `<primary>-bench` (or BENCH_ROOT) with its own build folders,
-// timings log and data. It never touches the primary's builds or data. Scenarios start from empty
-// development data, which every service creates on its own: a copied dataset ties the result to
-// whatever schema the primary's data happens to have. Results go to `<root>/results.jsonl`;
-// command output to `<root>/logs`.
+// How fast the dev loop is for an agent in a new worktree, as one score. Each scenario is timed the
+// way an agent waits on it (setup, `dev` until the App is usable, `check:changed`) and scores 100 at
+// its target time. The overall score is their harmonic mean. `node scripts/dev-bench.ts [--full]
+// [scenario...]` runs it in a sandbox clone at `<primary>-bench` (or BENCH_ROOT), and logs results there.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'

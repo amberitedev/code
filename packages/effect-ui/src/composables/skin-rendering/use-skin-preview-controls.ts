@@ -1,11 +1,10 @@
 import { Schema } from 'effect'
 
 /**
- * Drag-to-rotate on the skin preview's canvas, as Model state. The canvas sends `pointerdown`
- * with `{ capturePointer: true }` (the browser releases the capture when the press ends),
- * `pointermove`, and `pointerup` and `pointerleave`; its parent's `click` asks `clickedCanvas`
- * whether the press was a click. A control inside the parent gets its own no-op `click` handler,
- * as the old `ignoreControlClick` stopped the click there.
+ * Drag-to-rotate on the skin preview's canvas, as Model state. The canvas sends `pointerdown` with
+ * `{ capturePointer: true }`, `pointermove`, `pointerup` and `pointerleave`; its parent's `click`
+ * asks `clickedCanvas` whether the press was a click. A control inside the parent gets its own
+ * no-op `click` handler, as the old `ignoreControlClick` did.
  */
 export const SkinPreviewControls = Schema.Struct({
 	rotation: Schema.Number,

@@ -27,14 +27,9 @@ const FOCUSABLE =
 	'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 /**
- * `v-tooltip`, which `installTooltipDirective` registered: shows `text` above the element (or at
- * `placement`) while it is hovered or keyboard-focused, drawn by the App's `TooltipDirective`.
- * Makes the element focusable and labels it with the text when nothing inside does either.
- *
- * ```ts
- * // v-tooltip.bottom="label"
- * h.button.onMount(TooltipMount({ text: label, placement: 'bottom' }))
- * ```
+ * `v-tooltip`: shows `text` above the element (or at `placement`) while it is hovered or
+ * keyboard-focused, drawn by the App's `TooltipDirective`. Makes the element focusable and labels
+ * it with the text when nothing inside does either.
  */
 export const TooltipMount = Mount.make(
 	'Tooltip',

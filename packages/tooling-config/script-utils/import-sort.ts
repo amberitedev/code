@@ -39,12 +39,8 @@ function transformSource(source: string): string {
 }
 
 /**
- * Compares two import source paths using the same algorithm as simple-import-sort.
- * Use this as a comparator function for Array.sort().
- *
- * @example
- * const imports = ['./foo', './bar', './baz'];
- * imports.sort(compareImportSources);
+ * Compares two import source paths using the same algorithm as simple-import-sort, as a comparator
+ * for `Array.sort()`.
  */
 export function compareImportSources(a: string, b: string): number {
 	return compare(transformSource(a), transformSource(b))

@@ -94,33 +94,35 @@ export const withRunner = <A, E>(data: string, effect: Effect.Effect<A, E, Runne
  * The first status that `done` accepts. Fails when a Rust build failed, the App's page does
  * not compile, the runner stops, or `READY_WAIT` passes.
  */
-const until = (done: (status: Status) => boolean, notYet: string) =>
-	Effect.gen(function* () {
-		const { data } = yield* Runner
-		const found = yield* statuses.pipe(
-			Stream.mapEffect((status) =>
-				status.buildFailed
-					? Effect.fail(
-							new DevError({
-								message: `${status.buildFailed} did not build. See ${devLogPath(data)}`,
-							}),
-						)
-					: status.pageError
-						? Effect.fail(new DevError({ message: status.pageError }))
-						: Effect.succeed(status),
-			),
-			Stream.filter(done),
-			Stream.runHead,
-			Effect.timeoutOrElse({
-				duration: READY_WAIT,
-				orElse: () => Effect.fail(new StillStarting({ message: notYet })),
-			}),
-		)
-		return yield* Option.match(found, {
-			onNone: () => Effect.fail(stopped(data)),
-			onSome: Effect.succeed,
-		})
+const until = Effect.fn('DevClient.until')(function* (
+	done: (status: Status) => boolean,
+	notYet: string,
+) {
+	const { data } = yield* Runner
+	const found = yield* statuses.pipe(
+		Stream.mapEffect((status) =>
+			status.buildFailed
+				? Effect.fail(
+						new DevError({
+							message: `${status.buildFailed} did not build. See ${devLogPath(data)}`,
+						}),
+					)
+				: status.pageError
+					? Effect.fail(new DevError({ message: status.pageError }))
+					: Effect.succeed(status),
+		),
+		Stream.filter(done),
+		Stream.runHead,
+		Effect.timeoutOrElse({
+			duration: READY_WAIT,
+			orElse: () => Effect.fail(new StillStarting({ message: notYet })),
+		}),
+	)
+	return yield* Option.match(found, {
+		onNone: () => Effect.fail(stopped(data)),
+		onSome: Effect.succeed,
 	})
+})
 
 /** Waits until the runner's first start is done: until then it would replace any data put in. */
 const untilStarted = until((status) => !status.starting, 'The stack is still starting.')
@@ -139,27 +141,26 @@ export const untilReady = (duringStart = false) =>
  * Keeps one of the runner's held streams open until the scope closes, once it has said `ready`.
  * The runner lets go when the connection does, however this process ends.
  */
-const keep = <A>(
+const keep = Effect.fn('DevClient.keep')(function* <A>(
 	stream: Stream.Stream<A, DevError>,
 	ready: A,
 	other: (value: A) => Effect.Effect<void>,
-) =>
-	Effect.gen(function* () {
-		const { data } = yield* Runner
-		const held = yield* Deferred.make<void, DevError>()
-		yield* stream.pipe(
-			Stream.runForEach((value) =>
-				value === ready ? Deferred.succeed(held, undefined) : other(value),
-			),
-			Effect.onExit((exit) =>
-				Exit.isFailure(exit)
-					? Deferred.failCause(held, exit.cause)
-					: Deferred.fail(held, stopped(data)),
-			),
-			Effect.forkScoped,
-		)
-		yield* Deferred.await(held)
-	})
+) {
+	const { data } = yield* Runner
+	const held = yield* Deferred.make<void, DevError>()
+	yield* stream.pipe(
+		Stream.runForEach((value) =>
+			value === ready ? Deferred.succeed(held, undefined) : other(value),
+		),
+		Effect.onExit((exit) =>
+			Exit.isFailure(exit)
+				? Deferred.failCause(held, exit.cause)
+				: Deferred.fail(held, stopped(data)),
+		),
+		Effect.forkScoped,
+	)
+	yield* Deferred.await(held)
+})
 
 /** Holds the fixture turn until the scope closes, saying so when another apply has it first. */
 const takeTurn = Runner.use(({ data, rpc }) =>

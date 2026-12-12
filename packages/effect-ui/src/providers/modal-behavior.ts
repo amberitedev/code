@@ -12,11 +12,7 @@ export const ModalBehavior = Component.sharedKey({
 
 /**
  * `provideModalBehavior`: every modal in what `view` draws behaves as this says. `noblur` drops
- * the backdrop blur, as the App does when advanced rendering is off. It adds no element:
- *
- * ```ts
- * ProvideModalBehavior(h, { props: { noblur }, view: () => h.div.id('app').children(...) })
- * ```
+ * the backdrop blur, as the App does when advanced rendering is off. It adds no element.
  */
 export const ProvideModalBehavior = Html.component({
 	name: 'ModalBehavior',

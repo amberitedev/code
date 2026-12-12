@@ -7,7 +7,7 @@
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import * as NodeSqlite from 'node:sqlite'
 import * as NodeURL from 'node:url'
 
 const root = NodePath.resolve(NodeURL.fileURLToPath(new URL('..', import.meta.url)))
@@ -53,7 +53,7 @@ function check(crate: Crate, database?: string): boolean {
 for (const crate of [engine, app]) {
 	const database = NodePath.join(databases, `${crate.name}.db`)
 	NodeFS.rmSync(database, { force: true })
-	const db = new DatabaseSync(database)
+	const db = new NodeSqlite.DatabaseSync(database)
 	const migrations = NodePath.join(root, crate.dir, 'migrations')
 	for (const file of NodeFS.readdirSync(migrations).sort()) {
 		if (file.endsWith('.sql')) db.exec(NodeFS.readFileSync(NodePath.join(migrations, file), 'utf8'))

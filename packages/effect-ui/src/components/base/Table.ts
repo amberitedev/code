@@ -92,12 +92,9 @@ export function toggleTableRowSelection(
 }
 
 /**
- * Data table with optional sorting, row selection (including Shift-click range selection),
- * expandable `rowBelow` slots, row transitions, and virtual scrolling.
- *
- * Interactive controls inside a clickable row get their own `.on('click', ...)` handler (which
- * stops delegation to the row in Effect UI); non-interactive `data-no-row-click` wrappers should
- * attach a no-op click handler if the row is clickable.
+ * Data table with optional sorting, row selection (including Shift-click ranges), expandable
+ * `rowBelow` slots, row transitions, and virtual scrolling. Interactive controls inside a clickable
+ * row need their own `.on('click', ...)` handler, which stops delegation to the row.
  */
 export const Table = <
 	M,

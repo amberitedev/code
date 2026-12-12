@@ -11,12 +11,7 @@ const VIntlSchema = Schema.declare(
 
 /**
  * The formatter as a shared key. A component lists it in `reads` and formats in its view, so it
- * renders again when the locale changes:
- *
- * ```ts
- * reads: { intl: I18n },
- * view: (h) => h.span(h.reads.intl.formatMessage(messages.title)),
- * ```
+ * renders again when the locale changes.
  */
 export const I18n = Component.sharedKey({ name: 'I18n', schema: VIntlSchema })
 

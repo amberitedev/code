@@ -1829,12 +1829,9 @@ const PROGRAMS_BRANCH = 'main'
 
 /**
  * Fetches the programs CI built for this key into the cache, so a checkout whose Rust is on the
- * default branch compiles nothing. False when there are none, or when `gh` is missing, signed out
- * or offline: the caller builds as before.
- *
- * The runner runs what it downloads, and a pull request can upload an artifact under any name. So
- * only a run of the programs workflow that someone with write access started counts, in this
- * repository, for a commit that is on the default branch.
+ * default branch compiles nothing. False when there are none, or `gh` is missing, signed out or
+ * offline. It runs what it downloads, so only a run of the programs workflow that someone with write
+ * access started counts, in this repository, for a commit on the default branch.
  */
 async function downloadPrograms(
 	worktree: string,

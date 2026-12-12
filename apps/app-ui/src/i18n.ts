@@ -8,6 +8,7 @@ import {
 	makeVIntl,
 } from '@amberite/effect-ui/composables/i18n'
 import { Effect, Schema } from 'effect'
+import { HttpClient } from 'effect/http'
 import { Command } from 'effect/ui'
 
 // The catalogs stay where Crowdin syncs them until the Vue App is gone.
@@ -30,13 +31,35 @@ const english = buildLocaleMessages({
 /** English, which every App starts in and falls back to. */
 export const englishIntl = makeVIntl(FALLBACK_LOCALE, english)
 
-const fetchMessages = (url: string | undefined) =>
-	Effect.tryPromise(async (): Promise<CrowdinMessages> => {
-		if (!url) throw new Error('No translations for this locale')
-		const response = await fetch(url)
-		if (!response.ok) throw new Error(`Could not load translations: ${response.status}`)
-		return response.json()
+class TranslationsUnavailable extends Schema.TaggedError<TranslationsUnavailable>()(
+	'TranslationsUnavailable',
+	{ url: Schema.optional(Schema.String), status: Schema.optional(Schema.Number) },
+) {}
+
+const fetchMessages = Effect.fn('fetchMessages')(function* (url: string | undefined) {
+	if (!url) return yield* new TranslationsUnavailable({})
+	const response = yield* HttpClient.get(url)
+	if (response.status >= 400) {
+		return yield* new TranslationsUnavailable({ url, status: response.status })
+	}
+	return (yield* response.json) as CrowdinMessages
+})
+
+const loadLocale = Effect.fn('LoadLocale')(function* (requested: string) {
+	const locale = LOCALES.some(({ code }) => code === requested) ? requested : FALLBACK_LOCALE
+	if (locale === FALLBACK_LOCALE) return englishIntl
+	const [app, ui] = yield* Effect.all([
+		fetchMessages(localeUrls[`../../app-frontend/src/locales/${locale}/index.json`]),
+		fetchMessages(uiLocaleUrls[`../../../packages/ui/src/locales/${locale}/index.json`]),
+	])
+	return makeVIntl(locale, {
+		...english,
+		...buildLocaleMessages({
+			[`./app/${locale}/index.json`]: { default: app },
+			[`./ui/${locale}/index.json`]: { default: ui },
+		}),
 	})
+})
 
 /**
  * Loads a language's catalog, as the old `setLocale` did before switching. The latest load wins.
@@ -44,27 +67,20 @@ const fetchMessages = (url: string | undefined) =>
  * gives `undefined`, and the language stays as it was.
  * @public
  */
-export const LoadLocale = Command.make(
-	'LoadLocale',
-	{ args: { locale: Schema.String }, mode: 'switch' },
-	({ locale: requested }) => {
-		const locale = LOCALES.some(({ code }) => code === requested) ? requested : FALLBACK_LOCALE
-		if (locale === FALLBACK_LOCALE) return Effect.succeed(englishIntl)
-		return Effect.all([
-			fetchMessages(localeUrls[`../../app-frontend/src/locales/${locale}/index.json`]),
-			fetchMessages(uiLocaleUrls[`../../../packages/ui/src/locales/${locale}/index.json`]),
-		]).pipe(
-			Effect.map(([app, ui]) =>
-				makeVIntl(locale, {
-					...english,
-					...buildLocaleMessages({
-						[`./app/${locale}/index.json`]: { default: app },
-						[`./ui/${locale}/index.json`]: { default: ui },
-					}),
-				}),
-			),
-			Effect.tapError((cause) => Effect.logError('Could not load translations', cause)),
-			Effect.orElseSucceed(() => undefined),
-		)
-	},
-)
+export class LoadLocale extends Command.Service<LoadLocale>()('i18n/LoadLocale', {
+	args: { locale: Schema.String },
+	mode: 'switch',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			HttpClient.HttpClient,
+			(http) =>
+				({ locale }) =>
+					loadLocale(locale).pipe(
+						Effect.provideService(HttpClient.HttpClient, http),
+						Effect.tapError((cause) => Effect.logError('Could not load translations', cause)),
+						Effect.orElseSucceed(() => undefined),
+					),
+		),
+	)
+}

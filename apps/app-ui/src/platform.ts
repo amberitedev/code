@@ -21,8 +21,8 @@ const hostless = Layer.mergeAll(
 		close: Effect.void,
 		show: Effect.void,
 		setFocus: Effect.void,
-		setTitle: () => Effect.void,
-		setDecorations: () => Effect.void,
+		setTitle: Effect.fn('AppWindow.setTitle')(() => Effect.void),
+		setDecorations: Effect.fn('AppWindow.setDecorations')(() => Effect.void),
 		state: Effect.succeed({
 			label: 'browser',
 			maximized: false,

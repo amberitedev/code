@@ -8,7 +8,7 @@
 		"deploy": "alchemy deploy --stage production",
 		"deploy:dev": "alchemy deploy --stage dev",
 		"test": "node --test --test-timeout=60000 \"tests/*.test.mjs\"",
-		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+		"typecheck": "effect-tsgo tsrs --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
 	},
 	"dependencies": {
 		"@amberite/contracts": "workspace:*",

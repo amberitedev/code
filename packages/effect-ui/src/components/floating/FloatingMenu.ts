@@ -180,11 +180,8 @@ const FloatMenuPanel = Mount.makeStream(
 
 /**
  * Click- or hover-triggered floating popover anchored to its `default` slot, teleporting its
- * `popper` slot to `body` and positioning it with `@floating-ui/dom`.
- *
- * Pass `open` to control it from a parent (replaces the old `defineExpose({ show, hide })` and
- * `#popper="{ hide }"`), or omit `open` for uncontrolled operation. `dismissFloatingMenus()` also
- * closes any open `FloatingMenu`.
+ * `popper` slot to `body` and positioning it with `@floating-ui/dom`. Pass `open` to control it
+ * from a parent, or omit it for uncontrolled operation. `dismissFloatingMenus()` closes any open one.
  */
 export const FloatingMenu = Html.component({
 	name: 'FloatingMenu',

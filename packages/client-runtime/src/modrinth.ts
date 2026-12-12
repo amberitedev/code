@@ -38,14 +38,6 @@ class CachedProject extends Persistable.Class<{ payload: { readonly id: string }
  * Modrinth's API, called straight from the page on desktop and web. `api` is every call in the
  * contract. `getProject` batches: lookups made in the same moment become one `projects?ids=` call.
  * Found and not-found answers are kept for 5 minutes; network failures are not.
- *
- * ```ts
- * const modrinth = yield* Modrinth
- * const [sodium, lithium] = yield* Effect.all(
- *   [modrinth.getProject('sodium'), modrinth.getProject('lithium')],
- *   { concurrency: 'unbounded' },
- * )
- * ```
  */
 export class Modrinth extends Context.Service<
 	Modrinth,
@@ -53,7 +45,7 @@ export class Modrinth extends Context.Service<
 		readonly api: HttpApiClient.ForApi<typeof ModrinthApi>
 		readonly getProject: (id: string) => Effect.Effect<Project, Request.Error<GetProject>>
 	}
->()('client-runtime/Modrinth') {
+>()('@amberite/client-runtime/modrinth') {
 	/**
 	 * Needs an `HttpClient` (the browser's `fetch`, on desktop as on the web) and a `Persistence`:
 	 * `Persistence.layerMemory` on the web, `TauriPersistence.layerMemory` on desktop.
@@ -122,7 +114,9 @@ export class Modrinth extends Context.Service<
 
 				return Modrinth.of({
 					api,
-					getProject: (id) => Effect.request(GetProject({ id }), projects),
+					getProject: Effect.fn('Modrinth.getProject')((id: string) =>
+						Effect.request(GetProject({ id }), projects),
+					),
 				})
 			}),
 		).pipe(Layer.provide(RateLimiter.layer), Layer.provide(RateLimiter.layerStoreMemory))

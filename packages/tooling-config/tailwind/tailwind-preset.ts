@@ -32,8 +32,7 @@ const config: Config = {
 					5: 'var(--surface-5)',
 				},
 
-				/// TODO: Clean up these aliases within codebase to use default, primary, tertiary.
-				// text-default
+				// Aliases of default, primary and tertiary, to move the codebase onto.
 				primary: 'var(--color-text-default)',
 
 				// text-primary
@@ -128,7 +127,6 @@ const config: Config = {
 					950: 'var(--color-gray-950)',
 				},
 
-				/// === LEGACY ===
 				icon: 'var(--color-base)',
 				// Text
 				inactive: 'var(--color-text-inactive)',
@@ -253,7 +251,7 @@ const config: Config = {
 			backgroundImage: {
 				mazeBg: 'var(--landing-maze-bg)',
 				mazeGradientBg: 'var(--landing-maze-gradient-bg)',
-				// @ts-ignore
+				// @ts-ignore -- upstream Modrinth preset, its `landing` colors are not in the base theme type
 				landing: {
 					mazeOuterBg: 'var(--landing-maze-outer-bg)',
 					colorHeading: 'var(--landing-color-heading)',

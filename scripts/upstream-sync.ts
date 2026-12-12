@@ -1,14 +1,9 @@
 #!/usr/bin/env node
 
-// Merges Modrinth into the current branch and prints a report of what is left to settle.
-//
-// Usage: node scripts/upstream-sync.ts [ref]        Start the merge and print the report.
-//                                                   Without a ref, fetches Modrinth's main.
-//        node scripts/upstream-sync.ts --continue   Once nothing is unmerged: regenerate the
-//                                                   lockfiles and make the merge commit.
-//
-// `git merge --abort` undoes a started merge. A file or folder we deleted stays deleted, and the
-// report lists every Modrinth change that left out.
+// Merges Modrinth into the current branch and prints a report of what is left to settle:
+// `node scripts/upstream-sync.ts [ref]` starts it (fetching Modrinth's main without a ref), and
+// `--continue` regenerates the lockfiles and makes the merge commit once nothing is unmerged.
+// `git merge --abort` undoes it. A file we deleted stays deleted; the report lists what that left out.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'

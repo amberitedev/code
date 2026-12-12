@@ -1,6 +1,8 @@
-import { Arbitrary, Effect, JsonSchema, Schema, SchemaRepresentation } from 'effect'
+import { describe, it } from '@effect/vitest'
+import { Arbitrary, Context, Effect, JsonSchema, Layer, Schema, SchemaRepresentation } from 'effect'
+import { FetchHttpClient, HttpClient } from 'effect/http'
 import { HttpApi } from 'effect/http-api'
-import { describe, expect, it } from 'vite-plus/test'
+import { expect } from 'vite-plus/test'
 
 import { ModrinthApi } from './modrinth'
 
@@ -10,14 +12,6 @@ import { ModrinthApi } from './modrinth'
 
 const SPEC_URL = 'https://api.modrinth.com/openapi/v2.json'
 
-const spec = await fetch(SPEC_URL).then((response) => {
-	if (!response.ok) throw new Error(`${SPEC_URL} answered ${response.status}`)
-	return response.json() as Promise<{
-		readonly paths: Record<string, Record<string, Operation>>
-		readonly components: { readonly schemas: JsonSchema.Definitions }
-	}>
-})
-
 interface Operation {
 	readonly responses: Record<
 		string,
@@ -25,11 +19,9 @@ interface Operation {
 	>
 }
 
-// Two edits so the generator reaches real answers:
-// - The spec marks dates only with `format: date-time`, which Effect's import keeps as a plain
-//   string. A pattern makes the generated strings RFC 3339 dates, as Modrinth sends.
-// - The generator cannot make keys that match a `propertyNames` pattern, so every hash-keyed map
-//   came out empty. Our maps accept any key, so dropping the pattern loses nothing.
+// Two edits so the generator reaches real answers: a `pattern` makes `date-time` strings RFC 3339
+// (Effect's import keeps them plain), and dropping `propertyNames` lets it make keys for the
+// hash-keyed maps, which accept any key.
 const RFC_3339 =
 	'^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|1[0-9]|2[0-8])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?(Z|[+-]0[0-9]:00)$'
 const generable = (schema: JsonSchema.JsonSchema): JsonSchema.JsonSchema => {
@@ -43,16 +35,38 @@ const generable = (schema: JsonSchema.JsonSchema): JsonSchema.JsonSchema => {
 const routeKey = (method: string, path: string) =>
 	`${method.toLowerCase()} ${path.replace(/:\w+|\{\w+\}/g, '{}')}`
 
-const specRoutes = new Map(
-	Object.entries(spec.paths).flatMap(([path, operations]) =>
-		Object.entries(operations).map(
-			([method, operation]) => [routeKey(method, path), operation] as const,
-		),
-	),
-)
+interface Spec {
+	readonly paths: Record<string, Record<string, Operation>>
+	readonly components: { readonly schemas: JsonSchema.Definitions }
+}
+
+/** Modrinth's spec, fetched once for the whole run. */
+class LiveSpec extends Context.Service<
+	LiveSpec,
+	{ readonly spec: Spec; readonly routes: ReadonlyMap<string, Operation> }
+>()('@amberite/contracts/modrinth.live.test/LiveSpec') {
+	static readonly layer = Layer.effect(
+		LiveSpec,
+		Effect.gen(function* () {
+			const response = yield* HttpClient.get(SPEC_URL)
+			if (response.status !== 200)
+				return yield* Effect.die(`${SPEC_URL} answered ${response.status}`)
+			// The spec is large and Modrinth owns it; only the parts the test reads are typed.
+			const spec = (yield* response.json) as unknown as Spec
+			const routes = new Map(
+				Object.entries(spec.paths).flatMap(([path, operations]) =>
+					Object.entries(operations).map(
+						([method, operation]) => [routeKey(method, path), operation] as const,
+					),
+				),
+			)
+			return { spec, routes }
+		}),
+	).pipe(Layer.provide(FetchHttpClient.layer))
+}
 
 /** The schema Modrinth's spec gives for an operation's 200 answer. */
-const specSuccess = (operation: Operation) => {
+const specSuccess = (spec: Spec, operation: Operation) => {
 	const root = operation.responses['200']?.content?.['application/json']?.schema
 	if (root === undefined) throw new Error('the spec gives no JSON body for 200')
 	const document = JsonSchema.fromSchemaOpenApi3_1({ ...root, $defs: spec.components.schemas })
@@ -79,17 +93,20 @@ HttpApi.reflect(ModrinthApi, {
 })
 
 describe("Modrinth's live spec", () => {
-	it.each(endpoints)('$name reads every answer the spec allows', async ({ key, ours }) => {
-		const operation = specRoutes.get(key)
-		if (operation === undefined) throw new Error(`${key} is no longer in Modrinth's spec`)
-		const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(ours))
-		const result = await Effect.runPromise(
-			Arbitrary.checkEffect(
-				Arbitrary.schema(specSuccess(operation)),
-				(answer) => decode(answer).pipe(Effect.as(true)),
-				{ runs: 200 },
-			),
+	it.layer(LiveSpec.layer, { excludeTestServices: true })((it) => {
+		it.effect.each(endpoints)('$name reads every answer the spec allows', ({ key, ours }) =>
+			Effect.gen(function* () {
+				const { spec, routes } = yield* LiveSpec
+				const operation = routes.get(key)
+				if (operation === undefined) throw new Error(`${key} is no longer in Modrinth's spec`)
+				const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(ours))
+				const result = yield* Arbitrary.checkEffect(
+					Arbitrary.schema(specSuccess(spec, operation)),
+					(answer) => decode(answer).pipe(Effect.as(true)),
+					{ runs: 200 },
+				)
+				expect(Arbitrary.formatCheckFailure(result)).toBeUndefined()
+			}),
 		)
-		expect(Arbitrary.formatCheckFailure(result)).toBeUndefined()
 	})
 })

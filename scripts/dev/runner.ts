@@ -205,61 +205,63 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 		)
 
 	/** One run of a program, to its exit code. None when it did not build. */
-	const attempt = (spec: ProcessSpec, gate: Effect.Effect<void> | undefined) =>
-		Effect.gen(function* () {
-			const label = spec.label
-			yield* setProgram(label, 'starting')
-			let program: string | undefined
-			if (spec.program) {
-				yield* update((status) => ({ ...status, buildFailed: undefined }))
-				const built = yield* launcher.build(spec)
-				if (Option.isNone(built)) {
-					yield* update((status) => ({ ...status, buildFailed: label }))
-					yield* setProgram(label, 'failed')
-					yield* Effect.logError(`${label} did not build. Use rs ${label} after fixing it.`)
-					return Option.none()
-				}
-				program = built.value
+	const attempt = Effect.fn('DevRunner.attempt')(function* (
+		spec: ProcessSpec,
+		gate: Effect.Effect<void> | undefined,
+	) {
+		const label = spec.label
+		yield* setProgram(label, 'starting')
+		let program: string | undefined
+		if (spec.program) {
+			yield* update((status) => ({ ...status, buildFailed: undefined }))
+			const built = yield* launcher.build(spec)
+			if (Option.isNone(built)) {
+				yield* update((status) => ({ ...status, buildFailed: label }))
+				yield* setProgram(label, 'failed')
+				yield* Effect.logError(`${label} did not build. Use rs ${label} after fixing it.`)
+				return Option.none()
 			}
-			if (gate) yield* gate
-			if (label.startsWith('app:')) {
-				// The App loads its page once, so the frontend has to be serving before it starts.
-				const frontend = specs.get('app-frontend')
-				if (frontend && (yield* current).programs[frontend.label] === 'stopped') {
-					yield* startProgram(frontend)
-				}
-				yield* whenStatus((status) => status.programs['app-frontend'] === 'running')
-				if (hidden(label)) startedHidden.add(label)
-				else startedHidden.delete(label)
+			program = built.value
+		}
+		if (gate) yield* gate
+		if (label.startsWith('app:')) {
+			// The App loads its page once, so the frontend has to be serving before it starts.
+			const frontend = specs.get('app-frontend')
+			if (frontend && (yield* current).programs[frontend.label] === 'stopped') {
+				yield* startProgram(frontend)
 			}
-			const code = yield* Effect.scoped(
-				Effect.gen(function* () {
-					const child = yield* launcher.spawn(spec, program)
-					children.set(label, child)
-					yield* Effect.addFinalizer(() =>
-						Effect.sync(() => children.get(label) === child && children.delete(label)),
-					)
-					if (label.startsWith('core:') && program) {
-						const copal = program
-						yield* update((status) => ({ ...status, copal }))
-					}
-					yield* untilAnswers(label).pipe(
-						Effect.andThen(setProgram(label, 'running')),
-						Effect.forkScoped,
-					)
-					return yield* child.exit
-				}),
-			)
-			return Option.some(code)
-		})
+			yield* whenStatus((status) => status.programs['app-frontend'] === 'running')
+			if (hidden(label)) startedHidden.add(label)
+			else startedHidden.delete(label)
+		}
+		const code = yield* Effect.scoped(
+			Effect.gen(function* () {
+				const child = yield* launcher.spawn(spec, program)
+				children.set(label, child)
+				yield* Effect.addFinalizer(() =>
+					Effect.sync(() => children.get(label) === child && children.delete(label)),
+				)
+				if (label.startsWith('core:') && program) {
+					const copal = program
+					yield* update((status) => ({ ...status, copal }))
+				}
+				yield* untilAnswers(label).pipe(
+					Effect.andThen(setProgram(label, 'running')),
+					Effect.forkScoped,
+				)
+				return yield* child.exit
+			}),
+		)
+		return Option.some(code)
+	})
 
 	/**
 	 * Runs a program and starts it again when it exits on its own. `gate`, when given, is awaited
 	 * after the build and before the first run. One program that cannot start never takes the
 	 * others down.
 	 */
-	const supervise = (spec: ProcessSpec, gate?: Effect.Effect<void>) =>
-		Effect.gen(function* () {
+	const supervise = Effect.fn('DevRunner.supervise')(
+		function* (spec: ProcessSpec, gate?: Effect.Effect<void>) {
 			const label = spec.label
 			let exits: ReadonlyArray<number> = []
 			for (let first = true; ; first = false) {
@@ -288,34 +290,32 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 				)
 				yield* Effect.sleep(wait)
 			}
-		}).pipe(
-			Effect.catchDefect((defect) =>
-				Effect.logError(`${spec.label} failed: ${String(defect)}`).pipe(
-					Effect.andThen(setProgram(spec.label, 'failed')),
-				),
+		},
+		Effect.catchDefect((defect) =>
+			Effect.logError(`${spec.label} failed: ${String(defect)}`).pipe(
+				Effect.andThen(setProgram(spec.label, 'failed')),
 			),
-		)
+		),
+	)
 
 	const startProgram = (spec: ProcessSpec, gate?: Effect.Effect<void>): Effect.Effect<void> =>
 		FiberMap.run(fibers, spec.label, supervise(spec, gate)).pipe(Effect.asVoid)
 
 	/** Stops a program on purpose: it stays down until `rs`. Returns once it has exited. */
-	const stopProgram = (label: string) =>
-		Effect.gen(function* () {
-			yield* FiberMap.remove(fibers, label)
-			// Only now: whoever waits on this state is about to replace the program's files.
-			if (specs.has(label)) yield* setProgram(label, 'stopped')
-		})
+	const stopProgram = Effect.fn('DevRunner.stopProgram')(function* (label: string) {
+		yield* FiberMap.remove(fibers, label)
+		// Only now: whoever waits on this state is about to replace the program's files.
+		if (specs.has(label)) yield* setProgram(label, 'stopped')
+	})
 
 	/** Returns once the old process is gone and the new one is starting. */
-	const restart = (label: string) =>
-		Effect.gen(function* () {
-			const spec = specs.get(label)
-			if (!spec) return yield* new UnknownProgram({ name: label, known: [...specs.keys()] })
-			yield* stopProgram(label)
-			yield* Effect.logInfo(`Starting ${label}...`)
-			yield* startProgram(spec)
-		})
+	const restart = Effect.fn('DevRunner.restart')(function* (label: string) {
+		const spec = specs.get(label)
+		if (!spec) return yield* new UnknownProgram({ name: label, known: [...specs.keys()] })
+		yield* stopProgram(label)
+		yield* Effect.logInfo(`Starting ${label}...`)
+		yield* startProgram(spec)
+	})
 
 	/** The state a program settles in once it is no longer starting. */
 	const settled = (label: string) =>
@@ -350,46 +350,46 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 	 * Starts the Apps and Cores `shape` names, replacing the ones that ran before. With `leave`,
 	 * what the mode leaves out stays stopped.
 	 */
-	const startStack = (shape: StackShape, leave = false) =>
-		Effect.gen(function* () {
-			yield* halt
-			for (const label of [...specs.keys()].filter(isStackLabel)) {
-				specs.delete(label)
-				yield* setProgram(label, undefined)
-			}
-			for (const label of shown) {
-				if (Number(label.slice('app:'.length)) > shape.apps.length) shown.delete(label)
-			}
-			const layout = yield* launcher.layout(shape, hidden)
-			const starting = layout.specs.filter(
-				(spec) => !leave || wanted(spec.label, shape.apps.length),
-			)
-			for (const spec of layout.specs) specs.set(spec.label, spec)
-			yield* update((status) => ({
-				...status,
-				// Not `stopped` unless left out: readiness leaves a stopped program out.
-				programs: {
-					...status.programs,
-					...Object.fromEntries(
-						layout.specs.map((spec) => [
-							spec.label,
-							starting.includes(spec) ? ('starting' as const) : ('stopped' as const),
-						]),
-					),
-				},
-				stackId: shape.id,
-				apps: layout.apps,
-				cores: layout.cores,
-			}))
-			const backend = specs.get('backend')
-			if (backend) yield* startProgram(backend)
-			// An App signs in once as it starts and a Core asks for its pairing code as it starts, so
-			// the backend has to answer before either runs; their build goes on meanwhile.
-			const gate = backend
-				? whenStatus((status) => status.programs.backend === 'running').pipe(Effect.asVoid)
-				: undefined
-			for (const spec of starting) yield* startProgram(spec, gate)
-		})
+	const startStack = Effect.fn('DevRunner.startStack')(function* (
+		shape: StackShape,
+		leave = false,
+	) {
+		yield* halt
+		for (const label of [...specs.keys()].filter(isStackLabel)) {
+			specs.delete(label)
+			yield* setProgram(label, undefined)
+		}
+		for (const label of shown) {
+			if (Number(label.slice('app:'.length)) > shape.apps.length) shown.delete(label)
+		}
+		const layout = yield* launcher.layout(shape, hidden)
+		const starting = layout.specs.filter((spec) => !leave || wanted(spec.label, shape.apps.length))
+		for (const spec of layout.specs) specs.set(spec.label, spec)
+		yield* update((status) => ({
+			...status,
+			// Not `stopped` unless left out: readiness leaves a stopped program out.
+			programs: {
+				...status.programs,
+				...Object.fromEntries(
+					layout.specs.map((spec) => [
+						spec.label,
+						starting.includes(spec) ? ('starting' as const) : ('stopped' as const),
+					]),
+				),
+			},
+			stackId: shape.id,
+			apps: layout.apps,
+			cores: layout.cores,
+		}))
+		const backend = specs.get('backend')
+		if (backend) yield* startProgram(backend)
+		// An App signs in once as it starts and a Core asks for its pairing code as it starts, so
+		// the backend has to answer before either runs; their build goes on meanwhile.
+		const gate = backend
+			? whenStatus((status) => status.programs.backend === 'running').pipe(Effect.asVoid)
+			: undefined
+		for (const spec of starting) yield* startProgram(spec, gate)
+	})
 
 	/** Reads the stack file a fixture just wrote and starts it. */
 	const startSavedStack = Effect.gen(function* () {
@@ -421,49 +421,47 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 	}).pipe(Effect.mapError(({ message }) => new NoApp({ message })))
 
 	/** `app [name]`: starts an App with its window, the next one that is down when none is named. */
-	const show = (name: string | undefined) =>
-		Effect.gen(function* () {
-			if (name === '+') return yield* addApp
-			const status = yield* current
-			// A start decides on its window as it spawns, by then with the App in `shown`. With
-			// every window hidden, an App that runs is as up as it gets.
-			const up = (label: string) =>
-				status.programs[label] === 'starting' ||
-				(status.programs[label] === 'running' && (options.hideWindows || !startedHidden.has(label)))
-			const label = name
-				? labelFor(name, status)
-				: status.apps.map((app) => `app:${app.index}`).find((label) => !up(label))
-			if (!label?.startsWith('app:') || !specs.has(label)) {
-				const apps = status.apps.map((app) => `${app.index} (${app.name})`).join(', ')
-				return yield* new NoApp({
-					message: name ? `No App is named ${name}. Apps: ${apps}` : `Every App is up: ${apps}`,
-				})
-			}
-			shown.add(label)
-			if (up(label)) {
-				yield* Effect.logInfo(`${label} is already up.`)
-				return label
-			}
-			yield* restart(label).pipe(Effect.orDie)
+	const show = Effect.fn('DevRunner.show')(function* (name: string | undefined) {
+		if (name === '+') return yield* addApp
+		const status = yield* current
+		// A start decides on its window as it spawns, by then with the App in `shown`. With
+		// every window hidden, an App that runs is as up as it gets.
+		const up = (label: string) =>
+			status.programs[label] === 'starting' ||
+			(status.programs[label] === 'running' && (options.hideWindows || !startedHidden.has(label)))
+		const label = name
+			? labelFor(name, status)
+			: status.apps.map((app) => `app:${app.index}`).find((label) => !up(label))
+		if (!label?.startsWith('app:') || !specs.has(label)) {
+			const apps = status.apps.map((app) => `${app.index} (${app.name})`).join(', ')
+			return yield* new NoApp({
+				message: name ? `No App is named ${name}. Apps: ${apps}` : `Every App is up: ${apps}`,
+			})
+		}
+		shown.add(label)
+		if (up(label)) {
+			yield* Effect.logInfo(`${label} is already up.`)
 			return label
-		})
+		}
+		yield* restart(label).pipe(Effect.orDie)
+		return label
+	})
 
 	/** `stop <name>`, said in the log. Stays down until `rs`. */
-	const stopNamed = (name: string) =>
-		Effect.gen(function* () {
-			const label = labelFor(name, yield* current)
-			if (!specs.has(label)) {
-				return yield* new UnknownProgram({ name, known: [...specs.keys()] })
-			}
-			shown.delete(label)
-			yield* stopProgram(label)
-			yield* Effect.logInfo(`${label} stopped. Use ${startHint(label)} to start it again.`)
-			return (yield* current).programs[label] ?? 'stopped'
-		})
+	const stopNamed = Effect.fn('DevRunner.stopNamed')(function* (name: string) {
+		const label = labelFor(name, yield* current)
+		if (!specs.has(label)) {
+			return yield* new UnknownProgram({ name, known: [...specs.keys()] })
+		}
+		shown.delete(label)
+		yield* stopProgram(label)
+		yield* Effect.logInfo(`${label} stopped. Use ${startHint(label)} to start it again.`)
+		return (yield* current).programs[label] ?? 'stopped'
+	})
 
 	/** A line typed into the runner's terminal. */
-	const typed = (line: string) =>
-		Effect.gen(function* () {
+	const typed = Effect.fn('DevRunner.typed')(
+		function* (line: string) {
 			const command = line.trim()
 			if (!command) return
 			if (command === 'quit') return yield* quit(0)
@@ -499,13 +497,13 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 			if (!(yield* launcher.command(command, status))) {
 				yield* Effect.logWarning(`Unknown command ${command}. Type help for available commands.`)
 			}
-		}).pipe(
-			Effect.catchTags({
-				UnknownProgram: ({ name, known }) =>
-					Effect.logWarning(`Nothing here is named ${name}. Running: ${known.join(', ')}`),
-				NoApp: ({ message }) => Effect.logWarning(message),
-			}),
-		)
+		},
+		Effect.catchTags({
+			UnknownProgram: ({ name, known }) =>
+				Effect.logWarning(`Nothing here is named ${name}. Running: ${known.join(', ')}`),
+			NoApp: ({ message }) => Effect.logWarning(message),
+		}),
+	)
 
 	/** For a runner started `--held`: it stops once every hold has ended. */
 	const hold = Stream.unwrap(
@@ -652,18 +650,16 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 		Hold: () => hold,
 		Turn: () => fixtureTurn,
 		Stop: ({ name }) => commands.withPermit(stopNamed(name)),
-		Restart: ({ name }) =>
-			Effect.gen(function* () {
-				const label = labelFor(name, yield* current)
-				// The next command runs while a Rust program builds; the answer waits for the start.
-				yield* commands.withPermit(restart(label))
-				return yield* settled(label)
-			}),
-		App: ({ name }) =>
-			Effect.gen(function* () {
-				const label = yield* commands.withPermit(show(name))
-				return { label, state: yield* settled(label) }
-			}),
+		Restart: Effect.fn('DevRunner.Restart')(function* ({ name }) {
+			const label = labelFor(name, yield* current)
+			// The next command runs while a Rust program builds; the answer waits for the start.
+			yield* commands.withPermit(restart(label))
+			return yield* settled(label)
+		}),
+		App: Effect.fn('DevRunner.App')(function* ({ name }) {
+			const label = yield* commands.withPermit(show(name))
+			return { label, state: yield* settled(label) }
+		}),
 		Halt: () => commands.withPermit(halt),
 		StartStack: () =>
 			commands.withPermit(
@@ -704,13 +700,12 @@ export const serve = (runner: DevRunner, path: string) =>
 	)
 
 /** Runs the runner on `path` until something stops it, to its exit code. */
-export const run = (options: RunnerOptions, path: string) =>
-	Effect.gen(function* () {
-		const runner = yield* makeRunner(options)
-		yield* Layer.build(serve(runner, path))
-		yield* runner.start
-		const code = yield* Deferred.await(runner.exit)
-		// Before the socket closes, which is how `down` hears the stack has stopped.
-		yield* runner.stopAll
-		return code
-	}).pipe(Effect.scoped)
+export const run = Effect.fn('DevRunner.run')(function* (options: RunnerOptions, path: string) {
+	const runner = yield* makeRunner(options)
+	yield* Layer.build(serve(runner, path))
+	yield* runner.start
+	const code = yield* Deferred.await(runner.exit)
+	// Before the socket closes, which is how `down` hears the stack has stopped.
+	yield* runner.stopAll
+	return code
+}, Effect.scoped)

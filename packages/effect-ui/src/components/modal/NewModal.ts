@@ -213,19 +213,9 @@ const ModalWindow = Mount.makeStream(
 )
 
 /**
- * The modal every App dialog is drawn in. The parent owns `open`; NewModal fades in and out
- * around it, and stays on the page while it hides. Closing by Escape, the X or a click outside
- * emits `Hide`, which the parent answers by setting `open` false:
- *
- * ```ts
- * NewModal(h, {
- *   props: { open: model.open, header: 'Choose a Core', maxWidth: '460px' },
- *   onEmit: { Hide: () => Message.ClosedModal() },
- *   slots: { body: h.div.children(...) },
- * })
- * ```
- *
- * A `<template #actions>` goes in the `actions` slot with `hasActions: true`.
+ * The modal every App dialog is drawn in. The parent owns `open`; NewModal fades in and out around
+ * it. Escape, the X or a click outside emits `Hide`, which the parent answers by setting `open`
+ * false. A `<template #actions>` goes in the `actions` slot with `hasActions: true`.
  */
 export const NewModal = Html.component({
 	name: 'NewModal',
@@ -287,9 +277,7 @@ export const NewModal = Html.component({
 		const { phase } = $.model
 		const shown = phase === 'opening' || phase === 'visible'
 		const hide = () =>
-			$.props.blockHide
-				? $.model
-				: $.evolve({ phase: 'hiding' }).emit(NewModalEvents.Hide())
+			$.props.blockHide ? $.model : $.evolve({ phase: 'hiding' }).emit(NewModalEvents.Hide())
 		const closable = $.props.closable !== false && $.props.disableClose !== true
 		return Message.match(message, {
 			ChangedOpen: ({ open }) =>
@@ -362,12 +350,11 @@ export const NewModal = Html.component({
 				view: (transition) =>
 					transition.el(
 						shown &&
-							h.div
-								.class(
-									edge === 'top'
-										? 'pointer-events-none absolute left-0 right-0 top-0 z-10 h-6 bg-linear-to-b from-bg-raised to-transparent'
-										: 'pointer-events-none absolute bottom-0 left-0 right-0 z-10 h-6 bg-linear-to-t from-bg-raised to-transparent',
-								),
+							h.div.class(
+								edge === 'top'
+									? 'pointer-events-none absolute left-0 right-0 top-0 z-10 h-6 bg-linear-to-b from-bg-raised to-transparent'
+									: 'pointer-events-none absolute bottom-0 left-0 right-0 z-10 h-6 bg-linear-to-t from-bg-raised to-transparent',
+							),
 					),
 			})
 		const closeButton = (type: 'base' | 'quiet' = 'base') =>
@@ -440,9 +427,7 @@ export const NewModal = Html.component({
 												.children(
 													// PORT: the `title` slot's fallback; a modal fills the slot or gives `header`.
 													header !== undefined
-														? h.span
-																.class('text-2xl font-semibold text-contrast')
-																.children(header)
+														? h.span.class('text-2xl font-semibold text-contrast').children(header)
 														: h.slots.title,
 												),
 											h.div
@@ -451,9 +436,7 @@ export const NewModal = Html.component({
 										),
 								mergeHeader &&
 									closable &&
-									h.div
-										.class('absolute top-4 right-4 z-10')
-										.children(closeButton('quiet')),
+									h.div.class('absolute top-4 right-4 z-10').children(closeButton('quiet')),
 								scrollable
 									? h.div
 											.key('scrollable')

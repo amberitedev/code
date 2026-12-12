@@ -2,7 +2,8 @@ import { Effect, Schema } from 'effect'
 import { Html } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
-import { expect, it } from 'vite-plus/test'
+import { it } from '@effect/vitest'
+import { expect } from 'vite-plus/test'
 
 import { IntlFormatted } from '../components/base/IntlFormatted.ts'
 import { I18n } from '../providers/i18n.ts'
@@ -70,20 +71,17 @@ const Notice = Html.component({
 		),
 })
 
-it('draws the tags of a message with the caller’s markup', () =>
-	Effect.runPromise(
-		Effect.scoped(
-			Effect.gen(function* () {
-				const scene = yield* HtmlScene.make(Notice, {})
-				scene
-					.shared(I18n, makeVIntl('en-US', {}))
-					.expect(Locator.inside(HtmlLocator.role('paragraph'), HtmlLocator.role('strong')))
-					.toHaveText('this')
-					.expect(HtmlLocator.role('paragraph'))
-					.toHaveText('Read this now, Ada')
-			}),
-		),
-	))
+it.effect('draws the tags of a message with the caller’s markup', () =>
+	Effect.gen(function* () {
+		const scene = yield* HtmlScene.make(Notice, {})
+		scene
+			.shared(I18n, makeVIntl('en-US', {}))
+			.expect(Locator.inside(HtmlLocator.role('paragraph'), HtmlLocator.role('strong')))
+			.toHaveText('this')
+			.expect(HtmlLocator.role('paragraph'))
+			.toHaveText('Read this now, Ada')
+	}),
+)
 
 const Quoted = Html.component({
 	name: 'Quoted',
@@ -104,18 +102,15 @@ const Quoted = Html.component({
 		),
 })
 
-it('formats a tagged message once, in the locale it was found in', () =>
-	Effect.runPromise(
-		Effect.scoped(
-			Effect.gen(function* () {
-				const scene = yield* HtmlScene.make(Quoted, {})
-				scene
-					.shared(
-						I18n,
-						makeVIntl('de-DE', { 'en-US': { 'rich.quoted': "Don''t <b>touch</b> {n, number}" } }),
-					)
-					.expect(HtmlLocator.role('paragraph'))
-					.toHaveText("Don't touch 1,234.5")
-			}),
-		),
-	))
+it.effect('formats a tagged message once, in the locale it was found in', () =>
+	Effect.gen(function* () {
+		const scene = yield* HtmlScene.make(Quoted, {})
+		scene
+			.shared(
+				I18n,
+				makeVIntl('de-DE', { 'en-US': { 'rich.quoted': "Don''t <b>touch</b> {n, number}" } }),
+			)
+			.expect(HtmlLocator.role('paragraph'))
+			.toHaveText("Don't touch 1,234.5")
+	}),
+)
