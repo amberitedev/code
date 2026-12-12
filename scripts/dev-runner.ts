@@ -346,12 +346,16 @@ export async function appLocalAddresses(
 	return addresses
 }
 
+/** An App's own origin, named after its account: its window's and its tab's dev URL. */
+const appOrigin = (name: string, vitePort: number) =>
+	`http://${name.replaceAll('_', '-')}.localhost:${vitePort}`
+
 /**
- * An App's tab: its own origin, named after its account, with the App's local API base in the
- * `#local=` fragment, where the frontend reads it.
+ * An App's tab, with the App's local API base in the `#local=` fragment, where the frontend
+ * reads it.
  */
 export function appTabUrl(name: string, vitePort: number, address: LocalAddress): string {
-	const url = new URL(`http://${name.replaceAll('_', '-')}.localhost:${vitePort}`)
+	const url = new URL(appOrigin(name, vitePort))
 	url.hash = `local=${encodeURIComponent(`http://127.0.0.1:${address.port}/${address.secret}`)}`
 	return url.href
 }
@@ -1363,7 +1367,8 @@ export function createStackSpecs(input: {
 			branch: input.branch,
 			credentialNamespace: `${input.branch}:app:${index + 1}`,
 			dataDir,
-			devUrl: `http://localhost:${input.ports.app}`,
+			// Each App hands its dev secret to the tabs on its own host.
+			devUrl: appOrigin(name, input.ports.app),
 			localPort: address.port,
 			localSecret: address.secret,
 			title: `Modrinth ${name} - ${input.branch}`,

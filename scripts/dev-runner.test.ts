@@ -265,11 +265,15 @@ describe('dev runner stack', () => {
 
 		expect(specs.map((spec) => spec.label)).toEqual(['core:1', 'core:2', 'app:1', 'app:2'])
 		const apps = specs.filter((spec) => spec.label.startsWith('app:'))
-		for (const app of apps) {
-			// Ports reach the App when it starts, so one build serves every checkout.
+		for (const [app, name] of [
+			[apps[0]!, 'alice'],
+			[apps[1]!, 'bob'],
+		] as const) {
+			// Ports reach the App when it starts, so one build serves every checkout. Each App's
+			// page has its own host, where its tab finds it on the shared frontend.
 			expect(JSON.parse(app.args.at(-1)!)).toMatchObject({
 				backendUrl: 'http://127.0.0.1:8787',
-				devUrl: 'http://localhost:1420',
+				devUrl: `http://${name}.localhost:1420`,
 			})
 			expect(JSON.stringify(app.program)).not.toContain('1420')
 		}
