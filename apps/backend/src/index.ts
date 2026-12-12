@@ -1,5 +1,5 @@
 import { Paths } from '@amberite/contracts/backend'
-import * as CloudflareTracer from '@effect/platform-cloudflare/CloudflareTracer'
+import { env } from 'cloudflare:workers'
 import { Cause, Context, Effect, Layer } from 'effect'
 import {
 	Headers,
@@ -15,7 +15,7 @@ import { Bindings, CallerIp, isolateServices, Origin, WaitUntil } from './common
 import type { Env } from './common/types'
 import { linkCore } from './cores/link'
 import { waitForSignIn } from './cores/sign-in'
-import { serveRpc } from './rpc'
+import { rpcRoute } from './rpc'
 import { getIcon } from './sharing/shares'
 import { getAvatar } from './social'
 import { friendsSocket } from './social/socket'
@@ -55,7 +55,6 @@ const plain = <E extends { readonly _tag: string; readonly message: string }, R>
 const param = (name: string) => Effect.map(HttpRouter.params, (params) => params[name] ?? '')
 
 const routes = Layer.mergeAll(
-	HttpRouter.add('POST', Paths.rpc, serveRpc),
 	HttpRouter.add(
 		'GET',
 		Paths.waitForSignIn,
@@ -138,22 +137,18 @@ const reported = HttpRouter.middleware(
 	{ global: true },
 )
 
-const app = Layer.mergeAll(routes, cors, reported)
-
 /**
- * The app, built once per isolate on its first request: Workers forbids timers at global scope.
- * What changes with each request comes with it as context.
+ * The app, built once per isolate as it starts, which no request pays for. Building it must not do
+ * I/O or start a timer, which Workers forbids at global scope. What changes with each request comes
+ * with it as context.
  */
-const makeHandler = (env: Env) =>
-	HttpRouter.toWebHandler(Layer.mergeAll(app, isolateServices(env), CloudflareTracer.layer), {
-		disableLogger: true,
-	}).handler
-
-let handler: ReturnType<typeof makeHandler> | undefined
+const { handler } = HttpRouter.toWebHandler(
+	Layer.mergeAll(routes, rpcRoute, cors, reported).pipe(Layer.provideMerge(isolateServices(env))),
+	{ disableLogger: true },
+)
 
 export default {
-	fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-		handler ??= makeHandler(env)
+	fetch(request: Request, _env: Env, ctx: ExecutionContext): Promise<Response> {
 		return handler(
 			request,
 			Context.make(Origin, new URL(request.url).origin).pipe(

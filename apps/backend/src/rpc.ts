@@ -1,5 +1,6 @@
+import { Paths } from '@amberite/contracts/backend'
 import { Cause, Effect, Layer } from 'effect'
-import { HttpServerRequest, HttpServerResponse } from 'effect/http'
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
 import { accountHandlers } from './accounts'
@@ -28,17 +29,18 @@ const handlers = Served.toLayer({
 const reported = Layer.effect(Reported)(
 	Effect.gen(function* () {
 		const env = yield* Bindings
-		const waitUntil = yield* WaitUntil
-		const origin = yield* Origin
 		return (effect, { rpc }) =>
-			Effect.catchCause(effect, (cause) => {
-				if (!Cause.hasDies(cause) || Cause.hasInterrupts(cause)) return Effect.failCause(cause)
-				const error = Cause.squash(cause)
-				const site = { method: 'POST', url: `${origin}/rpc/${rpc._tag}` }
-				console.error('Backend call failed', site.url, error)
-				reportError(error, site, env, waitUntil)
-				return Effect.die(new Error('An internal error occurred'))
-			})
+			Effect.catchCause(effect, (cause) =>
+				Effect.gen(function* () {
+					if (!Cause.hasDies(cause) || Cause.hasInterrupts(cause))
+						return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					const site = { method: 'POST', url: `${yield* Origin}/rpc/${rpc._tag}` }
+					console.error('Backend call failed', site.url, error)
+					reportError(error, site, env, yield* WaitUntil)
+					return yield* Effect.die(new Error('An internal error occurred'))
+				}),
+			)
 	}),
 )
 
@@ -64,50 +66,62 @@ const serialization = Layer.succeed(RpcSerialization.RpcSerialization)({
 	},
 })
 
-/** The bytes of `request`'s body, or null past `limit`, read no further than that. */
-const readBytes = (request: Request, limit: number) =>
-	Effect.gen(function* () {
-		if (Number(request.headers.get('content-length')) > limit) return null
-		const reader = request.body?.getReader()
-		if (!reader) return new Uint8Array()
-		const chunks: Uint8Array[] = []
-		let size = 0
-		while (true) {
-			const { done, value } = yield* Effect.promise(() => reader.read())
-			if (done) break
-			size += value.byteLength
-			if (size > limit) {
-				yield* Effect.promise(() => reader.cancel())
-				return null
-			}
-			chunks.push(value)
+/**
+ * The bytes of `request`'s body, or null past `limit`, read no further than that. Read whole when
+ * its length is known, which the runtime holds it to; chunk by chunk otherwise.
+ */
+async function readBytes(request: Request, limit: number) {
+	const length = request.headers.get('content-length')
+	if (length !== null)
+		return Number(length) > limit ? null : new Uint8Array(await request.arrayBuffer())
+	const reader = request.body?.getReader()
+	if (!reader) return new Uint8Array()
+	const chunks: Uint8Array[] = []
+	let size = 0
+	while (true) {
+		const { done, value } = await reader.read()
+		if (done) break
+		size += value.byteLength
+		if (size > limit) {
+			await reader.cancel()
+			return null
 		}
-		const bytes = new Uint8Array(size)
-		let offset = 0
-		for (const chunk of chunks) {
-			bytes.set(chunk, offset)
-			offset += chunk.length
-		}
-		return bytes
-	})
+		chunks.push(value)
+	}
+	const bytes = new Uint8Array(size)
+	let offset = 0
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset)
+		offset += chunk.length
+	}
+	return bytes
+}
 
 /**
- * Answers a request to the RPC endpoint. A server per request: Workers ties every promise to the
- * request that made it, so a server shared across requests would hang on another's I/O.
+ * The RPC endpoint, served by one server for the isolate. Each call's handler runs with its
+ * request's context, which holds what that request set (`Origin`, `CallerIp`, `WaitUntil`).
  */
-export const serveRpc = Effect.gen(function* () {
-	const request = yield* Effect.orDie(
-		Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
-			HttpServerRequest.toWeb(request),
-		),
-	)
-	const body = yield* readBytes(request, MAX_RPC_BODY)
-	if (!body) return HttpServerResponse.text('Request body too large', { status: 413 })
-	const answer = yield* RpcServer.toHttpEffect(Served, { disableFatalDefects: true })
-	const response = yield* Effect.provideService(
-		answer,
-		HttpServerRequest.HttpServerRequest,
-		HttpServerRequest.fromWeb(new Request(request, { body })),
-	)
-	return HttpServerResponse.setHeader(response, 'cache-control', 'no-store')
-}).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(handlers, authLayer, reported, serialization)))
+export const rpcRoute = HttpRouter.use((router) =>
+	Effect.gen(function* () {
+		const answer = yield* RpcServer.toHttpEffect(Served, { disableFatalDefects: true })
+		yield* router.add(
+			'POST',
+			Paths.rpc,
+			Effect.gen(function* () {
+				const request = yield* Effect.orDie(
+					Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+						HttpServerRequest.toWeb(request),
+					),
+				)
+				const body = yield* Effect.promise(() => readBytes(request, MAX_RPC_BODY))
+				if (!body) return HttpServerResponse.text('Request body too large', { status: 413 })
+				const response = yield* Effect.provideService(
+					answer,
+					HttpServerRequest.HttpServerRequest,
+					HttpServerRequest.fromWeb(new Request(request, { body })),
+				)
+				return HttpServerResponse.setHeader(response, 'cache-control', 'no-store')
+			}).pipe(Effect.scoped),
+		)
+	}),
+).pipe(Layer.provide(Layer.mergeAll(handlers, authLayer, reported, serialization)))

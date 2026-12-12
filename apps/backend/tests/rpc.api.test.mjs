@@ -81,6 +81,47 @@ test('an Effect client calls the backend over RPC, each call checked on its own'
 			['127.0.0.1'],
 		)
 
+		// One server answers every request, and each call sees the request it came in.
+		await backend.account('left')
+		await backend.account('right')
+		const fromIp = (url, init) => {
+			const ip = String(init.body).includes('mra_left') ? '198.51.100.1' : '198.51.100.2'
+			return fetch(url, { ...init, headers: { ...init.headers, 'cf-connecting-ip': ip } })
+		}
+		const refreshed = await withClient(fromIp, (rpc) =>
+			Effect.all(
+				['mra_left', 'mra_right'].map((token) => rpc.RefreshSession(undefined, as(token))),
+				{ concurrency: 'unbounded' },
+			),
+		)
+		assert(client.Exit.isSuccess(refreshed), String(refreshed.cause))
+		const refreshedIps = await backend.db
+			.prepare("SELECT user_id, ip FROM sessions WHERE ip LIKE '198.51.100.%' ORDER BY user_id")
+			.all()
+		assert.deepEqual(refreshedIps.results, [
+			{ user_id: 'left', ip: '198.51.100.1' },
+			{ user_id: 'right', ip: '198.51.100.2' },
+		])
+
+		// A body over 6 MiB is refused, whether its length is declared or it streams in.
+		const tooLarge = new Uint8Array(6 * 1024 * 1024 + 1)
+		const declared = await backend.fetch('http://localhost/rpc', {
+			method: 'POST',
+			body: tooLarge,
+		})
+		assert.equal(declared.status, 413)
+		const streamed = await backend.fetch('http://localhost/rpc', {
+			method: 'POST',
+			body: new ReadableStream({
+				start(controller) {
+					controller.enqueue(tooLarge)
+					controller.close()
+				},
+			}),
+			duplex: 'half',
+		})
+		assert.equal(streamed.status, 413)
+
 		// Cloudflare's limits are per request, so a batch is refused whole, before any call runs.
 		const before = requests
 		const batched = await run(

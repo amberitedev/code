@@ -35,10 +35,11 @@ const hex = (bytes: ArrayBuffer) =>
 /** A version's hash: the hash of its distinct object hashes, sorted, as raw bytes. */
 export const versionHash = (objects: Iterable<string>) => {
 	const sorted = [...new Set(objects)].sort()
-	const bytes = new Uint8Array(sorted.length * 32)
+	// Parsed a 32-bit word at a time: a version has up to 4,096 objects of 32 bytes each.
+	const bytes = new DataView(new ArrayBuffer(sorted.length * 32))
 	sorted.forEach((object, index) => {
-		for (let byte = 0; byte < 32; byte++)
-			bytes[index * 32 + byte] = Number.parseInt(object.slice(byte * 2, byte * 2 + 2), 16)
+		for (let word = 0; word < 8; word++)
+			bytes.setUint32(index * 32 + word * 4, Number.parseInt(object.slice(word * 8, word * 8 + 8), 16))
 	})
 	return Effect.promise(() => crypto.subtle.digest('SHA-256', bytes)).pipe(Effect.map(hex))
 }

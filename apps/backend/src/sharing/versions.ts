@@ -75,9 +75,14 @@ export const readManifest = (item: Pick<VersionRow, 'instance_id' | 'version'>) 
  * sees how many members reported broken files. A Core's read (`userId` null) gets no owner
  * extras: its push takes the store ticket from creating the version.
  */
-export const versionResponse = (item: InstanceRow, version: VersionRow, userId: string | null) =>
+export const versionResponse = (
+	item: InstanceRow,
+	version: VersionRow,
+	userId: string | null,
+	stored: VersionManifest | null = null,
+) =>
 	Effect.gen(function* () {
-		const manifest = yield* readManifest(version)
+		const manifest = stored ?? (yield* readManifest(version))
 		const ownerRead = item.owner_id === userId
 		const files = version.version_hash !== EMPTY_ROOT
 		const download =
@@ -200,7 +205,7 @@ export const createVersion = (
 			const fresh = Date.parse(pending.created) > Date.now() - UNCONFIRMED_TTL_MS
 			if (fresh && pending.version_hash === manifest.versionHash) {
 				yield* putManifest(pending.version)
-				return yield* versionResponse(item, pending, userId)
+				return yield* versionResponse(item, pending, userId, manifest)
 			}
 			if (fresh) return yield* pushInFlight()
 			yield* removeRow(pending.version)
@@ -271,7 +276,7 @@ export const createVersion = (
 			yield* versionReady(item.id, version.version)
 			version.ready = 1
 		}
-		return yield* versionResponse(share, version, userId)
+		return yield* versionResponse(share, version, userId, manifest)
 	})
 
 /**
