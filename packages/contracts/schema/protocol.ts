@@ -1,5 +1,8 @@
 import { Schema } from 'effect'
 
+// The icon editor's schemas come from the Rust crate that owns them.
+export { IconBackground, IconConfig } from '@modrinth/content-management'
+
 export const PROTOCOL_VERSION = 2
 
 /**
@@ -483,24 +486,6 @@ export type PublicKeys = typeof PublicKeys.Type
 
 // Shapes the App's, the engine's and the Core's REST still use from the backend's old wire. The
 // backend's own contract is `src/backend.ts`.
-
-const IconColor = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/))
-
-export const SharedIconBackground = Schema.Union([
-	Schema.Struct({ type: Schema.Literal('color'), value: IconColor }),
-	Schema.Struct({
-		type: Schema.Literal('linear-top-down-gradient'),
-		top_color: IconColor,
-		bottom_color: IconColor,
-	}),
-])
-export type SharedIconBackground = typeof SharedIconBackground.Type
-
-export const SharedIconConfig = Schema.Struct({
-	background: SharedIconBackground,
-	symbol: Schema.String.check(Schema.isPattern(/^[a-z0-9_]{1,64}$/)),
-})
-export type SharedIconConfig = typeof SharedIconConfig.Type
 
 export const UserStatus = Schema.Struct({
 	user_id: Schema.String,

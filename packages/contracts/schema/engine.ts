@@ -1,7 +1,8 @@
 import { Schema } from 'effect'
 import { Raw, Stream, endpoint } from './endpoint'
 import { ModLoader, ReleaseChannel, StoreUsage } from './protocol'
-import { RemovedFile, SharedIconConfig, UserIds } from './protocol'
+import { IconConfig } from '@modrinth/content-management'
+import { RemovedFile, UserIds } from './protocol'
 
 export const LoadingBarType = Schema.Union([
 	Schema.Struct({
@@ -564,7 +565,7 @@ export const GameInstance = Schema.Struct({
 	launcher_feature_version: Schema.String,
 	name: Schema.String,
 	icon_path: Schema.NullOr(Schema.String),
-	icon_config: Schema.NullOr(SharedIconConfig),
+	icon_config: Schema.NullOr(IconConfig),
 	game_version: Schema.String,
 	protocol_version: Schema.NullOr(Schema.Number),
 	loader: ModLoader,
@@ -1346,7 +1347,7 @@ export const InstanceUpload = Schema.Struct({
 export type InstanceUpload = typeof InstanceUpload.Type
 
 export const EditedInstanceIcon = Schema.Struct({
-	config: SharedIconConfig,
+	config: IconConfig,
 	/** The icon the editor drew, as an image. */
 	image: Schema.Array(Schema.Number),
 })
@@ -1391,7 +1392,7 @@ export const SharedInstanceInstall = Schema.Struct({
 	server_manager_name: Schema.NullOr(Schema.String),
 	server_manager_icon_url: Schema.NullOr(Schema.String),
 	instance_icon_url: Schema.NullOr(Schema.String),
-	instance_icon_config: Schema.NullOr(SharedIconConfig),
+	instance_icon_config: Schema.NullOr(IconConfig),
 })
 export type SharedInstanceInstall = typeof SharedInstanceInstall.Type
 
@@ -1514,7 +1515,7 @@ export const SharedInstanceInviteInstallPreview = Schema.Struct({
 	serverManagerName: Schema.NullOr(Schema.String),
 	serverManagerIconUrl: Schema.NullOr(Schema.String),
 	instanceIconUrl: Schema.NullOr(Schema.String),
-	instanceIconConfig: Schema.NullOr(SharedIconConfig),
+	instanceIconConfig: Schema.NullOr(IconConfig),
 	preview: SharedInstanceInstallPreview,
 })
 export type SharedInstanceInviteInstallPreview = typeof SharedInstanceInviteInstallPreview.Type

@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { Socket, Stream, endpoint } from './endpoint'
 import { ApiError, ReleaseChannel, StoreUsage } from './protocol'
-import { SharedIconConfig } from './protocol'
+import { IconConfig } from '@modrinth/content-management'
 
 /** The header a dangerous route's fresh ticket travels in. */
 export const TICKET_HEADER = 'x-amberite-ticket'
@@ -493,7 +493,7 @@ export const ServerIcon = Schema.Struct({
 	/** The image's content hash: a new icon has a new one. */
 	hash: Schema.String,
 	/** Set when the icon editor drew it. */
-	config: Schema.NullOr(SharedIconConfig),
+	config: Schema.NullOr(IconConfig),
 })
 export type ServerIcon = typeof ServerIcon.Type
 
