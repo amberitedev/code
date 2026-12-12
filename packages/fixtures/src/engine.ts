@@ -41,5 +41,7 @@ export async function engine<A, E>(
 		),
 	)
 	if (exit._tag === 'Success') return exit.value
-	throw new FixtureError(`The engine on ${target.name} failed: ${Cause.pretty(exit.cause)}`)
+	throw new FixtureError({
+		message: `The engine on ${target.name} failed: ${Cause.pretty(exit.cause)}`,
+	})
 }

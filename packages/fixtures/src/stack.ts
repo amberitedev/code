@@ -47,19 +47,21 @@ export async function stack<const A extends string = never, const U extends stri
 	readonly cores?: ReadonlyArray<{ readonly owner: NoInfer<A | U> | null }>
 }): Promise<Stack<A, U>> {
 	const runner = current()
-	if (state.stack) throw new FixtureError('A fixture declares its stack once, on its first line.')
+	if (state.stack)
+		throw new FixtureError({ message: 'A fixture declares its stack once, on its first line.' })
 	const apps: ReadonlyArray<string> = input.apps ?? []
 	const users: ReadonlyArray<string> = input.users ?? []
 	const cores = input.cores ?? []
 	const names = [...apps, ...users]
 	for (const name of names) {
 		if (!/^[a-z][a-z0-9_]{1,30}$/.test(name) || name === 'cores') {
-			throw new FixtureError(
-				`"${name}" cannot name an account: use lowercase letters, digits and _.`,
-			)
+			throw new FixtureError({
+				message: `"${name}" cannot name an account: use lowercase letters, digits and _.`,
+			})
 		}
 	}
-	if (new Set(names).size !== names.length) throw new FixtureError('Two accounts share a name.')
+	if (new Set(names).size !== names.length)
+		throw new FixtureError({ message: 'Two accounts share a name.' })
 
 	const appDir = (index: number) => NodePath.join(runner.data, 'apps', String(index))
 	const coreDir = (index: number) => NodePath.join(runner.data, 'cores', String(index))
@@ -204,9 +206,9 @@ function emptyBackend(worktree: string, primary: string): string {
 			{ cwd: backend, encoding: 'utf8', windowsHide: true },
 		)
 		if (result.status !== 0) {
-			throw new FixtureError(
-				`The backend's migrations did not apply:\n${result.stdout}${result.stderr}`,
-			)
+			throw new FixtureError({
+				message: `The backend's migrations did not apply:\n${result.stdout}${result.stderr}`,
+			})
 		}
 		try {
 			NodeFS.renameSync(partial, made)
@@ -231,9 +233,9 @@ async function started<T>(
 		return await until(what, check, { timeoutMs: START_MS })
 	} catch (error) {
 		if (runtime().programs[label] !== 'starting') throw error
-		throw new FixtureError(
-			`${label} is still being built. Run the same command again to keep waiting. Its progress is in ${NodePath.join(current().data, 'dev.log')}`,
-		)
+		throw new FixtureError({
+			message: `${label} is still being built. Run the same command again to keep waiting. Its progress is in ${NodePath.join(current().data, 'dev.log')}`,
+		})
 	}
 }
 
@@ -254,9 +256,9 @@ async function appSignedIn(name: string, index: number): Promise<void> {
 			{ timeoutMs: 30_000 },
 		)
 	} catch {
-		throw new FixtureError(
-			`${name}'s App started but did not sign in. Its reason is in ${NodePath.join(current().data, 'dev.log')}`,
-		)
+		throw new FixtureError({
+			message: `${name}'s App started but did not sign in. Its reason is in ${NodePath.join(current().data, 'dev.log')}`,
+		})
 	}
 }
 

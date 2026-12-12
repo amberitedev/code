@@ -42,7 +42,9 @@ export async function patch(store: Store, table: string, where: Row, values: Row
 	const set = Object.keys(values)
 	const match = Object.keys(where)
 	if (set.length === 0 || match.length === 0) {
-		throw new FixtureError(`patch of ${table} needs columns to match and columns to set.`)
+		throw new FixtureError({
+			message: `patch of ${table} needs columns to match and columns to set.`,
+		})
 	}
 	const matching = match.map((name) => `"${name}" IS ?`).join(' AND ')
 	if (store === 'backend') {
@@ -63,7 +65,7 @@ export async function patch(store: Store, table: string, where: Row, values: Row
 		)
 		if (columns.size === 0) throw new Error(`no such table: ${table}`)
 		for (const name of [...set, ...match]) {
-			if (!columns.has(name)) throw new FixtureError(`${table} has no column ${name}.`)
+			if (!columns.has(name)) throw new FixtureError({ message: `${table} has no column ${name}.` })
 		}
 		// These columns hold SQLite's binary JSON, which reads back wrong when written as text.
 		const mark = (name: string) => (columns.get(name)!.toUpperCase() === 'JSONB' ? 'jsonb(?)' : '?')
@@ -74,7 +76,9 @@ export async function patch(store: Store, table: string, where: Row, values: Row
 }
 
 function noRow(where: string, table: string, match: Row): FixtureError {
-	return new FixtureError(`${table} on ${where} has no row with ${JSON.stringify(match)}.`)
+	return new FixtureError({
+		message: `${table} on ${where} has no row with ${JSON.stringify(match)}.`,
+	})
 }
 
 /** Through the backend itself: its database file belongs to the process serving it. */
@@ -112,9 +116,9 @@ function local<T>(store: App | Core, work: (db: NodeSqlite.DatabaseSync) => T): 
 			db.close()
 		}
 	}
-	throw new FixtureError(
-		`${label(store)} has no such table in ${files.join(' or ')}${missing instanceof Error ? ` (${missing.message})` : ''}.`,
-	)
+	throw new FixtureError({
+		message: `${label(store)} has no such table in ${files.join(' or ')}${missing instanceof Error ? ` (${missing.message})` : ''}.`,
+	})
 }
 
 function plain(row: Record<string, unknown>): Row {

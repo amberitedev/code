@@ -40,9 +40,9 @@ export async function expectIcon(share: string, name: string): Promise<void> {
 	])
 	const stored = typeof row?.icon_config === 'string' ? JSON.parse(row.icon_config) : null
 	if (!NodeUtil.isDeepStrictEqual(stored, ICON.config)) {
-		throw new FixtureError(
-			`The share of "${name}" should hold the icon its owner set, but the backend has ${row?.icon_config ?? 'no share'}. The engine logs why sending it up failed.`,
-		)
+		throw new FixtureError({
+			message: `The share of "${name}" should hold the icon its owner set, but the backend has ${row?.icon_config ?? 'no share'}. The engine logs why sending it up failed.`,
+		})
 	}
 }
 
@@ -83,9 +83,9 @@ export async function instance(
 	}))
 	const paired = state.stack?.cores.some((core) => core.owner !== null)
 	if (members.length > 0 && files.length > 0 && !paired) {
-		throw new FixtureError(
-			`"${spec.name}" shares loose files, which are kept on a paired Core, and this stack has none. Add one: cores: [{ owner: '${owner.name}' }]`,
-		)
+		throw new FixtureError({
+			message: `"${spec.name}" shares loose files, which are kept on a paired Core, and this stack has none. Add one: cores: [{ owner: '${owner.name}' }]`,
+		})
 	}
 
 	const created = await step(`${owner.name} installs "${spec.name}"`, async () =>
@@ -104,7 +104,9 @@ export async function instance(
 		(entry) => entry.id === created.instance_id,
 	)
 	if (!made)
-		throw new FixtureError(`${owner.name}'s App installed "${spec.name}" but does not list it.`)
+		throw new FixtureError({
+			message: `${owner.name}'s App installed "${spec.name}" but does not list it.`,
+		})
 	const ref = { instanceId: made.id }
 	const dir = NodePath.join(owner.dir, 'profiles', made.path)
 
@@ -120,9 +122,9 @@ export async function instance(
 				}),
 			)
 		} catch (error) {
-			throw new FixtureError(
-				`The mod ${mod} (Modrinth version ${version}) did not install. If Modrinth no longer has that version, pin another in packages/fixtures/kit/mods.ts. ${error instanceof Error ? error.message : String(error)}`,
-			)
+			throw new FixtureError({
+				message: `The mod ${mod} (Modrinth version ${version}) did not install. If Modrinth no longer has that version, pin another in packages/fixtures/kit/mods.ts. ${error instanceof Error ? error.message : String(error)}`,
+			})
 		}
 		// The App answers before it has listed the file it downloaded, and a publish reads that list.
 		await step(`${owner.name} adds the mod ${mod}`, () =>
@@ -172,9 +174,9 @@ export async function instance(
 	}
 	for (const member of members) {
 		if (!invited.users.some((user) => user.id === member.account.id)) {
-			throw new FixtureError(
-				`${owner.name} could not invite ${member.name} to "${spec.name}". An invite needs them to be friends: await friends(${owner.name}, ${member.name})`,
-			)
+			throw new FixtureError({
+				message: `${owner.name} could not invite ${member.name} to "${spec.name}". An invite needs them to be friends: await friends(${owner.name}, ${member.name})`,
+			})
 		}
 		await engine(member, (rpc) =>
 			rpc.AcceptPendingSharedInstanceInvite({ sharedInstanceId: share.id }),
@@ -211,9 +213,9 @@ export async function finished(
 			const now = await engine(who, (rpc) => rpc.GetInstallJob({ jobId: job.job_id }))
 			if (now.status === 'succeeded') return now
 			if (now.status === 'queued' || now.status === 'running') return undefined
-			throw new FixtureError(
-				`${name} could not install: ${JSON.stringify(now.error ?? now.status)}`,
-			)
+			throw new FixtureError({
+				message: `${name} could not install: ${JSON.stringify(now.error ?? now.status)}`,
+			})
 		},
 		// A first install downloads Minecraft, the loader and Java.
 		{ timeoutMs: 15 * 60_000, everyMs: 200 },

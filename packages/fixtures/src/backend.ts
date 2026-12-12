@@ -62,26 +62,26 @@ function send<T extends Tag>(
 			RpcClient.make(BackendRpcs, { flatten: true }),
 			// The client's type for one tag does not resolve while `T` is generic. No schema of the
 			// contract needs a service.
-			(client) => client(tag, payload) as Effect.Effect<Success<T>, unknown>,
+			(client) =>
+				(client as (tag: T, payload: Payload<T>) => Effect.Effect<Success<T>, Failure>)(
+					tag,
+					payload,
+				),
 		).pipe(
 			Effect.scoped,
 			Effect.provide(protocol),
 			Effect.mapError(
-				(error) => new FixtureError(`${tag} on the backend ${who} failed: ${describe(error)}`),
+				(error) =>
+					new FixtureError({ message: `${tag} on the backend ${who} failed: ${describe(error)}` }),
 			),
 		),
 	)
 }
 
+/** What a call fails with: the contract's tagged errors, or the transport's. */
+type Failure = { readonly _tag: string; readonly message: string }
+
 /** A tagged error as `Tag (message)`. */
-function describe(error: unknown): string {
-	const message =
-		Predicate.hasProperty(error, 'message') && typeof error.message === 'string'
-			? error.message
-			: String(error)
-	return Predicate.isTagged(error, 'RpcClientError') ||
-		!Predicate.hasProperty(error, '_tag') ||
-		typeof error._tag !== 'string'
-		? message
-		: `${error._tag} (${message})`
+function describe(error: Failure): string {
+	return error._tag === 'RpcClientError' ? error.message : `${error._tag} (${error.message})`
 }

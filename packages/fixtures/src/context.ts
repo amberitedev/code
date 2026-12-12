@@ -1,4 +1,5 @@
 // What a fixture's helpers share while it runs: the dev runner it talks to, and what `stack` made.
+import { Schema } from 'effect'
 
 /** The part of the dev runner's status a fixture reads. */
 export interface Runtime {
@@ -62,12 +63,10 @@ export interface Core {
 	readonly owner: Account | null
 }
 
-export class FixtureError extends Error {
-	constructor(message: string) {
-		super(message)
-		this.name = 'FixtureError'
-	}
-}
+/** What a fixture or its kit rejects with. Most are thrown from plain code. */
+export class FixtureError extends Schema.TaggedError<FixtureError>()('FixtureError', {
+	message: Schema.String,
+}) {}
 
 let runner: Runner | undefined
 
@@ -81,9 +80,10 @@ export function begin(value: Runner): void {
 
 export function current(): Runner {
 	if (!runner) {
-		throw new FixtureError(
-			'Fixture helpers only work in a file the fixture command runs: vp run fixture <file>',
-		)
+		throw new FixtureError({
+			message:
+				'Fixture helpers only work in a file the fixture command runs: vp run fixture <file>',
+		})
 	}
 	return runner
 }
@@ -130,7 +130,7 @@ export async function until<T>(
 	for (;;) {
 		const value = await check()
 		if (value !== undefined && value !== null && value !== false) return value
-		if (Date.now() > deadline) throw new FixtureError(`Gave up waiting until ${what}.`)
+		if (Date.now() > deadline) throw new FixtureError({ message: `Gave up waiting until ${what}.` })
 		await sleep(options.everyMs ?? 100)
 	}
 }

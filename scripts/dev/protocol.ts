@@ -72,7 +72,7 @@ export const Status = Schema.Struct({
 export type Status = typeof Status.Type
 
 export class UnknownProgram extends Schema.TaggedError<UnknownProgram>()('UnknownProgram', {
-	name: Schema.String,
+	program: Schema.String,
 	known: Schema.Array(Schema.String),
 }) {}
 

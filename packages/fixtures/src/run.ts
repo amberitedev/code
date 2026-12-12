@@ -22,7 +22,9 @@ export function resolveFixture(worktree: string, name: string): string {
 	const known = NodeFS.readdirSync(kept)
 		.filter((entry) => entry.endsWith('.ts'))
 		.map((entry) => entry.slice(0, -3))
-	throw new FixtureError(`No fixture ${name}. Pass a file, or one of: ${known.join(', ')}`)
+	throw new FixtureError({
+		message: `No fixture ${name}. Pass a file, or one of: ${known.join(', ')}`,
+	})
 }
 
 /**
@@ -91,7 +93,8 @@ export async function apply<T>(runner: Runner, build: () => Promise<T>): Promise
 	begin(runner)
 	const built = await build()
 	const made = state.stack
-	if (!made) throw new FixtureError('The fixture never called stack(), so nothing was applied.')
+	if (!made)
+		throw new FixtureError({ message: 'The fixture never called stack(), so nothing was applied.' })
 	for (const label of [...state.dirty]) await restartIfPatched(label)
 	await Promise.all(made.apps.map(rememberJava))
 	// Everything a helper started has finished by now, so no download is half written.
