@@ -129,8 +129,8 @@ const reported = HttpRouter.middleware(
 				const url = new URL(request.url, yield* Origin)
 				const site = { method: request.method, url: url.origin + url.pathname }
 				const error = Cause.squash(cause)
-				console.error('Backend request failed', site.method, url.pathname, error)
-				reportError(error, site, yield* Bindings, yield* WaitUntil)
+				yield* Effect.logError('Backend request failed', site.method, url.pathname, error)
+				yield* reportError(error, site, yield* Bindings, yield* WaitUntil)
 				return HttpServerResponse.text('An internal error occurred', { status: 500 })
 			}),
 		),

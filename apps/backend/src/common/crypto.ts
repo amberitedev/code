@@ -1,3 +1,5 @@
+import { nowMillis } from './time'
+
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 
 export function randomId(length = 8): string {
@@ -73,7 +75,7 @@ export async function totpCounter(secret: string, code: string): Promise<number 
 		false,
 		['sign'],
 	)
-	const current = Math.floor(Date.now() / 30000)
+	const current = Math.floor(nowMillis() / 30000)
 	for (const counter of [current - 1, current, current + 1]) {
 		const input = new ArrayBuffer(8)
 		new DataView(input).setBigUint64(0, BigInt(counter))

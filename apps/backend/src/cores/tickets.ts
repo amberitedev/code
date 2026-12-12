@@ -1,4 +1,5 @@
 import { type StoreHost, Unavailable } from '@amberite/contracts/backend'
+import { iso } from '../common/time'
 import {
 	type FetchTicket,
 	type PullTicket,
@@ -6,7 +7,7 @@ import {
 	type StoreTicket,
 	TICKET_ISSUER,
 } from '@amberite/contracts/schema/protocol'
-import { Effect } from 'effect'
+import { Clock, Effect } from 'effect'
 
 import { randomId } from '../common/crypto'
 import { Bindings } from '../common/services'
@@ -61,20 +62,22 @@ const encodeJson = (value: unknown) => base64url(new TextEncoder().encode(JSON.s
 type Ticket = SessionTicket | StoreTicket | FetchTicket | PullTicket
 
 /** `claims` signed, good for `ttl` seconds from now. */
-const sign = <T extends Ticket>(claims: Omit<T, 'iss' | 'iat' | 'exp' | 'jti'>, ttl: number) =>
-	Effect.gen(function* () {
-		const { kid, key } = yield* signingKey
-		const iat = Math.floor(Date.now() / 1000)
-		const body = { iss: TICKET_ISSUER, ...claims, iat, exp: iat + ttl, jti: randomId(32) }
-		const signed = `${encodeJson({ alg: 'EdDSA', typ: 'JWT', kid })}.${encodeJson(body)}`
-		const signature = yield* Effect.promise(() =>
-			crypto.subtle.sign('Ed25519', key, new TextEncoder().encode(signed)),
-		)
-		return {
-			ticket: `${signed}.${base64url(new Uint8Array(signature))}`,
-			expires: new Date(body.exp * 1000).toISOString(),
-		}
-	})
+const sign = Effect.fn('cores.tickets.sign')(function* <T extends Ticket>(
+	claims: Omit<T, 'iss' | 'iat' | 'exp' | 'jti'>,
+	ttl: number,
+) {
+	const { kid, key } = yield* signingKey
+	const iat = Math.floor((yield* Clock.currentTimeMillis) / 1000)
+	const body = { iss: TICKET_ISSUER, ...claims, iat, exp: iat + ttl, jti: randomId(32) }
+	const signed = `${encodeJson({ alg: 'EdDSA', typ: 'JWT', kid })}.${encodeJson(body)}`
+	const signature = yield* Effect.promise(() =>
+		crypto.subtle.sign('Ed25519', key, new TextEncoder().encode(signed)),
+	)
+	return {
+		ticket: `${signed}.${base64url(new Uint8Array(signature))}`,
+		expires: iso(body.exp * 1000),
+	}
+})
 
 // A backend without a ticket key serves no share at all, so outside `IssueTicket` a missing key
 // is a defect, not the caller's error.
@@ -91,30 +94,33 @@ export const fetchTicket = (coreIds: readonly string[], root: string) =>
 	)
 
 /** A ticket for `coreId` to copy `root` from `source`, which holds it. */
-export const pullTicket = (coreId: string, root: string, source: StoreHost) =>
-	Effect.gen(function* () {
-		const ticket = yield* fetchTicket([source.id], root)
-		const pull = yield* Effect.orDie(
-			sign<PullTicket>(
-				{
-					kind: 'pull',
-					aud: coreId,
-					root,
-					source: {
-						core: {
-							id: source.id,
-							address: source.address,
-							public_address: source.publicAddress,
-							cert_fingerprint: source.certFingerprint,
-						},
-						ticket,
+export const pullTicket = Effect.fn('cores.tickets.pullTicket')(function* (
+	coreId: string,
+	root: string,
+	source: StoreHost,
+) {
+	const ticket = yield* fetchTicket([source.id], root)
+	const pull = yield* Effect.orDie(
+		sign<PullTicket>(
+			{
+				kind: 'pull',
+				aud: coreId,
+				root,
+				source: {
+					core: {
+						id: source.id,
+						address: source.address,
+						public_address: source.publicAddress,
+						cert_fingerprint: source.certFingerprint,
 					},
+					ticket,
 				},
-				PULL_TTL_S,
-			),
-		)
-		return pull.ticket
-	})
+			},
+			PULL_TTL_S,
+		),
+	)
+	return pull.ticket
+})
 
 /** A session ticket for `user` to call one of their Cores. */
 export const sessionTicket = (

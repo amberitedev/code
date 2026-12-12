@@ -1,4 +1,5 @@
 import { Statement } from 'effect/sql'
+import { iso, nowMillis } from '../common/time'
 import {
 	CurrentAccount,
 	Forbidden,
@@ -30,7 +31,7 @@ export type InstanceRow = {
 	server_id: string | null
 }
 
-export const now = () => new Date().toISOString()
+export const now = () => iso(nowMillis())
 export const quarantined = () => new Forbidden({ message: 'Shared instance is quarantined' })
 export const blacklisted = () => new Forbidden({ message: 'This account cannot use sharing' })
 const notOwner = () => new Forbidden({ message: 'Only the owner can change this shared instance' })
@@ -41,12 +42,11 @@ const notOwner = () => new Forbidden({ message: 'Only the owner can change this 
  */
 export const revokedForbidden = ({ message }: NotMember) => Effect.fail(new Forbidden({ message }))
 
-export const instance = (id: string) =>
-	Effect.gen(function* () {
-		const result = yield* first<InstanceRow>`SELECT * FROM shared_instances WHERE id = ${id}`
-		if (!result) return yield* new NotFound({ message: 'Shared instance was not found' })
-		return result
-	})
+export const instance = Effect.fn('sharing.access.instance')(function* (id: string) {
+	const result = yield* first<InstanceRow>`SELECT * FROM shared_instances WHERE id = ${id}`
+	if (!result) return yield* new NotFound({ message: 'Shared instance was not found' })
+	return result
+})
 
 /**
  * SQL true while the server `s` may pass its share on: its Core's owner still owns the share it
@@ -63,30 +63,37 @@ export const LIVE_SERVER = `EXISTS (SELECT 1 FROM cores lc JOIN shared_instances
 export const PLAYERS = `hosted_server_players p JOIN hosted_servers s ON s.core_id = p.core_id AND s.server_id = p.server_id AND ${LIVE_SERVER}`
 
 /** Whether `userId` owns the share or has joined it as a member. Players are not members. */
-export const joinedMember = (item: InstanceRow, userId: string) =>
-	Effect.gen(function* () {
-		if (item.owner_id === userId) return true
-		return !!(yield* first`SELECT 1 FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id = ${userId} AND joined_at IS NOT NULL`)
-	})
+export const joinedMember = Effect.fn('sharing.access.joinedMember')(function* (
+	item: InstanceRow,
+	userId: string,
+) {
+	if (item.owner_id === userId) return true
+	return !!(yield* first`SELECT 1 FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id = ${userId} AND joined_at IS NOT NULL`)
+})
 
 /**
  * Whoever reads the share: its owner, its members, and the players of every server that follows
  * it. Pending ones too with `allowPending`, so an invite can be previewed.
  */
-export const member = (item: InstanceRow, userId: string, allowPending = false) =>
-	Effect.gen(function* () {
-		if (item.owner_id === userId) return
-		const row = yield* first<{
-			reads: number
-		}>`SELECT EXISTS (SELECT 1 FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id = ${userId} AND (${allowPending ? 1 : 0} OR joined_at IS NOT NULL))
+export const member = Effect.fn('sharing.access.member')(function* (
+	item: InstanceRow,
+	userId: string,
+	allowPending = false,
+) {
+	if (item.owner_id === userId) return
+	const row = yield* first<{
+		reads: number
+	}>`SELECT EXISTS (SELECT 1 FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id = ${userId} AND (${allowPending ? 1 : 0} OR joined_at IS NOT NULL))
 				OR EXISTS (SELECT 1 FROM ${Statement.literal(PLAYERS)} WHERE s.instance_id = ${item.id} AND p.user_id = ${userId} AND (${allowPending ? 1 : 0} OR p.joined_at IS NOT NULL)) AS reads`
-		if (!row?.reads) return yield* new NotMember({ message: 'Shared instance access was revoked' })
-	})
+	if (!row?.reads) return yield* new NotMember({ message: 'Shared instance access was revoked' })
+})
 
-export const owner = (item: InstanceRow, userId: string) =>
-	Effect.gen(function* () {
-		if (item.owner_id !== userId) return yield* notOwner()
-	})
+export const owner = Effect.fn('sharing.access.owner')(function* (
+	item: InstanceRow,
+	userId: string,
+) {
+	if (item.owner_id !== userId) return yield* notOwner()
+})
 
 /** The signed-in caller, refused while sharing is closed to them. */
 export const sharer = Effect.gen(function* () {
@@ -96,20 +103,22 @@ export const sharer = Effect.gen(function* () {
 })
 
 /** A share the caller reads, pending invitees too with `allowPending`. */
-export const readable = (id: string, userId: string, allowPending = false) =>
-	Effect.gen(function* () {
-		const item = yield* instance(id)
-		yield* member(item, userId, allowPending)
-		return item
-	})
+export const readable = Effect.fn('sharing.access.readable')(function* (
+	id: string,
+	userId: string,
+	allowPending = false,
+) {
+	const item = yield* instance(id)
+	yield* member(item, userId, allowPending)
+	return item
+})
 
 /** A share the caller owns. Anyone else's is `Forbidden`, members' too. */
-export const owned = (id: string, userId: string) =>
-	Effect.gen(function* () {
-		const item = yield* instance(id)
-		yield* owner(item, userId)
-		return item
-	})
+export const owned = Effect.fn('sharing.access.owned')(function* (id: string, userId: string) {
+	const item = yield* instance(id)
+	yield* owner(item, userId)
+	return item
+})
 
 export function iconConfig(item: InstanceRow): SharedInstance['iconConfig'] {
 	return item.icon_config ? JSON.parse(item.icon_config) : null

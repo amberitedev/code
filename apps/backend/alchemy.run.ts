@@ -7,7 +7,7 @@ import * as Alchemy from 'alchemy'
 import { adopt } from 'alchemy/AdoptPolicy'
 import { retain } from 'alchemy/RemovalPolicy'
 import * as Effect from 'effect/Effect'
-import { fileURLToPath } from 'node:url'
+import * as NodeURL from 'node:url'
 
 import { buckets, databases, durableObjects, worker } from './src/bindings.ts'
 
@@ -20,7 +20,7 @@ const STAGES = {
 
 const isStage = (stage: string): stage is keyof typeof STAGES => Object.hasOwn(STAGES, stage)
 
-const fromHere = (path: string) => fileURLToPath(new URL(path, import.meta.url).href)
+const fromHere = (path: string) => NodeURL.fileURLToPath(new URL(path, import.meta.url).href)
 
 export default Alchemy.Stack(
 	'AmberiteBackend',

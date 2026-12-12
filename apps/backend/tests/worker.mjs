@@ -1,15 +1,15 @@
-import { createHash } from 'node:crypto'
-import { readdir, readFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import * as NodeCrypto from 'node:crypto'
+import * as NodeFSP from 'node:fs/promises'
+import * as NodeModule from 'node:module'
+import * as NodeURL from 'node:url'
 
 import { buckets, databases, durableObjects, worker } from '../src/bindings.ts'
 import { client } from './client.mjs'
 
 export { client }
 
-const require = createRequire(import.meta.url)
-const wranglerRequire = createRequire(require.resolve('wrangler'))
+const require = NodeModule.createRequire(import.meta.url)
+const wranglerRequire = NodeModule.createRequire(require.resolve('wrangler'))
 // Miniflare 5 takes a new options shape; this test keeps the documented v4 one and converts it.
 const { Miniflare, convertV4MiniflareOptions } = wranglerRequire('miniflare')
 const { build } = wranglerRequire('esbuild')
@@ -24,7 +24,7 @@ const MAX_SUBREQUESTS = 50
  */
 export async function startBackend(name, bindings = {}, outboundService) {
 	const bundle = await build({
-		entryPoints: [fileURLToPath(new URL('metered.ts', import.meta.url))],
+		entryPoints: [NodeURL.fileURLToPath(new URL('metered.ts', import.meta.url))],
 		bundle: true,
 		write: false,
 		format: 'esm',
@@ -53,8 +53,8 @@ export async function startBackend(name, bindings = {}, outboundService) {
 	const db = await runtime.getD1Database('DB')
 	const migrations = new URL(`../${databases.DB.migrations}/`, import.meta.url)
 	const statements = []
-	for (const file of (await readdir(migrations)).sort()) {
-		const sql = (await readFile(new URL(file, migrations), 'utf8')).replace(/^--.*$/gm, '')
+	for (const file of (await NodeFSP.readdir(migrations)).sort()) {
+		const sql = (await NodeFSP.readFile(new URL(file, migrations), 'utf8')).replace(/^--.*$/gm, '')
 		statements.push(
 			...sql
 				.split(';')
@@ -72,7 +72,7 @@ export async function startBackend(name, bindings = {}, outboundService) {
 			)
 			.bind(
 				user,
-				createHash('sha256').update(`mra_${user}`).digest('hex'),
+				NodeCrypto.createHash('sha256').update(`mra_${user}`).digest('hex'),
 				user,
 				'2026-01-01',
 				'2026-01-01',

@@ -12,7 +12,7 @@ import * as NodeUtil from 'node:util'
 
 import { Cause, Effect, Exit, Fiber, Layer, Logger, Option, Queue, Schedule, Stream } from 'effect'
 
-import { writeLocalWranglerConfig } from '../apps/backend/src/bindings.ts'
+import { writeLocalWranglerConfig } from './wrangler-config.ts'
 import {
 	type ConnectedRunner,
 	connectRunner,

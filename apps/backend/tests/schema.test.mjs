@@ -1,5 +1,5 @@
-import assert from 'node:assert/strict'
-import test from 'node:test'
+import * as NodeAssert from 'node:assert/strict'
+import * as NodeTest from 'node:test'
 
 import { startBackend } from './worker.mjs'
 
@@ -29,7 +29,7 @@ const PLANS = [
 	],
 ]
 
-test('the hot queries use their indexes', async () => {
+NodeTest.test('the hot queries use their indexes', async () => {
 	const backend = await startBackend('schema')
 	try {
 		for (const [index, query] of PLANS) {
@@ -37,7 +37,7 @@ test('the hot queries use their indexes', async () => {
 				.prepare(`EXPLAIN QUERY PLAN ${query.replace(/\?\d*/g, "'x'")}`)
 				.all()
 			const plan = results.map((row) => row.detail).join('\n')
-			assert.ok(plan.includes(`INDEX ${index} (`), `${index}:\n${plan}`)
+			NodeAssert.ok(plan.includes(`INDEX ${index} (`), `${index}:\n${plan}`)
 		}
 	} finally {
 		await backend.dispose()

@@ -52,28 +52,29 @@ const removable = (file: RemovedFile) =>
 		REMOVED_FILE_SUFFIXES.some((suffix) => file.filename.endsWith(suffix)))
 
 /** Pushed files, each by itself: that it repeats another is for the whole version to tell. */
-export const checkFiles = (files: readonly ExternalFile[]) =>
-	Effect.gen(function* () {
-		for (const file of files) {
-			if (!safePath(file.fileName)) return yield* invalid('Invalid file path')
-			// Every chunk of 1 MiB, and the last one even when empty, carries a 16-byte tag.
-			const tags = Math.max(1, Math.ceil(file.fileSize / 1_048_576))
-			if (file.objectSize !== file.fileSize + 16 * tags)
-				return yield* invalid(`Invalid objectSize for ${file.fileName}`)
-			const contentFile = CONTENT_TYPES.has(file.fileType)
-			if (contentFile && file.key !== undefined)
-				return yield* invalid(`${file.fileName} must not carry a key`)
-			if (!contentFile && file.key === undefined)
-				return yield* invalid(`Invalid key for ${file.fileName}`)
-		}
-	})
+export const checkFiles = Effect.fn('sharing.parse.checkFiles')(function* (
+	files: readonly ExternalFile[],
+) {
+	for (const file of files) {
+		if (!safePath(file.fileName)) return yield* invalid('Invalid file path')
+		// Every chunk of 1 MiB, and the last one even when empty, carries a 16-byte tag.
+		const tags = Math.max(1, Math.ceil(file.fileSize / 1_048_576))
+		if (file.objectSize !== file.fileSize + 16 * tags)
+			return yield* invalid(`Invalid objectSize for ${file.fileName}`)
+		const contentFile = CONTENT_TYPES.has(file.fileType)
+		if (contentFile && file.key !== undefined)
+			return yield* invalid(`${file.fileName} must not carry a key`)
+		if (!contentFile && file.key === undefined)
+			return yield* invalid(`Invalid key for ${file.fileName}`)
+	}
+})
 
 /** A pushed version's content, with its Modrinth ids deduplicated. */
-export const checkContent = (content: VersionContent) =>
-	Effect.gen(function* () {
-		if (content.removedFiles.length && !content.modpackId)
-			return yield* invalid('Removed modpack files require a modpackId')
-		if (!content.removedFiles.every(removable))
-			return yield* invalid('Invalid removed modpack file')
-		return { ...content, modrinthIds: [...new Set(content.modrinthIds)] } satisfies VersionContent
-	})
+export const checkContent = Effect.fn('sharing.parse.checkContent')(function* (
+	content: VersionContent,
+) {
+	if (content.removedFiles.length && !content.modpackId)
+		return yield* invalid('Removed modpack files require a modpackId')
+	if (!content.removedFiles.every(removable)) return yield* invalid('Invalid removed modpack file')
+	return { ...content, modrinthIds: [...new Set(content.modrinthIds)] } satisfies VersionContent
+})

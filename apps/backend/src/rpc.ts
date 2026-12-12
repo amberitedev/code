@@ -27,7 +27,7 @@ const handlers = Served.toLayer({
 // the server's codecs are built from the same schemas. Each input is wrong on purpose: reaching the
 // check compiles it.
 for (const rpc of Served.requests.values()) {
-	Schema.decodeUnknownExit(RpcSerialization.json.codecFor(rpc.payloadSchema))(undefined)
+	Schema.decodeExit(RpcSerialization.json.codecFor(rpc.payloadSchema))(undefined as never)
 	const encode = Schema.encodeUnknownExit(RpcSerialization.json.codecFor(Rpc.exitSchema(rpc)))
 	encode(Exit.succeed(undefined))
 	encode(Exit.fail(undefined))
@@ -47,8 +47,8 @@ const reported = Layer.effect(Reported)(
 						return yield* Effect.failCause(cause)
 					const error = Cause.squash(cause)
 					const site = { method: 'POST', url: `${yield* Origin}/rpc/${rpc._tag}` }
-					console.error('Backend call failed', site.url, error)
-					reportError(error, site, env, yield* WaitUntil)
+					yield* Effect.logError('Backend call failed', site.url, error)
+					yield* reportError(error, site, env, yield* WaitUntil)
 					return yield* Effect.die(new Error('An internal error occurred'))
 				}),
 			)

@@ -4,6 +4,7 @@ import {
 	type UserStatus,
 } from '@amberite/contracts/backend'
 import { DurableObject } from 'cloudflare:workers'
+import { iso, nowMillis } from '../common/time'
 import { Cause, Effect, Option, Schema } from 'effect'
 import { Headers as HttpHeaders } from 'effect/http'
 
@@ -25,15 +26,10 @@ const decodeMessage = Schema.decodeUnknownOption(
 const ONLINE_FRIENDS = 'online-friends'
 
 /**
- * One object per account keeps all its installations online through Worker hibernation.
- *
- * A socket is trusted until its session's expiry, checked in memory. Revoking a session early
- * (signing out, a lock, an admin reset, deleting the account) calls `revalidateSessions`, so no
- * message or presence lookup has to ask D1 whether the session still exists.
- *
- * Coming online asks every friend's object, which answers with its presence. From then on the
- * object remembers which friends are online, from those answers and the presence messages it is
- * sent, so a status change or going offline wakes only the objects of friends who are online.
+ * One object per account keeps all its installations online through Worker hibernation. A socket
+ * is trusted until its session's expiry, checked in memory; revoking a session early calls
+ * `revalidateSessions`. Coming online asks every friend's object for its presence, and from then on
+ * only the objects of friends who are online are woken by a status change.
  */
 export class FriendsHub extends DurableObject<Env> {
 	/** The friends known to be online, as stored under `ONLINE_FRIENDS`; loaded on first use. */
@@ -47,7 +43,7 @@ export class FriendsHub extends DurableObject<Env> {
 			userId: account.id,
 			sessionId: account.session_id,
 			expires: account.expires,
-			presence: { userId: account.id, profileName: null, lastUpdate: new Date().toISOString() },
+			presence: { userId: account.id, profileName: null, lastUpdate: iso(nowMillis()) },
 		}
 		pair[1].serializeAttachment(connection)
 		this.ctx.acceptWebSocket(pair[1])
@@ -111,7 +107,7 @@ export class FriendsHub extends DurableObject<Env> {
 
 	async webSocketMessage(socket: WebSocket, raw: string | ArrayBuffer): Promise<void> {
 		const connection = attachment(socket)
-		if (Date.parse(connection.expires) <= Date.now()) {
+		if (Date.parse(connection.expires) <= nowMillis()) {
 			socket.close(4001, 'Session expired')
 			return
 		}
@@ -131,7 +127,7 @@ export class FriendsHub extends DurableObject<Env> {
 		connection.presence = {
 			userId: connection.userId,
 			profileName,
-			lastUpdate: new Date().toISOString(),
+			lastUpdate: iso(nowMillis()),
 		}
 		socket.serializeAttachment(connection)
 		await this.broadcast(connection.userId, { _tag: 'StatusUpdate', status: connection.presence })
@@ -149,7 +145,7 @@ export class FriendsHub extends DurableObject<Env> {
 
 	/** Set for the earliest session expiry: closes the installations whose session ended. */
 	async alarm(): Promise<void> {
-		const now = Date.now()
+		const now = nowMillis()
 		const expired = this.ctx
 			.getWebSockets()
 			.filter(
@@ -168,7 +164,7 @@ export class FriendsHub extends DurableObject<Env> {
 		const results = await this.run(
 			all<{
 				id: string
-			}>`SELECT id FROM sessions WHERE id IN (SELECT value FROM json_each(${JSON.stringify(sockets.map((socket) => attachment(socket).sessionId))})) AND expires > ${new Date().toISOString()}`,
+			}>`SELECT id FROM sessions WHERE id IN (SELECT value FROM json_each(${JSON.stringify(sockets.map((socket) => attachment(socket).sessionId))})) AND expires > ${iso(nowMillis())}`,
 		)
 		const live = new Set(results.map((row) => row.id))
 		const revoked = sockets.filter((socket) => !live.has(attachment(socket).sessionId))
@@ -186,7 +182,7 @@ export class FriendsHub extends DurableObject<Env> {
 
 	/** Open sockets whose session has not expired. */
 	private online(): WebSocket[] {
-		const now = Date.now()
+		const now = nowMillis()
 		return this.ctx
 			.getWebSockets()
 			.filter(
@@ -267,32 +263,32 @@ export const notifyUser = (userId: string, ...messages: FriendsServerMessage[]) 
 		Effect.promise(() => env.FRIENDS.getByName(userId).notify(...messages)),
 	).pipe(
 		Effect.catchCause((cause) =>
-			Effect.sync(() => console.error('Live notification failed', Cause.squash(cause))),
+			Effect.logError('Live notification failed', Cause.squash(cause)),
 		),
 	)
 
-export const friendsStatuses = (userId: string) =>
-	Effect.gen(function* () {
-		const env = yield* Bindings
-		const statuses = yield* Effect.forEach(
-			yield* friendIds(userId),
-			(id) => Effect.promise(() => env.FRIENDS.getByName(id).status()),
-			{ concurrency: 'unbounded' },
-		)
-		return statuses.filter((status) => status !== null)
-	})
+export const friendsStatuses = Effect.fn('social.socket.friendsStatuses')(function* (
+	userId: string,
+) {
+	const env = yield* Bindings
+	const statuses = yield* Effect.forEach(
+		yield* friendIds(userId),
+		(id) => Effect.promise(() => env.FRIENDS.getByName(id).status()),
+		{ concurrency: 'unbounded' },
+	)
+	return statuses.filter((status) => status !== null)
+})
 
 /** Hands the App's socket to its account's `FriendsHub`. */
-export const friendsSocket = (request: Request) =>
-	Effect.gen(function* () {
-		if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
-			return new Response('WebSocket required', { status: 426 })
-		const code = new URL(request.url).searchParams.get('code') ?? ''
-		const account = yield* accountFor(code)
-		const headers = new Headers(request.headers)
-		headers.set('authorization', `Bearer ${code}`)
-		const env = yield* Bindings
-		return yield* Effect.promise(() =>
-			env.FRIENDS.getByName(account.id).fetch(new Request(request, { headers })),
-		)
-	})
+export const friendsSocket = Effect.fn('social.socket.friendsSocket')(function* (request: Request) {
+	if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
+		return new Response('WebSocket required', { status: 426 })
+	const code = new URL(request.url).searchParams.get('code') ?? ''
+	const account = yield* accountFor(code)
+	const headers = new Headers(request.headers)
+	headers.set('authorization', `Bearer ${code}`)
+	const env = yield* Bindings
+	return yield* Effect.promise(() =>
+		env.FRIENDS.getByName(account.id).fetch(new Request(request, { headers })),
+	)
+})

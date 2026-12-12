@@ -1,3 +1,7 @@
+import { Clock, Effect } from 'effect'
+import { SecureRandom } from 'effect/crypto'
+import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
+
 import type { Env } from './types'
 
 // The DSN's public key and project, posted to as the browser SDK does. Not a secret.
@@ -14,18 +18,18 @@ export type CallSite = { method: string; url: string }
  * Sends an unexpected error to Sentry without delaying the response, only where `SENTRY_ENABLED`
  * is set: the production Worker. Carries the method and path, never headers, query or body.
  */
-export function reportError(
+export const reportError = Effect.fn('sentry.reportError')(function* (
 	error: unknown,
 	site: CallSite,
 	env: Env,
 	waitUntil: (promise: Promise<unknown>) => void,
-): void {
+) {
 	if (env.SENTRY_ENABLED !== 'true') return
 	const url = new URL(site.url)
-	const eventId = crypto.randomUUID().replaceAll('-', '')
+	const eventId = SecureRandom.uuidV4Unsafe().replaceAll('-', '')
 	const event = {
 		event_id: eventId,
-		timestamp: Date.now() / 1000,
+		timestamp: (yield* Clock.currentTimeMillis) / 1000,
 		platform: 'javascript',
 		level: 'error',
 		environment: 'production',
@@ -37,12 +41,11 @@ export function reportError(
 		.map((part) => JSON.stringify(part))
 		.join('\n')
 		.replace(SECRETS, '[redacted]')
-	waitUntil(
-		fetch(ENVELOPE_URL, { method: 'POST', body: envelope })
-			.then((response) => response.body?.cancel())
-			.catch(() => undefined),
-	)
-}
+	const send = HttpClient.execute(
+		HttpClientRequest.post(ENVELOPE_URL).pipe(HttpClientRequest.bodyText(envelope)),
+	).pipe(Effect.scoped, Effect.ignore, Effect.provide(FetchHttpClient.layer))
+	waitUntil(Effect.runPromiseWith(yield* Effect.context<never>())(send))
+})
 
 /** `error` and the chain of errors that caused it, newest first. */
 function causes(error: unknown): Error[] {
