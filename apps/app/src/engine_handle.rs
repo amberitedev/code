@@ -6,7 +6,7 @@ use tokio::sync::watch;
 
 use crate::state::Desktop;
 
-rsfx::import!({ Startup } from "@amberite/contracts/desktop");
+rsfx::import!({ Startup, StartupFailure } from "@amberite/contracts/desktop");
 
 /// The engine App setup starts, which the local server's routes wait for.
 #[derive(Clone)]
@@ -116,7 +116,7 @@ impl EngineHandle {
                 State::Starting => Startup::Starting {},
                 State::Ready(_) => Startup::Ready {},
                 State::Failed(error) => Startup::Failed {
-                    reason: error.description.clone(),
+                    reason: failure(error),
                 },
             };
             Some((status, startup))
@@ -143,6 +143,23 @@ fn startup_error(error: anyhow::Error) -> ApiError {
     }
 }
 
+fn failure(error: &ApiError) -> StartupFailure {
+    match error.error {
+        ErrorCode::DirectoryMoveNoSpace => {
+            StartupFailure::DirectoryMoveNoSpace {}
+        }
+        ErrorCode::DirectoryMovePermissionDenied => {
+            StartupFailure::DirectoryMovePermissionDenied {}
+        }
+        ErrorCode::DirectoryMoveFailed => {
+            StartupFailure::DirectoryMoveFailed {}
+        }
+        _ => StartupFailure::Unknown {
+            detail: error.description.clone(),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -166,17 +183,23 @@ mod tests {
                 let attempt = attempts.fetch_add(1, Ordering::SeqCst);
                 let dir = Arc::clone(&dir);
                 async move {
-                    anyhow::ensure!(attempt > 0, "the data folder is in use");
+                    if attempt == 0 {
+                        let full =
+                            engine::ErrorKind::NotEnoughSpace { required: 1 };
+                        let error = anyhow::Error::new(full);
+                        return Err(error
+                            .context(engine::ErrorKind::DirectoryMoveFailed));
+                    }
                     crate::data_dir::tests::open(dir.path(), None).await
                 }
             }
         });
-        match startup.next().await {
-            Some(Startup::Failed { reason }) => {
-                assert_eq!(reason, "the data folder is in use");
-            }
-            _ => panic!("the start did not fail"),
-        }
+        assert!(matches!(
+            startup.next().await,
+            Some(Startup::Failed {
+                reason: StartupFailure::DirectoryMoveNoSpace {}
+            })
+        ));
 
         handle.retry();
         loop {
@@ -187,5 +210,14 @@ mod tests {
             }
         }
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_failure_the_app_cannot_name_keeps_its_message() {
+        let error = startup_error(anyhow::anyhow!("the data folder is in use"));
+        assert!(matches!(
+            failure(&error),
+            StartupFailure::Unknown { detail } if detail == "the data folder is in use"
+        ));
     }
 }

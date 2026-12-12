@@ -55,7 +55,10 @@ export const Startup = Html.component({
 			Subscription.make('startup', null, () =>
 				Stream.unwrap(Effect.map(Desktop, (desktop) => desktop.WatchStartup())).pipe(
 					Stream.catch((error) =>
-						Stream.succeed<StartupState>({ _tag: 'Failed', reason: error.message }),
+						Stream.succeed<StartupState>({
+							_tag: 'Failed',
+							reason: { _tag: 'Unknown', detail: error.message },
+						}),
 					),
 					Stream.map((startup) => Message.ChangedStartup({ startup })),
 				),

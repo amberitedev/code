@@ -3,14 +3,40 @@ import './splash.css'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { defineMessages, type VIntl } from '@amberite/effect-ui/composables/i18n'
 import { commonMessages } from '@amberite/effect-ui/utils/common-messages'
-import type { Startup } from '@amberite/contracts/desktop'
+import type { Startup, StartupFailure } from '@amberite/contracts/desktop'
 import type { Html } from 'effect/ui/html'
 
 import AppLogo from './app-logo.svg?view'
 
 const messages = defineMessages({
 	startFailed: { id: 'app.splash.start-failed', defaultMessage: 'Amberite could not start' },
+	moveNoSpace: {
+		id: 'app.splash.directory-move-no-space',
+		defaultMessage:
+			'Its data folder was being moved, and the new drive does not have enough space.',
+	},
+	movePermissionDenied: {
+		id: 'app.splash.directory-move-permission-denied',
+		defaultMessage: 'Its data folder was being moved somewhere Amberite is not allowed to write.',
+	},
+	moveFailed: {
+		id: 'app.splash.directory-move-failed',
+		defaultMessage: 'Its data folder could not be moved.',
+	},
 })
+
+const describe = (intl: VIntl, reason: StartupFailure) => {
+	switch (reason._tag) {
+		case 'DirectoryMoveNoSpace':
+			return intl.formatMessage(messages.moveNoSpace)
+		case 'DirectoryMovePermissionDenied':
+			return intl.formatMessage(messages.movePermissionDenied)
+		case 'DirectoryMoveFailed':
+			return intl.formatMessage(messages.moveFailed)
+		case 'Unknown':
+			return reason.detail
+	}
+}
 
 /**
  * What the window shows until the App has started: the wordmark over the cube, with a bar while it
@@ -46,7 +72,7 @@ export const Splash = <M>(
 							.attr('role', 'alert')
 							.children(
 								h.p.class('m-0 font-semibold').children(intl.formatMessage(messages.startFailed)),
-								h.p.class('m-0 text-secondary').children(startup.reason),
+								h.p.class('m-0 text-secondary').children(describe(intl, startup.reason)),
 								Button(h, { type: 'colored', color: 'brand' })
 									.on('click', onRetry)
 									.children(intl.formatMessage(commonMessages.retryButton)),

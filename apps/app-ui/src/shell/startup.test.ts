@@ -1,3 +1,4 @@
+import type { StartupFailure } from '@amberite/contracts/desktop'
 import { I18n } from '@amberite/effect-ui/providers/i18n'
 import { Effect } from 'effect'
 import { Component, Subscription } from 'effect/ui'
@@ -39,19 +40,27 @@ it('shows the splash until the App has started, then the page', () =>
 			.toExist(),
 	))
 
+const failed = (reason: StartupFailure) =>
+	({ _tag: 'ChangedStartup', startup: { _tag: 'Failed', reason } }) as const
+
 it('shows why the start failed, and Retry starts it again', () =>
 	scene((s) =>
 		s
-			.subscription(startup, {
-				_tag: 'ChangedStartup',
-				startup: { _tag: 'Failed', reason: 'The data folder is in use' },
-			})
+			.subscription(startup, failed({ _tag: 'DirectoryMoveNoSpace' }))
 			.expect(HtmlLocator.role('alert'))
-			.toHaveText(/Amberite could not start.*The data folder is in use/)
+			.toHaveText(/Amberite could not start.*does not have enough space/)
 			.click(HtmlLocator.role('button', { name: 'Retry' }))
 			.expectExact(RetryStartup)
 			.resolve(RetryStartup, Component.noop)
 			.subscription(startup, { _tag: 'ChangedStartup', startup: { _tag: 'Starting' } })
 			.expect(starting)
 			.toExist(),
+	))
+
+it('shows the message of a failure the App cannot name', () =>
+	scene((s) =>
+		s
+			.subscription(startup, failed({ _tag: 'Unknown', detail: 'The data folder is in use' }))
+			.expect(HtmlLocator.role('alert'))
+			.toHaveText(/Amberite could not start.*The data folder is in use/),
 	))

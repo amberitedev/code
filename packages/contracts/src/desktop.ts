@@ -2,12 +2,22 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
+/** Why the engine could not start. The UI words each one; only an unknown cause carries a message. */
+export const StartupFailure = Schema.TaggedUnion({
+	/** The data folder was being moved, and its new disk has no room for it. */
+	DirectoryMoveNoSpace: {},
+	/** The data folder was being moved somewhere the App may not write. */
+	DirectoryMovePermissionDenied: {},
+	DirectoryMoveFailed: {},
+	Unknown: { detail: Schema.String },
+})
+export type StartupFailure = typeof StartupFailure.Type
+
 /** How the App's start is going. The engine starts once the window is up. */
 export const Startup = Schema.TaggedUnion({
 	Starting: {},
 	Ready: {},
-	/** The engine could not start, such as when its data folder cannot be opened. */
-	Failed: { reason: Schema.String },
+	Failed: { reason: StartupFailure },
 })
 export type Startup = typeof Startup.Type
 
