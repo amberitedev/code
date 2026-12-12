@@ -46,7 +46,7 @@ const PACKAGES = [
 		name: '@amberite/shared',
 		folder: 'packages/shared',
 		test: false,
-		reachedBy: ['packages/shared'],
+		reachedBy: ['packages/shared', 'packages/contracts'],
 	},
 	// Its typecheck holds the hand-written schemas to the types generated from Rust.
 	{
@@ -187,13 +187,18 @@ const contractTests = NodeFS.readdirSync(NodePath.join(root, 'packages/contracts
 })
 	.filter((file) => file.endsWith('.test.ts'))
 	.map((file) => `packages/contracts/src/${file.replaceAll('\\', '/')}`)
-// The root test run (vite.config.ts) covers scripts/, the unit tests of api-client, contracts, fixtures, ui,
-// effect-ui, client-runtime and app-ui, and the App frontend's unit and browser tests. A test sits beside the file it covers.
+// Both languages' tests of a shared rule read its cases file, so a changed case runs them.
+const sharedTests = NodeFS.readdirSync(NodePath.join(root, 'packages/shared/src'))
+	.filter((file) => file.endsWith('.test.ts'))
+	.map((file) => `packages/shared/src/${file}`)
+// The root test run (vite.config.ts) covers scripts/, the unit tests of api-client, contracts, fixtures, shared,
+// ui, effect-ui, client-runtime and app-ui, and the App frontend's unit and browser tests. A test sits beside the file it covers.
 const unitTests = changed.flatMap((file) => {
 	// A contract test checks every RPC, such as the host-path guard, so any contract change runs them all.
 	if (/^packages\/contracts\/src\/.+\.ts$/.test(file)) return contractTests
+	if (file.startsWith('packages/shared/cases/')) return sharedTests
 	if (
-		!/^(?:scripts|apps\/app-(?:frontend|ui)\/src|packages\/(?:api-client|client-runtime|effect-ui|fixtures|ui)\/src)\/.+\.(?:ts|vue)$/.test(
+		!/^(?:scripts|apps\/app-(?:frontend|ui)\/src|packages\/(?:api-client|client-runtime|effect-ui|fixtures|shared|ui)\/src)\/.+\.(?:ts|vue)$/.test(
 			file,
 		)
 	)

@@ -12,6 +12,7 @@ members = [
   "packages/modrinth-sandbox",
   "packages/modrinth-skin-rendering",
   "packages/path-util",
+  "packages/shared",
   "packages/sharing-client",
   "packages/sharing-storage",
   "packages/toasty",
@@ -127,6 +128,7 @@ serde_with = "3.24.0"
 sha1 = "0.11.0"
 sha1_smol = { version = "1.0.1", features = ["std"] }
 sha2 = "0.11.1"
+shared = { path = "packages/shared" }
 sharing-client = { path = "packages/sharing-client" }
 sharing-storage = { path = "packages/sharing-storage" }
 shlex = "2.0.1"

@@ -9441,6 +9441,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "shared"
+version = "0.0.0"
+dependencies = [
+ "contracts",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "sharing-client"
 version = "0.0.0"
 dependencies = [
@@ -9465,6 +9474,7 @@ dependencies = [
  "serde_json",
  "sha1_smol",
  "sha2 0.11.1",
+ "shared",
  "sharing-client",
  "sqlx",
  "tar",
