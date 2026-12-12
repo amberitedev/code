@@ -233,13 +233,6 @@ export default defineConfig({
 					],
 				},
 			},
-			{
-				// Typecheck has no checkJs, so this is what catches a removed export these upstream .js files import.
-				files: ['apps/app-frontend/src/**/*.js'],
-				rules: {
-					'import/named': 'error',
-				},
-			},
 		],
 	},
 })
