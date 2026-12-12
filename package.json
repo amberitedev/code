@@ -55,6 +55,7 @@
 	"devDependencies": {
 		"@coderabbitai/config": "5.4.0",
 		"@crowdin/crowdin-api-client": "^1.60.0",
+		"@effect/platform-node": "4.2.0",
 		"@formatjs/icu-messageformat-parser": "^3.5.23",
 		"@modrinth/tooling-config": "workspace:*",
 		"@oxlint/plugins": "1.96.0",

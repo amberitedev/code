@@ -1,10 +1,8 @@
 // What a fixture's helpers share while it runs: the dev runner it talks to, and what `stack` made.
 
-/** The part of the dev runner's `.data/runtime.json` a fixture reads. */
+/** The part of the dev runner's status a fixture reads. */
 export interface Runtime {
 	readonly programs: Readonly<Record<string, string>>
-	/** Finished `stop` and `rs` requests by id, with the state each left its program in. */
-	readonly requests: Readonly<Record<string, string>>
 	readonly stackId?: string
 	readonly apps: ReadonlyArray<{
 		readonly dataDir: string
@@ -25,10 +23,16 @@ export interface Runner {
 	readonly worktree: string
 	readonly primary: string
 	readonly data: string
-	/** The runner's state, read again each time. Throws once the runner can no longer be used. */
-	readonly runtime: () => Runtime | undefined
-	/** One line for the runner, such as `rs core:1`. */
-	readonly send: (command: string) => void
+	/** The status the runner pushed last. Throws once the runner can no longer be used. */
+	readonly runtime: () => Runtime
+	/** Stops everything that holds data. Resolves once it has stopped. */
+	readonly halt: () => Promise<void>
+	/** Starts the stack file the fixture just wrote. */
+	readonly startStack: () => Promise<void>
+	/** Starts a program again. Resolves once it answers or has failed, with its state. */
+	readonly restart: (label: string) => Promise<string>
+	/** Stops a program on purpose. Resolves once it has exited, with its state. */
+	readonly stop: (label: string) => Promise<string>
 }
 
 export interface Account {
@@ -96,15 +100,9 @@ export const state = {
 	coreTokens: new Map<string, string>(),
 }
 
-/** The runner's state, which has to exist while a fixture runs. */
+/** The runner's status, which it pushes as it changes. */
 export function runtime(): Runtime {
-	// The runner rewrites its file as programs start and stop, so one read can land mid-write.
-	for (let attempt = 0; attempt < 50; attempt += 1) {
-		const value = current().runtime()
-		if (value) return value
-		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
-	}
-	throw new FixtureError('The dev runner is not running.')
+	return current().runtime()
 }
 
 /** Runs one named part of a fixture and prints how long it took, so a slow apply shows where. */
@@ -115,7 +113,7 @@ export async function step<T>(name: string, work: () => Promise<T>): Promise<T> 
 	return result
 }
 
-export function sleep(ms: number): Promise<void> {
+function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms))
 }
 

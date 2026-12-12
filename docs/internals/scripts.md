@@ -266,7 +266,8 @@ stable, but an occupied port can shift the actual run.
 ## Process ownership
 
 The dev runner stops its child processes when it receives Ctrl+C or the `quit` input command.
-`vp run down` stops the PID recorded in `.data/runtime.json` and nothing else. Never kill by a broad process name, command
+`vp run down` asks this checkout's runner to stop, and kills the PID recorded in `.data/runtime.json`
+only when the runner does not answer. Never kill by a broad process name, command
 match, or worktree path: several worktrees may be running Node, Core, and Tauri at the same
 time, and a pattern can also match the agent doing the work.
 
@@ -281,8 +282,14 @@ name. This is how a fixture's state gets a Core that is offline or a backend tha
 killing a process by PID.
 
 The runner takes the same commands on its terminal, as `stop <name>`, `rs <name>`, `app`, `tab`,
-`rebuild`, `approve`, `fixture <name>` and `reset`; `help` lists them. Both forms write a line to `.data/dev-commands`, which the runner empties when it
-starts and reads every half second.
+`rebuild`, `approve`, `fixture <name>` and `reset`; `help` lists them.
+
+Commands reach the runner over a socket of its checkout (a named pipe on Windows), an Effect RPC
+server in [`scripts/dev`](../../scripts/dev). The runner pushes its status to whoever listens, so
+`status --wait` and fixtures wait on it without polling. What a client holds lasts as long as its
+connection: a fixture's turn, and the stack a scenario starts with `dev --held`, which stops once
+the last connection holding it closes, however its holder ended. `runtime.json` is still written
+for the dev shell and copal.
 
 The combined terminal removes repetitive progress output. Vite+ forwards App console
 errors and warnings to the same terminal; error and warning notifications are logged there too.

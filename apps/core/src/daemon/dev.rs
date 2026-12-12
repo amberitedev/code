@@ -17,7 +17,7 @@ pub enum Program {
     Is(State),
 }
 
-/// A program's state in the runner, as `ProgramState` in `scripts/dev-runner.ts` names it.
+/// A program's state in the runner, as `ProgramState` in `scripts/dev/protocol.ts` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {

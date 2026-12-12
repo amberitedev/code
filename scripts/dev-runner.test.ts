@@ -8,12 +8,10 @@ import { describe, expect, it } from 'vite-plus/test'
 import {
 	appLocalAddresses,
 	appTabUrl,
-	createCommandInput,
 	createRuntimeEnvironment,
 	createSharedSpecs,
 	createStackSpecs,
 	findFirstAvailableOffset,
-	fixtureTurn,
 	importedPackages,
 	isBrowserAllowedPort,
 	parseInput,
@@ -231,32 +229,6 @@ describe('dev runner stack', () => {
 			expect(moved!.secret).toBe(carol!.secret)
 		} finally {
 			taken.close()
-			NodeFS.rmSync(scratch, { force: true, recursive: true })
-		}
-	})
-
-	it('applies one fixture at a time', async () => {
-		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'dev-runner-'))
-		const lock = NodePath.join(scratch, 'fixture.lock')
-		try {
-			const first = await fixtureTurn(scratch)
-			let taken = false
-			const second = fixtureTurn(scratch).then((release) => {
-				taken = true
-				return release
-			})
-			// A turn taken at once would have resolved by now.
-			await Promise.resolve()
-			expect(taken).toBe(false)
-			expect(NodeFS.readFileSync(lock, 'utf8')).toBe(String(process.pid))
-			first()
-			;(await second)()
-			expect(NodeFS.existsSync(lock)).toBe(false)
-			// A turn whose holder is gone is taken over.
-			const gone = NodeChildProcess.spawnSync(process.execPath, ['-e', 'process.pid'])
-			NodeFS.writeFileSync(lock, String(gone.pid))
-			;(await fixtureTurn(scratch))()
-		} finally {
 			NodeFS.rmSync(scratch, { force: true, recursive: true })
 		}
 	})
@@ -554,84 +526,5 @@ describe('dev runner tab URL', () => {
 		expect(new URL(appTabUrl('big_bob', 1420, { port: 1, secret: 'a' })).hostname).toBe(
 			'big-bob.localhost',
 		)
-	})
-})
-
-describe('dev runner commands', () => {
-	it('answers a request once that very request has finished, in the order sent', async () => {
-		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'dev-runner-'))
-		const file = NodePath.join(scratch, 'dev-commands')
-		const answered: string[] = []
-		const calls: string[] = []
-		let finishStop = () => {}
-		let finishStart = () => {}
-		const commands = createCommandInput({
-			answered: (request, name) => answered.push(`${request} ${name}`),
-			commandFile: file,
-			getCore: () => undefined,
-			halt: async () => {},
-			other: () => undefined,
-			restart: async (name) => {
-				calls.push(`rs ${name}`)
-				return { started: new Promise<void>((resolve) => (finishStart = resolve)) }
-			},
-			show: async () => undefined,
-			startStack: async () => {},
-			stop: async () => {},
-			stopProgram: (name) => {
-				calls.push(`stop ${name}`)
-				return new Promise<void>((resolve) => (finishStop = resolve))
-			},
-		})
-		try {
-			NodeFS.appendFileSync(file, 'stop backend #one\nrs core:1 #two\n')
-			await expect.poll(() => calls, { timeout: 5_000 }).toEqual(['stop backend'])
-			// The restart waits its turn, and nothing is answered while the stop still works.
-			expect(answered).toEqual([])
-			finishStop()
-			await expect.poll(() => calls, { timeout: 5_000 }).toEqual(['stop backend', 'rs core:1'])
-			// The old process is gone, but a restart is only done once the new one is up.
-			expect(answered).toEqual(['one backend'])
-			finishStart()
-			await expect.poll(() => answered, { timeout: 5_000 }).toEqual(['one backend', 'two core:1'])
-		} finally {
-			commands.close()
-			NodeFS.rmSync(scratch, { force: true, recursive: true })
-		}
-	})
-
-	it('answers an app request with the App the runner picked, or none, and hands it every other command', async () => {
-		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'dev-runner-'))
-		const file = NodePath.join(scratch, 'dev-commands')
-		const answered: string[] = []
-		const shown: Array<string | undefined> = []
-		const other: string[] = []
-		const commands = createCommandInput({
-			answered: (request, name) => answered.push(`${request} ${name}`),
-			commandFile: file,
-			getCore: () => undefined,
-			halt: async () => {},
-			other: (command) =>
-				command.startsWith('reset') ? async () => void other.push(command) : undefined,
-			restart: async () => undefined,
-			show: async (name) => {
-				shown.push(name)
-				if (name === 'carol') throw new Error('carol has no data')
-				return { label: name === 'bob' ? 'app:2' : 'app:3', started: Promise.resolve() }
-			},
-			startStack: async () => {},
-			stop: async () => {},
-			stopProgram: async () => {},
-		})
-		try {
-			NodeFS.appendFileSync(file, 'app bob #one\napp + #two\napp\napp carol #three\nreset\n')
-			await expect.poll(() => other, { timeout: 5_000 }).toEqual(['reset'])
-			expect(shown).toEqual(['bob', '+', undefined, 'carol'])
-			// An App that cannot start is answered at once, with no App.
-			expect(answered).toEqual(['one app:2', 'two app:3', 'three '])
-		} finally {
-			commands.close()
-			NodeFS.rmSync(scratch, { force: true, recursive: true })
-		}
 	})
 })

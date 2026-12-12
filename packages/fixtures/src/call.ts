@@ -1,6 +1,5 @@
 // One typed endpoint, sent to whichever program the first argument names.
 
-import * as NodeCrypto from 'node:crypto'
 import * as NodeHttp from 'node:http'
 import * as NodeHttps from 'node:https'
 import type { Endpoint } from '@amberite/contracts/protocol'
@@ -14,7 +13,6 @@ import {
 	current,
 	FixtureError,
 	runtime,
-	sleep,
 	state,
 } from './context.ts'
 
@@ -153,38 +151,17 @@ export function restartIfPatched(label: string): Promise<void> {
 
 const restarts = new Map<string, Promise<void>>()
 
-/** Restarts one program through the dev runner and waits until it answers again. */
+/** Restarts one program through the dev runner, which answers once it answers again. */
 async function restart(label: string): Promise<void> {
-	// The id marks this request: the program's state alone could be left from before it, or come
-	// from a restart the runner made on its own.
-	const request = NodeCrypto.randomUUID()
-	current().send(`rs ${label} #${request}`)
-	const deadline = Date.now() + 9 * 60_000
-	for (;;) {
-		const now = runtime()
-		const answer = now.requests[request]
-		// Once answered, a failure is this start's: the new process can exit before it ever answers.
-		if (answer && (answer !== 'running' || now.programs[label] === 'failed')) {
-			throw new FixtureError(`${label} did not start again.`)
-		}
-		if (answer && (await answers(label))) return
-		if (Date.now() > deadline) throw new FixtureError(`${label} did not come back.`)
-		await sleep(100)
+	if ((await current().restart(label)) !== 'running') {
+		throw new FixtureError(`${label} did not start again.`)
 	}
 }
 
 /** Stops one program through the dev runner, such as a Core that is to be offline. */
 export async function stop(label: string): Promise<void> {
-	const request = NodeCrypto.randomUUID()
-	current().send(`stop ${label} #${request}`)
-	const deadline = Date.now() + 60_000
-	for (;;) {
-		const answer = runtime().requests[request]
-		if (answer === 'stopped') return
-		if (answer) throw new FixtureError(`${label} is ${answer}, not stopped.`)
-		if (Date.now() > deadline) throw new FixtureError(`${label} did not stop.`)
-		await sleep(100)
-	}
+	const program = await current().stop(label)
+	if (program !== 'stopped') throw new FixtureError(`${label} is ${program}, not stopped.`)
 }
 
 /** Whether a program of the stack answers on its API. */
