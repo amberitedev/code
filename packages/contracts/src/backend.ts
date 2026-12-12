@@ -773,6 +773,18 @@ export const InstanceVersion = Schema.Struct({
 })
 export type InstanceVersion = typeof InstanceVersion.Type
 
+/**
+ * A push's answer: the version it made and, while that is not ready, where its files go. Not the
+ * manifest, which the pusher just sent.
+ */
+export const CreatedVersion = Schema.Struct({
+	version: I32,
+	/** Its files are on the stores already, so members can install it. */
+	ready: Schema.Boolean,
+	upload: Schema.optionalKey(VersionUpload),
+})
+export type CreatedVersion = typeof CreatedVersion.Type
+
 /** A push. One with the same files as a version still uploading resumes it. */
 export const NewInstanceVersion = Schema.Struct({
 	manifest: VersionManifest,
@@ -1099,7 +1111,7 @@ export const AccountRpcs = RpcGroup.make(
 	}),
 	Rpc.make('CreateVersion', {
 		payload: { ...ShareId, ...NewInstanceVersion.fields },
-		success: InstanceVersion,
+		success: CreatedVersion,
 		error: Schema.Union([NotFound, Forbidden, InvalidInput, LimitReached, NoStorage, PushInFlight]),
 	}),
 	Rpc.make('GetVersion', {
@@ -1308,7 +1320,7 @@ const CoreRpcs = RpcGroup.make(
 	}),
 	Rpc.make('CreateServerShareVersion', {
 		payload: { ...ShareId, ...NewInstanceVersion.fields },
-		success: InstanceVersion,
+		success: CreatedVersion,
 		error: Schema.Union([NotFound, Forbidden, InvalidInput, LimitReached, NoStorage, PushInFlight]),
 	}),
 	Rpc.make('GetLatestShareVersion', {

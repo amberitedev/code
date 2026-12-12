@@ -228,13 +228,11 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		assert.equal(empty.version, undefined)
 
 		// A version with only Modrinth content needs no Core and is ready at once.
-		const first = await push(id, [])
-		assert.equal(first.version, 1)
-		assert.equal(first.ready, true)
+		// A push is answered with the version alone, not the manifest it sent.
+		assert.deepEqual(await push(id, []), { version: 1, ready: true })
+		const first = await call('GetVersion', { id, version: 1 })
 		assert.equal(first.manifest.versionHash, EMPTY_ROOT)
 		assert.deepEqual(first.manifest.externalFiles, [])
-		assert.equal(first.upload, undefined)
-		assert.equal(first.download, undefined)
 		assert.deepEqual(first.reports, { content: 0 })
 		assert.equal(await notifications(), 1, 'the friend is invited once a version is ready')
 
@@ -247,10 +245,9 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		// The push: the backend keeps the manifest, picks another person's Core, and hands out a
 		// store ticket. Nothing is ready until the Core confirms.
 		const second = await push(id, [jar, config])
+		const secondRoot = root([jar, config])
 		assert.equal(second.version, 2)
 		assert.equal(second.ready, false)
-		assert.equal(second.manifest.versionHash, root([jar, config]))
-		assert.equal(second.download, undefined)
 		assert.equal(second.upload.core.id, 'core2')
 		assert.equal(second.upload.core.certFingerprint, 'f'.repeat(64))
 		const store = decode(second.upload.ticket)
@@ -258,11 +255,14 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		assert.equal(Date.parse(second.upload.expires), store.claims.exp * 1000)
 		assert.equal(store.claims.kind, 'store')
 		assert.equal(store.claims.aud, 'core2')
-		assert.equal(store.claims.root, second.manifest.versionHash)
+		assert.equal(store.claims.root, secondRoot)
 		assert.equal(store.claims.bytes, bytes([jar, config]))
 		assert.ok(store.claims.iat > 0)
 		assert.equal(store.claims.exp - store.claims.iat, 3600)
-		assert.deepEqual(second.manifest.externalFiles, [jar, config])
+		assert.deepEqual((await call('GetVersion', { id, version: 2 })).manifest.externalFiles, [
+			jar,
+			config,
+		])
 		assert.deepEqual(await manifests(id), [`manifests/${id}/1`, `manifests/${id}/2`])
 		assert.deepEqual(
 			{
@@ -307,13 +307,13 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		await refused(push(id, [jar]), 'PushInFlight')
 
 		// The Core confirms: the version is ready, and members get holders and a fetch ticket.
-		const held = [{ root: second.manifest.versionHash, bytes: bytes([jar, config]) }]
+		const held = [{ root: secondRoot, bytes: bytes([jar, config]) }]
 		assert.deepEqual(await report('core2', held), { drop: [], pull: [] })
 		const latest = await latestVersion(id, 'mra_friend')
 		assert.equal(latest.version, 2)
 		assert.equal(latest.ready, true)
 		assert.deepEqual(latest.manifest.content, content)
-		assert.equal(latest.manifest.versionHash, second.manifest.versionHash)
+		assert.equal(latest.manifest.versionHash, secondRoot)
 		assert.deepEqual(
 			latest.download.holders.map((core) => core.id),
 			['core2'],
@@ -322,7 +322,7 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		assert.ok(fetched.valid)
 		assert.equal(fetched.claims.kind, 'fetch')
 		assert.deepEqual(fetched.claims.aud, ['core2'])
-		assert.equal(fetched.claims.root, second.manifest.versionHash)
+		assert.equal(fetched.claims.root, secondRoot)
 		assert.equal(fetched.claims.exp - fetched.claims.iat, 6 * 3600)
 		const kept = latest.manifest.externalFiles
 		assert.equal(kept.find((entry) => entry.fileType === 'config').key, config.key)
@@ -380,12 +380,12 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		// An unchanged file keeps its object. Five versions are kept by default, files included:
 		// the sixth ready version prunes the first manifest, and the Core is told to drop the
 		// roots of versions no longer kept.
-		const pushed = [second.manifest.versionHash]
+		const pushed = [secondRoot]
 		for (let push_ = 0; push_ < 5; push_++) {
 			const changed = file(config.fileName, 'config', 30 + push_)
 			const version = await push(id, [jar, changed])
 			assert.equal(version.ready, false)
-			pushed.push(version.manifest.versionHash)
+			pushed.push(root([jar, changed]))
 			const answer = await report(
 				'core2',
 				pushed.map((root) => ({ root, bytes: 1 })),
@@ -415,7 +415,6 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		const same = await push(id, current.manifest.externalFiles)
 		assert.equal(same.version, 8)
 		assert.equal(same.ready, true)
-		assert.equal(same.manifest.versionHash, currentRoot)
 
 		// A replica is told to pull the kept versions it lacks from the home. Versions 7 and 8
 		// have the same files, so that is one root.
@@ -475,8 +474,8 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		for (const name of ['A', 'B', 'C']) {
 			const share = await call('CreateSharedInstance', { name })
 			const big = file(`${name}.jar`, 'mod', GB - 16 * 1024)
-			const version = await push(share.id, [big])
-			shares.push({ id: share.id, root: version.manifest.versionHash, big })
+			await push(share.id, [big])
+			shares.push({ id: share.id, root: root([big]), big })
 		}
 		// Versions still uploading count too, so pushes to several shares at once cannot pass.
 		const full = await call('CreateSharedInstance', { name: 'Full' })
@@ -505,10 +504,10 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		const usage = () => call('GetShareStorage', undefined)
 		assert.equal((await usage()).used, 2 * GB)
 		const bigger = file('B2.jar', 'mod', GB - 16 * 1024)
-		const b2 = await push(shares[1].id, [bigger])
+		await push(shares[1].id, [bigger])
 		await report(
 			'core2',
-			[shares[0].root, shares[1].root, b2.manifest.versionHash].map((root) => ({
+			[shares[0].root, shares[1].root, root([bigger])].map((root) => ({
 				root,
 				bytes: GB,
 			})),
