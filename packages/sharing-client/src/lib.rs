@@ -15,6 +15,10 @@
 //! - `net`: reaching a Core.
 //! - `disk`: free disk space, checked before the store and Core write.
 
+// This crate holds the Rust code of the backend's contract, which names a Modrinth crate's type,
+// so the first `import!` sits here, at the root.
+rsfx::import!({ BackendError, BackendRpcs, Paths } from "@amberite/contracts/backend");
+
 pub mod backend;
 pub mod crypto;
 pub mod diff;

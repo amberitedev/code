@@ -1,4 +1,1 @@
-export type {
-	SharedIconBackground as IconBackground,
-	SharedIconConfig as IconConfig,
-} from '@amberite/contracts/backend'
+export type { IconBackground, IconConfig } from '@amberite/contracts/engine'

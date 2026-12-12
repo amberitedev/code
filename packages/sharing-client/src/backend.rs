@@ -3,12 +3,11 @@
 
 use std::time::Duration;
 
-use rsfx::import;
 use rsfx::rpc::{
     Headers, Member, Rpc, RpcClient, RpcError, RpcSerialization, Unary,
 };
 
-import!({ BackendError, BackendRpcs, Paths } from "@amberite/contracts/backend");
+use crate::{BackendError, BackendRpcs, Paths};
 
 /// The backend as one caller: its URL, and the session or Core key every call sends. Cheap to
 /// clone: clones share one connection pool.

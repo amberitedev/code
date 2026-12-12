@@ -5,6 +5,8 @@
 import { Context, Effect, Schema, Struct } from 'effect'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
+import { IconConfig } from '@modrinth/content-management'
+
 // ---------------------------------------------------------------------------------------- errors
 
 /** A value the backend refuses, such as a malformed name or an expired link. */
@@ -138,26 +140,6 @@ const Nullable = <S extends Schema.Top>(schema: S) =>
 export const MAX_VERSION_FILES = 4096
 
 // ------------------------------------------------------------------------------------- shapes
-
-export const SharedIconBackground = Schema.Union([
-	Schema.Struct({
-		type: Schema.Literal('color'),
-		value: Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/)),
-	}),
-	Schema.Struct({
-		type: Schema.Literal('linear-top-down-gradient'),
-		topColor: Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/)),
-		bottomColor: Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/)),
-	}),
-])
-export type SharedIconBackground = typeof SharedIconBackground.Type
-
-/** An icon editor icon: only its settings, which members draw themselves. */
-export const SharedIconConfig = Schema.Struct({
-	background: SharedIconBackground,
-	symbol: Schema.String.check(Schema.isPattern(/^[a-z0-9_]{1,64}$/)),
-})
-export type SharedIconConfig = typeof SharedIconConfig.Type
 
 /** An uploaded image, at most 256 KiB. */
 const IconImage = Schema.Uint8Array.check(Schema.isMaxLength(256 * 1024))
@@ -436,7 +418,9 @@ export const UserStatus = Schema.Struct({
 })
 export type UserStatus = typeof UserStatus.Type
 
-const IdList = Schema.Array(Schema.String.check(Schema.isMaxLength(64))).check(Schema.isMaxLength(100))
+const IdList = Schema.Array(Schema.String.check(Schema.isMaxLength(64))).check(
+	Schema.isMaxLength(100),
+)
 
 // --------------------------------------------------------------------------------------- cores
 
@@ -598,7 +582,7 @@ export const SharedInstance = Schema.Struct({
 	name: Schema.String,
 	/** The URL of an uploaded image. Null for an icon editor icon, which `iconConfig` holds. */
 	icon: Nullable(Schema.String),
-	iconConfig: Nullable(SharedIconConfig),
+	iconConfig: Nullable(IconConfig),
 	quarantine: Schema.Boolean,
 	/** Someone other than the owner joined it once. */
 	installedOnce: Schema.Boolean,
@@ -797,7 +781,7 @@ export const Invite = Schema.Struct({
 	instanceId: Schema.String,
 	instanceName: Schema.String,
 	instanceIcon: Nullable(Schema.String),
-	instanceIconConfig: Nullable(SharedIconConfig),
+	instanceIconConfig: Nullable(IconConfig),
 	/** Empty while no version is ready. */
 	gameVersion: Schema.String,
 	loaderVersion: Schema.String,
@@ -1134,7 +1118,7 @@ export const AccountRpcs = RpcGroup.make(
 		error: Schema.Union([NotFound, Forbidden, InvalidInput]),
 	}),
 	Rpc.make('SetGeneratedIcon', {
-		payload: { ...ShareId, icon: SharedIconConfig },
+		payload: { ...ShareId, icon: IconConfig },
 		error: Schema.Union([NotFound, Forbidden]),
 	}),
 	Rpc.make('RemoveIcon', { payload: ShareId, error: Schema.Union([NotFound, Forbidden]) }),
@@ -1311,7 +1295,7 @@ const CoreRpcs = RpcGroup.make(
 		error: Schema.Union([NotFound, Forbidden, InvalidInput]),
 	}),
 	Rpc.make('SetServerShareGeneratedIcon', {
-		payload: { ...ShareId, icon: SharedIconConfig },
+		payload: { ...ShareId, icon: IconConfig },
 		error: Schema.Union([NotFound, Forbidden]),
 	}),
 	Rpc.make('RemoveServerShareIcon', {
