@@ -1626,6 +1626,13 @@ export function createSharedSpecs(input: {
 			env: input.env,
 			label: 'app-frontend',
 		},
+		// Writes the Modrinth crates' TypeScript packages again when their Rust changes.
+		{
+			args: ['exec', 'rsfx-codegen', 'rust', '--watch'],
+			cwd: NodePath.join(input.paths.worktree, 'packages', 'contracts'),
+			env: input.env,
+			label: 'codegen',
+		},
 	]
 }
 

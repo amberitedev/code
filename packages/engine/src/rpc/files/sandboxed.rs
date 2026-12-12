@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use contracts::Side;
 use tokio::sync::{MutexGuard, OwnedMutexGuard};
 
-use super::super::shared::date_time;
 use super::super::{
     EngineError, EngineFailure, EngineFailureKind, conflict, failed,
     invalid_input,
@@ -499,10 +498,9 @@ pub(super) async fn stat(
         }
         .map_err(|_| not_found(path.as_deref().unwrap_or("folder")))?;
         let time = |time: std::io::Result<cap_std::time::SystemTime>| {
-            date_time(
-                chrono::DateTime::from_timestamp(since_epoch(time) as i64, 0)
-                    .unwrap_or_default(),
-            )
+            chrono::DateTime::from_timestamp(since_epoch(time) as i64, 0)
+                .unwrap_or_default()
+                .into()
         };
         let name = path
             .as_deref()

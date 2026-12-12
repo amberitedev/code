@@ -14,7 +14,6 @@ ts-rs = { workspace = true, features = ["no-serde-warnings"], optional = true }
 utoipa = { workspace = true, optional = true }
 
 [dev-dependencies]
-rsfx = { workspace = true, features = ["typescript"] }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
 

@@ -22,8 +22,8 @@ use super::engine_rpcs::{
     RemoveInstance,
 };
 use super::shared::{
-    date_time, loader, maybe_date_time, modrinth, release_channel,
-    to_engine_loader, to_engine_release_channel,
+    loader, modrinth, release_channel, to_engine_loader,
+    to_engine_release_channel,
 };
 
 pub(super) fn register(
@@ -165,9 +165,9 @@ pub(super) fn to_instance(metadata: InstanceMetadata) -> Instance {
         launch_blocked: metadata.launch_blocked,
         content_locked: metadata.content_locked,
         update_channel: release_channel(instance.update_channel),
-        created: date_time(instance.created),
-        modified: date_time(instance.modified),
-        last_played: maybe_date_time(instance.last_played),
+        created: instance.created.into(),
+        modified: instance.modified.into(),
+        last_played: instance.last_played.map(Into::into),
         submitted_time_played: instance.submitted_time_played,
         recent_time_played: instance.recent_time_played,
         java_path: overrides.java_path,

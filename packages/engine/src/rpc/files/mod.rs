@@ -8,14 +8,13 @@ use std::io::Read;
 use futures::{Stream, StreamExt, stream};
 use rsfx::import;
 use rsfx::rpc::{RpcContext, RpcServerBuilder};
-use rsfx::schema::{Null, Uint8Array};
+use rsfx::schema::Uint8Array;
 
 pub use self::uploads::Uploads;
 use super::engine_rpcs::{
     AddInstanceUploadChunk, CancelInstanceUpload, CreateInstanceDirectory,
-    DeleteInstanceFile, ExtractInstanceZip, ExtractInstanceZipSuccess,
-    FinalizeInstanceUpload, GetInstanceIcon, GetInstanceUpload,
-    GetInstanceUploadSuccess, ListInstanceFiles, MoveInstanceFile,
+    DeleteInstanceFile, ExtractInstanceZip, FinalizeInstanceUpload,
+    GetInstanceIcon, GetInstanceUpload, ListInstanceFiles, MoveInstanceFile,
     OpenInstanceUpload, ReadInstanceFile, RemoveInstanceIcon,
     SetEditedInstanceIcon, SetInstanceIcon, StatInstanceFile,
     WriteInstanceFile, ZipInstanceFiles,
@@ -167,7 +166,7 @@ impl Handlers {
         call: RpcContext,
     ) -> Answer<ExtractInstanceZip> {
         self.instance(&call, &instance_id).await?;
-        let result = sandboxed::extract(
+        sandboxed::extract(
             &self.engine,
             &instance_id,
             &path,
@@ -175,13 +174,7 @@ impl Handlers {
             override_conflicts,
             dry_run,
         )
-        .await?;
-        Ok(match result {
-            Some(result) => {
-                ExtractInstanceZipSuccess::ExtractDryRunResult(result)
-            }
-            None => ExtractInstanceZipSuccess::Null(Null),
-        })
+        .await
     }
 
     async fn stat_instance_file(
@@ -220,14 +213,7 @@ impl Handlers {
         call: RpcContext,
     ) -> Answer<GetInstanceUpload> {
         let caller = self.instance(&call, &instance_id).await?;
-        Ok(
-            match uploads::get(&self.engine, &caller, &instance_id, &scope) {
-                Some(upload) => {
-                    GetInstanceUploadSuccess::InstanceUpload(upload)
-                }
-                None => GetInstanceUploadSuccess::Null(Null),
-            },
-        )
+        Ok(uploads::get(&self.engine, &caller, &instance_id, &scope))
     }
 
     async fn add_instance_upload_chunk(

@@ -24,7 +24,7 @@ rand = { workspace = true }
 reqwest = { workspace = true, features = ["json", "rustls-no-provider", "stream"] }
 ring = "0.17.14"
 # The backend's RPC client (`backend`). `tls` needs `websocket` to compile.
-rsfx = { workspace = true, features = ["http", "tls", "websocket"] }
+rsfx = { workspace = true, features = ["http", "import", "tls", "websocket"] }
 # The ring backend avoids aws-lc-sys's CMake build on Windows.
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 serde = { workspace = true, features = ["derive", "rc"] }

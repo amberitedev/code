@@ -7,11 +7,10 @@ use rsfx::rpc::{RpcContext, RpcServerBuilder};
 use super::engine_rpcs::{
     AddInstanceServer, AddInstanceServerSuccess, BackupWorld,
     BackupWorldSuccess, DeleteWorld, DesyncInstanceServer, EditInstanceServer,
-    EnsureManagedInstanceServer, GetInstanceProtocolVersion,
-    GetInstanceProtocolVersionSuccess, GetServerStatus, GetSingleplayerWorld,
-    RemoveInstanceServer, RenameWorld, ResetWorldIcon, SetWorldDisplayStatus,
+    EnsureManagedInstanceServer, GetInstanceProtocolVersion, GetServerStatus,
+    GetSingleplayerWorld, RemoveInstanceServer, RenameWorld, ResetWorldIcon,
+    SetWorldDisplayStatus,
 };
-use super::shared::maybe_date_time;
 use super::{
     EngineError, EngineRpcs, Handlers, failed, invalid, invalid_input, unary,
 };
@@ -104,23 +103,16 @@ impl Handlers {
         &self,
         GetInstanceProtocolVersion { instance_id }: GetInstanceProtocolVersion,
         call: RpcContext,
-    ) -> Result<GetInstanceProtocolVersionSuccess, EngineError> {
+    ) -> Result<Option<ProtocolVersion>, EngineError> {
         self.instance(&call, &instance_id).await?;
         let version =
             worlds::get_instance_protocol_version(&self.engine, &instance_id)
                 .await
                 .map_err(failed)?;
-        Ok(match version {
-            Some(version) => {
-                GetInstanceProtocolVersionSuccess::ProtocolVersion(
-                    ProtocolVersion {
-                        version: version.version,
-                        legacy: version.legacy,
-                    },
-                )
-            }
-            None => GetInstanceProtocolVersionSuccess::Null(rsfx::schema::Null),
-        })
+        Ok(version.map(|version| ProtocolVersion {
+            version: version.version,
+            legacy: version.legacy,
+        }))
     }
 
     async fn get_singleplayer_world(
@@ -150,7 +142,7 @@ impl Handlers {
         Ok(SingleplayerWorld {
             name: world.name,
             path,
-            last_played: maybe_date_time(world.last_played),
+            last_played: world.last_played.map(Into::into),
             icon: world.icon.map(|icon| match icon {
                 Either::Left(path) => path.to_string_lossy().into_owned(),
                 Either::Right(url) => url.to_string(),

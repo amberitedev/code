@@ -8,6 +8,10 @@ and launching Modrinth mod packs
 #![deny(unused_must_use)]
 #![recursion_limit = "256"]
 
+// The engine holds the Rust code of its contract, which names Modrinth crates' types, so the
+// first `import!` sits here, at the root.
+rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
+
 #[macro_use]
 pub mod util;
 

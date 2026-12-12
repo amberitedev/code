@@ -9,7 +9,7 @@ import {
 	ContentType,
 	ResolutionPreferences,
 	ResolveContentPlan,
-} from '../generated/modrinth-content-management'
+} from '@modrinth/content-management'
 import { InstallJobSnapshot } from './installs'
 import {
 	CacheBehaviour,
