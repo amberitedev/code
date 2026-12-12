@@ -181,9 +181,17 @@ for (const pack of PACKAGES) {
 		})
 	}
 }
-// The root test run (vite.config.ts) covers scripts/, the unit tests of api-client, fixtures, ui,
+const contractTests = NodeFS.readdirSync(NodePath.join(root, 'packages/contracts/src'), {
+	recursive: true,
+	encoding: 'utf8',
+})
+	.filter((file) => file.endsWith('.test.ts'))
+	.map((file) => `packages/contracts/src/${file.replaceAll('\\', '/')}`)
+// The root test run (vite.config.ts) covers scripts/, the unit tests of api-client, contracts, fixtures, ui,
 // effect-ui, client-runtime and app-ui, and the App frontend's unit and browser tests. A test sits beside the file it covers.
 const unitTests = changed.flatMap((file) => {
+	// A contract test checks every RPC, such as the host-path guard, so any contract change runs them all.
+	if (/^packages\/contracts\/src\/.+\.ts$/.test(file)) return contractTests
 	if (
 		!/^(?:scripts|apps\/app-(?:frontend|ui)\/src|packages\/(?:api-client|client-runtime|effect-ui|fixtures|ui)\/src)\/.+\.(?:ts|vue)$/.test(
 			file,
