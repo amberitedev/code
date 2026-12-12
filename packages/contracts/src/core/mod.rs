@@ -24,6 +24,10 @@ use crate::{Empty, Json, Stream, Upgrade};
 /// The header a dangerous route's fresh ticket travels in.
 pub const TICKET_HEADER: &str = "x-amberite-ticket";
 
+/// What `GET /rpc` upgrades to: the engine's RPCs as NDJSON, one client per connection, as the
+/// caller's session. An ended session is answered 401 `invalid_credentials` instead.
+pub const RPC_PROTOCOL: &str = "amberite-rpc";
+
 /// A long op's start: the route answers 202 once it runs, and the socket's `OpEnded` with this id
 /// says how it ended.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

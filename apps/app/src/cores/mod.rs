@@ -36,7 +36,7 @@ use contracts::{
 use http_body_util::Full;
 use hyper::header::{HOST, HeaderValue};
 use sharing_client::net::CoreAddress;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncWrite};
 
 use self::{
     sessions::{Key, Sessions},
@@ -152,12 +152,14 @@ impl Cores {
         })
     }
 
-    /// A stream for the engine's RPCs on the Core `core_id`, as this device's session there. Its
-    /// first line is the session's token ([`connect::RPC`]), so the WebView never holds it.
+    /// A socket of the engine's RPCs on the Core `core_id`, as this device's session there, so
+    /// the WebView never holds it. A session that ended is forgotten, so the WebView signs in
+    /// again before its next call.
     pub async fn open_rpc(
         &self,
         core_id: &str,
-    ) -> Result<connect::Stream, String> {
+    ) -> Result<impl AsyncRead + AsyncWrite + Unpin + Send + use<>, String>
+    {
         let tunnels: Vec<_> = self
             .tunnels
             .lock()
@@ -170,15 +172,15 @@ impl Cores {
             let Some(token) = self.sessions.token(&tunnel.key).await else {
                 continue;
             };
-            let mut stream = tunnel
-                .rpc_stream()
-                .await
-                .ok_or("The Core did not answer.")?;
-            stream
-                .write_all(format!("{token}\n").as_bytes())
-                .await
-                .map_err(|error| error.to_string())?;
-            return Ok(stream);
+            return match tunnel.rpc(&token).await {
+                Ok(Some(socket)) => Ok(socket),
+                Ok(None) => {
+                    self.sessions.forget(&tunnel.key).await;
+                    Err("This device's session on that Core ended. Sign in to it again.".into())
+                }
+                Err(Unanswered::Offline) => Err(offline().description),
+                Err(Unanswered::Lost(problem)) => Err(problem),
+            };
         }
         Err("This device is not signed in to that Core.".into())
     }

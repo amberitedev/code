@@ -1800,13 +1800,14 @@ async fn the_doctor_and_disk_usage_are_the_owners() {
     }
 }
 
-/// The engine's RPCs reach a Core at `/rpc` on its router, where the local socket's caller is its
-/// own user, and on a Connect stream that opens with a session's token.
+/// The engine's RPCs reach a Core at `/rpc` on its router: as POSTs, where the local socket's caller
+/// is its own user, and as a socket a session upgrades to, as the App opens over Connect.
 #[tokio::test]
-async fn engine_rpcs_answer_the_cli_and_a_session_stream() {
+async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
+    use axum::http::header::{AUTHORIZATION, CONNECTION, UPGRADE};
+    use hyper_util::rt::TokioIo;
     use rsfx::rpc::{RpcClient, RpcError, RpcSerialization};
     use rsfx::socket::Socket;
-    use tokio::io::AsyncWriteExt;
 
     use super::{
         EngineRpcs,
@@ -1834,32 +1835,51 @@ async fn engine_rpcs_answer_the_cli_and_a_session_stream() {
         RpcClient::<EngineRpcs>::http(&url, RpcSerialization::Ndjson).unwrap();
     assert_eq!(cli.call(get()).await.unwrap().id, core.server);
 
-    let rpc = super::engine_rpcs(&core.state).unwrap();
-    let stream = async |token: &str| {
-        let (mut app, ours) = tokio::io::duplex(1 << 16);
-        tokio::spawn(crate::network::connect::serve_rpc(rpc.clone(), ours));
-        app.write_all(
-            format!(
-                "{token}
-"
-            )
-            .as_bytes(),
-        )
-        .await
-        .unwrap();
-        RpcClient::<EngineRpcs>::socket(
-            Socket::from_stream(app),
+    let socket = async |token: &str| {
+        let (app, ours) = tokio::io::duplex(1 << 16);
+        tokio::spawn(super::serve_connection(ours, core.router.clone()));
+        let (mut sender, connection) =
+            hyper::client::conn::http1::handshake(TokioIo::new(app))
+                .await
+                .unwrap();
+        tokio::spawn(connection.with_upgrades());
+        let request = axum::http::Request::get("/rpc")
+            .header(UPGRADE, contracts::core::RPC_PROTOCOL)
+            .header(CONNECTION, "upgrade")
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .body(http_body_util::Empty::<bytes::Bytes>::new())
+            .unwrap();
+        let mut response = sender.send_request(request).await.unwrap();
+        if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+            return Err(response.status());
+        }
+        let upgraded = hyper::upgrade::on(&mut response).await.unwrap();
+        Ok(RpcClient::<EngineRpcs>::socket(
+            Socket::from_stream(TokioIo::new(upgraded)),
             RpcSerialization::Ndjson,
-        )
+        ))
     };
-    let owner = stream(&core.sign_in("owner").await).await;
+    let owner = socket(&core.sign_in("owner").await).await.unwrap();
     owner.call(logs()).await.unwrap();
     let machine = owner.call(get()).await;
     assert!(
         matches!(machine, Err(RpcError::Failure(EngineError::Forbidden(_)))),
         "{machine:?}"
     );
-    let stranger = stream("not-a-session").await;
-    let refused = stranger.call(logs()).await;
-    assert!(matches!(refused, Err(RpcError::Failure(_))), "{refused:?}");
+    assert_eq!(
+        socket("not-a-session").await.err(),
+        Some(StatusCode::UNAUTHORIZED)
+    );
+
+    // A session that ends while its socket is open: the next call says so, not that it is
+    // forbidden, so the App knows to sign in again.
+    sqlx::query("UPDATE sessions SET expires_at = 0")
+        .execute(&core.state.db)
+        .await
+        .unwrap();
+    let ended = owner.call(logs()).await;
+    assert!(
+        matches!(ended, Err(RpcError::Failure(EngineError::SessionEnded(_)))),
+        "{ended:?}"
+    );
 }

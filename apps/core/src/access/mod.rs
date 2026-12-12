@@ -42,7 +42,7 @@ use crate::{
 
 rsfx::import!({
     Conflict, EngineError, EngineFailure, EngineFailureKind, Forbidden, InvalidInput, NotFound,
-    RemoteRpc,
+    RemoteRpc, SessionEnded,
 } from "@amberite/contracts/engine");
 
 /// `/events` sockets one session may hold.
@@ -245,7 +245,7 @@ impl CoreAccess {
     }
 }
 
-/// The session token a Connect RPC stream opened with (`network::connect`).
+/// The session an RPC socket opened with (`contracts::core::RPC_PROTOCOL`).
 #[derive(Debug, Clone)]
 pub struct SessionToken(pub String);
 
@@ -269,7 +269,7 @@ impl RpcMiddleware for RemoteRpcs {
 }
 
 /// The engine's RPCs: a call on the local socket is the Core's own user's. Any other carries its
-/// session's bearer token, as a route does, or arrived on a stream that opened with it.
+/// session's bearer token, as a route does, or arrived on a socket that opened with it.
 impl Access for CoreAccess {
     fn caller<'a>(
         &'a self,
@@ -309,6 +309,7 @@ impl Access for CoreAccess {
 fn engine_error(error: ApiError) -> EngineError {
     let message = error.description;
     match error.error {
+        ErrorCode::InvalidCredentials => SessionEnded { message }.into(),
         ErrorCode::NotFound => NotFound { message }.into(),
         ErrorCode::InvalidInput => InvalidInput { message }.into(),
         ErrorCode::Conflict => Conflict { message }.into(),

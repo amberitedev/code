@@ -278,7 +278,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     let exit = tokio::select! {
         () = crate::network::tls::serve(listener, router.clone(), &identity) => Exit::Stopped,
         () = serve_v6 => Exit::Stopped,
-        () = connect.serve(router.clone(), rpc) => Exit::Stopped,
+        () = connect.serve(router.clone()) => Exit::Stopped,
         result = access::local::serve(&paths, &owner, router) => {
             result?;
             Exit::Stopped

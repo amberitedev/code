@@ -46,7 +46,8 @@ use hyper_util::{
     service::TowerToHyperService,
 };
 use rsfx::http::Handler as _;
-use rsfx::rpc::{RpcSerialization, RpcServer};
+use rsfx::rpc::{RpcSerialization, RpcServer, serve_socket_annotated};
+use rsfx::socket::Socket;
 use serde::Deserialize;
 use sqlx::SqlitePool;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -126,9 +127,11 @@ pub fn engine_rpcs(state: &CoreState) -> Result<RpcServer> {
 }
 
 /// `rpc` as NDJSON POSTs, for whoever reaches the router: the CLI on the local socket, which is
-/// the Core's own user, and the dev fixtures on this computer's HTTPS.
+/// the Core's own user, and the dev fixtures on this computer's HTTPS. A `GET` upgrades to a
+/// socket of RPCs instead ([`RPC_PROTOCOL`]), as the App opens over Connect.
 fn rpc_route(rpc: &RpcServer) -> MethodRouter<Shared> {
     let handler = rpc.http_handler(RpcSerialization::Ndjson);
+    let socket = rpc.clone();
     post(move |request: axum::extract::Request| {
         let handler = handler.clone();
         async move {
@@ -147,6 +150,58 @@ fn rpc_route(rpc: &RpcServer) -> MethodRouter<Shared> {
                 .into_response()
         }
     })
+    .get(
+        // The caller is checked before upgrading, so an ended session gets its 401; every call
+        // on the socket authenticates again, as a POST does.
+        move |_: crate::access::CoreCaller,
+              mut request: axum::extract::Request| {
+            let rpc = socket.clone();
+            async move {
+                use axum::http::header::{AUTHORIZATION, CONNECTION, UPGRADE};
+                let asked = request
+                    .headers()
+                    .get(UPGRADE)
+                    .is_some_and(|asked| asked == RPC_PROTOCOL);
+                let upgrade = request
+                    .extensions_mut()
+                    .remove::<hyper::upgrade::OnUpgrade>();
+                let (true, Some(upgrade)) = (asked, upgrade) else {
+                    return StatusCode::UPGRADE_REQUIRED.into_response();
+                };
+                let mut annotations = rsfx::http::http::Extensions::new();
+                if let Some(local) =
+                    request.extensions().get::<crate::access::local::Local>()
+                {
+                    annotations.insert(*local);
+                }
+                if let Some(token) = request
+                    .headers()
+                    .get(AUTHORIZATION)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.strip_prefix("Bearer "))
+                {
+                    annotations
+                        .insert(crate::access::SessionToken(token.to_owned()));
+                }
+                tokio::spawn(async move {
+                    if let Ok(upgraded) = upgrade.await {
+                        serve_socket_annotated(
+                            rpc,
+                            Socket::from_stream(TokioIo::new(upgraded)),
+                            RpcSerialization::Ndjson,
+                            annotations,
+                        )
+                        .await;
+                    }
+                });
+                (
+                    StatusCode::SWITCHING_PROTOCOLS,
+                    [(UPGRADE, RPC_PROTOCOL), (CONNECTION, "upgrade")],
+                )
+                    .into_response()
+            }
+        },
+    )
 }
 
 /// Every route. Each one checks its caller itself (see `access`); the network listener adds its
