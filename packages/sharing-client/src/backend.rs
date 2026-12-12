@@ -164,8 +164,8 @@ pub mod fake {
     use rsfx::http::http::Method;
     use rsfx::http::{HttpRouter, HttpServer};
     use rsfx::rpc::{
-        Rpc, RpcContext, RpcGroup, RpcMiddleware, RpcSerialization, RpcServer,
-        RpcServerBuilder, Unary,
+        Failure, Rpc, RpcContext, RpcGroup, RpcMiddleware, RpcSerialization,
+        RpcServer, RpcServerBuilder, Unary,
     };
     use serde_json::Value;
 
@@ -226,7 +226,10 @@ pub mod fake {
         /// once they run out.
         pub fn handler<R>(
             &self,
-        ) -> impl Fn(R, RpcContext) -> Ready<Result<R::Success, R::Error>>
+        ) -> impl Fn(
+            R,
+            RpcContext,
+        ) -> Ready<Result<R::Success, Failure<R::Error>>>
         + Send
         + Sync
         + 'static

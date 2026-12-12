@@ -1,9 +1,16 @@
 import { CoreSocket } from '@amberite/client-runtime/core'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { DesktopRpcs } from '@amberite/contracts/desktop'
-import { AppEvents, AppWindow, TauriServices, TauriSocket } from '@rsfx/platform-tauri'
+import {
+	AppEvents,
+	AppWindow,
+	TauriPersistence,
+	TauriServices,
+	TauriSocket,
+} from '@rsfx/platform-tauri'
 import { Effect, Layer, Stream } from 'effect'
 import { FetchHttpClient } from 'effect/http'
+import { Persistence } from 'effect/persistence'
 import { RpcTest } from 'effect/rpc'
 
 /** The desktop host serves this page: in its window, or in a dev tab its dev server opened. */
@@ -12,7 +19,8 @@ const hosted = () => '__TAURI_INTERNALS__' in globalThis || globalThis.__RSFX_DE
 /**
  * A plain browser tab with no desktop host behind it, for looking at the App with `vp dev` alone:
  * the window stays as it is, no deep link arrives, the App has nothing to wait for before it is
- * ready, HTTP is the page's own `fetch`, and there is no tunnel to reach a Core through.
+ * ready, HTTP is the page's own `fetch`, caches live in the page, and there is no tunnel to reach
+ * a Core through.
  */
 const hostless = Layer.mergeAll(
 	Layer.succeed(AppWindow.AppWindow)({
@@ -43,17 +51,22 @@ const hostless = Layer.mergeAll(
 		),
 	),
 	FetchHttpClient.layer,
+	Persistence.layerMemory,
 	Layer.succeed(CoreSocket)(() =>
 		Effect.die(new Error('A plain browser tab cannot reach a Core: run the desktop host.')),
 	),
 )
 
-/** The services the desktop host gives the page, from `@rsfx/platform-tauri`. */
+/**
+ * The services the desktop host gives the page, from `@rsfx/platform-tauri`. Caches such as
+ * Modrinth's live in the host's Rust, so they outlive the webview and the host's Rust reads them too.
+ */
 export const Platform = Layer.unwrap(
 	Effect.sync(() =>
 		hosted()
-			? Layer.merge(
+			? Layer.mergeAll(
 					Desktop.layer.pipe(Layer.provideMerge(TauriServices.layer.pipe(Layer.orDie))),
+					TauriPersistence.layerMemory.pipe(Layer.orDie),
 					Layer.succeed(CoreSocket)((coreId) => TauriSocket.make(`core/${coreId}`)),
 				)
 			: hostless,

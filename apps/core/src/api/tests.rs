@@ -1589,9 +1589,9 @@ async fn share_versions(version: Arc<std::sync::atomic::AtomicI32>) -> String {
         std::future::ready(
             if context.headers().get("authorization") != Some("Bearer amc_key")
             {
-                Err(refused("InvalidCredentials"))
+                Err(rsfx::rpc::Failure::Fail(refused("InvalidCredentials")))
             } else if request.id != "share" {
-                Err(refused("Forbidden"))
+                Err(rsfx::rpc::Failure::Fail(refused("Forbidden")))
             } else {
                 let version = version.load(std::sync::atomic::Ordering::SeqCst);
                 Ok(serde_json::from_value(json!({
