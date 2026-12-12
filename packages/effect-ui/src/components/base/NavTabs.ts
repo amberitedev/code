@@ -62,12 +62,15 @@ export class NavTabsNavigate extends Command.Service<NavTabsNavigate>()('ui/NavT
 				({ href, replace }) =>
 					// A timeout from inside a frame callback runs after that frame has been painted.
 					Effect.callback<void>((resume) => {
-						const frame = requestAnimationFrame(() => resume(Effect.void))
-						return Effect.sync(() => cancelAnimationFrame(frame))
-					}).pipe(
-						Effect.andThen(Effect.sleep(1)),
-						Effect.andThen(router.navigate(href, { replace })),
-					),
+						let timeout: ReturnType<typeof setTimeout> | undefined
+						const frame = requestAnimationFrame(() => {
+							timeout = setTimeout(() => resume(Effect.void))
+						})
+						return Effect.sync(() => {
+							cancelAnimationFrame(frame)
+							clearTimeout(timeout)
+						})
+					}).pipe(Effect.andThen(router.navigate(href, { replace }))),
 		),
 	)
 }

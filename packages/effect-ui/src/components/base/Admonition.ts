@@ -1,4 +1,3 @@
-import { isoString, nowMillis } from '../../utils/clock.ts'
 import './Admonition.css'
 
 import ClockIcon from '@modrinth/assets/icons/clock.svg?view'
@@ -97,8 +96,8 @@ const AdmonitionTimestamp = Html.component({
 	message: Tick,
 	reads: { intl: I18n },
 }).make({
-	init: nowMillis,
-	update: nowMillis,
+	init: () => Date.now(),
+	update: () => Date.now(),
 	subscriptions: () => [
 		Subscription.make('now', Stream.tick('1 second').pipe(Stream.as(Tick.Ticked()))),
 	],
@@ -110,7 +109,10 @@ const AdmonitionTimestamp = Html.component({
 		return h.span
 			.class('flex items-center gap-1.5 text-base font-medium leading-normal text-secondary')
 			.onMount(TooltipMount({ text: tooltip }))
-			.children(ClockIcon(h).class('size-4'), ` ${useRelativeTime(h.reads.intl)(timestamp)}`)
+			.children(
+				ClockIcon(h).class('size-4'),
+				` ${useRelativeTime(h.reads.intl)(timestamp)}`,
+			)
 	},
 })
 
@@ -170,9 +172,9 @@ export const Admonition = <M, R = never>(
 		timestamp == null
 			? null
 			: timestamp instanceof Date
-				? isoString(timestamp)
+				? timestamp.toISOString()
 				: typeof timestamp === 'number'
-					? isoString(timestamp)
+					? new Date(timestamp).toISOString()
 					: timestamp
 	const hasActions = actions !== undefined
 	const inline = inlineActions && !showActionsUnderneath && hasActions

@@ -16,7 +16,20 @@
 		"moduleDetection": "force",
 		"allowImportingTsExtensions": true,
 		"skipLibCheck": true,
-		"noEmit": true
+		"noEmit": true,
+		"plugins": [
+			{
+				"name": "@effect/language-service",
+				// Only the diagnostics for web-specific overrides, deep-merged with tsconfig.effect.json: the UI is plain browser code.
+				"diagnosticSeverity": {
+					"globalDate": "off",
+					"globalConsole": "off",
+					"globalRandom": "off",
+					"globalTimers": "off",
+					"globalFetch": "off"
+				}
+			}
+		]
 	},
 	"include": ["src"]
 }

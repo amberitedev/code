@@ -1,5 +1,3 @@
-import { nowMillis } from '../utils/clock.ts'
-import { after } from '../utils/timer.ts'
 import type { Placement } from '@floating-ui/dom'
 import { Effect, Queue, Schema, Stream } from 'effect'
 import { Command, Component, Subscription, UiSchema } from 'effect/ui'
@@ -68,10 +66,7 @@ const TooltipStateSchema = Schema.declare(
 const ActiveTooltipMessage = UiSchema.TaggedEnum({ Changed: { state: TooltipStateSchema } })
 
 /** The shown tooltip as a shared key: `reads: { tooltip: ActiveTooltip }`. */
-export const ActiveTooltip = Component.sharedKey({
-	name: 'ActiveTooltip',
-	schema: TooltipStateSchema,
-})
+export const ActiveTooltip = Component.sharedKey({ name: 'ActiveTooltip', schema: TooltipStateSchema })
 
 /** Follows the page's one tooltip for everything `view` draws. It adds no element. */
 export const ProvideActiveTooltip = Html.component({
@@ -102,8 +97,8 @@ export const ProvideActiveTooltip = Html.component({
 })
 
 const sources = new WeakMap<HTMLElement, TooltipSource>()
-let showTimer: (() => void) | undefined
-let hideTimer: (() => void) | undefined
+let showTimer: ReturnType<typeof setTimeout> | undefined
+let hideTimer: ReturnType<typeof setTimeout> | undefined
 let pending: HTMLElement | undefined
 let hovered: HTMLElement | undefined
 let focused: HTMLElement | undefined
@@ -111,13 +106,13 @@ let panelHovered = false
 let lastOpen = 0
 
 function stopShow() {
-	showTimer?.()
+	clearTimeout(showTimer)
 	showTimer = undefined
 	pending = undefined
 }
 
 function stopHide() {
-	hideTimer?.()
+	clearTimeout(hideTimer)
 	hideTimer = undefined
 }
 
@@ -154,7 +149,7 @@ function open(el: HTMLElement) {
 		interactive: !!source?.interactive,
 		owner: hasContent ? (source?.owner ?? null) : null,
 	})
-	lastOpen = nowMillis()
+	lastOpen = Date.now()
 }
 
 function show(immediate: boolean) {
@@ -165,12 +160,12 @@ function show(immediate: boolean) {
 	stopShow()
 	stopHide()
 	const delay = sources.get(el)?.delay ?? SHOW_DELAY
-	if (immediate || active.reference || nowMillis() - lastOpen <= delay) {
+	if (immediate || active.reference || Date.now() - lastOpen <= delay) {
 		open(el)
 		return
 	}
 	pending = el
-	showTimer = after(delay, () => open(el))
+	showTimer = setTimeout(() => open(el), delay)
 }
 
 function hide(el: HTMLElement, immediate: boolean) {
@@ -196,7 +191,7 @@ function hide(el: HTMLElement, immediate: boolean) {
 		return
 	}
 	stopHide()
-	hideTimer = after(HIDE_DELAY, () => {
+	hideTimer = setTimeout(() => {
 		if ((focused ?? hovered) || panelHovered || sources.get(el)?.pinned) {
 			return
 		}
@@ -205,7 +200,7 @@ function hide(el: HTMLElement, immediate: boolean) {
 		}
 		clear()
 		stopHide()
-	})
+	}, HIDE_DELAY)
 }
 
 export function bindTooltipSource(el: HTMLElement, source: TooltipSource) {

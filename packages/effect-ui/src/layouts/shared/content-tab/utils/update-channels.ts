@@ -1,4 +1,3 @@
-import { epochMillis } from '../../../../utils/clock.ts'
 export type UpdateChannelPolicy = 'release' | 'beta' | 'alpha'
 
 export interface ChannelVersion {
@@ -64,9 +63,9 @@ export function newestEligibleUpdate<T extends IdentifiableChannelVersion>(
 	policy: UpdateChannelPolicy,
 	currentVersionType?: string | null,
 ): T | null {
-	const currentTime = currentPublishedAt ? epochMillis(currentPublishedAt) : Number.NaN
+	const currentTime = currentPublishedAt ? new Date(currentPublishedAt).getTime() : Number.NaN
 	const sortedVersions = [...versions].sort(
-		(a, b) => epochMillis(b.date_published) - epochMillis(a.date_published),
+		(a, b) => new Date(b.date_published).getTime() - new Date(a.date_published).getTime(),
 	)
 	const effectivePolicy = effectiveUpdateChannel(policy, currentVersionType)
 
@@ -82,7 +81,7 @@ export function newestEligibleUpdate<T extends IdentifiableChannelVersion>(
 				if (version.id === currentVersionId) return false
 				if (!versionTypes.includes(normalizeChannel(version.version_type))) return false
 				if (Number.isNaN(currentTime)) return true
-				return epochMillis(version.date_published) > currentTime
+				return new Date(version.date_published).getTime() > currentTime
 			}) ?? null
 		)
 	}
@@ -99,7 +98,7 @@ export function newestVersionForChannel<T extends DatedChannelVersion>(
 	policy: UpdateChannelPolicy,
 ): T | undefined {
 	const sortedVersions = [...versions].sort(
-		(a, b) => epochMillis(b.date_published) - epochMillis(a.date_published),
+		(a, b) => new Date(b.date_published).getTime() - new Date(a.date_published).getTime(),
 	)
 
 	for (const versionTypes of channelFallbacks(policy)) {
