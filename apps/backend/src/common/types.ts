@@ -19,6 +19,15 @@ export type Env = { [Binding in keyof typeof databases]: D1Database } & {
 	TICKET_KEY?: string
 }
 
+type WorkerEnv = Env
+
+declare global {
+	namespace Cloudflare {
+		/** What `env` from `cloudflare:workers` holds. */
+		interface Env extends WorkerEnv {}
+	}
+}
+
 export interface UserRow {
 	id: string
 	username: string
