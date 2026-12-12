@@ -6,7 +6,7 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { IconConfig } from '../generated/modrinth-content-management'
-import { EngineError, ModLoader, Num, Remote } from './shared'
+import { EngineError, hostPath, ModLoader, Num, Remote } from './shared'
 import {
 	SharedHistorySettings,
 	SharedInstanceHistoryEntry,
@@ -116,8 +116,8 @@ const Optional = <S extends Schema.Top>(schema: S) => Schema.optionalKey(schema)
 
 export const InstallErrorContext = Schema.Struct({
 	operation: Schema.String,
-	source_path: Optional(Schema.String),
-	target_path: Optional(Schema.String),
+	source_path: Optional(hostPath('omittedRemotely')),
+	target_path: Optional(hostPath('omittedRemotely')),
 	file_path: Optional(Schema.String),
 	entry_path: Optional(Schema.String),
 	urls: Schema.Array(Schema.String),
@@ -164,7 +164,8 @@ export const InstallJobSnapshot = Schema.Struct({
 	progress: Schema.NullOr(InstallProgress),
 	details: InstallPhaseDetails,
 	display: Schema.NullOr(
-		Schema.Struct({ title: Schema.String, icon: Schema.NullOr(Schema.String) }),
+		// A Core keeps a URL, and leaves out a path.
+		Schema.Struct({ title: Schema.String, icon: Schema.NullOr(hostPath('omittedRemotely')) }),
 	),
 	error: Schema.NullOr(InstallErrorView),
 	rollback_error: Schema.NullOr(InstallErrorView),

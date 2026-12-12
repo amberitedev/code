@@ -18,7 +18,15 @@ import {
 	ModrinthProject,
 	ModrinthVersion,
 } from './modrinth'
-import { EngineError, ModLoader, Num, ProjectType, ReleaseChannel, Remote } from './shared'
+import {
+	EngineError,
+	hostPath,
+	ModLoader,
+	Num,
+	ProjectType,
+	ReleaseChannel,
+	Remote,
+} from './shared'
 
 export const ContentSourceKind = Schema.Literals([
 	'local',
@@ -114,8 +122,7 @@ export const ContentItem = Schema.Struct({
 		Schema.Struct({
 			name: Schema.NullOr(Schema.String),
 			version: Schema.NullOr(Schema.String),
-			/** Left out by a Core: it is a path on the Core's machine. */
-			icon_path: Schema.NullOr(Schema.String),
+			icon_path: Schema.NullOr(hostPath('omittedRemotely')),
 		}),
 	),
 	synced_pack: Schema.optionalKey(
@@ -148,7 +155,7 @@ export const InstanceInstallTarget = Schema.Struct({
 export const InstanceInstallCandidate = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
-	icon_path: Schema.NullOr(Schema.String),
+	icon_path: Schema.NullOr(hostPath()),
 	game_version: Schema.String,
 	loader: ModLoader,
 	update_channel: ReleaseChannel,

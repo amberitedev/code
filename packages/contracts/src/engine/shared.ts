@@ -113,6 +113,23 @@ export const Remote = Context.Reference<boolean>('amberite/engine/Remote', {
 	defaultValue: () => false,
 })
 
+declare module 'effect/Schema' {
+	namespace Annotations {
+		interface Annotations {
+			/** See {@link hostPath}. */
+			readonly hostPath?: 'local' | 'omittedRemotely' | undefined
+		}
+	}
+}
+
+/**
+ * A path on the engine's own computer, which means nothing to another device and says too much
+ * about this one. No `Remote` RPC carries one (`remote.test.ts`) unless it is `omittedRemotely`:
+ * a Core leaves it out before answering.
+ */
+export const hostPath = (reach: 'local' | 'omittedRemotely' = 'local') =>
+	Schema.String.annotate({ hostPath: reach })
+
 // --------------------------------------------------------------------------------------- numbers
 
 /**

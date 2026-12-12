@@ -2,7 +2,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
-import { EngineError, Num } from './shared'
+import { EngineError, hostPath, Num } from './shared'
 
 export const JavaVersion = Schema.Struct({
 	/** The major version, such as 21. */
@@ -10,7 +10,7 @@ export const JavaVersion = Schema.Struct({
 	version: Schema.String,
 	architecture: Schema.String,
 	/** The path of its `java` binary. */
-	path: Schema.String,
+	path: hostPath(),
 })
 export type JavaVersion = typeof JavaVersion.Type
 

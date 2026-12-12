@@ -3,7 +3,7 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { IconConfig } from '../generated/modrinth-content-management'
-import { EngineError, ModLoader, Num, ReleaseChannel } from './shared'
+import { EngineError, hostPath, ModLoader, Num, ReleaseChannel } from './shared'
 
 export const InstanceInstallStage = Schema.Literals([
 	'installed',
@@ -98,7 +98,7 @@ export const SandboxOverrides = Schema.Struct({
 	allowNetwork: Schema.NullOr(Schema.Boolean),
 	allowDownloads: Schema.NullOr(Schema.Boolean),
 	allowDocuments: Schema.NullOr(Schema.Boolean),
-	extraPaths: Schema.NullOr(Schema.Array(Schema.String)),
+	extraPaths: Schema.NullOr(Schema.Array(hostPath())),
 })
 export type SandboxOverrides = typeof SandboxOverrides.Type
 
@@ -118,7 +118,7 @@ export const Instance = Schema.Struct({
 	path: Schema.String,
 	installStage: InstanceInstallStage,
 	name: Schema.String,
-	iconPath: Schema.NullOr(Schema.String),
+	iconPath: Schema.NullOr(hostPath()),
 	iconConfig: Schema.NullOr(IconConfig),
 	gameVersion: Schema.String,
 	protocolVersion: Schema.NullOr(Num.u32),
@@ -136,7 +136,7 @@ export const Instance = Schema.Struct({
 	/** Seconds played, sent to Modrinth already and not yet. */
 	submittedTimePlayed: Num.u64,
 	recentTimePlayed: Num.u64,
-	javaPath: Schema.NullOr(Schema.String),
+	javaPath: Schema.NullOr(hostPath()),
 	extraLaunchArgs: Schema.NullOr(Schema.Array(Schema.String)),
 	customEnvVars: Schema.NullOr(Schema.Array(EnvironmentVariable)),
 	memory: Schema.NullOr(MemorySettings),
@@ -158,7 +158,7 @@ export const InstanceUpdate = Schema.Struct({
 	loaderVersion: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	link: Schema.optionalKey(Schema.NullOr(InstanceLink)),
 	updateChannel: Schema.optionalKey(ReleaseChannel),
-	javaPath: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	javaPath: Schema.optionalKey(Schema.NullOr(hostPath())),
 	extraLaunchArgs: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
 	customEnvVars: Schema.optionalKey(Schema.NullOr(Schema.Array(EnvironmentVariable))),
 	memory: Schema.optionalKey(Schema.NullOr(MemorySettings)),

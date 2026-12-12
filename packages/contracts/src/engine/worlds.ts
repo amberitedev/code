@@ -2,7 +2,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
-import { EngineError, Num } from './shared'
+import { EngineError, hostPath, Num } from './shared'
 
 export const WorldType = Schema.Literals(['singleplayer', 'server'])
 export type WorldType = typeof WorldType.Type
@@ -22,7 +22,7 @@ export const SingleplayerWorld = Schema.Struct({
 	path: Schema.String,
 	lastPlayed: Schema.NullOr(Schema.DateTimeUtc),
 	/** A file path or a URL. */
-	icon: Schema.NullOr(Schema.String),
+	icon: Schema.NullOr(hostPath()),
 	displayStatus: DisplayStatus,
 	gameMode: GameMode,
 	hardcore: Schema.Boolean,
