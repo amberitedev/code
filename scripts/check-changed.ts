@@ -233,7 +233,7 @@ else {
 	const tested = changedCrates.filter((crate) => !untested.has(crate))
 	if (changedCrates.includes('amberite-app')) {
 		// Tauri only checks that the frontend build folder exists, as in CI.
-		NodeFS.mkdirSync(NodePath.join(root, 'apps', 'app-frontend', 'dist'), { recursive: true })
+		NodeFS.mkdirSync(NodePath.join(root, 'apps', 'app-ui', 'dist'), { recursive: true })
 	}
 	linted.push(...changedCrates)
 	rustTests.push(...tested)

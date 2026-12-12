@@ -410,6 +410,9 @@ importers:
       '@amberite/client-runtime':
         specifier: workspace:*
         version: link:../../packages/client-runtime
+      '@amberite/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@amberite/effect-ui':
         specifier: workspace:*
         version: link:../../packages/effect-ui

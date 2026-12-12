@@ -15,7 +15,7 @@ on:
       - .cargo/**
       - apps/app/**
       - apps/core/**
-      - apps/app-frontend/package.json
+      - apps/app-ui/package.json
       - packages/async-minecraft-ping/**
       - packages/contracts/**
       - packages/engine/**

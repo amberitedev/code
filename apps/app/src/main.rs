@@ -96,17 +96,15 @@ async fn start_engine(
     started
 }
 
-// Should be call once Vue has mounted the app
-#[tracing::instrument(skip_all)]
-#[tauri::command]
-fn show_window(app: tauri::AppHandle) {
+/// Shows the main window once its page has loaded, so it never shows blank. A dev App hidden by
+/// the runner stays hidden, and one that may not take focus shows behind the window in use.
+fn show_window(win: &tauri::Window) {
     if dev::window_hidden() {
         return;
     }
-    let win = app.get_window("main").unwrap();
     #[cfg(target_os = "windows")]
     if !dev::may_take_focus() && !win.is_visible().unwrap_or(true) {
-        place_behind_foreground(&win);
+        place_behind_foreground(win);
     }
     if let Err(e) = win.show() {
         DialogBuilder::message()
@@ -218,7 +216,6 @@ fn main() {
         tauri_context.config().build.dev_url.clone(),
     )
     .expect("failed to bind the App's local server");
-    let local_init = local.init_plugin();
     let cores = local.cores();
     let events = local_api::events::Events::default();
     let engine = engine_handle::EngineHandle::default();
@@ -241,9 +238,10 @@ fn main() {
     );
     runtime.spawn(local.serve(router));
 
-    let mut builder = tauri::Builder::default().plugin(local_init).plugin(
-        engine_rpc::plugin(engine_rpc::EngineRpc::new(engine.clone()), cores),
-    );
+    let mut builder = tauri::Builder::default().plugin(engine_rpc::plugin(
+        engine_rpc::EngineRpc::new(engine.clone()),
+        cores,
+    ));
 
     #[cfg(target_os = "macos")]
     {
@@ -449,7 +447,13 @@ fn main() {
         .plugin(desktop::webview_log::plugin())
         .manage(updater)
         .manage(engine)
-        .invoke_handler(tauri::generate_handler![show_window]);
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && payload.event() == tauri::webview::PageLoadEvent::Finished
+            {
+                show_window(&webview.window());
+            }
+        });
 
     tracing::info!("Initializing app...");
     let app = builder.build(tauri_context);

@@ -1116,7 +1116,7 @@ async function clippyCrates(paths: WorktreePaths, args: ReadonlyArray<string>): 
 		throw new DevRunnerError(`No workspace crate is named ${unknown.join(', ')}.`)
 	}
 	// Tauri only checks that the frontend build folder exists.
-	NodeFS.mkdirSync(NodePath.join(paths.worktree, 'apps', 'app-frontend', 'dist'), {
+	NodeFS.mkdirSync(NodePath.join(paths.worktree, 'apps', 'app-ui', 'dist'), {
 		recursive: true,
 	})
 	const spec = { env: { ...process.env, SQLX_OFFLINE: 'true' }, label: 'clippy' }
@@ -1306,7 +1306,7 @@ export function createSharedSpecs(input: {
 		},
 		{
 			args: ['dev', '--port', String(input.ports.app), '--strictPort'],
-			cwd: NodePath.join(input.paths.worktree, 'apps', 'app-frontend'),
+			cwd: NodePath.join(input.paths.worktree, 'apps', 'app-ui'),
 			env: input.env,
 			label: 'app-frontend',
 		},
@@ -1457,7 +1457,7 @@ function programInputs(
 ): ReadonlyArray<string> {
 	const inputs = workspaceInputs(paths, packageName)
 	// The App's version comes from the frontend.
-	return packageName === 'amberite-app' ? [...inputs, 'apps/app-frontend/package.json'] : inputs
+	return packageName === 'amberite-app' ? [...inputs, 'apps/app-ui/package.json'] : inputs
 }
 
 /**
@@ -2962,7 +2962,7 @@ async function appPageLoads(frontendUrl: string): Promise<boolean> {
 		return response.ok ? text : undefined
 	}
 	try {
-		const modules = await Promise.all(['/src/main.js', '/src/App.vue', '/src/routes.js'].map(load))
+		const modules = await Promise.all(['/src/main.ts', '/src/app.ts', '/src/routes.ts'].map(load))
 		if (modules.some((text) => text === undefined)) return false
 		const dependencies = new Set(
 			modules.flatMap((text) =>

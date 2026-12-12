@@ -7,7 +7,7 @@ on:
     paths:
       - .github/workflows/amberite-app-build.yml
       - 'apps/app/**'
-      - 'apps/app-frontend/**'
+      - 'apps/app-ui/**'
       - 'packages/engine/**'
       - 'packages/app-macros/**'
       - 'packages/assets/**'
@@ -146,7 +146,7 @@ jobs:
           echo "Using environment $BUILD_ENVIRONMENT"
           dasel put -f apps/app/Cargo.toml -t string -v "${APP_VERSION#v}" 'package.version'
           dasel put -f packages/engine/Cargo.toml -t string -v "${APP_VERSION#v}" 'package.version'
-          dasel put -f apps/app-frontend/package.json -t string -v "${APP_VERSION#v}" 'version'
+          dasel put -f apps/app-ui/package.json -t string -v "${APP_VERSION#v}" 'version'
 
           cp "packages/engine/.env.${BUILD_ENVIRONMENT}" packages/engine/.env
 

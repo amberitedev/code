@@ -22,6 +22,7 @@ import { NotPorted } from './pages/not-ported.ts'
 import { AppRoute } from './routes.ts'
 import { NavRail } from './shell/nav.ts'
 import { Sidebar } from './shell/sidebar.ts'
+import { Startup } from './shell/startup.ts'
 import { ColorTheme, ProvideTheme } from './shell/theme.ts'
 import { TitleBar } from './shell/title-bar.ts'
 import { WindowControls } from './shell/window-controls.ts'
@@ -156,7 +157,8 @@ const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: AppRoute } })
 
 /**
  * The App's root: it follows the route and owns what every page shares (the theme, the
- * translations, notifications, the modal stack and the tooltip), then draws the `Shell`.
+ * translations, notifications, the modal stack and the tooltip), then draws the `Shell` once the
+ * App has started.
  */
 export const App = Html.component({
 	name: 'App',
@@ -192,8 +194,16 @@ export const App = Html.component({
 												ProvideModalBehavior(h, {
 													props: { noblur: false },
 													view: () =>
-														Shell(h, {
-															props: { route: model.route, windowControls: h.props.windowControls },
+														Startup(h, {
+															props: { windowControls: h.props.windowControls },
+															slots: {
+																default: Shell(h, {
+																	props: {
+																		route: model.route,
+																		windowControls: h.props.windowControls,
+																	},
+																}),
+															},
 														}),
 												}),
 										}),

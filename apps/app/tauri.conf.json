@@ -1,9 +1,9 @@
 {
 	"$schema": "https://schema.tauri.app/config/2",
 	"build": {
-		"beforeDevCommand": "corepack pnpm --filter @modrinth/app-frontend dev",
-		"beforeBuildCommand": "pnpm turbo run build --filter=@modrinth/app-frontend",
-		"frontendDist": "../app-frontend/dist",
+		"beforeDevCommand": "corepack pnpm --filter @amberite/app-ui dev --port 1420 --strictPort",
+		"beforeBuildCommand": "pnpm turbo run build --filter=@amberite/app-ui",
+		"frontendDist": "../app-ui/dist",
 		"devUrl": "http://localhost:1420"
 	},
 	"bundle": {
@@ -57,7 +57,7 @@
 		]
 	},
 	"productName": "Amberite",
-	"version": "../app-frontend/package.json",
+	"version": "../app-ui/package.json",
 	"mainBinaryName": "Amberite",
 	"identifier": "amberite",
 	"plugins": {
