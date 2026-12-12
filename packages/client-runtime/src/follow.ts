@@ -1,4 +1,6 @@
-import { Effect, Queue, Stream } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Queue from 'effect/Queue'
+import * as Stream from 'effect/Stream'
 
 /**
  * The stream of a `Query.StreamService` that a socket keeps current, where the old App called

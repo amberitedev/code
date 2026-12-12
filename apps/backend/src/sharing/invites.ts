@@ -12,7 +12,8 @@ import {
 	type NewInviteLink,
 	NotFound,
 } from '@amberite/contracts/backend'
-import { Effect, Schema } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
 import { inIso } from '../common/time'
 
 import {
@@ -217,7 +218,7 @@ const previewInvite = Effect.fn('sharing.invites.previewInvite')(
 				: {}),
 		} satisfies Invite
 	},
-	Effect.catchTag('InvalidInput', ({ message }) => Effect.fail(new NotFound({ message }))),
+	Effect.catchTags({ InvalidInput: ({ message }) => Effect.fail(new NotFound({ message })) }),
 )
 
 /**
@@ -282,7 +283,9 @@ export const memberHandlers = {
 	}) {
 		const user = yield* sharer
 		const sql = yield* D1Client
-		const item = yield* readable(id, user.id).pipe(Effect.catchTag('NotMember', revokedForbidden))
+		const item = yield* readable(id, user.id).pipe(
+			Effect.catchTags({ NotMember: revokedForbidden }),
+		)
 		const ids = [...new Set(userIds)]
 		if (ids.some((other) => other !== user.id)) yield* owner(item, user.id)
 		if (ids.includes(item.owner_id))
@@ -377,7 +380,7 @@ export const memberHandlers = {
 				yield* readInvites(item.id, user.id),
 			]),
 		)
-		yield* member(item, user.id).pipe(Effect.catchTag('NotMember', revokedForbidden))
+		yield* member(item, user.id).pipe(Effect.catchTags({ NotMember: revokedForbidden }))
 		yield* installedOnce(item, user.id)
 		yield* notifyMembers(item.id, 'users', user.id)
 	}),

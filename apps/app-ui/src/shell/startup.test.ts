@@ -1,6 +1,6 @@
 import type { StartupFailure } from '@amberite/contracts/desktop'
 import { I18n } from '@amberite/effect-ui/providers/i18n'
-import { Effect } from 'effect'
+import * as Effect from 'effect/Effect'
 import { Component, Subscription } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { it } from '@effect/vitest'

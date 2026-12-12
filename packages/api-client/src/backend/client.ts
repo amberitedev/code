@@ -1,6 +1,8 @@
 import { type BackendError, BackendRpcs, Paths } from '@amberite/contracts/backend'
 import type { ErrorCode } from '@amberite/contracts/protocol'
-import { Effect, Layer, Predicate } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as Predicate from 'effect/Predicate'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { type Rpc, RpcClient, type RpcGroup, RpcSerialization } from 'effect/rpc'
 

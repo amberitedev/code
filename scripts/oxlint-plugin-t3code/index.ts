@@ -3,6 +3,7 @@
 // what they enforce. Test files may also be `*.e2e.ts` (our scenarios).
 import { definePlugin } from '@oxlint/plugins'
 
+import namespaceEffectImports from './rules/namespace-effect-imports.ts'
 import namespaceNodeImports from './rules/namespace-node-imports.ts'
 import noDomTestEnvironment from './rules/no-dom-test-environment.ts'
 import noEmDashCopy from './rules/no-em-dash-copy.ts'
@@ -23,6 +24,7 @@ import requireSuppressionReason from './rules/require-suppression-reason.ts'
 export default definePlugin({
 	meta: { name: 't3code' },
 	rules: {
+		'namespace-effect-imports': namespaceEffectImports,
 		'namespace-node-imports': namespaceNodeImports,
 		'no-dom-test-environment': noDomTestEnvironment,
 		'no-em-dash-copy': noEmDashCopy,

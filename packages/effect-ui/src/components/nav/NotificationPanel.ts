@@ -7,7 +7,9 @@ import InfoIcon from '@modrinth/assets/icons/info.svg?view'
 import IssuesIcon from '@modrinth/assets/icons/issues.svg?view'
 import XCircleIcon from '@modrinth/assets/icons/x-circle.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
-import { Effect, Schema, Stream } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Command, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -197,8 +199,7 @@ export const NotificationPanel = Html.component({
 																		: item.type === 'error'
 																			? XCircleIcon(h)
 																			: InfoIcon(h)
-																)
-																	.class('h-6 w-6'),
+																).class('h-6 w-6'),
 															),
 													h.div
 														.class(
@@ -206,34 +207,30 @@ export const NotificationPanel = Html.component({
 															item.noIcon && 'col-span-2',
 														)
 														.children(item.title ?? ''),
-													h.div
-														.class('flex items-center gap-1')
-														.children(
-															item.count > 1 &&
-																h.div
-																	.class('text-xs font-bold text-contrast')
-																	.children(`x${item.count}`),
-															item.copyable !== false &&
-																IconButton(h, { label: copyLabel, size: 'xs' })
-																	.onMount(TooltipMount({ text: copyLabel }))
-																	.on(
-																		'click',
-																		Message.ClickedCopy({
-																			key,
-																			text: item.supportData
-																				? JSON.stringify(item.supportData, null, 2)
-																				: notificationText(item),
-																		}),
-																	)
-																	.children(
-																		(model.copied.includes(key) ? CheckIcon(h) : CopyIcon(h)),
-																	),
-															item.dismissible !== false &&
-																IconButton(h, { label: 'Dismiss', size: 'xs' })
-																	.onMount(TooltipMount({ text: 'Dismiss' }))
-																	.on('click', Message.ClickedDismiss({ id: item.id }))
-																	.children(XIcon(h)),
-														),
+													h.div.class('flex items-center gap-1').children(
+														item.count > 1 &&
+															h.div
+																.class('text-xs font-bold text-contrast')
+																.children(`x${item.count}`),
+														item.copyable !== false &&
+															IconButton(h, { label: copyLabel, size: 'xs' })
+																.onMount(TooltipMount({ text: copyLabel }))
+																.on(
+																	'click',
+																	Message.ClickedCopy({
+																		key,
+																		text: item.supportData
+																			? JSON.stringify(item.supportData, null, 2)
+																			: notificationText(item),
+																	}),
+																)
+																.children(model.copied.includes(key) ? CheckIcon(h) : CopyIcon(h)),
+														item.dismissible !== false &&
+															IconButton(h, { label: 'Dismiss', size: 'xs' })
+																.onMount(TooltipMount({ text: 'Dismiss' }))
+																.on('click', Message.ClickedDismiss({ id: item.id }))
+																.children(XIcon(h)),
+													),
 													item.type !== 'neutral' && h.div,
 													h.div
 														.class(

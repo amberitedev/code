@@ -1,5 +1,6 @@
 import { Project, ProjectNotFound } from '@amberite/contracts/modrinth'
-import { Effect, Schema } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
 import { HttpClientError } from 'effect/http'
 import { Query } from 'effect/ui'
 

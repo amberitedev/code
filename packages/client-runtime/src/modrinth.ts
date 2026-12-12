@@ -1,14 +1,12 @@
 import { ModrinthApi, Project, ProjectNotFound } from '@amberite/contracts/modrinth'
-import {
-	Context,
-	Effect,
-	Exit,
-	Layer,
-	Request,
-	RequestResolver,
-	type Schema,
-	Schedule,
-} from 'effect'
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Layer from 'effect/Layer'
+import * as Request from 'effect/Request'
+import * as RequestResolver from 'effect/RequestResolver'
+import type * as Schema from 'effect/Schema'
+import * as Schedule from 'effect/Schedule'
 import { HttpClient, type HttpClientError, HttpClientRequest } from 'effect/http'
 import { HttpApiClient } from 'effect/http-api'
 import { Persistable, Persistence, RateLimiter } from 'effect/persistence'

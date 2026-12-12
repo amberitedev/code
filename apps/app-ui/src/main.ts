@@ -1,6 +1,7 @@
 import './styles.css'
 
-import { Effect, Layer } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import { Router } from 'effect/ui'
 import { BrowserHost, BrowserRouter } from 'effect/ui/html'
 

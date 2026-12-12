@@ -1,5 +1,5 @@
 /** Instances: list, read, edit, remove, and stop their game. */
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { IconConfig } from '@modrinth/content-management'

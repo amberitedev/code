@@ -1,6 +1,6 @@
 import RightArrowIcon from '@modrinth/assets/icons/right-arrow.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -72,19 +72,17 @@ export const ConfirmLeaveModal = Html.component({
 						children: [` ${h.props.body ?? formatMessage(messages.body)} `],
 					}),
 				),
-				actions: h.div
-					.class('flex justify-end gap-2')
-					.children(
-						Button(h, { type: 'outlined' })
-							.on('click', Message.ClickedStay())
-							.children(XIcon(h), ` ${h.props.stayLabel ?? formatMessage(messages.stay)} `),
-						Button(h, { type: 'colored', color: 'red' })
-							.on('click', Message.ClickedLeave())
-							.children(
-								RightArrowIcon(h),
-								` ${h.props.leaveLabel ?? formatMessage(messages.leave)} `,
-							),
-					),
+				actions: h.div.class('flex justify-end gap-2').children(
+					Button(h, { type: 'outlined' })
+						.on('click', Message.ClickedStay())
+						.children(XIcon(h), ` ${h.props.stayLabel ?? formatMessage(messages.stay)} `),
+					Button(h, { type: 'colored', color: 'red' })
+						.on('click', Message.ClickedLeave())
+						.children(
+							RightArrowIcon(h),
+							` ${h.props.leaveLabel ?? formatMessage(messages.leave)} `,
+						),
+				),
 			},
 		})
 	},

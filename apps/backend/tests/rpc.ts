@@ -1,5 +1,8 @@
 import { BackendRpcs } from '@amberite/contracts/backend'
-import { Cause, Effect, Exit, Layer } from 'effect'
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Layer from 'effect/Layer'
 import { FetchHttpClient } from 'effect/http'
 import { type RpcClientError, type RpcGroup, RpcClient, RpcSerialization } from 'effect/rpc'
 

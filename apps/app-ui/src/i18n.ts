@@ -7,7 +7,8 @@ import {
 	LOCALES,
 	makeVIntl,
 } from '@amberite/effect-ui/composables/i18n'
-import { Effect, Schema } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
 import { HttpClient } from 'effect/http'
 import { Command } from 'effect/ui'
 

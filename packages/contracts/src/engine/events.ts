@@ -1,5 +1,5 @@
 /** What the engine is doing, live: loading bars, instance changes, game processes and warnings. */
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { EngineError, Num } from './shared'

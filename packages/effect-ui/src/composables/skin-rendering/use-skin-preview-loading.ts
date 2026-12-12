@@ -1,4 +1,7 @@
-import { Clock, Effect, Schema, Stream } from 'effect'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Subscription } from 'effect/ui'
 
 // The model usually needs 200 to 400ms. Showing the indicator inside that window held the finished

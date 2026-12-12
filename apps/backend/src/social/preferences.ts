@@ -1,6 +1,6 @@
 import type { PreferencesUpdate, UserPreferences } from '@amberite/contracts/backend'
 import { idList } from '../common/json'
-import { Effect } from 'effect'
+import * as Effect from 'effect/Effect'
 
 import { all, first } from '../common/services'
 import type { UserRow } from '../common/types'

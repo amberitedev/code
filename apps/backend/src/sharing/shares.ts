@@ -8,7 +8,7 @@ import {
 	type SharedInstance,
 } from '@amberite/contracts/backend'
 import { ALLOWANCE_BYTES } from '@amberite/contracts/schema/protocol'
-import { Effect } from 'effect'
+import * as Effect from 'effect/Effect'
 import { SecureRandom } from 'effect/crypto'
 
 import { IMAGE_HEADERS, imageType } from '../common/images'

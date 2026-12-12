@@ -10,7 +10,16 @@ import * as NodeReadline from 'node:readline'
 import * as NodeURL from 'node:url'
 import * as NodeUtil from 'node:util'
 
-import { Cause, Effect, Exit, Fiber, Layer, Logger, Option, Queue, Schedule, Stream } from 'effect'
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
+import * as Layer from 'effect/Layer'
+import * as Logger from 'effect/Logger'
+import * as Option from 'effect/Option'
+import * as Queue from 'effect/Queue'
+import * as Schedule from 'effect/Schedule'
+import * as Stream from 'effect/Stream'
 
 import { writeLocalWranglerConfig } from './wrangler-config.ts'
 import {
@@ -3046,11 +3055,12 @@ const waitUntilReady = (data: string) =>
 			withRunner(
 				data,
 				untilReady().pipe(
-					Effect.catchTag('StillStarting', ({ message }) =>
-						Effect.sync(() =>
-							runnerLog('warning', `${message} Run vp run status --wait again to keep waiting.`),
-						).pipe(Effect.andThen(current)),
-					),
+					Effect.catchTags({
+						StillStarting: ({ message }) =>
+							Effect.sync(() =>
+								runnerLog('warning', `${message} Run vp run status --wait again to keep waiting.`),
+							).pipe(Effect.andThen(current)),
+					}),
 				),
 			),
 		),

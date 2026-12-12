@@ -14,7 +14,8 @@ import {
 	type UserLock,
 	type UserSession,
 } from '@amberite/contracts/backend'
-import { Effect, Layer } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import type { Headers } from 'effect/http'
 
 import { digest, randomId } from './crypto'

@@ -1,6 +1,6 @@
 import { CodeExpired } from '@amberite/contracts/backend'
 import { DurableObject } from 'cloudflare:workers'
-import { Effect } from 'effect'
+import * as Effect from 'effect/Effect'
 import { nowIso } from '../common/time'
 
 import { invalidCredentials } from '../common/auth'

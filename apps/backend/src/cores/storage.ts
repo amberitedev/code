@@ -1,7 +1,8 @@
 import { D1Client } from '@effect/sql-d1/D1Client'
 import { idList } from '../common/json'
 import type { PullOrder, StorageReport } from '@amberite/contracts/backend'
-import { Clock, Effect } from 'effect'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import { nowIso, iso } from '../common/time'
 
 import { all, first, run } from '../common/services'

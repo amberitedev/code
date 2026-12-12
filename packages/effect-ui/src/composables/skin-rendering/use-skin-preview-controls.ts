@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 
 /**
  * Drag-to-rotate on the skin preview's canvas, as Model state. The canvas sends `pointerdown` with

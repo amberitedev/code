@@ -5,7 +5,9 @@ import {
 	type Listener,
 } from '@amberite/contracts/backend'
 import { DurableObject } from 'cloudflare:workers'
-import { Effect, Option, Schema } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import { SecureRandom } from 'effect/crypto'
 import { Headers } from 'effect/http'
 
@@ -56,10 +58,7 @@ export class CoreLink extends DurableObject<Env> {
 		const answered = Effect.callback<Listener | null>((resume) => {
 			this.waiting.set(request, (answer) => resume(Effect.succeed(answer)))
 			return Effect.sync(() => this.waiting.delete(request))
-		}).pipe(
-			Effect.timeoutOption(ANSWER_MS),
-			Effect.map(Option.getOrElse(() => null)),
-		)
+		}).pipe(Effect.timeoutOption(ANSWER_MS), Effect.map(Option.getOrElse(() => null)))
 		return Effect.runPromise(answered)
 	}
 

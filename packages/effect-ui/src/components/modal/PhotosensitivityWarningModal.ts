@@ -1,5 +1,5 @@
 import CheckCircleIcon from '@modrinth/assets/icons/check-circle.svg?view'
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -63,9 +63,13 @@ export const PhotosensitivityWarningModal = Html.component({
 		Message.match(message, {
 			Toggled: ({ value }) => $.evolve({ dontShowAgain: value }),
 			Acknowledged: () =>
-				$.evolve({ pending: $.model.dontShowAgain }).emit(PhotosensitivityWarningModalEvents.Hide()),
+				$.evolve({ pending: $.model.dontShowAgain }).emit(
+					PhotosensitivityWarningModalEvents.Hide(),
+				),
 			Hid: () =>
-				$.evolve({ pending: $.model.dontShowAgain }).emit(PhotosensitivityWarningModalEvents.Hide()),
+				$.evolve({ pending: $.model.dontShowAgain }).emit(
+					PhotosensitivityWarningModalEvents.Hide(),
+				),
 			AfterHid: () =>
 				$.evolve({ dontShowAgain: false, pending: false }).emit(
 					PhotosensitivityWarningModalEvents.Dismiss({ dontShowAgain: $.model.pending }),

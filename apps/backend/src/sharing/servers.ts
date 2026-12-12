@@ -8,7 +8,8 @@ import {
 	InviteLink,
 	NotFound,
 } from '@amberite/contracts/backend'
-import { Effect, Schema } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
 
 import { notifyMembers, notifyUsers } from '../common/notifications'
 import { all, first, run } from '../common/services'

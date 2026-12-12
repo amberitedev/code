@@ -1,6 +1,6 @@
 import { CurrentAccount, Forbidden } from '@amberite/contracts/backend'
 import { idList } from '../common/json'
-import { Effect } from 'effect'
+import * as Effect from 'effect/Effect'
 
 import { first, run } from '../common/services'
 import type { Handlers } from '../served'

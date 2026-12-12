@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 

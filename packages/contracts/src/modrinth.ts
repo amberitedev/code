@@ -4,7 +4,7 @@
  * the wire stays Modrinth's snake_case (`Schema.encodeKeys`). `modrinth.live.test.ts` checks every
  * success schema against the live spec.
  */
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 
 export class ProjectNotFound extends Schema.TaggedError<ProjectNotFound>()('ProjectNotFound', {}) {}

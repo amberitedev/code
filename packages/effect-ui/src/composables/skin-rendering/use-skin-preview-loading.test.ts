@@ -1,4 +1,7 @@
-import { Effect, Fiber, Option, Stream } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
+import * as Option from 'effect/Option'
+import * as Stream from 'effect/Stream'
 import { TestClock } from 'effect/testing'
 import { expect, it } from 'vite-plus/test'
 

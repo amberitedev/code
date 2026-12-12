@@ -1,5 +1,5 @@
 /** An instance's singleplayer worlds and its server list, and pinging a server. */
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { EngineError, hostPath, Num } from './shared'

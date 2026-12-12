@@ -1,5 +1,5 @@
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -28,27 +28,20 @@ export const Card = Html.component({
 	update: ($) => $.evolve({ collapsed: (collapsed) => !collapsed }),
 	view: (h, model) => {
 		const collapsible = h.props.collapsible ?? false
-		return h.div
-			.class('card', h.props.class)
-			.children(
-				(h.props.hasHeader || collapsible) &&
-					h.div
-						.class('flex [&_h1]:my-0 not-last:mb-(--gap-lg)')
-						.children(
-							h.slots.header,
-							collapsible &&
-								h.div
-									.class('btn-group ml-auto mr-0')
-									.children(
-										IconButton(h, { label: 'Toggle details' })
-											.on('click', Message.ToggledCollapsed())
-											.children(
-												DropdownIcon(h)
-													.style({ transform: `rotate(${model.collapsed ? 0 : 180}deg)` }),
-											),
-									),
+		return h.div.class('card', h.props.class).children(
+			(h.props.hasHeader || collapsible) &&
+				h.div.class('flex [&_h1]:my-0 not-last:mb-(--gap-lg)').children(
+					h.slots.header,
+					collapsible &&
+						h.div.class('btn-group ml-auto mr-0').children(
+							IconButton(h, { label: 'Toggle details' })
+								.on('click', Message.ToggledCollapsed())
+								.children(
+									DropdownIcon(h).style({ transform: `rotate(${model.collapsed ? 0 : 180}deg)` }),
+								),
 						),
-				!model.collapsed && h.slots.default,
-			)
+				),
+			!model.collapsed && h.slots.default,
+		)
 	},
 })

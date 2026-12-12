@@ -5,7 +5,10 @@ import {
 } from '@amberite/contracts/backend'
 import { DurableObject } from 'cloudflare:workers'
 import { iso, nowMillis } from '../common/time'
-import { Cause, Effect, Option, Schema } from 'effect'
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import { Headers as HttpHeaders } from 'effect/http'
 
 import { accountFor, tokenOf } from '../common/auth'
@@ -262,9 +265,7 @@ export const notifyUser = (userId: string, ...messages: FriendsServerMessage[]) 
 	Effect.flatMap(Bindings, (env) =>
 		Effect.promise(() => env.FRIENDS.getByName(userId).notify(...messages)),
 	).pipe(
-		Effect.catchCause((cause) =>
-			Effect.logError('Live notification failed', Cause.squash(cause)),
-		),
+		Effect.catchCause((cause) => Effect.logError('Live notification failed', Cause.squash(cause))),
 	)
 
 export const friendsStatuses = Effect.fn('social.socket.friendsStatuses')(function* (

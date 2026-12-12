@@ -1,6 +1,9 @@
 import './ScrollablePanel.css'
 
-import { Effect, Queue, Schema, Stream } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Queue from 'effect/Queue'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -53,21 +56,19 @@ export const ScrollablePanel = Html.component({
 		atTop === $.model.atTop && atBottom === $.model.atBottom ? $.model : { atTop, atBottom },
 	view: (h, model) => {
 		const scrolling = h.props.disableScrolling !== true
-		return h.div
-			.class('scrollable-pane-wrapper', h.props.class)
-			.children(
-				h.div
-					.class(
-						'wrapper-wrapper',
-						!model.atTop && scrolling && 'top-fade',
-						!model.atBottom && scrolling && 'bottom-fade',
-					)
-					.children(
-						h.div
-							.class(scrolling && 'max-h-[19rem]', 'scrollable-pane')
-							.onMount(ScrollEdges())
-							.children(h.slots.default),
-					),
-			)
+		return h.div.class('scrollable-pane-wrapper', h.props.class).children(
+			h.div
+				.class(
+					'wrapper-wrapper',
+					!model.atTop && scrolling && 'top-fade',
+					!model.atBottom && scrolling && 'bottom-fade',
+				)
+				.children(
+					h.div
+						.class(scrolling && 'max-h-[19rem]', 'scrollable-pane')
+						.onMount(ScrollEdges())
+						.children(h.slots.default),
+				),
+		)
 	},
 })

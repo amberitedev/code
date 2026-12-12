@@ -1,7 +1,10 @@
 import type { FitAddon } from '@xterm/addon-fit'
 import type { SearchAddon } from '@xterm/addon-search'
 import type { ITerminalOptions, Terminal } from '@xterm/xterm'
-import { Effect, Queue, Schema, Stream } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Queue from 'effect/Queue'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Mount, UiSchema } from 'effect/ui'
 
 export function getCssVar(name: string, fallback: string): string {

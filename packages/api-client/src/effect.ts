@@ -1,6 +1,9 @@
 // Amberite's one addition: the client as an Effect service, so pages call Modrinth like any other
 // service. Everything else in this package stays as upstream has it.
-import { Context, Data, Effect, Layer } from 'effect'
+import * as Context from 'effect/Context'
+import * as Data from 'effect/Data'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 
 import type { AbstractModrinthClient } from './core/abstract-client'
 import { ModrinthApiError } from './core/errors'

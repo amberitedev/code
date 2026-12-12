@@ -1,5 +1,8 @@
 import { AccountRpcs, PublicRpcs } from '@amberite/contracts/backend'
-import { Context, Effect, Layer, SubscriptionRef } from 'effect'
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, type RpcClientError, RpcSerialization } from 'effect/rpc'
 
