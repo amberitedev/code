@@ -23,5 +23,5 @@ crate::consts! {
     /// The most files one request of a push carries: as many as the backend handles within a
     /// Free-plan Worker's 10 ms of CPU, with room for a cold start. Measured by
     /// `vp run backend:cpu`.
-    PUSH_BATCH_FILES: usize = 512;
+    PUSH_BATCH_FILES: usize = 256;
 }

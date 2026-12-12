@@ -43,7 +43,7 @@ export const MAX_VERSION_LIST_BYTES = 4194304
  * Free-plan Worker's 10 ms of CPU, with room for a cold start. Measured by
  * `vp run backend:cpu`.
  */
-export const PUSH_BATCH_FILES = 512
+export const PUSH_BATCH_FILES = 256
 
 /** The folder a server's shared files live in. */
 export const SERVER_SHARE_FOLDER = 'config'
