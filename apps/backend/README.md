@@ -22,6 +22,14 @@ D1 goes through `@effect/sql-d1`. There is no Effect tracer: `@effect/platform-c
 `CloudflareTracer` costs CPU on every Effect step whether traces are on or not, about 30 ms of a
 4,096-file push against the Free plan's 10 ms.
 
+Every request must stay under the Free plan's 10 ms of CPU. `vp run backend:cpu` checks that
+before a deploy: it deploys `dev`, calls each RPC alone in a few seconds of its own, cold first
+calls and the largest batches included, and reads each window's CPU p50, p99 and max from the
+Workers analytics, the numbers Cloudflare bills by. It fails if any p99 is over 10 ms, and removes
+its test data afterwards. It takes about twenty minutes and spends about 2,000 of the account's
+daily requests, so it is not in CI. Production's numbers are on the dashboard, under Workers &
+Pages, `amberite-backend`, Metrics, CPU time.
+
 Wrangler is pinned to 4.113.0 to avoid the local ProxyWorker connection-loss regression observed
 with 4.115.0. See the [upstream report](https://github.com/cloudflare/workers-sdk/issues/15002).
 
