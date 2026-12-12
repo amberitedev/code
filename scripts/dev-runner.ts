@@ -3070,7 +3070,9 @@ export async function holdStack(
 	const child = NodeChildProcess.spawn(
 		process.execPath,
 		[NodeURL.fileURLToPath(import.meta.url), 'dev', '--held', '--hide-windows'],
-		{ cwd: paths.worktree, stdio: 'ignore', windowsHide: true },
+		// Detached, so a holder killed outright does not take the runner down before it stops its
+		// programs (on Windows a child dies with its parent); it stops once the connection closes.
+		{ cwd: paths.worktree, detached: true, stdio: 'ignore', windowsHide: true },
 	)
 	let exited = false
 	const closed = new Promise<void>((resolve) =>
