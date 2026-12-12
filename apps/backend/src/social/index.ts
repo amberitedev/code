@@ -239,7 +239,7 @@ const usersNamed = SqlSchema.findAll({
 		Effect.flatMap(
 			D1Client,
 			(sql) =>
-				sql`SELECT id,username,avatar_url AS avatarUrl FROM users WHERE username LIKE ${prefix.replace(/[\\%_]/g, '\\$&') + '%'} ESCAPE '\' ORDER BY username LIMIT 20`,
+				sql`SELECT id,username,avatar_url AS avatarUrl FROM users WHERE username LIKE ${prefix.replace(/[\\%_]/g, '\\$&') + '%'} ESCAPE '\\' ORDER BY username LIMIT 20`,
 		),
 })
 
