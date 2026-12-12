@@ -1,236 +1,256 @@
-//! The Files tab on both sides. Every path is walked from a handle on the instance's folder
+//! The Files tab, for either kind. Every path is walked from a handle on the instance's folder
 //! ([`sandbox`]), so nothing reaches outside it through a link in it; a link above the folder,
-//! such as the App's data folder moved to another drive, is followed. Each side then guards what
-//! it owns ([`Guard`]).
+//! such as the App's data folder moved to another drive, is followed. The instance's kind then
+//! guards what it owns ([`FileGuard`]).
+//!
+//! Each call's function fails with that call's own errors. A helper is generic over the call's
+//! error and asks only for the errors it can raise, so the compiler checks that every call
+//! declares what it can fail with. Anything else, such as the database failing or an I/O error
+//! no call names, is a defect.
 
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
-use contracts::Side;
+use rsfx::rpc::Failure;
 use tokio::sync::{MutexGuard, OwnedMutexGuard};
 
-use super::super::{
-    EngineError, EngineFailure, EngineFailureKind, conflict, failed,
-    invalid_input,
-};
 use super::{
-    ExtractDryRunResult, InstanceFileKind, InstanceFileStat, InstanceZipRequest,
+    CreateInstanceDirectoryError, DeleteInstanceFileError, DiskFull,
+    ExtractDryRunResult, ExtractInstanceZipError, FileBusy, FileExists,
+    FileNotFound, FolderNotEmpty, InstanceFileKind, InstanceFileStat,
+    InstanceNotFound, InstanceZipRequest, InvalidArchive, InvalidPath,
+    LinkRefused, ListInstanceFilesError, ManagedByContent,
+    MoveInstanceFileError, ReadInstanceFileError, ServerOwnedFile,
+    StatInstanceFileError, WriteInstanceFileError, ZipInstanceFilesError,
 };
 use crate::{
     Engine,
-    api::{instance::ManagedPaths, pack::install_from::PackFormat},
-    archive::{self, ArchiveError},
+    api::pack::install_from::PackFormat,
+    archive::{self, ArchiveError, NoRoom},
     instance::InstanceFileItem,
+    kinds::{FileGuard, Kind, Refusal},
     sandbox::{self, Folder},
-    state::{
-        content_store::validate_relative,
-        instances::adapters::sqlite::instance_rows,
-    },
+    state::instances::adapters::sqlite::instance_rows,
 };
 
-pub(super) fn internal(error: impl std::fmt::Display) -> EngineError {
-    failure(EngineFailureKind::Internal, error)
+/// The call's typed `error`.
+pub(super) fn fail<E: From<T>, T>(error: T) -> Failure<E> {
+    Failure::Fail(error.into())
 }
 
-fn failure(
-    kind: EngineFailureKind,
-    error: impl std::fmt::Display,
-) -> EngineError {
+/// What went wrong underneath a typed error, for its `cause`.
+fn cause(error: &impl Display) -> rsfx::schema::Json {
+    rsfx::schema::Json(error.to_string().into())
+}
+
+/// A failure the call has no typed error for.
+pub(super) fn die<E>(error: impl Display) -> Failure<E> {
     let message = error.to_string();
     tracing::warn!("{message}");
-    EngineFailure { kind, message }.into()
+    Failure::die(message)
 }
 
 /// A folder's refusal of the path, such as one through a link, is the caller's, and a file
-/// another program holds is a conflict that may pass once it lets go; any other failure is ours.
-fn io_error(error: std::io::Error) -> EngineError {
+/// another program holds may pass once it lets go; any other failure is a defect.
+fn io_error<E>(error: std::io::Error, path: &str) -> Failure<E>
+where
+    E: From<LinkRefused> + From<FileBusy>,
+{
+    let path = path.to_owned();
     match error.kind() {
-        std::io::ErrorKind::InvalidInput => invalid_input(error.to_string()),
-        std::io::ErrorKind::ResourceBusy => conflict(error.to_string()),
-        _ => internal(error),
+        std::io::ErrorKind::InvalidInput => fail(LinkRefused { path }),
+        std::io::ErrorKind::ResourceBusy => fail(FileBusy {
+            path,
+            cause: cause(&error),
+        }),
+        _ => die(error),
     }
 }
 
-pub(super) fn not_found(path: &str) -> EngineError {
-    super::super::not_found(format!("There is no {path}."))
+pub(super) fn disk_full<E: From<DiskFull>>(error: NoRoom) -> Failure<E> {
+    fail(DiskFull {
+        needed: error.needed,
+        room: error.room,
+    })
 }
 
-pub(super) fn no_room(error: archive::NoRoom) -> EngineError {
-    failure(EngineFailureKind::DiskFull, error)
-}
-
-fn archive_error(error: ArchiveError) -> EngineError {
+/// `archive`'s failure on the zip at `path`.
+fn archive_error<E>(error: ArchiveError, path: &str) -> Failure<E>
+where
+    E: From<DiskFull> + From<InvalidArchive>,
+{
     match error {
-        ArchiveError::NoRoom(error) => no_room(error),
-        ArchiveError::Io(error) => internal(error),
-        error => invalid_input(error.to_string()),
+        ArchiveError::NoRoom(error) => disk_full(error),
+        ArchiveError::Io(error) => die(error),
+        error => fail(InvalidArchive {
+            path: path.to_owned(),
+            cause: cause(&error),
+        }),
     }
 }
 
-/// A path the caller sent, checked. `None` is the folder itself. A server's paths name the same
-/// file on every OS ([`sandbox::clean`]); the App's take any name its own OS does.
-pub(super) fn api_path(
-    side: Side,
+/// A path the caller sent, checked as the instance's kind reads it. `None` is the folder itself.
+pub(super) fn api_path<E: From<InvalidPath>>(
+    kind: &dyn Kind,
     path: &str,
-) -> Result<Option<String>, EngineError> {
-    let trimmed = path.trim_start_matches('/').trim_end_matches('/');
-    match side {
-        Side::Server => sandbox::from_api(path)
-            .map_err(|error| invalid_input(error.to_string())),
-        Side::Client if trimmed.is_empty() => Ok(None),
-        Side::Client => validate_relative(trimmed)
-            .map(|()| Some(trimmed.to_owned()))
-            .map_err(|_| {
-                invalid_input(format!(
-                    "{path:?} is not a path inside the instance's folder"
-                ))
-            }),
-    }
+) -> Result<Option<String>, Failure<E>> {
+    kind.file_path(path).map_err(|_| {
+        fail(InvalidPath {
+            path: path.to_owned(),
+        })
+    })
 }
 
 /// A path that must name something inside the folder, not the folder itself.
-pub(super) fn inner_path(
-    side: Side,
+pub(super) fn inner_path<E: From<InvalidPath>>(
+    kind: &dyn Kind,
     path: &str,
-) -> Result<String, EngineError> {
-    api_path(side, path)?.ok_or_else(|| invalid_input("Name a file or folder."))
+) -> Result<String, Failure<E>> {
+    api_path(kind, path)?.ok_or_else(|| {
+        fail(InvalidPath {
+            path: path.to_owned(),
+        })
+    })
 }
 
-/// What one side keeps the Files tab from changing.
-enum Guard {
-    /// A server's own files ([`sandbox::is_server_owned`]) are never replaced by an upload,
-    /// unpacking or a zip; an explicit edit may change them.
-    Server { level: String },
-    /// On the App, `mods/` and managed content belong to the Content tab, since its files are
-    /// links into the content store, and a link in the instance is refused, not replaced.
-    Client(ManagedPaths),
+fn not_found<E: From<FileNotFound>>(path: &str) -> Failure<E> {
+    fail(FileNotFound {
+        path: path.to_owned(),
+    })
 }
 
-impl Guard {
+/// An instance's folder, opened for one request, and what its kind guards there.
+pub(super) struct Files {
+    folder: Folder,
+    guard: Box<dyn FileGuard>,
+}
+
+impl Files {
     /// Refuse an explicit change at `path`.
-    fn edit(&self, folder: &Folder, path: &str) -> Result<(), EngineError> {
-        let Self::Client(managed) = self else {
-            return Ok(());
-        };
-        managed
-            .ensure_writable(path)
-            .map_err(|error| invalid_input(format!("{error:#}")))?;
-        if folder
-            .metadata(path)
-            .is_ok_and(|meta| meta.file_type().is_symlink())
-        {
-            return Err(invalid_input(
-                "Files cannot access a symbolic link or its target",
-            ));
+    fn edit<E>(&self, path: &str) -> Result<(), Failure<E>>
+    where
+        E: From<ManagedByContent> + From<LinkRefused>,
+    {
+        let path = path.to_owned();
+        match self.guard.edit(&self.folder, &path) {
+            Ok(()) => Ok(()),
+            Err(Refusal::ManagedByContent) => {
+                Err(fail(ManagedByContent { path }))
+            }
+            Err(Refusal::Link) => Err(fail(LinkRefused { path })),
         }
-        Ok(())
-    }
-
-    /// Whether a file placed in bulk leaves `path` as it is: a server-owned file that exists.
-    fn keeps(&self, folder: &Folder, path: &str) -> bool {
-        matches!(self, Self::Server { level }
-            if sandbox::is_server_owned(path, level) && folder.exists(path))
     }
 
     /// Refuse placing a file in bulk at `path`, from an upload or a zip.
-    fn place(&self, folder: &Folder, path: &str) -> Result<(), EngineError> {
-        self.edit(folder, path)?;
-        if self.keeps(folder, path) {
-            return Err(conflict(format!(
-                "{path} belongs to the server; uploads never replace it. Edit it instead."
-            )));
+    fn place<E>(&self, path: &str) -> Result<(), Failure<E>>
+    where
+        E: From<ManagedByContent> + From<LinkRefused> + From<ServerOwnedFile>,
+    {
+        self.edit(path)?;
+        if self.guard.keeps(&self.folder, path) {
+            return Err(fail(ServerOwnedFile {
+                path: path.to_owned(),
+            }));
         }
         Ok(())
     }
 }
 
-/// An instance's folder, opened for one request, and what its side guards there.
-pub(super) struct Files {
-    folder: Folder,
-    guard: Guard,
-}
-
 /// The locks a change holds: the instance's, which installs hold, so an edit never lands between
-/// an install's plan and its writes, and on the App also the content store's, which launches and
-/// content changes hold.
+/// an install's plan and its writes, and what its kind adds ([`Kind::file_lock`]).
 pub(super) struct Held<'a> {
     instance: OwnedMutexGuard<()>,
-    store: Option<MutexGuard<'a, ()>>,
+    kind: Option<MutexGuard<'a, ()>>,
 }
 
-pub(super) async fn root(
+/// The instance's kind, which answers what the kinds do differently.
+pub(super) fn kind<'a>(engine: &'a Engine, id: &str) -> &'a dyn Kind {
+    engine.kinds.of(&engine.kind_of(id))
+}
+
+async fn root<E: From<InstanceNotFound>>(
     engine: &Engine,
     id: &str,
-) -> Result<PathBuf, EngineError> {
+) -> Result<PathBuf, Failure<E>> {
     let instance = instance_rows::get_instance_by_id(id, &engine.pool)
         .await
-        .map_err(failed)?
-        .ok_or_else(|| super::super::not_found(format!("There is no {id}.")))?;
+        .map_err(die)?
+        .ok_or_else(|| {
+            fail(InstanceNotFound {
+                instance_id: id.to_owned(),
+            })
+        })?;
     engine
         .content_store
         .instance_path(&instance.path, "")
         .await
-        .map_err(failed)
+        .map_err(die)
 }
 
-pub(super) async fn open(
+async fn open<E: From<InstanceNotFound>>(
     engine: &Engine,
     id: &str,
-) -> Result<Files, EngineError> {
+) -> Result<Files, Failure<E>> {
     open_at(engine, id, &root(engine, id).await?).await
 }
 
-async fn open_at(
+async fn open_at<E>(
     engine: &Engine,
     id: &str,
     root: &Path,
-) -> Result<Files, EngineError> {
-    let folder = Folder::open(root).map_err(internal)?;
-    let guard = match engine.side {
-        Side::Server => Guard::Server {
-            level: folder.level_name(),
-        },
-        Side::Client => {
-            Guard::Client(ManagedPaths::load(engine, id).await.map_err(failed)?)
-        }
-    };
+) -> Result<Files, Failure<E>> {
+    let folder = Folder::open(root).map_err(die)?;
+    let guard = kind(engine, id)
+        .file_guard(engine, id, &folder)
+        .await
+        .map_err(die)?;
     Ok(Files { folder, guard })
 }
 
 /// The folder, taken for a change, and made if the instance has none yet. Do the change through
 /// [`locked`].
-pub(super) async fn changing<'a>(
+pub(super) async fn changing<'a, E: From<InstanceNotFound>>(
     engine: &'a Engine,
     id: &str,
-) -> Result<(Files, Held<'a>), EngineError> {
+) -> Result<(Files, Held<'a>), Failure<E>> {
     let instance = engine.instance_locks.lock_content(id).await;
-    let store = match engine.side {
-        Side::Client => Some(engine.content_store.files_lock.lock().await),
-        Side::Server => None,
-    };
+    let held_by_kind = kind(engine, id).file_lock(engine).await;
     let root = root(engine, id).await?;
-    tokio::fs::create_dir_all(&root).await.map_err(internal)?;
-    Ok((open_at(engine, id, &root).await?, Held { instance, store }))
+    tokio::fs::create_dir_all(&root).await.map_err(die)?;
+    let held = Held {
+        instance,
+        kind: held_by_kind,
+    };
+    Ok((open_at(engine, id, &root).await?, held))
 }
 
-pub(super) async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, EngineError> + Send + 'static,
-) -> Result<T, EngineError> {
-    tokio::task::spawn_blocking(work).await.map_err(internal)?
+pub(super) async fn blocking<T, E>(
+    work: impl FnOnce() -> Result<T, Failure<E>> + Send + 'static,
+) -> Result<T, Failure<E>>
+where
+    T: Send + 'static,
+    E: Send + 'static,
+{
+    tokio::task::spawn_blocking(work).await.map_err(die)?
 }
 
 /// As [`blocking`], keeping the instance's lock until `work` itself ends: a request that is
 /// dropped stops waiting, but the work it started holds the lock to the end.
-pub(super) async fn locked<T: Send + 'static>(
+pub(super) async fn locked<T, E>(
     held: Held<'_>,
-    work: impl FnOnce() -> Result<T, EngineError> + Send + 'static,
-) -> Result<T, EngineError> {
-    let Held { instance, store } = held;
+    work: impl FnOnce() -> Result<T, Failure<E>> + Send + 'static,
+) -> Result<T, Failure<E>>
+where
+    T: Send + 'static,
+    E: Send + 'static,
+{
+    let Held { instance, kind } = held;
     let result = blocking(move || {
         let _instance = instance;
         work()
     })
     .await;
-    drop(store);
+    drop(kind);
     result
 }
 
@@ -245,16 +265,16 @@ pub(super) async fn list(
     engine: &Engine,
     id: &str,
     path: &str,
-) -> Result<Vec<InstanceFileItem>, EngineError> {
-    let path = api_path(engine.side, path)?;
+) -> Result<Vec<InstanceFileItem>, Failure<ListInstanceFilesError>> {
+    let path = api_path(kind(engine, id), path)?;
     let files = open(engine, id).await?;
     blocking(move || {
         let dir = files
             .folder
             .open_dir(path.as_deref())
-            .map_err(|_| not_found(path.as_deref().unwrap_or("folder")))?;
+            .map_err(|_| not_found(path.as_deref().unwrap_or("/")))?;
         let mut items = Vec::new();
-        for entry in dir.entries().map_err(internal)?.filter_map(Result::ok) {
+        for entry in dir.entries().map_err(die)?.filter_map(Result::ok) {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
@@ -298,19 +318,25 @@ pub(super) async fn open_file(
     engine: &Engine,
     id: &str,
     path: &str,
-) -> Result<std::fs::File, EngineError> {
-    let path = inner_path(engine.side, path)?;
+) -> Result<std::fs::File, Failure<ReadInstanceFileError>> {
+    let path = inner_path(kind(engine, id), path)?;
     let files = open(engine, id).await?;
     blocking(move || {
-        // A link or something other than a file reads as missing; any other error, such as a
-        // file the engine may not read, says what it is.
+        // A link or something other than a file reads as missing; another program holding it
+        // says so, and anything else is a defect.
         match files.folder.open_file(&path) {
             Ok(Some(file)) => Ok(file.into_std()),
             Ok(None) => Err(not_found(&path)),
             Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
                 Err(not_found(&path))
             }
-            Err(error) => Err(io_error(error)),
+            Err(error) if error.kind() == std::io::ErrorKind::ResourceBusy => {
+                Err(fail(FileBusy {
+                    cause: cause(&error),
+                    path,
+                }))
+            }
+            Err(error) => Err(die(error)),
         }
     })
     .await
@@ -322,18 +348,18 @@ pub(super) async fn write(
     path: &str,
     bytes: Vec<u8>,
     create_only: bool,
-) -> Result<(), EngineError> {
-    let path = inner_path(engine.side, path)?;
+) -> Result<(), Failure<WriteInstanceFileError>> {
+    let path = inner_path(kind(engine, id), path)?;
     let (files, held) = changing(engine, id).await?;
     locked(held, move || {
-        files.guard.edit(&files.folder, &path)?;
+        files.edit(&path)?;
         if create_only && files.folder.exists(&path) {
-            return Err(conflict(format!("{path} already exists.")));
+            return Err(fail(FileExists { path }));
         }
         files
             .folder
             .write(&path, &mut bytes.as_slice())
-            .map_err(io_error)?;
+            .map_err(|error| io_error(error, &path))?;
         Ok(())
     })
     .await
@@ -343,12 +369,15 @@ pub(super) async fn create_directory(
     engine: &Engine,
     id: &str,
     path: &str,
-) -> Result<(), EngineError> {
-    let path = inner_path(engine.side, path)?;
+) -> Result<(), Failure<CreateInstanceDirectoryError>> {
+    let path = inner_path(kind(engine, id), path)?;
     let (files, held) = changing(engine, id).await?;
     locked(held, move || {
-        files.guard.edit(&files.folder, &path)?;
-        files.folder.create_dir_all(&path).map_err(io_error)?;
+        files.edit(&path)?;
+        files
+            .folder
+            .create_dir_all(&path)
+            .map_err(|error| io_error(error, &path))?;
         Ok(())
     })
     .await
@@ -360,21 +389,23 @@ pub(super) async fn rename(
     id: &str,
     from: &str,
     to: &str,
-) -> Result<(), EngineError> {
-    let from = inner_path(engine.side, from)?;
-    let to = inner_path(engine.side, to)?;
+) -> Result<(), Failure<MoveInstanceFileError>> {
+    let from = inner_path(kind(engine, id), from)?;
+    let to = inner_path(kind(engine, id), to)?;
     let (files, held) = changing(engine, id).await?;
     locked(held, move || {
-        let Files { folder, guard } = &files;
-        guard.edit(folder, &from)?;
-        guard.edit(folder, &to)?;
-        if !folder.exists(&from) {
+        files.edit(&from)?;
+        files.edit(&to)?;
+        if !files.folder.exists(&from) {
             return Err(not_found(&from));
         }
-        if folder.exists(&to) {
-            return Err(conflict(format!("{to} already exists.")));
+        if files.folder.exists(&to) {
+            return Err(fail(FileExists { path: to }));
         }
-        folder.rename(&from, &to).map_err(io_error)
+        files
+            .folder
+            .rename(&from, &to)
+            .map_err(|error| io_error(error, &from))
     })
     .await
 }
@@ -385,19 +416,23 @@ pub(super) async fn delete(
     id: &str,
     path: &str,
     recursive: bool,
-) -> Result<(), EngineError> {
-    let path = inner_path(engine.side, path)?;
+) -> Result<(), Failure<DeleteInstanceFileError>> {
+    let path = inner_path(kind(engine, id), path)?;
     let (files, held) = changing(engine, id).await?;
     locked(held, move || {
-        let Files { folder, guard } = &files;
-        guard.edit(folder, &path)?;
-        let meta = folder.metadata(&path).map_err(|_| not_found(&path))?;
+        files.edit(&path)?;
+        let meta =
+            files.folder.metadata(&path).map_err(|_| not_found(&path))?;
         if meta.is_dir() && !recursive {
-            folder
+            files
+                .folder
                 .remove_empty_dir(&path)
-                .map_err(|_| conflict(format!("{path} is not empty.")))?;
+                .map_err(|_| fail(FolderNotEmpty { path: path.clone() }))?;
         } else {
-            folder.remove(&path).map_err(io_error)?;
+            files
+                .folder
+                .remove(&path)
+                .map_err(|error| io_error(error, &path))?;
         }
         Ok(())
     })
@@ -406,8 +441,8 @@ pub(super) async fn delete(
 
 /// Unpack the zip at `source` into `target`, by default the zip's own folder. A dry run only
 /// lists the files that exist already; otherwise they are replaced when `overwrite` says so,
-/// except what the side keeps ([`Guard`]). A pack's name is reported so the caller can offer to
-/// install it as one.
+/// except what the kind keeps ([`FileGuard::keeps`]). A pack's name is reported so the caller can
+/// offer to install it as one.
 pub(super) async fn extract(
     engine: &Engine,
     id: &str,
@@ -415,16 +450,17 @@ pub(super) async fn extract(
     target: Option<&str>,
     overwrite: bool,
     dry: bool,
-) -> Result<Option<ExtractDryRunResult>, EngineError> {
-    let source = inner_path(engine.side, source)?;
+) -> Result<Option<ExtractDryRunResult>, Failure<ExtractInstanceZipError>> {
+    let kind = kind(engine, id);
+    let source = inner_path(kind, source)?;
     let target = match target {
-        Some(target) => api_path(engine.side, target)?,
+        Some(target) => api_path(kind, target)?,
         None => source.rsplit_once('/').map(|(parent, _)| parent.to_owned()),
     };
-    let room = archive::room(&root(engine, id).await?).map_err(internal)?;
+    let room = archive::room(&root(engine, id).await?).map_err(die)?;
     let (files, held) = changing(engine, id).await?;
     locked(held, move || {
-        let Files { folder, guard } = &files;
+        let folder = &files.folder;
         let file = folder
             .open_file(&source)
             .ok()
@@ -432,14 +468,15 @@ pub(super) async fn extract(
             .ok_or_else(|| not_found(&source))?
             .into_std();
         let mut zip = zip::ZipArchive::new(file)
-            .map_err(|error| archive_error(error.into()))?;
+            .map_err(|error| archive_error(error.into(), &source))?;
         let destination = |entry: &str| match &target {
             Some(target) => format!("{target}/{entry}"),
             None => entry.to_owned(),
         };
-        let entries = archive::entries(&mut zip).map_err(archive_error)?;
+        let entries = archive::entries(&mut zip)
+            .map_err(|error| archive_error(error, &source))?;
         for (entry, _) in &entries {
-            guard.edit(folder, &destination(entry))?;
+            files.edit(&destination(entry))?;
         }
         if dry {
             let modpack_name = zip
@@ -469,14 +506,14 @@ pub(super) async fn extract(
             if !exists {
                 created.push(path.clone());
             }
-            (!exists || (overwrite && !guard.keeps(folder, &path)))
+            (!exists || (overwrite && !files.guard.keeps(folder, &path)))
                 .then_some(path)
         });
         if let Err(error) = extracted {
             for path in created.iter().rev() {
                 let _ = folder.remove(path);
             }
-            return Err(archive_error(error));
+            return Err(archive_error(error, &source));
         }
         Ok(None)
     })
@@ -487,8 +524,8 @@ pub(super) async fn stat(
     engine: &Engine,
     id: &str,
     path: &str,
-) -> Result<InstanceFileStat, EngineError> {
-    let path = api_path(engine.side, path)?;
+) -> Result<InstanceFileStat, Failure<StatInstanceFileError>> {
+    let path = api_path(kind(engine, id), path)?;
     let files = open(engine, id).await?;
     blocking(move || {
         let folder = &files.folder;
@@ -496,7 +533,7 @@ pub(super) async fn stat(
             Some(path) => folder.metadata(path),
             None => folder.open_dir(None).and_then(|dir| dir.dir_metadata()),
         }
-        .map_err(|_| not_found(path.as_deref().unwrap_or("folder")))?;
+        .map_err(|_| not_found(path.as_deref().unwrap_or("/")))?;
         let time = |time: std::io::Result<cap_std::time::SystemTime>| {
             chrono::DateTime::from_timestamp(since_epoch(time) as i64, 0)
                 .unwrap_or_default()
@@ -537,32 +574,32 @@ fn zip_tree(
     zip: &mut zip::ZipWriter<std::fs::File>,
     dir: &cap_std::fs::Dir,
     prefix: &str,
-) -> Result<(), EngineError> {
+) -> Result<(), Failure<ZipInstanceFilesError>> {
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .large_file(true);
-    for entry in dir.entries().map_err(internal)?.filter_map(Result::ok) {
+    for entry in dir.entries().map_err(die)?.filter_map(Result::ok) {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        let kind = entry.file_type().map_err(internal)?;
+        let kind = entry.file_type().map_err(die)?;
         let path = format!("{prefix}{name}");
         if kind.is_dir() {
             zip.add_directory(format!("{path}/"), options)
-                .map_err(internal)?;
+                .map_err(die)?;
             zip_tree(
                 zip,
-                &sandbox::open_child(dir, &name, &path).map_err(io_error)?,
+                &sandbox::open_child(dir, &name, &path)
+                    .map_err(|error| io_error(error, &path))?,
                 &format!("{path}/"),
             )?;
         } else if kind.is_file() {
-            zip.start_file(&path, options).map_err(internal)?;
-            std::io::copy(
-                &mut sandbox::open_plain(dir, &name, &path)
-                    .map_err(io_error)?,
-                zip,
-            )
-            .map_err(|error| io_error(sandbox::held_elsewhere(error, &path)))?;
+            zip.start_file(&path, options).map_err(die)?;
+            let mut file = sandbox::open_plain(dir, &name, &path)
+                .map_err(|error| io_error(error, &path))?;
+            std::io::copy(&mut file, zip).map_err(|error| {
+                io_error(sandbox::held_elsewhere(error, &path), &path)
+            })?;
         }
     }
     Ok(())
@@ -573,11 +610,11 @@ pub(super) async fn zip(
     engine: &Engine,
     id: &str,
     request: InstanceZipRequest,
-) -> Result<(), EngineError> {
-    let side = engine.side;
+) -> Result<(), Failure<ZipInstanceFilesError>> {
+    let kind = kind(engine, id);
     let (parent, include, target) = match request {
         InstanceZipRequest::Directory { path } => {
-            let path = inner_path(side, &path)?;
+            let path = inner_path(kind, &path)?;
             let (parent, name) = path
                 .rsplit_once('/')
                 .map_or((None, path.clone()), |(parent, name)| {
@@ -592,27 +629,27 @@ pub(super) async fn zip(
         } => {
             let include = include
                 .iter()
-                .map(|name| inner_path(side, name))
+                .map(|name| inner_path(kind, name))
                 .collect::<Result<Vec<_>, _>>()?;
             (
-                api_path(side, &parent)?,
+                api_path(kind, &parent)?,
                 include,
-                inner_path(side, &target)?,
+                inner_path(kind, &target)?,
             )
         }
     };
     let staged = staging(engine).join(format!("zip-{}", uuid::Uuid::new_v4()));
     tokio::fs::create_dir_all(staging(engine))
         .await
-        .map_err(internal)?;
+        .map_err(die)?;
     let (files, held) = changing(engine, id).await?;
     let result = locked(held, {
         let staged = staged.clone();
         move || {
-            let Files { folder, guard } = &files;
-            guard.place(folder, &target)?;
+            let folder = &files.folder;
+            files.place(&target)?;
             let mut zip = zip::ZipWriter::new(
-                std::fs::File::create(&staged).map_err(internal)?,
+                std::fs::File::create(&staged).map_err(die)?,
             );
             for name in &include {
                 let path = match &parent {
@@ -626,10 +663,12 @@ pub(super) async fn zip(
                         format!("{name}/"),
                         zip::write::SimpleFileOptions::default(),
                     )
-                    .map_err(internal)?;
+                    .map_err(die)?;
                     zip_tree(
                         &mut zip,
-                        &folder.open_dir(Some(&path)).map_err(io_error)?,
+                        &folder
+                            .open_dir(Some(&path))
+                            .map_err(|error| io_error(error, &path))?,
                         &format!("{name}/"),
                     )?;
                 } else if meta.is_file() {
@@ -638,23 +677,20 @@ pub(super) async fn zip(
                         zip::write::SimpleFileOptions::default()
                             .large_file(true),
                     )
-                    .map_err(internal)?;
+                    .map_err(die)?;
                     let mut file = folder
                         .open_file(&path)
-                        .map_err(io_error)?
+                        .map_err(|error| io_error(error, &path))?
                         .ok_or_else(|| not_found(name))?;
                     std::io::copy(&mut file, &mut zip).map_err(|error| {
-                        io_error(sandbox::held_elsewhere(error, &path))
+                        io_error(sandbox::held_elsewhere(error, &path), &path)
                     })?;
                 }
             }
-            zip.finish().map_err(internal)?;
+            zip.finish().map_err(die)?;
             folder
-                .write(
-                    &target,
-                    &mut std::fs::File::open(&staged).map_err(internal)?,
-                )
-                .map_err(io_error)?;
+                .write(&target, &mut std::fs::File::open(&staged).map_err(die)?)
+                .map_err(|error| io_error(error, &target))?;
             Ok(())
         }
     })
@@ -663,28 +699,80 @@ pub(super) async fn zip(
     result
 }
 
-/// Put staged files in place, all or none: each `(path, staged)` goes to `path` unless its side
-/// refuses one ([`Guard::place`]).
-pub(super) async fn place(
+/// Put staged files in place, all or none: each `(path, staged)` goes to `path` unless the
+/// instance's kind refuses one ([`FileGuard`]).
+pub(super) async fn place<E>(
     engine: &Engine,
     id: &str,
     placed: Vec<(String, PathBuf)>,
-) -> Result<(), EngineError> {
+) -> Result<(), Failure<E>>
+where
+    E: From<InstanceNotFound>
+        + From<ManagedByContent>
+        + From<LinkRefused>
+        + From<ServerOwnedFile>
+        + From<FileBusy>
+        + Send
+        + 'static,
+{
     let (files, held) = changing(engine, id).await?;
     locked(held, move || {
-        let Files { folder, guard } = &files;
         for (path, _) in &placed {
-            guard.place(folder, path)?;
+            files.place(path)?;
         }
         for (path, staged) in &placed {
-            folder
-                .write(
-                    path,
-                    &mut std::fs::File::open(staged).map_err(internal)?,
-                )
-                .map_err(io_error)?;
+            files
+                .folder
+                .write(path, &mut std::fs::File::open(staged).map_err(die)?)
+                .map_err(|error| io_error(error, path))?;
         }
         Ok(())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Another program holding a file, and a full disk, are hard to make on demand: these check
+    // what they become.
+    #[test]
+    fn a_held_file_is_busy_and_other_io_is_a_defect() {
+        let busy = io_error::<WriteInstanceFileError>(
+            std::io::ErrorKind::ResourceBusy.into(),
+            "world/level.dat",
+        );
+        assert!(
+            matches!(&busy, Failure::Fail(WriteInstanceFileError::FileBusy(error)) if error.path == "world/level.dat"),
+            "{busy:?}"
+        );
+        let other = io_error::<WriteInstanceFileError>(
+            std::io::ErrorKind::PermissionDenied.into(),
+            "a",
+        );
+        assert!(matches!(other, Failure::Die(_)), "{other:?}");
+    }
+
+    #[test]
+    fn no_room_is_a_full_disk() {
+        let full = archive_error::<ExtractInstanceZipError>(
+            ArchiveError::NoRoom(NoRoom {
+                what: "the zip".into(),
+                needed: Some(10),
+                room: 3,
+            }),
+            "pack.zip",
+        );
+        assert!(
+            matches!(
+                full,
+                Failure::Fail(ExtractInstanceZipError::DiskFull(DiskFull {
+                    needed: Some(10),
+                    room: 3
+                }))
+            ),
+            "{full:?}"
+        );
+    }
 }

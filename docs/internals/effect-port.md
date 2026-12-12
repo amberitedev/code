@@ -96,6 +96,39 @@ TypeScript imports Rust types that have `#[derive(Schema)]`. When the port needs
 the Tauri platform that it lacks, add it to `@rsfx/platform-tauri` as Effect would build that
 service for any platform, never as an Amberite-only shortcut. Anything else rsfx lacks goes to ilai before it is built.
 
+## Moving an area onto typed errors
+
+Engine calls move one area at a time, the Files tab first (`contracts/src/engine/files.ts`,
+`engine/src/rpc/files`). Copy it.
+
+- **Errors are per call, never a shared bag.** A call's `error` is a union of the access errors
+  (`SessionEnded`, `Forbidden`, `InstanceNotFound`) and only what that call can fail with. Errors
+  are `Schema.TaggedError`s with structured fields and a `message` getter built from them; one
+  class per distinction the UI or the message needs. Keep what went wrong underneath in
+  `cause: Schema.Defect()`.
+- **A bug is a defect, not an error.** The database failing, an I/O error no call names, a join
+  error: `Failure::die`. Interruption stays interruption. The engine's servers send a defect as
+  that call's failure (`disable_fatal_defects` in `engine::rpc::handlers`), so one bad call never
+  ends the connection and the streams on it.
+- **Let the compiler check the union.** A handler returns `Result<_, Failure<{Call}Error>>`. A
+  helper that can raise an error is generic over the call's error and asks for exactly that:
+  `fn io_error<E: From<LinkRefused> + From<FileBusy>>(..) -> Failure<E>`. A call that does not
+  declare an error a helper raises does not compile. Access goes through `Handlers::on_instance`.
+- **Dispatch on the instance's kind, not the engine's side.** Moved calls join `InstanceRpcs`.
+  What a player's instance and a server do differently goes behind a method of
+  `engine::kinds::Kind`, reached with `engine.kinds.of(&engine.kind_of(id))`. A call only one
+  kind does answers `NotForThisKind` for the other, and declares it.
+- **Calls not moved yet stay on `EngineError`.** Where one shares a moved helper, convert at its
+  edge (`rpc/files/uploads.rs`) instead of keeping two copies.
+
+Before calling an area done:
+
+1. Its calls have their own unions, and a contract test lists each call's error tags.
+2. A Rust test makes each declared error happen over the RPC client, plus `NotForThisKind` where a
+   call declares it. An error the disk cannot produce on demand gets a unit test of its mapping.
+3. The UI's `catchTag`s name the new classes, and nothing matches on a message.
+4. One real call on a fixture, over the Core's socket.
+
 ## Not in the port
 
 Rust that already works stays as it is unless the port changes what crosses between programs.

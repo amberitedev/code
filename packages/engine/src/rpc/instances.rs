@@ -77,7 +77,7 @@ impl Handlers {
         self.instance(&call, &id).await?;
         let found = instance::get(&self.engine, &id).await.map_err(failed)?;
         found
-            .map(to_instance)
+            .map(|found| to_instance(&self.engine, found))
             .ok_or_else(|| not_found(format!("There is no instance {id}.")))
     }
 
@@ -137,18 +137,22 @@ impl Handlers {
                 .require(caller, Some(&instance.instance.id))
                 .await;
             if allowed.is_ok() {
-                visible.push(to_instance(instance));
+                visible.push(to_instance(&self.engine, instance));
             }
         }
         visible
     }
 }
 
-pub(super) fn to_instance(metadata: InstanceMetadata) -> Instance {
+pub(super) fn to_instance(
+    engine: &crate::Engine,
+    metadata: InstanceMetadata,
+) -> Instance {
     let overrides = metadata.launch_overrides;
     let content = metadata.applied_content_set;
     let instance = metadata.instance;
     Instance {
+        kind: engine.kind_of(&instance.id),
         id: instance.id,
         path: instance.path,
         install_stage: install_stage(instance.install_stage),
