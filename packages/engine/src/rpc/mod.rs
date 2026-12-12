@@ -99,7 +99,7 @@ macro_rules! unary {
                 let rpc = $rpc.clone();
                 move |payload, call| {
                     let rpc = rpc.clone();
-                    async move { rpc.$method(payload, call).await }
+                    async move { Ok(rpc.$method(payload, call).await?) }
                 }
             });
         )+
@@ -115,7 +115,11 @@ macro_rules! streams {
         $(
             let builder = builder.handle_stream({
                 let rpc = $rpc.clone();
-                move |payload, call| rpc.$method(payload, call)
+                move |payload, call| {
+                    futures::StreamExt::map(rpc.$method(payload, call), |item| {
+                        item.map_err(rsfx::rpc::Failure::Fail)
+                    })
+                }
             });
         )+
         builder
