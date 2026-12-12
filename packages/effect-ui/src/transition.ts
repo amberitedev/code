@@ -1,3 +1,4 @@
+import { after } from './utils/timer.ts'
 /**
  * Vue 3's `<Transition>` and `<TransitionGroup>` for Effect UI, with Vue's class order and frame
  * timing, so the parity harness sees the same transitions start in the same frames. The DOM half
@@ -269,11 +270,11 @@ const whenTransitionEnds = (
 		if (id === state.endId) resolve()
 	}
 	if (explicitTimeout !== undefined) {
-		const timer = setTimeout(() => {
+		const cancel = after(explicitTimeout, () => {
 			done()
 			resolveIfNotStale()
-		}, explicitTimeout)
-		const done = later(state, () => clearTimeout(timer))
+		})
+		const done = later(state, cancel)
 		return
 	}
 	const { type, timeout, propCount } = getTransitionInfo(el)
@@ -282,7 +283,7 @@ const whenTransitionEnds = (
 	let ended = 0
 	const stop = () => {
 		el.removeEventListener(endEvent, onEnd)
-		clearTimeout(timer)
+		cancel()
 	}
 	const done = later(state, stop)
 	const end = () => {
@@ -293,9 +294,9 @@ const whenTransitionEnds = (
 	const onEnd = (event: Event) => {
 		if (event.target === el && ++ended >= propCount) end()
 	}
-	const timer = setTimeout(() => {
+	const cancel = after(timeout + 1, () => {
 		if (ended < propCount) end()
-	}, timeout + 1)
+	})
 	el.addEventListener(endEvent, onEnd)
 }
 

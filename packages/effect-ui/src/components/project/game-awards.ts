@@ -1,3 +1,5 @@
+import { DateTime } from 'effect'
+
 export interface GameAwardsNominee {
 	projectName: string
 	year: number
@@ -14,7 +16,7 @@ export function getGameAwardsNominee(
 		return {
 			projectName: project.title,
 			year: 2026,
-			votingDeadline: new Date(2026, 11, 10),
+			votingDeadline: DateTime.toDate(DateTime.makeUnsafe({ year: 2026, month: 12, day: 10 })),
 			link: 'https://modrinth.com/mod/create-aeronautics/vote',
 		}
 	}

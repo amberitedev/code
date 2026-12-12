@@ -1,3 +1,5 @@
+import { DateTime } from 'effect'
+
 import { LRUCache } from 'lru-cache'
 
 import type { VIntl } from './i18n.ts'
@@ -28,7 +30,10 @@ export function formatDateTime(
 	options?: Intl.DateTimeFormatOptions,
 ): string {
 	const resolvedLocale = typeof locale === 'string' ? locale : locale.locale
-	const resolvedDate = typeof date === 'number' || typeof date === 'string' ? new Date(date) : date
+	const resolvedDate =
+		typeof date === 'number' || typeof date === 'string'
+			? DateTime.toDate(DateTime.makeUnsafe(date))
+			: date
 	return getFormatter(resolvedLocale, options).format(resolvedDate)
 }
 

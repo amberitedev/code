@@ -1,4 +1,6 @@
 /// <reference types="node" />
+// A Vite plugin runs in Node at build time, outside any Effect.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import * as NodeFSP from 'node:fs/promises'
 
 import { type Config, optimize } from 'svgo'

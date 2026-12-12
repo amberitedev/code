@@ -1,3 +1,4 @@
+import { every } from '../utils/timer.ts'
 import type { FitAddon } from '@xterm/addon-fit'
 import type { SearchAddon } from '@xterm/addon-search'
 import type { ITerminalOptions, Terminal } from '@xterm/xterm'
@@ -177,11 +178,7 @@ export const TerminalMount = Mount.makeStream(
 					term.scrollToBottom()
 					setAtBottom(true)
 					// scrollToBottom is unreliable, so it is repeated until it sticks.
-					let calls = 0
-					const interval = setInterval(() => {
-						term.scrollToBottom()
-						if (++calls >= 10) clearInterval(interval)
-					}, 25)
+					every(25, 10, () => term.scrollToBottom())
 				}
 				const handle: TerminalHandle = {
 					terminal: term,

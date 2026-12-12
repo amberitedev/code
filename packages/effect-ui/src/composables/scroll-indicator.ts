@@ -1,3 +1,4 @@
+import { after } from '../utils/timer.ts'
 import { Effect, Queue, Schema, Stream } from 'effect'
 import { Mount } from 'effect/ui'
 
@@ -57,7 +58,7 @@ export const ScrollIndicatorMount = Mount.makeStream(
 				const log = useDebugLogger('ScrollIndicator')
 				let last: ScrollIndicatorState | undefined
 				let rafId: number | null = null
-				let debounceTimer: ReturnType<typeof setTimeout> | null = null
+				let cancelDebounce: (() => void) | null = null
 
 				const checkInternal = () => {
 					if (rafId !== null) cancelAnimationFrame(rafId)
@@ -80,18 +81,16 @@ export const ScrollIndicatorMount = Mount.makeStream(
 				}
 
 				const checkScrollState = () => {
-					if (debounceTimer !== null) clearTimeout(debounceTimer)
-					debounceTimer = setTimeout(() => {
-						debounceTimer = null
+					cancelDebounce?.()
+					cancelDebounce = after(currentArgs.debounceMs ?? 0, () => {
+						cancelDebounce = null
 						checkInternal()
-					}, currentArgs.debounceMs ?? 0)
+					})
 				}
 
 				const forceCheck = () => {
-					if (debounceTimer !== null) {
-						clearTimeout(debounceTimer)
-						debounceTimer = null
-					}
+					cancelDebounce?.()
+					cancelDebounce = null
 					checkInternal()
 				}
 
@@ -121,10 +120,8 @@ export const ScrollIndicatorMount = Mount.makeStream(
 					}),
 					({ resizeObserver, mutationObserver, onScroll, onResize }) =>
 						Effect.sync(() => {
-							if (debounceTimer !== null) {
-								clearTimeout(debounceTimer)
-								debounceTimer = null
-							}
+							cancelDebounce?.()
+							cancelDebounce = null
 							if (rafId !== null) {
 								cancelAnimationFrame(rafId)
 								rafId = null

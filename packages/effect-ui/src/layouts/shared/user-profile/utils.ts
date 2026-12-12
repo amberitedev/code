@@ -1,3 +1,4 @@
+import { epochMillis, nowMillis } from '../../../utils/clock.ts'
 // The fields of upstream's Labrinth projects and users these read. The `@modrinth/api-client` root
 // pulls in its client, which this package's options reject.
 type ProjectStatus =
@@ -42,9 +43,9 @@ const projectStatusPriority: Record<ProjectStatus, ProjectStatusPriority> = {
 function getProjectSortValue(project: Project, sorting: ProjectSorting): number {
 	switch (sorting) {
 		case 'publish_time':
-			return new Date(project.published).getTime()
+			return epochMillis(project.published)
 		case 'queue_time':
-			return new Date(project.queued || project.published).getTime()
+			return epochMillis(project.queued || project.published)
 		case 'downloads':
 			return project.downloads
 	}
@@ -73,7 +74,7 @@ export function hasPride26Badge(user?: User | null): boolean {
 	return user?.campaigns?.pride_26?.has_badge === true
 }
 
-export function hasActivePride26Midas(user?: User | null, now = Date.now()): boolean {
+export function hasActivePride26Midas(user?: User | null, now = nowMillis()): boolean {
 	const campaign = user?.campaigns?.pride_26
 	if (!campaign?.has_midas) return false
 

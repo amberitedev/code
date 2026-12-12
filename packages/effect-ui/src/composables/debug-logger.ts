@@ -27,6 +27,8 @@ export function useDebugLogger(namespace: string): (...args: ReadonlyArray<unkno
 	return (...args) => {
 		const location = getCallerLocation()
 		const prefix = location ? `[${namespace}] ${location}` : `[${namespace}]`
+		// The logger exists to print to the browser console, where Effect's logger would hide debug.
+		// @effect-diagnostics-next-line globalConsole:off
 		console.debug(prefix, ...args)
 	}
 }

@@ -31,6 +31,8 @@ import { commonMessages } from '../../utils/common-messages.ts'
 import { IconButton } from '../base/buttons/IconButton.ts'
 
 // closed: nothing rendered. opening: rendered, not yet shown (50 ms). hiding: fading out (300 ms).
+let modalIds = 0
+
 const Phase = Schema.Literals(['closed', 'opening', 'visible', 'hiding'])
 
 const Message = UiSchema.TaggedEnum({
@@ -266,7 +268,7 @@ export const NewModal = Html.component({
 	},
 }).make({
 	init: () => ({
-		id: `modal-${Math.random().toString(36).slice(2, 9)}`,
+		id: `modal-${++modalIds}`,
 		phase: 'closed' as const,
 		depth: 0,
 		mouseX: 0,

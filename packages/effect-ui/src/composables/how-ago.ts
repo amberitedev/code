@@ -1,3 +1,4 @@
+import { epochMillis, nowMillis } from '../utils/clock.ts'
 import { LRUCache } from 'lru-cache'
 
 import { LOCALES, type VIntl } from './i18n.ts'
@@ -5,7 +6,7 @@ import { LOCALES, type VIntl } from './i18n.ts'
 const formatterCache = new LRUCache<string, Intl.RelativeTimeFormat>({ max: 15 })
 const MS_PER_DAY = 24 * 60 * 60 * 1000
 
-export function daysLeft(end: Date | number, now = Date.now()): number {
+export function daysLeft(end: Date | number, now = nowMillis()): number {
 	const endTime = end instanceof Date ? end.getTime() : end
 	return Math.max(0, Math.ceil((endTime - now) / MS_PER_DAY))
 }
@@ -13,14 +14,14 @@ export function daysLeft(end: Date | number, now = Date.now()): number {
 export function formatRelativeTime(
 	value: Date | number | string | null | undefined,
 	formatter: Intl.RelativeTimeFormat,
-	now = Date.now(),
+	now = nowMillis(),
 ): string {
 	if (value == null) return ''
 
-	const date = value instanceof Date ? value : new Date(value)
-	if (Number.isNaN(date.getTime())) return ''
+	const time = epochMillis(value)
+	if (Number.isNaN(time)) return ''
 
-	const diff = date.getTime() - now
+	const diff = time - now
 	const seconds = Math.round(diff / 1000)
 	const minutes = Math.round(diff / 60000)
 	const hours = Math.round(diff / 3600000)

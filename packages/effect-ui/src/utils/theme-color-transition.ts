@@ -1,7 +1,8 @@
+import { after } from '../utils/timer.ts'
 const DURATION_MS = 125
 const CLASS = 'theme-color-transitioning'
 
-let removeTimeout: ReturnType<typeof setTimeout> | undefined
+let cancelRemove: (() => void) | undefined
 
 export function prepareThemeColorTransition() {
 	if (typeof document === 'undefined') return
@@ -11,9 +12,9 @@ export function prepareThemeColorTransition() {
 	void root.offsetWidth
 	root.classList.add(CLASS)
 
-	clearTimeout(removeTimeout)
-	removeTimeout = setTimeout(() => {
+	cancelRemove?.()
+	cancelRemove = after(DURATION_MS, () => {
 		root.classList.remove(CLASS)
-		removeTimeout = undefined
-	}, DURATION_MS)
+		cancelRemove = undefined
+	})
 }

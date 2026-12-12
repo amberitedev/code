@@ -1,7 +1,7 @@
 import './NavTabs.css'
 
 import { Effect, Queue, Schema, Stream } from 'effect'
-import { Command, Component, Mount, Router, Subscription, UiSchema } from 'effect/ui'
+import { Command, Mount, Router, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import type { Icon } from '../../icons/Icon.ts'
@@ -62,15 +62,12 @@ export class NavTabsNavigate extends Command.Service<NavTabsNavigate>()('ui/NavT
 				({ href, replace }) =>
 					// A timeout from inside a frame callback runs after that frame has been painted.
 					Effect.callback<void>((resume) => {
-						let timeout: ReturnType<typeof setTimeout> | undefined
-						const frame = requestAnimationFrame(() => {
-							timeout = setTimeout(() => resume(Effect.void))
-						})
-						return Effect.sync(() => {
-							cancelAnimationFrame(frame)
-							clearTimeout(timeout)
-						})
-					}).pipe(Effect.andThen(router.navigate(href, { replace }))),
+						const frame = requestAnimationFrame(() => resume(Effect.void))
+						return Effect.sync(() => cancelAnimationFrame(frame))
+					}).pipe(
+						Effect.andThen(Effect.sleep(1)),
+						Effect.andThen(router.navigate(href, { replace })),
+					),
 		),
 	)
 }
@@ -124,7 +121,7 @@ const SlideHighlight = Mount.make(
 			let previous: Rect = first
 			let animation: Animation | undefined
 			// Runs until the element goes, which interrupts it and cancels a running slide.
-			yield* Stream.runForEach(changes, (next) =>
+			return yield* Stream.runForEach(changes, (next) =>
 				Effect.sync(() => {
 					const from = previous
 					previous = next
@@ -171,7 +168,6 @@ const SlideHighlight = Mount.make(
 					)
 				}),
 			).pipe(Effect.andThen(Effect.never), Effect.ensuring(Effect.sync(() => animation?.cancel())))
-			return Component.noop
 		}),
 )
 

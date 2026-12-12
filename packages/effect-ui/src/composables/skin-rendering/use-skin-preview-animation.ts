@@ -1,3 +1,5 @@
+import { after } from '../../utils/timer.ts'
+import { Effect, Random } from 'effect'
 import * as THREE from 'three'
 
 import { useDebugLogger } from '../debug-logger.ts'
@@ -64,7 +66,7 @@ export function createSkinPreviewAnimation(
 	let actions: Record<string, THREE.AnimationAction> = {}
 	const clock = new THREE.Clock()
 	let currentAnimation = ''
-	let randomAnimationTimer: ReturnType<typeof setTimeout> | null = null
+	let cancelRandomAnimation: (() => void) | null = null
 	let lastRandomAnimation = ''
 	const animationFinishedListeners: AnimationFinishedListener[] = []
 
@@ -84,10 +86,8 @@ export function createSkinPreviewAnimation(
 	const getTransitionDuration = () => animationConfig?.transitionDuration || 0.3
 
 	function clearRandomAnimationTimer() {
-		if (randomAnimationTimer !== null) {
-			clearTimeout(randomAnimationTimer)
-			randomAnimationTimer = null
-		}
+		cancelRandomAnimation?.()
+		cancelRandomAnimation = null
 	}
 
 	function addAnimationFinishedListener(listener: AnimationFinishedListener) {
@@ -120,7 +120,7 @@ export function createSkinPreviewAnimation(
 		function scheduleNextAnimation() {
 			clearRandomAnimationTimer()
 
-			randomAnimationTimer = setTimeout(() => {
+			cancelRandomAnimation = after(interval, () => {
 				const randomAnimations = getRandomAnimations()
 				const baseAnimation = getBaseAnimation()
 				if (randomAnimations.length > 0 && currentAnimation === baseAnimation) {
@@ -130,7 +130,9 @@ export function createSkinPreviewAnimation(
 					const animationsToChooseFrom =
 						availableAnimations.length > 0 ? availableAnimations : randomAnimations
 
-					const randomIndex = Math.floor(Math.random() * animationsToChooseFrom.length)
+					const randomIndex = Effect.runSync(
+						Random.nextIntBetween(0, animationsToChooseFrom.length),
+					)
 					const randomAnimationName = animationsToChooseFrom[randomIndex]
 
 					if (randomAnimationName && actions[randomAnimationName]) {
@@ -140,7 +142,7 @@ export function createSkinPreviewAnimation(
 				} else {
 					scheduleNextAnimation()
 				}
-			}, interval)
+			})
 		}
 
 		scheduleNextAnimation()
@@ -149,7 +151,7 @@ export function createSkinPreviewAnimation(
 	function playRandomAnimation(name: string) {
 		const action = actions[name]
 		if (!mixer || !action) {
-			console.warn(`Animation "${name}" not found!`)
+			debug(`Animation "${name}" not found!`)
 			return
 		}
 
@@ -201,7 +203,7 @@ export function createSkinPreviewAnimation(
 	function playAnimation(name: string, immediate = false) {
 		const action = actions[name]
 		if (!mixer || !action) {
-			console.warn(`Animation "${name}" not found!`)
+			debug(`Animation "${name}" not found!`)
 			return false
 		}
 
@@ -265,7 +267,7 @@ export function createSkinPreviewAnimation(
 
 	function initializeAnimations(loadedScene: THREE.Object3D, clips: THREE.AnimationClip[]) {
 		if (!clips || clips.length === 0) {
-			console.warn('No animation clips found in the model')
+			debug('No animation clips found in the model')
 			return
 		}
 
@@ -291,7 +293,7 @@ export function createSkinPreviewAnimation(
 			playAnimation(baseAnimation, true)
 			setupRandomAnimationLoop()
 		} else {
-			console.warn(`Base animation "${baseAnimation}" not found`)
+			debug(`Base animation "${baseAnimation}" not found`)
 
 			const firstAnimationName = Object.keys(actions)[0]
 			if (firstAnimationName && actions[firstAnimationName]) {

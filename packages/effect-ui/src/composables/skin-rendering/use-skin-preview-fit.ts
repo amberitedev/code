@@ -1,3 +1,4 @@
+import { isoString, nowMillis } from '../../utils/clock.ts'
 import * as THREE from 'three'
 
 import { useDebugLogger } from '../debug-logger.ts'
@@ -495,7 +496,7 @@ export function captureSkinPreviewDebugSnapshot({
 				subtitlePositionStyle: result.subtitlePositionStyle,
 			},
 			reasons,
-			timestamp: new Date().toISOString(),
+			timestamp: isoString(nowMillis()),
 			window: {
 				devicePixelRatio: window.devicePixelRatio,
 				innerHeight: window.innerHeight,
