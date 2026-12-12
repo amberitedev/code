@@ -1,9 +1,7 @@
 import {
-	ExternalFile,
 	Notification,
 	SharedInstance,
 	UserPreferences,
-	VersionContent,
 } from '@amberite/contracts/backend'
 import { Schema } from 'effect'
 
@@ -20,8 +18,8 @@ export const iconConfigJson = Schema.encodeSync(
 
 export const preferencesJson = Schema.encodeSync(Schema.fromJsonString(UserPreferences))
 
-export const versionContentJson = Schema.encodeSync(Schema.fromJsonString(VersionContent))
+/** Stringifies a large value without walking it: the backend built it, and CPU is the budget. */
+export const uncheckedJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))
 
-export const externalFilesJson = Schema.encodeSync(
-	Schema.fromJsonString(Schema.Array(ExternalFile)),
-)
+/** The parse that goes with `uncheckedJson`; the caller says what it holds. */
+export const parseUnchecked = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))

@@ -1,5 +1,5 @@
 import { D1Client } from '@effect/sql-d1/D1Client'
-import { externalFilesJson, versionContentJson } from '../common/json'
+import { parseUnchecked, uncheckedJson } from '../common/json'
 import { iso, nowMillis } from '../common/time'
 import { Statement } from 'effect/sql'
 import {
@@ -16,14 +16,14 @@ import {
 	NotFound,
 	PushInFlight,
 	type VersionFiles,
-	VersionManifest,
+	type VersionManifest,
 } from '@amberite/contracts/backend'
 import {
 	ALLOWANCE_BYTES,
 	MAX_SHARE_BYTES,
 	PUSH_BATCH_FILES,
 } from '@amberite/contracts/schema/protocol'
-import { Clock, Effect, Schema } from 'effect'
+import { Clock, Effect } from 'effect'
 
 import { notifyUsers } from '../common/notifications'
 import { all, Bindings, first, run } from '../common/services'
@@ -70,8 +70,6 @@ const pushInFlight = () =>
 	})
 
 /** The manifest of a version, as stored in R2. */
-const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(VersionManifest))
-
 export const readManifest = Effect.fn('sharing.versions.readManifest')(function* (
 	item: Pick<VersionRow, 'instance_id' | 'version'>,
 ) {
@@ -80,8 +78,8 @@ export const readManifest = Effect.fn('sharing.versions.readManifest')(function*
 		(await env.FILES.get(manifestKey(item.instance_id, item.version)))?.text(),
 	)
 	if (text === undefined) return yield* versionNotFound()
-	// Stored by `createVersion` from a checked push, so one that does not decode is a defect.
-	return yield* Effect.orDie(decodeManifest(text))
+	// Written by `createVersion` from a checked push, so it is not walked again: a big one costs CPU.
+	return (yield* Effect.orDie(parseUnchecked(text))) as VersionManifest
 })
 
 /**
@@ -204,7 +202,7 @@ const fileLines = (files: readonly ExternalFile[]) =>
 	files.map((file) => `${file.object} ${file.objectSize} ${file.fileType}:${file.fileName}`)
 
 /** Files as the manifest lists them, which the last request joins without reading them. */
-const listed = (files: readonly ExternalFile[]) => externalFilesJson(files).slice(1, -1)
+const listed = (files: readonly ExternalFile[]) => uncheckedJson(files).slice(1, -1)
 
 /** An unconfirmed version younger than its store ticket, which is still being uploaded. */
 const pendingVersion = (id: string) =>
@@ -297,7 +295,7 @@ export const createVersion = Effect.fn('sharing.versions.createVersion')(functio
 			message: 'A shared instance can hold at most 1 GB of files',
 		})
 	const serverCore = core ?? push.serverCore ?? null
-	const manifest = `{"content":${versionContentJson(content)},"versionHash":"${hash}","externalFiles":[${list}]}`
+	const manifest = `{"content":${uncheckedJson(content)},"versionHash":"${hash}","externalFiles":[${list}]}`
 	const store = Effect.fn('sharing.versions.store')(function* (version: number) {
 		yield* putVersion(item.id, version, manifest, objects)
 		yield* Effect.promise(() => env.FILES.delete(batchKeys(item.id)))
