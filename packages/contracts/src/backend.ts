@@ -9,8 +9,6 @@ import { IconConfig } from '@modrinth/content-management'
 
 import { PUSH_BATCH_FILES } from '../schema/protocol'
 
-// ---------------------------------------------------------------------------------------- errors
-
 /** A value the backend refuses, such as a malformed name or an expired link. */
 export class InvalidInput extends Schema.TaggedError<InvalidInput>()('InvalidInput', {
 	message: Schema.String,
@@ -115,8 +113,6 @@ export const BackendError = Schema.Union([
 ])
 export type BackendError = typeof BackendError.Type
 
-// --------------------------------------------------------------------------------------- numbers
-
 /** Each with exactly the range Rust's integer of that size holds, which `import!` maps to it. */
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const U8 = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 }))
@@ -141,8 +137,6 @@ const Nullable = <S extends Schema.Top>(schema: S) =>
 /** The most files one version holds. */
 export const MAX_VERSION_FILES = 4096
 
-// ------------------------------------------------------------------------------------- shapes
-
 /** An uploaded image, at most 256 KiB. */
 const IconImage = Schema.Uint8Array.check(Schema.isMaxLength(256 * 1024))
 
@@ -157,8 +151,6 @@ export const StoreHost = Schema.Struct({
 	certFingerprint: Schema.String,
 })
 export type StoreHost = typeof StoreHost.Type
-
-// ---------------------------------------------------------------------------------- accounts
 
 export const Role = Schema.Literals(['developer', 'moderator', 'admin'])
 export type Role = typeof Role.Type
@@ -280,8 +272,6 @@ export const BackupCodes = Schema.Struct({
 export type BackupCodes = typeof BackupCodes.Type
 
 const Code = Schema.String.check(Schema.isBetweenLength(1, 1024))
-
-// -------------------------------------------------------------------------------------- social
 
 export const UserFriend = Schema.Struct({
 	id: Schema.String,
@@ -424,8 +414,6 @@ const IdList = Schema.Array(Schema.String.check(Schema.isMaxLength(64))).check(
 	Schema.isMaxLength(100),
 )
 
-// --------------------------------------------------------------------------------------- cores
-
 export const NewSignInCode = Schema.Struct({
 	coreId: Schema.String.check(Schema.isBetweenLength(1, 64)),
 	/** The machine's name, shown to the owner before they approve. */
@@ -566,8 +554,6 @@ export const Introduced = Schema.Struct({
 	candidates: Candidates,
 })
 export type Introduced = typeof Introduced.Type
-
-// -------------------------------------------------------------------------------------- shares
 
 export const OnlineStatus = Schema.Literals(['unknown', 'running', 'stopped'])
 export type OnlineStatus = typeof OnlineStatus.Type
@@ -889,8 +875,6 @@ export type FollowedShare = typeof FollowedShare.Type
 
 const ServerRef = { coreId: Schema.String, serverId: Schema.String }
 
-// ----------------------------------------------------------------------------------------- dev
-
 export const EmailKind = Schema.Literals(['verify_email', 'reset_password'])
 export type EmailKind = typeof EmailKind.Type
 
@@ -911,8 +895,6 @@ export const SqlAnswer = Schema.Struct({
 })
 export type SqlAnswer = typeof SqlAnswer.Type
 
-// ---------------------------------------------------------------------------------- middleware
-
 /**
  * Who a session signed in. The backend gives it its fields (`apps/backend/src/common/auth.ts`);
  * no caller sees it.
@@ -920,14 +902,14 @@ export type SqlAnswer = typeof SqlAnswer.Type
 // biome-ignore lint/suspicious/noEmptyInterface: the backend augments it with its fields.
 export interface SignedInAccount {}
 export class CurrentAccount extends Context.Service<CurrentAccount, SignedInAccount>()(
-	'amberite/CurrentAccount',
+	'@amberite/contracts/backend/CurrentAccount',
 ) {}
 
 /** The Core a Core key belongs to, as the backend reads it. */
 // biome-ignore lint/suspicious/noEmptyInterface: the backend augments it with its fields.
 export interface SignedInCore {}
 export class CurrentCore extends Context.Service<CurrentCore, SignedInCore>()(
-	'amberite/CurrentCore',
+	'@amberite/contracts/backend/CurrentCore',
 ) {}
 
 /** Calls made with a session, sent as `authorization: Bearer <session>`. */
@@ -949,8 +931,6 @@ export class CoreAuth extends RpcMiddleware.Service<CoreAuth, { provides: Curren
 export class DevAuth extends RpcMiddleware.Service<DevAuth>()('amberite/DevAuth', {
 	error: NotFound,
 }) {}
-
-// ---------------------------------------------------------------------------------------- RPCs
 
 const ShareId = { id: Schema.String }
 const ShareVersionId = { id: Schema.String, version: I32 }
@@ -1379,7 +1359,6 @@ const DevRpcs = RpcGroup.make(
 /** Every call the backend answers. */
 export const BackendRpcs = PublicRpcs.merge(AccountRpcs, CoreRpcs, DevRpcs)
 
-// ------------------------------------------------------------------------------- friends socket
 // The App holds the socket at `Paths.friends` open while signed in. Messages are JSON, one per
 // frame, in these shapes.
 
@@ -1422,8 +1401,6 @@ export const FriendsClientMessage = Schema.Union([
 	Schema.TaggedStruct('SocketSend', { socket: SocketId, data: Schema.Uint8Array }),
 ])
 export type FriendsClientMessage = typeof FriendsClientMessage.Type
-
-// ------------------------------------------------------------------------------------ plain HTTP
 
 /**
  * What stays plain HTTP: sockets the Durable Objects hold (with hibernation, which keeps idle

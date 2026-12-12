@@ -2,7 +2,8 @@ import { Effect, Fiber, Layer } from 'effect'
 import { HttpClient, HttpClientError, HttpClientResponse, UrlParams } from 'effect/http'
 import { Persistence } from 'effect/persistence'
 import { TestClock } from 'effect/testing'
-import { expect, it } from 'vite-plus/test'
+import { it } from '@effect/vitest'
+import { expect } from 'vite-plus/test'
 
 import { Modrinth } from './modrinth.ts'
 
@@ -53,55 +54,54 @@ function fakeModrinth() {
 	const layer = Modrinth.layer({ userAgent: 'amberite/tests' }).pipe(
 		Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
 		Layer.provideMerge(Persistence.layerMemory),
-		Layer.provideMerge(TestClock.layer()),
 	)
 	return { requests, online, layer }
 }
 
 const lookup = (id: string) => Effect.flatMap(Modrinth, (modrinth) => modrinth.getProject(id))
 
-it('a second lookup within 5 minutes makes no request', async () => {
-	const { requests, layer } = fakeModrinth()
-	await Effect.runPromise(
-		Effect.gen(function* () {
+it.effect('a second lookup within 5 minutes makes no request', () =>
+	Effect.gen(function* () {
+		const { requests, layer } = fakeModrinth()
+		yield* Effect.gen(function* () {
 			yield* lookup('sodium')
 			yield* TestClock.adjust('4 minutes')
 			const again = yield* lookup('sodium')
 			expect(again.id).toBe('AANobbMI')
-		}).pipe(Effect.provide(layer)),
-	)
-	expect(requests).toHaveLength(1)
-})
+		}).pipe(Effect.provide(layer))
+		expect(requests).toHaveLength(1)
+	}),
+)
 
-it('after 5 minutes it fetches again', async () => {
-	const { requests, layer } = fakeModrinth()
-	await Effect.runPromise(
-		Effect.gen(function* () {
+it.effect('after 5 minutes it fetches again', () =>
+	Effect.gen(function* () {
+		const { requests, layer } = fakeModrinth()
+		yield* Effect.gen(function* () {
 			yield* lookup('sodium')
 			yield* TestClock.adjust('5 minutes')
 			yield* lookup('sodium')
-		}).pipe(Effect.provide(layer)),
-	)
-	expect(requests).toHaveLength(2)
-})
+		}).pipe(Effect.provide(layer))
+		expect(requests).toHaveLength(2)
+	}),
+)
 
-it('a project that is not found is cached', async () => {
-	const { requests, layer } = fakeModrinth()
-	const errors = await Effect.runPromise(
-		Effect.gen(function* () {
+it.effect('a project that is not found is cached', () =>
+	Effect.gen(function* () {
+		const { requests, layer } = fakeModrinth()
+		const errors = yield* Effect.gen(function* () {
 			const first = yield* Effect.flip(lookup('nope'))
 			const second = yield* Effect.flip(lookup('nope'))
 			return [first._tag, second._tag]
-		}).pipe(Effect.provide(layer)),
-	)
-	expect(errors).toEqual(['ProjectNotFound', 'ProjectNotFound'])
-	expect(requests).toHaveLength(1)
-})
+		}).pipe(Effect.provide(layer))
+		expect(errors).toEqual(['ProjectNotFound', 'ProjectNotFound'])
+		expect(requests).toHaveLength(1)
+	}),
+)
 
-it('a network failure is not cached', async () => {
-	const { requests, online, layer } = fakeModrinth()
-	const result = await Effect.runPromise(
-		Effect.gen(function* () {
+it.effect('a network failure is not cached', () =>
+	Effect.gen(function* () {
+		const { requests, online, layer } = fakeModrinth()
+		const result = yield* Effect.gen(function* () {
 			online.value = false
 			// The client retries transient failures with a backoff, which the test clock has to skip.
 			const attempt = yield* Effect.forkChild(Effect.flip(lookup('sodium')))
@@ -110,8 +110,8 @@ it('a network failure is not cached', async () => {
 			online.value = true
 			const project = yield* lookup('sodium')
 			return { failed: failed._tag, project: project.id }
-		}).pipe(Effect.provide(layer)),
-	)
-	expect(result).toEqual({ failed: 'HttpClientError', project: 'AANobbMI' })
-	expect(requests.length).toBeGreaterThan(1)
-})
+		}).pipe(Effect.provide(layer))
+		expect(result).toEqual({ failed: 'HttpClientError', project: 'AANobbMI' })
+		expect(requests.length).toBeGreaterThan(1)
+	}),
+)

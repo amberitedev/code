@@ -1,16 +1,9 @@
 #!/usr/bin/env node
 
-// CI's fast checks for this branch's changes, so they fail here instead of after a push:
-// lint, typos and TOML on the changed files, knip, typecheck and tests of the affected packages,
-// and for Rust, `cargo fmt`, the test rules, a build through the dev runner (the same compile
-// check a start does, sharing its build folder), then Clippy and the tests of every workspace
-// crate with a changed file, also through the runner and in that folder.
-//
-//   vp run check:changed          compare against the merge base with origin/main
-//   vp run check:changed <ref>    compare against the merge base with <ref>
-//
-// Uncommitted and untracked files count. CI still runs the full suites. A vp step that passed on
-// this exact checkout is not run again; the Rust build and tests keep their own record by inputs.
+// CI's fast checks for this branch's changes, so they fail here instead of after a push: lint,
+// typos, TOML, knip, typecheck and tests of the affected packages, and for Rust `cargo fmt`, the
+// test rules, a build, then Clippy and the tests of changed crates, all through the dev runner.
+// `vp run check:changed [ref]` compares against the merge base with origin/main or <ref>.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeCrypto from 'node:crypto'
@@ -315,11 +308,9 @@ for (const name of skipped) console.log(`  skip  ${name}`)
 if (failed.length > 0 || results.some((result) => !result.ok)) process.exitCode = 1
 
 /**
- * A typecheck's incremental state, shared by every checkout, so a new
- * worktree checks only what differs from the last check anywhere: about 15 seconds instead of 50
- * for the App. TypeScript stores paths relative to the file and checks each source by its content,
- * so any checkout's state is a safe start. `in` seeds a checkout that has none of its own; `out`
- * shares a passing check's state.
+ * A typecheck's incremental state, shared by every checkout, so a new worktree checks only what
+ * differs from the last check anywhere. `in` seeds a checkout that has none of its own; `out` shares
+ * a passing check's state.
  */
 function shareBuildInfo(file: string, direction: 'in' | 'out'): void {
 	const primary = git(['worktree', 'list', '--porcelain'])

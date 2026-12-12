@@ -404,7 +404,6 @@ export type Report = {
 	body: string
 }
 
-// Threads
 export interface Thread {
 	id: string
 	type: ThreadType
@@ -458,7 +457,6 @@ export interface DeletedMessageBody {
 	private: boolean
 }
 
-// Subscriptions
 export interface UserSubscription {
 	id: string
 	user_id: string
@@ -490,7 +488,6 @@ export type SubscriptionMetadata =
 	| { type: 'pyro'; id: string; region?: string }
 	| { type: 'medal'; id: string }
 
-// Delphi
 export interface DelphiReport {
 	id: string
 	project: Project

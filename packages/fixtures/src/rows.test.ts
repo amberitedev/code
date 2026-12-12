@@ -1,7 +1,7 @@
 import * as NodeFS from 'node:fs'
 import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import * as NodeSqlite from 'node:sqlite'
 import { describe, expect, it } from 'vite-plus/test'
 
 import { type App, state } from './context.ts'
@@ -18,7 +18,7 @@ describe('sql on a program', () => {
 			account: { kind: 'account', name: 'alice', id: 'a' },
 		}
 		try {
-			const db = new DatabaseSync(NodePath.join(dir, 'engine.db'))
+			const db = new NodeSqlite.DatabaseSync(NodePath.join(dir, 'engine.db'))
 			db.exec(
 				"CREATE TABLE instances (id TEXT, name TEXT); INSERT INTO instances VALUES ('one', 'Old')",
 			)

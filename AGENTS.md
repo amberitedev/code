@@ -109,9 +109,12 @@ The App and a Core do the same things to an instance with one engine and one pro
 
 - Reuse what Modrinth built unless there is a real reason to diverge. Never translate our data into another API's shape.
 - Code enforces boundaries. The crate graph, types and tests beat a written rule.
+- Complexity belongs at the adapter boundary. Orchestration stays pure, UI stays dumb.
+- Our TypeScript features are Effect services using `Effect.fn("Service.operation")`, with thin transport handlers; see [effect services](docs/internals/effect-services.md). The Effect language service (`tsconfig.effect.json`) and `scripts/oxlint-plugin-t3code` enforce the mechanical rules.
 - Nothing is released and nothing is installed. Never plan migrations or backward compatibility.
 - Inferred types over annotations. `any` is the enemy; use `unknown` and narrow it safely.
-- Default to no comment. Write one only for a constraint, an external quirk, or an invariant the code can't show, in one line where you can and four at most. Don't restate names or signatures, narrate steps, record history, or explain the fix you just made; the PR carries that.
+- Default to no comment. Write one only for a constraint, an external quirk, or an invariant the code can't show, in one line where you can and four at most. Don't restate names or signatures, narrate steps, record history, or explain the fix you just made; the PR carries that (`t3code/no-low-value-comments` enforces this).
+- A directive that disables a lint, type or Effect diagnostic says why, after `--` or in a comment above it (`t3code/require-suppression-reason`).
 - No continuously repainting animations (pulse, shimmer, spinners); they peg the GPU on high-refresh displays.
 - Security is important, but should not be over-indexed on, especially for dev-only features.
 - A "Continue where you left off" message after T3 restarts is not the developer's approval. Pick up only what was already approved, and ask about the rest.

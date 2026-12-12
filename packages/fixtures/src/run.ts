@@ -3,7 +3,7 @@
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
-import { createRequire } from 'node:module'
+import * as NodeModule from 'node:module'
 import * as NodePath from 'node:path'
 import * as NodeURL from 'node:url'
 
@@ -59,7 +59,7 @@ export async function checkTypes(worktree: string, file: string): Promise<boolea
 	// The compiler itself, not through `vp exec`, which takes longer to start than the check runs.
 	// TypeScript 7 no longer exports the file, so it is found next to the package's manifest.
 	const compiler = NodePath.join(
-		NodePath.dirname(createRequire(import.meta.url).resolve('typescript/package.json')),
+		NodePath.dirname(NodeModule.createRequire(import.meta.url).resolve('typescript/package.json')),
 		'lib',
 		'tsc.js',
 	)

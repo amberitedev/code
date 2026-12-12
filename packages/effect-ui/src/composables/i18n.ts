@@ -35,13 +35,6 @@ export interface LocaleDefinition {
 }
 
 export const LOCALES: LocaleDefinition[] = [
-	// Commented out as it's RTL - will enable when we have better RTL support
-	// {
-	// 	code: 'ar-SA',
-	// 	name: 'العربية (السعودية)',
-	// 	translatedName: defineMessage({ id: 'locale.ar-SA', defaultMessage: 'Arabic' }),
-	// 	dir: 'rtl',
-	// },
 	{
 		code: 'cs-CZ',
 		name: 'Čeština',
@@ -289,10 +282,7 @@ export interface VIntl extends VIntlFormatters {
  * The formatter for `locale` over `messages`, which holds the current locale and
  * `FALLBACK_LOCALE` once they are loaded.
  */
-export function makeVIntl(
-	locale: string,
-	messages: LocaleMessages,
-): VIntl {
+export function makeVIntl(locale: string, messages: LocaleMessages): VIntl {
 	// vue-i18n compiled each message once per locale. One that does not parse is shown as written.
 	const compiled = new Map<string, IntlMessageFormat | undefined>()
 	const compile = (source: string, target: string) => {

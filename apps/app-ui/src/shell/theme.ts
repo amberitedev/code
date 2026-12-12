@@ -34,11 +34,13 @@ export const { PickedTheme } = ThemeMessage
 // The old App's key, so a theme picked there carries over in the same browser profile.
 const STORAGE_KEY = 'modrinth-theme'
 
+const isColorTheme = Schema.is(ColorTheme)
+
 /** The theme the user last picked in this browser, else cocoa. */
 export const storedTheme = (): ColorTheme => {
 	try {
 		const stored = localStorage.getItem(STORAGE_KEY)
-		if (Schema.is(ColorTheme)(stored)) return stored
+		if (isColorTheme(stored)) return stored
 	} catch {}
 	return 'cocoa'
 }

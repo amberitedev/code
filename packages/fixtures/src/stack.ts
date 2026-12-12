@@ -6,7 +6,7 @@ import * as NodeChildProcess from 'node:child_process'
 import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import * as NodeSqlite from 'node:sqlite'
 import { core as coreApi } from '@amberite/contracts/core'
 import { localAccounts } from '@amberite/contracts/app'
 
@@ -37,14 +37,9 @@ type Stack<A extends string, U extends string> = { readonly [Name in A]: App } &
 } & { readonly cores: ReadonlyArray<Core> }
 
 /**
- * Wipes the dev stack's data and starts this stack on it.
- *
- * - `apps`: one App each, signed in to the account of that name.
- * - `users`: accounts with no App.
- * - `cores`: one Core each, paired to `owner`, or left showing its pairing code when `owner` is
- *   `null`.
- *
- * Returns the Apps and accounts by name, and the Cores in order.
+ * Wipes the dev stack's data and starts this stack on it. `apps` is one App each, signed in to the
+ * account of that name; `users` are accounts with no App; `cores` is one Core each, paired to
+ * `owner`, or showing its pairing code when `owner` is `null`. Returns them by name or in order.
  */
 export async function stack<const A extends string = never, const U extends string = never>(input: {
 	readonly apps?: ReadonlyArray<A>
@@ -270,7 +265,7 @@ export function coreValue(dir: string, statement: string): string | undefined {
 	const file = NodePath.join(dir, 'db', 'core.db')
 	if (!NodeFS.existsSync(file)) return undefined
 	try {
-		const db = new DatabaseSync(file, { readOnly: true })
+		const db = new NodeSqlite.DatabaseSync(file, { readOnly: true })
 		try {
 			const value = Object.values(db.prepare(statement).get() ?? {})[0]
 			return value === null || value === undefined ? undefined : String(value)

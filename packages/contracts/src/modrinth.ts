@@ -1,15 +1,11 @@
 /**
- * Modrinth's API, as much of it as Amberite uses, as an Effect `HttpApi`. Started from
- * `@effect/openapi-generator` on https://api.modrinth.com/openapi/v2.json, then trimmed to the
- * calls the engine and the screens make, with our names and dates. Fields are camelCase; the wire stays Modrinth's snake_case (`Schema.encodeKeys`).
- *
- * `modrinth.live.test.ts` checks every success schema against the live spec, so a change on
- * Modrinth's side that these schemas cannot read fails the test.
+ * Modrinth's API, as much of it as Amberite uses, as an Effect `HttpApi`, trimmed from the output
+ * of `@effect/openapi-generator` on its v2 spec, with our names and dates. Fields are camelCase and
+ * the wire stays Modrinth's snake_case (`Schema.encodeKeys`). `modrinth.live.test.ts` checks every
+ * success schema against the live spec.
  */
 import { Schema } from 'effect'
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
-
-// ---------------------------------------------------------------------------------------- errors
 
 export class ProjectNotFound extends Schema.TaggedError<ProjectNotFound>()('ProjectNotFound', {}) {}
 
@@ -32,8 +28,6 @@ const hashNotFound = HashNotFound.pipe(
 	HttpApiSchema.asNoContent({ decode: () => new HashNotFound() }),
 )
 
-// ---------------------------------------------------------------------------------------- shared
-
 const DateTime = Schema.DateTimeUtcFromString
 
 export const SideSupport = Schema.Literals(['required', 'optional', 'unsupported', 'unknown'])
@@ -44,8 +38,6 @@ export const HashAlgorithm = Schema.Literals(['sha1', 'sha512'])
 
 /** Modrinth's list parameters (`ids`, `loaders`, ...) are JSON arrays inside the query string. */
 const JsonList = Schema.fromJsonString(Schema.Array(Schema.String))
-
-// -------------------------------------------------------------------------------------- projects
 
 export const ProjectStatus = Schema.Literals([
 	'approved',
@@ -132,8 +124,6 @@ export const Project = Schema.Struct({
 )
 export type Project = typeof Project.Type
 
-// -------------------------------------------------------------------------------------- versions
-
 export const DependencyType = Schema.Literals(['required', 'optional', 'incompatible', 'embedded'])
 
 export const Dependency = Schema.Struct({
@@ -200,8 +190,6 @@ export const Version = Schema.Struct({
 )
 export type Version = typeof Version.Type
 
-// ---------------------------------------------------------------------------------------- search
-
 /** One project in search results. Search sends its own, flatter shape, not a `Project`. */
 export const SearchHit = Schema.Struct({
 	projectId: Schema.String,
@@ -260,8 +248,6 @@ export const SearchIndex = Schema.Literals([
 	'updated',
 ])
 
-// ----------------------------------------------------------------------------------------- users
-
 export const UserRole = Schema.Literals(['developer', 'moderator', 'admin'])
 
 export const User = Schema.Struct({
@@ -288,8 +274,6 @@ export const TeamMember = Schema.Struct({
 		teamId: 'team_id',
 	}),
 )
-
-// ------------------------------------------------------------------------------------------ tags
 
 export const Category = Schema.Struct({
 	name: Schema.String,
@@ -322,8 +306,6 @@ export const GameVersion = Schema.Struct({
 		versionType: 'version_type',
 	}),
 )
-
-// -------------------------------------------------------------------------------------- the API
 
 const Projects = HttpApiGroup.make('projects')
 	.add(

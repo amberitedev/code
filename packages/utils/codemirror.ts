@@ -1,4 +1,4 @@
-// @ts-nocheck
+// @ts-nocheck -- upstream Modrinth code, written against looser types
 
 import { insertNewlineAndIndent } from '@codemirror/commands'
 import { deleteMarkupBackward } from '@codemirror/lang-markdown'
@@ -108,7 +108,7 @@ const surroundedByText = (
 	return 'none'
 }
 
-// TODO: Node based toggleAround so that we can support nested delimiters
+// Node based toggleAround would support nested delimiters.
 const toggleAround = (
 	state: EditorState,
 	dispatch: Dispatch,
@@ -252,8 +252,7 @@ const insertNewlineContinueMark: Command = (view): boolean => {
 
 	const lineContent = state.doc.lineAt(head).text
 
-	// Identify the patterns that should cancel the list continuation
-	// TODO: Implement Node based cancellation
+	// Node based cancellation would replace these patterns.
 	const cancelPatterns = ['```', '# ', '> ']
 
 	const listMark = lastNode.getChild('ListMark')

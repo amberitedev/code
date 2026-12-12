@@ -58,11 +58,7 @@ const sameViewport = (a: ScrollViewport, b: ScrollViewport) =>
 /**
  * `useScrollViewport`: on the list's element, reports its `ScrollViewport` when it mounts and on
  * every scroll of its nearest scrolling ancestor, window resize, or resize of that ancestor. A
- * change of `syncKey` (such as the item count, as the old watch on the items) measures again.
- *
- * ```ts
- * h.div.onMount(ScrollViewportMount({ syncKey: rows.length }).pipe(Mount.map((viewport) => Msg.Scrolled({ viewport }))))
- * ```
+ * change of `syncKey` (such as the item count) measures again.
  */
 export const ScrollViewportMount = Mount.makeStream(
 	'ScrollViewport',

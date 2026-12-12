@@ -11,11 +11,11 @@ import {
 } from '@vue/compiler-dom'
 import { parse as parseVue } from '@vue/compiler-sfc'
 import chalk from 'chalk'
-import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import * as fs from 'node:fs'
-import * as path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import * as NodeChildProcess from 'node:child_process'
+import * as NodeCrypto from 'node:crypto'
+import * as NodeFS from 'node:fs'
+import * as NodePath from 'node:path'
+import * as NodeURL from 'node:url'
 
 import { contractFromMessage, translationCompatibleWithSource } from './i18n-icu-contract.ts'
 
@@ -122,12 +122,12 @@ const I18N_CALL_PATTERNS = ['formatMessage', '$t'] as const
 
 function findVueFiles(dir: string): string[] {
 	const files: string[] = []
-	if (!fs.existsSync(dir)) return files
+	if (!NodeFS.existsSync(dir)) return files
 
 	function walk(currentDir: string) {
-		const entries = fs.readdirSync(currentDir, { withFileTypes: true })
+		const entries = NodeFS.readdirSync(currentDir, { withFileTypes: true })
 		for (const entry of entries) {
-			const fullPath = path.join(currentDir, entry.name)
+			const fullPath = NodePath.join(currentDir, entry.name)
 			if (entry.isDirectory()) {
 				if (
 					!entry.name.startsWith('.') &&
@@ -160,7 +160,7 @@ function isPlainTextString(text: string): boolean {
 	if (!/[a-zA-Z]/.test(trimmed)) return false
 	// URLs
 	if (/^https?:\/\//.test(trimmed)) return false
-	// File/route paths (but not "/ month" style text)
+	// File/route NodePaths (but not "/ month" style text)
 	if (/^\/[a-zA-Z_][\w\-/[\]]*$/.test(trimmed)) return false
 	// Email addresses
 	if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return false
@@ -412,7 +412,7 @@ function extractTemplateStrings(templateContent: string): {
 }
 
 function analyzeVueFile(filePath: string): FileResult {
-	const content = fs.readFileSync(filePath, 'utf-8')
+	const content = NodeFS.readFileSync(filePath, 'utf-8')
 	const { descriptor } = parseVue(content)
 
 	const result: FileResult = {
@@ -455,8 +455,8 @@ function generateReport(results: FileResult[], rootDir: string): CoverageReport 
 	}
 
 	for (const result of results) {
-		const relativePath = path.relative(rootDir, result.path)
-		const dirParts = relativePath.split(path.sep)
+		const relativePath = NodePath.relative(rootDir, result.path)
+		const dirParts = relativePath.split(NodePath.sep)
 		const dirKey = dirParts.slice(0, 3).join('/')
 
 		if (!report.byDirectory[dirKey]) {
@@ -497,8 +497,8 @@ function messageText(entry: MessageEntry | undefined): string | undefined {
 }
 
 function readMessageFile(filePath: string): MessageFile {
-	if (!fs.existsSync(filePath)) return {}
-	return JSON.parse(fs.readFileSync(filePath, 'utf8')) as MessageFile
+	if (!NodeFS.existsSync(filePath)) return {}
+	return JSON.parse(NodeFS.readFileSync(filePath, 'utf8')) as MessageFile
 }
 
 function mergeProductCatalog(
@@ -510,19 +510,19 @@ function mergeProductCatalog(
 	for (const scope of catalogScopes) {
 		Object.assign(
 			merged,
-			readMessageFile(path.join(rootDir, scope, 'src/locales', locale, 'index.json')),
+			readMessageFile(NodePath.join(rootDir, scope, 'src/locales', locale, 'index.json')),
 		)
 	}
 	return merged
 }
 
 function getLocaleCodes(rootDir: string): string[] {
-	const localesDirectory = path.join(rootDir, 'packages/ui/src/locales')
-	return fs
-		.readdirSync(localesDirectory, { withFileTypes: true })
+	const localesDirectory = NodePath.join(rootDir, 'packages/ui/src/locales')
+	return NodeFS.readdirSync(localesDirectory, { withFileTypes: true })
 		.filter(
 			(entry) =>
-				entry.isDirectory() && fs.existsSync(path.join(localesDirectory, entry.name, 'index.json')),
+				entry.isDirectory() &&
+				NodeFS.existsSync(NodePath.join(localesDirectory, entry.name, 'index.json')),
 		)
 		.map((entry) => entry.name)
 		.sort((left, right) => left.localeCompare(right))
@@ -559,7 +559,7 @@ function generateLanguageCoverage(
 		(typeof PRODUCT_SCOPES)[LanguageProduct],
 	][]) {
 		const sourceRoots = definition.sourceDirectories.map(
-			(directory) => `${path.join(rootDir, directory)}${path.sep}`,
+			(directory) => `${NodePath.join(rootDir, directory)}${NodePath.sep}`,
 		)
 		const productResults = results.filter((result) =>
 			sourceRoots.some((sourceRoot) => result.path.startsWith(sourceRoot)),
@@ -635,7 +635,11 @@ function renderLanguageCoverageModule(coverage: LanguageCoverageByProduct): stri
  */
 function cachedModule(rootDir: string, scanDirs: ReadonlyArray<string>): string | undefined {
 	const git = (args: ReadonlyArray<string>) =>
-		execFileSync('git', args, { cwd: rootDir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+		NodeChildProcess.execFileSync('git', args, {
+			cwd: rootDir,
+			encoding: 'utf8',
+			maxBuffer: 64 * 1024 * 1024,
+		})
 	const inputs = [
 		...scanDirs,
 		'scripts/coverage-i18n.ts',
@@ -643,7 +647,9 @@ function cachedModule(rootDir: string, scanDirs: ReadonlyArray<string>): string 
 		'pnpm-lock.yaml',
 	]
 	try {
-		const hash = createHash('sha256').update(git(['ls-files', '-s', '-z', '--', ...inputs]))
+		const hash = NodeCrypto.createHash('sha256').update(
+			git(['ls-files', '-s', '-z', '--', ...inputs]),
+		)
 		// Edited and new files count by their content, a deleted one by its absence. The scan also
 		// reads ignored Vue files, such as generated ones.
 		const listed = (...flags: ReadonlyArray<string>) =>
@@ -654,15 +660,15 @@ function cachedModule(rootDir: string, scanDirs: ReadonlyArray<string>): string 
 			...listed('-m', '-o', '--exclude-standard'),
 			...listed('-o', '-i', '--exclude-standard').filter((file) => file.endsWith('.vue')),
 		]) {
-			const absolute = path.join(rootDir, file)
-			const content = fs.existsSync(absolute) ? fs.readFileSync(absolute) : undefined
-			// Each file's path and length lead its bytes, so no two sets of files hash alike.
+			const absolute = NodePath.join(rootDir, file)
+			const content = NodeFS.existsSync(absolute) ? NodeFS.readFileSync(absolute) : undefined
+			// Each file's NodePath and length lead its bytes, so no two sets of files hash alike.
 			hash.update(`\0${file}\0${content?.length ?? 'deleted'}\0`)
 			if (content) hash.update(content)
 		}
-		const common = path.resolve(rootDir, git(['rev-parse', '--git-common-dir']).trim())
-		return path.join(
-			path.dirname(common),
+		const common = NodePath.resolve(rootDir, git(['rev-parse', '--git-common-dir']).trim())
+		return NodePath.join(
+			NodePath.dirname(common),
 			'node_modules',
 			'.cache',
 			'i18n-coverage',
@@ -678,9 +684,9 @@ function writeLanguageCoverageModule(
 	outputPath: string,
 	coverage: LanguageCoverageByProduct,
 ): void {
-	const resolvedOutput = path.resolve(rootDir, outputPath)
-	fs.mkdirSync(path.dirname(resolvedOutput), { recursive: true })
-	fs.writeFileSync(resolvedOutput, renderLanguageCoverageModule(coverage))
+	const resolvedOutput = NodePath.resolve(rootDir, outputPath)
+	NodeFS.mkdirSync(NodePath.dirname(resolvedOutput), { recursive: true })
+	NodeFS.writeFileSync(resolvedOutput, renderLanguageCoverageModule(coverage))
 }
 
 function progressBar(percent: number, width: number = 20): string {
@@ -750,7 +756,7 @@ function printReport(report: CoverageReport, rootDir: string, verbose: boolean) 
 		)
 
 		for (const file of sorted.slice(0, 20)) {
-			const relativePath = path.relative(rootDir, file.path)
+			const relativePath = NodePath.relative(rootDir, file.path)
 			const shortPath = relativePath.replace('apps/', '').replace('/src/', '/')
 			const count = file.plainStrings.length
 
@@ -798,7 +804,7 @@ function main() {
 		throw new Error('--write requires an output path')
 	}
 
-	const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+	const rootDir = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), '..')
 
 	// Directories to scan for Vue files
 	const scanDirs = [
@@ -815,18 +821,18 @@ function main() {
 
 	// Every install writes the module, so a new worktree reuses one made from the same files.
 	const cached = writeOutput && quiet && !jsonOutput ? cachedModule(rootDir, scanDirs) : undefined
-	if (cached && fs.existsSync(cached)) {
-		const resolvedOutput = path.resolve(rootDir, writeOutput!)
-		fs.mkdirSync(path.dirname(resolvedOutput), { recursive: true })
-		fs.copyFileSync(cached, resolvedOutput)
+	if (cached && NodeFS.existsSync(cached)) {
+		const resolvedOutput = NodePath.resolve(rootDir, writeOutput!)
+		NodeFS.mkdirSync(NodePath.dirname(resolvedOutput), { recursive: true })
+		NodeFS.copyFileSync(cached, resolvedOutput)
 		return
 	}
 
 	const allFiles: string[] = []
 
 	for (const dir of scanDirs) {
-		const fullPath = path.join(rootDir, dir)
-		if (fs.existsSync(fullPath)) {
+		const fullPath = NodePath.join(rootDir, dir)
+		if (NodeFS.existsSync(fullPath)) {
 			allFiles.push(...findVueFiles(fullPath))
 		}
 	}
@@ -851,10 +857,10 @@ function main() {
 		// Kept only when no source changed during the scan, so the module matches its name.
 		if (cached && cachedModule(rootDir, scanDirs) === cached) {
 			try {
-				fs.mkdirSync(path.dirname(cached), { recursive: true })
+				NodeFS.mkdirSync(NodePath.dirname(cached), { recursive: true })
 				const partial = `${cached}.${process.pid}.partial`
-				fs.copyFileSync(path.resolve(rootDir, writeOutput), partial)
-				fs.renameSync(partial, cached)
+				NodeFS.copyFileSync(NodePath.resolve(rootDir, writeOutput), partial)
+				NodeFS.renameSync(partial, cached)
 			} catch {
 				// Another checkout is storing the same module.
 			}

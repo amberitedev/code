@@ -7,18 +7,9 @@ import type { MessageDescriptor, MessageValues, VIntl } from '../../composables/
 type Chunk<M, R> = string | View.Content<M, R>
 
 /**
- * A message with tags drawn by the caller, as `<IntlFormatted>` drew its slots:
- *
- * ```ts
- * IntlFormatted(h, {
- *   intl: h.reads.intl,
- *   messageId: messages.signIn, // 'Please <link>sign in</link> to {action}'
- *   values: { action: 'continue' },
- *   tags: { link: (chunks) => h.a.attr('href', url).children(chunks) },
- * })
- * ```
- *
- * A tag name may also stand for a value of the same name, `{link}`, unless `values` has it.
+ * A message with tags drawn by the caller, as `<IntlFormatted>` drew its slots: `tags` maps each
+ * tag name to what draws its chunks. A tag name may also stand for a value of the same name,
+ * `{link}`, unless `values` has it.
  */
 export const IntlFormatted = <M, R = never>(
 	h: Html.H<M>,

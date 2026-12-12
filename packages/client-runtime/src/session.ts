@@ -10,7 +10,7 @@ import { Context, Effect, Layer, SubscriptionRef } from 'effect'
 export class Session extends Context.Service<
 	Session,
 	{ readonly token: SubscriptionRef.SubscriptionRef<string | null> }
->()('client-runtime/Session') {
+>()('@amberite/client-runtime/session') {
 	static readonly layer = Layer.effect(
 		Session,
 		Effect.map(SubscriptionRef.make<string | null>(null), (token) => Session.of({ token })),

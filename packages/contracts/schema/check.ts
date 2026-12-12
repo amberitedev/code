@@ -14,11 +14,9 @@ import type * as app from './app'
 import type { Wire } from './endpoint'
 
 /**
- * `T` in one canonical shape: every level readonly, intersections flattened, and every key
- * required with an optional one's value tagged, so a missing optional key cannot pass as assignable.
- * Either side's `JsonValue` becomes one name, since it recurses. `Wire` follows serde, which reads
- * a missing `Option` as null: there a nullable key counts as required whether or not it may be
- * left out.
+ * `T` in one canonical shape: readonly, intersections flattened, every key required with an
+ * optional one's value tagged. `JsonValue` becomes one name, since it recurses. `Wire` follows
+ * serde, which reads a missing `Option` as null, so a nullable key counts as required.
  */
 type Normalize<T, Wire = false> = [T] extends [engine.JsonValue]
 	? [generatedEngine.JsonValue] extends [T]

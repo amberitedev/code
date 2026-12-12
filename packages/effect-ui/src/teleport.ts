@@ -4,17 +4,9 @@ import { Component, Mount } from 'effect/ui'
 import { keep } from './transition.ts'
 
 /**
- * Vue's `<Teleport to>`: the anchor's children show at the end of `to`, a selector such as `body`
- * or `#teleports`.
- *
- * ```ts
- * h.span.attr('hidden', '').onMount(Teleport({ to: 'body' })).children(open && h.div.class('modal-root'))
- * ```
- *
- * The renderer owns the anchor and goes on adding and removing its children there; the anchor
- * forwards each to `to`. When the anchor goes, its children come back into it, so they leave the
- * page with it. A missing target leaves the children in the hidden anchor, where Vue drew nothing.
- * `to` is read once.
+ * Vue's `<Teleport to>`: the anchor's children show at the end of `to`, a selector such as `body`.
+ * The anchor forwards each child to `to` and takes them back when it goes. A missing target leaves
+ * them in the hidden anchor, where Vue drew nothing. `to` is read once.
  */
 export const Teleport = Mount.make(
 	'Teleport',

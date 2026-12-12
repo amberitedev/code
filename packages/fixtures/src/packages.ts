@@ -2,7 +2,7 @@
 // by package name under plain Node. Imports nothing from either, so it can load before them.
 
 import * as NodeFS from 'node:fs'
-import { registerHooks } from 'node:module'
+import * as NodeModule from 'node:module'
 import * as NodePath from 'node:path'
 
 const CONTRACTS = new URL('../../contracts/', import.meta.url)
@@ -38,7 +38,7 @@ let registered = false
 export function resolvePackages(): void {
 	if (registered) return
 	registered = true
-	registerHooks({
+	NodeModule.registerHooks({
 		resolve(specifier, context, next) {
 			const known = packageFile(specifier)
 			if (known) return { url: known, shortCircuit: true }

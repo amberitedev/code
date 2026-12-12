@@ -1,8 +1,7 @@
 // A Core with a history, for trying every `copal` command: Friends SMP (Fabric, shared, four
-// backups, two older than 30 days), Minigames (Paper) and Skyblock running, Creative stopped,
-// Hardcore crashed out of memory, Build Contest never started, and Old World's game files and
-// Java left unused by its deletion. Each event happened during setup and is then dated over the
-// past seven weeks. Its data folder is `.data/cores/1`; run the commands with `CORE_DATA_DIR`.
+// backups, two older than 30 days), Minigames and Skyblock running, Creative stopped, Hardcore
+// crashed, Build Contest never started, and Old World deleted with its Java left unused. Events
+// are dated over the past seven weeks. Its data folder is `.data/cores/1`: set `CORE_DATA_DIR`.
 
 import { core, type PowerAction, type ServerPower } from '@amberite/contracts/core'
 import {

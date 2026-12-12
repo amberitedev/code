@@ -1,12 +1,9 @@
 #!/usr/bin/env node
 
 // Custom UI may shrink but never grow. For each App `.vue` file, counts what the UI kit and the
-// theme tokens should cover instead, and fails when a file has more than it had at <base>.
-//
-//   node scripts/check-custom-ui.ts <base> [file.vue...]
-//
-// With no files, it checks every App view changed since <base>. CI runs it that way on pull requests.
-// oxlint only sees a component's script, so this reads the template and style blocks itself.
+// theme tokens should cover instead, and fails when it has more than at <base>. oxlint only sees a
+// component's script, so this reads the template and style blocks itself.
+// `node scripts/check-custom-ui.ts <base> [file.vue...]`; with no files, every view changed since <base>.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'

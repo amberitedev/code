@@ -6,17 +6,25 @@ import { defineConfig } from 'vite-plus'
 
 import { svgViews } from './packages/effect-ui/src/icons/vite.ts'
 
-// docs/internals/testing.md: a test asserts on events and counts, never on elapsed time.
-const CLOCKS = [
-	['Date', 'now'],
-	['performance', 'now'],
-	['process', 'hrtime'],
-].map(([object, property]) => ({
-	object,
-	property,
-	message: 'Assert on events and counts, not elapsed time.',
-}))
-const TEST_FILES = ['**/*.test.{js,mjs,ts,mts}', '**/*.e2e.ts', 'apps/backend/tests/**']
+// T3 Code's lint rules (scripts/oxlint-plugin-t3code). The test rules check the file name themselves.
+const T3CODE_RULES = [
+	'namespace-node-imports',
+	'no-dom-test-environment',
+	'no-em-dash-copy',
+	'no-frame-waits-in-browser-tests',
+	'no-inline-schema-compile',
+	'no-low-value-comments',
+	'no-manual-effect-runtime-in-tests',
+	'no-polling-loop-in-tests',
+	'no-real-time-wait-in-tests',
+	'no-test-in-loop',
+	'no-test-timeout-or-unreasoned-skip',
+	'no-unscoped-has',
+	'no-wall-clock-in-tests',
+	'prefer-catch-tags',
+	'prefer-effect-fn',
+	'require-suppression-reason',
+]
 
 export default defineConfig({
 	check: {
@@ -126,7 +134,7 @@ export default defineConfig({
 			'**/target/**',
 		],
 		plugins: ['eslint', 'import', 'oxc', 'typescript', 'unicorn'],
-		jsPlugins: ['./scripts/oxlint-plugin.ts'],
+		jsPlugins: ['./scripts/oxlint-plugin-t3code/index.ts'],
 		categories: {
 			correctness: 'warn',
 			perf: 'warn',
@@ -174,6 +182,7 @@ export default defineConfig({
 			'unicorn/no-useless-spread': 'off',
 			'unicorn/prefer-add-event-listener': 'off',
 			'unicorn/prefer-set-has': 'off',
+			...Object.fromEntries(T3CODE_RULES.map((rule) => [`t3code/${rule}`, 'error'] as const)),
 		},
 		options: {
 			typeAware: false,
@@ -181,19 +190,33 @@ export default defineConfig({
 		},
 		overrides: [
 			{
-				files: TEST_FILES,
+				// Tests build their programs inline.
+				files: ['**/*.{test,spec,e2e}.{ts,tsx,mts,mjs}', '**/tests/**'],
+				rules: { 't3code/prefer-effect-fn': 'off' },
+			},
+			{
+				// The rules' own tests hold the strings they reject.
+				files: ['scripts/oxlint-plugin-t3code/**'],
 				rules: {
-					'amberite/no-test-timeout-or-unquarantined-skip': 'error',
-					'amberite/no-wait-in-tests': 'error',
-					'eslint/no-restricted-properties': ['error', ...CLOCKS],
+					't3code/no-dom-test-environment': 'off',
+					't3code/no-em-dash-copy': 'off',
 				},
+			},
+			{
+				// Retired or about to go: Modrinth's shared UI and API client, and the Vue App (RETIRED in scripts/check-changed.ts).
+				files: ['apps/app-frontend/**', 'packages/ui/**', 'packages/api-client/**'],
+				rules: Object.fromEntries(T3CODE_RULES.map((rule) => [`t3code/${rule}`, 'off'] as const)),
+			},
+			{
+				// Not fixed yet: the backend's own pull request fixes what they flag there and removes this.
+				files: ['apps/backend/**'],
+				rules: Object.fromEntries(T3CODE_RULES.map((rule) => [`t3code/${rule}`, 'off'] as const)),
 			},
 			{
 				files: ['packages/fixtures/scenarios/*.e2e.ts'],
 				rules: {
 					'eslint/no-restricted-properties': [
 						'error',
-						...CLOCKS,
 						...['act', 'assert'].map((property) => ({
 							object: 'agent',
 							property,

@@ -9,8 +9,9 @@
 			// Run by path: from package.json, t3.json, CI and one another. CodeRabbit reads its
 			// config by name.
 			"entry": ["scripts/*.{ts,mjs}", ".coderabbit.config.ts"],
-			// The Rust build runs `rsfx::import!`'s half from here.
-			"ignoreDependencies": ["@rsfx/codegen"],
+			// The Rust build runs `rsfx::import!`'s half from here. `@effect/tsgo` bundles the language
+			// service that tsconfig.effect.json names.
+			"ignoreDependencies": ["@rsfx/codegen", "@effect/language-service"],
 		},
 		"apps/app": {
 			// The webview runs it, through `include_str!`.

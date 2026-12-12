@@ -1,6 +1,6 @@
 // noinspection JSUnusedGlobalSymbols
 
-// @ts-nocheck
+// @ts-nocheck -- upstream Modrinth code, written against looser types
 
 import dayjs from 'dayjs'
 

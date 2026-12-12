@@ -47,12 +47,10 @@ const focusInput = HtmlCommand.focus(Input, () => Message.Focused())
 const selectInput = HtmlCommand.select(Input, () => Message.Focused())
 
 /**
- * Text that turns into a field to rename it. `activationMode` picks what starts editing: the text
- * itself, an edit icon beside it, or only the owner, through `editing` (the old `startEditing()`).
- * Enter or leaving the field submits, Escape cancels.
- *
- * The owner keeps `value`, takes `Input`, and saves on `Change`. `validate` runs first; a refused
- * value emits `Invalid` and stays in the field.
+ * Text that turns into a field to rename it. `activationMode` picks what starts editing: the text,
+ * an edit icon beside it, or only the owner, through `editing`. Enter or leaving the field submits,
+ * Escape cancels. The owner keeps `value`, takes `Input`, and saves on `Change`; a value `validate`
+ * refuses emits `Invalid` and stays in the field.
  */
 export const InlineEditableText = Html.component({
 	name: 'InlineEditableText',

@@ -18,12 +18,14 @@
 	},
 	"scripts": {
 		"prepare": "rsfx-codegen rust",
-		"typecheck": "rsfx-codegen rust && tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+		"typecheck": "rsfx-codegen rust && effect-tsgo tsrs --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
 	},
 	"dependencies": {
 		"effect": "4.2.0"
 	},
 	"devDependencies": {
+		"@effect/platform-node": "4.2.0",
+		"@effect/vitest": "4.2.0",
 		"@rsfx/codegen": "workspace:*",
 		"@types/node": "^24",
 		"typescript": "^7.0.2"

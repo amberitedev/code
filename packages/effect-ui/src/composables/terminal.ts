@@ -75,18 +75,10 @@ export const TerminalEvent = UiSchema.TaggedEnum({
 export type TerminalEvent = typeof TerminalEvent.Type
 
 /**
- * `useTerminal`: opens an xterm.js terminal in the element, fitted to it and themed from the
- * App's CSS variables, read-only, following its output while scrolled to the bottom.
- *
- * `attach` runs once the terminal is open, for as long as the element lives: it writes the
- * output, such as a console's lines from a Stream. Changing `scrollToBottom` (a counter) scrolls
- * to the end, as the old `scrollToBottom()`. `options` and `attach` compare by identity, so pass
- * module-level values.
- *
- * ```ts
- * h.div.onMount(TerminalMount({ attach: writeConsole, scrollToBottom: model.bottomRequests })
- *   .pipe(Mount.map((event) => Msg.Terminal({ event }))))
- * ```
+ * `useTerminal`: opens a read-only xterm.js terminal in the element, fitted to it and themed from
+ * the App's CSS variables. `attach` runs once it is open, for as long as the element lives, and
+ * writes the output. Changing `scrollToBottom` (a counter) scrolls to the end. `options` and
+ * `attach` compare by identity, so pass module-level values.
  */
 export const TerminalMount = Mount.makeStream(
 	'Terminal',

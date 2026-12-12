@@ -1,13 +1,9 @@
 #!/usr/bin/env node
 
-// `vp run scenarios:prove <scenario> [options]`: runs one scenario on this checkout as it is and on
-// the commit it branched from, says whether it fails there and passes here, and can post that on a
-// pull request.
-// See docs/internals/testing.md#scenarios.
-//
-// Exits 0 when proven, 1 when not, 2 when the scenario could not run (the App did not run, or the
-// command was used wrongly), and 3 when the scenario cannot prove anything as written (it stopped
-// before its assertion, or its file holds several tests).
+// `vp run scenarios:prove <scenario> [options]`: runs one scenario on this checkout and on the
+// commit it branched from, says whether it fails there and passes here, and can post that on a
+// pull request. See docs/internals/testing.md#scenarios. Exits 0 when proven, 1 when not, 2 when
+// it could not run, and 3 when it cannot prove anything as written.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'

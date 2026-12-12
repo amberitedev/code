@@ -112,13 +112,9 @@ const EDGE_MS = 80
 const TRAIL_DELAY_MS = 175
 
 /**
- * Moves the highlight between tabs.
- *
- * THE PILL MUST SLIDE. Its leading edge moves to the new tab first and its trailing edge follows,
- * so the highlight stretches across and then closes up. Do not replace this with a FLIP animation,
- * a transform scale, a fade, or a jump: scaling squashes the rounded ends and reads as the
- * highlight flipping over. Keep it off layout properties (left, right, width); clip-path keeps the
- * slide without them.
+ * Moves the highlight between tabs. THE PILL MUST SLIDE: its leading edge moves to the new tab
+ * first and its trailing edge follows. Do not use a FLIP animation, a scale, a fade or a jump:
+ * scaling squashes the rounded ends. Keep off left, right and width; clip-path slides without them.
  */
 const SlideHighlight = Mount.make(
 	'NavTabsSlide',
@@ -387,9 +383,7 @@ export const NavTabs = Html.component({
 			link
 				.icon?.(h)
 				.class('tab-color', navigation && 'hidden sm:block', 'size-5', colorClass(index)),
-			h.span
-				.class('tab-color text-nowrap', colorClass(index))
-				.children(link.label),
+			h.span.class('tab-color text-nowrap', colorClass(index)).children(link.label),
 		]
 		const tabClasses = (index: number) => [
 			'navtab-link no-click-animation button-animation z-[1] flex flex-row items-center gap-2 px-4 py-2',
@@ -457,24 +451,22 @@ export const NavTabs = Html.component({
 					// The selected look lives in a copy of the labels inside the clipped highlight, so
 					// the real labels never change and the text flips exactly where it covers them.
 					!model.subpage &&
-						h.div
-							.class('absolute inset-0 flex p-1')
-							.children(
-								...filtered.map((link) =>
-									h.span
-										.key(link.href)
-										.class('flex flex-row items-center gap-2 px-4 py-2 text-button-textSelected')
-										.children(
-											link
-												.icon?.(h)
-												.class(
-													'size-5 text-(--color-selected-icon)',
-													navigation && 'hidden sm:block',
-												),
-											h.span.class('text-nowrap').children(link.label),
-										),
-								),
+						h.div.class('absolute inset-0 flex p-1').children(
+							...filtered.map((link) =>
+								h.span
+									.key(link.href)
+									.class('flex flex-row items-center gap-2 px-4 py-2 text-button-textSelected')
+									.children(
+										link
+											.icon?.(h)
+											.class(
+												'size-5 text-(--color-selected-icon)',
+												navigation && 'hidden sm:block',
+											),
+										h.span.class('text-nowrap').children(link.label),
+									),
 							),
+						),
 				)
 		const nav = h.nav
 			.class(

@@ -1,7 +1,8 @@
 import { Deferred, Effect, Fiber, Layer, Queue, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Query } from 'effect/ui'
-import { expect, it } from 'vite-plus/test'
+import { it } from '@effect/vitest'
+import { expect } from 'vite-plus/test'
 
 import { followEvents } from './follow.ts'
 
@@ -59,38 +60,36 @@ const setup = Effect.gen(function* () {
 	return { GetList, layer, send, server, fetching, answer, holds }
 })
 
-it('keeps an event sent during the fetch, then follows later events', () =>
-	Effect.runPromise(
-		Effect.gen(function* () {
-			const { GetList, layer, send, fetching, answer, holds } = yield* setup
-			yield* Effect.gen(function* () {
-				const first = yield* Effect.forkChild(GetList.get({}))
-				yield* Deferred.await(fetching)
-				yield* send('during')
-				yield* Deferred.succeed(answer, undefined)
-				expect(yield* Fiber.join(first)).toEqual(['fetched'])
-				yield* holds(['fetched', 'during'])
-
-				yield* send('after')
-				yield* holds(['fetched', 'during', 'after'])
-			}).pipe(Effect.provide(layer))
-		}),
-	))
-
-it('fetches again when a step asks for it', () =>
-	Effect.runPromise(
-		Effect.gen(function* () {
-			const { GetList, layer, send, server, answer, holds } = yield* setup
+it.effect('keeps an event sent during the fetch, then follows later events', () =>
+	Effect.gen(function* () {
+		const { GetList, layer, send, fetching, answer, holds } = yield* setup
+		yield* Effect.gen(function* () {
+			const first = yield* Effect.forkChild(GetList.get({}))
+			yield* Deferred.await(fetching)
+			yield* send('during')
 			yield* Deferred.succeed(answer, undefined)
-			yield* Effect.gen(function* () {
-				expect(yield* GetList.get({})).toEqual(['fetched'])
-				yield* send('added')
-				yield* holds(['fetched', 'added'])
+			expect(yield* Fiber.join(first)).toEqual(['fetched'])
+			yield* holds(['fetched', 'during'])
 
-				server.list = ['refetched']
-				yield* send('reset')
-				yield* holds(['refetched'])
-				expect(server.fetches).toBe(2)
-			}).pipe(Effect.provide(layer))
-		}),
-	))
+			yield* send('after')
+			yield* holds(['fetched', 'during', 'after'])
+		}).pipe(Effect.provide(layer))
+	}),
+)
+
+it.effect('fetches again when a step asks for it', () =>
+	Effect.gen(function* () {
+		const { GetList, layer, send, server, answer, holds } = yield* setup
+		yield* Deferred.succeed(answer, undefined)
+		yield* Effect.gen(function* () {
+			expect(yield* GetList.get({})).toEqual(['fetched'])
+			yield* send('added')
+			yield* holds(['fetched', 'added'])
+
+			server.list = ['refetched']
+			yield* send('reset')
+			yield* holds(['refetched'])
+			expect(server.fetches).toBe(2)
+		}).pipe(Effect.provide(layer))
+	}),
+)

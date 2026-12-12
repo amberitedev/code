@@ -6,14 +6,9 @@ module.exports = {
 	semi: false,
 	singleQuote: true,
 	plugins: [
-		// In typical JS/TS britleness fashion, the Tailwind CSS plugin
-		// has a transitive dependency on an import sort plugin that breaks
-		// TypeScript type annotations, for reasons unbeknownst to anyone.
-		// Our frontend project was the only one enabling such plugin, so
-		// to avoid this bug spreading to other parts of the monorepo, let's
-		// keep it contained to it. See:
+		// The Tailwind CSS plugin's transitive import sort plugin breaks TypeScript type annotations.
+		// Only the frontend project enables it, to keep the bug from spreading to the monorepo. See
 		// https://github.com/tailwindlabs/prettier-plugin-tailwindcss/issues/338
-		// https://github.com/prettier/prettier-vscode/issues/3578
 		'prettier-plugin-tailwindcss',
 		'prettier-plugin-toml',
 		'prettier-plugin-sql-cst',

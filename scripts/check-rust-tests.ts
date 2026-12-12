@@ -1,15 +1,9 @@
 #!/usr/bin/env node
 
-// What docs/internals/testing.md asks of Rust tests, which Clippy cannot hold test code alone to:
-// no sleeping to wait, no elapsed-time deltas, and a quarantine issue above every `#[ignore]`.
-//
-//   node scripts/check-rust-tests.ts              every tracked Rust file
-//   node scripts/check-rust-tests.ts <file.rs>... only these
-//
-// Test code is a `tests/` folder, a module declared `#[cfg(test)] mod name;`, and any item marked
-// `#[cfg(test)]`, `#[cfg(all(test, ...))]` or `#[test]`/`#[tokio::test]`. A test on tokio's paused
-// clock (`start_paused = true`) may sleep and time itself with tokio's timers, which that clock
-// drives, but not with `std`'s.
+// What docs/internals/testing.md asks of Rust tests, which Clippy cannot: no sleeping to wait, no
+// elapsed-time deltas, and a quarantine issue above every `#[ignore]`. Test code is a `tests/`
+// folder, a `#[cfg(test)]` module or item, or a `#[test]`; on tokio's paused clock a test may use
+// tokio's timers. `node scripts/check-rust-tests.ts [file.rs...]`, with no files every tracked one.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'

@@ -1,10 +1,10 @@
 import { Client as CrowdinClient, type Credentials } from '@crowdin/crowdin-api-client'
 import { parse, TYPE } from '@formatjs/icu-messageformat-parser'
-import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { readFile, readdir, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, relative, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as NodeChildProcess from 'node:child_process'
+import * as NodeFS from 'node:fs'
+import * as NodeFSP from 'node:fs/promises'
+import * as NodePath from 'node:path'
+import * as NodeURL from 'node:url'
 import { parse as parseYaml } from 'yaml'
 
 type MessageEntry = string | { message?: string; defaultMessage?: string }
@@ -23,7 +23,7 @@ type CrowdinListResponse<T> = {
 }
 type CrowdinSourceString = { id: number; identifier: string; fileId: number; branchId: number }
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const ROOT = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), '..')
 const DEFAULT_LOCALE = 'en-US'
 
 function stripLeadingSlash(path: string) {
@@ -190,15 +190,15 @@ export function sourceContractChanged(
 }
 
 async function readJson(file: string): Promise<MessageFile> {
-	return JSON.parse(await readFile(file, 'utf8')) as MessageFile
+	return JSON.parse(await NodeFSP.readFile(file, 'utf8')) as MessageFile
 }
 
 async function writeJson(file: string, value: MessageFile) {
-	await writeFile(file, `${JSON.stringify(value, null, 2)}\n`)
+	await NodeFSP.writeFile(file, `${JSON.stringify(value, null, 2)}\n`)
 }
 
 async function loadCrowdinEntries(scope?: string) {
-	const raw = await readFile(resolve(ROOT, 'crowdin.yml'), 'utf8')
+	const raw = await NodeFSP.readFile(NodePath.resolve(ROOT, 'crowdin.yml'), 'utf8')
 	const config = parseYaml(raw) as { files: CrowdinFileEntry[] }
 	return config.files.filter((entry) => {
 		if (!scope) return true
@@ -208,11 +208,13 @@ async function loadCrowdinEntries(scope?: string) {
 
 async function sourceFilesFor(entry: CrowdinFileEntry) {
 	const source = stripLeadingSlash(entry.source)
-	if (!source.endsWith('*.json')) return [resolve(ROOT, source)]
+	if (!source.endsWith('*.json')) return [NodePath.resolve(ROOT, source)]
 
-	const sourceDir = resolve(ROOT, source.slice(0, -'*.json'.length))
-	const files = await readdir(sourceDir)
-	return files.filter((file) => file.endsWith('.json')).map((file) => join(sourceDir, file))
+	const sourceDir = NodePath.resolve(ROOT, source.slice(0, -'*.json'.length))
+	const files = await NodeFSP.readdir(sourceDir)
+	return files
+		.filter((file) => file.endsWith('.json'))
+		.map((file) => NodePath.join(sourceDir, file))
 }
 
 async function translationFilesFor(entry: CrowdinFileEntry, sourceFile: string) {
@@ -224,14 +226,14 @@ async function translationFilesFor(entry: CrowdinFileEntry, sourceFile: string) 
 	const afterLocale = template
 		.slice(localeIndex + '%locale%'.length)
 		.replace(/^[/\\]+/, '')
-		.replaceAll('%original_file_name%', basename(sourceFile))
+		.replaceAll('%original_file_name%', NodePath.basename(sourceFile))
 
-	const localeRoot = resolve(ROOT, beforeLocale)
-	const dirs = await readdir(localeRoot, { withFileTypes: true })
+	const localeRoot = NodePath.resolve(ROOT, beforeLocale)
+	const dirs = await NodeFSP.readdir(localeRoot, { withFileTypes: true })
 
 	return dirs
 		.filter((dir) => dir.isDirectory() && dir.name !== DEFAULT_LOCALE)
-		.map((dir) => join(localeRoot, dir.name, afterLocale))
+		.map((dir) => NodePath.join(localeRoot, dir.name, afterLocale))
 }
 
 function sourceContracts(sourceFile: string, sourceMessages: MessageFile) {
@@ -254,7 +256,7 @@ export async function pruneLocalTranslations(options: { check: boolean; scope?: 
 			const contracts = sourceContracts(sourceFile, source)
 
 			for (const translationFile of await translationFilesFor(entry, sourceFile)) {
-				if (!existsSync(translationFile)) continue
+				if (!NodeFS.existsSync(translationFile)) continue
 
 				const translations = await readJson(translationFile)
 				let changed = false
@@ -304,7 +306,7 @@ export async function pruneLocalTranslations(options: { check: boolean; scope?: 
 	}
 
 	for (const issue of issues) {
-		console.log(`${relative(ROOT, issue.file)}: ${issue.key} - ${issue.reason}`)
+		console.log(`${NodePath.relative(ROOT, issue.file)}: ${issue.key} - ${issue.reason}`)
 	}
 
 	if (options.check && issues.length > 0) {
@@ -313,9 +315,9 @@ export async function pruneLocalTranslations(options: { check: boolean; scope?: 
 }
 
 function gitFile(ref: string, file: string) {
-	const rel = relative(ROOT, file).replaceAll('\\', '/')
+	const rel = NodePath.relative(ROOT, file).replaceAll('\\', '/')
 	try {
-		return execFileSync('git', ['show', `${ref}:${rel}`], {
+		return NodeChildProcess.execFileSync('git', ['show', `${ref}:${rel}`], {
 			cwd: ROOT,
 			encoding: 'utf8',
 			stdio: ['ignore', 'pipe', 'ignore'],
@@ -327,7 +329,9 @@ function gitFile(ref: string, file: string) {
 
 function crowdinDestPath(entry: CrowdinFileEntry, sourceFile: string) {
 	const dest = entry.dest ?? entry.source
-	return normalizeCrowdinPath(dest.replaceAll('%original_file_name%', basename(sourceFile)))
+	return normalizeCrowdinPath(
+		dest.replaceAll('%original_file_name%', NodePath.basename(sourceFile)),
+	)
 }
 
 async function changedSourceIds(baseRef: string, scope?: string) {
@@ -507,7 +511,7 @@ async function main() {
 	throw new Error('Usage: pnpm scripts i18n-icu-contract prune-local|clear-crowdin-changed')
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (import.meta.url === NodeURL.pathToFileURL(process.argv[1] ?? '').href) {
 	main().catch((error) => {
 		console.error(error)
 		process.exit(1)

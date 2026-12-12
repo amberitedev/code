@@ -16,10 +16,6 @@ const Options = {
 /**
  * `useDynamicFontSize`: on the container, reports the largest font size (as `1.25rem`) at which
  * `text` fits its width, again when the container resizes or the args change.
- *
- * ```ts
- * h.div.onMount(DynamicFontSize({ text: name }).pipe(Mount.map((fontSize) => Msg.Fitted({ fontSize }))))
- * ```
  */
 export const DynamicFontSize = Mount.makeStream(
 	'DynamicFontSize',

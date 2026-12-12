@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { readFile } from 'node:fs/promises'
+import * as NodeFSP from 'node:fs/promises'
 
 import { type Config, optimize } from 'svgo'
 import type { XastChild, XastElement, XastRoot } from 'svgo/lib/types'
@@ -55,7 +55,7 @@ export const svgViews = (): Plugin => ({
 		const [path = '', query] = id.split('?', 2)
 		if (query !== 'view' || !path.endsWith('.svg')) return
 		let root: XastRoot | undefined
-		optimize(await readFile(path, 'utf8'), {
+		optimize(await NodeFSP.readFile(path, 'utf8'), {
 			...SVGO,
 			path,
 			plugins: [

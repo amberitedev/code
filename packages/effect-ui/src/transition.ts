@@ -1,37 +1,8 @@
 /**
  * Vue 3's `<Transition>` and `<TransitionGroup>` for Effect UI, with Vue's class order and frame
- * timing, so the parity harness sees the same transitions start in the same frames.
- *
- * Vue's sequence (runtime-dom `Transition.ts`, `TransitionGroup.ts`, runtime-core `BaseTransition.ts`),
- * which the DOM half of this file copies:
- *
- * - Enter: `-enter-from` and `-enter-active` go on in the patch that inserts the element, before
- *   any style is computed. Post-flush, in the same task, `nextFrame` (two `requestAnimationFrame`s)
- *   swaps `-enter-from` for `-enter-to` and starts `whenTransitionEnds`.
- * - `whenTransitionEnds` reads the computed `transition-*`/`animation-*` delays and durations, takes
- *   the longer kind, and resolves on that many `transitionend`/`animationend` events targeting the
- *   element, or after a `setTimeout` of the longest delay + duration + 1ms. No duration resolves
- *   at once. An explicit `duration` replaces all of it with one `setTimeout`. A newer call on the
- *   same element makes an older one stale. Resolving removes `-enter-to` and `-enter-active`.
- * - Leave: the patch that drops the element cancels a pending enter (removes `-enter-to` and
- *   `-enter-active`, but not `-enter-from`: a pending `nextFrame` still swaps it later), adds
- *   `-leave-from`, forces a reflow, adds `-leave-active` (reflow last if the enter was cancelled),
- *   then `nextFrame` swaps to `-leave-to` and waits as above. The element stays in the DOM until
- *   then: the vdom forgets it, the node is removed when the leave resolves, then `after-leave`.
- * - The same key entering while it leaves removes the leaving element at once (`after-leave` runs).
- * - Only after the `<Transition>` mounted: children present at its mount don't enter unless
- *   `appear` (same classes by default). A `<Transition>` that unmounts removes children at once.
- * - `mode="out-in"`: swapping one element for another renders nothing until the old one's leave
- *   ends, then mounts the new one, which enters.
- * - `<TransitionGroup>`: each render records the children's `offsetLeft`/`offsetTop`; after the
- *   patch, if the move class transitions `transform`, it ends pending moves and enters
- *   (`after-enter` runs early), translates each moved child back with `transition-duration: 0s`,
- *   forces a reflow, then adds the move class and clears the transform. `transitionend` on
- *   `transform` removes the move class.
- *
- * Effect UI drops a node from the DOM when the view drops it, so the leaving half works like Vue's
- * renderer does: the element's parent keeps a node the view dropped while it leaves, and removes
- * it after. Each `Transition` instance is an owner that knows when it mounted and unmounted.
+ * timing, so the parity harness sees the same transitions start in the same frames. The DOM half
+ * copies runtime-dom's `Transition.ts` and `TransitionGroup.ts` and runtime-core's
+ * `BaseTransition.ts`; read them for the sequence.
  */
 import { Effect, Queue, Schema, Stream } from 'effect'
 import { Command, Component, Mount, UiSchema, View } from 'effect/ui'
@@ -106,7 +77,6 @@ export const TransitionEvents = UiSchema.TaggedEnum({
 
 type Message = typeof TransitionMessage.Type
 
-// ---------------------------------------------------------------------------------------------
 // Vue's DOM half. Names follow runtime-dom so the two read side by side.
 
 interface Position {
@@ -618,7 +588,6 @@ const follow = (el: Element, options: Options): void => {
 	}
 }
 
-// ---------------------------------------------------------------------------------------------
 // TransitionGroup moves.
 
 const moveClassOf = (options: Options): string => options.moveClass ?? `${options.name ?? 'v'}-move`
@@ -694,7 +663,6 @@ const move = (owner: Owner): void => {
 	}
 }
 
-// ---------------------------------------------------------------------------------------------
 // Effect UI half.
 
 // On each transitioning element. `beforeCommit` runs it in the flush that inserted the element,
@@ -801,14 +769,6 @@ const define = <
 
 /**
  * Vue's `<Transition>`: pass the one element that comes and goes, or nothing, to `transition.el`.
- *
- * ```ts
- * Transition(h, {
- *   props: { name: "fade" },
- *   view: (transition) => transition.el(model.open && h.div.class("panel").children(...)),
- * })
- * ```
- *
  * Key elements the view swaps (`v-if`/`v-else`, `:key`), as Vue keys them: `h.div.key("a")`.
  */
 export const Transition = define('Transition', TransitionProps, false)
@@ -816,12 +776,5 @@ export const Transition = define('Transition', TransitionProps, false)
 /**
  * Vue's `<TransitionGroup>`: decorate each keyed child with `group.el`. The view draws the
  * children's parent, Vue's `tag`, as a headless view gives one node.
- *
- * ```ts
- * TransitionGroup(h, {
- *   props: { name: "list" },
- *   view: (group) => h.ul(items.map((item) => group.el(h.li.key(item.id)).children(item.name))),
- * })
- * ```
  */
 export const TransitionGroup = define('TransitionGroup', TransitionGroupProps, true)
