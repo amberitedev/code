@@ -18,7 +18,9 @@ use crate::access::{Access, BoxFuture, Caller};
 use crate::event::{Event, WarningPayload};
 use crate::state::tests::{add_instance, engine};
 
-rsfx::import!({ Forbidden, UploadScope } from "@amberite/contracts/engine");
+rsfx::import!({
+    Forbidden, SharedInstanceUsers, UploadScope
+} from "@amberite/contracts/engine");
 
 /// Lets in its one user, on the instance `allowed` only.
 struct OneInstance {
@@ -216,4 +218,25 @@ async fn a_lagging_change_stream_ends_with_lagged() {
         "{ended:?}"
     );
     assert!(warnings.next().await.is_none());
+}
+
+#[test]
+fn a_pending_member_crosses_as_the_contract_names_it() {
+    use crate::instance::{
+        SharedInstanceJoinType, SharedInstanceUser,
+        SharedInstanceUsers as Users,
+    };
+
+    let users = Users {
+        user_ids: vec!["bob".into()],
+        users: vec![SharedInstanceUser {
+            id: "bob".into(),
+            joined_at: None,
+            join_type: SharedInstanceJoinType::Invite,
+            last_played: None,
+        }],
+        tokens: 0,
+    };
+    let wire: SharedInstanceUsers = super::shared::to_wire(&users).unwrap();
+    assert_eq!(wire.users[0].joined_at, None);
 }

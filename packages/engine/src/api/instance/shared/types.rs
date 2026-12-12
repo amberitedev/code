@@ -38,6 +38,7 @@ impl SharedInstanceUsers {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SharedInstanceUser {
     pub id: String,
