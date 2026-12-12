@@ -6,9 +6,7 @@
 //! anything but a config file. Both sides list blocked files, so the UI can say why they cannot
 //! be picked, and both refuse them in a push.
 //!
-//! The server's rules are mirrored in `packages/ui/src/composables/server-sharing/config-files.ts`,
-//! which reads the folder and extensions from [`contracts::rules`] through the generated
-//! TypeScript.
+//! The server's rules are [`shared::share_paths`], which TypeScript runs too.
 
 mod listing;
 
@@ -17,10 +15,11 @@ pub use listing::{
     list_shareable,
 };
 
-use std::path::{Component, Path};
-
-use contracts::rules::{SERVER_SHARE_FOLDER, SHAREABLE_CONFIG_EXTENSIONS};
+use contracts::rules::SERVER_SHARE_FOLDER;
 use modrinth_content_management::ContentType;
+use shared::share_paths::{
+    extension, is_safe_relative, server_share_carries, server_share_reaches,
+};
 
 /// The manifest type of a single file the owner picked, named by its path.
 pub const CONFIG_FILE_TYPE: &str = "config";
@@ -57,20 +56,15 @@ pub enum ShareScope {
 impl ShareScope {
     /// Whether the scope reaches the file at `path`, so the owner is shown it.
     pub fn reaches(self, path: &str) -> bool {
-        if !is_safe_relative(path) {
-            return false;
-        }
         match self {
             Self::Instance { exportable } => {
-                exportable(path)
+                is_safe_relative(path)
+                    && exportable(path)
                     && path
                         .split_once('/')
                         .is_none_or(|(root, _)| !is_content_folder(root))
             }
-            Self::Server => path.split_once('/').is_some_and(|(root, rest)| {
-                root == SERVER_SHARE_FOLDER
-                    && !rest.split('/').any(|name| name.starts_with('.'))
-            }),
+            Self::Server => server_share_reaches(path),
         }
     }
 
@@ -92,13 +86,12 @@ impl ShareScope {
     /// Whether a share may carry the file at `path`, judged by its path alone. Files the scope
     /// reaches but does not carry are listed as blocked.
     pub fn carries(self, path: &str) -> bool {
-        self.reaches(path)
-            && match self {
-                Self::Instance { .. } => !is_executable_name(path),
-                Self::Server => extension(path).is_some_and(|extension| {
-                    SHAREABLE_CONFIG_EXTENSIONS.contains(&extension.as_str())
-                }),
+        match self {
+            Self::Instance { .. } => {
+                self.reaches(path) && !is_executable_name(path)
             }
+            Self::Server => server_share_carries(path),
+        }
     }
 
     /// Whether the file at `path`, whose leading bytes (up to [`SCAN_HEAD_SIZE`]) are `head`,
@@ -127,29 +120,6 @@ pub fn is_executable_name(path: &str) -> bool {
     extension(path).is_some_and(|extension| {
         EXECUTABLE_EXTENSIONS.contains(&extension.as_str())
     })
-}
-
-/// A relative path with `/` separators that stays inside the folder: no empty, `.` or `..`
-/// parts, no drive or `\`, and no part ending in a dot or space, which Windows drops. As the
-/// content store's `validate_relative`.
-pub fn is_safe_relative(path: &str) -> bool {
-    !path.is_empty()
-        && !path.contains(['\\', ':'])
-        && path.split('/').all(|part| {
-            !part.is_empty()
-                && part != "."
-                && part != ".."
-                && !part.ends_with(['.', ' '])
-        })
-        && Path::new(path)
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
-}
-
-fn extension(path: &str) -> Option<String> {
-    let name = path.rsplit('/').next()?;
-    let (_, extension) = name.rsplit_once('.')?;
-    Some(extension.to_ascii_lowercase())
 }
 
 /// The content type with a folder that `name` names, by its manifest type (`shader`) or its

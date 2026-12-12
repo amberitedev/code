@@ -3,6 +3,7 @@
 		"target": "ES2023",
 		"module": "Preserve",
 		"moduleResolution": "Bundler",
+		"resolveJsonModule": true,
 		"lib": ["ES2024", "DOM", "DOM.Iterable"],
 		"types": [],
 		"strict": true,

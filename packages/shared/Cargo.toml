@@ -1,0 +1,15 @@
+[package]
+name = "shared"
+edition.workspace = true
+
+# The Rust half of the rules both languages run. Each rule's cases are in `cases/`, which this
+# crate's tests and the TypeScript tests in `src/` both read.
+[dependencies]
+contracts = { workspace = true }
+
+[dev-dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

@@ -72,6 +72,7 @@ jobs:
               - packages/minecraft-meta-manifest/**
               - packages/modrinth-content-management/**
               - packages/path-util/**
+              - packages/shared/**
               - packages/sharing-client/**
               - packages/sharing-storage/**
               - packages/toasty/**

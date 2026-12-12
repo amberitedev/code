@@ -42,6 +42,7 @@ export default defineConfig({
 						'packages/client-runtime/src/**/*.test.ts',
 						'packages/effect-ui/src/**/*.test.ts',
 						'packages/fixtures/src/**/*.test.ts',
+						'packages/shared/src/**/*.test.ts',
 						'packages/ui/src/**/*.test.ts',
 					],
 					exclude: [
