@@ -18,5 +18,5 @@ await build({
 	format: 'esm',
 	platform: 'node',
 })
-/** `Effect`, `Exit`, `Cause`, `withClient` and `caller` from `rpc.ts`. */
+/** `Effect`, `Exit`, `Cause`, `withClient`, `caller` and `PUSH_BATCH_FILES` from `rpc.ts`. */
 export const client = await import(pathToFileURL(clientFile).href)

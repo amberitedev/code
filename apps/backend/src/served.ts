@@ -10,6 +10,7 @@ import {
 	VersionContent,
 	VersionManifest,
 } from '@amberite/contracts/backend'
+import { PUSH_BATCH_FILES } from '@amberite/contracts/schema/protocol'
 import { Effect, Schema, SchemaIssue } from 'effect'
 import { RpcGroup, RpcMiddleware } from 'effect/rpc'
 
@@ -99,24 +100,22 @@ const heldVersion = (value: unknown): HeldVersion | undefined => {
 	if (isText(root, SHA256) && isCount(bytes)) return { root, bytes }
 }
 
-const manifestWith = <F extends Schema.Top, R extends Schema.Top>(
-	externalFiles: F,
-	removedFiles: R,
-) =>
-	Schema.Struct({
-		...VersionManifest.fields,
-		content: Schema.Struct({ ...VersionContent.fields, removedFiles }),
-		externalFiles,
-	})
-
-const PushedManifest = manifestWith(
-	checked<typeof ExternalFile>(pushedFile, 'files with names, types, sizes and hashes'),
-	checked<typeof RemovedFile>(removedFile, 'removed versions and paths', MAX_VERSION_FILES),
+const PushedFiles = checked<typeof ExternalFile>(
+	pushedFile,
+	'files with names, types, sizes and hashes',
+	PUSH_BATCH_FILES,
 )
 
 const StoredVersion = Schema.Struct({
 	...InstanceVersion.fields,
-	manifest: manifestWith(stored<typeof ExternalFile>(), stored<typeof RemovedFile>()),
+	manifest: Schema.Struct({
+		...VersionManifest.fields,
+		content: Schema.Struct({
+			...VersionContent.fields,
+			removedFiles: stored<typeof RemovedFile>(),
+		}),
+		externalFiles: stored<typeof ExternalFile>(),
+	}),
 })
 
 const StoredInvite = Schema.Struct({
@@ -132,7 +131,20 @@ const contract = <const Tag extends Rpcs['_tag']>(tag: Tag) =>
 	BackendRpcs.requests.get(tag) as Extract<Rpcs, { readonly _tag: Tag }>
 
 const push = contract('CreateVersion')
-const Push = Schema.Struct({ ...push.payloadSchema.fields, manifest: PushedManifest })
+const Push = Schema.Struct({
+	...push.payloadSchema.fields,
+	content: Schema.Struct({
+		...VersionContent.fields,
+		removedFiles: checked<typeof RemovedFile>(
+			removedFile,
+			'removed versions and paths',
+			MAX_VERSION_FILES,
+		),
+	}),
+	files: PushedFiles,
+})
+const addFiles = contract('AddVersionFiles')
+const AddFiles = Schema.Struct({ ...addFiles.payloadSchema.fields, files: PushedFiles })
 const Storage = Schema.Struct({
 	...StorageReport.fields,
 	versions: checked<typeof HeldVersion>(heldVersion, 'versions with a hash and a size', 10_000),
@@ -147,10 +159,11 @@ type Same<A extends Schema.Top, B extends Schema.Top> = [
 	: false
 const sameWire: [
 	Same<typeof Push, typeof push.payloadSchema>,
+	Same<typeof AddFiles, typeof addFiles.payloadSchema>,
 	Same<typeof Storage, typeof StorageReport>,
 	Same<typeof StoredVersion, typeof InstanceVersion>,
 	Same<typeof StoredInvite, typeof Invite>,
-] = [true, true, true, true]
+] = [true, true, true, true, true]
 void sameWire
 
 /** Answers a defect as one with a generic message and reports it, so no internals leak. */
@@ -158,7 +171,9 @@ export class Reported extends RpcMiddleware.Service<Reported>()('Reported') {}
 
 /** Every call the backend answers, as the contract declares it. */
 export const Served = BackendRpcs.omit(
+	'AddVersionFiles',
 	'CreateVersion',
+	'AddServerShareVersionFiles',
 	'CreateServerShareVersion',
 	'ReportStorage',
 	'GetLatestVersion',
@@ -168,7 +183,9 @@ export const Served = BackendRpcs.omit(
 	'GetInvite',
 )
 	.add(
+		addFiles.setPayload(AddFiles),
 		push.setPayload(Push),
+		contract('AddServerShareVersionFiles').setPayload(AddFiles),
 		contract('CreateServerShareVersion').setPayload(Push),
 		contract('ReportStorage').setPayload(Storage),
 		contract('GetLatestVersion').setSuccess(StoredVersion),

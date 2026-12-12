@@ -1,13 +1,18 @@
 //! How the backend's errors reach callers: a revoked member is not a new share, and deleting a
 //! share that is already gone succeeds. A Core's key calls its own RPCs. Each test serves the
 //! RPCs it calls from a local fake backend.
+use std::path::Path;
+
+use contracts::limits::PUSH_BATCH_FILES;
 use rsfx::import;
 use rsfx::rpc::{RpcServer, rpc_group};
 use serde_json::json;
 use sharing_client::backend::fake::FakeBackend;
 use sharing_client::backend::{Backend, BackendCallError};
 use sharing_client::pool::StoreClient;
-use sharing_client::push::{self, KeptConfigs, LocateConfig, PushError};
+use sharing_client::push::{
+    self, KeptConfigs, LocateConfig, PushError, PushFile,
+};
 use sharing_client::rules::ShareScope;
 use sharing_client::shares::{
     Caller, Icon, ShareBackend, Unavailable, delete_share, set_icon,
@@ -21,8 +26,10 @@ import!({
 
 use backend_rpcs::*;
 
-rpc_group!(struct AccountPush { GetLatestVersion, GetVersion, CreateVersion });
-rpc_group!(struct CorePush { GetLatestShareVersion, GetShareVersion, CreateServerShareVersion });
+rpc_group!(struct AccountPush { GetLatestVersion, GetVersion, AddVersionFiles, CreateVersion });
+rpc_group!(struct CorePush {
+    GetLatestShareVersion, GetShareVersion, AddServerShareVersionFiles, CreateServerShareVersion
+});
 rpc_group!(struct Users { GetUsers });
 rpc_group!(struct AccountShares { DeleteSharedInstance, SetIcon, SetGeneratedIcon, RemoveIcon });
 rpc_group!(struct CoreShares {
@@ -36,12 +43,14 @@ async fn serve(caller: Caller, fake: &FakeBackend) -> ShareBackend {
             .server::<AccountPush>()
             .handle(fake.handler::<GetLatestVersion>())
             .handle(fake.handler::<GetVersion>())
+            .handle(fake.handler::<AddVersionFiles>())
             .handle(fake.handler::<CreateVersion>())
             .build(),
         Caller::Core => fake
             .server::<CorePush>()
             .handle(fake.handler::<GetLatestShareVersion>())
             .handle(fake.handler::<GetShareVersion>())
+            .handle(fake.handler::<AddServerShareVersionFiles>())
             .handle(fake.handler::<CreateServerShareVersion>())
             .build(),
     };
@@ -59,6 +68,7 @@ async fn share_backend(caller: Caller, server: RpcServer) -> ShareBackend {
 async fn push_against(
     caller: Caller,
     fake: &FakeBackend,
+    files: Vec<PushFile>,
 ) -> Result<i32, PushError> {
     let backend = serve(caller, fake).await;
     let locate: &LocateConfig = &|_| Box::pin(async { Ok(None) });
@@ -82,7 +92,7 @@ async fn push_against(
         "share",
         &content,
         None,
-        Vec::new(),
+        files,
         kept,
         scratch.path(),
         &mut |_| {},
@@ -104,7 +114,7 @@ async fn a_revoked_member_fails_the_push() {
     });
     let fake = FakeBackend::default();
     fake.fail::<GetLatestVersion>(not_member.clone());
-    let result = push_against(Caller::Account, &fake).await;
+    let result = push_against(Caller::Account, &fake, Vec::new()).await;
     assert!(
         matches!(
             result,
@@ -117,7 +127,7 @@ async fn a_revoked_member_fails_the_push() {
     // A Core learns its owner lost access the same way, so it stops following the share.
     let fake = FakeBackend::default();
     fake.fail::<GetLatestShareVersion>(not_member);
-    let result = push_against(Caller::Core, &fake).await;
+    let result = push_against(Caller::Core, &fake, Vec::new()).await;
     assert!(
         matches!(
             result,
@@ -134,7 +144,12 @@ async fn share_without_versions_gets_its_first() {
     let fake = FakeBackend::default();
     fake.fail::<GetLatestVersion>(not_found())
         .succeed::<CreateVersion>(created.clone());
-    assert_eq!(push_against(Caller::Account, &fake).await.unwrap(), 1);
+    assert_eq!(
+        push_against(Caller::Account, &fake, Vec::new())
+            .await
+            .unwrap(),
+        1
+    );
     assert_eq!(fake.tags(), ["GetLatestVersion", "CreateVersion"]);
     assert_eq!(
         fake.calls()[0].authorization.as_deref(),
@@ -144,11 +159,70 @@ async fn share_without_versions_gets_its_first() {
     let fake = FakeBackend::default();
     fake.fail::<GetLatestShareVersion>(not_found())
         .succeed::<CreateServerShareVersion>(created);
-    assert_eq!(push_against(Caller::Core, &fake).await.unwrap(), 1);
+    assert_eq!(
+        push_against(Caller::Core, &fake, Vec::new()).await.unwrap(),
+        1
+    );
     assert_eq!(
         fake.tags(),
         ["GetLatestShareVersion", "CreateServerShareVersion"]
     );
+}
+
+/// `count` mods in `folder`, each with bytes of its own.
+fn mods(folder: &Path, count: usize) -> Vec<PushFile> {
+    (0..count)
+        .map(|i| {
+            let path = folder.join(format!("{i}.jar"));
+            std::fs::write(&path, i.to_string()).unwrap();
+            PushFile {
+                file_name: format!("{i}.jar"),
+                file_type: "mod".into(),
+                path,
+            }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_push_too_large_for_one_request_sends_whole_batches_first() {
+    let folder = tempfile::tempdir().unwrap();
+    let created = json!({ "version": 1, "ready": true });
+    for caller in [Caller::Account, Caller::Core] {
+        let fake = FakeBackend::default();
+        fake.fail::<GetLatestVersion>(not_found())
+            .fail::<GetLatestShareVersion>(not_found())
+            .succeed::<CreateVersion>(created.clone())
+            .succeed::<CreateServerShareVersion>(created.clone());
+        let files = mods(folder.path(), PUSH_BATCH_FILES * 2 + 1);
+        push_against(caller, &fake, files).await.unwrap();
+
+        let calls = fake.calls();
+        let [_, first, second, last] = calls.as_slice() else {
+            panic!("{:?}", fake.tags());
+        };
+        let count = |call: &sharing_client::backend::fake::Call| {
+            call.payload["files"].as_array().unwrap().len()
+        };
+        assert_eq!(
+            (first.payload["batch"].as_u64(), count(first)),
+            (Some(0), PUSH_BATCH_FILES)
+        );
+        assert_eq!(
+            (second.payload["batch"].as_u64(), count(second)),
+            (Some(1), PUSH_BATCH_FILES)
+        );
+        assert_eq!(
+            (last.payload["batches"].as_u64(), count(last)),
+            (Some(2), 1)
+        );
+        assert!(
+            [first, second]
+                .iter()
+                .all(|batch| batch.payload["versionHash"]
+                    == last.payload["versionHash"])
+        );
+    }
 }
 
 #[tokio::test]
@@ -158,7 +232,7 @@ async fn the_pool_refuses_a_version_by_its_error() {
         .fail::<CreateVersion>(BackendError::NoStorage(NoStorage {
             message: "x".into(),
         }));
-    let result = push_against(Caller::Account, &fake).await;
+    let result = push_against(Caller::Account, &fake, Vec::new()).await;
     assert!(matches!(result, Err(PushError::NoStorage)), "{result:?}");
 }
 

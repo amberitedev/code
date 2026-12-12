@@ -1,10 +1,8 @@
 import { Statement } from 'effect/sql'
 import type {
-	ExternalFile,
 	StoreHost,
 	StoredShare,
 	VersionDownload,
-	VersionManifest,
 	VersionUpload,
 } from '@amberite/contracts/backend'
 import { Effect } from 'effect'
@@ -29,6 +27,37 @@ export const EMPTY_ROOT = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca4959
 export const manifestKey = (instanceId: string, version: number) =>
 	`manifests/${instanceId}/${version}`
 
+/**
+ * A version's objects beside its manifest, an `object size` line each, so a push counts what it
+ * adds without reading a manifest of thousands of files.
+ */
+const objectsKey = (instanceId: string, version: number) =>
+	`${manifestKey(instanceId, version)}.objects`
+
+/** Everything R2 keeps of a version. */
+export const versionKeys = (instanceId: string, version: number) => [
+	manifestKey(instanceId, version),
+	objectsKey(instanceId, version),
+]
+
+/** Stores a version: its manifest, as JSON text, and its objects by size. */
+export const putVersion = (
+	instanceId: string,
+	version: number,
+	manifest: string,
+	objects: Map<string, number>,
+) =>
+	Effect.gen(function* () {
+		const env = yield* Bindings
+		const list = Array.from(objects, ([object, size]) => `${object} ${size}`).join('\n')
+		yield* Effect.promise(() =>
+			Promise.all([
+				env.FILES.put(manifestKey(instanceId, version), manifest),
+				env.FILES.put(objectsKey(instanceId, version), list),
+			]),
+		)
+	})
+
 const hex = (bytes: ArrayBuffer) =>
 	Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
 
@@ -44,12 +73,10 @@ export const versionHash = (objects: Iterable<string>) => {
 	return Effect.promise(() => crypto.subtle.digest('SHA-256', bytes)).pipe(Effect.map(hex))
 }
 
-/** The distinct object bytes of a version. */
-export function versionBytes(files: readonly ExternalFile[]): number {
-	const seen = new Map<string, number>()
-	for (const file of files) seen.set(file.object, file.objectSize)
+/** The bytes of a version's distinct objects. */
+export function versionBytes(objects: Map<string, number>): number {
 	let total = 0
-	for (const size of seen.values()) total += size
+	for (const size of objects.values()) total += size
 	return total
 }
 
@@ -195,15 +222,17 @@ export const versionUpload = (homeId: string, root: string, bytes: number) =>
 		return { core, ticket, expires } satisfies VersionUpload
 	})
 
-/** The object names of a stored version, read from its manifest. */
+/** The objects of a stored version, by size. */
 export const versionObjects = (instanceId: string, version: number) =>
 	Effect.gen(function* () {
 		const env = yield* Bindings
-		const files = yield* Effect.promise(async () => {
-			const stored = await env.FILES.get(manifestKey(instanceId, version))
-			return stored ? (await stored.json<VersionManifest>()).externalFiles : []
-		})
-		return new Map(files.map((file) => [file.object, file.objectSize]))
+		const list = yield* Effect.promise(async () =>
+			(await env.FILES.get(objectsKey(instanceId, version)))?.text(),
+		)
+		const objects = new Map<string, number>()
+		if (list)
+			for (const line of list.split('\n')) objects.set(line.slice(0, 64), Number(line.slice(65)))
+		return objects
 	})
 
 /** The bytes of `objects` that `before` did not have. */

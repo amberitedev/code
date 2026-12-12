@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use contracts::Hash;
-use contracts::limits::MAX_SHARE_BYTES;
+use contracts::limits::{MAX_SHARE_BYTES, PUSH_BATCH_FILES};
 use futures::future::BoxFuture;
 use futures::{StreamExt, TryStreamExt};
 use rsfx::import;
@@ -40,12 +40,13 @@ use crate::shares::{Caller, ShareBackend, Unavailable};
 use crate::versions::configs;
 
 import!({
-    BackendError, BackendRpcs, ExternalFile, InstanceVersion, VersionContent, VersionManifest
+    BackendError, BackendRpcs, CreatedVersion, ExternalFile, InstanceVersion, VersionContent
 } from "@amberite/contracts/backend");
 
 use backend_rpcs::{
-    CreateServerShareVersion, CreateVersion, GetLatestShareVersion,
-    GetLatestVersion, GetShareVersion, GetVersion,
+    AddServerShareVersionFiles, AddVersionFiles, CreateServerShareVersion,
+    CreateVersion, GetLatestShareVersion, GetLatestVersion, GetShareVersion,
+    GetVersion,
 };
 
 /// Files hashed or encrypted at once.
@@ -274,31 +275,15 @@ async fn push_hashed(
         .collect::<Vec<_>>();
     let root = Hash(crypto::root(objects.iter().map(|o| o.object)));
 
-    let (id, server_core) =
-        (share_id.to_owned(), server_core.map(str::to_owned));
-    let manifest = VersionManifest {
-        content: content.clone(),
-        version_hash: root.to_string(),
-        external_files: external_files.clone(),
-    };
-    let created = match backend.caller {
-        Caller::Account => {
-            let push = CreateVersion {
-                id,
-                manifest,
-                server_core,
-            };
-            backend.backend.call(push).await
-        }
-        Caller::Core => {
-            let push = CreateServerShareVersion {
-                id,
-                manifest,
-                server_core,
-            };
-            backend.backend.call(push).await
-        }
-    }
+    let created = create_version(
+        backend,
+        share_id,
+        content,
+        server_core,
+        &root.to_string(),
+        &external_files,
+    )
+    .await
     .map_err(refusal)?;
     on_event(PushEvent::Created(created.version));
     if created.ready {
@@ -342,6 +327,76 @@ async fn push_hashed(
         }
     }
     Err(PushError::Unconfirmed)
+}
+
+/// Creates the version on the backend, in as few requests as its files fit in: the files past
+/// the last request's go first, [`PUSH_BATCH_FILES`] at a time.
+async fn create_version(
+    backend: &ShareBackend,
+    share_id: &str,
+    content: &VersionContent,
+    server_core: Option<&str>,
+    version_hash: &str,
+    files: &[ExternalFile],
+) -> Result<CreatedVersion, BackendCallError> {
+    let mut batches = files.chunks(PUSH_BATCH_FILES).collect::<Vec<_>>();
+    let last = batches.pop().unwrap_or_default();
+    for (batch, files) in batches.iter().enumerate() {
+        let (id, version_hash, files) =
+            (share_id.to_owned(), version_hash.to_owned(), files.to_vec());
+        match backend.caller {
+            Caller::Account => {
+                let add = AddVersionFiles {
+                    id,
+                    version_hash,
+                    batch: batch as _,
+                    files,
+                };
+                backend.backend.call(add).await?
+            }
+            Caller::Core => {
+                let add = AddServerShareVersionFiles {
+                    id,
+                    version_hash,
+                    batch: batch as _,
+                    files,
+                };
+                backend.backend.call(add).await?
+            }
+        }
+    }
+    let (id, content, version_hash, files, batches, server_core) = (
+        share_id.to_owned(),
+        content.clone(),
+        version_hash.to_owned(),
+        last.to_vec(),
+        batches.len() as _,
+        server_core.map(str::to_owned),
+    );
+    match backend.caller {
+        Caller::Account => {
+            let push = CreateVersion {
+                id,
+                content,
+                version_hash,
+                files,
+                batches,
+                server_core,
+            };
+            backend.backend.call(push).await
+        }
+        Caller::Core => {
+            let push = CreateServerShareVersion {
+                id,
+                content,
+                version_hash,
+                files,
+                batches,
+                server_core,
+            };
+            backend.backend.call(push).await
+        }
+    }
 }
 
 /// The pool's refusals of a new version. A limit's message names the limit, and is shown as is.
@@ -527,6 +582,8 @@ async fn encrypt_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    import!({ VersionManifest } from "@amberite/contracts/backend");
 
     fn manifest(
         file_type: &str,

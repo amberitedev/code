@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, randomBytes, verify } from 'node:crypto'
 import test from 'node:test'
 
-import { startBackend } from './worker.mjs'
+import { client, startBackend } from './worker.mjs'
+
+const { PUSH_BATCH_FILES } = client
 
 // Every call here is one the App makes from `packages/engine/src/api/instance/shared` or a Core
 // makes from `apps/core/src/storage.rs`, and every answer is checked for the fields that code
@@ -145,15 +147,30 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 				})
 			return { live, events, told }
 		}
-		/** A version's manifest, with its files already encrypted and named. */
-		const manifest = (externalFiles, overrides = {}) => ({
+		/** A push that fits one request, with its files already encrypted and named. */
+		const newVersion = (files, overrides = {}) => ({
 			content: { ...content, ...overrides },
-			versionHash: root(externalFiles),
-			externalFiles,
+			versionHash: root(files),
+			files,
+			batches: 0,
 		})
-		/** `create_remote_version`. */
-		const push = (id, external, user = 'mra_owner') =>
-			call('CreateVersion', { id, manifest: manifest(external) }, user)
+		/** `create_version`: whole batches of the files first, then the rest. */
+		const push = async (id, external, user = 'mra_owner') => {
+			const versionHash = root(external)
+			let batch = 0
+			for (; (batch + 1) * PUSH_BATCH_FILES < external.length; batch++) {
+				const files = external.slice(batch * PUSH_BATCH_FILES, (batch + 1) * PUSH_BATCH_FILES)
+				await call('AddVersionFiles', { id, versionHash, batch, files }, user)
+			}
+			const files = external.slice(batch * PUSH_BATCH_FILES)
+			return call('CreateVersion', { id, ...newVersion(files), versionHash, batches: batch }, user)
+		}
+		/** What R2 keeps of each of `versions`: its manifest and its object list. */
+		const stored = (id, versions) =>
+			versions.flatMap((version) => [
+				`manifests/${id}/${version}`,
+				`manifests/${id}/${version}.objects`,
+			])
 		/** A Core's storage report, as `copal` sends it after an upload and once an hour. */
 		const report = (core, versions, extra = {}) =>
 			call(
@@ -263,7 +280,7 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 			jar,
 			config,
 		])
-		assert.deepEqual(await manifests(id), [`manifests/${id}/1`, `manifests/${id}/2`])
+		assert.deepEqual(await manifests(id), stored(id, [1, 2]))
 		assert.deepEqual(
 			{
 				...(await db
@@ -363,18 +380,40 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 			[jar, jar],
 		])
 			await invalid(push(id, external), JSON.stringify(external[0]))
-		await refused(
+		// Past 4096 files, a push has more batches than the contract takes.
+		await invalid(
 			push(
 				id,
 				Array.from({ length: 4097 }, (_, index) => file(`${index}.jar`, 'mod', 1)),
 			),
-			'LimitReached',
 		)
 		await refused(
-			call('CreateVersion', { id, manifest: { ...manifest([jar]), versionHash: root([config]) } }),
+			call('CreateVersion', { id, ...newVersion([jar]), versionHash: root([config]) }),
 			'InvalidInput',
 			'the root must match the files',
 		)
+
+		// A push past one request's files sends whole batches first, and its last request joins
+		// them in order and clears them. One with a batch missing is refused.
+		const big = await call('CreateSharedInstance', { name: 'Big' })
+		const many = Array.from({ length: PUSH_BATCH_FILES + 1 }, (_, index) =>
+			file(`${index}.jar`, 'mod', 1),
+		)
+		await refused(
+			call('CreateVersion', {
+				id: big.id,
+				...newVersion(many.slice(PUSH_BATCH_FILES)),
+				versionHash: root(many),
+				batches: 1,
+			}),
+			'InvalidInput',
+		)
+		const bigVersion = await push(big.id, many)
+		const bigManifest = (await call('GetVersion', { id: big.id, version: bigVersion.version }))
+			.manifest
+		assert.deepEqual(bigManifest.externalFiles, many)
+		assert.deepEqual(await manifests(big.id), stored(big.id, [bigVersion.version]))
+		await call('DeleteSharedInstance', { id: big.id })
 		await refused(push(id, [file('huge.jar', 'mod', GB)]), 'LimitReached')
 
 		// An unchanged file keeps its object. Five versions are kept by default, files included:
@@ -405,7 +444,7 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		assert.equal((await call('GetVersion', { id, version: 3 })).version, 3)
 		assert.deepEqual(
 			await manifests(id),
-			[3, 4, 5, 6, 7].map((version) => `manifests/${id}/${version}`),
+			stored(id, [3, 4, 5, 6, 7]),
 		)
 
 		// A home that already holds the exact objects makes a version ready at once.
@@ -535,7 +574,7 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		)
 		await call('DeleteVersion', { id: shares[1].id, version: 1 })
 		assert.equal((await usage()).used, 2 * GB)
-		assert.deepEqual(await manifests(shares[1].id), [`manifests/${shares[1].id}/2`])
+		assert.deepEqual(await manifests(shares[1].id), stored(shares[1].id, [2]))
 
 		// An instance with a server on the owner's Core is homed there, its replica on a Core
 		// friends can reach.
@@ -544,7 +583,7 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		const world = file('world.jar', 'mod', 1000)
 		const servedVersion = await call('CreateVersion', {
 			id: served.id,
-			manifest: manifest([world]),
+			...newVersion([world]),
 			serverCore: 'core',
 		})
 		assert.equal(servedVersion.upload.core.id, 'core')
@@ -812,7 +851,7 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 		const packVersion = (overrides) =>
 			asCore('CreateServerShareVersion', {
 				id: serverShare.id,
-				manifest: manifest([], { removedFiles, ...overrides }),
+				...newVersion([], { removedFiles, ...overrides }),
 			})
 		await refused(packVersion({}), 'InvalidInput')
 		const outside = { type: 'path', parent: 'config', filename: 'a.toml' }
@@ -910,7 +949,7 @@ test('sharing API as the App and Cores use it, with files in the pool', async ()
 			{ type: 'path', parent: 'mods', filename: 'extra.jar.disabled' },
 		]
 		const withRemoved = (removedFiles, modpackId = 'PACKPACK') =>
-			call('CreateVersion', { id: pack.id, manifest: manifest([], { modpackId, removedFiles }) })
+			call('CreateVersion', { id: pack.id, ...newVersion([], { modpackId, removedFiles }) })
 		for (const [bad, modpack] of [
 			[[removed[0]], null],
 			[[{ type: 'path', parent: 'config', filename: 'a.jar' }]],

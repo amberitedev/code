@@ -5,9 +5,8 @@ import type { CoreRow } from '../common/auth'
 import { first, run } from '../common/services'
 import type { Handlers } from '../served'
 import { blacklisted, instance, member, now, quarantined } from './access'
-import { checkNewVersion } from './parse'
 import { deleteShare, renameShare, setIcon, uploadIcon } from './shares'
-import { createVersion, memberVersion, versionResponse } from './versions'
+import { addVersionFiles, createVersion, memberVersion, versionResponse } from './versions'
 
 // Sharing as a Core reaches it with its own key, acting for its owner.
 
@@ -98,13 +97,18 @@ export const coreKeyHandlers = {
 		Effect.gen(function* () {
 			yield* setIcon(yield* ownShare(id), null, null)
 		}),
-	CreateServerShareVersion: ({ id, manifest, serverCore }) =>
+	AddServerShareVersionFiles: ({ id, ...batch }) =>
+		Effect.gen(function* () {
+			const item = yield* coreShare(yield* sharingCore(), id)
+			if (item.quarantine) return yield* quarantined()
+			yield* addVersionFiles(item, batch)
+		}),
+	CreateServerShareVersion: ({ id, ...push }) =>
 		Effect.gen(function* () {
 			const core = yield* sharingCore()
 			const item = yield* coreShare(core, id)
 			if (item.quarantine) return yield* quarantined()
-			const checked = yield* checkNewVersion(manifest)
-			return yield* createVersion(item, core.owner_id, checked, serverCore, core.id)
+			return yield* createVersion(item, core.owner_id, push, core.id)
 		}),
 	GetLatestShareVersion: ({ id }) => coreVersion(id),
 	GetShareVersion: ({ id, version }) => coreVersion(id, version),
