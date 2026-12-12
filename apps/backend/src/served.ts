@@ -168,8 +168,8 @@ export const Served = BackendRpcs.omit(
 	'GetInvite',
 )
 	.add(
-		push.setPayload(Push).setSuccess(StoredVersion),
-		contract('CreateServerShareVersion').setPayload(Push).setSuccess(StoredVersion),
+		push.setPayload(Push),
+		contract('CreateServerShareVersion').setPayload(Push),
 		contract('ReportStorage').setPayload(Storage),
 		contract('GetLatestVersion').setSuccess(StoredVersion),
 		contract('GetVersion').setSuccess(StoredVersion),

@@ -447,9 +447,6 @@ importers:
       '@amberite/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@effect/platform-cloudflare':
-        specifier: 4.2.0
-        version: 4.2.0(@alchemy.run/cloudflare@2.0.0-beta.88(@cloudflare/workers-types@5.20261203.1)(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0))(@types/node@24.12.2)(@volar/typescript@2.4.15(typescript@7.0.2))(@vue/language-core@3.3.14)(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0))(@types/node@24.12.2)(@volar/typescript@2.4.15(typescript@7.0.2))(@vue/language-core@3.3.14)(effect@4.2.0)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.108.2)(terser@5.46.0)(tsrs@7.1.0-beta.tsrs7)(typescript@7.0.2)(ws@8.23.1))(effect@4.2.0)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.108.2)(terser@5.46.0)(tsrs@7.1.0-beta.tsrs7)(typescript@7.0.2)(yaml@2.9.1))(effect@4.2.0)
       '@effect/sql-d1':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0)
@@ -1322,15 +1319,6 @@ packages:
       e2e:
         optional: true
 
-  '@effect/platform-cloudflare@4.2.0':
-    resolution: {integrity: sha512-v71372CYlCp+OV+mogoIm2WTcNr9qjmZwTh35qYiVIVKhSv6wS5/XH9UzNH56/Ivtpcq6EfLYW1wbZxY1HHVwQ==}
-    peerDependencies:
-      '@alchemy.run/cloudflare': '>=2.0.0-beta.85 <3'
-      effect: ^4.2.0
-    peerDependenciesMeta:
-      '@alchemy.run/cloudflare':
-        optional: true
-
   '@effect/platform-node-shared@4.2.0':
     resolution: {integrity: sha512-jDUwIMXXv+K0cGVg/3P/rFeDNbmPZw1gMwLBXIl8YWo4tExNtE2BI6fSpiFG2ivF8vQ80ee9IZZ0D2YMoTXIEg==}
     engines: {node: '>=22.19.0'}
@@ -1348,11 +1336,6 @@ packages:
     resolution: {integrity: sha512-qsmn9m34NF6hSIlYTxQMtKd7Fe4MD3BRx9vNZjTWXeokaZ2HPY+7ej5u14YfiB8sE2xU+l3R9qG93cbsoP4dYA==}
     peerDependencies:
       effect: ^4.2.0
-
-  '@effect/sql-sqlite-do@4.2.1':
-    resolution: {integrity: sha512-ZtD6B4ngY0szcvwuwKVAdvdegIyHJTUMz4YD/N3nVRL4pCPhBcgN8jArNcIZt/ke08RpSEdxUaXPWWP3xi5vOg==}
-    peerDependencies:
-      effect: ^4.2.1
 
   '@effect/vitest@4.2.0':
     resolution: {integrity: sha512-Aifs7PrGY+6tSYrUjHsnWsdA/DY3RmPiwom0kIbF4U7pf3KwVPe5OllrBhUTQabdFiS4+trc76rPbPEwQBWIfA==}
@@ -7356,14 +7339,6 @@ snapshots:
     optionalDependencies:
       e2e: 0.26.1
 
-  '@effect/platform-cloudflare@4.2.0(@alchemy.run/cloudflare@2.0.0-beta.88(@cloudflare/workers-types@5.20261203.1)(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0))(@types/node@24.12.2)(@volar/typescript@2.4.15(typescript@7.0.2))(@vue/language-core@3.3.14)(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0))(@types/node@24.12.2)(@volar/typescript@2.4.15(typescript@7.0.2))(@vue/language-core@3.3.14)(effect@4.2.0)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.108.2)(terser@5.46.0)(tsrs@7.1.0-beta.tsrs7)(typescript@7.0.2)(ws@8.23.1))(effect@4.2.0)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.108.2)(terser@5.46.0)(tsrs@7.1.0-beta.tsrs7)(typescript@7.0.2)(yaml@2.9.1))(effect@4.2.0)':
-    dependencies:
-      '@cloudflare/workers-types': 5.20261203.1
-      '@effect/sql-sqlite-do': 4.2.1(effect@4.2.0)
-      effect: 4.2.0
-    optionalDependencies:
-      '@alchemy.run/cloudflare': 2.0.0-beta.88(@cloudflare/workers-types@5.20261203.1)(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0))(@types/node@24.12.2)(@volar/typescript@2.4.15(typescript@7.0.2))(@vue/language-core@3.3.14)(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0))(@types/node@24.12.2)(@volar/typescript@2.4.15(typescript@7.0.2))(@vue/language-core@3.3.14)(effect@4.2.0)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.108.2)(terser@5.46.0)(tsrs@7.1.0-beta.tsrs7)(typescript@7.0.2)(ws@8.23.1))(effect@4.2.0)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.108.2)(terser@5.46.0)(tsrs@7.1.0-beta.tsrs7)(typescript@7.0.2)(yaml@2.9.1)
-
   '@effect/platform-node-shared@4.2.0(effect@4.2.0)':
     dependencies:
       '@types/ws': 8.18.2
@@ -7386,10 +7361,6 @@ snapshots:
   '@effect/sql-d1@4.2.0(effect@4.2.0)':
     dependencies:
       '@cloudflare/workers-types': 5.20261203.1
-      effect: 4.2.0
-
-  '@effect/sql-sqlite-do@4.2.1(effect@4.2.0)':
-    dependencies:
       effect: 4.2.0
 
   '@effect/vitest@4.2.0(effect@4.2.0)(vitest@5.1.2)':

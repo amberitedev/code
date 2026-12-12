@@ -128,22 +128,7 @@ async fn a_revoked_member_fails_the_push() {
 
 #[tokio::test]
 async fn share_without_versions_gets_its_first() {
-    let created = json!({
-        "manifest": {
-            "content": {
-                "modrinthIds": [],
-                "modpackId": null,
-                "removedFiles": [],
-                "gameVersion": "1.21.1",
-                "loader": "fabric",
-                "loaderVersion": "",
-            },
-            "versionHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "externalFiles": [],
-        },
-        "version": 1,
-        "ready": true,
-    });
+    let created = json!({ "version": 1, "ready": true });
     let fake = FakeBackend::default();
     fake.fail::<GetLatestVersion>(not_found())
         .succeed::<CreateVersion>(created.clone());

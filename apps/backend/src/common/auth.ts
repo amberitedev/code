@@ -118,10 +118,7 @@ const requireLocal = (env: Env, origin: string, headers: Headers.Headers) =>
 		? Effect.void
 		: Effect.fail(new NotFound({ message: 'Not found' }))
 
-/**
- * The three credentials, checked from each call's headers. A middleware cannot require a service,
- * so each reads the request's once: the server is built per request.
- */
+/** The three credentials, checked from each call's headers. */
 export const authLayer = Layer.mergeAll(
 	Layer.effect(AccountAuth)(
 		Effect.map(
@@ -148,8 +145,11 @@ export const authLayer = Layer.mergeAll(
 	Layer.effect(DevAuth)(
 		Effect.gen(function* () {
 			const env = yield* Bindings
-			const origin = yield* Origin
-			return (effect, { headers }) => Effect.andThen(requireLocal(env, origin, headers), effect)
+			return (effect, { headers }) =>
+				Effect.gen(function* () {
+					yield* requireLocal(env, yield* Origin, headers)
+					return yield* effect
+				})
 		}),
 	),
 )

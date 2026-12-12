@@ -2,6 +2,7 @@ import { D1Client } from '@effect/sql-d1/D1Client'
 import { Statement } from 'effect/sql'
 import {
 	Conflict,
+	type CreatedVersion,
 	type FaultKind,
 	type InstanceVersion,
 	InvalidInput,
@@ -157,6 +158,20 @@ export const versionReady = (id: string, version: number) =>
 		yield* pruneVersions(id)
 	})
 
+/** A push's answer. Only the owner pushes, so a version that is not ready gets a store ticket. */
+const created = (item: InstanceRow, version: VersionRow) =>
+	Effect.gen(function* () {
+		const upload =
+			version.version_hash !== EMPTY_ROOT && !version.ready && item.home
+				? yield* versionUpload(item.home, version.version_hash, version.bytes)
+				: undefined
+		return {
+			version: version.version,
+			ready: version.ready === 1,
+			...(upload ? { upload } : {}),
+		} satisfies CreatedVersion
+	})
+
 /**
  * The owner's App pushed: it sends the manifest with every file already encrypted and named, and
  * gets back the home Core and a store ticket to upload to. The version is ready once that Core
@@ -200,7 +215,7 @@ export const createVersion = (
 			const fresh = Date.parse(pending.created) > Date.now() - UNCONFIRMED_TTL_MS
 			if (fresh && pending.version_hash === manifest.versionHash) {
 				yield* putManifest(pending.version)
-				return yield* versionResponse(item, pending, userId)
+				return yield* created(item, pending)
 			}
 			if (fresh) return yield* pushInFlight()
 			yield* removeRow(pending.version)
@@ -271,7 +286,7 @@ export const createVersion = (
 			yield* versionReady(item.id, version.version)
 			version.ready = 1
 		}
-		return yield* versionResponse(share, version, userId)
+		return yield* created(share, version)
 	})
 
 /**

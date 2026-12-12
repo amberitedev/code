@@ -18,9 +18,9 @@ bindings without Alchemy and touch neither stage.
 The backend is an Effect RPC server at `POST /rpc`, one call per request, with every call and its
 errors declared in `packages/contracts/src/backend.ts` (`@amberite/contracts/backend`). Only the
 sockets the Durable Objects hold and the images an `<img>` loads stay plain HTTP (`Paths` there).
-D1 goes through `@effect/sql-d1`, and Effect spans become Cloudflare spans through
-`@effect/platform-cloudflare`'s `CloudflareTracer`, recorded only if `observability.traces` is
-turned on in `alchemy.run.ts`.
+D1 goes through `@effect/sql-d1`. There is no Effect tracer: `@effect/platform-cloudflare`'s
+`CloudflareTracer` costs CPU on every Effect step whether traces are on or not, about 30 ms of a
+4,096-file push against the Free plan's 10 ms.
 
 Wrangler is pinned to 4.113.0 to avoid the local ProxyWorker connection-loss regression observed
 with 4.115.0. See the [upstream report](https://github.com/cloudflare/workers-sdk/issues/15002).
