@@ -55,8 +55,8 @@ pub struct GeneratedInstanceIcon {
 #[derive(Serialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct RecentIconConfigs(
-    #[cfg_attr(feature = "export-ts", ts(type = "Array<SharedIconConfig>"))]
-    pub Vec<IconConfig>,
+    #[cfg_attr(feature = "export-ts", ts(type = "Array<IconConfig>"))]
+    pub  Vec<IconConfig>,
 );
 
 #[derive(Serialize, Deserialize)]

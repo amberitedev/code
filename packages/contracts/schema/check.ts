@@ -102,6 +102,8 @@ export type ProtocolTypes = None<
 		StoreHost: [generatedProtocol.StoreHost, typeof protocol.StoreHost]
 		PublicKeys: [generatedProtocol.PublicKeys, typeof protocol.PublicKeys]
 		PublicKey: [generatedProtocol.PublicKey, typeof protocol.PublicKey]
+		IconBackground: [generatedProtocol.IconBackground, typeof protocol.IconBackground]
+		IconConfig: [generatedProtocol.IconConfig, typeof protocol.IconConfig]
 		UserStatus: [generatedProtocol.UserStatus, typeof protocol.UserStatus]
 		UserFriend: [generatedProtocol.UserFriend, typeof protocol.UserFriend]
 		Dialer: [generatedProtocol.Dialer, typeof protocol.Dialer]
