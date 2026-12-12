@@ -2,7 +2,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
-import { InstanceUser, RemovedFile } from '../../schema/backend'
+import { InstanceUser, RemovedFile } from '../backend'
 import { IconConfig } from '../generated/modrinth-content-management'
 import { SharedInstanceAttachment } from './instances'
 import { EngineError, ModLoader, Num, Remote } from './shared'
