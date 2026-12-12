@@ -79,9 +79,9 @@ export async function server(
 				)
 				.sort((a, b) => b.created.localeCompare(a.created))
 			if (job?.status !== 'succeeded')
-				throw new FixtureError(
-					`The pack did not install on "${spec.name}": ${JSON.stringify(job?.error ?? job?.status ?? 'no install job')}`,
-				)
+				throw new FixtureError({
+					message: `The pack did not install on "${spec.name}": ${JSON.stringify(job?.error ?? job?.status ?? 'no install job')}`,
+				})
 		})
 	}
 	if (spec.running) {
@@ -98,7 +98,8 @@ export async function server(
 
 /** Shares the server and has each of `players` join it from an invite. Returns the share. */
 async function invite(core: Core, id: string, name: string, players: ReadonlyArray<App>) {
-	if (!core.owner) throw new FixtureError('Players need a Core with an owner to invite them.')
+	if (!core.owner)
+		throw new FixtureError({ message: 'Players need a Core with an owner to invite them.' })
 	const owner = core.owner
 	const { shared_instance_id: share } = await call(
 		core,
@@ -119,9 +120,9 @@ async function invite(core: Core, id: string, name: string, players: ReadonlyArr
 		outside: null,
 	})
 	if (invited.failed.length > 0)
-		throw new FixtureError(
-			`${owner.name} could not invite players to "${name}": ${invited.failed.join(', ')}. An invite needs them to be friends.`,
-		)
+		throw new FixtureError({
+			message: `${owner.name} could not invite players to "${name}": ${invited.failed.join(', ')}. An invite needs them to be friends.`,
+		})
 	for (const player of players) {
 		await engine(player, (rpc) =>
 			rpc.AcceptPendingSharedInstanceInvite({ sharedInstanceId: share }),

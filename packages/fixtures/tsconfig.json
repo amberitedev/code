@@ -1,4 +1,5 @@
 {
+	"extends": "../../tsconfig.effect.json",
 	"compilerOptions": {
 		"target": "ES2023",
 		"module": "Preserve",
@@ -9,7 +10,22 @@
 		"noEmit": true,
 		"skipLibCheck": true,
 		"allowImportingTsExtensions": true,
-		"erasableSyntaxOnly": true
+		"erasableSyntaxOnly": true,
+		"plugins": [
+			{
+				"name": "@effect/language-service",
+				// Test tooling that runs in Node, like T3 Code's scripts: the global and Node API rules are off, the `*InEffect` ones stay on.
+				"diagnosticSeverity": {
+					"nodeBuiltinImport": "off",
+					"globalDate": "off",
+					"globalConsole": "off",
+					"globalRandom": "off",
+					"globalTimers": "off",
+					"globalFetch": "off",
+					"cryptoRandomUUID": "off"
+				}
+			}
+		]
 	},
 	"include": [
 		"src/**/*.ts",

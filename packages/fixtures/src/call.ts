@@ -34,7 +34,9 @@ export async function call<P, Q, B, R>(
 	const route = endpoint.path.replace(/\{(\w+)\}/g, (_, key: string) => {
 		const value = (params as Record<string, unknown> | null | undefined)?.[key]
 		if (value === undefined || value === null) {
-			throw new FixtureError(`${endpoint.method} ${endpoint.path} needs \`${key}\` in its params.`)
+			throw new FixtureError({
+				message: `${endpoint.method} ${endpoint.path} needs \`${key}\` in its params.`,
+			})
 		}
 		return encodeURIComponent(String(value))
 	})
@@ -53,9 +55,9 @@ export async function call<P, Q, B, R>(
 					: undefined,
 	})
 	if (answer.status >= 400) {
-		throw new FixtureError(
-			`${endpoint.method} ${route} on ${target.name} answered ${answer.status}: ${describe(answer.text)}`,
-		)
+		throw new FixtureError({
+			message: `${endpoint.method} ${route} on ${target.name} answered ${answer.status}: ${describe(answer.text)}`,
+		})
 	}
 	return (endpoint.response === 'json' && answer.text ? JSON.parse(answer.text) : undefined) as R
 }
@@ -91,7 +93,8 @@ export async function reach(
 	const base = coreUrl(who.index)
 	const name = `Core ${who.index}${account ? ` as ${account.name}` : ''}`
 	if (endpoint.auth === 'none') return { base, headers: {}, name }
-	if (!account) throw new FixtureError(`Core ${who.index} has no owner, so it answers nobody.`)
+	if (!account)
+		throw new FixtureError({ message: `Core ${who.index} has no owner, so it answers nobody.` })
 	const headers: Record<string, string> = {
 		authorization: `Bearer ${await coreToken(who, account)}`,
 	}
@@ -104,13 +107,14 @@ export async function reach(
 export function appUrl(app: Pick<App, 'index' | 'name'>): string {
 	const tabUrl = runtime().apps.find((entry) => entry.index === app.index)?.tabUrl
 	const base = tabUrl && new URLSearchParams(new URL(tabUrl).hash.slice(1)).get('local')
-	if (!base) throw new FixtureError(`${app.name}'s App is not part of the running stack.`)
+	if (!base)
+		throw new FixtureError({ message: `${app.name}'s App is not part of the running stack.` })
 	return base
 }
 
 function coreUrl(index: number): string {
 	const url = runtime().cores.find((entry) => entry.index === index)?.url
-	if (!url) throw new FixtureError(`Core ${index} is not part of the running stack.`)
+	if (!url) throw new FixtureError({ message: `Core ${index} is not part of the running stack.` })
 	return url
 }
 
@@ -154,14 +158,15 @@ const restarts = new Map<string, Promise<void>>()
 /** Restarts one program through the dev runner, which answers once it answers again. */
 async function restart(label: string): Promise<void> {
 	if ((await current().restart(label)) !== 'running') {
-		throw new FixtureError(`${label} did not start again.`)
+		throw new FixtureError({ message: `${label} did not start again.` })
 	}
 }
 
 /** Stops one program through the dev runner, such as a Core that is to be offline. */
 export async function stop(label: string): Promise<void> {
 	const program = await current().stop(label)
-	if (program !== 'stopped') throw new FixtureError(`${label} is ${program}, not stopped.`)
+	if (program !== 'stopped')
+		throw new FixtureError({ message: `${label} is ${program}, not stopped.` })
 }
 
 /** Whether a program of the stack answers on its API. */

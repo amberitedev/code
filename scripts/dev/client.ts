@@ -5,15 +5,15 @@ import * as NodePath from 'node:path'
 
 import { NodeSocket } from '@effect/platform-node'
 import {
+	Console,
 	Context,
-	Data,
 	Deferred,
 	Effect,
 	Exit,
 	Layer,
 	ManagedRuntime,
-	Option,
 	Predicate,
+	Schema,
 	Scope,
 	Stream,
 } from 'effect'
@@ -26,12 +26,14 @@ export const NOT_RUNNING = 'No stack is running. Start one with: vp run dev [fix
 const READY_WAIT = '9 minutes'
 
 /** Why a command could not finish, in words for the person who ran it. */
-export class DevError extends Data.TaggedError('DevError')<{ readonly message: string }> {}
+export class DevError extends Schema.TaggedError<DevError>()('DevError', {
+	message: Schema.String,
+}) {}
 
 /** The stack is still starting when a wait gives up: slow, such as a cold build, not failed. */
-class StillStarting extends Data.TaggedError('StillStarting')<{
-	readonly message: string
-}> {}
+class StillStarting extends Schema.TaggedError<StillStarting>()('StillStarting', {
+	message: Schema.String,
+}) {}
 
 export function devLogPath(data: string): string {
 	return NodePath.join(data, 'dev.log')
@@ -44,7 +46,7 @@ export class Runner extends Context.Service<
 		readonly data: string
 		readonly rpc: RpcClient.FromGroup<typeof DevRunnerRpcs, RpcClientError.RpcClientError>
 	}
->()('amberite/dev/Runner') {
+>()('@modrinth/monorepo/scripts/dev/client/Runner') {
 	static readonly layer = (data: string) =>
 		Layer.effect(
 			Runner,
@@ -67,16 +69,11 @@ export const statuses = Stream.unwrap(
 )
 
 /** The status now, or `NOT_RUNNING` when no runner answers. */
-export const current = Effect.gen(function* () {
-	const head = yield* statuses.pipe(
-		Stream.runHead,
-		Effect.mapError(() => new DevError({ message: NOT_RUNNING })),
-	)
-	return yield* Option.match(head, {
-		onNone: () => Effect.fail(new DevError({ message: NOT_RUNNING })),
-		onSome: Effect.succeed,
-	})
-})
+export const current = statuses.pipe(
+	Stream.runHead,
+	Effect.flatMap(Effect.fromOption),
+	Effect.mapError(() => new DevError({ message: NOT_RUNNING })),
+)
 
 /** Runs `effect` against the runner of `data`. A connection that fails is a stack not running. */
 export const withRunner = <A, E>(data: string, effect: Effect.Effect<A, E, Runner>) =>
@@ -118,10 +115,7 @@ const until = Effect.fn('DevClient.until')(function* (
 			orElse: () => Effect.fail(new StillStarting({ message: notYet })),
 		}),
 	)
-	return yield* Option.match(found, {
-		onNone: () => Effect.fail(stopped(data)),
-		onSome: Effect.succeed,
-	})
+	return yield* Effect.fromOption(found).pipe(Effect.mapError(() => stopped(data)))
 })
 
 /** Waits until the runner's first start is done: until then it would replace any data put in. */
@@ -165,9 +159,7 @@ const keep = Effect.fn('DevClient.keep')(function* <A>(
 /** Holds the fixture turn until the scope closes, saying so when another apply has it first. */
 const takeTurn = Runner.use(({ data, rpc }) =>
 	keep(rpc.Turn().pipe(Stream.mapError(() => stopped(data))), 'granted', () =>
-		Effect.sync(() =>
-			console.log('[dev-runner] Another fixture is being applied. This one waits for it.'),
-		),
+		Console.log('[dev-runner] Another fixture is being applied. This one waits for it.'),
 	),
 )
 

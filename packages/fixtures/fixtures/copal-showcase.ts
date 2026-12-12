@@ -48,7 +48,8 @@ async function backup(target: Server, name: string, daysAgo: number): Promise<vo
 		const made = (await call(machine, core.ListBackups, { id: target.id })).backups.find(
 			(each) => each.id === id,
 		)
-		if (made?.status === 'error') throw new FixtureError(`"${name}" of "${target.name}" failed.`)
+		if (made?.status === 'error')
+			throw new FixtureError({ message: `"${name}" of "${target.name}" failed.` })
 		return made?.status === 'done'
 	})
 	backups.push({ id, daysAgo })

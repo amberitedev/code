@@ -311,7 +311,7 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 	/** Returns once the old process is gone and the new one is starting. */
 	const restart = Effect.fn('DevRunner.restart')(function* (label: string) {
 		const spec = specs.get(label)
-		if (!spec) return yield* new UnknownProgram({ name: label, known: [...specs.keys()] })
+		if (!spec) return yield* new UnknownProgram({ program: label, known: [...specs.keys()] })
 		yield* stopProgram(label)
 		yield* Effect.logInfo(`Starting ${label}...`)
 		yield* startProgram(spec)
@@ -451,7 +451,7 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 	const stopNamed = Effect.fn('DevRunner.stopNamed')(function* (name: string) {
 		const label = labelFor(name, yield* current)
 		if (!specs.has(label)) {
-			return yield* new UnknownProgram({ name, known: [...specs.keys()] })
+			return yield* new UnknownProgram({ program: name, known: [...specs.keys()] })
 		}
 		shown.delete(label)
 		yield* stopProgram(label)
@@ -499,7 +499,7 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 			}
 		},
 		Effect.catchTags({
-			UnknownProgram: ({ name, known }) =>
+			UnknownProgram: ({ program: name, known }) =>
 				Effect.logWarning(`Nothing here is named ${name}. Running: ${known.join(', ')}`),
 			NoApp: ({ message }) => Effect.logWarning(message),
 		}),

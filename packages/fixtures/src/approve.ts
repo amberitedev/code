@@ -15,14 +15,15 @@ export async function approve(
 ): Promise<{ readonly code: string; readonly account: string }> {
 	begin(runner)
 	const account = input.account ?? runtime().apps[0]?.name
-	if (!account) throw new FixtureError('This stack has no App. Name an account with --as <name>.')
+	if (!account)
+		throw new FixtureError({ message: 'This stack has no App. Name an account with --as <name>.' })
 	const core = runtime().cores[0]
 	const code =
 		input.code ?? (core && coreValue(core.dataDir, 'SELECT code FROM pairing WHERE id = 1'))
 	if (!code) {
-		throw new FixtureError(
-			core ? 'Core 1 shows no code. Run copal login first.' : 'This stack has no Core.',
-		)
+		throw new FixtureError({
+			message: core ? 'Core 1 shows no code. Run copal login first.' : 'This stack has no Core.',
+		})
 	}
 	await rpc({ kind: 'account', name: account, id: '' }, 'ApproveSignInCode', { code })
 	return { code, account }

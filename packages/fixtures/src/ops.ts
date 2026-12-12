@@ -21,18 +21,22 @@ export async function ended(app: App, id: string, start: () => Promise<unknown>)
 	const opened = new Promise<void>((resolve, reject) => {
 		socket.addEventListener('open', () => resolve())
 		socket.addEventListener('error', () =>
-			reject(new FixtureError(`${app.name}'s App refused its event socket.`)),
+			reject(new FixtureError({ message: `${app.name}'s App refused its event socket.` })),
 		)
 	})
 	let timeout: ReturnType<typeof setTimeout> | undefined
 	const outcome = new Promise<void>((resolve, reject) => {
 		timeout = setTimeout(
-			() => reject(new FixtureError(`${app.name}'s App never said how ${id} ended.`)),
+			() => reject(new FixtureError({ message: `${app.name}'s App never said how ${id} ended.` })),
 			15 * 60_000,
 		)
 		// Its result can no longer arrive, for one because the App stopped.
 		socket.addEventListener('close', () =>
-			reject(new FixtureError(`${app.name}'s App closed its event socket before ${id} ended.`)),
+			reject(
+				new FixtureError({
+					message: `${app.name}'s App closed its event socket before ${id} ended.`,
+				}),
+			),
 		)
 		socket.addEventListener('message', (message) => {
 			const event = JSON.parse(String(message.data)) as LocalEvent
@@ -40,9 +44,9 @@ export async function ended(app: App, id: string, start: () => Promise<unknown>)
 			const { error } = event.payload
 			if (!error) return resolve()
 			reject(
-				new FixtureError(
-					`${app.name}'s App could not finish the operation ${id}: ${error.error} (${error.description})`,
-				),
+				new FixtureError({
+					message: `${app.name}'s App could not finish the operation ${id}: ${error.error} (${error.description})`,
+				}),
 			)
 		})
 	})
