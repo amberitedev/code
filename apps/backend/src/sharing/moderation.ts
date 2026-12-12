@@ -1,4 +1,5 @@
 import { CurrentAccount, Forbidden } from '@amberite/contracts/backend'
+import { idList } from '../common/json'
 import { Effect } from 'effect'
 
 import { first, run } from '../common/services'
@@ -14,26 +15,22 @@ const requireModerator = Effect.gen(function* () {
 })
 
 export const moderationHandlers = {
-	GetBlacklistStatus: ({ userId }) =>
-		Effect.gen(function* () {
-			return {
-				blacklisted: !!(yield* first`SELECT 1 FROM sharing_blacklist WHERE user_id = ${userId}`),
-			}
-		}),
-	BlacklistUsers: ({ userIds }) =>
-		Effect.gen(function* () {
-			yield* requireModerator
-			yield* run`INSERT OR IGNORE INTO sharing_blacklist (user_id) SELECT value FROM json_each(${JSON.stringify(userIds)})`
-		}),
-	UnblacklistUsers: ({ userIds }) =>
-		Effect.gen(function* () {
-			yield* requireModerator
-			yield* run`DELETE FROM sharing_blacklist WHERE user_id IN (SELECT value FROM json_each(${JSON.stringify(userIds)}))`
-		}),
-	DeleteModeratedFile: ({ id }) =>
-		Effect.gen(function* () {
-			yield* requireModerator
-			// Files are opaque to the backend, so quarantining the instance is what it can do.
-			yield* run`UPDATE shared_instances SET quarantine = 1 WHERE id = ${id}`
-		}),
+	GetBlacklistStatus: Effect.fn('sharing.moderation.GetBlacklistStatus')(function* ({ userId }) {
+		return {
+			blacklisted: !!(yield* first`SELECT 1 FROM sharing_blacklist WHERE user_id = ${userId}`),
+		}
+	}),
+	BlacklistUsers: Effect.fn('sharing.moderation.BlacklistUsers')(function* ({ userIds }) {
+		yield* requireModerator
+		yield* run`INSERT OR IGNORE INTO sharing_blacklist (user_id) SELECT value FROM json_each(${idList(userIds)})`
+	}),
+	UnblacklistUsers: Effect.fn('sharing.moderation.UnblacklistUsers')(function* ({ userIds }) {
+		yield* requireModerator
+		yield* run`DELETE FROM sharing_blacklist WHERE user_id IN (SELECT value FROM json_each(${idList(userIds)}))`
+	}),
+	DeleteModeratedFile: Effect.fn('sharing.moderation.DeleteModeratedFile')(function* ({ id }) {
+		yield* requireModerator
+		// Files are opaque to the backend, so quarantining the instance is what it can do.
+		yield* run`UPDATE shared_instances SET quarantine = 1 WHERE id = ${id}`
+	}),
 } satisfies Handlers

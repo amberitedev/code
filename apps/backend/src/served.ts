@@ -14,11 +14,10 @@ import { PUSH_BATCH_FILES } from '@amberite/contracts/schema/protocol'
 import { Effect, Schema, SchemaIssue } from 'effect'
 import { RpcGroup, RpcMiddleware } from 'effect/rpc'
 
-// Decoding or encoding thousands of files as structs costs a Worker more CPU than a Free-plan
-// request may spend. The calls that carry a version's files are served with schemas that have the
-// contract's Type and Encoded, so the wire is the contract's, but check each long list in one
-// plain loop (`checked`) or, for what the backend checked when it was pushed, not at all
-// (`stored`).
+// Decoding thousands of files as structs costs a Worker more CPU than a Free-plan request may
+// spend. Calls that carry a version's files use schemas with the contract's Type and Encoded, and
+// check each long list in one plain loop (`checked`), or not at all for what the backend checked
+// when it was pushed (`stored`).
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value)

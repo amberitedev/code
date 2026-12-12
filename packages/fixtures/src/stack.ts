@@ -10,7 +10,7 @@ import * as NodeSqlite from 'node:sqlite'
 import { core as coreApi } from '@amberite/contracts/core'
 import { localAccounts } from '@amberite/contracts/app'
 
-import { writeLocalWranglerConfig } from '../../../apps/backend/src/bindings.ts'
+import { writeLocalWranglerConfig } from '../../../scripts/wrangler-config.ts'
 import { backendSession, rpc } from './backend.ts'
 import { answers, appUrl, call, send } from './call.ts'
 import {

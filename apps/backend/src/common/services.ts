@@ -7,7 +7,7 @@ import type { Row } from 'effect/sql/SqlConnection'
 import type { Env } from './types'
 
 /** The Worker's bindings and variables. */
-export class Bindings extends Context.Service<Bindings, Env>()('Bindings') {}
+export class Bindings extends Context.Service<Bindings, Env>()('@amberite/backend/common/services/Bindings') {}
 
 // What each request sets as it comes in. They are references rather than services, so the app and
 // its RPC server are built once per isolate without them: a call's handler runs with its request's.

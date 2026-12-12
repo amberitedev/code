@@ -1,15 +1,13 @@
-// The CPU check: deploys the dev stage, calls each backend RPC in a time window of its own, and
-// reads the CPU Cloudflare recorded for each window from the Workers analytics, the numbers the
-// dashboard shows. Fails if any window's p99 is over the Free plan's 10 ms. Run it before a
-// deploy, not in CI: it takes about 35 minutes and writes to dev's data, which it removes after.
-//
-// vp run backend:cpu
+// The CPU check (`vp run backend:cpu`): deploys the dev stage, calls each backend RPC in a window
+// of its own, and reads the CPU Cloudflare recorded for each from the Workers analytics. Fails if
+// any window's p99 is over the Free plan's 10 ms. Run it before a deploy, not in CI: it takes
+// about 35 minutes and writes to dev's data, which it removes after.
 
-import { execFileSync } from 'node:child_process'
-import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
-import { createRequire } from 'node:module'
-import path from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
+import * as NodeChildProcess from 'node:child_process'
+import * as NodeCrypto from 'node:crypto'
+import * as NodeModule from 'node:module'
+import * as NodePath from 'node:path'
+import * as NodeTimersPromises from 'node:timers/promises'
 
 import { client } from '../tests/client.mjs'
 
@@ -19,17 +17,19 @@ const BUDGET_US = 10_000
 const GAP_MS = 2500
 const WORKER = 'amberite-backend-dev'
 const DATABASE = 'amberite-accounts-dev'
-const backend = path.dirname(import.meta.dirname)
-
-// ------------------------------------------------------------------------------------ Cloudflare
+const backend = NodePath.dirname(import.meta.dirname)
 
 // Run by this Node: under `vp run`, `npx wrangler` resolves Wrangler's shim from the wrong folder.
-const wranglerJs = path.join(
-	path.dirname(createRequire(import.meta.url).resolve('wrangler/package.json')),
+const wranglerJs = NodePath.join(
+	NodePath.dirname(NodeModule.createRequire(import.meta.url).resolve('wrangler/package.json')),
 	'bin/wrangler.js',
 )
 const wrangler = (args: string[], input?: string) =>
-	execFileSync(process.execPath, [wranglerJs, ...args], { cwd: backend, encoding: 'utf8', input })
+	NodeChildProcess.execFileSync(process.execPath, [wranglerJs, ...args], {
+		cwd: backend,
+		encoding: 'utf8',
+		input,
+	})
 /** Wrangler's sign-in token. It lapses within the hour, and Wrangler renews it when asked again. */
 const signIn = () => wrangler(['auth', 'token']).trim().split('\n').at(-1) ?? ''
 const fixedToken = process.env.CLOUDFLARE_API_TOKEN
@@ -70,8 +70,6 @@ const { subdomain } = await cloudflare<{ subdomain: string }>(
 	`/accounts/${account}/workers/subdomain`,
 )
 const url = `https://${WORKER}.${subdomain}.workers.dev/rpc`
-
-// --------------------------------------------------------------------------------------- windows
 
 /** Requests sent so far. A call the contract refuses before sending makes none. */
 let requests = 0
@@ -121,7 +119,7 @@ async function measure<A>(
 	args: readonly A[],
 	run: (arg: A) => Promise<{ outcome: string }>,
 ) {
-	await sleep(GAP_MS)
+	await NodeTimersPromises.setTimeout(GAP_MS)
 	const start = Date.now()
 	const sentBefore = requests
 	const outcomes = new Map<string, number>()
@@ -130,7 +128,7 @@ async function measure<A>(
 		outcomes.set(outcome, (outcomes.get(outcome) ?? 0) + 1)
 	}
 	const end = Date.now()
-	await sleep(GAP_MS)
+	await NodeTimersPromises.setTimeout(GAP_MS)
 	windows.push({ name, start, end, sent: requests - sentBefore, outcomes })
 	process.stdout.write(`${name} `)
 }
@@ -170,16 +168,15 @@ async function readWindows() {
 		if (!missing.length || tries === 60)
 			return windows.map((window, index) => ({ ...window, seen: seen[index] }))
 		process.stdout.write(`\r${missing.length} windows still missing calls `)
-		await sleep(15_000)
+		await NodeTimersPromises.setTimeout(15_000)
 	}
 }
 
-// ------------------------------------------------------------------------------------- test data
-
-const run = randomBytes(3).toString('hex')
+const run = NodeCrypto.randomBytes(3).toString('hex')
 const prefix = `cpucheck-${run}`
 const named = (name: string) => `${prefix}-${name}`
-const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
+const sha256 = (value: string | Buffer) =>
+	NodeCrypto.createHash('sha256').update(value).digest('hex')
 const quote = (value: string | number | null) =>
 	value === null ? 'NULL' : `'${String(value).replaceAll("'", "''")}'`
 const insert = (table: string, row: Record<string, string | number | null>) =>
@@ -189,7 +186,7 @@ const FRIENDS = 100
 
 /** A session `sessionId` of `userId`'s: its token, and the statement that makes it. */
 function session(sessionId: string, userId: string) {
-	const token = `mra_${randomBytes(24).toString('hex')}`
+	const token = `mra_${NodeCrypto.randomBytes(24).toString('hex')}`
 	const statement = insert('sessions', {
 		id: sessionId,
 		token_hash: sha256(token),
@@ -221,7 +218,7 @@ function user(name: string, extra: Record<string, string> = {}) {
 }
 /** A Core of `owner`'s, storing for others when `storage`; answers its key. */
 function core(name: string, owner: string, storage = false) {
-	const key = `amc_${randomBytes(24).toString('hex')}`
+	const key = `amc_${NodeCrypto.randomBytes(24).toString('hex')}`
 	const address = 'https://203.0.113.9:16662'
 	statements.push(
 		insert('cores', {
@@ -254,8 +251,8 @@ function core(name: string, owner: string, storage = false) {
 }
 const password = (i: number) => `Cpu-check-${run}-${i}-correct-horse-battery`
 const hashed = (plain: string) => {
-	const salt = randomBytes(16).toString('hex')
-	return `pbkdf2-sha256$100000$${salt}$${pbkdf2Sync(plain, salt, 100000, 32, 'sha256').toString('hex')}`
+	const salt = NodeCrypto.randomBytes(16).toString('hex')
+	return `pbkdf2-sha256$100000$${salt}$${NodeCrypto.pbkdf2Sync(plain, salt, 100000, 32, 'sha256').toString('hex')}`
 }
 
 const owner = user('owner')
@@ -311,7 +308,10 @@ async function clean() {
 		`SELECT id, avatar_url IS NOT NULL AS avatar, (SELECT json_group_array(s.id) FROM shared_instances s WHERE s.owner_id = u.id) AS shares FROM users u WHERE id LIKE 'cpucheck-%' AND (avatar_url IS NOT NULL OR EXISTS (SELECT 1 FROM shared_instances s WHERE s.owner_id = u.id))`,
 	)
 	for (const { id: userId, avatar, shares } of found?.results ?? []) {
-		const { token, statement } = session(`cpucheck-clean-${randomBytes(8).toString('hex')}`, userId)
+		const { token, statement } = session(
+			`cpucheck-clean-${NodeCrypto.randomBytes(8).toString('hex')}`,
+			userId,
+		)
 		await sql(statement)
 		for (const share of JSON.parse(shares) as string[])
 			await attempt('DeleteSharedInstance', { id: share }, token)
@@ -326,8 +326,6 @@ async function clean() {
 		].join('; '),
 	)
 }
-
-// ------------------------------------------------------------------------------------ the calls
 
 /** A 1x1 PNG. */
 const png = Uint8Array.from(
@@ -351,13 +349,13 @@ const BATCH = client.PUSH_BATCH_FILES
 /** A version's files, `count` of them, each its own object. */
 const files = (count = FILES) =>
 	Array.from({ length: count }, () => {
-		const object = sha256(randomBytes(32))
+		const object = sha256(NodeCrypto.randomBytes(32))
 		return {
 			fileName: `mods/${object.slice(0, 16)}.jar`,
 			fileType: 'mod',
 			fileSize: SIZE,
-			sha1: createHash('sha1').update(randomBytes(16)).digest('hex'),
-			sha256: sha256(randomBytes(16)),
+			sha1: NodeCrypto.createHash('sha1').update(NodeCrypto.randomBytes(16)).digest('hex'),
+			sha256: sha256(NodeCrypto.randomBytes(16)),
 			object,
 			objectSize: SIZE + 16,
 		}
@@ -400,7 +398,7 @@ function totp(secret: string) {
 	const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((byte) => Number.parseInt(byte, 2)))
 	const counter = Buffer.alloc(8)
 	counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)))
-	const hash = createHmac('sha1', key).update(counter).digest()
+	const hash = NodeCrypto.createHmac('sha1', key).update(counter).digest()
 	const offset = hash[hash.length - 1]! & 15
 	return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0')
 }
@@ -566,7 +564,7 @@ async function calls() {
 	await measure('Introduce', RUNS, () => attempt('Introduce', { id: named('own'), dialer }, owner))
 	await measure('ReportState', RUNS, () => attempt('ReportState', coreState, ownKey))
 	const signingIn = (i: number) => ({
-		key: `amc_${randomBytes(24).toString('hex')}`,
+		key: `amc_${NodeCrypto.randomBytes(24).toString('hex')}`,
 		payload: {
 			coreId: named(`sign-in${i}`),
 			name: named(`sign-in${i}`),
@@ -792,11 +790,9 @@ async function calls() {
 	)
 }
 
-// ------------------------------------------------------------------------------------------- run
-
 console.log('Deploying the dev stage')
 // Alchemy takes credentials from the environment before its own profile.
-execFileSync('pnpm', ['run', 'deploy:dev', '--yes'], {
+NodeChildProcess.execFileSync('pnpm', ['run', 'deploy:dev', '--yes'], {
 	cwd: backend,
 	shell: true,
 	stdio: 'inherit',

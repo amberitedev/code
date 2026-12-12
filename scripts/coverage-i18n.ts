@@ -160,7 +160,7 @@ function isPlainTextString(text: string): boolean {
 	if (!/[a-zA-Z]/.test(trimmed)) return false
 	// URLs
 	if (/^https?:\/\//.test(trimmed)) return false
-	// File/route NodePaths (but not "/ month" style text)
+	// File/route paths (but not "/ month" style text)
 	if (/^\/[a-zA-Z_][\w\-/[\]]*$/.test(trimmed)) return false
 	// Email addresses
 	if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return false

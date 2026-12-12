@@ -207,12 +207,7 @@ export default defineConfig({
 				files: ['apps/app-frontend/**', 'packages/ui/**', 'packages/api-client/**'],
 				rules: Object.fromEntries(T3CODE_RULES.map((rule) => [`t3code/${rule}`, 'off'] as const)),
 			},
-			{
-				// Not fixed yet: the backend's own pull request fixes what they flag there and removes this.
-				files: ['apps/backend/**'],
-				rules: Object.fromEntries(T3CODE_RULES.map((rule) => [`t3code/${rule}`, 'off'] as const)),
-			},
-			{
+		{
 				files: ['packages/fixtures/scenarios/*.e2e.ts'],
 				rules: {
 					'eslint/no-restricted-properties': [

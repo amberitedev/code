@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from 'node:async_hooks'
+import * as NodeAsyncHooks from 'node:async_hooks'
 
 import type { Env } from '../src/common/types'
 import worker, { CoreLink, CoreSignIn, FriendsHub } from '../src/index'
@@ -13,7 +13,7 @@ const MAX_SUBREQUESTS = 50
 type Cost = { d1: number; r2: number; objects: number }
 type Invocation = { cost: Cost; owner: object | null }
 
-const current = new AsyncLocalStorage<Invocation>()
+const current = new NodeAsyncHooks.AsyncLocalStorage<Invocation>()
 const spend = (kind: keyof Cost) => {
 	const invocation = current.getStore()
 	if (invocation) invocation.cost[kind]++

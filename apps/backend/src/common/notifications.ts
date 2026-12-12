@@ -1,5 +1,7 @@
 import type { FriendsServerMessage, Notification } from '@amberite/contracts/backend'
+import { notificationBodyJson } from './json'
 import { Effect } from 'effect'
+import { nowIso } from '../common/time'
 
 import { notifyUser } from '../social/socket'
 import { randomId } from './crypto'
@@ -35,14 +37,16 @@ export function notificationResponse(row: NotificationRow): Notification {
 export const pushNotification = (row: NotificationRow) =>
 	notifyUser(row.user_id, { _tag: 'Notified', notification: notificationResponse(row) })
 
-export const addNotification = (userId: string, body: Notification['body']) =>
-	Effect.gen(function* () {
-		const id = randomId()
-		const created = new Date().toISOString()
-		yield* run`INSERT INTO notifications (id,user_id,body,created) VALUES (${id},${userId},${JSON.stringify(body)},${created})`
-		yield* pushNotification({ id, user_id: userId, body: JSON.stringify(body), created, read: 0 })
-		return id
-	})
+export const addNotification = Effect.fn('common.notifications.addNotification')(function* (
+	userId: string,
+	body: Notification['body'],
+) {
+	const id = randomId()
+	const created = yield* nowIso
+	yield* run`INSERT INTO notifications (id,user_id,body,created) VALUES (${id},${userId},${notificationBodyJson(body)},${created})`
+	yield* pushNotification({ id, user_id: userId, body: notificationBodyJson(body), created, read: 0 })
+	return id
+})
 
 /**
  * The accounts that joined a shared instance, and its owner, other than `except`. A server's share

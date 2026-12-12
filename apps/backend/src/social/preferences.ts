@@ -1,4 +1,5 @@
 import type { PreferencesUpdate, UserPreferences } from '@amberite/contracts/backend'
+import { idList } from '../common/json'
 import { Effect } from 'effect'
 
 import { all, first } from '../common/services'
@@ -73,20 +74,22 @@ export const blockedEitherWay = (userId: string, otherId: string) =>
  * Which of `recipientIds` `senderId` may invite to a shared instance: neither blocks the other,
  * and each recipient's `sharedInstancesPrivacy` lets the sender in. One read for the whole list.
  */
-export const invitableUsers = (senderId: string, recipientIds: readonly string[]) =>
-	Effect.gen(function* () {
-		if (!recipientIds.length) return new Set<string>()
-		const users = yield* all<
-			UserRow & { friend: number }
-		>`SELECT u.*, EXISTS (SELECT 1 FROM friends f WHERE f.accepted = 1 AND ((f.user_id = ${senderId} AND f.friend_id = u.id) OR (f.user_id = u.id AND f.friend_id = ${senderId}))) AS friend
-		FROM users u WHERE u.id IN (SELECT value FROM json_each(${JSON.stringify(recipientIds)})) AND u.id != ${senderId}
+export const invitableUsers = Effect.fn('social.preferences.invitableUsers')(function* (
+	senderId: string,
+	recipientIds: readonly string[],
+) {
+	if (!recipientIds.length) return new Set<string>()
+	const users = yield* all<
+		UserRow & { friend: number }
+	>`SELECT u.*, EXISTS (SELECT 1 FROM friends f WHERE f.accepted = 1 AND ((f.user_id = ${senderId} AND f.friend_id = u.id) OR (f.user_id = u.id AND f.friend_id = ${senderId}))) AS friend
+		FROM users u WHERE u.id IN (SELECT value FROM json_each(${idList(recipientIds)})) AND u.id != ${senderId}
 		AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.user_id = ${senderId} AND b.blocked_id = u.id) OR (b.user_id = u.id AND b.blocked_id = ${senderId}))`
-		return new Set(
-			users
-				.filter((user) => {
-					const privacy = preferences(user).social.sharedInstancesPrivacy
-					return privacy === 'everyone' || (privacy === 'friends' && user.friend === 1)
-				})
-				.map((user) => user.id),
-		)
-	})
+	return new Set(
+		users
+			.filter((user) => {
+				const privacy = preferences(user).social.sharedInstancesPrivacy
+				return privacy === 'everyone' || (privacy === 'friends' && user.friend === 1)
+			})
+			.map((user) => user.id),
+	)
+})

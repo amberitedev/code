@@ -1,6 +1,7 @@
 import { CodeExpired } from '@amberite/contracts/backend'
 import { DurableObject } from 'cloudflare:workers'
 import { Effect } from 'effect'
+import { nowIso } from '../common/time'
 
 import { invalidCredentials } from '../common/auth'
 import { digest } from '../common/crypto'
@@ -40,15 +41,17 @@ export class CoreSignIn extends DurableObject<Env> {
  * Core, signed out: wait for approval on a WebSocket, sent with the key from `RequestSignInCode`.
  * `CodeExpired` when the code is gone, like `PollSignIn`.
  */
-export const waitForSignIn = (request: Request, key: string) =>
-	Effect.gen(function* () {
-		if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
-			return new Response('WebSocket required', { status: 426 })
-		if (!key.startsWith('amc_')) return yield* invalidCredentials()
-		const pending = yield* first<{
-			core_id: string
-		}>`SELECT core_id FROM core_auth_codes WHERE key_hash = ${yield* Effect.promise(() => digest(key))} AND expires > ${new Date().toISOString()}`
-		if (!pending) return yield* new CodeExpired({ message: 'That code has expired' })
-		const env = yield* Bindings
-		return yield* Effect.promise(() => env.CORE_SIGN_IN.getByName(pending.core_id).fetch(request))
-	})
+export const waitForSignIn = Effect.fn('cores.sign-in.waitForSignIn')(function* (
+	request: Request,
+	key: string,
+) {
+	if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
+		return new Response('WebSocket required', { status: 426 })
+	if (!key.startsWith('amc_')) return yield* invalidCredentials()
+	const pending = yield* first<{
+		core_id: string
+	}>`SELECT core_id FROM core_auth_codes WHERE key_hash = ${yield* Effect.promise(() => digest(key))} AND expires > ${yield* nowIso}`
+	if (!pending) return yield* new CodeExpired({ message: 'That code has expired' })
+	const env = yield* Bindings
+	return yield* Effect.promise(() => env.CORE_SIGN_IN.getByName(pending.core_id).fetch(request))
+})

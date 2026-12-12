@@ -6,6 +6,7 @@ import {
 } from '@amberite/contracts/backend'
 import { DurableObject } from 'cloudflare:workers'
 import { Effect, Option, Schema } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { Headers } from 'effect/http'
 
 import { listedCoreFor, tokenOf } from '../common/auth'
@@ -39,29 +40,27 @@ export class CoreLink extends DurableObject<Env> {
 	async introduce(dialer: Dialer): Promise<Listener | null> {
 		const sockets = this.ctx.getWebSockets()
 		if (!sockets.length) return null
-		const request = crypto.randomUUID()
+		const request = SecureRandom.uuidV4Unsafe()
 		const introduction: Introduction = { request, dialer }
-		let giveUp: ReturnType<typeof setTimeout> | undefined
-		const answered = new Promise<Listener | null>((resolve) => {
-			this.waiting.set(request, resolve)
-			giveUp = setTimeout(() => resolve(null), ANSWER_MS)
-		})
-		try {
-			// A socket the Core replaced may still be closing; sending on it throws.
-			let sent = 0
-			for (const socket of sockets) {
-				try {
-					socket.send(JSON.stringify(introduction))
-					sent++
-				} catch {
-					continue
-				}
+		// A socket the Core replaced may still be closing; sending on it throws.
+		let sent = 0
+		for (const socket of sockets) {
+			try {
+				socket.send(JSON.stringify(introduction))
+				sent++
+			} catch {
+				continue
 			}
-			return sent ? await answered : null
-		} finally {
-			clearTimeout(giveUp)
-			this.waiting.delete(request)
 		}
+		if (!sent) return null
+		const answered = Effect.callback<Listener | null>((resume) => {
+			this.waiting.set(request, (answer) => resume(Effect.succeed(answer)))
+			return Effect.sync(() => this.waiting.delete(request))
+		}).pipe(
+			Effect.timeoutOption(ANSWER_MS),
+			Effect.map(Option.getOrElse(() => null)),
+		)
+		return Effect.runPromise(answered)
 	}
 
 	webSocketMessage(_socket: WebSocket, raw: string | ArrayBuffer): void {
@@ -97,11 +96,10 @@ export class CoreLink extends DurableObject<Env> {
 }
 
 /** Core, signed in: the WebSocket it is introduced to dialers on. */
-export const linkCore = (request: Request) =>
-	Effect.gen(function* () {
-		if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
-			return new Response('WebSocket required', { status: 426 })
-		const core = yield* listedCoreFor(tokenOf(Headers.fromInput(request.headers)))
-		const env = yield* Bindings
-		return yield* Effect.promise(() => env.CORE_LINK.getByName(core.id).fetch(request))
-	})
+export const linkCore = Effect.fn('cores.link.linkCore')(function* (request: Request) {
+	if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
+		return new Response('WebSocket required', { status: 426 })
+	const core = yield* listedCoreFor(tokenOf(Headers.fromInput(request.headers)))
+	const env = yield* Bindings
+	return yield* Effect.promise(() => env.CORE_LINK.getByName(core.id).fetch(request))
+})

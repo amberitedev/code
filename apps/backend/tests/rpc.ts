@@ -56,7 +56,7 @@ export const caller =
 				const method = client[tag] as (
 					payload: Payload<Tag>,
 					options: { headers: Record<string, string> },
-				) => Effect.Effect<Success<Tag>, unknown>
+				) => Effect.Effect<Success<Tag>, Effect.Error<ReturnType<Client[Tag]>>>
 				return method(payload, {
 					headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
 				})

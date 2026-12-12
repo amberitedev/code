@@ -1,4 +1,5 @@
 import { D1Client } from '@effect/sql-d1/D1Client'
+import { idList } from '../common/json'
 import { SqlSchema, Statement } from 'effect/sql'
 import {
 	CurrentAccount,
@@ -12,6 +13,7 @@ import {
 	NotFound,
 } from '@amberite/contracts/backend'
 import { Effect, Schema } from 'effect'
+import { inIso } from '../common/time'
 
 import {
 	type NotificationRow,
@@ -60,12 +62,14 @@ const inviteInvalid = (message: string) => new InvalidInput({ message })
  * Of `ids`, the users `senderId` may invite, and the rest as `failed`. The sender is neither:
  * inviting yourself does nothing.
  */
-export const inviteesOf = (senderId: string, ids: readonly string[]) =>
-	Effect.gen(function* () {
-		const others = [...new Set(ids)].filter((id) => id !== senderId)
-		const allowed = yield* invitableUsers(senderId, others)
-		return { allowed: [...allowed], failed: others.filter((id) => !allowed.has(id)) }
-	})
+export const inviteesOf = Effect.fn('sharing.invites.inviteesOf')(function* (
+	senderId: string,
+	ids: readonly string[],
+) {
+	const others = [...new Set(ids)].filter((id) => id !== senderId)
+	const allowed = yield* invitableUsers(senderId, others)
+	return { allowed: [...allowed], failed: others.filter((id) => !allowed.has(id)) }
+})
 
 /**
  * Once the share has a ready version, tells every pending member and player not yet told that
@@ -73,33 +77,34 @@ export const inviteesOf = (senderId: string, ids: readonly string[]) =>
  * transaction, so a concurrent call sends each only once. A player is invited to the server, by
  * its Core's owner, under the server's name.
  */
-export const notifyReadyInvites = (id: string) =>
-	Effect.gen(function* () {
-		const sql = yield* D1Client
-		const ready =
-			yield* first`SELECT 1 FROM shared_instance_versions WHERE instance_id = ${id} AND ready = 1 LIMIT 1`
-		if (!ready) return
-		// Gone when the share was deleted in between: nobody is left to tell.
-		const item = yield* first<InstanceRow>`SELECT * FROM shared_instances WHERE id = ${id}`
-		if (!item) return
-		const body = (name: Statement.Fragment, by: Statement.Fragment) =>
-			sql`json_object('type','shared_instance_invite','shared_instance_id',${id},'shared_instance_name',${name},'shared_instance_icon',${item.icon},'shared_instance_icon_config',json(${item.icon_config}),'invited_by',${by})`
-		const pendingMembers = sql`instance_id = ${id} AND joined_at IS NULL AND notified = 0`
-		const pendingPlayers = sql`s.instance_id = ${id} AND p.joined_at IS NULL AND p.notified = 0`
-		const players = Statement.literal(PLAYERS)
-		const [members, invitedPlayers] = yield* Effect.orDie(
-			sql.batch([
-				sql<NotificationRow>`INSERT INTO notifications (id,user_id,body,created) SELECT lower(hex(randomblob(8))),user_id,${body(sql`${item.name}`, sql`${item.owner_id}`)},${now()} FROM shared_instance_users WHERE ${pendingMembers} RETURNING *`,
-				sql<NotificationRow>`INSERT INTO notifications (id,user_id,body,created) SELECT lower(hex(randomblob(8))),p.user_id,${body(sql.literal('s.name'), sql.literal('c.owner_id'))},${now()} FROM ${players} JOIN cores c ON c.id = p.core_id WHERE ${pendingPlayers} RETURNING *`,
-				sql`UPDATE shared_instance_users SET notified = 1 WHERE ${pendingMembers}`,
-				sql`UPDATE hosted_server_players SET notified = 1 WHERE (core_id, server_id, user_id) IN (SELECT p.core_id, p.server_id, p.user_id FROM ${players} WHERE ${pendingPlayers})`,
-			]),
-		)
-		yield* Effect.forEach([...members, ...invitedPlayers], pushNotification, {
-			concurrency: 'unbounded',
-			discard: true,
-		})
+export const notifyReadyInvites = Effect.fn('sharing.invites.notifyReadyInvites')(function* (
+	id: string,
+) {
+	const sql = yield* D1Client
+	const ready =
+		yield* first`SELECT 1 FROM shared_instance_versions WHERE instance_id = ${id} AND ready = 1 LIMIT 1`
+	if (!ready) return
+	// Gone when the share was deleted in between: nobody is left to tell.
+	const item = yield* first<InstanceRow>`SELECT * FROM shared_instances WHERE id = ${id}`
+	if (!item) return
+	const body = (name: Statement.Fragment, by: Statement.Fragment) =>
+		sql`json_object('type','shared_instance_invite','shared_instance_id',${id},'shared_instance_name',${name},'shared_instance_icon',${item.icon},'shared_instance_icon_config',json(${item.icon_config}),'invited_by',${by})`
+	const pendingMembers = sql`instance_id = ${id} AND joined_at IS NULL AND notified = 0`
+	const pendingPlayers = sql`s.instance_id = ${id} AND p.joined_at IS NULL AND p.notified = 0`
+	const players = Statement.literal(PLAYERS)
+	const [members, invitedPlayers] = yield* Effect.orDie(
+		sql.batch([
+			sql<NotificationRow>`INSERT INTO notifications (id,user_id,body,created) SELECT lower(hex(randomblob(8))),user_id,${body(sql`${item.name}`, sql`${item.owner_id}`)},${now()} FROM shared_instance_users WHERE ${pendingMembers} RETURNING *`,
+			sql<NotificationRow>`INSERT INTO notifications (id,user_id,body,created) SELECT lower(hex(randomblob(8))),p.user_id,${body(sql.literal('s.name'), sql.literal('c.owner_id'))},${now()} FROM ${players} JOIN cores c ON c.id = p.core_id WHERE ${pendingPlayers} RETURNING *`,
+			sql`UPDATE shared_instance_users SET notified = 1 WHERE ${pendingMembers}`,
+			sql`UPDATE hosted_server_players SET notified = 1 WHERE (core_id, server_id, user_id) IN (SELECT p.core_id, p.server_id, p.user_id FROM ${players} WHERE ${pendingPlayers})`,
+		]),
+	)
+	yield* Effect.forEach([...members, ...invitedPlayers], pushNotification, {
+		concurrency: 'unbounded',
+		discard: true,
 	})
+})
 
 /** Marks read the user's invites to the share, which the App replays at sign-in while unread. */
 const readInvites = (id: string, user: string) =>
@@ -133,27 +138,28 @@ const shareLinks = SqlSchema.findAll({
 })
 
 /** Marks a share installed once someone other than the owner joins it. Leaving never clears it. */
-const installedOnce = (item: InstanceRow, userId: string) =>
-	Effect.gen(function* () {
-		if (item.installed_once || userId === item.owner_id) return
-		yield* run`UPDATE shared_instances SET installed_once = 1 WHERE id = ${item.id}`
-	})
+const installedOnce = Effect.fn('sharing.invites.installedOnce')(function* (
+	item: InstanceRow,
+	userId: string,
+) {
+	if (item.installed_once || userId === item.owner_id) return
+	yield* run`UPDATE shared_instances SET installed_once = 1 WHERE id = ${item.id}`
+})
 
-const usableLink = (id: string) =>
-	Effect.gen(function* () {
-		const link =
-			yield* first<InviteRow>`SELECT * FROM shared_instance_invites WHERE id = ${id} AND expiration > ${now()} AND (max_uses = 0 OR uses < max_uses)`
-		if (!link) return yield* inviteInvalid('Invite is invalid or expired')
-		return link
-	})
+const usableLink = Effect.fn('sharing.invites.usableLink')(function* (id: string) {
+	const link =
+		yield* first<InviteRow>`SELECT * FROM shared_instance_invites WHERE id = ${id} AND expiration > ${now()} AND (max_uses = 0 OR uses < max_uses)`
+	if (!link) return yield* inviteInvalid('Invite is invalid or expired')
+	return link
+})
 
 /**
  * What the link shares, shown before accepting. With `version` it adds the latest ready
  * version for the install preview, without file keys or pool access, which only members get. It
  * has no version while none is ready or the instance is quarantined.
  */
-const previewInvite = (id: string, withVersion: boolean) =>
-	Effect.gen(function* () {
+const previewInvite = Effect.fn('sharing.invites.previewInvite')(
+	function* (id: string, withVersion: boolean) {
 		const link = yield* usableLink(id)
 		const item = yield* instance(link.instance_id)
 		const ready =
@@ -210,29 +216,32 @@ const previewInvite = (id: string, withVersion: boolean) =>
 					}
 				: {}),
 		} satisfies Invite
-	}).pipe(Effect.catchTag('InvalidInput', ({ message }) => Effect.fail(new NotFound({ message }))))
+	},
+	Effect.catchTag('InvalidInput', ({ message }) => Effect.fail(new NotFound({ message }))),
+)
 
 /**
  * A new invite link to the share `instanceId`, or with `server`, to be a player of that server.
  * The share's expired links go in the same write: nothing reads them, and making a link is the
  * only way to add more.
  */
-export const createLink = (link: NewInviteLink, instanceId: string, server?: HostedServerRow) =>
-	Effect.gen(function* () {
-		const sql = yield* D1Client
-		const id = inviteCode()
-		const maxAge = link.maxAge ?? 604800
-		const expiration = new Date(
-			Date.now() + (maxAge === 0 ? 31536000 : maxAge) * 1000,
-		).toISOString()
-		yield* Effect.orDie(
-			sql.batch([
-				sql`DELETE FROM shared_instance_invites WHERE instance_id = ${instanceId} AND expiration <= ${now()}`,
-				sql`INSERT INTO shared_instance_invites (id,instance_id,expiration,max_uses,core_id,server_id) VALUES (${id},${instanceId},${expiration},${link.maxUses ?? 0},${server?.core_id ?? null},${server?.server_id ?? null})`,
-			]),
-		)
-		return { id }
-	})
+export const createLink = Effect.fn('sharing.invites.createLink')(function* (
+	link: NewInviteLink,
+	instanceId: string,
+	server?: HostedServerRow,
+) {
+	const sql = yield* D1Client
+	const id = inviteCode()
+	const maxAge = link.maxAge ?? 604800
+	const expiration = yield* inIso((maxAge === 0 ? 31536000 : maxAge) * 1000)
+	yield* Effect.orDie(
+		sql.batch([
+			sql`DELETE FROM shared_instance_invites WHERE instance_id = ${instanceId} AND expiration <= ${now()}`,
+			sql`INSERT INTO shared_instance_invites (id,instance_id,expiration,max_uses,core_id,server_id) VALUES (${id},${instanceId},${expiration},${link.maxUses ?? 0},${server?.core_id ?? null},${server?.server_id ?? null})`,
+		]),
+	)
+	return { id }
+})
 
 /** Anyone may preview an invite, signed in or not. */
 export const publicInviteHandlers = {
@@ -240,144 +249,141 @@ export const publicInviteHandlers = {
 } satisfies Handlers
 
 export const memberHandlers = {
-	ListInstanceUsers: ({ id }) =>
-		Effect.gen(function* () {
-			const user = yield* sharer
-			const item = yield* readable(id, user.id)
-			// Players get the content, not the list of who the instance is shared with.
-			if (!(yield* joinedMember(item, user.id)))
-				return yield* new Forbidden({ message: 'Only members see who an instance is shared with' })
-			const users =
-				yield* all<InstanceUser>`SELECT user_id AS id,joined_at AS joinedAt,join_type AS joinType,last_played AS lastPlayed FROM shared_instance_users WHERE instance_id = ${item.id}`
-			const tokens = yield* first<{
-				count: number
-			}>`SELECT COUNT(*) AS count FROM shared_instance_invites WHERE instance_id = ${item.id} AND server_id IS NULL AND expiration > ${now()} AND (max_uses = 0 OR uses < max_uses)`
-			return { users, tokens: tokens?.count ?? 0 }
-		}),
-	InviteInstanceUsers: ({ id, userIds }) =>
-		Effect.gen(function* () {
-			const user = yield* sharer
-			const item = yield* owned(id, user.id)
-			// Everyone who accepts sharing invitations is invited; the rest come back in `failed`.
-			const { allowed, failed } = yield* inviteesOf(user.id, userIds)
-			if (allowed.length)
-				yield* run`INSERT OR IGNORE INTO shared_instance_users (instance_id,user_id,join_type) SELECT ${item.id}, value, 'invite' FROM json_each(${JSON.stringify(allowed)})`
-			yield* notifyReadyInvites(item.id)
-			yield* notifyMembers(item.id, 'users', user.id)
-			return { failed }
-		}),
-	RemoveInstanceUsers: ({ id, userIds }) =>
-		Effect.gen(function* () {
-			const user = yield* sharer
-			const sql = yield* D1Client
-			const item = yield* readable(id, user.id).pipe(Effect.catchTag('NotMember', revokedForbidden))
-			const ids = [...new Set(userIds)]
-			if (ids.some((other) => other !== user.id)) yield* owner(item, user.id)
-			if (ids.includes(item.owner_id))
-				return yield* new Forbidden({ message: 'The owner cannot leave their own instance' })
-			if (!ids.length) return
-			yield* Effect.orDie(
-				sql.batch([
-					sql`DELETE FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
-					// Leaving a share a player reads also leaves the servers it came through.
-					...(ids.includes(user.id)
-						? [
-								sql`DELETE FROM hosted_server_players WHERE user_id = ${user.id} AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id})`,
-							]
-						: []),
-					// A member who leaves or is kicked can no longer pass the share on through their servers.
-					...(yield* dropServers(item.id, ids)),
-				]),
-			)
-			yield* notifyMembers(item.id, 'users', user.id)
-			yield* notifyUsers(
-				ids.filter((other) => other !== user.id),
-				item.id,
-				'users',
-			)
-		}),
+	ListInstanceUsers: Effect.fn('sharing.invites.ListInstanceUsers')(function* ({ id }) {
+		const user = yield* sharer
+		const item = yield* readable(id, user.id)
+		// Players get the content, not the list of who the instance is shared with.
+		if (!(yield* joinedMember(item, user.id)))
+			return yield* new Forbidden({ message: 'Only members see who an instance is shared with' })
+		const users =
+			yield* all<InstanceUser>`SELECT user_id AS id,joined_at AS joinedAt,join_type AS joinType,last_played AS lastPlayed FROM shared_instance_users WHERE instance_id = ${item.id}`
+		const tokens = yield* first<{
+			count: number
+		}>`SELECT COUNT(*) AS count FROM shared_instance_invites WHERE instance_id = ${item.id} AND server_id IS NULL AND expiration > ${now()} AND (max_uses = 0 OR uses < max_uses)`
+		return { users, tokens: tokens?.count ?? 0 }
+	}),
+	InviteInstanceUsers: Effect.fn('sharing.invites.InviteInstanceUsers')(function* ({
+		id,
+		userIds,
+	}) {
+		const user = yield* sharer
+		const item = yield* owned(id, user.id)
+		// Everyone who accepts sharing invitations is invited; the rest come back in `failed`.
+		const { allowed, failed } = yield* inviteesOf(user.id, userIds)
+		if (allowed.length)
+			yield* run`INSERT OR IGNORE INTO shared_instance_users (instance_id,user_id,join_type) SELECT ${item.id}, value, 'invite' FROM json_each(${idList(allowed)})`
+		yield* notifyReadyInvites(item.id)
+		yield* notifyMembers(item.id, 'users', user.id)
+		return { failed }
+	}),
+	RemoveInstanceUsers: Effect.fn('sharing.invites.RemoveInstanceUsers')(function* ({
+		id,
+		userIds,
+	}) {
+		const user = yield* sharer
+		const sql = yield* D1Client
+		const item = yield* readable(id, user.id).pipe(Effect.catchTag('NotMember', revokedForbidden))
+		const ids = [...new Set(userIds)]
+		if (ids.some((other) => other !== user.id)) yield* owner(item, user.id)
+		if (ids.includes(item.owner_id))
+			return yield* new Forbidden({ message: 'The owner cannot leave their own instance' })
+		if (!ids.length) return
+		yield* Effect.orDie(
+			sql.batch([
+				sql`DELETE FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id IN (SELECT value FROM json_each(${idList(ids)}))`,
+				// Leaving a share a player reads also leaves the servers it came through.
+				...(ids.includes(user.id)
+					? [
+							sql`DELETE FROM hosted_server_players WHERE user_id = ${user.id} AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id})`,
+						]
+					: []),
+				// A member who leaves or is kicked can no longer pass the share on through their servers.
+				...(yield* dropServers(item.id, ids)),
+			]),
+		)
+		yield* notifyMembers(item.id, 'users', user.id)
+		yield* notifyUsers(
+			ids.filter((other) => other !== user.id),
+			item.id,
+			'users',
+		)
+	}),
 	// A server's links are listed with its players.
-	ListInvites: ({ id }) =>
-		Effect.gen(function* () {
-			const user = yield* sharer
-			yield* owner(yield* instance(id), user.id)
-			return yield* Effect.orDie(shareLinks(id))
-		}),
-	CreateInvite: ({ id, ...link }) =>
-		Effect.gen(function* () {
-			const user = yield* sharer
-			yield* owner(yield* instance(id), user.id)
-			return yield* createLink(link, id)
-		}),
+	ListInvites: Effect.fn('sharing.invites.ListInvites')(function* ({ id }) {
+		const user = yield* sharer
+		yield* owner(yield* instance(id), user.id)
+		return yield* Effect.orDie(shareLinks(id))
+	}),
+	CreateInvite: Effect.fn('sharing.invites.CreateInvite')(function* ({ id, ...link }) {
+		const user = yield* sharer
+		yield* owner(yield* instance(id), user.id)
+		return yield* createLink(link, id)
+	}),
 	// The invite to the share may have come as a member or as a player of a server following it;
 	// accepting or declining answers every pending one.
-	AcceptPendingInvite: ({ id }) =>
-		Effect.gen(function* () {
-			const user = yield* sharer
-			const sql = yield* D1Client
-			const item = yield* instance(id)
-			const [members, players] = yield* Effect.orDie(
-				sql.batch([
-					sql`UPDATE shared_instance_users SET joined_at = COALESCE(joined_at,${now()}) WHERE instance_id = ${item.id} AND user_id = ${user.id} RETURNING 1`,
-					sql`UPDATE hosted_server_players SET joined_at = COALESCE(joined_at,${now()}) WHERE user_id = ${user.id} AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id}) RETURNING 1`,
-					yield* readInvites(item.id, user.id),
-				]),
-			)
-			if (!members.length && !players.length)
-				return yield* new NotFound({ message: 'Pending invite was not found' })
-			yield* installedOnce(item, user.id)
-			yield* notifyMembers(item.id, 'users', user.id)
-		}),
+	AcceptPendingInvite: Effect.fn('sharing.invites.AcceptPendingInvite')(function* ({ id }) {
+		const user = yield* sharer
+		const sql = yield* D1Client
+		const item = yield* instance(id)
+		const [members, players] = yield* Effect.orDie(
+			sql.batch([
+				sql`UPDATE shared_instance_users SET joined_at = COALESCE(joined_at,${now()}) WHERE instance_id = ${item.id} AND user_id = ${user.id} RETURNING 1`,
+				sql`UPDATE hosted_server_players SET joined_at = COALESCE(joined_at,${now()}) WHERE user_id = ${user.id} AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id}) RETURNING 1`,
+				yield* readInvites(item.id, user.id),
+			]),
+		)
+		if (!members.length && !players.length)
+			return yield* new NotFound({ message: 'Pending invite was not found' })
+		yield* installedOnce(item, user.id)
+		yield* notifyMembers(item.id, 'users', user.id)
+	}),
 	// Declining is open to an account barred from sharing: it only takes the invite back.
-	DeclinePendingInvite: ({ id }) =>
-		Effect.gen(function* () {
-			const user = yield* CurrentAccount
-			const sql = yield* D1Client
-			const item = yield* instance(id)
-			const [members, players] = yield* Effect.orDie(
-				sql.batch([
-					sql`DELETE FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id = ${user.id} AND joined_at IS NULL RETURNING 1`,
-					sql`DELETE FROM hosted_server_players WHERE user_id = ${user.id} AND joined_at IS NULL AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id}) RETURNING 1`,
-					yield* readInvites(item.id, user.id),
-				]),
-			)
-			if (members.length || players.length) yield* notifyMembers(item.id, 'users', user.id)
-		}),
-	AcceptInvite: ({ id, inviteId }) =>
-		Effect.gen(function* () {
-			const user = yield* sharer
-			const sql = yield* D1Client
-			const item = yield* instance(id)
-			const link =
-				yield* first<InviteRow>`SELECT * FROM shared_instance_invites WHERE id = ${inviteId}`
-			// A server's link makes them a player of that server; any other makes them a member.
-			const joined = link?.server_id
-				? yield* first<{
-						joined_at: string | null
-					}>`SELECT joined_at FROM hosted_server_players WHERE core_id = ${link.core_id} AND server_id = ${link.server_id} AND user_id = ${user.id}`
-				: yield* first<{
-						joined_at: string | null
-					}>`SELECT joined_at FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id = ${user.id}`
-			if (joined?.joined_at) return
-			const usable = yield* usableLink(inviteId)
-			if (usable.instance_id !== item.id) return yield* inviteInvalid('Invite was not found')
-			yield* Effect.orDie(
-				sql.batch([
-					usable.server_id
-						? sql`INSERT INTO hosted_server_players (core_id,server_id,user_id,joined_at,join_type) SELECT l.core_id,l.server_id,${user.id},${now()},'link' FROM shared_instance_invites l JOIN hosted_servers s ON s.core_id = l.core_id AND s.server_id = l.server_id AND s.instance_id = l.instance_id WHERE ${Statement.literal(LIVE_SERVER)} AND l.id = ${inviteId} AND l.expiration > ${now()} AND (l.max_uses = 0 OR l.uses < l.max_uses) ON CONFLICT(core_id,server_id,user_id) DO UPDATE SET joined_at = excluded.joined_at,join_type = excluded.join_type`
-						: sql`INSERT INTO shared_instance_users (instance_id,user_id,joined_at,join_type) SELECT instance_id,${user.id},${now()},'link' FROM shared_instance_invites WHERE id = ${inviteId} AND expiration > ${now()} AND (max_uses = 0 OR uses < max_uses) ON CONFLICT(instance_id,user_id) DO UPDATE SET joined_at = excluded.joined_at,join_type = excluded.join_type`,
-					sql`UPDATE shared_instance_invites SET uses = uses + 1 WHERE id = ${inviteId} AND changes() > 0`,
-					yield* readInvites(item.id, user.id),
-				]),
-			)
-			yield* member(item, user.id).pipe(Effect.catchTag('NotMember', revokedForbidden))
-			yield* installedOnce(item, user.id)
-			yield* notifyMembers(item.id, 'users', user.id)
-		}),
-	DeleteInvite: ({ id, inviteId }) =>
-		Effect.gen(function* () {
-			const user = yield* sharer
-			yield* owner(yield* instance(id), user.id)
-			yield* run`DELETE FROM shared_instance_invites WHERE id = ${inviteId} AND instance_id = ${id}`
-		}),
+	DeclinePendingInvite: Effect.fn('sharing.invites.DeclinePendingInvite')(function* ({ id }) {
+		const user = yield* CurrentAccount
+		const sql = yield* D1Client
+		const item = yield* instance(id)
+		const [members, players] = yield* Effect.orDie(
+			sql.batch([
+				sql`DELETE FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id = ${user.id} AND joined_at IS NULL RETURNING 1`,
+				sql`DELETE FROM hosted_server_players WHERE user_id = ${user.id} AND joined_at IS NULL AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id}) RETURNING 1`,
+				yield* readInvites(item.id, user.id),
+			]),
+		)
+		if (members.length || players.length) yield* notifyMembers(item.id, 'users', user.id)
+	}),
+	AcceptInvite: Effect.fn('sharing.invites.AcceptInvite')(function* ({ id, inviteId }) {
+		const user = yield* sharer
+		const sql = yield* D1Client
+		const item = yield* instance(id)
+		const link =
+			yield* first<InviteRow>`SELECT * FROM shared_instance_invites WHERE id = ${inviteId}`
+		// A server's link makes them a player of that server; any other makes them a member.
+		const joined = link?.server_id
+			? yield* first<{
+					joined_at: string | null
+				}>`SELECT joined_at FROM hosted_server_players WHERE core_id = ${link.core_id} AND server_id = ${link.server_id} AND user_id = ${user.id}`
+			: yield* first<{
+					joined_at: string | null
+				}>`SELECT joined_at FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id = ${user.id}`
+		if (joined?.joined_at) return
+		const usable = yield* usableLink(inviteId)
+		if (usable.instance_id !== item.id) return yield* inviteInvalid('Invite was not found')
+		yield* Effect.orDie(
+			sql.batch([
+				usable.server_id
+					? sql`INSERT INTO hosted_server_players (core_id,server_id,user_id,joined_at,join_type) SELECT l.core_id,l.server_id,${user.id},${now()},'link' FROM shared_instance_invites l JOIN hosted_servers s ON s.core_id = l.core_id AND s.server_id = l.server_id AND s.instance_id = l.instance_id WHERE ${Statement.literal(LIVE_SERVER)} AND l.id = ${inviteId} AND l.expiration > ${now()} AND (l.max_uses = 0 OR l.uses < l.max_uses) ON CONFLICT(core_id,server_id,user_id) DO UPDATE SET joined_at = excluded.joined_at,join_type = excluded.join_type`
+					: sql`INSERT INTO shared_instance_users (instance_id,user_id,joined_at,join_type) SELECT instance_id,${user.id},${now()},'link' FROM shared_instance_invites WHERE id = ${inviteId} AND expiration > ${now()} AND (max_uses = 0 OR uses < max_uses) ON CONFLICT(instance_id,user_id) DO UPDATE SET joined_at = excluded.joined_at,join_type = excluded.join_type`,
+				sql`UPDATE shared_instance_invites SET uses = uses + 1 WHERE id = ${inviteId} AND changes() > 0`,
+				yield* readInvites(item.id, user.id),
+			]),
+		)
+		yield* member(item, user.id).pipe(Effect.catchTag('NotMember', revokedForbidden))
+		yield* installedOnce(item, user.id)
+		yield* notifyMembers(item.id, 'users', user.id)
+	}),
+	DeleteInvite: Effect.fn('sharing.invites.DeleteInvite')(function* ({ id, inviteId }) {
+		const user = yield* sharer
+		yield* owner(yield* instance(id), user.id)
+		yield* run`DELETE FROM shared_instance_invites WHERE id = ${inviteId} AND instance_id = ${id}`
+	}),
 } satisfies Handlers

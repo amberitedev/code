@@ -1,4 +1,5 @@
 {
+	"extends": "../../tsconfig.effect.json",
 	"compilerOptions": {
 		"target": "ES2022",
 		"module": "ESNext",
@@ -12,5 +13,5 @@
 		"resolveJsonModule": true,
 		"allowImportingTsExtensions": true
 	},
-	"include": ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts", "alchemy.run.ts"]
+	"include": ["src/**/*.ts", "tests/**/*.ts", "alchemy.run.ts"]
 }
