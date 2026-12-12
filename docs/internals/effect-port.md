@@ -55,7 +55,8 @@ Use something else where it fits better, for example HTTP for large files.
 - **A Core:** an RPC client over `TauriSocket`. The host's Rust opens the `connect` tunnel and
   the bytes pass through unchanged. The website will swap in its own transport later.
 - **Backend:** HTTP.
-- **Modrinth:** `api-client`, wrapped so pages call it like any other Effect service.
+- **Modrinth:** our own `HttpApi` of the calls we use (`contracts/src/modrinth.ts`), which the page
+  calls straight, not through the host. `vp run test:live` checks it against Modrinth's live spec.
 
 Rust implements the TypeScript contracts through `rsfx::import!`, so a contract change fails
 every Rust line that relies on it at compile time. Live data, such as console output, downloads

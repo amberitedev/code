@@ -49,6 +49,7 @@ export default defineConfig({
 						// Retired with the Vue App (RETIRED in scripts/check-changed.ts): it calls an engine contract that is gone.
 						'packages/ui/src/composables/server-sharing/invite-link.test.ts',
 						'**/*.browser.test.ts',
+						'**/*.live.test.ts',
 						'**/.data/**',
 						'**/.repos/**',
 						'**/dist/**',
@@ -57,6 +58,15 @@ export default defineConfig({
 					],
 					hookTimeout: 60_000,
 					testTimeout: 60_000,
+				},
+			},
+			{
+				// Checks against live services, such as our Modrinth contract against Modrinth's spec.
+				test: {
+					name: 'live',
+					environment: 'node',
+					include: ['packages/*/src/**/*.live.test.ts'],
+					testTimeout: 120_000,
 				},
 			},
 			'apps/app-frontend/vitest.browser.config.ts',

@@ -189,7 +189,8 @@ const contractTests = NodeFS.readdirSync(NodePath.join(root, 'packages/contracts
 	recursive: true,
 	encoding: 'utf8',
 })
-	.filter((file) => file.endsWith('.test.ts'))
+	// Live tests check outside services, not our change; `test:live` runs them.
+	.filter((file) => file.endsWith('.test.ts') && !file.endsWith('.live.test.ts'))
 	.map((file) => `packages/contracts/src/${file.replaceAll('\\', '/')}`)
 // Both languages' tests of a shared rule read its cases file, so a changed case runs them.
 const sharedTests = NodeFS.readdirSync(NodePath.join(root, 'packages/shared/src'))
