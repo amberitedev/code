@@ -17,11 +17,16 @@ pub const MAX_ICON_SYMBOL_LENGTH: usize = 64;
 )]
 pub enum IconBackground {
     /// A solid `#RRGGBB` color.
-    Color { value: String },
+    Color {
+        #[schema(check(is_pattern("^#[0-9a-fA-F]{6}$")))]
+        value: String,
+    },
     /// A gradient from `top_color` at the top edge to `bottom_color` at the bottom edge.
     #[serde(rename = "linear-top-down-gradient")]
     LinearTopDownGradient {
+        #[schema(check(is_pattern("^#[0-9a-fA-F]{6}$")))]
         top_color: String,
+        #[schema(check(is_pattern("^#[0-9a-fA-F]{6}$")))]
         bottom_color: String,
     },
 }
@@ -34,6 +39,7 @@ pub enum IconBackground {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "SharedIconConfig"))]
 pub struct IconConfig {
     pub background: IconBackground,
+    #[schema(check(is_pattern("^[a-z0-9_]{1,64}$")))]
     pub symbol: String,
 }
 

@@ -24,9 +24,6 @@ ts-rs = { workspace = true, features = [
 ], optional = true }
 url = { workspace = true, features = ["serde"] }
 
-[dev-dependencies]
-rsfx = { workspace = true, features = ["typescript"] }
-
 [features]
 default = []
 toasty = ["dep:toasty"]

@@ -15,12 +15,14 @@
 		"./schema/*": "./schema/*.ts"
 	},
 	"scripts": {
-		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+		"codegen": "rsfx-codegen rust",
+		"typecheck": "rsfx-codegen rust && tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
 	},
 	"dependencies": {
 		"effect": "4.2.0"
 	},
 	"devDependencies": {
+		"@rsfx/codegen": "workspace:*",
 		"@types/node": "^24",
 		"typescript": "^7.0.2"
 	}

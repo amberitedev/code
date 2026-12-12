@@ -1,27 +1,13 @@
 //! Conversions of the engine's types that every part of the contract shares.
 
-use chrono::{DateTime, Utc};
 use rsfx::import;
-use rsfx::schema::{self, DateTimeUtc, JsonCodec, Schema};
+use rsfx::schema::{self, JsonCodec, Schema};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::state;
 
 import!({ ModLoader, ProjectType, ReleaseChannel } from "@amberite/contracts/engine");
-
-/// Times outside JavaScript's `Date` range, some 270,000 years either way, never reach here.
-pub(super) fn date_time(time: DateTime<Utc>) -> DateTimeUtc {
-    DateTimeUtc::from_epoch_millis(time.timestamp_millis()).unwrap_or_else(
-        || rsfx::die(format!("{time} is outside JavaScript's dates")),
-    )
-}
-
-pub(super) fn maybe_date_time(
-    time: Option<DateTime<Utc>>,
-) -> Option<DateTimeUtc> {
-    time.map(date_time)
-}
 
 pub(super) fn loader(loader: state::ModLoader) -> ModLoader {
     use state::ModLoader as Loader;

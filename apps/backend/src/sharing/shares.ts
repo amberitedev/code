@@ -4,7 +4,7 @@ import {
 	CurrentAccount,
 	InvalidInput,
 	NotFound,
-	type SharedIconConfig,
+	type SharedInstance,
 } from '@amberite/contracts/backend'
 import { ALLOWANCE_BYTES } from '@amberite/contracts/schema/protocol'
 import { Effect } from 'effect'
@@ -68,7 +68,11 @@ const iconKey = (share: string, upload: string) => `icons/${share}/${upload}`
 
 /** Replaces the share's icon with an uploaded image's `url` or icon editor `config`, and drops
  * the image it had. */
-export const setIcon = (item: InstanceRow, url: string | null, config: SharedIconConfig | null) =>
+export const setIcon = (
+	item: InstanceRow,
+	url: string | null,
+	config: SharedInstance['iconConfig'],
+) =>
 	Effect.gen(function* () {
 		const env = yield* Bindings
 		yield* run`UPDATE shared_instances SET icon = ${url},icon_config = ${config && JSON.stringify(config)} WHERE id = ${item.id}`

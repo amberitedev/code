@@ -1,15 +1,13 @@
 //! What the App and Core do the same way with the backend's shares: an account calls with its
 //! session, and a Core with its key calls the twins it has, acting for its owner.
 
-use modrinth_content_management::icons::{IconBackground, IconConfig};
+use modrinth_content_management::icons::IconConfig;
 use rsfx::import;
 use rsfx::schema::Uint8Array;
 
 use crate::backend::{Backend, BackendCallError};
 
-import!({
-    BackendError, BackendRpcs, SharedIconBackground, SharedIconConfig
-} from "@amberite/contracts/backend");
+import!({ BackendError, BackendRpcs } from "@amberite/contracts/backend");
 
 use backend_rpcs::{
     DeleteServerShare, DeleteSharedInstance, RemoveIcon, RemoveServerShareIcon,
@@ -107,54 +105,16 @@ pub async fn set_icon(
             backend.call(SetServerShareIcon { id, image }).await
         }
         (Icon::Generated(config), Caller::Account) => {
-            let icon = shared_icon(&config);
-            backend.call(SetGeneratedIcon { id, icon }).await
+            backend.call(SetGeneratedIcon { id, icon: config }).await
         }
         (Icon::Generated(config), Caller::Core) => {
-            let icon = shared_icon(&config);
-            backend.call(SetServerShareGeneratedIcon { id, icon }).await
+            backend
+                .call(SetServerShareGeneratedIcon { id, icon: config })
+                .await
         }
         (Icon::None, Caller::Account) => backend.call(RemoveIcon { id }).await,
         (Icon::None, Caller::Core) => {
             backend.call(RemoveServerShareIcon { id }).await
         }
-    }
-}
-
-/// An icon editor icon as the backend keeps it.
-pub fn shared_icon(config: &IconConfig) -> SharedIconConfig {
-    SharedIconConfig {
-        background: match &config.background {
-            IconBackground::Color { value } => SharedIconBackground::Color {
-                value: value.clone(),
-            },
-            IconBackground::LinearTopDownGradient {
-                top_color,
-                bottom_color,
-            } => SharedIconBackground::LinearTopDownGradient {
-                top_color: top_color.clone(),
-                bottom_color: bottom_color.clone(),
-            },
-        },
-        symbol: config.symbol.clone(),
-    }
-}
-
-/// An icon editor icon the backend keeps, as the App draws it.
-pub fn icon_config(icon: SharedIconConfig) -> IconConfig {
-    IconConfig {
-        background: match icon.background {
-            SharedIconBackground::Color { value } => {
-                IconBackground::Color { value }
-            }
-            SharedIconBackground::LinearTopDownGradient {
-                top_color,
-                bottom_color,
-            } => IconBackground::LinearTopDownGradient {
-                top_color,
-                bottom_color,
-            },
-        },
-        symbol: icon.symbol,
     }
 }

@@ -5,7 +5,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
-import { IconConfig } from '../generated/modrinth-content-management'
+import { IconConfig } from '@modrinth/content-management'
 import { EngineError, hostPath, ModLoader, Num, Remote } from './shared'
 import {
 	SharedHistorySettings,

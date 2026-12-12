@@ -3,12 +3,11 @@
 
 use std::time::Duration;
 
-use rsfx::import;
 use rsfx::rpc::{
     Headers, Member, Rpc, RpcClient, RpcError, RpcSerialization, Unary,
 };
 
-import!({ BackendError, BackendRpcs, Paths } from "@amberite/contracts/backend");
+use crate::{BackendError, BackendRpcs, Paths};
 
 /// The backend as one caller: its URL, and the session or Core key every call sends. Cheap to
 /// clone: clones share one connection pool.
@@ -154,8 +153,8 @@ fn message(error: &BackendError) -> String {
 }
 
 /// A local backend for tests. A server must handle every RPC of its group, so a test serves a
-/// group of only the [`BackendRpcs`] RPCs it calls, declared with `rsfx::rpc::rpc_group!`, and
-/// adds [`FakeBackend::handler`] for each.
+/// group of only the [`BackendRpcs`] RPCs it calls, declared with `rsfx::rpc::rpc_group!`, built
+/// with [`FakeBackend::server`], and adds [`FakeBackend::handler`] for each.
 #[cfg(any(test, feature = "testing"))]
 pub mod fake {
     use std::collections::{HashMap, VecDeque};
@@ -164,7 +163,10 @@ pub mod fake {
 
     use rsfx::http::http::Method;
     use rsfx::http::{HttpRouter, HttpServer};
-    use rsfx::rpc::{Rpc, RpcContext, RpcSerialization, RpcServer, Unary};
+    use rsfx::rpc::{
+        Rpc, RpcContext, RpcGroup, RpcMiddleware, RpcSerialization, RpcServer,
+        RpcServerBuilder, Unary,
+    };
     use serde_json::Value;
 
     use super::{BackendError, Paths};
@@ -203,6 +205,10 @@ pub mod fake {
             self
         }
 
+        fn next(&self, tag: &'static str) -> Option<Answer> {
+            self.answers.lock().unwrap().get_mut(tag)?.pop_front()
+        }
+
         pub fn calls(&self) -> Vec<Call> {
             self.calls.lock().unwrap().clone()
         }
@@ -211,7 +217,12 @@ pub mod fake {
             self.calls().into_iter().map(|call| call.tag).collect()
         }
 
-        /// Answers `R` with its next answer, or with `null` (the success of an RPC with none)
+        /// A server of `G` that records every call and fails those whose next answer is an error.
+        pub fn server<G: RpcGroup>(&self) -> RpcServerBuilder<G> {
+            RpcServer::builder::<G>().middleware(self.clone())
+        }
+
+        /// Answers `R` with its next success, or with `null` (the success of an RPC with none)
         /// once they run out.
         pub fn handler<R>(
             &self,
@@ -223,29 +234,16 @@ pub mod fake {
             R: Rpc<Kind = Unary>,
         {
             let fake = self.clone();
-            move |payload, context| {
-                fake.calls.lock().unwrap().push(Call {
-                    tag: R::TAG,
-                    payload: serde_json::to_value(&payload).unwrap(),
-                    authorization: context
-                        .headers()
-                        .get("authorization")
-                        .map(str::to_owned),
-                });
-                let answer = fake
-                    .answers
-                    .lock()
-                    .unwrap()
-                    .get_mut(R::TAG)
-                    .and_then(VecDeque::pop_front)
-                    .unwrap_or(Ok(Value::Null));
-                ready(match answer {
-                    Ok(success) => Ok(serde_json::from_value(success)
-                        .expect("the answer is the RPC's success")),
-                    Err(error) => Err(serde_json::to_value(error)
-                        .and_then(serde_json::from_value)
-                        .expect("the error is one of the RPC's")),
-                })
+            move |_, _| {
+                let success = match fake.next(R::TAG) {
+                    Some(Ok(success)) => success,
+                    Some(Err(_)) => {
+                        unreachable!("the middleware answers errors")
+                    }
+                    None => Value::Null,
+                };
+                ready(Ok(serde_json::from_value(success)
+                    .expect("the answer is the RPC's success")))
             }
         }
 
@@ -262,6 +260,32 @@ pub mod fake {
             let url = format!("http://{}", http.local_addr().unwrap());
             tokio::spawn(http.serve(router));
             url
+        }
+    }
+
+    // Errors answer from middleware rather than the handler: a middleware error such as
+    // `CoreAuth`'s `CoreRemoved` is not one of the RPC's own.
+    impl RpcMiddleware for FakeBackend {
+        type Error = BackendError;
+
+        async fn call(
+            &self,
+            context: &mut RpcContext,
+        ) -> Result<(), BackendError> {
+            self.calls.lock().unwrap().push(Call {
+                tag: context.tag(),
+                payload: context.payload().clone(),
+                authorization: context
+                    .headers()
+                    .get("authorization")
+                    .map(str::to_owned),
+            });
+            let mut answers = self.answers.lock().unwrap();
+            let queue = answers.entry(context.tag()).or_default();
+            match queue.front() {
+                Some(Err(_)) => Err(queue.pop_front().unwrap().unwrap_err()),
+                _ => Ok(()),
+            }
         }
     }
 }

@@ -4,7 +4,7 @@ import {
 	Forbidden,
 	NotFound,
 	NotMember,
-	type SharedIconConfig,
+	type SharedInstance,
 } from '@amberite/contracts/backend'
 import { Effect } from 'effect'
 
@@ -33,8 +33,7 @@ export type InstanceRow = {
 export const now = () => new Date().toISOString()
 export const quarantined = () => new Forbidden({ message: 'Shared instance is quarantined' })
 export const blacklisted = () => new Forbidden({ message: 'This account cannot use sharing' })
-const notOwner = () =>
-	new Forbidden({ message: 'Only the owner can change this shared instance' })
+const notOwner = () => new Forbidden({ message: 'Only the owner can change this shared instance' })
 
 /**
  * For calls whose callers learn only that they may not, as
@@ -112,6 +111,6 @@ export const owned = (id: string, userId: string) =>
 		return item
 	})
 
-export function iconConfig(item: InstanceRow): SharedIconConfig | null {
+export function iconConfig(item: InstanceRow): SharedInstance['iconConfig'] {
 	return item.icon_config ? JSON.parse(item.icon_config) : null
 }

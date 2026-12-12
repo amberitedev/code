@@ -1,6 +1,7 @@
 import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
+import * as NodeUtil from 'node:util'
 import type { ModLoader } from '@amberite/contracts/protocol'
 import type { InstallJobSnapshot } from '@amberite/contracts/engine'
 import { localInstalls, localSharing } from '@amberite/contracts/app'
@@ -9,7 +10,41 @@ import { call } from '../src/call.ts'
 import { type App, type Core, FixtureError, state, step, until } from '../src/context.ts'
 import { engine } from '../src/engine.ts'
 import { ended } from '../src/ops.ts'
+import { sql } from '../src/rows.ts'
 import { pinnedVersion } from './mods.ts'
+
+/** The icon editor icon of every share a fixture makes, so each one carries an `IconConfig`. */
+export const ICON = {
+	config: {
+		background: {
+			type: 'linear-top-down-gradient',
+			top_color: '#4f9d69',
+			bottom_color: '#1f3b2c',
+		},
+		symbol: 'pickaxe',
+	},
+	// A 1x1 PNG: the engine keeps the image the editor rendered beside its settings.
+	image: Buffer.from(
+		'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+		'base64',
+	),
+} as const
+
+/**
+ * Fails unless the backend holds `ICON`'s settings for `share`. The engine only logs a warning
+ * when sending an icon up fails, so without this a fixture would pass with the feature broken.
+ */
+export async function expectIcon(share: string, name: string): Promise<void> {
+	const [row] = await sql('backend', 'SELECT icon_config FROM shared_instances WHERE id = ?', [
+		share,
+	])
+	const stored = typeof row?.icon_config === 'string' ? JSON.parse(row.icon_config) : null
+	if (!NodeUtil.isDeepStrictEqual(stored, ICON.config)) {
+		throw new FixtureError(
+			`The share of "${name}" should hold the icon its owner set, but the backend has ${row?.icon_config ?? 'no share'}. The engine logs why sending it up failed.`,
+		)
+	}
+}
 
 export interface Instance {
 	readonly kind: 'instance'
@@ -110,6 +145,7 @@ export async function instance(
 	if (members.length === 0)
 		return { kind: 'instance', id: made.id, name: spec.name, owner, dir, share: null }
 
+	await engine(owner, (rpc) => rpc.SetEditedInstanceIcon({ ...ref, ...ICON }))
 	// As in the App, the first invite creates the share and publishes its first version.
 	const invited = await step(`${owner.name} shares "${spec.name}"`, () =>
 		engine(owner, (rpc) =>
@@ -120,6 +156,7 @@ export async function instance(
 		),
 	)
 	const share = await engine(owner, (rpc) => rpc.EnsureSharedInstance(ref))
+	await expectIcon(share.id, spec.name)
 	// That first version leaves loose files out; they go up in a second one, before anyone joins.
 	if (files.length > 0) {
 		const preview = await engine(owner, (rpc) => rpc.GetSharedInstancePublishPreview(ref))
@@ -158,7 +195,7 @@ export async function instance(
 						serverManagerName: null,
 						serverManagerIconUrl: null,
 						instanceIconUrl: null,
-						instanceIconConfig: null,
+						instanceIconConfig: ICON.config,
 					}),
 				),
 			),

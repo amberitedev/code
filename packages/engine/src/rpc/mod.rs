@@ -26,12 +26,13 @@ use rsfx::import;
 use rsfx::rpc::{RpcContext, RpcServerBuilder};
 
 use crate::{
-    Engine, ErrorKind,
+    Engine, EngineRpcs, ErrorKind,
     access::{Access, Caller},
+    engine_rpcs,
 };
 
 import!({
-    Conflict, EngineError, EngineFailure, EngineFailureKind, EngineRpcs, InvalidInput, Lagged,
+    Conflict, EngineError, EngineFailure, EngineFailureKind, InvalidInput, Lagged,
     NotFound, SharedInstanceUnavailable, SharedInstanceUnavailableReason,
 } from "@amberite/contracts/engine");
 

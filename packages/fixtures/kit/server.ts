@@ -5,7 +5,7 @@ import { rpc } from '../src/backend.ts'
 import { call } from '../src/call.ts'
 import { type App, type Core, FixtureError, step, until } from '../src/context.ts'
 import { engine } from '../src/engine.ts'
-import { finished } from './instance.ts'
+import { ICON, expectIcon, finished } from './instance.ts'
 
 export interface Server {
 	readonly kind: 'server'
@@ -106,6 +106,8 @@ async function invite(core: Core, id: string, name: string, players: ReadonlyArr
 		{ id },
 		{ file_paths: [], removed_paths: [], restart: false },
 	)
+	await engine(core, (rpc) => rpc.SetEditedInstanceIcon({ instanceId: id, ...ICON }))
+	await expectIcon(share, name)
 	const { net } = await call(core, coreApi.GetServer, { id })
 	const invited = await rpc(owner, 'InvitePlayers', {
 		coreId: core.id,
@@ -135,7 +137,7 @@ async function invite(core: Core, id: string, name: string, players: ReadonlyArr
 						serverManagerName: name,
 						serverManagerIconUrl: null,
 						instanceIconUrl: null,
-						instanceIconConfig: null,
+						instanceIconConfig: ICON.config,
 					}),
 				),
 			),

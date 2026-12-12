@@ -3,7 +3,6 @@ use rsfx::rpc::{RpcContext, RpcServerBuilder};
 use uuid::Uuid;
 
 use super::engine_rpcs::{KillProcess, ListInstanceProcesses, ListProcesses};
-use super::shared::date_time;
 use super::{EngineError, EngineRpcs, Handlers, failed, invalid_input, unary};
 use crate::{process, state::ProcessMetadata};
 
@@ -76,6 +75,6 @@ fn to_process(metadata: ProcessMetadata) -> Process {
         instance_id: metadata.instance_id,
         instance_path: metadata.instance_path,
         instance_name: metadata.instance_name,
-        start_time: date_time(metadata.start_time),
+        start_time: metadata.start_time.into(),
     }
 }

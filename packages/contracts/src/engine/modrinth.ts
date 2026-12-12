@@ -5,7 +5,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
-import { Manifest } from '../generated/minecraft-meta-manifest'
+import { Manifest } from '@minecraft/meta-manifest'
 import { EngineError, Num } from './shared'
 
 /**

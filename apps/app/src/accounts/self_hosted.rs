@@ -116,7 +116,8 @@ mod tests {
         engine::install_crypto_provider();
         let fake = FakeBackend::default();
         fake.succeed::<ListFriends>(serde_json::json!([]));
-        let server = rsfx::rpc::RpcServer::builder::<Friends>()
+        let server = fake
+            .server::<Friends>()
             .handle(fake.handler::<ListFriends>())
             .build()
             .unwrap();
