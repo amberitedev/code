@@ -7,9 +7,9 @@ use rsfx::schema::Uint8Array;
 
 use super::super::engine_rpcs::{
     AddInstanceUploadChunk, CancelInstanceUpload, CleanStore, EditInstance,
-    FinalizeInstanceUpload, GetInstance, GetInstanceIcon, GetInstances,
-    GetRecommendedJavaVersion, GetStoreUsage, KillInstance, ListInstances,
-    OpenInstanceUpload, RemoveInstance, RemoveInstanceIcon,
+    FinalizeInstanceUpload, GetInstance, GetInstanceIcon, GetInstanceUpload,
+    GetInstances, GetRecommendedJavaVersion, GetStoreUsage, KillInstance,
+    ListInstances, OpenInstanceUpload, RemoveInstance, RemoveInstanceIcon,
     SetEditedInstanceIcon, SetInstanceIcon, SetStoreCacheLimit,
 };
 use super::{Ended, client, failed, host, mine, serve};
@@ -265,4 +265,20 @@ async fn content_that_is_not_content_is_refused() {
         failed(client.call(finalize(&id)).await),
         "UnreadableContent"
     );
+}
+
+#[tokio::test]
+async fn an_upload_for_an_instance_that_is_not_there_is_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client) = host(dir.path(), Side::Client).await;
+    let open = OpenInstanceUpload {
+        instance_id: "ghost".into(),
+        scope: UploadScope::Files,
+    };
+    assert_eq!(failed(client.call(open).await), "InstanceNotFound");
+    let get = GetInstanceUpload {
+        instance_id: "ghost".into(),
+        scope: UploadScope::Files,
+    };
+    assert_eq!(failed(client.call(get).await), "InstanceNotFound");
 }
