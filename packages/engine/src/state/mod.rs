@@ -35,6 +35,9 @@ pub use self::java_globals::*;
 mod cache;
 pub use self::cache::*;
 
+mod content_problem;
+pub use self::content_problem::*;
+
 pub mod content_store;
 pub(crate) mod runtime_cache;
 

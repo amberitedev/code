@@ -2,7 +2,8 @@ use crate::ErrorKind;
 use crate::event::InstancePayloadType;
 use crate::event::emit::emit_instance;
 use crate::state::{
-    CacheBehaviour, CachedEntry, ContentSourceKind, Engine, ProjectType,
+    CacheBehaviour, CachedEntry, ContentProblem, ContentSourceKind, Engine,
+    ProjectType,
 };
 use crate::util::fetch;
 use anyhow::bail;
@@ -385,10 +386,7 @@ async fn ensure_shared_instance_can_modify_project(
         )
         .await?;
     if source_kind.is_some_and(ContentSourceKind::is_shared_instance_managed) {
-        bail!(ErrorKind::InputError(
-            "shared instance managed content cannot be changed directly"
-                .to_string(),
-        ));
+        bail!(ContentProblem::SharedManaged);
     }
 
     Ok(())
@@ -406,10 +404,7 @@ async fn ensure_project_not_frozen(
     )
     .await?
     {
-        bail!(ErrorKind::InputError(
-            "frozen content cannot change versions; unfreeze it first"
-                .to_string(),
-        ));
+        bail!(ContentProblem::Frozen);
     }
 
     Ok(())
@@ -483,7 +478,7 @@ pub async fn update_managed_modrinth_version(
             content_project_id,
             ..
         } => content_project_id.clone(),
-        _ => bail!(unmanaged_pack_error(&metadata.instance.id)),
+        _ => bail!(ContentProblem::NoPack),
     };
 
     crate::install::install_pack_to_existing_instance(
@@ -534,7 +529,7 @@ pub async fn repair_managed_modrinth(
             content_version_id,
             ..
         } => (content_project_id.clone(), content_version_id.clone()),
-        _ => bail!(unmanaged_pack_error(&metadata.instance.id)),
+        _ => bail!(ContentProblem::NoPack),
     };
 
     crate::install::install_pack_to_existing_instance(
@@ -549,12 +544,6 @@ pub async fn repair_managed_modrinth(
         state,
     )
     .await
-}
-
-fn unmanaged_pack_error(instance_id: &str) -> ErrorKind {
-    ErrorKind::InputError(format!(
-        "instance {instance_id} is not a managed Modrinth pack, or has been disconnected"
-    ))
 }
 
 async fn ensure_instance_content_unlocked(
@@ -574,7 +563,7 @@ pub fn ensure_metadata_content_unlocked(
     metadata: &crate::state::InstanceMetadata,
 ) -> crate::Result<()> {
     if metadata.content_locked {
-        bail!(quarantined_content_error());
+        bail!(ContentProblem::Quarantined);
     }
 
     ensure_installation_content_unlocked(metadata.instance.install_stage)
@@ -591,16 +580,7 @@ pub(super) fn ensure_installation_content_unlocked(
         .try_with(|_| ())
         .is_err()
     {
-        bail!(ErrorKind::InputError(
-            "content cannot be changed while this instance is installing or updating"
-                .to_string(),
-        ));
+        bail!(ContentProblem::Installing);
     }
     Ok(())
-}
-
-fn quarantined_content_error() -> ErrorKind {
-    ErrorKind::InputError(
-        "content in quarantined instances cannot be changed".to_string(),
-    )
 }

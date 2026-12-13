@@ -137,6 +137,62 @@ describe('the logs, Java and process calls', () => {
 	})
 })
 
+describe('the content calls', () => {
+	const owner = ['Forbidden', 'SessionEnded']
+	const change = [...access, 'ContentLocked']
+	const fetching = ['ModrinthUnavailable']
+	const ownPath = ['InvalidPath', 'ManagedBySharedInstance']
+	it.each([
+		['ListInstanceProjects', []],
+		['ListInstalledProjectIds', []],
+		['CheckProjectInstalled', []],
+		['ListContentItems', []],
+		['RefreshContentUpdates', ['ModrinthUnavailable']],
+		['SyncContentFiles', []],
+		['GetLinkedModpack', ['ModrinthUnavailable', 'ProjectNotFound']],
+		['ListLinkedModpackContent', []],
+		['CountLinkedModpackContent', []],
+		['UnlinkModpack', []],
+		['ListPackExportCandidates', ['InvalidPath']],
+		['RepairContent', ['FollowsNoPack', 'ModrinthUnavailable', 'NotForThisKind']],
+		[
+			'SetSide',
+			['ContentNotFound', 'FollowsSharedInstance', 'InvalidPath', 'NotAnAddon', 'NotForThisKind'],
+		],
+		[
+			'SetSidesUnlocked',
+			['ContentNotFound', 'FollowsSharedInstance', 'InvalidPath', 'NotAnAddon', 'NotForThisKind'],
+		],
+	])('%s fails with its own errors', (tag, own) => {
+		expect(errors(tag)).toEqual([...access, ...own].toSorted())
+	})
+
+	it.each([
+		['AddProjectFromVersion', [...fetching, 'VersionNotFound']],
+		[
+			'InstallProjectWithDependencies',
+			[...fetching, 'NoCompatibleVersion', 'ProjectNotFound', 'VersionNotFound'],
+		],
+		['UpdateProject', [...fetching, ...ownPath, 'NoUpdate', 'ProjectFrozen', 'VersionNotFound']],
+		['SwitchProjectVersion', [...fetching, ...ownPath, 'ProjectFrozen', 'VersionNotFound']],
+		['ToggleProject', [...ownPath, 'ContentDamaged', 'ContentNotFound']],
+		['SetProjectLocked', [...ownPath, 'ContentNotFound']],
+		['RemoveProject', [...ownPath, 'ContentDamaged', 'ContentNotFound']],
+		['InstallModpack', []],
+		['UpdateModpackVersion', ['FollowsNoPack']],
+		['RepairModpack', ['FollowsNoPack']],
+	])('%s refuses locked content, and fails with its own errors', (tag, own) => {
+		expect(errors(tag)).toEqual([...change, ...own].toSorted())
+	})
+
+	it.each([['ListInstallCandidates'], ['ListDependencyContentItems']])(
+		'%s belongs to no instance',
+		(tag) => {
+			expect(errors(tag)).toEqual(owner)
+		},
+	)
+})
+
 describe('NotForThisKind', () => {
 	it('says which kind the call does not apply to', () => {
 		const error = new NotForThisKind({

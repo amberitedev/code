@@ -311,15 +311,9 @@ impl<'a> InstanceContent<'a> {
             &self.state.pool,
         )
         .await?
-        .ok_or_else(|| {
-            ErrorKind::ContentStoreError(
-                "content file is not registered; refresh the Content tab first"
-                    .into(),
-            )
-        })?;
-        super::sync_content_files::project_type_for_file(&file).ok_or_else(
-            || ErrorKind::ContentStoreError("unsupported content type".into()),
-        )?;
+        .ok_or(crate::state::ContentProblem::NotFound)?;
+        super::sync_content_files::project_type_for_file(&file)
+            .ok_or(crate::state::ContentProblem::NotFound)?;
         let enabled = desired_enabled.unwrap_or(!file.enabled);
         file.missing = false;
         let file_change = match self
@@ -367,10 +361,7 @@ impl<'a> InstanceContent<'a> {
                             .await?
                     }
                     InstanceFileStatus::Conflict => {
-                        bail!(ErrorKind::ContentStoreError(
-                            "content was changed outside the app; resolve the conflict first"
-                                .into(),
-                        ));
+                        bail!(crate::state::ContentProblem::Damaged);
                     }
                 }
             }
@@ -409,16 +400,10 @@ impl<'a> InstanceContent<'a> {
                             .await?
                     }
                     InstanceFileStatus::Missing => {
-                        bail!(ErrorKind::ContentStoreError(
-                            "content needs repair or re-import before it can be enabled"
-                                .into(),
-                        ));
+                        bail!(crate::state::ContentProblem::Damaged);
                     }
                     InstanceFileStatus::Conflict => {
-                        bail!(ErrorKind::ContentStoreError(
-                            "content was changed outside the app; resolve the conflict first"
-                                .into(),
-                        ));
+                        bail!(crate::state::ContentProblem::Damaged);
                     }
                 }
             }
@@ -463,9 +448,8 @@ impl<'a> InstanceContent<'a> {
     ) -> crate::Result<PendingContentChange> {
         self.content_scope()?;
         let canonical_path = canonical_content_path(project_path);
-        ProjectType::get_from_parent_folder(canonical_path).ok_or_else(
-            || ErrorKind::ContentStoreError("unsupported content type".into()),
-        )?;
+        ProjectType::get_from_parent_folder(canonical_path)
+            .ok_or(crate::state::ContentProblem::NotFound)?;
         let mut file = content_rows::get_instance_file_by_relative_path(
             &self.instance.id,
             project_path,

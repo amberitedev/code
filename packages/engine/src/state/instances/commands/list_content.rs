@@ -550,9 +550,8 @@ pub(crate) async fn get_linked_modpack_info(
     } else {
         project
     };
-    let project = project.ok_or(ErrorKind::InputError(format!(
-        "linked modpack project {project_id} not found"
-    )))?;
+    let project =
+        project.ok_or(crate::state::ContentProblem::ProjectMissing)?;
     let owner = if let Some(org_id) = project.organization.clone().flatten() {
         let org = modrinth.organization(&org_id).await?;
         org.map(|org| ContentItemOwner {

@@ -104,9 +104,7 @@ pub(crate) async fn update_project(
     let update = updates
         .into_iter()
         .find(|update| update.relative_path == project_path)
-        .ok_or(ErrorKind::InputError(
-            "this project cannot be updated".to_string(),
-        ))?;
+        .ok_or(crate::state::ContentProblem::NoUpdate)?;
 
     apply_content_update(instance_id, project_path, &update, state).await
 }

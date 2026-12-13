@@ -14,9 +14,10 @@ use crate::state::instances::adapters::sqlite::content_rows::{
     self, EntrySides, SkippedFile, TrackedFile,
 };
 use crate::state::{
-    CacheBehaviour, ContentFile, ContentItem, ContentRequirement, ContentSet,
-    ContentSourceKind, Engine, InstanceInstallCandidate, InstanceInstallTarget,
-    InstanceLink, InstanceMetadata, LinkedModpackInfo, ProjectType,
+    CacheBehaviour, ContentFile, ContentItem, ContentProblem,
+    ContentRequirement, ContentSet, ContentSourceKind, Engine,
+    InstanceInstallCandidate, InstanceInstallTarget, InstanceLink,
+    InstanceMetadata, LinkedModpackInfo, ProjectType,
 };
 use crate::util::sandbox::{self, Folder};
 
@@ -184,10 +185,10 @@ fn refused(message: impl Into<String>) -> crate::Error {
 /// The enabled path of the addon at `path`, which must be directly in a content folder.
 fn addon_path(path: &str) -> crate::Result<String> {
     let path = sandbox::clean(path.trim_end_matches(".disabled"))
-        .map_err(|error| refused(error.to_string()))?;
+        .map_err(|_| crate::Error::from(ContentProblem::BadPath))?;
     server_addon_type(&path)
         .map(|_| path.clone())
-        .ok_or_else(|| refused(format!("{path} is not an addon")))
+        .ok_or_else(|| ContentProblem::NotAnAddon.into())
 }
 
 /// Where an addon is on disk: its enabled path, and the path of the file there now.
@@ -198,7 +199,7 @@ fn locate(folder: &Folder, path: &str) -> crate::Result<(String, String)> {
     } else if folder.exists(&disabled) {
         Ok((path.to_owned(), disabled))
     } else {
-        Err(refused(format!("There is no {path}.")))
+        Err(ContentProblem::NotFound.into())
     }
 }
 
@@ -222,9 +223,7 @@ fn rename_enabled(
 /// A server that follows a shared instance takes its sides from the share's owner.
 fn server_first(metadata: &InstanceMetadata) -> crate::Result<()> {
     if matches!(metadata.link, InstanceLink::SharedInstance { .. }) {
-        return Err(refused(
-            "This server follows an instance, which its owner shares.",
-        ));
+        return Err(ContentProblem::FollowsShare.into());
     }
     Ok(())
 }
@@ -268,9 +267,7 @@ async fn save_sides(
     } else {
         format!("{path}.disabled")
     };
-    let sha1 = folder
-        .sha1(&on_disk)?
-        .ok_or_else(|| refused(format!("There is no {path}.")))?;
+    let sha1 = folder.sha1(&on_disk)?.ok_or(ContentProblem::NotFound)?;
     content_rows::upsert_tracked_file(
         &state.pool,
         id,

@@ -36,7 +36,7 @@ use crate::{
 
 import!({
     Conflict, EngineError, EngineFailure, EngineFailureKind, Forbidden, InstanceNotFound,
-    InvalidInput, Lagged, NotFound, NotForThisKind, SessionEnded, SharedInstanceUnavailable,
+    InvalidInput, InvalidPath, Lagged, NotFound, NotForThisKind, SessionEnded, SharedInstanceUnavailable,
     SharedInstanceUnavailableReason,
 } from "@amberite/contracts/engine");
 
@@ -144,9 +144,41 @@ impl Handlers {
             + From<InstanceNotFound>
             + From<NotForThisKind>,
     {
+        self.on_kind(call, instance, operation, true).await
+    }
+
+    /// [`Self::on_played_instance`]'s other half: a player's instance answers `NotForThisKind`.
+    async fn on_served_instance<E>(
+        &self,
+        call: &RpcContext,
+        instance: &str,
+        operation: &str,
+    ) -> Result<Caller, Failure<E>>
+    where
+        E: From<SessionEnded>
+            + From<Forbidden>
+            + From<InstanceNotFound>
+            + From<NotForThisKind>,
+    {
+        self.on_kind(call, instance, operation, false).await
+    }
+
+    async fn on_kind<E>(
+        &self,
+        call: &RpcContext,
+        instance: &str,
+        operation: &str,
+        played: bool,
+    ) -> Result<Caller, Failure<E>>
+    where
+        E: From<SessionEnded>
+            + From<Forbidden>
+            + From<InstanceNotFound>
+            + From<NotForThisKind>,
+    {
         let caller = self.on_existing_instance(call, instance).await?;
         let kind = self.engine.kind_of(instance);
-        if self.engine.kinds.of(&kind).is_played() {
+        if self.engine.kinds.of(&kind).is_played() == played {
             return Ok(caller);
         }
         Err(fail(NotForThisKind {
@@ -345,17 +377,17 @@ fn invalid_input(message: impl Into<String>) -> EngineError {
     .into()
 }
 
-/// A caller's path stays inside the instance's folder. The engine refuses one that leaves it too,
-/// but as an internal error. A leading `/` is the folder itself, as the engine reads it.
-fn inside_instance(path: &str) -> Result<&str, EngineError> {
+/// A caller's path stays inside the instance's folder. A leading `/` is the folder itself, as the
+/// engine reads it.
+fn inside_instance(path: &str) -> Result<&str, InvalidPath> {
     let relative = path.trim_start_matches('/');
     if relative.is_empty()
         || crate::state::content_store::validate_relative(relative).is_ok()
     {
         Ok(path)
     } else {
-        Err(invalid_input(format!(
-            "{path:?} is not a path inside the instance's folder"
-        )))
+        Err(InvalidPath {
+            path: path.to_owned(),
+        })
     }
 }
