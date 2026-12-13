@@ -5,15 +5,10 @@ import * as Effect from 'effect/Effect'
 import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, Component, Mount, UiSchema } from 'effect/ui'
+import { Command, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import {
-	ActiveTooltip,
-	type TooltipPlacement,
-	tooltipPanelEnter,
-	tooltipPanelLeave,
-} from '../../providers/tooltip.ts'
+import { ActiveTooltip, TooltipPanel, type TooltipPlacement } from '../../providers/tooltip.ts'
 import { Teleport } from '../../teleport.ts'
 import { Transition } from '../../transition.ts'
 
@@ -131,14 +126,6 @@ const StopMoving = Command.make('StopMovingTooltip', { mode: 'switch' }, () =>
 	Effect.sleep('150 millis').pipe(Effect.as(Message.StoppedMoving())),
 )
 
-const EnterPanel = Command.make('EnterTooltipPanel', {}, () =>
-	Effect.sync(tooltipPanelEnter).pipe(Effect.as(Component.noop)),
-)
-
-const LeavePanel = Command.make('LeaveTooltipPanel', {}, () =>
-	Effect.sync(tooltipPanelLeave).pipe(Effect.as(Component.noop)),
-)
-
 /**
  * The App's one tooltip, which every `TooltipMount` (`v-tooltip`) shows: rendered once at the App
  * root, teleported to `body`.
@@ -172,8 +159,8 @@ export const TooltipDirective = Html.component({
 				Jumped: () => $.evolve({ moving: false, jumpKey: (key) => key + 1 }),
 			}),
 		StoppedMoving: ($) => $.evolve({ moving: false }),
-		EnteredPanel: ($) => $.run(EnterPanel.make({})),
-		LeftPanel: ($) => $.run(LeavePanel.make({})),
+		EnteredPanel: ($) => $.run(TooltipPanel.make({ entered: true })),
+		LeftPanel: ($) => $.run(TooltipPanel.make({ entered: false })),
 	},
 	view: (h, model) => {
 		const { reference, text, placement, theme, panelClass, interactive, owner } = h.reads.tooltip

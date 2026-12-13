@@ -5,7 +5,7 @@ import * as Stream from 'effect/Stream'
 import { Mount, UiSchema } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { dismissTooltip } from '../providers/tooltip.ts'
+import { Tooltips } from '../providers/tooltip.ts'
 import { teleportNode } from '../teleport.ts'
 
 export const AnchoredTeleportPlacement = Schema.Literals([
@@ -208,12 +208,12 @@ export const AnchoredTeleportMount = Mount.makeStream(
 		},
 	},
 	(panel: HTMLElement, first, changes) =>
-		Stream.callback<AnchoredTeleportEvent>((queue) =>
+		Stream.callback<AnchoredTeleportEvent, never, Tooltips>((queue) =>
 			Effect.gen(function* () {
 				const initialParent = panel.parentElement
 				const doc = panel.ownerDocument
 				const win = doc.defaultView ?? window
-				dismissTooltip()
+				yield* (yield* Tooltips).dismiss
 
 				const targetSelector = first.teleportTo === undefined ? 'body' : first.teleportTo
 				if (targetSelector !== null) {

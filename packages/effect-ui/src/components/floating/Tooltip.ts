@@ -5,20 +5,15 @@ import * as Effect from 'effect/Effect'
 import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, Component, Mount, UiSchema } from 'effect/ui'
+import { Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import {
 	ActiveTooltip,
-	bindTooltipSource,
+	followTooltipEvents,
+	TooltipPanel,
 	type TooltipPlacement,
-	tooltipEnter,
-	tooltipFocusIn,
-	tooltipFocusOut,
-	tooltipLeave,
-	tooltipPanelEnter,
-	tooltipPanelLeave,
-	unbindTooltipSource,
+	Tooltips,
 } from '../../providers/tooltip.ts'
 import { teleportNode } from '../../teleport.ts'
 import { Transition } from '../../transition.ts'
@@ -72,14 +67,6 @@ const Message = UiSchema.TaggedEnum({
 	LeftPanel: {},
 })
 
-const EnterPanel = Command.make('TooltipEnterPanel', {}, () =>
-	Effect.sync(tooltipPanelEnter).pipe(Effect.as(Component.noop)),
-)
-
-const LeavePanel = Command.make('TooltipLeavePanel', {}, () =>
-	Effect.sync(tooltipPanelLeave).pipe(Effect.as(Component.noop)),
-)
-
 const TriggerArgs = {
 	owner: Schema.String,
 	disabled: Schema.Boolean,
@@ -99,6 +86,7 @@ const BindTooltipTrigger = Mount.make(
 	{ args: TriggerArgs },
 	(el: HTMLElement, first, changes) =>
 		Effect.gen(function* () {
+			const tooltips = yield* Tooltips
 			let current = first
 			let addedTabIndex = false
 
@@ -116,75 +104,47 @@ const BindTooltipTrigger = Mount.make(
 				addedTabIndex = false
 			}
 
-			const syncSource = (args: TriggerArgs) => {
-				if (args.disabled) {
-					unbindTooltipSource(el)
-					return
-				}
-				bindTooltipSource(el, {
-					delay: args.delay,
-					placement: args.placement,
-					theme: args.theme,
-					getText: () => args.text,
-					hasContent: args.hasContent,
-					owner: args.hasContent ? args.owner : undefined,
-					pinned: args.open,
-					panelClass: args.panelClass,
-					interactive: args.interactive,
-				})
-			}
+			const syncSource = (args: TriggerArgs) =>
+				args.disabled
+					? tooltips.unbind(el)
+					: tooltips.bind(el, {
+							delay: args.delay,
+							placement: args.placement,
+							theme: args.theme,
+							getText: () => args.text,
+							hasContent: args.hasContent,
+							owner: args.hasContent ? args.owner : undefined,
+							pinned: args.open,
+							panelClass: args.panelClass,
+							interactive: args.interactive,
+						})
 
-			const sync = (args: TriggerArgs) => {
-				current = args
-				syncSource(args)
-				syncFocusable(args.disabled)
-			}
+			const sync = (args: TriggerArgs) =>
+				Effect.andThen(
+					Effect.suspend(() => {
+						current = args
+						return syncSource(args)
+					}),
+					Effect.sync(() => syncFocusable(args.disabled)),
+				)
 
-			yield* Effect.acquireRelease(
-				Effect.sync(() => {
-					sync(first)
-					const ac = new AbortController()
-					const { signal } = ac
-					el.addEventListener(
-						'mouseenter',
-						() => {
-							syncSource(current)
-							if (!current.disabled) tooltipEnter(el)
-						},
-						{ signal },
-					)
-					el.addEventListener('mouseleave', () => tooltipLeave(el), { signal })
-					el.addEventListener(
-						'focusin',
-						() => {
-							syncSource(current)
-							if (!current.disabled) tooltipFocusIn(el)
-						},
-						{ signal },
-					)
-					el.addEventListener(
-						'focusout',
-						(event) => {
-							if (event.relatedTarget instanceof Node && el.contains(event.relatedTarget)) {
-								return
-							}
-							tooltipFocusOut(el)
-						},
-						{ signal },
-					)
-					return ac
-				}),
-				(ac) =>
+			yield* Effect.addFinalizer(() =>
+				Effect.andThen(
+					tooltips.unbind(el),
 					Effect.sync(() => {
-						unbindTooltipSource(el)
-						ac.abort()
 						if (addedTabIndex) {
 							el.removeAttribute('tabindex')
 							addedTabIndex = false
 						}
 					}),
+				),
 			)
-			yield* Stream.runForEach(changes, (next) => Effect.sync(() => sync(next)))
+			yield* sync(first)
+			yield* followTooltipEvents(
+				el,
+				Effect.suspend(() => Effect.as(syncSource(current), !current.disabled)),
+			)
+			yield* Stream.runForEach(changes, sync)
 			return Component.noop
 		}),
 )
@@ -255,7 +215,7 @@ let nextOwnerId = 0
 
 /**
  * Rich tooltip wrapper around a trigger (`default` slot) and floating content (`popper` slot, or
- * plain `text`). Shares timing, mutual exclusion and `dismissTooltip()` with `TooltipMount` via
+ * plain `text`). Shares timing, mutual exclusion and `Tooltips.dismiss` with `TooltipMount` via
  * `providers/tooltip.ts`. Pass `hasPopper: false` only if using `text` without a `popper` slot
  * (defaults to `true` when `text` is omitted).
  */
@@ -295,8 +255,8 @@ export const Tooltip = Html.component({
 	update: {
 		Positioned: ($, { x, y, placement, arrowX, arrowY }) =>
 			$.evolve({ x, y, placement, arrowX, arrowY }),
-		EnteredPanel: ($) => $.run(EnterPanel.make({})),
-		LeftPanel: ($) => $.run(LeavePanel.make({})),
+		EnteredPanel: ($) => $.run(TooltipPanel.make({ entered: true })),
+		LeftPanel: ($) => $.run(TooltipPanel.make({ entered: false })),
 	},
 	view: (h, model) => {
 		const {

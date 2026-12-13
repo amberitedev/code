@@ -14,7 +14,7 @@ import * as Stream from 'effect/Stream'
 import { Mount, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { registerFloatingMenu } from '../../providers/floating-menu.ts'
+import { FloatingMenus } from '../../providers/floating-menu.ts'
 import { DismissTooltip } from '../../providers/tooltip.ts'
 import { teleportNode } from '../../teleport.ts'
 import { Transition } from '../../transition.ts'
@@ -93,7 +93,7 @@ const FloatMenuPanel = Mount.makeStream(
 		},
 	},
 	(floating: HTMLElement, first, changes) =>
-		Stream.callback<typeof PanelEvent.Type>((queue) =>
+		Stream.callback<typeof PanelEvent.Type, never, FloatingMenus>((queue) =>
 			Effect.gen(function* () {
 				const trigger = floating.parentElement
 				const doc = floating.ownerDocument
@@ -102,8 +102,7 @@ const FloatMenuPanel = Mount.makeStream(
 				yield* Effect.addFinalizer(() => Effect.sync(releaseTeleport))
 
 				const requestClose = () => Queue.offerUnsafe(queue, PanelEvent.RequestedClose())
-				const unregister = registerFloatingMenu(requestClose)
-				yield* Effect.addFinalizer(() => Effect.sync(unregister))
+				const { dismissals } = yield* FloatingMenus
 				const outsideClicks = Stream.fromEventListener<MouseEvent>(doc, 'click').pipe(
 					Stream.filter(
 						({ target }) =>
@@ -114,7 +113,7 @@ const FloatMenuPanel = Mount.makeStream(
 					Stream.filter((event) => event.key === 'Escape'),
 				)
 				const unloads = win ? Stream.fromEventListener(win, 'beforeunload') : Stream.empty
-				yield* Stream.mergeAll([outsideClicks, escapes, unloads], {
+				yield* Stream.mergeAll([outsideClicks, escapes, unloads, dismissals], {
 					concurrency: 'unbounded',
 				}).pipe(
 					Stream.runForEach(() => Effect.sync(requestClose)),
@@ -180,7 +179,7 @@ const FloatMenuPanel = Mount.makeStream(
 /**
  * Click- or hover-triggered floating popover anchored to its `default` slot, teleporting its
  * `popper` slot to `body` and positioning it with `@floating-ui/dom`. Pass `open` to control it
- * from a parent, or omit it for uncontrolled operation. `dismissFloatingMenus()` closes any open one.
+ * from a parent, or omit it for uncontrolled operation. `FloatingMenus.dismiss` closes any open one.
  */
 export const FloatingMenu = Html.component({
 	name: 'FloatingMenu',

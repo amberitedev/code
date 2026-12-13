@@ -2,8 +2,6 @@ import * as Schema from 'effect/Schema'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { dismissFloatingMenus } from '../providers/floating-menu.ts'
-import { dismissTooltip } from '../providers/tooltip.ts'
 
 export const MODAL_STACK_BASE_Z = 100
 export const MODAL_STACK_STEP_Z = 10
@@ -24,12 +22,12 @@ export const modalStack = (document: Document) => {
 	return stack
 }
 
+/** Puts `id` on top, and says whether it was not already open. */
 export const pushModal = (document: Document, id: symbol) => {
 	const stack = modalStack(document)
-	if (stack.includes(id)) return
-	dismissTooltip()
-	dismissFloatingMenus()
+	if (stack.includes(id)) return false
 	stack.push(id)
+	return true
 }
 
 export const popModal = (document: Document, id: symbol) => {

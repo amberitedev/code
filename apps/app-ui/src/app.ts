@@ -5,7 +5,13 @@ import { NotificationPanel } from '@amberite/effect-ui/components/nav/Notificati
 import { ProvideModalStack } from '@amberite/effect-ui/composables/modal-stack'
 import { ProvideI18n, I18n } from '@amberite/effect-ui/providers/i18n'
 import { ProvideModalBehavior } from '@amberite/effect-ui/providers/modal-behavior'
-import { ProvideActiveTooltip } from '@amberite/effect-ui/providers/tooltip'
+import { FloatingMenus } from '@amberite/effect-ui/providers/floating-menu'
+import {
+	DismissTooltip,
+	ProvideActiveTooltip,
+	TooltipPanel,
+	Tooltips,
+} from '@amberite/effect-ui/providers/tooltip'
 import {
 	NotificationChange,
 	Notifications,
@@ -13,6 +19,7 @@ import {
 } from '@amberite/effect-ui/providers/web-notifications'
 import { AppEvents } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
@@ -216,4 +223,15 @@ export const App = Html.component({
 					}),
 			}),
 	})
-	.pipe(Component.provide(ApplyTheme.layer))
+	.pipe(
+		Component.provide(
+			Layer.mergeAll(
+				ApplyTheme.layer,
+				FloatingMenus.layer,
+				Layer.provideMerge(
+					Layer.mergeAll(DismissTooltip.layer, TooltipPanel.layer),
+					Tooltips.layer,
+				),
+			),
+		),
+	)

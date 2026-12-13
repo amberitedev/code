@@ -21,6 +21,7 @@ import {
 	pushModal,
 } from '../../composables/modal-stack.ts'
 import { TooltipMount } from '../../directives/tooltip.ts'
+import { FloatingMenus } from '../../providers/floating-menu.ts'
 import { I18n } from '../../providers/i18n.ts'
 import { ModalBehavior } from '../../providers/modal-behavior.ts'
 import {
@@ -28,6 +29,7 @@ import {
 	ScrollIndicatorMount,
 	ScrollIndicatorState,
 } from '../../composables/scroll-indicator.ts'
+import { Tooltips } from '../../providers/tooltip.ts'
 import { Teleport } from '../../teleport.ts'
 import { Transition } from '../../transition.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
@@ -134,7 +136,7 @@ const ModalWindow = Mount.makeStream(
 	'ModalWindow',
 	{ args: { hiding: Schema.Boolean, visible: Schema.Boolean, escapes: Schema.Boolean } },
 	(root: HTMLElement, first, changes) =>
-		Stream.callback<typeof Message.Type>((queue) =>
+		Stream.callback<typeof Message.Type, never, FloatingMenus | Tooltips>((queue) =>
 			Effect.gen(function* () {
 				const document = root.ownerDocument
 				const window = document.defaultView ?? globalThis.window
@@ -173,13 +175,14 @@ const ModalWindow = Mount.makeStream(
 						Message.Stacked({ depth: Math.max(modalStack(document).length, depth) }),
 					)
 					previousFocus = document.activeElement
-					pushModal(document, id)
+					const pushed = pushModal(document, id)
 					Queue.offerUnsafe(queue, Message.CountedModals({ count: modalStack(document).length }))
 					document.body.style.overflow = 'hidden'
 					window.addEventListener('keydown', onKeydown)
 					window.addEventListener('mousedown', onMousedown)
 					center()
 					held = true
+					return pushed
 				}
 				const release = () => {
 					if (!held) return
@@ -195,21 +198,28 @@ const ModalWindow = Mount.makeStream(
 					if ((body && focusModal(body)) || attempt >= 10) return
 					window.requestAnimationFrame(() => scheduleFocus(attempt + 1))
 				}
+				const tooltips = yield* Tooltips
+				const menus = yield* FloatingMenus
+				// A modal that opens closes the tooltip and menus under it.
+				const dismissBelow = (pushed: boolean) =>
+					pushed ? Effect.andThen(tooltips.dismiss, menus.dismiss) : Effect.void
 				const follow = (next: typeof first) => {
+					let pushed = false
 					if (next.hiding && !args.hiding) {
 						center()
 						release()
 						if (previousFocus instanceof HTMLElement) previousFocus.focus()
 						previousFocus = null
 					}
-					if (!next.hiding && args.hiding) hold()
+					if (!next.hiding && args.hiding) pushed = hold()
 					if (next.visible && !args.visible) scheduleFocus(0)
 					args = next
+					return pushed
 				}
 				yield* Effect.addFinalizer(() => Effect.sync(release))
-				if (!first.hiding) hold()
+				if (!first.hiding) yield* dismissBelow(hold())
 				yield* Effect.forkScoped(
-					Stream.runForEach(changes, (next) => Effect.sync(() => follow(next))),
+					Stream.runForEach(changes, (next) => Effect.suspend(() => dismissBelow(follow(next)))),
 				)
 			}),
 		),
