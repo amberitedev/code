@@ -24,6 +24,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use futures::{FutureExt, StreamExt};
+use rsfx::schedule::Schedule;
 use rsfx::sql_sqlite::SqliteClient;
 use rsfx::workflow::{
     SUSPEND_ON_COMPENSATION_FAILURE, Workflow, WorkflowEngine, WorkflowInstance,
@@ -212,29 +213,29 @@ async fn installed(engine: &Engine, instance_id: &str) -> crate::Result<()> {
     .await
 }
 
-/// Waits between tries of a cleanup, to ride out a file another program holds for a moment.
-const CLEANUP_BACKOFF: [Duration; 3] = [
-    Duration::from_millis(250),
-    Duration::from_secs(1),
-    Duration::from_secs(2),
-];
-
-/// A compensation's work, which Effect gives no way to fail: it tries a few times, then dies,
-/// which leaves the run waiting as failed until a resume or a cancel runs it again.
+/// A compensation's work, which Effect gives no way to fail: it tries a few times, to ride out a
+/// file another program holds for a moment, then dies, which leaves the run waiting as failed
+/// until a resume or a cancel runs it again.
 pub(super) async fn cleanup<F>(what: &str, mut work: impl FnMut() -> F)
 where
     F: Future<Output = crate::Result<()>>,
 {
-    let mut waits = CLEANUP_BACKOFF.iter();
-    loop {
-        let Err(error) = work().await else {
-            return;
-        };
-        let Some(wait) = waits.next() else {
-            rsfx::die(format!("Could not {what}: {error:#}"));
-        };
-        tracing::warn!("Could not {what}, trying again: {error:#}");
-        tokio::time::sleep(*wait).await;
+    let tries = Schedule::exponential(Duration::from_millis(250))
+        .max(Schedule::recurs(3));
+    let tried = rsfx::retry(
+        || {
+            let tried = work();
+            async move {
+                tried.await.inspect_err(|error| {
+                    tracing::warn!("Could not {what}: {error:#}");
+                })
+            }
+        },
+        tries,
+    )
+    .await;
+    if let Err(error) = tried {
+        rsfx::die(format!("Could not {what}: {error:#}"));
     }
 }
 
@@ -274,29 +275,28 @@ impl Steps {
 
 /// Keeps `runs` in step with rsfx's until the engine drops, starting again after a panic.
 async fn follow(engine: Weak<Engine>, mut open: watch::Receiver<()>) {
-    let following = async {
-        loop {
+    let following = rsfx::retry(
+        || async {
             let Some(changes) = engine
                 .upgrade()
                 .map(|engine| engine.workflows.engine.runs().changes())
             else {
-                return;
+                return Ok(());
             };
-            let followed = AssertUnwindSafe(follow_changes(&engine, changes))
+            AssertUnwindSafe(follow_changes(&engine, changes))
                 .catch_unwind()
-                .await;
-            if followed.is_ok() {
-                return;
-            }
-            tracing::error!(
-                "The install list stopped on a panic; following it again"
-            );
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    };
+                .await
+                .map_err(|_| {
+                    tracing::error!(
+                        "The install list stopped on a panic; following it again"
+                    );
+                })
+        },
+        Schedule::spaced(Duration::from_secs(1)),
+    );
     let closed = async { while open.changed().await.is_ok() {} };
     tokio::select! {
-        () = following => {}
+        _ = following => {}
         () = closed => {}
     }
 }

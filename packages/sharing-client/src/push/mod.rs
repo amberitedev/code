@@ -31,6 +31,7 @@ use contracts::limits::{MAX_SHARE_BYTES, PUSH_BATCH_FILES};
 use futures::future::BoxFuture;
 use futures::{StreamExt, TryStreamExt};
 use rsfx::import;
+use rsfx::schedule::{Options, Schedule};
 
 use crate::backend::BackendCallError;
 use crate::crypto;
@@ -53,7 +54,7 @@ use backend_rpcs::{
 const CONCURRENCY: usize = 4;
 /// The Core confirms a stored version to the backend on its own, so a push waits up to a minute.
 const CONFIRM_INTERVAL: Duration = Duration::from_secs(2);
-const CONFIRM_ATTEMPTS: usize = 30;
+const CONFIRM_ATTEMPTS: u32 = 30;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PushError {
@@ -313,20 +314,31 @@ async fn push_hashed(
         });
     }
 
-    for _ in 0..CONFIRM_ATTEMPTS {
-        tokio::time::sleep(CONFIRM_INTERVAL).await;
+    let ready = || async {
         match version(backend, share_id, created.version).await {
-            Ok(version) if version.ready => {
-                on_event(PushEvent::Confirmed);
-                return Ok((created.version, external_files));
-            }
-            Ok(_) => {}
+            Ok(version) => Ok(version.ready),
             Err(error)
-                if Unavailable::of(&error) == Some(Unavailable::Deleted) => {}
-            Err(error) => return Err(error.into()),
+                if Unavailable::of(&error) == Some(Unavailable::Deleted) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(PushError::from(error)),
         }
+    };
+    rsfx::clock::sleep(CONFIRM_INTERVAL).await;
+    let confirmed = rsfx::repeat(
+        ready,
+        Options::new()
+            .schedule(Schedule::spaced(CONFIRM_INTERVAL))
+            .times(CONFIRM_ATTEMPTS - 1)
+            .until(|ready| *ready),
+    )
+    .await?;
+    if !confirmed {
+        return Err(PushError::Unconfirmed);
     }
-    Err(PushError::Unconfirmed)
+    on_event(PushEvent::Confirmed);
+    Ok((created.version, external_files))
 }
 
 /// Creates the version on the backend, in as few requests as its files fit in: the files past
