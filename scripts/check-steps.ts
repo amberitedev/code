@@ -1,27 +1,30 @@
 // How `check:changed` runs its steps and reports them. A step that fails, or throws, fails the run.
 
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+
 export type StepResult = {
 	readonly name: string
 	readonly ok: boolean
 	readonly reused: boolean
 }
 
-/** Runs every step at once. A step that throws is a failed step, and the others still report. */
-export async function runAll<Step extends { readonly name: string }>(
+/** Runs every step at once. A step that fails or dies is a failed step, and the others still report. */
+export const runAll = <Step extends { readonly name: string }, E, R>(
 	steps: ReadonlyArray<Step>,
-	runStep: (step: Step) => Promise<StepResult>,
-): Promise<ReadonlyArray<StepResult>> {
-	return Promise.all(
-		steps.map((step) =>
-			runStep(step).catch((error: unknown) => {
-				console.log(
-					`\n[check] ${step.name}\n${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
-				)
-				return { name: step.name, ok: false, reused: false }
-			}),
-		),
+	runStep: (step: Step) => Effect.Effect<StepResult, E, R>,
+) =>
+	Effect.forEach(
+		steps,
+		(step) =>
+			Effect.catchCause(runStep(step), (cause) =>
+				Effect.sync(() => {
+					console.log(`\n[check] ${step.name}\n${Cause.pretty(cause)}`)
+					return { name: step.name, ok: false, reused: false }
+				}),
+			),
+		{ concurrency: 'unbounded' },
 	)
-}
 
 /**
  * The report's lines and the run's exit code. The last line names every failed step, because a
