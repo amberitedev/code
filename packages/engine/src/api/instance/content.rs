@@ -16,6 +16,7 @@ use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::{
     self, EntrySides, SkippedFile, TrackedFile,
 };
+use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
     CacheBehaviour, ContentFile, ContentItem, ContentProblem,
     ContentRequirement, ContentSet, ContentSourceKind, Engine,
@@ -88,7 +89,8 @@ pub async fn get_install_candidates(
 }
 
 /// The instance's content outside its linked modpack: every row, then each change, while the
-/// stream lives. Readers of one instance share one list, read again when its files change.
+/// stream lives. Readers of one instance share one list, read again when its files change. The
+/// stream ends once the instance is deleted.
 pub async fn watch_content(
     state: &Arc<Engine>,
     instance_id: &str,
@@ -103,7 +105,17 @@ pub async fn watch_content(
         let (engine, id) = (Arc::clone(state), instance_id.to_owned());
         move || {
             let (engine, id) = (Arc::clone(&engine), id.clone());
-            async move { crate::state::list_content_rows(&id, &engine).await }
+            async move {
+                let path =
+                    instance_rows::get_instance_path_by_id(&id, &engine.pool)
+                        .await?;
+                match path {
+                    Some(_) => crate::state::list_content_rows(&id, &engine)
+                        .await
+                        .map(Some),
+                    None => Ok(None),
+                }
+            }
         }
     };
     state
@@ -128,6 +140,7 @@ fn touches_content(event: &Event, instance_id: &str) -> bool {
                 && matches!(
                     event,
                     InstancePayloadType::Created
+                        | InstancePayloadType::Removed
                         | InstancePayloadType::Edited
                         | InstancePayloadType::Synced
                         | InstancePayloadType::ContentInstallFinished { .. }

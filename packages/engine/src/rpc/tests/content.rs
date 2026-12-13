@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::super::EngineRpcs;
+use super::super::engine_rpcs::RemoveInstance;
 use super::super::engine_rpcs::{
     AddProjectFromVersion, GetLinkedModpack, InstallModpack,
     InstallProjectWithDependencies, ListInstallCandidates,
@@ -447,4 +448,28 @@ async fn the_content_list_sends_each_change_as_a_row() {
     })
     .await;
     assert_eq!(rows.keys().collect::<Vec<_>>(), ["mods/b.jar"]);
+}
+
+#[tokio::test]
+async fn deleting_the_instance_ends_its_content_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, _) = modrinth_host(dir.path(), Side::Client).await;
+    let mut changes = client.stream(watch("mine"));
+    assert!(matches!(
+        changes.next().await,
+        Some(Ok(MapChange::Snapshot { .. }))
+    ));
+
+    client
+        .call(RemoveInstance { id: "mine".into() })
+        .await
+        .unwrap();
+    let ended = loop {
+        match changes.next().await.unwrap() {
+            Ok(_) => continue,
+            ended => break ended,
+        }
+    };
+    assert_eq!(failed(ended), "InstanceNotFound");
+    assert!(changes.next().await.is_none());
 }

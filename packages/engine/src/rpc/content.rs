@@ -37,7 +37,7 @@ use crate::{
 
 import!({
     ContentDamaged, ContentLockReason, ContentLocked, ContentNotFound, ContentRow, ContentSide,
-    DownloadReason,
+    DownloadReason, InstanceNotFound,
     FollowsNoPack, FollowsSharedInstance, InstallJobSnapshot, InvalidPath, ManagedBySharedInstance,
     ModrinthUnavailable, NoCompatibleVersion, NoUpdate, NotAnAddon, ProjectFrozen,
     ResolveContentPlan,
@@ -220,7 +220,9 @@ impl Handlers {
             let changes = instance::watch_content(&rpc.engine, &instance_id)
                 .await
                 .map_err(|error| other(&error))?;
-            Ok(changes.map(Ok))
+            let deleted =
+                stream::iter([Err(fail(InstanceNotFound { instance_id }))]);
+            Ok(changes.map(Ok).chain(deleted))
         })
         .flat_map(|opened| match opened {
             Ok(changes) => changes.left_stream(),

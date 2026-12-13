@@ -1,11 +1,12 @@
 //! Lists the engine keeps live only while someone watches them.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, Weak};
 
 use futures::{FutureExt, Stream, StreamExt};
 use rsfx::{Fiber, InterruptHandle, LiveMap, MapChange, Never};
+use tokio::sync::watch;
 
 /// One live map per key, such as an instance's content. The first reader opens it, a fiber keeps
 /// it current, and the last reader to leave stops that fiber.
@@ -23,6 +24,8 @@ impl<Id, Row> Default for Watched<Id, Row> {
 
 struct Open<Id, Row> {
     rows: LiveMap<Id, Row>,
+    /// True once a read found the key gone, such as a deleted instance.
+    gone: watch::Receiver<bool>,
     follow: InterruptHandle,
 }
 
@@ -37,9 +40,9 @@ where
     Id: Ord + Clone + Send + 'static,
     Row: Clone + PartialEq + Send + 'static,
 {
-    /// The rows of `key`: every row, then each change, for as long as the stream lives. A reader
-    /// that opens the list reads it with `read`, then again after each item of `changed`, which
-    /// must already be listening so no change between the two is missed.
+    /// The rows of `key`: every row, then each change. A reader that opens the list reads it with
+    /// `read`, then again after `changed` signals, which must already be listening so no change
+    /// between the two is missed. `read` answers `None` once `key` is gone, which ends the stream.
     pub(crate) async fn watch<R, F, C>(
         &self,
         key: &str,
@@ -52,17 +55,24 @@ where
     where
         C: Stream<Item = ()> + Send + 'static,
         R: Fn() -> F + Send + 'static,
-        F: Future<Output = crate::Result<Vec<Row>>> + Send + 'static,
+        F: Future<Output = crate::Result<Option<Vec<Row>>>> + Send + 'static,
     {
         let open = match self.find(key) {
             Some(open) => open,
             None => {
                 let rows = LiveMap::new(id_of);
-                rows.set(read().await?);
+                let (gone, ended) = watch::channel(false);
+                match read().await? {
+                    Some(read) => rows.set(read),
+                    None => {
+                        gone.send_replace(true);
+                    }
+                }
                 let follow =
-                    Fiber::spawn(follow(rows.clone(), id_of, read, changed));
+                    Fiber::spawn(follow(rows.clone(), gone, read, changed));
                 let opened = Arc::new(Open {
                     rows,
+                    gone: ended,
                     follow: follow.handle(),
                 });
                 let mut lists = self.lock();
@@ -77,14 +87,22 @@ where
                 }
             }
         };
-        Ok(open.rows.changes().map(move |change| {
+        let mut gone = open.gone.clone();
+        let ended = Box::pin(async move {
+            let _ = gone.wait_for(|gone| *gone).await;
+        });
+        Ok(open.rows.changes().take_until(ended).map(move |change| {
             let _ = &open;
             change
         }))
     }
 
+    /// The open list of `key`, unless its key is gone.
     fn find(&self, key: &str) -> Option<Arc<Open<Id, Row>>> {
-        self.lock().get(key).and_then(Weak::upgrade)
+        self.lock()
+            .get(key)
+            .and_then(Weak::upgrade)
+            .filter(|open| !*open.gone.borrow())
     }
 
     fn lock(
@@ -96,10 +114,10 @@ where
     }
 }
 
-/// Reads the rows again after each change, once for a burst of them.
+/// Reads the rows again after `changed` signals, until the key is gone.
 async fn follow<Id, Row, R, F>(
     rows: LiveMap<Id, Row>,
-    id_of: fn(&Row) -> Id,
+    gone: watch::Sender<bool>,
     read: R,
     changed: impl Stream<Item = ()> + Send,
 ) -> Result<(), Never>
@@ -107,13 +125,17 @@ where
     Id: Ord + Clone,
     Row: Clone + PartialEq,
     R: Fn() -> F,
-    F: Future<Output = crate::Result<Vec<Row>>>,
+    F: Future<Output = crate::Result<Option<Vec<Row>>>>,
 {
     let mut changed = std::pin::pin!(changed);
-    while changed.next().await.is_some() {
+    while !*gone.borrow() && changed.next().await.is_some() {
+        // A burst is one read: the signals already queued when it starts are spent on it.
         while let Some(Some(())) = changed.next().now_or_never() {}
         match read().await {
-            Ok(next) => sync(&rows, id_of, next),
+            Ok(Some(next)) => rows.sync(next),
+            Ok(None) => {
+                gone.send_replace(true);
+            }
             Err(error) => {
                 tracing::warn!("Could not read a live list again: {error:#}")
             }
@@ -122,28 +144,9 @@ where
     Ok(())
 }
 
-/// Makes `rows` hold `next`, publishing only the rows that changed.
-fn sync<Id: Ord + Clone, Row: Clone + PartialEq>(
-    rows: &LiveMap<Id, Row>,
-    id_of: fn(&Row) -> Id,
-    next: Vec<Row>,
-) {
-    let mut gone = rows.rows().iter().map(id_of).collect::<BTreeSet<_>>();
-    for row in next {
-        let id = id_of(&row);
-        gone.remove(&id);
-        if rows.get(&id).as_ref() != Some(&row) {
-            rows.upsert(row);
-        }
-    }
-    for id in gone {
-        rows.remove(&id);
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use futures::channel::mpsc;
 
@@ -157,25 +160,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_change_publishes_only_the_rows_it_changed() {
-        let rows = LiveMap::new(id);
-        rows.set([Row("a", 1), Row("b", 1), Row("c", 1)]);
-        let mut changes = rows.changes();
-        changes.next().await;
-
-        sync(&rows, id, vec![Row("a", 1), Row("b", 2), Row("d", 1)]);
-        let published = changes.take(3).collect::<Vec<_>>().await;
-        assert_eq!(
-            published,
-            [
-                MapChange::Upsert { row: Row("b", 2) },
-                MapChange::Upsert { row: Row("d", 1) },
-                MapChange::Remove { id: "c" },
-            ]
-        );
-    }
-
-    #[tokio::test]
     async fn readers_share_one_list_until_the_last_leaves() {
         let watched = Watched::<&'static str, Row>::default();
         let reads = Arc::new(AtomicUsize::new(0));
@@ -183,7 +167,7 @@ mod tests {
             let reads = Arc::clone(&reads);
             move || {
                 reads.fetch_add(1, Ordering::SeqCst);
-                async { Ok(vec![Row("a", 1)]) }
+                async { Ok(Some(vec![Row("a", 1)])) }
             }
         };
         let (signal, changed) = mpsc::unbounded();
@@ -197,5 +181,39 @@ mod tests {
         // The list's fiber stopped with it, so its signals have no reader.
         tokio::task::yield_now().await;
         assert!(signal.is_closed());
+    }
+
+    #[tokio::test]
+    async fn a_burst_of_signals_is_read_once_and_a_gone_key_ends_the_list() {
+        let watched = Watched::<&'static str, Row>::default();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let exists = Arc::new(AtomicBool::new(true));
+        let read = {
+            let (reads, exists) = (Arc::clone(&reads), Arc::clone(&exists));
+            move || {
+                let count = reads.fetch_add(1, Ordering::SeqCst) as u8;
+                let rows = exists
+                    .load(Ordering::SeqCst)
+                    .then(|| vec![Row("a", count)]);
+                async move { Ok(rows) }
+            }
+        };
+        let (signal, changed) = mpsc::unbounded();
+        let mut rows = watched.watch("key", id, read, changed).await.unwrap();
+        rows.next().await;
+
+        for _ in 0..3 {
+            signal.unbounded_send(()).unwrap();
+        }
+        assert_eq!(
+            rows.next().await,
+            Some(MapChange::Upsert { row: Row("a", 1) })
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+
+        exists.store(false, Ordering::SeqCst);
+        signal.unbounded_send(()).unwrap();
+        assert_eq!(rows.next().await, None);
+        assert!(watched.find("key").is_none());
     }
 }
