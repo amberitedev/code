@@ -4,6 +4,7 @@ use super::paths::get_full_path;
 use crate::ErrorKind;
 use crate::event::LoadingBarType;
 use crate::event::emit::{emit_loading, init_loading};
+use crate::modrinth::environment;
 use crate::pack::install_from::{
     EnvType, PackDependency, PackFile, PackFileHash, PackFormat,
 };
@@ -15,8 +16,8 @@ use crate::state::instances::adapters::sqlite::content_rows::{
     self, EntrySides,
 };
 use crate::state::{
-    CacheBehaviour, CachedEntry, ContentRequirement, Engine, InstanceMetadata,
-    ModLoader, ProjectType, SideType, VersionEnvironment,
+    CacheBehaviour, ContentRequirement, Engine, InstanceMetadata, ModLoader,
+    ProjectType,
 };
 use crate::util::io::{self, IOError};
 use anyhow::{Context, anyhow, bail};
@@ -29,6 +30,8 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
+
+rsfx::import!({ Environment, SideSupport } from "@amberite/contracts/modrinth");
 
 pub const DEFAULT_SELECTED_EXPORT_PATH_PREFIXES: &[&str] = &[
     "mods",
@@ -676,12 +679,12 @@ impl ExportSides {
     }
 
     /// Narrows a Modrinth version's `env` to the sides the server has it on for.
-    fn narrow(self, env: &mut HashMap<EnvType, SideType>) {
+    fn narrow(self, env: &mut HashMap<EnvType, SideSupport>) {
         if !self.for_players {
-            env.insert(EnvType::Client, SideType::Unsupported);
+            env.insert(EnvType::Client, SideSupport::Unsupported);
         }
         if !self.for_server {
-            env.insert(EnvType::Server, SideType::Unsupported);
+            env.insert(EnvType::Server, SideSupport::Unsupported);
         }
     }
 }
@@ -715,27 +718,25 @@ async fn server_export_sides(
 }
 
 pub(crate) fn get_mrpack_environment(
-    environment: Option<VersionEnvironment>,
-) -> HashMap<EnvType, SideType> {
-    let (client, server) =
-        match environment.unwrap_or(VersionEnvironment::Unknown) {
-            VersionEnvironment::ClientAndServer
-            | VersionEnvironment::ClientOnlyServerOptional
-            | VersionEnvironment::ServerOnly
-            | VersionEnvironment::ServerOnlyClientOptional
-            | VersionEnvironment::ClientOrServer
-            | VersionEnvironment::ClientOrServerPrefersBoth
-            | VersionEnvironment::Unknown => {
-                (SideType::Required, SideType::Required)
-            }
-            VersionEnvironment::ClientOnly
-            | VersionEnvironment::SingleplayerOnly => {
-                (SideType::Required, SideType::Unsupported)
-            }
-            VersionEnvironment::DedicatedServerOnly => {
-                (SideType::Unsupported, SideType::Required)
-            }
-        };
+    environment: Option<Environment>,
+) -> HashMap<EnvType, SideSupport> {
+    let (client, server) = match environment.unwrap_or(Environment::Unknown) {
+        Environment::ClientAndServer
+        | Environment::ClientOnlyServerOptional
+        | Environment::ServerOnly
+        | Environment::ServerOnlyClientOptional
+        | Environment::ClientOrServer
+        | Environment::ClientOrServerPrefersBoth
+        | Environment::Unknown => {
+            (SideSupport::Required, SideSupport::Required)
+        }
+        Environment::ClientOnly | Environment::SingleplayerOnly => {
+            (SideSupport::Required, SideSupport::Unsupported)
+        }
+        Environment::DedicatedServerOnly => {
+            (SideSupport::Unsupported, SideSupport::Required)
+        }
+    };
 
     HashMap::from([(EnvType::Client, client), (EnvType::Server, server)])
 }
@@ -792,25 +793,18 @@ pub async fn create_mrpack_json(
     })
     .collect::<Vec<_>>();
     let version_ids = projects.iter().map(|x| &*x.2).collect::<Vec<_>>();
-    let versions = CachedEntry::get_version_v3_many(
-        &version_ids,
-        Some(CacheBehaviour::MustRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let versions = state.modrinth.versions_v3(&version_ids).await?;
     let files = projects
         .into_iter()
         .filter_map(|(path, hash, version_id)| {
             let version = versions.iter().find(|x| x.id == version_id)?;
-            let env = get_mrpack_environment(version.environment);
+            let env = get_mrpack_environment(environment(version));
             let file = version.files.iter().find(|file| {
                 file.hashes
                     .get("sha1")
                     .is_some_and(|file_hash| file_hash == &hash)
             })?;
-            let file_size = file.size;
+            let file_size = u32::try_from(file.size).ok()?;
             let downloads = vec![file.url.clone()];
             let hashes = file
                 .hashes
@@ -884,21 +878,20 @@ mod tests {
     #[test]
     fn a_modrinth_file_keeps_its_sides_narrowed_by_the_server_s_own() {
         let mut env =
-            get_mrpack_environment(Some(VersionEnvironment::ClientAndServer));
+            get_mrpack_environment(Some(Environment::ClientAndServer));
         ExportSides::of("mods/a.jar", true, Some(&sides(false, true)))
             .narrow(&mut env);
         assert_eq!(
             (&env[&EnvType::Client], &env[&EnvType::Server]),
-            (&SideType::Unsupported, &SideType::Required)
+            (&SideSupport::Unsupported, &SideSupport::Required)
         );
 
-        let mut env =
-            get_mrpack_environment(Some(VersionEnvironment::ClientOnly));
+        let mut env = get_mrpack_environment(Some(Environment::ClientOnly));
         ExportSides::of("mods/a.jar", false, Some(&sides(true, false)))
             .narrow(&mut env);
         assert_eq!(
             (&env[&EnvType::Client], &env[&EnvType::Server]),
-            (&SideType::Required, &SideType::Unsupported)
+            (&SideSupport::Required, &SideSupport::Unsupported)
         );
     }
 

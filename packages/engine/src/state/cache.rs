@@ -1,3 +1,6 @@
+//! The engine's install facts: which file each hash is, which Modrinth version each file is,
+//! what a modpack version holds, and the launcher metadata an offline launch needs. Modrinth's
+//! own data lives in [`Modrinth`](crate::modrinth::Modrinth)'s store instead.
 use crate::ErrorKind;
 use crate::state::{
     EmbeddedContentMetadata, ModLoader, ProjectType, Sessions,
@@ -5,50 +8,29 @@ use crate::state::{
 };
 use crate::util::fetch::{FetchSemaphore, fetch_json};
 use anyhow::{Context, bail};
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use dashmap::DashSet;
 use reqwest::Method;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::env;
 use std::fmt::Display;
 use std::hash::Hash;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-// 1 day
 const DEFAULT_ID: &str = "0";
 
 const EXPIRED_CACHE_RETENTION_SECS: i64 = 7 * 24 * 60 * 60;
 
 #[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub enum CacheValueType {
-    Project,
-    ProjectV3,
-    Version,
-    VersionV3,
-    User,
-    Team,
-    Organization,
     File,
     LoaderManifest,
     MinecraftManifest,
-    Categories,
-    ReportTypes,
-    Loaders,
-    GameVersions,
-    DonationPlatforms,
     FileHash,
-    FileUpdate,
-    SearchResults,
-    SearchResultsV3,
     ModpackFiles,
     EmbeddedContentMetadata,
-    /// Cached list of versions for a project (without changelogs for fast loading)
-    ProjectVersions,
     /// Shared instances the user can access, for showing uninstalled ones in the library
     SharedInstanceLibrary,
 }
@@ -56,62 +38,29 @@ pub enum CacheValueType {
 impl CacheValueType {
     pub fn as_str(&self) -> &'static str {
         match self {
-            CacheValueType::Project => "project",
-            CacheValueType::ProjectV3 => "project_v3",
-            CacheValueType::Version => "version",
-            CacheValueType::VersionV3 => "version_v3",
-            CacheValueType::User => "user",
-            CacheValueType::Team => "team",
-            CacheValueType::Organization => "organization",
             CacheValueType::File => "file",
             CacheValueType::LoaderManifest => "loader_manifest",
             CacheValueType::MinecraftManifest => "minecraft_manifest",
-            CacheValueType::Categories => "categories",
-            CacheValueType::ReportTypes => "report_types",
-            CacheValueType::Loaders => "loaders",
-            CacheValueType::GameVersions => "game_versions",
-            CacheValueType::DonationPlatforms => "donation_platforms",
             CacheValueType::FileHash => "file_hash",
-            CacheValueType::FileUpdate => "file_update",
-            CacheValueType::SearchResults => "search_results",
-            CacheValueType::SearchResultsV3 => "search_results_v3",
             CacheValueType::ModpackFiles => "modpack_files",
             CacheValueType::EmbeddedContentMetadata => {
                 "embedded_content_metadata"
             }
-            CacheValueType::ProjectVersions => "project_versions",
             CacheValueType::SharedInstanceLibrary => "shared_instance_library",
         }
     }
 
     pub fn from_string(val: &str) -> CacheValueType {
         match val {
-            "project" => CacheValueType::Project,
-            "project_v3" => CacheValueType::ProjectV3,
-            "version" => CacheValueType::Version,
-            "version_v3" => CacheValueType::VersionV3,
-            "user" => CacheValueType::User,
-            "team" => CacheValueType::Team,
-            "organization" => CacheValueType::Organization,
-            "file" => CacheValueType::File,
             "loader_manifest" => CacheValueType::LoaderManifest,
             "minecraft_manifest" => CacheValueType::MinecraftManifest,
-            "categories" => CacheValueType::Categories,
-            "report_types" => CacheValueType::ReportTypes,
-            "loaders" => CacheValueType::Loaders,
-            "game_versions" => CacheValueType::GameVersions,
-            "donation_platforms" => CacheValueType::DonationPlatforms,
             "file_hash" => CacheValueType::FileHash,
-            "file_update" => CacheValueType::FileUpdate,
-            "search_results" => CacheValueType::SearchResults,
-            "search_results_v3" => CacheValueType::SearchResultsV3,
             "modpack_files" => CacheValueType::ModpackFiles,
             "embedded_content_metadata" => {
                 CacheValueType::EmbeddedContentMetadata
             }
-            "project_versions" => CacheValueType::ProjectVersions,
             "shared_instance_library" => CacheValueType::SharedInstanceLibrary,
-            _ => CacheValueType::Project,
+            _ => CacheValueType::File,
         }
     }
 
@@ -121,14 +70,10 @@ impl CacheValueType {
             CacheValueType::File => 30 * 24 * 60 * 60, // 30 days
             CacheValueType::FileHash => 30 * 24 * 60 * 60, // 30 days
             // ModpackFiles never expire - version_id is immutable so hashes never change
-            // TODO: There has to be a way to exclude this from the "Purge cache" stuff?
             CacheValueType::ModpackFiles
             | CacheValueType::EmbeddedContentMetadata
             | CacheValueType::SharedInstanceLibrary => {
                 100 * 365 * 24 * 60 * 60 // 100 years (effectively never)
-            }
-            CacheValueType::SearchResults | CacheValueType::SearchResultsV3 => {
-                10 * 60 // 10 minutes
             }
             _ => 30 * 60, // 30 minutes
         }
@@ -146,31 +91,8 @@ impl CacheValueType {
 
     pub fn case_sensitive_alias(&self) -> Option<bool> {
         match self {
-            CacheValueType::Project
-            | CacheValueType::ProjectV3
-            | CacheValueType::User
-            | CacheValueType::Organization => Some(false),
-
             CacheValueType::FileHash => Some(true),
-
-            CacheValueType::MinecraftManifest
-            | CacheValueType::Categories
-            | CacheValueType::ReportTypes
-            | CacheValueType::Loaders
-            | CacheValueType::GameVersions
-            | CacheValueType::DonationPlatforms
-            | CacheValueType::Version
-            | CacheValueType::VersionV3
-            | CacheValueType::Team
-            | CacheValueType::File
-            | CacheValueType::LoaderManifest
-            | CacheValueType::FileUpdate
-            | CacheValueType::SearchResults
-            | CacheValueType::SearchResultsV3
-            | CacheValueType::ModpackFiles
-            | CacheValueType::EmbeddedContentMetadata
-            | CacheValueType::ProjectVersions
-            | CacheValueType::SharedInstanceLibrary => None,
+            _ => None,
         }
     }
 }
@@ -184,13 +106,6 @@ pub struct CachedModpackFiles {
     pub project_ids: Vec<String>,
     #[serde(default)]
     pub paths: Vec<String>,
-}
-
-/// Cached list of versions for a project (without changelogs for fast loading)
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct CachedProjectVersions {
-    pub project_id: String,
-    pub versions: Vec<Version>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -223,7 +138,7 @@ pub struct CachedEmbeddedContentMetadata {
 //   - in the `cache` table, save the `data_type` (variant of this value) alongside
 //     the data
 //   - data column contains the serialized form of the INNER value (i.e. for a
-//     `CacheValue::Project`, we serialize it as a `Project,` NOT as a `CacheValue`)
+//     `CacheValue::File`, we serialize it as a `CachedFile`, NOT as a `CacheValue`)
 //   - this way, we do not tag the data using serde in any way
 // - on deserialize:
 //   - use the `data_type` to figure out what type of value to deser as
@@ -235,147 +150,16 @@ pub struct CachedEmbeddedContentMetadata {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum CacheValue {
-    Project(Project),
-    Version(Version),
-    VersionV3(VersionV3),
-    User(User),
-    Team(Vec<TeamMember>),
-    Organization(Organization),
     File(CachedFile),
     LoaderManifest(CachedLoaderManifest),
     MinecraftManifest(minecraft_meta_manifest::minecraft::Catalog),
-    Categories(Vec<Category>),
-    ReportTypes(Vec<String>),
-    Loaders(Vec<Loader>),
-    GameVersions(Vec<GameVersion>),
-    DonationPlatforms(Vec<DonationPlatform>),
     FileHash(CachedFileHash),
-    FileUpdate(CachedFileUpdate),
-    SearchResults(SearchResults),
-    SearchResultsV3(SearchResultsV3),
     ModpackFiles(CachedModpackFiles),
     EmbeddedContentMetadata(CachedEmbeddedContentMetadata),
-    ProjectVersions(CachedProjectVersions),
-    ProjectV3(ProjectV3),
     SharedInstanceLibrary(CachedSharedInstanceLibrary),
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthSearchResults"))]
-pub struct SearchResults {
-    pub search: String,
-    pub result: SearchResult,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthSearchResult"))]
-pub struct SearchResult {
-    pub hits: Vec<SearchEntry>,
-    pub offset: u32,
-    pub limit: u32,
-    pub total_hits: u32,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthSearchEntry"))]
-pub struct SearchEntry {
-    pub project_id: String,
-    pub project_type: String,
-    pub slug: Option<String>,
-    pub author: String,
-    pub title: String,
-    pub description: String,
-    pub categories: Vec<String>,
-    pub display_categories: Vec<String>,
-    pub versions: Vec<String>,
-    pub downloads: i32,
-    pub follows: i32,
-    pub icon_url: String,
-    pub date_created: DateTime<Utc>,
-    pub date_modified: DateTime<Utc>,
-    pub latest_version: String,
-    pub license: String,
-    pub client_side: String,
-    pub server_side: String,
-    pub gallery: Vec<String>,
-    pub featured_gallery: Option<String>,
-    pub color: Option<u32>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthSearchResultsV3"))]
-pub struct SearchResultsV3 {
-    pub search: String,
-    pub result: SearchResultV3,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthSearchResultV3"))]
-pub struct SearchResultV3 {
-    pub hits: Vec<serde_json::Value>,
-    #[serde(default)]
-    pub page: u32,
-    #[serde(default, alias = "limit")]
-    pub hits_per_page: u32,
-    #[serde(default)]
-    pub total_hits: u32,
-}
-
-#[derive(Serialize, Clone, Debug)]
-pub struct CachedFileUpdate {
-    pub hash: String,
-    pub game_version: String,
-    pub loaders: Vec<String>,
-    pub channel_policy: String,
-    pub update_version_id: String,
-}
-
 pub use contracts::ReleaseChannel;
-
-fn default_file_update_channel_policy() -> String {
-    ReleaseChannel::Alpha.key().to_string()
-}
-
-/// Migrates old cache entries that stored `"loader": "forge"` (singular string)
-/// to the current `"loaders": ["forge"]` (array) format.
-/// SEE: https://github.com/modrinth/code/issues/5562
-impl<'de> serde::Deserialize<'de> for CachedFileUpdate {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        struct Helper {
-            hash: String,
-            game_version: String,
-            #[serde(default)]
-            loaders: Option<Vec<String>>,
-            #[serde(default)]
-            loader: Option<String>,
-            #[serde(default = "default_file_update_channel_policy")]
-            channel_policy: String,
-            update_version_id: String,
-        }
-
-        let helper = Helper::deserialize(deserializer)?;
-        let loaders = helper.loaders.unwrap_or_else(|| {
-            helper.loader.map(|l| vec![l]).unwrap_or_default()
-        });
-
-        Ok(CachedFileUpdate {
-            hash: helper.hash,
-            game_version: helper.game_version,
-            loaders,
-            channel_policy: helper.channel_policy,
-            update_version_id: helper.update_version_id,
-        })
-    }
-}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CachedFileHash {
@@ -448,283 +232,6 @@ pub struct CachedFile {
     pub version_id: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthProject"))]
-pub struct Project {
-    pub id: String,
-    pub slug: Option<String>,
-    pub project_type: String,
-    pub team: String,
-    pub organization: Option<String>,
-    pub title: String,
-    pub description: String,
-    pub body: String,
-
-    pub published: DateTime<Utc>,
-    pub updated: DateTime<Utc>,
-    pub approved: Option<DateTime<Utc>>,
-
-    pub status: String,
-
-    pub license: License,
-
-    pub client_side: SideType,
-    pub server_side: SideType,
-
-    pub downloads: u32,
-    pub followers: u32,
-
-    pub categories: Vec<String>,
-    pub additional_categories: Vec<String>,
-    pub game_versions: Vec<String>,
-    pub loaders: Vec<String>,
-
-    pub versions: Vec<String>,
-
-    pub icon_url: Option<String>,
-    #[serde(default)]
-    pub raw_icon_url: Option<String>,
-
-    pub issues_url: Option<String>,
-    pub source_url: Option<String>,
-    pub wiki_url: Option<String>,
-    pub discord_url: Option<String>,
-    pub donation_urls: Option<Vec<DonationLink>>,
-    pub gallery: Vec<GalleryItem>,
-    pub color: Option<u32>,
-}
-
-/// Uses serde_json::Value for flexibility since the v3. properly typed in frontend
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthProjectV3"))]
-#[cfg_attr(
-    feature = "export-ts",
-    ts(type = "{ id: string, slug: string | null, [key: string]: JsonValue }")
-)]
-pub struct ProjectV3 {
-    pub id: String,
-    pub slug: Option<String>,
-    #[serde(flatten)]
-    pub extra: serde_json::Value,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthLicense"))]
-pub struct License {
-    pub id: String,
-    pub name: String,
-    pub url: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthGalleryItem"))]
-pub struct GalleryItem {
-    pub url: String,
-    pub raw_url: String,
-    pub featured: bool,
-    pub title: Option<String>,
-    pub description: Option<String>,
-    pub created: DateTime<Utc>,
-    pub ordering: i64,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthDonationLink"))]
-pub struct DonationLink {
-    pub id: String,
-    pub platform: String,
-    pub url: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Eq, PartialEq)]
-#[serde(rename_all = "kebab-case")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthSideType"))]
-pub enum SideType {
-    Required,
-    Optional,
-    Unsupported,
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthVersion"))]
-pub struct Version {
-    pub id: String,
-    pub project_id: String,
-    pub author_id: String,
-
-    pub featured: bool,
-
-    pub name: String,
-    pub version_number: String,
-    #[serde(default)]
-    pub changelog: Option<String>,
-    pub changelog_url: Option<String>,
-
-    pub date_published: DateTime<Utc>,
-    pub downloads: u32,
-    pub version_type: String,
-
-    pub files: Vec<VersionFile>,
-    pub dependencies: Vec<Dependency>,
-    pub game_versions: Vec<String>,
-    pub loaders: Vec<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct VersionV3 {
-    pub id: String,
-    pub files: Vec<VersionFile>,
-    #[serde(default)]
-    pub environment: Option<VersionEnvironment>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum VersionEnvironment {
-    ClientAndServer,
-    ClientOnly,
-    ClientOnlyServerOptional,
-    SingleplayerOnly,
-    ServerOnly,
-    ServerOnlyClientOptional,
-    DedicatedServerOnly,
-    ClientOrServer,
-    ClientOrServerPrefersBoth,
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthVersionFile"))]
-pub struct VersionFile {
-    pub hashes: HashMap<String, String>,
-    pub url: String,
-    pub filename: String,
-    pub primary: bool,
-    pub size: u32,
-    pub file_type: Option<FileType>,
-}
-
-#[derive(Serialize, Deserialize, Copy, Clone, Debug)]
-#[serde(rename_all = "kebab-case")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthFileType"))]
-pub enum FileType {
-    RequiredResourcePack,
-    OptionalResourcePack,
-    SourcesJar,
-    DevJar,
-    JavadocJar,
-    Signature,
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthDependency"))]
-pub struct Dependency {
-    pub version_id: Option<String>,
-    pub project_id: Option<String>,
-    pub file_name: Option<String>,
-    pub dependency_type: DependencyType,
-}
-
-#[derive(Serialize, Deserialize, Copy, Clone, Debug)]
-#[serde(rename_all = "lowercase")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthDependencyType"))]
-pub enum DependencyType {
-    Required,
-    Optional,
-    Incompatible,
-    Embedded,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthTeamMember"))]
-pub struct TeamMember {
-    pub team_id: String,
-    pub user: User,
-    pub is_owner: bool,
-    pub role: String,
-    pub ordering: i64,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthUser"))]
-pub struct User {
-    pub id: String,
-    pub username: String,
-    pub avatar_url: Option<String>,
-    pub bio: Option<String>,
-    pub created: DateTime<Utc>,
-    pub role: String,
-    #[serde(default)]
-    pub badges: u32,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthOrganization"))]
-pub struct Organization {
-    pub id: String,
-    pub slug: String,
-    pub name: String,
-    pub team_id: String,
-    pub description: String,
-    pub icon_url: Option<String>,
-    pub color: Option<u32>,
-    pub members: Vec<TeamMember>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "CategoryTag"))]
-pub struct Category {
-    pub name: String,
-    pub project_type: String,
-    pub header: String,
-    pub icon: PathBuf,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "LoaderTag"))]
-pub struct Loader {
-    pub name: String,
-    pub icon: PathBuf,
-    pub supported_project_types: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DonationPlatform {
-    pub short: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "GameVersionTag"))]
-pub struct GameVersion {
-    pub version: String,
-    pub version_type: String,
-    pub date: String,
-    pub major: bool,
-}
-
 impl CacheValue {
     pub fn get_entry(self) -> CachedEntry {
         CachedEntry {
@@ -738,34 +245,16 @@ impl CacheValue {
 
     pub fn get_type(&self) -> CacheValueType {
         match self {
-            CacheValue::Project(_) => CacheValueType::Project,
-            CacheValue::ProjectV3(_) => CacheValueType::ProjectV3,
-            CacheValue::Version(_) => CacheValueType::Version,
-            CacheValue::VersionV3(_) => CacheValueType::VersionV3,
-            CacheValue::User(_) => CacheValueType::User,
-            CacheValue::Team { .. } => CacheValueType::Team,
-            CacheValue::Organization(_) => CacheValueType::Organization,
-            CacheValue::File { .. } => CacheValueType::File,
-            CacheValue::LoaderManifest { .. } => CacheValueType::LoaderManifest,
+            CacheValue::File(_) => CacheValueType::File,
+            CacheValue::LoaderManifest(_) => CacheValueType::LoaderManifest,
             CacheValue::MinecraftManifest(_) => {
                 CacheValueType::MinecraftManifest
             }
-            CacheValue::Categories(_) => CacheValueType::Categories,
-            CacheValue::ReportTypes(_) => CacheValueType::ReportTypes,
-            CacheValue::Loaders(_) => CacheValueType::Loaders,
-            CacheValue::GameVersions(_) => CacheValueType::GameVersions,
-            CacheValue::DonationPlatforms(_) => {
-                CacheValueType::DonationPlatforms
-            }
             CacheValue::FileHash(_) => CacheValueType::FileHash,
-            CacheValue::FileUpdate(_) => CacheValueType::FileUpdate,
-            CacheValue::SearchResults(_) => CacheValueType::SearchResults,
-            CacheValue::SearchResultsV3(_) => CacheValueType::SearchResultsV3,
             CacheValue::ModpackFiles(_) => CacheValueType::ModpackFiles,
             CacheValue::EmbeddedContentMetadata(_) => {
                 CacheValueType::EmbeddedContentMetadata
             }
-            CacheValue::ProjectVersions(_) => CacheValueType::ProjectVersions,
             CacheValue::SharedInstanceLibrary(_) => {
                 CacheValueType::SharedInstanceLibrary
             }
@@ -774,48 +263,18 @@ impl CacheValue {
 
     fn get_key(&self) -> String {
         match self {
-            CacheValue::Project(project) => project.id.clone(),
-            CacheValue::ProjectV3(project) => project.id.clone(),
-            CacheValue::Version(version) => version.id.clone(),
-            CacheValue::VersionV3(version) => version.id.clone(),
-            CacheValue::User(user) => user.id.clone(),
-            CacheValue::Team(members) => members
-                .iter()
-                .next()
-                .map_or(DEFAULT_ID, |x| x.team_id.as_str())
-                .to_string(),
-            CacheValue::Organization(org) => org.id.clone(),
             CacheValue::File(file) => file.hash.clone(),
             CacheValue::LoaderManifest(loader) => loader.loader.clone(),
-            // These values can only have one key/val pair, so we specify the same key
-            CacheValue::MinecraftManifest(_)
-            | CacheValue::Categories(_)
-            | CacheValue::ReportTypes(_)
-            | CacheValue::Loaders(_)
-            | CacheValue::GameVersions(_)
-            | CacheValue::DonationPlatforms(_) => DEFAULT_ID.to_string(),
-
+            CacheValue::MinecraftManifest(_) => DEFAULT_ID.to_string(),
             CacheValue::FileHash(hash) => file_hash_cache_key(
                 hash.size,
                 hash.modified_at_ns,
                 hash.path.trim_end_matches(".disabled"),
             ),
-            CacheValue::FileUpdate(hash) => {
-                format!(
-                    "{}-{}-{}-{}",
-                    hash.hash,
-                    hash.loaders.join("+"),
-                    hash.channel_policy,
-                    hash.game_version
-                )
-            }
-            CacheValue::SearchResults(search) => search.search.clone(),
-            CacheValue::SearchResultsV3(search) => search.search.clone(),
             CacheValue::ModpackFiles(files) => files.version_id.clone(),
             CacheValue::EmbeddedContentMetadata(metadata) => {
                 metadata.cache_key.clone()
             }
-            CacheValue::ProjectVersions(pv) => pv.project_id.clone(),
             CacheValue::SharedInstanceLibrary(library) => {
                 library.user_id.clone()
             }
@@ -824,72 +283,25 @@ impl CacheValue {
 
     fn get_alias(&self) -> Option<String> {
         match self {
-            CacheValue::Project(project) => project.slug.clone(),
-            CacheValue::ProjectV3(project) => project.slug.clone(),
-            CacheValue::User(user) => Some(user.username.clone()),
-            CacheValue::Organization(org) => Some(org.slug.clone()),
-
             CacheValue::FileHash(_) => {
                 Some(format!("{}.disabled", self.get_key()))
             }
-
-            CacheValue::MinecraftManifest(_)
-            | CacheValue::Categories(_)
-            | CacheValue::ReportTypes(_)
-            | CacheValue::Loaders(_)
-            | CacheValue::GameVersions(_)
-            | CacheValue::DonationPlatforms(_)
-            | CacheValue::Version(_)
-            | CacheValue::VersionV3(_)
-            | CacheValue::Team { .. }
-            | CacheValue::File { .. }
-            | CacheValue::LoaderManifest { .. }
-            | CacheValue::FileUpdate(_)
-            | CacheValue::SearchResults(_)
-            | CacheValue::SearchResultsV3(_)
-            | CacheValue::ModpackFiles(_)
-            | CacheValue::EmbeddedContentMetadata(_)
-            | CacheValue::ProjectVersions(_)
-            | CacheValue::SharedInstanceLibrary(_) => None,
+            _ => None,
         }
     }
 
     fn to_json_value(&self) -> crate::Result<serde_json::Value> {
         let value = match self {
-            CacheValue::Project(project) => serde_json::to_value(project),
-            CacheValue::ProjectV3(project) => serde_json::to_value(project),
-            CacheValue::Version(version) => serde_json::to_value(version),
-            CacheValue::VersionV3(version) => serde_json::to_value(version),
-            CacheValue::User(user) => serde_json::to_value(user),
-            CacheValue::Team(members) => serde_json::to_value(members),
-            CacheValue::Organization(org) => serde_json::to_value(org),
             CacheValue::File(file) => serde_json::to_value(file),
             CacheValue::LoaderManifest(loader) => serde_json::to_value(loader),
             CacheValue::MinecraftManifest(manifest) => {
                 serde_json::to_value(manifest)
             }
-            CacheValue::Categories(categories) => {
-                serde_json::to_value(categories)
-            }
-            CacheValue::ReportTypes(report_types) => {
-                serde_json::to_value(report_types)
-            }
-            CacheValue::Loaders(loaders) => serde_json::to_value(loaders),
-            CacheValue::GameVersions(versions) => {
-                serde_json::to_value(versions)
-            }
-            CacheValue::DonationPlatforms(platforms) => {
-                serde_json::to_value(platforms)
-            }
             CacheValue::FileHash(hash) => serde_json::to_value(hash),
-            CacheValue::FileUpdate(update) => serde_json::to_value(update),
-            CacheValue::SearchResults(search) => serde_json::to_value(search),
-            CacheValue::SearchResultsV3(search) => serde_json::to_value(search),
             CacheValue::ModpackFiles(files) => serde_json::to_value(files),
             CacheValue::EmbeddedContentMetadata(metadata) => {
                 serde_json::to_value(metadata)
             }
-            CacheValue::ProjectVersions(pv) => serde_json::to_value(pv),
             CacheValue::SharedInstanceLibrary(library) => {
                 serde_json::to_value(library)
             }
@@ -904,7 +316,6 @@ impl CacheValue {
     Deserialize, Serialize, PartialEq, Eq, Debug, Copy, Clone, Default,
 )]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub enum CacheBehaviour {
     /// Serve expired data. If fetch fails / launcher is offline, errors are ignored
     /// and expired data is served
@@ -1014,32 +425,15 @@ macro_rules! impl_cache_method_singular {
 }
 
 impl_cache_methods!(
-    (Project, Project),
-    (ProjectV3, ProjectV3),
-    (Version, Version),
-    (VersionV3, VersionV3),
-    (User, User),
-    (Team, Vec<TeamMember>),
-    (Organization, Organization),
     (File, CachedFile),
     (LoaderManifest, CachedLoaderManifest),
-    (FileUpdate, CachedFileUpdate),
-    (EmbeddedContentMetadata, CachedEmbeddedContentMetadata),
-    (SearchResults, SearchResults),
-    (SearchResultsV3, SearchResultsV3)
+    (EmbeddedContentMetadata, CachedEmbeddedContentMetadata)
 );
 
-impl_cache_method_singular!(
-    (
-        MinecraftManifest,
-        minecraft_meta_manifest::minecraft::Catalog
-    ),
-    (Categories, Vec<Category>),
-    (ReportTypes, Vec<String>),
-    (Loaders, Vec<Loader>),
-    (GameVersions, Vec<GameVersion>),
-    (DonationPlatforms, Vec<DonationPlatform>)
-);
+impl_cache_method_singular!((
+    MinecraftManifest,
+    minecraft_meta_manifest::minecraft::Catalog
+));
 
 impl CachedEntry {
     #[tracing::instrument(skip(pool, fetch_semaphore, sessions))]
@@ -1309,111 +703,6 @@ impl CachedEntry {
         fetch_semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> crate::Result<Vec<(Self, bool)>> {
-        async fn fetch_many_batched<T: DeserializeOwned>(
-            method: Method,
-            api_url: &str,
-            url: &str,
-            uri_path: Option<&'static str>,
-            keys: &DashSet<impl Display + Eq + Hash + Serialize>,
-            fetch_semaphore: &FetchSemaphore,
-            sessions: &Sessions,
-        ) -> crate::Result<Vec<T>> {
-            const MAX_REQUEST_SIZE: usize = 800;
-
-            let urls = keys
-                .iter()
-                .collect::<Vec<_>>()
-                .chunks(MAX_REQUEST_SIZE)
-                .map(|chunk| {
-                    serde_json::to_string(&chunk).map(|keys| {
-                        format!(
-                            "{api_url}{url}{}",
-                            url::form_urlencoded::byte_serialize(
-                                keys.as_bytes()
-                            )
-                            .collect::<String>()
-                        )
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-
-            let res = futures::future::try_join_all(urls.iter().map(|url| {
-                fetch_json::<Vec<_>>(
-                    method.clone(),
-                    url,
-                    None,
-                    None,
-                    uri_path,
-                    fetch_semaphore,
-                    sessions,
-                )
-            }))
-            .await?;
-
-            Ok(res.into_iter().flatten().collect())
-        }
-
-        macro_rules! fetch_original_values {
-            ($type:ident, $api_url:expr, $url_suffix:expr, $uri_path:expr, $cache_variant:path) => {{
-                let mut results = fetch_many_batched(
-                    Method::GET,
-                    $api_url,
-                    &format!("{}?ids=", $url_suffix),
-                    $uri_path,
-                    &keys,
-                    &fetch_semaphore,
-                    &sessions,
-                )
-                .await?
-                .into_iter()
-                .map($cache_variant)
-                .collect::<Vec<_>>();
-
-                let mut values = vec![];
-                let visited_keys = DashSet::new();
-
-                for key in keys {
-                    let key = key.to_string();
-                    let lower_case_key = key.to_lowercase();
-                    let case_sensitive = CacheValueType::$type
-                        .case_sensitive_alias()
-                        .unwrap_or(true);
-
-                    if let Some(position) = results.iter().position(|x| {
-                        x.get_key() == key
-                            || x.get_alias()
-                                .map(|x| {
-                                    if case_sensitive {
-                                        x == key
-                                    } else {
-                                        x == lower_case_key
-                                    }
-                                })
-                                .unwrap_or(false)
-                    }) {
-                        visited_keys.insert(key);
-                        if !case_sensitive {
-                            visited_keys.insert(lower_case_key);
-                        }
-
-                        let result = results.remove(position);
-
-                        values.push((result.get_entry(), true));
-                    } else if !visited_keys.contains(&key)
-                        && (case_sensitive
-                            || !visited_keys.contains(&lower_case_key))
-                    {
-                        values.push((
-                            CacheValueType::$type.get_empty_entry(key),
-                            true,
-                        ));
-                    }
-                }
-
-                values
-            }};
-        }
-
         macro_rules! fetch_original_value {
             ($type:ident, $api_url:expr, $url_suffix:expr, $uri_path:expr, $cache_variant:path) => {{
                 vec![(
@@ -1436,147 +725,6 @@ impl CachedEntry {
         }
 
         Ok(match type_ {
-            CacheValueType::Project => {
-                fetch_original_values!(
-                    Project,
-                    env!("MODRINTH_API_URL"),
-                    "projects",
-                    Some("/v2/projects"),
-                    CacheValue::Project
-                )
-            }
-            CacheValueType::ProjectV3 => {
-                fetch_original_values!(
-                    ProjectV3,
-                    env!("MODRINTH_API_URL_V3"),
-                    "projects",
-                    Some("/v3/projects"),
-                    CacheValue::ProjectV3
-                )
-            }
-            CacheValueType::Version => {
-                fetch_original_values!(
-                    Version,
-                    env!("MODRINTH_API_URL"),
-                    "versions",
-                    Some("/v2/versions"),
-                    CacheValue::Version
-                )
-            }
-            CacheValueType::VersionV3 => {
-                fetch_original_values!(
-                    VersionV3,
-                    env!("MODRINTH_API_URL_V3"),
-                    "versions",
-                    Some("/v3/versions"),
-                    CacheValue::VersionV3
-                )
-            }
-            CacheValueType::User => {
-                fetch_original_values!(
-                    User,
-                    env!("MODRINTH_API_URL"),
-                    "users",
-                    Some("/v2/users"),
-                    CacheValue::User
-                )
-            }
-            CacheValueType::Team => {
-                let mut teams = fetch_many_batched::<Vec<TeamMember>>(
-                    Method::GET,
-                    env!("MODRINTH_API_URL_V3"),
-                    "teams?ids=",
-                    Some("/v3/teams"),
-                    &keys,
-                    fetch_semaphore,
-                    sessions,
-                )
-                .await?;
-
-                let mut values = vec![];
-                for key in keys {
-                    let key = key.to_string();
-
-                    if let Some(position) = teams.iter().position(|x| {
-                        x.first().is_some_and(|x| x.team_id == key)
-                    }) {
-                        let team = teams.remove(position);
-
-                        for member in &team {
-                            values.push((
-                                CacheValue::User(member.user.clone())
-                                    .get_entry(),
-                                false,
-                            ));
-                        }
-
-                        values.push((CacheValue::Team(team).get_entry(), true))
-                    } else {
-                        values.push((
-                            CacheValueType::Team.get_empty_entry(key),
-                            true,
-                        ))
-                    }
-                }
-
-                values
-            }
-            CacheValueType::Organization => {
-                let mut orgs = fetch_many_batched::<Organization>(
-                    Method::GET,
-                    env!("MODRINTH_API_URL_V3"),
-                    "organizations?ids=",
-                    Some("/v3/organizations"),
-                    &keys,
-                    fetch_semaphore,
-                    sessions,
-                )
-                .await?;
-
-                let mut values = vec![];
-                let visited_keys = DashSet::new();
-
-                for key in keys {
-                    let id = key.to_string();
-                    let slug = id.to_lowercase();
-
-                    if let Some(position) = orgs.iter().position(|x| {
-                        x.id == id || x.slug.to_lowercase() == slug
-                    }) {
-                        visited_keys.insert(id);
-                        visited_keys.insert(slug);
-
-                        let org = orgs.remove(position);
-
-                        for member in &org.members {
-                            values.push((
-                                CacheValue::User(member.user.clone())
-                                    .get_entry(),
-                                false,
-                            ));
-                        }
-
-                        values.push((
-                            CacheValue::Team(org.members.clone()).get_entry(),
-                            false,
-                        ));
-
-                        values.push((
-                            CacheValue::Organization(org).get_entry(),
-                            true,
-                        ));
-                    } else if !visited_keys.contains(&id)
-                        && !visited_keys.contains(&slug)
-                    {
-                        values.push((
-                            CacheValueType::Organization.get_empty_entry(id),
-                            true,
-                        ));
-                    }
-                }
-
-                values
-            }
             CacheValueType::File => {
                 let hashes =
                     keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
@@ -1594,18 +742,11 @@ impl CachedEntry {
                     let hash = key.to_string();
 
                     if let Some(version) = versions.remove(&hash) {
-                        let version_id = version.id.clone();
-                        let project_id = version.project_id.clone();
-                        vals.push((
-                            CacheValue::Version(version).get_entry(),
-                            false,
-                        ));
-
                         vals.push((
                             CacheValue::File(CachedFile {
                                 hash,
-                                version_id,
-                                project_id,
+                                version_id: version.id,
+                                project_id: version.project_id,
                             })
                             .get_entry(),
                             true,
@@ -1689,51 +830,6 @@ impl CachedEntry {
                     CacheValue::MinecraftManifest
                 )
             }
-            CacheValueType::Categories => {
-                fetch_original_value!(
-                    Categories,
-                    env!("MODRINTH_API_URL"),
-                    "tag/category",
-                    Some("/v2/tag/category"),
-                    CacheValue::Categories
-                )
-            }
-            CacheValueType::ReportTypes => {
-                fetch_original_value!(
-                    ReportTypes,
-                    env!("MODRINTH_API_URL"),
-                    "tag/report_type",
-                    Some("/v2/tag/report_type"),
-                    CacheValue::ReportTypes
-                )
-            }
-            CacheValueType::Loaders => {
-                fetch_original_value!(
-                    Loaders,
-                    env!("MODRINTH_API_URL"),
-                    "tag/loader",
-                    Some("/v2/tag/loader"),
-                    CacheValue::Loaders
-                )
-            }
-            CacheValueType::GameVersions => {
-                fetch_original_value!(
-                    GameVersions,
-                    env!("MODRINTH_API_URL"),
-                    "tag/game_version",
-                    Some("/v2/tag/game_version"),
-                    CacheValue::GameVersions
-                )
-            }
-            CacheValueType::DonationPlatforms => {
-                fetch_original_value!(
-                    DonationPlatforms,
-                    env!("MODRINTH_API_URL"),
-                    "tag/donation_platform",
-                    Some("/v2/tag/donation_platform"),
-                    CacheValue::DonationPlatforms
-                )
-            }
             CacheValueType::FileHash => {
                 let instances_dir =
                     instances_dir.ok_or(ErrorKind::InputError(
@@ -1801,347 +897,10 @@ impl CachedEntry {
 
                 results
             }
-            CacheValueType::FileUpdate => {
-                let mut vals = Vec::new();
-
-                // TODO: switch to update individual once back-end route exists
-                let mut filtered_keys: Vec<(
-                    (String, String, String),
-                    Vec<String>,
-                )> = Vec::new();
-                keys.iter().for_each(|x| {
-                    let string = x.key().to_string();
-                    let key = string.splitn(4, '-').collect::<Vec<_>>();
-
-                    let parsed_key = if key.len() == 4
-                        && matches!(
-                            key[2],
-                            "release" | "beta" | "alpha" | "all"
-                        ) {
-                        Some((key[0], key[1], key[2], key[3]))
-                    } else {
-                        let key = string.splitn(3, '-').collect::<Vec<_>>();
-                        if key.len() == 3 {
-                            Some((
-                                key[0],
-                                key[1],
-                                ReleaseChannel::Alpha.key(),
-                                key[2],
-                            ))
-                        } else {
-                            None
-                        }
-                    };
-
-                    if let Some((
-                        hash,
-                        loaders_key,
-                        channel_policy_key,
-                        game_version,
-                    )) = parsed_key
-                    {
-                        if let Some(values) =
-                            filtered_keys.iter_mut().find(|x| {
-                                x.0.0 == loaders_key
-                                    && x.0.1 == channel_policy_key
-                                    && x.0.2 == game_version
-                            })
-                        {
-                            values.1.push(hash.to_string());
-                        } else {
-                            filtered_keys.push((
-                                (
-                                    loaders_key.to_string(),
-                                    channel_policy_key.to_string(),
-                                    game_version.to_string(),
-                                ),
-                                vec![hash.to_string()],
-                            ))
-                        }
-                    } else {
-                        vals.push((
-                            CacheValueType::FileUpdate.get_empty_entry(string),
-                            true,
-                        ))
-                    }
-                });
-
-                let variations =
-                    futures::future::try_join_all(filtered_keys.iter().map(
-                        |((loaders_key, channel_policy_key, game_version), hashes)| async move {
-                            let channel_policy =
-                                ReleaseChannel::from_key(channel_policy_key);
-                            let mut remaining_hashes = hashes.clone();
-                            let mut found_versions = HashMap::new();
-
-                            for version_types in
-                                channel_policy.version_type_fallbacks()
-                            {
-                                if remaining_hashes.is_empty() {
-                                    break;
-                                }
-
-                                let variation = fetch_json::<
-                                    HashMap<String, Vec<Version>>,
-                                >(
-                                    Method::POST,
-                                    concat!(
-                                        env!("MODRINTH_API_URL"),
-                                        "version_files/update_many"
-                                    ),
-                                    None,
-                                    Some(serde_json::json!({
-                                        "algorithm": "sha1",
-                                        "hashes": remaining_hashes.clone(),
-                                        "loaders": loaders_key.split('+').filter(|loader| !loader.is_empty()).collect::<Vec<_>>(),
-                                        "game_versions": if game_version.is_empty() {
-                                            Vec::new()
-                                        } else {
-                                            vec![game_version.as_str()]
-                                        },
-                                        "version_types": version_types
-                                    })),
-                                    Some("/v2/version_files/update_many"),
-                                    fetch_semaphore,
-                                    sessions,
-                                )
-                                .await?;
-
-                                for (hash, versions) in variation {
-                                    found_versions.insert(hash, versions);
-                                }
-
-                                remaining_hashes = hashes
-                                    .iter()
-                                    .filter(|hash| {
-                                        !found_versions
-                                            .contains_key(hash.as_str())
-                                    })
-                                    .cloned()
-                                    .collect();
-                            }
-
-                            Ok::<HashMap<String, Vec<Version>>, crate::Error>(
-                                found_versions,
-                            )
-                        },
-                    ))
-                    .await?;
-
-                for (index, mut variation) in variations.into_iter().enumerate()
-                {
-                    let (
-                        (loaders_key, channel_policy_key, game_version),
-                        hashes,
-                    ) = &filtered_keys[index];
-                    for hash in hashes {
-                        let versions = variation.remove(hash);
-
-                        if let Some(versions) = versions {
-                            let mut emitted_update = false;
-
-                            for version in versions {
-                                let version_id = version.id.clone();
-                                let target_hash = version
-                                    .files
-                                    .iter()
-                                    .find(|file| file.primary)
-                                    .or_else(|| version.files.first())
-                                    .and_then(|file| file.hashes.get("sha1"))
-                                    .map(String::as_str);
-
-                                // Some update responses point at a different version ID for the exact installed file.
-                                let same_file =
-                                    target_hash == Some(hash.as_str());
-
-                                vals.push((
-                                    CacheValue::Version(version).get_entry(),
-                                    false,
-                                ));
-
-                                if same_file {
-                                    continue;
-                                }
-
-                                emitted_update = true;
-                                vals.push((
-                                    CacheValue::FileUpdate(CachedFileUpdate {
-                                        hash: hash.clone(),
-                                        game_version: game_version.clone(),
-                                        loaders: loaders_key
-                                            .split('+')
-                                            .filter(|loader| !loader.is_empty())
-                                            .map(|x| x.to_string())
-                                            .collect(),
-                                        channel_policy: channel_policy_key
-                                            .to_string(),
-                                        update_version_id: version_id,
-                                    })
-                                    .get_entry(),
-                                    true,
-                                ));
-                            }
-
-                            if !emitted_update {
-                                vals.push((
-                                    CacheValueType::FileUpdate
-                                        .get_empty_entry(format!(
-                                            "{hash}-{loaders_key}-{channel_policy_key}-{game_version}"
-                                        )),
-                                    true,
-                                ));
-                            }
-                        } else {
-                            vals.push((
-                                CacheValueType::FileUpdate.get_empty_entry(
-                                    format!(
-                                        "{hash}-{loaders_key}-{channel_policy_key}-{game_version}"
-                                    ),
-                                ),
-                                true,
-                            ))
-                        };
-                    }
-                }
-
-                vals
-            }
-            CacheValueType::SearchResults => {
-                let fetch_urls = keys
-                    .iter()
-                    .map(|x| {
-                        (
-                            x.key().to_string(),
-                            format!(
-                                "{}search{}",
-                                env!("MODRINTH_API_URL"),
-                                x.key()
-                            ),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-
-                futures::future::try_join_all(fetch_urls.iter().map(
-                    |(_, url)| {
-                        fetch_json(
-                            Method::GET,
-                            url,
-                            None,
-                            None,
-                            Some("/v2/search"),
-                            fetch_semaphore,
-                            sessions,
-                        )
-                    },
-                ))
-                .await?
-                .into_iter()
-                .enumerate()
-                .map(|(index, result)| {
-                    (
-                        CacheValue::SearchResults(SearchResults {
-                            search: fetch_urls[index].0.to_string(),
-                            result,
-                        })
-                        .get_entry(),
-                        true,
-                    )
-                })
-                .collect()
-            }
-            CacheValueType::ModpackFiles => {
-                // ModpackFiles are only stored locally during modpack installation,
-                // not fetched from an external API
-                vec![]
-            }
-            CacheValueType::EmbeddedContentMetadata => {
-                // Embedded content metadata is populated from local archives.
-                vec![]
-            }
-            CacheValueType::SharedInstanceLibrary => vec![],
-            CacheValueType::ProjectVersions => {
-                let mut values = vec![];
-
-                for key in keys {
-                    let project_id = key.to_string();
-                    let url = format!(
-                        "{}project/{}/version?include_changelog=false",
-                        env!("MODRINTH_API_URL"),
-                        project_id
-                    );
-
-                    match fetch_json::<Vec<Version>>(
-                        Method::GET,
-                        &url,
-                        None,
-                        None,
-                        Some("/v2/project/:id/version"),
-                        fetch_semaphore,
-                        sessions,
-                    )
-                    .await
-                    {
-                        Ok(versions) => {
-                            values.push((
-                                CacheValue::ProjectVersions(
-                                    CachedProjectVersions {
-                                        project_id,
-                                        versions,
-                                    },
-                                )
-                                .get_entry(),
-                                true,
-                            ));
-                        }
-                        Err(error) => return Err(error),
-                    }
-                }
-
-                values
-            }
-            CacheValueType::SearchResultsV3 => {
-                let fetch_urls = keys
-                    .iter()
-                    .map(|x| {
-                        (
-                            x.key().to_string(),
-                            format!(
-                                "{}search{}",
-                                env!("MODRINTH_API_URL_V3"),
-                                x.key()
-                            ),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-
-                futures::future::try_join_all(fetch_urls.iter().map(
-                    |(_, url)| {
-                        fetch_json(
-                            Method::GET,
-                            url,
-                            None,
-                            None,
-                            Some("/v3/search"),
-                            fetch_semaphore,
-                            sessions,
-                        )
-                    },
-                ))
-                .await?
-                .into_iter()
-                .enumerate()
-                .map(|(index, result)| {
-                    (
-                        CacheValue::SearchResultsV3(SearchResultsV3 {
-                            search: fetch_urls[index].0.to_string(),
-                            result,
-                        })
-                        .get_entry(),
-                        true,
-                    )
-                })
-                .collect()
-            }
+            // Written where they are learned, never fetched.
+            CacheValueType::ModpackFiles
+            | CacheValueType::EmbeddedContentMetadata
+            | CacheValueType::SharedInstanceLibrary => vec![],
         })
     }
 
@@ -2164,23 +923,6 @@ impl CachedEntry {
         }
 
         let value = match type_ {
-            CacheValueType::Project => {
-                CacheValue::Project(parse(data, id, "project")?)
-            }
-            CacheValueType::ProjectV3 => {
-                CacheValue::ProjectV3(parse(data, id, "project_v3")?)
-            }
-            CacheValueType::Version => {
-                CacheValue::Version(parse(data, id, "version")?)
-            }
-            CacheValueType::VersionV3 => {
-                CacheValue::VersionV3(parse(data, id, "version_v3")?)
-            }
-            CacheValueType::User => CacheValue::User(parse(data, id, "user")?),
-            CacheValueType::Team => CacheValue::Team(parse(data, id, "team")?),
-            CacheValueType::Organization => {
-                CacheValue::Organization(parse(data, id, "organization")?)
-            }
             CacheValueType::File => CacheValue::File(parse(data, id, "file")?),
             CacheValueType::LoaderManifest => {
                 CacheValue::LoaderManifest(parse(data, id, "loader_manifest")?)
@@ -2188,33 +930,9 @@ impl CachedEntry {
             CacheValueType::MinecraftManifest => CacheValue::MinecraftManifest(
                 parse(data, id, "minecraft_manifest")?,
             ),
-            CacheValueType::Categories => {
-                CacheValue::Categories(parse(data, id, "categories")?)
-            }
-            CacheValueType::ReportTypes => {
-                CacheValue::ReportTypes(parse(data, id, "report_types")?)
-            }
-            CacheValueType::Loaders => {
-                CacheValue::Loaders(parse(data, id, "loaders")?)
-            }
-            CacheValueType::GameVersions => {
-                CacheValue::GameVersions(parse(data, id, "game_versions")?)
-            }
-            CacheValueType::DonationPlatforms => CacheValue::DonationPlatforms(
-                parse(data, id, "donation_platforms")?,
-            ),
             CacheValueType::FileHash => {
                 CacheValue::FileHash(parse(data, id, "file_hash")?)
             }
-            CacheValueType::FileUpdate => {
-                CacheValue::FileUpdate(parse(data, id, "file_update")?)
-            }
-            CacheValueType::SearchResults => {
-                CacheValue::SearchResults(parse(data, id, "search_results")?)
-            }
-            CacheValueType::SearchResultsV3 => CacheValue::SearchResultsV3(
-                parse(data, id, "search_results_v3")?,
-            ),
             CacheValueType::ModpackFiles => {
                 CacheValue::ModpackFiles(parse(data, id, "modpack_files")?)
             }
@@ -2225,9 +943,6 @@ impl CachedEntry {
                     "embedded_content_metadata",
                 )?)
             }
-            CacheValueType::ProjectVersions => CacheValue::ProjectVersions(
-                parse(data, id, "project_versions")?,
-            ),
             CacheValueType::SharedInstanceLibrary => {
                 CacheValue::SharedInstanceLibrary(parse(
                     data,
@@ -2284,25 +999,6 @@ impl CachedEntry {
         Ok(())
     }
 
-    pub async fn purge_cache_types(
-        cache_types: &[CacheValueType],
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    ) -> crate::Result<()> {
-        let cache_types = serde_json::to_string(&cache_types)?;
-
-        sqlx::query!(
-            "
-            DELETE FROM cache
-            WHERE data_type IN (SELECT value FROM json_each($1))
-            ",
-            cache_types,
-        )
-        .execute(exec)
-        .await?;
-
-        Ok(())
-    }
-
     /// Deletes per-item API entries that expired more than [`EXPIRED_CACHE_RETENTION_SECS`] ago.
     ///
     /// Recently expired entries stay so they can still be served offline or while revalidating.
@@ -2316,22 +1012,8 @@ impl CachedEntry {
         exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     ) -> crate::Result<u64> {
         let cache_types = serde_json::to_string(
-            &[
-                CacheValueType::Project,
-                CacheValueType::ProjectV3,
-                CacheValueType::Version,
-                CacheValueType::VersionV3,
-                CacheValueType::User,
-                CacheValueType::Team,
-                CacheValueType::Organization,
-                CacheValueType::File,
-                CacheValueType::FileHash,
-                CacheValueType::FileUpdate,
-                CacheValueType::SearchResults,
-                CacheValueType::SearchResultsV3,
-                CacheValueType::ProjectVersions,
-            ]
-            .map(|cache_type| cache_type.as_str()),
+            &[CacheValueType::File, CacheValueType::FileHash]
+                .map(|cache_type| cache_type.as_str()),
         )?;
         let cutoff = Utc::now().timestamp() - EXPIRED_CACHE_RETENTION_SECS;
 
@@ -2452,36 +1134,6 @@ impl CachedEntry {
         }
 
         Ok(Vec::new())
-    }
-
-    /// Get versions for a project (without changelogs for fast loading)
-    #[tracing::instrument(skip(pool, fetch_semaphore, sessions))]
-    pub async fn get_project_versions(
-        project_id: &str,
-        cache_behaviour: Option<CacheBehaviour>,
-        pool: &SqliteClient,
-        fetch_semaphore: &FetchSemaphore,
-        sessions: &Sessions,
-    ) -> crate::Result<Option<Vec<Version>>> {
-        let entry = Self::get(
-            CacheValueType::ProjectVersions,
-            project_id,
-            cache_behaviour,
-            pool,
-            fetch_semaphore,
-            sessions,
-        )
-        .await?;
-
-        if let Some(CachedEntry {
-            data: Some(CacheValue::ProjectVersions(pv)),
-            ..
-        }) = entry
-        {
-            return Ok(Some(pv.versions));
-        }
-
-        Ok(None)
     }
 }
 

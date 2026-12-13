@@ -68,6 +68,9 @@ pub struct EngineConfig {
     pub hooks: Option<Arc<dyn InstanceHooks>>,
     /// What every request from this process sends as its user agent; the first engine sets it.
     pub user_agent: String,
+    /// The stores [`Modrinth`](crate::modrinth::Modrinth) caches in. The App passes the ones its
+    /// page's `TauriPersistence` uses, so both share answers.
+    pub persistence: rsfx::persistence::BackingPersistence,
 }
 
 /// Host work the engine's own instance changes wait on, the host's view of an instance's server
@@ -357,6 +360,8 @@ pub struct Engine {
 
     pub sessions: Sessions,
 
+    pub modrinth: crate::modrinth::Modrinth,
+
     /// A server engine's client for the files a pack downloads (`pack_hosts`).
     pub(crate) pack_client: Option<reqwest::Client>,
 
@@ -424,6 +429,7 @@ impl Engine {
             accounts,
             hooks,
             user_agent,
+            persistence,
         } = config;
         let _ = crate::USER_AGENT.set(user_agent);
         let directories = DirectoryInfo::init(
@@ -471,6 +477,12 @@ impl Engine {
         };
 
         let hooks = hooks.unwrap_or_else(|| Arc::new(NoHooks));
+        let sessions = Sessions::new(accounts);
+        let modrinth = crate::modrinth::Modrinth::new(
+            persistence,
+            api_semaphore.clone(),
+            sessions.clone(),
+        );
         let installs = Arc::new(Installs::new(side, &directories));
         let state = Arc::new_cyclic(|engine| {
             hooks.bind(engine.clone());
@@ -491,7 +503,8 @@ impl Engine {
                 pool,
                 file_watcher,
                 events,
-                sessions: Sessions::new(accounts),
+                sessions,
+                modrinth,
                 pack_client,
                 hooks,
                 sandbox_env,
@@ -673,6 +686,7 @@ pub(crate) mod tests {
             accounts: None,
             hooks: None,
             user_agent: "engine-test".to_owned(),
+            persistence: rsfx::persistence::BackingPersistence::memory(),
         }
     }
 

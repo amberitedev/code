@@ -10,9 +10,8 @@ use engine::ErrorKind;
 use engine::state::content_store::{StoredFileHandle, file_path_on_disk};
 use engine::state::instances::commands;
 use engine::state::{
-    CacheBehaviour, CachedEntry, ContentItem, ContentItemVersion,
-    ContentSourceKind, InstanceMetadata, ProjectType, SyncedOption,
-    SyncedPackInfo, Version,
+    ContentItem, ContentItemVersion, ContentSourceKind, InstanceMetadata,
+    ProjectType, SyncedOption, SyncedPackInfo,
 };
 use engine::util::fetch;
 use engine::{InstancePayloadType, emit_instance};
@@ -23,6 +22,8 @@ use super::super::options::{
     GlobalSyncedOptions, get_global_options, instance_dir, instance_is_running,
     instance_option_enabled, sync_files_are_protected,
 };
+
+rsfx::import!({ Version } from "@amberite/contracts/modrinth");
 
 pub(super) fn participating(
     metadata: &SyncedInstance,
@@ -257,21 +258,14 @@ async fn prepare_pack(
         false
     };
     prepared.version = if let Some(project) = &pack.item.project {
-        let versions = CachedEntry::get_project_versions(
-			&project.id,
-			Some(CacheBehaviour::MustRevalidate),
-			state.pool(),
-			&state.api_semaphore, &state.sessions,
-		).await?.ok_or(ErrorKind::InputError(
-			"pack versions are temporarily unavailable; keeping the installed pack".to_owned(),
-		))?;
+        let versions = state.modrinth.project_versions(&project.id).await?;
         versions
             .into_iter()
             .filter(|version| {
                 version_compatible(pack, version, metadata)
                     && !version.files.is_empty()
             })
-            .max_by_key(|version| version.date_published)
+            .max_by_key(engine::modrinth::published)
     } else {
         None
     };
@@ -306,7 +300,7 @@ async fn prepare_pack(
             state,
             &[file.url.as_str()],
             file.hashes.get("sha512").map(String::as_str),
-            Some(u64::from(file.size)),
+            u64::try_from(file.size).ok(),
             None,
             None,
         )
@@ -626,7 +620,7 @@ async fn apply_pack(
         id: version.id.clone(),
         version_number: version.version_number.clone(),
         file_name: installed.file_name.clone(),
-        date_published: Some(version.date_published.to_rfc3339()),
+        date_published: Some(version.date_published.clone()),
     });
     items.retain(|item| item.file_path != path);
     items.push(installed);
@@ -720,14 +714,7 @@ async fn apply_instance_inner(
                         item.version.as_ref().map(|version| version.id.as_str())
                     })
                     .collect::<Vec<_>>();
-                let versions = CachedEntry::get_version_many(
-                    &ids,
-                    None,
-                    state.pool(),
-                    &state.api_semaphore,
-                    &state.sessions,
-                )
-                .await?;
+                let versions = state.modrinth.versions(&ids).await?;
                 super::selection_compatibility::warm(metadata, &items, state)
                     .await?;
                 Ok((items, versions))

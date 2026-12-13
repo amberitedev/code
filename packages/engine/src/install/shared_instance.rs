@@ -18,9 +18,8 @@ use crate::api::instance::{
 use crate::api::pack::install_from::CreatePackLocation;
 use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::{
-    CacheBehaviour, CachedEntry, ContentSetSyncStatus, ContentSourceKind,
-    Engine, InstanceLink, ProjectType, SharedInstanceAttachmentInput,
-    SharedInstanceRole,
+    ContentSetSyncStatus, ContentSourceKind, Engine, InstanceLink, ProjectType,
+    SharedInstanceAttachmentInput, SharedInstanceRole,
 };
 use crate::util::fetch::{DownloadReason, REQWEST_CLIENT};
 use anyhow::{Context, bail};
@@ -37,6 +36,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use uuid::Uuid;
+
+rsfx::import!({ Version } from "@amberite/contracts/modrinth");
 
 /// Icon used for linked-server instances whose server has no icon of its own. A copy inside this
 /// crate: Cargo records a file outside it by the absolute path of the checkout that compiled it,
@@ -759,17 +760,13 @@ async fn owner_shared_content(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    content.project_ids = CachedEntry::get_version_many(
-        &ids,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .into_iter()
-    .map(|version| version.project_id)
-    .collect();
+    content.project_ids = state
+        .modrinth
+        .versions(&ids)
+        .await?
+        .into_iter()
+        .map(|version| version.project_id)
+        .collect();
     Ok(Some(content))
 }
 
@@ -846,7 +843,7 @@ async fn desired_shared_instance_content(
 async fn shared_instance_versions_by_id(
     version_ids: &[String],
     state: &Engine,
-) -> crate::Result<HashMap<String, crate::state::Version>> {
+) -> crate::Result<HashMap<String, Version>> {
     if version_ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -856,14 +853,7 @@ async fn shared_instance_versions_by_id(
     ids.dedup();
     // Fetch failures must fail the job rather than being silently treated as
     // unavailable versions; successful responses may still omit versions.
-    let versions = CachedEntry::get_version_many(
-        &ids,
-        Some(CacheBehaviour::StaleWhileRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let versions = state.modrinth.versions(&ids).await?;
     let versions_by_id = versions
         .into_iter()
         .map(|version| (version.id.clone(), version))
@@ -1235,7 +1225,8 @@ async fn install_shared_instance_downloads(
                 .iter()
                 .find(|file| file.primary)
                 .or_else(|| version.files.first())
-                .map_or(0, |file| u64::from(file.size));
+                .and_then(|file| u64::try_from(file.size).ok())
+                .unwrap_or(0);
             Some((install, size))
         })
         .collect::<Vec<_>>();

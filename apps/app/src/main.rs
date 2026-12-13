@@ -64,6 +64,10 @@ async fn start_engine(
             events.engine,
             events.app,
             dev::accounts()?,
+            // The plugin's stores, behind the page's `TauriPersistence`.
+            app.state::<rsfx::persistence::BackingPersistence>()
+                .inner()
+                .clone(),
         )
         .await?;
         engine::crash_reports::set_enabled(

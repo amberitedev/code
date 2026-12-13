@@ -3,7 +3,6 @@ use crate::state::Desktop;
 use anyhow::bail;
 use bytes::Bytes;
 use engine::ErrorKind;
-use engine::state::CachedEntry;
 use engine::state::content_store::{
     StoredFileHandle, content_file_path, hash_file, validate_instance_path,
     validate_relative,
@@ -189,18 +188,15 @@ pub(super) async fn read_stored_file(
         "the synced pack is missing or damaged; repair or re-import it"
             .to_string(),
     ))?;
-    let version = CachedEntry::get_version(
-        &version.id,
-        None,
-        state.pool(),
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError(
-        "the synced pack's original version is unavailable; re-import it"
-            .to_string(),
-    ))?;
+    let version =
+        state
+            .modrinth
+            .version(&version.id)
+            .await?
+            .ok_or(ErrorKind::InputError(
+            "the synced pack's original version is unavailable; re-import it"
+                .to_string(),
+        ))?;
     let file = version
         .files
         .iter()
@@ -209,15 +205,16 @@ pub(super) async fn read_stored_file(
             "the synced pack's original file is unavailable; re-import it"
                 .to_string(),
         ))?;
+    let size = u64::try_from(file.size).ok();
     state
         .content_store
-        .require_staging_space(u64::from(file.size))?;
+        .require_staging_space(size.unwrap_or_default())?;
     Ok(state
         .content_store
         .get_or_download_file(
             &[file.url.as_str()],
             file.hashes.get("sha512").map(String::as_str),
-            Some(u64::from(file.size)),
+            size,
             None,
             &state.fetch_semaphore,
             &state.sessions,

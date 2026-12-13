@@ -1,7 +1,6 @@
 use crate::state::Desktop;
 use std::sync::Arc;
 
-use crate::accounts::state::ModrinthCredentials;
 use crate::discord::DiscordGuard;
 use crate::friends::state::FriendsSocket;
 
@@ -20,22 +19,12 @@ impl Presence {
     }
 }
 
-/// Refreshes Modrinth sign-ins, connects Discord and the friends socket, then keeps the socket
-/// connected. The friends socket waits for the refresh, which may replace its session.
+/// Connects Discord and the friends socket, then keeps the socket connected.
 pub async fn start_presence(engine: Desktop, presence: Arc<Presence>) {
-    let res = tokio::try_join!(
-        presence.discord_rpc.clear_to_default(
-            true,
-            engine.db(),
-            &engine.process_manager,
-        ),
-        ModrinthCredentials::refresh_all(
-            engine.db(),
-            engine.pool(),
-            &engine.fetch_semaphore,
-            &engine.sessions,
-        ),
-    );
+    let res = presence
+        .discord_rpc
+        .clear_to_default(true, engine.db(), &engine.process_manager)
+        .await;
 
     if let Err(e) = res {
         tracing::error!("Error running discord RPC: {e}");

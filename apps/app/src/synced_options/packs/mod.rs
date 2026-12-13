@@ -25,12 +25,12 @@ pub(super) use reconciliation::{
 pub use worker::flush;
 
 use anyhow::bail;
-use engine::state::{
-    ContentItem, InstanceMetadata, ProjectType, SyncedOption, Version,
-};
+use engine::state::{ContentItem, InstanceMetadata, ProjectType, SyncedOption};
 use engine::{ErrorKind, InvalidPack};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+rsfx::import!({ Version } from "@amberite/contracts/modrinth");
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct PackLibrary {

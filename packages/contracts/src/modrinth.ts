@@ -1,8 +1,7 @@
 /**
- * Modrinth's API, as much of it as Amberite uses, as an Effect `HttpApi`, trimmed from the output
- * of `@effect/openapi-generator` on its v2 spec, with our names and dates. Fields are camelCase and
- * the wire stays Modrinth's snake_case (`Schema.encodeKeys`). `modrinth.live.test.ts` checks every
- * success schema against the live spec.
+ * Modrinth's API as far as Amberite uses it, an Effect `HttpApi` trimmed from its v2 spec (v3 for
+ * calls v2 lacks). Fields are camelCase over Modrinth's snake_case wire (`Schema.encodeKeys`), and
+ * `modrinth.live.test.ts` checks every success schema against the live specs.
  */
 import * as Schema from 'effect/Schema'
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
@@ -86,6 +85,7 @@ export const Project = Schema.Struct({
 	description: Schema.String,
 	body: Schema.String,
 	iconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	rawIconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	color: Schema.optionalKey(Schema.NullOr(Schema.Int)),
 	status: ProjectStatus,
 	clientSide: SideSupport,
@@ -111,6 +111,7 @@ export const Project = Schema.Struct({
 	Schema.encodeKeys({
 		projectType: 'project_type',
 		iconUrl: 'icon_url',
+		rawIconUrl: 'raw_icon_url',
 		clientSide: 'client_side',
 		serverSide: 'server_side',
 		additionalCategories: 'additional_categories',
@@ -189,6 +190,43 @@ export const Version = Schema.Struct({
 	}),
 )
 export type Version = typeof Version.Type
+
+/** Where a version runs, which v3 says per version and v2 only per project. */
+export const Environment = Schema.Literals([
+	'client_and_server',
+	'client_only',
+	'client_only_server_optional',
+	'singleplayer_only',
+	'server_only',
+	'server_only_client_optional',
+	'dedicated_server_only',
+	'client_or_server',
+	'client_or_server_prefers_both',
+	'unknown',
+])
+
+export const VersionV3 = Schema.Struct({
+	id: Schema.String,
+	files: Schema.Array(VersionFile),
+	minecraftMod: Schema.optionalKey(
+		Schema.NullOr(Schema.Struct({ environment: Schema.optionalKey(Schema.NullOr(Environment)) })),
+	),
+}).pipe(
+	Schema.encodeKeys({
+		minecraftMod: 'minecraft_mod',
+	}),
+)
+
+export const Organization = Schema.Struct({
+	id: Schema.String,
+	slug: Schema.String,
+	name: Schema.String,
+	iconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+}).pipe(
+	Schema.encodeKeys({
+		iconUrl: 'icon_url',
+	}),
+)
 
 /** One project in search results. Search sends its own, flatter shape, not a `Project`. */
 export const SearchHit = Schema.Struct({
@@ -400,6 +438,20 @@ const Versions = HttpApiGroup.make('versions')
 		}),
 	)
 
+const VersionsV3 = HttpApiGroup.make('versionsV3').add(
+	HttpApiEndpoint.get('getVersions', '/v3/versions', {
+		query: { ids: JsonList },
+		success: Schema.Array(VersionV3),
+	}),
+)
+
+const Organizations = HttpApiGroup.make('organizations').add(
+	HttpApiEndpoint.get('getOrganizations', '/v3/organizations', {
+		query: { ids: JsonList },
+		success: Schema.Array(Organization),
+	}),
+)
+
 const Users = HttpApiGroup.make('users')
 	.add(
 		HttpApiEndpoint.get('getUsers', '/v2/users', {
@@ -431,5 +483,7 @@ const Tags = HttpApiGroup.make('tags')
 export class ModrinthApi extends HttpApi.make('modrinth')
 	.add(Projects)
 	.add(Versions)
+	.add(VersionsV3)
+	.add(Organizations)
 	.add(Users)
 	.add(Tags) {}

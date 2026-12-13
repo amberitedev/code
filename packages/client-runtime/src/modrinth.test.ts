@@ -7,6 +7,7 @@ import { TestClock } from 'effect/testing'
 import { it } from '@effect/vitest'
 import { expect } from 'vite-plus/test'
 
+import cases from '../../shared/cases/modrinth-cache.json' with { type: 'json' }
 import { Modrinth } from './modrinth.ts'
 
 /** A project as Modrinth sends it, with only what the contract requires. */
@@ -115,5 +116,41 @@ it.effect('a network failure is not cached', () =>
 		}).pipe(Effect.provide(layer))
 		expect(result).toEqual({ failed: 'HttpClientError', project: 'AANobbMI' })
 		expect(requests.length).toBeGreaterThan(1)
+	}),
+)
+
+// Twin of the engine's `reads_and_writes_the_pages_project_entries`: the desktop host's Rust shares
+// this store, so both run `cases/modrinth-cache.json`.
+it.effect('stores what the engine reads, and reads what it stores', () =>
+	Effect.gen(function* () {
+		for (const { lookup: id, key, stored } of cases) {
+			const requests: Array<string> = []
+			const client = HttpClient.make((request) => {
+				requests.push(request.url)
+				const found = stored._tag === 'Success' ? [stored.value] : []
+				return Effect.succeed(
+					HttpClientResponse.fromWeb(request, Response.json(found, { status: 200 })),
+				)
+			})
+			const layer = Modrinth.layer({ userAgent: 'amberite/tests' }).pipe(
+				Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
+				Layer.provide(Persistence.layer),
+				Layer.provideMerge(Persistence.layerBackingMemory),
+			)
+			const entry = Effect.flatMap(Persistence.BackingPersistence, (backing) =>
+				backing.make('modrinth'),
+			)
+			const [written, answered] = yield* Effect.gen(function* () {
+				yield* Effect.exit(lookup(id))
+				const store = yield* entry
+				const written = yield* store.get(key)
+				yield* store.set(key, stored, undefined)
+				yield* TestClock.adjust('5 minutes')
+				return [written, yield* Effect.exit(lookup(id))] as const
+			}).pipe(Effect.scoped, Effect.provide(layer))
+			expect(written).toEqual(stored)
+			expect(answered._tag).toBe(stored._tag)
+			expect(requests).toHaveLength(1)
+		}
 	}),
 )

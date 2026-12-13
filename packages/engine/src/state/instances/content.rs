@@ -1,11 +1,10 @@
 use super::ContentSourceKind;
-use crate::state::{
-    License, Project, ProjectType, Version, VersionEnvironment,
-};
+use crate::state::ProjectType;
 use serde::{Deserialize, Serialize};
 
+rsfx::import!({ Environment, License, Project, Version } from "@amberite/contracts/modrinth");
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct ContentItem {
     pub file_name: String,
     pub file_path: String,
@@ -16,7 +15,7 @@ pub struct ContentItem {
     pub project_type: ProjectType,
     pub project: Option<ContentItemProject>,
     pub version: Option<ContentItemVersion>,
-    pub environment: Option<VersionEnvironment>,
+    pub environment: Option<Environment>,
     pub owner: Option<ContentItemOwner>,
     pub has_update: bool,
     pub update_version_id: Option<String>,
@@ -71,7 +70,6 @@ impl EmbeddedContentMetadata {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct ContentItemProject {
     pub id: String,
     pub slug: Option<String>,
@@ -110,7 +108,6 @@ pub enum OwnerType {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct LinkedModpackInfo {
     pub project: Project,
     pub version: Option<Version>,

@@ -7,7 +7,7 @@ use crate::install::{
 };
 use crate::state::{
     AppliedContentSetPatch, CacheBehaviour, CachedEntry, ContentSourceKind,
-    DirectoryInfo, EditInstance, InstanceInstallStage, InstanceLink, SideType,
+    DirectoryInfo, EditInstance, InstanceInstallStage, InstanceLink,
 };
 use crate::util::fetch::{
     DownloadMeta, DownloadReason, FetchProgressFn, fetch,
@@ -22,6 +22,8 @@ use std::future::Future;
 
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+
+rsfx::import!({ SideSupport } from "@amberite/contracts/modrinth");
 
 #[derive(Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -40,7 +42,7 @@ pub struct PackFormat {
 pub struct PackFile {
     pub path: SafeRelativeUtf8UnixPathBuf,
     pub hashes: HashMap<PackFileHash, String>,
-    pub env: Option<HashMap<EnvType, SideType>>,
+    pub env: Option<HashMap<EnvType, SideSupport>>,
     pub downloads: Vec<String>,
     pub file_size: u32,
 }
@@ -323,14 +325,7 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
                 .build(),
         )
         .await?;
-    let Some(version) = CachedEntry::get_version(
-        &version_id,
-        Some(CacheBehaviour::Bypass),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
+    let Some(version) = state.modrinth.fresh().version(&version_id).await?
     else {
         return Ok(None);
     };
@@ -444,7 +439,7 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
             .files
             .iter()
             .find(|file| file.url == url)
-            .map(|file| u64::from(file.size)),
+            .and_then(|file| u64::try_from(file.size).ok()),
         Some(&download_meta),
         progress,
     )

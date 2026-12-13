@@ -24,6 +24,7 @@ mod event;
 pub mod install;
 mod kinds;
 mod launcher;
+pub mod modrinth;
 pub mod rpc;
 
 pub mod self_hosted;
