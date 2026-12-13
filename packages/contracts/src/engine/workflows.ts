@@ -10,7 +10,7 @@ import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 import { Workflow, WorkflowProxy } from 'effect/workflow'
 
 import { IconConfig } from '@modrinth/content-management'
-import { InstallPhaseDetails, InstallPhaseId, InstallProgress } from './installs'
+import { ImportLauncherType, InstallPhaseDetails, InstallPhaseId, InstallProgress } from './installs'
 import { EngineFailureKind, Forbidden, hostPath, ModLoader, SessionEnded } from './shared'
 
 /** A step of an install failed. The run waits until it is resumed or cancelled. */
@@ -111,17 +111,36 @@ export const CreateSharedInstance = install(
 	}),
 )
 
+/** A new instance copied from another launcher's instance. Cancelling it deletes the instance. */
+export const ImportInstance = install(
+	Workflow.make('ImportInstance', {
+		payload: {
+			/** As `CreateInstance`'s. */
+			instanceId: Schema.String,
+			launcherType: ImportLauncherType,
+			/** The other launcher's folder. */
+			basePath: hostPath(),
+			/** The instance's folder in it, which also names the new instance. */
+			instanceFolder: Schema.String,
+		},
+		error: InstallFailed,
+		idempotencyKey: ({ instanceId }) => instanceId,
+	}),
+)
+
 /** Each install's call, its `Discard` and its `Resume`. */
 export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 	CreateInstance,
 	CreateModpackInstance,
 	CreateSharedInstance,
+	ImportInstance,
 ]).middleware(HostAccess)
 
 export const WorkflowName = Schema.Literals([
 	CreateInstance._tag,
 	CreateModpackInstance._tag,
 	CreateSharedInstance._tag,
+	ImportInstance._tag,
 ])
 export type WorkflowName = typeof WorkflowName.Type
 
