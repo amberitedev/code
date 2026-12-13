@@ -22,7 +22,7 @@ use super::engine_rpcs::{
     StatInstanceFile, StatInstanceFileError, WriteInstanceFile,
     WriteInstanceFileError, ZipInstanceFiles, ZipInstanceFilesError,
 };
-use super::shared::{modrinth, to_wire};
+use super::shared::{die, modrinth, to_wire};
 use super::{
     EngineError, EngineRpcs, Handlers, failed, invalid, not_found, streams,
     unary,
@@ -83,7 +83,7 @@ impl Handlers {
     ) -> Result<Vec<InstanceFileItem>, Failure<ListInstanceFilesError>> {
         self.on_instance(&call, &instance_id).await?;
         let items = sandboxed::list(&self.engine, &instance_id, &path).await?;
-        to_wire(&items).map_err(|error| sandboxed::die(format!("{error:?}")))
+        to_wire(&items).map_err(|error| die(format!("{error:?}")))
     }
 
     fn read_instance_file(
@@ -352,7 +352,7 @@ async fn read_chunk(
     match read {
         Ok(Ok((chunk, _))) if chunk.is_empty() => None,
         Ok(Ok((chunk, file))) => Some((Ok(Uint8Array(chunk)), Some(file))),
-        Ok(Err(error)) => Some((Err(sandboxed::die(error)), None)),
-        Err(error) => Some((Err(sandboxed::die(error)), None)),
+        Ok(Err(error)) => Some((Err(die(error)), None)),
+        Err(error) => Some((Err(die(error)), None)),
     }
 }

@@ -36,6 +36,20 @@ use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 use url::Url;
 
+/// What a world call fails with that its caller can act on. It rides on an error as context, and
+/// `error.downcast_ref::<WorldProblem>()` finds it again. Any other failure is a bug.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum WorldProblem {
+    #[error("there is no such world")]
+    Missing,
+    #[error("the world is open in Minecraft")]
+    InUse,
+    #[error("the world's level.dat cannot be read")]
+    Damaged,
+    #[error("Minecraft's version data is unavailable")]
+    VersionData,
+}
+
 #[derive(Deserialize, Serialize, Debug, Clone)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct WorldWithInstance {
@@ -397,7 +411,8 @@ pub async fn get_singleplayer_world(
         resolve_instance_identity(instance, state).await?;
     let instance_dir = state.directories.instances_dir().join(instance_path);
     let mut world =
-        read_singleplayer_world(get_world_dir(&instance_dir, world)).await?;
+        read_singleplayer_world(existing_world_dir(&instance_dir, world)?)
+            .await?;
 
     if let Some(data) = AttachedWorldData::get_for_world(
         &instance_id,
@@ -429,17 +444,23 @@ async fn read_singleplayer_world_maybe_locked(
     world_path: PathBuf,
     locked: bool,
 ) -> Result<World> {
-    let raw = io::read(world_path.join("level.dat")).await?;
+    let level_dat = world_path.join("level.dat");
+    if !level_dat.is_file() {
+        return Err(WorldProblem::Missing.into());
+    }
+    let raw = io::read(level_dat).await?;
     let (root, _) = quartz_nbt::io::read_nbt(
         &mut Cursor::new(raw),
         quartz_nbt::io::Flavor::GzCompressed,
-    )?;
+    )
+    .context(WorldProblem::Damaged)?;
 
-    let data =
-        root.get::<_, &NbtCompound>("Data")
-            .context(ErrorKind::InputError(
-                "missing Data tag in level.dat".into(),
-            ))?;
+    let data = root
+        .get::<_, &NbtCompound>("Data")
+        .context(ErrorKind::InputError(
+            "missing Data tag in level.dat".into(),
+        ))
+        .context(WorldProblem::Damaged)?;
 
     let level_name = data
         .get::<_, &str>("LevelName")
@@ -581,10 +602,10 @@ pub async fn rename_world(
     world: &str,
     new_name: &str,
 ) -> Result<()> {
-    let world = get_world_dir(instance, world);
+    let world = existing_world_dir(instance, world)?;
     let level_dat_path = world.join("level.dat");
     if !level_dat_path.exists() {
-        return Ok(());
+        return Err(WorldProblem::Missing.into());
     }
     let _lock = get_world_session_lock(&world).await?;
 
@@ -592,8 +613,11 @@ pub async fn rename_world(
     let (mut root_data, _) = quartz_nbt::io::read_nbt(
         &mut Cursor::new(level_data),
         quartz_nbt::io::Flavor::GzCompressed,
-    )?;
-    let data = root_data.get_mut::<_, &mut NbtCompound>("Data")?;
+    )
+    .context(WorldProblem::Damaged)?;
+    let data = root_data
+        .get_mut::<_, &mut NbtCompound>("Data")
+        .context(WorldProblem::Damaged)?;
 
     data.insert(
         "LevelName",
@@ -612,7 +636,7 @@ pub async fn rename_world(
 }
 
 pub async fn reset_world_icon(instance: &Path, world: &str) -> Result<()> {
-    let world = get_world_dir(instance, world);
+    let world = existing_world_dir(instance, world)?;
     let icon = world.join("icon.png");
     if let Some(_lock) = try_get_world_session_lock(&world).await? {
         let _ = io::remove_file(icon).await;
@@ -621,7 +645,7 @@ pub async fn reset_world_icon(instance: &Path, world: &str) -> Result<()> {
 }
 
 pub async fn backup_world(instance: &Path, world: &str) -> Result<u64> {
-    let world_dir = get_world_dir(instance, world);
+    let world_dir = existing_world_dir(instance, world)?;
     let lock = get_world_session_lock(&world_dir).await?;
     let backups_dir = instance.join("backups");
     let world = world.to_owned();
@@ -778,7 +802,7 @@ fn find_available_name(dir: &Path, file_name: &str, extension: &str) -> String {
 }
 
 pub async fn delete_world(instance: &Path, world: &str) -> Result<()> {
-    let world = get_world_dir(instance, world);
+    let world = existing_world_dir(instance, world)?;
     let lock = get_world_session_lock(&world).await?;
     let lock_path = world.join("session.lock");
 
@@ -805,6 +829,16 @@ fn get_world_dir(instance: &Path, world: &str) -> PathBuf {
     instance.join("saves").join(world)
 }
 
+/// The world's folder, which a call that changes or reads the world needs to be there.
+fn existing_world_dir(instance: &Path, world: &str) -> Result<PathBuf> {
+    let dir = get_world_dir(instance, world);
+    if dir.is_dir() {
+        Ok(dir)
+    } else {
+        Err(WorldProblem::Missing.into())
+    }
+}
+
 async fn get_world_session_lock(world: &Path) -> Result<tokio::fs::File> {
     let lock_path = world.join("session.lock");
     let mut file = tokio::fs::File::options()
@@ -813,18 +847,24 @@ async fn get_world_session_lock(world: &Path) -> Result<tokio::fs::File> {
         .truncate(false)
         .open(&lock_path)
         .await?;
-    file.write_all("☃".as_bytes()).await?;
-    file.sync_all().await?;
+    // Locked before it is written: where another program's lock is mandatory, as on Windows, a
+    // write would fail on it as an I/O error, not as a lock held.
     match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(fs4::TryLockError::WouldBlock) => Err(io::IOError::IOPathError {
-            source: std::io::Error::new(
-                std::io::ErrorKind::ResourceBusy,
-                "already locked by Minecraft",
-            ),
-            path: lock_path.to_string_lossy().into_owned(),
+        Ok(()) => {
+            file.write_all("☃".as_bytes()).await?;
+            file.sync_all().await?;
+            Ok(file)
         }
-        .into()),
+        Err(fs4::TryLockError::WouldBlock) => {
+            Err(anyhow::Error::from(io::IOError::IOPathError {
+                source: std::io::Error::new(
+                    std::io::ErrorKind::ResourceBusy,
+                    "already locked by Minecraft",
+                ),
+                path: lock_path.to_string_lossy().into_owned(),
+            })
+            .context(WorldProblem::InUse))
+        }
         Err(fs4::TryLockError::Error(error)) => Err(error.into()),
     }
 }
@@ -981,7 +1021,8 @@ pub async fn get_instance_protocol_version(
             &metadata.applied_content_set.game_version,
             state,
         )
-        .await?;
+        .await
+        .context(WorldProblem::VersionData)?;
     let version = &minecraft.versions[version_index];
 
     let loader_version = get_loader_version_from_profile(

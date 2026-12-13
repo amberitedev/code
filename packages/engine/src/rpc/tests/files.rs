@@ -1,12 +1,11 @@
 //! The Files tab's calls each fail with their own errors, whichever kind answers them.
 
-use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::Duration;
 
 use contracts::Side;
 use futures::StreamExt;
-use rsfx::rpc::{RpcClient, RpcContext, RpcError};
+use rsfx::rpc::RpcError;
 use rsfx::schema::Uint8Array;
 
 use super::super::engine_rpcs::{
@@ -14,46 +13,11 @@ use super::super::engine_rpcs::{
     ListInstanceFiles, ListInstances, StatInstanceFile, WatchWarnings,
     WriteInstanceFile, ZipInstanceFiles,
 };
-use super::super::{EngineError, EngineRpcs};
-use super::{Host, client, serve};
-use crate::Engine;
-use crate::access::{Access, BoxFuture, Caller};
+use super::{Ended, client, failed, host, mine, serve};
 use crate::event::{Event, WarningPayload};
-use crate::state::tests::{add_instance, config, link_dir};
+use crate::state::tests::link_dir;
 
-rsfx::import!({ InstanceZipRequest, SessionEnded } from "@amberite/contracts/engine");
-
-/// The tag of the typed error a call failed with.
-fn failed<T: Debug, E: serde::Serialize + Debug>(
-    result: Result<T, RpcError<E>>,
-) -> String {
-    match result {
-        Err(RpcError::Failure(error)) => serde_json::to_value(&error).unwrap()
-            ["_tag"]
-            .as_str()
-            .unwrap()
-            .to_owned(),
-        other => panic!("expected a typed error, got {other:?}"),
-    }
-}
-
-/// A client of an engine of `side` that lets its host in everywhere, with the instance `mine`.
-async fn host(
-    dir: &std::path::Path,
-    side: Side,
-) -> (Arc<Engine>, RpcClient<EngineRpcs>) {
-    let mut config = config(dir.to_path_buf()).await;
-    config.side = side;
-    let engine = Engine::new(config).await.unwrap();
-    add_instance(&engine, "mine", "mine").await;
-    let client = serve(Arc::clone(&engine), Arc::new(Host));
-    (engine, client)
-}
-
-/// The folder of the instance `mine`, in the engine on `dir`.
-fn mine(dir: &std::path::Path) -> std::path::PathBuf {
-    dir.join(crate::INSTANCES_FOLDER_NAME).join("mine")
-}
+rsfx::import!({ InstanceZipRequest } from "@amberite/contracts/engine");
 
 fn write(path: &str, create_only: bool) -> WriteInstanceFile {
     WriteInstanceFile {
@@ -68,31 +32,6 @@ fn list(path: &str) -> ListInstanceFiles {
     ListInstanceFiles {
         instance_id: "mine".into(),
         path: path.into(),
-    }
-}
-
-/// Lets nobody in: the caller's session is over.
-struct Ended;
-
-impl Access for Ended {
-    fn caller<'a>(
-        &'a self,
-        _: &'a RpcContext,
-    ) -> BoxFuture<'a, Result<Caller, EngineError>> {
-        Box::pin(async {
-            Err(SessionEnded {
-                message: "signed out".into(),
-            }
-            .into())
-        })
-    }
-
-    fn require<'a>(
-        &'a self,
-        _: &'a Caller,
-        _: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<(), EngineError>> {
-        Box::pin(async { Ok(()) })
     }
 }
 

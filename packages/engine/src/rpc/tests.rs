@@ -1,7 +1,11 @@
 mod files;
+mod worlds;
 
+use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::Duration;
+
+use contracts::Side;
 
 use futures::StreamExt;
 use rsfx::rpc::{
@@ -18,10 +22,10 @@ use super::{EngineError, EngineRpcs};
 use crate::Engine;
 use crate::access::{Access, BoxFuture, Caller};
 use crate::event::{Event, WarningPayload};
-use crate::state::tests::{add_instance, engine};
+use crate::state::tests::{add_instance, config, engine};
 
 rsfx::import!({
-    Forbidden, SharedInstanceUsers, UploadScope
+    Forbidden, SessionEnded, SharedInstanceUsers, UploadScope
 } from "@amberite/contracts/engine");
 
 /// Lets in its one user, on the instance `allowed` only.
@@ -79,6 +83,66 @@ impl Access for Host {
     ) -> BoxFuture<'a, Result<(), EngineError>> {
         Box::pin(async { Ok(()) })
     }
+}
+
+/// Lets nobody in: the caller's session is over.
+struct Ended;
+
+impl Access for Ended {
+    fn caller<'a>(
+        &'a self,
+        _: &'a RpcContext,
+    ) -> BoxFuture<'a, Result<Caller, EngineError>> {
+        Box::pin(async {
+            Err(SessionEnded {
+                message: "signed out".into(),
+            }
+            .into())
+        })
+    }
+
+    fn require<'a>(
+        &'a self,
+        _: &'a Caller,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), EngineError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// The typed error a call failed with, as it crosses the wire.
+fn failure<T: Debug, E: serde::Serialize + Debug>(
+    result: Result<T, RpcError<E>>,
+) -> serde_json::Value {
+    match result {
+        Err(RpcError::Failure(error)) => serde_json::to_value(&error).unwrap(),
+        other => panic!("expected a typed error, got {other:?}"),
+    }
+}
+
+/// The tag of the typed error a call failed with.
+fn failed<T: Debug, E: serde::Serialize + Debug>(
+    result: Result<T, RpcError<E>>,
+) -> String {
+    failure(result)["_tag"].as_str().unwrap().to_owned()
+}
+
+/// A client of an engine of `side` that lets its host in everywhere, with the instance `mine`.
+async fn host(
+    dir: &std::path::Path,
+    side: Side,
+) -> (Arc<Engine>, RpcClient<EngineRpcs>) {
+    let mut config = config(dir.to_path_buf()).await;
+    config.side = side;
+    let engine = Engine::new(config).await.unwrap();
+    add_instance(&engine, "mine", "mine").await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    (engine, client)
+}
+
+/// The folder of the instance `mine`, in the engine on `dir`.
+fn mine(dir: &std::path::Path) -> std::path::PathBuf {
+    dir.join(crate::INSTANCES_FOLDER_NAME).join("mine")
 }
 
 /// A client of the engine on `dir`, served over NDJSON as the hosts serve it.

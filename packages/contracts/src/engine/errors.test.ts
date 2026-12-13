@@ -2,12 +2,12 @@ import * as RpcSchema from 'effect/rpc/RpcSchema'
 import * as SchemaAST from 'effect/SchemaAST'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { InstanceRpcs, NotForThisKind } from './index'
+import { EngineRpcs, NotForThisKind } from './index'
 
 /** The `_tag` of each error the call `tag` declares, sorted. */
 const errors = (tag: string) => {
-	const rpc = InstanceRpcs.requests.get(tag)
-	if (!rpc) throw new Error(`InstanceRpcs has no ${tag}`)
+	const rpc = EngineRpcs.requests.get(tag)
+	if (!rpc) throw new Error(`EngineRpcs has no ${tag}`)
 	// A stream's errors are on its stream schema; its own error schema is `Never`.
 	const ast = RpcSchema.isStreamSchema(rpc.successSchema)
 		? rpc.successSchema.error.ast
@@ -79,6 +79,34 @@ describe('the Files calls', () => {
 		],
 	])('%s fails with its own errors', (tag, own) => {
 		expect(errors(tag)).toEqual([...access, ...own].toSorted())
+	})
+})
+
+describe('the world and server list calls', () => {
+	const worldIsKnown = ['InvalidWorldName', 'WorldNotFound']
+	const serverList = ['InvalidServerList', 'ServerNotFound']
+	// Every per-instance call here answers a server with NotForThisKind.
+	it.each([
+		['SetWorldDisplayStatus', []],
+		['GetInstanceProtocolVersion', ['VersionDataUnavailable']],
+		['GetSingleplayerWorld', [...worldIsKnown, 'InvalidWorld']],
+		['DeleteWorld', [...worldIsKnown, 'WorldInUse']],
+		['RenameWorld', [...worldIsKnown, 'WorldInUse', 'InvalidWorld']],
+		['ResetWorldIcon', worldIsKnown],
+		['BackupWorld', [...worldIsKnown, 'WorldInUse']],
+		['AddInstanceServer', ['InvalidServerList']],
+		['EnsureManagedInstanceServer', ['InvalidServerList']],
+		['DesyncInstanceServer', ['InstanceNotSyncing', 'SyncedServerNotFound']],
+		['EditInstanceServer', serverList],
+		['RemoveInstanceServer', serverList],
+	])('%s fails with its own errors', (tag, own) => {
+		expect(errors(tag)).toEqual([...access, 'NotForThisKind', ...own].toSorted())
+	})
+
+	it('GetServerStatus belongs to no instance', () => {
+		expect(errors('GetServerStatus')).toEqual(
+			['Forbidden', 'InvalidServerAddress', 'ServerUnreachable', 'SessionEnded'].toSorted(),
+		)
 	})
 })
 

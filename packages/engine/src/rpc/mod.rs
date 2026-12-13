@@ -25,6 +25,9 @@ pub(crate) use self::files::Uploads;
 use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder, RpcServerOptions};
 
+use self::shared::{die, fail};
+
+use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::{
     Engine, EngineRpcs, ErrorKind,
     access::{Access, Caller},
@@ -33,7 +36,7 @@ use crate::{
 
 import!({
     Conflict, EngineError, EngineFailure, EngineFailureKind, Forbidden, InstanceNotFound,
-    InvalidInput, Lagged, NotFound, SessionEnded, SharedInstanceUnavailable,
+    InvalidInput, Lagged, NotFound, NotForThisKind, SessionEnded, SharedInstanceUnavailable,
     SharedInstanceUnavailableReason,
 } from "@amberite/contracts/engine");
 
@@ -101,17 +104,52 @@ impl Handlers {
     {
         self.instance(call, instance)
             .await
-            .map_err(|error| match error {
-                EngineError::SessionEnded(error) => Failure::Fail(error.into()),
-                EngineError::Forbidden(error) => Failure::Fail(error.into()),
-                EngineError::NotFound(_) => Failure::Fail(
-                    InstanceNotFound {
-                        instance_id: instance.to_owned(),
-                    }
-                    .into(),
-                ),
-                error => Failure::die(format!("{error:?}")),
-            })
+            .map_err(|error| instance_failure(error, instance))
+    }
+
+    /// As [`Self::on_instance`], for a call only a player's instance does: a server answers
+    /// `NotForThisKind`. `operation` is the call's tag.
+    async fn on_played_instance<E>(
+        &self,
+        call: &RpcContext,
+        instance: &str,
+        operation: &str,
+    ) -> Result<Caller, Failure<E>>
+    where
+        E: From<SessionEnded>
+            + From<Forbidden>
+            + From<InstanceNotFound>
+            + From<NotForThisKind>,
+    {
+        let caller = self.on_instance(call, instance).await?;
+        // A host that lets a caller into any instance does not know which exist.
+        let exists =
+            instance_rows::get_instance_path_by_id(instance, &self.engine.pool)
+                .await
+                .map_err(|error| die(format!("{error:#}")))?
+                .is_some();
+        if !exists {
+            return Err(fail(InstanceNotFound {
+                instance_id: instance.to_owned(),
+            }));
+        }
+        let kind = self.engine.kind_of(instance);
+        if self.engine.kinds.of(&kind).is_played() {
+            return Ok(caller);
+        }
+        Err(fail(NotForThisKind {
+            instance_id: instance.to_owned(),
+            kind,
+            operation: operation.to_owned(),
+        }))
+    }
+
+    /// As [`Self::host`], for a call that fails with its own errors and belongs to no instance.
+    async fn on_host<E>(&self, call: &RpcContext) -> Result<Caller, Failure<E>>
+    where
+        E: From<SessionEnded> + From<Forbidden>,
+    {
+        self.host(call).await.map_err(host_failure)
     }
 
     /// The caller, allowed over the whole engine, such as its settings and Java.
@@ -119,6 +157,31 @@ impl Handlers {
         let caller = self.caller(call).await?;
         self.access.require(&caller, None).await?;
         Ok(caller)
+    }
+}
+
+/// The host's refusal of a call, as the access errors a call declares.
+fn host_failure<E>(error: EngineError) -> Failure<E>
+where
+    E: From<SessionEnded> + From<Forbidden>,
+{
+    match error {
+        EngineError::SessionEnded(error) => fail(error),
+        EngineError::Forbidden(error) => fail(error),
+        error => die(format!("{error:?}")),
+    }
+}
+
+/// [`host_failure`] for a call on `instance`, which the host cannot see: not found.
+fn instance_failure<E>(error: EngineError, instance: &str) -> Failure<E>
+where
+    E: From<SessionEnded> + From<Forbidden> + From<InstanceNotFound>,
+{
+    match error {
+        EngineError::NotFound(_) => fail(InstanceNotFound {
+            instance_id: instance.to_owned(),
+        }),
+        error => host_failure(error),
     }
 }
 
