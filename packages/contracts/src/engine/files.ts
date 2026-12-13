@@ -8,7 +8,7 @@ import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
 
 import { IconConfig } from '@modrinth/content-management'
-import { EngineError, Forbidden, InstanceNotFound, Num, Remote, SessionEnded } from './shared'
+import { Forbidden, InstanceNotFound, Num, Remote, SessionEnded } from './shared'
 
 export const InstanceFileItem = Schema.Struct({
 	name: Schema.String,
@@ -173,6 +173,63 @@ export class DiskFull extends Schema.TaggedError<DiskFull>()('DiskFull', {
 	}
 }
 
+/** The upload is not the caller's, or it ended long enough ago that the engine forgot it. */
+export class UploadNotFound extends Schema.TaggedError<UploadNotFound>()('UploadNotFound', {
+	uploadId: Schema.String,
+}) {
+	override get message(): string {
+		return 'There is no such upload.'
+	}
+}
+
+/** The upload was finalized or cancelled. */
+export class UploadOver extends Schema.TaggedError<UploadOver>()('UploadOver', {
+	uploadId: Schema.String,
+}) {
+	override get message(): string {
+		return 'This upload is over.'
+	}
+}
+
+/** A chunk at an offset other than where its file ends so far. */
+export class WrongOffset extends Schema.TaggedError<WrongOffset>()('WrongOffset', {
+	path: Schema.String,
+	offset: Num.u64,
+	size: Num.u64,
+}) {
+	override get message(): string {
+		return `${this.path} has ${this.size} bytes so far, not ${this.offset}.`
+	}
+}
+
+/** A file the engine cannot read as content. */
+export class UnreadableContent extends Schema.TaggedError<UnreadableContent>()(
+	'UnreadableContent',
+	{ path: Schema.String, reason: Schema.String },
+) {
+	override get message(): string {
+		return this.reason
+	}
+}
+
+/** The instance has no icon. */
+export class NoIcon extends Schema.TaggedError<NoIcon>()('NoIcon', {
+	instanceId: Schema.String,
+}) {
+	override get message(): string {
+		return 'This instance has no icon.'
+	}
+}
+
+/** An image the engine cannot use as an icon. */
+export class InvalidIcon extends Schema.TaggedError<InvalidIcon>()('InvalidIcon', {
+	reason: Schema.String,
+}) {
+	override get message(): string {
+		return this.reason
+	}
+}
+
 const Instance = { instanceId: Schema.String }
 /** A path inside the instance's folder, `/`-separated. */
 const Path = { instanceId: Schema.String, path: Schema.String }
@@ -292,8 +349,8 @@ export const InstanceFileRpcs = RpcGroup.make(
 	}).annotate(Remote, true),
 )
 
-/** Uploads and the icon, which still fail with `EngineError` until they get their own errors. */
-export const FileRpcs = RpcGroup.make(
+/** Uploads: files staged outside the instance, then put in place together. */
+export const InstanceUploadRpcs = RpcGroup.make(
 	/**
 	 * Opens an upload for the caller, ending any open one they had in its scope. Files wait outside
 	 * the instance until it is finalized.
@@ -301,13 +358,13 @@ export const FileRpcs = RpcGroup.make(
 	Rpc.make('OpenInstanceUpload', {
 		payload: { ...Instance, scope: UploadScope },
 		success: InstanceUpload,
-		error: EngineError,
+		error: Schema.Union([...access]),
 	}).annotate(Remote, true),
 	/** The caller's open upload in a scope, if any. */
 	Rpc.make('GetInstanceUpload', {
 		payload: { ...Instance, scope: UploadScope },
 		success: Schema.NullOr(InstanceUpload),
-		error: EngineError,
+		error: Schema.Union([...access]),
 	}).annotate(Remote, true),
 	/**
 	 * Adds a chunk of a file: `path` is where it goes for `files`, its file name for `content`.
@@ -316,34 +373,57 @@ export const FileRpcs = RpcGroup.make(
 	Rpc.make('AddInstanceUploadChunk', {
 		payload: { ...Upload, path: Schema.String, offset: Num.u64, bytes: Schema.Uint8Array },
 		success: InstanceUpload,
-		error: EngineError,
+		error: Schema.Union([
+			...access,
+			UploadNotFound,
+			UploadOver,
+			WrongOffset,
+			InvalidPath,
+			DiskFull,
+		]),
 	}).annotate(Remote, true),
 	/** Puts every file in place, never over a Core's own files; content goes through the instance's content. */
 	Rpc.make('FinalizeInstanceUpload', {
 		payload: Upload,
 		success: InstanceUpload,
-		error: EngineError,
+		error: Schema.Union([
+			...access,
+			UploadNotFound,
+			UploadOver,
+			ManagedByContent,
+			LinkRefused,
+			ServerOwnedFile,
+			FileBusy,
+			UnreadableContent,
+		]),
 	}).annotate(Remote, true),
 	Rpc.make('CancelInstanceUpload', {
 		payload: Upload,
 		success: InstanceUpload,
-		error: EngineError,
+		error: Schema.Union([...access, UploadNotFound, UploadOver]),
 	}).annotate(Remote, true),
+)
+
+/** The instance's icon. Both kinds keep one. */
+export const InstanceIconRpcs = RpcGroup.make(
 	/** The instance's icon as a PNG, up to 512x512. */
 	Rpc.make('GetInstanceIcon', {
 		payload: Instance,
 		success: Schema.Uint8Array,
-		error: EngineError,
+		error: Schema.Union([...access, NoIcon]),
 	}).annotate(Remote, true),
 	/** A PNG, JPEG, GIF or WebP image. Clears the icon editor's settings. */
 	Rpc.make('SetInstanceIcon', {
 		payload: { ...Instance, image: Schema.Uint8Array },
-		error: EngineError,
+		error: Schema.Union([...access, InvalidIcon]),
 	}).annotate(Remote, true),
 	/** An icon made in the icon editor, kept with the settings it was made from. */
 	Rpc.make('SetEditedInstanceIcon', {
 		payload: { ...Instance, config: IconConfig, image: Schema.Uint8Array },
-		error: EngineError,
+		error: Schema.Union([...access, InvalidIcon]),
 	}).annotate(Remote, true),
-	Rpc.make('RemoveInstanceIcon', { payload: Instance, error: EngineError }).annotate(Remote, true),
+	Rpc.make('RemoveInstanceIcon', {
+		payload: Instance,
+		error: Schema.Union([...access, NoIcon]),
+	}).annotate(Remote, true),
 )

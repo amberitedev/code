@@ -1,10 +1,11 @@
 use rsfx::import;
-use rsfx::rpc::{RpcContext, RpcServerBuilder};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
 use super::engine_rpcs::{
-    CleanStore, CleanStoreSuccess, GetStoreUsage, SetStoreCacheLimit,
+    CleanStore, CleanStoreError, CleanStoreSuccess, GetStoreUsage,
+    GetStoreUsageError, SetStoreCacheLimit, SetStoreCacheLimitError,
 };
-use super::{EngineError, EngineRpcs, Handlers, failed, unary};
+use super::{EngineRpcs, Handlers, defect, unary};
 use crate::settings;
 
 import!({ StoreUsage } from "@amberite/contracts/engine");
@@ -25,10 +26,10 @@ impl Handlers {
         &self,
         _: GetStoreUsage,
         call: RpcContext,
-    ) -> Result<StoreUsage, EngineError> {
-        self.host(&call).await?;
+    ) -> Result<StoreUsage, Failure<GetStoreUsageError>> {
+        self.on_host(&call).await?;
         let usage =
-            settings::store_usage(&self.engine).await.map_err(failed)?;
+            settings::store_usage(&self.engine).await.map_err(defect)?;
         Ok(StoreUsage {
             unique_bytes: usage.unique_bytes,
             shared_bytes: usage.shared_bytes,
@@ -45,22 +46,22 @@ impl Handlers {
         &self,
         _: CleanStore,
         call: RpcContext,
-    ) -> Result<CleanStoreSuccess, EngineError> {
-        self.host(&call).await?;
+    ) -> Result<CleanStoreSuccess, Failure<CleanStoreError>> {
+        self.on_host(&call).await?;
         settings::store_cleanup(&self.engine)
             .await
             .map(CleanStoreSuccess)
-            .map_err(failed)
+            .map_err(defect)
     }
 
     async fn set_store_cache_limit(
         &self,
         SetStoreCacheLimit { bytes }: SetStoreCacheLimit,
         call: RpcContext,
-    ) -> Result<(), EngineError> {
-        self.host(&call).await?;
+    ) -> Result<(), Failure<SetStoreCacheLimitError>> {
+        self.on_host(&call).await?;
         settings::store_set_cache_limit(&self.engine, bytes)
             .await
-            .map_err(failed)
+            .map_err(defect)
     }
 }

@@ -6,7 +6,6 @@
 
 import { ContentRpcs } from './content'
 import { EventRpcs } from './events'
-import { FileRpcs } from './files'
 import { InstallRpcs } from './installs'
 import { InstanceRpcs } from './instances'
 import { JavaRpcs } from './java'
@@ -44,7 +43,6 @@ export * from './worlds'
 export const EngineRpcs = InstanceRpcs.merge(
 	EventRpcs,
 	ContentRpcs,
-	FileRpcs,
 	InstallRpcs,
 	SharingRpcs,
 	WorldRpcs,

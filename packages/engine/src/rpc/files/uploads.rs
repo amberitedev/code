@@ -11,102 +11,21 @@ use tokio::io::AsyncWriteExt;
 
 use rsfx::rpc::Failure;
 
-use super::super::{
-    EngineError, EngineFailure, EngineFailureKind, conflict, invalid,
-    invalid_input,
-};
+use super::super::shared::{die, fail};
 use super::sandboxed::{inner_path, kind, place, staging};
 use super::{
     DiskFull, FileBusy, InstanceNotFound, InstanceUpload, InstanceUploadStatus,
-    InvalidPath, LinkRefused, ManagedByContent, ServerOwnedFile, UploadScope,
+    InvalidPath, LinkRefused, ManagedByContent, ServerOwnedFile,
+    UnreadableContent, UploadNotFound, UploadOver, UploadScope, WrongOffset,
 };
 use crate::{Engine, access::Caller, archive, sandbox};
 
-/// An upload's failure, still an `EngineError` until uploads get their own errors: the Files
-/// tab's errors they share become its classes here.
-struct Upload(EngineError);
-
-impl From<InvalidPath> for Upload {
-    fn from(InvalidPath { path }: InvalidPath) -> Self {
-        Self(invalid_input(format!(
-            "{path:?} is not a path inside the instance's folder"
-        )))
-    }
+/// What every call that changes an upload can fail with.
+pub(super) trait OnUpload:
+    From<UploadNotFound> + From<UploadOver>
+{
 }
-
-impl From<InstanceNotFound> for Upload {
-    fn from(InstanceNotFound { instance_id }: InstanceNotFound) -> Self {
-        Self(super::super::not_found(format!(
-            "There is no {instance_id}."
-        )))
-    }
-}
-
-impl From<ManagedByContent> for Upload {
-    fn from(ManagedByContent { path }: ManagedByContent) -> Self {
-        Self(invalid_input(format!(
-            "{path} is managed by the Content tab."
-        )))
-    }
-}
-
-impl From<LinkRefused> for Upload {
-    fn from(LinkRefused { path }: LinkRefused) -> Self {
-        Self(invalid_input(format!(
-            "Files cannot access the link {path}."
-        )))
-    }
-}
-
-impl From<ServerOwnedFile> for Upload {
-    fn from(ServerOwnedFile { path }: ServerOwnedFile) -> Self {
-        Self(conflict(format!(
-            "{path} belongs to the server; uploads never replace it. Edit it instead."
-        )))
-    }
-}
-
-impl From<FileBusy> for Upload {
-    fn from(FileBusy { path, .. }: FileBusy) -> Self {
-        Self(conflict(format!("Another program is using {path}.")))
-    }
-}
-
-impl From<DiskFull> for Upload {
-    fn from(DiskFull { needed, room }: DiskFull) -> Self {
-        let message = match needed {
-            Some(needed) => {
-                format!("This needs {needed} bytes, and the disk has {room}.")
-            }
-            None => format!("The disk has only {room} bytes free."),
-        };
-        Self(
-            EngineFailure {
-                kind: EngineFailureKind::DiskFull,
-                message,
-            }
-            .into(),
-        )
-    }
-}
-
-/// A Files tab failure, as uploads still answer.
-fn bridge(failure: Failure<Upload>) -> EngineError {
-    match failure {
-        Failure::Fail(Upload(error)) => error,
-        Failure::Die(defect) => internal(defect.0),
-    }
-}
-
-fn internal(error: impl std::fmt::Display) -> EngineError {
-    let message = error.to_string();
-    tracing::warn!("{message}");
-    EngineFailure {
-        kind: EngineFailureKind::Internal,
-        message,
-    }
-    .into()
-}
+impl<E: From<UploadNotFound> + From<UploadOver>> OnUpload for E {}
 
 /// How long an upload session lives without a request.
 const SESSION_IDLE_S: i64 = 3600;
@@ -216,22 +135,26 @@ impl Uploads {
     }
 
     /// Run `change` on the caller's session `upload_id`, under the lock, if it is still open.
-    fn change<T>(
+    fn change<T, E: OnUpload>(
         &self,
         caller: &Caller,
         instance_id: &str,
         upload_id: &str,
-        change: impl FnOnce(&mut Session) -> Result<T, EngineError>,
-    ) -> Result<T, EngineError> {
+        change: impl FnOnce(&mut Session) -> Result<T, Failure<E>>,
+    ) -> Result<T, Failure<E>> {
         let mut sessions = self.lock();
         let session = sessions
             .get_mut(upload_id)
             .filter(|session| session.belongs_to(caller, instance_id, None))
             .ok_or_else(|| {
-                super::super::not_found("There is no such upload.")
+                fail(UploadNotFound {
+                    upload_id: upload_id.to_owned(),
+                })
             })?;
         if !session.open() {
-            return Err(conflict("This upload is over."));
+            return Err(fail(UploadOver {
+                upload_id: upload_id.to_owned(),
+            }));
         }
         change(session)
     }
@@ -297,22 +220,29 @@ pub(super) fn get(
         .map(|(upload_id, session)| session.response(upload_id))
 }
 
+/// A chunk of `needed` bytes fits in `room`.
+fn ensure_room<E: From<DiskFull>>(
+    needed: u64,
+    room: u64,
+) -> Result<(), Failure<E>> {
+    if needed > room {
+        return Err(fail(DiskFull {
+            needed: Some(needed),
+            room,
+        }));
+    }
+    Ok(())
+}
+
 /// Write `bytes` at `offset` of `staged`: a new file at offset 0, otherwise its end.
-async fn stage(
+async fn stage<E: From<DiskFull>>(
     staged: &std::path::Path,
     offset: u64,
     bytes: &[u8],
-) -> Result<(), EngineError> {
+) -> Result<(), Failure<E>> {
     let parent = staged.parent().unwrap_or(staged);
-    tokio::fs::create_dir_all(parent).await.map_err(internal)?;
-    let room = archive::room(parent).map_err(internal)?;
-    if bytes.len() as u64 > room {
-        return Err(Upload::from(DiskFull {
-            needed: Some(bytes.len() as u64),
-            room,
-        })
-        .0);
-    }
+    tokio::fs::create_dir_all(parent).await.map_err(die)?;
+    ensure_room(bytes.len() as u64, archive::room(parent).map_err(die)?)?;
     let mut file = if offset == 0 {
         tokio::fs::File::create(staged).await
     } else {
@@ -321,14 +251,14 @@ async fn stage(
             .open(staged)
             .await
     }
-    .map_err(internal)?;
-    file.write_all(bytes).await.map_err(internal)?;
-    file.flush().await.map_err(internal)
+    .map_err(die)?;
+    file.write_all(bytes).await.map_err(die)?;
+    file.flush().await.map_err(die)
 }
 
 /// Add a chunk of the file `name`: a path in the instance for `files`, a file name for
 /// `content`. Offset 0 starts the file over; any other is where the file ends so far.
-pub(super) async fn add_chunk(
+pub(super) async fn add_chunk<E>(
     engine: &Engine,
     caller: &Caller,
     instance_id: &str,
@@ -336,18 +266,22 @@ pub(super) async fn add_chunk(
     name: &str,
     offset: u64,
     bytes: &[u8],
-) -> Result<InstanceUpload, EngineError> {
+) -> Result<InstanceUpload, Failure<E>>
+where
+    E: OnUpload + From<WrongOffset> + From<InvalidPath> + From<DiskFull>,
+{
     let uploads = &engine.uploads;
     let (turn, scope) =
         uploads.change(caller, instance_id, upload_id, |session| {
             Ok((Arc::clone(&session.turn), session.scope.clone()))
         })?;
     let key = match scope {
-        UploadScope::Files => {
-            inner_path(kind(engine, instance_id), name).map_err(bridge)?
-        }
-        UploadScope::Content => sandbox::clean(name)
-            .map_err(|error| invalid_input(error.to_string()))?,
+        UploadScope::Files => inner_path(kind(engine, instance_id), name)?,
+        UploadScope::Content => sandbox::clean(name).map_err(|_| {
+            fail(InvalidPath {
+                path: name.to_owned(),
+            })
+        })?,
     };
     let _turn = turn.lock_owned().await;
     // Read once it is this chunk's turn: what the chunks before it wrote counts.
@@ -357,10 +291,11 @@ pub(super) async fn add_chunk(
             (0, _) => {}
             (offset, Some(size)) if offset == size => {}
             (_, size) => {
-                return Err(conflict(format!(
-                    "{key} has {} bytes so far, not {offset}.",
-                    size.unwrap_or(0)
-                )));
+                return Err(fail(WrongOffset {
+                    path: key.clone(),
+                    offset,
+                    size: size.unwrap_or(0),
+                }));
             }
         }
         Ok(session.files.get(&key).map_or_else(
@@ -378,10 +313,11 @@ pub(super) async fn add_chunk(
     if let Err(error) = stage(&staged, offset, bytes).await {
         // Whatever stopped it, nothing half-written stays.
         let _ = tokio::fs::remove_file(&staged).await;
-        let _ = uploads.change(caller, instance_id, upload_id, |session| {
-            session.files.remove(&key);
-            Ok(())
-        });
+        let _ =
+            uploads.change::<_, E>(caller, instance_id, upload_id, |session| {
+                session.files.remove(&key);
+                Ok(())
+            });
         return Err(error);
     }
     let committed = uploads.change(caller, instance_id, upload_id, |session| {
@@ -406,12 +342,23 @@ pub(super) async fn add_chunk(
 
 /// Put every staged file in place. Files go where their names say, unless their side refuses one
 /// ([`place`]); content goes through the instance's content.
-pub(super) async fn finalize(
+pub(super) async fn finalize<E>(
     engine: &Engine,
     caller: &Caller,
     instance_id: &str,
     upload_id: &str,
-) -> Result<InstanceUpload, EngineError> {
+) -> Result<InstanceUpload, Failure<E>>
+where
+    E: OnUpload
+        + From<InstanceNotFound>
+        + From<ManagedByContent>
+        + From<LinkRefused>
+        + From<ServerOwnedFile>
+        + From<FileBusy>
+        + From<UnreadableContent>
+        + Send
+        + 'static,
+{
     // Taken in one step, so a second finalize finds the session over.
     let (scope, files, dir) =
         engine
@@ -428,15 +375,21 @@ pub(super) async fn finalize(
             })?;
     let result = async {
         match scope {
-            UploadScope::Files => {
-                place(engine, instance_id, files).await.map_err(bridge)
-            }
+            UploadScope::Files => place(engine, instance_id, files).await,
             UploadScope::Content => {
-                for (_, staged) in &files {
+                for (name, staged) in &files {
                     // Read here: a file the engine cannot read as content is the caller's.
                     let kind = crate::state::instances::commands::infer_project_type_path(staged)
                         .await
-                        .map_err(invalid)?;
+                        .map_err(|error| {
+                            match super::super::input_reason(&error) {
+                                Some(reason) => fail(UnreadableContent {
+                                    path: name.clone(),
+                                    reason,
+                                }),
+                                None => super::super::defect(error),
+                            }
+                        })?;
                     crate::instance::add_project_from_path(
                         engine,
                         instance_id,
@@ -444,7 +397,7 @@ pub(super) async fn finalize(
                         Some(kind),
                     )
                     .await
-                    .map_err(super::super::failed)?;
+                    .map_err(super::super::defect)?;
                 }
                 Ok(())
             }
@@ -463,16 +416,20 @@ pub(super) async fn finalize(
         .get_mut(upload_id)
         .map(|session| session.end(status, upload_id));
     result?;
-    response.ok_or_else(|| super::super::not_found("There is no such upload."))
+    response.ok_or_else(|| {
+        fail(UploadNotFound {
+            upload_id: upload_id.to_owned(),
+        })
+    })
 }
 
 /// Cancel it and remove what it staged. A session being finalized can no longer be cancelled.
-pub(super) async fn cancel(
+pub(super) async fn cancel<E: OnUpload>(
     engine: &Engine,
     caller: &Caller,
     instance_id: &str,
     upload_id: &str,
-) -> Result<InstanceUpload, EngineError> {
+) -> Result<InstanceUpload, Failure<E>> {
     let (response, dir) =
         engine
             .uploads
@@ -483,4 +440,21 @@ pub(super) async fn cancel(
             })?;
     let _ = tokio::fs::remove_dir_all(dir).await;
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rpc::engine_rpcs::AddInstanceUploadChunkError;
+
+    // A full disk is hard to make on demand: this checks what a chunk that does not fit becomes.
+    #[test]
+    fn a_chunk_that_does_not_fit_is_a_full_disk() {
+        let full = ensure_room::<AddInstanceUploadChunkError>(10, 4);
+        assert!(
+            matches!(&full, Err(Failure::Fail(AddInstanceUploadChunkError::DiskFull(error))) if error.needed == Some(10) && error.room == 4),
+            "{full:?}"
+        );
+        assert!(ensure_room::<AddInstanceUploadChunkError>(4, 4).is_ok());
+    }
 }

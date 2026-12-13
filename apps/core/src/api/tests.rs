@@ -1813,7 +1813,10 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
 
     use super::{
         EngineRpcs,
-        engine_rpcs::{GetInstance, ListInstanceLogs, ListInstanceLogsError},
+        engine_rpcs::{
+            GetInstance, GetInstanceError, ListInstanceLogs,
+            ListInstanceLogsError,
+        },
     };
 
     rsfx::import!({ EngineError } from "@amberite/contracts/engine");
@@ -1865,7 +1868,10 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
     owner.call(logs()).await.unwrap();
     let machine = owner.call(get()).await;
     assert!(
-        matches!(machine, Err(RpcError::Failure(EngineError::Forbidden(_)))),
+        matches!(
+            machine,
+            Err(RpcError::Failure(GetInstanceError::Forbidden(_)))
+        ),
         "{machine:?}"
     );
     assert_eq!(

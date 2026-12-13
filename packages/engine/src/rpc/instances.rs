@@ -1,9 +1,7 @@
 use rsfx::import;
-use rsfx::rpc::{RpcContext, RpcServerBuilder};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
-use super::{
-    EngineError, EngineRpcs, Handlers, failed, invalid_input, not_found, unary,
-};
+use super::{EngineRpcs, Handlers, defect, unary};
 use crate::{
     access::Caller,
     instance,
@@ -11,15 +9,17 @@ use crate::{
 };
 
 import!({
-    ContentSetSyncStatus, EnvironmentVariable, Hooks, Instance, InstanceInstallStage, InstanceLink,
+    ContentSetSyncStatus, EnvironmentVariable, Hooks, Instance, InstanceInstallStage, InstanceLink, InstanceNotFound, InvalidId,
     InstanceTabVisibility, InstanceUpdate, MemorySettings, SandboxMode, SandboxOverrides,
     SharedInstanceAttachment, SharedInstanceRole, WindowSize,
 } from "@amberite/contracts/engine");
 
 use super::engine_rpcs::{
-    EditInstance, GetInstance, GetInstances, GetRecommendedJavaVersion,
-    GetRecommendedJavaVersionSuccess, KillInstance, ListInstances,
-    RemoveInstance,
+    EditInstance, EditInstanceError, GetInstance, GetInstanceError,
+    GetInstances, GetInstancesError, GetRecommendedJavaVersion,
+    GetRecommendedJavaVersionError, GetRecommendedJavaVersionSuccess,
+    KillInstance, KillInstanceError, ListInstances, ListInstancesError,
+    RemoveInstance, RemoveInstanceError,
 };
 use super::shared::{
     loader, modrinth, release_channel, to_engine_loader,
@@ -50,9 +50,9 @@ impl Handlers {
         &self,
         _: ListInstances,
         call: RpcContext,
-    ) -> Result<Vec<Instance>, EngineError> {
-        let caller = self.caller(&call).await?;
-        let instances = instance::list(&self.engine).await.map_err(failed)?;
+    ) -> Result<Vec<Instance>, Failure<ListInstancesError>> {
+        let caller = self.on_caller(&call).await?;
+        let instances = instance::list(&self.engine).await.map_err(defect)?;
         Ok(self.visible(&caller, instances).await)
     }
 
@@ -60,12 +60,12 @@ impl Handlers {
         &self,
         GetInstances { ids }: GetInstances,
         call: RpcContext,
-    ) -> Result<Vec<Instance>, EngineError> {
-        let caller = self.caller(&call).await?;
+    ) -> Result<Vec<Instance>, Failure<GetInstancesError>> {
+        let caller = self.on_caller(&call).await?;
         let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
         let instances = instance::get_many(&self.engine, &ids)
             .await
-            .map_err(failed)?;
+            .map_err(defect)?;
         Ok(self.visible(&caller, instances).await)
     }
 
@@ -73,55 +73,61 @@ impl Handlers {
         &self,
         GetInstance { id }: GetInstance,
         call: RpcContext,
-    ) -> Result<Instance, EngineError> {
-        self.instance(&call, &id).await?;
-        let found = instance::get(&self.engine, &id).await.map_err(failed)?;
+    ) -> Result<Instance, Failure<GetInstanceError>> {
+        self.on_instance(&call, &id).await?;
+        let found = instance::get(&self.engine, &id).await.map_err(defect)?;
         found
             .map(|found| to_instance(&self.engine, found))
-            .ok_or_else(|| not_found(format!("There is no instance {id}.")))
+            .ok_or_else(|| {
+                Failure::Fail(InstanceNotFound { instance_id: id }.into())
+            })
     }
 
     async fn remove_instance(
         &self,
         RemoveInstance { id }: RemoveInstance,
         call: RpcContext,
-    ) -> Result<(), EngineError> {
-        self.instance(&call, &id).await?;
-        instance::remove(&self.engine, &id).await.map_err(failed)
+    ) -> Result<(), Failure<RemoveInstanceError>> {
+        self.on_instance(&call, &id).await?;
+        instance::remove(&self.engine, &id).await.map_err(defect)
     }
 
     async fn edit_instance(
         &self,
         EditInstance { id, update }: EditInstance,
         call: RpcContext,
-    ) -> Result<(), EngineError> {
-        self.instance(&call, &id).await?;
-        let patch = to_engine_edit(update)?;
+    ) -> Result<(), Failure<EditInstanceError>> {
+        self.on_instance(&call, &id).await?;
+        let patch = to_engine_edit(update)
+            .map_err(|error| Failure::Fail(error.into()))?;
         instance::edit(&self.engine, &id, patch)
             .await
             .map(drop)
-            .map_err(failed)
+            .map_err(defect)
     }
 
     async fn kill_instance(
         &self,
         KillInstance { id }: KillInstance,
         call: RpcContext,
-    ) -> Result<(), EngineError> {
-        self.instance(&call, &id).await?;
-        instance::kill(&self.engine, &id).await.map_err(failed)
+    ) -> Result<(), Failure<KillInstanceError>> {
+        self.on_instance(&call, &id).await?;
+        instance::kill(&self.engine, &id).await.map_err(defect)
     }
 
     async fn get_recommended_java_version(
         &self,
         GetRecommendedJavaVersion { id }: GetRecommendedJavaVersion,
         call: RpcContext,
-    ) -> Result<GetRecommendedJavaVersionSuccess, EngineError> {
-        self.instance(&call, &id).await?;
+    ) -> Result<
+        GetRecommendedJavaVersionSuccess,
+        Failure<GetRecommendedJavaVersionError>,
+    > {
+        self.on_instance(&call, &id).await?;
         instance::get_recommended_java_version(&self.engine, &id)
             .await
             .map(GetRecommendedJavaVersionSuccess)
-            .map_err(failed)
+            .map_err(defect)
     }
 
     /// The instances `caller` may view.
@@ -263,11 +269,13 @@ pub(super) fn to_link(link: state::InstanceLink) -> Option<InstanceLink> {
 
 pub(super) fn to_engine_link(
     link: Option<InstanceLink>,
-) -> Result<state::InstanceLink, EngineError> {
+) -> Result<state::InstanceLink, InvalidId> {
     use state::InstanceLink as Link;
     let id = |id: String, what: &str| {
-        id.parse()
-            .map_err(|_| invalid_input(format!("{id:?} is not a valid {what}")))
+        id.parse().map_err(|_| InvalidId {
+            value: id,
+            what: what.to_owned(),
+        })
     };
     Ok(match link {
         None => Link::Unmanaged,
@@ -406,7 +414,7 @@ fn visible_tabs(tabs: state::InstanceTabVisibility) -> InstanceTabVisibility {
 
 fn to_engine_edit(
     update: InstanceUpdate,
-) -> Result<state::EditInstance, EngineError> {
+) -> Result<state::EditInstance, InvalidId> {
     Ok(state::EditInstance {
         install_stage: None,
         launcher_feature_version: None,
