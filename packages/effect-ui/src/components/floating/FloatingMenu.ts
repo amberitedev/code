@@ -103,26 +103,22 @@ const FloatMenuPanel = Mount.makeStream(
 
 				const requestClose = () => Queue.offerUnsafe(queue, PanelEvent.RequestedClose())
 				const unregister = registerFloatingMenu(requestClose)
-				const onDocumentClick = (event: MouseEvent) => {
-					const target = event.target
-					if (target instanceof Node && (trigger?.contains(target) || floating.contains(target))) {
-						return
-					}
-					requestClose()
-				}
-				const onKeydown = (event: KeyboardEvent) => {
-					if (event.key === 'Escape') requestClose()
-				}
-				doc.addEventListener('click', onDocumentClick)
-				doc.addEventListener('keydown', onKeydown)
-				win?.addEventListener('beforeunload', requestClose)
-				yield* Effect.addFinalizer(() =>
-					Effect.sync(() => {
-						doc.removeEventListener('click', onDocumentClick)
-						doc.removeEventListener('keydown', onKeydown)
-						win?.removeEventListener('beforeunload', requestClose)
-						unregister()
-					}),
+				yield* Effect.addFinalizer(() => Effect.sync(unregister))
+				const outsideClicks = Stream.fromEventListener<MouseEvent>(doc, 'click').pipe(
+					Stream.filter(
+						({ target }) =>
+							!(target instanceof Node && (trigger?.contains(target) || floating.contains(target))),
+					),
+				)
+				const escapes = Stream.fromEventListener<KeyboardEvent>(doc, 'keydown').pipe(
+					Stream.filter((event) => event.key === 'Escape'),
+				)
+				const unloads = win ? Stream.fromEventListener(win, 'beforeunload') : Stream.empty
+				yield* Stream.mergeAll([outsideClicks, escapes, unloads], {
+					concurrency: 'unbounded',
+				}).pipe(
+					Stream.runForEach(() => Effect.sync(requestClose)),
+					Effect.forkScoped({ startImmediately: true }),
 				)
 
 				if (!trigger) return

@@ -2,7 +2,9 @@ import type { FitAddon } from '@xterm/addon-fit'
 import type { SearchAddon } from '@xterm/addon-search'
 import type { ITerminalOptions, Terminal } from '@xterm/xterm'
 import * as Effect from 'effect/Effect'
+import * as FiberHandle from 'effect/FiberHandle'
 import * as Queue from 'effect/Queue'
+import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount, UiSchema } from 'effect/ui'
@@ -176,15 +178,17 @@ export const TerminalMount = Mount.makeStream(
 				})
 
 				let hasWritten = false
+				const runRepeats = yield* FiberHandle.makeRuntime<never>()
 				const scrollToBottom = () => {
 					term.scrollToBottom()
 					setAtBottom(true)
 					// scrollToBottom is unreliable, so it is repeated until it sticks.
-					let calls = 0
-					const interval = setInterval(() => {
-						term.scrollToBottom()
-						if (++calls >= 10) clearInterval(interval)
-					}, 25)
+					runRepeats(
+						Effect.sync(() => term.scrollToBottom()).pipe(
+							Effect.delay('25 millis'),
+							Effect.repeat({ schedule: Schedule.spaced('25 millis'), times: 9 }),
+						),
+					)
 				}
 				const handle: TerminalHandle = {
 					terminal: term,
