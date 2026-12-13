@@ -304,12 +304,22 @@ NodeTest.test('sharing API as the App and Cores use it, with files in the pool',
 		)
 		await call('AcceptPendingInvite', { id }, 'mra_friend')
 		NodeAssert.equal(await unread('friend', id), 0, 'joining answers the invitation')
-		// The Library lists a member's joined shares, and only an owner's own without `includeJoined`.
-		NodeAssert.deepEqual(await call('ListSharedInstances', {}, 'mra_friend'), [])
-		NodeAssert.ok(
-			(await call('ListSharedInstances', { includeJoined: true }, 'mra_friend')).includes(id),
-		)
-		NodeAssert.ok((await call('ListSharedInstances', {})).includes(id))
+		// The Library's Install cards: each share a member can install, as of its latest ready version.
+		const listed = async (user = 'mra_owner') =>
+			(await call('ListSharedInstances', undefined, user)).find((share) => share.id === id)
+		const card = {
+			id,
+			name: 'Proof pack',
+			icon: null,
+			iconConfig,
+			ownerId: 'owner',
+			version: 1,
+			gameVersion: content.gameVersion,
+			loader: content.loader,
+		}
+		NodeAssert.deepEqual(await listed('mra_friend'), card)
+		NodeAssert.deepEqual(await listed(), card)
+		NodeAssert.equal(await listed('mra_stranger'), undefined)
 		NodeAssert.equal(
 			(await latestVersion(id, 'mra_friend')).version,
 			1,
@@ -496,6 +506,7 @@ NodeTest.test('sharing API as the App and Cores use it, with files in the pool',
 		// A quarantined share's invite preview shows no version.
 		await db.prepare('UPDATE shared_instances SET quarantine = 1 WHERE id = ?').bind(id).run()
 		NodeAssert.equal((await preview()).version, undefined)
+		NodeAssert.equal(await listed(), undefined, 'a quarantined share cannot be installed')
 
 		// Deleting a share removes its manifests.
 		await call('DeleteSharedInstance', { id })

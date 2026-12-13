@@ -547,6 +547,9 @@ importers:
       '@amberite/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@rsfx/effect':
+        specifier: workspace:*
+        version: link:../effect-rs/packages/effect
       effect:
         specifier: 4.2.0
         version: 4.2.0

@@ -117,6 +117,6 @@ export const owned = Effect.fn('sharing.access.owned')(function* (id: string, us
 	return item
 })
 
-export function iconConfig(item: InstanceRow): SharedInstance['iconConfig'] {
+export function iconConfig(item: Pick<InstanceRow, 'icon_config'>): SharedInstance['iconConfig'] {
 	return item.icon_config ? JSON.parse(item.icon_config) : null
 }

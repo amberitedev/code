@@ -12,6 +12,7 @@
 	},
 	"dependencies": {
 		"@amberite/contracts": "workspace:*",
+		"@rsfx/effect": "workspace:*",
 		"effect": "4.2.0"
 	},
 	"devDependencies": {

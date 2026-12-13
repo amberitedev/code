@@ -888,6 +888,21 @@ export const VersionContent = Schema.Struct({
 })
 export type VersionContent = typeof VersionContent.Type
 
+/** A share the caller can install, as of its latest ready version: what an Install card shows. */
+export const SharedInstanceSummary = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	/** The URL of an uploaded image. Null for an icon editor icon, which `iconConfig` holds. */
+	icon: Nullable(Schema.String),
+	iconConfig: Nullable(IconConfig),
+	ownerId: Schema.String,
+	/** The version an install follows. */
+	version: I32,
+	gameVersion: Schema.String,
+	loader: VersionContent.fields.loader,
+})
+export type SharedInstanceSummary = typeof SharedInstanceSummary.Type
+
 /** A version as the backend stores it. Past `MAX_VERSION_FILES` files a push is refused. */
 export const VersionManifest = Schema.Struct({
 	content: VersionContent,
@@ -1218,10 +1233,12 @@ export const AccountRpcs = RpcGroup.make(
 		error: Schema.Union([NotFound, Unavailable]),
 	}),
 	Rpc.make('RemoveCore', { payload: { id: Schema.String }, error: NotFound }),
-	/** The caller's own shares, and with `includeJoined` every share they can play too. */
+	/**
+	 * Every share the caller can install: their own, those they joined, and those of servers they
+	 * play on. Not quarantined ones, nor ones without a ready version.
+	 */
 	Rpc.make('ListSharedInstances', {
-		payload: { includeJoined: Schema.optionalKey(Schema.Boolean) },
-		success: Schema.Array(Schema.String),
+		success: Schema.Array(SharedInstanceSummary),
 		error: Forbidden,
 	}),
 	Rpc.make('CreateSharedInstance', {

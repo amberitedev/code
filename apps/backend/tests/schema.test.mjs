@@ -22,6 +22,14 @@ const PLANS = [
 		'shared_instance_invites_server',
 		'SELECT id FROM shared_instance_invites WHERE core_id = ? AND server_id = ? AND expiration > ?',
 	],
+	[
+		'shared_instance_users_user',
+		'SELECT instance_id AS id FROM shared_instance_users WHERE user_id = ? AND joined_at IS NOT NULL',
+	],
+	[
+		'sqlite_autoindex_shared_instance_versions_1',
+		'SELECT MAX(version) FROM shared_instance_versions WHERE instance_id = ? AND ready = 1',
+	],
 	['sessions_refresh_expires', 'DELETE FROM sessions WHERE refresh_expires <= ?'],
 	[
 		'core_storage_offering',
