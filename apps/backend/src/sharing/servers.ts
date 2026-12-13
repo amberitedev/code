@@ -14,7 +14,7 @@ import * as Schema from 'effect/Schema'
 import { notifyMembers, notifyUsers } from '../common/notifications'
 import { all, first, run } from '../common/services'
 import type { Handlers } from '../served'
-import { type InstanceRow, PLAYERS, instance, now, quarantined, sharer } from './access'
+import { type InstanceRow, PLAYERS, instance, now, sharer } from './access'
 import { createLink, inviteesOf, notifyReadyInvites } from './invites'
 
 // A Core server's players: the people its Core's owner shares it with. They read the share the
@@ -92,10 +92,8 @@ const followShare = Effect.fn('sharing.servers.followShare')(function* (
 		item.owner_id === userId ||
 		(yield* first`SELECT 1 FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id = ${userId} AND joined_at IS NOT NULL`)
 	if ((item.core_id !== null && !own) || !joined)
-		return yield* new Forbidden({
-			message: 'A server can only follow your own share or one you joined',
-		})
-	if (item.quarantine) return yield* quarantined()
+		return yield* Forbidden.of('serverFollowsOwnShare')
+	if (item.quarantine) return yield* Forbidden.of('quarantined')
 	const server: HostedServerRow = {
 		core_id: coreId,
 		server_id: serverId,
@@ -156,7 +154,7 @@ const serverRoles = Effect.fn('sharing.servers.serverRoles')(function* (
 	serverId: string,
 ) {
 	const core = yield* first<{ owner_id: string }>`SELECT owner_id FROM cores WHERE id = ${coreId}`
-	if (!core) return yield* new NotFound({ message: 'Core was not found' })
+	if (!core) return yield* NotFound.of('serverCore')
 	const server =
 		yield* first<HostedServerRow>`SELECT * FROM hosted_servers WHERE core_id = ${coreId} AND server_id = ${serverId}`
 	return {
@@ -166,7 +164,6 @@ const serverRoles = Effect.fn('sharing.servers.serverRoles')(function* (
 	}
 })
 
-const notServerOwner = () => new Forbidden({ message: "Only the server's owner can share it" })
 /** A server's links that still work, as a query's `FROM`. */
 const playerLinks = (coreId: string, serverId: string) =>
 	Statement.literal(
@@ -192,14 +189,15 @@ const requireCoreOwner = Effect.fn('sharing.servers.requireCoreOwner')(function*
 	coreId: string,
 	serverId: string,
 ) {
-	if (!(yield* serverRoles(userId, coreId, serverId)).coreOwner) return yield* notServerOwner()
+	if (!(yield* serverRoles(userId, coreId, serverId)).coreOwner)
+		return yield* Forbidden.of('serverOwnerOnly')
 })
 
 export const playerHandlers = {
 	ListPlayers: Effect.fn('sharing.servers.ListPlayers')(function* ({ coreId, serverId }) {
 		const user = yield* sharer
 		const roles = yield* serverRoles(user.id, coreId, serverId)
-		if (!roles.coreOwner && !roles.shareOwner) return yield* notServerOwner()
+		if (!roles.coreOwner && !roles.shareOwner) return yield* Forbidden.of('serverOwnerOnly')
 		const users =
 			yield* all<InstanceUser>`SELECT user_id AS id, joined_at AS joinedAt, join_type AS joinType, NULL AS lastPlayed FROM hosted_server_players WHERE core_id = ${coreId} AND server_id = ${serverId} ORDER BY joined_at IS NULL, joined_at`
 		const tokens = yield* first<{
@@ -234,7 +232,7 @@ export const playerHandlers = {
 		const ids = [...new Set(userIds)]
 		// A player may leave; the Core's owner and the share's owner remove anyone.
 		if (!roles.coreOwner && !roles.shareOwner && ids.some((id) => id !== user.id))
-			return yield* notServerOwner()
+			return yield* Forbidden.of('serverOwnerOnly')
 		if (ids.length)
 			yield* run`DELETE FROM hosted_server_players WHERE core_id = ${coreId} AND server_id = ${serverId} AND user_id IN (SELECT value FROM json_each(${idList(ids)}))`
 		if (roles.server) {

@@ -174,7 +174,7 @@ const previewInvite = Effect.fn('sharing.invites.previewInvite')(
 					owner_id: string
 				}>`SELECT s.name, c.owner_id FROM hosted_servers s JOIN cores c ON c.id = s.core_id WHERE s.core_id = ${link.core_id} AND s.server_id = ${link.server_id}`
 			: null
-		if (link.server_id && !server) return yield* new NotFound({ message: 'Invite was not found' })
+		if (link.server_id && !server) return yield* NotFound.of('invite')
 		const manager = yield* first<{
 			id: string
 			username: string
@@ -218,7 +218,7 @@ const previewInvite = Effect.fn('sharing.invites.previewInvite')(
 				: {}),
 		} satisfies Invite
 	},
-	Effect.catchTags({ InvalidInput: ({ message }) => Effect.fail(new NotFound({ message })) }),
+	Effect.catchTags({ InvalidInput: () => Effect.fail(NotFound.of('inviteGone')) }),
 )
 
 /**
@@ -254,8 +254,7 @@ export const memberHandlers = {
 		const user = yield* sharer
 		const item = yield* readable(id, user.id)
 		// Players get the content, not the list of who the instance is shared with.
-		if (!(yield* joinedMember(item, user.id)))
-			return yield* new Forbidden({ message: 'Only members see who an instance is shared with' })
+		if (!(yield* joinedMember(item, user.id))) return yield* Forbidden.of('membersOnly')
 		const users =
 			yield* all<InstanceUser>`SELECT user_id AS id,joined_at AS joinedAt,join_type AS joinType,last_played AS lastPlayed FROM shared_instance_users WHERE instance_id = ${item.id}`
 		const tokens = yield* first<{
@@ -288,8 +287,7 @@ export const memberHandlers = {
 		)
 		const ids = [...new Set(userIds)]
 		if (ids.some((other) => other !== user.id)) yield* owner(item, user.id)
-		if (ids.includes(item.owner_id))
-			return yield* new Forbidden({ message: 'The owner cannot leave their own instance' })
+		if (ids.includes(item.owner_id)) return yield* Forbidden.of('ownerCannotLeave')
 		if (!ids.length) return
 		yield* Effect.orDie(
 			sql.batch([
@@ -335,8 +333,7 @@ export const memberHandlers = {
 				yield* readInvites(item.id, user.id),
 			]),
 		)
-		if (!members.length && !players.length)
-			return yield* new NotFound({ message: 'Pending invite was not found' })
+		if (!members.length && !players.length) return yield* NotFound.of('pendingInvite')
 		yield* installedOnce(item, user.id)
 		yield* notifyMembers(item.id, 'users', user.id)
 	}),

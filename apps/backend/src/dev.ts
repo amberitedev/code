@@ -35,8 +35,7 @@ export const devHandlers = {
 		const problem = usernameProblem(username)
 		if (problem) return yield* new InvalidInput({ message: problem })
 		let user = yield* findUser(username)
-		if (user && !user.is_dev)
-			return yield* new Forbidden({ message: 'Scenario login cannot access a real account' })
+		if (user && !user.is_dev) return yield* Forbidden.of('scenarioLogin')
 		if (!user) {
 			yield* run`INSERT INTO users (id,username,email,created,is_dev,email_verified,password_hash) VALUES (${randomId()},${username},${`${username}@scenario.invalid`},${yield* nowIso},1,1,${yield* Effect.promise(() => hashPassword(`Scenario-${username}-Local-only!`))})`
 			user = yield* findUser(username)
@@ -44,7 +43,7 @@ export const devHandlers = {
 		if (!user) return yield* Effect.die(new Error('The scenario account is gone'))
 		return yield* issueSession(headers, user.id).pipe(
 			Effect.catchTags({
-				AccountLocked: (locked) => Effect.fail(new Forbidden({ message: locked.message })),
+				AccountLocked: () => Effect.fail(Forbidden.of('accountLocked')),
 			}),
 		)
 	}),

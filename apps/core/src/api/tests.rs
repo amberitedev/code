@@ -800,7 +800,7 @@ async fn removing_the_core_from_its_account_ends_every_session() {
 #[tokio::test]
 async fn the_cli_leaves_the_account_before_it_unpairs() {
     rsfx::import!({
-        BackendError, BackendRpcs, CoreRemoved, Unavailable
+        BackendError, BackendRpcs, CoreRemoved, Unavailable, UnavailableReason
     } from "@amberite/contracts/backend");
     use backend_rpcs::LeaveAccount;
     use sharing_client::backend::fake::FakeBackend;
@@ -809,6 +809,7 @@ async fn the_cli_leaves_the_account_before_it_unpairs() {
     // The backend is down for the first `LeaveAccount`, then has already removed the Core.
     let fake = FakeBackend::default();
     fake.fail::<LeaveAccount>(BackendError::Unavailable(Unavailable {
+        reason: UnavailableReason::CoreOffline,
         message: "down".into(),
     }))
     .fail::<LeaveAccount>(BackendError::CoreRemoved(CoreRemoved {

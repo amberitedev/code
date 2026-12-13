@@ -56,8 +56,6 @@ const requireStrongPassword = (password: string, username: string, email: string
 		: Effect.void
 
 const usernameTaken = () => new UsernameTaken({ message: 'Username is already taken on Modrinth.' })
-const emailTaken = (message = 'Email is already registered on Modrinth.') =>
-	new Conflict({ message })
 
 const emailOwner = (email: string) =>
 	first`SELECT id FROM users WHERE email = ${email} COLLATE NOCASE`
@@ -71,10 +69,7 @@ const requireNewAccount = Effect.fn('accounts.requireNewAccount')(function* ({
 	if (problem) return yield* invalid(problem)
 	yield* requireStrongPassword(password, username, email)
 	if (yield* findUser(username)) return yield* usernameTaken()
-	if (yield* emailOwner(email))
-		return yield* emailTaken(
-			"Email is already registered on Modrinth. Try 'Forgot password' to access your account.",
-		)
+	if (yield* emailOwner(email)) return yield* Conflict.of('emailTakenSignIn')
 })
 
 const createFlow = Effect.fn('accounts.createFlow')(function* (
@@ -101,8 +96,7 @@ const consumeFlow = Effect.fn('accounts.consumeFlow')(function* (flow: Flow) {
 
 const requireMail = Effect.gen(function* () {
 	// The local outbox is durable and readable only with the dev-runner secret.
-	if ((yield* Bindings).LOCAL_DEV !== 'true')
-		return yield* new Unavailable({ message: 'Email delivery is not configured' })
+	if ((yield* Bindings).LOCAL_DEV !== 'true') return yield* Unavailable.of('noMail')
 })
 
 const queueEmail = Effect.fn('accounts.queueEmail')(function* (
@@ -130,10 +124,7 @@ const throttle = Effect.gen(function* () {
 	const result = yield* first<{
 		count: number
 	}>`INSERT INTO auth_attempts (key,count,expires) VALUES (${key},1,${now + 60000}) ON CONFLICT(key) DO UPDATE SET count = CASE WHEN expires < ${now} THEN 1 ELSE count + 1 END, expires = CASE WHEN expires < ${now} THEN excluded.expires ELSE expires END RETURNING count`
-	if (result && result.count > 30)
-		return yield* new RateLimited({
-			message: 'Too many authentication attempts. Try again in a minute.',
-		})
+	if (result && result.count > 30) return yield* RateLimited.attempts()
 })
 
 const challenge = Effect.gen(function* () {
@@ -144,7 +135,7 @@ const challenge = Effect.gen(function* () {
 		['127.0.0.1', 'localhost', '[::1]'].includes(hostname)
 	)
 		return
-	return yield* new Unavailable({ message: 'Captcha verification is not configured' })
+	return yield* Unavailable.of('noCaptcha')
 })
 
 const validateCode = Effect.fn('accounts.validateCode')(function* (
@@ -178,14 +169,11 @@ const revalidateSessions = (userId: string) =>
 /** The account the caller, an admin, acts on, which may be staff only when `staff`. */
 const adminTarget = Effect.fn('accounts.adminTarget')(function* (id: string, staff = false) {
 	const actor = yield* CurrentAccount
-	if (actor.role !== 'admin')
-		return yield* new Forbidden({ message: 'You must be an admin to manage user access' })
+	if (actor.role !== 'admin') return yield* Forbidden.of('notAdmin')
 	const target = yield* findUser(id)
-	if (!target) return yield* new NotFound({ message: 'User not found' })
+	if (!target) return yield* NotFound.of('user')
 	if (!staff && (target.role === 'admin' || target.role === 'moderator'))
-		return yield* new Forbidden({
-			message: 'Cannot lock or reset credentials of a staff account',
-		})
+		return yield* Forbidden.of('staffAccount')
 	return { actor, target }
 })
 
@@ -205,7 +193,7 @@ export const accountHandlers = {
 			Effect.catchTags({
 				SqlError: Effect.fn('accounts.createAccount.taken')(function* (error) {
 					if (yield* findUser(account.username)) return yield* usernameTaken()
-					if (yield* emailOwner(account.email)) return yield* emailTaken()
+					if (yield* emailOwner(account.email)) return yield* Conflict.of('emailTaken')
 					return yield* Effect.die(error)
 				}),
 			}),
@@ -297,8 +285,7 @@ export const accountHandlers = {
 	}),
 	StartTwoFactorSetup: Effect.fn('accounts.StartTwoFactorSetup')(function* () {
 		const user = yield* CurrentAccount
-		if (user.totp_secret)
-			return yield* new Conflict({ message: 'User already has 2FA enabled on their account!' })
+		if (user.totp_secret) return yield* Conflict.of('twoFactorOn')
 		const secret = totpSecret()
 		return { secret, flow: yield* createFlow('initialize_2fa', user.id, secret) }
 	}),
@@ -360,7 +347,7 @@ export const accountHandlers = {
 		if (
 			yield* first`SELECT id FROM users WHERE email = ${email} COLLATE NOCASE AND id != ${user.id}`
 		)
-			return yield* emailTaken()
+			return yield* Conflict.of('emailTaken')
 		yield* run`UPDATE users SET email = ${email}, email_verified = 0 WHERE id = ${user.id}`
 		yield* queueEmail({ ...user, email }, 'verify_email')
 	}),
@@ -368,7 +355,7 @@ export const accountHandlers = {
 	UnlockUser: Effect.fn('accounts.UnlockUser')(function* ({ id }) {
 		const { target } = yield* adminTarget(id, true)
 		const deleted = yield* first`DELETE FROM user_locks WHERE user_id = ${target.id} RETURNING 1`
-		if (!deleted) return yield* new NotFound({ message: 'User is not locked' })
+		if (!deleted) return yield* NotFound.of('userLock')
 	}),
 	RevokeUserSessions: Effect.fn('accounts.RevokeUserSessions')(function* ({ id }) {
 		const { target } = yield* adminTarget(id, true)
@@ -414,8 +401,7 @@ export const accountHandlers = {
 	}),
 	ResetUserTwoFactor: Effect.fn('accounts.ResetUserTwoFactor')(function* ({ id }) {
 		const { target } = yield* adminTarget(id)
-		if (!target.totp_secret)
-			return yield* new NotFound({ message: 'User does not have 2FA enabled' })
+		if (!target.totp_secret) return yield* NotFound.of('twoFactor')
 		const sql = yield* D1Client
 		yield* Effect.orDie(
 			sql.batch([

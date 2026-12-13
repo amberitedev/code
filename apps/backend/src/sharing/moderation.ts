@@ -10,8 +10,7 @@ import type { Handlers } from '../served'
 
 const requireModerator = Effect.gen(function* () {
 	const user = yield* CurrentAccount
-	if (user.role !== 'admin' && user.role !== 'moderator')
-		return yield* new Forbidden({ message: 'Moderator access is required' })
+	if (user.role !== 'admin' && user.role !== 'moderator') return yield* Forbidden.of('notModerator')
 })
 
 export const moderationHandlers = {
