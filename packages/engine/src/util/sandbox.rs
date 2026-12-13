@@ -195,10 +195,9 @@ pub fn open_child(dir: &Dir, name: &str, path: &str) -> io::Result<Dir> {
         })
 }
 
-/// `error` reading `path`, said plainly when another program holds the file: on Windows, a
-/// program can open a file without letting others read it, or lock it as Java does `session.lock`.
-#[cfg_attr(not(windows), allow(unused_variables))]
-pub fn held_elsewhere(error: io::Error, path: &str) -> io::Error {
+/// Whether `error` says another program holds the file. Rust reports Windows' sharing and lock
+/// violations (os errors 32 and 33) as `Uncategorized`, not as `ResourceBusy`.
+pub fn is_held_elsewhere(error: &io::Error) -> bool {
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::{
@@ -207,13 +206,22 @@ pub fn held_elsewhere(error: io::Error, path: &str) -> io::Error {
         let held = [ERROR_SHARING_VIOLATION.0, ERROR_LOCK_VIOLATION.0]
             .map(|code| Some(code as i32));
         if held.contains(&error.raw_os_error()) {
-            return io::Error::new(
-                io::ErrorKind::ResourceBusy,
-                format!(
-                    "{path} is open in another program. Close it and try again."
-                ),
-            );
+            return true;
         }
+    }
+    error.kind() == io::ErrorKind::ResourceBusy
+}
+
+/// `error` reading `path`, said plainly when another program holds the file: on Windows, a
+/// program can open a file without letting others read it, or lock it as Java does `session.lock`.
+pub fn held_elsewhere(error: io::Error, path: &str) -> io::Error {
+    if is_held_elsewhere(&error) {
+        return io::Error::new(
+            io::ErrorKind::ResourceBusy,
+            format!(
+                "{path} is open in another program. Close it and try again."
+            ),
+        );
     }
     error
 }
@@ -505,6 +513,18 @@ fn shared(dir: &Dir, path: &Path, folder: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Another program holding a file cannot be arranged on every OS, so this checks the errors
+    // that mean it, which `FileBusy` and `LogInUse` both rest on.
+    #[test]
+    fn a_file_held_elsewhere_is_recognised_by_its_error() {
+        assert!(is_held_elsewhere(&io::ErrorKind::ResourceBusy.into()));
+        assert!(!is_held_elsewhere(&io::ErrorKind::NotFound.into()));
+        #[cfg(windows)]
+        for code in [32, 33] {
+            assert!(is_held_elsewhere(&io::Error::from_raw_os_error(code)));
+        }
+    }
 
     #[test]
     fn paths_that_leave_or_change_meaning_are_refused() {

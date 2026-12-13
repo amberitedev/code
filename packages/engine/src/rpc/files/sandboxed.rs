@@ -40,12 +40,14 @@ where
     E: From<LinkRefused> + From<FileBusy>,
 {
     let path = path.to_owned();
-    match error.kind() {
-        std::io::ErrorKind::InvalidInput => fail(LinkRefused { path }),
-        std::io::ErrorKind::ResourceBusy => fail(FileBusy {
+    if sandbox::is_held_elsewhere(&error) {
+        return fail(FileBusy {
             path,
             cause: cause(&error),
-        }),
+        });
+    }
+    match error.kind() {
+        std::io::ErrorKind::InvalidInput => fail(LinkRefused { path }),
         _ => die(error),
     }
 }
@@ -313,7 +315,7 @@ pub(super) async fn open_file(
             Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
                 Err(not_found(&path))
             }
-            Err(error) if error.kind() == std::io::ErrorKind::ResourceBusy => {
+            Err(error) if sandbox::is_held_elsewhere(&error) => {
                 Err(fail(FileBusy {
                     cause: cause(&error),
                     path,
@@ -730,6 +732,20 @@ mod tests {
             matches!(&busy, Failure::Fail(WriteInstanceFileError::FileBusy(error)) if error.path == "world/level.dat"),
             "{busy:?}"
         );
+        #[cfg(windows)]
+        {
+            let sharing = io_error::<WriteInstanceFileError>(
+                std::io::Error::from_raw_os_error(32),
+                "world/level.dat",
+            );
+            assert!(
+                matches!(
+                    sharing,
+                    Failure::Fail(WriteInstanceFileError::FileBusy(_))
+                ),
+                "{sharing:?}"
+            );
+        }
         let other = io_error::<WriteInstanceFileError>(
             std::io::ErrorKind::PermissionDenied.into(),
             "a",

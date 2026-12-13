@@ -49,12 +49,9 @@ pub enum LogProblem {
 
 /// An I/O failure on the log at `path`, with the problem it names, if it names one.
 fn log_io(error: std::io::Error, path: &std::path::Path) -> crate::Error {
-    // Rust reports Windows' sharing and lock violations (os errors 32 and 33) as `Uncategorized`.
-    let busy = error.kind() == std::io::ErrorKind::ResourceBusy
-        || (cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33)));
     let problem = if error.kind() == std::io::ErrorKind::NotFound {
         Some(LogProblem::Missing)
-    } else if busy {
+    } else if crate::sandbox::is_held_elsewhere(&error) {
         Some(LogProblem::InUse)
     } else {
         None
