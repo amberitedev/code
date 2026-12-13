@@ -6,6 +6,7 @@ use crate::util::redactions::Redactor;
 use crate::{Engine, ErrorKind};
 use flate2::read::GzDecoder;
 use serde::Serialize;
+use sqlx::{Connection, SqliteConnection};
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -78,13 +79,16 @@ pub async fn export_debug_info(
     let redactor = Redactor::load(state).await?;
     let database_files = tempfile::tempdir()?;
     let database_snapshot = database_files.path().join("database.db");
+    // Its own connection: the pool has one, and the snapshot reads the whole database.
+    let options = state.pool.pool().connect_options();
     let mut connection = tokio::select! {
         _ = cancel.cancelled() => return Ok(false),
-        connection = state.pool.pool().acquire() => connection?,
+        connection = SqliteConnection::connect_with(&options) => connection?,
     };
-    if let Err(error) =
-        create_sqlite_snapshot(&mut connection, &database_snapshot).await
-    {
+    let snapshot =
+        create_sqlite_snapshot(&mut connection, &database_snapshot).await;
+    drop(connection);
+    if let Err(error) = snapshot {
         tracing::warn!(
             "Failed to snapshot app database for debug info export, copying the database files instead: {error}"
         );
@@ -95,7 +99,6 @@ pub async fn export_debug_info(
         )
         .await?;
     }
-    drop(connection);
     engine_tables_only(&database_snapshot).await?;
     if cancel.is_cancelled() {
         return Ok(false);

@@ -26,7 +26,9 @@ pub async fn open(settings_dir: &Path) -> engine::Result<SqliteClient> {
     }
     tokio::fs::create_dir_all(settings_dir).await?;
     let pool = SqlitePoolOptions::new()
-        .max_connections(10)
+        // One connection, as Effect's SQLite client: on several, a write can starve past the
+        // busy timeout.
+        .max_connections(1)
         .min_connections(1)
         .idle_timeout(Duration::from_secs(120))
         .connect_with(

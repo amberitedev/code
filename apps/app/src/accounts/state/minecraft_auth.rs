@@ -5,7 +5,6 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use dashmap::DashMap;
 use engine::ErrorKind;
 use engine::INSECURE_REQWEST_CLIENT;
-use futures::TryStreamExt;
 use heck::ToTitleCase;
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
@@ -647,15 +646,19 @@ impl Credentials {
     pub async fn get_all(
         exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
     ) -> engine::Result<DashMap<Uuid, Self>> {
-        let res = sqlx::query!(
+        let rows = sqlx::query!(
             "
             SELECT
                 uuid, active, username, access_token, refresh_token, expires
             FROM minecraft_users
             "
         )
-        .fetch(exec)
-        .try_fold(DashMap::new(), |acc, x| {
+        .fetch_all(exec)
+        .await?;
+
+        // Refreshing reads and writes the pool, so the rows are read first.
+        let all = DashMap::new();
+        for x in rows {
             let uuid = Uuid::parse_str(&x.uuid).unwrap_or_default();
             let mut credentials = Self {
                 offline_profile: MinecraftProfile {
@@ -671,17 +674,11 @@ impl Credentials {
                     .unwrap_or_else(Utc::now),
                 active: x.active == 1,
             };
+            credentials.refresh(exec).await.ok();
+            all.insert(uuid, credentials);
+        }
 
-            async move {
-                credentials.refresh(exec).await.ok();
-                acc.insert(uuid, credentials);
-
-                Ok(acc)
-            }
-        })
-        .await?;
-
-        Ok(res)
+        Ok(all)
     }
 
     pub async fn upsert(

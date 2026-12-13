@@ -189,7 +189,8 @@ impl Recorder {
 
 async fn write(db: SqlitePool, mut receiver: mpsc::Receiver<Message>) {
     let mut batch = Vec::new();
-    while receiver.recv_many(&mut batch, 256).await > 0 {
+    // Small batches: the database has one connection, and a batch holds it.
+    while receiver.recv_many(&mut batch, 32).await > 0 {
         let written = async {
             let mut tx = crate::db::write(&db).await?;
             for message in &batch {

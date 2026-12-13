@@ -6,7 +6,9 @@ use std::{path::Path, time::Duration};
 use rsfx::sql_sqlite::SqliteClient;
 use sqlx::{
     Sqlite, Transaction,
-    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool},
+    sqlite::{
+        SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions,
+    },
 };
 
 /// Open the database at `path`, creating it when missing, and apply Core's migrations and the
@@ -19,7 +21,12 @@ pub async fn open(path: &Path) -> color_eyre::Result<SqliteClient> {
         .journal_mode(SqliteJournalMode::Wal)
         // The engine shares this file and its write lock, and its long installs hold it.
         .busy_timeout(Duration::from_secs(30));
-    let pool = SqlitePool::connect_with(options).await?;
+    // One connection, as Effect's SQLite client: on several, a write can starve past the busy
+    // timeout.
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await?;
     migrate(&pool).await?;
     let sql = rsfx::sql_sqlite::sqlite_client::from_pool(pool);
     engine::state::db::migrate(&sql).await?;
