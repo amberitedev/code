@@ -6,10 +6,11 @@ use rsfx::rpc::{
 use rsfx::workflow::Workflow;
 
 use super::engine_rpcs::{
-    CancelWorkflow, CreateInstanceDiscard, CreateInstanceResume,
-    CreateModpackInstanceDiscard, CreateModpackInstanceResume,
-    CreateSharedInstanceDiscard, CreateSharedInstanceResume,
-    ImportInstanceDiscard, ImportInstanceResume, WatchWorkflows,
+    CancelWorkflow, CopyInstanceDiscard, CopyInstanceResume,
+    CreateInstanceDiscard, CreateInstanceResume, CreateModpackInstanceDiscard,
+    CreateModpackInstanceResume, CreateSharedInstanceDiscard,
+    CreateSharedInstanceResume, ImportInstanceDiscard, ImportInstanceResume,
+    WatchWorkflows,
 };
 use super::shared::{die, fail};
 use super::{EngineError, EngineRpcs, Forbidden, Handlers, streams, unary};
@@ -18,7 +19,7 @@ use crate::workflows::Kind;
 
 rsfx::import!({
     CreateInstance, CreateModpackInstance, CreateSharedInstance, HostAccess,
-    ImportInstance,
+    CopyInstance, ImportInstance,
     InstallFailed, WorkflowRun, WorkflowRunNotFound
 } from "@amberite/contracts/engine");
 
@@ -43,6 +44,9 @@ pub(super) fn register(
             import_instance,
             import_instance_discard,
             import_instance_resume,
+            copy_instance,
+            copy_instance_discard,
+            copy_instance_resume,
             cancel_workflow
         ]
     );
@@ -167,6 +171,30 @@ impl Handlers {
         _: RpcContext,
     ) -> Result<(), Failure<rsfx::Never>> {
         self.resume::<ImportInstance>(&execution_id).await
+    }
+
+    async fn copy_instance(
+        &self,
+        super::engine_rpcs::CopyInstance(payload): super::engine_rpcs::CopyInstance,
+        _: RpcContext,
+    ) -> Result<(), Failure<InstallFailed>> {
+        self.execute(payload).await
+    }
+
+    async fn copy_instance_discard(
+        &self,
+        CopyInstanceDiscard(payload): CopyInstanceDiscard,
+        _: RpcContext,
+    ) -> Result<String, Failure<rsfx::Never>> {
+        self.execute_discard(payload).await
+    }
+
+    async fn copy_instance_resume(
+        &self,
+        CopyInstanceResume { execution_id }: CopyInstanceResume,
+        _: RpcContext,
+    ) -> Result<(), Failure<rsfx::Never>> {
+        self.resume::<CopyInstance>(&execution_id).await
     }
 
     async fn execute<K: Kind>(

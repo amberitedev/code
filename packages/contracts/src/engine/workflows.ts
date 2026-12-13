@@ -128,12 +128,28 @@ export const ImportInstance = install(
 	}),
 )
 
+/** A copy of an instance, its files included. Cancelling it deletes the copy. */
+export const CopyInstance = install(
+	Workflow.make('CopyInstance', {
+		payload: {
+			/** As `CreateInstance`'s. */
+			instanceId: Schema.String,
+			sourceInstanceId: Schema.String,
+			/** The copy's name, usually the source's. */
+			name: Schema.String,
+		},
+		error: InstallFailed,
+		idempotencyKey: ({ instanceId }) => instanceId,
+	}),
+)
+
 /** Each install's call, its `Discard` and its `Resume`. */
 export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 	CreateInstance,
 	CreateModpackInstance,
 	CreateSharedInstance,
 	ImportInstance,
+	CopyInstance,
 ]).middleware(HostAccess)
 
 export const WorkflowName = Schema.Literals([
@@ -141,6 +157,7 @@ export const WorkflowName = Schema.Literals([
 	CreateModpackInstance._tag,
 	CreateSharedInstance._tag,
 	ImportInstance._tag,
+	CopyInstance._tag,
 ])
 export type WorkflowName = typeof WorkflowName.Type
 
