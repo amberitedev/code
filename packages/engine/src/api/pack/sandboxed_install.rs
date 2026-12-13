@@ -16,7 +16,7 @@ use crate::Engine;
 use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgressReporter,
 };
-use crate::modrinth::{SideType, VersionEnvironment};
+use crate::modrinth::environment;
 use crate::pack::install_from::{EnvType, PackFile, PackFileHash};
 use crate::state::instances::ContentSourceKind;
 use crate::state::instances::adapters::sqlite::content_rows::{
@@ -28,6 +28,8 @@ use crate::util::archive::{self, ArchiveError, NoRoom};
 use crate::util::fetch::{PackHash, fetch_pack_file};
 use crate::util::pack_hosts;
 use crate::util::sandbox::{self, Folder, PathError};
+
+rsfx::import!({ Environment, SideSupport } from "@amberite/contracts/modrinth");
 
 /// Pack files a server downloads at once.
 const SERVER_DOWNLOAD_CONCURRENCY: usize = 6;
@@ -100,17 +102,17 @@ fn ids_from_cdn(url: &str) -> Option<(String, String)> {
 /// A file none of them rules out is taken: guessing a server-side mod is client only breaks the
 /// server, while an extra client mod on a server only costs a warning in its log.
 fn server_takes(
-    env: Option<SideType>,
-    modrinth: Option<VersionEnvironment>,
+    env: Option<SideSupport>,
+    modrinth: Option<Environment>,
     jar_client_only: bool,
 ) -> bool {
     if let Some(server) = env {
-        return server != SideType::Unsupported;
+        return server != SideSupport::Unsupported;
     }
     if modrinth.is_some() {
         return crate::api::instance::get_mrpack_environment(modrinth)
             .get(&EnvType::Server)
-            != Some(&SideType::Unsupported);
+            != Some(&SideSupport::Unsupported);
     }
     !jar_client_only
 }
@@ -120,7 +122,7 @@ fn server_takes(
 struct KnownFile {
     project_id: String,
     version_id: String,
-    environment: Option<VersionEnvironment>,
+    environment: Option<Environment>,
 }
 
 /// What Modrinth knows about the files that ask, by SHA-1.
@@ -171,7 +173,7 @@ struct Candidate {
     path: String,
     wanted: Wanted,
     /// The server side of the index's `env`; `server-overrides/` are the server's.
-    env: Option<SideType>,
+    env: Option<SideSupport>,
     /// For a jar of `overrides/`: its own metadata says it is client only.
     jar_client_only: bool,
     /// For an index file, its download URLs, which may name its Modrinth project and version.
@@ -213,7 +215,7 @@ fn server_candidates<R: Read + Seek>(
             env: file.env.as_ref().map(|env| {
                 env.get(&EnvType::Server)
                     .cloned()
-                    .unwrap_or(SideType::Required)
+                    .unwrap_or(SideSupport::Required)
             }),
             jar_client_only: false,
             downloads: file.downloads.clone(),
@@ -222,7 +224,7 @@ fn server_candidates<R: Read + Seek>(
     let entries = archive::entries(archive)?;
     for (prefix, env) in [
         ("overrides/", None),
-        ("server-overrides/", Some(SideType::Required)),
+        ("server-overrides/", Some(SideSupport::Required)),
     ] {
         for (n, (entry, is_dir)) in entries.iter().enumerate() {
             let Some(path) = entry.strip_prefix(prefix).filter(|_| !is_dir)
@@ -297,7 +299,7 @@ fn server_split(
             .unzip();
         let client_only = !server_takes(
             candidate.env.clone(),
-            modrinth.and_then(|file| file.environment),
+            modrinth.and_then(|file| file.environment.clone()),
             candidate.jar_client_only,
         );
         let on = client_only
@@ -747,7 +749,7 @@ async fn known_files(state: &Engine, sha1s: &[&str]) -> crate::Result<Known> {
             let environment = versions
                 .iter()
                 .find(|version| version.id == file.version_id)
-                .and_then(|version| version.environment);
+                .and_then(environment);
             (
                 file.hash,
                 KnownFile {
@@ -1521,29 +1523,21 @@ mod server_plan_tests {
 
     #[test]
     fn a_server_takes_a_file_unless_the_first_that_knows_rules_it_out() {
-        use SideType::{Optional, Unsupported};
+        use SideSupport::{Optional, Unsupported};
         // The index decides when it says.
         assert!(!server_takes(
             Some(Unsupported),
-            Some(VersionEnvironment::ClientAndServer),
+            Some(Environment::ClientAndServer),
             false
         ));
         assert!(server_takes(
             Some(Optional),
-            Some(VersionEnvironment::ClientOnly),
+            Some(Environment::ClientOnly),
             true
         ));
         // Then Modrinth, then the jar.
-        assert!(!server_takes(
-            None,
-            Some(VersionEnvironment::ClientOnly),
-            false
-        ));
-        assert!(server_takes(
-            None,
-            Some(VersionEnvironment::ClientAndServer),
-            true
-        ));
+        assert!(!server_takes(None, Some(Environment::ClientOnly), false));
+        assert!(server_takes(None, Some(Environment::ClientAndServer), true));
         assert!(!server_takes(None, None, true));
         // A Forge jar names no sides, and nothing else knows: taken.
         assert!(server_takes(None, None, false));
@@ -1872,7 +1866,7 @@ mod server_plan_tests {
             KnownFile {
                 project_id: "Q".into(),
                 version_id: "W".into(),
-                environment: Some(VersionEnvironment::ClientOnly),
+                environment: Some(Environment::ClientOnly),
             },
         )]);
         let by_path = server_split(

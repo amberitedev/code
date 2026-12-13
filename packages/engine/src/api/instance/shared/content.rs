@@ -4,11 +4,12 @@ use super::*;
 use crate::api::pack::install_from::{
     EnvType, PackDependency, PackFileHash, PackFormat,
 };
-use crate::modrinth::{DependencyType, SideType};
 use crate::util::fetch::{DownloadMeta, DownloadReason};
 use sharing_client::diff::{CarriedFile, ShareContent};
 use sharing_client::install::{ConfigUpdate, ModpackFile, config_update};
 use std::collections::BTreeMap;
+
+rsfx::import!({ DependencyType, SideSupport } from "@amberite/contracts/modrinth");
 
 /// What reaching `latest` does to a member's config files (see
 /// `sharing_client::install::config_update`), from the manifest of the version their instance
@@ -106,7 +107,7 @@ pub(crate) async fn shared_modpack_files(
         state,
         &[&file.url],
         file.hashes.get("sha512").map(String::as_str),
-        Some(u64::from(file.size)),
+        u64::try_from(file.size).ok(),
         Some(&download_meta),
         None,
     )
@@ -176,15 +177,17 @@ pub(crate) async fn shared_modpack_files(
         .iter()
         .filter(|dependency| {
             matches!(dependency.dependency_type, DependencyType::Embedded)
-                && dependency.version_id.is_none()
+                && dependency.version_id.clone().flatten().is_none()
         })
-        .filter_map(|dependency| dependency.file_name.as_deref())
+        .filter_map(|dependency| {
+            dependency.file_name.as_ref().and_then(Option::as_deref)
+        })
         .filter(|filename| !filename.contains('/'))
         .collect::<HashSet<_>>();
     let mut files = BTreeMap::new();
     for file in pack.files {
         if file.env.as_ref().is_some_and(|env| {
-            env.get(&EnvType::Client) == Some(&SideType::Unsupported)
+            env.get(&EnvType::Client) == Some(&SideSupport::Unsupported)
         }) {
             continue;
         }

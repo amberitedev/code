@@ -3,12 +3,13 @@ use super::archive::{self, ArchiveIndex};
 use crate::state::Desktop;
 use anyhow::bail;
 use engine::ErrorKind;
-use engine::modrinth::Project;
 use engine::state::{CachedEntry, InstanceMetadata};
 use engine::util::{fetch, io};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+
+rsfx::import!({ Project } from "@amberite/contracts/modrinth");
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct ArchiveSource {

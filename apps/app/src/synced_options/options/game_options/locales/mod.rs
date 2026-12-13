@@ -501,7 +501,7 @@ pub async fn get_game_setting_locale_labels(
                         |project| GameSettingSourceProject {
                             id: project.id.clone(),
                             title: project.title.clone(),
-                            icon_url: project.icon_url.clone(),
+                            icon_url: project.icon_url.clone().flatten(),
                         },
                     ),
                 });

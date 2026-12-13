@@ -4,7 +4,7 @@ use crate::install::{
     InstallPhaseId, InstallProgress, InstallProgressReporter,
     InstallProgressSecondary,
 };
-use crate::modrinth::{Dependency, DependencyType, Version};
+use crate::modrinth::published;
 use crate::state::instances::{
     ContentEntry, ContentSet, ContentSourceKind, InstanceFile,
     adapters::sqlite::{content_rows, instance_rows},
@@ -27,6 +27,8 @@ use super::apply_content_install::{
     download_project_version_with_progress, rename_project_companion_file,
 };
 use super::check_content_updates::{ContentUpdate, check_content_updates};
+
+rsfx::import!({ Dependency, DependencyType, Version } from "@amberite/contracts/modrinth");
 
 #[derive(Clone, Debug)]
 pub(crate) struct BulkUpdatePlan {
@@ -503,8 +505,8 @@ pub(crate) async fn plan_bulk_update(
         if let Some((current, duplicate_paths)) =
             updates_by_project.get_mut(&update.project_id)
         {
-            if versions_by_id[&update.update_version_id].date_published
-                > versions_by_id[&current.update_version_id].date_published
+            if published(&versions_by_id[&update.update_version_id])
+                > published(&versions_by_id[&current.update_version_id])
             {
                 current
                     .update_version_id
@@ -761,6 +763,7 @@ async fn dependency_closure(
             let project_id = dependency
                 .project_id
                 .clone()
+                .flatten()
                 .unwrap_or_else(|| dependency_version.project_id.clone());
             let file_size = selected_file_size(&dependency_version)?;
 
@@ -784,7 +787,8 @@ fn is_required_dependency(
     content_set: &ContentSet,
 ) -> bool {
     matches!(dependency.dependency_type, DependencyType::Required)
-        && !(dependency.project_id.as_deref() == Some("P7dR8mSH")
+        && !(dependency.project_id.as_ref().and_then(Option::as_deref)
+            == Some("P7dR8mSH")
             && content_set.loader.as_str() == "quilt")
 }
 
@@ -795,11 +799,15 @@ async fn resolve_dependency_version(
     version_cache: &mut HashMap<String, Option<Version>>,
     project_versions_cache: &mut HashMap<String, Option<Vec<Version>>>,
 ) -> crate::Result<Option<Version>> {
-    if let Some(version_id) = &dependency.version_id {
+    if let Some(version_id) =
+        dependency.version_id.as_ref().and_then(Option::as_deref)
+    {
         return cached_version(version_id, version_cache, state).await;
     }
 
-    let Some(project_id) = &dependency.project_id else {
+    let Some(project_id) =
+        dependency.project_id.as_ref().and_then(Option::as_deref)
+    else {
         return Ok(None);
     };
     let Some(mut versions) =
@@ -809,7 +817,7 @@ async fn resolve_dependency_version(
         return Ok(None);
     };
 
-    versions.sort_by_key(|version| Reverse(version.date_published));
+    versions.sort_by_cached_key(|version| Reverse(published(version)));
 
     Ok(find_preferred_dependency_version(&versions, content_set))
 }
@@ -879,7 +887,7 @@ fn selected_file_size(version: &Version) -> crate::Result<u64> {
         .iter()
         .find(|file| file.primary)
         .or_else(|| version.files.first())
-        .map(|file| u64::from(file.size))
+        .and_then(|file| u64::try_from(file.size).ok())
         .ok_or(
             ErrorKind::InputError("update version has no files".to_string())
                 .into(),

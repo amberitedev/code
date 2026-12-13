@@ -7,7 +7,6 @@ use crate::install::{
     InstallPhaseId, InstallProgress, InstallProgressReporter,
     InstallProgressSecondary,
 };
-use crate::modrinth::SideType;
 use crate::pack::install_from::{
     EnvType, PackFile, PackFileHash, set_instance_information,
 };
@@ -40,6 +39,8 @@ use std::io::{BufReader, Cursor, ErrorKind, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use tokio::sync::Mutex;
+
+rsfx::import!({ SideSupport } from "@amberite/contracts/modrinth");
 
 type ExtractProgressFn<'a> = dyn FnMut(u64) -> Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>>
     + Send
@@ -303,7 +304,7 @@ pub(crate) async fn get_external_files_from_mrpack(
     let mut destinations = HashMap::<String, String>::new();
     for file in &pack.files {
         if file.env.as_ref().is_some_and(|env| {
-            env.get(&EnvType::Client) == Some(&SideType::Unsupported)
+            env.get(&EnvType::Client) == Some(&SideSupport::Unsupported)
         }) {
             continue;
         }
@@ -823,7 +824,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                 if let Some(env) = project.env.as_ref()
                     && env
                         .get(&EnvType::Client)
-                        .is_some_and(|x| x == &SideType::Unsupported)
+                        .is_some_and(|x| x == &SideSupport::Unsupported)
                 {
                     content_context
                         .mark_downloaded(

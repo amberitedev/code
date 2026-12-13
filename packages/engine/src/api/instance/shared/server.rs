@@ -7,7 +7,9 @@ use super::publish::{
     attach_new_shared_instance, owned_shared_instance, shared_attachment,
 };
 use super::*;
-use crate::modrinth::VersionEnvironment;
+use crate::modrinth::environment;
+
+rsfx::import!({ Environment } from "@amberite/contracts/modrinth");
 
 /// The instance's share, created with its first version when it has none, so the instance can
 /// run servers. A share nobody else is in is still a share; it just has no members.
@@ -111,8 +113,8 @@ pub(super) async fn server_only_versions(
         .into_iter()
         .filter(|version| {
             matches!(
-                version.environment,
-                Some(VersionEnvironment::DedicatedServerOnly)
+                environment(version),
+                Some(Environment::DedicatedServerOnly)
             )
         })
         .map(|version| version.id)

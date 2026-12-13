@@ -9,20 +9,19 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use reqwest::Method;
-use rsfx::Exit;
 use rsfx::persistence::{
     BackingPersistence, Persistable, PersistableExit, Persistence, PrimaryKey,
 };
 use rsfx::request_resolver::persisted;
+use rsfx::{Exit, Never};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 
 use crate::state::{ReleaseChannel, Sessions};
 use crate::util::fetch::{FetchSemaphore, fetch_json};
 
-// The page caches projects in the contract's own form; the rest only Rust stores.
 rsfx::import!({
-    Project as StoredProject, ProjectNotFound,
+    Environment, Organization, Project, ProjectNotFound, TeamMember, Version, VersionNotFound, VersionType,
+    VersionV3,
 } from "@amberite/contracts/modrinth");
 
 const STORE: &str = "modrinth";
@@ -39,6 +38,8 @@ pub struct Modrinth {
     fresh: bool,
 }
 
+// The requests below are written by hand, one per endpoint of `ModrinthApi` the engine calls,
+// until rsfx can import an `HttpApi` (ilaigibb/effect-rs#58).
 impl Modrinth {
     pub(crate) fn new(
         persistence: BackingPersistence,
@@ -74,73 +75,100 @@ impl Modrinth {
         Ok(self.projects(&[id]).await?.into_iter().next())
     }
 
-    /// The projects Modrinth has among `ids` (ids or slugs).
+    /// The projects Modrinth has among `ids` (ids or slugs): `getProjects`.
     pub async fn projects(&self, ids: &[&str]) -> crate::Result<Vec<Project>> {
         self.found(
             ids.iter().map(|&id| GetProject { id: id.to_owned() }),
-            |batch| {
-                self.by_ids(
-                    env!("MODRINTH_API_URL"),
-                    "projects",
-                    batch,
-                    |key, project: &StoredProject| {
-                        project.id == key.id
-                            || project.slug.clone().flatten().is_some_and(
-                                |slug| {
-                                    slug.to_lowercase() == key.id.to_lowercase()
-                                },
-                            )
-                    },
-                )
+            |batch| async move {
+                let found = self
+                    .by_ids(
+                        "v2",
+                        "projects",
+                        &batch,
+                        |key, project: &Project| {
+                            project.id == key.id
+                                || project.slug.clone().flatten().is_some_and(
+                                    |slug| slug.eq_ignore_ascii_case(&key.id),
+                                )
+                        },
+                    )
+                    .await?;
+                Ok(found
+                    .into_iter()
+                    .map(|project| {
+                        project.map_or(
+                            Exit::fail(ProjectNotFound {}),
+                            Exit::succeed,
+                        )
+                    })
+                    .collect())
             },
         )
-        .await?
-        .into_iter()
-        .map(|project| {
-            Ok(serde_json::from_value(serde_json::to_value(project)?)?)
-        })
-        .collect()
+        .await
     }
 
     pub async fn version(&self, id: &str) -> crate::Result<Option<Version>> {
         Ok(self.versions(&[id]).await?.into_iter().next())
     }
 
+    /// `getVersions`.
     pub async fn versions(&self, ids: &[&str]) -> crate::Result<Vec<Version>> {
         self.found(
             ids.iter().map(|&id| GetVersion { id: id.to_owned() }),
-            |batch| {
-                self.by_ids(
-                    env!("MODRINTH_API_URL"),
-                    "versions",
-                    batch,
-                    |key, version: &Version| version.id == key.id,
-                )
+            |batch| async move {
+                let found = self
+                    .by_ids(
+                        "v2",
+                        "versions",
+                        &batch,
+                        |key, version: &Version| version.id == key.id,
+                    )
+                    .await?;
+                Ok(found
+                    .into_iter()
+                    .map(|version| {
+                        version.map_or(
+                            Exit::fail(VersionNotFound {}),
+                            Exit::succeed,
+                        )
+                    })
+                    .collect())
             },
         )
         .await
     }
 
-    /// Versions from Modrinth's v3 API, which says which sides each one runs on.
+    /// Versions as v3 has them, with the sides each one runs on: `versionsV3.getVersions`.
     pub async fn versions_v3(
         &self,
         ids: &[&str],
     ) -> crate::Result<Vec<VersionV3>> {
         self.found(
             ids.iter().map(|&id| GetVersionV3 { id: id.to_owned() }),
-            |batch| {
-                self.by_ids(
-                    env!("MODRINTH_API_URL_V3"),
-                    "versions",
-                    batch,
-                    |key, version: &VersionV3| version.id == key.id,
-                )
+            |batch| async move {
+                let found = self
+                    .by_ids(
+                        "v3",
+                        "versions",
+                        &batch,
+                        |key, version: &VersionV3| version.id == key.id,
+                    )
+                    .await?;
+                Ok(found
+                    .into_iter()
+                    .map(|version| {
+                        version.map_or(
+                            Exit::fail(VersionNotFound {}),
+                            Exit::succeed,
+                        )
+                    })
+                    .collect())
             },
         )
         .await
     }
 
-    /// A project's versions, without changelogs.
+    /// A project's versions, without changelogs: `getProjectVersions`.
     pub async fn project_versions(
         &self,
         id: &str,
@@ -153,7 +181,7 @@ impl Modrinth {
                     for key in batch {
                         let url = format!(
                             "{}project/{}/version?include_changelog=false",
-                            env!("MODRINTH_API_URL"),
+                            api("v2"),
                             key.id
                         );
                         exits.push(Exit::succeed(
@@ -173,32 +201,40 @@ impl Modrinth {
         Ok(found.into_iter().flatten().collect())
     }
 
-    pub async fn team(
-        &self,
-        id: &str,
-    ) -> crate::Result<Option<Vec<TeamMember>>> {
-        Ok(self.teams(&[id]).await?.into_iter().next())
+    /// A team's members; empty for a team Modrinth does not know.
+    pub async fn team(&self, id: &str) -> crate::Result<Vec<TeamMember>> {
+        Ok(self.teams(&[id]).await?.into_iter().flatten().collect())
     }
 
+    /// The members of each team Modrinth knows among `ids`: `getTeams`.
     pub async fn teams(
         &self,
         ids: &[&str],
     ) -> crate::Result<Vec<Vec<TeamMember>>> {
-        self.found(
-            ids.iter().map(|&id| GetTeam { id: id.to_owned() }),
-            |batch| {
-                self.by_ids(
-                    env!("MODRINTH_API_URL_V3"),
-                    "teams",
-                    batch,
-                    |key, team: &Vec<TeamMember>| {
-                        team.first()
-                            .is_some_and(|member| member.team_id == key.id)
-                    },
-                )
-            },
-        )
-        .await
+        let teams = self
+            .found(
+                ids.iter().map(|&id| GetTeam { id: id.to_owned() }),
+                |batch| async move {
+                    let found = self
+                        .by_ids(
+                            "v2",
+                            "teams",
+                            &batch,
+                            |key, team: &Vec<TeamMember>| {
+                                team.first().is_some_and(|member| {
+                                    member.team_id == key.id
+                                })
+                            },
+                        )
+                        .await?;
+                    Ok(found
+                        .into_iter()
+                        .map(|team| Exit::succeed(team.unwrap_or_default()))
+                        .collect())
+                },
+            )
+            .await?;
+        Ok(teams.into_iter().filter(|team| !team.is_empty()).collect())
     }
 
     pub async fn organization(
@@ -208,27 +244,33 @@ impl Modrinth {
         Ok(self.organizations(&[id]).await?.into_iter().next())
     }
 
-    /// Organizations by id or slug.
+    /// Organizations by id or slug: `organizations.getOrganizations`.
     pub async fn organizations(
         &self,
         ids: &[&str],
     ) -> crate::Result<Vec<Organization>> {
-        self.found(
-            ids.iter().map(|&id| GetOrganization { id: id.to_owned() }),
-            |batch| {
-                self.by_ids(
-                    env!("MODRINTH_API_URL_V3"),
-                    "organizations",
-                    batch,
-                    |key, organization: &Organization| {
-                        organization.id == key.id
-                            || organization.slug.to_lowercase()
-                                == key.id.to_lowercase()
-                    },
-                )
-            },
-        )
-        .await
+        let found = self
+            .found(
+                ids.iter().map(|&id| GetOrganization { id: id.to_owned() }),
+                |batch| async move {
+                    let found = self
+                        .by_ids(
+                            "v3",
+                            "organizations",
+                            &batch,
+                            |key, organization: &Organization| {
+                                organization.id == key.id
+                                    || organization
+                                        .slug
+                                        .eq_ignore_ascii_case(&key.id)
+                            },
+                        )
+                        .await?;
+                    Ok(found.into_iter().map(Exit::succeed).collect())
+                },
+            )
+            .await?;
+        Ok(found.into_iter().flatten().collect())
     }
 
     /// The newer versions of each file in `files`, by the file's hash. A file Modrinth knows no
@@ -285,7 +327,6 @@ impl Modrinth {
             .filter_map(|exit| exit.into_result().ok())
             .collect())
     }
-
     /// Runs `keys` through the store. A failed fetch is stored for none of them and fails the
     /// whole call with its own error.
     async fn run<K, Fut>(
@@ -339,46 +380,41 @@ impl Modrinth {
         }
     }
 
-    /// One `?ids=` call per [`IDS_PER_CALL`] keys, each key answered by the result `matches`
-    /// picks, or as not found.
-    async fn by_ids<K, T>(
+    /// One `?ids=` call per [`IDS_PER_CALL`] keys: what `matches` each key, if anything.
+    async fn by_ids<K: Lookup, T: DeserializeOwned + Clone>(
         &self,
-        api: &str,
+        version: &str,
         path: &'static str,
-        keys: Vec<K>,
+        keys: &[K],
         matches: impl Fn(&K, &T) -> bool,
-    ) -> crate::Result<Vec<Exit<T, K::Error>>>
-    where
-        K: Persistable<Success = T> + Lookup + 'static,
-        T: DeserializeOwned + Clone,
-    {
+    ) -> crate::Result<Vec<Option<T>>> {
         let mut found = Vec::new();
         for chunk in keys.chunks(IDS_PER_CALL) {
             let ids = serde_json::to_string(
                 &chunk.iter().map(Lookup::id).collect::<Vec<_>>(),
             )?;
             let url = format!(
-                "{api}{path}?ids={}",
+                "{}{path}?ids={}",
+                api(version),
                 url::form_urlencoded::byte_serialize(ids.as_bytes())
                     .collect::<String>()
             );
+            let route = match version {
+                "v3" => "/v3/:path",
+                _ => "/v2/:path",
+            };
             found.extend(
-                self.fetch::<Vec<T>>(Method::GET, &url, None, path).await?,
+                self.fetch::<Vec<T>>(Method::GET, &url, None, route).await?,
             );
         }
         Ok(keys
             .iter()
-            .map(|key| {
-                found.iter().find(|value| matches(key, value)).map_or_else(
-                    || Exit::fail(K::not_found()),
-                    |value| Exit::succeed(value.clone()),
-                )
-            })
+            .map(|key| found.iter().find(|value| matches(key, value)).cloned())
             .collect())
     }
 
-    /// Modrinth's `update_many` for files that share loaders, channel and game version, falling
-    /// back to less stable version types for the files still without an answer.
+    /// `getLatestVersionsFromHashes` for files that share loaders, channel and game version,
+    /// falling back to less stable version types for the files still without an answer.
     async fn fetch_updates(
         &self,
         files: Vec<FileUpdates>,
@@ -401,10 +437,7 @@ impl Modrinth {
                 let mut answers = self
                     .fetch::<HashMap<String, Vec<Version>>>(
                         Method::POST,
-                        concat!(
-                            env!("MODRINTH_API_URL"),
-                            "version_files/update_many"
-                        ),
+                        &format!("{}version_files/update_many", api("v2")),
                         Some(serde_json::json!({
                             "algorithm": "sha1",
                             "hashes": &remaining,
@@ -426,7 +459,7 @@ impl Modrinth {
                     // Modrinth may answer with the installed file itself, under another version.
                     let newer = versions
                         .into_iter()
-                        .filter(|version| version.primary_sha1() != Some(*hash))
+                        .filter(|version| primary_sha1(version) != Some(*hash))
                         .collect();
                     found.insert(
                         FileUpdates {
@@ -467,6 +500,54 @@ impl Modrinth {
     }
 }
 
+/// The base URL of Modrinth's `version` API, `v2` or `v3`.
+fn api(version: &str) -> &'static str {
+    match version {
+        "v3" => env!("MODRINTH_API_URL_V3"),
+        _ => env!("MODRINTH_API_URL"),
+    }
+}
+
+/// The sha1 of a version's primary file, or of its first when none is marked.
+pub fn primary_sha1(version: &Version) -> Option<&str> {
+    version
+        .files
+        .iter()
+        .find(|file| file.primary)
+        .or_else(|| version.files.first())
+        .and_then(|file| file.hashes.get("sha1"))
+        .map(String::as_str)
+}
+
+/// The channel a version was published on.
+pub fn release_channel(version_type: &VersionType) -> ReleaseChannel {
+    match version_type {
+        VersionType::Release => ReleaseChannel::Release,
+        VersionType::Beta => ReleaseChannel::Beta,
+        VersionType::Alpha => ReleaseChannel::Alpha,
+    }
+}
+
+/// When a version was published; the earliest time for a date Modrinth sent malformed.
+pub fn published(version: &Version) -> DateTime<Utc> {
+    version.date_published.parse().unwrap_or_default()
+}
+
+/// Where a version runs, as v3 says.
+pub fn environment(version: &VersionV3) -> Option<Environment> {
+    version
+        .minecraft_mod
+        .clone()
+        .flatten()?
+        .environment
+        .flatten()
+}
+
+/// The owner's team member: v2 names the owner by role.
+pub fn team_owner(team: &[TeamMember]) -> Option<&TeamMember> {
+    team.iter().find(|member| member.role == "Owner")
+}
+
 /// Network failures are never kept: the next call asks Modrinth again.
 fn time_to_live<K>(exit: &PersistableExit<K>, _: &K) -> Option<Duration>
 where
@@ -479,21 +560,13 @@ where
 }
 
 /// A request looked up with Modrinth's `?ids=` calls.
-trait Lookup: Persistable {
+trait Lookup {
     fn id(&self) -> &str;
-    fn not_found() -> Self::Error;
-}
-
-/// Not found, for requests only Rust stores.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "_tag")]
-pub enum NotFound {
-    NotFound,
 }
 
 /// A request for one value, keyed `<Tag>:<key(id)>`.
 macro_rules! lookup {
-    ($name:ident, $success:ty, $error:ty, $not_found:expr, $key:expr) => {
+    ($name:ident, $success:ty, $error:ty, $key:expr) => {
         #[derive(Clone, Debug)]
         struct $name {
             id: String,
@@ -515,67 +588,28 @@ macro_rules! lookup {
             fn id(&self) -> &str {
                 &self.id
             }
-
-            fn not_found() -> $error {
-                $not_found
-            }
         }
     };
 }
 
 // The page's `GetProject` in `@amberite/client-runtime/modrinth`: the same key and stored form.
 // Modrinth matches slugs without regard to case.
-lookup!(
-    GetProject,
-    StoredProject,
-    ProjectNotFound,
-    ProjectNotFound {},
-    str::to_lowercase
-);
-lookup!(
-    GetVersion,
-    Version,
-    NotFound,
-    NotFound::NotFound,
-    str::to_owned
-);
-lookup!(
-    GetVersionV3,
-    VersionV3,
-    NotFound,
-    NotFound::NotFound,
-    str::to_owned
-);
-lookup!(
-    GetTeam,
-    Vec<TeamMember>,
-    NotFound,
-    NotFound::NotFound,
-    str::to_owned
-);
+lookup!(GetProject, Project, ProjectNotFound, str::to_lowercase);
+lookup!(GetVersion, Version, VersionNotFound, str::to_owned);
+lookup!(GetVersionV3, VersionV3, VersionNotFound, str::to_owned);
+lookup!(GetTeam, Vec<TeamMember>, Never, str::to_owned);
 lookup!(
     GetOrganization,
-    Organization,
-    NotFound,
-    NotFound::NotFound,
+    Option<Organization>,
+    Never,
     str::to_lowercase
 );
-
-#[derive(Clone, Debug)]
-struct GetProjectVersions {
-    id: String,
-}
-
-impl PrimaryKey for GetProjectVersions {
-    fn primary_key(&self) -> String {
-        format!("GetProjectVersions:{}", self.id.to_lowercase())
-    }
-}
-
-impl Persistable for GetProjectVersions {
-    type Success = Vec<Version>;
-    type Error = NotFound;
-}
+lookup!(
+    GetProjectVersions,
+    Vec<Version>,
+    ProjectNotFound,
+    str::to_lowercase
+);
 
 /// Updates of the file with sha1 `hash`, for these loaders and game version, on `channel`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -601,246 +635,14 @@ impl PrimaryKey for FileUpdates {
 
 impl Persistable for FileUpdates {
     type Success = Vec<Version>;
-    type Error = NotFound;
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthProject"))]
-pub struct Project {
-    pub id: String,
-    pub slug: Option<String>,
-    pub project_type: String,
-    pub team: String,
-    pub organization: Option<String>,
-    pub title: String,
-    pub description: String,
-    pub body: String,
-
-    pub published: DateTime<Utc>,
-    pub updated: DateTime<Utc>,
-    pub approved: Option<DateTime<Utc>>,
-
-    pub status: String,
-
-    pub license: License,
-
-    pub client_side: SideType,
-    pub server_side: SideType,
-
-    pub downloads: u32,
-    pub followers: u32,
-
-    pub categories: Vec<String>,
-    pub additional_categories: Vec<String>,
-    pub game_versions: Vec<String>,
-    pub loaders: Vec<String>,
-
-    pub versions: Vec<String>,
-
-    pub icon_url: Option<String>,
-    #[serde(default)]
-    pub raw_icon_url: Option<String>,
-
-    pub issues_url: Option<String>,
-    pub source_url: Option<String>,
-    pub wiki_url: Option<String>,
-    pub discord_url: Option<String>,
-    pub donation_urls: Option<Vec<DonationLink>>,
-    pub gallery: Vec<GalleryItem>,
-    pub color: Option<u32>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthLicense"))]
-pub struct License {
-    pub id: String,
-    pub name: String,
-    pub url: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthGalleryItem"))]
-pub struct GalleryItem {
-    pub url: String,
-    pub raw_url: String,
-    pub featured: bool,
-    pub title: Option<String>,
-    pub description: Option<String>,
-    pub created: DateTime<Utc>,
-    pub ordering: i64,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthDonationLink"))]
-pub struct DonationLink {
-    pub id: String,
-    pub platform: String,
-    pub url: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Eq, PartialEq)]
-#[serde(rename_all = "kebab-case")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthSideType"))]
-pub enum SideType {
-    Required,
-    Optional,
-    Unsupported,
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthVersion"))]
-pub struct Version {
-    pub id: String,
-    pub project_id: String,
-    pub author_id: String,
-
-    pub featured: bool,
-
-    pub name: String,
-    pub version_number: String,
-    #[serde(default)]
-    pub changelog: Option<String>,
-    pub changelog_url: Option<String>,
-
-    pub date_published: DateTime<Utc>,
-    pub downloads: u32,
-    pub version_type: String,
-
-    pub files: Vec<VersionFile>,
-    pub dependencies: Vec<Dependency>,
-    pub game_versions: Vec<String>,
-    pub loaders: Vec<String>,
-}
-
-impl Version {
-    /// The sha1 of the primary file, or of the first when none is marked.
-    fn primary_sha1(&self) -> Option<&str> {
-        self.files
-            .iter()
-            .find(|file| file.primary)
-            .or_else(|| self.files.first())
-            .and_then(|file| file.hashes.get("sha1"))
-            .map(String::as_str)
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct VersionV3 {
-    pub id: String,
-    pub files: Vec<VersionFile>,
-    #[serde(default)]
-    pub environment: Option<VersionEnvironment>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum VersionEnvironment {
-    ClientAndServer,
-    ClientOnly,
-    ClientOnlyServerOptional,
-    SingleplayerOnly,
-    ServerOnly,
-    ServerOnlyClientOptional,
-    DedicatedServerOnly,
-    ClientOrServer,
-    ClientOrServerPrefersBoth,
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthVersionFile"))]
-pub struct VersionFile {
-    pub hashes: HashMap<String, String>,
-    pub url: String,
-    pub filename: String,
-    pub primary: bool,
-    pub size: u32,
-    pub file_type: Option<FileType>,
-}
-
-#[derive(Serialize, Deserialize, Copy, Clone, Debug)]
-#[serde(rename_all = "kebab-case")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthFileType"))]
-pub enum FileType {
-    RequiredResourcePack,
-    OptionalResourcePack,
-    SourcesJar,
-    DevJar,
-    JavadocJar,
-    Signature,
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthDependency"))]
-pub struct Dependency {
-    pub version_id: Option<String>,
-    pub project_id: Option<String>,
-    pub file_name: Option<String>,
-    pub dependency_type: DependencyType,
-}
-
-#[derive(Serialize, Deserialize, Copy, Clone, Debug)]
-#[serde(rename_all = "lowercase")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "ModrinthDependencyType"))]
-pub enum DependencyType {
-    Required,
-    Optional,
-    Incompatible,
-    Embedded,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct TeamMember {
-    pub team_id: String,
-    pub user: User,
-    pub is_owner: bool,
-    pub role: String,
-    pub ordering: i64,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct User {
-    pub id: String,
-    pub username: String,
-    pub avatar_url: Option<String>,
-    pub bio: Option<String>,
-    pub created: DateTime<Utc>,
-    pub role: String,
-    #[serde(default)]
-    pub badges: u32,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Organization {
-    pub id: String,
-    pub slug: String,
-    pub name: String,
-    pub team_id: String,
-    pub description: String,
-    pub icon_url: Option<String>,
-    pub color: Option<u32>,
-    pub members: Vec<TeamMember>,
+    type Error = Never;
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
+    use serde::Deserialize;
     use serde_json::Value;
     use tokio::sync::Semaphore;
 

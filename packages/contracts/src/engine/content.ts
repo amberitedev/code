@@ -11,12 +11,7 @@ import {
 	ResolveContentPlan,
 } from '@modrinth/content-management'
 import { InstallJobSnapshot } from './installs'
-import {
-	ModrinthDependency,
-	ModrinthLicense,
-	ModrinthProject,
-	ModrinthVersion,
-} from './modrinth'
+import * as Modrinth from '../modrinth'
 import {
 	EngineError,
 	hostPath,
@@ -49,19 +44,6 @@ export const ContentFile = Schema.Struct({
 	source_kind: Schema.NullOr(ContentSourceKind),
 })
 export type ContentFile = typeof ContentFile.Type
-
-export const VersionEnvironment = Schema.Literals([
-	'client_and_server',
-	'client_only',
-	'client_only_server_optional',
-	'singleplayer_only',
-	'server_only',
-	'server_only_client_optional',
-	'dedicated_server_only',
-	'client_or_server',
-	'client_or_server_prefers_both',
-	'unknown',
-])
 
 export const ContentItemOwner = Schema.Struct({
 	id: Schema.String,
@@ -98,7 +80,7 @@ export const ContentItem = Schema.Struct({
 			slug: Schema.NullOr(Schema.String),
 			title: Schema.String,
 			icon_url: Schema.NullOr(Schema.String),
-			license: ModrinthLicense,
+			license: Modrinth.License,
 			categories: Schema.Array(Schema.String),
 			additional_categories: Schema.Array(Schema.String),
 		}),
@@ -111,7 +93,7 @@ export const ContentItem = Schema.Struct({
 			date_published: Schema.NullOr(Schema.String),
 		}),
 	),
-	environment: Schema.NullOr(VersionEnvironment),
+	environment: Schema.NullOr(Modrinth.Environment),
 	owner: Schema.NullOr(ContentItemOwner),
 	has_update: Schema.Boolean,
 	update_version_id: Schema.NullOr(Schema.String),
@@ -137,12 +119,12 @@ export const ContentItem = Schema.Struct({
 export type ContentItem = typeof ContentItem.Type
 
 export const LinkedModpackInfo = Schema.Struct({
-	project: ModrinthProject,
-	version: Schema.NullOr(ModrinthVersion),
+	project: Modrinth.Project,
+	version: Schema.NullOr(Modrinth.Version),
 	owner: Schema.NullOr(ContentItemOwner),
 	has_update: Schema.Boolean,
 	update_version_id: Schema.NullOr(Schema.String),
-	update_version: Schema.NullOr(ModrinthVersion),
+	update_version: Schema.NullOr(Modrinth.Version),
 })
 export type LinkedModpackInfo = typeof LinkedModpackInfo.Type
 
@@ -224,7 +206,7 @@ export const ContentRpcs = RpcGroup.make(
 	/** Indexes content files added or removed on disk. */
 	Rpc.make('SyncContentFiles', { payload: Instance, error: EngineError }),
 	Rpc.make('ListDependencyContentItems', {
-		payload: { dependencies: Schema.Array(ModrinthDependency) },
+		payload: { dependencies: Schema.Array(Modrinth.Dependency) },
 		success: Schema.Array(ContentItem),
 		error: EngineError,
 	}),

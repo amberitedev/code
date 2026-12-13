@@ -1,10 +1,5 @@
-use crate::modrinth::User;
 use crate::state::Sessions;
-use chrono::{DateTime, Utc};
 use reqwest::Url;
-use sharing_client::backend::Backend;
-
-rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
 
 /// The account service the host routes Modrinth account calls to.
 #[derive(Debug)]
@@ -76,47 +71,6 @@ pub(crate) fn may_send_credentials(sessions: &Sessions, url: &str) -> bool {
     url.starts_with(env!("MODRINTH_API_URL"))
         || url.starts_with(env!("MODRINTH_API_URL_V3"))
         || crate::util::fetch::is_modrinth_cdn_url(url)
-}
-
-/// Local accounts bypass the public author cache, where the same ID could refer
-/// to a completely different person embedded in a Modrinth project team.
-pub async fn users(
-    ids: &[&str],
-    sessions: &Sessions,
-) -> crate::Result<Vec<User>> {
-    let Some(api) = api(sessions) else {
-        return Ok(Vec::new());
-    };
-    // Signed in, staff see each account's lock.
-    let session = sessions.modrinth_token(api.as_str());
-    let backend = Backend::new(
-        api.as_str(),
-        session.as_deref(),
-        &crate::launcher_user_agent(),
-    )
-    .map_err(anyhow::Error::new)?;
-    let users = backend
-        .call(backend_rpcs::GetUsers {
-            ids: ids.iter().map(|id| (*id).to_owned()).collect(),
-        })
-        .await
-        .map_err(anyhow::Error::new)?;
-    Ok(users
-        .into_iter()
-        .map(|user| User {
-            created: DateTime::parse_from_rfc3339(&user.created)
-                .map_or_else(|_| Utc::now(), |date| date.with_timezone(&Utc)),
-            role: serde_json::to_value(&user.role)
-                .ok()
-                .and_then(|role| role.as_str().map(str::to_owned))
-                .unwrap_or_default(),
-            id: user.id,
-            username: user.username,
-            avatar_url: user.avatar_url,
-            bio: user.bio,
-            badges: 0,
-        })
-        .collect())
 }
 
 pub fn origin(sessions: &Sessions) -> &str {

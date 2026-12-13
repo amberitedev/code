@@ -1,5 +1,5 @@
 use crate::ErrorKind;
-use crate::modrinth::{Dependency, DependencyType, Version};
+use crate::modrinth::{published, release_channel};
 use crate::state::instances::{
     ContentRequirement, ContentSourceKind, Instance, InstanceFile,
     adapters::sqlite::{content_rows, instance_rows},
@@ -24,6 +24,8 @@ use std::path::{Path, PathBuf};
 use super::content_mutation::{
     ContentOrigin, InstallContent, install_stored_file,
 };
+
+rsfx::import!({ Dependency, DependencyType, Version } from "@amberite/contracts/modrinth");
 
 pub(crate) struct ContentScope {
     pub instance: Instance,
@@ -102,12 +104,12 @@ fn version_to_resolver(
     version: Version,
 ) -> modrinth_content_management::Version {
     modrinth_content_management::Version {
+        date_published: published(&version),
         id: version.id,
         project_id: version.project_id,
-        date_published: version.date_published,
-        version_type: release_channel_to_resolver(
-            ReleaseChannel::from_version_type(&version.version_type),
-        ),
+        version_type: release_channel_to_resolver(release_channel(
+            &version.version_type,
+        )),
         dependencies: version
             .dependencies
             .into_iter()
@@ -136,9 +138,9 @@ fn dependency_to_resolver(
     dependency: Dependency,
 ) -> modrinth_content_management::Dependency {
     modrinth_content_management::Dependency {
-        version_id: dependency.version_id,
-        project_id: dependency.project_id,
-        file_name: dependency.file_name,
+        version_id: dependency.version_id.flatten(),
+        project_id: dependency.project_id.flatten(),
+        file_name: dependency.file_name.flatten(),
         dependency_type: match dependency.dependency_type {
             DependencyType::Required => {
                 modrinth_content_management::DependencyType::Required
@@ -446,7 +448,7 @@ pub(crate) async fn download_project_version_with_progress(
         state,
         &[&file.url],
         file.hashes.get("sha512").map(String::as_str),
-        Some(u64::from(file.size)),
+        u64::try_from(file.size).ok(),
         Some(&download_meta),
         progress,
     )

@@ -7,7 +7,6 @@ use crate::state::Desktop;
 use crate::synced_options::state::SyncedInstance;
 use anyhow::bail;
 use engine::ErrorKind;
-use engine::modrinth::Version;
 use engine::state::content_store::{StoredFileHandle, file_path_on_disk};
 use engine::state::instances::commands;
 use engine::state::{
@@ -23,6 +22,8 @@ use super::super::options::{
     GlobalSyncedOptions, get_global_options, instance_dir, instance_is_running,
     instance_option_enabled, sync_files_are_protected,
 };
+
+rsfx::import!({ Version } from "@amberite/contracts/modrinth");
 
 pub(super) fn participating(
     metadata: &SyncedInstance,
@@ -264,7 +265,7 @@ async fn prepare_pack(
                 version_compatible(pack, version, metadata)
                     && !version.files.is_empty()
             })
-            .max_by_key(|version| version.date_published)
+            .max_by_key(engine::modrinth::published)
     } else {
         None
     };
@@ -299,7 +300,7 @@ async fn prepare_pack(
             state,
             &[file.url.as_str()],
             file.hashes.get("sha512").map(String::as_str),
-            Some(u64::from(file.size)),
+            u64::try_from(file.size).ok(),
             None,
             None,
         )
@@ -619,7 +620,7 @@ async fn apply_pack(
         id: version.id.clone(),
         version_number: version.version_number.clone(),
         file_name: installed.file_name.clone(),
-        date_published: Some(version.date_published.to_rfc3339()),
+        date_published: Some(version.date_published.clone()),
     });
     items.retain(|item| item.file_path != path);
     items.push(installed);

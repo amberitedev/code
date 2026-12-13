@@ -1,13 +1,13 @@
 use crate::accounts::self_hosted::client;
 use chrono::{DateTime, Duration, TimeZone, Utc};
-use engine::modrinth::User;
 use engine::self_hosted::accounts::api;
 use engine::{FetchSemaphore, Sessions, fetch_advanced};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
 
 rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
+
+rsfx::import!({ User } from "@amberite/contracts/modrinth");
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
@@ -193,25 +193,6 @@ impl ModrinthCredentials {
         )
         .execute(exec)
         .await?;
-
-        Ok(())
-    }
-
-    pub(crate) async fn refresh_all(
-        pool: &SqlitePool,
-        sessions: &Sessions,
-    ) -> engine::Result<()> {
-        let all = Self::get_all(pool, sessions).await?;
-
-        let user_ids = all.into_iter().map(|x| x.user_id).collect::<Vec<_>>();
-
-        if engine::self_hosted::accounts::enabled(sessions) {
-            engine::self_hosted::accounts::users(
-                &user_ids.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
-                sessions,
-            )
-            .await?;
-        }
 
         Ok(())
     }

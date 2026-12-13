@@ -9,7 +9,6 @@ use crate::api::pack::sandboxed_install::{
     instance_dir, instance_metadata, open_folder, pack_kind, place_turned_on,
     repair_server_pack,
 };
-use crate::modrinth::Dependency;
 use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::{
     self, EntrySides, SkippedFile, TrackedFile,
@@ -20,6 +19,8 @@ use crate::state::{
     InstanceLink, InstanceMetadata, LinkedModpackInfo, ProjectType,
 };
 use crate::util::sandbox::{self, Folder};
+
+rsfx::import!({ Dependency } from "@amberite/contracts/modrinth");
 
 #[tracing::instrument(skip(state))]
 pub async fn sync_content_files(

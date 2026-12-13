@@ -1,4 +1,4 @@
-use crate::modrinth::FileUpdates;
+use crate::modrinth::{FileUpdates, release_channel};
 use crate::state::instances::{
     ContentEntry, InstanceFile,
     adapters::sqlite::{content_rows, instance_rows},
@@ -204,12 +204,7 @@ async fn installed_update_channels(
         .await?;
     let channels_by_version_id = versions
         .into_iter()
-        .map(|version| {
-            (
-                version.id,
-                ReleaseChannel::from_version_type(&version.version_type),
-            )
-        })
+        .map(|version| (version.id, release_channel(&version.version_type)))
         .collect::<HashMap<_, _>>();
 
     Ok(candidates

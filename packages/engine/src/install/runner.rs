@@ -1991,7 +1991,7 @@ async fn instance_icon_is_replaceable(
             .await
             .ok()
             .flatten()
-            .and_then(|project| project.icon_url)
+            .and_then(|project| project.icon_url.flatten())
     {
         pack_icons.push(
             crate::api::instance::cache_remote_icon(state, &icon_url).await,

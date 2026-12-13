@@ -2,10 +2,7 @@ use super::check_content_updates::file_updates;
 use super::sync_content_files::{
     project_type_for_file, sync_instance_content_files,
 };
-use crate::modrinth::{
-    Dependency, FileUpdates, Organization, Project, TeamMember, Version,
-    VersionEnvironment, VersionV3,
-};
+use crate::modrinth::{FileUpdates, environment, release_channel, team_owner};
 use crate::pack::install_from::{PackFileHash, PackFormat};
 use crate::state::content_store::content_file_path;
 use crate::state::instances::adapters::sqlite;
@@ -25,6 +22,8 @@ use anyhow::{Context, bail};
 use dashmap::DashMap;
 use rsfx::sql_sqlite::SqliteClient;
 use std::collections::{HashMap, HashSet};
+
+rsfx::import!({ Dependency, Environment, Organization, Project, TeamMember, Version, VersionV3 } from "@amberite/contracts/modrinth");
 
 #[derive(Clone, Debug)]
 struct ResolvedContentScope {
@@ -554,25 +553,21 @@ pub(crate) async fn get_linked_modpack_info(
     let project = project.ok_or(ErrorKind::InputError(format!(
         "linked modpack project {project_id} not found"
     )))?;
-    let owner = if let Some(org_id) = &project.organization {
-        let org = modrinth.organization(org_id).await?;
+    let owner = if let Some(org_id) = project.organization.clone().flatten() {
+        let org = modrinth.organization(&org_id).await?;
         org.map(|org| ContentItemOwner {
             id: org.id,
             name: org.name,
-            avatar_url: org.icon_url,
+            avatar_url: org.icon_url.flatten(),
             owner_type: OwnerType::Organization,
         })
     } else {
         let team = modrinth.team(&project.team).await?;
-        team.and_then(|team| {
-            team.into_iter()
-                .find(|member| member.is_owner)
-                .map(|member| ContentItemOwner {
-                    id: member.user.id,
-                    name: member.user.username,
-                    avatar_url: member.user.avatar_url,
-                    owner_type: OwnerType::User,
-                })
+        team_owner(&team).map(|member| ContentItemOwner {
+            id: member.user.id.clone(),
+            name: member.user.username.clone(),
+            avatar_url: member.user.avatar_url.clone().flatten(),
+            owner_type: OwnerType::User,
         })
     };
     let update_version = match &version {
@@ -609,14 +604,14 @@ pub(crate) async fn dependencies_to_content_items(
 ) -> crate::Result<Vec<ContentItem>> {
     let project_ids = dependencies
         .iter()
-        .filter_map(|dependency| dependency.project_id.clone())
+        .filter_map(|dependency| dependency.project_id.clone().flatten())
         .collect::<HashSet<_>>();
     if project_ids.is_empty() {
         return Ok(Vec::new());
     }
     let version_ids = dependencies
         .iter()
-        .filter_map(|dependency| dependency.version_id.clone())
+        .filter_map(|dependency| dependency.version_id.clone().flatten())
         .collect::<HashSet<_>>();
     let meta =
         resolve_metadata(&project_ids, &version_ids, cache_behaviour, state)
@@ -624,17 +619,19 @@ pub(crate) async fn dependencies_to_content_items(
     let mut items = dependencies
         .iter()
         .filter_map(|dependency| {
-            let project_id = dependency.project_id.as_ref()?;
+            let project_id =
+                dependency.project_id.as_ref().and_then(Option::as_deref)?;
             let project = meta
                 .projects
                 .iter()
-                .find(|project| &project.id == project_id)?;
-            let version =
-                dependency.version_id.as_ref().and_then(|version_id| {
-                    meta.versions
-                        .iter()
-                        .find(|version| &version.id == version_id)
-                });
+                .find(|project| project.id == project_id)?;
+            let version_id =
+                dependency.version_id.as_ref().and_then(Option::as_deref);
+            let version = version_id.and_then(|version_id| {
+                meta.versions
+                    .iter()
+                    .find(|version| version.id == version_id)
+            });
             let owner =
                 resolve_owner(project, &meta.teams, &meta.organizations);
             let project_type =
@@ -649,14 +646,18 @@ pub(crate) async fn dependencies_to_content_items(
                     .unwrap_or_else(|| {
                         format!(
                             "{}.jar",
-                            project.slug.as_deref().unwrap_or(&project.id)
+                            project
+                                .slug
+                                .as_ref()
+                                .and_then(Option::as_deref)
+                                .unwrap_or(&project.id)
                         )
                     }),
                 file_path: String::new(),
                 id: String::new(),
                 size: version
                     .and_then(|version| version.files.first())
-                    .map(|file| file.size as u64)
+                    .and_then(|file| u64::try_from(file.size).ok())
                     .unwrap_or(0),
                 enabled: true,
                 locked: false,
@@ -670,12 +671,9 @@ pub(crate) async fn dependencies_to_content_items(
                         .first()
                         .map(|file| file.filename.clone())
                         .unwrap_or_default(),
-                    date_published: Some(version.date_published.to_rfc3339()),
+                    date_published: Some(version.date_published.clone()),
                 }),
-                environment: resolve_environment(
-                    dependency.version_id.as_deref(),
-                    &meta.versions_v3,
-                ),
+                environment: resolve_environment(version_id, &meta.versions_v3),
                 owner,
                 has_update: false,
                 update_version_id: None,
@@ -992,12 +990,7 @@ async fn get_installed_update_channels(
     );
     let channels_by_version_id = versions
         .into_iter()
-        .map(|version| {
-            (
-                version.id,
-                ReleaseChannel::from_version_type(&version.version_type),
-            )
-        })
+        .map(|version| (version.id, release_channel(&version.version_type)))
         .collect::<HashMap<_, _>>();
 
     file_info_by_hash
@@ -1096,7 +1089,7 @@ async fn content_files_to_content_items(
                     id: version.id.clone(),
                     version_number: version.version_number.clone(),
                     file_name: file.file_name.clone(),
-                    date_published: Some(version.date_published.to_rfc3339()),
+                    date_published: Some(version.date_published.clone()),
                 }),
                 environment: resolve_environment(
                     file.metadata
@@ -1195,7 +1188,9 @@ async fn resolve_metadata(
         .collect::<Vec<_>>();
     let org_ids = projects
         .iter()
-        .filter_map(|project| project.organization.as_deref())
+        .filter_map(|project| {
+            project.organization.as_ref().and_then(Option::as_deref)
+        })
         .collect::<HashSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
@@ -1215,12 +1210,12 @@ async fn resolve_metadata(
 fn resolve_environment(
     version_id: Option<&str>,
     versions: &[VersionV3],
-) -> Option<VersionEnvironment> {
+) -> Option<Environment> {
     let version_id = version_id?;
     versions
         .iter()
         .find(|version| version.id == version_id)
-        .and_then(|version| version.environment)
+        .and_then(environment)
 }
 
 fn resolve_owner(
@@ -1228,14 +1223,16 @@ fn resolve_owner(
     teams: &[Vec<TeamMember>],
     organizations: &[Organization],
 ) -> Option<ContentItemOwner> {
-    if let Some(org_id) = &project.organization {
+    if let Some(org_id) =
+        project.organization.as_ref().and_then(Option::as_deref)
+    {
         organizations
             .iter()
-            .find(|organization| &organization.id == org_id)
+            .find(|organization| organization.id == org_id)
             .map(|organization| ContentItemOwner {
                 id: organization.id.clone(),
                 name: organization.name.clone(),
-                avatar_url: organization.icon_url.clone(),
+                avatar_url: organization.icon_url.clone().flatten(),
                 owner_type: OwnerType::Organization,
             })
     } else {
@@ -1245,11 +1242,11 @@ fn resolve_owner(
                 team.first()
                     .is_some_and(|member| member.team_id == project.team)
             })
-            .and_then(|team| team.iter().find(|member| member.is_owner))
+            .and_then(|team| team_owner(team))
             .map(|member| ContentItemOwner {
                 id: member.user.id.clone(),
                 name: member.user.username.clone(),
-                avatar_url: member.user.avatar_url.clone(),
+                avatar_url: member.user.avatar_url.clone().flatten(),
                 owner_type: OwnerType::User,
             })
     }
@@ -1258,9 +1255,9 @@ fn resolve_owner(
 fn content_item_project(project: &Project) -> ContentItemProject {
     ContentItemProject {
         id: project.id.clone(),
-        slug: project.slug.clone(),
+        slug: project.slug.clone().flatten(),
         title: project.title.clone(),
-        icon_url: project.icon_url.clone(),
+        icon_url: project.icon_url.clone().flatten(),
         license: project.license.clone(),
         categories: project.categories.clone(),
         additional_categories: project.additional_categories.clone(),
@@ -1359,9 +1356,8 @@ async fn linked_modpack_update(
     let files = [FileUpdates {
         hash: hash.clone(),
         loaders: Vec::new(),
-        channel: preferred_update_channel.least_stable(
-            ReleaseChannel::from_version_type(&installed_version.version_type),
-        ),
+        channel: preferred_update_channel
+            .least_stable(release_channel(&installed_version.version_type)),
         game_version: String::new(),
     }];
     let mut updates = if matches!(
@@ -1539,7 +1535,7 @@ async fn get_modpack_identifiers(
         state,
         &[&primary_file.url],
         primary_file.hashes.get("sha512").map(String::as_str),
-        Some(u64::from(primary_file.size)),
+        u64::try_from(primary_file.size).ok(),
         Some(&download_meta),
         None,
     )

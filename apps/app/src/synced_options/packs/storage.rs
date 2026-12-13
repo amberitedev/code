@@ -205,15 +205,16 @@ pub(super) async fn read_stored_file(
             "the synced pack's original file is unavailable; re-import it"
                 .to_string(),
         ))?;
+    let size = u64::try_from(file.size).ok();
     state
         .content_store
-        .require_staging_space(u64::from(file.size))?;
+        .require_staging_space(size.unwrap_or_default())?;
     Ok(state
         .content_store
         .get_or_download_file(
             &[file.url.as_str()],
             file.hashes.get("sha512").map(String::as_str),
-            Some(u64::from(file.size)),
+            size,
             None,
             &state.fetch_semaphore,
             &state.sessions,

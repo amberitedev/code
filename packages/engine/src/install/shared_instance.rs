@@ -37,6 +37,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use uuid::Uuid;
 
+rsfx::import!({ Version } from "@amberite/contracts/modrinth");
+
 /// Icon used for linked-server instances whose server has no icon of its own. A copy inside this
 /// crate: Cargo records a file outside it by the absolute path of the checkout that compiled it,
 /// and recompiles the engine everywhere once that checkout is gone.
@@ -841,7 +843,7 @@ async fn desired_shared_instance_content(
 async fn shared_instance_versions_by_id(
     version_ids: &[String],
     state: &Engine,
-) -> crate::Result<HashMap<String, crate::modrinth::Version>> {
+) -> crate::Result<HashMap<String, Version>> {
     if version_ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -1223,7 +1225,8 @@ async fn install_shared_instance_downloads(
                 .iter()
                 .find(|file| file.primary)
                 .or_else(|| version.files.first())
-                .map_or(0, |file| u64::from(file.size));
+                .and_then(|file| u64::try_from(file.size).ok())
+                .unwrap_or(0);
             Some((install, size))
         })
         .collect::<Vec<_>>();

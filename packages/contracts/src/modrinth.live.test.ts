@@ -16,7 +16,15 @@ import { ModrinthApi } from './modrinth'
 // It runs as `vp run test:live`, not with the unit tests: it needs the network, and it fails
 // when Modrinth changes, not when we do.
 
-const SPEC_URL = 'https://api.modrinth.com/openapi/v2.json'
+const SPEC_URLS = [
+	'https://api.modrinth.com/openapi/v2.json',
+	'https://api.modrinth.com/openapi/v3.json',
+]
+
+// v3's spec leaves these answers blank; the route answers the named component.
+const UNDECLARED: Record<string, JsonSchema.JsonSchema> = {
+	'get /v3/organizations': { type: 'array', items: { $ref: '#/components/schemas/Organization' } },
+}
 
 interface Operation {
 	readonly responses: Record<
@@ -46,34 +54,40 @@ interface Spec {
 	readonly components: { readonly schemas: JsonSchema.Definitions }
 }
 
-/** Modrinth's spec, fetched once for the whole run. */
+/** Modrinth's specs, fetched once for the whole run: each route with the spec that has it. */
 class LiveSpec extends Context.Service<
 	LiveSpec,
-	{ readonly spec: Spec; readonly routes: ReadonlyMap<string, Operation> }
+	{ readonly routes: ReadonlyMap<string, { readonly spec: Spec; readonly operation: Operation }> }
 >()('@amberite/contracts/modrinth.live.test/LiveSpec') {
 	static readonly layer = Layer.effect(
 		LiveSpec,
 		Effect.gen(function* () {
-			const response = yield* HttpClient.get(SPEC_URL)
-			if (response.status !== 200)
-				return yield* Effect.die(`${SPEC_URL} answered ${response.status}`)
-			// The spec is large and Modrinth owns it; only the parts the test reads are typed.
-			const spec = (yield* response.json) as unknown as Spec
+			const specs = yield* Effect.forEach(SPEC_URLS, (url) =>
+				Effect.gen(function* () {
+					const response = yield* HttpClient.get(url)
+					if (response.status !== 200) return yield* Effect.die(`${url} answered ${response.status}`)
+					// The spec is large and Modrinth owns it; only the parts the test reads are typed.
+					return (yield* response.json) as unknown as Spec
+				}),
+			)
 			const routes = new Map(
-				Object.entries(spec.paths).flatMap(([path, operations]) =>
-					Object.entries(operations).map(
-						([method, operation]) => [routeKey(method, path), operation] as const,
+				specs.flatMap((spec) =>
+					Object.entries(spec.paths).flatMap(([path, operations]) =>
+						Object.entries(operations).map(
+							([method, operation]) => [routeKey(method, path), { spec, operation }] as const,
+						),
 					),
 				),
 			)
-			return { spec, routes }
+			return { routes }
 		}),
 	).pipe(Layer.provide(FetchHttpClient.layer))
 }
 
 /** The schema Modrinth's spec gives for an operation's 200 answer. */
-const specSuccess = (spec: Spec, operation: Operation) => {
-	const root = operation.responses['200']?.content?.['application/json']?.schema
+const specSuccess = (spec: Spec, operation: Operation, key: string) => {
+	const root =
+		operation.responses['200']?.content?.['application/json']?.schema ?? UNDECLARED[key]
 	if (root === undefined) throw new Error('the spec gives no JSON body for 200')
 	const document = JsonSchema.fromSchemaOpenApi3_1({ ...root, $defs: spec.components.schemas })
 	return SchemaRepresentation.fromJsonSchemaDocument(document, {
@@ -102,12 +116,12 @@ describe("Modrinth's live spec", () => {
 	it.layer(LiveSpec.layer, { excludeTestServices: true })((it) => {
 		it.effect.each(endpoints)('$name reads every answer the spec allows', ({ key, ours }) =>
 			Effect.gen(function* () {
-				const { spec, routes } = yield* LiveSpec
-				const operation = routes.get(key)
-				if (operation === undefined) throw new Error(`${key} is no longer in Modrinth's spec`)
+				const { routes } = yield* LiveSpec
+				const route = routes.get(key)
+				if (route === undefined) throw new Error(`${key} is no longer in Modrinth's spec`)
 				const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(ours))
 				const result = yield* Arbitrary.checkEffect(
-					Arbitrary.schema(specSuccess(spec, operation)),
+					Arbitrary.schema(specSuccess(route.spec, route.operation, key)),
 					(answer) => decode(answer).pipe(Effect.as(true)),
 					{ runs: 200 },
 				)
