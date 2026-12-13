@@ -4,7 +4,7 @@
  * `WorkflowProxy` makes each workflow's calls, and `WorkflowRpcs` adds watching and cancelling,
  * which Effect leaves to the app.
  */
-import { LiveMap } from '@rsfx/effect'
+import { LiveMap, WorkflowAnnotations } from '@rsfx/effect'
 import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 import { Workflow, WorkflowProxy } from 'effect/workflow'
@@ -29,24 +29,40 @@ export class HostAccess extends RpcMiddleware.Service<HostAccess>()('amberite/en
 	error: Schema.Union([SessionEnded, Forbidden]),
 }) {}
 
+/**
+ * How every install runs: a failure waits for a resume or a cancel, and so does a defect or a
+ * cleanup that failed, instead of ending the install with what it made left behind.
+ */
+const install = <
+	Tag extends string,
+	Payload extends Workflow.AnyStructSchema,
+	Success extends Schema.Top,
+	Error extends Schema.Top,
+>(
+	workflow: Workflow.Workflow<Tag, Payload, Success, Error>,
+) =>
+	workflow
+		.annotate(Workflow.SuspendOnFailure, true)
+		.annotate(Workflow.CaptureDefects, false)
+		.annotate(WorkflowAnnotations.SuspendOnCompensationFailure, true)
+
 /** A new instance with Minecraft and its loader installed. Cancelling it deletes the instance. */
-export const CreateInstance = Workflow.make('CreateInstance', {
-	payload: {
-		/** The caller picks it, as `local:` and a UUID, so a repeated call joins the same run. */
-		instanceId: Schema.String,
-		name: Schema.String,
-		gameVersion: Schema.String,
-		loader: ModLoader,
-		loaderVersion: Schema.NullOr(Schema.String),
-		iconPath: Schema.NullOr(hostPath()),
-		iconConfig: Schema.NullOr(IconConfig),
-	},
-	error: InstallFailed,
-	idempotencyKey: ({ instanceId }) => instanceId,
-})
-	.annotate(Workflow.SuspendOnFailure, true)
-	// A defect saves no result, so the run waits as failed instead of ending.
-	.annotate(Workflow.CaptureDefects, false)
+export const CreateInstance = install(
+	Workflow.make('CreateInstance', {
+		payload: {
+			/** The caller picks it, as `local:` and a UUID, so a repeated call joins the same run. */
+			instanceId: Schema.String,
+			name: Schema.String,
+			gameVersion: Schema.String,
+			loader: ModLoader,
+			loaderVersion: Schema.NullOr(Schema.String),
+			iconPath: Schema.NullOr(hostPath()),
+			iconConfig: Schema.NullOr(IconConfig),
+		},
+		error: InstallFailed,
+		idempotencyKey: ({ instanceId }) => instanceId,
+	}),
+)
 
 /** `CreateInstance`, `CreateInstanceDiscard` and `CreateInstanceResume`. */
 export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([CreateInstance]).middleware(HostAccess)

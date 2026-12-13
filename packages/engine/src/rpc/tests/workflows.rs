@@ -363,6 +363,69 @@ async fn deleting_the_instance_cancels_its_install() {
     assert!(folders(&engine).is_empty());
 }
 
+/// Starts a run of `instance_id` that hangs in its install step.
+async fn hanging(
+    engine: &Engine,
+    client: &RpcClient<crate::EngineRpcs>,
+    instance_id: &str,
+) -> String {
+    stub::installs(instance_id, [Install::Hang]);
+    let execution_id = client
+        .call(CreateInstanceDiscard(create(instance_id, None)))
+        .await
+        .unwrap();
+    until(engine, |runs| {
+        runs.get(&execution_id)
+            .is_some_and(|run| run.activities == ["install"])
+    })
+    .await;
+    execution_id
+}
+
+#[tokio::test]
+async fn a_cleanup_that_fails_twice_tries_again_and_completes_the_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let execution_id = hanging(&engine, &client, "local:locked").await;
+    stub::fail_removals("local:locked", 2);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert_eq!(stub::failing_removals("local:locked"), 0);
+    assert!(!exists(&engine, "local:locked").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_cleanup_that_keeps_failing_waits_for_another_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let execution_id = hanging(&engine, &client, "local:stuck").await;
+    // One more failure than the cleanup tries.
+    stub::fail_removals("local:stuck", 4);
+    let cancel = || CancelWorkflow {
+        execution_id: execution_id.clone(),
+    };
+
+    client.call(cancel()).await.unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    assert_eq!(stub::failing_removals("local:stuck"), 0);
+    assert!(exists(&engine, "local:stuck").await);
+
+    client.call(cancel()).await.unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:stuck").await);
+    assert!(folders(&engine).is_empty());
+}
+
 #[tokio::test]
 async fn the_workflow_calls_fail_with_their_own_errors() {
     let dir = tempfile::tempdir().unwrap();

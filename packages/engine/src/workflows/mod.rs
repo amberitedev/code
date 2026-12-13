@@ -14,7 +14,9 @@ use std::time::Duration;
 
 use futures::{FutureExt, StreamExt};
 use rsfx::sql_sqlite::SqliteClient;
-use rsfx::workflow::{Workflow, WorkflowEngine, WorkflowInstance};
+use rsfx::workflow::{
+    SUSPEND_ON_COMPENSATION_FAILURE, Workflow, WorkflowEngine, WorkflowInstance,
+};
 use tokio::sync::watch;
 
 pub(crate) use self::runs::{RunProgress, Runs};
@@ -80,6 +82,12 @@ pub(crate) trait Kind:
 }
 
 async fn register<K: Kind>(engine: &Arc<Engine>) {
+    // The contract's `install` sets it, so a cleanup that fails waits for a retry.
+    assert!(
+        K::ANNOTATIONS.contains(&(SUSPEND_ON_COMPENSATION_FAILURE, "true")),
+        "{} is not made with `install` in its contract",
+        K::TAG
+    );
     engine.workflows.runs.describe::<K>();
     let weak = Arc::downgrade(engine);
     engine
@@ -106,6 +114,32 @@ async fn register<K: Kind>(engine: &Arc<Engine>) {
             }
         })
         .await;
+}
+
+/// Waits between tries of a cleanup, to ride out a file another program holds for a moment.
+const CLEANUP_BACKOFF: [Duration; 3] = [
+    Duration::from_millis(250),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+];
+
+/// A compensation's work, which Effect gives no way to fail: it tries a few times, then dies,
+/// which leaves the run waiting as failed until a resume or a cancel runs it again.
+pub(super) async fn cleanup<F>(what: &str, mut work: impl FnMut() -> F)
+where
+    F: Future<Output = crate::Result<()>>,
+{
+    let mut waits = CLEANUP_BACKOFF.iter();
+    loop {
+        let Err(error) = work().await else {
+            return;
+        };
+        let Some(wait) = waits.next() else {
+            rsfx::die(format!("Could not {what}: {error:#}"));
+        };
+        tracing::warn!("Could not {what}, trying again: {error:#}");
+        tokio::time::sleep(*wait).await;
+    }
 }
 
 /// What a run's steps report to its row.

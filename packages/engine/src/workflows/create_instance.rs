@@ -130,14 +130,11 @@ async fn create(
     .map(drop)
 }
 
-/// The compensation: a cleanup that fails dies, so the run waits as failed and a retry runs it
-/// again.
 async fn delete(engine: Arc<Engine>, instance_id: String, folder: String) {
-    if let Err(error) = remove(&engine, &instance_id, &folder).await {
-        rsfx::die(format!(
-            "Could not delete the cancelled instance: {error:#}"
-        ));
-    }
+    super::cleanup("delete the cancelled instance", || {
+        remove(&engine, &instance_id, &folder)
+    })
+    .await;
 }
 
 /// Deletes the instance, and its folder whether or not its row is left.
@@ -146,6 +143,8 @@ async fn remove(
     instance_id: &str,
     folder: &str,
 ) -> crate::Result<()> {
+    #[cfg(test)]
+    super::stub::removal(instance_id)?;
     crate::api::instance::remove(engine, instance_id).await?;
     let full = engine.directories.instances_dir().join(folder);
     if full.exists()
