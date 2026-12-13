@@ -204,6 +204,30 @@ export const ApplyShare = install(
 	}),
 )
 
+/** One project to move to another version. */
+export const ContentUpdate = Schema.Struct({
+	projectPath: Schema.String,
+	versionId: Schema.String,
+})
+
+/**
+ * Updates projects of an installed instance to the versions chosen, adding the dependencies the
+ * new versions need. Cancelling it puts back the content folders from a backup taken first.
+ */
+export const BulkUpdateContent = install(
+	Workflow.make('BulkUpdateContent', {
+		payload: {
+			/** As `InstallExistingInstance`'s. */
+			runId: Schema.String,
+			instanceId: Schema.String,
+			/** At least one. */
+			updates: Schema.Array(ContentUpdate),
+		},
+		error: InstallFailed,
+		idempotencyKey: ({ runId }) => runId,
+	}),
+)
+
 /**
  * A workflow's call and its `Discard`, as `WorkflowProxy` makes them, also failing with
  * `InstanceRunning`: a run on an instance that exists is refused before it starts while the
@@ -240,6 +264,7 @@ export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 	InstallExistingInstance,
 	InstallPackToExistingInstance,
 	ApplyShare,
+	BulkUpdateContent,
 ])
 	.omit(
 		'InstallExistingInstance',
@@ -248,11 +273,14 @@ export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 		'InstallPackToExistingInstanceDiscard',
 		'ApplyShare',
 		'ApplyShareDiscard',
+		'BulkUpdateContent',
+		'BulkUpdateContentDiscard',
 	)
 	.add(
 		...refusedWhileRunning(InstallExistingInstance),
 		...refusedWhileRunning(InstallPackToExistingInstance),
 		...refusedWhileRunning(ApplyShare),
+		...refusedWhileRunning(BulkUpdateContent),
 	)
 	.middleware(HostAccess)
 
@@ -265,6 +293,7 @@ export const WorkflowName = Schema.Literals([
 	InstallExistingInstance._tag,
 	InstallPackToExistingInstance._tag,
 	ApplyShare._tag,
+	BulkUpdateContent._tag,
 ])
 export type WorkflowName = typeof WorkflowName.Type
 
