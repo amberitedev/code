@@ -219,7 +219,7 @@ impl From<ServerPackStatus> for Option<bool> {
 }
 
 /// When this machine last joined each server of an instance, by host and port. The host keeps
-/// them from the engine's `ServerJoined` events.
+/// them, through `InstanceHooks::record_join`.
 pub type ServerJoins = std::collections::HashMap<(String, u16), DateTime<Utc>>;
 
 /// `joins` holds each instance's [`ServerJoins`] by instance id.
@@ -594,7 +594,14 @@ pub async fn set_world_display_status(
         &state.pool,
     )
     .await?;
-    Ok(())
+    crate::event::emit::emit_instance(
+        &state.events,
+        &instance_id,
+        crate::event::InstancePayloadType::WorldUpdated {
+            world: world_id.to_owned(),
+        },
+    )
+    .await
 }
 
 pub async fn rename_world(

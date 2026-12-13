@@ -1,8 +1,10 @@
 use std::path::{Component, Path};
+use std::sync::Arc;
 
 use either::Either;
-use rsfx::import;
+use futures::{Stream, StreamExt, stream};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
+use rsfx::{MapChange, import};
 
 use super::engine_rpcs::{
     AddInstanceServer, AddInstanceServerError, AddInstanceServerSuccess,
@@ -14,16 +16,21 @@ use super::engine_rpcs::{
     GetSingleplayerWorld, GetSingleplayerWorldError, RemoveInstanceServer,
     RemoveInstanceServerError, RenameWorld, RenameWorldError, ResetWorldIcon,
     ResetWorldIconError, SetWorldDisplayStatus, SetWorldDisplayStatusError,
+    WatchInstanceWorlds, WatchInstanceWorldsError,
 };
 use super::shared::{cause, die, fail, problem};
-use super::{EngineRpcs, Handlers, unary};
+use super::{EngineRpcs, Handlers, streams, unary};
+use crate::Engine;
+use crate::event::{Event, InstancePayload, InstancePayloadType};
 use crate::server_address::parse_server_address;
 use crate::server_list::ServerListProblem;
+use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::worlds::WorldProblem;
 use crate::{instance::get_full_path, server_list, worlds};
 
 import!({
-    DesyncServerMode, DisplayStatus, GameMode, InstanceNotSyncing, InvalidServerAddress,
+    DesyncServerMode, DisplayStatus, GameMode, InstanceNotFound, InstanceNotSyncing, InstanceWorld,
+    WorldKind, InvalidServerAddress, ServerSource,
     InvalidServerList, InvalidWorld, InvalidWorldName, ProtocolVersion, ServerNotFound,
     ServerPackStatus, ServerPlayer, ServerPlayers, ServerStatus, ServerUnreachable, ServerVersion,
     SingleplayerWorld, SyncedServerNotFound, VersionDataUnavailable, WorldInUse, WorldNotFound,
@@ -34,6 +41,7 @@ pub(super) fn register(
     builder: RpcServerBuilder<EngineRpcs>,
     rpc: &Handlers,
 ) -> RpcServerBuilder<EngineRpcs> {
+    let builder = streams!(builder, rpc, [watch_instance_worlds]);
     unary!(
         builder,
         rpc,
@@ -56,6 +64,34 @@ pub(super) fn register(
 }
 
 impl Handlers {
+    fn watch_instance_worlds(
+        &self,
+        WatchInstanceWorlds { instance_id }: WatchInstanceWorlds,
+        call: RpcContext,
+    ) -> impl Stream<
+        Item = Result<
+            MapChange<InstanceWorld, String>,
+            Failure<WatchInstanceWorldsError>,
+        >,
+    > + Send
+    + use<> {
+        let rpc = self.clone();
+        stream::once(async move {
+            rpc.on_played_instance(&call, &instance_id, "WatchInstanceWorlds")
+                .await?;
+            let changes = watch(&rpc.engine, &instance_id)
+                .await
+                .map_err(|error| die(format!("{error:#}")))?;
+            let deleted =
+                stream::iter([Err(fail(InstanceNotFound { instance_id }))]);
+            Ok(changes.map(Ok).chain(deleted))
+        })
+        .flat_map(|opened| match opened {
+            Ok(changes) => changes.left_stream(),
+            Err(error) => stream::iter([Err(error)]).right_stream(),
+        })
+    }
+
     async fn get_server_status(
         &self,
         GetServerStatus {
@@ -177,21 +213,9 @@ impl Handlers {
             name: found.name,
             path,
             last_played: found.last_played.map(Into::into),
-            icon: found.icon.map(|icon| match icon {
-                Either::Left(path) => path.to_string_lossy().into_owned(),
-                Either::Right(url) => url.to_string(),
-            }),
-            display_status: match found.display_status {
-                worlds::DisplayStatus::Normal => DisplayStatus::Normal,
-                worlds::DisplayStatus::Hidden => DisplayStatus::Hidden,
-                worlds::DisplayStatus::Favorite => DisplayStatus::Favorite,
-            },
-            game_mode: match game_mode {
-                worlds::SingleplayerGameMode::Survival => GameMode::Survival,
-                worlds::SingleplayerGameMode::Creative => GameMode::Creative,
-                worlds::SingleplayerGameMode::Adventure => GameMode::Adventure,
-                worlds::SingleplayerGameMode::Spectator => GameMode::Spectator,
-            },
+            icon: found.icon.map(icon),
+            display_status: display_status(found.display_status),
+            game_mode: wire_game_mode(game_mode),
             hardcore,
             locked,
         })
@@ -510,5 +534,160 @@ fn server_status(status: worlds::ServerStatus) -> ServerStatus {
         favicon: status.favicon.map(|url| url.to_string()),
         enforces_secure_chat: status.enforces_secure_chat,
         ping: status.ping,
+    }
+}
+
+/// An instance's worlds, live, shared by all readers and read again when one may have changed.
+async fn watch(
+    engine: &Arc<Engine>,
+    instance_id: &str,
+) -> crate::Result<
+    impl Stream<Item = MapChange<InstanceWorld, String>> + Send + use<>,
+> {
+    let id = instance_id.to_owned();
+    let changed = engine
+        .events
+        .signals(move |event| touches_worlds(event, &id));
+    let read = {
+        let (engine, id) = (Arc::clone(engine), instance_id.to_owned());
+        move || {
+            let (engine, id) = (Arc::clone(&engine), id.clone());
+            async move {
+                let path =
+                    instance_rows::get_instance_path_by_id(&id, &engine.pool)
+                        .await?;
+                if path.is_none() {
+                    return Ok(None);
+                }
+                let joins = engine.hooks().server_joins(&engine, &id).await?;
+                let found =
+                    worlds::get_instance_worlds(&engine, &id, &joins).await?;
+                Ok(Some(found.into_iter().map(instance_world).collect()))
+            }
+        }
+    };
+    engine
+        .live_worlds
+        .watch(
+            instance_id,
+            |row: &InstanceWorld| row.key.clone(),
+            read,
+            changed,
+        )
+        .await
+}
+
+/// Whether `event` may have changed what an instance's worlds list shows.
+fn touches_worlds(event: &Event, instance_id: &str) -> bool {
+    let Event::Instance(InstancePayload {
+        instance_id: id,
+        event,
+    }) = event
+    else {
+        return false;
+    };
+    id == instance_id
+        && matches!(
+            event,
+            InstancePayloadType::Removed
+                | InstancePayloadType::Edited
+                | InstancePayloadType::Synced
+                | InstancePayloadType::ServersUpdated
+                | InstancePayloadType::WorldUpdated { .. }
+                | InstancePayloadType::ServerJoined { .. }
+        )
+}
+
+fn instance_world(world: worlds::World) -> InstanceWorld {
+    let (key, kind) = match world.details {
+        worlds::WorldDetails::Singleplayer {
+            path,
+            game_mode,
+            hardcore,
+            locked,
+        } => (
+            format!("singleplayer:{path}"),
+            WorldKind::Singleplayer {
+                path,
+                game_mode: wire_game_mode(game_mode),
+                hardcore,
+                locked,
+            },
+        ),
+        worlds::WorldDetails::Server {
+            index,
+            server_id,
+            source,
+            address,
+            pack_status,
+            project_id,
+            content_kind,
+        } => (
+            format!("server:{index}"),
+            WorldKind::Server {
+                index: u32::try_from(index).unwrap_or(u32::MAX),
+                // A server only this instance has gets a fresh id on every read.
+                server_id: (source != server_list::ServerSource::LocalDesynced)
+                    .then_some(server_id),
+                source: match source {
+                    server_list::ServerSource::UserSynced => {
+                        ServerSource::UserSynced
+                    }
+                    server_list::ServerSource::Modpack => ServerSource::Modpack,
+                    server_list::ServerSource::LinkedServerProject => {
+                        ServerSource::LinkedServerProject
+                    }
+                    server_list::ServerSource::LocalDesynced => {
+                        ServerSource::LocalDesynced
+                    }
+                },
+                address,
+                pack_status: match pack_status {
+                    worlds::ServerPackStatus::Enabled => {
+                        ServerPackStatus::Enabled
+                    }
+                    worlds::ServerPackStatus::Disabled => {
+                        ServerPackStatus::Disabled
+                    }
+                    worlds::ServerPackStatus::Prompt => {
+                        ServerPackStatus::Prompt
+                    }
+                },
+                project_id,
+                content_kind,
+            },
+        ),
+    };
+    InstanceWorld {
+        key,
+        name: world.name,
+        last_played: world.last_played.map(Into::into),
+        icon: world.icon.map(icon),
+        display_status: display_status(world.display_status),
+        kind,
+    }
+}
+
+fn icon(icon: Either<std::path::PathBuf, url::Url>) -> String {
+    match icon {
+        Either::Left(path) => path.to_string_lossy().into_owned(),
+        Either::Right(url) => url.to_string(),
+    }
+}
+
+fn display_status(status: worlds::DisplayStatus) -> DisplayStatus {
+    match status {
+        worlds::DisplayStatus::Normal => DisplayStatus::Normal,
+        worlds::DisplayStatus::Hidden => DisplayStatus::Hidden,
+        worlds::DisplayStatus::Favorite => DisplayStatus::Favorite,
+    }
+}
+
+fn wire_game_mode(mode: worlds::SingleplayerGameMode) -> GameMode {
+    match mode {
+        worlds::SingleplayerGameMode::Survival => GameMode::Survival,
+        worlds::SingleplayerGameMode::Creative => GameMode::Creative,
+        worlds::SingleplayerGameMode::Adventure => GameMode::Adventure,
+        worlds::SingleplayerGameMode::Spectator => GameMode::Spectator,
     }
 }

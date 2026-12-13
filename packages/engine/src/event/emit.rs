@@ -148,7 +148,7 @@ pub async fn emit_instance(
     Ok(())
 }
 
-/// A game in `instance_id` joined a server. The App records it for the worlds list.
+/// A game in `instance_id` joined a server, which the host has recorded by now.
 pub(crate) fn emit_server_joined(
     events: &EventSink,
     instance_id: &str,

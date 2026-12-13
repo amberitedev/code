@@ -1,16 +1,10 @@
 /** A player's instance's singleplayer worlds and server list, and pinging a server. */
+import { LiveMap } from '@rsfx/effect'
 import * as Schema from 'effect/Schema'
 import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
 
-import {
-	Forbidden,
-	hostPath,
-	InstanceNotFound,
-	NotForThisKind,
-	Num,
-	SessionEnded,
-} from './shared'
+import { Forbidden, hostPath, InstanceNotFound, NotForThisKind, Num, SessionEnded } from './shared'
 
 export const WorldType = Schema.Literals(['singleplayer', 'server'])
 export type WorldType = typeof WorldType.Type
@@ -37,6 +31,51 @@ export const SingleplayerWorld = Schema.Struct({
 	locked: Schema.Boolean,
 })
 export type SingleplayerWorld = typeof SingleplayerWorld.Type
+
+/** Where a server list entry comes from. Only a synced server can be desynced. */
+export const ServerSource = Schema.Literals([
+	'userSynced',
+	'modpack',
+	'linkedServerProject',
+	'localDesynced',
+])
+export type ServerSource = typeof ServerSource.Type
+
+export const WorldKind = Schema.TaggedUnion({
+	Singleplayer: {
+		/** The world's folder in `saves`. */
+		path: Schema.String,
+		gameMode: GameMode,
+		hardcore: Schema.Boolean,
+		locked: Schema.Boolean,
+	},
+	Server: {
+		/** Its place in the list, which the server calls name it by. */
+		index: Num.u32,
+		/** A synced server's id; `null` for a server only this instance has. */
+		serverId: Schema.NullOr(Schema.String),
+		source: ServerSource,
+		address: Schema.String,
+		packStatus: ServerPackStatus,
+		projectId: Schema.NullOr(Schema.String),
+		contentKind: Schema.NullOr(Schema.String),
+	},
+})
+export type WorldKind = typeof WorldKind.Type
+
+/** A row of an instance's worlds list: a singleplayer world or an entry of its server list. */
+export const InstanceWorld = Schema.Struct({
+	/** `singleplayer:<folder>` or `server:<index>`, which the list keys the row by. */
+	key: Schema.String,
+	name: Schema.String,
+	/** For a server, when this machine last joined it. */
+	lastPlayed: Schema.NullOr(Schema.DateTimeUtc),
+	/** A file path or a URL. */
+	icon: Schema.NullOr(hostPath()),
+	displayStatus: DisplayStatus,
+	kind: WorldKind,
+})
+export type InstanceWorld = typeof InstanceWorld.Type
 
 export const ProtocolVersion = Schema.Struct({ version: Num.u32, legacy: Schema.Boolean })
 export type ProtocolVersion = typeof ProtocolVersion.Type
@@ -206,6 +245,13 @@ export const WorldRpcs = RpcGroup.make(
  * with `NotForThisKind`.
  */
 export const InstanceWorldRpcs = RpcGroup.make(
+	/** The instance's worlds and servers, live: every row, then each change. */
+	Rpc.make('WatchInstanceWorlds', {
+		payload: { instanceId: Schema.String },
+		success: LiveMap.Change(InstanceWorld, Schema.String),
+		error: Schema.Union([...access, NotForThisKind]),
+		stream: true,
+	}),
 	Rpc.make('SetWorldDisplayStatus', {
 		payload: {
 			instanceId: Schema.String,
@@ -225,13 +271,7 @@ export const InstanceWorldRpcs = RpcGroup.make(
 	Rpc.make('GetSingleplayerWorld', {
 		payload: World,
 		success: SingleplayerWorld,
-		error: Schema.Union([
-			...access,
-			NotForThisKind,
-			InvalidWorldName,
-			WorldNotFound,
-			InvalidWorld,
-		]),
+		error: Schema.Union([...access, NotForThisKind, InvalidWorldName, WorldNotFound, InvalidWorld]),
 	}),
 	Rpc.make('DeleteWorld', {
 		payload: World,
@@ -278,12 +318,7 @@ export const InstanceWorldRpcs = RpcGroup.make(
 	/** Needs the engine's owner: desyncing can drop the server from every instance that has it. */
 	Rpc.make('DesyncInstanceServer', {
 		payload: { instanceId: Schema.String, serverId: Schema.String, mode: DesyncServerMode },
-		error: Schema.Union([
-			...access,
-			NotForThisKind,
-			InstanceNotSyncing,
-			SyncedServerNotFound,
-		]),
+		error: Schema.Union([...access, NotForThisKind, InstanceNotSyncing, SyncedServerNotFound]),
 	}),
 	Rpc.make('EditInstanceServer', {
 		payload: {
