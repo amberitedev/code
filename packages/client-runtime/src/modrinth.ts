@@ -46,9 +46,13 @@ export class Modrinth extends Context.Service<
 >()('@amberite/client-runtime/modrinth') {
 	/**
 	 * Needs an `HttpClient` (the browser's `fetch`, on desktop as on the web) and a `Persistence`:
-	 * `Persistence.layerMemory` on the web, `TauriPersistence.layerMemory` on desktop.
+	 * `Persistence.layerMemory` on the web, `TauriPersistence.layerMemory` on desktop. `session` is
+	 * the signed-in user's Modrinth token, if any: private and draft projects answer only their owners.
 	 */
-	static readonly layer = (options: { readonly userAgent: string }) =>
+	static readonly layer = (options: {
+		readonly userAgent: string
+		readonly session?: Effect.Effect<string | undefined>
+	}) =>
 		Layer.effect(
 			Modrinth,
 			Effect.gen(function* () {
@@ -58,6 +62,15 @@ export class Modrinth extends Context.Service<
 					transformClient: (client) =>
 						client.pipe(
 							HttpClient.mapRequest(HttpClientRequest.setHeader('user-agent', options.userAgent)),
+							HttpClient.mapRequestEffect((request) =>
+								Effect.map(options.session ?? Effect.undefined, (session) =>
+									session === undefined
+										? request
+										: HttpClientRequest.setHeader(request, 'authorization', session),
+								),
+							),
+							// Each attempt; the limiter's waits and the retries' delays are outside it.
+							HttpClient.timeout('30 seconds'),
 							// Modrinth's documented 300 a minute, until its X-Ratelimit headers say otherwise.
 							// 429s wait for the reset and go again.
 							HttpClient.withRateLimiter({

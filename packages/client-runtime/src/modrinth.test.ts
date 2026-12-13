@@ -1,7 +1,13 @@
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
-import { HttpClient, HttpClientError, HttpClientResponse, UrlParams } from 'effect/http'
+import {
+	HttpClient,
+	HttpClientError,
+	type HttpClientRequest,
+	HttpClientResponse,
+	UrlParams,
+} from 'effect/http'
 import { Persistence } from 'effect/persistence'
 import { TestClock } from 'effect/testing'
 import { it } from '@effect/vitest'
@@ -116,6 +122,44 @@ it.effect('a network failure is not cached', () =>
 		}).pipe(Effect.provide(layer))
 		expect(result).toEqual({ failed: 'HttpClientError', project: 'AANobbMI' })
 		expect(requests.length).toBeGreaterThan(1)
+	}),
+)
+
+/** A Modrinth that answers with `answer` and keeps each request's `authorization` header. */
+function recording(answer: (request: HttpClientRequest.HttpClientRequest) => Effect.Effect<Response>) {
+	const sessions: Array<string | undefined> = []
+	const client = HttpClient.make((request) => {
+		sessions.push(request.headers['authorization'])
+		return Effect.map(answer(request), (response) => HttpClientResponse.fromWeb(request, response))
+	})
+	const layer = (session?: string) =>
+		Modrinth.layer({ userAgent: 'amberite/tests', session: Effect.succeed(session) }).pipe(
+			Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
+			Layer.provideMerge(Persistence.layerMemory),
+		)
+	return { sessions, layer }
+}
+
+it.effect('sends the signed-in session, and none without one', () =>
+	Effect.gen(function* () {
+		const { sessions, layer } = recording(() => Effect.succeed(Response.json([])))
+		yield* Effect.exit(lookup('a')).pipe(Effect.provide(layer('token')))
+		yield* Effect.exit(lookup('b')).pipe(Effect.provide(layer()))
+		expect(sessions).toEqual(['token', undefined])
+	}),
+)
+
+it.effect('a request that never answers fails instead of waiting forever', () =>
+	Effect.gen(function* () {
+		const { sessions, layer } = recording(() => Effect.never)
+		const failed = yield* Effect.gen(function* () {
+			const attempt = yield* Effect.forkChild(Effect.flip(lookup('sodium')))
+			yield* TestClock.adjust('5 minutes')
+			return yield* Fiber.join(attempt)
+		}).pipe(Effect.provide(layer()))
+		expect(failed._tag).toBe('HttpClientError')
+		// The first attempt and its three retries.
+		expect(sessions).toHaveLength(4)
 	}),
 )
 

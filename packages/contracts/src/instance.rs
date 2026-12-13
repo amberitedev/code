@@ -101,16 +101,4 @@ impl ReleaseChannel {
             Self::Alpha => 2,
         }
     }
-
-    pub fn version_type_fallbacks(self) -> Vec<Vec<&'static str>> {
-        match self {
-            Self::Release => {
-                vec![vec!["release"], vec!["beta"], vec!["alpha"]]
-            }
-            Self::Beta => {
-                vec![vec!["release", "beta"], vec!["alpha"]]
-            }
-            Self::Alpha => vec![vec!["release", "beta", "alpha"]],
-        }
-    }
 }

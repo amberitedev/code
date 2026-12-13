@@ -8,48 +8,49 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use reqwest::Method;
+use rsfx::http::http::HeaderValue;
+use rsfx::http::http::header::{AUTHORIZATION, USER_AGENT};
+use rsfx::http::{HttpClient, RetryTransient, WithRateLimiter};
+use rsfx::http_api::{ClientError, HttpApiClient};
 use rsfx::persistence::{
     BackingPersistence, Persistable, PersistableExit, Persistence, PrimaryKey,
+    RateLimiter,
 };
 use rsfx::request_resolver::persisted;
+use rsfx::schedule::Schedule;
+use rsfx::schema::JsonString;
 use rsfx::{Exit, Never};
-use serde::de::DeserializeOwned;
 
-use crate::state::{ReleaseChannel, Sessions};
-use crate::util::fetch::{FetchSemaphore, fetch_json};
+use crate::state::{ContentProblem, ReleaseChannel, Sessions};
 
 rsfx::import!({
-    Environment, Organization, Project, ProjectNotFound, TeamMember, Version, VersionNotFound, VersionType,
-    VersionV3,
+    Environment, HashAlgorithm, ModrinthApi, Organization, Project, ProjectNotFound, TeamMember,
+    Version, VersionNotFound, VersionType, VersionV3,
 } from "@amberite/contracts/modrinth");
+
+use modrinth_api::{organizations, projects, users, versions, versions_v3};
 
 const STORE: &str = "modrinth";
 const TIME_TO_LIVE: Duration = Duration::from_secs(5 * 60);
 /// Modrinth's limit on the ids of one `?ids=` call.
 const IDS_PER_CALL: usize = 800;
 
-/// Modrinth's API through the `modrinth` store. Clones share the store.
+/// Modrinth's API through the `modrinth` store. Clones share the store and the rate limit.
 #[derive(Clone)]
 pub struct Modrinth {
     persistence: Persistence,
-    semaphore: FetchSemaphore,
-    sessions: Sessions,
+    api: modrinth_api::Client,
     fresh: bool,
 }
 
-// The requests below are written by hand, one per endpoint of `ModrinthApi` the engine calls,
-// until rsfx can import an `HttpApi` (ilaigibb/effect-rs#58).
 impl Modrinth {
     pub(crate) fn new(
         persistence: BackingPersistence,
-        semaphore: FetchSemaphore,
         sessions: Sessions,
     ) -> Self {
         Self {
             persistence: Persistence::new(persistence),
-            semaphore,
-            sessions,
+            api: client(sessions),
             fresh: false,
         }
     }
@@ -80,19 +81,21 @@ impl Modrinth {
         self.found(
             ids.iter().map(|&id| GetProject { id: id.to_owned() }),
             |batch| async move {
-                let found = self
-                    .by_ids(
-                        "v2",
-                        "projects",
-                        &batch,
-                        |key, project: &Project| {
-                            project.id == key.id
-                                || project.slug.clone().flatten().is_some_and(
-                                    |slug| slug.eq_ignore_ascii_case(&key.id),
-                                )
-                        },
-                    )
-                    .await?;
+                let found = by_ids(
+                    &batch,
+                    |ids| {
+                        self.api
+                            .projects
+                            .get_projects(projects::GetProjectsQuery { ids })
+                    },
+                    |key, project: &Project| {
+                        project.id == key.id
+                            || project.slug.clone().flatten().is_some_and(
+                                |slug| slug.eq_ignore_ascii_case(&key.id),
+                            )
+                    },
+                )
+                .await?;
                 Ok(found
                     .into_iter()
                     .map(|project| {
@@ -116,14 +119,18 @@ impl Modrinth {
         self.found(
             ids.iter().map(|&id| GetVersion { id: id.to_owned() }),
             |batch| async move {
-                let found = self
-                    .by_ids(
-                        "v2",
-                        "versions",
-                        &batch,
-                        |key, version: &Version| version.id == key.id,
-                    )
-                    .await?;
+                let found = by_ids(
+                    &batch,
+                    |ids| {
+                        let query = versions::GetVersionsQuery {
+                            ids,
+                            include_changelog: None,
+                        };
+                        self.api.versions.get_versions(query)
+                    },
+                    |key, version: &Version| version.id == key.id,
+                )
+                .await?;
                 Ok(found
                     .into_iter()
                     .map(|version| {
@@ -146,14 +153,15 @@ impl Modrinth {
         self.found(
             ids.iter().map(|&id| GetVersionV3 { id: id.to_owned() }),
             |batch| async move {
-                let found = self
-                    .by_ids(
-                        "v3",
-                        "versions",
-                        &batch,
-                        |key, version: &VersionV3| version.id == key.id,
-                    )
-                    .await?;
+                let found = by_ids(
+                    &batch,
+                    |ids| {
+                        let query = versions_v3::GetVersionsQuery { ids };
+                        self.api.versions_v3.get_versions(query)
+                    },
+                    |key, version: &VersionV3| version.id == key.id,
+                )
+                .await?;
                 Ok(found
                     .into_iter()
                     .map(|version| {
@@ -169,36 +177,44 @@ impl Modrinth {
     }
 
     /// A project's versions, without changelogs: `getProjectVersions`.
+    /// A project Modrinth does not know fails with [`ContentProblem::ProjectMissing`].
     pub async fn project_versions(
         &self,
         id: &str,
     ) -> crate::Result<Vec<Version>> {
-        let found = self
-            .found(
-                [GetProjectVersions { id: id.to_owned() }],
+        let exits = self
+            .run(
+                vec![GetProjectVersions { id: id.to_owned() }],
                 |batch| async move {
                     let mut exits = Vec::new();
                     for key in batch {
-                        let url = format!(
-                            "{}project/{}/version?include_changelog=false",
-                            api("v2"),
-                            key.id
-                        );
-                        exits.push(Exit::succeed(
-                            self.fetch(
-                                Method::GET,
-                                &url,
-                                None,
-                                "/v2/project/:id/version",
+                        let versions = self
+                            .api
+                            .projects
+                            .get_project_versions(
+                                projects::GetProjectVersionsParams {
+                                    id: key.id,
+                                },
+                                projects::GetProjectVersionsQuery {
+                                    loaders: None,
+                                    game_versions: None,
+                                    include_changelog: Some(false),
+                                },
                             )
-                            .await?,
-                        ));
+                            .await;
+                        exits.push(match versions {
+                            Ok(versions) => Exit::succeed(versions),
+                            Err(error) => Exit::fail(error.failure()?),
+                        });
                     }
                     Ok(exits)
                 },
             )
             .await?;
-        Ok(found.into_iter().flatten().collect())
+        match exits.into_iter().next().map(Exit::into_result) {
+            Some(Ok(versions)) => Ok(versions),
+            _ => Err(ContentProblem::ProjectMissing.into()),
+        }
     }
 
     /// A team's members; empty for a team Modrinth does not know.
@@ -215,18 +231,18 @@ impl Modrinth {
             .found(
                 ids.iter().map(|&id| GetTeam { id: id.to_owned() }),
                 |batch| async move {
-                    let found = self
-                        .by_ids(
-                            "v2",
-                            "teams",
-                            &batch,
-                            |key, team: &Vec<TeamMember>| {
-                                team.first().is_some_and(|member| {
-                                    member.team_id == key.id
-                                })
-                            },
-                        )
-                        .await?;
+                    let found = by_ids(
+                        &batch,
+                        |ids| {
+                            let query = users::GetTeamsQuery { ids };
+                            self.api.users.get_teams(query)
+                        },
+                        |key, team: &Vec<TeamMember>| {
+                            team.first()
+                                .is_some_and(|member| member.team_id == key.id)
+                        },
+                    )
+                    .await?;
                     Ok(found
                         .into_iter()
                         .map(|team| Exit::succeed(team.unwrap_or_default()))
@@ -253,19 +269,21 @@ impl Modrinth {
             .found(
                 ids.iter().map(|&id| GetOrganization { id: id.to_owned() }),
                 |batch| async move {
-                    let found = self
-                        .by_ids(
-                            "v3",
-                            "organizations",
-                            &batch,
-                            |key, organization: &Organization| {
-                                organization.id == key.id
-                                    || organization
-                                        .slug
-                                        .eq_ignore_ascii_case(&key.id)
-                            },
-                        )
-                        .await?;
+                    let found = by_ids(
+                        &batch,
+                        |ids| {
+                            let query =
+                                organizations::GetOrganizationsQuery { ids };
+                            self.api.organizations.get_organizations(query)
+                        },
+                        |key, organization: &Organization| {
+                            organization.id == key.id
+                                || organization
+                                    .slug
+                                    .eq_ignore_ascii_case(&key.id)
+                        },
+                    )
+                    .await?;
                     Ok(found.into_iter().map(Exit::succeed).collect())
                 },
             )
@@ -380,39 +398,6 @@ impl Modrinth {
         }
     }
 
-    /// One `?ids=` call per [`IDS_PER_CALL`] keys: what `matches` each key, if anything.
-    async fn by_ids<K: Lookup, T: DeserializeOwned + Clone>(
-        &self,
-        version: &str,
-        path: &'static str,
-        keys: &[K],
-        matches: impl Fn(&K, &T) -> bool,
-    ) -> crate::Result<Vec<Option<T>>> {
-        let mut found = Vec::new();
-        for chunk in keys.chunks(IDS_PER_CALL) {
-            let ids = serde_json::to_string(
-                &chunk.iter().map(Lookup::id).collect::<Vec<_>>(),
-            )?;
-            let url = format!(
-                "{}{path}?ids={}",
-                api(version),
-                url::form_urlencoded::byte_serialize(ids.as_bytes())
-                    .collect::<String>()
-            );
-            let route = match version {
-                "v3" => "/v3/:path",
-                _ => "/v2/:path",
-            };
-            found.extend(
-                self.fetch::<Vec<T>>(Method::GET, &url, None, route).await?,
-            );
-        }
-        Ok(keys
-            .iter()
-            .map(|key| found.iter().find(|value| matches(key, value)).cloned())
-            .collect())
-    }
-
     /// `getLatestVersionsFromHashes` for files that share loaders, channel and game version,
     /// falling back to less stable version types for the files still without an answer.
     async fn fetch_updates(
@@ -430,27 +415,28 @@ impl Modrinth {
         }
         for ((loaders, channel, game_version), hashes) in groups {
             let mut remaining = hashes;
-            for version_types in channel.version_type_fallbacks() {
+            for version_types in version_type_fallbacks(channel) {
                 if remaining.is_empty() {
                     break;
                 }
+                let payload = versions::GetLatestVersionsFromHashesPayload {
+                    hashes: remaining
+                        .iter()
+                        .map(|&hash| hash.to_owned())
+                        .collect(),
+                    algorithm: HashAlgorithm::Sha1,
+                    loaders: Some(loaders.to_vec()),
+                    game_versions: Some(if game_version.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![game_version.to_owned()]
+                    }),
+                    version_types: Some(version_types),
+                };
                 let mut answers = self
-                    .fetch::<HashMap<String, Vec<Version>>>(
-                        Method::POST,
-                        &format!("{}version_files/update_many", api("v2")),
-                        Some(serde_json::json!({
-                            "algorithm": "sha1",
-                            "hashes": &remaining,
-                            "loaders": loaders,
-                            "game_versions": if game_version.is_empty() {
-                                Vec::new()
-                            } else {
-                                vec![game_version]
-                            },
-                            "version_types": version_types,
-                        })),
-                        "/v2/version_files/update_many",
-                    )
+                    .api
+                    .versions
+                    .get_latest_versions_from_hashes(payload)
                     .await?;
                 remaining.retain(|hash| {
                     let Some(versions) = answers.remove(*hash) else {
@@ -479,33 +465,75 @@ impl Modrinth {
             .map(|file| Exit::succeed(found.remove(file).unwrap_or_default()))
             .collect())
     }
+}
 
-    async fn fetch<T: DeserializeOwned>(
-        &self,
-        method: Method,
-        url: &str,
-        body: Option<serde_json::Value>,
-        route: &'static str,
-    ) -> crate::Result<T> {
-        fetch_json(
-            method,
-            url,
-            None,
-            body,
-            Some(route),
-            &self.semaphore,
-            &self.sessions,
-        )
-        .await
+/// One `?ids=` call per [`IDS_PER_CALL`] keys: what `matches` each key, if anything.
+async fn by_ids<K: Lookup, T: Clone, Fut>(
+    keys: &[K],
+    fetch: impl Fn(JsonString<Vec<String>>) -> Fut,
+    matches: impl Fn(&K, &T) -> bool,
+) -> crate::Result<Vec<Option<T>>>
+where
+    Fut: Future<Output = Result<Vec<T>, ClientError<Never>>>,
+{
+    let mut found = Vec::new();
+    for chunk in keys.chunks(IDS_PER_CALL) {
+        let ids = chunk.iter().map(|key| key.id().to_owned()).collect();
+        found.extend(fetch(JsonString(ids)).await?);
+    }
+    Ok(keys
+        .iter()
+        .map(|key| found.iter().find(|value| matches(key, value)).cloned())
+        .collect())
+}
+
+/// The version types to ask for on `channel`, most stable first.
+fn version_type_fallbacks(channel: ReleaseChannel) -> Vec<Vec<VersionType>> {
+    use VersionType::{Alpha, Beta, Release};
+    match channel {
+        ReleaseChannel::Release => vec![vec![Release], vec![Beta], vec![Alpha]],
+        ReleaseChannel::Beta => vec![vec![Release, Beta], vec![Alpha]],
+        ReleaseChannel::Alpha => vec![vec![Release, Beta, Alpha]],
     }
 }
 
-/// The base URL of Modrinth's `version` API, `v2` or `v3`.
-fn api(version: &str) -> &'static str {
-    match version {
-        "v3" => env!("MODRINTH_API_URL_V3"),
-        _ => env!("MODRINTH_API_URL"),
-    }
+/// Modrinth's API with the page's user agent, rate limit and retries: see
+/// `@amberite/client-runtime/modrinth`.
+fn client(sessions: Sessions) -> modrinth_api::Client {
+    let http = HttpClient::new()
+        .map_request(move |mut request| {
+            // Private and draft projects answer only their owners.
+            let token = sessions.modrinth_token(&request.uri().to_string());
+            let headers = request.headers_mut();
+            if let Ok(agent) =
+                HeaderValue::from_str(&crate::launcher_user_agent())
+            {
+                headers.insert(USER_AGENT, agent);
+            }
+            if let Some(token) =
+                token.and_then(|token| HeaderValue::from_str(&token).ok())
+            {
+                headers.insert(AUTHORIZATION, token);
+            }
+            request
+        })
+        .timeout(Duration::from_secs(30))
+        .with_rate_limiter(WithRateLimiter {
+            limiter: RateLimiter::memory(),
+            key: "modrinth".to_owned(),
+            limit: 300,
+            window: Duration::from_secs(60),
+            times: None,
+        })
+        .retry_transient(RetryTransient {
+            times: Some(3),
+            schedule: Schedule::exponential(Duration::from_millis(250)),
+        });
+    // The contract's paths carry the API version.
+    let origin = env!("MODRINTH_API_URL")
+        .trim_end_matches('/')
+        .trim_end_matches("/v2");
+    ModrinthApi::client(HttpApiClient::with_http_client(origin, http))
 }
 
 /// The sha1 of a version's primary file, or of its first when none is marked.
@@ -640,11 +668,8 @@ impl Persistable for FileUpdates {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use serde::Deserialize;
     use serde_json::Value;
-    use tokio::sync::Semaphore;
 
     use super::*;
 
@@ -666,11 +691,7 @@ mod tests {
         for case in cases {
             let page = BackingPersistence::memory();
             page.make(STORE).set(&case.key, case.stored.clone(), None);
-            let modrinth = Modrinth::new(
-                page,
-                FetchSemaphore(Arc::new(Semaphore::new(1))),
-                Sessions::new(None),
-            );
+            let modrinth = Modrinth::new(page, Sessions::new(None));
             let found = modrinth.project(&case.lookup).await.unwrap();
             assert_eq!(found.is_some(), case.stored["_tag"] == "Success");
 

@@ -5,6 +5,8 @@ use crate::util::io::IOError;
 use crate::util::jre::JREError;
 use data_url::DataUrlError;
 use hickory_resolver::net::NetError;
+use rsfx::Never;
+use rsfx::http_api::ClientError;
 use serde::{Deserialize, Serialize};
 use sqlx::migrate::MigrateError;
 use std::path::StripPrefixError;
@@ -407,6 +409,11 @@ pub fn error_code(error: &Error) -> &'static str {
         "permission_denied"
     } else if let Some(kind) = error.downcast_ref::<ErrorKind>() {
         kind.code()
+    } else if let Some(error) = error.downcast_ref::<ClientError<Never>>() {
+        match error {
+            ClientError::Transport(_) => "network_error",
+            _ => "api_error",
+        }
     } else if error.is::<LabrinthError>() {
         "api_error"
     } else if error.is::<reqwest::Error>() || error.is::<NetError>() {
