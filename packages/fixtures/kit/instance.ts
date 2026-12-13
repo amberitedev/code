@@ -100,9 +100,8 @@ export async function instance(
 			}),
 		),
 	)
-	const made = (await engine(owner, (rpc) => rpc.ListInstances())).find(
-		(entry) => entry.id === created.instance_id,
-	)
+	const id = created.instance_id
+	const [made] = id ? await engine(owner, (rpc) => rpc.GetInstances({ ids: [id] })) : []
 	if (!made)
 		throw new FixtureError({
 			message: `${owner.name}'s App installed "${spec.name}" but does not list it.`,

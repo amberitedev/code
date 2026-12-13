@@ -287,7 +287,7 @@ describe('NotForThisKind', () => {
 
 describe('the instance calls', () => {
 	it.each([
-		['ListInstances', caller],
+		['WatchInstances', caller],
 		['GetInstances', caller],
 		['GetInstance', access],
 		['RemoveInstance', access],

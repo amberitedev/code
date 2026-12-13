@@ -10,7 +10,7 @@ use rsfx::schema::Uint8Array;
 
 use super::super::engine_rpcs::{
     CreateInstanceDirectory, DeleteInstanceFile, ExtractInstanceZip,
-    ListInstanceFiles, ListInstances, StatInstanceFile, WatchWarnings,
+    GetInstances, ListInstanceFiles, StatInstanceFile, WatchWarnings,
     WriteInstanceFile, ZipInstanceFiles,
 };
 use super::{Ended, client, failed, host, mine, serve};
@@ -166,7 +166,7 @@ async fn a_defect_fails_only_its_own_call() {
     let mut warnings = client.stream(WatchWarnings);
     // The first poll sends the request; a call answered after it means the stream subscribed.
     assert!(futures::poll!(warnings.next()).is_pending());
-    client.call(ListInstances).await.unwrap();
+    client.call(GetInstances { ids: vec![] }).await.unwrap();
 
     // An instance folder that is a file is no state the engine expects.
     std::fs::create_dir_all(mine(dir.path()).parent().unwrap()).unwrap();

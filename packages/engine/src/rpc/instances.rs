@@ -1,7 +1,12 @@
-use rsfx::import;
-use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
+use std::collections::HashSet;
+use std::sync::Arc;
 
-use super::{EngineRpcs, Handlers, defect, unary};
+use futures::{Stream, StreamExt, stream};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
+use rsfx::{MapChange, import};
+
+use super::{EngineRpcs, Handlers, defect, streams, unary};
+use crate::event::{Event, InstancePayload, InstancePayloadType};
 use crate::{
     access::Caller,
     instance,
@@ -18,8 +23,8 @@ use super::engine_rpcs::{
     EditInstance, EditInstanceError, GetInstance, GetInstanceError,
     GetInstances, GetInstancesError, GetRecommendedJavaVersion,
     GetRecommendedJavaVersionError, GetRecommendedJavaVersionSuccess,
-    KillInstance, KillInstanceError, ListInstances, ListInstancesError,
-    RemoveInstance, RemoveInstanceError,
+    KillInstance, KillInstanceError, RemoveInstance, RemoveInstanceError,
+    WatchInstances, WatchInstancesError,
 };
 use super::shared::{
     loader, modrinth, release_channel, to_engine_loader,
@@ -30,11 +35,11 @@ pub(super) fn register(
     builder: RpcServerBuilder<EngineRpcs>,
     rpc: &Handlers,
 ) -> RpcServerBuilder<EngineRpcs> {
+    let builder = streams!(builder, rpc, [watch_instances]);
     unary!(
         builder,
         rpc,
         [
-            list_instances,
             get_instances,
             get_instance,
             remove_instance,
@@ -46,14 +51,42 @@ pub(super) fn register(
 }
 
 impl Handlers {
-    async fn list_instances(
+    fn watch_instances(
         &self,
-        _: ListInstances,
+        _: WatchInstances,
         call: RpcContext,
-    ) -> Result<Vec<Instance>, Failure<ListInstancesError>> {
-        let caller = self.on_caller(&call).await?;
-        let instances = instance::list(&self.engine).await.map_err(defect)?;
-        Ok(self.visible(&caller, instances).await)
+    ) -> impl Stream<
+        Item = Result<
+            MapChange<Instance, String>,
+            Failure<WatchInstancesError>,
+        >,
+    > + Send
+    + use<> {
+        let rpc = self.clone();
+        stream::once(async move {
+            let caller = rpc.on_caller(&call).await?;
+            let changes = watch(&rpc.engine).await.map_err(defect)?;
+            let shown = HashSet::new();
+            Ok(stream::unfold(
+                (Box::pin(changes), shown, rpc, caller),
+                |(mut changes, mut shown, rpc, caller)| async move {
+                    loop {
+                        let change = changes.next().await?;
+                        let seen = rpc.seen(&caller, change, &mut shown).await;
+                        if let Some(seen) = seen {
+                            return Some((
+                                Ok(seen),
+                                (changes, shown, rpc, caller),
+                            ));
+                        }
+                    }
+                },
+            ))
+        })
+        .flat_map(|opened| match opened {
+            Ok(changes) => changes.left_stream(),
+            Err(error) => stream::iter([Err(error)]).right_stream(),
+        })
     }
 
     async fn get_instances(
@@ -138,16 +171,88 @@ impl Handlers {
     ) -> Vec<Instance> {
         let mut visible = Vec::with_capacity(instances.len());
         for instance in instances {
-            let allowed = self
-                .access
-                .require(caller, Some(&instance.instance.id))
-                .await;
-            if allowed.is_ok() {
+            if self.may_view(caller, &instance.instance.id).await {
                 visible.push(to_instance(&self.engine, instance));
             }
         }
         visible
     }
+
+    async fn may_view(&self, caller: &Caller, instance_id: &str) -> bool {
+        self.access.require(caller, Some(instance_id)).await.is_ok()
+    }
+
+    /// `change` as the caller may see it, given the rows it was shown: a row it may not view
+    /// leaves its list, and `None` sends nothing.
+    async fn seen(
+        &self,
+        caller: &Caller,
+        change: MapChange<Instance, String>,
+        shown: &mut HashSet<String>,
+    ) -> Option<MapChange<Instance, String>> {
+        match change {
+            MapChange::Snapshot { rows } => {
+                shown.clear();
+                let mut visible = Vec::with_capacity(rows.len());
+                for row in rows {
+                    if self.may_view(caller, &row.id).await {
+                        shown.insert(row.id.clone());
+                        visible.push(row);
+                    }
+                }
+                Some(MapChange::Snapshot { rows: visible })
+            }
+            MapChange::Upsert { row } => {
+                if self.may_view(caller, &row.id).await {
+                    shown.insert(row.id.clone());
+                    Some(MapChange::Upsert { row })
+                } else {
+                    shown
+                        .remove(&row.id)
+                        .then_some(MapChange::Remove { id: row.id })
+                }
+            }
+            MapChange::Remove { id } => {
+                shown.remove(&id).then_some(MapChange::Remove { id })
+            }
+        }
+    }
+}
+
+/// Every instance, live, shared by all readers and read again when one may have changed.
+async fn watch(
+    engine: &Arc<crate::Engine>,
+) -> crate::Result<impl Stream<Item = MapChange<Instance, String>> + Send + use<>>
+{
+    let changed = engine.events.signals(|event| match event {
+        Event::Instance(InstancePayload { event, .. }) => matches!(
+            event,
+            InstancePayloadType::Created
+                | InstancePayloadType::Edited
+                | InstancePayloadType::Removed
+        ),
+        Event::Process(_) => true,
+        _ => false,
+    });
+    let read = {
+        let engine = Arc::clone(engine);
+        move || {
+            let engine = Arc::clone(&engine);
+            async move {
+                let instances = instance::list(&engine).await?;
+                Ok(Some(
+                    instances
+                        .into_iter()
+                        .map(|metadata| to_instance(&engine, metadata))
+                        .collect(),
+                ))
+            }
+        }
+    };
+    engine
+        .live_instances
+        .watch("", |row: &Instance| row.id.clone(), read, changed)
+        .await
 }
 
 pub(super) fn to_instance(

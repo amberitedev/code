@@ -1,6 +1,7 @@
 /** Instances: list, read, edit, remove, and stop their game. */
 import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
+import { LiveMap } from '@rsfx/effect'
 
 import { IconConfig } from '@modrinth/content-management'
 import { InstanceFileRpcs, InstanceIconRpcs, InstanceUploadRpcs } from './files'
@@ -204,10 +205,11 @@ const access = [SessionEnded, Forbidden, InstanceNotFound] as const
  * anything else is a defect.
  */
 export const InstanceRpcs = RpcGroup.make(
-	/** Every instance the caller may view. */
-	Rpc.make('ListInstances', {
-		success: Schema.Array(Instance),
+	/** Every instance the caller may view, live: every row, then each change. */
+	Rpc.make('WatchInstances', {
+		success: LiveMap.Change(Instance, Schema.String),
 		error: Schema.Union([SessionEnded, Forbidden]),
+		stream: true,
 	}),
 	/** The instances among `ids` that exist and the caller may view. */
 	Rpc.make('GetInstances', {
