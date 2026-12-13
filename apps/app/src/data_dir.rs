@@ -6,7 +6,6 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 
 use crate::local_api::events::AppEvent;
-use crate::settings::Settings;
 use crate::state::{Desktop, DesktopState};
 
 const LOGS_FOLDER: &str = "launcher_logs";
@@ -35,19 +34,24 @@ pub async fn open(
 ) -> anyhow::Result<Desktop> {
     let sql = crate::db::open(&settings_dir).await?;
     let db = sql.pool().clone();
-    let settings = Settings::get(&db).await?;
+    let settings = crate::settings::client(&sql).await?;
     let data_dir = engine::settings::prepare_data_dir(
         &settings_dir,
         settings.custom_dir.as_deref().map(Path::new),
-        settings.prev_custom_dir.as_deref().map(Path::new),
+        previous_dir(&sql).await?.as_deref().map(Path::new),
         &sql,
         &events,
         async |dir: &Path| {
-            let mut settings = Settings::get(&db).await?;
-            let dir = dir.to_string_lossy().into_owned();
-            settings.custom_dir = Some(dir.clone());
-            settings.prev_custom_dir = Some(dir);
-            settings.update(&db).await
+            let dir = dir.to_string_lossy();
+            let commit = sqlx::query(
+                "UPDATE settings SET custom_dir = ?1, prev_custom_dir = ?1",
+            )
+            .bind(dir.as_ref())
+            .execute(&sql);
+            sql.reactivity()
+                .mutation([crate::settings::CLIENT], commit)
+                .await?;
+            Ok(())
         },
     )
     .await?;
@@ -59,8 +63,8 @@ pub async fn open(
         logs_dir: Some(settings_dir.join(LOGS_FOLDER)),
         metadata_dir: None,
         side: Side::Client,
-        max_concurrent_downloads: settings.max_concurrent_downloads,
-        max_concurrent_writes: settings.max_concurrent_writes,
+        max_concurrent_downloads: settings.max_concurrent_downloads as usize,
+        max_concurrent_writes: settings.max_concurrent_writes as usize,
         events,
         accounts,
         hooks: Some(Arc::new(crate::hooks::DesktopHooks::new(Arc::clone(
@@ -77,18 +81,28 @@ pub async fn cancel_directory_change(identifier: &str) -> anyhow::Result<()> {
     let settings_dir = resolve(identifier)?;
     let sql = crate::db::open(&settings_dir).await?;
     let db = sql.pool();
-    let mut settings = Settings::get(db).await?;
+    let previous = previous_dir(&sql).await?;
     engine::settings::cancel_directory_change(
         &sql,
-        settings.prev_custom_dir.as_deref().map(Path::new),
+        previous.as_deref().map(Path::new),
     )
     .await?;
-    if let Some(previous) = settings.prev_custom_dir.take() {
-        settings.custom_dir = Some(previous);
+    if previous.is_some() {
+        sqlx::query("UPDATE settings SET custom_dir = prev_custom_dir")
+            .execute(db)
+            .await?;
     }
-    settings.update(db).await?;
     db.close().await;
     Ok(())
+}
+
+/// The data directory a pending move started from, which only a move reads.
+async fn previous_dir(
+    sql: &rsfx::sql_sqlite::SqliteClient,
+) -> engine::Result<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT prev_custom_dir FROM settings")
+        .fetch_one(sql)
+        .await?)
 }
 
 #[cfg(test)]

@@ -18,11 +18,13 @@ import { RpcTest } from 'effect/rpc'
 /** The desktop host serves this page: in its window, or in a dev tab its dev server opened. */
 const hosted = () => '__TAURI_INTERNALS__' in globalThis || globalThis.__RSFX_DEV__ !== undefined
 
+const noSettings = new Error('A plain browser tab has no settings: run the desktop host.')
+
 /**
  * A plain browser tab with no desktop host behind it, for looking at the App with `vp dev` alone:
  * the window stays as it is, no deep link arrives, the App has nothing to wait for before it is
- * ready, HTTP is the page's own `fetch`, caches live in the page, and there is no tunnel to reach
- * a Core through.
+ * ready, HTTP is the page's own `fetch`, caches live in the page, there are no settings, and there
+ * is no tunnel to reach a Core through.
  */
 const hostless = Layer.mergeAll(
 	Layer.succeed(AppWindow.AppWindow)({
@@ -49,6 +51,12 @@ const hostless = Layer.mergeAll(
 			DesktopRpcs.toLayer({
 				WatchStartup: () => Stream.make({ _tag: 'Ready' } as const),
 				RetryStartup: () => Effect.void,
+				GetSharedSettings: () => Effect.die(noSettings),
+				SetSharedSettings: () => Effect.die(noSettings),
+				WatchSharedSettings: () => Stream.die(noSettings),
+				GetClientSettings: () => Effect.die(noSettings),
+				SetClientSettings: () => Effect.die(noSettings),
+				WatchClientSettings: () => Stream.die(noSettings),
 			}),
 		),
 	),

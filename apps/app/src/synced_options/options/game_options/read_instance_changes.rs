@@ -225,6 +225,10 @@ pub(super) async fn read_instance_changes_into_shared_settings(
             update_app_fullscreen_setting(&mut tx, value, true).await?;
         }
         tx.commit().await?;
+        state
+            .pool()
+            .reactivity()
+            .invalidate([crate::settings::CLIENT]);
     }
     let discovered =
         discover_custom_settings(metadata, document, &launcher_keys, state)

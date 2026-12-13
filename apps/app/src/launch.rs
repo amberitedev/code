@@ -10,6 +10,9 @@ use engine::instance::{
     LaunchCredentials, LaunchDefaults, LaunchRequest, QuickPlayType,
 };
 use engine::server_address::ServerAddress;
+use engine::state::{
+    Hooks, MemorySettings, SandboxMode, SandboxSettings, WindowSize,
+};
 
 use crate::local_api::{
     AppState,
@@ -75,7 +78,8 @@ pub async fn launch(
         .await?
         .ok_or(engine::ErrorKind::NotLoggedIn)?;
 
-    let settings = crate::settings::get(engine).await?;
+    let shared = crate::settings::shared(engine.pool()).await?;
+    let settings = crate::settings::client(engine.pool()).await?;
     let force_fullscreen = settings.force_fullscreen;
     let profile = account.maybe_online_profile().await;
     let request = LaunchRequest {
@@ -85,12 +89,21 @@ pub async fn launch(
             access_token: account.access_token.clone(),
         },
         defaults: LaunchDefaults {
-            extra_launch_args: settings.extra_launch_args,
-            custom_env_vars: settings.custom_env_vars,
-            memory: settings.memory,
-            game_resolution: settings.game_resolution,
-            hooks: settings.hooks,
-            sandbox: settings.sandbox,
+            extra_launch_args: shared.jvm_args,
+            custom_env_vars: shared.env_vars,
+            memory: MemorySettings {
+                maximum: shared.memory.maximum,
+            },
+            game_resolution: WindowSize(
+                settings.game_resolution.width,
+                settings.game_resolution.height,
+            ),
+            hooks: Hooks {
+                pre_launch: shared.hooks.pre_launch,
+                wrapper: shared.hooks.wrapper,
+                post_exit: shared.hooks.post_exit,
+            },
+            sandbox: sandbox(settings.sandbox),
         },
         quick_play,
     };
@@ -121,4 +134,21 @@ pub async fn launch(
         .await
     })
     .await
+}
+
+rsfx::import!({ SandboxSettings as SandboxSection } from "@amberite/contracts/settings");
+rsfx::import!({ SandboxMode as Mode } from "@amberite/contracts/engine");
+
+fn sandbox(settings: SandboxSection) -> SandboxSettings {
+    SandboxSettings {
+        mode: match settings.mode {
+            Mode::Never => SandboxMode::Never,
+            Mode::Unrecognized => SandboxMode::Unrecognized,
+            Mode::Always => SandboxMode::Always,
+        },
+        allow_network: settings.allow_network,
+        allow_downloads: settings.allow_downloads,
+        allow_documents: settings.allow_documents,
+        extra_paths: settings.extra_paths,
+    }
 }

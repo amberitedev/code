@@ -28,10 +28,12 @@ use axum::{
 use contracts::client::{Remote, call};
 use contracts::store::{PullVersion, VersionHash};
 use contracts::{ApiError, Empty, ErrorCode, Hash};
+use futures::StreamExt;
 use hyper_util::{
     client::legacy::{Client as HttpClient, connect::HttpConnector},
     rt::TokioExecutor,
 };
+use rsfx::sql_sqlite::SqliteClient;
 use sharing_storage::local::{Caps, Client, Status};
 use sqlx::SqlitePool;
 use tokio::{
@@ -362,10 +364,10 @@ impl Storage {
         })
     }
 
-    /// `PATCH /storage`: keep the settings given, pass the caps to the store, and tell the
-    /// backend.
+    /// `PATCH /storage`: keep the settings given. [`Self::follow`] passes them on.
     pub async fn change(
         &self,
+        sql: &SqliteClient,
         change: StorageSettings,
     ) -> Result<StorageStatus, ApiError> {
         if change.cap.is_some_and(|cap| cap <= 0)
@@ -376,31 +378,56 @@ impl Storage {
                 "The caps are bytes: more than zero for storage, zero or more for egress.",
             ));
         }
-        sqlx::query(
-            "UPDATE core SET storage_enabled = coalesce(?, storage_enabled), \
-             storage_cap = coalesce(?, storage_cap), \
-             storage_egress_cap = coalesce(?, storage_egress_cap) WHERE id = 1",
-        )
-        .bind(change.enabled)
-        .bind(change.cap)
-        .bind(change.egress_cap)
-        .execute(&self.db)
+        crate::settings::change(sql, |settings| {
+            if let Some(enabled) = change.enabled {
+                settings.storage_enabled = enabled;
+            }
+            if let Some(cap) = change.cap {
+                settings.storage_cap = Some(cap.unsigned_abs());
+            }
+            if let Some(cap) = change.egress_cap {
+                settings.storage_egress_cap = cap.unsigned_abs();
+            }
+        })
         .await
         .map_err(internal)?;
-        let settings = self.settings().await.map_err(internal)?;
-        // A store that is not running starts with the new caps.
-        let running = self.running.borrow().clone();
-        if let Some(running) = running {
-            let caps = Caps {
-                cap: settings.cap,
-                egress_cap: settings.egress_cap,
-            };
-            if let Err(error) = running.local.config(caps).await {
-                warn!(%error, "could not pass the new caps to the store");
+        self.status().await
+    }
+
+    /// After each change of the storage settings, pass the caps to the running store and tell
+    /// the backend. A store that is not running starts with the new caps.
+    pub fn follow(self: &Arc<Self>, sql: &SqliteClient) {
+        let storage = Arc::clone(self);
+        let changes = crate::settings::changes(sql, |settings| {
+            (
+                settings.storage_enabled,
+                settings.storage_cap,
+                settings.storage_egress_cap,
+            )
+        });
+        tokio::spawn(async move {
+            let mut changes = std::pin::pin!(changes);
+            while changes.next().await.is_some() {
+                storage.settings_changed().await;
             }
+        });
+    }
+
+    async fn settings_changed(&self) {
+        let running = self.running.borrow().clone();
+        if let Some(running) = running
+            && let Ok(settings) = self.settings().await
+            && let Err(error) = running
+                .local
+                .config(Caps {
+                    cap: settings.cap,
+                    egress_cap: settings.egress_cap,
+                })
+                .await
+        {
+            warn!(%error, "could not pass the new caps to the store");
         }
         self.owe_report().await;
-        self.status().await
     }
 
     /// Owe the backend a storage report. A Core without a backend reports nothing.

@@ -23,7 +23,7 @@ impl Presence {
 pub async fn start_presence(engine: Desktop, presence: Arc<Presence>) {
     let res = presence
         .discord_rpc
-        .clear_to_default(true, engine.db(), &engine.process_manager)
+        .clear_to_default(true, engine.pool(), &engine.process_manager)
         .await;
 
     if let Err(e) = res {
@@ -47,7 +47,7 @@ pub async fn start_presence(engine: Desktop, presence: Arc<Presence>) {
 pub async fn show_presence(engine: &Desktop, presence: &Presence) {
     let _ = presence
         .discord_rpc
-        .clear_to_default(true, engine.db(), &engine.process_manager)
+        .clear_to_default(true, engine.pool(), &engine.process_manager)
         .await;
     let playing = engine
         .process_manager

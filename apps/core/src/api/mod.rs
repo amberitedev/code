@@ -22,6 +22,7 @@ pub mod performance;
 pub mod properties;
 pub mod servers;
 pub mod sessions;
+mod settings;
 pub mod startup;
 pub mod storage;
 #[cfg(test)]
@@ -46,7 +47,9 @@ use hyper_util::{
     service::TowerToHyperService,
 };
 use rsfx::http::Handler as _;
-use rsfx::rpc::{RpcSerialization, RpcServer, serve_socket_annotated};
+use rsfx::rpc::{
+    RpcSerialization, RpcServer, RpcServerOptions, serve_socket_annotated,
+};
 use rsfx::socket::Socket;
 use serde::Deserialize;
 use sqlx::SqlitePool;
@@ -110,20 +113,23 @@ impl FromRef<Shared> for Arc<Engine> {
     }
 }
 
-rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
-
-/// The engine's RPCs on this Core, behind [`CoreAccess`](crate::access::CoreAccess) and
-/// [`RemoteRpcs`](crate::access::RemoteRpcs): over Connect for the App, and at `/rpc` on the router.
-pub fn engine_rpcs(state: &CoreState) -> Result<RpcServer> {
+/// The engine's RPCs on this Core and its own, behind [`CoreAccess`](crate::access::CoreAccess)
+/// and [`RemoteRpcs`](crate::access::RemoteRpcs): over Connect for the App, and at `/rpc` on the
+/// router.
+pub fn rpcs(state: &Arc<CoreState>) -> Result<RpcServer> {
     let access: Arc<dyn engine::access::Access> = state.access.clone();
-    engine::rpc::handlers(
-        RpcServer::builder::<EngineRpcs>()
-            .middleware(crate::access::RemoteRpcs),
-        Arc::clone(&state.engine),
-        access,
-    )
-    .build()
-    .map_err(|missing| eyre!("{missing}"))
+    let engine = Arc::clone(&state.engine);
+    let builder = RpcServer::builder::<crate::CoreRpcs>()
+        // Included handlers keep this builder's options, so it repeats the engine's.
+        .options(RpcServerOptions {
+            disable_fatal_defects: true,
+            ..RpcServerOptions::default()
+        })
+        .middleware(crate::access::RemoteRpcs)
+        .include(|builder| engine::rpc::handlers(builder, engine, access));
+    settings::handlers(builder, state)
+        .build()
+        .map_err(|missing| eyre!("{missing}"))
 }
 
 /// `rpc` as NDJSON POSTs, for whoever reaches the router: the CLI on the local socket, which is

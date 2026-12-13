@@ -169,6 +169,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         Arc::clone(&access.owed),
     ));
     storage.start();
+    storage.follow(engine.pool());
     let servers = Servers::open(
         paths.clone(),
         db.clone(),
@@ -190,6 +191,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         http.clone(),
         config.update_url.clone(),
     ));
+    update.follow(engine.pool());
     tokio::spawn(Arc::clone(&update).auto(Arc::clone(&servers)));
     tokio::spawn(crate::servers::restarts::run(Arc::clone(&servers)));
     let network = Arc::new(Network::new(
@@ -214,7 +216,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     });
     tokio::spawn(api::events::watch_power(Arc::clone(&state)));
     tokio::spawn(api::follow::apply_on_stop(Arc::clone(&state)));
-    let rpc = api::engine_rpcs(&state)?;
+    let rpc = api::rpcs(&state)?;
     let router = api::router(Arc::clone(&state), &rpc);
     let address = SocketAddr::new(config.bind, config.port);
     let connect = Arc::new(crate::network::connect::Connect::open(

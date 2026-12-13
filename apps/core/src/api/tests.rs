@@ -120,10 +120,7 @@ async fn core_with_backend(backend: Option<&str>) -> Core {
     });
     Core {
         _dir: dir,
-        router: router(
-            Arc::clone(&state),
-            &super::engine_rpcs(&state).unwrap(),
-        ),
+        router: router(Arc::clone(&state), &super::rpcs(&state).unwrap()),
         state,
         signer,
         core_id,
@@ -1806,20 +1803,13 @@ async fn the_doctor_and_disk_usage_are_the_owners() {
 /// is its own user, and as a socket a session upgrades to, as the App opens over Connect.
 #[tokio::test]
 async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
-    use axum::http::header::{AUTHORIZATION, CONNECTION, UPGRADE};
-    use hyper_util::rt::TokioIo;
     use rsfx::rpc::{RpcClient, RpcError, RpcSerialization};
-    use rsfx::socket::Socket;
 
-    use super::{
-        EngineRpcs,
-        engine_rpcs::{
-            GetInstance, GetInstanceError, ListInstanceLogs,
-            ListInstanceLogsError,
-        },
+    rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
+
+    use engine_rpcs::{
+        GetInstance, GetInstanceError, ListInstanceLogs, ListInstanceLogsError,
     };
-
-    rsfx::import!({ EngineError } from "@amberite/contracts/engine");
 
     let core = core().await;
     // Reaches this machine, so it is not marked `Remote`.
@@ -1840,30 +1830,8 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
         RpcClient::<EngineRpcs>::http(&url, RpcSerialization::Ndjson).unwrap();
     assert_eq!(cli.call(get()).await.unwrap().id, core.server);
 
-    let socket = async |token: &str| {
-        let (app, ours) = tokio::io::duplex(1 << 16);
-        tokio::spawn(super::serve_connection(ours, core.router.clone()));
-        let (mut sender, connection) =
-            hyper::client::conn::http1::handshake(TokioIo::new(app))
-                .await
-                .unwrap();
-        tokio::spawn(connection.with_upgrades());
-        let request = axum::http::Request::get("/rpc")
-            .header(UPGRADE, contracts::core::RPC_PROTOCOL)
-            .header(CONNECTION, "upgrade")
-            .header(AUTHORIZATION, format!("Bearer {token}"))
-            .body(http_body_util::Empty::<bytes::Bytes>::new())
-            .unwrap();
-        let mut response = sender.send_request(request).await.unwrap();
-        if response.status() != StatusCode::SWITCHING_PROTOCOLS {
-            return Err(response.status());
-        }
-        let upgraded = hyper::upgrade::on(&mut response).await.unwrap();
-        Ok(RpcClient::<EngineRpcs>::socket(
-            Socket::from_stream(TokioIo::new(upgraded)),
-            RpcSerialization::Ndjson,
-        ))
-    };
+    let socket =
+        async |token: &str| rpc_socket::<EngineRpcs>(&core, token).await;
     let owner = socket(&core.sign_in("owner").await).await.unwrap();
     owner.call(logs()).await.unwrap();
     let machine = owner.call(get()).await;
@@ -1890,6 +1858,133 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
         matches!(
             ended,
             Err(RpcError::Failure(ListInstanceLogsError::SessionEnded(_)))
+        ),
+        "{ended:?}"
+    );
+}
+
+/// An RPC socket on `core`'s router as the session `token`, as the App opens over Connect.
+async fn rpc_socket<G: rsfx::rpc::RpcGroup>(
+    core: &Core,
+    token: &str,
+) -> Result<rsfx::rpc::RpcClient<G>, StatusCode> {
+    use axum::http::header::{AUTHORIZATION, CONNECTION, UPGRADE};
+    use hyper_util::rt::TokioIo;
+
+    let (app, ours) = tokio::io::duplex(1 << 16);
+    tokio::spawn(super::serve_connection(ours, core.router.clone()));
+    let (mut sender, connection) =
+        hyper::client::conn::http1::handshake(TokioIo::new(app))
+            .await
+            .unwrap();
+    tokio::spawn(connection.with_upgrades());
+    let request = axum::http::Request::get("/rpc")
+        .header(UPGRADE, contracts::core::RPC_PROTOCOL)
+        .header(CONNECTION, "upgrade")
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .body(http_body_util::Empty::<bytes::Bytes>::new())
+        .unwrap();
+    let mut response = sender.send_request(request).await.unwrap();
+    if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+        return Err(response.status());
+    }
+    let upgraded = hyper::upgrade::on(&mut response).await.unwrap();
+    Ok(rsfx::rpc::RpcClient::socket(
+        rsfx::socket::Socket::from_stream(TokioIo::new(upgraded)),
+        rsfx::rpc::RpcSerialization::Ndjson,
+    ))
+}
+
+/// The settings answer the owner over the connection, and a watch sends each write. Choosing
+/// what Core installs next needs a fresh ticket; a stranger and an ended session are refused.
+#[tokio::test]
+async fn server_settings_answer_the_owner_and_follow_each_write() {
+    use futures::StreamExt;
+    use rsfx::rpc::{CallOptions, RpcError};
+    use sha2::{Digest, Sha256};
+
+    use crate::{
+        CoreRpcs,
+        core_rpcs::{
+            GetServerSettings, GetServerSettingsError, SetServerSettings,
+            SetServerSettingsError, WatchServerSettings,
+        },
+    };
+
+    rsfx::import!({ UpdateChannel } from "@amberite/contracts/settings");
+
+    let core = core().await;
+    let owner = rpc_socket::<CoreRpcs>(&core, &core.sign_in("owner").await)
+        .await
+        .unwrap();
+    let mut watch = owner.stream(WatchServerSettings {});
+    let mut settings = watch.next().await.unwrap().unwrap();
+    assert_eq!(owner.call(GetServerSettings {}).await.unwrap(), settings);
+
+    settings.storage_enabled = false;
+    settings.storage_cap = Some(1 << 30);
+    owner
+        .call(SetServerSettings {
+            settings: settings.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(watch.next().await.unwrap().unwrap(), settings);
+
+    settings.update_channel = UpdateChannel::Beta;
+    let unticketed = owner
+        .call(SetServerSettings {
+            settings: settings.clone(),
+        })
+        .await;
+    assert!(
+        matches!(
+            unticketed,
+            Err(RpcError::Failure(
+                SetServerSettingsError::FreshTicketNeeded(_)
+            ))
+        ),
+        "{unticketed:?}"
+    );
+    owner
+        .call_with(
+            SetServerSettings {
+                settings: settings.clone(),
+            },
+            CallOptions::default()
+                .header(contracts::core::TICKET_HEADER, core.ticket("owner")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(watch.next().await.unwrap().unwrap(), settings);
+
+    sqlx::query(
+        "INSERT INTO sessions (id, token_hash, user_id, device_name, created_at,          last_used_at, expires_at) VALUES ('theirs', ?1, 'stranger', 'Phone', ?2, ?2, ?2 + 3600)",
+    )
+    .bind(Sha256::digest(b"stranger").to_vec())
+    .bind(now())
+    .execute(&core.state.db)
+    .await
+    .unwrap();
+    let stranger = rpc_socket::<CoreRpcs>(&core, "stranger").await.unwrap();
+    let refused = stranger.call(GetServerSettings {}).await;
+    assert!(
+        matches!(
+            refused,
+            Err(RpcError::Failure(GetServerSettingsError::Forbidden(_)))
+        ),
+        "{refused:?}"
+    );
+
+    sqlx::query("UPDATE sessions SET expires_at = 0")
+        .execute(&core.state.db)
+        .await
+        .unwrap();
+    let ended = owner.call(GetServerSettings {}).await;
+    assert!(
+        matches!(
+            ended,
+            Err(RpcError::Failure(GetServerSettingsError::SessionEnded(_)))
         ),
         "{ended:?}"
     );

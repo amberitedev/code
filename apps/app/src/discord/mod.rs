@@ -4,7 +4,7 @@ use discord_rich_presence::{
     DiscordIpc, DiscordIpcClient,
     activity::{Activity, Assets},
 };
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
 use tokio::sync::RwLock;
 
 use engine::ProcessManager;
@@ -48,11 +48,10 @@ impl DiscordGuard {
         &self,
         msg: &str,
         reconnect_if_fail: bool,
-        pool: &SqlitePool,
+        sql: &SqliteClient,
     ) -> engine::Result<()> {
         // Check if discord is disabled, and if so, clear the activity instead
-        let settings = crate::settings::Settings::get(pool).await?;
-        if !settings.discord_rpc {
+        if !crate::settings::client(sql).await?.discord_rpc {
             Ok(self.clear_activity(true).await?)
         } else {
             Ok(self.force_set_activity(msg, reconnect_if_fail).await?)
@@ -125,11 +124,10 @@ impl DiscordGuard {
     pub async fn clear_to_default(
         &self,
         reconnect_if_fail: bool,
-        pool: &SqlitePool,
+        sql: &SqliteClient,
         process_manager: &ProcessManager,
     ) -> engine::Result<()> {
-        let settings = crate::settings::Settings::get(pool).await?;
-        if !settings.discord_rpc {
+        if !crate::settings::client(sql).await?.discord_rpc {
             println!("Discord is disabled, clearing activity");
             return self.clear_activity(true).await;
         }
@@ -139,11 +137,11 @@ impl DiscordGuard {
             self.set_activity(
                 &format!("Playing {}", existing_child.instance_name),
                 reconnect_if_fail,
-                pool,
+                sql,
             )
             .await?;
         } else {
-            self.set_activity("Idling...", reconnect_if_fail, pool)
+            self.set_activity("Idling...", reconnect_if_fail, sql)
                 .await?;
         }
         Ok(())

@@ -73,6 +73,10 @@ normal browser tab.
 - **The backend** uses Effect's Cloudflare support and stays inside the free Workers limits.
 - **Databases:** one per program, holding the engine's tables plus that program's own. The App's
   and the Core's both live in the settings folder. Rust reaches them through `rsfx::sql`.
+- **Settings** are sections in `contracts/src/settings.ts`, each with one get, set and watch. A
+  write goes through the program's one `SqliteClient` (the engine's `pool()`) and invalidates its
+  section's key; a watch, the screen's or Rust's, is `sql.reactive` on that key. A write straight
+  to the sqlx pool, or through another client, reaches no watcher.
 - **Removed:** Vue, REST, axum, `tauri-plugin-http`, the loopback proxy, `ts-rs`, the hand-written
   Rust contracts and the checker that compared them.
 - **Modrinth's packages stay where they are, our additions included,** so their changes keep

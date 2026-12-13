@@ -2,6 +2,8 @@
 import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
+import { AppSettingsRpcs } from './settings'
+
 /** Why the engine could not start. The UI words each one; only an unknown cause carries a message. */
 export const StartupFailure = Schema.TaggedUnion({
 	/** The data folder was being moved, and its new disk has no room for it. */
@@ -26,4 +28,4 @@ export const DesktopRpcs = RpcGroup.make(
 	Rpc.make('WatchStartup', { success: Startup, stream: true }),
 	/** Starts the engine again after it failed. Does nothing while starting or once ready. */
 	Rpc.make('RetryStartup', {}),
-)
+).merge(AppSettingsRpcs)
