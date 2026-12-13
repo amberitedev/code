@@ -11,13 +11,18 @@
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use contracts::core::{Action, ActionUser};
 use engine::{BackendSession, BackendSessionKind, Sessions};
+use rsfx::Never;
 use rsfx::rpc::{Member, Rpc, Unary};
+use rsfx::schedule::{Options, Schedule};
 use sharing_client::backend::{Backend, BackendCallError};
 use sharing_client::shares::{Caller, ShareBackend};
 use sqlx::{SqliteConnection, SqlitePool};
@@ -135,10 +140,10 @@ fn failure(error: BackendCallError) -> Failure {
     }
 }
 
-/// Wait before the next try after `failures` failures in a row: 10 seconds, doubling, at most an
-/// hour.
-fn backoff(failures: u32) -> Duration {
-    Duration::from_secs((10u64 << failures.min(9)).min(3600))
+/// The waits between tries: 10 seconds, doubling, at most an hour.
+fn backoff() -> Schedule {
+    Schedule::exponential(Duration::from_secs(10))
+        .min(Schedule::spaced(Duration::from_secs(3600)))
 }
 
 /// Keep the backend current for as long as Core runs: pair, connect, then send owed calls as they
@@ -160,7 +165,7 @@ pub async fn run(sync: Arc<Sync>) {
         .await;
         let Some(key) = sync.key().await else {
             // Paired but the key cannot be read: wait rather than spin.
-            tokio::time::sleep(backoff(1)).await;
+            rsfx::clock::sleep(backoff().delay(1).unwrap_or_default()).await;
             continue;
         };
         // The link runs beside owed calls and retries on its own, so a call the backend keeps
@@ -176,46 +181,50 @@ pub async fn run(sync: Arc<Sync>) {
 
 impl Sync {
     /// Report this Core's state, then send owed calls as they come, reconnecting with backoff
-    /// whenever the backend is lost, until it says this Core was removed.
+    /// whenever the backend is lost, until it says this Core was removed. Each loss starts the
+    /// backoff again.
     async fn serve(&self, key: &str, addresses: &watch::Receiver<Addresses>) {
-        let mut failures = 0;
-        loop {
-            let lost = match self.connect(key, addresses).await {
-                Ok(()) => {
-                    if failures > 0 {
-                        activity::log(
-                            &self.db,
-                            ActionUser::Core,
-                            None,
-                            Action::ConnectionRestored,
-                        )
-                        .await;
-                    }
-                    failures = 0;
-                    info!("connected to the backend");
-                    self.serve_owed(key, addresses).await
+        let outage = AtomicBool::new(false);
+        let lost = |problem: String| {
+            let first = !outage.swap(true, Ordering::Relaxed);
+            async move {
+                warn!(%problem, "lost the backend, reconnecting");
+                if first {
+                    let lost = Action::ConnectionLost { problem };
+                    activity::log(&self.db, ActionUser::Core, None, lost).await;
                 }
-                Err(lost) => lost,
-            };
-            let Lost::Unreachable(problem) = lost else {
-                return;
-            };
-            if failures == 0 {
-                activity::log(
-                    &self.db,
-                    ActionUser::Core,
-                    None,
-                    Action::ConnectionLost {
-                        problem: problem.clone(),
-                    },
-                )
-                .await;
             }
-            failures += 1;
-            let wait = backoff(failures);
-            warn!(%problem, "lost the backend, reconnecting in {}s", wait.as_secs());
-            tokio::time::sleep(wait).await;
-        }
+        };
+        let connect = || async {
+            let connected = self.connect(key, addresses).await;
+            if let Err(Lost::Unreachable(problem)) = &connected {
+                lost(problem.clone()).await;
+            }
+            connected
+        };
+        let session = || async {
+            rsfx::retry(
+                connect,
+                Options::new()
+                    .schedule(backoff())
+                    .r#while(|lost| matches!(lost, Lost::Unreachable(_))),
+            )
+            .await?;
+            if outage.swap(false, Ordering::Relaxed) {
+                let restored = Action::ConnectionRestored;
+                activity::log(&self.db, ActionUser::Core, None, restored).await;
+            }
+            info!("connected to the backend");
+            match self.serve_owed(key, addresses).await {
+                Lost::Unreachable(problem) => {
+                    lost(problem).await;
+                    Ok(())
+                }
+                Lost::Removed => Err(Lost::Removed),
+            }
+        };
+        // Ends only once the backend says this Core was removed.
+        let _ = rsfx::repeat(session, Schedule::forever()).await;
     }
 
     /// The backend key, which the engine is given too.
@@ -281,12 +290,11 @@ impl Sync {
         self: Arc<Self>,
         sender: watch::Sender<Addresses>,
     ) {
-        loop {
-            tokio::time::sleep(CHECK_EVERY).await;
+        let check = || async {
             let previous = sender.borrow().public.clone();
             let next = self.addresses(previous.as_deref()).await;
             if *sender.borrow() == next {
-                continue;
+                return Ok::<_, Never>(());
             }
             info!(local = %next.local, public = ?next.public, "this Core's address changed");
             sender.send_replace(next);
@@ -298,7 +306,10 @@ impl Sync {
                 Ok(()) => self.access.owed.notify_one(),
                 Err(error) => warn!(%error, "could not owe a state report"),
             }
-        }
+            Ok(())
+        };
+        rsfx::clock::sleep(CHECK_EVERY).await;
+        let _ = rsfx::repeat(check, Schedule::spaced(CHECK_EVERY)).await;
     }
 
     /// Report this Core's state, as on every start and reconnect.
@@ -410,7 +421,7 @@ impl Sync {
                         "UPDATE backend_owed SET attempts = ?, next_attempt_at = ? WHERE id = ?",
                     )
                     .bind(attempts)
-                    .bind(now + backoff(attempts).as_secs() as i64)
+                    .bind(now + backoff().delay(attempts).unwrap_or_default().as_secs() as i64)
                     .bind(id)
                     .execute(&self.db)
                     .await
@@ -523,7 +534,8 @@ impl Sync {
             }
             Err(error) => {
                 warn!(%error, "could not un-pair");
-                tokio::time::sleep(backoff(1)).await;
+                rsfx::clock::sleep(backoff().delay(1).unwrap_or_default())
+                    .await;
             }
         }
     }
@@ -684,7 +696,10 @@ mod tests {
         assert_eq!(owed(&sync).await[0].1, 1);
         let wait = sync.send_due("amc_key", &addresses()).await.unwrap();
         assert_eq!(fake.calls().len(), 1, "held behind the retry");
-        assert!(wait > Duration::from_secs(5) && wait <= backoff(1));
+        assert!(
+            wait > Duration::from_secs(5)
+                && wait <= backoff().delay(1).unwrap()
+        );
 
         // Once due, all go in order, and the list is empty.
         sqlx::query("UPDATE backend_owed SET next_attempt_at = 0")
@@ -763,8 +778,9 @@ mod tests {
 
     #[test]
     fn backoff_doubles_up_to_an_hour() {
-        assert_eq!(backoff(0), Duration::from_secs(10));
-        assert_eq!(backoff(1), Duration::from_secs(20));
-        assert_eq!(backoff(30), Duration::from_secs(3600));
+        let backoff = backoff();
+        assert_eq!(backoff.delay(0), Some(Duration::from_secs(10)));
+        assert_eq!(backoff.delay(1), Some(Duration::from_secs(20)));
+        assert_eq!(backoff.delay(30), Some(Duration::from_secs(3600)));
     }
 }
