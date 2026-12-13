@@ -135,12 +135,6 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
         instance_rows::get_instance_display_info(instance_id, &state.pool)
             .await?;
     state.workflows.cancel_for_instance(instance_id).await;
-    let _install_guards =
-        crate::install::runner::cancel_jobs_for_instance_deletion(
-            instance_id,
-            state,
-        )
-        .await?;
     if instance_rows::get_instance_by_id(instance_id, &state.pool)
         .await?
         .is_some()

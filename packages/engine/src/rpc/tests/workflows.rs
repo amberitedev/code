@@ -30,7 +30,7 @@ rsfx::import!({
     ApplyShare, BulkUpdateContent, ContentUpdate, CopyInstance, CreateInstance, CreateModpackInstance, CreateSharedInstance,
     EngineFailureKind, ImportInstance, ImportLauncherType,
     InstallExistingInstance, InstallFailed, InstallPackToExistingInstance,
-    InstallPhaseId, ModLoader, PackLocation,
+    InstallPhaseId, ModLoader, PackLocation, ShareVersion,
     WorkflowRun, WorkflowStatus
 } from "@amberite/contracts/engine");
 rsfx::import!({
@@ -767,6 +767,66 @@ async fn each_install_of_an_instance_runs_and_a_cancel_puts_its_stage_back() {
 }
 
 #[tokio::test]
+async fn a_host_learns_how_its_install_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    add_instance(&engine, "local:hosted", "hosted").await;
+    stub::installs("local:hosted", [Install::Succeed, Install::Fail]);
+
+    let first = crate::install::install_existing_instance(
+        &engine,
+        "local:hosted",
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(crate::install::settled(&engine, &first).await, Ok(()));
+    let second = crate::install::install_existing_instance(
+        &engine,
+        "local:hosted",
+        true,
+    )
+    .await
+    .unwrap();
+    assert!(crate::install::settled(&engine, &second).await.is_err());
+    assert!(crate::install::installing(&engine, "local:hosted"));
+}
+
+#[tokio::test]
+async fn opening_the_engine_resets_only_the_install_stages_no_run_will_finish()
+{
+    use crate::state::InstanceInstallStage::{
+        MinecraftInstalling, NotInstalled,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    add_instance(&engine, "local:left", "left").await;
+    add_instance(&engine, "local:paused", "paused").await;
+    crate::state::instances::commands::set_instance_install_stage(
+        "local:left",
+        MinecraftInstalling,
+        &engine.pool,
+    )
+    .await
+    .unwrap();
+    stub::installs("local:paused", [Install::Fail]);
+    let paused = crate::install::install_existing_instance(
+        &engine,
+        "local:paused",
+        true,
+    )
+    .await
+    .unwrap();
+    assert!(crate::install::settled(&engine, &paused).await.is_err());
+
+    crate::install::recovery::reset_orphaned_install_stages(&engine)
+        .await
+        .unwrap();
+    assert_eq!(stage(&engine, "local:left").await, NotInstalled);
+    assert_eq!(stage(&engine, "local:paused").await, MinecraftInstalling);
+}
+
+#[tokio::test]
 async fn an_install_of_an_instance_whose_game_is_open_is_refused_before_it_starts()
  {
     let dir = tempfile::tempdir().unwrap();
@@ -986,7 +1046,7 @@ async fn a_cancelled_share_update_restores_its_backup() {
     let apply = ApplyShare {
         run_id: "apply".into(),
         instance_id: id.into(),
-        version: None,
+        share: ShareVersion::Latest {},
     };
     let execution_id = client.call(ApplyShareDiscard(apply)).await.unwrap();
     watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())

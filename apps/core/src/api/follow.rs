@@ -13,10 +13,7 @@ use contracts::{
     },
     server::Req,
 };
-use engine::{
-    install::{InstallJobStatus, SharedInstanceInstallData},
-    state::{SharedInstanceAttachment, SharedInstanceRole},
-};
+use engine::state::{SharedInstanceAttachment, SharedInstanceRole};
 
 use super::{
     CoreState, api_error, internal,
@@ -34,8 +31,8 @@ pub async fn follow(
 ) -> Result<Empty, ApiError> {
     let id = params.id;
     state.access.require(&caller, &id).await?;
-    // Read now, so a version that cannot go fails the request.
-    let data = engine::instance::followed_shared_instance_version(
+    // Read now, so a version that cannot go fails the request. The update reads it again.
+    engine::instance::followed_shared_instance_version(
         &state.engine,
         &id,
         &body.shared_instance_id,
@@ -48,10 +45,6 @@ pub async fn follow(
         Err(error) => return Err(error.into()),
     };
     // A version still waiting from an earlier push is superseded.
-    let pending = match hold {
-        Some(_) => None,
-        None => Some(serde_json::to_string(&data).map_err(internal)?),
-    };
     sqlx::query(
         "INSERT INTO follows (server_id, instance_id, instance_name, shared_instance_id, state, error, pending, start_after) \
          VALUES (?, ?, ?, ?, ?, NULL, ?, ?) \
@@ -65,7 +58,7 @@ pub async fn follow(
     .bind(&body.instance.name)
     .bind(&body.shared_instance_id)
     .bind(if hold.is_some() { "applying" } else { "pending" })
-    .bind(&pending)
+    .bind(hold.is_none())
     .bind(body.restart && hold.is_none())
     .execute(&state.db)
     .await
@@ -74,7 +67,9 @@ pub async fn follow(
     activity::log(&state.db, &caller, Some(&id), Action::ContentChanged).await;
     match hold {
         Some(hold) => {
-            if let Err(error) = apply(&state, hold, data, false).await {
+            if let Err(error) =
+                apply(&state, hold, body.shared_instance_id, false).await
+            {
                 failed(&state, &id, &error.description).await;
                 return Err(error);
             }
@@ -104,12 +99,11 @@ pub async fn apply_on_stop(state: Arc<CoreState>) {
     use tokio::sync::broadcast::error::RecvError;
 
     let mut events = state.servers.events.subscribe();
-    let waiting: Vec<String> = sqlx::query_scalar(
-        "SELECT server_id FROM follows WHERE pending IS NOT NULL",
-    )
-    .fetch_all(&state.db)
-    .await
-    .unwrap_or_default();
+    let waiting: Vec<String> =
+        sqlx::query_scalar("SELECT server_id FROM follows WHERE pending")
+            .fetch_all(&state.db)
+            .await
+            .unwrap_or_default();
     for id in waiting {
         tokio::spawn(apply_pending(Arc::clone(&state), id));
     }
@@ -142,8 +136,8 @@ async fn apply_pending(state: Arc<CoreState>, id: String) {
         }
     };
     let taken: Option<(String, bool)> = match sqlx::query_as(
-        "UPDATE follows SET state = 'applying', pending = NULL \
-         WHERE server_id = ? AND pending IS NOT NULL RETURNING pending, start_after",
+        "UPDATE follows SET state = 'applying', pending = 0 \
+         WHERE server_id = ? AND pending RETURNING shared_instance_id, start_after",
     )
     .bind(&id)
     .fetch_optional(&state.db)
@@ -155,25 +149,22 @@ async fn apply_pending(state: Arc<CoreState>, id: String) {
             return;
         }
     };
-    let Some((pending, start_after)) = taken else {
+    let Some((share_id, start_after)) = taken else {
         return;
     };
     changed(&state, &id);
-    let applied = match serde_json::from_str(&pending) {
-        Ok(data) => apply(&state, hold, data, start_after).await,
-        Err(error) => Err(internal(error)),
-    };
-    if let Err(error) = applied {
+    if let Err(error) = apply(&state, hold, share_id, start_after).await {
         failed(&state, &id, &error.description).await;
     }
 }
 
-/// Apply `data` to the held server in the background, after letting go of the share it had: its
-/// own, or the one it followed before. Starts the server again after when `start_after`.
+/// Apply the latest version of `share_id` to the held server in the background, after letting go
+/// of the share it had: its own, or the one it followed before. Starts the server again after
+/// when `start_after`.
 async fn apply(
     state: &Arc<CoreState>,
     hold: Hold,
-    data: SharedInstanceInstallData,
+    share_id: String,
     start_after: bool,
 ) -> Result<(), ApiError> {
     let id = hold.id().to_owned();
@@ -188,7 +179,7 @@ async fn apply(
                 .await
                 .map_err(api_error)?;
         }
-        Some(followed) if followed.id != data.shared_instance_id => {
+        Some(followed) if followed.id != share_id => {
             engine::instance::unlink_shared_instance(&state.engine, &id)
                 .await
                 .map_err(api_error)?;
@@ -196,17 +187,14 @@ async fn apply(
         }
         _ => {}
     }
-    let job = engine::install::update_shared_instance(
-        id.clone(),
-        Some(data),
-        &state.engine,
-    )
-    .await
-    .map_err(api_error)?;
+    let execution_id =
+        engine::install::apply_followed_share(&state.engine, &id, &share_id)
+            .await
+            .map_err(api_error)?;
     let state = Arc::clone(state);
     tokio::spawn(async move {
-        match job_error(&state, &job.job_id).await {
-            None => {
+        match engine::install::settled(&state.engine, &execution_id).await {
+            Ok(()) => {
                 let _ = sqlx::query(
                     "UPDATE follows SET state = NULL, error = NULL WHERE server_id = ?",
                 )
@@ -215,7 +203,7 @@ async fn apply(
                 .await;
                 changed(&state, &id);
             }
-            Some(error) => failed(&state, &id, &error).await,
+            Err(error) => failed(&state, &id, &error).await,
         }
         finish_job(Arc::clone(&state), hold).await;
         if start_after && let Err(error) = state.servers.start(&id).await {
@@ -223,24 +211,6 @@ async fn apply(
         }
     });
     Ok(())
-}
-
-/// Wait for install job `job_id` to end, and say why it failed when it did.
-async fn job_error(state: &CoreState, job_id: &str) -> Option<String> {
-    let job_id = match job_id.parse() {
-        Ok(job_id) => job_id,
-        Err(error) => return Some(format!("{error}")),
-    };
-    // Returns once the job ended, however it ended; the job says how.
-    let _ = engine::install::runner::wait_for_job(job_id, &state.engine).await;
-    match engine::install::get_job(job_id, &state.engine).await {
-        Ok(job) if job.status == InstallJobStatus::Succeeded => None,
-        Ok(job) => Some(job.error.map_or_else(
-            || job.status.as_str().to_owned(),
-            |error| error.message,
-        )),
-        Err(error) => Some(format!("{error:#}")),
-    }
 }
 
 async fn failed(state: &CoreState, id: &str, error: &str) {

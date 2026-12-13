@@ -593,7 +593,6 @@ pub(super) async fn install_pack(
         state,
     )
     .await?;
-    reporter.clear_context().await?;
     Ok(instance_id)
 }
 
@@ -1407,12 +1406,10 @@ mod server_pack_tests {
         );
     }
 
-    /// Back the server's mods up as the install runner does, let an install write half a jar
-    /// and fail, and roll it back. The mods must be as they were.
+    /// Back the server's mods up as an install run does, let an install write half a jar and
+    /// fail, and roll it back. The mods must be as they were.
     async fn fail_an_install(server: &Server) {
-        use crate::api::pack::install_from::CreatePackLocation;
-        use crate::install::model::{InstallJobState, InstallRollbackState};
-        use crate::install::{InstallRequest, recovery};
+        use crate::install::recovery;
 
         let state = &server.state;
         let mods = server.dir.join("mods");
@@ -1424,31 +1421,19 @@ mod server_pack_tests {
             .map(|entry| read(entry.unwrap()))
             .collect();
         let metadata = super::instance_metadata(state, ID).await.unwrap();
-        let request = InstallRequest::InstallPackToExistingInstance {
-            instance_id: ID.to_owned(),
-            location: CreatePackLocation::FromFile {
-                path: "broken.mrpack".into(),
-            },
-            post_install_edit: None,
-        };
-        let mut job = InstallJobState::new(&request);
-        job.paths.staging_dir = Some(
-            recovery::prepare_instance_update_backup(
-                &uuid::Uuid::new_v4().to_string(),
-                &metadata,
-                Some(vec!["mods".to_owned()]),
-                state,
-            )
-            .await
-            .unwrap(),
-        );
-        job.rollback = Some(InstallRollbackState {
-            install_stage: metadata.instance.install_stage,
-            instance: metadata,
-        });
+        let backup = recovery::prepare_instance_update_backup(
+            &uuid::Uuid::new_v4().to_string(),
+            &metadata,
+            Some(vec!["mods".to_owned()]),
+            state,
+        )
+        .await
+        .unwrap();
         server.write("mods/broken.jar", "half");
 
-        recovery::apply_cleanup(&job, state).await.unwrap();
+        recovery::restore_instance_update(&backup, &metadata, state)
+            .await
+            .unwrap();
 
         let mut is: Vec<_> = std::fs::read_dir(&mods)
             .unwrap()

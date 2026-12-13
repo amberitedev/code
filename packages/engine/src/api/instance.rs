@@ -48,11 +48,10 @@ pub use self::paths::{get_full_path, get_mod_full_path};
 pub use self::projects::{
     InstallProjectWithDependenciesRequest, add_project_from_path,
     add_project_from_version, ensure_metadata_content_unlocked,
-    install_content_plan, install_modrinth_modpack,
-    install_project_with_dependencies, is_file_on_modrinth, remove_project,
-    repair_managed_modrinth, resolve_project_with_dependencies,
+    install_content_plan, install_project_with_dependencies,
+    is_file_on_modrinth, remove_project, resolve_project_with_dependencies,
     set_project_locked, switch_project_version_with_dependencies,
-    toggle_disable_project, update_managed_modrinth_version, update_project,
+    toggle_disable_project, update_project,
 };
 pub use self::run::{
     LaunchCredentials, LaunchDefaults, LaunchRequest, QuickPlayType, kill,
@@ -87,11 +86,10 @@ pub use self::shared::{
     get_shared_instance_publish_preview,
     get_shared_instance_publish_support_details,
     get_shared_instance_relink_preview, get_shared_instance_update_preview,
-    get_shared_instance_users, install_shared_instance,
-    invite_shared_instance_users, leave_remote_shared_instance,
-    publish_shared_instance, relink_shared_instance,
-    remove_shared_instance_users, restore_shared_instance_version,
+    get_shared_instance_users, invite_shared_instance_users,
+    leave_remote_shared_instance, publish_shared_instance,
+    relink_shared_instance, remove_shared_instance_users,
     revoke_shared_instance_invite, set_shared_history_kept,
     unlink_shared_instance, unpublish_remote_shared_instance,
-    unpublish_shared_instance, update_shared_instance,
+    unpublish_shared_instance,
 };

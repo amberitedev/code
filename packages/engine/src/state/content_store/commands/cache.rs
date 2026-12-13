@@ -214,19 +214,9 @@ impl ContentStore {
         if self.any_instance_running(state).await? {
             return Ok(reclaimed);
         }
-        for job in crate::install::store::list(false, &state.pool).await? {
-            if matches!(
-                job.status,
-                crate::install::InstallJobStatus::Queued
-                    | crate::install::InstallJobStatus::Running
-            ) {
-                return Ok(reclaimed);
-            }
-            if let Some(backup) = job.state.paths.staging_dir
-                && filesystem::path_exists(&backup).await?
-            {
-                return Ok(reclaimed);
-            }
+        // A run may still need the runtime, and its backup holds what it replaced.
+        if !state.workflows.engine.runs().get().is_empty() {
+            return Ok(reclaimed);
         }
         let mut unused_runtime = runtime
             .files

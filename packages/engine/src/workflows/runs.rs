@@ -5,6 +5,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures::StreamExt;
 use futures::future::BoxFuture;
 use rsfx::schema::{Json, JsonCodec};
 use rsfx::workflow::{RunStatus, WorkflowEngine, WorkflowRun as LiveRun};
@@ -68,7 +69,29 @@ impl Runs {
         })
     }
 
-    pub(super) fn for_instance(&self, instance_id: &str) -> Vec<String> {
+    pub(super) fn status(&self, execution_id: &str) -> Option<WorkflowStatus> {
+        self.rows
+            .get(&execution_id.to_owned())
+            .map(|row| row.status)
+    }
+
+    /// Waits until `done` answers, asking again after each change to the list.
+    pub(super) async fn until<T>(
+        &self,
+        mut done: impl FnMut(&Self) -> Option<T>,
+    ) -> T {
+        let mut changes = self.rows.changes();
+        loop {
+            if let Some(answer) = done(self) {
+                return answer;
+            }
+            if changes.next().await.is_none() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
+    pub(crate) fn for_instance(&self, instance_id: &str) -> Vec<String> {
         self.rows
             .rows()
             .into_iter()
@@ -234,6 +257,24 @@ impl fmt::Debug for RunProgress {
 impl RunProgress {
     pub(crate) fn execution_id(&self) -> &str {
         &self.execution_id
+    }
+
+    /// Content downloaded so far.
+    pub(crate) fn downloading(
+        &self,
+        current: u64,
+        total: u64,
+        secondary: Option<crate::install::InstallProgressSecondary>,
+    ) {
+        self.update(
+            Phase::DownloadingContent,
+            Some(Progress {
+                current,
+                total,
+                secondary,
+            }),
+            Details::Empty,
+        );
     }
 
     pub(crate) fn update(

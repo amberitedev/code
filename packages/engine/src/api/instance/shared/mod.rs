@@ -2,8 +2,7 @@ use crate::SharedInstanceUnavailableReason;
 use crate::event::InstancePayloadType;
 use crate::event::emit::emit_instance;
 use crate::install::{
-    InstallJobSnapshot, SharedInstanceExternalFileData,
-    SharedInstanceInstallData,
+    SharedInstanceExternalFileData, SharedInstanceInstallData,
 };
 use crate::state::instances::{InstanceLink, SharedInstanceAttachment};
 use crate::state::{
@@ -76,15 +75,14 @@ pub(crate) use self::publish::sync_shared_instance_icon;
 pub use self::history::{
     delete_shared_instance_version, forget_share_history,
     get_shared_history_settings, get_shared_instance_history,
-    restore_shared_instance_version, set_shared_history_kept,
+    set_shared_history_kept,
 };
 pub use self::install::{
     accept_shared_instance_invite_for_install,
     dismiss_shared_instance_restored_notice,
     get_shared_instance_install_preview,
     get_shared_instance_invite_install_preview,
-    get_shared_instance_update_preview, install_shared_instance,
-    update_shared_instance,
+    get_shared_instance_update_preview,
 };
 pub use self::invites::{
     accept_pending_shared_instance_invite, create_shared_instance_invite_link,

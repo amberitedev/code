@@ -1,8 +1,8 @@
 //! Authentication flow interface
 use crate::event::emit::{emit_loading, init_loading};
 use crate::install::{
-    InstallErrorContext, InstallJavaStep, InstallPhaseDetails, InstallPhaseId,
-    InstallProgress, InstallProgressReporter,
+    InstallJavaStep, InstallPhaseDetails, InstallPhaseId, InstallProgress,
+    InstallProgressReporter,
 };
 use crate::state::JavaVersion;
 use crate::util::fetch::{
@@ -493,18 +493,6 @@ async fn install_java(
     let metadata_url = format!(
         "https://api.azul.com/metadata/v1/zulu/packages?arch={arch}&java_version={java_version}&os={os}&archive_type={archive_type}&javafx_bundled=false&java_package_type={package_type}&crac_supported=false&release_status=ga&availability_types=CA&page_size=1",
     );
-    if let Some(reporter) = &reporter {
-        reporter
-            .set_context(
-                InstallErrorContext::new("fetch Java package metadata")
-                    .urls(vec![metadata_url.clone()])
-                    .java_version(java_version)
-                    .os(std::env::consts::OS)
-                    .arch(std::env::consts::ARCH)
-                    .build(),
-            )
-            .await?;
-    }
     let packages = fetch_json::<Vec<Package>>(
         Method::GET,
         &metadata_url,
@@ -520,19 +508,6 @@ async fn install_java(
     }
 
     if let Some(download) = packages.first() {
-        if let Some(reporter) = &reporter {
-            reporter
-                .set_context(
-                    InstallErrorContext::new("download Java archive")
-                        .urls(vec![download.download_url.clone()])
-                        .file_path(download.name.display().to_string())
-                        .java_version(java_version)
-                        .os(std::env::consts::OS)
-                        .arch(std::env::consts::ARCH)
-                        .build(),
-                )
-                .await?;
-        }
         update_java_install_progress(
             reporter.as_ref(),
             java_version,
@@ -605,20 +580,6 @@ async fn install_java(
 
         let path = state.directories.java_versions_dir();
 
-        if let Some(reporter) = &reporter {
-            reporter
-                .set_context(
-                    InstallErrorContext::new("read Java archive")
-                        .urls(vec![download.download_url.clone()])
-                        .file_path(download.name.display().to_string())
-                        .target_path(path.display().to_string())
-                        .java_version(java_version)
-                        .os(std::env::consts::OS)
-                        .arch(std::env::consts::ARCH)
-                        .build(),
-                )
-                .await?;
-        }
         let directory_name = download
             .name
             .file_name()
@@ -645,20 +606,6 @@ async fn install_java(
             Some(java_step_progress(3)),
         )
         .await?;
-        if let Some(reporter) = &reporter {
-            reporter
-                .set_context(
-                    InstallErrorContext::new("extract Java archive")
-                        .urls(vec![download.download_url.clone()])
-                        .file_path(download.name.display().to_string())
-                        .target_path(path.display().to_string())
-                        .java_version(java_version)
-                        .os(std::env::consts::OS)
-                        .arch(std::env::consts::ARCH)
-                        .build(),
-                )
-                .await?;
-        }
         let java_path =
             install_java_archive(file, archive_type, directory_name, &path)
                 .await?;

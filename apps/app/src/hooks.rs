@@ -125,6 +125,12 @@ impl InstanceHooks for DesktopHooks {
         })
     }
 
+    fn installed<'a>(&'a self, _: &'a Engine, _: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            crate::synced_options::queue_game_locale_index(&self.desktop());
+        })
+    }
+
     fn content_installed<'a>(
         &'a self,
         _: &'a Engine,

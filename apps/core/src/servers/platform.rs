@@ -53,9 +53,8 @@ pub async fn create(
     .map(drop)
 }
 
-/// Install `platform` on a held server with the engine's install job for its instance, and wait
-/// for the job: the server follows no pack from now on. A failed install leaves the server on
-/// what it ran before.
+/// Install `platform` on a held server with an install of its instance, and wait for it: the
+/// server follows no pack from now on. A failed install leaves the server on what it ran before.
 pub async fn install(
     engine: &Arc<Engine>,
     id: &str,
@@ -66,13 +65,12 @@ pub async fn install(
     })?;
     point_at(engine, id, platform, InstanceLink::Unmanaged).await?;
     let installed = async {
-        let job = engine::install::install_existing_instance(
-            id.to_owned(),
-            false,
-            engine,
-        )
-        .await?;
-        engine::install::runner::wait_for_job(job.job_id.parse()?, engine).await
+        let execution_id =
+            engine::install::install_existing_instance(engine, id, false)
+                .await?;
+        engine::install::settled(engine, &execution_id)
+            .await
+            .map_err(|error| engine::ErrorKind::LauncherError(error).into())
     }
     .await;
     if installed.is_err() {

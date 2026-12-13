@@ -12,12 +12,11 @@ use std::sync::Arc;
 use super::super::EngineRpcs;
 use super::super::engine_rpcs::RemoveInstance;
 use super::super::engine_rpcs::{
-    AddProjectFromVersion, GetLinkedModpack, InstallModpack,
-    InstallProjectWithDependencies, ListInstallCandidates,
-    ListInstanceProjects, ListPackExportCandidates, RemoveProject,
-    RepairContent, RepairModpack, SetProjectLocked, SetSide, SetSidesUnlocked,
-    SwitchProjectVersion, SyncContentFiles, ToggleProject,
-    UpdateModpackVersion, UpdateProject, WatchContent,
+    AddProjectFromVersion, GetLinkedModpack, InstallProjectWithDependencies,
+    ListInstallCandidates, ListInstanceProjects, ListPackExportCandidates,
+    RemoveProject, RepairContent, SetProjectLocked, SetSide, SetSidesUnlocked,
+    SwitchProjectVersion, SyncContentFiles, ToggleProject, UpdateProject,
+    WatchContent,
 };
 use super::super::shared::modrinth;
 use super::{Ended, client, config, failed, failure, mine, serve};
@@ -163,12 +162,6 @@ async fn an_instance_that_installs_keeps_its_content() {
     let error = failure(client.call(remove("mods/a.jar")).await);
     assert_eq!(error["_tag"], "ContentLocked");
     assert_eq!(error["reason"], "installing");
-    let modpack = InstallModpack {
-        instance_id: "mine".into(),
-        project_id: "p".into(),
-        version_id: "v".into(),
-    };
-    assert_eq!(failed(client.call(modpack).await), "ContentLocked");
     let version = AddProjectFromVersion {
         instance_id: "mine".into(),
         version_id: "v".into(),
@@ -303,22 +296,6 @@ async fn a_linked_modpack_modrinth_no_longer_has_is_not_found() {
         instance_id: "mine".into(),
     };
     assert_eq!(failed(client.call(modpack).await), "ProjectNotFound");
-}
-
-#[tokio::test]
-async fn an_instance_that_follows_no_pack_has_none_to_install_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let (_, client, _) = modrinth_host(dir.path(), Side::Client).await;
-
-    let update = UpdateModpackVersion {
-        instance_id: "mine".into(),
-        version_id: "v".into(),
-    };
-    assert_eq!(failed(client.call(update).await), "FollowsNoPack");
-    let repair = RepairModpack {
-        instance_id: "mine".into(),
-    };
-    assert_eq!(failed(client.call(repair).await), "FollowsNoPack");
 }
 
 #[tokio::test]

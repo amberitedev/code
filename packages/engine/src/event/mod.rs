@@ -5,8 +5,6 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::install::InstallJobSnapshot;
-
 pub mod emit;
 
 /// Log lines are an event each, so the buffer absorbs a burst before a slow subscriber lags.
@@ -97,7 +95,6 @@ pub enum Event {
     Loading(LoadingPayload),
     Process(ProcessPayload),
     Instance(InstancePayload),
-    InstallJob(std::sync::Arc<InstallJobSnapshot>),
     Warning(WarningPayload),
     Log(LogPayload),
     /// Something in an instance's watched files changed on disk, once per batch of the watcher and

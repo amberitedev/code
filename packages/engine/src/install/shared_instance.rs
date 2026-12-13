@@ -1,10 +1,10 @@
 use super::diagnostics::install_step;
+use super::events::InstallProgressReporter;
 use super::model::{
     InstallPhaseDetails, InstallPhaseId, InstallProgressSecondary,
     SharedInstanceExternalFileData, SharedInstanceInstallData,
     SharedInstanceInstallModpack,
 };
-use super::report::Report;
 use super::runner::{install_pack, modpack_details};
 use crate::ErrorKind;
 use crate::api::instance::{
@@ -18,6 +18,7 @@ use crate::state::{
     SharedInstanceAttachmentInput, SharedInstanceRole,
 };
 use crate::util::fetch::{DownloadReason, REQWEST_CLIENT};
+use crate::workflows::RunProgress;
 use anyhow::{Context, bail};
 use futures::StreamExt;
 use path_util::SafeRelativeUtf8UnixPathBuf;
@@ -264,18 +265,22 @@ impl SharedInstanceApplyPlan {
 /// Boxes the stage before its caller polls it.
 #[inline(never)]
 pub(crate) fn apply_shared_instance_update(
-    report: &mut Report<'_>,
+    report: &RunProgress,
     state: &Engine,
     instance_id: &str,
     data: &SharedInstanceInstallData,
 ) -> impl std::future::Future<Output = crate::Result<()>> + Send {
-    install_step(report.id(), "plan_shared_instance_update", move || {
-        apply_shared_instance_update_inner(report, state, instance_id, data)
-    })
+    install_step(
+        report.execution_id(),
+        "plan_shared_instance_update",
+        move || {
+            apply_shared_instance_update_inner(report, state, instance_id, data)
+        },
+    )
 }
 
 async fn apply_shared_instance_update_inner(
-    report: &mut Report<'_>,
+    report: &RunProgress,
     state: &Engine,
     instance_id: &str,
     data: &SharedInstanceInstallData,
@@ -296,28 +301,32 @@ async fn apply_shared_instance_update_inner(
             .await?;
     }
 
-    tracing::info!(job = %report.id(), instance_id, full_apply = plan.configuration_changed, "Applying shared instance update");
+    tracing::info!(job = %report.execution_id(), instance_id, full_apply = plan.configuration_changed, "Applying shared instance update");
     if plan.configuration_changed {
-        install_step(report.id(), "reinstall_shared_instance", || {
+        install_step(report.execution_id(), "reinstall_shared_instance", || {
             reinstall_shared_instance(report, state, instance_id, data)
         })
         .await
     } else {
-        install_step(report.id(), "apply_shared_instance_changes", || {
-            apply_shared_instance_changes(
-                report,
-                state,
-                instance_id,
-                data,
-                plan,
-            )
-        })
+        install_step(
+            report.execution_id(),
+            "apply_shared_instance_changes",
+            || {
+                apply_shared_instance_changes(
+                    report,
+                    state,
+                    instance_id,
+                    data,
+                    plan,
+                )
+            },
+        )
         .await
     }
 }
 
 async fn reinstall_shared_instance(
-    report: &mut Report<'_>,
+    report: &RunProgress,
     state: &Engine,
     instance_id: &str,
     data: &SharedInstanceInstallData,
@@ -336,25 +345,23 @@ async fn reinstall_shared_instance(
 }
 
 async fn apply_shared_instance_changes(
-    report: &mut Report<'_>,
+    report: &RunProgress,
     state: &Engine,
     instance_id: &str,
     data: &SharedInstanceInstallData,
     plan: SharedInstanceApplyPlan,
 ) -> crate::Result<()> {
-    report
-        .phase(
-            state,
-            InstallPhaseId::PreparingInstance,
-            InstallPhaseDetails::Instance {
-                name: data.name.clone(),
-            },
-        )
-        .await?;
+    report.update(
+        InstallPhaseId::PreparingInstance,
+        None,
+        InstallPhaseDetails::Instance {
+            name: data.name.clone(),
+        },
+    );
 
     let content_change_count = plan.content_change_count();
     if content_change_count > 0 {
-        report.content(state, 0, content_change_count, None).await?;
+        report.downloading(0, content_change_count, None);
     }
 
     for project in plan.changes.project_removals {
@@ -842,44 +849,55 @@ async fn shared_instance_versions_by_id(
 /// Boxes the stage before its caller polls it.
 #[inline(never)]
 pub(crate) fn apply_shared_instance_content(
-    report: &mut Report<'_>,
+    report: &RunProgress,
     state: &Engine,
     instance_id: &str,
     data: &SharedInstanceInstallData,
 ) -> impl std::future::Future<Output = crate::Result<()>> + Send {
-    install_step(report.id(), "apply_shared_instance_content", move || {
-        apply_shared_instance_content_inner(report, state, instance_id, data)
-    })
+    install_step(
+        report.execution_id(),
+        "apply_shared_instance_content",
+        move || {
+            apply_shared_instance_content_inner(
+                report,
+                state,
+                instance_id,
+                data,
+            )
+        },
+    )
 }
 
 async fn apply_shared_instance_content_inner(
-    report: &mut Report<'_>,
+    report: &RunProgress,
     state: &Engine,
     instance_id: &str,
     data: &SharedInstanceInstallData,
 ) -> crate::Result<()> {
-    report
-        .phase(
-            state,
-            InstallPhaseId::PreparingInstance,
-            InstallPhaseDetails::Instance {
-                name: data.name.clone(),
-            },
-        )
-        .await?;
+    report.update(
+        InstallPhaseId::PreparingInstance,
+        None,
+        InstallPhaseDetails::Instance {
+            name: data.name.clone(),
+        },
+    );
 
-    install_step(report.id(), "install_shared_instance_base", || {
-        install_shared_instance_base(report, state, instance_id, data)
-    })
+    install_step(
+        report.execution_id(),
+        "install_shared_instance_base",
+        || install_shared_instance_base(report, state, instance_id, data),
+    )
     .await?;
-    install_step(report.id(), "install_shared_instance_additions", || {
-        install_shared_instance_additions(report, state, instance_id, data)
-    })
+    install_step(
+        report.execution_id(),
+        "install_shared_instance_additions",
+        || install_shared_instance_additions(report, state, instance_id, data),
+    )
     .await
 }
 
 async fn install_shared_instance_base(
-    report: &mut Report<'_>,
+    report: &RunProgress,
     state: &Engine,
     instance_id: &str,
     data: &SharedInstanceInstallData,
@@ -895,13 +913,11 @@ async fn install_shared_instance_base(
         )
         .await?;
         let location = shared_instance_pack_location(modpack);
-        report
-            .phase(
-                state,
-                InstallPhaseId::ResolvingPack,
-                modpack_details(&location),
-            )
-            .await?;
+        report.update(
+            InstallPhaseId::ResolvingPack,
+            None,
+            modpack_details(&location),
+        );
         install_pack(
             report,
             location,
@@ -929,16 +945,14 @@ async fn install_shared_instance_base(
             },
         )
         .await?;
-        report
-            .phase(
-                state,
-                InstallPhaseId::DownloadingMinecraft,
-                InstallPhaseDetails::Minecraft {
-                    game_version: data.game_version.clone(),
-                    loader: data.loader,
-                },
-            )
-            .await?;
+        report.update(
+            InstallPhaseId::DownloadingMinecraft,
+            None,
+            InstallPhaseDetails::Minecraft {
+                game_version: data.game_version.clone(),
+                loader: data.loader,
+            },
+        );
         let context =
             crate::state::instances::commands::get_instance_launch_context(
                 instance_id,
@@ -949,7 +963,7 @@ async fn install_shared_instance_base(
         crate::launcher::install_minecraft_with_reporter(
             &context,
             false,
-            Some(report.reporter(state)),
+            Some(InstallProgressReporter::run(report.clone())),
             state,
         )
         .await?;
@@ -965,7 +979,7 @@ async fn install_shared_instance_base(
 }
 
 async fn install_shared_instance_additions(
-    report: &mut Report<'_>,
+    report: &RunProgress,
     state: &Engine,
     instance_id: &str,
     data: &SharedInstanceInstallData,
@@ -1140,7 +1154,7 @@ struct SharedInstanceModInstall<'a> {
 /// downloads start first so a big download is not left running alone at the
 /// end.
 async fn install_shared_instance_downloads(
-    report: &mut Report<'_>,
+    report: &RunProgress,
     state: &Engine,
     instance_id: &str,
     mods: Vec<SharedInstanceModInstall<'_>>,
@@ -1199,7 +1213,6 @@ async fn install_shared_instance_downloads(
         )
         .buffer_unordered(SHARED_INSTANCE_CONTENT_DOWNLOAD_CONCURRENCY),
         report,
-        state,
         &mut completed,
         total,
         &bytes,
@@ -1222,7 +1235,6 @@ async fn install_shared_instance_downloads(
         )
         .buffer_unordered(SHARED_INSTANCE_CONTENT_DOWNLOAD_CONCURRENCY),
         report,
-        state,
         &mut completed,
         total,
         &bytes,
@@ -1246,7 +1258,6 @@ async fn install_shared_instance_downloads(
         )
         .buffer_unordered(SHARED_INSTANCE_FILE_DOWNLOAD_CONCURRENCY),
         report,
-        state,
         &mut completed,
         total,
         &bytes,
@@ -1309,21 +1320,18 @@ async fn install_shared_instance_mod(
 /// The installs run on this task, so they only advance while `installs` is
 /// polled. Awaiting anything in the loop body pauses all of them, possibly
 /// between `BEGIN IMMEDIATE` and `COMMIT`. A database write awaited there
-/// deadlocks on that held write lock until SQLite's busy timeout fails the job
+/// deadlocks on that held write lock until SQLite's busy timeout fails the run
 /// with "database is locked". The phase is therefore stored before any install
 /// is polled, and ticks only update live progress. Do not add database work to
 /// the loop.
 async fn report_shared_instance_installs(
     installs: impl futures::Stream<Item = crate::Result<()>>,
-    report: &mut Report<'_>,
-    state: &Engine,
+    report: &RunProgress,
     completed: &mut u64,
     total: u64,
     bytes: &DownloadedBytes,
 ) -> crate::Result<()> {
-    report
-        .content(state, *completed, total, Some(bytes.progress()))
-        .await?;
+    report.downloading(*completed, total, Some(bytes.progress()));
     let mut installs = std::pin::pin!(installs);
     let mut ticker = tokio::time::interval_at(
         tokio::time::Instant::now() + SHARED_INSTANCE_PROGRESS_INTERVAL,
@@ -1340,17 +1348,12 @@ async fn report_shared_instance_installs(
                 None => break,
             },
             _ = ticker.tick() => {
-                report.live_content(state, *completed,
-                    total,
-                    Some(bytes.progress()),
-                )
-                .await?;
+                report.downloading(*completed, total, Some(bytes.progress()));
             }
         }
     }
-    report
-        .content(state, *completed, total, Some(bytes.progress()))
-        .await
+    report.downloading(*completed, total, Some(bytes.progress()));
+    Ok(())
 }
 
 async fn install_shared_instance_external_file(

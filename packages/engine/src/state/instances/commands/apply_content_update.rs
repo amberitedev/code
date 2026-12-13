@@ -1,8 +1,7 @@
 use crate::ErrorKind;
 use crate::install::{
-    ContentUpdateSelection, InstallErrorContext, InstallPhaseDetails,
-    InstallPhaseId, InstallProgress, InstallProgressReporter,
-    InstallProgressSecondary,
+    ContentUpdateSelection, InstallPhaseDetails, InstallPhaseId,
+    InstallProgress, InstallProgressReporter, InstallProgressSecondary,
 };
 use crate::modrinth::published;
 use crate::state::instances::{
@@ -233,8 +232,6 @@ pub(crate) async fn apply_bulk_update(
         }
     }
 
-    reporter.clear_context().await?;
-    reporter.persist().await?;
     Ok(())
 }
 
@@ -310,10 +307,6 @@ async fn download_planned_projects(
                         dependency.parent_version_id.clone(),
                     ),
                 };
-                let context =
-                    InstallErrorContext::new("download content update")
-                        .version_id(version_id.clone())
-                        .build();
                 let progress_callback = progress.clone();
                 let reporter_callback = reporter.clone();
                 let mut on_progress = move |current: u64,
@@ -330,7 +323,7 @@ async fn download_planned_projects(
                         progress.report(&reporter).await
                     })
                 };
-                let result = download_project_version_with_progress(
+                let downloaded = download_project_version_with_progress(
                     instance_id,
                     version_id,
                     reason,
@@ -338,9 +331,7 @@ async fn download_planned_projects(
                     state,
                     Some(&mut on_progress),
                 )
-                .await;
-                let downloaded =
-                    reporter.preserve_failure_context(context, result).await?;
+                .await?;
                 let downloaded = match download {
                     PlannedDownload::ProjectUpdate(update) => {
                         validate_update_project(

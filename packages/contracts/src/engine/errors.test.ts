@@ -180,9 +180,6 @@ describe('the content calls', () => {
 		['ToggleProject', [...ownPath, 'ContentDamaged', 'ContentNotFound']],
 		['SetProjectLocked', [...ownPath, 'ContentNotFound']],
 		['RemoveProject', [...ownPath, 'ContentDamaged', 'ContentNotFound']],
-		['InstallModpack', []],
-		['UpdateModpackVersion', ['FollowsNoPack']],
-		['RepairModpack', ['FollowsNoPack']],
 	])('%s refuses locked content, and fails with its own errors', (tag, own) => {
 		expect(errors(tag)).toEqual([...change, ...own].toSorted())
 	})

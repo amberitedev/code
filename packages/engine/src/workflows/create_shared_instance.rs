@@ -11,7 +11,6 @@ use crate::Engine;
 use crate::api::instance::shared_install_data;
 use crate::event::InstancePayloadType;
 use crate::event::emit::emit_instance;
-use crate::install::report::Report;
 use crate::install::runner::shared_instance;
 use crate::install::shared_instance::{
     apply_shared_instance_content, attach_pending_shared_instance,
@@ -123,18 +122,12 @@ async fn install(
     data: &SharedInstanceInstallData,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.job_semaphore.acquire().await?;
+    let _permit = engine.installs.semaphore.acquire().await?;
     #[cfg(test)]
     if let Some(step) = super::stub::next(instance_id) {
         return step.run().await;
     }
-    apply_shared_instance_content(
-        &mut Report::Run(progress),
-        engine,
-        instance_id,
-        data,
-    )
-    .await?;
+    apply_shared_instance_content(&progress, engine, instance_id, data).await?;
     finalize_shared_instance_attachment(instance_id, data, engine).await?;
     emit_instance(&engine.events, instance_id, InstancePayloadType::Edited)
         .await

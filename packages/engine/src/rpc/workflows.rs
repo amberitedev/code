@@ -19,7 +19,6 @@ use super::engine_rpcs::{
 };
 use super::shared::{die, fail};
 use super::{EngineError, EngineRpcs, Forbidden, Handlers, streams, unary};
-use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::workflows::Kind;
 
 rsfx::import!({
@@ -385,29 +384,12 @@ impl Handlers {
         Ok(())
     }
 
-    /// Lists a new run before it is called, so a cancel right after finds it. A run that makes
-    /// its instance must take a free id: cancelling the run deletes the instance.
     async fn start<K: Kind, E>(&self, payload: &K) -> Result<(), Failure<E>> {
-        let workflows = &self.engine.workflows;
-        let execution_id = workflows.engine.execution_id(payload);
-        let started = workflows
-            .engine
-            .payload::<K>(&execution_id)
+        self.engine
+            .workflows
+            .begin(&self.engine, payload)
             .await
-            .map_err(die)?
-            .is_some();
-        if K::MAKES_INSTANCE && !started {
-            let id = payload.instance_id();
-            let taken =
-                instance_rows::get_instance_by_id(id, &self.engine.pool)
-                    .await
-                    .map_err(|error| die(format!("{error:#}")))?;
-            if taken.is_some() {
-                return Err(die(format!("instance id {id} is already in use")));
-            }
-        }
-        workflows.runs.begin(payload.row(&execution_id));
-        Ok(())
+            .map_err(|error| die(format!("{error:#}")))
     }
 
     /// Resume has no error of its own in Effect's proxy, so a run of another workflow is a defect.

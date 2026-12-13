@@ -3,8 +3,10 @@ import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 import * as NodeUtil from 'node:util'
 import type { ModLoader } from '@amberite/contracts/protocol'
-import type { InstallJobSnapshot } from '@amberite/contracts/engine'
-import { localInstalls, localSharing } from '@amberite/contracts/app'
+import type { WorkflowRun } from '@amberite/contracts/engine'
+import { localSharing } from '@amberite/contracts/app'
+import * as Effect from 'effect/Effect'
+import * as Stream from 'effect/Stream'
 
 import { call } from '../src/call.ts'
 import { type App, type Core, FixtureError, state, step, until } from '../src/context.ts'
@@ -88,20 +90,24 @@ export async function instance(
 		})
 	}
 
-	const created = await step(`${owner.name} installs "${spec.name}"`, async () =>
+	const id = `local:${NodeCrypto.randomUUID()}`
+	await step(`${owner.name} installs "${spec.name}"`, async () =>
 		finished(
 			owner,
-			await call(owner, localInstalls.createInstance, null, {
-				name: spec.name,
-				gameVersion: spec.gameVersion,
-				loader,
-				loaderVersion: spec.loaderVersion ?? null,
-				iconPath: null,
-			}),
+			await engine(owner, (rpc) =>
+				rpc.CreateInstanceDiscard({
+					instanceId: id,
+					name: spec.name,
+					gameVersion: spec.gameVersion,
+					loader,
+					loaderVersion: spec.loaderVersion ?? null,
+					iconPath: null,
+					iconConfig: null,
+				}),
+			),
 		),
 	)
-	const id = created.instance_id
-	const [made] = id ? await engine(owner, (rpc) => rpc.GetInstances({ ids: [id] })) : []
+	const [made] = await engine(owner, (rpc) => rpc.GetInstances({ ids: [id] }))
 	if (!made)
 		throw new FixtureError({
 			message: `${owner.name}'s App installed "${spec.name}" but does not list it.`,
@@ -186,7 +192,8 @@ export async function instance(
 			finished(
 				member,
 				await engine(member, (rpc) =>
-					rpc.InstallSharedInstance({
+					rpc.CreateSharedInstanceDiscard({
+						instanceId: `local:${NodeCrypto.randomUUID()}`,
 						sharedInstanceId: share.id,
 						name: spec.name,
 						managerId: owner.account.id,
@@ -202,23 +209,33 @@ export async function instance(
 	return { kind: 'instance', id: made.id, name: spec.name, owner, dir, share: share.id }
 }
 
-/** Waits for an install job, and fails with the engine's own reason when the job does. */
-export async function finished(
-	who: App | Core,
-	job: { readonly job_id: string },
-): Promise<InstallJobSnapshot> {
+/** Waits for the install run `executionId` to end, and fails with the engine's own reason when it fails. */
+export async function finished(who: App | Core, executionId: string): Promise<void> {
 	const name = who.kind === 'app' ? `${who.name}'s App` : `Core ${who.index}`
-	return until(
-		`${name} finishes installing`,
-		async () => {
-			const now = await engine(who, (rpc) => rpc.GetInstallJob({ jobId: job.job_id }))
-			if (now.status === 'succeeded') return now
-			if (now.status === 'queued' || now.status === 'running') return undefined
-			throw new FixtureError({
-				message: `${name} could not install: ${JSON.stringify(now.error ?? now.status)}`,
-			})
-		},
-		// A first install downloads Minecraft, the loader and Java.
-		{ timeoutMs: 15 * 60_000, everyMs: 200 },
+	const failed = (run: WorkflowRun) =>
+		run.status._tag === 'Failed' ? `${run.status.error.message} ${String(run.status.error.cause)}` : undefined
+	// Undefined while the run goes on, null once it is gone, or why it failed. A finished run is removed.
+	const outcome = await engine(who, (rpc) =>
+		rpc.WatchWorkflows().pipe(
+			Stream.map((change) => {
+				switch (change._tag) {
+					case 'Snapshot': {
+						const run = change.rows.find((row) => row.executionId === executionId)
+						return run ? failed(run) : null
+					}
+					case 'Upsert':
+						return change.row.executionId === executionId ? failed(change.row) : undefined
+					case 'Remove':
+						return change.id === executionId ? null : undefined
+				}
+			}),
+			Stream.filter((each) => each !== undefined),
+			Stream.runHead,
+			// A first install downloads Minecraft, the loader and Java.
+			Effect.timeout('15 minutes'),
+		),
 	)
+	const reason = outcome._tag === 'Some' ? outcome.value : 'the run never ended'
+	if (reason !== null)
+		throw new FixtureError({ message: `${name} could not install: ${reason}` })
 }

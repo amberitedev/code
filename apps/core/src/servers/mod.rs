@@ -551,7 +551,7 @@ impl Servers {
         let server = server_rows::get(&self.db, &self.engine, id)
             .await?
             .ok_or_else(|| ServerError::NotFound(id.into()))?;
-        if self.engine_installing(id).await? {
+        if self.engine_installing(id) {
             return Err(ServerError::Installing);
         }
         {
@@ -652,18 +652,10 @@ impl Servers {
         }
     }
 
-    /// Whether the engine has an install job on the server, such as one it took up again after
-    /// Core restarted.
-    pub async fn engine_installing(
-        &self,
-        id: &str,
-    ) -> Result<bool, ServerError> {
-        engine::install::store::list_active_for_instance(id, self.engine.pool())
-            .await
-            .map(|jobs| !jobs.is_empty())
-            .map_err(|error| {
-                ServerError::Other(color_eyre::eyre::eyre!("{error:#}"))
-            })
+    /// Whether an install works on the server, such as one the engine took up again after Core
+    /// restarted, or one that failed and waits for a resume or a cancel.
+    pub fn engine_installing(&self, id: &str) -> bool {
+        engine::install::installing(&self.engine, id)
     }
 
     async fn launch(

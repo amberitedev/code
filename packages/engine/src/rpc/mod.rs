@@ -372,13 +372,6 @@ fn defect<E>(error: crate::Error) -> Failure<E> {
     Failure::die(format!("{error:#}"))
 }
 
-fn invalid_input(message: impl Into<String>) -> EngineError {
-    InvalidInput {
-        message: message.into(),
-    }
-    .into()
-}
-
 /// A caller's path stays inside the instance's folder. A leading `/` is the folder itself, as the
 /// engine reads it.
 fn inside_instance(path: &str) -> Result<&str, InvalidPath> {

@@ -533,23 +533,6 @@ async fn rewrite_database_paths(
                 .await?;
             }
         }
-        let jobs = sqlx::query!(
-            "SELECT id, json(state) AS \"state!: String\" FROM install_jobs"
-        )
-        .fetch_all(&mut *tx)
-        .await?;
-        for job in jobs {
-            let mut state: Value = serde_json::from_str(&job.state)?;
-            rewrite_value(&mut state, mappings);
-            let state = serde_json::to_string(&state)?;
-            sqlx::query!(
-                "UPDATE install_jobs SET state = jsonb(?) WHERE id = ?",
-                state,
-                job.id
-            )
-            .execute(&mut *tx)
-            .await?;
-        }
         content_store::set_setting(
             &mut *tx,
             "store_directory_move_copied",

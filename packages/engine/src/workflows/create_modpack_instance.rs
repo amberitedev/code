@@ -12,7 +12,6 @@ use crate::api::pack::install_from::{
     CreatePackLocation, get_local_pack_instance,
 };
 use crate::install::InstallPhaseId as Phase;
-use crate::install::report::Report;
 use crate::install::runner::{install_pack, modpack_details, modpack_instance};
 use crate::util::fetch::DownloadReason;
 
@@ -109,13 +108,13 @@ async fn install(
     location: CreatePackLocation,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.job_semaphore.acquire().await?;
+    let _permit = engine.installs.semaphore.acquire().await?;
     #[cfg(test)]
     if let Some(step) = super::stub::next(instance_id) {
         return step.run().await;
     }
     install_pack(
-        &Report::Run(progress),
+        &progress,
         location,
         instance_id.to_owned(),
         DownloadReason::Modpack,

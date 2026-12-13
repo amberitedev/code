@@ -1655,14 +1655,8 @@ async fn a_stopped_server_follows_an_instance_at_once() {
         )
         .await;
     assert!(status.is_success(), "{error}");
-    let jobs = engine::install::list_jobs(true, &core.state.engine)
-        .await
-        .unwrap();
     assert!(
-        jobs.iter().any(|job| job.instance_id.as_deref()
-            == Some(core.server.as_str())
-            && job.kind
-                == engine::install::InstallJobKind::UpdateSharedInstance),
+        engine::install::installing(&core.state.engine, &core.server),
         "the version installs now"
     );
     let (_, server) = core
@@ -1688,11 +1682,7 @@ async fn a_running_server_takes_the_newest_pushed_version_once_it_stops() {
             .await;
     let owner = core.sign_in("owner").await;
     let follow = format!("/servers/{}/follow", core.server);
-    let pending = || {
-        core.count(
-            "SELECT COALESCE(json_extract(pending, '$.version'), 0) FROM follows",
-        )
-    };
+    let pending = || core.count("SELECT pending FROM follows");
     tokio::spawn(super::follow::apply_on_stop(Arc::clone(&core.state)));
 
     let shim = crate::servers::shim::try_lock(
@@ -1711,7 +1701,7 @@ async fn a_running_server_takes_the_newest_pushed_version_once_it_stops() {
         )
         .await;
     assert!(status.is_success(), "{error}");
-    assert_eq!(pending().await, 2);
+    assert_eq!(pending().await, 1);
     let (_, server) = core
         .call(
             Method::GET,
@@ -1724,7 +1714,7 @@ async fn a_running_server_takes_the_newest_pushed_version_once_it_stops() {
     assert_eq!(server["linked_instance"]["state"], "pending");
     assert_eq!(server["linked_instance"]["version"], Value::Null);
 
-    // A newer push replaces the version still waiting.
+    // A newer push still waits, and the update reads the newest version once it runs.
     version.store(3, std::sync::atomic::Ordering::SeqCst);
     core.call(
         Method::POST,
@@ -1734,7 +1724,7 @@ async fn a_running_server_takes_the_newest_pushed_version_once_it_stops() {
         Some(follow_instance("share")),
     )
     .await;
-    assert_eq!(pending().await, 3);
+    assert_eq!(pending().await, 1);
 
     drop(shim);
     let mut changes = core.state.events.subscribe();

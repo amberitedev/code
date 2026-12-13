@@ -131,6 +131,15 @@ pub trait InstanceHooks: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
+    /// An install of the instance finished.
+    fn installed<'a>(
+        &'a self,
+        _engine: &'a Engine,
+        _instance_id: &'a str,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
     /// A user installed `path` into the instance.
     fn content_installed<'a>(
         &'a self,
@@ -520,7 +529,7 @@ impl Engine {
         let sessions = Sessions::new(accounts);
         let modrinth =
             crate::modrinth::Modrinth::new(persistence, sessions.clone());
-        let installs = Arc::new(Installs::new(side, &directories));
+        let installs = Arc::new(Installs::default());
         let workflows = crate::workflows::Workflows::new(&pool).await?;
         let state = Arc::new_cyclic(|engine| {
             hooks.bind(engine.clone());
@@ -556,7 +565,6 @@ impl Engine {
         });
 
         state.content_store.recover(None).await?;
-        crate::install::recovery::recover_interrupted_jobs(&state).await?;
         state
             .content_store
             .recover_abandoned(&state.directories.install_backups_dir())

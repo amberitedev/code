@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use engine::data::ProjectType;
-use engine::install::{InstallJobKind, InstallJobStatus};
 use engine::{
     Event, InstancePayload, InstancePayloadType, ProcessPayload,
     ProcessPayloadType,
@@ -228,21 +227,6 @@ async fn follow(engine: Desktop, event: Event) {
                 )
                 .await;
             (instance_id, result)
-        }
-        Event::InstallJob(job)
-            if matches!(job.status, InstallJobStatus::Succeeded) =>
-        {
-            crate::synced_options::queue_game_locale_index(&engine);
-            if let Some(instance_id) = &job.instance_id
-                && matches!(job.kind, InstallJobKind::BulkUpdateContent)
-            {
-                crate::synced_options::reconcile_synced_packs_after_content_change(
-                    &engine,
-                    instance_id,
-                )
-                .await;
-            }
-            return;
         }
         Event::PathsChanged { instance_id, paths } => {
             paths_changed(&engine, &instance_id, &paths).await;

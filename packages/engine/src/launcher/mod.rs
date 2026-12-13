@@ -329,7 +329,6 @@ pub(crate) async fn resolve_java_for_launch(
         loader_version.as_ref(),
         None,
         None,
-        None,
     )
     .await?;
 
@@ -535,7 +534,6 @@ async fn install_minecraft_inner(
 			loader_version.as_ref(),
 			Some(repairing),
 			loading_bar.as_ref(),
-			reporter.as_ref(),
 		)
 		.await?;
 
@@ -925,7 +923,6 @@ pub(crate) async fn refresh_installed_version_info(
             loader.as_ref(),
             Some(true),
             None,
-            None,
         )
         .await
         {
@@ -1038,7 +1035,7 @@ pub async fn launch_minecraft(
 
     if instance.install_stage != InstanceInstallStage::Installed {
         bail!(ErrorKind::LauncherError(
-            "instance is not installed; start an install job first".to_string()
+            "instance is not installed; install it first".to_string()
         ));
     }
 
@@ -1089,7 +1086,6 @@ pub async fn launch_minecraft(
         loader_version.as_ref(),
         None,
         None,
-        None,
     )
     .await
     .context("loading version info")?;
@@ -1106,7 +1102,6 @@ pub async fn launch_minecraft(
                 version,
                 loader_version.as_ref(),
                 Some(true),
-                None,
                 None,
             )
             .await
@@ -1171,22 +1166,20 @@ pub async fn launch_minecraft(
     )? {
         tracing::info!(instance_id = %instance.id, path = %path.display(), "Restoring missing Minecraft runtime files before launch");
         drop(runtime_lease);
-        let job = crate::install::install_existing_instance(
-            instance.id.clone(),
-            false,
+        let execution_id = crate::install::install_existing_instance(
             state,
+            &instance.id,
+            false,
         )
         .await
         .context("starting repair install")?;
-        let job_id = uuid::Uuid::parse_str(&job.job_id).context(
-            ErrorKind::LauncherError(format!(
-                "parsing repair install job id {}",
-                job.job_id
-            )),
-        )?;
-        crate::install::runner::wait_for_job(job_id, state)
+        crate::install::settled(state, &execution_id)
             .await
-            .context("repairing missing runtime files")?;
+            .map_err(|error| {
+                ErrorKind::LauncherError(format!(
+                    "repairing missing runtime files: {error}"
+                ))
+            })?;
         runtime_lease = state.content_store.runtime_cache_lock.read().await;
     }
     let _runtime_lease = runtime_lease;
@@ -1289,12 +1282,6 @@ pub async fn launch_minecraft(
 			"instance is not ready to launch; finish or recover its installation first".to_string(),
 		));
     }
-    crate::install::store::ensure_no_pending_recovery(
-        &instance.id,
-        None,
-        &state.pool,
-    )
-    .await?;
     let _store_lock = state.content_store.files_lock.lock().await;
     let _store_lease = state.content_store.lease().await;
     state

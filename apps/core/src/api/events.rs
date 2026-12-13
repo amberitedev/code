@@ -226,9 +226,6 @@ impl Loop {
                 for server in servers {
                     self.snapshot(socket, &server).await?;
                 }
-                if self.topics.contains_key(&Topic::Installs) {
-                    self.unfinished_jobs(socket).await?;
-                }
             }
         }
     }
@@ -276,7 +273,6 @@ impl Loop {
                 }
                 Ok(())
             }
-            Topic::Installs => self.unfinished_jobs(socket).await,
             _ => Ok(()),
         }
     }
@@ -309,25 +305,6 @@ impl Loop {
         };
         for event in power_events(&self.state, server, power).await {
             send(socket, &event).await?;
-        }
-        Ok(())
-    }
-
-    /// The unfinished install jobs, as an `Installs` subscription starts with.
-    async fn unfinished_jobs(
-        &self,
-        socket: &mut WebSocket,
-    ) -> Result<(), Closed> {
-        let jobs = engine::install::list_jobs(false, &self.state.engine)
-            .await
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "listing install jobs");
-                Vec::new()
-            });
-        for job in jobs {
-            if !job.status.is_finished() {
-                send(socket, &Event::InstallJob(Arc::new(job))).await?;
-            }
         }
         Ok(())
     }
@@ -406,9 +383,6 @@ impl Loop {
             Event::Instance(payload) => &payload.instance_id,
             Event::Process(payload) => &payload.instance_id,
             Event::FilesChanged { instance_id } => instance_id,
-            Event::InstallJob(_) => {
-                return self.topics.contains_key(&Topic::Installs);
-            }
             _ => return false,
         };
         self.topics.contains_key(&Topic::Instance {
@@ -424,7 +398,7 @@ fn server_of(topic: &Topic) -> Option<&str> {
         | Topic::Console { id }
         | Topic::Server { id }
         | Topic::Backups { id } => Some(id),
-        Topic::Installs | Topic::Servers => None,
+        Topic::Servers => None,
     }
 }
 

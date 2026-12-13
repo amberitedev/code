@@ -69,6 +69,6 @@ describe('host paths', () => {
 		expect(found.get('WatchContent success.rows[].embedded_metadata.icon_path')).toBe(
 			'omittedRemotely',
 		)
-		expect(found.get('WatchInstallJobs success.error.context.source_path')).toBe('omittedRemotely')
+		expect(found.get('EditInstance payload.update.javaPath')).toBe('local')
 	})
 })
