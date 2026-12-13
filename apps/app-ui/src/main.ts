@@ -15,9 +15,9 @@ import { storedTheme } from './shell/theme.ts'
 const Main = Layer.suspend(() =>
 	BrowserHost.mount(
 		App,
-		Effect.map(Router.props(AppRoute), ({ route }) => ({
+		Effect.map(Effect.all([Router.props(AppRoute), storedTheme]), ([{ route }, theme]) => ({
 			route,
-			theme: storedTheme(),
+			theme,
 			// The window's native title bar is off by default (the `native_decorations` setting),
 			// except on macOS, which keeps its traffic lights.
 			// PORT: read the setting once the desktop host's contract has it.
