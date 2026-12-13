@@ -420,6 +420,8 @@ async fn set_global_option_with_state(
         }
         Err(error) => return Err(error),
     };
+    let ids: Vec<_> =
+        instances.iter().map(|it| it.instance.id.clone()).collect();
     for metadata in instances {
         if pending::contains(&metadata.instance.id, option, state).await? {
             continue;
@@ -460,6 +462,17 @@ async fn set_global_option_with_state(
                 continue;
             }
             return Err(error);
+        }
+    }
+    if option == SyncedOption::Screenshots {
+        // Linking or unlinking the shared folder moves screenshots between instances.
+        for id in ids {
+            emit_instance(
+                &state.events,
+                &id,
+                InstancePayloadType::ScreenshotsUpdated,
+            )
+            .await?;
         }
     }
 

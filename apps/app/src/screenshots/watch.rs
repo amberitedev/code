@@ -64,6 +64,37 @@ mod tests {
     use crate::hooks::tests::{create, offline_engine};
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn turning_screenshot_syncing_off_signals_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let desktop = offline_engine(dir.path()).await;
+        let id = create(&desktop).await.instance.id;
+        let mut events = desktop.events.subscribe();
+        crate::synced_options::set_global_synced_option(
+            &desktop,
+            engine::data::InstanceSyncedOption::Screenshots,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+        let signalled = async {
+            loop {
+                if let Event::Instance(InstancePayload {
+                    instance_id,
+                    event: InstancePayloadType::ScreenshotsUpdated,
+                }) = events.recv().await.unwrap()
+                    && instance_id == id
+                {
+                    break;
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), signalled)
+            .await
+            .expect("the switch signals the screenshots list");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_new_screenshot_joins_the_list_once_signalled() {
         let dir = tempfile::tempdir().unwrap();
         let desktop = offline_engine(dir.path()).await;
