@@ -18,6 +18,7 @@ import { Bindings, CallerIp, isolateServices, Origin, WaitUntil } from './common
 import type { Env } from './common/types'
 import { linkCore } from './cores/link'
 import { waitForSignIn } from './cores/sign-in'
+import { TicketKey } from './cores/tickets'
 import { rpcRoute } from './rpc'
 import { getIcon } from './sharing/shares'
 import { getAvatar } from './social'
@@ -146,7 +147,10 @@ const reported = HttpRouter.middleware(
  * with it as context.
  */
 const { handler } = HttpRouter.toWebHandler(
-	Layer.mergeAll(routes, rpcRoute, cors, reported).pipe(Layer.provideMerge(isolateServices(env))),
+	Layer.mergeAll(routes, rpcRoute, cors, reported).pipe(
+		Layer.provide(TicketKey.layer),
+		Layer.provideMerge(isolateServices(env)),
+	),
 	{ disableLogger: true },
 )
 

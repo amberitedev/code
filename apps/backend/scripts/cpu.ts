@@ -8,7 +8,9 @@ import * as NodeCrypto from 'node:crypto'
 import * as NodeModule from 'node:module'
 import * as NodePath from 'node:path'
 import * as NodeTimersPromises from 'node:timers/promises'
+import * as Password from 'effect/crypto/Password'
 
+import { PASSWORD } from '../src/common/crypto'
 import { client } from '../tests/client.mjs'
 
 const RUNS = Array.from({ length: 10 }, (_, i) => i)
@@ -251,8 +253,9 @@ function core(name: string, owner: string, storage = false) {
 }
 const password = (i: number) => `Cpu-check-${run}-${i}-correct-horse-battery`
 const hashed = (plain: string) => {
-	const salt = NodeCrypto.randomBytes(16).toString('hex')
-	return `pbkdf2-sha256$100000$${salt}$${NodeCrypto.pbkdf2Sync(plain, salt, 100000, 32, 'sha256').toString('hex')}`
+	const salt = NodeCrypto.randomBytes(16)
+	const hash = NodeCrypto.pbkdf2Sync(plain, salt, PASSWORD.iterations, 32, 'sha256')
+	return Password.encode({ algorithm: PASSWORD, salt, hash })
 }
 
 const owner = user('owner')

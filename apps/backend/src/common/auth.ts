@@ -14,6 +14,7 @@ import {
 	type UserLock,
 	type UserSession,
 } from '@amberite/contracts/backend'
+import type * as Digest from 'effect/crypto/Digest'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import type { Headers } from 'effect/http'
@@ -71,7 +72,7 @@ export const accountFor = Effect.fn('common.auth.accountFor')(function* (
 	if (!token.startsWith('mra_')) return yield* invalidCredentials()
 	const row = yield* first<
 		Account & { locked: number }
-	>`SELECT u.*, s.id AS session_id, s.created AS session_created, s.expires, s.refresh_expires, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = u.id) AS locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = u.id) AS blacklisted FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ${yield* Effect.promise(() => digest(token))}`
+	>`SELECT u.*, s.id AS session_id, s.created AS session_created, s.expires, s.refresh_expires, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = u.id) AS locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = u.id) AS blacklisted FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ${yield* digest(token)}`
 	if (!row || (refresh ? row.refresh_expires : row.expires) <= (yield* nowIso))
 		return yield* invalidCredentials()
 	if (row.locked) return yield* accountLocked()
@@ -101,7 +102,7 @@ export interface CoreRow {
 export const listedCoreFor = Effect.fn('common.auth.listedCoreFor')(function* (key: string) {
 	if (!key.startsWith('amc_')) return yield* invalidCredentials()
 	const core =
-		yield* first<CoreRow>`SELECT c.*, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = c.owner_id) AS owner_locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = c.owner_id) AS owner_blacklisted FROM cores c WHERE c.key_hash = ${yield* Effect.promise(() => digest(key))}`
+		yield* first<CoreRow>`SELECT c.*, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = c.owner_id) AS owner_locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = c.owner_id) AS owner_blacklisted FROM cores c WHERE c.key_hash = ${yield* digest(key)}`
 	if (!core)
 		return yield* new CoreRemoved({
 			message: 'This Core was removed from its account. Pair it again.',
@@ -125,22 +126,22 @@ const requireLocal = (env: Env, origin: string, headers: Headers.Headers) =>
 export const authLayer = Layer.mergeAll(
 	Layer.effect(AccountAuth)(
 		Effect.map(
-			D1Client,
-			(sql) =>
+			Effect.context<D1Client | Digest.Digest>(),
+			(services) =>
 				(effect, { headers }) =>
 					accountFor(tokenOf(headers)).pipe(
-						Effect.provideService(D1Client, sql),
+						Effect.provide(services),
 						Effect.flatMap((account) => Effect.provideService(effect, CurrentAccount, account)),
 					),
 		),
 	),
 	Layer.effect(CoreAuth)(
 		Effect.map(
-			D1Client,
-			(sql) =>
+			Effect.context<D1Client | Digest.Digest>(),
+			(services) =>
 				(effect, { headers }) =>
 					listedCoreFor(tokenOf(headers)).pipe(
-						Effect.provideService(D1Client, sql),
+						Effect.provide(services),
 						Effect.flatMap((core) => Effect.provideService(effect, CurrentCore, core)),
 					),
 		),
@@ -200,11 +201,11 @@ const newSession = Effect.fn('common.auth.newSession')(function* (
 	userId: string,
 	refreshExpires?: string,
 ) {
-	const token = `mra_${randomId(60)}`
+	const token = `mra_${yield* randomId(60)}`
 	const now = yield* nowIso
 	const row: SessionRow = {
-		id: randomId(),
-		token_hash: yield* Effect.promise(() => digest(token)),
+		id: yield* randomId(),
+		token_hash: yield* digest(token),
 		user_id: userId,
 		created: now,
 		last_login: now,

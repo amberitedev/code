@@ -41,7 +41,7 @@ export const addNotification = Effect.fn('common.notifications.addNotification')
 	userId: string,
 	body: Notification['body'],
 ) {
-	const id = randomId()
+	const id = yield* randomId()
 	const created = yield* nowIso
 	yield* run`INSERT INTO notifications (id,user_id,body,created) VALUES (${id},${userId},${notificationBodyJson(body)},${created})`
 	yield* pushNotification({
