@@ -4,6 +4,7 @@ mod instances;
 mod java_processes;
 mod logs;
 mod sharing;
+mod workflows;
 mod worlds;
 
 use std::fmt::Debug;

@@ -349,6 +349,7 @@ pub struct Engine {
     /// to keep API functionality while the app is performing intensive tasks.
     pub api_semaphore: FetchSemaphore,
     pub(crate) installs: Arc<Installs>,
+    pub(crate) workflows: crate::workflows::Workflows,
     pub(crate) instance_locks: InstanceLocks,
     pub(crate) publish_reports: crate::api::instance::PublishReports,
     pub(crate) uploads: crate::rpc::Uploads,
@@ -386,6 +387,7 @@ impl Engine {
     /// dropped.
     pub async fn new(config: EngineConfig) -> crate::Result<Arc<Self>> {
         let (state, watcher_events) = Self::open(config).await?;
+        crate::workflows::Workflows::start(&state).await;
         state.spawn_background(watcher_events);
         Ok(state)
     }
@@ -487,6 +489,7 @@ impl Engine {
         let modrinth =
             crate::modrinth::Modrinth::new(persistence, sessions.clone());
         let installs = Arc::new(Installs::new(side, &directories));
+        let workflows = crate::workflows::Workflows::new(&pool).await?;
         let state = Arc::new_cyclic(|engine| {
             hooks.bind(engine.clone());
             Self {
@@ -497,6 +500,7 @@ impl Engine {
                 io_semaphore,
                 api_semaphore,
                 installs,
+                workflows,
                 instance_locks: InstanceLocks::default(),
                 publish_reports: crate::api::instance::PublishReports::default(
                 ),

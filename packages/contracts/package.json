@@ -23,6 +23,7 @@
 		"typecheck": "rsfx-codegen rust && effect-tsgo tsrs --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
 	},
 	"dependencies": {
+		"@rsfx/effect": "workspace:*",
 		"effect": "4.2.0"
 	},
 	"devDependencies": {

@@ -21,6 +21,14 @@ pub(crate) struct InstallControl {
 }
 
 impl InstallControl {
+    /// A control nothing pauses or cancels, for a workflow's activity, which stops by being
+    /// dropped.
+    pub(crate) fn running() -> Arc<Self> {
+        Arc::new(Self {
+            mode: watch::channel(Mode::Running).0,
+        })
+    }
+
     pub(super) fn set_paused(&self, paused: bool) -> crate::Result<()> {
         let mut accepted = false;
         self.mode.send_modify(|mode| {

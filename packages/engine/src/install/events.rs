@@ -5,6 +5,7 @@ use super::model::{
 use super::store;
 use crate::event::{Event, EventSink};
 use crate::state::{Engine, Installs};
+use crate::workflows::RunProgress;
 use rsfx::sql_sqlite::SqliteClient;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,8 +15,117 @@ use uuid::Uuid;
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(750);
 const CONTENT_PROGRESS_EMIT_STEPS: u64 = 25;
 
+/// Where an install's phase and progress go: its job, or its workflow run, which keeps only the
+/// phase and progress.
 #[derive(Clone, Debug)]
 pub struct InstallProgressReporter {
+    sink: Sink,
+}
+
+#[derive(Clone, Debug)]
+enum Sink {
+    Job(JobReporter),
+    Run(RunProgress),
+}
+
+impl InstallProgressReporter {
+    pub fn new(job_id: Uuid, state: InstallJobState, engine: &Engine) -> Self {
+        Self {
+            sink: Sink::Job(JobReporter::new(job_id, state, engine)),
+        }
+    }
+
+    pub(crate) fn run(progress: RunProgress) -> Self {
+        Self {
+            sink: Sink::Run(progress),
+        }
+    }
+
+    pub async fn update(
+        &self,
+        phase: InstallPhaseId,
+        progress: Option<InstallProgress>,
+        details: InstallPhaseDetails,
+    ) -> crate::Result<()> {
+        self.update_with_events(phase, progress, details, Vec::new())
+            .await
+    }
+
+    pub async fn update_with_events(
+        &self,
+        phase: InstallPhaseId,
+        progress: Option<InstallProgress>,
+        details: InstallPhaseDetails,
+        events: Vec<InstallJobEventKind>,
+    ) -> crate::Result<()> {
+        match &self.sink {
+            Sink::Job(job) => {
+                job.update_with_events(phase, progress, details, events)
+                    .await
+            }
+            Sink::Run(run) => {
+                run.update(phase, progress, details);
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn set_context(
+        &self,
+        context: InstallErrorContext,
+    ) -> crate::Result<()> {
+        match &self.sink {
+            Sink::Job(job) => job.set_context(context).await,
+            Sink::Run(_) => Ok(()),
+        }
+    }
+
+    pub async fn set_transient_context(
+        &self,
+        context: InstallErrorContext,
+    ) -> crate::Result<()> {
+        match &self.sink {
+            Sink::Job(job) => job.set_transient_context(context).await,
+            Sink::Run(_) => Ok(()),
+        }
+    }
+
+    pub async fn clear_context(&self) -> crate::Result<()> {
+        match &self.sink {
+            Sink::Job(job) => job.clear_context().await,
+            Sink::Run(_) => Ok(()),
+        }
+    }
+
+    pub async fn persist(&self) -> crate::Result<()> {
+        match &self.sink {
+            Sink::Job(job) => job.persist().await.map(drop),
+            Sink::Run(_) => Ok(()),
+        }
+    }
+
+    pub async fn persist_failure_context(&self, context: InstallErrorContext) {
+        if let Sink::Job(job) = &self.sink {
+            job.persist_failure_context(context).await;
+        }
+    }
+
+    pub async fn preserve_failure_context<T>(
+        &self,
+        context: InstallErrorContext,
+        result: crate::Result<T>,
+    ) -> crate::Result<T> {
+        match &self.sink {
+            Sink::Job(job) => {
+                job.preserve_failure_context(context, result).await
+            }
+            Sink::Run(_) => result,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct JobReporter {
     job_id: Uuid,
     pool: SqliteClient,
     installs: Arc<Installs>,
@@ -30,8 +140,8 @@ struct InstallProgressReporterState {
     last_emitted_progress: Option<(InstallPhaseId, u64)>,
 }
 
-impl InstallProgressReporter {
-    pub fn new(job_id: Uuid, state: InstallJobState, engine: &Engine) -> Self {
+impl JobReporter {
+    fn new(job_id: Uuid, state: InstallJobState, engine: &Engine) -> Self {
         Self {
             job_id,
             pool: engine.pool.clone(),
@@ -45,17 +155,7 @@ impl InstallProgressReporter {
         }
     }
 
-    pub async fn update(
-        &self,
-        phase: InstallPhaseId,
-        progress: Option<InstallProgress>,
-        details: InstallPhaseDetails,
-    ) -> crate::Result<()> {
-        self.update_with_events(phase, progress, details, Vec::new())
-            .await
-    }
-
-    pub async fn set_context(
+    async fn set_context(
         &self,
         context: InstallErrorContext,
     ) -> crate::Result<()> {
@@ -63,7 +163,7 @@ impl InstallProgressReporter {
         self.update_context(Some(context), true).await
     }
 
-    pub async fn set_transient_context(
+    async fn set_transient_context(
         &self,
         context: InstallErrorContext,
     ) -> crate::Result<()> {
@@ -71,7 +171,7 @@ impl InstallProgressReporter {
         self.update_context(Some(context), false).await
     }
 
-    pub async fn clear_context(&self) -> crate::Result<()> {
+    async fn clear_context(&self) -> crate::Result<()> {
         self.update_context(None, true).await
     }
 
@@ -98,7 +198,7 @@ impl InstallProgressReporter {
         emit_install_job(&self.events, &record.snapshot(&self.installs)).await
     }
 
-    pub async fn persist(&self) -> crate::Result<InstallJobSnapshot> {
+    async fn persist(&self) -> crate::Result<InstallJobSnapshot> {
         let mut state = self.state.lock().await;
 
         let record = store::update_state(
@@ -114,7 +214,7 @@ impl InstallProgressReporter {
         Ok(snapshot)
     }
 
-    pub async fn persist_failure_context(&self, context: InstallErrorContext) {
+    async fn persist_failure_context(&self, context: InstallErrorContext) {
         if let Err(error) = self.update_context(Some(context), true).await {
             tracing::warn!(
                 "Failed to persist install context for failed operation: {error}"
@@ -122,7 +222,7 @@ impl InstallProgressReporter {
         }
     }
 
-    pub async fn preserve_failure_context<T>(
+    async fn preserve_failure_context<T>(
         &self,
         context: InstallErrorContext,
         result: crate::Result<T>,
@@ -136,7 +236,7 @@ impl InstallProgressReporter {
         }
     }
 
-    pub async fn update_with_events(
+    async fn update_with_events(
         &self,
         phase: InstallPhaseId,
         progress: Option<InstallProgress>,

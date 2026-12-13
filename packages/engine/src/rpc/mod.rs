@@ -11,11 +11,12 @@ mod java;
 mod logs;
 mod modrinth;
 mod processes;
-mod shared;
+pub(crate) mod shared;
 mod sharing;
 mod store;
 #[cfg(test)]
 mod tests;
+mod workflows;
 mod worlds;
 
 use std::sync::Arc;
@@ -66,6 +67,7 @@ pub fn handlers(
     let builder = processes::register(builder, &rpc);
     let builder = java::register(builder, &rpc);
     let builder = store::register(builder, &rpc);
+    let builder = workflows::register(builder, &rpc);
     modrinth::register(builder, &rpc)
 }
 
@@ -300,6 +302,14 @@ fn failed(error: crate::Error) -> EngineError {
         "shared_instance_quarantined" => {
             return unavailable(SharedInstanceUnavailableReason::Quarantined);
         }
+        _ => failure_kind(&error),
+    };
+    EngineFailure { kind, message }.into()
+}
+
+/// What went wrong, as the UI tells failures apart.
+pub(crate) fn failure_kind(error: &crate::Error) -> EngineFailureKind {
+    match crate::error_code(error) {
         "network_error" => EngineFailureKind::Network,
         "filesystem_error" => EngineFailureKind::Filesystem,
         "permission_denied" | "directory_move_permission_denied" => {
@@ -335,8 +345,7 @@ fn failed(error: crate::Error) -> EngineError {
         "pool_files_broken" => EngineFailureKind::FilesBroken,
         "pool_files_unavailable" => EngineFailureKind::FilesUnavailable,
         _ => EngineFailureKind::Internal,
-    };
-    EngineFailure { kind, message }.into()
+    }
 }
 
 /// What an `InputError` says is wrong with what the caller sent, if `error` holds one. Upstream

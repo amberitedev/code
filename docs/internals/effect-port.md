@@ -86,6 +86,10 @@ normal browser tab.
   as `ariadne`'s `UserStatus` and `modrinth-content-management`'s `IconConfig`. Their crates get
   `#[derive(Schema)]` where they have `ts-rs` tags today, and `contracts` imports and re-exports
   them, so a Modrinth change reaches TypeScript on its own.
+- **Installs are Effect workflows** (`contracts/src/engine/workflows.ts`), which rsfx runs and
+  stores in the program's database. A run the program's end stopped continues when it starts
+  again, a failed one waits for a resume or a cancel, and only a cancel undoes it. Effect has no
+  list of runs, so `WatchWorkflows` adds one. Each step must be safe to run twice.
 - **`effect` stays on 4.2.0**, the version rsfx supports. Upgrades are deliberate.
 - **The old Vue App stays only as a reference** while the port runs. How to check the new one
   against it is up to whoever does the work.
@@ -142,7 +146,6 @@ Rust that already works stays as it is unless the port changes what crosses betw
 
 - the website, and reaching a Core from it (WebRTC);
 - syncing a Core's data while it is offline;
-- installs that resume after a crash;
 - one trace across TypeScript and Rust.
 
 ## Open

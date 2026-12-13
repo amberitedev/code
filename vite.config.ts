@@ -2,7 +2,7 @@ import 'vite-plus/test/config'
 
 import * as NodePath from 'node:path'
 
-import { defineConfig } from 'vite-plus'
+import { defaultServerConditions, defineConfig } from 'vite-plus'
 
 import { svgViews } from './packages/effect-ui/src/icons/vite.ts'
 
@@ -38,6 +38,11 @@ export default defineConfig({
 				resolve: { alias: { '@': NodePath.resolve(import.meta.dirname, 'apps/app-frontend/src') } },
 				// `*.svg?view` icons, for tests of the new App's components.
 				plugins: [svgViews()],
+				// rsfx's packages run from their source, which needs no build.
+				ssr: {
+					noExternal: [/^@rsfx\//],
+					resolve: { conditions: ['rsfx-source', ...defaultServerConditions] },
+				},
 				test: {
 					name: 'unit',
 					environment: 'node',

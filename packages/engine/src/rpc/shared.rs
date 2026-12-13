@@ -24,7 +24,7 @@ pub(super) fn loader(loader: state::ModLoader) -> ModLoader {
     }
 }
 
-pub(super) fn to_engine_loader(loader: ModLoader) -> state::ModLoader {
+pub(crate) fn to_engine_loader(loader: ModLoader) -> state::ModLoader {
     use state::ModLoader as Loader;
     match loader {
         ModLoader::Vanilla => Loader::Vanilla,
@@ -71,7 +71,7 @@ pub(super) fn to_engine_project_type(kind: ProjectType) -> state::ProjectType {
 
 /// Moves a value from a Modrinth crate's type to the copy `import!` generates of it, or back:
 /// both have one schema. Goes away once `import!` reuses the Modrinth type itself.
-pub(super) fn modrinth<T, U>(value: &T) -> U
+pub(crate) fn modrinth<T, U>(value: &T) -> U
 where
     T: Schema + Serialize + 'static,
     U: Schema + DeserializeOwned + 'static,
@@ -107,7 +107,7 @@ pub(super) fn fail<E: From<T>, T>(error: T) -> Failure<E> {
 }
 
 /// What went wrong underneath a typed error, for its `cause`.
-pub(super) fn cause(error: &impl Display) -> Json {
+pub(crate) fn cause(error: &impl Display) -> Json {
     Json(format!("{error:#}").into())
 }
 

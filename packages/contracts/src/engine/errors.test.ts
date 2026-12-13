@@ -243,6 +243,36 @@ describe('the Modrinth not-found errors', () => {
 	})
 })
 
+describe('the workflow calls', () => {
+	const owner = ['Forbidden', 'SessionEnded']
+	/** The call's own errors and its middleware's, which Effect adds to every call it guards. */
+	const guarded = (tag: string) => {
+		const rpc = EngineRpcs.requests.get(tag)
+		if (!rpc) throw new Error(`EngineRpcs has no ${tag}`)
+		const middleware = [...rpc.middlewares].flatMap((service) => {
+			const ast = service.error.ast
+			return (SchemaAST.isUnion(ast) ? ast.types : [ast]).map(tagOf)
+		})
+		const own = SchemaAST.isNever(rpc.errorSchema.ast) ? [] : errors(tag)
+		return [...own, ...middleware].toSorted()
+	}
+
+	it.each([
+		['CreateInstance', ['InstallFailed']],
+		['CreateInstanceDiscard', []],
+		['CreateInstanceResume', []],
+	])('%s fails with its own errors', (tag, own) => {
+		expect(guarded(tag)).toEqual([...owner, ...own].toSorted())
+	})
+
+	it.each([
+		['WatchWorkflows', []],
+		['CancelWorkflow', ['WorkflowRunNotFound']],
+	])('%s belongs to no instance', (tag, own) => {
+		expect(errors(tag)).toEqual([...owner, ...own].toSorted())
+	})
+})
+
 describe('NotForThisKind', () => {
 	it('says which kind the call does not apply to', () => {
 		const error = new NotForThisKind({
