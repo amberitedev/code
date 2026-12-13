@@ -257,8 +257,7 @@ export class InstanceList extends Context.Service<
 							Effect.logWarning('Lost the instances of this machine', cause),
 						),
 						Effect.andThen(Queue.offer(events, { _tag: 'Dropped' })),
-						Effect.andThen(Effect.sleep(RETRY_AFTER)),
-						Effect.forever,
+						Effect.repeat(Schedule.spaced(RETRY_AFTER)),
 					)
 
 					/** Follows a Core's entry, opening it again a while after the Core drops. */
