@@ -130,7 +130,7 @@ async fn reconcile_instances(engine: &Desktop) {
 async fn reaction(engine: &Desktop, event: &Event) -> Option<Reaction> {
     match event {
         Event::Process(process) => {
-            let window = match crate::settings::get(engine).await {
+            let window = match crate::settings::client(engine.pool()).await {
                 Ok(settings) => match process.event {
                     ProcessPayloadType::Launched => settings
                         .hide_on_process_start
@@ -407,10 +407,13 @@ mod tests {
             (true, false, Some(WindowChange::Minimize), None),
             (false, true, None, Some(WindowChange::Restore)),
         ] {
-            let mut settings = crate::settings::get(&engine).await.unwrap();
+            let mut settings =
+                crate::settings::client(engine.pool()).await.unwrap();
             settings.hide_on_process_start = hide;
             settings.refocus_on_game_close = refocus;
-            crate::settings::set(&engine, settings).await.unwrap();
+            crate::settings::set_client(&engine, settings)
+                .await
+                .unwrap();
 
             for (event, window) in [
                 (ProcessPayloadType::Launched, on_launch),

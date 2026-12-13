@@ -318,6 +318,10 @@ pub(in crate::synced_options) async fn initialize_from_source_instance(
     )
     .await;
     tx.commit().await?;
+    state
+        .pool()
+        .reactivity()
+        .invalidate([crate::settings::CLIENT]);
     state.synced_options().locales.queue();
     Ok(())
 }

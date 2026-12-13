@@ -71,7 +71,7 @@ async fn start_engine(
         )
         .await?;
         engine::crash_reports::set_enabled(
-            settings::get(&state)
+            settings::client(state.pool())
                 .await
                 .is_ok_and(|settings| settings.telemetry),
         );
@@ -494,10 +494,9 @@ fn main() {
                                 return;
                             };
                             let toast_result: engine::Result<()> = tauri::async_runtime::block_on(async move {
-                                let mut settings = crate::settings::get(state).await?;
+                                let mut settings = crate::settings::client(state.pool()).await?;
                                 settings.pending_update_toast_for_version = version;
-                                crate::settings::set(state, settings).await?;
-                                Ok(())
+                                crate::settings::set_client(state, settings).await
                             });
                             if let Err(e) = toast_result {
                                 tracing::warn!(

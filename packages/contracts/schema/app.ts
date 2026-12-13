@@ -8,17 +8,13 @@ import {
 	CachedSharedInstanceSummary,
 	DesyncServerMode,
 	EngineEvent,
-	Hooks,
 	ImportLauncherType,
 	InstallJobSnapshot,
 	InstanceLink,
 	InstanceSyncedOptions,
 	JavaVersion,
-	MemorySettings,
 	ProcessMetadata,
 	ProjectType,
-	SandboxSettings,
-	WindowSize,
 	World,
 	WorldWithInstance,
 } from './engine'
@@ -1120,83 +1116,6 @@ export const InstanceGroupUpdate = Schema.Struct({
 })
 export type InstanceGroupUpdate = typeof InstanceGroupUpdate.Type
 
-export const AppTheme = Schema.Literals(['dark', 'light', 'oled', 'cocoa', 'retro', 'system'])
-export type AppTheme = typeof AppTheme.Type
-
-export const DefaultPage = Schema.Literals(['Home', 'Library'])
-export type DefaultPage = typeof DefaultPage.Type
-
-export const FeatureFlag = Schema.Literals([
-	'page_path',
-	'project_background',
-	'server_ram_as_bytes_always_on',
-	'always_show_app_controls',
-	'show_sync_instances_update_modal',
-	'pride_fundraiser',
-	'servers_in_app',
-	'server_project_qa',
-	'i18n_debug',
-	'localhost_sign_in',
-	'show_version_environment_column',
-	'connected_submenus',
-	'sandbox_install_ctas',
-])
-export type FeatureFlag = typeof FeatureFlag.Type
-
-export const Settings = Schema.Struct({
-	max_concurrent_downloads: Schema.Number,
-	max_concurrent_writes: Schema.Number,
-	theme: AppTheme,
-	locale: Schema.String,
-	default_page: DefaultPage,
-	collapsed_navigation: Schema.Boolean,
-	hide_nametag_skins_page: Schema.Boolean,
-	advanced_rendering: Schema.Boolean,
-	native_decorations: Schema.Boolean,
-	toggle_sidebar: Schema.Boolean,
-	sync_theme_across_devices: Schema.Boolean,
-	sync_behavior_across_devices: Schema.Boolean,
-	sync_features_across_devices: Schema.Boolean,
-	show_files_tab_in_instances: Schema.Boolean,
-	show_worlds_tab_in_instances: Schema.Boolean,
-	show_screenshots_tab_in_instances: Schema.Boolean,
-	show_skin_selector_in_sidebar: Schema.Boolean,
-	show_jump_in: Schema.Boolean,
-	always_show_copy_details: Schema.Boolean,
-	hide_installed_modpacks: Schema.Boolean,
-	advanced_filters_collapsed: Schema.Boolean,
-	dismissed_photosensitivity_filter_warning: Schema.Boolean,
-	friends_active_collapsed: Schema.Boolean,
-	friends_online_collapsed: Schema.Boolean,
-	friends_offline_collapsed: Schema.Boolean,
-	friends_pending_collapsed: Schema.Boolean,
-	telemetry: Schema.Boolean,
-	discord_rpc: Schema.Boolean,
-	personalized_ads: Schema.Boolean,
-	extra_launch_args: Schema.Array(Schema.String),
-	custom_env_vars: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
-	memory: MemorySettings,
-	force_fullscreen: Schema.Boolean,
-	game_resolution: WindowSize,
-	hide_on_process_start: Schema.Boolean,
-	refocus_on_game_close: Schema.Boolean,
-	compact_instance_cards: Schema.Boolean,
-	show_play_time: Schema.Boolean,
-	warn_on_unknown_modpacks: Schema.Boolean,
-	skip_non_essential_warnings: Schema.Boolean,
-	hooks: Hooks,
-	sandbox: SandboxSettings,
-	custom_dir: Schema.NullOr(Schema.String),
-	prev_custom_dir: Schema.NullOr(Schema.String),
-	developer_mode: Schema.Boolean,
-	feature_flags: Schema.Record(FeatureFlag, Schema.optionalKey(Schema.Boolean)),
-	skipped_update: Schema.NullOr(Schema.String),
-	pending_update_toast_for_version: Schema.NullOr(Schema.String),
-	auto_download_updates: Schema.NullOr(Schema.Boolean),
-	version: Schema.Number,
-})
-export type Settings = typeof Settings.Type
-
 export const JavaTest = Schema.Struct({
 	path: Schema.String,
 	major_version: Schema.Number,
@@ -1886,8 +1805,6 @@ export const launch = {
 }
 
 export const settings = {
-	getSettings: endpoint('GET', '/app/settings', { auth: 'none', response: Settings }),
-	setSettings: endpoint('PUT', '/app/settings', { auth: 'none', body: Settings }),
 	cancelDirectoryChange: endpoint('DELETE', '/app/settings/directory-change', { auth: 'none' }),
 	getDefaultAppDirectory: endpoint('GET', '/app/settings/default-directory', {
 		auth: 'none',

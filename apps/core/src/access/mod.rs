@@ -353,9 +353,16 @@ impl Dangerous {
         headers: &HeaderMap,
     ) -> Result<Self, ApiError> {
         require_owner(&caller)?;
-        fresh_ticket(state, &caller, headers).await?;
+        fresh_ticket(state, &caller, ticket(headers)).await?;
         Ok(Self(caller))
     }
+}
+
+/// The ticket in [`TICKET_HEADER`], if there is one.
+pub fn ticket(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(TICKET_HEADER)
+        .and_then(|value| value.to_str().ok())
 }
 
 /// Check and use up the ticket in [`TICKET_HEADER`]: under five minutes old, never used, and for
@@ -363,20 +370,17 @@ impl Dangerous {
 pub async fn fresh_ticket(
     state: &CoreState,
     caller: &Caller,
-    headers: &HeaderMap,
+    ticket: Option<&str>,
 ) -> Result<(), ApiError> {
     let Some(user_id) = caller.user_id() else {
         return Ok(());
     };
-    let ticket = headers
-        .get(TICKET_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .ok_or_else(|| {
-            ApiError::new(
-                ErrorCode::TicketRequired,
-                "This needs a fresh ticket in the X-Amberite-Ticket header.",
-            )
-        })?;
+    let ticket = ticket.ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::TicketRequired,
+            "This needs a fresh ticket in the X-Amberite-Ticket header.",
+        )
+    })?;
     let now = now();
     let core_id = db::core_id(&state.db).await.map_err(internal)?;
     let claims =

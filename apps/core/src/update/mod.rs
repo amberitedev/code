@@ -21,6 +21,8 @@ use std::{
 };
 
 use contracts::core::{Action, ActionUser, Channel, UpdateStatus};
+use futures::StreamExt;
+use rsfx::sql_sqlite::SqliteClient;
 use semver::Version;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
@@ -219,23 +221,19 @@ impl Updater {
         Ok(row.unwrap_or((Channel::Stable, true)))
     }
 
-    pub async fn set_settings(
-        &self,
-        channel: Option<Channel>,
-        auto_update: Option<bool>,
-    ) -> sqlx::Result<()> {
-        sqlx::query(
-            "UPDATE core SET update_channel = coalesce(?, update_channel), \
-             auto_update = coalesce(?, auto_update) WHERE id = 1",
-        )
-        .bind(channel)
-        .bind(auto_update)
-        .execute(&self.db)
-        .await?;
-        if channel.is_some() {
-            *self.checked.lock().expect("not poisoned") = Checked::default();
-        }
-        Ok(())
+    /// Forget the last check whenever the channel changes, since it was for the old one.
+    pub fn follow(self: &Arc<Self>, sql: &SqliteClient) {
+        let updater = Arc::clone(self);
+        let changes = crate::settings::changes(sql, |settings| {
+            settings.update_channel.clone()
+        });
+        tokio::spawn(async move {
+            let mut changes = std::pin::pin!(changes);
+            while changes.next().await.is_some() {
+                *updater.checked.lock().expect("not poisoned") =
+                    Checked::default();
+            }
+        });
     }
 
     pub async fn status(&self) -> Result<UpdateStatus, UpdateError> {

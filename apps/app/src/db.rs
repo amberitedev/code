@@ -1,7 +1,6 @@
 //! app.db, in the App's settings folder: the App's own tables beside the engine's. Rows about
 //! an instance keep its id without a foreign key, since the engine owns its tables.
 
-use crate::settings::Settings;
 use crate::state::Desktop;
 use rsfx::sql_sqlite::SqliteClient;
 use sqlx::SqlitePool;
@@ -43,7 +42,6 @@ pub async fn open(settings_dir: &Path) -> engine::Result<SqliteClient> {
     if let Err(err) = remove_orphaned_skins(&pool).await {
         tracing::warn!("Failed to clean up skins of removed accounts: {err}");
     }
-    Settings::migrate(&pool).await?;
     record_current_app_version(&pool).await?;
     let sql = rsfx::sql_sqlite::sqlite_client::from_pool(pool);
     engine::state::db::migrate(&sql).await?;
@@ -70,11 +68,11 @@ async fn record_current_app_version(pool: &SqlitePool) -> engine::Result<()> {
     if env!("CARGO_PKG_VERSION").starts_with("0.20.")
         && already_used_sync_update
     {
-        let mut settings = Settings::get(pool).await?;
-        if settings.pending_update_toast_for_version.is_some() {
-            settings.pending_update_toast_for_version = None;
-            settings.update(pool).await?;
-        }
+        sqlx::query(
+            "UPDATE settings SET pending_update_toast_for_version = NULL",
+        )
+        .execute(pool)
+        .await?;
     }
 
     sqlx::query!(

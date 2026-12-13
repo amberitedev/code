@@ -125,7 +125,6 @@ mod tests {
         ScreenshotEditSaveMode, ScreenshotGroup, ScreenshotGroupImport,
         ScreenshotGroupMembershipUpdate, ScreenshotKey,
     };
-    use crate::settings::{DefaultPage, FeatureFlag, Settings, Theme};
     use crate::skins::minecraft_skins::{
         Cape, MinecraftSkinVariant, Skin, SkinEars, SkinEarsTexture,
         SkinEarsTexturePair, SkinSource, UrlOrBlob,
@@ -283,10 +282,6 @@ mod tests {
             FriendPayload::decl(&cfg),
             FriendStatusPayload::decl(&cfg),
             CommandPayload::decl(&cfg),
-            Settings::decl(&cfg),
-            Theme::decl(&cfg),
-            DefaultPage::decl(&cfg),
-            FeatureFlag::decl(&cfg),
             JavaTest::decl(&cfg),
             JavaAtPath::decl(&cfg),
             Launcher::decl(&cfg),

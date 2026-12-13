@@ -1,6 +1,5 @@
 use crate::accounts::state::ModrinthCredentials;
 use crate::presence::Presence;
-use crate::settings::{FeatureFlag, Settings};
 use crate::state::Desktop;
 use anyhow::bail;
 use serde::Deserialize;
@@ -27,10 +26,10 @@ pub async fn authenticate_begin_flow(
     ) {
         return Ok(url);
     }
-    let settings = Settings::get(state.db()).await?;
+    let settings = crate::settings::client(state.engine().pool()).await?;
     let use_localhost = settings
         .feature_flags
-        .get(&FeatureFlag::LocalhostSignIn)
+        .get("localhost_sign_in")
         .copied()
         .unwrap_or(false);
 

@@ -6,8 +6,8 @@ use axum::{extract::State, http::HeaderMap};
 use contracts::{
     ApiError, ErrorCode, Json,
     core::{
-        Action, ChangeUpdateSettings, CheckForUpdate, GetUpdate, InstallUpdate,
-        Restarting, RollBack, UpdateStatus,
+        Action, ChangeUpdateSettings, Channel, CheckForUpdate, GetUpdate,
+        InstallUpdate, Restarting, RollBack, UpdateStatus,
     },
     server::Req,
 };
@@ -16,9 +16,12 @@ use super::{CoreState, internal};
 use crate::{
     access::{
         Caller, CoreCaller, Dangerous, activity, fresh_ticket, require_owner,
+        ticket,
     },
     update::UpdateError,
 };
+
+rsfx::import!({ UpdateChannel } from "@amberite/contracts/settings");
 
 impl From<UpdateError> for ApiError {
     fn from(error: UpdateError) -> Self {
@@ -58,13 +61,22 @@ pub async fn settings(
     if request.auto_update == Some(true)
         || request.channel.is_some_and(|wanted| wanted != channel)
     {
-        fresh_ticket(&state, &caller, &headers).await?;
+        fresh_ticket(&state, &caller, ticket(&headers)).await?;
     }
-    state
-        .update
-        .set_settings(request.channel, request.auto_update)
-        .await
-        .map_err(internal)?;
+    crate::settings::change(state.engine.pool(), |settings| {
+        if let Some(channel) = request.channel {
+            settings.update_channel = match channel {
+                Channel::Stable => UpdateChannel::Stable,
+                Channel::Beta => UpdateChannel::Beta,
+                Channel::Alpha => UpdateChannel::Alpha,
+            };
+        }
+        if let Some(auto_update) = request.auto_update {
+            settings.auto_update = auto_update;
+        }
+    })
+    .await
+    .map_err(internal)?;
     Ok(Json(state.update.status().await?))
 }
 

@@ -511,6 +511,10 @@ pub async fn save_changes(
         update_app_fullscreen_setting(&mut tx, value, true).await?;
     }
     tx.commit().await?;
+    state
+        .pool()
+        .reactivity()
+        .invalidate([crate::settings::CLIENT]);
 
     let write_result = if changed {
         sync_all_participating_instances(state).await

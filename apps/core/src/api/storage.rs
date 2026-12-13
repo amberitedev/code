@@ -33,7 +33,12 @@ pub async fn settings(
     request: Req<ChangeStorage>,
 ) -> Result<Json<StorageStatus>, ApiError> {
     require_owner(&caller)?;
-    Ok(Json(state.storage.change(request.body).await?))
+    Ok(Json(
+        state
+            .storage
+            .change(state.engine.pool(), request.body)
+            .await?,
+    ))
 }
 
 /// `/store/...`. The local socket has no peer and counts as this machine.
