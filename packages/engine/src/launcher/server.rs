@@ -50,6 +50,9 @@ pub async fn server_command(
         .ok_or_else(|| {
             ErrorKind::InputError(format!("unknown instance {id}"))
         })?;
+    if engine.workflows.runs.paused(id) {
+        bail!(ErrorKind::InstallPaused);
+    }
     if context.instance.install_stage != InstanceInstallStage::Installed {
         bail!(ErrorKind::LauncherError(
             "instance is not installed; start an install job first".to_string()

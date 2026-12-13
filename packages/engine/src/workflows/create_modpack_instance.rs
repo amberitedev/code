@@ -84,7 +84,7 @@ impl Kind for CreateModpackInstance {
     }
 }
 
-fn location(location: &PackLocation) -> CreatePackLocation {
+pub(super) fn location(location: &PackLocation) -> CreatePackLocation {
     match location.clone() {
         PackLocation::FromVersionId {
             project_id,

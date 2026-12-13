@@ -87,6 +87,8 @@ pub enum ErrorCode {
     NotManaged,
     AlreadyRunning,
     Installing,
+    /// An install on the instance failed and waits for a resume or a cancel.
+    InstallPaused,
     NoPorts,
 
     SharedInstanceDeleted,
@@ -217,6 +219,7 @@ impl ErrorCode {
             | Self::NotManaged
             | Self::AlreadyRunning
             | Self::Installing
+            | Self::InstallPaused
             | Self::PoolPushInFlight
             | Self::SharedInstanceOwnerBehind
             | Self::LoginCanceled

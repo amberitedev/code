@@ -11,7 +11,9 @@ use super::engine_rpcs::{
     CreateModpackInstanceResume, CreateSharedInstanceDiscard,
     CreateSharedInstanceResume, ImportInstanceDiscard, ImportInstanceResume,
     InstallExistingInstanceDiscard, InstallExistingInstanceError,
-    InstallExistingInstanceResume, WatchWorkflows,
+    InstallExistingInstanceResume, InstallPackToExistingInstanceDiscard,
+    InstallPackToExistingInstanceError, InstallPackToExistingInstanceResume,
+    WatchWorkflows,
 };
 use super::shared::{die, fail};
 use super::{EngineError, EngineRpcs, Forbidden, Handlers, streams, unary};
@@ -20,7 +22,7 @@ use crate::workflows::Kind;
 
 rsfx::import!({
     CreateInstance, CreateModpackInstance, CreateSharedInstance, HostAccess,
-    CopyInstance, ImportInstance, InstallExistingInstance, InstanceRunning,
+    CopyInstance, ImportInstance, InstallExistingInstance, InstallPackToExistingInstance, InstanceRunning,
     InstallFailed, WorkflowRun, WorkflowRunNotFound
 } from "@amberite/contracts/engine");
 
@@ -51,6 +53,9 @@ pub(super) fn register(
             install_existing_instance,
             install_existing_instance_discard,
             install_existing_instance_resume,
+            install_pack_to_existing_instance,
+            install_pack_to_existing_instance_discard,
+            install_pack_to_existing_instance_resume,
             cancel_workflow
         ]
     );
@@ -227,6 +232,35 @@ impl Handlers {
         _: RpcContext,
     ) -> Result<(), Failure<rsfx::Never>> {
         self.resume::<InstallExistingInstance>(&execution_id).await
+    }
+
+    async fn install_pack_to_existing_instance(
+        &self,
+        super::engine_rpcs::InstallPackToExistingInstance(payload): super::engine_rpcs::InstallPackToExistingInstance,
+        _: RpcContext,
+    ) -> Result<(), Failure<InstallPackToExistingInstanceError>> {
+        self.refuse_running(&payload)
+            .await
+            .map_err(Failure::widen)?;
+        self.execute(payload).await.map_err(Failure::widen)
+    }
+
+    async fn install_pack_to_existing_instance_discard(
+        &self,
+        InstallPackToExistingInstanceDiscard(payload): InstallPackToExistingInstanceDiscard,
+        _: RpcContext,
+    ) -> Result<String, Failure<InstanceRunning>> {
+        self.refuse_running(&payload).await?;
+        self.execute_discard(payload).await
+    }
+
+    async fn install_pack_to_existing_instance_resume(
+        &self,
+        InstallPackToExistingInstanceResume { execution_id }: InstallPackToExistingInstanceResume,
+        _: RpcContext,
+    ) -> Result<(), Failure<rsfx::Never>> {
+        self.resume::<InstallPackToExistingInstance>(&execution_id)
+            .await
     }
 
     async fn execute<K: Kind>(

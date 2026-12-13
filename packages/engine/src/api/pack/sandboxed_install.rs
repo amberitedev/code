@@ -1434,7 +1434,7 @@ mod server_pack_tests {
         let mut job = InstallJobState::new(&request);
         job.paths.staging_dir = Some(
             recovery::prepare_instance_update_backup(
-                uuid::Uuid::new_v4(),
+                &uuid::Uuid::new_v4().to_string(),
                 &metadata,
                 Some(vec!["mods".to_owned()]),
                 state,

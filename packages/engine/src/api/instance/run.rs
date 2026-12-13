@@ -58,6 +58,9 @@ async fn ensure_launch_allowed(
             "this instance has been quarantined".to_string(),
         ));
     }
+    if state.workflows.runs.paused(instance_id) {
+        bail!(ErrorKind::InstallPaused);
+    }
 
     Ok(())
 }

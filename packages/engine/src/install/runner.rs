@@ -1680,8 +1680,10 @@ async fn run_request(
                         !instance_icon_is_replaceable(&instance_id, state)
                             .await?;
                     let disabled_project_ids = remove_existing_pack_content(
-                        job_id,
-                        job_state,
+                        &Report::Job {
+                            id: job_id,
+                            state: job_state,
+                        },
                         state,
                         &instance_id,
                     )
@@ -1839,7 +1841,7 @@ async fn run_request(
     }
 }
 
-async fn apply_post_install_edit(
+pub(crate) async fn apply_post_install_edit(
     instance_id: &str,
     edit: Option<InstallPostInstallEdit>,
     state: &Engine,
@@ -1893,9 +1895,8 @@ async fn disabled_project_ids(
     .collect())
 }
 
-async fn remove_existing_pack_content(
-    job_id: Uuid,
-    job_state: &InstallJobState,
+pub(crate) async fn remove_existing_pack_content(
+    report: &Report<'_>,
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<HashSet<String>> {
@@ -1928,7 +1929,7 @@ async fn remove_existing_pack_content(
         .into_iter()
         .filter_map(|file| (!file.enabled).then_some(file.project_id?))
         .collect::<HashSet<_>>();
-    match linked_pack(job_id, job_state, state, &metadata).await? {
+    match linked_pack(report, state, &metadata).await? {
         Some(old_pack) => {
             crate::api::pack::install_mrpack::remove_all_related_files(
                 state,
@@ -1988,7 +1989,7 @@ async fn remove_pack_content_entries(
     Ok(())
 }
 
-async fn restore_disabled_projects(
+pub(crate) async fn restore_disabled_projects(
     instance_id: &str,
     disabled_project_ids: HashSet<String>,
     state: &Engine,
@@ -2023,7 +2024,7 @@ async fn restore_disabled_projects(
 /// Whether a newly installed modpack may replace the instance's icon: true
 /// when the instance has no icon or its icon came from its current modpack,
 /// false when the user uploaded or generated it.
-async fn instance_icon_is_replaceable(
+pub(crate) async fn instance_icon_is_replaceable(
     instance_id: &str,
     state: &Arc<Engine>,
 ) -> crate::Result<bool> {
@@ -2249,9 +2250,12 @@ async fn prepare_update_backup(
     state: &Engine,
 ) -> crate::Result<()> {
     super::control::checkpoint(job_id, &state.installs).await?;
+    let report = Report::Job {
+        id: job_id,
+        state: &mut job_state.clone(),
+    };
     let scoped_paths =
-        update_backup_scope(job_id, request, shared_update, job_state, state)
-            .await?;
+        update_backup_scope(&report, request, shared_update, state).await?;
     let rollback = job_state
         .rollback
         .as_ref()
@@ -2261,10 +2265,11 @@ async fn prepare_update_backup(
         instance_id = %rollback.instance.instance.id,
         "Preparing install backup"
     );
+    let owner = job_id.to_string();
     let staging_dir =
         diagnostics::install_step(job_id, "prepare_update_backup", || {
             recovery::prepare_instance_update_backup(
-                job_id,
+                &owner,
                 &rollback.instance,
                 scoped_paths,
                 state,
@@ -2285,15 +2290,12 @@ async fn prepare_update_backup(
 /// Pack files are read here to list their overrides. The content store keeps them by
 /// hash, so installing the pack afterwards reuses the download.
 async fn update_backup_scope(
-    job_id: Uuid,
+    report: &Report<'_>,
     request: &InstallRequest,
     shared_update: Option<&SharedInstanceInstallData>,
-    job_state: &InstallJobState,
     state: &Engine,
 ) -> crate::Result<Option<Vec<String>>> {
-    let mut paths = ProjectType::iterator()
-        .map(|project_type| project_type.get_folder().to_string())
-        .collect::<Vec<_>>();
+    let mut paths = content_folders();
     let (instance_id, packs) = match request {
         InstallRequest::BulkUpdateContent { .. } => return Ok(Some(paths)),
         InstallRequest::InstallPackToExistingInstance {
@@ -2302,15 +2304,9 @@ async fn update_backup_scope(
             ..
         } => {
             let metadata = instance_metadata(instance_id, state).await?;
-            match linked_pack(job_id, job_state, state, &metadata).await? {
-                Some(pack) => {
-                    paths.extend(mrpack_instance_paths(&pack.file).await?);
-                }
-                None => {
-                    paths.extend(recorded_pack_paths(&metadata, state).await?);
-                }
-            }
-            (instance_id, vec![location.clone()])
+            return pack_backup_scope(report, state, &metadata, location)
+                .await
+                .map(Some);
         }
         InstallRequest::UpdateSharedInstance { instance_id, .. } => {
             let data = shared_update
@@ -2336,40 +2332,77 @@ async fn update_backup_scope(
                 .clone()
                 .map(shared_instance_pack_location)
                 .into_iter()
-                .collect();
+                .collect::<Vec<_>>();
             (instance_id, packs)
         }
         _ => return Ok(None),
     };
     paths.extend(SYNCED_OPTION_FILES.map(str::to_string));
     for location in packs {
-        let pack = match location {
-            CreatePackLocation::FromVersionId {
-                project_id,
-                version_id,
-                title,
-                ..
-            } => Box::pin(generate_pack_from_version_id_with_reporter(
-                state,
-                project_id,
-                version_id,
-                title,
-                None,
-                instance_id.clone(),
-                DownloadReason::Modpack,
-                InstallProgressReporter::new(job_id, job_state.clone(), state),
-            ))
-            .await?
-            .ok_or_else(missing_pack_version_error)?,
-            CreatePackLocation::FromFile { path } => {
-                generate_pack_from_file(state, path, instance_id.clone())
-                    .await?
-            }
-        };
-        paths.extend(mrpack_instance_paths(&pack.file).await?);
+        paths.extend(pack_paths(report, state, instance_id, location).await?);
     }
 
     Ok(Some(paths))
+}
+
+fn content_folders() -> Vec<String> {
+    ProjectType::iterator()
+        .map(|project_type| project_type.get_folder().to_string())
+        .collect()
+}
+
+/// What installing `location` over the instance can change, for its backup: its content
+/// folders, the files of the pack it follows and of the new one, and the synced options.
+pub(crate) async fn pack_backup_scope(
+    report: &Report<'_>,
+    state: &Engine,
+    metadata: &crate::state::InstanceMetadata,
+    location: &CreatePackLocation,
+) -> crate::Result<Vec<String>> {
+    let mut paths = content_folders();
+    match linked_pack(report, state, metadata).await? {
+        Some(pack) => paths.extend(mrpack_instance_paths(&pack.file).await?),
+        None => paths.extend(recorded_pack_paths(metadata, state).await?),
+    }
+    paths.extend(SYNCED_OPTION_FILES.map(str::to_string));
+    let instance_id = &metadata.instance.id;
+    paths.extend(
+        pack_paths(report, state, instance_id, location.clone()).await?,
+    );
+    Ok(paths)
+}
+
+/// The instance paths `location`'s pack writes. The content store keeps the pack by hash, so
+/// installing it afterwards reuses the download.
+async fn pack_paths(
+    report: &Report<'_>,
+    state: &Engine,
+    instance_id: &str,
+    location: CreatePackLocation,
+) -> crate::Result<Vec<String>> {
+    let pack = match location {
+        CreatePackLocation::FromVersionId {
+            project_id,
+            version_id,
+            title,
+            ..
+        } => Box::pin(generate_pack_from_version_id_with_reporter(
+            state,
+            project_id,
+            version_id,
+            title,
+            None,
+            instance_id.to_owned(),
+            DownloadReason::Modpack,
+            report.reporter(state),
+        ))
+        .await?
+        .ok_or_else(missing_pack_version_error)?,
+        CreatePackLocation::FromFile { path } => {
+            generate_pack_from_file(state, path, instance_id.to_owned()).await?
+        }
+    };
+    mrpack_instance_paths(&pack.file).await
 }
 
 async fn instance_metadata(
@@ -2387,8 +2420,7 @@ async fn instance_metadata(
 }
 
 async fn linked_pack(
-    job_id: Uuid,
-    job_state: &InstallJobState,
+    report: &Report<'_>,
     state: &Engine,
     metadata: &crate::state::InstanceMetadata,
 ) -> crate::Result<Option<CreatePack>> {
@@ -2403,12 +2435,12 @@ async fn linked_pack(
         None,
         metadata.instance.id.clone(),
         DownloadReason::Update,
-        InstallProgressReporter::new(job_id, job_state.clone(), state),
+        report.reporter(state),
     ))
     .await?;
     if pack.is_none() {
         tracing::warn!(
-            %job_id,
+            install = report.id(),
             version_id,
             "Linked modpack version no longer exists on Modrinth"
         );
