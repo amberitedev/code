@@ -24,7 +24,6 @@ use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use uuid::Uuid;
 
 const SHARED_INSTANCE_ROLLBACK_FILE: &str = "rollback.json";
 const SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR: &str = "instance";
@@ -43,10 +42,11 @@ struct SharedInstanceUpdateRollback {
     scoped_paths: Option<Vec<String>>,
 }
 
-/// With `scoped_paths`, only those instance-relative files and folders are backed
-/// up. A path that does not exist yet is removed again on rollback.
+/// Backs the instance up for an update by `owner`, a job or a run. With `scoped_paths`, only
+/// those instance-relative files and folders are backed up. A path that does not exist yet is
+/// removed again on rollback.
 pub(crate) async fn prepare_instance_update_backup(
-    job_id: Uuid,
+    owner: &str,
     metadata: &InstanceMetadata,
     scoped_paths: Option<Vec<String>>,
     state: &Engine,
@@ -64,8 +64,7 @@ pub(crate) async fn prepare_instance_update_backup(
             "stop this instance before backing it up for an update".to_string(),
         ));
     }
-    let owner = job_id.to_string();
-    let staging_dir = instance_update_backup_dir(job_id, &state.directories);
+    let staging_dir = instance_update_backup_dir(owner, &state.directories);
     if tokio::fs::try_exists(&staging_dir).await? {
         crate::util::io::remove_dir_all(&staging_dir).await?;
     }
@@ -184,7 +183,7 @@ pub(crate) async fn prepare_instance_update_backup(
         .await?;
         state
             .content_store
-            .retain("rollback", &owner, &retained)
+            .retain("rollback", owner, &retained)
             .await?;
 
         Ok::<(), crate::Error>(())
@@ -193,17 +192,44 @@ pub(crate) async fn prepare_instance_update_backup(
 
     if result.is_err() {
         let _ = crate::util::io::remove_dir_all(&staging_dir).await;
-        let _ = state.content_store.release("rollback", &owner).await;
+        let _ = state.content_store.release("rollback", owner).await;
     }
     result?;
     Ok(staging_dir)
 }
 
-fn instance_update_backup_dir(
-    job_id: Uuid,
+pub(crate) fn instance_update_backup_dir(
+    owner: &str,
     directories: &DirectoryInfo,
 ) -> PathBuf {
-    directories.install_backups_dir().join(job_id.to_string())
+    directories.install_backups_dir().join(owner)
+}
+
+/// Whether `staging_dir` holds a whole backup: its snapshot is written last.
+pub(crate) async fn instance_update_backup_is_complete(
+    staging_dir: &Path,
+) -> crate::Result<bool> {
+    Ok(
+        tokio::fs::try_exists(staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE))
+            .await?,
+    )
+}
+
+/// Deletes an update's backup and lets the content store drop what it kept for it.
+pub(crate) async fn discard_instance_update_backup(
+    staging_dir: &Path,
+    content_store: &ContentStore,
+) -> crate::Result<()> {
+    if let Err(error) = crate::util::io::remove_dir_all(staging_dir).await
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(error.into());
+    }
+    if let Some(owner) = staging_dir.file_name().and_then(|name| name.to_str())
+    {
+        content_store.release("rollback", owner).await?;
+    }
+    Ok(())
 }
 
 async fn recover_unrecorded_instance_update_backup(
@@ -223,7 +249,8 @@ async fn recover_unrecorded_instance_update_backup(
     {
         return Ok(());
     }
-    let staging_dir = instance_update_backup_dir(job.id, &state.directories);
+    let staging_dir =
+        instance_update_backup_dir(&job.id.to_string(), &state.directories);
     if !tokio::fs::try_exists(&staging_dir).await? {
         return Ok(());
     }
@@ -257,30 +284,23 @@ pub(super) async fn clear_staging_dir(
     let Some(staging_dir) = &job_state.paths.staging_dir else {
         return;
     };
-    if let Err(error) = crate::util::io::remove_dir_all(staging_dir).await
-        && error.kind() != std::io::ErrorKind::NotFound
+    if let Err(error) =
+        discard_instance_update_backup(staging_dir, content_store).await
     {
         tracing::warn!(
             path = %staging_dir.display(),
-            "Failed to remove install rollback backup: {error}"
-        );
-        return;
-    }
-    if let Some(owner) = staging_dir.file_name().and_then(|name| name.to_str())
-        && let Err(error) = content_store.release("rollback", owner).await
-    {
-        tracing::warn!(
-            "Could not release rollback content references: {error}"
+            "Failed to discard install rollback backup: {error}"
         );
     }
 }
 
-async fn restore_instance_update(
+/// Puts the instance back as `metadata` and the backup in `staging_dir` hold it.
+pub(crate) async fn restore_instance_update(
     staging_dir: &Path,
-    rollback: &super::model::InstallRollbackState,
+    metadata: &InstanceMetadata,
     state: &Engine,
 ) -> crate::Result<()> {
-    let instance_id = &rollback.instance.instance.id;
+    let instance_id = &metadata.instance.id;
     let _content_lock = state.instance_locks.lock_content(instance_id).await;
     let _store_lock = state.content_store.files_lock.lock().await;
     let _lease = state.content_store.lease().await;
@@ -297,7 +317,7 @@ async fn restore_instance_update(
     let instance_path = state
         .directories
         .instances_dir()
-        .join(&rollback.instance.instance.path);
+        .join(&metadata.instance.path);
     let backup_path = staging_dir.join(SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR);
     if !tokio::fs::symlink_metadata(&backup_path).await?.is_dir() {
         bail!(ErrorKind::InputError(
@@ -367,7 +387,7 @@ async fn restore_instance_update(
         }
     }
     content_rows::restore_instance_content_snapshot(
-        &rollback.instance.instance.id,
+        &metadata.instance.id,
         &snapshot.files,
         &snapshot.entries,
         &state.pool,
@@ -376,14 +396,14 @@ async fn restore_instance_update(
     state
         .content_store
         .restore_instance_files(
-            &rollback.instance.instance,
+            &metadata.instance,
             &snapshot.files,
             &snapshot.bindings,
             &snapshot.missing_file_ids,
             &snapshot.copied_file_ids,
         )
         .await?;
-    restore_instance_metadata(&rollback.instance, &state.pool).await?;
+    restore_instance_metadata(metadata, &state.pool).await?;
 
     Ok(())
 }
@@ -871,8 +891,12 @@ pub async fn apply_cleanup(
         InstallCleanup::RestoreExistingInstance { instance_id } => {
             if let Some(rollback) = &job_state.rollback {
                 if let Some(staging_dir) = &job_state.paths.staging_dir {
-                    restore_instance_update(staging_dir, rollback, state)
-                        .await?;
+                    restore_instance_update(
+                        staging_dir,
+                        &rollback.instance,
+                        state,
+                    )
+                    .await?;
                 } else {
                     crate::state::instances::commands::set_instance_install_stage(
                         instance_id,

@@ -180,6 +180,11 @@ pub enum ErrorKind {
     )]
     SharedInstanceLimitReached,
 
+    #[error(
+        "an install on this instance is paused; resume or cancel it in downloads"
+    )]
+    InstallPaused,
+
     #[error("join handle error: {0}")]
     JoinError(#[from] tokio::task::JoinError),
 
@@ -349,6 +354,7 @@ impl ErrorKind {
             Self::PoolFilesUnavailable => "pool_files_unavailable",
             Self::SharedInstanceOwnerBehind => "shared_instance_owner_behind",
             Self::SharedInstanceLimitReached => "shared_instance_limit_reached",
+            Self::InstallPaused => "install_paused",
             Self::HashError(_, _) => "hash_error",
             Self::LoginCanceled => "login_canceled",
             Self::NotLoggedIn => "not_logged_in",
@@ -476,6 +482,7 @@ mod tests {
             ErrorKind::PoolFilesUnavailable,
             ErrorKind::SharedInstanceOwnerBehind,
             ErrorKind::SharedInstanceLimitReached,
+            ErrorKind::InstallPaused,
             ErrorKind::HashError(String::new(), String::new()),
             ErrorKind::LoginCanceled,
             ErrorKind::NotLoggedIn,

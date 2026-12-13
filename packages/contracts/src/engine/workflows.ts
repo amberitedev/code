@@ -170,10 +170,49 @@ export const InstallExistingInstance = install(
 )
 
 /**
- * Each install's call, its `Discard` and its `Resume`. A run on an instance that exists is
- * refused before it starts while the instance's game is open, so its two calls that start it
- * also fail with `InstanceRunning`.
+ * Installs a modpack over an instance that exists, which then follows it. Cancelling it puts back
+ * what the install can change from a backup taken first, which leaves out the instance's worlds.
  */
+export const InstallPackToExistingInstance = install(
+	Workflow.make('InstallPackToExistingInstance', {
+		payload: {
+			/** As `InstallExistingInstance`'s. */
+			runId: Schema.String,
+			instanceId: Schema.String,
+			location: PackLocation,
+		},
+		error: InstallFailed,
+		idempotencyKey: ({ runId }) => runId,
+	}),
+)
+
+/**
+ * A workflow's call and its `Discard`, as `WorkflowProxy` makes them, also failing with
+ * `InstanceRunning`: a run on an instance that exists is refused before it starts while the
+ * instance's game is open.
+ */
+const refusedWhileRunning = <
+	Tag extends string,
+	Payload extends Workflow.AnyStructSchema,
+	Success extends Schema.Top,
+	Error extends Schema.Top,
+>(
+	workflow: Workflow.Workflow<Tag, Payload, Success, Error>,
+) =>
+	[
+		Rpc.make(workflow._tag, {
+			payload: workflow.payloadSchema,
+			success: workflow.successSchema,
+			error: Schema.Union([workflow.errorSchema, InstanceRunning]),
+		}).annotateMerge(workflow.annotations),
+		Rpc.make(`${workflow._tag}Discard`, {
+			payload: workflow.payloadSchema,
+			success: Schema.String,
+			error: InstanceRunning,
+		}).annotateMerge(workflow.annotations),
+	] as const
+
+/** Each install's call, its `Discard` and its `Resume`. */
 export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 	CreateInstance,
 	CreateModpackInstance,
@@ -181,18 +220,17 @@ export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 	ImportInstance,
 	CopyInstance,
 	InstallExistingInstance,
+	InstallPackToExistingInstance,
 ])
-	.omit('InstallExistingInstance', 'InstallExistingInstanceDiscard')
+	.omit(
+		'InstallExistingInstance',
+		'InstallExistingInstanceDiscard',
+		'InstallPackToExistingInstance',
+		'InstallPackToExistingInstanceDiscard',
+	)
 	.add(
-		Rpc.make('InstallExistingInstance', {
-			payload: InstallExistingInstance.payloadSchema,
-			error: Schema.Union([InstallFailed, InstanceRunning]),
-		}).annotateMerge(InstallExistingInstance.annotations),
-		Rpc.make('InstallExistingInstanceDiscard', {
-			payload: InstallExistingInstance.payloadSchema,
-			success: Schema.String,
-			error: InstanceRunning,
-		}).annotateMerge(InstallExistingInstance.annotations),
+		...refusedWhileRunning(InstallExistingInstance),
+		...refusedWhileRunning(InstallPackToExistingInstance),
 	)
 	.middleware(HostAccess)
 
@@ -203,6 +241,7 @@ export const WorkflowName = Schema.Literals([
 	ImportInstance._tag,
 	CopyInstance._tag,
 	InstallExistingInstance._tag,
+	InstallPackToExistingInstance._tag,
 ])
 export type WorkflowName = typeof WorkflowName.Type
 

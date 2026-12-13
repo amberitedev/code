@@ -59,6 +59,15 @@ impl Runs {
         }
     }
 
+    /// Whether a run on the instance failed and waits for a resume or a cancel, which leaves the
+    /// instance mid-change until then.
+    pub(crate) fn paused(&self, instance_id: &str) -> bool {
+        self.rows.rows().into_iter().any(|row| {
+            row.instance_id.as_deref() == Some(instance_id)
+                && matches!(row.status, WorkflowStatus::Failed { .. })
+        })
+    }
+
     pub(super) fn for_instance(&self, instance_id: &str) -> Vec<String> {
         self.rows
             .rows()

@@ -13,7 +13,8 @@ use super::super::engine_rpcs::{
     CancelWorkflow, CopyInstanceDiscard, CreateInstanceDiscard,
     CreateInstanceResume, CreateModpackInstanceDiscard,
     CreateSharedInstanceDiscard, ImportInstanceDiscard,
-    InstallExistingInstanceDiscard, WatchWorkflows,
+    InstallExistingInstanceDiscard, InstallPackToExistingInstanceDiscard,
+    InstallPackToExistingInstanceResume, WatchWorkflows,
 };
 use super::{Ended, Host, config, failed, serve};
 use crate::Engine;
@@ -27,7 +28,7 @@ use sharing_client::backend::fake::FakeBackend;
 rsfx::import!({
     CopyInstance, CreateInstance, CreateModpackInstance, CreateSharedInstance,
     EngineFailureKind, ImportInstance, ImportLauncherType,
-    InstallExistingInstance, InstallFailed,
+    InstallExistingInstance, InstallFailed, InstallPackToExistingInstance,
     InstallPhaseId, ModLoader, PackLocation,
     WorkflowRun, WorkflowStatus
 } from "@amberite/contracts/engine");
@@ -788,4 +789,169 @@ async fn an_install_of_an_instance_whose_game_is_open_is_refused_before_it_start
         .await;
     assert_eq!(failed(refused), "InstanceRunning");
     assert!(engine.workflows.engine.runs().get().is_empty());
+}
+
+/// An instance with a mod, a config the new pack overrides and a world, and a pack file whose
+/// install the stub decides.
+struct PackOver {
+    id: &'static str,
+    instance: std::path::PathBuf,
+    install: InstallPackToExistingInstance,
+}
+
+impl PackOver {
+    /// `id` is the test's own: the stub's steps are kept by instance.
+    async fn new(
+        engine: &Engine,
+        dir: &std::path::Path,
+        id: &'static str,
+    ) -> Self {
+        use std::io::Write;
+        add_instance(engine, id, "over").await;
+        let instance = engine.directories.instances_dir().join("over");
+        for (path, text) in [
+            ("mods/old.jar", "old"),
+            ("config/pack.txt", "mine"),
+            ("saves/world/level.dat", "world"),
+        ] {
+            let path = instance.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let mut pack = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        pack.start_file("modrinth.index.json", options).unwrap();
+        pack.write_all(br#"{"formatVersion":1,"game":"minecraft","versionId":"1","name":"New","dependencies":{"minecraft":"1.20.1"},"files":[]}"#).unwrap();
+        pack.start_file("overrides/config/pack.txt", options)
+            .unwrap();
+        pack.write_all(b"pack").unwrap();
+        let file = dir.join("New.mrpack");
+        std::fs::write(&file, pack.finish().unwrap().into_inner()).unwrap();
+        let install = InstallPackToExistingInstance {
+            run_id: "over".into(),
+            instance_id: id.into(),
+            location: PackLocation::FromFile {
+                path: file.to_string_lossy().into_owned(),
+            },
+        };
+        Self {
+            id,
+            instance,
+            install,
+        }
+    }
+
+    /// Changes the instance as an install stopped mid-way would.
+    fn half_install(&self) {
+        std::fs::write(self.instance.join("mods/old.jar"), "changed").unwrap();
+        std::fs::write(self.instance.join("mods/new.jar"), "new").unwrap();
+        std::fs::write(self.instance.join("config/pack.txt"), "pack").unwrap();
+    }
+
+    fn read(&self, path: &str) -> Option<String> {
+        std::fs::read_to_string(self.instance.join(path)).ok()
+    }
+
+    fn as_it_was(&self) {
+        assert_eq!(self.read("mods/old.jar").as_deref(), Some("old"));
+        assert_eq!(self.read("mods/new.jar"), None);
+        assert_eq!(self.read("config/pack.txt").as_deref(), Some("mine"));
+        assert_eq!(
+            self.read("saves/world/level.dat").as_deref(),
+            Some("world")
+        );
+    }
+}
+
+/// The files under `dir`, by name.
+fn file_names(dir: &std::path::Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flat_map(|entry| {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                file_names(&path)
+            } else {
+                vec![path.file_name().unwrap().to_string_lossy().into_owned()]
+            }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_paused_pack_install_blocks_launching_and_a_cancel_restores_its_backup()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let over = PackOver::new(&engine, dir.path(), "local:over-cancel").await;
+    stub::installs(over.id, [Install::Fail]);
+    let execution_id = client
+        .call(InstallPackToExistingInstanceDiscard(over.install.clone()))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+
+    let backup = engine.directories.install_backups_dir().join(&execution_id);
+    let backed_up = file_names(&backup);
+    assert!(backed_up.contains(&"old.jar".to_owned()));
+    assert!(backed_up.contains(&"pack.txt".to_owned()));
+    assert!(!backed_up.contains(&"level.dat".to_owned()));
+    let launch = crate::launcher::server::server_command(&engine, over.id)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        launch.downcast_ref::<crate::ErrorKind>(),
+        Some(crate::ErrorKind::InstallPaused)
+    ));
+
+    over.half_install();
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    over.as_it_was();
+    assert!(!backup.exists());
+    assert!(!engine.workflows.runs.paused(over.id));
+    assert_eq!(
+        stage(&engine, over.id).await,
+        crate::state::InstanceInstallStage::Installed
+    );
+}
+
+#[tokio::test]
+async fn a_resumed_pack_install_restores_its_backup_before_trying_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let over = PackOver::new(&engine, dir.path(), "local:over-resume").await;
+    stub::installs(over.id, [Install::Fail, Install::Succeed]);
+    let execution_id = client
+        .call(InstallPackToExistingInstanceDiscard(over.install.clone()))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+
+    over.half_install();
+    client
+        .call(InstallPackToExistingInstanceResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    over.as_it_was();
+    let backup = engine.directories.install_backups_dir().join(&execution_id);
+    assert!(!backup.exists());
+    assert_eq!(
+        stage(&engine, over.id).await,
+        crate::state::InstanceInstallStage::Installed
+    );
 }

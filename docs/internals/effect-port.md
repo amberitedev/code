@@ -103,6 +103,8 @@ normal browser tab.
   so the run waits as failed for another cancel instead of finishing with its cleanup undone.
   A finished run's key answers its stored result, so a workflow that changes an existing
   instance is keyed by a `runId` its caller makes, reused only to retry the same request.
+  One that changes its files first backs up what it can change (`install/recovery.rs`, never
+  worlds), which a cancel or a retry restores. The instance does not launch while its run waits.
 - **`effect` stays on 4.2.0**, the version rsfx supports. Upgrades are deliberate.
 - **The old Vue App stays only as a reference** while the port runs. How to check the new one
   against it is up to whoever does the work.
