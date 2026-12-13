@@ -1,18 +1,17 @@
-use std::future::ready;
-
-use futures::{Stream, StreamExt, stream};
+use futures::{Stream, StreamExt};
 use rsfx::MapChange;
 use rsfx::rpc::{
     Failure, MiddlewareKey, RpcContext, RpcMiddleware, RpcServerBuilder,
 };
+use rsfx::workflow::Workflow;
 
 use super::engine_rpcs::{
-    CancelWorkflow, CancelWorkflowError, CreateInstanceDiscard,
-    CreateInstanceResume, WatchWorkflows, WatchWorkflowsError,
+    CancelWorkflow, CreateInstanceDiscard, CreateInstanceResume, WatchWorkflows,
 };
 use super::shared::{die, fail};
 use super::{EngineError, EngineRpcs, Forbidden, Handlers, streams, unary};
 use crate::state::instances::adapters::sqlite::instance_rows;
+use crate::workflows::Kind;
 
 rsfx::import!({
     CreateInstance, HostAccess, InstallFailed, WorkflowRun,
@@ -48,10 +47,14 @@ impl RpcMiddleware for RequireHost {
             Ok(_) => Ok(()),
             Err(EngineError::SessionEnded(error)) => Err(error.into()),
             Err(EngineError::Forbidden(error)) => Err(error.into()),
-            Err(error) => Err(Forbidden {
-                message: format!("{error:?}"),
+            Err(error) => {
+                tracing::warn!("Could not check a workflow caller: {error:?}");
+                Err(Forbidden {
+                    message: "Amberite could not check who is calling."
+                        .to_owned(),
+                }
+                .into())
             }
-            .into()),
         }
     }
 }
@@ -62,7 +65,7 @@ impl Handlers {
         super::engine_rpcs::CreateInstance(payload): super::engine_rpcs::CreateInstance,
         _: RpcContext,
     ) -> Result<(), Failure<InstallFailed>> {
-        self.unclaimed(&payload).await?;
+        self.start(&payload).await?;
         Ok(self.engine.workflows.engine.execute(payload).await?)
     }
 
@@ -71,7 +74,7 @@ impl Handlers {
         CreateInstanceDiscard(payload): CreateInstanceDiscard,
         _: RpcContext,
     ) -> Result<String, Failure<rsfx::Never>> {
-        self.unclaimed(&payload).await?;
+        self.start(&payload).await?;
         Ok(self.engine.workflows.engine.execute_discard(payload).await)
     }
 
@@ -80,71 +83,80 @@ impl Handlers {
         CreateInstanceResume { execution_id }: CreateInstanceResume,
         _: RpcContext,
     ) -> Result<(), Failure<rsfx::Never>> {
+        self.owned::<CreateInstance, _>(&execution_id).await?;
         self.engine.workflows.engine.resume(&execution_id).await;
         Ok(())
     }
 
-    /// A new run's instance id must be free: cancelling the run deletes the instance. A run
-    /// that has started owns it already.
-    async fn unclaimed<E>(
+    /// Lists a new run before it is called, so a cancel right after finds it. Its instance id
+    /// must be free: cancelling the run deletes the instance.
+    async fn start<E>(
         &self,
         payload: &CreateInstance,
     ) -> Result<(), Failure<E>> {
-        let workflows = &self.engine.workflows.engine;
-        let execution = workflows.execution_id(payload);
-        if workflows
-            .payload::<CreateInstance>(&execution)
+        let workflows = &self.engine.workflows;
+        let execution_id = workflows.engine.execution_id(payload);
+        let started = workflows
+            .engine
+            .payload::<CreateInstance>(&execution_id)
             .await
-            .is_some()
-        {
-            return Ok(());
+            .map_err(die)?
+            .is_some();
+        if !started {
+            let id = &payload.instance_id;
+            let taken =
+                instance_rows::get_instance_by_id(id, &self.engine.pool)
+                    .await
+                    .map_err(|error| die(format!("{error:#}")))?;
+            if taken.is_some() {
+                return Err(die(format!("instance id {id} is already in use")));
+            }
         }
-        let id = &payload.instance_id;
-        let taken = instance_rows::get_instance_by_id(id, &self.engine.pool)
+        workflows.runs.begin(payload.row(&execution_id));
+        Ok(())
+    }
+
+    /// Resume has no error of its own in Effect's proxy, so a run of another workflow is a defect.
+    async fn owned<W: Workflow, E>(
+        &self,
+        execution_id: &str,
+    ) -> Result<(), Failure<E>> {
+        match self
+            .engine
+            .workflows
+            .engine
+            .payload::<W>(execution_id)
             .await
-            .map_err(|error| die(format!("{error:#}")))?;
-        match taken {
-            Some(_) => Err(die(format!("instance id {id} is already in use"))),
-            None => Ok(()),
+        {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => {
+                Err(die(format!("no {} run is {execution_id}", W::TAG)))
+            }
+            Err(error) => Err(die(error)),
         }
     }
 
     async fn cancel_workflow(
         &self,
         CancelWorkflow { execution_id }: CancelWorkflow,
-        call: RpcContext,
-    ) -> Result<(), Failure<CancelWorkflowError>> {
-        self.on_host(&call).await?;
-        if !self.engine.workflows.runs.contains(&execution_id) {
+        _: RpcContext,
+    ) -> Result<(), Failure<WorkflowRunNotFound>> {
+        let workflows = &self.engine.workflows.engine;
+        if !workflows.runs().get().contains_key(&execution_id) {
             return Err(fail(WorkflowRunNotFound { execution_id }));
         }
-        self.engine
-            .workflows
-            .engine
-            .interrupt_unsafe(&execution_id)
-            .await;
+        workflows.interrupt_unsafe(&execution_id).await;
         Ok(())
     }
 
     fn watch_workflows(
         &self,
         _: WatchWorkflows,
-        call: RpcContext,
+        _: RpcContext,
     ) -> impl Stream<
-        Item = Result<
-            MapChange<WorkflowRun, String>,
-            Failure<WatchWorkflowsError>,
-        >,
+        Item = Result<MapChange<WorkflowRun, String>, Failure<rsfx::Never>>,
     > + Send
     + use<> {
-        let rpc = self.clone();
-        let changes = async move {
-            rpc.on_host(&call).await?;
-            Ok(rpc.engine.workflows.runs.changes())
-        };
-        stream::once(changes).flat_map(|made| match made {
-            Ok(changes) => changes.map(Ok).left_stream(),
-            Err(error) => stream::once(ready(Err(error))).right_stream(),
-        })
+        self.engine.workflows.runs.changes().map(Ok)
     }
 }

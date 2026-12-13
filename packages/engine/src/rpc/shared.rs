@@ -12,7 +12,7 @@ use crate::state;
 
 import!({ ModLoader, ProjectType, ReleaseChannel } from "@amberite/contracts/engine");
 
-pub(super) fn loader(loader: state::ModLoader) -> ModLoader {
+pub(crate) fn loader(loader: state::ModLoader) -> ModLoader {
     use state::ModLoader as Loader;
     match loader {
         Loader::Vanilla => ModLoader::Vanilla,

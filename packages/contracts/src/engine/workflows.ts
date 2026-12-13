@@ -43,7 +43,10 @@ export const CreateInstance = Workflow.make('CreateInstance', {
 	},
 	error: InstallFailed,
 	idempotencyKey: ({ instanceId }) => instanceId,
-}).annotate(Workflow.SuspendOnFailure, true)
+})
+	.annotate(Workflow.SuspendOnFailure, true)
+	// A defect saves no result, so the run waits as failed instead of ending.
+	.annotate(Workflow.CaptureDefects, false)
 
 /** `CreateInstance`, `CreateInstanceDiscard` and `CreateInstanceResume`. */
 export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([CreateInstance]).middleware(HostAccess)
@@ -86,12 +89,11 @@ export const WorkflowRpcs = RpcGroup.make(
 	/** Every run that has not finished, then each change. A finished run is removed. */
 	Rpc.make('WatchWorkflows', {
 		success: LiveMap.Change(WorkflowRun, Schema.String),
-		error: Schema.Union([SessionEnded, Forbidden]),
 		stream: true,
 	}),
 	/** Stops the run, even mid-download, and undoes what it did. */
 	Rpc.make('CancelWorkflow', {
 		payload: { executionId: Schema.String },
-		error: Schema.Union([SessionEnded, Forbidden, WorkflowRunNotFound]),
+		error: WorkflowRunNotFound,
 	}),
-)
+).middleware(HostAccess)

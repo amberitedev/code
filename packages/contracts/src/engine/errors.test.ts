@@ -261,15 +261,10 @@ describe('the workflow calls', () => {
 		['CreateInstance', ['InstallFailed']],
 		['CreateInstanceDiscard', []],
 		['CreateInstanceResume', []],
-	])('%s fails with its own errors', (tag, own) => {
-		expect(guarded(tag)).toEqual([...owner, ...own].toSorted())
-	})
-
-	it.each([
 		['WatchWorkflows', []],
 		['CancelWorkflow', ['WorkflowRunNotFound']],
-	])('%s belongs to no instance', (tag, own) => {
-		expect(errors(tag)).toEqual([...owner, ...own].toSorted())
+	])('%s fails with its own errors and the owner check', (tag, own) => {
+		expect(guarded(tag)).toEqual([...owner, ...own].toSorted())
 	})
 })
 

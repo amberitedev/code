@@ -159,6 +159,16 @@ pub(crate) async fn create_instance(
     result
 }
 
+/// A folder name for a new instance called `name`, free now.
+pub(crate) async fn free_instance_folder(
+    name: &str,
+    state: &Engine,
+) -> crate::Result<String> {
+    resolve_instance_path(name, None, state)
+        .await
+        .map(|(path, _)| path)
+}
+
 async fn resolve_instance_path(
     name: &str,
     path: Option<&str>,

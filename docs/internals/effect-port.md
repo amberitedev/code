@@ -89,7 +89,11 @@ normal browser tab.
 - **Installs are Effect workflows** (`contracts/src/engine/workflows.ts`), which rsfx runs and
   stores in the program's database. A run the program's end stopped continues when it starts
   again, a failed one waits for a resume or a cancel, and only a cancel undoes it. Effect has no
-  list of runs, so `WatchWorkflows` adds one. Each step must be safe to run twice.
+  list of runs, so `WatchWorkflows` adds one. Each step must be safe to run twice. Cancel drops
+  the step in progress with nothing stored, and only stored steps compensate, so a workflow
+  registers the compensation that undoes a step before that step runs, and the compensation must
+  clean up a half-done step too (`workflows/create_instance.rs`). A compensation that fails dies,
+  so the run waits as failed instead of finishing with its cleanup undone.
 - **`effect` stays on 4.2.0**, the version rsfx supports. Upgrades are deliberate.
 - **The old Vue App stays only as a reference** while the port runs. How to check the new one
   against it is up to whoever does the work.

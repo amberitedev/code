@@ -4,20 +4,32 @@
 
 mod create_instance;
 mod runs;
+#[cfg(test)]
+pub(crate) mod stub;
 
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use rsfx::sql_sqlite::SqliteClient;
-use rsfx::workflow::WorkflowEngine;
+use rsfx::workflow::{Workflow, WorkflowEngine, WorkflowInstance};
+use tokio::sync::watch;
 
 pub(crate) use self::runs::{RunProgress, Runs};
 use crate::Engine;
+use crate::install::control::{CURRENT_INSTALL, InstallControl};
 
-#[derive(Clone)]
+rsfx::import!({
+    CreateInstance, InstallFailed, WorkflowName, WorkflowRun
+} from "@amberite/contracts/engine");
+
 pub(crate) struct Workflows {
     pub(crate) engine: WorkflowEngine,
     pub(crate) runs: Runs,
+    /// Dropped with the engine, which ends the task that follows rsfx's runs.
+    open: watch::Sender<()>,
 }
 
 impl Workflows {
@@ -25,30 +37,154 @@ impl Workflows {
         Ok(Self {
             engine: WorkflowEngine::make(pool.clone()).await?,
             runs: Runs::default(),
+            open: watch::Sender::new(()),
         })
     }
 
     /// Registers every workflow, which replays the runs a stopped process left, then keeps
     /// `runs` in step with rsfx's.
     pub(crate) async fn start(engine: &Arc<Engine>) {
-        create_instance::register(
-            &engine.workflows.engine,
-            Arc::downgrade(engine),
-        )
-        .await;
-        let mut changes = engine.workflows.engine.runs().changes();
-        let engine = Arc::downgrade(engine);
-        tokio::spawn(async move {
-            while let Some(live) = changes.next().await {
-                let Some(engine) = Weak::upgrade(&engine) else {
-                    return;
+        register::<CreateInstance>(engine).await;
+        let open = engine.workflows.open.subscribe();
+        tokio::spawn(follow(Arc::downgrade(engine), open));
+    }
+
+    /// Cancels the runs working on `instance_id`, without waiting for them: the caller may be
+    /// one of their compensations.
+    pub(crate) async fn cancel_for_instance(&self, instance_id: &str) {
+        for execution_id in self.runs.for_instance(instance_id) {
+            self.engine.interrupt_unsafe(&execution_id).await;
+        }
+    }
+}
+
+/// One install workflow: its payload, the row the download manager shows, and its steps.
+pub(crate) trait Kind:
+    Workflow<Success = (), Error = InstallFailed> + Clone + Send + Sync + 'static
+{
+    const NAME: WorkflowName;
+
+    fn key(&self) -> String;
+
+    /// Each run holds this instance's install lock, as an install job does.
+    fn instance_id(&self) -> &str;
+
+    fn row(&self, execution_id: &str) -> WorkflowRun;
+
+    fn run(
+        self,
+        engine: Arc<Engine>,
+        workflow: WorkflowInstance<Self>,
+        steps: Steps,
+    ) -> impl Future<Output = Result<(), InstallFailed>> + Send;
+}
+
+async fn register<K: Kind>(engine: &Arc<Engine>) {
+    engine.workflows.runs.describe::<K>();
+    let weak = Arc::downgrade(engine);
+    engine
+        .workflows
+        .engine
+        .register(K::key, move |payload: K, workflow| {
+            let weak = weak.clone();
+            async move {
+                // `CaptureDefects: false`: the run saves nothing, so the next engine replays it.
+                let Some(engine) = weak.upgrade() else {
+                    rsfx::die("the engine closed while an install ran")
                 };
-                engine
-                    .workflows
-                    .runs
-                    .follow(&engine.workflows.engine, &live)
-                    .await;
+                let _target = crate::install::runner::target_lock(
+                    payload.instance_id(),
+                    &engine.installs,
+                )
+                .lock_owned()
+                .await;
+                let execution_id = workflow.execution_id().to_owned();
+                let runs = engine.workflows.runs.clone();
+                runs.begin(payload.row(&execution_id));
+                let steps = Steps { runs, execution_id };
+                payload.run(engine, workflow, steps).await
             }
-        });
+        })
+        .await;
+}
+
+/// What a run's steps report to its row.
+#[derive(Clone)]
+pub(crate) struct Steps {
+    runs: Runs,
+    execution_id: String,
+}
+
+impl Steps {
+    pub(super) fn progress(&self) -> RunProgress {
+        self.runs.progress(&self.execution_id)
+    }
+
+    /// An install step, as an install job ran it, failing with the phase it reached.
+    pub(super) fn step<T>(
+        &self,
+        work: impl Future<Output = crate::Result<T>> + Send,
+    ) -> impl Future<Output = Result<T, InstallFailed>> + Send {
+        let steps = self.clone();
+        async move {
+            CURRENT_INSTALL
+                .scope(InstallControl::running(), work)
+                .await
+                .map_err(|error| {
+                    tracing::warn!("Install step failed: {error:#}");
+                    InstallFailed {
+                        phase: steps.runs.phase(&steps.execution_id),
+                        kind: crate::rpc::failure_kind(&error),
+                        cause: crate::rpc::shared::cause(&error),
+                    }
+                })
+        }
+    }
+}
+
+/// Keeps `runs` in step with rsfx's until the engine drops, starting again after a panic.
+async fn follow(engine: Weak<Engine>, mut open: watch::Receiver<()>) {
+    let following = async {
+        loop {
+            let Some(changes) = engine
+                .upgrade()
+                .map(|engine| engine.workflows.engine.runs().changes())
+            else {
+                return;
+            };
+            let followed = AssertUnwindSafe(follow_changes(&engine, changes))
+                .catch_unwind()
+                .await;
+            if followed.is_ok() {
+                return;
+            }
+            tracing::error!(
+                "The install list stopped on a panic; following it again"
+            );
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    };
+    let closed = async { while open.changed().await.is_ok() {} };
+    tokio::select! {
+        () = following => {}
+        () = closed => {}
+    }
+}
+
+async fn follow_changes(
+    engine: &Weak<Engine>,
+    mut changes: impl futures::Stream<
+        Item = std::collections::BTreeMap<String, rsfx::workflow::WorkflowRun>,
+    > + Unpin,
+) {
+    while let Some(live) = changes.next().await {
+        let Some(engine) = engine.upgrade() else {
+            return;
+        };
+        engine
+            .workflows
+            .runs
+            .follow(&engine.workflows.engine, &live)
+            .await;
     }
 }

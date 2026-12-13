@@ -16,9 +16,11 @@ use super::{Ended, Host, failed, serve};
 use crate::Engine;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::tests::engine;
+use crate::workflows::stub::{self, Install};
 
 rsfx::import!({
-    CreateInstance, InstallPhaseId, ModLoader, WorkflowRun, WorkflowStatus
+    CreateInstance, EngineFailureKind, InstallFailed, InstallPhaseId, ModLoader,
+    WorkflowRun, WorkflowStatus
 } from "@amberite/contracts/engine");
 
 fn create(instance_id: &str, icon_path: Option<&str>) -> CreateInstance {
@@ -85,11 +87,38 @@ async fn watch_until(
     rows
 }
 
+fn gone(execution_id: &str) -> impl Fn(&BTreeMap<String, WorkflowRun>) -> bool {
+    move |rows| !rows.contains_key(execution_id)
+}
+
+fn failed_with(
+    rows: &BTreeMap<String, WorkflowRun>,
+    execution_id: &str,
+) -> Option<InstallFailed> {
+    match &rows.get(execution_id)?.status {
+        WorkflowStatus::Failed { error } => Some(error.clone()),
+        WorkflowStatus::Running {} => None,
+    }
+}
+
 async fn exists(engine: &Engine, id: &str) -> bool {
     instance_rows::get_instance_by_id(id, &engine.pool)
         .await
         .unwrap()
         .is_some()
+}
+
+/// The instance folders, by name.
+fn folders(engine: &Engine) -> Vec<String> {
+    let dir = engine.directories.instances_dir();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<_> = entries
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
 }
 
 /// The App that `closing_the_app_mid_install_continues_it_on_restart` kills. Does nothing unless
@@ -99,11 +128,11 @@ fn killed_mid_install() {
     let Ok(dir) = std::env::var("AMBERITE_WORKFLOW_RESTART_DIR") else {
         return;
     };
-    // As the hosts do, so the install's downloads can run.
     crate::install_crypto_provider();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let engine = engine(dir.into()).await;
         let client = serve(Arc::clone(&engine), Arc::new(Host));
+        stub::installs("local:restart", [Install::Hang]);
         client
             .call(CreateInstanceDiscard(create("local:restart", None)))
             .await
@@ -146,30 +175,70 @@ async fn closing_the_app_mid_install_continues_it_on_restart() {
     child.kill().unwrap();
     child.wait().unwrap();
 
+    stub::installs("local:restart", [Install::Hang]);
     let engine = engine(dir.path().to_path_buf()).await;
-    assert!(
-        exists(&engine, "local:restart").await,
-        "nothing was rolled back"
-    );
+    // The run is back in its install step, and the instance was neither rolled back nor made again.
+    until(&engine, |runs| {
+        runs.values().any(|run| run.activities == ["install"])
+    })
+    .await;
+    assert!(exists(&engine, "local:restart").await);
+    assert_eq!(folders(&engine), ["Fresh"]);
     let client = serve(Arc::clone(&engine), Arc::new(Host));
-    // The run is back, past the step that made the instance.
     let rows = watch_until(&client, |rows| !rows.is_empty()).await;
     let run = rows.values().next().unwrap();
     assert_eq!(run.instance_id.as_deref(), Some("local:restart"));
     assert_eq!(run.title, "Fresh");
 
-    // Cancelling it now undoes it, mid-download or not.
     let execution_id = run.execution_id.clone();
-    client.call(CancelWorkflow { execution_id }).await.unwrap();
-    watch_until(&client, BTreeMap::is_empty).await;
-    assert!(
-        !exists(&engine, "local:restart").await,
-        "the instance was deleted"
-    );
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:restart").await);
+    assert!(folders(&engine).is_empty());
 }
 
 #[tokio::test]
-async fn a_failed_step_waits_for_a_resume_or_a_cancel() {
+async fn a_failed_install_keeps_the_instance_and_resume_runs_only_the_install()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:flaky", [Install::Fail, Install::Succeed]);
+    let execution_id = client
+        .call(CreateInstanceDiscard(create("local:flaky", None)))
+        .await
+        .unwrap();
+
+    let rows =
+        watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+            .await;
+    let error = failed_with(&rows, &execution_id).unwrap();
+    assert_eq!(error.kind, EngineFailureKind::Launcher);
+    assert_eq!(error.phase, InstallPhaseId::DownloadingMinecraft);
+    assert!(
+        exists(&engine, "local:flaky").await,
+        "a failure undoes nothing"
+    );
+
+    client
+        .call(CreateInstanceResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert_eq!(stub::left("local:flaky"), 0);
+    assert!(exists(&engine, "local:flaky").await);
+    assert_eq!(folders(&engine), ["Fresh"]);
+}
+
+#[tokio::test]
+async fn a_failed_create_waits_for_a_resume_or_a_cancel() {
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
@@ -177,14 +246,14 @@ async fn a_failed_step_waits_for_a_resume_or_a_cancel() {
     let execution_id =
         client.call(CreateInstanceDiscard(payload)).await.unwrap();
 
+    // Decoded, the error's cause is the step's error text, not the stored JSON.
     let failed_run = |rows: &BTreeMap<String, WorkflowRun>| {
-        rows.get(&execution_id).is_some_and(|row| {
-            matches!(&row.status, WorkflowStatus::Failed { error }
-                if error.phase == InstallPhaseId::PreparingInstance)
+        failed_with(rows, &execution_id).is_some_and(|error| {
+            error.phase == InstallPhaseId::PreparingInstance
+                && error.cause.0.is_string()
         })
     };
     watch_until(&client, failed_run).await;
-    // Resuming runs the failed step again, which fails the same way.
     client
         .call(CreateInstanceResume {
             execution_id: execution_id.clone(),
@@ -199,8 +268,99 @@ async fn a_failed_step_waits_for_a_resume_or_a_cancel() {
         })
         .await
         .unwrap();
-    watch_until(&client, |rows| !rows.contains_key(&execution_id)).await;
+    watch_until(&client, gone(&execution_id)).await;
     assert!(!exists(&engine, "local:broken").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_cancel_mid_create_leaves_no_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    // An icon server that never answers holds `create` after it made the folder.
+    let icons = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let icon = format!("http://{}/icon.png", icons.local_addr().unwrap());
+    let execution_id = client
+        .call(CreateInstanceDiscard(create("local:midway", Some(&icon))))
+        .await
+        .unwrap();
+    let (_held, _) =
+        tokio::time::timeout(Duration::from_secs(30), icons.accept())
+            .await
+            .expect("create fetched the icon")
+            .unwrap();
+    assert_eq!(folders(&engine), ["Fresh"]);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:midway").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_cancel_at_start_and_again_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:twice", [Install::Hang]);
+    let execution_id = client
+        .call(CreateInstanceDiscard(create("local:twice", None)))
+        .await
+        .unwrap();
+    let cancel = || CancelWorkflow {
+        execution_id: execution_id.clone(),
+    };
+    client.call(cancel()).await.unwrap();
+    // A second cancel finds the run compensating, or finished.
+    if let Err(error) = client.call(cancel()).await {
+        assert_eq!(failed::<(), _>(Err(error)), "WorkflowRunNotFound");
+    }
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:twice").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_finished_run_leaves_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:done", [Install::Succeed]);
+    let execution_id = client
+        .call(CreateInstanceDiscard(create("local:done", None)))
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(exists(&engine, "local:done").await);
+}
+
+#[tokio::test]
+async fn deleting_the_instance_cancels_its_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:deleted", [Install::Hang]);
+    let execution_id = client
+        .call(CreateInstanceDiscard(create("local:deleted", None)))
+        .await
+        .unwrap();
+    until(&engine, |runs| {
+        runs.values().any(|run| run.activities == ["install"])
+    })
+    .await;
+
+    crate::api::instance::remove(&engine, "local:deleted")
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:deleted").await);
+    assert!(folders(&engine).is_empty());
 }
 
 #[tokio::test]
