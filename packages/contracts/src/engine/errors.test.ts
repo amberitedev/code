@@ -194,6 +194,45 @@ describe('the content calls', () => {
 	)
 })
 
+describe('the sharing calls', () => {
+	// What a call that asks the backend can fail with, on top of its own errors.
+	const remote = [
+		'BackendRefused',
+		'NotSignedIn',
+		'SharedInstanceUnavailable',
+		'SharingUnavailable',
+	]
+	const publishing = [...remote, 'PublishFailed']
+	it.each([
+		['GetSharedInstanceUsers', remote],
+		['GetSharedInstancePublishPreview', remote],
+		['GetSharedInstancePublishSupportDetails', []],
+		['DismissSharedInstanceRestoredNotice', []],
+		['UnlinkSharedInstance', ['NotShareMember']],
+		['RemoveSharedInstanceUsers', [...remote, 'NotShareOwner']],
+		['ListSharedInstanceInvites', [...remote, 'NotShareOwner']],
+		['RevokeSharedInstanceInvite', [...remote, 'NotShareOwner']],
+		['UnpublishSharedInstance', [...remote, 'NotShareOwner']],
+		['InviteSharedInstanceUsers', [...publishing, 'NotShareOwner']],
+		['CreateSharedInstanceInviteLink', [...publishing, 'InvalidInviteSettings', 'NotShareOwner']],
+		['EnsureSharedInstance', [...publishing, 'NotShareable']],
+		[
+			'GetSharedInstanceRelinkPreview',
+			[...remote, 'InvalidShareLink', 'NotShareable', 'ShareNotFound'],
+		],
+		['RelinkSharedInstance', [...remote, 'NotShareable']],
+	])('%s fails with its own errors', (tag, own) => {
+		expect(errors(tag)).toEqual([...access, ...own].toSorted())
+	})
+
+	it.each(['UnpublishRemoteSharedInstance', 'LeaveRemoteSharedInstance'])(
+		'%s belongs to no instance',
+		(tag) => {
+			expect(errors(tag)).toEqual([...caller, ...remote].toSorted())
+		},
+	)
+})
+
 describe('the Modrinth not-found errors', () => {
 	it.each([
 		[new ProjectNotFound(), 'Modrinth has no such project.'],

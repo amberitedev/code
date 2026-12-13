@@ -1,11 +1,20 @@
 /** Sharing an instance through Amberite's backend: its share's members, invites and versions. */
 import * as Schema from 'effect/Schema'
-import { Rpc, RpcGroup } from 'effect/rpc'
+import * as Rpc from 'effect/rpc/Rpc'
+import * as RpcGroup from 'effect/rpc/RpcGroup'
 
-import { InstanceUser, RemovedFile } from '../backend'
+import { BackendError, InstanceUser, RemovedFile } from '../backend'
 import { IconConfig } from '@modrinth/content-management'
 import { SharedInstanceAttachment } from './instances'
-import { EngineError, ModLoader, Num, Remote } from './shared'
+import {
+	Forbidden,
+	InstanceNotFound,
+	ModLoader,
+	Num,
+	Remote,
+	SessionEnded,
+	SharedInstanceUnavailable,
+} from './shared'
 
 /** Empty when the instance has no share. */
 export const SharedInstanceUsers = Schema.Struct({
@@ -161,18 +170,155 @@ export const SharedInstanceRelinkPreview = Schema.Struct({
 })
 export type SharedInstanceRelinkPreview = typeof SharedInstanceRelinkPreview.Type
 
+/** The backend refused the call, as its own typed error says: a share it does not know, a limit, an owner's call. */
+export class BackendRefused extends Schema.TaggedError<BackendRefused>()('BackendRefused', {
+	error: BackendError,
+}) {
+	override get message(): string {
+		return this.error.message
+	}
+}
+
+/** The host is not signed in to Amberite. */
+export class NotSignedIn extends Schema.TaggedError<NotSignedIn>()('NotSignedIn', {}) {
+	override get message(): string {
+		return 'Sign in to Amberite to share instances.'
+	}
+}
+
+/** The backend could not be reached, or is not set up on this host. */
+export class SharingUnavailable extends Schema.TaggedError<SharingUnavailable>()(
+	'SharingUnavailable',
+	{ cause: Schema.Defect() },
+) {
+	override get message(): string {
+		return 'Amberite could not be reached. Check the connection and try again.'
+	}
+}
+
+/** The instance is a member of its share, not its owner, so it cannot change the share. */
+export class NotShareOwner extends Schema.TaggedError<NotShareOwner>()('NotShareOwner', {
+	instanceId: Schema.String,
+}) {
+	override get message(): string {
+		return 'Only the owner of a shared instance can do this.'
+	}
+}
+
+/** The instance is not a member of a share, so there is nothing to unlink from. */
+export class NotShareMember extends Schema.TaggedError<NotShareMember>()('NotShareMember', {
+	instanceId: Schema.String,
+}) {
+	override get message(): string {
+		return 'Only a member of a shared instance can unlink from it.'
+	}
+}
+
+export const InviteSettingsProblem = Schema.Literals(['expiry', 'uses'])
+export type InviteSettingsProblem = typeof InviteSettingsProblem.Type
+
+/** An invite lasts up to seven days and takes at least one use. */
+export class InvalidInviteSettings extends Schema.TaggedError<InvalidInviteSettings>()(
+	'InvalidInviteSettings',
+	{ problem: InviteSettingsProblem },
+) {
+	override get message(): string {
+		return this.problem === 'expiry'
+			? 'An invite must expire between now and seven days from now.'
+			: 'An invite needs at least one use.'
+	}
+}
+
+/** The text is not a shared instance ID or an invite link. */
+export class InvalidShareLink extends Schema.TaggedError<InvalidShareLink>()('InvalidShareLink', {
+	input: Schema.String,
+}) {
+	override get message(): string {
+		return 'Enter a shared instance ID or an invite link.'
+	}
+}
+
+/** No share or invite has this ID, or the invite expired. */
+export class ShareNotFound extends Schema.TaggedError<ShareNotFound>()('ShareNotFound', {
+	input: Schema.String,
+}) {
+	override get message(): string {
+		return 'No shared instance or invite has this ID, or the invite expired.'
+	}
+}
+
+export const NotShareableReason = Schema.Literals([
+	'importedModpack',
+	'serverProject',
+	'quarantined',
+	'notInstalled',
+	'alreadyShared',
+	'blocked',
+])
+export type NotShareableReason = typeof NotShareableReason.Type
+
+/** The instance cannot be shared or linked to a share as it is. */
+export class NotShareable extends Schema.TaggedError<NotShareable>()('NotShareable', {
+	reason: NotShareableReason,
+}) {
+	override get message(): string {
+		switch (this.reason) {
+			case 'importedModpack':
+				return 'Unlink this modpack to share your instance.'
+			case 'serverProject':
+				return "A server project's instance cannot be linked to a shared instance."
+			case 'quarantined':
+				return 'A locked instance cannot be linked to a shared instance.'
+			case 'notInstalled':
+				return 'The instance must finish installing before it can be linked.'
+			case 'alreadyShared':
+				return 'This instance is linked to a shared instance already.'
+			case 'blocked':
+				return 'This shared instance cannot be linked to this instance.'
+		}
+	}
+}
+
+export const PublishFailureKind = Schema.Literals([
+	'ownerBehind',
+	'limitReached',
+	'fileNotAllowed',
+	'tooLarge',
+	'noStorage',
+	'pushInFlight',
+	'pushUnconfirmed',
+	'diskFull',
+	'egressSpent',
+	'filesBroken',
+	'filesUnavailable',
+])
+export type PublishFailureKind = typeof PublishFailureKind.Type
+
+/** Making the share's version failed, as `kind` says. `message` has the details. */
+export class PublishFailed extends Schema.TaggedError<PublishFailed>()('PublishFailed', {
+	kind: PublishFailureKind,
+	message: Schema.String,
+}) {}
+
+const access = [SessionEnded, Forbidden, InstanceNotFound] as const
+const host = [SessionEnded, Forbidden] as const
+/** What a call that asks the backend about a share fails with. */
+const remote = [NotSignedIn, SharingUnavailable, SharedInstanceUnavailable, BackendRefused] as const
+/** What a call that makes a version of the share before it goes on fails with. */
+const publishing = [...remote, PublishFailed] as const
+
 const Instance = { instanceId: Schema.String }
 
 export const SharingRpcs = RpcGroup.make(
 	Rpc.make('GetSharedInstanceUsers', {
 		payload: Instance,
 		success: SharedInstanceUsers,
-		error: EngineError,
+		error: Schema.Union([...access, ...remote]),
 	}),
 	Rpc.make('InviteSharedInstanceUsers', {
 		payload: { ...Instance, userIds: Schema.Array(Schema.String) },
 		success: SharedInstanceUsers,
-		error: EngineError,
+		error: Schema.Union([...access, ...publishing, NotShareOwner]),
 	}),
 	Rpc.make('RemoveSharedInstanceUsers', {
 		payload: {
@@ -181,12 +327,12 @@ export const SharingRpcs = RpcGroup.make(
 			hasPendingRecipients: Schema.Boolean,
 		},
 		success: SharedInstanceUsers,
-		error: EngineError,
+		error: Schema.Union([...access, ...remote, NotShareOwner]),
 	}),
 	Rpc.make('ListSharedInstanceInvites', {
 		payload: Instance,
 		success: Schema.Array(SharedInstanceInvite),
-		error: EngineError,
+		error: Schema.Union([...access, ...remote, NotShareOwner]),
 	}),
 	Rpc.make('CreateSharedInstanceInviteLink', {
 		payload: {
@@ -197,59 +343,62 @@ export const SharingRpcs = RpcGroup.make(
 			replaceInviteId: Schema.NullOr(Schema.String),
 		},
 		success: SharedInstanceInviteLink,
-		error: EngineError,
+		error: Schema.Union([...access, ...publishing, NotShareOwner, InvalidInviteSettings]),
 	}),
 	Rpc.make('RevokeSharedInstanceInvite', {
 		payload: { ...Instance, inviteId: Schema.String },
-		error: EngineError,
+		error: Schema.Union([...access, ...remote, NotShareOwner]),
 	}),
 	/** `null` when the instance has no share. */
 	Rpc.make('GetSharedInstancePublishPreview', {
 		payload: Instance,
 		success: Schema.NullOr(SharedInstancePublishPreview),
-		error: EngineError,
+		error: Schema.Union([...access, ...remote]),
 	}).annotate(Remote, true),
 	/** A plain-text report of the instance's last publish, for a support request. */
 	Rpc.make('GetSharedInstancePublishSupportDetails', {
 		payload: Instance,
 		success: Schema.NullOr(Schema.String),
-		error: EngineError,
+		error: Schema.Union([...access]),
 	}),
 	/** The instance's share, made with its first version when it has none. */
 	Rpc.make('EnsureSharedInstance', {
 		payload: Instance,
 		success: SharedInstanceAttachment,
-		error: EngineError,
+		error: Schema.Union([...access, ...publishing, NotShareable]),
 	}),
 	/** Deletes the share for everyone. */
-	Rpc.make('UnpublishSharedInstance', { payload: Instance, error: EngineError }).annotate(
-		Remote,
-		true,
-	),
+	Rpc.make('UnpublishSharedInstance', {
+		payload: Instance,
+		error: Schema.Union([...access, ...remote, NotShareOwner]),
+	}).annotate(Remote, true),
 	/** Detaches the instance from its share and keeps its files. */
-	Rpc.make('UnlinkSharedInstance', { payload: Instance, error: EngineError }).annotate(
-		Remote,
-		true,
-	),
+	Rpc.make('UnlinkSharedInstance', {
+		payload: Instance,
+		error: Schema.Union([...access, NotShareMember]),
+	}).annotate(Remote, true),
 	/** Resolves a pasted invite link or id to the share relinking would attach the instance to. */
 	Rpc.make('GetSharedInstanceRelinkPreview', {
 		payload: { ...Instance, input: Schema.String },
 		success: SharedInstanceRelinkPreview,
-		error: EngineError,
+		error: Schema.Union([...access, ...remote, InvalidShareLink, ShareNotFound, NotShareable]),
 	}),
 	/** Attaches the instance to a share the caller owns, keeping its files. */
 	Rpc.make('RelinkSharedInstance', {
 		payload: { ...Instance, sharedInstanceId: Schema.String },
-		error: EngineError,
+		error: Schema.Union([...access, ...remote, NotShareable]),
 	}),
-	Rpc.make('DismissSharedInstanceRestoredNotice', { payload: Instance, error: EngineError }),
+	Rpc.make('DismissSharedInstanceRestoredNotice', {
+		payload: Instance,
+		error: Schema.Union([...access]),
+	}),
 	/** Deletes a share the caller owns but has no instance of. */
 	Rpc.make('UnpublishRemoteSharedInstance', {
 		payload: { sharedInstanceId: Schema.String },
-		error: EngineError,
+		error: Schema.Union([...host, ...remote]),
 	}),
 	Rpc.make('LeaveRemoteSharedInstance', {
 		payload: { sharedInstanceId: Schema.String },
-		error: EngineError,
+		error: Schema.Union([...host, ...remote]),
 	}),
 )

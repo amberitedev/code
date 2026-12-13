@@ -1,0 +1,351 @@
+//! The sharing calls each fail with their own errors, and pass the backend's through.
+
+use std::sync::Arc;
+
+use contracts::Side;
+use rsfx::rpc::RpcClient;
+use sharing_client::backend::fake::FakeBackend;
+
+use super::super::EngineRpcs;
+use super::super::engine_rpcs::{
+    DismissSharedInstanceRestoredNotice, EnsureSharedInstance,
+    GetSharedInstancePublishSupportDetails, GetSharedInstanceRelinkPreview,
+    GetSharedInstanceUsers, LeaveRemoteSharedInstance,
+    ListSharedInstanceInvites, RelinkSharedInstance, RemoveSharedInstanceUsers,
+    RevokeSharedInstanceInvite, UnlinkSharedInstance, UnpublishSharedInstance,
+};
+use super::{Ended, client, config, failed, failure, serve};
+use crate::Engine;
+use crate::self_hosted::accounts::AccountEndpoints;
+use crate::state::tests::{add_instance, engine};
+use crate::state::{
+    BackendSession, BackendSessionKind, ContentSetSyncStatus,
+    SharedInstanceAttachmentInput, SharedInstanceRole,
+};
+
+rsfx::import!({
+    BackendError, BackendRpcs, Forbidden as BackendForbidden, ForbiddenReason, NotFound as BackendNotFound,
+    NotFoundResource
+} from "@amberite/contracts/backend");
+use backend_rpcs::{GetInvite, GetSharedInstance, ListInstanceUsers};
+rsfx::rpc::rpc_group!(struct Share { ListInstanceUsers, GetSharedInstance, GetInvite });
+
+/// The instance `mine`, attached to the share `share` as `role`.
+async fn attach(engine: &Engine, role: SharedInstanceRole) {
+    crate::state::attach_shared_instance(
+        "mine",
+        SharedInstanceAttachmentInput {
+            id: "share".into(),
+            role,
+            restored_from_remote: false,
+            manager_id: None,
+            server_manager_name: None,
+            server_manager_icon_url: None,
+            linked_user_id: Some("me".into()),
+            status: ContentSetSyncStatus::Unknown,
+            applied_version: Some(1),
+            applied_backtrack_version: None,
+            latest_version: Some(1),
+        },
+        &engine.pool,
+    )
+    .await
+    .unwrap();
+}
+
+/// A client of an App engine that lets its host in everywhere, with the instance `mine`, signed
+/// in to the backend at `url` when there is one.
+async fn host(
+    dir: &std::path::Path,
+    backend: Option<&str>,
+    signed_in: bool,
+) -> (Arc<Engine>, RpcClient<EngineRpcs>) {
+    let mut config = config(dir.to_path_buf()).await;
+    config.side = Side::Client;
+    config.accounts =
+        backend.map(|url| AccountEndpoints::new(url, None).unwrap());
+    let engine = Engine::new(config).await.unwrap();
+    add_instance(&engine, "mine", "mine").await;
+    if let (Some(url), true) = (backend, signed_in) {
+        engine.sessions.set_backend_session(Some(BackendSession {
+            base_url: url.parse().unwrap(),
+            bearer: "token".into(),
+            kind: BackendSessionKind::User {
+                user_id: "me".into(),
+            },
+        }));
+    }
+    let client = serve(Arc::clone(&engine), Arc::new(super::Host));
+    (engine, client)
+}
+
+/// A backend that refuses `ListInstanceUsers` with `error`.
+async fn refusing(error: BackendError) -> String {
+    let fake = FakeBackend::default();
+    fake.fail::<ListInstanceUsers>(error);
+    let server = fake
+        .server::<Share>()
+        .handle(fake.handler::<ListInstanceUsers>())
+        .handle(fake.handler::<GetSharedInstance>())
+        .handle(fake.handler::<GetInvite>())
+        .build()
+        .unwrap();
+    FakeBackend::serve(server).await
+}
+
+fn users() -> GetSharedInstanceUsers {
+    GetSharedInstanceUsers {
+        instance_id: "mine".into(),
+    }
+}
+
+#[tokio::test]
+async fn access_fails_as_each_call_declares() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = client(dir.path(), &["mine", "theirs"]).await;
+    let theirs = GetSharedInstanceUsers {
+        instance_id: "theirs".into(),
+    };
+    assert_eq!(failed(client.call(theirs).await), "Forbidden");
+    // Leaving a share belongs to the engine's owner, which this caller is not.
+    let leave = LeaveRemoteSharedInstance {
+        shared_instance_id: "share".into(),
+    };
+    assert_eq!(failed(client.call(leave).await), "Forbidden");
+
+    let (_, host) = host(&dir.path().join("host"), None, false).await;
+    let ghost = GetSharedInstanceUsers {
+        instance_id: "ghost".into(),
+    };
+    assert_eq!(failed(host.call(ghost).await), "InstanceNotFound");
+
+    let ended = serve(engine(dir.path().join("ended")).await, Arc::new(Ended));
+    assert_eq!(failed(ended.call(users()).await), "SessionEnded");
+}
+
+#[tokio::test]
+async fn an_instance_that_is_not_shared_has_nothing_to_ask_the_backend() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client) = host(dir.path(), None, false).await;
+
+    let users = client.call(users()).await.unwrap();
+    assert!(users.users.is_empty());
+    let invites = ListSharedInstanceInvites {
+        instance_id: "mine".into(),
+    };
+    assert!(client.call(invites).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_member_cannot_manage_the_share() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, client) = host(dir.path(), None, false).await;
+    attach(&engine, SharedInstanceRole::Member).await;
+
+    let error = failure(
+        client
+            .call(ListSharedInstanceInvites {
+                instance_id: "mine".into(),
+            })
+            .await,
+    );
+    assert_eq!(error["_tag"], "NotShareOwner");
+    assert_eq!(error["instanceId"], "mine");
+    let remove = RemoveSharedInstanceUsers {
+        instance_id: "mine".into(),
+        user_ids: vec![],
+        has_pending_recipients: false,
+    };
+    assert_eq!(failed(client.call(remove).await), "NotShareOwner");
+    let revoke = RevokeSharedInstanceInvite {
+        instance_id: "mine".into(),
+        invite_id: "i".into(),
+    };
+    assert_eq!(failed(client.call(revoke).await), "NotShareOwner");
+    let unpublish = UnpublishSharedInstance {
+        instance_id: "mine".into(),
+    };
+    assert_eq!(failed(client.call(unpublish).await), "NotShareOwner");
+}
+
+#[tokio::test]
+async fn an_owner_has_no_share_to_unlink_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, client) = host(dir.path(), None, false).await;
+    attach(&engine, SharedInstanceRole::Owner).await;
+
+    let unlink = UnlinkSharedInstance {
+        instance_id: "mine".into(),
+    };
+    let error = failure(client.call(unlink).await);
+    assert_eq!(error["_tag"], "NotShareMember");
+    assert_eq!(error["instanceId"], "mine");
+}
+
+#[tokio::test]
+async fn a_host_without_the_backend_or_a_sign_in_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, client) = host(dir.path(), None, false).await;
+    attach(&engine, SharedInstanceRole::Member).await;
+    assert_eq!(failed(client.call(users()).await), "SharingUnavailable");
+
+    let (engine, client) = host(
+        &dir.path().join("signed-out"),
+        Some("http://127.0.0.1:1"),
+        false,
+    )
+    .await;
+    attach(&engine, SharedInstanceRole::Member).await;
+    assert_eq!(failed(client.call(users()).await), "NotSignedIn");
+    let leave = LeaveRemoteSharedInstance {
+        shared_instance_id: "share".into(),
+    };
+    assert_eq!(failed(client.call(leave).await), "NotSignedIn");
+}
+
+#[tokio::test]
+async fn a_backend_that_cannot_be_reached_is_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, client) =
+        host(dir.path(), Some("http://127.0.0.1:1"), true).await;
+    attach(&engine, SharedInstanceRole::Member).await;
+
+    assert_eq!(failed(client.call(users()).await), "SharingUnavailable");
+}
+
+#[tokio::test]
+async fn a_share_the_backend_no_longer_knows_is_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = refusing(BackendError::NotFound(BackendNotFound {
+        resource: NotFoundResource::Share,
+        message: "gone".into(),
+    }))
+    .await;
+    let (engine, client) = host(dir.path(), Some(&url), true).await;
+    attach(&engine, SharedInstanceRole::Member).await;
+
+    let error = failure(client.call(users()).await);
+    assert_eq!(error["_tag"], "SharedInstanceUnavailable");
+    assert_eq!(error["reason"], "deleted");
+}
+
+#[tokio::test]
+async fn what_the_backend_refuses_is_passed_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = refusing(BackendError::Forbidden(BackendForbidden {
+        reason: ForbiddenReason::NotOwner,
+        message: "Only the owner can change this shared instance".into(),
+    }))
+    .await;
+    let (engine, client) = host(dir.path(), Some(&url), true).await;
+    attach(&engine, SharedInstanceRole::Member).await;
+
+    let error = failure(client.call(users()).await);
+    assert_eq!(error["_tag"], "BackendRefused");
+    assert_eq!(error["error"]["_tag"], "Forbidden");
+    assert_eq!(error["error"]["reason"], "notOwner");
+}
+
+#[tokio::test]
+async fn a_pasted_link_is_checked_before_the_backend_is_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client) = host(dir.path(), None, false).await;
+
+    let preview = |input: &str| GetSharedInstanceRelinkPreview {
+        instance_id: "mine".into(),
+        input: input.into(),
+    };
+    let error = failure(client.call(preview("not a link!")).await);
+    assert_eq!(error["_tag"], "InvalidShareLink");
+    assert_eq!(error["input"], "not a link!");
+}
+
+#[tokio::test]
+async fn a_link_that_leads_nowhere_is_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeBackend::default();
+    fake.fail::<GetSharedInstance>(BackendError::NotFound(BackendNotFound {
+        resource: NotFoundResource::Share,
+        message: "gone".into(),
+    }))
+    .fail::<GetInvite>(BackendError::NotFound(BackendNotFound {
+        resource: NotFoundResource::Invite,
+        message: "gone".into(),
+    }));
+    let server = fake
+        .server::<Share>()
+        .handle(fake.handler::<ListInstanceUsers>())
+        .handle(fake.handler::<GetSharedInstance>())
+        .handle(fake.handler::<GetInvite>())
+        .build()
+        .unwrap();
+    let url = FakeBackend::serve(server).await;
+    let (_, client) = host(dir.path(), Some(&url), true).await;
+
+    let error = failure(
+        client
+            .call(GetSharedInstanceRelinkPreview {
+                instance_id: "mine".into(),
+                input: "abc123".into(),
+            })
+            .await,
+    );
+    assert_eq!(error["_tag"], "ShareNotFound");
+    assert_eq!(error["input"], "abc123");
+}
+
+#[tokio::test]
+async fn an_instance_that_is_shared_already_cannot_be_linked_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, client) = host(dir.path(), None, false).await;
+    attach(&engine, SharedInstanceRole::Owner).await;
+
+    let relink = RelinkSharedInstance {
+        instance_id: "mine".into(),
+        shared_instance_id: "other".into(),
+    };
+    let error = failure(client.call(relink).await);
+    assert_eq!(error["_tag"], "NotShareable");
+    assert_eq!(error["reason"], "alreadyShared");
+}
+
+#[tokio::test]
+async fn an_imported_modpack_cannot_be_shared() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, client) = host(dir.path(), None, false).await;
+    let link = crate::state::EditInstance {
+        link: Some(crate::state::InstanceLink::ImportedModpack {
+            project_id: None,
+            version_id: None,
+            name: Some("Pack".into()),
+            version_number: None,
+            filename: None,
+        }),
+        ..Default::default()
+    };
+    crate::api::instance::edit(&engine, "mine", link)
+        .await
+        .unwrap();
+
+    let ensure = EnsureSharedInstance {
+        instance_id: "mine".into(),
+    };
+    let error = failure(client.call(ensure).await);
+    assert_eq!(error["_tag"], "NotShareable");
+    assert_eq!(error["reason"], "importedModpack");
+}
+
+#[tokio::test]
+async fn the_calls_that_only_read_the_engine_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client) = host(dir.path(), None, false).await;
+
+    let details = GetSharedInstancePublishSupportDetails {
+        instance_id: "mine".into(),
+    };
+    assert_eq!(client.call(details).await.unwrap(), None);
+    let dismiss = DismissSharedInstanceRestoredNotice {
+        instance_id: "mine".into(),
+    };
+    client.call(dismiss).await.unwrap();
+}

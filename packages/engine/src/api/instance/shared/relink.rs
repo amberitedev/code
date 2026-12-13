@@ -40,10 +40,7 @@ pub async fn relink_shared_instance(
         .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
     let target = relink_target(&metadata, shared_instance_id, state).await?;
     if target.preview.blocker.is_some() {
-        bail!(crate::ErrorKind::InputError(
-            "this shared instance can't be relinked to this instance"
-                .to_string(),
-        ));
+        bail!(crate::state::SharingProblem::Blocked);
     }
 
     crate::state::attach_shared_instance(
@@ -92,9 +89,7 @@ fn parse_relink_input(input: &str) -> crate::Result<RelinkInput> {
     if id.is_empty()
         || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     {
-        bail!(crate::ErrorKind::InputError(
-            "enter a shared instance ID or invite link".to_string(),
-        ));
+        bail!(crate::state::SharingProblem::BadLink);
     }
 
     Ok(if is_invite {
@@ -115,13 +110,7 @@ async fn resolve_shared_instance_id(
             return find_shared_instance_invite_info(&invite_id, state)
                 .await?
                 .map(|invite| invite.instance_id)
-                .ok_or(
-                    crate::ErrorKind::InputError(
-                        "this invite link doesn't exist or has expired"
-                            .to_string(),
-                    )
-                    .into(),
-                );
+                .ok_or(crate::state::SharingProblem::LinkNotFound.into());
         }
         RelinkInput::Id(id) => id,
     };
@@ -139,12 +128,7 @@ async fn resolve_shared_instance_id(
     find_shared_instance_invite_info(&id, state)
         .await?
         .map(|invite| invite.instance_id)
-        .ok_or(
-            crate::ErrorKind::InputError(
-                "no shared instance or invite has this ID".to_string(),
-            )
-            .into(),
-        )
+        .ok_or(crate::state::SharingProblem::LinkNotFound.into())
 }
 
 /// A shared instance a local instance could be relinked to.
@@ -228,9 +212,7 @@ fn ensure_relinkable_instance(
     if metadata.shared_instance.is_some()
         || matches!(metadata.link, InstanceLink::SharedInstance { .. })
     {
-        bail!(crate::ErrorKind::InputError(
-            "this instance is already linked to a shared instance".to_string(),
-        ));
+        bail!(crate::state::SharingProblem::AlreadyShared);
     }
     if matches!(
         metadata.link,
@@ -238,23 +220,15 @@ fn ensure_relinkable_instance(
             | InstanceLink::ServerProjectModpack { .. }
             | InstanceLink::ModrinthHosting { .. }
     ) {
-        bail!(crate::ErrorKind::InputError(
-            "server project instances can't be linked to a shared instance"
-                .to_string(),
-        ));
+        bail!(crate::state::SharingProblem::ServerProject);
     }
     if metadata.quarantined {
-        bail!(crate::ErrorKind::InputError(
-            "locked instances can't be linked to a shared instance".to_string(),
-        ));
+        bail!(crate::state::SharingProblem::Quarantined);
     }
     if metadata.instance.install_stage
         != crate::state::InstanceInstallStage::Installed
     {
-        bail!(crate::ErrorKind::InputError(
-            "the instance must finish installing before it can be linked"
-                .to_string(),
-        ));
+        bail!(crate::state::SharingProblem::NotInstalled);
     }
 
     ensure_shareable_link(&metadata.link)

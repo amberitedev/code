@@ -356,14 +356,6 @@ fn input_reason(error: &crate::Error) -> Option<String> {
         })
 }
 
-/// [`failed`] for a call whose every `InputError` is about what the caller sent.
-fn invalid(error: crate::Error) -> EngineError {
-    match input_reason(&error) {
-        Some(message) => InvalidInput { message }.into(),
-        None => failed(error),
-    }
-}
-
 /// A failure no caller can act on, which the call does not declare.
 fn defect<E>(error: crate::Error) -> Failure<E> {
     tracing::warn!("{error:?}");

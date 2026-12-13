@@ -121,6 +121,9 @@ uuid = { workspace = true, features = ["serde", "v4"] }
 whoami = { workspace = true }
 zip = { workspace = true }
 
+[dev-dependencies]
+sharing-client = { workspace = true, features = ["testing"] }
+
 [build-dependencies]
 dotenvy = { workspace = true }
 dunce = { workspace = true }
