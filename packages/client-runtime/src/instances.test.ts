@@ -11,7 +11,6 @@ import * as Queue from 'effect/Queue'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { TestClock } from 'effect/testing'
-import { Query, QueryPersistence } from 'effect/ui'
 import { it } from '@effect/vitest'
 import { expect } from 'vite-plus/test'
 
@@ -19,6 +18,7 @@ import { Backend } from './backend.ts'
 import { type CoreClient, Cores } from './core.ts'
 import { Engine } from './engine.ts'
 import { InstanceList, type InstanceListRow } from './instances.ts'
+import * as QueryCache from './queryCache.ts'
 import { Session } from './session.ts'
 
 type Change = LiveMap.Change<Instance, string>
@@ -131,10 +131,12 @@ const feed = Effect.gen(function* () {
 
 const snapshot = (...rows: Array<Instance>): Change => ({ _tag: 'Snapshot', rows })
 
-/** A list over fresh fakes and a fresh cache; the `KeyValueStore` it saves to comes from the test. */
-const setup = Effect.gen(function* () {
-	const queries = Query.layer().pipe(
-		Layer.provide(QueryPersistence.layerKvs({ prefix: 'test', maxAge: '30 days' })),
+/**
+ * A list over fresh fakes and `user`'s fresh cache, which `signIn` signs in as. The
+ * `KeyValueStore` the cache saves to comes from the test.
+ */
+const setup = Effect.fn(function* (user = 'u1') {
+	const queries = QueryCache.layer(user).pipe(
 		Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore)(yield* KeyValueStore.KeyValueStore)),
 	)
 	const local = yield* feed
@@ -189,14 +191,14 @@ const setup = Effect.gen(function* () {
 			Stream.filter((shown) => JSON.stringify(shown) === JSON.stringify(expected)),
 			Stream.runHead,
 		)
-	const signIn = Effect.provide(Session.set('token'), context)
+	const signIn = Effect.provide(Session.set({ session: 'token', userId: user }), context)
 	const refresh = list.refresh
 	return { local, feeds, backend, shows, signIn, refresh }
 })
 
 it.effect('lists this machine, each Core, and the shares nothing follows yet', () =>
 	Effect.gen(function* () {
-		const { local, feeds, backend, shows, signIn } = yield* setup
+		const { local, feeds, backend, shows, signIn } = yield* setup()
 		yield* local.send(snapshot(instance('mine', 's1')))
 		yield* shows('local mine')
 		expect(backend.shareFetches).toBe(0)
@@ -209,7 +211,7 @@ it.effect('lists this machine, each Core, and the shares nothing follows yet', (
 
 it.effect('a Core that drops shows its last rows as seen, then comes back fresh', () =>
 	Effect.gen(function* () {
-		const { local, feeds, shows, signIn } = yield* setup
+		const { local, feeds, shows, signIn } = yield* setup()
 		yield* signIn
 		yield* local.send(snapshot(instance('mine')))
 		const a = feeds.get('a')!
@@ -227,7 +229,7 @@ it.effect('a Core that drops shows its last rows as seen, then comes back fresh'
 
 it.effect('a refresh fetches the account again, and an unlisted Core leaves', () =>
 	Effect.gen(function* () {
-		const { local, feeds, backend, shows, signIn, refresh } = yield* setup
+		const { local, feeds, backend, shows, signIn, refresh } = yield* setup()
 		yield* signIn
 		yield* local.send(snapshot())
 		yield* feeds.get('a')!.send(snapshot(instance('smp')))
@@ -245,11 +247,11 @@ it.effect('a refresh fetches the account again, and an unlisted Core leaves', ()
 
 it.effect('the next start shows a Core as last seen until its live copy replaces it', () =>
 	Effect.gen(function* () {
-		/** A session that sees Core a's `rows`, then ends, as the App closing does. */
-		const session = (rows: ReadonlyArray<string>, expected: ReadonlyArray<string>) =>
+		/** `user`'s session that sees Core a's `rows`, then ends, as the App closing does. */
+		const session = (rows: ReadonlyArray<string>, expected: ReadonlyArray<string>, user?: string) =>
 			Effect.scoped(
 				Effect.gen(function* () {
-					const { local, feeds, shows, signIn } = yield* setup
+					const { local, feeds, shows, signIn } = yield* setup(user)
 					yield* signIn
 					yield* local.send(snapshot())
 					yield* shows(...expected, 'install s1', 'install s2')
@@ -259,6 +261,8 @@ it.effect('the next start shows a Core as last seen until its live copy replaces
 			)
 		yield* session(['smp'], [])
 		yield* session(['creative'], ['seen a smp'])
+		// Another account on this device starts with nothing saved, and saves apart.
+		yield* session(['smp'], [], 'u2')
 		yield* session([], ['seen a creative'])
 	}).pipe(Effect.provide(KeyValueStore.layerMemory)),
 )

@@ -24,12 +24,14 @@ export class Backend extends Context.Service<
 		Layer.effect(Backend, RpcClient.make(BackendRpcs)).pipe(
 			Layer.provide(
 				Layer.unwrap(
-					Effect.map(Session, ({ token }) =>
+					Effect.map(Session, ({ signedIn }) =>
 						RpcClient.layerProtocolHttp({
 							url: `${url.replace(/\/$/, '')}/rpc`,
 							transformClient: HttpClient.mapRequestEffect((request) =>
-								Effect.map(SubscriptionRef.get(token), (token) =>
-									token === null ? request : HttpClientRequest.bearerToken(request, token),
+								Effect.map(SubscriptionRef.get(signedIn), (signedIn) =>
+									signedIn === null
+										? request
+										: HttpClientRequest.bearerToken(request, signedIn.token),
 								),
 							),
 						}),

@@ -15,7 +15,6 @@ import * as Stream from 'effect/Stream'
 import { FetchHttpClient } from 'effect/http'
 import { KeyValueStore, Persistence } from 'effect/persistence'
 import { RpcTest } from 'effect/rpc'
-import { QueryPersistence } from 'effect/ui'
 
 /** The desktop host serves this page: in its window, or in a dev tab its dev server opened. */
 const hosted = () => '__TAURI_INTERNALS__' in globalThis || globalThis.__RSFX_DEV__ !== undefined
@@ -72,7 +71,12 @@ const hostless = Layer.mergeAll(
 	),
 )
 
-const PlatformServices = Layer.unwrap(
+/**
+ * The services the desktop host gives the page, from `@rsfx/platform-tauri`. Caches such as
+ * Modrinth's live in the host's Rust, so they outlive the webview and the host's Rust reads them too.
+ * Its `KeyValueStore` is the host's app.db, so what a query saves outlives a restart.
+ */
+export const Platform = Layer.unwrap(
 	Effect.sync(() =>
 		hosted()
 			? Layer.mergeAll(
@@ -83,13 +87,4 @@ const PlatformServices = Layer.unwrap(
 				)
 			: hostless,
 	),
-)
-
-/**
- * The services the desktop host gives the page, from `@rsfx/platform-tauri`. Caches such as
- * Modrinth's live in the host's Rust, so they outlive the webview and the host's Rust reads them too.
- * `persist` queries are saved to the host's app.db, so they outlive a restart.
- */
-export const Platform = QueryPersistence.layerKvs({ prefix: 'amberite', maxAge: '30 days' }).pipe(
-	Layer.provideMerge(PlatformServices),
 )

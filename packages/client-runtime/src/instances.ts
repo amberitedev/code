@@ -231,7 +231,8 @@ export class InstanceList extends Context.Service<
 
 			/** The account now. A list that could not be read stays as it was. */
 			const fetchAccount = Effect.fn('InstanceList.fetchAccount')(function* (previous: Account) {
-				if ((yield* SubscriptionRef.get(session.token)) === null) return { cores: [], shares: [] }
+				if ((yield* SubscriptionRef.get(session.signedIn)) === null)
+					return { cores: [], shares: [] }
 				const [listedCores, shares] = yield* Effect.all(
 					[
 						fetchList('Cores', backend.ListCores()),
@@ -298,7 +299,7 @@ export class InstanceList extends Context.Service<
 								yield* FiberMap.run(watches, id, watchCore(id))
 					})
 					yield* Stream.merge(
-						SubscriptionRef.changes(session.token),
+						SubscriptionRef.changes(session.signedIn),
 						Stream.fromPubSub(refreshes),
 					).pipe(
 						Stream.switchMap(() => Stream.fromEffect(fetchAccount(account))),
