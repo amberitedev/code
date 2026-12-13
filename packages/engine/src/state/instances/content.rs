@@ -1,7 +1,6 @@
 use super::ContentSourceKind;
-use crate::state::{
-    License, Project, ProjectType, Version, VersionEnvironment,
-};
+use crate::modrinth::{License, Project, Version, VersionEnvironment};
+use crate::state::ProjectType;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

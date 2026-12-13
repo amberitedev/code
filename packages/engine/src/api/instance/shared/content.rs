@@ -4,7 +4,7 @@ use super::*;
 use crate::api::pack::install_from::{
     EnvType, PackDependency, PackFileHash, PackFormat,
 };
-use crate::state::{DependencyType, SideType};
+use crate::modrinth::{DependencyType, SideType};
 use crate::util::fetch::{DownloadMeta, DownloadReason};
 use sharing_client::diff::{CarriedFile, ShareContent};
 use sharing_client::install::{ConfigUpdate, ModpackFile, config_update};
@@ -79,17 +79,11 @@ pub(crate) async fn shared_modpack_files(
     modpack_id: &str,
     state: &Engine,
 ) -> crate::Result<Vec<ModpackFile>> {
-    let version = CachedEntry::get_version(
-        modpack_id,
-        Some(CacheBehaviour::MustRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or(crate::ErrorKind::InputError(
-        "shared instance modpack version was not found".to_string(),
-    ))?;
+    let version = state.modrinth.version(modpack_id).await?.ok_or(
+        crate::ErrorKind::InputError(
+            "shared instance modpack version was not found".to_string(),
+        ),
+    )?;
     let file = version
         .files
         .iter()

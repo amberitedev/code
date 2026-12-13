@@ -103,10 +103,11 @@ export class Modrinth extends Context.Service<
 							)
 							const exit =
 								project === undefined ? Exit.fail(new ProjectNotFound()) : Exit.succeed(project)
-							entry.completeUnsafe(exit)
 							return [new CachedProject({ id: entry.request.id }), exit] as const
 						})
+						// Stored before answering, so whoever reads the store next, the host's Rust too, sees it.
 						yield* Effect.ignore(store.setMany(fresh))
+						missing.forEach((entry, i) => entry.completeUnsafe(fresh[i]![1]))
 					}),
 				)
 

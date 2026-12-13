@@ -1985,17 +1985,13 @@ async fn instance_icon_is_replaceable(
 
     let mut pack_icons = Vec::new();
     if let Some(project_id) = linked_modpack_project_id(&metadata.link)
-        && let Some(icon_url) = CachedEntry::get_project(
-            project_id,
-            None,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await
-        .ok()
-        .flatten()
-        .and_then(|project| project.icon_url)
+        && let Some(icon_url) = state
+            .modrinth
+            .project(project_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|project| project.icon_url)
     {
         pack_icons.push(
             crate::api::instance::cache_remote_icon(state, &icon_url).await,

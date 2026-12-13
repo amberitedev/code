@@ -25,22 +25,20 @@ impl Names for AppNames<'_> {
         ids: &[String],
     ) -> crate::Result<Vec<VersionName>> {
         let ids = ids.iter().map(String::as_str).collect::<Vec<_>>();
-        Ok(CachedEntry::get_version_many(
-            &ids,
-            Some(CacheBehaviour::Bypass),
-            &self.0.pool,
-            &self.0.api_semaphore,
-            &self.0.sessions,
-        )
-        .await?
-        .into_iter()
-        .map(|version| VersionName {
-            id: version.id,
-            project_id: version.project_id,
-            name: version.name,
-            version_number: version.version_number,
-        })
-        .collect())
+        Ok(self
+            .0
+            .modrinth
+            .fresh()
+            .versions(&ids)
+            .await?
+            .into_iter()
+            .map(|version| VersionName {
+                id: version.id,
+                project_id: version.project_id,
+                name: version.name,
+                version_number: version.version_number,
+            })
+            .collect())
     }
 
     async fn projects(

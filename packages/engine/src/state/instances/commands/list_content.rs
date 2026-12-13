@@ -1,5 +1,10 @@
+use super::check_content_updates::file_updates;
 use super::sync_content_files::{
     project_type_for_file, sync_instance_content_files,
+};
+use crate::modrinth::{
+    Dependency, FileUpdates, Organization, Project, TeamMember, Version,
+    VersionEnvironment, VersionV3,
 };
 use crate::pack::install_from::{PackFileHash, PackFormat};
 use crate::state::content_store::content_file_path;
@@ -9,11 +14,10 @@ use crate::state::instances::{
     InstanceInstallCandidate, InstanceInstallTarget, InstanceLink,
 };
 use crate::state::{
-    CacheBehaviour, CachedEntry, CachedFile, CachedFileUpdate, ContentFile,
-    ContentItem, ContentItemOwner, ContentItemProject, ContentItemVersion,
-    Dependency, LinkedModpackInfo, ModLoader, Organization, OwnerType, Project,
-    ProjectType, ReleaseChannel, ServerSides, Sessions, TeamMember, Version,
-    VersionEnvironment, VersionV3,
+    CacheBehaviour, CachedEntry, CachedFile, ContentFile, ContentItem,
+    ContentItemOwner, ContentItemProject, ContentItemVersion,
+    LinkedModpackInfo, ModLoader, OwnerType, ProjectType, ReleaseChannel,
+    ServerSides, Sessions,
 };
 use crate::util::fetch::{DownloadMeta, DownloadReason, FetchSemaphore};
 use crate::{Engine, ErrorKind};
@@ -531,36 +535,19 @@ pub(crate) async fn get_linked_modpack_info(
     else {
         return Ok(None);
     };
+    let modrinth = state
+        .modrinth
+        .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass));
     let (project, version) = tokio::try_join!(
-        CachedEntry::get_project(
-            &project_id,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        ),
-        CachedEntry::get_version(
-            &version_id,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        ),
+        modrinth.project(&project_id),
+        modrinth.version(&version_id),
     )?;
     let version_project_id = version
         .as_ref()
         .filter(|version| version.project_id != project_id)
         .map(|version| version.project_id.clone());
     let project = if let Some(version_project_id) = version_project_id {
-        CachedEntry::get_project(
-            &version_project_id,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await?
-        .or(project)
+        modrinth.project(&version_project_id).await?.or(project)
     } else {
         project
     };
@@ -568,14 +555,7 @@ pub(crate) async fn get_linked_modpack_info(
         "linked modpack project {project_id} not found"
     )))?;
     let owner = if let Some(org_id) = &project.organization {
-        let org = CachedEntry::get_organization(
-            org_id,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await?;
+        let org = modrinth.organization(org_id).await?;
         org.map(|org| ContentItemOwner {
             id: org.id,
             name: org.name,
@@ -583,14 +563,7 @@ pub(crate) async fn get_linked_modpack_info(
             owner_type: OwnerType::Organization,
         })
     } else {
-        let team = CachedEntry::get_team(
-            &project.team,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await?;
+        let team = modrinth.team(&project.team).await?;
         team.and_then(|team| {
             team.into_iter()
                 .find(|member| member.is_owner)
@@ -602,29 +575,16 @@ pub(crate) async fn get_linked_modpack_info(
                 })
         })
     };
-    let update = match &version {
-        Some(version) => linked_modpack_update(
-            version,
-            resolved.instance.update_channel,
-            cache_behaviour,
-            state,
-        )
-        .await?
-        .map(|update| (version, update)),
-        None => None,
-    };
-    let update_version = match update {
-        Some((installed_version, update)) => CachedEntry::get_version(
-            &update.update_version_id,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await?
-        .filter(|update_version| {
-            update_version.project_id == installed_version.project_id
-        }),
+    let update_version = match &version {
+        Some(version) => {
+            linked_modpack_update(
+                version,
+                resolved.instance.update_channel,
+                cache_behaviour,
+                state,
+            )
+            .await?
+        }
         None => None,
     };
     let update_version_id = update_version
@@ -645,9 +605,7 @@ pub(crate) async fn get_linked_modpack_info(
 pub(crate) async fn dependencies_to_content_items(
     dependencies: &[Dependency],
     cache_behaviour: Option<CacheBehaviour>,
-    pool: &SqliteClient,
-    fetch_semaphore: &FetchSemaphore,
-    sessions: &Sessions,
+    state: &Engine,
 ) -> crate::Result<Vec<ContentItem>> {
     let project_ids = dependencies
         .iter()
@@ -660,15 +618,9 @@ pub(crate) async fn dependencies_to_content_items(
         .iter()
         .filter_map(|dependency| dependency.version_id.clone())
         .collect::<HashSet<_>>();
-    let meta = resolve_metadata(
-        &project_ids,
-        &version_ids,
-        cache_behaviour,
-        pool,
-        fetch_semaphore,
-        sessions,
-    )
-    .await?;
+    let meta =
+        resolve_metadata(&project_ids, &version_ids, cache_behaviour, state)
+            .await;
     let mut items = dependencies
         .iter()
         .filter_map(|dependency| {
@@ -873,13 +825,11 @@ async fn content_projects_for_scope_inner(
         get_installed_update_channels(
             &file_info_by_hash,
             cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
+            state,
         )
-        .await?
+        .await
     };
-    let update_keys = files
+    let update_files = files
         .iter()
         .filter(|_| !packs_only)
         .filter(|file| file_info_by_hash.contains_key(&file.sha1))
@@ -891,39 +841,30 @@ async fn content_projects_for_scope_inner(
                     .copied()
                     .unwrap_or(resolved.instance.update_channel),
             );
-            Some(file_update_cache_key(
+            Some(file_updates(
                 &file.sha1,
                 project_type,
-                &resolved.content_set,
                 channel,
+                &resolved.content_set.game_version,
+                resolved.content_set.loader.as_str(),
             ))
         })
         .collect::<Vec<_>>();
-    let update_key_refs =
-        update_keys.iter().map(String::as_str).collect::<Vec<_>>();
-    let file_updates = if matches!(
+    // Listing asks Modrinth for updates only when told to; otherwise it shows what was found last.
+    let mut updates_by_hash = if matches!(
         cache_behaviour,
         Some(CacheBehaviour::MustRevalidate | CacheBehaviour::Bypass)
     ) {
-        CachedEntry::get_file_update_many(
-            &update_key_refs,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
+        or_offline(
+            state
+                .modrinth
+                .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass))
+                .updates(&update_files)
+                .await,
         )
-        .await?
     } else {
-        CachedEntry::get_cached_file_update_many(&update_key_refs, &state.pool)
-            .await?
+        state.modrinth.stored_updates(&update_files)
     };
-    let mut updates_by_hash =
-        super::check_content_updates::resolve_update_versions(
-            file_updates,
-            cache_behaviour,
-            state,
-        )
-        .await?;
     let output = DashMap::new();
 
     for file in files {
@@ -1032,26 +973,23 @@ fn excluded_before_lookup(
 async fn get_installed_update_channels(
     file_info_by_hash: &HashMap<String, CachedFile>,
     cache_behaviour: Option<CacheBehaviour>,
-    pool: &SqliteClient,
-    fetch_semaphore: &FetchSemaphore,
-    sessions: &Sessions,
-) -> crate::Result<HashMap<String, ReleaseChannel>> {
+    state: &Engine,
+) -> HashMap<String, ReleaseChannel> {
     let version_ids = file_info_by_hash
         .values()
         .map(|file| file.version_id.as_str())
         .collect::<HashSet<_>>();
     if version_ids.is_empty() {
-        return Ok(HashMap::new());
+        return HashMap::new();
     }
     let version_id_refs = version_ids.iter().copied().collect::<Vec<_>>();
-    let versions = CachedEntry::get_version_many(
-        &version_id_refs,
-        cache_behaviour,
-        pool,
-        fetch_semaphore,
-        sessions,
-    )
-    .await?;
+    let versions = or_offline(
+        state
+            .modrinth
+            .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass))
+            .versions(&version_id_refs)
+            .await,
+    );
     let channels_by_version_id = versions
         .into_iter()
         .map(|version| {
@@ -1062,7 +1000,7 @@ async fn get_installed_update_channels(
         })
         .collect::<HashMap<_, _>>();
 
-    Ok(file_info_by_hash
+    file_info_by_hash
         .iter()
         .filter_map(|(hash, file)| {
             channels_by_version_id
@@ -1070,28 +1008,7 @@ async fn get_installed_update_channels(
                 .copied()
                 .map(|channel| (hash.clone(), channel))
         })
-        .collect())
-}
-
-fn file_update_cache_key(
-    hash: &str,
-    project_type: ProjectType,
-    content_set: &ContentSet,
-    channel: ReleaseChannel,
-) -> String {
-    let loader_key = if project_type == ProjectType::Mod {
-        content_set.loader.as_str().to_string()
-    } else {
-        project_type.get_loaders().join("+")
-    };
-
-    format!(
-        "{}-{}-{}-{}",
-        hash,
-        loader_key,
-        channel.key(),
-        content_set.game_version
-    )
+        .collect()
 }
 
 async fn content_files_to_content_items(
@@ -1117,15 +1034,9 @@ async fn content_files_to_content_items(
                 .map(|metadata| metadata.version_id.clone())
         })
         .collect::<HashSet<_>>();
-    let meta = resolve_metadata(
-        &project_ids,
-        &version_ids,
-        cache_behaviour,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let meta =
+        resolve_metadata(&project_ids, &version_ids, cache_behaviour, state)
+            .await;
     let embedded_metadata =
         super::embedded_content_metadata::resolve_embedded_content_metadata(
             instance, loader, files, state,
@@ -1256,120 +1167,49 @@ struct ResolvedMetadata {
     organizations: Vec<Organization>,
 }
 
+/// What Modrinth says about the projects and versions, as far as it can be reached.
 async fn resolve_metadata(
     project_ids: &HashSet<String>,
     version_ids: &HashSet<String>,
     cache_behaviour: Option<CacheBehaviour>,
-    pool: &SqliteClient,
-    fetch_semaphore: &FetchSemaphore,
-    sessions: &Sessions,
-) -> crate::Result<ResolvedMetadata> {
-    let project_id_refs =
+    state: &Engine,
+) -> ResolvedMetadata {
+    let modrinth = state
+        .modrinth
+        .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass));
+    let project_ids =
         project_ids.iter().map(String::as_str).collect::<Vec<_>>();
-    let version_id_refs =
+    let version_ids =
         version_ids.iter().map(String::as_str).collect::<Vec<_>>();
-    let (projects, versions, versions_v3) =
-        if !project_ids.is_empty() || !version_ids.is_empty() {
-            tokio::try_join!(
-                async {
-                    if project_ids.is_empty() {
-                        Ok(Vec::new())
-                    } else {
-                        CachedEntry::get_project_many(
-                            &project_id_refs,
-                            cache_behaviour,
-                            pool,
-                            fetch_semaphore,
-                            sessions,
-                        )
-                        .await
-                    }
-                },
-                async {
-                    if version_ids.is_empty() {
-                        Ok(Vec::new())
-                    } else {
-                        CachedEntry::get_version_many(
-                            &version_id_refs,
-                            cache_behaviour,
-                            pool,
-                            fetch_semaphore,
-                            sessions,
-                        )
-                        .await
-                    }
-                },
-                async {
-                    if version_ids.is_empty() {
-                        Ok(Vec::new())
-                    } else {
-                        CachedEntry::get_version_v3_many(
-                            &version_id_refs,
-                            cache_behaviour,
-                            pool,
-                            fetch_semaphore,
-                            sessions,
-                        )
-                        .await
-                    }
-                }
-            )?
-        } else {
-            (Vec::new(), Vec::new(), Vec::new())
-        };
+    let (projects, versions, versions_v3) = tokio::join!(
+        modrinth.projects(&project_ids),
+        modrinth.versions(&version_ids),
+        modrinth.versions_v3(&version_ids),
+    );
+    let projects = or_offline(projects);
     let team_ids = projects
         .iter()
-        .map(|project| project.team.clone())
-        .collect::<HashSet<_>>();
+        .map(|project| project.team.as_str())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
     let org_ids = projects
         .iter()
-        .filter_map(|project| project.organization.clone())
-        .collect::<HashSet<_>>();
-    let team_id_refs = team_ids.iter().map(String::as_str).collect::<Vec<_>>();
-    let org_id_refs = org_ids.iter().map(String::as_str).collect::<Vec<_>>();
-    let (teams, organizations) = if !team_ids.is_empty() || !org_ids.is_empty()
-    {
-        tokio::try_join!(
-            async {
-                if team_ids.is_empty() {
-                    Ok(Vec::new())
-                } else {
-                    CachedEntry::get_team_many(
-                        &team_id_refs,
-                        cache_behaviour,
-                        pool,
-                        fetch_semaphore,
-                        sessions,
-                    )
-                    .await
-                }
-            },
-            async {
-                if org_ids.is_empty() {
-                    Ok(Vec::new())
-                } else {
-                    CachedEntry::get_organization_many(
-                        &org_id_refs,
-                        cache_behaviour,
-                        pool,
-                        fetch_semaphore,
-                        sessions,
-                    )
-                    .await
-                }
-            }
-        )?
-    } else {
-        (Vec::new(), Vec::new())
-    };
-
-    Ok(ResolvedMetadata {
+        .filter_map(|project| project.organization.as_deref())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let (teams, organizations) = tokio::join!(
+        modrinth.teams(&team_ids),
+        modrinth.organizations(&org_ids),
+    );
+    ResolvedMetadata {
+        versions: or_offline(versions),
+        versions_v3: or_offline(versions_v3),
+        teams: or_offline(teams),
+        organizations: or_offline(organizations),
         projects,
-        versions,
-        versions_v3,
-        teams,
-        organizations,
-    })
+    }
 }
 
 fn resolve_environment(
@@ -1499,12 +1339,14 @@ fn linked_modpack_source_kind(
     }
 }
 
+/// The newest version of the modpack's project after `installed_version`. Listing asks Modrinth
+/// only when told to; otherwise it answers with what was found last.
 async fn linked_modpack_update(
     installed_version: &Version,
     preferred_update_channel: ReleaseChannel,
     cache_behaviour: Option<CacheBehaviour>,
     state: &Engine,
-) -> crate::Result<Option<CachedFileUpdate>> {
+) -> crate::Result<Option<Version>> {
     let Some(hash) = installed_version
         .files
         .iter()
@@ -1514,31 +1356,31 @@ async fn linked_modpack_update(
     else {
         return Ok(None);
     };
-    let channel = preferred_update_channel.least_stable(
-        ReleaseChannel::from_version_type(&installed_version.version_type),
-    );
-    let key = format!("{hash}--{}-", channel.key());
-
-    if matches!(
+    let files = [FileUpdates {
+        hash: hash.clone(),
+        loaders: Vec::new(),
+        channel: preferred_update_channel.least_stable(
+            ReleaseChannel::from_version_type(&installed_version.version_type),
+        ),
+        game_version: String::new(),
+    }];
+    let mut updates = if matches!(
         cache_behaviour,
         Some(CacheBehaviour::MustRevalidate | CacheBehaviour::Bypass)
     ) {
-        CachedEntry::get_file_update(
-            &key,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await
+        state
+            .modrinth
+            .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass))
+            .updates(&files)
+            .await?
     } else {
-        Ok(
-            CachedEntry::get_cached_file_update_many(&[&key], &state.pool)
-                .await?
-                .into_iter()
-                .next(),
-        )
-    }
+        state.modrinth.stored_updates(&files)
+    };
+    Ok(updates
+        .remove(hash)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|update| update.project_id == installed_version.project_id))
 }
 
 pub(crate) async fn refresh_linked_modpack_update(
@@ -1556,15 +1398,7 @@ pub(crate) async fn refresh_linked_modpack_update(
     else {
         return Ok(());
     };
-    let Some(version) = CachedEntry::get_version(
-        &version_id,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    else {
+    let Some(version) = state.modrinth.version(&version_id).await? else {
         return Ok(());
     };
     linked_modpack_update(
@@ -1682,17 +1516,11 @@ async fn get_modpack_identifiers(
         });
     }
 
-    let version = CachedEntry::get_version(
-        version_id,
-        None,
-        pool,
-        fetch_semaphore,
-        sessions,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError(format!(
-        "modpack version {version_id} not found"
-    )))?;
+    let version = state.modrinth.version(version_id).await?.ok_or(
+        ErrorKind::InputError(format!(
+            "modpack version {version_id} not found"
+        )),
+    )?;
     let primary_file = version
         .files
         .iter()
@@ -1856,4 +1684,13 @@ fn sort_content_items(items: &mut [ContentItem]) {
             .cmp(&right_name.to_lowercase())
             .then_with(|| left.file_name.cmp(&right.file_name))
     });
+}
+
+/// Modrinth's answer, or nothing when it cannot be reached: the content list still shows what is
+/// installed.
+fn or_offline<T: Default>(answer: crate::Result<T>) -> T {
+    answer.unwrap_or_else(|error| {
+        tracing::warn!("Modrinth could not be reached: {error:#}");
+        T::default()
+    })
 }

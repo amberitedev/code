@@ -8,7 +8,7 @@ use engine::ErrorKind;
 use engine::server_list::{
     MODPACK_SERVER_PATHS, read_servers, servers_from_bytes, write_servers,
 };
-use engine::state::{CachedEntry, InstanceLink, InstanceMetadata};
+use engine::state::{InstanceLink, InstanceMetadata};
 use engine::util::fetch::{DownloadMeta, DownloadReason, fetch_mirrors};
 use quartz_nbt::NbtCompound;
 use std::io::{Cursor, Read};
@@ -175,17 +175,11 @@ pub(super) async fn reconstruct_modpack_servers(
             "this modpack does not have a recoverable Modrinth version"
                 .to_string(),
         ))?;
-    let version = CachedEntry::get_version(
-        version_id,
-        None,
-        state.pool(),
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError(format!(
-        "modpack version {version_id} could not be found"
-    )))?;
+    let version = state.modrinth.version(version_id).await?.ok_or(
+        ErrorKind::InputError(format!(
+            "modpack version {version_id} could not be found"
+        )),
+    )?;
     let primary_file = version
         .files
         .iter()

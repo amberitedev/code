@@ -12,7 +12,6 @@ import {
 } from '@modrinth/content-management'
 import { InstallJobSnapshot } from './installs'
 import {
-	CacheBehaviour,
 	ModrinthDependency,
 	ModrinthLicense,
 	ModrinthProject,
@@ -181,14 +180,13 @@ export const DownloadReason = Schema.Literals(['standalone', 'dependency', 'modp
 export const ContentSide = Schema.Literals(['server', 'player'])
 
 const Instance = { instanceId: Schema.String }
-const Cached = { instanceId: Schema.String, cacheBehaviour: Schema.optionalKey(CacheBehaviour) }
 /** A content file's path in the instance, such as `mods/sodium.jar`. */
 const Project = { instanceId: Schema.String, projectPath: Schema.String }
 
 export const ContentRpcs = RpcGroup.make(
 	/** The instance's content files, keyed by their path in the instance. */
 	Rpc.make('ListInstanceProjects', {
-		payload: Cached,
+		payload: Instance,
 		success: Schema.Record(Schema.String, ContentFile),
 		error: EngineError,
 	}),
@@ -215,7 +213,7 @@ export const ContentRpcs = RpcGroup.make(
 	}),
 	/** The content outside the linked modpack, sorted by name. */
 	Rpc.make('ListContentItems', {
-		payload: Cached,
+		payload: Instance,
 		success: Schema.Array(ContentItem),
 		error: EngineError,
 	}).annotate(Remote, true),
@@ -226,21 +224,18 @@ export const ContentRpcs = RpcGroup.make(
 	/** Indexes content files added or removed on disk. */
 	Rpc.make('SyncContentFiles', { payload: Instance, error: EngineError }),
 	Rpc.make('ListDependencyContentItems', {
-		payload: {
-			dependencies: Schema.Array(ModrinthDependency),
-			cacheBehaviour: Schema.optionalKey(CacheBehaviour),
-		},
+		payload: { dependencies: Schema.Array(ModrinthDependency) },
 		success: Schema.Array(ContentItem),
 		error: EngineError,
 	}),
 	/** `null` when the instance follows no modpack. */
 	Rpc.make('GetLinkedModpack', {
-		payload: Cached,
+		payload: Instance,
 		success: Schema.NullOr(LinkedModpackInfo),
 		error: EngineError,
 	}).annotate(Remote, true),
 	Rpc.make('ListLinkedModpackContent', {
-		payload: Cached,
+		payload: Instance,
 		success: Schema.Array(ContentItem),
 		error: EngineError,
 	}).annotate(Remote, true),

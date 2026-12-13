@@ -1,5 +1,6 @@
 //! Compatibility with public hash endpoints when Modrinth's firewall blocks bulk requests.
-use crate::state::{Sessions, Version};
+use crate::modrinth::Version;
+use crate::state::Sessions;
 use crate::util::fetch::{FetchSemaphore, fetch_json};
 use futures::{StreamExt, TryStreamExt};
 use reqwest::{Method, StatusCode};

@@ -9,15 +9,15 @@ use crate::api::pack::sandboxed_install::{
     instance_dir, instance_metadata, open_folder, pack_kind, place_turned_on,
     repair_server_pack,
 };
+use crate::modrinth::Dependency;
 use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::{
     self, EntrySides, SkippedFile, TrackedFile,
 };
 use crate::state::{
     CacheBehaviour, ContentFile, ContentItem, ContentRequirement, ContentSet,
-    ContentSourceKind, Dependency, Engine, InstanceInstallCandidate,
-    InstanceInstallTarget, InstanceLink, InstanceMetadata, LinkedModpackInfo,
-    ProjectType,
+    ContentSourceKind, Engine, InstanceInstallCandidate, InstanceInstallTarget,
+    InstanceLink, InstanceMetadata, LinkedModpackInfo, ProjectType,
 };
 use crate::util::sandbox::{self, Folder};
 
@@ -137,9 +137,7 @@ pub async fn get_dependencies_as_content_items(
     crate::state::dependencies_to_content_items(
         &dependencies,
         cache_behaviour,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
+        state,
     )
     .await
 }

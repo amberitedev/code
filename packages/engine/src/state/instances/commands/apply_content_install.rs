@@ -1,11 +1,12 @@
 use crate::ErrorKind;
+use crate::modrinth::{Dependency, DependencyType, Version};
 use crate::state::instances::{
     ContentRequirement, ContentSourceKind, Instance, InstanceFile,
     adapters::sqlite::{content_rows, instance_rows},
 };
 use crate::state::{
-    CacheBehaviour, CachedEntry, Dependency, DependencyType, DirectoryInfo,
-    Engine, ModLoader, ProjectType, ReleaseChannel, Version,
+    CacheBehaviour, DirectoryInfo, Engine, ModLoader, ProjectType,
+    ReleaseChannel,
 };
 use crate::util::fetch::{self, DownloadMeta, DownloadReason};
 use crate::util::io;
@@ -62,15 +63,13 @@ impl ContentMetadataProvider for CachedEntryContentProvider<'_> {
         version_id: &str,
     ) -> Result<Option<modrinth_content_management::Version>, ResolveError>
     {
-        let version = CachedEntry::get_version(
-            version_id,
-            self.cache_behaviour,
-            &self.state.pool,
-            &self.state.api_semaphore,
-            &self.state.sessions,
-        )
-        .await
-        .map_err(resolve_provider_error)?;
+        let version = self
+            .state
+            .modrinth
+            .fresh_if(self.cache_behaviour == Some(CacheBehaviour::Bypass))
+            .version(version_id)
+            .await
+            .map_err(resolve_provider_error)?;
 
         Ok(version.map(version_to_resolver))
     }
@@ -79,21 +78,15 @@ impl ContentMetadataProvider for CachedEntryContentProvider<'_> {
         &mut self,
         project_id: &str,
     ) -> Result<Vec<modrinth_content_management::Version>, ResolveError> {
-        let versions = CachedEntry::get_project_versions(
-            project_id,
-            self.cache_behaviour,
-            &self.state.pool,
-            &self.state.api_semaphore,
-            &self.state.sessions,
-        )
-        .await
-        .map_err(resolve_provider_error)?;
+        let versions = self
+            .state
+            .modrinth
+            .fresh_if(self.cache_behaviour == Some(CacheBehaviour::Bypass))
+            .project_versions(project_id)
+            .await
+            .map_err(resolve_provider_error)?;
 
-        Ok(versions
-            .unwrap_or_default()
-            .into_iter()
-            .map(version_to_resolver)
-            .collect())
+        Ok(versions.into_iter().map(version_to_resolver).collect())
     }
 }
 
@@ -263,17 +256,11 @@ pub(crate) async fn switch_project_version_with_dependencies(
     version_id: &str,
     state: &Engine,
 ) -> crate::Result<String> {
-    let version = CachedEntry::get_version(
-        version_id,
-        Some(CacheBehaviour::MustRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError(format!(
-        "unable to install version id {version_id}, not found"
-    )))?;
+    let version = state.modrinth.version(version_id).await?.ok_or(
+        ErrorKind::InputError(format!(
+            "unable to install version id {version_id}, not found"
+        )),
+    )?;
     let primary_file_name = version
         .files
         .iter()
@@ -436,17 +423,11 @@ pub(crate) async fn download_project_version_with_progress(
                 "unknown content set {}",
                 scope.content_set_id
             )))?;
-    let version = CachedEntry::get_version(
-        version_id,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError(format!(
-        "unable to install version id {version_id}, not found"
-    )))?;
+    let version = state.modrinth.version(version_id).await?.ok_or(
+        ErrorKind::InputError(format!(
+            "unable to install version id {version_id}, not found"
+        )),
+    )?;
     let file = version
         .files
         .iter()

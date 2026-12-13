@@ -1,4 +1,5 @@
-use crate::state::{Sessions, User};
+use crate::modrinth::User;
+use crate::state::Sessions;
 use chrono::{DateTime, Utc};
 use reqwest::Url;
 use sharing_client::backend::Backend;

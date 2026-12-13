@@ -7,12 +7,12 @@ use crate::state::Desktop;
 use crate::synced_options::state::SyncedInstance;
 use anyhow::bail;
 use engine::ErrorKind;
+use engine::modrinth::Version;
 use engine::state::content_store::{StoredFileHandle, file_path_on_disk};
 use engine::state::instances::commands;
 use engine::state::{
-    CacheBehaviour, CachedEntry, ContentItem, ContentItemVersion,
-    ContentSourceKind, InstanceMetadata, ProjectType, SyncedOption,
-    SyncedPackInfo, Version,
+    ContentItem, ContentItemVersion, ContentSourceKind, InstanceMetadata,
+    ProjectType, SyncedOption, SyncedPackInfo,
 };
 use engine::util::fetch;
 use engine::{InstancePayloadType, emit_instance};
@@ -257,14 +257,7 @@ async fn prepare_pack(
         false
     };
     prepared.version = if let Some(project) = &pack.item.project {
-        let versions = CachedEntry::get_project_versions(
-			&project.id,
-			Some(CacheBehaviour::MustRevalidate),
-			state.pool(),
-			&state.api_semaphore, &state.sessions,
-		).await?.ok_or(ErrorKind::InputError(
-			"pack versions are temporarily unavailable; keeping the installed pack".to_owned(),
-		))?;
+        let versions = state.modrinth.project_versions(&project.id).await?;
         versions
             .into_iter()
             .filter(|version| {
@@ -720,14 +713,7 @@ async fn apply_instance_inner(
                         item.version.as_ref().map(|version| version.id.as_str())
                     })
                     .collect::<Vec<_>>();
-                let versions = CachedEntry::get_version_many(
-                    &ids,
-                    None,
-                    state.pool(),
-                    &state.api_semaphore,
-                    &state.sessions,
-                )
-                .await?;
+                let versions = state.modrinth.versions(&ids).await?;
                 super::selection_compatibility::warm(metadata, &items, state)
                     .await?;
                 Ok((items, versions))

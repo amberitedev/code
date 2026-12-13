@@ -7,7 +7,7 @@ use super::publish::{
     attach_new_shared_instance, owned_shared_instance, shared_attachment,
 };
 use super::*;
-use crate::state::VersionEnvironment;
+use crate::modrinth::VersionEnvironment;
 
 /// The instance's share, created with its first version when it has none, so the instance can
 /// run servers. A share nobody else is in is still a share; it just has no members.
@@ -104,21 +104,17 @@ pub(super) async fn server_only_versions(
     if ids.is_empty() {
         return Ok(HashSet::new());
     }
-    Ok(CachedEntry::get_version_v3_many(
-        &ids,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .into_iter()
-    .filter(|version| {
-        matches!(
-            version.environment,
-            Some(VersionEnvironment::DedicatedServerOnly)
-        )
-    })
-    .map(|version| version.id)
-    .collect())
+    Ok(state
+        .modrinth
+        .versions_v3(&ids)
+        .await?
+        .into_iter()
+        .filter(|version| {
+            matches!(
+                version.environment,
+                Some(VersionEnvironment::DedicatedServerOnly)
+            )
+        })
+        .map(|version| version.id)
+        .collect())
 }

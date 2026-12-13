@@ -1,6 +1,6 @@
 use crate::accounts::self_hosted::client;
 use chrono::{DateTime, Duration, TimeZone, Utc};
-use engine::data::{CacheBehaviour, CachedEntry, User};
+use engine::modrinth::User;
 use engine::self_hosted::accounts::api;
 use engine::{FetchSemaphore, Sessions, fetch_advanced};
 use reqwest::Method;
@@ -199,8 +199,6 @@ impl ModrinthCredentials {
 
     pub(crate) async fn refresh_all(
         pool: &SqlitePool,
-        cache: &rsfx::sql_sqlite::SqliteClient,
-        fetch_semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> engine::Result<()> {
         let all = Self::get_all(pool, sessions).await?;
@@ -213,16 +211,7 @@ impl ModrinthCredentials {
                 sessions,
             )
             .await?;
-            return Ok(());
         }
-        CachedEntry::get_user_many(
-            &user_ids.iter().map(|x| &**x).collect::<Vec<_>>(),
-            Some(CacheBehaviour::Bypass),
-            cache,
-            fetch_semaphore,
-            sessions,
-        )
-        .await?;
 
         Ok(())
     }

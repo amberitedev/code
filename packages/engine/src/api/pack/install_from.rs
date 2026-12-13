@@ -5,9 +5,10 @@ use crate::install::{
     InstallErrorContext, InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
 };
+use crate::modrinth::SideType;
 use crate::state::{
     AppliedContentSetPatch, CacheBehaviour, CachedEntry, ContentSourceKind,
-    DirectoryInfo, EditInstance, InstanceInstallStage, InstanceLink, SideType,
+    DirectoryInfo, EditInstance, InstanceInstallStage, InstanceLink,
 };
 use crate::util::fetch::{
     DownloadMeta, DownloadReason, FetchProgressFn, fetch,
@@ -323,14 +324,7 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
                 .build(),
         )
         .await?;
-    let Some(version) = CachedEntry::get_version(
-        &version_id,
-        Some(CacheBehaviour::Bypass),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
+    let Some(version) = state.modrinth.fresh().version(&version_id).await?
     else {
         return Ok(None);
     };

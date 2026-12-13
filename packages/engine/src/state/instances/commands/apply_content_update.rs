@@ -4,14 +4,12 @@ use crate::install::{
     InstallPhaseId, InstallProgress, InstallProgressReporter,
     InstallProgressSecondary,
 };
+use crate::modrinth::{Dependency, DependencyType, Version};
 use crate::state::instances::{
     ContentEntry, ContentSet, ContentSourceKind, InstanceFile,
     adapters::sqlite::{content_rows, instance_rows},
 };
-use crate::state::{
-    CacheBehaviour, CachedEntry, CachedFile, Dependency, DependencyType,
-    Engine, Version,
-};
+use crate::state::{CacheBehaviour, CachedEntry, CachedFile, Engine};
 use crate::util::fetch::DownloadReason;
 use anyhow::bail;
 use futures::stream::{self, StreamExt};
@@ -476,14 +474,7 @@ pub(crate) async fn plan_bulk_update(
         .collect::<HashSet<_>>();
     let version_id_refs =
         version_ids.iter().map(|id| id.as_str()).collect::<Vec<_>>();
-    let versions = CachedEntry::get_version_many(
-        &version_id_refs,
-        Some(CacheBehaviour::MustRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let versions = state.modrinth.versions(&version_id_refs).await?;
     let versions_by_id = versions
         .into_iter()
         .map(|version| (version.id.clone(), version))
@@ -829,14 +820,7 @@ async fn cached_version(
     state: &Engine,
 ) -> crate::Result<Option<Version>> {
     if !version_cache.contains_key(version_id) {
-        let version = CachedEntry::get_version(
-            version_id,
-            Some(CacheBehaviour::MustRevalidate),
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await?;
+        let version = state.modrinth.version(version_id).await?;
         version_cache.insert(version_id.to_string(), version);
     }
 
@@ -849,15 +833,8 @@ async fn cached_project_versions(
     state: &Engine,
 ) -> crate::Result<Option<Vec<Version>>> {
     if !project_versions_cache.contains_key(project_id) {
-        let versions = CachedEntry::get_project_versions(
-            project_id,
-            Some(CacheBehaviour::MustRevalidate),
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await?;
-        project_versions_cache.insert(project_id.to_string(), versions);
+        let versions = state.modrinth.project_versions(project_id).await?;
+        project_versions_cache.insert(project_id.to_string(), Some(versions));
     }
 
     Ok(project_versions_cache.get(project_id).cloned().flatten())

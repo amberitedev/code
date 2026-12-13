@@ -51,7 +51,7 @@ impl ModLoader {
 }
 
 /// Which Modrinth versions an instance's content updates to.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub enum ReleaseChannel {

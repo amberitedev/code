@@ -17,8 +17,8 @@ use bytes::Bytes;
 use engine::server_list::DesyncServerMode;
 use engine::state::instances::commands;
 use engine::state::{
-    CacheBehaviour, CachedEntry, ContentItem, ContentSourceKind,
-    InstanceMetadata, ProjectType, SyncedOption, SyncedPackInfo,
+    ContentItem, ContentSourceKind, InstanceMetadata, ProjectType,
+    SyncedOption, SyncedPackInfo,
 };
 use engine::util::io;
 use engine::{ErrorKind, InvalidPack};
@@ -93,16 +93,14 @@ pub(super) async fn pack_from_item(
     })
     .await??;
     let game_versions = if let Some(version) = &item.version {
-        CachedEntry::get_version(
-            &version.id,
-            None,
-            state.pool(),
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await?
-        .ok_or(ErrorKind::InvalidPack(InvalidPack::UnverifiedCompatibility))?
-        .game_versions
+        state
+            .modrinth
+            .version(&version.id)
+            .await?
+            .ok_or(ErrorKind::InvalidPack(
+                InvalidPack::UnverifiedCompatibility,
+            ))?
+            .game_versions
     } else {
         vec![metadata.applied_content_set.game_version.clone()]
     };
@@ -207,17 +205,7 @@ pub async fn get_pack_sync_preview(
     let existing = existing_pack(&library, &candidate);
     let pack = existing.map_or(&candidate, |(_, pack)| pack);
     let versions = if let Some(project) = &pack.item.project {
-        Some(
-            CachedEntry::get_project_versions(
-                &project.id,
-                Some(CacheBehaviour::MustRevalidate),
-                state.pool(),
-                &state.api_semaphore,
-                &state.sessions,
-            )
-            .await?
-            .unwrap_or_default(),
-        )
+        Some(state.modrinth.project_versions(&project.id).await?)
     } else {
         None
     };

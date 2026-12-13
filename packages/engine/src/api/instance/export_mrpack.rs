@@ -4,6 +4,7 @@ use super::paths::get_full_path;
 use crate::ErrorKind;
 use crate::event::LoadingBarType;
 use crate::event::emit::{emit_loading, init_loading};
+use crate::modrinth::{SideType, VersionEnvironment};
 use crate::pack::install_from::{
     EnvType, PackDependency, PackFile, PackFileHash, PackFormat,
 };
@@ -15,8 +16,8 @@ use crate::state::instances::adapters::sqlite::content_rows::{
     self, EntrySides,
 };
 use crate::state::{
-    CacheBehaviour, CachedEntry, ContentRequirement, Engine, InstanceMetadata,
-    ModLoader, ProjectType, SideType, VersionEnvironment,
+    CacheBehaviour, ContentRequirement, Engine, InstanceMetadata, ModLoader,
+    ProjectType,
 };
 use crate::util::io::{self, IOError};
 use anyhow::{Context, anyhow, bail};
@@ -792,14 +793,7 @@ pub async fn create_mrpack_json(
     })
     .collect::<Vec<_>>();
     let version_ids = projects.iter().map(|x| &*x.2).collect::<Vec<_>>();
-    let versions = CachedEntry::get_version_v3_many(
-        &version_ids,
-        Some(CacheBehaviour::MustRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let versions = state.modrinth.versions_v3(&version_ids).await?;
     let files = projects
         .into_iter()
         .filter_map(|(path, hash, version_id)| {

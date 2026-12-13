@@ -31,6 +31,7 @@ pub async fn open(
     events: EventSink,
     app_events: broadcast::Sender<AppEvent>,
     accounts: Option<AccountEndpoints>,
+    persistence: rsfx::persistence::BackingPersistence,
 ) -> anyhow::Result<Desktop> {
     let sql = crate::db::open(&settings_dir).await?;
     let db = sql.pool().clone();
@@ -66,6 +67,7 @@ pub async fn open(
             &state,
         )))),
         user_agent: crate::user_agent(),
+        persistence,
     };
     Ok(Desktop::new(Engine::new(config).await?, state))
 }
@@ -104,6 +106,7 @@ pub(crate) mod tests {
             EventSink::new(),
             broadcast::Sender::new(16),
             accounts,
+            rsfx::persistence::BackingPersistence::memory(),
         )
         .await
     }

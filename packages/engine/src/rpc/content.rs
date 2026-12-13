@@ -23,7 +23,7 @@ use crate::{
 };
 
 import!({
-    CacheBehaviour, ContentSide, DownloadReason, InstallJobSnapshot, ResolveContentPlan,
+    ContentSide, DownloadReason, InstallJobSnapshot, ResolveContentPlan,
 } from "@amberite/contracts/engine");
 
 pub(super) fn register(
@@ -69,18 +69,13 @@ type Answer<R> = Result<<R as Rpc>::Success, EngineError>;
 impl Handlers {
     async fn list_instance_projects(
         &self,
-        ListInstanceProjects {
-            instance_id,
-            cache_behaviour,
-        }: ListInstanceProjects,
+        ListInstanceProjects { instance_id }: ListInstanceProjects,
         call: RpcContext,
     ) -> Answer<ListInstanceProjects> {
         self.instance(&call, &instance_id).await?;
-        let behaviour = behaviour(cache_behaviour.as_ref())?;
-        let projects =
-            instance::get_projects(&self.engine, &instance_id, behaviour)
-                .await
-                .map_err(failed)?;
+        let projects = instance::get_projects(&self.engine, &instance_id, None)
+            .await
+            .map_err(failed)?;
         let projects: std::collections::HashMap<_, _> =
             projects.into_iter().collect();
         to_wire(&projects)
@@ -148,16 +143,12 @@ impl Handlers {
 
     async fn list_content_items(
         &self,
-        ListContentItems {
-            instance_id,
-            cache_behaviour,
-        }: ListContentItems,
+        ListContentItems { instance_id }: ListContentItems,
         call: RpcContext,
     ) -> Answer<ListContentItems> {
         self.instance(&call, &instance_id).await?;
-        let behaviour = behaviour(cache_behaviour.as_ref())?;
         let items =
-            instance::get_content_items(&self.engine, &instance_id, behaviour)
+            instance::get_content_items(&self.engine, &instance_id, None)
                 .await
                 .map_err(failed)?;
         to_wire(&without_host_paths(&self.engine, items))
@@ -188,14 +179,10 @@ impl Handlers {
 
     async fn list_dependency_content_items(
         &self,
-        ListDependencyContentItems {
-            dependencies,
-            cache_behaviour,
-        }: ListDependencyContentItems,
+        ListDependencyContentItems { dependencies }: ListDependencyContentItems,
         call: RpcContext,
     ) -> Answer<ListDependencyContentItems> {
         self.host(&call).await?;
-        let behaviour = behaviour(cache_behaviour.as_ref())?;
         let dependencies = dependencies
             .iter()
             .map(from_wire)
@@ -203,7 +190,7 @@ impl Handlers {
         let items = instance::get_dependencies_as_content_items(
             &self.engine,
             dependencies,
-            behaviour,
+            None,
         )
         .await
         .map_err(failed)?;
@@ -212,38 +199,27 @@ impl Handlers {
 
     async fn get_linked_modpack(
         &self,
-        GetLinkedModpack {
-            instance_id,
-            cache_behaviour,
-        }: GetLinkedModpack,
+        GetLinkedModpack { instance_id }: GetLinkedModpack,
         call: RpcContext,
     ) -> Answer<GetLinkedModpack> {
         self.instance(&call, &instance_id).await?;
-        let behaviour = behaviour(cache_behaviour.as_ref())?;
-        let info = instance::get_linked_modpack_info(
-            &self.engine,
-            &instance_id,
-            behaviour,
-        )
-        .await
-        .map_err(failed)?;
+        let info =
+            instance::get_linked_modpack_info(&self.engine, &instance_id, None)
+                .await
+                .map_err(failed)?;
         to_wire(&info)
     }
 
     async fn list_linked_modpack_content(
         &self,
-        ListLinkedModpackContent {
-            instance_id,
-            cache_behaviour,
-        }: ListLinkedModpackContent,
+        ListLinkedModpackContent { instance_id }: ListLinkedModpackContent,
         call: RpcContext,
     ) -> Answer<ListLinkedModpackContent> {
         self.instance(&call, &instance_id).await?;
-        let behaviour = behaviour(cache_behaviour.as_ref())?;
         let items = instance::get_linked_modpack_content(
             &self.engine,
             &instance_id,
-            behaviour,
+            None,
         )
         .await
         .map_err(failed)?;
@@ -573,12 +549,6 @@ impl Handlers {
         }
         Ok(())
     }
-}
-
-fn behaviour(
-    behaviour: Option<&CacheBehaviour>,
-) -> Result<Option<state::CacheBehaviour>, EngineError> {
-    behaviour.map(from_wire).transpose()
 }
 
 /// A Core's callers are remote: an embedded icon's cached copy is a path on its machine.

@@ -3,7 +3,6 @@ use crate::state::Desktop;
 use anyhow::bail;
 use bytes::Bytes;
 use engine::ErrorKind;
-use engine::state::CachedEntry;
 use engine::state::content_store::{
     StoredFileHandle, content_file_path, hash_file, validate_instance_path,
     validate_relative,
@@ -189,18 +188,15 @@ pub(super) async fn read_stored_file(
         "the synced pack is missing or damaged; repair or re-import it"
             .to_string(),
     ))?;
-    let version = CachedEntry::get_version(
-        &version.id,
-        None,
-        state.pool(),
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError(
-        "the synced pack's original version is unavailable; re-import it"
-            .to_string(),
-    ))?;
+    let version =
+        state
+            .modrinth
+            .version(&version.id)
+            .await?
+            .ok_or(ErrorKind::InputError(
+            "the synced pack's original version is unavailable; re-import it"
+                .to_string(),
+        ))?;
     let file = version
         .files
         .iter()

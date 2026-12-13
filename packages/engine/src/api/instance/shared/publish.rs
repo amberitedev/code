@@ -226,25 +226,12 @@ pub(super) async fn shared_instance_install_modpack(
     let Some(modpack_id) = sharing_client::versions::modpack_id(version) else {
         return Ok(None);
     };
-    let modpack_version = CachedEntry::get_version(
-        modpack_id,
-        Some(CacheBehaviour::MustRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or(crate::ErrorKind::InputError(
-        "shared instance modpack version was not found".to_string(),
-    ))?;
-    let project = CachedEntry::get_project(
-        &modpack_version.project_id,
-        Some(CacheBehaviour::MustRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let modpack_version = state.modrinth.version(modpack_id).await?.ok_or(
+        crate::ErrorKind::InputError(
+            "shared instance modpack version was not found".to_string(),
+        ),
+    )?;
+    let project = state.modrinth.project(&modpack_version.project_id).await?;
 
     Ok(Some(crate::install::SharedInstanceInstallModpack {
         project_id: modpack_version.project_id,
@@ -436,17 +423,14 @@ pub(super) async fn collect_publish_snapshot(
             item.version.as_ref().map(|version| version.id.as_str())
         })
         .collect::<Vec<_>>();
-    let available_version_ids = CachedEntry::get_version_many(
-        &installed_version_ids,
-        Some(CacheBehaviour::Bypass),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .into_iter()
-    .map(|version| version.id)
-    .collect::<HashSet<_>>();
+    let available_version_ids = state
+        .modrinth
+        .fresh()
+        .versions(&installed_version_ids)
+        .await?
+        .into_iter()
+        .map(|version| version.id)
+        .collect::<HashSet<_>>();
     let mut seen_version_ids = HashSet::new();
     let mut rows = Vec::new();
     let mut disabled_project_ids = HashSet::new();
@@ -552,14 +536,7 @@ pub(super) async fn shared_project_names(
 ) -> crate::Result<HashMap<String, String>> {
     let project_id_refs =
         project_ids.iter().map(String::as_str).collect::<Vec<_>>();
-    let projects = CachedEntry::get_project_many(
-        &project_id_refs,
-        Some(CacheBehaviour::Bypass),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let projects = state.modrinth.fresh().projects(&project_id_refs).await?;
 
     Ok(projects
         .into_iter()

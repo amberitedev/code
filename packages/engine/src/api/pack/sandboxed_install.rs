@@ -16,16 +16,14 @@ use crate::Engine;
 use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgressReporter,
 };
+use crate::modrinth::{SideType, VersionEnvironment};
 use crate::pack::install_from::{EnvType, PackFile, PackFileHash};
 use crate::state::instances::ContentSourceKind;
 use crate::state::instances::adapters::sqlite::content_rows::{
     self, ServerOn, SkippedFile, TrackedFile,
 };
 use crate::state::instances::commands::names_client_only;
-use crate::state::{
-    CachedEntry, InstanceLink, InstanceMetadata, ModLoader, SideType,
-    VersionEnvironment,
-};
+use crate::state::{CachedEntry, InstanceLink, InstanceMetadata, ModLoader};
 use crate::util::archive::{self, ArchiveError, NoRoom};
 use crate::util::fetch::{PackHash, fetch_pack_file};
 use crate::util::pack_hosts;
@@ -742,14 +740,7 @@ async fn known_files(state: &Engine, sha1s: &[&str]) -> crate::Result<Known> {
     .await?;
     let version_ids: Vec<&str> =
         files.iter().map(|file| file.version_id.as_str()).collect();
-    let versions = CachedEntry::get_version_v3_many(
-        &version_ids,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let versions = state.modrinth.versions_v3(&version_ids).await?;
     Ok(files
         .into_iter()
         .map(|file| {

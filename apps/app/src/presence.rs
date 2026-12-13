@@ -29,12 +29,7 @@ pub async fn start_presence(engine: Desktop, presence: Arc<Presence>) {
             engine.db(),
             &engine.process_manager,
         ),
-        ModrinthCredentials::refresh_all(
-            engine.db(),
-            engine.pool(),
-            &engine.fetch_semaphore,
-            &engine.sessions,
-        ),
+        ModrinthCredentials::refresh_all(engine.db(), &engine.sessions),
     );
 
     if let Err(e) = res {

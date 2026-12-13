@@ -3,7 +3,8 @@ use super::archive::{self, ArchiveIndex};
 use crate::state::Desktop;
 use anyhow::bail;
 use engine::ErrorKind;
-use engine::state::{CachedEntry, InstanceMetadata, Project};
+use engine::modrinth::Project;
+use engine::state::{CachedEntry, InstanceMetadata};
 use engine::util::{fetch, io};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -36,14 +37,10 @@ pub(super) async fn mod_projects(
     .await?;
     let project_ids: std::collections::HashSet<_> =
         files.iter().map(|file| file.project_id.as_str()).collect();
-    let projects = CachedEntry::get_project_many(
-        &project_ids.into_iter().collect::<Vec<_>>(),
-        None,
-        state.pool(),
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let projects = state
+        .modrinth
+        .projects(&project_ids.into_iter().collect::<Vec<_>>())
+        .await?;
     let projects: HashMap<_, _> = projects
         .into_iter()
         .map(|project| (project.id.clone(), project))

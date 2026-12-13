@@ -18,9 +18,8 @@ use crate::api::instance::{
 use crate::api::pack::install_from::CreatePackLocation;
 use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::{
-    CacheBehaviour, CachedEntry, ContentSetSyncStatus, ContentSourceKind,
-    Engine, InstanceLink, ProjectType, SharedInstanceAttachmentInput,
-    SharedInstanceRole,
+    ContentSetSyncStatus, ContentSourceKind, Engine, InstanceLink, ProjectType,
+    SharedInstanceAttachmentInput, SharedInstanceRole,
 };
 use crate::util::fetch::{DownloadReason, REQWEST_CLIENT};
 use anyhow::{Context, bail};
@@ -759,17 +758,13 @@ async fn owner_shared_content(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    content.project_ids = CachedEntry::get_version_many(
-        &ids,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .into_iter()
-    .map(|version| version.project_id)
-    .collect();
+    content.project_ids = state
+        .modrinth
+        .versions(&ids)
+        .await?
+        .into_iter()
+        .map(|version| version.project_id)
+        .collect();
     Ok(Some(content))
 }
 
@@ -846,7 +841,7 @@ async fn desired_shared_instance_content(
 async fn shared_instance_versions_by_id(
     version_ids: &[String],
     state: &Engine,
-) -> crate::Result<HashMap<String, crate::state::Version>> {
+) -> crate::Result<HashMap<String, crate::modrinth::Version>> {
     if version_ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -856,14 +851,7 @@ async fn shared_instance_versions_by_id(
     ids.dedup();
     // Fetch failures must fail the job rather than being silently treated as
     // unavailable versions; successful responses may still omit versions.
-    let versions = CachedEntry::get_version_many(
-        &ids,
-        Some(CacheBehaviour::StaleWhileRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let versions = state.modrinth.versions(&ids).await?;
     let versions_by_id = versions
         .into_iter()
         .map(|version| (version.id.clone(), version))

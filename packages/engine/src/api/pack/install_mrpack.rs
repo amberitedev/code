@@ -7,6 +7,7 @@ use crate::install::{
     InstallPhaseId, InstallProgress, InstallProgressReporter,
     InstallProgressSecondary,
 };
+use crate::modrinth::SideType;
 use crate::pack::install_from::{
     EnvType, PackFile, PackFileHash, set_instance_information,
 };
@@ -16,7 +17,7 @@ use crate::state::instances::commands::{
     ContentOrigin, InstallContent, install_stored_file,
 };
 use crate::state::{
-    CachedEntry, CachedFile, EditInstance, InstanceInstallStage, SideType,
+    CachedEntry, CachedFile, EditInstance, InstanceInstallStage,
 };
 use crate::util::fetch::{
     DownloadMeta, DownloadReason, FetchProgressFn, fetch_content_file,
