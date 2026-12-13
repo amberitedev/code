@@ -6,12 +6,26 @@
 import * as Schema from 'effect/Schema'
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 
-export class ProjectNotFound extends Schema.TaggedError<ProjectNotFound>()('ProjectNotFound', {}) {}
+/** Modrinth has no project with this id or slug. */
+export class ProjectNotFound extends Schema.TaggedError<ProjectNotFound>()('ProjectNotFound', {}) {
+	override get message(): string {
+		return 'Modrinth has no such project.'
+	}
+}
 
-export class VersionNotFound extends Schema.TaggedError<VersionNotFound>()('VersionNotFound', {}) {}
+/** Modrinth has no version with this id. */
+export class VersionNotFound extends Schema.TaggedError<VersionNotFound>()('VersionNotFound', {}) {
+	override get message(): string {
+		return 'Modrinth has no such version.'
+	}
+}
 
 /** No file on Modrinth has this hash. */
-export class HashNotFound extends Schema.TaggedError<HashNotFound>()('HashNotFound', {}) {}
+export class HashNotFound extends Schema.TaggedError<HashNotFound>()('HashNotFound', {}) {
+	override get message(): string {
+		return 'Modrinth has no file with this hash.'
+	}
+}
 
 // Modrinth answers a missing id with an empty 404, not the `ApiError` its spec describes.
 const projectNotFound = ProjectNotFound.pipe(

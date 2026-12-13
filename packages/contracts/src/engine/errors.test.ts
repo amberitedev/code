@@ -2,6 +2,7 @@ import * as RpcSchema from 'effect/rpc/RpcSchema'
 import * as SchemaAST from 'effect/SchemaAST'
 import { describe, expect, it } from 'vite-plus/test'
 
+import { HashNotFound, ProjectNotFound, VersionNotFound } from '../modrinth'
 import { EngineRpcs, NotForThisKind } from './index'
 
 /** The `_tag` of each error the call `tag` declares, sorted. */
@@ -191,6 +192,16 @@ describe('the content calls', () => {
 			expect(errors(tag)).toEqual(owner)
 		},
 	)
+})
+
+describe('the Modrinth not-found errors', () => {
+	it.each([
+		[new ProjectNotFound(), 'Modrinth has no such project.'],
+		[new VersionNotFound(), 'Modrinth has no such version.'],
+		[new HashNotFound(), 'Modrinth has no file with this hash.'],
+	])('%s says what Modrinth lacks', (error, message) => {
+		expect(error.message).toBe(message)
+	})
 })
 
 describe('NotForThisKind', () => {
