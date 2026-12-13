@@ -143,7 +143,12 @@ async fn forward(
             },
         };
         let Some(event) = event else { return };
-        if matches!(event, LocalEvent::Engine(Event::PathsChanged { .. })) {
+        if matches!(
+            event,
+            LocalEvent::Engine(
+                Event::PathsChanged { .. } | Event::PlayTimeChanged { .. }
+            )
+        ) {
             continue;
         }
         let text = match serde_json::to_string(&event) {

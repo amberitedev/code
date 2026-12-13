@@ -114,6 +114,12 @@ pub enum Event {
         instance_id: String,
         paths: Vec<String>,
     },
+    /// An instance's play time was saved or submitted. In-process only, for the instance list: an
+    /// `Edited` would make the App reconcile synced options once a minute while a game runs.
+    #[serde(skip)]
+    PlayTimeChanged {
+        instance_id: String,
+    },
 }
 
 #[derive(Serialize, Debug, Clone)]

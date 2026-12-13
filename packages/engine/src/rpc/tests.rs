@@ -248,6 +248,31 @@ async fn the_instance_list_shows_a_game_s_play_time_once_it_exits() {
 }
 
 #[tokio::test]
+async fn play_time_saved_during_a_game_reaches_the_instance_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, client) = host(dir.path(), Side::Client).await;
+    let mut instances = client.stream(WatchInstances);
+    let Some(Ok(MapChange::Snapshot { .. })) = instances.next().await else {
+        panic!("the list opens with every row");
+    };
+
+    crate::state::instances::commands::add_instance_recent_playtime(
+        "mine",
+        60,
+        &engine.pool,
+    )
+    .await
+    .unwrap();
+    engine.events.send(Event::PlayTimeChanged {
+        instance_id: "mine".into(),
+    });
+    let Some(Ok(MapChange::Upsert { row })) = instances.next().await else {
+        panic!("the saved play time changes the row");
+    };
+    assert_eq!(row.recent_time_played, 60);
+}
+
+#[tokio::test]
 async fn an_upload_arrives_in_chunks_and_reads_back() {
     let dir = tempfile::tempdir().unwrap();
     let client = client(dir.path(), &["mine"]).await;
