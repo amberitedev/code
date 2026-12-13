@@ -13,7 +13,7 @@ use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::watcher::FileWatcher;
 use rsfx::sql_sqlite::SqliteClient;
 
-rsfx::import!({ ContentRow, Instance as InstanceRow } from "@amberite/contracts/engine");
+rsfx::import!({ ContentRow, Instance as InstanceRow, Process as ProcessRow } from "@amberite/contracts/engine");
 
 // Submodules
 mod dirs;
@@ -370,6 +370,8 @@ pub struct Engine {
     pub(crate) live_content: crate::live::Watched<String, ContentRow>,
     /// The instance list, while anyone watches it.
     pub(crate) live_instances: crate::live::Watched<String, InstanceRow>,
+    /// The running games, while anyone watches them.
+    pub(crate) live_processes: crate::live::Watched<String, ProcessRow>,
 
     pub sessions: Sessions,
 
@@ -518,6 +520,7 @@ impl Engine {
                 events,
                 live_content: crate::live::Watched::default(),
                 live_instances: crate::live::Watched::default(),
+                live_processes: crate::live::Watched::default(),
                 sessions,
                 modrinth,
                 pack_client,

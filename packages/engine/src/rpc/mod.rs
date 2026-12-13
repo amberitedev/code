@@ -16,6 +16,7 @@ mod sharing;
 mod store;
 #[cfg(test)]
 mod tests;
+mod visible;
 mod workflows;
 mod worlds;
 
