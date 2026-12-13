@@ -12,6 +12,8 @@ use tokio::sync::{Mutex, OwnedMutexGuard, broadcast};
 use crate::local_api::events::AppEvent;
 use crate::synced_options::state::SyncedOptions;
 
+rsfx::import!({ Screenshot } from "@amberite/contracts/desktop");
+
 /// The App's engine with app.db and the state that lives as long as it. Clones share both. It
 /// derefs to the engine, so engine calls take it as they are.
 #[derive(Clone)]
@@ -26,6 +28,7 @@ pub struct DesktopState {
     events: broadcast::Sender<AppEvent>,
     pub(crate) synced_options: SyncedOptions,
     screenshots: DashMap<String, Arc<Mutex<()>>>,
+    live_screenshots: engine::live::Watched<String, Screenshot>,
 }
 
 impl DesktopState {
@@ -35,11 +38,19 @@ impl DesktopState {
             events,
             synced_options: SyncedOptions::default(),
             screenshots: DashMap::default(),
+            live_screenshots: engine::live::Watched::default(),
         }
     }
 }
 
 impl Desktop {
+    /// Every screenshot, while anyone watches them.
+    pub(crate) fn live_screenshots(
+        &self,
+    ) -> &engine::live::Watched<String, Screenshot> {
+        &self.state.live_screenshots
+    }
+
     pub fn new(engine: Arc<Engine>, state: Arc<DesktopState>) -> Self {
         Self { engine, state }
     }

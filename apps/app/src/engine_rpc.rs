@@ -30,7 +30,8 @@ rsfx::import!({ DesktopRpcs } from "@amberite/contracts/desktop");
 
 use desktop_rpcs::{
     GetClientSettings, GetSharedSettings, RetryStartup, SetClientSettings,
-    SetSharedSettings, WatchClientSettings, WatchSharedSettings, WatchStartup,
+    SetSharedSettings, WatchClientSettings, WatchScreenshots,
+    WatchSharedSettings, WatchStartup,
 };
 
 /// A window's NDJSON frames can carry a whole file chunk.
@@ -84,6 +85,25 @@ pub fn plugin<R: Runtime>(rpc: EngineRpc, cores: Arc<Cores>) -> impl Plugin<R> {
             move |_: RetryStartup, _| {
                 startup.retry();
                 async { Ok(()) }
+            }
+        })
+        .handle_stream({
+            let startup = startup.clone();
+            move |_: WatchScreenshots, _| {
+                let startup = startup.clone();
+                stream::once(async move {
+                    let desktop = startup
+                        .ready()
+                        .await
+                        .map_err(|error| Failure::die(error.description))?;
+                    crate::screenshots::watch_screenshots(&desktop)
+                        .await
+                        .map_err(die)
+                })
+                .flat_map(|opened| match opened {
+                    Ok(changes) => changes.map(Ok).left_stream(),
+                    Err(failure) => stream::iter([Err(failure)]).right_stream(),
+                })
             }
         })
         .include(|builder| settings_handlers(builder, startup))
