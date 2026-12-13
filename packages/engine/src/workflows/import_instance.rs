@@ -104,18 +104,22 @@ async fn import(
     payload: &ImportInstance,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.semaphore.acquire().await?;
-    #[cfg(test)]
-    if let Some(step) = super::stub::next(&payload.instance_id) {
-        return step.run().await;
-    }
-    import_instance_with_reporter(
-        engine,
-        &payload.instance_id,
-        launcher(&payload.launcher_type),
-        PathBuf::from(&payload.base_path),
-        payload.instance_folder.clone(),
-        InstallProgressReporter::run(progress),
-    )
-    .await
+    engine
+        .installs
+        .run(async {
+            #[cfg(test)]
+            if let Some(step) = super::stub::next(&payload.instance_id) {
+                return step.run().await;
+            }
+            import_instance_with_reporter(
+                engine,
+                &payload.instance_id,
+                launcher(&payload.launcher_type),
+                PathBuf::from(&payload.base_path),
+                payload.instance_folder.clone(),
+                InstallProgressReporter::run(progress),
+            )
+            .await
+        })
+        .await
 }

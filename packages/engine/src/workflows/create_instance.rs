@@ -88,24 +88,28 @@ async fn install(
     instance_id: &str,
     progress: super::RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.semaphore.acquire().await?;
-    let context =
-        crate::state::instances::commands::get_instance_launch_context(
-            instance_id,
-            &engine.pool,
-        )
-        .await?
-        .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    #[cfg(test)]
-    if let Some(step) = super::stub::next(instance_id) {
-        return step.run().await;
-    }
-    let reporter = InstallProgressReporter::run(progress);
-    crate::launcher::install_minecraft_with_reporter(
-        &context,
-        false,
-        Some(reporter),
-        engine,
-    )
-    .await
+    engine
+        .installs
+        .run(async {
+            let context =
+                crate::state::instances::commands::get_instance_launch_context(
+                    instance_id,
+                    &engine.pool,
+                )
+                .await?
+                .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+            #[cfg(test)]
+            if let Some(step) = super::stub::next(instance_id) {
+                return step.run().await;
+            }
+            let reporter = InstallProgressReporter::run(progress);
+            crate::launcher::install_minecraft_with_reporter(
+                &context,
+                false,
+                Some(reporter),
+                engine,
+            )
+            .await
+        })
+        .await
 }

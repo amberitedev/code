@@ -1,7 +1,6 @@
 //! A Minecraft server, on a Core.
 
 use futures::future::BoxFuture;
-use tokio::sync::MutexGuard;
 
 use super::{BadPath, FileGuard, Kind, Refusal};
 use crate::{
@@ -33,11 +32,8 @@ impl Kind for Server {
         )
     }
 
-    fn file_lock<'a>(
-        &'a self,
-        _engine: &'a Engine,
-    ) -> BoxFuture<'a, Option<MutexGuard<'a, ()>>> {
-        Box::pin(async { None })
+    fn holds_store_files(&self) -> bool {
+        false
     }
 }
 

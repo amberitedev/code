@@ -16,7 +16,7 @@ impl ContentStore {
     ) -> crate::Result<StoredFileHandle> {
         let staged = self.stage_file(source).await?;
         let hash = staged.sha512.clone();
-        let _files_lock = self.files_lock.lock().await;
+        self.with_files(async {
         let mut repaired = false;
         if let Some(stored_file) = self.get_file_record(&hash).await?
             && !self.is_healthy(&stored_file.metadata, true).await?
@@ -35,6 +35,8 @@ impl ContentStore {
             self.restore_quarantined_hardlinks(&stored_file).await?;
         }
         Ok(stored_file)
+})
+.await
     }
 
     pub(in crate::state::content_store) async fn restore_quarantined_hardlinks(

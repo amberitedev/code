@@ -108,20 +108,24 @@ async fn install(
     location: CreatePackLocation,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.semaphore.acquire().await?;
-    #[cfg(test)]
-    if let Some(step) = super::stub::next(instance_id) {
-        return step.run().await;
-    }
-    install_pack(
-        &progress,
-        location,
-        instance_id.to_owned(),
-        DownloadReason::Modpack,
-        false,
-        engine,
-        false,
-        false,
-    )
-    .await
+    engine
+        .installs
+        .run(async {
+            #[cfg(test)]
+            if let Some(step) = super::stub::next(instance_id) {
+                return step.run().await;
+            }
+            install_pack(
+                &progress,
+                location,
+                instance_id.to_owned(),
+                DownloadReason::Modpack,
+                false,
+                engine,
+                false,
+                false,
+            )
+            .await
+        })
+        .await
 }

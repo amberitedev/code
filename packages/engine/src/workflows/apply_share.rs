@@ -116,12 +116,17 @@ async fn take_backup(
     share: &SharedInstanceInstallData,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.semaphore.acquire().await?;
-    lock_instance(&metadata.instance.id, engine).await?;
-    progress.update(Phase::PreparingInstance, None, Details::Empty);
-    let scope =
-        shared_update_backup_scope(&progress, engine, metadata, share).await?;
-    backup::take(engine, owner, metadata, scope).await
+    engine
+        .installs
+        .run(async {
+            lock_instance(&metadata.instance.id, engine).await?;
+            progress.update(Phase::PreparingInstance, None, Details::Empty);
+            let scope =
+                shared_update_backup_scope(&progress, engine, metadata, share)
+                    .await?;
+            backup::take(engine, owner, metadata, scope).await
+        })
+        .await
 }
 
 async fn update(
@@ -131,16 +136,20 @@ async fn update(
     share: &SharedInstanceInstallData,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.semaphore.acquire().await?;
-    let id = &metadata.instance.id;
-    backup::start_change(engine, owner, metadata).await?;
-    #[cfg(test)]
-    if let Some(step) = super::stub::next(id) {
-        return step.run().await;
-    }
-    let disabled = disabled_project_ids(id, engine).await?;
-    apply_shared_instance_update(&progress, engine, id, share).await?;
-    restore_disabled_projects(id, disabled, engine).await?;
-    finalize_shared_instance_attachment(id, share, engine).await?;
-    emit_instance(&engine.events, id, InstancePayloadType::Edited).await
+    engine
+        .installs
+        .run(async {
+            let id = &metadata.instance.id;
+            backup::start_change(engine, owner, metadata).await?;
+            #[cfg(test)]
+            if let Some(step) = super::stub::next(id) {
+                return step.run().await;
+            }
+            let disabled = disabled_project_ids(id, engine).await?;
+            apply_shared_instance_update(&progress, engine, id, share).await?;
+            restore_disabled_projects(id, disabled, engine).await?;
+            finalize_shared_instance_attachment(id, share, engine).await?;
+            emit_instance(&engine.events, id, InstancePayloadType::Edited).await
+        })
+        .await
 }

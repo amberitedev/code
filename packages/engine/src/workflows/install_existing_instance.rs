@@ -92,28 +92,32 @@ async fn install(
     payload: &InstallExistingInstance,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.semaphore.acquire().await?;
-    let id = &payload.instance_id;
-    crate::install::runner::lock_instance(id, engine).await?;
-    #[cfg(test)]
-    if let Some(step) = super::stub::next(id) {
-        return step.run().await;
-    }
-    progress.update(Phase::DownloadingMinecraft, None, Details::Empty);
-    let context =
-        crate::state::instances::commands::get_instance_launch_context(
-            id,
-            &engine.pool,
-        )
-        .await?
-        .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    crate::launcher::install_minecraft_with_reporter(
-        &context,
-        payload.force,
-        Some(InstallProgressReporter::run(progress)),
-        engine,
-    )
-    .await
+    engine
+        .installs
+        .run(async {
+            let id = &payload.instance_id;
+            crate::install::runner::lock_instance(id, engine).await?;
+            #[cfg(test)]
+            if let Some(step) = super::stub::next(id) {
+                return step.run().await;
+            }
+            progress.update(Phase::DownloadingMinecraft, None, Details::Empty);
+            let context =
+                crate::state::instances::commands::get_instance_launch_context(
+                    id,
+                    &engine.pool,
+                )
+                .await?
+                .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+            crate::launcher::install_minecraft_with_reporter(
+                &context,
+                payload.force,
+                Some(InstallProgressReporter::run(progress)),
+                engine,
+            )
+            .await
+        })
+        .await
 }
 
 async fn restore(

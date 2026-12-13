@@ -14,7 +14,6 @@ use anyhow::bail;
 use chrono::Utc;
 use std::path::Path;
 use tokio::fs;
-use tokio::sync::MutexGuard;
 
 #[derive(Clone, Copy)]
 pub struct ContentOrigin<'a> {
@@ -77,11 +76,11 @@ pub(super) struct InstanceContent<'a> {
     state: &'a Engine,
     instance: crate::state::Instance,
     content_set_id: Option<String>,
-    _store_lock: MutexGuard<'a, ()>,
 }
 
 impl<'a> InstanceContent<'a> {
-    /// Runs `work` on the instance's content, holding the instance's content lock until it ends.
+    /// Runs `work` on the instance's content, holding the instance's content lock and the store's
+    /// files until it ends.
     pub(super) async fn with<T, F>(
         instance_id: &str,
         state: &'a Engine,
@@ -91,7 +90,6 @@ impl<'a> InstanceContent<'a> {
         F: Future<Output = crate::Result<T>>,
     {
         let content = async {
-            let store_lock = state.content_store.files_lock.lock().await;
             let instance =
                 instance_rows::get_instance_by_id(instance_id, &state.pool)
                     .await?
@@ -104,10 +102,10 @@ impl<'a> InstanceContent<'a> {
                 state,
                 instance,
                 content_set_id,
-                _store_lock: store_lock,
             })
             .await
         };
+        let content = state.content_store.with_files(content);
         state.instance_locks.content(instance_id, content).await
     }
 

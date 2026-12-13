@@ -189,7 +189,7 @@ async fn open_at<E>(
 
 /// Runs `work` on the folder, made if the instance has none yet, holding the instance's lock,
 /// which installs hold so an edit never lands between an install's plan and its writes, and
-/// what its kind adds ([`Kind::file_lock`]). A request dropped while it waits stops waiting;
+/// the content store's files if its kind says so ([`Kind::holds_store_files`]). A request dropped while it waits stops waiting;
 /// once `work` starts it runs to its end, and holds the locks until then.
 pub(super) async fn change<T, E>(
     engine: &Arc<Engine>,
@@ -204,12 +204,14 @@ where
     let id = id.to_owned();
     let fiber = Fiber::spawn(async move {
         let change = async {
-            let _kind = kind(&engine, &id).file_lock(&engine).await;
             let root = root(&engine, &id).await?;
             tokio::fs::create_dir_all(&root).await.map_err(die)?;
             let files = open_at(&engine, &id, &root).await?;
             rsfx::uninterruptible(blocking(move || work(files))).await
         };
+        let store = usize::from(kind(&engine, &id).holds_store_files());
+        let change =
+            engine.content_store.files_lock.with_permits(store, change);
         engine.instance_locks.content(&id, change).await
     });
     let waiting = fiber.handle();

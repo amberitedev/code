@@ -325,15 +325,12 @@ async fn push_hashed(
             Err(error) => Err(PushError::from(error)),
         }
     };
-    rsfx::clock::sleep(CONFIRM_INTERVAL).await;
-    let confirmed = rsfx::repeat(
-        ready,
-        Options::new()
-            .schedule(Schedule::spaced(CONFIRM_INTERVAL))
-            .times(CONFIRM_ATTEMPTS - 1)
-            .until(|ready| *ready),
-    )
-    .await?;
+    let polls = Options::new()
+        .schedule(Schedule::spaced(CONFIRM_INTERVAL))
+        .times(CONFIRM_ATTEMPTS - 1)
+        .until(|ready| *ready);
+    let confirmed =
+        rsfx::delay(CONFIRM_INTERVAL, rsfx::repeat(ready, polls)).await?;
     if !confirmed {
         return Err(PushError::Unconfirmed);
     }

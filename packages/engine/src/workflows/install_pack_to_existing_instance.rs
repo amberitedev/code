@@ -97,11 +97,16 @@ async fn take_backup(
     pack: &CreatePackLocation,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.semaphore.acquire().await?;
-    lock_instance(&metadata.instance.id, engine).await?;
-    progress.update(Phase::PreparingInstance, None, Details::Empty);
-    let scope = pack_backup_scope(&progress, engine, metadata, pack).await?;
-    backup::take(engine, owner, metadata, scope).await
+    engine
+        .installs
+        .run(async {
+            lock_instance(&metadata.instance.id, engine).await?;
+            progress.update(Phase::PreparingInstance, None, Details::Empty);
+            let scope =
+                pack_backup_scope(&progress, engine, metadata, pack).await?;
+            backup::take(engine, owner, metadata, scope).await
+        })
+        .await
 }
 
 /// Removes the pack the instance follows and installs the new one.
@@ -112,30 +117,36 @@ async fn install(
     pack: CreatePackLocation,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.semaphore.acquire().await?;
-    let id = &metadata.instance.id;
-    backup::start_change(engine, owner, metadata).await?;
-    #[cfg(test)]
-    if let Some(step) = super::stub::next(id) {
-        return step.run().await;
-    }
-    let edit = post_install_edit(metadata, &pack);
-    engine.before_pack_update(id).await?;
-    let preserve_icon = !instance_icon_is_replaceable(id, engine).await?;
-    let disabled = remove_existing_pack_content(&progress, engine, id).await?;
-    install_pack(
-        &progress,
-        pack,
-        id.clone(),
-        DownloadReason::Modpack,
-        false,
-        engine,
-        false,
-        preserve_icon,
-    )
-    .await?;
-    restore_disabled_projects(id, disabled, engine).await?;
-    apply_post_install_edit(id, edit, engine).await
+    engine
+        .installs
+        .run(async {
+            let id = &metadata.instance.id;
+            backup::start_change(engine, owner, metadata).await?;
+            #[cfg(test)]
+            if let Some(step) = super::stub::next(id) {
+                return step.run().await;
+            }
+            let edit = post_install_edit(metadata, &pack);
+            engine.before_pack_update(id).await?;
+            let preserve_icon =
+                !instance_icon_is_replaceable(id, engine).await?;
+            let disabled =
+                remove_existing_pack_content(&progress, engine, id).await?;
+            install_pack(
+                &progress,
+                pack,
+                id.clone(),
+                DownloadReason::Modpack,
+                false,
+                engine,
+                false,
+                preserve_icon,
+            )
+            .await?;
+            restore_disabled_projects(id, disabled, engine).await?;
+            apply_post_install_edit(id, edit, engine).await
+        })
+        .await
 }
 
 /// A server's modpack keeps its name, icon and server when it moves to another version of its

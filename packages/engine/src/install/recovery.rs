@@ -47,26 +47,28 @@ pub(crate) async fn prepare_instance_update_backup(
     state
         .instance_locks
         .content(&metadata.instance.id, async {
-            let _store_lock = state.content_store.files_lock.lock().await;
-            if crate::state::instance_has_running_process(
-                &metadata.instance.id,
-                state,
-            )
-            .await?
-            {
-                bail!(ErrorKind::InputError(
+            state
+                .content_store
+                .with_files(async {
+                    if crate::state::instance_has_running_process(
+                        &metadata.instance.id,
+                        state,
+                    )
+                    .await?
+                    {
+                        bail!(ErrorKind::InputError(
                     "stop this instance before backing it up for an update"
                         .to_string(),
                 ));
-            }
-            let staging_dir =
-                instance_update_backup_dir(owner, &state.directories);
-            if tokio::fs::try_exists(&staging_dir).await? {
-                crate::util::io::remove_dir_all(&staging_dir).await?;
-            }
-            crate::util::io::create_dir_all(&staging_dir).await?;
+                    }
+                    let staging_dir =
+                        instance_update_backup_dir(owner, &state.directories);
+                    if tokio::fs::try_exists(&staging_dir).await? {
+                        crate::util::io::remove_dir_all(&staging_dir).await?;
+                    }
+                    crate::util::io::create_dir_all(&staging_dir).await?;
 
-            let result = async {
+                    let result = async {
                 crate::state::instances::commands::reconcile_instance_renames(
                     &metadata.instance,
                     state,
@@ -192,12 +194,18 @@ pub(crate) async fn prepare_instance_update_backup(
             }
             .await;
 
-            if result.is_err() {
-                let _ = crate::util::io::remove_dir_all(&staging_dir).await;
-                let _ = state.content_store.release("rollback", owner).await;
-            }
-            result?;
-            Ok(staging_dir)
+                    if result.is_err() {
+                        let _ =
+                            crate::util::io::remove_dir_all(&staging_dir).await;
+                        let _ = state
+                            .content_store
+                            .release("rollback", owner)
+                            .await;
+                    }
+                    result?;
+                    Ok(staging_dir)
+                })
+                .await
         })
         .await
 }
@@ -244,7 +252,7 @@ pub(crate) async fn restore_instance_update(
 ) -> crate::Result<()> {
     let instance_id = &metadata.instance.id;
     state.instance_locks.content(instance_id, async {
-    let _store_lock = state.content_store.files_lock.lock().await;
+    state.content_store.with_files(async {
     let _lease = state.content_store.lease().await;
     if crate::state::instance_has_running_process(instance_id, state).await? {
         bail!(ErrorKind::InputError(
@@ -348,6 +356,8 @@ pub(crate) async fn restore_instance_update(
     restore_instance_metadata(metadata, &state.pool).await?;
 
     Ok(())
+})
+.await
 })
 .await
 }

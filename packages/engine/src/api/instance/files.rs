@@ -255,13 +255,19 @@ impl InstanceFileWriter {
         state
             .instance_locks
             .content(&self.instance_id, async {
-                let _files = state.content_store.files_lock.lock().await;
-                self.destination(state, path).await?;
-                tokio::task::spawn_blocking(move || {
-                    temporary.persist(destination).map_err(|error| error.error)
-                })
-                .await??;
-                Ok(())
+                state
+                    .content_store
+                    .with_files(async {
+                        self.destination(state, path).await?;
+                        tokio::task::spawn_blocking(move || {
+                            temporary
+                                .persist(destination)
+                                .map_err(|error| error.error)
+                        })
+                        .await??;
+                        Ok(())
+                    })
+                    .await
             })
             .await
     }
@@ -378,44 +384,51 @@ pub async fn write_instance_file(
     state
         .instance_locks
         .content(instance_id, async {
-            let _files = state.content_store.files_lock.lock().await;
-            let destination = resolve(state, instance_id, path, true)
-                .await?
-                .path()
-                .to_path_buf();
-            if create_only && fs::symlink_metadata(&destination).await.is_ok() {
-                bail!(ErrorKind::InputError(
-                    "a file already exists at this path".to_string()
-                ));
-            }
-            let parent = destination.parent().ok_or(ErrorKind::InputError(
-                "invalid file destination".to_string(),
-            ))?;
-            fs::create_dir_all(parent).await?;
-            let parent = parent.to_path_buf();
-            let temporary = tokio::task::spawn_blocking(move || {
-                tempfile::NamedTempFile::new_in(parent)
-                    .map(|file| file.into_temp_path())
-            })
-            .await??;
-            fs::write(&temporary, bytes).await?;
-            fs::File::options()
-                .write(true)
-                .open(&temporary)
-                .await?
-                .sync_all()
-                .await?;
-            resolve(state, instance_id, path, true).await?;
-            tokio::task::spawn_blocking(move || {
-                if create_only {
-                    temporary.persist_noclobber(destination)
-                } else {
-                    temporary.persist(destination)
-                }
-                .map_err(|error| error.error)
-            })
-            .await??;
-            Ok(())
+            state
+                .content_store
+                .with_files(async {
+                    let destination = resolve(state, instance_id, path, true)
+                        .await?
+                        .path()
+                        .to_path_buf();
+                    if create_only
+                        && fs::symlink_metadata(&destination).await.is_ok()
+                    {
+                        bail!(ErrorKind::InputError(
+                            "a file already exists at this path".to_string()
+                        ));
+                    }
+                    let parent =
+                        destination.parent().ok_or(ErrorKind::InputError(
+                            "invalid file destination".to_string(),
+                        ))?;
+                    fs::create_dir_all(parent).await?;
+                    let parent = parent.to_path_buf();
+                    let temporary = tokio::task::spawn_blocking(move || {
+                        tempfile::NamedTempFile::new_in(parent)
+                            .map(|file| file.into_temp_path())
+                    })
+                    .await??;
+                    fs::write(&temporary, bytes).await?;
+                    fs::File::options()
+                        .write(true)
+                        .open(&temporary)
+                        .await?
+                        .sync_all()
+                        .await?;
+                    resolve(state, instance_id, path, true).await?;
+                    tokio::task::spawn_blocking(move || {
+                        if create_only {
+                            temporary.persist_noclobber(destination)
+                        } else {
+                            temporary.persist(destination)
+                        }
+                        .map_err(|error| error.error)
+                    })
+                    .await??;
+                    Ok(())
+                })
+                .await
         })
         .await
 }
@@ -428,10 +441,15 @@ pub async fn create_instance_directory(
     state
         .instance_locks
         .content(instance_id, async {
-            let _files = state.content_store.files_lock.lock().await;
-            let destination = resolve(state, instance_id, path, true).await?;
-            fs::create_dir(destination.path()).await?;
-            Ok(())
+            state
+                .content_store
+                .with_files(async {
+                    let destination =
+                        resolve(state, instance_id, path, true).await?;
+                    fs::create_dir(destination.path()).await?;
+                    Ok(())
+                })
+                .await
         })
         .await
 }
@@ -445,17 +463,22 @@ pub async fn rename_instance_file(
     state
         .instance_locks
         .content(instance_id, async {
-            let _files = state.content_store.files_lock.lock().await;
-            let source = resolve(state, instance_id, source, true).await?;
-            let destination =
-                resolve(state, instance_id, destination, true).await?;
-            if fs::symlink_metadata(destination.path()).await.is_ok() {
-                bail!(ErrorKind::InputError(
-                    "the destination already exists".to_string()
-                ));
-            }
-            fs::rename(source.path(), destination.path()).await?;
-            Ok(())
+            state
+                .content_store
+                .with_files(async {
+                    let source =
+                        resolve(state, instance_id, source, true).await?;
+                    let destination =
+                        resolve(state, instance_id, destination, true).await?;
+                    if fs::symlink_metadata(destination.path()).await.is_ok() {
+                        bail!(ErrorKind::InputError(
+                            "the destination already exists".to_string()
+                        ));
+                    }
+                    fs::rename(source.path(), destination.path()).await?;
+                    Ok(())
+                })
+                .await
         })
         .await
 }
@@ -469,18 +492,22 @@ pub async fn delete_instance_file(
     state
         .instance_locks
         .content(instance_id, async {
-            let _files = state.content_store.files_lock.lock().await;
-            let path = resolve(state, instance_id, path, true).await?;
-            if fs::symlink_metadata(path.path()).await?.is_dir() {
-                if recursive {
-                    fs::remove_dir_all(path.path()).await?;
-                } else {
-                    fs::remove_dir(path.path()).await?;
-                }
-            } else {
-                fs::remove_file(path.path()).await?;
-            }
-            Ok(())
+            state
+                .content_store
+                .with_files(async {
+                    let path = resolve(state, instance_id, path, true).await?;
+                    if fs::symlink_metadata(path.path()).await?.is_dir() {
+                        if recursive {
+                            fs::remove_dir_all(path.path()).await?;
+                        } else {
+                            fs::remove_dir(path.path()).await?;
+                        }
+                    } else {
+                        fs::remove_file(path.path()).await?;
+                    }
+                    Ok(())
+                })
+                .await
         })
         .await
 }
@@ -491,11 +518,15 @@ pub async fn save_instance_file_as(
     source: &str,
     destination: &Path,
 ) -> crate::Result<()> {
-    let _files = state.content_store.files_lock.lock().await;
-    check_save_destination(state, destination).await?;
-    let content = resolve(state, instance_id, source, false).await?;
-    fs::copy(content.path(), destination).await?;
-    Ok(())
+    state
+        .content_store
+        .with_files(async {
+            check_save_destination(state, destination).await?;
+            let content = resolve(state, instance_id, source, false).await?;
+            fs::copy(content.path(), destination).await?;
+            Ok(())
+        })
+        .await
 }
 
 /// Refuses a save into the App's own store or instance directories, or over a symbolic link.
