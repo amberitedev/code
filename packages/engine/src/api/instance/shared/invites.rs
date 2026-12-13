@@ -82,14 +82,10 @@ pub async fn create_shared_instance_invite_link(
     if max_age_seconds <= 0
         || max_age_seconds > SHARED_INSTANCE_INVITE_MAX_AGE_SECONDS
     {
-        bail!(crate::ErrorKind::InputError(
-            "invite expiry must be between now and seven days".to_string(),
-        ));
+        bail!(crate::state::SharingProblem::InviteExpiry);
     }
     if max_uses <= 0 {
-        bail!(crate::ErrorKind::InputError(
-            "invite max uses must be greater than zero".to_string(),
-        ));
+        bail!(crate::state::SharingProblem::InviteUses);
     }
 
     let created_at = Utc::now();

@@ -77,7 +77,10 @@ fn backend_with(
     long: bool,
 ) -> crate::Result<ShareBackend> {
     if sessions.accounts.is_none() {
-        bail!("Amberite shared clients service is not configured");
+        return Err(anyhow::anyhow!(
+            "Amberite shared clients service is not configured"
+        )
+        .context(ErrorKind::SharedInstancesApiError));
     }
     let session = sessions.backend().ok_or(ErrorKind::NotLoggedIn)?;
     let backend = Backend::new(

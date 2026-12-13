@@ -46,9 +46,7 @@ pub async fn leave_remote_shared_instance(
     shared_instance_id: &str,
 ) -> crate::Result<()> {
     let Some(user_id) = linked_amberite_user_id(state).await? else {
-        bail!(crate::ErrorKind::InputError(
-            "you must be signed in to leave a shared instance".to_string(),
-        ));
+        bail!(crate::ErrorKind::NotLoggedIn);
     };
 
     remove_remote_users(shared_instance_id, vec![user_id], state).await
@@ -1077,9 +1075,7 @@ pub(super) fn shared_modpack_id(link: &InstanceLink) -> Option<String> {
 
 pub(super) fn ensure_shareable_link(link: &InstanceLink) -> crate::Result<()> {
     if matches!(link, InstanceLink::ImportedModpack { .. }) {
-        bail!(crate::ErrorKind::InputError(
-            "you must unlink this modpack to share your instance".to_string(),
-        ));
+        bail!(crate::state::SharingProblem::ImportedModpack);
     }
 
     Ok(())
@@ -1291,9 +1287,7 @@ pub(super) fn ensure_owner(
         return Ok(());
     }
 
-    bail!(crate::ErrorKind::InputError(
-        "only the owner instance can manage shared instance users".to_string(),
-    ))
+    bail!(crate::state::SharingProblem::NotOwner)
 }
 
 pub(super) fn ensure_member(
@@ -1303,10 +1297,7 @@ pub(super) fn ensure_member(
         return Ok(());
     }
 
-    bail!(crate::ErrorKind::InputError(
-        "only shared instance members can unlink from shared instances"
-            .to_string(),
-    ))
+    bail!(crate::state::SharingProblem::NotMember)
 }
 
 pub(super) fn file_type(project_type: ProjectType) -> String {

@@ -38,6 +38,9 @@ pub use self::cache::*;
 mod content_problem;
 pub use self::content_problem::*;
 
+mod sharing_problem;
+pub use self::sharing_problem::*;
+
 pub mod content_store;
 pub(crate) mod runtime_cache;
 
