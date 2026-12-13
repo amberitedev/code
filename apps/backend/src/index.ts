@@ -1,8 +1,8 @@
 import { Paths } from '@amberite/contracts/backend'
 import { env } from 'cloudflare:workers'
-import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
+import * as ErrorReporter from 'effect/ErrorReporter'
 import * as Layer from 'effect/Layer'
 import {
 	Headers,
@@ -13,7 +13,7 @@ import {
 } from 'effect/http'
 
 import { tokenOf } from './common/auth'
-import { reportError } from './common/sentry'
+import { sentryReporter } from './common/sentry'
 import { Bindings, CallerIp, isolateServices, Origin, WaitUntil } from './common/services'
 import type { Env } from './common/types'
 import { linkCore } from './cores/link'
@@ -122,32 +122,13 @@ const cors = HttpRouter.middleware(
 	{ global: true },
 )
 
-/** Anything that died outside a call is reported, and answered without saying what went wrong. */
-const reported = HttpRouter.middleware(
-	(app) =>
-		Effect.catchCause(app, (cause) =>
-			Effect.gen(function* () {
-				if (!Cause.hasDies(cause) || Cause.hasInterrupts(cause))
-					return yield* Effect.failCause(cause)
-				const request = yield* HttpServerRequest.HttpServerRequest
-				const url = new URL(request.url, yield* Origin)
-				const site = { method: request.method, url: url.origin + url.pathname }
-				const error = Cause.squash(cause)
-				yield* Effect.logError('Backend request failed', site.method, url.pathname, error)
-				yield* reportError(error, site, yield* Bindings, yield* WaitUntil)
-				return HttpServerResponse.text('An internal error occurred', { status: 500 })
-			}),
-		),
-	{ global: true },
-)
-
 /**
  * The app, built once per isolate as it starts, which no request pays for. Building it must not do
  * I/O or start a timer, which Workers forbids at global scope. What changes with each request comes
  * with it as context.
  */
 const { handler } = HttpRouter.toWebHandler(
-	Layer.mergeAll(routes, rpcRoute, cors, reported).pipe(
+	Layer.mergeAll(routes, rpcRoute, cors, ErrorReporter.layer([sentryReporter])).pipe(
 		Layer.provide(TicketKey.layer),
 		Layer.provideMerge(isolateServices(env)),
 	),
