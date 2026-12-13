@@ -10,8 +10,8 @@ use super::engine_rpcs::{
     CreateInstanceDiscard, CreateInstanceResume, CreateModpackInstanceDiscard,
     CreateModpackInstanceResume, CreateSharedInstanceDiscard,
     CreateSharedInstanceResume, ImportInstanceDiscard, ImportInstanceResume,
-    InstallExistingInstanceDiscard, InstallExistingInstanceResume,
-    WatchWorkflows,
+    InstallExistingInstanceDiscard, InstallExistingInstanceError,
+    InstallExistingInstanceResume, WatchWorkflows,
 };
 use super::shared::{die, fail};
 use super::{EngineError, EngineRpcs, Forbidden, Handlers, streams, unary};
@@ -20,7 +20,7 @@ use crate::workflows::Kind;
 
 rsfx::import!({
     CreateInstance, CreateModpackInstance, CreateSharedInstance, HostAccess,
-    CopyInstance, ImportInstance, InstallExistingInstance,
+    CopyInstance, ImportInstance, InstallExistingInstance, InstanceRunning,
     InstallFailed, WorkflowRun, WorkflowRunNotFound
 } from "@amberite/contracts/engine");
 
@@ -205,15 +205,19 @@ impl Handlers {
         &self,
         super::engine_rpcs::InstallExistingInstance(payload): super::engine_rpcs::InstallExistingInstance,
         _: RpcContext,
-    ) -> Result<(), Failure<InstallFailed>> {
-        self.execute(payload).await
+    ) -> Result<(), Failure<InstallExistingInstanceError>> {
+        self.refuse_running(&payload)
+            .await
+            .map_err(Failure::widen)?;
+        self.execute(payload).await.map_err(Failure::widen)
     }
 
     async fn install_existing_instance_discard(
         &self,
         InstallExistingInstanceDiscard(payload): InstallExistingInstanceDiscard,
         _: RpcContext,
-    ) -> Result<String, Failure<rsfx::Never>> {
+    ) -> Result<String, Failure<InstanceRunning>> {
+        self.refuse_running(&payload).await?;
         self.execute_discard(payload).await
     }
 
@@ -233,10 +237,10 @@ impl Handlers {
         Ok(self.engine.workflows.engine.execute(payload).await?)
     }
 
-    async fn execute_discard<K: Kind>(
+    async fn execute_discard<K: Kind, E>(
         &self,
         payload: K,
-    ) -> Result<String, Failure<rsfx::Never>> {
+    ) -> Result<String, Failure<E>> {
         self.start(&payload).await?;
         Ok(self.engine.workflows.engine.execute_discard(payload).await)
     }
@@ -247,6 +251,37 @@ impl Handlers {
     ) -> Result<(), Failure<rsfx::Never>> {
         self.owned::<K, _>(execution_id).await?;
         self.engine.workflows.engine.resume(execution_id).await;
+        Ok(())
+    }
+
+    /// Refuses a new run while its instance's game is open. A retry of a run that started joins
+    /// it instead; the run's own step refuses the game opened in between.
+    async fn refuse_running<K: Kind>(
+        &self,
+        payload: &K,
+    ) -> Result<(), Failure<InstanceRunning>> {
+        let workflows = &self.engine.workflows.engine;
+        let execution_id = workflows.execution_id(payload);
+        if workflows
+            .payload::<K>(&execution_id)
+            .await
+            .map_err(die)?
+            .is_some()
+        {
+            return Ok(());
+        }
+        let instance_id = payload.instance_id();
+        let running = crate::state::instance_has_running_process(
+            instance_id,
+            &self.engine,
+        )
+        .await
+        .map_err(|error| die(format!("{error:#}")))?;
+        if running {
+            return Err(fail(InstanceRunning {
+                instance_id: instance_id.to_owned(),
+            }));
+        }
         Ok(())
     }
 

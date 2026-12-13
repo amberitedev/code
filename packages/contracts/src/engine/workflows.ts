@@ -24,6 +24,15 @@ export class InstallFailed extends Schema.TaggedError<InstallFailed>()('InstallF
 	}
 }
 
+/** The instance's game is open, so a run that changes the instance was not started. */
+export class InstanceRunning extends Schema.TaggedError<InstanceRunning>()('InstanceRunning', {
+	instanceId: Schema.String,
+}) {
+	override get message(): string {
+		return 'Close the game before installing this instance.'
+	}
+}
+
 /** The caller may use the whole engine, as its owner does. */
 export class HostAccess extends RpcMiddleware.Service<HostAccess>()('amberite/engine/HostAccess', {
 	error: Schema.Union([SessionEnded, Forbidden]),
@@ -160,7 +169,11 @@ export const InstallExistingInstance = install(
 	}),
 )
 
-/** Each install's call, its `Discard` and its `Resume`. */
+/**
+ * Each install's call, its `Discard` and its `Resume`. A run on an instance that exists is
+ * refused before it starts while the instance's game is open, so its two calls that start it
+ * also fail with `InstanceRunning`.
+ */
 export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 	CreateInstance,
 	CreateModpackInstance,
@@ -168,7 +181,20 @@ export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 	ImportInstance,
 	CopyInstance,
 	InstallExistingInstance,
-]).middleware(HostAccess)
+])
+	.omit('InstallExistingInstance', 'InstallExistingInstanceDiscard')
+	.add(
+		Rpc.make('InstallExistingInstance', {
+			payload: InstallExistingInstance.payloadSchema,
+			error: Schema.Union([InstallFailed, InstanceRunning]),
+		}).annotateMerge(InstallExistingInstance.annotations),
+		Rpc.make('InstallExistingInstanceDiscard', {
+			payload: InstallExistingInstance.payloadSchema,
+			success: Schema.String,
+			error: InstanceRunning,
+		}).annotateMerge(InstallExistingInstance.annotations),
+	)
+	.middleware(HostAccess)
 
 export const WorkflowName = Schema.Literals([
 	CreateInstance._tag,
