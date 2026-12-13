@@ -6,9 +6,10 @@ use rsfx::rpc::{
 use rsfx::workflow::Workflow;
 
 use super::engine_rpcs::{
-    ApplyShareDiscard, ApplyShareError, ApplyShareResume, CancelWorkflow,
-    CopyInstanceDiscard, CopyInstanceResume, CreateInstanceDiscard,
-    CreateInstanceResume, CreateModpackInstanceDiscard,
+    ApplyShareDiscard, ApplyShareError, ApplyShareResume,
+    BulkUpdateContentDiscard, BulkUpdateContentError, BulkUpdateContentResume,
+    CancelWorkflow, CopyInstanceDiscard, CopyInstanceResume,
+    CreateInstanceDiscard, CreateInstanceResume, CreateModpackInstanceDiscard,
     CreateModpackInstanceResume, CreateSharedInstanceDiscard,
     CreateSharedInstanceResume, ImportInstanceDiscard, ImportInstanceResume,
     InstallExistingInstanceDiscard, InstallExistingInstanceError,
@@ -22,7 +23,8 @@ use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::workflows::Kind;
 
 rsfx::import!({
-    ApplyShare, CreateInstance, CreateModpackInstance, CreateSharedInstance,
+    ApplyShare, BulkUpdateContent, CreateInstance, CreateModpackInstance,
+    CreateSharedInstance,
     HostAccess,
     CopyInstance, ImportInstance, InstallExistingInstance, InstallPackToExistingInstance, InstanceRunning,
     InstallFailed, WorkflowRun, WorkflowRunNotFound
@@ -61,6 +63,9 @@ pub(super) fn register(
             apply_share,
             apply_share_discard,
             apply_share_resume,
+            bulk_update_content,
+            bulk_update_content_discard,
+            bulk_update_content_resume,
             cancel_workflow
         ]
     );
@@ -294,6 +299,34 @@ impl Handlers {
         _: RpcContext,
     ) -> Result<(), Failure<rsfx::Never>> {
         self.resume::<ApplyShare>(&execution_id).await
+    }
+
+    async fn bulk_update_content(
+        &self,
+        super::engine_rpcs::BulkUpdateContent(payload): super::engine_rpcs::BulkUpdateContent,
+        _: RpcContext,
+    ) -> Result<(), Failure<BulkUpdateContentError>> {
+        self.refuse_running(&payload)
+            .await
+            .map_err(Failure::widen)?;
+        self.execute(payload).await.map_err(Failure::widen)
+    }
+
+    async fn bulk_update_content_discard(
+        &self,
+        BulkUpdateContentDiscard(payload): BulkUpdateContentDiscard,
+        _: RpcContext,
+    ) -> Result<String, Failure<InstanceRunning>> {
+        self.refuse_running(&payload).await?;
+        self.execute_discard(payload).await
+    }
+
+    async fn bulk_update_content_resume(
+        &self,
+        BulkUpdateContentResume { execution_id }: BulkUpdateContentResume,
+        _: RpcContext,
+    ) -> Result<(), Failure<rsfx::Never>> {
+        self.resume::<BulkUpdateContent>(&execution_id).await
     }
 
     async fn execute<K: Kind>(

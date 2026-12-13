@@ -30,13 +30,13 @@ use super::check_content_updates::{ContentUpdate, check_content_updates};
 
 rsfx::import!({ Dependency, DependencyType, Version } from "@amberite/contracts/modrinth");
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct BulkUpdatePlan {
     project_updates: Vec<PlannedProjectUpdate>,
     dependency_additions: Vec<PlannedDependencyInstall>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct PlannedProjectUpdate {
     project_id: String,
     relative_path: String,
@@ -46,7 +46,7 @@ struct PlannedProjectUpdate {
     duplicate_paths: Vec<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct PlannedDependencyInstall {
     version_id: String,
     parent_version_id: String,

@@ -4,6 +4,7 @@
 
 mod apply_share;
 mod backup;
+mod bulk_update_content;
 mod copy_instance;
 mod create_instance;
 mod create_modpack_instance;
@@ -33,7 +34,7 @@ use crate::Engine;
 use crate::install::control::{CURRENT_INSTALL, InstallControl};
 
 rsfx::import!({
-    ApplyShare, CreateInstance, CreateModpackInstance, CreateSharedInstance,
+    ApplyShare, BulkUpdateContent, CreateInstance, CreateModpackInstance, CreateSharedInstance,
     CopyInstance, ImportInstance, InstallExistingInstance, InstallFailed,
     InstallPackToExistingInstance, WorkflowName, WorkflowRun
 } from "@amberite/contracts/engine");
@@ -65,6 +66,7 @@ impl Workflows {
         register::<InstallExistingInstance>(engine).await;
         register::<InstallPackToExistingInstance>(engine).await;
         register::<ApplyShare>(engine).await;
+        register::<BulkUpdateContent>(engine).await;
         let open = engine.workflows.open.subscribe();
         tokio::spawn(follow(Arc::downgrade(engine), open));
     }

@@ -10,11 +10,12 @@ use rsfx::rpc::RpcClient;
 use rsfx::workflow::WorkflowRun as LiveRun;
 
 use super::super::engine_rpcs::{
-    ApplyShareDiscard, CancelWorkflow, CopyInstanceDiscard,
-    CreateInstanceDiscard, CreateInstanceResume, CreateModpackInstanceDiscard,
-    CreateSharedInstanceDiscard, ImportInstanceDiscard,
-    InstallExistingInstanceDiscard, InstallPackToExistingInstanceDiscard,
-    InstallPackToExistingInstanceResume, WatchWorkflows,
+    ApplyShareDiscard, BulkUpdateContentDiscard, CancelWorkflow,
+    CopyInstanceDiscard, CreateInstanceDiscard, CreateInstanceResume,
+    CreateModpackInstanceDiscard, CreateSharedInstanceDiscard,
+    ImportInstanceDiscard, InstallExistingInstanceDiscard,
+    InstallPackToExistingInstanceDiscard, InstallPackToExistingInstanceResume,
+    WatchWorkflows,
 };
 use super::{Ended, Host, config, failed, serve};
 use crate::Engine;
@@ -26,7 +27,7 @@ use crate::workflows::stub::{self, Install};
 use sharing_client::backend::fake::FakeBackend;
 
 rsfx::import!({
-    ApplyShare, CopyInstance, CreateInstance, CreateModpackInstance, CreateSharedInstance,
+    ApplyShare, BulkUpdateContent, ContentUpdate, CopyInstance, CreateInstance, CreateModpackInstance, CreateSharedInstance,
     EngineFailureKind, ImportInstance, ImportLauncherType,
     InstallExistingInstance, InstallFailed, InstallPackToExistingInstance,
     InstallPhaseId, ModLoader, PackLocation,
@@ -1012,5 +1013,56 @@ async fn a_cancelled_share_update_restores_its_backup() {
     assert_eq!(read("mods/new.jar"), None);
     assert_eq!(read("config/a.txt").as_deref(), Some("mine"));
     assert_eq!(read("saves/world/level.dat").as_deref(), Some("world"));
+    assert!(!backup.exists());
+}
+
+#[tokio::test]
+async fn a_cancelled_bulk_update_restores_only_the_content_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:bulk";
+    add_instance(&engine, id, "bulk").await;
+    let instance = engine.directories.instances_dir().join("bulk");
+    let write = |path: &str, text: &str| {
+        let path = instance.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("mods/old.jar", "old");
+    write("config/a.txt", "mine");
+    // The plan, then the update.
+    stub::installs(id, [Install::Succeed, Install::Fail]);
+    let update = BulkUpdateContent {
+        run_id: "bulk".into(),
+        instance_id: id.into(),
+        updates: vec![ContentUpdate {
+            project_path: "mods/old.jar".into(),
+            version_id: "new".into(),
+        }],
+    };
+    let execution_id =
+        client.call(BulkUpdateContentDiscard(update)).await.unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    let backup = engine.directories.install_backups_dir().join(&execution_id);
+    let backed_up = file_names(&backup);
+    assert!(backed_up.contains(&"old.jar".to_owned()));
+    assert!(!backed_up.contains(&"a.txt".to_owned()));
+
+    write("mods/old.jar", "changed");
+    write("mods/new.jar", "new");
+    write("config/a.txt", "theirs");
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    let read = |path: &str| std::fs::read_to_string(instance.join(path)).ok();
+    assert_eq!(read("mods/old.jar").as_deref(), Some("old"));
+    assert_eq!(read("mods/new.jar"), None);
+    assert_eq!(read("config/a.txt").as_deref(), Some("theirs"));
     assert!(!backup.exists());
 }
