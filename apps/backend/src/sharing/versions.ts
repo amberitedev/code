@@ -357,7 +357,7 @@ export const createVersion = Effect.fn('sharing.versions.createVersion')(functio
 	// a store ticket. The row starts unready, so nobody reads it before its manifest is in R2; a
 	// failed write takes the row back.
 	const version =
-		yield* first<VersionRow>`INSERT INTO shared_instance_versions (instance_id,version,version_hash,bytes,added,ready,created) SELECT ${item.id},COALESCE(m,0)+1,${hash},${bytes},${added},0,${now()} FROM (SELECT MAX(version) AS m FROM shared_instance_versions WHERE instance_id = ${item.id}) WHERE NOT EXISTS (SELECT 1 FROM shared_instance_versions WHERE instance_id = ${item.id} AND ready = 0 AND created > ${iso((yield* Clock.currentTimeMillis) - UNCONFIRMED_TTL_MS)}) RETURNING *`
+		yield* first<VersionRow>`INSERT INTO shared_instance_versions (instance_id,version,version_hash,bytes,added,ready,created,game_version,loader) SELECT ${item.id},COALESCE(m,0)+1,${hash},${bytes},${added},0,${now()},${content.gameVersion},${content.loader} FROM (SELECT MAX(version) AS m FROM shared_instance_versions WHERE instance_id = ${item.id}) WHERE NOT EXISTS (SELECT 1 FROM shared_instance_versions WHERE instance_id = ${item.id} AND ready = 0 AND created > ${iso((yield* Clock.currentTimeMillis) - UNCONFIRMED_TTL_MS)}) RETURNING *`
 	if (!version) return yield* pushInFlight()
 	yield* store(version.version).pipe(Effect.onError(() => removeRow(version.version)))
 	// Ready at once with no files, or when the home already holds these exact objects.

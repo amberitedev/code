@@ -417,7 +417,7 @@ async function calls() {
 		() => attempt('CheckHealth', undefined),
 		() => attempt('GetCurrentUser', undefined, owner),
 		() => attempt('ListFriends', undefined, owner),
-		() => attempt('ListSharedInstances', { includeJoined: true }, owner),
+		() => attempt('ListSharedInstances', undefined, owner),
 		() => attempt('GetShareStorage', undefined, owner),
 		() => attempt('ListCores', undefined, owner),
 		() => attempt('ListUserNotifications', { id: named('owner') }, owner),
@@ -618,9 +618,7 @@ async function calls() {
 		attempt('DeclinePendingInvite', { id: shares[i]! }, friends[i]),
 	)
 	await measure('ListInstanceUsers', RUNS, () => attempt('ListInstanceUsers', { id: share }, owner))
-	await measure('ListSharedInstances', RUNS, () =>
-		attempt('ListSharedInstances', { includeJoined: true }, owner),
-	)
+	await measure('ListSharedInstances', RUNS, () => attempt('ListSharedInstances', undefined, owner))
 	const links: string[] = []
 	await measure('CreateInvite', RUNS, async () => {
 		const result = await attempt('CreateInvite', { id: share, maxUses: 5 }, owner)

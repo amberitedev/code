@@ -6,6 +6,7 @@ import {
 	InvalidInput,
 	NotFound,
 	type SharedInstance,
+	type SharedInstanceSummary,
 } from '@amberite/contracts/backend'
 import { ALLOWANCE_BYTES } from '@amberite/contracts/schema/protocol'
 import * as Effect from 'effect/Effect'
@@ -118,16 +119,34 @@ export const getIcon = Effect.fn('sharing.shares.getIcon')(function* ({
 const ownShare = (id: string) => Effect.flatMap(sharer, (user) => owned(id, user.id))
 
 export const shareHandlers = {
-	ListSharedInstances: Effect.fn('sharing.shares.ListSharedInstances')(function* ({
-		includeJoined,
-	}) {
+	ListSharedInstances: Effect.fn('sharing.shares.ListSharedInstances')(function* () {
 		const user = yield* sharer
-		const rows = yield* includeJoined
-			? all<{
-					id: string
-				}>`SELECT instance_id AS id FROM shared_instance_users WHERE user_id = ${user.id} AND joined_at IS NOT NULL UNION SELECT s.instance_id FROM ${Statement.literal(PLAYERS)} WHERE p.user_id = ${user.id} AND p.joined_at IS NOT NULL`
-			: all<{ id: string }>`SELECT id FROM shared_instances WHERE owner_id = ${user.id}`
-		return rows.map((row) => row.id)
+		// One query: the version columns copy the manifest's, so no share's manifest is read.
+		const rows = yield* all<{
+			id: string
+			name: string
+			icon: string | null
+			icon_config: string | null
+			owner_id: string
+			version: number
+			game_version: string
+			loader: SharedInstanceSummary['loader']
+		}>`SELECT i.id, i.name, i.icon, i.icon_config, i.owner_id, v.version, v.game_version, v.loader
+			FROM (SELECT instance_id AS id FROM shared_instance_users WHERE user_id = ${user.id} AND joined_at IS NOT NULL
+				UNION SELECT s.instance_id FROM ${Statement.literal(PLAYERS)} WHERE p.user_id = ${user.id} AND p.joined_at IS NOT NULL) a
+			JOIN shared_instances i ON i.id = a.id AND i.quarantine = 0
+			JOIN shared_instance_versions v ON v.instance_id = i.id AND v.version =
+				(SELECT MAX(version) FROM shared_instance_versions WHERE instance_id = i.id AND ready = 1)`
+		return rows.map((row): SharedInstanceSummary => ({
+			id: row.id,
+			name: row.name,
+			icon: row.icon,
+			iconConfig: iconConfig(row),
+			ownerId: row.owner_id,
+			version: row.version,
+			gameVersion: row.game_version,
+			loader: row.loader,
+		}))
 	}),
 	CreateSharedInstance: Effect.fn('sharing.shares.CreateSharedInstance')(function* ({ name }) {
 		const user = yield* sharer
