@@ -11,7 +11,7 @@ import { Workflow, WorkflowProxy } from 'effect/workflow'
 
 import { IconConfig } from '@modrinth/content-management'
 import { ImportLauncherType, InstallPhaseDetails, InstallPhaseId, InstallProgress } from './installs'
-import { EngineFailureKind, Forbidden, hostPath, ModLoader, SessionEnded } from './shared'
+import { EngineFailureKind, Forbidden, hostPath, ModLoader, Num, SessionEnded } from './shared'
 
 /** A step of an install failed. The run waits until it is resumed or cancelled. */
 export class InstallFailed extends Schema.TaggedError<InstallFailed>()('InstallFailed', {
@@ -187,6 +187,24 @@ export const InstallPackToExistingInstance = install(
 )
 
 /**
+ * Applies a share to a shared instance: its share's latest version, or for its owner a kept
+ * `version`. Cancelling it puts back what the update can change from a backup taken first.
+ */
+export const ApplyShare = install(
+	Workflow.make('ApplyShare', {
+		payload: {
+			/** As `InstallExistingInstance`'s. */
+			runId: Schema.String,
+			instanceId: Schema.String,
+			/** A kept version to put back, or null for the latest. */
+			version: Schema.NullOr(Num.i32),
+		},
+		error: InstallFailed,
+		idempotencyKey: ({ runId }) => runId,
+	}),
+)
+
+/**
  * A workflow's call and its `Discard`, as `WorkflowProxy` makes them, also failing with
  * `InstanceRunning`: a run on an instance that exists is refused before it starts while the
  * instance's game is open.
@@ -221,16 +239,20 @@ export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 	CopyInstance,
 	InstallExistingInstance,
 	InstallPackToExistingInstance,
+	ApplyShare,
 ])
 	.omit(
 		'InstallExistingInstance',
 		'InstallExistingInstanceDiscard',
 		'InstallPackToExistingInstance',
 		'InstallPackToExistingInstanceDiscard',
+		'ApplyShare',
+		'ApplyShareDiscard',
 	)
 	.add(
 		...refusedWhileRunning(InstallExistingInstance),
 		...refusedWhileRunning(InstallPackToExistingInstance),
+		...refusedWhileRunning(ApplyShare),
 	)
 	.middleware(HostAccess)
 
@@ -242,6 +264,7 @@ export const WorkflowName = Schema.Literals([
 	CopyInstance._tag,
 	InstallExistingInstance._tag,
 	InstallPackToExistingInstance._tag,
+	ApplyShare._tag,
 ])
 export type WorkflowName = typeof WorkflowName.Type
 

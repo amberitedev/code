@@ -2,6 +2,8 @@
 //! runs and stores in the host's database. A run the process's end stopped continues once the
 //! engine opens again.
 
+mod apply_share;
+mod backup;
 mod copy_instance;
 mod create_instance;
 mod create_modpack_instance;
@@ -31,7 +33,7 @@ use crate::Engine;
 use crate::install::control::{CURRENT_INSTALL, InstallControl};
 
 rsfx::import!({
-    CreateInstance, CreateModpackInstance, CreateSharedInstance,
+    ApplyShare, CreateInstance, CreateModpackInstance, CreateSharedInstance,
     CopyInstance, ImportInstance, InstallExistingInstance, InstallFailed,
     InstallPackToExistingInstance, WorkflowName, WorkflowRun
 } from "@amberite/contracts/engine");
@@ -62,6 +64,7 @@ impl Workflows {
         register::<CopyInstance>(engine).await;
         register::<InstallExistingInstance>(engine).await;
         register::<InstallPackToExistingInstance>(engine).await;
+        register::<ApplyShare>(engine).await;
         let open = engine.workflows.open.subscribe();
         tokio::spawn(follow(Arc::downgrade(engine), open));
     }

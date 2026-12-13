@@ -10,8 +10,8 @@ use rsfx::rpc::RpcClient;
 use rsfx::workflow::WorkflowRun as LiveRun;
 
 use super::super::engine_rpcs::{
-    CancelWorkflow, CopyInstanceDiscard, CreateInstanceDiscard,
-    CreateInstanceResume, CreateModpackInstanceDiscard,
+    ApplyShareDiscard, CancelWorkflow, CopyInstanceDiscard,
+    CreateInstanceDiscard, CreateInstanceResume, CreateModpackInstanceDiscard,
     CreateSharedInstanceDiscard, ImportInstanceDiscard,
     InstallExistingInstanceDiscard, InstallPackToExistingInstanceDiscard,
     InstallPackToExistingInstanceResume, WatchWorkflows,
@@ -26,7 +26,7 @@ use crate::workflows::stub::{self, Install};
 use sharing_client::backend::fake::FakeBackend;
 
 rsfx::import!({
-    CopyInstance, CreateInstance, CreateModpackInstance, CreateSharedInstance,
+    ApplyShare, CopyInstance, CreateInstance, CreateModpackInstance, CreateSharedInstance,
     EngineFailureKind, ImportInstance, ImportLauncherType,
     InstallExistingInstance, InstallFailed, InstallPackToExistingInstance,
     InstallPhaseId, ModLoader, PackLocation,
@@ -514,8 +514,23 @@ async fn a_modpack_from_a_file_is_named_after_it_and_a_cancel_deletes_it() {
 }
 
 /// A backend with the share `share`, whose latest version is vanilla 1.20.1 with no content.
+/// It answers enough to join the share and then update to it; an unused answer is harmless.
 async fn share_backend() -> String {
     let fake = FakeBackend::default();
+    for _ in 0..4 {
+        answer_share(&fake);
+    }
+    let server = fake
+        .server::<Join>()
+        .handle(fake.handler::<GetLatestVersion>())
+        .handle(fake.handler::<GetSharedInstance>())
+        .handle(fake.handler::<ListInstanceUsers>())
+        .build()
+        .unwrap();
+    FakeBackend::serve(server).await
+}
+
+fn answer_share(fake: &FakeBackend) {
     fake.succeed::<GetLatestVersion>(serde_json::json!({
         "manifest": {
             "content": {
@@ -543,14 +558,6 @@ async fn share_backend() -> String {
     .succeed::<ListInstanceUsers>(
         serde_json::json!({ "users": [], "tokens": 0 }),
     );
-    let server = fake
-        .server::<Join>()
-        .handle(fake.handler::<GetLatestVersion>())
-        .handle(fake.handler::<GetSharedInstance>())
-        .handle(fake.handler::<ListInstanceUsers>())
-        .build()
-        .unwrap();
-    FakeBackend::serve(server).await
 }
 
 /// An App engine signed in to the backend at `url`.
@@ -954,4 +961,56 @@ async fn a_resumed_pack_install_restores_its_backup_before_trying_again() {
         stage(&engine, over.id).await,
         crate::state::InstanceInstallStage::Installed
     );
+}
+
+#[tokio::test]
+async fn a_cancelled_share_update_restores_its_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = signed_in(dir.path(), &share_backend().await).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:apply";
+    stub::installs(id, [Install::Succeed, Install::Fail]);
+    let joined = client.call(CreateSharedInstanceDiscard(join(id))).await;
+    watch_until(&client, gone(&joined.unwrap())).await;
+    let instance = engine.directories.instances_dir().join("Friends");
+    let write = |path: &str, text: &str| {
+        let path = instance.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("mods/old.jar", "old");
+    write("config/a.txt", "mine");
+    write("saves/world/level.dat", "world");
+
+    let apply = ApplyShare {
+        run_id: "apply".into(),
+        instance_id: id.into(),
+        version: None,
+    };
+    let execution_id = client.call(ApplyShareDiscard(apply)).await.unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    let backup = engine.directories.install_backups_dir().join(&execution_id);
+    let backed_up = file_names(&backup);
+    assert!(backed_up.contains(&"old.jar".to_owned()));
+    assert!(backed_up.contains(&"a.txt".to_owned()));
+    assert!(!backed_up.contains(&"level.dat".to_owned()));
+    assert!(engine.workflows.runs.paused(id));
+
+    write("mods/old.jar", "changed");
+    write("mods/new.jar", "new");
+    write("config/a.txt", "theirs");
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    let read = |path: &str| std::fs::read_to_string(instance.join(path)).ok();
+    assert_eq!(read("mods/old.jar").as_deref(), Some("old"));
+    assert_eq!(read("mods/new.jar"), None);
+    assert_eq!(read("config/a.txt").as_deref(), Some("mine"));
+    assert_eq!(read("saves/world/level.dat").as_deref(), Some("world"));
+    assert!(!backup.exists());
 }

@@ -1881,7 +1881,7 @@ pub(crate) async fn apply_post_install_edit(
     Ok(())
 }
 
-async fn disabled_project_ids(
+pub(crate) async fn disabled_project_ids(
     instance_id: &str,
     state: &Engine,
 ) -> crate::Result<HashSet<String>> {
@@ -2286,66 +2286,37 @@ async fn prepare_update_backup(
 
 /// Instance-relative paths an update job can change, so its backup can leave out
 /// everything else, such as worlds. `None` backs up the whole instance.
-///
-/// Pack files are read here to list their overrides. The content store keeps them by
-/// hash, so installing the pack afterwards reuses the download.
 async fn update_backup_scope(
     report: &Report<'_>,
     request: &InstallRequest,
     shared_update: Option<&SharedInstanceInstallData>,
     state: &Engine,
 ) -> crate::Result<Option<Vec<String>>> {
-    let mut paths = content_folders();
-    let (instance_id, packs) = match request {
-        InstallRequest::BulkUpdateContent { .. } => return Ok(Some(paths)),
+    match request {
+        InstallRequest::BulkUpdateContent { .. } => Ok(Some(content_folders())),
         InstallRequest::InstallPackToExistingInstance {
             instance_id,
             location,
             ..
         } => {
             let metadata = instance_metadata(instance_id, state).await?;
-            return pack_backup_scope(report, state, &metadata, location)
+            pack_backup_scope(report, state, &metadata, location)
                 .await
-                .map(Some);
+                .map(Some)
         }
         InstallRequest::UpdateSharedInstance { instance_id, .. } => {
             let data = shared_update
                 .context("shared instance update data is missing")?;
-            paths.push(crate::api::instance::CONFIG_DIRECTORY.to_string());
-            paths.extend(
-                data.external_files
-                    .iter()
-                    .filter(|file| {
-                        file.file_type == crate::api::instance::CONFIG_FILE_TYPE
-                    })
-                    .filter_map(|file| file.file_name.split('/').next())
-                    .map(str::to_string),
-            );
-            paths.sort_unstable();
-            paths.dedup();
             let metadata = instance_metadata(instance_id, state).await?;
-            if !shared_instance_update_requires_full_apply(&metadata, data) {
-                return Ok(Some(paths));
-            }
-            let packs = data
-                .modpack
-                .clone()
-                .map(shared_instance_pack_location)
-                .into_iter()
-                .collect::<Vec<_>>();
-            (instance_id, packs)
+            shared_update_backup_scope(report, state, &metadata, data)
+                .await
+                .map(Some)
         }
-        _ => return Ok(None),
-    };
-    paths.extend(SYNCED_OPTION_FILES.map(str::to_string));
-    for location in packs {
-        paths.extend(pack_paths(report, state, instance_id, location).await?);
+        _ => Ok(None),
     }
-
-    Ok(Some(paths))
 }
 
-fn content_folders() -> Vec<String> {
+pub(crate) fn content_folders() -> Vec<String> {
     ProjectType::iterator()
         .map(|project_type| project_type.get_folder().to_string())
         .collect()
@@ -2369,6 +2340,39 @@ pub(crate) async fn pack_backup_scope(
     paths.extend(
         pack_paths(report, state, instance_id, location.clone()).await?,
     );
+    Ok(paths)
+}
+
+/// What a shared instance update can change, for its backup: its content folders and configs,
+/// and when it applies the whole share, its pack's files and the synced options.
+pub(crate) async fn shared_update_backup_scope(
+    report: &Report<'_>,
+    state: &Engine,
+    metadata: &crate::state::InstanceMetadata,
+    data: &SharedInstanceInstallData,
+) -> crate::Result<Vec<String>> {
+    let mut paths = content_folders();
+    paths.push(crate::api::instance::CONFIG_DIRECTORY.to_string());
+    paths.extend(
+        data.external_files
+            .iter()
+            .filter(|file| {
+                file.file_type == crate::api::instance::CONFIG_FILE_TYPE
+            })
+            .filter_map(|file| file.file_name.split('/').next())
+            .map(str::to_string),
+    );
+    paths.sort_unstable();
+    paths.dedup();
+    if !shared_instance_update_requires_full_apply(metadata, data) {
+        return Ok(paths);
+    }
+    paths.extend(SYNCED_OPTION_FILES.map(str::to_string));
+    if let Some(pack) = data.modpack.clone().map(shared_instance_pack_location)
+    {
+        let id = &metadata.instance.id;
+        paths.extend(pack_paths(report, state, id, pack).await?);
+    }
     Ok(paths)
 }
 

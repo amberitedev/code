@@ -1,22 +1,14 @@
 //! `InstallPackToExistingInstance` installs a modpack over an instance that exists. It backs up
 //! what the install can change first, and cancelling puts the instance back from that backup.
 
-use std::future::ready;
 use std::sync::Arc;
 
 use rsfx::workflow::WorkflowInstance;
 
 use super::create_modpack_instance::location;
 use super::runs::{phase_details, phase_id};
-use super::{Kind, RunProgress, Steps};
+use super::{Kind, RunProgress, Steps, backup};
 use crate::api::pack::install_from::CreatePackLocation;
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
-use crate::install::recovery::{
-    discard_instance_update_backup, instance_update_backup_dir,
-    instance_update_backup_is_complete, prepare_instance_update_backup,
-    restore_instance_update,
-};
 use crate::install::report::Report;
 use crate::install::runner::{
     apply_post_install_edit, install_pack, instance_icon_is_replaceable,
@@ -35,9 +27,6 @@ rsfx::import!({
     InstallFailed, InstallPackToExistingInstance, WorkflowName, WorkflowRun,
     WorkflowStatus
 } from "@amberite/contracts/engine");
-
-/// Marks a backup an install has started changing the instance from, so a retry restores first.
-const INSTALLING: &str = "installing";
 
 impl Kind for InstallPackToExistingInstance {
     const NAME: WorkflowName = WorkflowName::InstallPackToExistingInstance;
@@ -74,28 +63,16 @@ impl Kind for InstallPackToExistingInstance {
         let metadata = workflow
             .activity("instance", steps.step(instance(&engine, &self)))
             .await?;
+        backup::guard(&engine, &workflow, &metadata).await?;
         let owner = workflow.execution_id().to_owned();
-        // Before `backup`: a cancel drops a step mid-way, and only a stored step compensates.
-        let (undo, kept) = (Arc::clone(&engine), owner.clone());
-        workflow
-            .with_compensation(
-                ready(Ok::<_, InstallFailed>(metadata.clone())),
-                move |metadata, _| restore(undo, kept, metadata),
-            )
-            .await?;
         let pack = location(&self.location);
-        let backup =
-            backup(&engine, &owner, &metadata, &pack, steps.progress());
-        workflow.activity("backup", steps.step(backup)).await?;
+        let take =
+            take_backup(&engine, &owner, &metadata, &pack, steps.progress());
+        workflow.activity("backup", steps.step(take)).await?;
         let install =
             install(&engine, &owner, &metadata, pack, steps.progress());
         workflow.activity("install", steps.step(install)).await?;
-        let staging = instance_update_backup_dir(&owner, &engine.directories);
-        let discard =
-            discard_instance_update_backup(&staging, &engine.content_store);
-        workflow
-            .activity("discard backup", steps.step(discard))
-            .await
+        backup::discard(&engine, &workflow, &steps).await
     }
 }
 
@@ -114,7 +91,7 @@ async fn instance(
     Ok(metadata)
 }
 
-async fn backup(
+async fn take_backup(
     engine: &Engine,
     owner: &str,
     metadata: &InstanceMetadata,
@@ -127,13 +104,10 @@ async fn backup(
     let scope =
         pack_backup_scope(&Report::Run(progress), engine, metadata, pack)
             .await?;
-    prepare_instance_update_backup(owner, metadata, Some(scope), engine)
-        .await
-        .map(drop)
+    backup::take(engine, owner, metadata, scope).await
 }
 
-/// Removes the pack the instance follows and installs the new one. A retry first puts back
-/// what the try before it changed.
+/// Removes the pack the instance follows and installs the new one.
 async fn install(
     engine: &Arc<Engine>,
     owner: &str,
@@ -143,13 +117,7 @@ async fn install(
 ) -> crate::Result<()> {
     let _permit = engine.installs.job_semaphore.acquire().await?;
     let id = &metadata.instance.id;
-    let staging = instance_update_backup_dir(owner, &engine.directories);
-    let started = staging.join(INSTALLING);
-    if tokio::fs::try_exists(&started).await? {
-        restore_instance_update(&staging, metadata, engine).await?;
-    }
-    crate::util::io::write(&started, []).await?;
-    lock_instance(id, engine).await?;
+    backup::start_change(engine, owner, metadata).await?;
     #[cfg(test)]
     if let Some(step) = super::stub::next(id) {
         return step.run().await;
@@ -205,46 +173,4 @@ fn post_install_edit(
             content_version_id: version_id.clone(),
         }),
     })
-}
-
-async fn restore(
-    engine: Arc<Engine>,
-    owner: String,
-    metadata: InstanceMetadata,
-) {
-    super::cleanup("put the instance back from its backup", || {
-        put_back(&engine, &owner, &metadata)
-    })
-    .await;
-}
-
-/// Restores the instance from a whole backup, then deletes it. With none, the install changed
-/// nothing but the instance's stage, or it finished and deleted its backup.
-async fn put_back(
-    engine: &Engine,
-    owner: &str,
-    metadata: &InstanceMetadata,
-) -> crate::Result<()> {
-    let id = &metadata.instance.id;
-    let staging = instance_update_backup_dir(owner, &engine.directories);
-    let exists = crate::state::get_instance(id, &engine.pool)
-        .await?
-        .is_some();
-    if exists {
-        if instance_update_backup_is_complete(&staging).await? {
-            restore_instance_update(&staging, metadata, engine).await?;
-        } else {
-            crate::state::instances::commands::set_instance_install_stage(
-                id,
-                metadata.instance.install_stage,
-                &engine.pool,
-            )
-            .await?;
-        }
-    }
-    discard_instance_update_backup(&staging, &engine.content_store).await?;
-    if exists {
-        emit_instance(&engine.events, id, InstancePayloadType::Edited).await?;
-    }
-    Ok(())
 }

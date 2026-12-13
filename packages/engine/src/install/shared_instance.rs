@@ -263,7 +263,7 @@ impl SharedInstanceApplyPlan {
 
 /// Boxes the stage before its caller polls it.
 #[inline(never)]
-pub(super) fn apply_shared_instance_update(
+pub(crate) fn apply_shared_instance_update(
     report: &mut Report<'_>,
     state: &Engine,
     instance_id: &str,
