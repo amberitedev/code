@@ -1281,7 +1281,7 @@ pub async fn launch_minecraft(
 				"instance is not ready to launch; finish or recover its installation first".to_string(),
 			));
         }
-        let _store_lock = state.content_store.files_lock.lock().await;
+        state.content_store.with_files(async {
         let _store_lease = state.content_store.lease().await;
         state
             .content_store
@@ -1414,6 +1414,8 @@ pub async fn launch_minecraft(
                 },
             )
             .await
+})
+.await
     })
     .await
 }

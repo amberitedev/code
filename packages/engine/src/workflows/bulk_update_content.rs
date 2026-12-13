@@ -117,9 +117,13 @@ async fn take_backup(
     owner: &str,
     metadata: &InstanceMetadata,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.semaphore.acquire().await?;
-    lock_instance(&metadata.instance.id, engine).await?;
-    backup::take(engine, owner, metadata, content_folders()).await
+    engine
+        .installs
+        .run(async {
+            lock_instance(&metadata.instance.id, engine).await?;
+            backup::take(engine, owner, metadata, content_folders()).await
+        })
+        .await
 }
 
 async fn update(
@@ -130,20 +134,24 @@ async fn update(
     plan: BulkUpdatePlan,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.semaphore.acquire().await?;
-    let id = &metadata.instance.id;
-    backup::start_change(engine, owner, metadata).await?;
-    #[cfg(test)]
-    if let Some(step) = super::stub::next(id) {
-        return step.run().await;
-    }
-    let reporter = InstallProgressReporter::run(progress);
-    apply_bulk_update(id, plan, reporter, engine).await?;
-    let paths = payload
-        .updates
-        .iter()
-        .map(|update| update.project_path.as_str())
-        .collect::<Vec<_>>();
-    engine.hooks().content_changed(engine, id, &paths).await;
-    Ok(())
+    engine
+        .installs
+        .run(async {
+            let id = &metadata.instance.id;
+            backup::start_change(engine, owner, metadata).await?;
+            #[cfg(test)]
+            if let Some(step) = super::stub::next(id) {
+                return step.run().await;
+            }
+            let reporter = InstallProgressReporter::run(progress);
+            apply_bulk_update(id, plan, reporter, engine).await?;
+            let paths = payload
+                .updates
+                .iter()
+                .map(|update| update.project_path.as_str())
+                .collect::<Vec<_>>();
+            engine.hooks().content_changed(engine, id, &paths).await;
+            Ok(())
+        })
+        .await
 }

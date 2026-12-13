@@ -308,8 +308,7 @@ impl Sync {
             }
             Ok(())
         };
-        rsfx::clock::sleep(CHECK_EVERY).await;
-        let _ = rsfx::repeat(check, Schedule::spaced(CHECK_EVERY)).await;
+        let _ = rsfx::schedule(check, Schedule::spaced(CHECK_EVERY)).await;
     }
 
     /// Report this Core's state, as on every start and reconnect.

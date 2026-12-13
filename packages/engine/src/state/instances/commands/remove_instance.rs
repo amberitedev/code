@@ -16,33 +16,44 @@ pub(crate) async fn remove_instance(
     state
         .instance_locks
         .content(instance_id, async {
-            let _store_lock = state.content_store.files_lock.lock().await;
-            let _store_lease = state.content_store.lease().await;
-            if crate::state::instance_has_running_process(instance_id, state)
-                .await?
-            {
-                bail!(ErrorKind::InputError(
-                    "stop this instance before removing it".to_string(),
-                ));
-            }
-            state.content_store.recover(Some(instance_id)).await?;
+            state
+                .content_store
+                .with_files(async {
+                    let _store_lease = state.content_store.lease().await;
+                    if crate::state::instance_has_running_process(
+                        instance_id,
+                        state,
+                    )
+                    .await?
+                    {
+                        bail!(ErrorKind::InputError(
+                            "stop this instance before removing it".to_string(),
+                        ));
+                    }
+                    state.content_store.recover(Some(instance_id)).await?;
 
-            instance_rows::delete_instance_by_id(&instance.id, &state.pool)
-                .await?;
-            super::super::watcher::unwatch_instance_folder(
-                &instance.id,
-                &instance.path,
-                &state.file_watcher,
-                &state.directories,
-            )
-            .await;
+                    instance_rows::delete_instance_by_id(
+                        &instance.id,
+                        &state.pool,
+                    )
+                    .await?;
+                    super::super::watcher::unwatch_instance_folder(
+                        &instance.id,
+                        &instance.path,
+                        &state.file_watcher,
+                        &state.directories,
+                    )
+                    .await;
 
-            let path = state.directories.instances_dir().join(&instance.path);
-            if path.exists() {
-                io::remove_dir_all(&path).await?;
-            }
+                    let path =
+                        state.directories.instances_dir().join(&instance.path);
+                    if path.exists() {
+                        io::remove_dir_all(&path).await?;
+                    }
 
-            Ok(())
+                    Ok(())
+                })
+                .await
         })
         .await
 }

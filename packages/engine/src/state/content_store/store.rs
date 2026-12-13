@@ -6,6 +6,7 @@ use crate::ErrorKind;
 use crate::state::DirectoryInfo;
 use anyhow::bail;
 use fs4::tokio::AsyncFileExt;
+use rsfx::Semaphore;
 use rsfx::sql_sqlite::SqliteClient;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -25,12 +26,21 @@ pub struct ContentStore {
         dashmap::DashMap<u32, Arc<Mutex<Option<PathBuf>>>>,
     pub(super) download_locks: [Mutex<()>; 64],
     pub(super) publish_locks: [Mutex<()>; 64],
-    pub(crate) files_lock: Mutex<()>,
+    /// Held by content changes and launches, one at a time.
+    pub(crate) files_lock: Semaphore,
     pub(super) verified_files: VerifiedFiles,
     _process_lock: File,
 }
 
 impl ContentStore {
+    /// Runs `work` holding the store's files. Boxed: it is often a whole change.
+    pub(crate) fn with_files<F: Future>(
+        &self,
+        work: F,
+    ) -> impl Future<Output = F::Output> {
+        self.files_lock.with_permit(Box::pin(work))
+    }
+
     pub(crate) async fn lock_process(
         settings_dir: &Path,
     ) -> crate::Result<File> {
@@ -71,7 +81,7 @@ impl ContentStore {
             java_installs: dashmap::DashMap::default(),
             download_locks: std::array::from_fn(|_| Mutex::new(())),
             publish_locks: std::array::from_fn(|_| Mutex::new(())),
-            files_lock: Mutex::new(()),
+            files_lock: Semaphore::new(1),
             verified_files: VerifiedFiles::default(),
             _process_lock: process_lock,
         })

@@ -122,13 +122,23 @@ async fn install(
     data: &SharedInstanceInstallData,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.semaphore.acquire().await?;
-    #[cfg(test)]
-    if let Some(step) = super::stub::next(instance_id) {
-        return step.run().await;
-    }
-    apply_shared_instance_content(&progress, engine, instance_id, data).await?;
-    finalize_shared_instance_attachment(instance_id, data, engine).await?;
-    emit_instance(&engine.events, instance_id, InstancePayloadType::Edited)
+    engine
+        .installs
+        .run(async {
+            #[cfg(test)]
+            if let Some(step) = super::stub::next(instance_id) {
+                return step.run().await;
+            }
+            apply_shared_instance_content(&progress, engine, instance_id, data)
+                .await?;
+            finalize_shared_instance_attachment(instance_id, data, engine)
+                .await?;
+            emit_instance(
+                &engine.events,
+                instance_id,
+                InstancePayloadType::Edited,
+            )
+            .await
+        })
         .await
 }

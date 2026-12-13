@@ -1,7 +1,6 @@
 //! A player's instance, in the App.
 
 use futures::future::BoxFuture;
-use tokio::sync::MutexGuard;
 
 use super::{BadPath, FileGuard, Kind, Refusal};
 use crate::{
@@ -39,14 +38,9 @@ impl Kind for Client {
         })
     }
 
-    /// The content store's, which launches and content changes hold.
-    fn file_lock<'a>(
-        &'a self,
-        engine: &'a Engine,
-    ) -> BoxFuture<'a, Option<MutexGuard<'a, ()>>> {
-        Box::pin(
-            async move { Some(engine.content_store.files_lock.lock().await) },
-        )
+    /// Launches and content changes hold them too.
+    fn holds_store_files(&self) -> bool {
+        true
     }
 }
 

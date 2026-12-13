@@ -100,40 +100,44 @@ async fn copy(
     payload: &CopyInstance,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.semaphore.acquire().await?;
-    let id = &payload.instance_id;
-    #[cfg(test)]
-    if let Some(step) = super::stub::next(id) {
-        return step.run().await;
-    }
-    progress.update(Phase::PreparingInstance, None, Details::Empty);
-    let from = crate::api::instance::get_full_path(
-        engine,
-        &payload.source_instance_id,
-    )
-    .await?;
-    crate::api::pack::import::copy_dotminecraft_with_reporter(
-        engine,
-        id,
-        from,
-        &engine.io_semaphore,
-        InstallProgressReporter::run(progress.clone()),
-        Details::Empty,
-    )
-    .await?;
-    let context =
-        crate::state::instances::commands::get_instance_launch_context(
-            id,
-            &engine.pool,
-        )
-        .await?
-        .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    crate::launcher::install_minecraft_with_reporter(
-        &context,
-        false,
-        Some(InstallProgressReporter::run(progress)),
-        engine,
-    )
-    .await?;
-    emit_instance(&engine.events, id, InstancePayloadType::Edited).await
+    engine
+        .installs
+        .run(async {
+            let id = &payload.instance_id;
+            #[cfg(test)]
+            if let Some(step) = super::stub::next(id) {
+                return step.run().await;
+            }
+            progress.update(Phase::PreparingInstance, None, Details::Empty);
+            let from = crate::api::instance::get_full_path(
+                engine,
+                &payload.source_instance_id,
+            )
+            .await?;
+            crate::api::pack::import::copy_dotminecraft_with_reporter(
+                engine,
+                id,
+                from,
+                &engine.io_semaphore,
+                InstallProgressReporter::run(progress.clone()),
+                Details::Empty,
+            )
+            .await?;
+            let context =
+                crate::state::instances::commands::get_instance_launch_context(
+                    id,
+                    &engine.pool,
+                )
+                .await?
+                .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+            crate::launcher::install_minecraft_with_reporter(
+                &context,
+                false,
+                Some(InstallProgressReporter::run(progress)),
+                engine,
+            )
+            .await?;
+            emit_instance(&engine.events, id, InstancePayloadType::Edited).await
+        })
+        .await
 }

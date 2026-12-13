@@ -7,7 +7,6 @@ mod client;
 mod server;
 
 use futures::future::BoxFuture;
-use tokio::sync::MutexGuard;
 
 use crate::{Engine, sandbox::Folder};
 
@@ -31,11 +30,9 @@ pub(crate) trait Kind: Send + Sync {
         folder: &'a Folder,
     ) -> BoxFuture<'a, crate::Result<Box<dyn FileGuard>>>;
 
-    /// A lock a change to the instance's files holds besides the instance's own.
-    fn file_lock<'a>(
-        &'a self,
-        engine: &'a Engine,
-    ) -> BoxFuture<'a, Option<MutexGuard<'a, ()>>>;
+    /// Whether a change to the instance's files holds the content store's files besides the
+    /// instance's own lock.
+    fn holds_store_files(&self) -> bool;
 }
 
 /// The path is not one inside the instance's folder.

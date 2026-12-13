@@ -1114,42 +1114,52 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
             crate::state::file_modified_at_ns(&io::metadata(&path).await?)?;
 
         {
-            let _permit = state.installs.db_semaphore.acquire().await?;
-            crate::state::cache_file_hash_metadata(
-                &instance_path,
-                relative_override_file_path.as_str(),
-                size,
-                modified_at_ns,
-                hash.clone(),
-                ProjectType::get_from_parent_folder(
-                    relative_override_file_path.as_str(),
-                ),
-                None,
-                &state.pool,
-            )
-            .await?;
+            state
+                .installs
+                .write_db(async {
+                    crate::state::cache_file_hash_metadata(
+                        &instance_path,
+                        relative_override_file_path.as_str(),
+                        size,
+                        modified_at_ns,
+                        hash.clone(),
+                        ProjectType::get_from_parent_folder(
+                            relative_override_file_path.as_str(),
+                        ),
+                        None,
+                        &state.pool,
+                    )
+                    .await?;
 
-            if managed
-                && let Some(project_type) = ProjectType::get_from_parent_folder(
-                    relative_override_file_path.as_str(),
-                )
-            {
-                let stored_file = state.content_store.store_file(&path).await?;
-                install_stored_file(
-                    &instance_id,
-                    InstallContent {
-                        requested_path: relative_override_file_path.as_str(),
-                        stored_file: &stored_file,
-                        project_type,
-                        source_kind: modpack_source_kind(version_id.as_deref()),
-                        origin: None,
-                        enabled_override: None,
-                        previous_path: None,
-                    },
-                    state,
-                )
+                    if managed
+                        && let Some(project_type) =
+                            ProjectType::get_from_parent_folder(
+                                relative_override_file_path.as_str(),
+                            )
+                    {
+                        let stored_file =
+                            state.content_store.store_file(&path).await?;
+                        install_stored_file(
+                            &instance_id,
+                            InstallContent {
+                                requested_path: relative_override_file_path
+                                    .as_str(),
+                                stored_file: &stored_file,
+                                project_type,
+                                source_kind: modpack_source_kind(
+                                    version_id.as_deref(),
+                                ),
+                                origin: None,
+                                enabled_override: None,
+                                previous_path: None,
+                            },
+                            state,
+                        )
+                        .await?;
+                    }
+                    Ok::<_, crate::Error>(())
+                })
                 .await?;
-            }
         }
     }
 
