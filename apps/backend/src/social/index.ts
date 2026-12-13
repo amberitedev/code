@@ -332,7 +332,7 @@ export const socialHandlers = {
 		if (!type) return yield* invalid('Unsupported image format')
 		if (imageType(image) !== type) return yield* invalid('Invalid image')
 		const env = yield* Bindings
-		const revision = randomId()
+		const revision = yield* randomId()
 		yield* Effect.promise(() =>
 			env.FILES.put(avatarKey(target.id, revision), image, {
 				httpMetadata: { contentType: type },

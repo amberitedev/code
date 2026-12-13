@@ -78,7 +78,7 @@ const createFlow = Effect.fn('accounts.createFlow')(function* (
 	payload: string | null = null,
 	minutes = 30,
 ) {
-	const id = randomId(48)
+	const id = yield* randomId(48)
 	yield* run`INSERT INTO auth_flows (id,kind,user_id,payload,expires) VALUES (${id},${kind},${userId},${payload},${yield* inIso(minutes * 60000)})`
 	return id
 })
@@ -105,7 +105,7 @@ const queueEmail = Effect.fn('accounts.queueEmail')(function* (
 ) {
 	yield* requireMail
 	const flow = yield* createFlow(kind, user.id, user.email, 1440)
-	yield* run`INSERT INTO email_outbox (id,recipient,kind,flow,created) VALUES (${randomId()},${user.email},${kind},${flow},${yield* nowIso})`
+	yield* run`INSERT INTO email_outbox (id,recipient,kind,flow,created) VALUES (${yield* randomId()},${user.email},${kind},${flow},${yield* nowIso})`
 })
 
 const throttle = Effect.gen(function* () {
@@ -145,7 +145,7 @@ const validateCode = Effect.fn('accounts.validateCode')(function* (
 	backups = true,
 ) {
 	if (!secret) return yield* invalidCredentials()
-	const counter = yield* Effect.promise(() => totpCounter(secret, code))
+	const counter = yield* totpCounter(secret, code)
 	if (counter !== null) {
 		const inserted =
 			yield* first`INSERT OR IGNORE INTO used_totp (user_id,counter) VALUES (${user.id},${counter}) RETURNING 1`
@@ -155,7 +155,7 @@ const validateCode = Effect.fn('accounts.validateCode')(function* (
 	}
 	if (
 		backups &&
-		(yield* first`DELETE FROM backup_codes WHERE user_id = ${user.id} AND code_hash = ${yield* Effect.promise(() => digest(code))} RETURNING code_hash`)
+		(yield* first`DELETE FROM backup_codes WHERE user_id = ${user.id} AND code_hash = ${yield* digest(code)} RETURNING code_hash`)
 	)
 		return
 	return yield* invalidCredentials()
@@ -185,9 +185,9 @@ export const accountHandlers = {
 		if (!account.accountConsent)
 			return yield* invalid('You must accept the terms and privacy policy to create an account')
 		yield* requireMail
-		const id = randomId()
+		const id = yield* randomId()
 		const sql = yield* D1Client
-		const passwordHash = yield* Effect.promise(() => hashPassword(account.password))
+		const passwordHash = yield* hashPassword(account.password)
 		// A unique column refused it: someone took the name or email since the check above.
 		yield* sql`INSERT INTO users (id,username,email,password_hash,created) VALUES (${id},${account.username},${account.email},${passwordHash},${yield* nowIso})`.pipe(
 			Effect.catchTags({
@@ -208,10 +208,7 @@ export const accountHandlers = {
 		yield* challenge
 		const user =
 			yield* first<UserRow>`SELECT * FROM users WHERE username = ${username} COLLATE NOCASE OR email = ${username} COLLATE NOCASE`
-		if (
-			!(yield* Effect.promise(() => checkPassword(password, user?.password_hash ?? null))) ||
-			!user
-		)
+		if (!(yield* checkPassword(password, user?.password_hash ?? null)) || !user)
 			return yield* invalidCredentials()
 		yield* requireUnlocked(user.id)
 		if (user.totp_secret)
@@ -246,7 +243,7 @@ export const accountHandlers = {
 	DeleteSession: Effect.fn('accounts.DeleteSession')(function* ({ id }) {
 		const user = yield* CurrentAccount
 		const deleted =
-			yield* all`DELETE FROM sessions WHERE user_id = ${user.id} AND (id = ${id} OR token_hash = ${yield* Effect.promise(() => digest(id))}) RETURNING 1`
+			yield* all`DELETE FROM sessions WHERE user_id = ${user.id} AND (id = ${id} OR token_hash = ${yield* digest(id)}) RETURNING 1`
 		if (deleted.length) yield* revalidateSessions(user.id)
 	}),
 	RequestPasswordReset: Effect.fn('accounts.RequestPasswordReset')(function* ({ username }) {
@@ -270,7 +267,7 @@ export const accountHandlers = {
 		if (!flow) {
 			if (update.oldPassword === undefined) return yield* invalid('Invalid oldPassword')
 			const oldPassword = update.oldPassword
-			if (!(yield* Effect.promise(() => checkPassword(oldPassword, user.password_hash))))
+			if (!(yield* checkPassword(oldPassword, user.password_hash)))
 				return yield* invalidCredentials()
 		}
 		const newPassword = update.newPassword
@@ -280,13 +277,13 @@ export const accountHandlers = {
 			)
 		yield* requireStrongPassword(newPassword, user.username, user.email)
 		if (flow) yield* consumeFlow(flow)
-		yield* run`UPDATE users SET password_hash = ${yield* Effect.promise(() => hashPassword(newPassword))} WHERE id = ${user.id}`
+		yield* run`UPDATE users SET password_hash = ${yield* hashPassword(newPassword)} WHERE id = ${user.id}`
 		yield* addNotification(user.id, { type: 'password_changed' })
 	}),
 	StartTwoFactorSetup: Effect.fn('accounts.StartTwoFactorSetup')(function* () {
 		const user = yield* CurrentAccount
 		if (user.totp_secret) return yield* Conflict.of('twoFactorOn')
-		const secret = totpSecret()
+		const secret = yield* totpSecret
 		return { secret, flow: yield* createFlow('initialize_2fa', user.id, secret) }
 	}),
 	EnableTwoFactor: Effect.fn('accounts.EnableTwoFactor')(function* (setup) {
@@ -298,8 +295,8 @@ export const accountHandlers = {
 		yield* validateCode(user, setup.code, flow.payload, false)
 		yield* consumeFlow(flow)
 		const sql = yield* D1Client
-		const codes = Array.from({ length: 6 }, () => randomId(11))
-		const hashes = yield* Effect.forEach(codes, (code) => Effect.promise(() => digest(code)))
+		const codes = yield* Effect.replicateEffect(randomId(11), 6)
+		const hashes = yield* Effect.forEach(codes, (code) => digest(code))
 		yield* Effect.orDie(
 			sql.batch([
 				sql`UPDATE users SET totp_secret = ${flow.payload} WHERE id = ${user.id}`,
@@ -387,14 +384,14 @@ export const accountHandlers = {
 		)
 			return yield* invalid('Email address is already registered to another account')
 		yield* requireMail
-		const flow = randomId(48)
+		const flow = yield* randomId(48)
 		// Commit the credential reset and recovery email together so delivery failures cannot strand an account.
 		yield* Effect.orDie(
 			sql.batch([
 				sql`UPDATE users SET password_hash = NULL, email_verified = email_verified AND LOWER(email) = LOWER(${email}), email = ${email} WHERE id = ${target.id}`,
 				sql`DELETE FROM sessions WHERE user_id = ${target.id}`,
 				sql`INSERT INTO auth_flows (id,kind,user_id,payload,expires) VALUES (${flow},${'forced_password_reset'},${target.id},${email},${yield* inIso(86400000)})`,
-				sql`INSERT INTO email_outbox (id,recipient,kind,flow,created) VALUES (${randomId()},${email},${'reset_password'},${flow},${yield* nowIso})`,
+				sql`INSERT INTO email_outbox (id,recipient,kind,flow,created) VALUES (${yield* randomId()},${email},${'reset_password'},${flow},${yield* nowIso})`,
 			]),
 		)
 		yield* revalidateSessions(target.id)
@@ -408,7 +405,7 @@ export const accountHandlers = {
 				sql`UPDATE users SET totp_secret = NULL WHERE id = ${target.id}`,
 				sql`DELETE FROM backup_codes WHERE user_id = ${target.id}`,
 				sql`DELETE FROM used_totp WHERE user_id = ${target.id}`,
-				sql`INSERT INTO notifications (id,user_id,body,created) VALUES (${randomId()},${target.id},${notificationBodyJson({ type: 'two_factor_removed' })},${yield* nowIso})`,
+				sql`INSERT INTO notifications (id,user_id,body,created) VALUES (${yield* randomId()},${target.id},${notificationBodyJson({ type: 'two_factor_removed' })},${yield* nowIso})`,
 			]),
 		)
 	}),

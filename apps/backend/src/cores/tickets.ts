@@ -1,14 +1,20 @@
 import { type StoreHost, Unavailable } from '@amberite/contracts/backend'
 import { iso } from '../common/time'
 import {
-	type FetchTicket,
-	type PullTicket,
-	type SessionTicket,
-	type StoreTicket,
+	FetchTicket,
+	PullTicket,
+	SessionTicket,
+	StoreTicket,
 	TICKET_ISSUER,
 } from '@amberite/contracts/schema/protocol'
 import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
+import * as Jwk from 'effect/jose/Jwk'
+import * as Jwt from 'effect/jose/Jwt'
+import * as Layer from 'effect/Layer'
+import * as Redacted from 'effect/Redacted'
+import * as Schema from 'effect/Schema'
 
 import { randomId } from '../common/crypto'
 import { Bindings } from '../common/services'
@@ -22,73 +28,58 @@ const STORE_TTL_S = 60 * 60
 const FETCH_TTL_S = 6 * 60 * 60
 const PULL_TTL_S = 24 * 60 * 60
 
-interface SigningKey {
-	kid: string
-	key: CryptoKey
-}
-
-// Imported once per isolate. Keyed by the secret so a rotated secret is picked up.
-let cached: { secret: string; key: Promise<SigningKey> } | undefined
-
-const signingKey = Effect.gen(function* () {
-	const secret = (yield* Bindings).TICKET_KEY
-	if (!secret) return yield* Unavailable.of('noTicketKey')
-	if (cached?.secret !== secret) cached = { secret, key: importKey(secret) }
-	const { key } = cached
-	return yield* Effect.promise(() => key)
-})
-
-async function importKey(secret: string): Promise<SigningKey> {
-	const { kid, kty, crv, x, d }: Record<string, unknown> = JSON.parse(secret)
-	if (
-		typeof kid !== 'string' ||
-		typeof x !== 'string' ||
-		typeof d !== 'string' ||
-		kty !== 'OKP' ||
-		crv !== 'Ed25519'
+/** The `TICKET_KEY` secret, imported the first time an isolate signs. */
+export class TicketKey extends Context.Service<
+	TicketKey,
+	Effect.Effect<Jwk.PrivateKey, Unavailable>
+>()('@amberite/backend/cores/tickets/TicketKey') {
+	static readonly layer = Layer.effect(
+		TicketKey,
+		Effect.gen(function* () {
+			const secret = (yield* Bindings).TICKET_KEY
+			return yield* Effect.cached(secret ? importKey(secret) : Unavailable.of('noTicketKey'))
+		}),
 	)
-		throw new Error('TICKET_KEY must be an Ed25519 JWK with a kid')
-	const key = await crypto.subtle.importKey('jwk', { kty, crv, x, d }, 'Ed25519', false, ['sign'])
-	return { kid, key }
 }
 
-const base64url = (bytes: Uint8Array) =>
-	btoa(String.fromCharCode(...bytes))
-		.replace(/\+/g, '-')
-		.replace(/\//g, '_')
-		.replace(/=+$/, '')
-const encodeJson = (value: unknown) => base64url(new TextEncoder().encode(JSON.stringify(value)))
+const decodeJwk = Schema.decodeUnknownEffect(Schema.fromJsonString(Jwk.PrivateJwk))
+
+// The secret must never reach an error, so a malformed one dies with this text alone.
+const importKey = (secret: string) =>
+	decodeJwk(secret).pipe(
+		Effect.filterOrFail((jwk) => jwk.kid !== undefined),
+		Effect.flatMap((jwk) => Jwk.importPrivate(Redacted.make(jwk), 'EdDSA')),
+		Effect.catch(() => Effect.die('TICKET_KEY must be an Ed25519 JWK with a kid')),
+	)
 
 type Ticket = SessionTicket | StoreTicket | FetchTicket | PullTicket
 
 /** `claims` signed, good for `ttl` seconds from now. */
 const sign = Effect.fn('cores.tickets.sign')(function* <T extends Ticket>(
+	schema: Schema.Codec<T>,
 	claims: Omit<T, 'iss' | 'iat' | 'exp' | 'jti'>,
 	ttl: number,
 ) {
-	const { kid, key } = yield* signingKey
+	const key = yield* yield* TicketKey
 	const iat = Math.floor((yield* Clock.currentTimeMillis) / 1000)
-	const body = { iss: TICKET_ISSUER, ...claims, iat, exp: iat + ttl, jti: randomId(32) }
-	const signed = `${encodeJson({ alg: 'EdDSA', typ: 'JWT', kid })}.${encodeJson(body)}`
-	const signature = yield* Effect.promise(() =>
-		crypto.subtle.sign('Ed25519', key, new TextEncoder().encode(signed)),
+	const exp = iat + ttl
+	const jti = yield* randomId(32)
+	const ticket = yield* Effect.orDie(
+		Jwt.sign(schema, { iss: TICKET_ISSUER, ...claims, iat, exp, jti } as T, key, { typ: 'JWT' }),
 	)
-	return {
-		ticket: `${signed}.${base64url(new Uint8Array(signature))}`,
-		expires: iso(body.exp * 1000),
-	}
+	return { ticket: Redacted.value(ticket), expires: iso(exp * 1000) }
 })
 
 // A backend without a ticket key serves no share at all, so outside `IssueTicket` a missing key
 // is a defect, not the caller's error.
 
 export const storeTicket = (coreId: string, root: string, bytes: number) =>
-	Effect.orDie(sign<StoreTicket>({ kind: 'store', aud: coreId, root, bytes }, STORE_TTL_S))
+	Effect.orDie(sign(StoreTicket, { kind: 'store', aud: coreId, root, bytes }, STORE_TTL_S))
 
 export const fetchTicket = (coreIds: readonly string[], root: string) =>
 	Effect.orDie(
 		Effect.map(
-			sign<FetchTicket>({ kind: 'fetch', aud: coreIds, root }, FETCH_TTL_S),
+			sign(FetchTicket, { kind: 'fetch', aud: coreIds, root }, FETCH_TTL_S),
 			(signed) => signed.ticket,
 		),
 	)
@@ -101,7 +92,8 @@ export const pullTicket = Effect.fn('cores.tickets.pullTicket')(function* (
 ) {
 	const ticket = yield* fetchTicket([source.id], root)
 	const pull = yield* Effect.orDie(
-		sign<PullTicket>(
+		sign(
+			PullTicket,
 			{
 				kind: 'pull',
 				aud: coreId,
@@ -128,7 +120,8 @@ export const sessionTicket = (
 	coreId: string,
 ) =>
 	Effect.map(
-		sign<SessionTicket>(
+		sign(
+			SessionTicket,
 			{
 				kind: 'session',
 				sub: user.id,

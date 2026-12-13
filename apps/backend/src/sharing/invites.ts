@@ -14,6 +14,7 @@ import {
 } from '@amberite/contracts/backend'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
+import { randomChars } from '../common/crypto'
 import { inIso } from '../common/time'
 
 import {
@@ -119,12 +120,7 @@ const readInvites = (id: string, user: string) =>
 // The look-alike characters i, l, o and 0 are left out so a code can be read aloud or typed.
 const INVITE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz123456789'
 
-function inviteCode(): string {
-	return Array.from(
-		crypto.getRandomValues(new Uint8Array(12)),
-		(byte) => INVITE_ALPHABET[byte & 31],
-	).join('')
-}
+const inviteCode = randomChars(INVITE_ALPHABET, 12)
 
 /** A share's own links that still work, soonest to expire first. */
 const shareLinks = SqlSchema.findAll({
@@ -232,7 +228,7 @@ export const createLink = Effect.fn('sharing.invites.createLink')(function* (
 	server?: HostedServerRow,
 ) {
 	const sql = yield* D1Client
-	const id = inviteCode()
+	const id = yield* inviteCode
 	const maxAge = link.maxAge ?? 604800
 	const expiration = yield* inIso((maxAge === 0 ? 31536000 : maxAge) * 1000)
 	yield* Effect.orDie(

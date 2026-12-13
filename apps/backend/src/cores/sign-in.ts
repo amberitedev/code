@@ -50,7 +50,7 @@ export const waitForSignIn = Effect.fn('cores.sign-in.waitForSignIn')(function* 
 	if (!key.startsWith('amc_')) return yield* invalidCredentials()
 	const pending = yield* first<{
 		core_id: string
-	}>`SELECT core_id FROM core_auth_codes WHERE key_hash = ${yield* Effect.promise(() => digest(key))} AND expires > ${yield* nowIso}`
+	}>`SELECT core_id FROM core_auth_codes WHERE key_hash = ${yield* digest(key)} AND expires > ${yield* nowIso}`
 	if (!pending) return yield* new CodeExpired({ message: 'That code has expired' })
 	const env = yield* Bindings
 	return yield* Effect.promise(() => env.CORE_SIGN_IN.getByName(pending.core_id).fetch(request))

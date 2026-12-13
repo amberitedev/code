@@ -18,7 +18,7 @@ import * as Effect from 'effect/Effect'
 
 import { isPrivateHost } from '../common/address'
 import { invalidCredentials, tokenOf } from '../common/auth'
-import { digest, randomId } from '../common/crypto'
+import { digest, randomChars, randomId } from '../common/crypto'
 import { all, Bindings, CallerIp, first, run } from '../common/services'
 import type { Handlers } from '../served'
 import { forgetServer, sweepFiles } from '../sharing'
@@ -114,8 +114,7 @@ const publicCore = (row: ListedRow): ListedCore => ({
 /** The code as the user typed it: the dash and case do not matter. */
 const authCode = ({ code }: { code: string }) => code.replace(/[^a-z0-9]/gi, '').toLowerCase()
 
-const generateCode = () =>
-	Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => CODE_ALPHABET[byte & 31]).join('')
+const generateCode = randomChars(CODE_ALPHABET, 8)
 
 /**
  * Count one event under `scope` and return the count in the current window, in one statement so
@@ -232,20 +231,20 @@ export const coreHandlers = {
 			]),
 		)
 
-		const key = `amc_${randomId(48)}`
-		const keyHash = yield* Effect.promise(() => digest(key))
+		const key = `amc_${yield* randomId(48)}`
+		const keyHash = yield* digest(key)
 		const expires = iso(now + CODE_TTL_MS)
 		// A code still held by another Core is not reused; a new one is drawn instead.
-		const code = yield* Effect.suspend(() => {
-			const code = generateCode()
-			return Effect.as(
+		const code = yield* generateCode.pipe(
+			Effect.tap((code) =>
 				sql.batch([
 					sql`DELETE FROM core_auth_codes WHERE core_id = ${coreId}`,
 					sql`INSERT INTO core_auth_codes (code,core_id,name,address,cert_fingerprint,key_hash,expires) VALUES (${code},${coreId},${name},${address},${fingerprint},${keyHash},${expires})`,
 				]),
-				code,
-			)
-		}).pipe(Effect.retry({ times: 3 }), Effect.orDie)
+			),
+			Effect.retry({ times: 3 }),
+			Effect.orDie,
+		)
 		return { code, key, expiresIn: CODE_TTL_MS / 1000, pollInterval: POLL_INTERVAL_S }
 	}),
 
@@ -257,7 +256,7 @@ export const coreHandlers = {
 	PollSignIn: Effect.fn('cores.PollSignIn')(function* (_, { headers }) {
 		const key = tokenOf(headers)
 		if (!key.startsWith('amc_')) return yield* invalidCredentials()
-		const keyHash = yield* Effect.promise(() => digest(key))
+		const keyHash = yield* digest(key)
 		const account = yield* first<{
 			id: string
 			username: string

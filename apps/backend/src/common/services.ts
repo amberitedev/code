@@ -6,6 +6,7 @@ import * as Layer from 'effect/Layer'
 import type { Statement } from 'effect/sql'
 import type { Row } from 'effect/sql/SqlConnection'
 
+import { cryptoServices } from './crypto'
 import type { Env } from './types'
 
 /** The Worker's bindings and variables. */
@@ -52,9 +53,9 @@ export const first = <A extends object = Row>(strings: TemplateStringsArray, ...
 export const run = (strings: TemplateStringsArray, ...args: Argument[]) =>
 	Effect.asVoid(all(strings, ...args))
 
-/** The services that outlive a request: the bindings, and D1 through them. */
+/** The services that outlive a request: the bindings, D1 through them, and crypto. */
 export const isolateServices = (env: Env) =>
-	Layer.mergeAll(Layer.succeed(Bindings)(env), Layer.orDie(d1Layer({ db: env.DB })))
+	Layer.mergeAll(Layer.succeed(Bindings)(env), Layer.orDie(d1Layer({ db: env.DB })), cryptoServices)
 
 /** The services every handler may use, for one request. */
 export const requestServices = (env: Env, waitUntil: (promise: Promise<unknown>) => void) =>
