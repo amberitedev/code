@@ -1,5 +1,5 @@
 /** The desktop host's own RPCs, beside the engine's: what only the App's Rust answers. */
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 /** Why the engine could not start. The UI words each one; only an unknown cause carries a message. */

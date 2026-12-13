@@ -4,7 +4,10 @@
  * copies runtime-dom's `Transition.ts` and `TransitionGroup.ts` and runtime-core's
  * `BaseTransition.ts`; read them for the sequence.
  */
-import { Effect, Queue, Schema, Stream } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Queue from 'effect/Queue'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Command, Component, Mount, UiSchema, View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 

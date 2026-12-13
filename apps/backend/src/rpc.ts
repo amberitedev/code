@@ -1,5 +1,9 @@
 import { Paths } from '@amberite/contracts/backend'
-import { Cause, Effect, Exit, Layer, Schema } from 'effect'
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Layer from 'effect/Layer'
+import * as Schema from 'effect/Schema'
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { Rpc, RpcSerialization, RpcServer } from 'effect/rpc'
 

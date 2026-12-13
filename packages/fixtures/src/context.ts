@@ -1,5 +1,5 @@
 // What a fixture's helpers share while it runs: the dev runner it talks to, and what `stack` made.
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 
 /** The part of the dev runner's status a fixture reads. */
 export interface Runtime {

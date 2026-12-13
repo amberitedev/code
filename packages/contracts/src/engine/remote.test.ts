@@ -1,4 +1,5 @@
-import { Context, SchemaAST } from 'effect'
+import * as Context from 'effect/Context'
+import * as SchemaAST from 'effect/SchemaAST'
 import { RpcSchema } from 'effect/rpc'
 import { describe, expect, it } from 'vite-plus/test'
 

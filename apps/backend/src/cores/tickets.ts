@@ -7,7 +7,8 @@ import {
 	type StoreTicket,
 	TICKET_ISSUER,
 } from '@amberite/contracts/schema/protocol'
-import { Clock, Effect } from 'effect'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 
 import { randomId } from '../common/crypto'
 import { Bindings } from '../common/services'

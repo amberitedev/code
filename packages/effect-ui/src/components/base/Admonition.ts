@@ -2,7 +2,8 @@ import './Admonition.css'
 
 import ClockIcon from '@modrinth/assets/icons/clock.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
-import { Schema, Stream } from 'effect'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Subscription, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -109,10 +110,7 @@ const AdmonitionTimestamp = Html.component({
 		return h.span
 			.class('flex items-center gap-1.5 text-base font-medium leading-normal text-secondary')
 			.onMount(TooltipMount({ text: tooltip }))
-			.children(
-				ClockIcon(h).class('size-4'),
-				` ${useRelativeTime(h.reads.intl)(timestamp)}`,
-			)
+			.children(ClockIcon(h).class('size-4'), ` ${useRelativeTime(h.reads.intl)(timestamp)}`)
 	},
 })
 

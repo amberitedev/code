@@ -1,6 +1,6 @@
 import type { FriendsServerMessage, Notification } from '@amberite/contracts/backend'
 import { notificationBodyJson } from './json'
-import { Effect } from 'effect'
+import * as Effect from 'effect/Effect'
 import { nowIso } from '../common/time'
 
 import { notifyUser } from '../social/socket'
@@ -44,7 +44,13 @@ export const addNotification = Effect.fn('common.notifications.addNotification')
 	const id = randomId()
 	const created = yield* nowIso
 	yield* run`INSERT INTO notifications (id,user_id,body,created) VALUES (${id},${userId},${notificationBodyJson(body)},${created})`
-	yield* pushNotification({ id, user_id: userId, body: notificationBodyJson(body), created, read: 0 })
+	yield* pushNotification({
+		id,
+		user_id: userId,
+		body: notificationBodyJson(body),
+		created,
+		read: 0,
+	})
 	return id
 })
 

@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Socket, Stream, endpoint } from './endpoint'
 import { ApiError, ReleaseChannel, StoreUsage } from './protocol'
 import { IconConfig } from '@modrinth/content-management'

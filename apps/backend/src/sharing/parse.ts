@@ -5,7 +5,7 @@ import {
 	type VersionContent,
 } from '@amberite/contracts/backend'
 import { REMOVED_FILE_FOLDERS, REMOVED_FILE_SUFFIXES } from '@amberite/contracts/schema/protocol'
-import { Effect } from 'effect'
+import * as Effect from 'effect/Effect'
 
 const invalid = (message: string) => new InvalidInput({ message })
 

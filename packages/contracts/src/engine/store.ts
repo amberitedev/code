@@ -1,5 +1,5 @@
 /** The content store: the files instances link to, kept once. */
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { EngineError, Num } from './shared'

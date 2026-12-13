@@ -1,6 +1,6 @@
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import MarkdownIt from 'markdown-it'
@@ -110,16 +110,12 @@ export const ConfirmModal = Html.component({
 							placeholder: 'Type here...',
 							wrapperClass: 'max-w-[20rem]',
 						}),
-					h.div
-						.class('flex gap-2 justify-end')
-						.children(
-							Button(h)
-								.on('click', Message.ClickedCancel())
-								.children(XIcon(h), ' Cancel '),
-							Button(h, { type: 'colored', color: danger ? 'red' : 'brand', disabled })
-								.on('click', Message.ClickedProceed())
-								.children(proceedIcon(h), ` ${proceedLabel} `),
-						),
+					h.div.class('flex gap-2 justify-end').children(
+						Button(h).on('click', Message.ClickedCancel()).children(XIcon(h), ' Cancel '),
+						Button(h, { type: 'colored', color: danger ? 'red' : 'brand', disabled })
+							.on('click', Message.ClickedProceed())
+							.children(proceedIcon(h), ` ${proceedLabel} `),
+					),
 				),
 			},
 		})

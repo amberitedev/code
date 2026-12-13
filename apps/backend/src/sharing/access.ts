@@ -7,7 +7,7 @@ import {
 	NotMember,
 	type SharedInstance,
 } from '@amberite/contracts/backend'
-import { Effect } from 'effect'
+import * as Effect from 'effect/Effect'
 
 import { first } from '../common/services'
 

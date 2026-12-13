@@ -8,6 +8,7 @@ import { svgViews } from './packages/effect-ui/src/icons/vite.ts'
 
 // T3 Code's lint rules (scripts/oxlint-plugin-t3code). The test rules check the file name themselves.
 const T3CODE_RULES = [
+	'namespace-effect-imports',
 	'namespace-node-imports',
 	'no-dom-test-environment',
 	'no-em-dash-copy',
@@ -207,7 +208,7 @@ export default defineConfig({
 				files: ['apps/app-frontend/**', 'packages/ui/**', 'packages/api-client/**'],
 				rules: Object.fromEntries(T3CODE_RULES.map((rule) => [`t3code/${rule}`, 'off'] as const)),
 			},
-		{
+			{
 				files: ['packages/fixtures/scenarios/*.e2e.ts'],
 				rules: {
 					'eslint/no-restricted-properties': [

@@ -34,8 +34,8 @@ with its interface inline, `make`, then `layer`. [`Session`](../../packages/clie
 and [`Modrinth`](../../packages/client-runtime/src/modrinth.ts) are references.
 
 - **Imports.** Import Effect modules as namespaces from their subpaths:
-  `import * as Effect from 'effect/Effect'`, not `import { Effect } from 'effect'`. Nothing enforces
-  this yet. Name platform namespaces `NodeFS`, `NodePath` and so on, which `t3code/namespace-node-imports`
+  `import * as Effect from 'effect/Effect'`, not `import { Effect } from 'effect'`;
+  `t3code/namespace-effect-imports` enforces it. Name platform namespaces `NodeFS`, `NodePath` and so on, which `t3code/namespace-node-imports`
   enforces. `namespaceImportPackages` in the config names the packages the language service
   offers namespace imports for.
 - **Interface.** The interface goes inline in `Context.Service<Foo, { ... }>()`. No standalone

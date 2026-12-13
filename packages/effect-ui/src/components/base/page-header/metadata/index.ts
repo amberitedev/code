@@ -1,6 +1,6 @@
 import './index.css'
 
-import { Effect } from 'effect'
+import * as Effect from 'effect/Effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 

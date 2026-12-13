@@ -1,5 +1,5 @@
 import { EmptyState } from '@amberite/effect-ui/components/base/EmptyState'
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Head, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 

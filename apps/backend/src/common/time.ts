@@ -1,4 +1,5 @@
-import { DateTime, Effect } from 'effect'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
 
 /** The time as the ISO string D1 stores, read from Effect's clock. */
 export const nowIso = Effect.map(DateTime.now, DateTime.formatIso)

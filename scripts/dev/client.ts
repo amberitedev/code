@@ -4,19 +4,17 @@
 import * as NodePath from 'node:path'
 
 import { NodeSocket } from '@effect/platform-node'
-import {
-	Console,
-	Context,
-	Deferred,
-	Effect,
-	Exit,
-	Layer,
-	ManagedRuntime,
-	Predicate,
-	Schema,
-	Scope,
-	Stream,
-} from 'effect'
+import * as Console from 'effect/Console'
+import * as Context from 'effect/Context'
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Layer from 'effect/Layer'
+import * as ManagedRuntime from 'effect/ManagedRuntime'
+import * as Predicate from 'effect/Predicate'
+import * as Schema from 'effect/Schema'
+import * as Scope from 'effect/Scope'
+import * as Stream from 'effect/Stream'
 import { RpcClient, type RpcClientError, RpcSerialization } from 'effect/rpc'
 
 import { DevRunnerRpcs, type ProgramState, socketPath, type Status } from './protocol.ts'

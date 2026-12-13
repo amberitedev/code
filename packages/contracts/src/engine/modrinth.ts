@@ -2,7 +2,7 @@
  * Modrinth's data, through the engine's cache, and loader versions. Shapes are Modrinth's API's
  * own, snake_case included, so they match what Modrinth's UI already reads.
  */
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { Manifest } from '@minecraft/meta-manifest'

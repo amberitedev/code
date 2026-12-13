@@ -15,7 +15,8 @@ import {
 import { emailProblem } from '@amberite/shared/email'
 import { passwordProblem } from '@amberite/shared/password'
 import { usernameProblem } from '@amberite/shared/username'
-import { Clock, Effect } from 'effect'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import zxcvbn from 'zxcvbn'
 
 import {
@@ -201,13 +202,13 @@ export const accountHandlers = {
 		const passwordHash = yield* Effect.promise(() => hashPassword(account.password))
 		// A unique column refused it: someone took the name or email since the check above.
 		yield* sql`INSERT INTO users (id,username,email,password_hash,created) VALUES (${id},${account.username},${account.email},${passwordHash},${yield* nowIso})`.pipe(
-			Effect.catchTag('SqlError', (error) =>
-				Effect.gen(function* () {
+			Effect.catchTags({
+				SqlError: Effect.fn('accounts.createAccount.taken')(function* (error) {
 					if (yield* findUser(account.username)) return yield* usernameTaken()
 					if (yield* emailOwner(account.email)) return yield* emailTaken()
 					return yield* Effect.die(error)
 				}),
-			),
+			}),
 		)
 		const user = yield* findUser(id)
 		if (!user) return yield* Effect.die(new Error('The new account is gone'))
@@ -343,9 +344,9 @@ export const accountHandlers = {
 			yield* consumeFlow(flow)
 			yield* run`UPDATE users SET email_verified = 1 WHERE id = ${flow.user_id} AND email = ${flow.payload} COLLATE NOCASE`
 		},
-		Effect.catchTag('InvalidCredentials', () =>
-			Effect.fail(invalid('This link is invalid or has expired')),
-		),
+		Effect.catchTags({
+			InvalidCredentials: () => Effect.fail(invalid('This link is invalid or has expired')),
+		}),
 	),
 	ResendVerifyEmail: Effect.fn('accounts.ResendVerifyEmail')(function* () {
 		yield* throttle

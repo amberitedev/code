@@ -1,5 +1,5 @@
 import { CurrentCore, Forbidden } from '@amberite/contracts/backend'
-import { Effect } from 'effect'
+import * as Effect from 'effect/Effect'
 import { SecureRandom } from 'effect/crypto'
 
 import type { CoreRow } from '../common/auth'

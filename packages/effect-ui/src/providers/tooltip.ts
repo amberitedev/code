@@ -1,5 +1,8 @@
 import type { Placement } from '@floating-ui/dom'
-import { Effect, Queue, Schema, Stream } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Queue from 'effect/Queue'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -66,7 +69,10 @@ const TooltipStateSchema = Schema.declare(
 const ActiveTooltipMessage = UiSchema.TaggedEnum({ Changed: { state: TooltipStateSchema } })
 
 /** The shown tooltip as a shared key: `reads: { tooltip: ActiveTooltip }`. */
-export const ActiveTooltip = Component.sharedKey({ name: 'ActiveTooltip', schema: TooltipStateSchema })
+export const ActiveTooltip = Component.sharedKey({
+	name: 'ActiveTooltip',
+	schema: TooltipStateSchema,
+})
 
 /** Follows the page's one tooltip for everything `view` draws. It adds no element. */
 export const ProvideActiveTooltip = Html.component({

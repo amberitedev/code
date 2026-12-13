@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 
 export const ChangingItems = Schema.Array(Schema.String)
 export type ChangingItems = typeof ChangingItems.Type

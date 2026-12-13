@@ -11,7 +11,9 @@ import {
 	VersionManifest,
 } from '@amberite/contracts/backend'
 import { PUSH_BATCH_FILES } from '@amberite/contracts/schema/protocol'
-import { Effect, Schema, SchemaIssue } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import * as SchemaIssue from 'effect/SchemaIssue'
 import { RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 // Decoding thousands of files as structs costs a Worker more CPU than a Free-plan request may

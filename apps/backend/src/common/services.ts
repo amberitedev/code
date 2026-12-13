@@ -1,13 +1,17 @@
 import { D1Client, layer as d1Layer } from '@effect/sql-d1/D1Client'
 import { waitUntil } from 'cloudflare:workers'
-import { Context, Effect, Layer } from 'effect'
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import type { Statement } from 'effect/sql'
 import type { Row } from 'effect/sql/SqlConnection'
 
 import type { Env } from './types'
 
 /** The Worker's bindings and variables. */
-export class Bindings extends Context.Service<Bindings, Env>()('@amberite/backend/common/services/Bindings') {}
+export class Bindings extends Context.Service<Bindings, Env>()(
+	'@amberite/backend/common/services/Bindings',
+) {}
 
 // What each request sets as it comes in. They are references rather than services, so the app and
 // its RPC server are built once per isolate without them: a call's handler runs with its request's.

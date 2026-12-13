@@ -8,7 +8,9 @@ import {
 	TauriServices,
 	TauriSocket,
 } from '@rsfx/platform-tauri'
-import { Effect, Layer, Stream } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as Stream from 'effect/Stream'
 import { FetchHttpClient } from 'effect/http'
 import { Persistence } from 'effect/persistence'
 import { RpcTest } from 'effect/rpc'

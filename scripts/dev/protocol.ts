@@ -6,7 +6,7 @@ import * as NodeCrypto from 'node:crypto'
 import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 /**

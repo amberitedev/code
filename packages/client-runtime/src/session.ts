@@ -1,4 +1,7 @@
-import { Context, Effect, Layer, SubscriptionRef } from 'effect'
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as SubscriptionRef from 'effect/SubscriptionRef'
 
 /**
  * Who is signed in to our backend on this device: the session token the backend's `LogIn` and

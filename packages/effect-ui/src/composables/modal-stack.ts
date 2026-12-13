@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -63,7 +63,12 @@ export const ProvideModalStack = Html.component({
 	name: 'ModalCount',
 	model: Schema.Number,
 	message: ModalStackChange,
-	shares: { key: ModalCount, value: ({ model }) => model, schema: Schema.Number, receives: ['Counted'] },
+	shares: {
+		key: ModalCount,
+		value: ({ model }) => model,
+		schema: Schema.Number,
+		receives: ['Counted'],
+	},
 	restore: false,
 }).make({
 	init: () => 0,

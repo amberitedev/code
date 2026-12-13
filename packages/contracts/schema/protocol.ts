@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 
 // The icon editor's schemas come from the Rust crate that owns them.
 export { IconBackground, IconConfig } from '@modrinth/content-management'

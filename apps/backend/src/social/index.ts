@@ -14,7 +14,8 @@ import {
 	type UserUpdate,
 	UsernameTaken,
 } from '@amberite/contracts/backend'
-import { Effect, Schema } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
 import { SqlSchema } from 'effect/sql'
 import type { Headers } from 'effect/http'
 

@@ -2,7 +2,7 @@
  * Install jobs: creating, importing, duplicating and updating instances, shared instances
  * included. Job shapes are Modrinth's app's own, snake_case included.
  */
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { IconConfig } from '@modrinth/content-management'

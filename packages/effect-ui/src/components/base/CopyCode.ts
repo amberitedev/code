@@ -1,6 +1,7 @@
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
-import { Effect, Schema } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
 import { Command, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 

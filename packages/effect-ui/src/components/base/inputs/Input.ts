@@ -1,4 +1,4 @@
-import { Effect } from 'effect'
+import * as Effect from 'effect/Effect'
 import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 

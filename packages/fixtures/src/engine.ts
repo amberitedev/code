@@ -1,7 +1,9 @@
 // The engine's RPCs (`EngineRpcs`) on an App or a Core, at `/rpc` on the same API `call` reaches.
 
 import { EngineRpcs } from '@amberite/contracts/engine'
-import { Cause, Effect, Layer } from 'effect'
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import { FetchHttpClient } from 'effect/http'
 import { RpcClient, type RpcClientError, RpcSerialization } from 'effect/rpc'
 

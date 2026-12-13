@@ -1,5 +1,5 @@
 /** Java installs and the system's memory. */
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { EngineError, hostPath, Num } from './shared'

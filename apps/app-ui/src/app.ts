@@ -12,7 +12,10 @@ import {
 	ProvideNotifications,
 } from '@amberite/effect-ui/providers/web-notifications'
 import { AppEvents } from '@rsfx/platform-tauri'
-import { Effect, Option, Schema, Stream } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Command, Router, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 

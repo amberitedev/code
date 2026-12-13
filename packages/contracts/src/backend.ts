@@ -2,7 +2,10 @@
  * The backend's contract: accounts, friends, Cores and shares. Every call is an Effect RPC at
  * `POST /rpc`, JSON, one call per request. Only sockets and images stay plain HTTP (`Paths`).
  */
-import { Context, Effect, Schema, Struct } from 'effect'
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import * as Struct from 'effect/Struct'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import { IconConfig } from '@modrinth/content-management'

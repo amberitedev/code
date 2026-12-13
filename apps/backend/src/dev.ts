@@ -1,7 +1,8 @@
 import { D1Client } from '@effect/sql-d1/D1Client'
 import { Forbidden, InvalidInput, OutboxEmail, SqlAnswer } from '@amberite/contracts/backend'
 import { usernameProblem } from '@amberite/shared/username'
-import { Effect, Schema } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
 import { SqlSchema } from 'effect/sql'
 import { nowIso } from './common/time'
 
@@ -42,9 +43,9 @@ export const devHandlers = {
 		}
 		if (!user) return yield* Effect.die(new Error('The scenario account is gone'))
 		return yield* issueSession(headers, user.id).pipe(
-			Effect.catchTag('AccountLocked', (locked) =>
-				Effect.fail(new Forbidden({ message: locked.message })),
-			),
+			Effect.catchTags({
+				AccountLocked: (locked) => Effect.fail(new Forbidden({ message: locked.message })),
+			}),
 		)
 	}),
 	Outbox: () => Effect.orDie(outbox()),
@@ -52,13 +53,14 @@ export const devHandlers = {
 		const sql = yield* D1Client
 		const { results, meta } = yield* sql.unsafe(text, params).raw.pipe(
 			// The statement is the caller's own, so its mistake goes back to them in full.
-			Effect.catchTag('SqlError', ({ reason }) =>
-				Effect.fail(
-					new InvalidInput({
-						message: reason.cause instanceof Error ? reason.cause.message : reason.message,
-					}),
-				),
-			),
+			Effect.catchTags({
+				SqlError: ({ reason }) =>
+					Effect.fail(
+						new InvalidInput({
+							message: reason.cause instanceof Error ? reason.cause.message : reason.message,
+						}),
+					),
+			}),
 			Effect.flatMap((raw) => Effect.orDie(decodeD1Answer(raw))),
 		)
 		return { rows: results, changes: meta.changes }

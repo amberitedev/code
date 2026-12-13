@@ -1,7 +1,10 @@
 import './Tooltip.css'
 
 import { arrow, autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
-import { Effect, Queue, Schema, Stream } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Queue from 'effect/Queue'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 

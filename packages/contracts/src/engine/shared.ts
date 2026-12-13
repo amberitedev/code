@@ -1,5 +1,7 @@
 /** What every part of the engine's contract shares: its errors, numbers and common shapes. */
-import { Context, Effect, Schema } from 'effect'
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
 
 /** The caller sent something the engine refuses, such as a path outside the instance. */
 export class InvalidInput extends Schema.TaggedError<InvalidInput>()('InvalidInput', {

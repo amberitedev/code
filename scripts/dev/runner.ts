@@ -3,23 +3,21 @@
 // building and spawning a program, comes from `Launcher`, so tests run it on fakes.
 
 import { NodeSocketServer } from '@effect/platform-node'
-import {
-	Clock,
-	Context,
-	Data,
-	Deferred,
-	Effect,
-	FiberMap,
-	Layer,
-	Option,
-	Ref,
-	References,
-	Schedule,
-	type Scope,
-	Semaphore,
-	Stream,
-	SubscriptionRef,
-} from 'effect'
+import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
+import * as Data from 'effect/Data'
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import * as FiberMap from 'effect/FiberMap'
+import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
+import * as Ref from 'effect/Ref'
+import * as References from 'effect/References'
+import * as Schedule from 'effect/Schedule'
+import type * as Scope from 'effect/Scope'
+import * as Semaphore from 'effect/Semaphore'
+import * as Stream from 'effect/Stream'
+import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
 import type { ProcessSpec, StackShape } from '../dev-runner.ts'
@@ -611,7 +609,7 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 		yield* update((status) => ({ ...status, starting: false }))
 		yield* launcher.welcome(yield* current, undefined)
 	}).pipe(
-		Effect.catchTag('LaunchError', ({ message }) => fail(message)),
+		Effect.catchTags({ LaunchError: ({ message }) => fail(message) }),
 		Effect.catchDefect((defect) => fail(String(defect))),
 	)
 
@@ -664,7 +662,7 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 		StartStack: () =>
 			commands.withPermit(
 				startSavedStack.pipe(
-					Effect.catchTag('LaunchError', ({ message }) => Effect.logError(message)),
+					Effect.catchTags({ LaunchError: ({ message }) => Effect.logError(message) }),
 				),
 			),
 		Applied: () => commands.withPermit(trim),

@@ -1,4 +1,8 @@
-import { Duration, Effect, Queue, Schema, Stream } from 'effect'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Queue from 'effect/Queue'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Subscription, UiSchema } from 'effect/ui'
 
 export const BulkOperationType = Schema.Literals(['enable', 'disable', 'delete', 'update'])

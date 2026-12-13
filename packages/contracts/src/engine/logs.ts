@@ -1,5 +1,5 @@
 /** An instance's game logs, saved and live. Output has the user's name and tokens censored. */
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { EngineError, Num, Remote } from './shared'

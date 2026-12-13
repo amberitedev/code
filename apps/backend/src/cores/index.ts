@@ -12,7 +12,9 @@ import {
 	Unavailable,
 	WrongCode,
 } from '@amberite/contracts/backend'
-import { Cause, Clock, Effect } from 'effect'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 
 import { isPrivateHost } from '../common/address'
 import { invalidCredentials, tokenOf } from '../common/auth'
@@ -304,7 +306,9 @@ export const coreHandlers = {
 		}
 		yield* run`DELETE FROM core_auth_codes WHERE code = ${row.code}`
 		// A Core that cannot be woken still learns of the approval when its code would expire.
-		yield* loggedOnly('Could not wake the Core', () => env.CORE_SIGN_IN.getByName(stored.id).approved())
+		yield* loggedOnly('Could not wake the Core', () =>
+			env.CORE_SIGN_IN.getByName(stored.id).approved(),
+		)
 		return stored
 	}),
 

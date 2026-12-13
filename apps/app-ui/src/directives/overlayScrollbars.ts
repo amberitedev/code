@@ -1,6 +1,8 @@
 import { OverlayScrollbars, type PartialOptions } from 'overlayscrollbars'
 
-import { Effect, Schema, Stream } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Component, Mount } from 'effect/ui'
 
 const defaultOverlayScrollbarsOptions = Object.freeze<PartialOptions>({

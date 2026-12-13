@@ -1,5 +1,6 @@
 import { DesktopRpcs } from '@amberite/contracts/desktop'
-import { Context, Layer } from 'effect'
+import * as Context from 'effect/Context'
+import * as Layer from 'effect/Layer'
 import { RpcClient, type RpcClientError } from 'effect/rpc'
 
 /**

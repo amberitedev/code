@@ -1,5 +1,5 @@
 /** Sharing an instance through Amberite's backend: its share's members, invites and versions. */
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { InstanceUser, RemovedFile } from '../backend'

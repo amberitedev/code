@@ -2,7 +2,7 @@
  * An instance's content: its mods, packs and plugins, and the modpack it follows. Answers are
  * Modrinth's app's own shapes, snake_case included, which Modrinth's UI reads.
  */
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import {

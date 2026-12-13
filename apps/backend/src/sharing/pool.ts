@@ -7,7 +7,9 @@ import type {
 	VersionDownload,
 	VersionUpload,
 } from '@amberite/contracts/backend'
-import { Clock, Effect, Random } from 'effect'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Random from 'effect/Random'
 
 import { isPrivateHost } from '../common/address'
 import { all, Bindings } from '../common/services'

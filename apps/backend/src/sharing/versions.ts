@@ -23,7 +23,8 @@ import {
 	MAX_SHARE_BYTES,
 	PUSH_BATCH_FILES,
 } from '@amberite/contracts/schema/protocol'
-import { Clock, Effect } from 'effect'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 
 import { notifyUsers } from '../common/notifications'
 import { all, Bindings, first, run } from '../common/services'

@@ -1,5 +1,5 @@
 import type { IDecoration, Terminal } from '@xterm/xterm'
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 
 import type { LogLevel, LogLine } from '../types.ts'
 

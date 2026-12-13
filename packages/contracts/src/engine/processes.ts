@@ -1,5 +1,5 @@
 /** Running games. `WatchProcessEvents` reports starts and exits. */
-import { Schema } from 'effect'
+import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { EngineError } from './shared'
