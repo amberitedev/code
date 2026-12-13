@@ -10,6 +10,11 @@ import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 
+import { NodeServices } from '@effect/platform-node'
+import * as Effect from 'effect/Effect'
+import { ChildProcess, CommandLine } from 'effect/process'
+import * as Stream from 'effect/Stream'
+
 import { runAll, summarize } from './check-steps.ts'
 import { importedPackages, submodules } from './dev-runner.ts'
 
@@ -273,8 +278,30 @@ console.log(`[check] ${changed.length} changed files since ${base.slice(0, 9)}`)
 const passedFile = NodePath.join(root, '.data', 'check-passed.json')
 const passed = readPassed()
 const checkout = checkoutHash()
+/** Whether the command succeeded, and what it printed. */
+const run = Effect.fn('check.run')(
+	function* (command: string, args: ReadonlyArray<string>) {
+		// Windows runs vp through its .cmd shim, which needs the shell, and the shell takes one line.
+		const child = yield* process.platform === 'win32' && command === 'vp'
+			? ChildProcess.make(
+					yield* Effect.fromResult(CommandLine.join([command, ...args], { format: 'windows' })),
+					{ cwd: root, shell: true },
+				)
+			: ChildProcess.make(command, args, { cwd: root })
+		const [output, code] = yield* Effect.all(
+			[Stream.mkString(Stream.decodeText(child.all)), child.exitCode],
+			{ concurrency: 'unbounded' },
+		)
+		return { ok: code === 0, output }
+	},
+	Effect.scoped,
+	(effect, command) =>
+		Effect.catch(effect, (error) =>
+			Effect.succeed({ ok: false, output: `${command}: ${error.message}` }),
+		),
+)
 // Every step runs at once; each one's output is printed whole when it finishes.
-const results = await runAll(steps, async (step) => {
+const runStep = Effect.fn('check.step')(function* (step: Step) {
 	// vp steps read only the checkout and its installed packages, which `checkout` covers. The
 	// Rust build and tests skip by their own inputs in the dev runner.
 	const key = step.command === 'vp' ? stepKey(step, checkout) : undefined
@@ -286,7 +313,7 @@ const results = await runAll(steps, async (step) => {
 	let output = ''
 	if (step.buildInfo) shareBuildInfo(step.buildInfo, 'in')
 	for (const files of batches(step.files ?? [])) {
-		const result = await run(step.command, [...step.args, ...files])
+		const result = yield* run(step.command, [...step.args, ...files])
 		ok &&= result.ok
 		output += result.output
 	}
@@ -296,6 +323,10 @@ const results = await runAll(steps, async (step) => {
 	if (key && ok) passed[step.name] = key
 	return { name: step.name, ok, reused: false }
 })
+const results = await runAll(steps, runStep).pipe(
+	Effect.provide(NodeServices.layer),
+	Effect.runPromise,
+)
 // A file edited while the steps ran may have been read by one, so no pass is kept then.
 if (checkoutHash() === checkout) writePassed(passed)
 const report = summarize(results, failed, skipped)
@@ -424,31 +455,6 @@ function batches(files: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<stri
 		length += file.length + 3
 	}
 	return groups
-}
-
-/** Whether the command succeeded, and what it printed. */
-function run(
-	command: string,
-	args: ReadonlyArray<string>,
-): Promise<{ readonly ok: boolean; readonly output: string }> {
-	// Windows runs vp through its .cmd shim, which needs the shell. File names are quoted for it.
-	const child =
-		process.platform === 'win32' && command === 'vp'
-			? NodeChildProcess.spawn([command, ...args.map((arg) => `"${arg}"`)].join(' '), {
-					cwd: root,
-					shell: true,
-				})
-			: NodeChildProcess.spawn(command, args, { cwd: root })
-	let output = ''
-	const collect = (chunk: Buffer) => {
-		output += chunk.toString()
-	}
-	child.stdout?.on('data', collect)
-	child.stderr?.on('data', collect)
-	return new Promise((resolve) => {
-		child.once('error', (error) => resolve({ ok: false, output: `${command}: ${error.message}` }))
-		child.once('close', (code) => resolve({ ok: code === 0, output }))
-	})
 }
 
 function onPath(command: string): boolean {

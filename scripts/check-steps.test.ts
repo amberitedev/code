@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vite-plus/test'
+import * as Effect from 'effect/Effect'
+import { it } from '@effect/vitest'
+import { describe, expect, vi } from 'vite-plus/test'
 
 import { runAll, summarize } from './check-steps.ts'
 
@@ -32,13 +34,17 @@ describe('summarize', () => {
 })
 
 describe('runAll', () => {
-	it('counts a step that throws as failed, and still reports the others', async () => {
-		vi.spyOn(console, 'log').mockImplementation(() => {})
-		const results = await runAll([{ name: 'a' }, { name: 'b' }], async (step) => {
-			if (step.name === 'a') throw new Error('could not spawn')
-			return pass(step.name)
-		})
-		expect(results.map((result) => result.ok)).toEqual([false, true])
-		expect(summarize(results, [], []).exitCode).toBe(1)
-	})
+	it.effect('counts a step that throws as failed, and still reports the others', () =>
+		Effect.gen(function* () {
+			vi.spyOn(console, 'log').mockImplementation(() => {})
+			const results = yield* runAll([{ name: 'a' }, { name: 'b' }], (step) =>
+				Effect.sync(() => {
+					if (step.name === 'a') throw new Error('could not spawn')
+					return pass(step.name)
+				}),
+			)
+			expect(results.map((result) => result.ok)).toEqual([false, true])
+			expect(summarize(results, [], []).exitCode).toBe(1)
+		}),
+	)
 })
