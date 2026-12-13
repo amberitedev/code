@@ -105,7 +105,7 @@ export const getIcon = Effect.fn('sharing.shares.getIcon')(function* ({
 }) {
 	const env = yield* Bindings
 	const object = yield* Effect.promise(() => env.FILES.get(iconKey(id, upload)))
-	if (!object) return yield* new NotFound({ message: 'Icon was not found' })
+	if (!object) return yield* NotFound.of('icon')
 	return new Response(object.body, {
 		headers: {
 			'Content-Type': object.httpMetadata?.contentType ?? 'image/png',

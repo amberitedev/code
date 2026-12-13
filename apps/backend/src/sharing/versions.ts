@@ -7,6 +7,7 @@ import {
 	type CreatedVersion,
 	type ExternalFile,
 	type FaultKind,
+	Forbidden,
 	type InstanceVersion,
 	InvalidInput,
 	LimitReached,
@@ -29,7 +30,7 @@ import * as Effect from 'effect/Effect'
 import { notifyUsers } from '../common/notifications'
 import { all, Bindings, first, run } from '../common/services'
 import type { Handlers } from '../served'
-import { type InstanceRow, PLAYERS, now, owned, quarantined, readable, sharer } from './access'
+import { type InstanceRow, PLAYERS, now, owned, readable, sharer } from './access'
 import { notifyReadyInvites } from './invites'
 import { checkContent, checkFiles } from './parse'
 import {
@@ -64,7 +65,6 @@ export type VersionRow = {
 	created: string
 }
 
-const versionNotFound = (message = 'Shared version was not found') => new NotFound({ message })
 const pushInFlight = () =>
 	new PushInFlight({
 		message: 'Another push of this instance is still uploading. Try again when it finishes.',
@@ -78,7 +78,7 @@ export const readManifest = Effect.fn('sharing.versions.readManifest')(function*
 	const text = yield* Effect.promise(async () =>
 		(await env.FILES.get(manifestKey(item.instance_id, item.version)))?.text(),
 	)
-	if (text === undefined) return yield* versionNotFound()
+	if (text === undefined) return yield* NotFound.of('shareVersion')
 	// Written by `createVersion` from a checked push, so it is not walked again: a big one costs CPU.
 	return (yield* Effect.orDie(parseUnchecked(text))) as VersionManifest
 })
@@ -127,7 +127,7 @@ export const versionResponse = Effect.fn('sharing.versions.versionResponse')(fun
 const latestVersion = Effect.fn('sharing.versions.latestVersion')(function* (id: string) {
 	const result =
 		yield* first<VersionRow>`SELECT * FROM shared_instance_versions WHERE instance_id = ${id} ORDER BY ready DESC, version DESC LIMIT 1`
-	if (!result) return yield* versionNotFound('Shared instance has no version')
+	if (!result) return yield* NotFound.of('shareWithoutVersion')
 	return result
 })
 
@@ -274,10 +274,7 @@ export const createVersion = Effect.fn('sharing.versions.createVersion')(functio
 	yield* checkFiles(push.files)
 	const content = yield* checkContent(push.content)
 	const { lines, list } = yield* pushedFiles(item, push)
-	if (lines.length > MAX_VERSION_FILES)
-		return yield* new LimitReached({
-			message: `A shared instance can hold at most ${MAX_VERSION_FILES} files`,
-		})
+	if (lines.length > MAX_VERSION_FILES) return yield* LimitReached.files(MAX_VERSION_FILES)
 	const names = new Set<string>()
 	const objects = new Map<string, number>()
 	for (const line of lines) {
@@ -291,10 +288,7 @@ export const createVersion = Effect.fn('sharing.versions.createVersion')(functio
 	if (lines.length && push.versionHash !== hash)
 		return yield* new InvalidInput({ message: 'versionHash does not match the files' })
 	const bytes = versionBytes(objects)
-	if (bytes > MAX_SHARE_BYTES)
-		return yield* new LimitReached({
-			message: 'A shared instance can hold at most 1 GB of files',
-		})
+	if (bytes > MAX_SHARE_BYTES) return yield* LimitReached.shareGigabytes(1)
 	const serverCore = core ?? push.serverCore ?? null
 	const manifest = `{"content":${uncheckedJson(content)},"versionHash":"${hash}","externalFiles":[${list}]}`
 	const store = Effect.fn('sharing.versions.store')(function* (version: number) {
@@ -350,9 +344,7 @@ export const createVersion = Effect.fn('sharing.versions.createVersion')(functio
 				.filter((other) => other.id !== item.id)
 				.reduce((sum, other) => sum + other.used, 0)
 			if (others + shareUsage(after.slice(-KEPT_VERSIONS)) > ALLOWANCE_BYTES)
-				return yield* new LimitReached({
-					message: `This push needs more than your ${ALLOWANCE_BYTES / 1024 ** 3} GB of shared storage. Delete old versions to free space.`,
-				})
+				return yield* LimitReached.storageGigabytes(ALLOWANCE_BYTES / 1024 ** 3)
 		}
 		if (placement.home !== item.home || placement.replica !== item.replica) {
 			yield* run`UPDATE shared_instances SET home = ${placement.home}, replica = ${placement.replica} WHERE id = ${item.id}`
@@ -406,11 +398,7 @@ const deleteVersion = Effect.fn('sharing.versions.deleteVersion')(function* (
 	const sql = yield* D1Client
 	const current = yield* latestVersion(item.id)
 	if (!version.ready || current.version === version.version)
-		return yield* new Conflict({
-			message: version.ready
-				? 'The current version cannot be deleted.'
-				: 'This version is still uploading.',
-		})
+		return yield* Conflict.of(version.ready ? 'versionCurrent' : 'versionUploading')
 	const neighbour = (direction: '<' | '>') =>
 		first<{
 			version: number
@@ -440,7 +428,7 @@ const versionRow = Effect.fn('sharing.versions.versionRow')(function* (
 ) {
 	const row =
 		yield* first<VersionRow>`SELECT * FROM shared_instance_versions WHERE instance_id = ${id} AND version = ${version}`
-	if (!row) return yield* versionNotFound()
+	if (!row) return yield* NotFound.of('shareVersion')
 	return row
 })
 
@@ -453,10 +441,10 @@ export const memberVersion = Effect.fn('sharing.versions.memberVersion')(functio
 	userId: string,
 	version?: number,
 ) {
-	if (item.quarantine) return yield* quarantined()
+	if (item.quarantine) return yield* Forbidden.of('quarantined')
 	if (version === undefined) return yield* latestVersion(item.id)
 	const row = yield* versionRow(item.id, version)
-	if (!row.ready && item.owner_id !== userId) return yield* versionNotFound()
+	if (!row.ready && item.owner_id !== userId) return yield* NotFound.of('shareVersion')
 	return row
 })
 
@@ -475,13 +463,13 @@ export const versionHandlers = {
 	AddVersionFiles: Effect.fn('sharing.versions.AddVersionFiles')(function* ({ id, ...batch }) {
 		const user = yield* sharer
 		const item = yield* owned(id, user.id)
-		if (item.quarantine) return yield* quarantined()
+		if (item.quarantine) return yield* Forbidden.of('quarantined')
 		yield* addVersionFiles(item, batch)
 	}),
 	CreateVersion: Effect.fn('sharing.versions.CreateVersion')(function* ({ id, ...push }) {
 		const user = yield* sharer
 		const item = yield* owned(id, user.id)
-		if (item.quarantine) return yield* quarantined()
+		if (item.quarantine) return yield* Forbidden.of('quarantined')
 		return yield* createVersion(item, user.id, push)
 	}),
 	DeleteVersion: Effect.fn('sharing.versions.DeleteVersion')(function* ({ id, version }) {

@@ -2,8 +2,8 @@ import { Statement } from 'effect/sql'
 import { idList } from '../common/json'
 import { iso } from '../common/time'
 import type {
-	StoreHost,
 	StoredShare,
+	StoreHost,
 	VersionDownload,
 	VersionUpload,
 } from '@amberite/contracts/backend'

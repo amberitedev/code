@@ -148,9 +148,7 @@ const pendingCore = Effect.fn('cores.pendingCore')(function* (userId: string, co
 	}>`SELECT count, window_start FROM core_auth_limits WHERE scope = ${scope}`
 	const windowEnds = tries ? Date.parse(tries.window_start) + GUESS_WINDOW_MS : 0
 	if (tries && windowEnds > now && tries.count >= MAX_WRONG_GUESSES)
-		return yield* new RateLimited({
-			message: `Too many wrong codes. Try again in ${Math.ceil((windowEnds - now) / 60_000)} minutes.`,
-		})
+		return yield* RateLimited.wrongCodes(Math.ceil((windowEnds - now) / 60_000))
 	const row = yield* first<PendingRow>`SELECT * FROM core_auth_codes WHERE code = ${code}`
 	const expired = row && row.expires <= iso(now)
 	if (!row || expired) yield* countInWindow(scope, GUESS_WINDOW_MS, now)
@@ -158,8 +156,6 @@ const pendingCore = Effect.fn('cores.pendingCore')(function* (userId: string, co
 	if (expired) return yield* codeExpired()
 	return row
 })
-
-const coreNotFound = () => new NotFound({ message: 'Core not found' })
 
 /** What a state report may change on a Core's row. */
 const STATE_FIELDS = ['address', 'public_address', 'cert_fingerprint', 'version'] as const
@@ -198,7 +194,7 @@ const deleteCore = Effect.fn('cores.deleteCore')(function* (
 const ownCore = Effect.fn('cores.ownCore')(function* (id: string) {
 	const user = yield* CurrentAccount
 	const owned = yield* first`SELECT 1 FROM cores WHERE id = ${id} AND owner_id = ${user.id}`
-	if (!owned) return yield* coreNotFound()
+	if (!owned) return yield* NotFound.of('core')
 	return user
 })
 
@@ -227,9 +223,7 @@ export const coreHandlers = {
 		const byCore = yield* countInWindow(`code:${coreId}`, REQUEST_WINDOW_MS, now)
 		const byAddress = yield* countInWindow(`ip:${caller}`, REQUEST_WINDOW_MS, now)
 		if (byCore.count > MAX_CORE_REQUESTS || byAddress.count > MAX_ADDRESS_REQUESTS)
-			return yield* new RateLimited({
-				message: 'Too many sign-in codes were asked for. Try again later.',
-			})
+			return yield* RateLimited.codeRequests()
 
 		yield* Effect.orDie(
 			sql.batch([
@@ -302,7 +296,7 @@ export const coreHandlers = {
 			const pending =
 				yield* first`SELECT 1 FROM core_auth_codes WHERE code = ${row.code} AND expires > ${now}`
 			if (!pending) return yield* codeExpired()
-			return yield* new Forbidden({ message: 'That Core belongs to another account' })
+			return yield* Forbidden.of('coreOwnedElsewhere')
 		}
 		yield* run`DELETE FROM core_auth_codes WHERE code = ${row.code}`
 		// A Core that cannot be woken still learns of the approval when its code would expire.
@@ -328,10 +322,7 @@ export const coreHandlers = {
 		yield* ownCore(id)
 		const env = yield* Bindings
 		const listener = yield* Effect.promise(() => env.CORE_LINK.getByName(id).introduce(dialer))
-		if (!listener)
-			return yield* new Unavailable({
-				message: 'This Core is not connected to Amberite right now.',
-			})
+		if (!listener) return yield* Unavailable.of('coreOffline')
 		return listener
 	}),
 
@@ -341,7 +332,7 @@ export const coreHandlers = {
 	 */
 	RemoveCore: Effect.fn('cores.RemoveCore')(function* ({ id }) {
 		const user = yield* CurrentAccount
-		if (!(yield* deleteCore(id, user.id))) return yield* coreNotFound()
+		if (!(yield* deleteCore(id, user.id))) return yield* NotFound.of('core')
 	}),
 
 	/**

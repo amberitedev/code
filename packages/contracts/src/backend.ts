@@ -12,38 +12,224 @@ import { IconConfig } from '@modrinth/content-management'
 
 import { PUSH_BATCH_FILES } from '../schema/protocol'
 
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
 /** A value the backend refuses, such as a malformed name or an expired link. */
 export class InvalidInput extends Schema.TaggedError<InvalidInput>()('InvalidInput', {
 	message: Schema.String,
 }) {}
 
+export const NotFoundResource = Schema.Literals([
+	'user',
+	'userLock',
+	'twoFactor',
+	'core',
+	'serverCore',
+	'share',
+	'shareVersion',
+	'shareWithoutVersion',
+	'icon',
+	'invite',
+	'inviteGone',
+	'pendingInvite',
+	'item',
+	'hidden',
+])
+const NotFoundText: Record<typeof NotFoundResource.Type, string> = {
+	user: 'User not found',
+	userLock: 'User is not locked',
+	twoFactor: 'User does not have 2FA enabled',
+	core: 'Core not found',
+	serverCore: 'Core was not found',
+	share: 'Shared instance was not found',
+	shareVersion: 'Shared version was not found',
+	shareWithoutVersion: 'Shared instance has no version',
+	icon: 'Icon was not found',
+	invite: 'Invite was not found',
+	inviteGone: 'Invite is invalid or expired',
+	pendingInvite: 'Pending invite was not found',
+	item: 'The requested item(s) were not found or no authorization to access the requested item(s)',
+	hidden: 'Not found',
+}
 export class NotFound extends Schema.TaggedError<NotFound>()('NotFound', {
+	resource: NotFoundResource,
 	message: Schema.String,
-}) {}
+}) {
+	/** The error for `resource`, with the text it always has. */
+	static of(resource: typeof NotFoundResource.Type) {
+		return new NotFound({ resource, message: NotFoundText[resource] })
+	}
+}
 
 /** The caller may not do this, such as a member editing a share only its owner may. */
+export const ForbiddenReason = Schema.Literals([
+	'notAdmin',
+	'staffAccount',
+	'notModerator',
+	'scenarioLogin',
+	'accountLocked',
+	'notOwner',
+	'quarantined',
+	'sharingBlocked',
+	'accessRevoked',
+	'membersOnly',
+	'ownerCannotLeave',
+	'coreOwnerLocked',
+	'coreScope',
+	'coreOwnedElsewhere',
+	'serverFollowsOwnShare',
+	'serverOwnerOnly',
+	'editOtherUser',
+	'friendSelf',
+	'friendBlocked',
+	'friendRequestsOff',
+	'friendRequestsMutualOnly',
+])
+const ForbiddenText: Record<typeof ForbiddenReason.Type, string> = {
+	notAdmin: 'You must be an admin to manage user access',
+	staffAccount: 'Cannot lock or reset credentials of a staff account',
+	notModerator: 'Moderator access is required',
+	scenarioLogin: 'Scenario login cannot access a real account',
+	accountLocked: 'Your account is locked and cannot perform this action',
+	notOwner: 'Only the owner can change this shared instance',
+	quarantined: 'Shared instance is quarantined',
+	sharingBlocked: 'This account cannot use sharing',
+	accessRevoked: 'Shared instance access was revoked',
+	membersOnly: 'Only members see who an instance is shared with',
+	ownerCannotLeave: 'The owner cannot leave their own instance',
+	coreOwnerLocked: 'The account of this Core is locked',
+	coreScope: 'A Core reaches only the shares of its own servers',
+	coreOwnedElsewhere: 'That Core belongs to another account',
+	serverFollowsOwnShare: 'A server can only follow your own share or one you joined',
+	serverOwnerOnly: "Only the server's owner can share it",
+	editOtherUser: 'You do not have permission to edit this user!',
+	friendSelf: 'You cannot add yourself as a friend!',
+	friendBlocked: "You've blocked the other user or have been blocked by them!",
+	friendRequestsOff: 'Friend requests are disabled for this user!',
+	friendRequestsMutualOnly: 'This user only accepts requests from mutual friends!',
+}
 export class Forbidden extends Schema.TaggedError<Forbidden>()('Forbidden', {
+	reason: ForbiddenReason,
 	message: Schema.String,
-}) {}
+}) {
+	/** The error for `reason`, with the text it always has. */
+	static of(reason: typeof ForbiddenReason.Type) {
+		return new Forbidden({ reason, message: ForbiddenText[reason] })
+	}
+}
 
 /** The request clashes with what is there, such as a friend request to a friend. */
+export const ConflictReason = Schema.Literals([
+	'twoFactorOn',
+	'emailTaken',
+	'emailTakenSignIn',
+	'alreadyFriends',
+	'friendAcceptOwn',
+	'friendRequestExists',
+	'blockSelf',
+	'versionCurrent',
+	'versionUploading',
+])
+const ConflictText: Record<typeof ConflictReason.Type, string> = {
+	twoFactorOn: 'User already has 2FA enabled on their account!',
+	emailTaken: 'Email is already registered on Modrinth.',
+	emailTakenSignIn:
+		"Email is already registered on Modrinth. Try 'Forgot password' to access your account.",
+	alreadyFriends: 'You are already friends with this user!',
+	friendAcceptOwn: 'You cannot accept your own friend request!',
+	friendRequestExists: 'A friend request already exists. Please try again.',
+	blockSelf: 'You cannot block yourself',
+	versionCurrent: 'The current version cannot be deleted.',
+	versionUploading: 'This version is still uploading.',
+}
 export class Conflict extends Schema.TaggedError<Conflict>()('Conflict', {
+	reason: ConflictReason,
 	message: Schema.String,
-}) {}
+}) {
+	/** The error for `reason`, with the text it always has. */
+	static of(reason: typeof ConflictReason.Type) {
+		return new Conflict({ reason, message: ConflictText[reason] })
+	}
+}
 
+/** Too many tries. `minutes` is how long to wait, for the reasons that say so. */
 export class RateLimited extends Schema.TaggedError<RateLimited>()('RateLimited', {
+	reason: Schema.Literals(['attempts', 'wrongCodes', 'codeRequests']),
+	minutes: Schema.optional(Count),
 	message: Schema.String,
-}) {}
+}) {
+	static attempts() {
+		return new RateLimited({
+			reason: 'attempts',
+			message: 'Too many authentication attempts. Try again in a minute.',
+		})
+	}
+	static wrongCodes(minutes: number) {
+		return new RateLimited({
+			reason: 'wrongCodes',
+			minutes,
+			message: `Too many wrong codes. Try again in ${minutes} minutes.`,
+		})
+	}
+	static codeRequests() {
+		return new RateLimited({
+			reason: 'codeRequests',
+			message: 'Too many sign-in codes were asked for. Try again later.',
+		})
+	}
+}
 
 /** Something the backend relies on is down or not set up, such as mail or a Core. */
+export const UnavailableReason = Schema.Literals([
+	'noMail',
+	'noCaptcha',
+	'coreOffline',
+	'noTicketKey',
+])
+const UnavailableText: Record<typeof UnavailableReason.Type, string> = {
+	noMail: 'Email delivery is not configured',
+	noCaptcha: 'Captcha verification is not configured',
+	coreOffline: 'This Core is not connected to Amberite right now.',
+	noTicketKey: 'This backend has no ticket key configured',
+}
 export class Unavailable extends Schema.TaggedError<Unavailable>()('Unavailable', {
+	reason: UnavailableReason,
 	message: Schema.String,
-}) {}
+}) {
+	/** The error for `reason`, with the text it always has. */
+	static of(reason: typeof UnavailableReason.Type) {
+		return new Unavailable({ reason, message: UnavailableText[reason] })
+	}
+}
 
-/** Over a limit, such as a share's size or the account's storage. The message names the limit. */
+/** Over a limit, such as a share's size or the account's storage. `limit` is in the unit of `reason`. */
 export class LimitReached extends Schema.TaggedError<LimitReached>()('LimitReached', {
+	reason: Schema.Literals(['files', 'shareGigabytes', 'storageGigabytes']),
+	limit: Count,
 	message: Schema.String,
-}) {}
+}) {
+	static files(limit: number) {
+		return new LimitReached({
+			reason: 'files',
+			limit,
+			message: `A shared instance can hold at most ${limit} files`,
+		})
+	}
+	static shareGigabytes(limit: number) {
+		return new LimitReached({
+			reason: 'shareGigabytes',
+			limit,
+			message: `A shared instance can hold at most ${limit} GB of files`,
+		})
+	}
+	static storageGigabytes(limit: number) {
+		return new LimitReached({
+			reason: 'storageGigabytes',
+			limit,
+			message: `This push needs more than your ${limit} GB of shared storage. Delete old versions to free space.`,
+		})
+	}
+}
 
 /** A session, Core key or sign-in that is missing, wrong or expired. */
 export class InvalidCredentials extends Schema.TaggedError<InvalidCredentials>()(
@@ -117,7 +303,6 @@ export const BackendError = Schema.Union([
 export type BackendError = typeof BackendError.Type
 
 /** Each with exactly the range Rust's integer of that size holds, which `import!` maps to it. */
-const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const U8 = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 }))
 const U32 = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4_294_967_295 }))
 const I32 = Schema.Int.check(Schema.isBetween({ minimum: -2_147_483_648, maximum: 2_147_483_647 }))

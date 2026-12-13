@@ -20,7 +20,8 @@ use sharing_client::shares::{
 use sharing_client::versions::loader;
 
 import!({
-    BackendError, BackendRpcs, CoreRemoved, Forbidden, NoStorage, NotFound, NotMember,
+    BackendError, BackendRpcs, CoreRemoved, Forbidden, ForbiddenReason, NoStorage, NotFound,
+    NotFoundResource, NotMember,
     VersionContent
 } from "@amberite/contracts/backend");
 
@@ -103,6 +104,7 @@ async fn push_against(
 
 fn not_found() -> BackendError {
     BackendError::NotFound(NotFound {
+        resource: NotFoundResource::Share,
         message: "x".into(),
     })
 }
@@ -275,6 +277,7 @@ async fn deleting_a_gone_share_succeeds() {
 
     let fake = FakeBackend::default();
     let forbidden = BackendError::Forbidden(Forbidden {
+        reason: ForbiddenReason::NotOwner,
         message: "n".into(),
     });
     fake.fail::<DeleteSharedInstance>(forbidden.clone());

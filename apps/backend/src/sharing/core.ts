@@ -5,7 +5,7 @@ import { SecureRandom } from 'effect/crypto'
 import type { CoreRow } from '../common/auth'
 import { first, run } from '../common/services'
 import type { Handlers } from '../served'
-import { blacklisted, instance, member, now, quarantined } from './access'
+import { instance, member, now } from './access'
 import { deleteShare, renameShare, setIcon, uploadIcon } from './shares'
 import { addVersionFiles, createVersion, memberVersion, versionResponse } from './versions'
 
@@ -19,9 +19,8 @@ const sharingCore = Effect.fn('sharing.core.sharingCore')(function* (alwaysAllow
 	const core = yield* CurrentCore
 	// An owner may always delete their share, locked or not.
 	if (!alwaysAllowed) {
-		if (core.owner_locked)
-			return yield* new Forbidden({ message: 'The account of this Core is locked' })
-		if (core.owner_blacklisted) return yield* blacklisted()
+		if (core.owner_locked) return yield* Forbidden.of('coreOwnerLocked')
+		if (core.owner_blacklisted) return yield* Forbidden.of('sharingBlocked')
 	}
 	return core
 })
@@ -30,8 +29,7 @@ const sharingCore = Effect.fn('sharing.core.sharingCore')(function* (alwaysAllow
  * The share `id` of the Core's own server. The owner check matters because a Core picks its own
  * id when it pairs: a share left from an earlier pairing of that id is not this Core's.
  */
-const notItsShare = () =>
-	new Forbidden({ message: 'A Core reaches only the shares of its own servers' })
+const notItsShare = () => Forbidden.of('coreScope')
 
 const coreShare = Effect.fn('sharing.core.coreShare')(function* (core: CoreRow, id: string) {
 	const item = yield* instance(id)
@@ -96,7 +94,7 @@ export const coreKeyHandlers = {
 		...batch
 	}) {
 		const item = yield* coreShare(yield* sharingCore(), id)
-		if (item.quarantine) return yield* quarantined()
+		if (item.quarantine) return yield* Forbidden.of('quarantined')
 		yield* addVersionFiles(item, batch)
 	}),
 	CreateServerShareVersion: Effect.fn('sharing.core.CreateServerShareVersion')(function* ({
@@ -105,7 +103,7 @@ export const coreKeyHandlers = {
 	}) {
 		const core = yield* sharingCore()
 		const item = yield* coreShare(core, id)
-		if (item.quarantine) return yield* quarantined()
+		if (item.quarantine) return yield* Forbidden.of('quarantined')
 		return yield* createVersion(item, core.owner_id, push, core.id)
 	}),
 	GetLatestShareVersion: ({ id }) => coreVersion(id),

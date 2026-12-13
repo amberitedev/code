@@ -84,6 +84,10 @@ it around. When acquiring can fail and callers fall back, keep the failure typed
 - **Fields.** Failures are `Schema.TaggedError` classes with structured fields: the operation or
   stage, the resource or id, a category or status. A message-only error such as `NotFound` carries
   what was not found. The message is fixed or built from the fields, never from `cause`.
+  The backend's wire errors (`packages/contracts/src/backend.ts`) keep `message` on the wire, since
+  Rust and the API client read it, and carry the structured field next to it, a `reason` or `resource`.
+  Build them with the class's static factory, `NotFound.of('share')`, which holds the one text each
+  reason has.
 - **Cause.** An error that wraps a failure keeps the immediate underlying error as `cause`.
   Validation and domain errors with nothing under them have none.
 - **Safe values.** Fields and log annotations stay bounded: no raw payloads, command output, signed

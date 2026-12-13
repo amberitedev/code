@@ -32,8 +32,7 @@ let cached: { secret: string; key: Promise<SigningKey> } | undefined
 
 const signingKey = Effect.gen(function* () {
 	const secret = (yield* Bindings).TICKET_KEY
-	if (!secret)
-		return yield* new Unavailable({ message: 'This backend has no ticket key configured' })
+	if (!secret) return yield* Unavailable.of('noTicketKey')
 	if (cached?.secret !== secret) cached = { secret, key: importKey(secret) }
 	const { key } = cached
 	return yield* Effect.promise(() => key)

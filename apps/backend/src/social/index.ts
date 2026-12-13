@@ -11,8 +11,8 @@ import {
 	SearchUser,
 	type UserFriend,
 	type UserLock,
-	type UserUpdate,
 	UsernameTaken,
+	type UserUpdate,
 } from '@amberite/contracts/backend'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -34,11 +34,6 @@ import { nowIso } from '../common/time'
 type FriendRow = { user_id: string; friend_id: string; accepted: number; created: string }
 
 const invalid = (message: string) => new InvalidInput({ message })
-const forbidden = (message: string) => new Forbidden({ message })
-const conflict = (message: string) => new Conflict({ message })
-const notFound = (
-	message = 'The requested item(s) were not found or no authorization to access the requested item(s)',
-) => new NotFound({ message })
 
 function friendResponse(row: FriendRow): UserFriend {
 	// Labrinth deliberately returns the recipient as id and the sender as friendId.
@@ -52,7 +47,7 @@ function friendResponse(row: FriendRow): UserFriend {
 
 const requireTarget = Effect.fn('social.requireTarget')(function* (id: string) {
 	const target = yield* findUser(id)
-	if (!target) return yield* notFound()
+	if (!target) return yield* NotFound.of('item')
 	return target
 })
 
@@ -60,7 +55,7 @@ const requireTarget = Effect.fn('social.requireTarget')(function* (id: string) {
 const ownTarget = Effect.fn('social.ownTarget')(function* (id: string) {
 	const user = yield* CurrentAccount
 	if (user.id !== id && user.username.toLowerCase() !== id.toLowerCase())
-		return yield* forbidden('You do not have permission to edit this user!')
+		return yield* Forbidden.of('editOtherUser')
 	return user
 })
 
@@ -95,15 +90,13 @@ const visibleUser = (viewer: UserRow | null, target: UserRow, lock: UserLock | n
  * byte for byte: upstream's access page matches it.
  */
 const addFriend = Effect.fn('social.addFriend')(function* (user: UserRow, target: UserRow) {
-	if (user.id === target.id) return yield* forbidden('You cannot add yourself as a friend!')
-	if (yield* blockedEitherWay(user.id, target.id))
-		return yield* forbidden("You've blocked the other user or have been blocked by them!")
+	if (user.id === target.id) return yield* Forbidden.of('friendSelf')
+	if (yield* blockedEitherWay(user.id, target.id)) return yield* Forbidden.of('friendBlocked')
 	const existing =
 		yield* first<FriendRow>`SELECT * FROM friends WHERE (user_id = ${user.id} AND friend_id = ${target.id}) OR (user_id = ${target.id} AND friend_id = ${user.id})`
 	if (existing) {
-		if (existing.accepted) return yield* conflict('You are already friends with this user!')
-		if (existing.friend_id !== user.id)
-			return yield* conflict('You cannot accept your own friend request!')
+		if (existing.accepted) return yield* Conflict.of('alreadyFriends')
+		if (existing.friend_id !== user.id) return yield* Conflict.of('friendAcceptOwn')
 		yield* run`UPDATE friends SET accepted = 1 WHERE user_id = ${existing.user_id} AND friend_id = ${existing.friend_id}`
 		// Upstream sends each side only the other's presence. The request's sender is also told
 		// of the accept, which they would otherwise only see on their next friends list fetch.
@@ -126,15 +119,15 @@ const addFriend = Effect.fn('social.addFriend')(function* (user: UserRow, target
 	}
 	const privacy = preferences(target).social.friendPrivacy
 	if (!target.allow_friend_requests || privacy === 'none')
-		return yield* forbidden('Friend requests are disabled for this user!')
+		return yield* Forbidden.of('friendRequestsOff')
 	if (privacy === 'mutual') {
 		const mutual =
 			yield* first`SELECT 1 FROM friends a JOIN friends b ON (CASE WHEN a.user_id = ${user.id} THEN a.friend_id ELSE a.user_id END) = (CASE WHEN b.user_id = ${target.id} THEN b.friend_id ELSE b.user_id END) WHERE a.accepted = 1 AND b.accepted = 1 AND (a.user_id = ${user.id} OR a.friend_id = ${user.id}) AND (b.user_id = ${target.id} OR b.friend_id = ${target.id}) LIMIT 1`
-		if (!mutual) return yield* forbidden('This user only accepts requests from mutual friends!')
+		if (!mutual) return yield* Forbidden.of('friendRequestsMutualOnly')
 	}
 	const inserted =
 		yield* first`INSERT OR IGNORE INTO friends (user_id,friend_id,created) VALUES (${user.id},${target.id},${yield* nowIso}) RETURNING 1`
-	if (!inserted) return yield* conflict('A friend request already exists. Please try again.')
+	if (!inserted) return yield* Conflict.of('friendRequestExists')
 	yield* notifyUser(target.id, { _tag: 'FriendRequest', from: user.id })
 })
 
@@ -157,7 +150,7 @@ export const getAvatar = Effect.fn('social.getAvatar')(function* ({
 }) {
 	const env = yield* Bindings
 	const object = yield* Effect.promise(() => env.FILES.get(avatarKey(userId, revision)))
-	if (!object) return yield* notFound()
+	if (!object) return yield* NotFound.of('item')
 	return new Response(object.body, {
 		headers: {
 			'Content-Type': object.httpMetadata?.contentType ?? 'application/octet-stream',
@@ -300,7 +293,7 @@ export const socialHandlers = {
 	BlockUser: Effect.fn('social.BlockUser')(function* ({ id }) {
 		const user = yield* CurrentAccount
 		const target = yield* requireTarget(id)
-		if (target.id === user.id) return yield* conflict('You cannot block yourself')
+		if (target.id === user.id) return yield* Conflict.of('blockSelf')
 		const sql = yield* D1Client
 		const [, unfriend] = yield* Effect.orDie(
 			sql.batch([
@@ -356,7 +349,7 @@ export const socialHandlers = {
 	}),
 	GetNotification: Effect.fn('social.GetNotification')(function* ({ id }) {
 		const [notification] = yield* notifications((yield* CurrentAccount).id, [id])
-		if (!notification) return yield* notFound()
+		if (!notification) return yield* NotFound.of('item')
 		return notification
 	}),
 	ReadNotification: ({ id }) => changeNotifications([id], 'read'),

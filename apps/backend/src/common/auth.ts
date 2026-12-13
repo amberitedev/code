@@ -119,7 +119,7 @@ const requireLocal = (env: Env, origin: string, headers: Headers.Headers) =>
 	!!env.LOCAL_DEV_SECRET &&
 	headers['x-local-dev-secret'] === env.LOCAL_DEV_SECRET
 		? Effect.void
-		: Effect.fail(new NotFound({ message: 'Not found' }))
+		: Effect.fail(NotFound.of('hidden'))
 
 /** The three credentials, checked from each call's headers. */
 export const authLayer = Layer.mergeAll(

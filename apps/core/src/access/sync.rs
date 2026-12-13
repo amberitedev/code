@@ -538,7 +538,7 @@ mod tests {
     use crate::db;
 
     rsfx::import!({
-        CoreRemoved, InvalidInput, Unavailable
+        CoreRemoved, InvalidInput, Unavailable, UnavailableReason
     } from "@amberite/contracts/backend");
     use backend_rpcs::{DeleteServerShare, ForgetPlayers, ReportState};
 
@@ -657,6 +657,7 @@ mod tests {
     async fn owed_calls_retry_with_backoff_until_the_backend_answers() {
         let fake = FakeBackend::default();
         fake.fail::<ForgetPlayers>(BackendError::Unavailable(Unavailable {
+            reason: UnavailableReason::CoreOffline,
             message: "down".into(),
         }));
         let sync = sync(backend(&fake).await).await;

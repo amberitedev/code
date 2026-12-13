@@ -32,19 +32,16 @@ export type InstanceRow = {
 }
 
 export const now = () => iso(nowMillis())
-export const quarantined = () => new Forbidden({ message: 'Shared instance is quarantined' })
-export const blacklisted = () => new Forbidden({ message: 'This account cannot use sharing' })
-const notOwner = () => new Forbidden({ message: 'Only the owner can change this shared instance' })
 
 /**
  * For calls whose callers learn only that they may not, as
  * `Effect.catchTag('NotMember', revokedForbidden)`: a revoked member is refused.
  */
-export const revokedForbidden = ({ message }: NotMember) => Effect.fail(new Forbidden({ message }))
+export const revokedForbidden = () => Effect.fail(Forbidden.of('accessRevoked'))
 
 export const instance = Effect.fn('sharing.access.instance')(function* (id: string) {
 	const result = yield* first<InstanceRow>`SELECT * FROM shared_instances WHERE id = ${id}`
-	if (!result) return yield* new NotFound({ message: 'Shared instance was not found' })
+	if (!result) return yield* NotFound.of('share')
 	return result
 })
 
@@ -92,13 +89,13 @@ export const owner = Effect.fn('sharing.access.owner')(function* (
 	item: InstanceRow,
 	userId: string,
 ) {
-	if (item.owner_id !== userId) return yield* notOwner()
+	if (item.owner_id !== userId) return yield* Forbidden.of('notOwner')
 })
 
 /** The signed-in caller, refused while sharing is closed to them. */
 export const sharer = Effect.gen(function* () {
 	const user = yield* CurrentAccount
-	if (user.blacklisted) return yield* blacklisted()
+	if (user.blacklisted) return yield* Forbidden.of('sharingBlocked')
 	return user
 })
 
