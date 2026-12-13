@@ -122,6 +122,7 @@ zip = { workspace = true }
 
 [dev-dependencies]
 sharing-client = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["test-util"] }
 
 [build-dependencies]
 dotenvy = { workspace = true }

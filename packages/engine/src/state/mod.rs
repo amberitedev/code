@@ -523,6 +523,7 @@ impl Engine {
             crate::modrinth::Modrinth::new(persistence, sessions.clone());
         let installs = Arc::new(Installs::default());
         let workflows = crate::workflows::Workflows::new(&pool).await?;
+        let uploads = crate::rpc::Uploads::new(&directories);
         let state = Arc::new_cyclic(|engine| {
             hooks.bind(engine.clone());
             Self {
@@ -537,7 +538,7 @@ impl Engine {
                 instance_locks: InstanceLocks::default(),
                 publish_reports: crate::api::instance::PublishReports::default(
                 ),
-                uploads: crate::rpc::Uploads::default(),
+                uploads,
                 kinds: crate::kinds::Kinds::default(),
                 process_manager: ProcessManager::new(),
                 pool,

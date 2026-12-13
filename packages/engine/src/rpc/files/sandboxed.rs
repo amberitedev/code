@@ -538,8 +538,9 @@ pub(super) async fn stat(
 }
 
 /// Where files wait before they go into an instance: outside every instance folder.
-pub(super) fn staging(engine: &Engine) -> PathBuf {
-    engine.directories.caches_dir().join("staging")
+/// Where uploads and zips wait before they go in place.
+pub(super) fn staging(directories: &crate::state::DirectoryInfo) -> PathBuf {
+    directories.caches_dir().join("staging")
 }
 
 /// Add `dir` to `zip` under `prefix`, skipping links.
@@ -611,8 +612,9 @@ pub(super) async fn zip(
             )
         }
     };
-    let staged = staging(engine).join(format!("zip-{}", uuid::Uuid::new_v4()));
-    tokio::fs::create_dir_all(staging(engine))
+    let staged = staging(&engine.directories)
+        .join(format!("zip-{}", uuid::Uuid::new_v4()));
+    tokio::fs::create_dir_all(staging(&engine.directories))
         .await
         .map_err(die)?;
     let result = change(engine, id, {
