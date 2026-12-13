@@ -163,9 +163,9 @@ pub async fn run(sync: Arc<Sync>) {
             new_code: &sync.access.new_code,
         })
         .await;
-        let Some(key) = sync.key().await else {
-            // Paired but the key cannot be read: wait rather than spin.
-            rsfx::clock::sleep(backoff().delay(1).unwrap_or_default()).await;
+        // Paired but the key cannot be read: wait rather than spin.
+        let read_key = || async { sync.key().await.ok_or(()) };
+        let Ok(key) = rsfx::retry(read_key, backoff()).await else {
             continue;
         };
         // The link runs beside owed calls and retries on its own, so a call the backend keeps
@@ -504,7 +504,7 @@ impl Sync {
     /// Forget the owner and everything that came from them: their key, owed calls and every
     /// session. Servers and files stay. A new owner pairs the Core again.
     async fn unpair(&self) {
-        let cleared = async {
+        let clear = || async {
             let mut tx = crate::db::write(&self.db).await?;
             // `DELETE /pairing` un-paired already, and recorded who did.
             let paired: bool = sqlx::query_scalar(
@@ -524,19 +524,17 @@ impl Sync {
             unpair(&mut tx).await?;
             tx.commit().await
         };
-        match cleared.await {
-            Ok(()) => {
-                self.sessions.set_backend_session(None);
-                let _ = self.access.changed.send(Changed::Everyone);
-                println!(
-                    "\nThis Core was removed from its account. Its servers and files are untouched; pair it again to use it from the App.\n"
-                );
-            }
-            Err(error) => {
-                warn!(%error, "could not un-pair");
-                rsfx::clock::sleep(backoff().delay(1).unwrap_or_default())
-                    .await;
-            }
+        let tried = || async {
+            clear()
+                .await
+                .inspect_err(|error| warn!(%error, "could not un-pair"))
+        };
+        if rsfx::retry(tried, backoff()).await.is_ok() {
+            self.sessions.set_backend_session(None);
+            let _ = self.access.changed.send(Changed::Everyone);
+            println!(
+                "\nThis Core was removed from its account. Its servers and files are untouched; pair it again to use it from the App.\n"
+            );
         }
     }
 }

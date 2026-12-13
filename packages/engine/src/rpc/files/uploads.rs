@@ -1,15 +1,12 @@
 //! Upload sessions: files staged outside the instance, a chunk per call, then put in place
 //! together. Sessions live in memory, so an engine restart ends them.
 
-use std::{
-    collections::BTreeMap,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 use tokio::io::AsyncWriteExt;
 
 use rsfx::rpc::Failure;
+use rsfx::{RcMap, Scope, Semaphore, SubscriptionRef, rc_map};
 
 use super::super::shared::{die, fail};
 use super::sandboxed::{inner_path, kind, place, staging};
@@ -18,7 +15,7 @@ use super::{
     InvalidPath, LinkRefused, ManagedByContent, ServerOwnedFile,
     UnreadableContent, UploadNotFound, UploadOver, UploadScope, WrongOffset,
 };
-use crate::{Engine, access::Caller, archive, sandbox};
+use crate::{Engine, access::Caller, archive, sandbox, state::DirectoryInfo};
 
 /// What every call that changes an upload can fail with.
 pub(super) trait OnUpload:
@@ -27,19 +24,21 @@ pub(super) trait OnUpload:
 }
 impl<E: From<UploadNotFound> + From<UploadOver>> OnUpload for E {}
 
-/// How long an upload session lives without a request.
-const SESSION_IDLE_S: i64 = 3600;
+/// How long an upload lives without a request.
+const SESSION_IDLE: Duration = Duration::from_secs(3600);
 
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
 /// A file being sent, and how much of it has arrived.
+#[derive(Clone)]
 struct Staged {
     path: PathBuf,
     size: u64,
 }
 
+#[derive(Clone)]
 struct Session {
     instance_id: String,
     scope: UploadScope,
@@ -49,18 +48,13 @@ struct Session {
     created_at: i64,
     updated_at: i64,
     last_upload_at: Option<i64>,
-    /// Where its files wait. Removed whenever the session ends.
-    dir: PathBuf,
     /// Each file by where it goes: its path in the instance for `files`, its name for `content`.
     files: BTreeMap<String, Staged>,
-    /// Held by the chunk being written: chunks of one session take turns, so each is checked
-    /// against what the ones before it left of the disk and of its file.
-    turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Session {
     fn expires_at(&self) -> i64 {
-        self.updated_at + SESSION_IDLE_S
+        self.updated_at + SESSION_IDLE.as_secs() as i64
     }
 
     fn response(&self, upload_id: &str) -> InstanceUpload {
@@ -112,29 +106,19 @@ impl Session {
     }
 }
 
-/// Every upload session, by id.
-#[derive(Default)]
-pub struct Uploads {
-    sessions: Mutex<BTreeMap<String, Session>>,
+/// One upload: the folder its files wait in, its session, and the turn its chunks take.
+#[derive(Clone)]
+struct Upload {
+    dir: PathBuf,
+    /// Set by the call that opens the upload.
+    session: SubscriptionRef<Option<Session>>,
+    /// Chunks of one upload take turns, so each is checked against what the ones before it left
+    /// of the disk and of its file.
+    turn: Semaphore,
 }
 
-impl Uploads {
-    /// The sessions, after dropping those an hour without a request, whatever their state, and
-    /// removing what they staged.
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Session>> {
-        let mut sessions = self.sessions.lock().expect("not poisoned");
-        let now = now();
-        sessions.retain(|_, session| {
-            let live = session.expires_at() > now;
-            if !live {
-                let _ = std::fs::remove_dir_all(&session.dir);
-            }
-            live
-        });
-        sessions
-    }
-
-    /// Run `change` on the caller's session `upload_id`, under the lock, if it is still open.
+impl Upload {
+    /// Run `change` on the caller's session `upload_id`, if it is still open.
     fn change<T, E: OnUpload>(
         &self,
         caller: &Caller,
@@ -142,30 +126,107 @@ impl Uploads {
         upload_id: &str,
         change: impl FnOnce(&mut Session) -> Result<T, Failure<E>>,
     ) -> Result<T, Failure<E>> {
-        let mut sessions = self.lock();
-        let session = sessions
-            .get_mut(upload_id)
-            .filter(|session| session.belongs_to(caller, instance_id, None))
-            .ok_or_else(|| {
-                fail(UploadNotFound {
+        self.session.update(|session| {
+            let session = session
+                .as_mut()
+                .filter(|session| session.belongs_to(caller, instance_id, None))
+                .ok_or_else(|| not_found(upload_id))?;
+            if !session.open() {
+                return Err(fail(UploadOver {
                     upload_id: upload_id.to_owned(),
-                })
-            })?;
-        if !session.open() {
-            return Err(fail(UploadOver {
-                upload_id: upload_id.to_owned(),
-            }));
-        }
-        change(session)
+                }));
+            }
+            change(session)
+        })
+    }
+
+    /// End the session and remove what it staged.
+    async fn end(
+        &self,
+        status: InstanceUploadStatus,
+        upload_id: &str,
+    ) -> Option<InstanceUpload> {
+        let response = self.session.update(|session| {
+            session
+                .as_mut()
+                .map(|session| session.end(status, upload_id))
+        });
+        let _ = tokio::fs::remove_dir_all(&self.dir).await;
+        response
     }
 }
 
-pub(super) async fn open(
+fn not_found<E: OnUpload>(upload_id: &str) -> Failure<E> {
+    fail(UploadNotFound {
+        upload_id: upload_id.to_owned(),
+    })
+}
+
+/// Every upload, by id. One lives an hour past its last request, whatever its state, and its
+/// folder goes with it. They live in memory, so an engine restart ends them.
+pub struct Uploads(RcMap<String, Upload, String>);
+
+impl Uploads {
+    pub(crate) fn new(directories: &DirectoryInfo) -> Self {
+        Self::in_folder(staging(directories))
+    }
+
+    fn in_folder(staging: PathBuf) -> Self {
+        let lookup = move |upload_id: String, scope: Scope| {
+            let dir = staging.join(format!("upload-{upload_id}"));
+            async move {
+                tokio::fs::create_dir_all(&dir)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let removed = dir.clone();
+                scope.add_finalizer(async move {
+                    let _ = tokio::fs::remove_dir_all(removed).await;
+                });
+                Ok(Upload {
+                    dir,
+                    session: SubscriptionRef::new(None),
+                    turn: Semaphore::new(1),
+                })
+            }
+        };
+        // The map lives as long as the engine, so its owner scope is never closed.
+        let options = rc_map::Options::new().idle_time_to_live(SESSION_IDLE);
+        Self(RcMap::make(&Scope::new(), lookup, options))
+    }
+
+    /// The upload `upload_id`, held until `scope` closes.
+    async fn get<E: OnUpload>(
+        &self,
+        upload_id: &str,
+        scope: &Scope,
+    ) -> Result<Upload, Failure<E>> {
+        self.0
+            .get_option(upload_id.to_owned(), scope)
+            .await
+            .map_err(die)?
+            .ok_or_else(|| not_found(upload_id))
+    }
+
+    /// Every upload, with its id, held until `scope` closes.
+    async fn all(&self, scope: &Scope) -> Vec<(String, Upload)> {
+        let mut all = Vec::new();
+        for upload_id in self.0.keys() {
+            if let Ok(Some(upload)) =
+                self.0.get_option(upload_id.clone(), scope).await
+            {
+                all.push((upload_id, upload));
+            }
+        }
+        all
+    }
+}
+
+pub(super) async fn open<E>(
     engine: &Engine,
     caller: &Caller,
     instance_id: &str,
     scope: UploadScope,
-) -> InstanceUpload {
+) -> Result<InstanceUpload, Failure<E>> {
     let upload_id = uuid::Uuid::new_v4().to_string();
     let now = now();
     let session = Session {
@@ -176,48 +237,52 @@ pub(super) async fn open(
         created_at: now,
         updated_at: now,
         last_upload_at: None,
-        dir: staging(engine).join(format!("upload-{upload_id}")),
         files: BTreeMap::new(),
-        turn: Arc::default(),
     };
     let response = session.response(&upload_id);
-    let ended: Vec<PathBuf> = {
-        let mut sessions = engine.uploads.lock();
-        let ended = sessions
-            .iter_mut()
-            .filter(|(_, other)| {
+    rsfx::scoped(|held| async move {
+        for (id, other) in engine.uploads.all(&held).await {
+            let replaced = other.session.get().is_some_and(|other| {
                 other.open()
                     && other.belongs_to(caller, instance_id, Some(&scope))
-            })
-            .map(|(id, other)| {
-                other.end(InstanceUploadStatus::Cancelled, id);
-                other.dir.clone()
-            })
-            .collect();
-        sessions.insert(upload_id, session);
-        ended
-    };
-    for dir in ended {
-        let _ = tokio::fs::remove_dir_all(dir).await;
-    }
-    response
+            });
+            if replaced {
+                other.end(InstanceUploadStatus::Cancelled, &id).await;
+            }
+        }
+        let upload =
+            engine.uploads.0.get(upload_id, &held).await.map_err(die)?;
+        upload.session.set(Some(session));
+        Ok(response)
+    })
+    .await
 }
 
-pub(super) fn get(
+pub(super) async fn get(
     engine: &Engine,
     caller: &Caller,
     instance_id: &str,
     scope: &UploadScope,
 ) -> Option<InstanceUpload> {
-    engine
-        .uploads
-        .lock()
-        .iter()
-        .find(|(_, session)| {
-            session.open()
-                && session.belongs_to(caller, instance_id, Some(scope))
-        })
-        .map(|(upload_id, session)| session.response(upload_id))
+    rsfx::scoped(|held| async move {
+        engine.uploads.all(&held).await.into_iter().find_map(
+            |(upload_id, upload)| {
+                upload
+                    .session
+                    .get()
+                    .filter(|session| {
+                        session.open()
+                            && session.belongs_to(
+                                caller,
+                                instance_id,
+                                Some(scope),
+                            )
+                    })
+                    .map(|session| session.response(&upload_id))
+            },
+        )
+    })
+    .await
 }
 
 /// A chunk of `needed` bytes fits in `room`.
@@ -270,39 +335,67 @@ pub(super) async fn add_chunk<E>(
 where
     E: OnUpload + From<WrongOffset> + From<InvalidPath> + From<DiskFull>,
 {
-    let uploads = &engine.uploads;
-    let (turn, scope) =
-        uploads.change(caller, instance_id, upload_id, |session| {
-            Ok((Arc::clone(&session.turn), session.scope.clone()))
-        })?;
-    let key = match scope {
-        UploadScope::Files => inner_path(kind(engine, instance_id), name)?,
-        UploadScope::Content => sandbox::clean(name).map_err(|_| {
-            fail(InvalidPath {
-                path: name.to_owned(),
-            })
-        })?,
-    };
-    let _turn = turn.lock_owned().await;
-    // Read once it is this chunk's turn: what the chunks before it wrote counts.
-    let staged = uploads.change(caller, instance_id, upload_id, |session| {
-        let size = session.files.get(&key).map(|file| file.size);
+    rsfx::scoped(|held| async move {
+        let upload = engine.uploads.get(upload_id, &held).await?;
+        let scope =
+            upload.change(caller, instance_id, upload_id, |session| {
+                Ok(session.scope.clone())
+            })?;
+        let key = match scope {
+            UploadScope::Files => inner_path(kind(engine, instance_id), name)?,
+            UploadScope::Content => sandbox::clean(name).map_err(|_| {
+                fail(InvalidPath {
+                    path: name.to_owned(),
+                })
+            })?,
+        };
+        upload
+            .turn
+            .with_permit(chunk(
+                &upload,
+                caller,
+                instance_id,
+                upload_id,
+                &key,
+                offset,
+                bytes,
+            ))
+            .await
+    })
+    .await
+}
+
+/// Add the chunk, once it is its turn: what the chunks before it wrote counts.
+async fn chunk<E>(
+    upload: &Upload,
+    caller: &Caller,
+    instance_id: &str,
+    upload_id: &str,
+    key: &str,
+    offset: u64,
+    bytes: &[u8],
+) -> Result<InstanceUpload, Failure<E>>
+where
+    E: OnUpload + From<WrongOffset> + From<DiskFull>,
+{
+    let staged = upload.change(caller, instance_id, upload_id, |session| {
+        let size = session.files.get(key).map(|file| file.size);
         match (offset, size) {
             (0, _) => {}
             (offset, Some(size)) if offset == size => {}
             (_, size) => {
                 return Err(fail(WrongOffset {
-                    path: key.clone(),
+                    path: key.to_owned(),
                     offset,
                     size: size.unwrap_or(0),
                 }));
             }
         }
-        Ok(session.files.get(&key).map_or_else(
+        Ok(session.files.get(key).map_or_else(
             // Its own folder keeps the name, which content reads its kind from.
             || {
                 let file_name = key.rsplit('/').next().unwrap_or_default();
-                session
+                upload
                     .dir
                     .join(uuid::Uuid::new_v4().to_string())
                     .join(file_name)
@@ -314,16 +407,16 @@ where
         // Whatever stopped it, nothing half-written stays.
         let _ = tokio::fs::remove_file(&staged).await;
         let _ =
-            uploads.change::<_, E>(caller, instance_id, upload_id, |session| {
-                session.files.remove(&key);
+            upload.change::<_, E>(caller, instance_id, upload_id, |session| {
+                session.files.remove(key);
                 Ok(())
             });
         return Err(error);
     }
-    let committed = uploads.change(caller, instance_id, upload_id, |session| {
+    let committed = upload.change(caller, instance_id, upload_id, |session| {
         let now = now();
         session.files.insert(
-            key.clone(),
+            key.to_owned(),
             Staged {
                 path: staged.clone(),
                 size: offset + bytes.len() as u64,
@@ -359,11 +452,11 @@ where
         + Send
         + 'static,
 {
-    // Taken in one step, so a second finalize finds the session over.
-    let (scope, files, dir) =
-        engine
-            .uploads
-            .change(caller, instance_id, upload_id, |session| {
+    rsfx::scoped(|held| async move {
+        let upload = engine.uploads.get(upload_id, &held).await?;
+        // Taken in one step, so a second finalize finds the session over.
+        let (scope, files) =
+            upload.change(caller, instance_id, upload_id, |session| {
                 session.status = InstanceUploadStatus::Finalizing;
                 session.updated_at = now();
                 let files = session
@@ -371,56 +464,68 @@ where
                     .iter()
                     .map(|(key, file)| (key.clone(), file.path.clone()))
                     .collect::<Vec<_>>();
-                Ok((session.scope.clone(), files, session.dir.clone()))
+                Ok((session.scope.clone(), files))
             })?;
-    let result = async {
-        match scope {
-            UploadScope::Files => place(engine, instance_id, files).await,
-            UploadScope::Content => {
-                for (name, staged) in &files {
-                    // Read here: a file the engine cannot read as content is the caller's.
-                    let kind = crate::state::instances::commands::infer_project_type_path(staged)
-                        .await
-                        .map_err(|error| {
-                            match super::super::input_reason(&error) {
-                                Some(reason) => fail(UnreadableContent {
-                                    path: name.clone(),
-                                    reason,
-                                }),
-                                None => super::super::defect(error),
-                            }
-                        })?;
-                    crate::instance::add_project_from_path(
-                        engine,
-                        instance_id,
+        let result = put_in_place(engine, instance_id, scope, files).await;
+        let status = if result.is_ok() {
+            InstanceUploadStatus::Finalized
+        } else {
+            InstanceUploadStatus::Cancelled
+        };
+        let response = upload.end(status, upload_id).await;
+        result?;
+        response.ok_or_else(|| not_found(upload_id))
+    })
+    .await
+}
+
+async fn put_in_place<E>(
+    engine: &Arc<Engine>,
+    instance_id: &str,
+    scope: UploadScope,
+    files: Vec<(String, PathBuf)>,
+) -> Result<(), Failure<E>>
+where
+    E: From<InstanceNotFound>
+        + From<ManagedByContent>
+        + From<LinkRefused>
+        + From<ServerOwnedFile>
+        + From<FileBusy>
+        + From<UnreadableContent>
+        + Send
+        + 'static,
+{
+    match scope {
+        UploadScope::Files => place(engine, instance_id, files).await,
+        UploadScope::Content => {
+            for (name, staged) in &files {
+                // Read here: a file the engine cannot read as content is the caller's.
+                let kind =
+                    crate::state::instances::commands::infer_project_type_path(
                         staged,
-                        Some(kind),
                     )
                     .await
-                    .map_err(super::super::defect)?;
-                }
-                Ok(())
+                    .map_err(|error| {
+                        match super::super::input_reason(&error) {
+                            Some(reason) => fail(UnreadableContent {
+                                path: name.clone(),
+                                reason,
+                            }),
+                            None => super::super::defect(error),
+                        }
+                    })?;
+                crate::instance::add_project_from_path(
+                    engine,
+                    instance_id,
+                    staged,
+                    Some(kind),
+                )
+                .await
+                .map_err(super::super::defect)?;
             }
+            Ok(())
         }
     }
-    .await;
-    let _ = tokio::fs::remove_dir_all(&dir).await;
-    let status = if result.is_ok() {
-        InstanceUploadStatus::Finalized
-    } else {
-        InstanceUploadStatus::Cancelled
-    };
-    let response = engine
-        .uploads
-        .lock()
-        .get_mut(upload_id)
-        .map(|session| session.end(status, upload_id));
-    result?;
-    response.ok_or_else(|| {
-        fail(UploadNotFound {
-            upload_id: upload_id.to_owned(),
-        })
-    })
 }
 
 /// Cancel it and remove what it staged. A session being finalized can no longer be cancelled.
@@ -430,22 +535,46 @@ pub(super) async fn cancel<E: OnUpload>(
     instance_id: &str,
     upload_id: &str,
 ) -> Result<InstanceUpload, Failure<E>> {
-    let (response, dir) =
-        engine
-            .uploads
-            .change(caller, instance_id, upload_id, |session| {
-                let response =
-                    session.end(InstanceUploadStatus::Cancelled, upload_id);
-                Ok((response, session.dir.clone()))
-            })?;
-    let _ = tokio::fs::remove_dir_all(dir).await;
-    Ok(response)
+    rsfx::scoped(|held| async move {
+        let upload = engine.uploads.get(upload_id, &held).await?;
+        upload.change(caller, instance_id, upload_id, |_| Ok(()))?;
+        let response =
+            upload.end(InstanceUploadStatus::Cancelled, upload_id).await;
+        response.ok_or_else(|| not_found(upload_id))
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::rpc::engine_rpcs::AddInstanceUploadChunkError;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_upload_an_hour_without_a_request_goes_with_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let uploads = &Uploads::in_folder(dir.path().into());
+        let upload = rsfx::scoped(|held| async move {
+            uploads.0.get("u".to_owned(), &held).await.unwrap()
+        });
+        let dir = upload.await.dir;
+        assert!(dir.exists(), "made when the upload opens");
+
+        tokio::time::advance(SESSION_IDLE - Duration::from_secs(1)).await;
+        rsfx::scoped(|held| async move {
+            uploads
+                .get::<AddInstanceUploadChunkError>("u", &held)
+                .await
+                .unwrap();
+        })
+        .await;
+        tokio::time::advance(SESSION_IDLE - Duration::from_secs(1)).await;
+        assert!(dir.exists(), "a request restarts its hour");
+
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(!dir.exists());
+        assert!(uploads.0.keys().is_empty());
+    }
 
     // A full disk is hard to make on demand: this checks what a chunk that does not fit becomes.
     #[test]

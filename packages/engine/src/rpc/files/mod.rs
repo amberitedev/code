@@ -208,7 +208,7 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<InstanceUpload, Failure<OpenInstanceUploadError>> {
         let caller = self.on_existing_instance(&call, &instance_id).await?;
-        Ok(uploads::open(&self.engine, &caller, &instance_id, scope).await)
+        uploads::open(&self.engine, &caller, &instance_id, scope).await
     }
 
     async fn get_instance_upload(
@@ -217,7 +217,7 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<Option<InstanceUpload>, Failure<GetInstanceUploadError>> {
         let caller = self.on_existing_instance(&call, &instance_id).await?;
-        Ok(uploads::get(&self.engine, &caller, &instance_id, &scope))
+        Ok(uploads::get(&self.engine, &caller, &instance_id, &scope).await)
     }
 
     async fn add_instance_upload_chunk(
