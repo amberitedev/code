@@ -1,8 +1,9 @@
 /** Running games. `WatchProcessEvents` reports starts and exits. */
 import * as Schema from 'effect/Schema'
-import { Rpc, RpcGroup } from 'effect/rpc'
+import * as Rpc from 'effect/rpc/Rpc'
+import * as RpcGroup from 'effect/rpc/RpcGroup'
 
-import { EngineError } from './shared'
+import { Forbidden, InstanceNotFound, SessionEnded } from './shared'
 
 export const Process = Schema.Struct({
 	processId: Schema.String,
@@ -13,14 +14,37 @@ export const Process = Schema.Struct({
 })
 export type Process = typeof Process.Type
 
-export const ProcessRpcs = RpcGroup.make(
-	/** The running games of every instance the caller may view. */
-	Rpc.make('ListProcesses', { success: Schema.Array(Process), error: EngineError }),
+/** The id is not the UUID a running game is named by. */
+export class InvalidProcessId extends Schema.TaggedError<InvalidProcessId>()('InvalidProcessId', {
+	processId: Schema.String,
+}) {
+	override get message(): string {
+		return `"${this.processId}" is not the id of a running game.`
+	}
+}
+
+/** Every instance call can be refused by the host's access check. */
+const access = [SessionEnded, Forbidden, InstanceNotFound] as const
+
+/** The running games of one instance. */
+export const InstanceProcessRpcs = RpcGroup.make(
 	Rpc.make('ListInstanceProcesses', {
 		payload: { instanceId: Schema.String },
 		success: Schema.Array(Process),
-		error: EngineError,
+		error: Schema.Union(access),
+	}),
+)
+
+/** Running games, whichever instance. Each call fails only with its own errors. */
+export const ProcessRpcs = RpcGroup.make(
+	/** The running games of every instance the caller may view. */
+	Rpc.make('ListProcesses', {
+		success: Schema.Array(Process),
+		error: Schema.Union([SessionEnded, Forbidden]),
 	}),
 	/** A game that already exited is not an error. */
-	Rpc.make('KillProcess', { payload: { processId: Schema.String }, error: EngineError }),
+	Rpc.make('KillProcess', {
+		payload: { processId: Schema.String },
+		error: Schema.Union([...access, InvalidProcessId]),
+	}),
 )

@@ -110,6 +110,32 @@ describe('the world and server list calls', () => {
 	})
 })
 
+describe('the logs, Java and process calls', () => {
+	const owner = ['Forbidden', 'SessionEnded']
+	it.each([
+		['ListInstanceLogs', []],
+		['GetInstanceLogOutput', ['InvalidLogName', 'LogNotFound']],
+		['DeleteInstanceLog', ['InvalidLogName', 'LogInUse', 'LogNotFound']],
+		['WatchLiveLog', []],
+		['ClearLiveLog', []],
+		['ListInstanceProcesses', []],
+		['KillProcess', ['InvalidProcessId']],
+	])('%s fails with its own errors', (tag, own) => {
+		expect(errors(tag)).toEqual([...access, ...own].toSorted())
+	})
+
+	it.each([
+		['GetJavaVersions', []],
+		['SetJavaVersion', []],
+		['FindJavaInstalls', []],
+		['InstallJava', ['JavaDownloadFailed', 'JavaNotAvailable']],
+		['GetSystemMemory', []],
+		['ListProcesses', []],
+	])('%s belongs to no instance', (tag, own) => {
+		expect(errors(tag)).toEqual([...owner, ...own].toSorted())
+	})
+})
+
 describe('NotForThisKind', () => {
 	it('says which kind the call does not apply to', () => {
 		const error = new NotForThisKind({ instanceId: 'a', kind: { _tag: 'Server' }, operation: 'Launch' })

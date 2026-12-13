@@ -1813,7 +1813,7 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
 
     use super::{
         EngineRpcs,
-        engine_rpcs::{GetInstance, ListInstanceLogs},
+        engine_rpcs::{GetInstance, ListInstanceLogs, ListInstanceLogsError},
     };
 
     rsfx::import!({ EngineError } from "@amberite/contracts/engine");
@@ -1881,7 +1881,10 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
         .unwrap();
     let ended = owner.call(logs()).await;
     assert!(
-        matches!(ended, Err(RpcError::Failure(EngineError::SessionEnded(_)))),
+        matches!(
+            ended,
+            Err(RpcError::Failure(ListInstanceLogsError::SessionEnded(_)))
+        ),
         "{ended:?}"
     );
 }

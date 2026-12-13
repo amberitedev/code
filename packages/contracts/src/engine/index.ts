@@ -10,7 +10,6 @@ import { FileRpcs } from './files'
 import { InstallRpcs } from './installs'
 import { InstanceRpcs } from './instances'
 import { JavaRpcs } from './java'
-import { LogRpcs } from './logs'
 import { ModrinthRpcs } from './modrinth'
 import { ProcessRpcs } from './processes'
 import { SharingRpcs } from './sharing'
@@ -49,7 +48,6 @@ export const EngineRpcs = InstanceRpcs.merge(
 	InstallRpcs,
 	SharingRpcs,
 	WorldRpcs,
-	LogRpcs,
 	ProcessRpcs,
 	JavaRpcs,
 	StoreRpcs,

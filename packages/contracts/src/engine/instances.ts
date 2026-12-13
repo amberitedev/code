@@ -5,6 +5,8 @@ import { Rpc, RpcGroup } from 'effect/rpc'
 import { IconConfig } from '@modrinth/content-management'
 import { InstanceFileRpcs } from './files'
 import { EngineError, hostPath, InstanceKind, ModLoader, Num, ReleaseChannel } from './shared'
+import { InstanceLogRpcs } from './logs'
+import { InstanceProcessRpcs } from './processes'
 import { InstanceWorldRpcs } from './worlds'
 
 export const InstanceInstallStage = Schema.Literals([
@@ -205,4 +207,4 @@ export const InstanceRpcs = RpcGroup.make(
 		success: Num.u32,
 		error: EngineError,
 	}),
-).merge(InstanceFileRpcs, InstanceWorldRpcs)
+).merge(InstanceFileRpcs, InstanceWorldRpcs, InstanceLogRpcs, InstanceProcessRpcs)

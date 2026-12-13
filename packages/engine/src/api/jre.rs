@@ -88,6 +88,14 @@ pub async fn auto_install_java_with_reporter(
     auto_install_java_inner(state, java_version, false, Some(reporter)).await
 }
 
+/// What a Java call fails with that its caller can act on. It rides on an error as context, and
+/// `error.downcast_ref::<JavaProblem>()` finds it again. Any other failure is a bug.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum JavaProblem {
+    #[error("no Java package is published for this computer")]
+    NoPackage,
+}
+
 const JAVA_INSTALL_STEPS: u64 = 4;
 const JAVA_DOWNLOAD_PROGRESS_MIN_BYTES: u64 = 256 * 1024;
 
@@ -660,9 +668,11 @@ async fn install_java(
 
         Ok(java_path)
     } else {
-        bail!(ErrorKind::LauncherError(format!(
-            "no Java Version found for Java version {java_version}, OS {os}, and Architecture {arch}",
-        )))
+        Err(anyhow::Error::from(JavaProblem::NoPackage).context(
+            format!(
+                "no Java Version found for Java version {java_version}, OS {os}, and Architecture {arch}"
+            ),
+        ))
     }
 }
 
