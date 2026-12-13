@@ -12,31 +12,31 @@ use rsfx::schema::Uint8Array;
 
 pub use self::uploads::Uploads;
 use super::engine_rpcs::{
-    AddInstanceUploadChunk, CancelInstanceUpload, CreateInstanceDirectory,
+    AddInstanceUploadChunk, AddInstanceUploadChunkError, CancelInstanceUpload,
+    CancelInstanceUploadError, CreateInstanceDirectory,
     CreateInstanceDirectoryError, DeleteInstanceFile, DeleteInstanceFileError,
     ExtractInstanceZip, ExtractInstanceZipError, FinalizeInstanceUpload,
-    GetInstanceIcon, GetInstanceUpload, ListInstanceFiles,
+    FinalizeInstanceUploadError, GetInstanceIcon, GetInstanceIconError,
+    GetInstanceUpload, GetInstanceUploadError, ListInstanceFiles,
     ListInstanceFilesError, MoveInstanceFile, MoveInstanceFileError,
-    OpenInstanceUpload, ReadInstanceFile, ReadInstanceFileError,
-    RemoveInstanceIcon, SetEditedInstanceIcon, SetInstanceIcon,
-    StatInstanceFile, StatInstanceFileError, WriteInstanceFile,
-    WriteInstanceFileError, ZipInstanceFiles, ZipInstanceFilesError,
+    OpenInstanceUpload, OpenInstanceUploadError, ReadInstanceFile,
+    ReadInstanceFileError, RemoveInstanceIcon, RemoveInstanceIconError,
+    SetEditedInstanceIcon, SetEditedInstanceIconError, SetInstanceIcon,
+    SetInstanceIconError, StatInstanceFile, StatInstanceFileError,
+    WriteInstanceFile, WriteInstanceFileError, ZipInstanceFiles,
+    ZipInstanceFilesError,
 };
-use super::shared::{die, modrinth, to_wire};
-use super::{
-    EngineError, EngineRpcs, Handlers, failed, invalid, not_found, streams,
-    unary,
-};
+use super::shared::{die, fail, modrinth, to_wire};
+use super::{EngineRpcs, Handlers, defect, input_reason, streams, unary};
 use crate::instance;
 
 import!({
     DiskFull, ExtractDryRunResult, FileBusy, FileExists, FileNotFound, FolderNotEmpty,
-    InstanceNotFound, InvalidArchive, InvalidPath, LinkRefused, ManagedByContent,
-    ServerOwnedFile, InstanceFileItem, InstanceFileKind, InstanceFileStat, InstanceUpload,
-    InstanceUploadStatus, InstanceZipRequest, UploadScope,
+    InstanceNotFound, InvalidArchive, InvalidIcon, InvalidPath, LinkRefused, ManagedByContent,
+    NoIcon, ServerOwnedFile, InstanceFileItem, InstanceFileKind, InstanceFileStat, InstanceUpload,
+    InstanceUploadStatus, InstanceZipRequest, UnreadableContent, UploadNotFound, UploadOver,
+    UploadScope, WrongOffset,
 } from "@amberite/contracts/engine");
-
-type Answer<T> = Result<<T as rsfx::rpc::Rpc>::Success, EngineError>;
 
 /// How much of a file each item of [`ReadInstanceFile`] carries.
 const READ_CHUNK: usize = 256 * 1024;
@@ -69,10 +69,6 @@ pub(super) fn register(
         ]
     );
     streams!(builder, rpc, [read_instance_file])
-}
-
-fn no_icon() -> EngineError {
-    not_found("This instance has no icon.")
 }
 
 impl Handlers {
@@ -210,8 +206,8 @@ impl Handlers {
         &self,
         OpenInstanceUpload { instance_id, scope }: OpenInstanceUpload,
         call: RpcContext,
-    ) -> Result<InstanceUpload, EngineError> {
-        let caller = self.instance(&call, &instance_id).await?;
+    ) -> Result<InstanceUpload, Failure<OpenInstanceUploadError>> {
+        let caller = self.on_instance(&call, &instance_id).await?;
         Ok(uploads::open(&self.engine, &caller, &instance_id, scope).await)
     }
 
@@ -219,8 +215,8 @@ impl Handlers {
         &self,
         GetInstanceUpload { instance_id, scope }: GetInstanceUpload,
         call: RpcContext,
-    ) -> Answer<GetInstanceUpload> {
-        let caller = self.instance(&call, &instance_id).await?;
+    ) -> Result<Option<InstanceUpload>, Failure<GetInstanceUploadError>> {
+        let caller = self.on_instance(&call, &instance_id).await?;
         Ok(uploads::get(&self.engine, &caller, &instance_id, &scope))
     }
 
@@ -234,8 +230,8 @@ impl Handlers {
             bytes,
         }: AddInstanceUploadChunk,
         call: RpcContext,
-    ) -> Result<InstanceUpload, EngineError> {
-        let caller = self.instance(&call, &instance_id).await?;
+    ) -> Result<InstanceUpload, Failure<AddInstanceUploadChunkError>> {
+        let caller = self.on_instance(&call, &instance_id).await?;
         uploads::add_chunk(
             &self.engine,
             &caller,
@@ -255,8 +251,8 @@ impl Handlers {
             upload_id,
         }: FinalizeInstanceUpload,
         call: RpcContext,
-    ) -> Result<InstanceUpload, EngineError> {
-        let caller = self.instance(&call, &instance_id).await?;
+    ) -> Result<InstanceUpload, Failure<FinalizeInstanceUploadError>> {
+        let caller = self.on_instance(&call, &instance_id).await?;
         uploads::finalize(&self.engine, &caller, &instance_id, &upload_id).await
     }
 
@@ -267,8 +263,8 @@ impl Handlers {
             upload_id,
         }: CancelInstanceUpload,
         call: RpcContext,
-    ) -> Result<InstanceUpload, EngineError> {
-        let caller = self.instance(&call, &instance_id).await?;
+    ) -> Result<InstanceUpload, Failure<CancelInstanceUploadError>> {
+        let caller = self.on_instance(&call, &instance_id).await?;
         uploads::cancel(&self.engine, &caller, &instance_id, &upload_id).await
     }
 
@@ -276,24 +272,24 @@ impl Handlers {
         &self,
         GetInstanceIcon { instance_id }: GetInstanceIcon,
         call: RpcContext,
-    ) -> Answer<GetInstanceIcon> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<Uint8Array, Failure<GetInstanceIconError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
         instance::read_icon(&self.engine, &instance_id)
             .await
-            .map_err(failed)?
+            .map_err(defect)?
             .map(Uint8Array)
-            .ok_or_else(no_icon)
+            .ok_or_else(|| fail(NoIcon { instance_id }))
     }
 
     async fn set_instance_icon(
         &self,
         SetInstanceIcon { instance_id, image }: SetInstanceIcon,
         call: RpcContext,
-    ) -> Answer<SetInstanceIcon> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<(), Failure<SetInstanceIconError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
         instance::edit_icon_image(&self.engine, &instance_id, image.0, None)
             .await
-            .map_err(invalid)
+            .map_err(invalid_icon)
     }
 
     async fn set_edited_instance_icon(
@@ -304,8 +300,8 @@ impl Handlers {
             image,
         }: SetEditedInstanceIcon,
         call: RpcContext,
-    ) -> Answer<SetEditedInstanceIcon> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<(), Failure<SetEditedInstanceIconError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
         instance::edit_icon_image(
             &self.engine,
             &instance_id,
@@ -313,23 +309,31 @@ impl Handlers {
             Some(modrinth(&config)),
         )
         .await
-        .map_err(invalid)
+        .map_err(invalid_icon)
     }
 
     async fn remove_instance_icon(
         &self,
         RemoveInstanceIcon { instance_id }: RemoveInstanceIcon,
         call: RpcContext,
-    ) -> Answer<RemoveInstanceIcon> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<(), Failure<RemoveInstanceIconError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
         if instance::remove_icon(&self.engine, &instance_id)
             .await
-            .map_err(failed)?
+            .map_err(defect)?
         {
             Ok(())
         } else {
-            Err(no_icon())
+            Err(fail(NoIcon { instance_id }))
         }
+    }
+}
+
+/// An image the engine refused is the caller's; any other failure is a defect.
+fn invalid_icon<E: From<InvalidIcon>>(error: crate::Error) -> Failure<E> {
+    match input_reason(&error) {
+        Some(reason) => fail(InvalidIcon { reason }),
+        None => defect(error),
     }
 }
 

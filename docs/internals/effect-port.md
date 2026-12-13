@@ -99,7 +99,7 @@ service for any platform, never as an Amberite-only shortcut. Anything else rsfx
 ## Moving an area onto typed errors
 
 Engine calls move one area at a time, the Files tab first (`contracts/src/engine/files.ts`,
-`engine/src/rpc/files`), then worlds. Copy them.
+`engine/src/rpc/files`), then worlds, instances, the store, uploads and the icon. Copy them.
 
 - **Errors are per call, never a shared bag.** A call's `error` is a union of the access errors
   (`SessionEnded`, `Forbidden`, `InstanceNotFound`) and only what that call can fail with. Errors
@@ -113,14 +113,15 @@ Engine calls move one area at a time, the Files tab first (`contracts/src/engine
 - **Let the compiler check the union.** A handler returns `Result<_, Failure<{Call}Error>>`. A
   helper that can raise an error is generic over the call's error and asks for exactly that:
   `fn io_error<E: From<LinkRefused> + From<FileBusy>>(..) -> Failure<E>`. A call that does not
-  declare an error a helper raises does not compile. Access goes through `Handlers::on_instance`.
+  declare an error a helper raises does not compile. Access goes through `Handlers::on_instance`, or `on_caller` and `on_host` for a call with no
+  instance.
 - **Dispatch on the instance's kind, not the engine's side.** Moved calls join `InstanceRpcs`.
   What a player's instance and a server do differently goes behind a method of
   `engine::kinds::Kind`, reached with `engine.kinds.of(&engine.kind_of(id))`. A call only one
   kind does answers `NotForThisKind` for the other, and declares it. `Handlers::on_played_instance`
   does that check for the calls only a player's instance does (worlds and the server list).
 - **Calls not moved yet stay on `EngineError`.** Where one shares a moved helper, convert at its
-  edge (`rpc/files/uploads.rs`) instead of keeping two copies.
+  edge instead of keeping two copies.
 
 Before calling an area done:
 

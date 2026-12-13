@@ -3,10 +3,19 @@ import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { IconConfig } from '@modrinth/content-management'
-import { InstanceFileRpcs } from './files'
-import { EngineError, hostPath, InstanceKind, ModLoader, Num, ReleaseChannel } from './shared'
+import { InstanceFileRpcs, InstanceIconRpcs, InstanceUploadRpcs } from './files'
 import { InstanceLogRpcs } from './logs'
 import { InstanceProcessRpcs } from './processes'
+import {
+	Forbidden,
+	hostPath,
+	InstanceKind,
+	InstanceNotFound,
+	ModLoader,
+	Num,
+	ReleaseChannel,
+	SessionEnded,
+} from './shared'
 import { InstanceWorldRpcs } from './worlds'
 
 export const InstanceInstallStage = Schema.Literals([
@@ -175,36 +184,61 @@ export const InstanceUpdate = Schema.Struct({
 })
 export type InstanceUpdate = typeof InstanceUpdate.Type
 
+/** A link or an id the engine cannot read. */
+export class InvalidId extends Schema.TaggedError<InvalidId>()('InvalidId', {
+	value: Schema.String,
+	/** What the id names, such as "Modrinth project id". */
+	what: Schema.String,
+}) {
+	override get message(): string {
+		return `${JSON.stringify(this.value)} is not a valid ${this.what}`
+	}
+}
+
+/** Every instance call can be refused by the host's access check. */
+const access = [SessionEnded, Forbidden, InstanceNotFound] as const
+
 /**
  * Every call on one instance, whatever its kind. Areas still on `EngineError` live in their own
- * groups until they move here with their own errors.
+ * groups until they move here with their own errors. Each call fails only with its own errors;
+ * anything else is a defect.
  */
 export const InstanceRpcs = RpcGroup.make(
 	/** Every instance the caller may view. */
-	Rpc.make('ListInstances', { success: Schema.Array(Instance), error: EngineError }),
+	Rpc.make('ListInstances', {
+		success: Schema.Array(Instance),
+		error: Schema.Union([SessionEnded, Forbidden]),
+	}),
 	/** The instances among `ids` that exist and the caller may view. */
 	Rpc.make('GetInstances', {
 		payload: { ids: Schema.Array(Schema.String) },
 		success: Schema.Array(Instance),
-		error: EngineError,
+		error: Schema.Union([SessionEnded, Forbidden]),
 	}),
 	Rpc.make('GetInstance', {
 		payload: { id: Schema.String },
 		success: Instance,
-		error: EngineError,
+		error: Schema.Union([...access]),
 	}),
 	/** Deletes the instance and its folder. */
-	Rpc.make('RemoveInstance', { payload: { id: Schema.String }, error: EngineError }),
+	Rpc.make('RemoveInstance', { payload: { id: Schema.String }, error: Schema.Union([...access]) }),
 	Rpc.make('EditInstance', {
 		payload: { id: Schema.String, update: InstanceUpdate },
-		error: EngineError,
+		error: Schema.Union([...access, InvalidId]),
 	}),
 	/** Stops the instance's running game. */
-	Rpc.make('KillInstance', { payload: { id: Schema.String }, error: EngineError }),
+	Rpc.make('KillInstance', { payload: { id: Schema.String }, error: Schema.Union([...access]) }),
 	/** The Java major version the instance's game version and loader run on. */
 	Rpc.make('GetRecommendedJavaVersion', {
 		payload: { id: Schema.String },
 		success: Num.u32,
-		error: EngineError,
+		error: Schema.Union([...access]),
 	}),
-).merge(InstanceFileRpcs, InstanceWorldRpcs, InstanceLogRpcs, InstanceProcessRpcs)
+).merge(
+	InstanceFileRpcs,
+	InstanceUploadRpcs,
+	InstanceIconRpcs,
+	InstanceWorldRpcs,
+	InstanceLogRpcs,
+	InstanceProcessRpcs,
+)

@@ -164,6 +164,17 @@ impl Handlers {
         self.host(call).await.map_err(host_failure)
     }
 
+    /// As [`Self::caller`], for a call that fails with its own errors.
+    async fn on_caller<E>(
+        &self,
+        call: &RpcContext,
+    ) -> Result<Caller, Failure<E>>
+    where
+        E: From<SessionEnded> + From<Forbidden>,
+    {
+        self.caller(call).await.map_err(host_failure)
+    }
+
     /// The caller, allowed over the whole engine, such as its settings and Java.
     async fn host(&self, call: &RpcContext) -> Result<Caller, EngineError> {
         let caller = self.caller(call).await?;
@@ -296,40 +307,39 @@ fn failed(error: crate::Error) -> EngineError {
     EngineFailure { kind, message }.into()
 }
 
-/// [`failed`] for a call whose every `InputError` is about what the caller sent. Upstream also
-/// raises `InputError` for its own failures, so [`failed`] cannot call it invalid input.
-fn invalid(error: crate::Error) -> EngineError {
-    if crate::error_kinds(&error)
+/// What an `InputError` says is wrong with what the caller sent, if `error` holds one. Upstream
+/// also raises `InputError` for its own failures, so only a call whose every `InputError` is about
+/// its input may call this invalid input.
+fn input_reason(error: &crate::Error) -> Option<String> {
+    crate::error_kinds(error)
         .any(|kind| matches!(kind, ErrorKind::InputError(_)))
-    {
-        // Upstream's "invalid input: " tells the person reading the reason nothing.
-        let reason = format!("{error:#}").replace("invalid input: ", "");
-        let mut chars = reason.chars();
-        let message = chars
-            .next()
-            .map(|first| first.to_uppercase().chain(chars).collect())
-            .unwrap_or(reason);
-        return InvalidInput { message }.into();
+        .then(|| {
+            // Upstream's "invalid input: " tells the person reading the reason nothing.
+            let reason = format!("{error:#}").replace("invalid input: ", "");
+            let mut chars = reason.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect())
+                .unwrap_or(reason)
+        })
+}
+
+/// [`failed`] for a call whose every `InputError` is about what the caller sent.
+fn invalid(error: crate::Error) -> EngineError {
+    match input_reason(&error) {
+        Some(message) => InvalidInput { message }.into(),
+        None => failed(error),
     }
-    failed(error)
+}
+
+/// A failure no caller can act on, which the call does not declare.
+fn defect<E>(error: crate::Error) -> Failure<E> {
+    tracing::warn!("{error:?}");
+    Failure::die(format!("{error:#}"))
 }
 
 fn invalid_input(message: impl Into<String>) -> EngineError {
     InvalidInput {
-        message: message.into(),
-    }
-    .into()
-}
-
-fn not_found(message: impl Into<String>) -> EngineError {
-    NotFound {
-        message: message.into(),
-    }
-    .into()
-}
-
-fn conflict(message: impl Into<String>) -> EngineError {
-    Conflict {
         message: message.into(),
     }
     .into()

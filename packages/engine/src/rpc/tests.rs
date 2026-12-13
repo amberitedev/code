@@ -1,4 +1,5 @@
 mod files;
+mod instances;
 mod java_processes;
 mod logs;
 mod worlds;
@@ -189,10 +190,7 @@ async fn access_decides_what_a_caller_sees() {
             id: "theirs".into(),
         })
         .await;
-    assert!(
-        matches!(refused, Err(RpcError::Failure(EngineError::Forbidden(_)))),
-        "{refused:?}"
-    );
+    assert_eq!(failed(refused), "Forbidden");
 }
 
 #[tokio::test]
@@ -218,10 +216,7 @@ async fn an_upload_arrives_in_chunks_and_reads_back() {
     // Offset 0 starts the file over, as a retried upload does.
     client.call(chunk(0, b"hello ")).await.unwrap();
     let skipped = client.call(chunk(100, b"!")).await;
-    assert!(
-        matches!(skipped, Err(RpcError::Failure(EngineError::Conflict(_)))),
-        "{skipped:?}"
-    );
+    assert_eq!(failed(skipped), "WrongOffset");
     client.call(chunk(6, b"world")).await.unwrap();
     client
         .call(FinalizeInstanceUpload {

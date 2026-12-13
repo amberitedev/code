@@ -2,7 +2,7 @@
 import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
-import { EngineError, Num } from './shared'
+import { Forbidden, Num, SessionEnded } from './shared'
 
 export const StoreUsage = Schema.Struct({
 	/** What the store takes on disk, each file once, game files and Java included. */
@@ -23,9 +23,15 @@ export const StoreUsage = Schema.Struct({
 export type StoreUsage = typeof StoreUsage.Type
 
 export const StoreRpcs = RpcGroup.make(
-	Rpc.make('GetStoreUsage', { success: StoreUsage, error: EngineError }),
+	Rpc.make('GetStoreUsage', {
+		success: StoreUsage,
+		error: Schema.Union([SessionEnded, Forbidden]),
+	}),
 	/** Deletes cached files no instance uses, and answers the bytes freed. */
-	Rpc.make('CleanStore', { success: Num.u64, error: EngineError }),
+	Rpc.make('CleanStore', { success: Num.u64, error: Schema.Union([SessionEnded, Forbidden]) }),
 	/** The bytes unused cached files may take before cleanup deletes them. */
-	Rpc.make('SetStoreCacheLimit', { payload: { bytes: Num.u64 }, error: EngineError }),
+	Rpc.make('SetStoreCacheLimit', {
+		payload: { bytes: Num.u64 },
+		error: Schema.Union([SessionEnded, Forbidden]),
+	}),
 )

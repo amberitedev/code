@@ -27,6 +27,7 @@ const tagOf = (ast: SchemaAST.AST): string => {
 }
 
 const access = ['Forbidden', 'InstanceNotFound', 'SessionEnded']
+const caller = ['Forbidden', 'SessionEnded']
 
 describe('the Files calls', () => {
 	// Each call declares only what it can fail with. A change here is a change to what callers handle.
@@ -138,7 +139,62 @@ describe('the logs, Java and process calls', () => {
 
 describe('NotForThisKind', () => {
 	it('says which kind the call does not apply to', () => {
-		const error = new NotForThisKind({ instanceId: 'a', kind: { _tag: 'Server' }, operation: 'Launch' })
+		const error = new NotForThisKind({
+			instanceId: 'a',
+			kind: { _tag: 'Server' },
+			operation: 'Launch',
+		})
 		expect(error.message).toBe('Launch does not apply to a server.')
+	})
+})
+
+describe('the instance calls', () => {
+	it.each([
+		['ListInstances', caller],
+		['GetInstances', caller],
+		['GetInstance', access],
+		['RemoveInstance', access],
+		['EditInstance', [...access, 'InvalidId']],
+		['KillInstance', access],
+		['GetRecommendedJavaVersion', access],
+	])('%s fails with its own errors', (tag, own) => {
+		expect(errors(tag)).toEqual([...own].toSorted())
+	})
+})
+
+describe('the store calls', () => {
+	it.each(['GetStoreUsage', 'CleanStore', 'SetStoreCacheLimit'])('%s needs the host', (tag) => {
+		expect(errors(tag)).toEqual(caller)
+	})
+})
+
+describe('the upload and icon calls', () => {
+	it.each([
+		['OpenInstanceUpload', access],
+		['GetInstanceUpload', access],
+		[
+			'AddInstanceUploadChunk',
+			[...access, 'DiskFull', 'InvalidPath', 'UploadNotFound', 'UploadOver', 'WrongOffset'],
+		],
+		[
+			'FinalizeInstanceUpload',
+			[
+				...access,
+				'FileBusy',
+				'LinkRefused',
+				'ManagedByContent',
+				'ServerOwnedFile',
+				'UnreadableContent',
+				'UploadNotFound',
+				'UploadOver',
+			],
+		],
+		['CancelInstanceUpload', [...access, 'UploadNotFound', 'UploadOver']],
+		['GetInstanceIcon', [...access, 'NoIcon']],
+		['SetInstanceIcon', [...access, 'InvalidIcon']],
+		['SetEditedInstanceIcon', [...access, 'InvalidIcon']],
+		['RemoveInstanceIcon', [...access, 'NoIcon']],
+	])('%s fails with its own errors', (tag, own) => {
+		expect(errors(tag)).toEqual([...own].toSorted())
 	})
 })
