@@ -12,9 +12,6 @@ use crate::ApiError;
 pub enum Topic {
     /// The engine's instance, process and `files_changed` events for one instance.
     Instance { id: String },
-    /// The engine's install jobs, for every instance the caller may see, starting with the
-    /// unfinished ones.
-    Installs,
     /// A server's console lines, as the engine's `log` events, starting with its last 200.
     Console { id: String },
     /// A server's power state, starting with the current one, and its changes.

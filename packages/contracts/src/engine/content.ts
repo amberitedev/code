@@ -12,7 +12,6 @@ import {
 	ResolutionPreferences,
 	ResolveContentPlan,
 } from '@modrinth/content-management'
-import { InstallJobSnapshot } from './installs'
 import * as Modrinth from '../modrinth'
 import { InvalidPath } from './files'
 import {
@@ -463,27 +462,11 @@ export const ContentRpcs = RpcGroup.make(
 			ContentDamaged,
 		]),
 	}).annotate(Remote, true),
-	/** Installs a Modrinth modpack version over the instance, which then follows it. */
-	Rpc.make('InstallModpack', {
-		payload: { ...Instance, projectId: Schema.String, versionId: Schema.String },
-		success: InstallJobSnapshot,
-		error: Schema.Union([...change]),
-	}).annotate(Remote, true),
-	Rpc.make('UpdateModpackVersion', {
-		payload: { ...Instance, versionId: Schema.String },
-		success: InstallJobSnapshot,
-		error: Schema.Union([...change, FollowsNoPack]),
-	}).annotate(Remote, true),
 	/** Stops following the modpack. Its files stay. */
 	Rpc.make('UnlinkModpack', { payload: Instance, error: Schema.Union([...access]) }).annotate(
 		Remote,
 		true,
 	),
-	Rpc.make('RepairModpack', {
-		payload: Instance,
-		success: InstallJobSnapshot,
-		error: Schema.Union([...change, FollowsNoPack]),
-	}).annotate(Remote, true),
 	/** The direct children of `parent`, the instance's folder when null, an mrpack export can hold. */
 	Rpc.make('ListPackExportCandidates', {
 		payload: { ...Instance, parent: Schema.NullOr(Schema.String) },

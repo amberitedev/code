@@ -55,7 +55,7 @@ pub async fn server_command(
     }
     if context.instance.install_stage != InstanceInstallStage::Installed {
         bail!(ErrorKind::LauncherError(
-            "instance is not installed; start an install job first".to_string()
+            "instance is not installed; install it first".to_string()
         ));
     }
     let content_set = &context.applied_content_set;
@@ -103,7 +103,6 @@ pub async fn server_command(
                 loader_version.as_ref(),
                 None,
                 None,
-                None,
             )
             .await?;
             launch_args(
@@ -134,7 +133,6 @@ pub async fn java_major(
     let info = super::download::download_version_info(
         engine,
         &minecraft.versions[index],
-        None,
         None,
         None,
         None,

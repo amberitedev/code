@@ -88,7 +88,7 @@ async fn install(
     instance_id: &str,
     progress: super::RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.job_semaphore.acquire().await?;
+    let _permit = engine.installs.semaphore.acquire().await?;
     let context =
         crate::state::instances::commands::get_instance_launch_context(
             instance_id,

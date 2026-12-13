@@ -7,57 +7,6 @@ use super::*;
 use crate::self_hosted::pool::{PoolAccess, PoolFile};
 use crate::state::BackendSessionKind;
 use sharing_client::install::ConfigUpdate;
-use std::sync::Arc;
-
-#[tracing::instrument(skip(state))]
-pub async fn install_shared_instance(
-    state: &Arc<Engine>,
-    shared_instance_id: &str,
-    name: String,
-    manager_id: Option<String>,
-    server_manager_name: Option<String>,
-    server_manager_icon_url: Option<String>,
-    instance_icon_url: Option<String>,
-    instance_icon_config: Option<IconConfig>,
-) -> crate::Result<InstallJobSnapshot> {
-    crate::util::fetch::wait_for_local_api_rate_limit(Box::pin(
-        install_shared_instance_inner(
-            state,
-            shared_instance_id,
-            name,
-            manager_id,
-            server_manager_name,
-            server_manager_icon_url,
-            instance_icon_url,
-            instance_icon_config,
-        ),
-    ))
-    .await
-}
-
-async fn install_shared_instance_inner(
-    state: &Arc<Engine>,
-    shared_instance_id: &str,
-    name: String,
-    manager_id: Option<String>,
-    server_manager_name: Option<String>,
-    server_manager_icon_url: Option<String>,
-    instance_icon_url: Option<String>,
-    instance_icon_config: Option<IconConfig>,
-) -> crate::Result<InstallJobSnapshot> {
-    let data = shared_install_data(
-        state,
-        shared_instance_id,
-        name,
-        manager_id,
-        server_manager_name,
-        server_manager_icon_url,
-        instance_icon_url,
-        instance_icon_config,
-    )
-    .await?;
-    crate::install::create_shared_instance(data, state).await
-}
 
 /// What installing the share's latest version needs, as the caller who installs it.
 pub(crate) async fn shared_install_data(
@@ -494,19 +443,6 @@ pub(crate) async fn check_shared_instance_availability_before_launch(
     }
 
     Ok(())
-}
-
-#[tracing::instrument(skip(state))]
-pub async fn update_shared_instance(
-    state: &Arc<Engine>,
-    instance_id: &str,
-) -> crate::Result<InstallJobSnapshot> {
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
-        .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
-    member_attachment(&metadata)?;
-    crate::install::update_shared_instance(instance_id.to_string(), None, state)
-        .await
 }
 
 fn member_attachment(

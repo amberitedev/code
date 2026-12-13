@@ -100,7 +100,7 @@ async fn copy(
     payload: &CopyInstance,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.job_semaphore.acquire().await?;
+    let _permit = engine.installs.semaphore.acquire().await?;
     let id = &payload.instance_id;
     #[cfg(test)]
     if let Some(step) = super::stub::next(id) {

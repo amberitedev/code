@@ -92,7 +92,7 @@ async fn install(
     payload: &InstallExistingInstance,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.job_semaphore.acquire().await?;
+    let _permit = engine.installs.semaphore.acquire().await?;
     let id = &payload.instance_id;
     crate::install::runner::lock_instance(id, engine).await?;
     #[cfg(test)]

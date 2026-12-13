@@ -104,7 +104,7 @@ async fn import(
     payload: &ImportInstance,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.job_semaphore.acquire().await?;
+    let _permit = engine.installs.semaphore.acquire().await?;
     #[cfg(test)]
     if let Some(step) = super::stub::next(&payload.instance_id) {
         return step.run().await;

@@ -52,9 +52,8 @@ pub async fn ensure_unpublished_shared_instance(
 }
 
 /// What applying the latest version of share `shared_instance_id` to server `instance_id` takes,
-/// read as the Core's owner, who must read the share. It goes to
-/// [`crate::install::update_shared_instance`], which fetches the version's pool files for as long
-/// as the version's fetch ticket lasts.
+/// read as the Core's owner, who must read the share. `ApplyShare` reads it in its plan, and
+/// fetches the version's pool files for as long as the version's fetch ticket lasts.
 #[tracing::instrument(skip(state))]
 pub async fn followed_shared_instance_version(
     state: &Engine,

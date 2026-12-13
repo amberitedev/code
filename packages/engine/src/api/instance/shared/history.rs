@@ -13,7 +13,6 @@ use sharing_client::history::{
 };
 use sharing_client::push::Pushed;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 /// How many entries each share keeps: a number, or `all`. Unset keeps
 /// [`history::DEFAULT_KEPT`].
@@ -151,24 +150,6 @@ fn entry_version(entry: &HistoryEntry) -> InstanceVersion {
         upload: None,
         reports: None,
     }
-}
-
-/// Puts the owner's instance back to `version` from its history. What the share carried is
-/// replaced; what the owner added since their last push stays. Nothing reaches members until the
-/// owner pushes, so the instance is left with changes to push unless the version is the latest.
-#[tracing::instrument(skip(state))]
-pub async fn restore_shared_instance_version(
-    state: &Arc<Engine>,
-    instance_id: &str,
-    version: i32,
-) -> crate::Result<InstallJobSnapshot> {
-    let data = restore_data(state, instance_id, version).await?;
-    crate::install::update_shared_instance(
-        instance_id.to_string(),
-        Some(data),
-        state,
-    )
-    .await
 }
 
 /// What putting the owner's instance back to `version` applies.

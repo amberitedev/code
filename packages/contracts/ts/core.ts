@@ -193,7 +193,7 @@ owner: string | null,
  */
 code: string | null, expires_at: string | null, };
 
-export type Topic = { "type": "instance", id: string, } | { "type": "installs" } | { "type": "console", id: string, } | { "type": "server", id: string, } | { "type": "servers" } | { "type": "backups", id: string, };
+export type Topic = { "type": "instance", id: string, } | { "type": "console", id: string, } | { "type": "server", id: string, } | { "type": "servers" } | { "type": "backups", id: string, };
 
 export type ClientMessage = { "type": "subscribe", topic: Topic, } | { "type": "unsubscribe", topic: Topic, };
 

@@ -61,7 +61,8 @@ impl Kind for BulkUpdateContent {
         let owner = workflow.execution_id().to_owned();
         let take = take_backup(&engine, &owner, &metadata);
         workflow.activity("backup", steps.step(take)).await?;
-        let update = update(&engine, &owner, &metadata, plan, steps.progress());
+        let update =
+            update(&engine, &owner, &metadata, &self, plan, steps.progress());
         workflow.activity("update", steps.step(update)).await?;
         backup::discard(&engine, &workflow, &steps).await
     }
@@ -116,7 +117,7 @@ async fn take_backup(
     owner: &str,
     metadata: &InstanceMetadata,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.job_semaphore.acquire().await?;
+    let _permit = engine.installs.semaphore.acquire().await?;
     lock_instance(&metadata.instance.id, engine).await?;
     backup::take(engine, owner, metadata, content_folders()).await
 }
@@ -125,10 +126,11 @@ async fn update(
     engine: &Engine,
     owner: &str,
     metadata: &InstanceMetadata,
+    payload: &BulkUpdateContent,
     plan: BulkUpdatePlan,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.job_semaphore.acquire().await?;
+    let _permit = engine.installs.semaphore.acquire().await?;
     let id = &metadata.instance.id;
     backup::start_change(engine, owner, metadata).await?;
     #[cfg(test)]
@@ -136,5 +138,12 @@ async fn update(
         return step.run().await;
     }
     let reporter = InstallProgressReporter::run(progress);
-    apply_bulk_update(id, plan, reporter, engine).await
+    apply_bulk_update(id, plan, reporter, engine).await?;
+    let paths = payload
+        .updates
+        .iter()
+        .map(|update| update.project_path.as_str())
+        .collect::<Vec<_>>();
+    engine.hooks().content_changed(engine, id, &paths).await;
+    Ok(())
 }

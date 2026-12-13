@@ -9,6 +9,7 @@ mod copy_instance;
 mod create_instance;
 mod create_modpack_instance;
 mod create_shared_instance;
+mod host;
 mod import_instance;
 mod install_existing_instance;
 mod install_pack_to_existing_instance;
@@ -29,9 +30,13 @@ use rsfx::workflow::{
 };
 use tokio::sync::watch;
 
+pub use self::host::{
+    apply_followed_share, idle, install_existing_instance, install_pack_file,
+    installing, settled,
+};
 pub(crate) use self::runs::{RunProgress, Runs};
 use crate::Engine;
-use crate::install::control::{CURRENT_INSTALL, InstallControl};
+use crate::install::control::CURRENT_INSTALL;
 
 rsfx::import!({
     ApplyShare, BulkUpdateContent, CreateInstance, CreateModpackInstance, CreateSharedInstance,
@@ -55,8 +60,8 @@ impl Workflows {
         })
     }
 
-    /// Registers every workflow, which replays the runs a stopped process left, then keeps
-    /// `runs` in step with rsfx's.
+    /// Registers every workflow, which replays the runs a stopped process left, resets the
+    /// install stages no run will finish, then keeps `runs` in step with rsfx's.
     pub(crate) async fn start(engine: &Arc<Engine>) {
         register::<CreateInstance>(engine).await;
         register::<CreateModpackInstance>(engine).await;
@@ -67,8 +72,49 @@ impl Workflows {
         register::<InstallPackToExistingInstance>(engine).await;
         register::<ApplyShare>(engine).await;
         register::<BulkUpdateContent>(engine).await;
+        let live = engine.workflows.engine.runs().get();
+        engine
+            .workflows
+            .runs
+            .follow(&engine.workflows.engine, &live)
+            .await;
+        if let Err(error) =
+            crate::install::recovery::reset_orphaned_install_stages(engine)
+                .await
+        {
+            tracing::error!(
+                "Could not reset orphaned install stages: {error:#}"
+            );
+        }
         let open = engine.workflows.open.subscribe();
         tokio::spawn(follow(Arc::downgrade(engine), open));
+    }
+
+    /// Lists a new run before it is called, so a cancel right after finds it. A run that makes
+    /// its instance must take a free id: cancelling the run deletes the instance.
+    pub(crate) async fn begin<K: Kind>(
+        &self,
+        engine: &Engine,
+        payload: &K,
+    ) -> crate::Result<()> {
+        let execution_id = self.engine.execution_id(payload);
+        let started = self.engine.payload::<K>(&execution_id).await?.is_some();
+        if K::MAKES_INSTANCE && !started {
+            let id = payload.instance_id();
+            let taken = crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(
+                id,
+                &engine.pool,
+            )
+            .await?;
+            if taken.is_some() {
+                return Err(crate::ErrorKind::InputError(format!(
+                    "instance id {id} is already in use"
+                ))
+                .into());
+            }
+        }
+        self.runs.begin(payload.row(&execution_id));
+        Ok(())
     }
 
     /// Cancels the runs working on `instance_id`, without waiting for them: the caller may be
@@ -91,7 +137,7 @@ pub(crate) trait Kind:
 
     fn key(&self) -> String;
 
-    /// Each run holds this instance's install lock, as an install job does.
+    /// Each run holds this instance's install lock.
     fn instance_id(&self) -> &str;
 
     fn row(&self, execution_id: &str) -> WorkflowRun;
@@ -148,7 +194,7 @@ async fn register<K: Kind>(engine: &Arc<Engine>) {
         .await;
 }
 
-/// Every install ends here, as an install job's success did: Minecraft's install leaves the
+/// Every install ends here: Minecraft's install leaves the
 /// instance at `minecraft_installing` when it reports to a run.
 async fn installed(engine: &Engine, instance_id: &str) -> crate::Result<()> {
     crate::state::instances::commands::set_instance_install_stage(
@@ -157,6 +203,7 @@ async fn installed(engine: &Engine, instance_id: &str) -> crate::Result<()> {
         &engine.pool,
     )
     .await?;
+    engine.hooks().installed(engine, instance_id).await;
     crate::event::emit::emit_instance(
         &engine.events,
         instance_id,
@@ -203,7 +250,7 @@ impl Steps {
         self.runs.progress(&self.execution_id)
     }
 
-    /// An install step, as an install job ran it, failing with the phase it reached.
+    /// An install step, failing with the phase it reached.
     pub(super) fn step<T>(
         &self,
         work: impl Future<Output = crate::Result<T>> + Send,
@@ -211,7 +258,7 @@ impl Steps {
         let steps = self.clone();
         async move {
             CURRENT_INSTALL
-                .scope(InstallControl::running(), Box::pin(work))
+                .scope((), Box::pin(work))
                 .await
                 .map_err(|error| {
                     tracing::warn!("Install step failed: {error:#}");

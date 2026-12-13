@@ -140,41 +140,6 @@ export const InstancePayload = Schema.Union([
 ])
 export type InstancePayload = typeof InstancePayload.Type
 
-export const InstallJobKind = Schema.Literals([
-	'create_instance',
-	'create_modpack_instance',
-	'create_shared_instance',
-	'import_instance',
-	'duplicate_instance',
-	'install_existing_instance',
-	'install_pack_to_existing_instance',
-	'update_shared_instance',
-	'bulk_update_content',
-])
-export type InstallJobKind = typeof InstallJobKind.Type
-
-export const InstallJobStatus = Schema.Literals([
-	'queued',
-	'running',
-	'succeeded',
-	'failed',
-	'interrupted',
-	'canceled',
-])
-export type InstallJobStatus = typeof InstallJobStatus.Type
-
-export const InstallTarget = Schema.Union([
-	Schema.Struct({
-		type: Schema.Literal('new_instance'),
-		instance_id: Schema.NullOr(Schema.String),
-	}),
-	Schema.Struct({
-		type: Schema.Literal('existing_instance'),
-		instance_id: Schema.String,
-	}),
-])
-export type InstallTarget = typeof InstallTarget.Type
-
 export const InstallPhaseId = Schema.Literals([
 	'preparing_instance',
 	'resolving_pack',
@@ -256,72 +221,6 @@ export const InstallPhaseDetails = Schema.Union([
 ])
 export type InstallPhaseDetails = typeof InstallPhaseDetails.Type
 
-export const InstallJobDisplay = Schema.Struct({
-	title: Schema.String,
-	icon: Schema.NullOr(Schema.String),
-})
-export type InstallJobDisplay = typeof InstallJobDisplay.Type
-
-export const InstallApiErrorDetails = Schema.Struct({
-	error: Schema.String,
-	status: Schema.optionalKey(Schema.Number),
-	method: Schema.optionalKey(Schema.String),
-	url: Schema.optionalKey(Schema.String),
-	route: Schema.optionalKey(Schema.String),
-})
-export type InstallApiErrorDetails = typeof InstallApiErrorDetails.Type
-
-export const InstallErrorContext = Schema.Struct({
-	operation: Schema.String,
-	source_path: Schema.optionalKey(Schema.String),
-	target_path: Schema.optionalKey(Schema.String),
-	file_path: Schema.optionalKey(Schema.String),
-	entry_path: Schema.optionalKey(Schema.String),
-	urls: Schema.Array(Schema.String),
-	expected_hash: Schema.optionalKey(Schema.String),
-	expected_size: Schema.optionalKey(Schema.Number),
-	project_id: Schema.optionalKey(Schema.String),
-	version_id: Schema.optionalKey(Schema.String),
-	minecraft_version: Schema.optionalKey(Schema.String),
-	loader: Schema.optionalKey(Schema.String),
-	java_version: Schema.optionalKey(Schema.Number),
-	os: Schema.optionalKey(Schema.String),
-	arch: Schema.optionalKey(Schema.String),
-})
-export type InstallErrorContext = typeof InstallErrorContext.Type
-
-export const InstallErrorView = Schema.Struct({
-	code: Schema.String,
-	phase: Schema.optionalKey(InstallPhaseId),
-	message: Schema.String,
-	api: Schema.optionalKey(InstallApiErrorDetails),
-	context: Schema.optionalKey(InstallErrorContext),
-})
-export type InstallErrorView = typeof InstallErrorView.Type
-
-export const InstallJobSnapshot = Schema.Struct({
-	content_count: Schema.NullOr(Schema.Number),
-	job_id: Schema.String,
-	instance_id: Schema.NullOr(Schema.String),
-	kind: InstallJobKind,
-	status: InstallJobStatus,
-	paused: Schema.Boolean,
-	canceling: Schema.Boolean,
-	can_pause: Schema.Boolean,
-	can_cancel: Schema.Boolean,
-	target: InstallTarget,
-	phase: InstallPhaseId,
-	progress: Schema.NullOr(InstallProgress),
-	details: InstallPhaseDetails,
-	display: Schema.NullOr(InstallJobDisplay),
-	error: Schema.NullOr(InstallErrorView),
-	rollback_error: Schema.NullOr(InstallErrorView),
-	created: Schema.String,
-	modified: Schema.String,
-	finished: Schema.NullOr(Schema.String),
-})
-export type InstallJobSnapshot = typeof InstallJobSnapshot.Type
-
 export const WarningPayload = Schema.Struct({
 	message: Schema.String,
 })
@@ -363,10 +262,6 @@ export const EngineEvent = Schema.Union([
 	Schema.Struct({
 		type: Schema.Literal('instance'),
 		payload: InstancePayload,
-	}),
-	Schema.Struct({
-		type: Schema.Literal('install_job'),
-		payload: InstallJobSnapshot,
 	}),
 	Schema.Struct({
 		type: Schema.Literal('warning'),
@@ -1353,11 +1248,6 @@ export const EditedInstanceIcon = Schema.Struct({
 })
 export type EditedInstanceIcon = typeof EditedInstanceIcon.Type
 
-export const InstanceInstall = Schema.Struct({
-	force: Schema.Boolean,
-})
-export type InstanceInstall = typeof InstanceInstall.Type
-
 export const ContentUpdateSelection = Schema.Struct({
 	project_path: Schema.String,
 	version_id: Schema.String,
@@ -1386,42 +1276,10 @@ export const SharedInstanceName = Schema.Struct({
 })
 export type SharedInstanceName = typeof SharedInstanceName.Type
 
-export const SharedInstanceInstall = Schema.Struct({
-	name: Schema.String,
-	manager_id: Schema.NullOr(Schema.String),
-	server_manager_name: Schema.NullOr(Schema.String),
-	server_manager_icon_url: Schema.NullOr(Schema.String),
-	instance_icon_url: Schema.NullOr(Schema.String),
-	instance_icon_config: Schema.NullOr(IconConfig),
-})
-export type SharedInstanceInstall = typeof SharedInstanceInstall.Type
-
 export const SharedHistoryKept = Schema.Struct({
 	kept: Schema.NullOr(Schema.Number),
 })
 export type SharedHistoryKept = typeof SharedHistoryKept.Type
-
-export const InstallJobQuery = Schema.Struct({
-	include_finished: Schema.Boolean,
-})
-export type InstallJobQuery = typeof InstallJobQuery.Type
-
-export const InstallJobRef = Schema.Struct({
-	id: Schema.String,
-})
-export type InstallJobRef = typeof InstallJobRef.Type
-
-export const InstallJobSupportDetails = Schema.Struct({
-	details: Schema.String,
-	finished_modified: Schema.NullOr(Schema.Number),
-})
-export type InstallJobSupportDetails = typeof InstallJobSupportDetails.Type
-
-export const InstallJobSupportPaste = Schema.Struct({
-	url: Schema.String,
-	finished_modified: Schema.Number,
-})
-export type InstallJobSupportPaste = typeof InstallJobSupportPaste.Type
 
 export const SharedInstanceUpdateDiffType = Schema.Literals([
 	'added',
@@ -1816,17 +1674,6 @@ export const ProjectLock = Schema.Struct({
 	locked: Schema.Boolean,
 })
 export type ProjectLock = typeof ProjectLock.Type
-
-export const ModpackProject = Schema.Struct({
-	project_id: Schema.String,
-	version_id: Schema.String,
-})
-export type ModpackProject = typeof ModpackProject.Type
-
-export const ModpackVersion = Schema.Struct({
-	version_id: Schema.String,
-})
-export type ModpackVersion = typeof ModpackVersion.Type
 
 export const ExportCandidatesQuery = Schema.Struct({
 	parent: Schema.optionalKey(Schema.String),
@@ -2360,44 +2207,16 @@ export const instanceFiles = {
 }
 
 export const installs = {
-	InstallInstance: endpoint('POST', '/instances/{id}/install', {
-		auth: 'session',
-		params: InstanceRef,
-		body: InstanceInstall,
-		response: InstallJobSnapshot,
-	}),
-	DuplicateInstance: endpoint('POST', '/instances/{id}/duplicate', {
-		auth: 'session',
-		params: InstanceRef,
-		response: InstallJobSnapshot,
-	}),
-	UpdateInstanceContent: endpoint('POST', '/instances/{id}/content-updates', {
-		auth: 'session',
-		params: InstanceRef,
-		body: Schema.Array(ContentUpdateSelection),
-		response: InstallJobSnapshot,
-		untimed: true,
-	}),
 	GetSharedInstanceUpdatePreview: endpoint('GET', '/instances/{id}/shared/update-preview', {
 		auth: 'session',
 		params: InstanceRef,
 		response: Schema.NullOr(SharedInstanceUpdatePreview),
-	}),
-	UpdateSharedInstance: endpoint('POST', '/instances/{id}/shared/update', {
-		auth: 'session',
-		params: InstanceRef,
-		response: InstallJobSnapshot,
 	}),
 	GetSharedInstanceHistory: endpoint('GET', '/instances/{id}/shared/history', {
 		auth: 'session',
 		params: InstanceRef,
 		response: Schema.Array(SharedInstanceHistoryEntry),
 	}),
-	RestoreSharedInstanceVersion: endpoint(
-		'POST',
-		'/instances/{id}/shared/history/{version}/restore',
-		{ auth: 'session', params: SharedVersionRef, response: InstallJobSnapshot, untimed: true },
-	),
 	DeleteSharedInstanceVersion: endpoint('DELETE', '/instances/{id}/shared/history/{version}', {
 		auth: 'session',
 		params: SharedVersionRef,
@@ -2407,12 +2226,6 @@ export const installs = {
 		params: SharedInstanceRef,
 		query: SharedInstanceName,
 		response: SharedInstanceInstallPreview,
-	}),
-	InstallSharedInstance: endpoint('POST', '/shared-instances/{id}/install', {
-		auth: 'session',
-		params: SharedInstanceRef,
-		body: SharedInstanceInstall,
-		response: InstallJobSnapshot,
 	}),
 	AcceptSharedInstanceInvite: endpoint(
 		'POST',
@@ -2436,55 +2249,6 @@ export const installs = {
 		auth: 'session',
 		body: SharedHistoryKept,
 		response: SharedHistorySettings,
-	}),
-	ListInstallJobs: endpoint('GET', '/install-jobs', {
-		auth: 'session',
-		query: InstallJobQuery,
-		response: Schema.Array(InstallJobSnapshot),
-	}),
-	GetInstallJob: endpoint('GET', '/install-jobs/{id}', {
-		auth: 'session',
-		params: InstallJobRef,
-		response: InstallJobSnapshot,
-	}),
-	RetryInstallJob: endpoint('POST', '/install-jobs/{id}/retry', {
-		auth: 'session',
-		params: InstallJobRef,
-		response: InstallJobSnapshot,
-	}),
-	PauseInstallJob: endpoint('POST', '/install-jobs/{id}/pause', {
-		auth: 'session',
-		params: InstallJobRef,
-		response: InstallJobSnapshot,
-	}),
-	ResumeInstallJob: endpoint('POST', '/install-jobs/{id}/resume', {
-		auth: 'session',
-		params: InstallJobRef,
-		response: InstallJobSnapshot,
-	}),
-	CancelInstallJob: endpoint('POST', '/install-jobs/{id}/cancel', {
-		auth: 'session',
-		params: InstallJobRef,
-		response: InstallJobSnapshot,
-	}),
-	DismissInstallJob: endpoint('DELETE', '/install-jobs/{id}', {
-		auth: 'session',
-		params: InstallJobRef,
-	}),
-	GetInstallJobSupportDetails: endpoint('GET', '/install-jobs/{id}/support-details', {
-		auth: 'session',
-		params: InstallJobRef,
-		response: InstallJobSupportDetails,
-	}),
-	GetInstallJobSupportPasteUrl: endpoint('GET', '/install-jobs/{id}/support-paste-url', {
-		auth: 'session',
-		params: InstallJobRef,
-		response: Schema.NullOr(Schema.String),
-	}),
-	SetInstallJobSupportPasteUrl: endpoint('PUT', '/install-jobs/{id}/support-paste-url', {
-		auth: 'session',
-		params: InstallJobRef,
-		body: InstallJobSupportPaste,
 	}),
 }
 
@@ -2592,29 +2356,9 @@ export const instanceContent = {
 		params: InstanceRef,
 		body: ProjectPath,
 	}),
-	InstallModpack: endpoint('POST', '/instances/{id}/modpack', {
-		auth: 'session',
-		params: InstanceRef,
-		body: ModpackProject,
-		response: InstallJobSnapshot,
-		untimed: true,
-	}),
-	UpdateModpackVersion: endpoint('POST', '/instances/{id}/modpack/update', {
-		auth: 'session',
-		params: InstanceRef,
-		body: ModpackVersion,
-		response: InstallJobSnapshot,
-		untimed: true,
-	}),
 	UnlinkModpack: endpoint('POST', '/instances/{id}/modpack/unlink', {
 		auth: 'session',
 		params: InstanceRef,
-	}),
-	RepairModpack: endpoint('POST', '/instances/{id}/modpack/repair', {
-		auth: 'session',
-		params: InstanceRef,
-		response: InstallJobSnapshot,
-		untimed: true,
 	}),
 	ListPackExportCandidates: endpoint('GET', '/instances/{id}/export-candidates', {
 		auth: 'session',

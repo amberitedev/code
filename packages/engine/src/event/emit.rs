@@ -242,8 +242,10 @@ where
     T: Send,
 {
     let mut f = f;
-    if let Ok(control) =
-        crate::install::control::CURRENT_INSTALL.try_with(Clone::clone)
+    // An install lets the files it started finish, instead of dropping them, when one fails.
+    if crate::install::control::CURRENT_INSTALL
+        .try_with(|_| ())
+        .is_ok()
     {
         let mut operations = futures::stream::FuturesUnordered::new();
         futures::pin_mut!(stream);
@@ -264,9 +266,7 @@ where
                     match item {
                         Some(Ok(item)) => {
                             let operation = f(item);
-                            let control = control.clone();
                             operations.push(async move {
-                                control.checkpoint().await?;
                                 operation.await?;
                                 if let Some(key) = key {
                                     emit_loading(key, total / (num_futs as f64), message)?;

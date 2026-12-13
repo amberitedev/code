@@ -9,7 +9,6 @@ use super::create_modpack_instance::location;
 use super::runs::{phase_details, phase_id};
 use super::{Kind, RunProgress, Steps, backup};
 use crate::api::pack::install_from::CreatePackLocation;
-use crate::install::report::Report;
 use crate::install::runner::{
     apply_post_install_edit, install_pack, instance_icon_is_replaceable,
     lock_instance, pack_backup_scope, remove_existing_pack_content,
@@ -98,12 +97,10 @@ async fn take_backup(
     pack: &CreatePackLocation,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.job_semaphore.acquire().await?;
+    let _permit = engine.installs.semaphore.acquire().await?;
     lock_instance(&metadata.instance.id, engine).await?;
     progress.update(Phase::PreparingInstance, None, Details::Empty);
-    let scope =
-        pack_backup_scope(&Report::Run(progress), engine, metadata, pack)
-            .await?;
+    let scope = pack_backup_scope(&progress, engine, metadata, pack).await?;
     backup::take(engine, owner, metadata, scope).await
 }
 
@@ -115,7 +112,7 @@ async fn install(
     pack: CreatePackLocation,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.job_semaphore.acquire().await?;
+    let _permit = engine.installs.semaphore.acquire().await?;
     let id = &metadata.instance.id;
     backup::start_change(engine, owner, metadata).await?;
     #[cfg(test)]
@@ -125,10 +122,9 @@ async fn install(
     let edit = post_install_edit(metadata, &pack);
     engine.before_pack_update(id).await?;
     let preserve_icon = !instance_icon_is_replaceable(id, engine).await?;
-    let report = Report::Run(progress);
-    let disabled = remove_existing_pack_content(&report, engine, id).await?;
+    let disabled = remove_existing_pack_content(&progress, engine, id).await?;
     install_pack(
-        &report,
+        &progress,
         pack,
         id.clone(),
         DownloadReason::Modpack,

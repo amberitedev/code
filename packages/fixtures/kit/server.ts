@@ -1,4 +1,5 @@
 import * as NodeFS from 'node:fs'
+import * as Stream from 'effect/Stream'
 import { core as coreApi, type Loader } from '@amberite/contracts/core'
 
 import { rpc } from '../src/backend.ts'
@@ -72,15 +73,15 @@ export async function server(
 				async () => (await call(core, coreApi.GetServer, { id })).status !== 'installing',
 				{ timeoutMs: 15 * 60_000, everyMs: 500 },
 			)
-			// The server is let go however the install ended; its job says whether it worked.
-			const [job] = (await engine(core, (rpc) => rpc.ListInstallJobs({ includeFinished: true })))
-				.filter(
-					(each) => each.instance_id === id && each.kind === 'install_pack_to_existing_instance',
-				)
-				.sort((a, b) => b.created.localeCompare(a.created))
-			if (job?.status !== 'succeeded')
+			// The server is let go however the install ended; a failed run stays listed, waiting.
+			const runs = await engine(core, (rpc) => rpc.WatchWorkflows().pipe(Stream.runHead))
+			const failed =
+				runs._tag === 'Some' && runs.value._tag === 'Snapshot'
+					? runs.value.rows.find((run) => run.instanceId === id && run.status._tag === 'Failed')
+					: undefined
+			if (failed?.status._tag === 'Failed')
 				throw new FixtureError({
-					message: `The pack did not install on "${spec.name}": ${JSON.stringify(job?.error ?? job?.status ?? 'no install job')}`,
+					message: `The pack did not install on "${spec.name}": ${failed.status.error.message} ${String(failed.status.error.cause)}`,
 				})
 		})
 	}
@@ -131,7 +132,8 @@ async function invite(core: Core, id: string, name: string, players: ReadonlyArr
 			finished(
 				player,
 				await engine(player, (rpc) =>
-					rpc.InstallSharedInstance({
+					rpc.CreateSharedInstanceDiscard({
+						instanceId: `local:${crypto.randomUUID()}`,
 						sharedInstanceId: share,
 						name,
 						managerId: null,

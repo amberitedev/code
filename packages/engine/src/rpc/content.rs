@@ -8,22 +8,20 @@ use super::engine_rpcs::{
     AddProjectFromVersion, AddProjectFromVersionError, CheckProjectInstalled,
     CheckProjectInstalledError, CountLinkedModpackContent,
     CountLinkedModpackContentError, GetLinkedModpack, GetLinkedModpackError,
-    InstallModpack, InstallModpackError, InstallProjectWithDependencies,
-    InstallProjectWithDependenciesError, ListDependencyContentItems,
-    ListDependencyContentItemsError, ListInstallCandidates,
-    ListInstallCandidatesError, ListInstalledProjectIds,
+    InstallProjectWithDependencies, InstallProjectWithDependenciesError,
+    ListDependencyContentItems, ListDependencyContentItemsError,
+    ListInstallCandidates, ListInstallCandidatesError, ListInstalledProjectIds,
     ListInstalledProjectIdsError, ListInstanceProjects,
     ListInstanceProjectsError, ListLinkedModpackContent,
     ListLinkedModpackContentError, ListPackExportCandidates,
     ListPackExportCandidatesError, RefreshContentUpdates,
     RefreshContentUpdatesError, RemoveProject, RemoveProjectError,
-    RepairContent, RepairContentError, RepairModpack, RepairModpackError,
-    SetProjectLocked, SetProjectLockedError, SetSide, SetSideError,
-    SetSidesUnlocked, SetSidesUnlockedError, SwitchProjectVersion,
-    SwitchProjectVersionError, SyncContentFiles, SyncContentFilesError,
-    ToggleProject, ToggleProjectError, UnlinkModpack, UnlinkModpackError,
-    UpdateModpackVersion, UpdateModpackVersionError, UpdateProject,
-    UpdateProjectError, WatchContent, WatchContentError,
+    RepairContent, RepairContentError, SetProjectLocked, SetProjectLockedError,
+    SetSide, SetSideError, SetSidesUnlocked, SetSidesUnlockedError,
+    SwitchProjectVersion, SwitchProjectVersionError, SyncContentFiles,
+    SyncContentFilesError, ToggleProject, ToggleProjectError, UnlinkModpack,
+    UnlinkModpackError, UpdateProject, UpdateProjectError, WatchContent,
+    WatchContentError,
 };
 use super::shared::{
     cause, die, fail, from_wire, modrinth, problem, to_engine_project_type,
@@ -38,7 +36,7 @@ use crate::{
 import!({
     ContentDamaged, ContentLockReason, ContentLocked, ContentNotFound, ContentRow, ContentSide,
     DownloadReason, InstanceNotFound,
-    FollowsNoPack, FollowsSharedInstance, InstallJobSnapshot, InvalidPath, ManagedBySharedInstance,
+    FollowsNoPack, FollowsSharedInstance, InvalidPath, ManagedBySharedInstance,
     ModrinthUnavailable, NoCompatibleVersion, NoUpdate, NotAnAddon, ProjectFrozen,
     ResolveContentPlan,
 } from "@amberite/contracts/engine");
@@ -71,10 +69,7 @@ pub(super) fn register(
             toggle_project,
             set_project_locked,
             remove_project,
-            install_modpack,
-            update_modpack_version,
             unlink_modpack,
-            repair_modpack,
             list_pack_export_candidates,
             set_side,
             set_sides_unlocked,
@@ -492,49 +487,6 @@ impl Handlers {
             .map_err(|error| remove_failure(&error, &project_path))
     }
 
-    async fn install_modpack(
-        &self,
-        InstallModpack {
-            instance_id,
-            project_id,
-            version_id,
-        }: InstallModpack,
-        call: RpcContext,
-    ) -> Result<InstallJobSnapshot, Failure<InstallModpackError>> {
-        self.on_existing_instance(&call, &instance_id).await?;
-        let job = instance::install_modrinth_modpack(
-            &self.engine,
-            &instance_id,
-            &project_id,
-            &version_id,
-        )
-        .await
-        .map_err(|error| {
-            locked(problem::<ContentProblem>(&error))
-                .unwrap_or_else(|| other(&error))
-        })?;
-        wire(&job)
-    }
-
-    async fn update_modpack_version(
-        &self,
-        UpdateModpackVersion {
-            instance_id,
-            version_id,
-        }: UpdateModpackVersion,
-        call: RpcContext,
-    ) -> Result<InstallJobSnapshot, Failure<UpdateModpackVersionError>> {
-        self.on_existing_instance(&call, &instance_id).await?;
-        let job = instance::update_managed_modrinth_version(
-            &self.engine,
-            &instance_id,
-            &version_id,
-        )
-        .await
-        .map_err(|error| pack_failure(&error, &instance_id))?;
-        wire(&job)
-    }
-
     async fn unlink_modpack(
         &self,
         UnlinkModpack { instance_id }: UnlinkModpack,
@@ -549,18 +501,6 @@ impl Handlers {
             .await
             .map(drop)
             .map_err(|error| other(&error))
-    }
-
-    async fn repair_modpack(
-        &self,
-        RepairModpack { instance_id }: RepairModpack,
-        call: RpcContext,
-    ) -> Result<InstallJobSnapshot, Failure<RepairModpackError>> {
-        self.on_existing_instance(&call, &instance_id).await?;
-        let job = instance::repair_managed_modrinth(&self.engine, &instance_id)
-            .await
-            .map_err(|error| pack_failure(&error, &instance_id))?;
-        wire(&job)
     }
 
     async fn list_pack_export_candidates(
@@ -749,19 +689,6 @@ fn remove_failure(
         .unwrap_or_else(|| other(error))
 }
 
-/// What a call that installs a pack again fails with before its job starts.
-fn pack_failure<E: From<ContentLocked> + From<FollowsNoPack>>(
-    error: &crate::Error,
-    instance_id: &str,
-) -> Failure<E> {
-    match problem::<ContentProblem>(error) {
-        Some(ContentProblem::NoPack) => fail(FollowsNoPack {
-            instance_id: instance_id.to_owned(),
-        }),
-        known => locked(known).unwrap_or_else(|| other(error)),
-    }
-}
-
 /// What a call on a server's addon at `path` fails with.
 fn addon_failure<
     E: From<InvalidPath>
@@ -946,15 +873,6 @@ mod tests {
         assert_eq!(addon(P::NotAnAddon), "NotAnAddon");
         assert_eq!(addon(P::NotFound), "ContentNotFound");
         assert_eq!(addon(P::FollowsShare), "FollowsSharedInstance");
-    }
-
-    #[test]
-    fn a_pack_that_is_not_followed_is_named() {
-        let pack = |known| {
-            tag(pack_failure::<RepairModpackError>(&problem(known), "mine"))
-        };
-        assert_eq!(pack(P::NoPack), "FollowsNoPack");
-        assert_eq!(pack(P::Installing), "ContentLocked");
     }
 
     #[test]

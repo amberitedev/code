@@ -583,9 +583,7 @@ async fn read_file_response(
     let mut stream = response.bytes_stream();
     let mut hasher = ContentHasher::default();
     let mut size = 0_u64;
-    while let Some(chunk) =
-        crate::install::control::download_step(stream.next()).await?
-    {
+    while let Some(chunk) = stream.next().await {
         let chunk = chunk?;
         file.write_all(&chunk).await?;
         hasher.update(&chunk);
@@ -651,9 +649,7 @@ async fn read_memory_response(
     let total_size = total_size.unwrap_or(0);
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
-    while let Some(chunk) =
-        crate::install::control::download_step(stream.next()).await?
-    {
+    while let Some(chunk) = stream.next().await {
         let chunk = chunk.with_context(|| {
             format!("failed to read response body from {url}")
         })?;
@@ -952,9 +948,7 @@ async fn fetch_advanced_with_target(
         }
 
         let _permit = loop {
-            let permit =
-                crate::install::control::download_step(semaphore.0.acquire())
-                    .await??;
+            let permit = semaphore.0.acquire().await?;
             if is_api_url && let Err(error) = GLOBAL_API_RATE_LIMIT.check() {
                 let retry_after =
                     GLOBAL_API_RATE_LIMIT.retry_in().unwrap_or_default();
@@ -967,10 +961,7 @@ async fn fetch_advanced_with_target(
                         <= deadline.saturating_duration_since(Instant::now())
                     {
                         drop(permit);
-                        crate::install::control::download_step(
-                            tokio::time::sleep(retry_after),
-                        )
-                        .await?;
+                        tokio::time::sleep(retry_after).await;
                         continue;
                     }
                 }
@@ -1014,7 +1005,7 @@ async fn fetch_advanced_with_target(
             req = req.header(name.as_str(), value.as_str());
         }
 
-        let result = crate::install::control::download_step(async {
+        let result = Box::pin(async {
             if let Some(fence_key) = fence_key
                 && GLOBAL_FETCH_FENCE.is_blocked(fence_key)
             {
@@ -1024,7 +1015,7 @@ async fn fetch_advanced_with_target(
             }
             Ok::<_, crate::Error>(req.send().await)
         })
-        .await??;
+        .await?;
         match result {
             Ok(resp) => {
                 if is_api_url

@@ -354,9 +354,6 @@ export const Topic = Schema.Union([
 		id: Schema.String,
 	}),
 	Schema.Struct({
-		type: Schema.Literal('installs'),
-	}),
-	Schema.Struct({
 		type: Schema.Literal('console'),
 		id: Schema.String,
 	}),

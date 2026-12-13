@@ -227,23 +227,6 @@ CREATE TABLE engine_metadata (
 	PRIMARY KEY (key)
 );
 
-CREATE TABLE install_jobs (
-	id TEXT NOT NULL PRIMARY KEY,
-	instance_id TEXT NULL,
-	kind TEXT NOT NULL,
-	
-	status TEXT NOT NULL,
-	state JSONB NOT NULL,
-
-	created INTEGER NOT NULL,
-	modified INTEGER NOT NULL,
-	finished INTEGER NULL,
-
-	dismissed INTEGER NOT NULL DEFAULT 0,
-	support_paste_url TEXT NULL,
-	FOREIGN KEY (instance_id) REFERENCES instances(id) ON DELETE SET NULL
-);
-
 CREATE TABLE instance_quarantines (
 	instance_id TEXT PRIMARY KEY NOT NULL,
 	FOREIGN KEY (instance_id) REFERENCES instances(id) ON DELETE CASCADE
@@ -294,11 +277,6 @@ CREATE TABLE store_operations (
 	instance_id TEXT NOT NULL,
 	payload TEXT NOT NULL,
 	created_at INTEGER NOT NULL DEFAULT (unixepoch())
-);
-
-CREATE TABLE install_job_requests (
-	job_id TEXT PRIMARY KEY NOT NULL REFERENCES install_jobs(id) ON DELETE CASCADE,
-	request JSONB NOT NULL
 );
 
 CREATE TABLE shared_instance_applied_files (
@@ -375,12 +353,6 @@ CREATE INDEX processes_instance_id ON processes(instance_id);
 
 CREATE INDEX attached_world_data_instance_id
 	ON attached_world_data(instance_id);
-
-CREATE INDEX install_jobs_instance_id ON install_jobs(instance_id);
-
-CREATE INDEX install_jobs_status ON install_jobs(status);
-
-CREATE INDEX install_jobs_finished ON install_jobs(finished);
 
 CREATE UNIQUE INDEX instance_content_entries_content_set_file_unique
 	ON instance_content_entries(content_set_id, file_id)

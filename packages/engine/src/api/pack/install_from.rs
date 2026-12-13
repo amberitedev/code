@@ -2,7 +2,7 @@ use crate::data::ModLoader;
 use crate::event::LoadingBarType;
 use crate::event::emit::{emit_loading, init_loading};
 use crate::install::{
-    InstallErrorContext, InstallPhaseDetails, InstallPhaseId, InstallProgress,
+    InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
 };
 use crate::state::{
@@ -317,14 +317,6 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
     reason: DownloadReason,
     reporter: InstallProgressReporter,
 ) -> crate::Result<Option<CreatePack>> {
-    reporter
-        .set_context(
-            InstallErrorContext::new("fetch modpack version")
-                .project_id(project_id.clone())
-                .version_id(version_id.clone())
-                .build(),
-        )
-        .await?;
     let Some(version) = state.modrinth.fresh().version(&version_id).await?
     else {
         return Ok(None);
@@ -356,15 +348,12 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
         .await?;
     }
 
-    let (url, hash) =
-        if let Some(file) = version.files.iter().find(|x| x.primary) {
-            Some((file.url.clone(), file.hashes.get("sha1")))
-        } else {
-            version
-                .files
-                .first()
-                .map(|file| (file.url.clone(), file.hashes.get("sha1")))
-        }
+    let url = version
+        .files
+        .iter()
+        .find(|x| x.primary)
+        .or_else(|| version.files.first())
+        .map(|file| file.url.clone())
         .ok_or(ErrorKind::InputError(
             "specified version has no files".to_string(),
         ))?;
@@ -419,13 +408,6 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
         };
     let progress = Some(&mut progress as &mut FetchProgressFn<'_>);
 
-    let context = InstallErrorContext::new("download modpack file")
-        .urls(vec![url.clone()])
-        .maybe_expected_hash(hash.cloned())
-        .project_id(project_id.clone())
-        .version_id(version_id.clone())
-        .build();
-    reporter.set_context(context).await?;
     let file = crate::util::fetch::fetch_content_file(
         state,
         &[&url],
@@ -451,15 +433,6 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
 
     // When no icon URL is supplied, preserve the instance's existing icon.
     let icon = if let Some(icon_url) = icon_url {
-        reporter
-            .set_context(
-                InstallErrorContext::new("download modpack icon")
-                    .urls(vec![icon_url.clone()])
-                    .project_id(project_id.clone())
-                    .version_id(version_id.clone())
-                    .build(),
-            )
-            .await?;
         let icon_bytes = fetch(
             &icon_url,
             None,

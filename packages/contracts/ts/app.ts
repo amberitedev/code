@@ -3,7 +3,7 @@
 
 import type { ApiError, ModLoader, IconConfig, UserStatus, UserFriend, Dialer, Endpoint } from './protocol'
 import type { CoreSession } from './core'
-import type { EngineEvent, InstallJobSnapshot, ImportLauncherType, InstanceLink, InstanceSyncedOptions, World, WorldWithInstance, DesyncServerMode, ProcessMetadata, JavaVersion, ProjectType, CachedSharedInstanceSummary } from './engine'
+import type { EngineEvent, ImportLauncherType, InstanceLink, InstanceSyncedOptions, World, WorldWithInstance, DesyncServerMode, ProcessMetadata, JavaVersion, ProjectType, CachedSharedInstanceSummary } from './engine'
 
 export type Boot = { version: string, platform: Platform, os_version: string, 
 /**
@@ -466,14 +466,6 @@ export type LauncherFolder = { launcher_type: ImportLauncherType, base_path: str
 
 export type ImportableInstance = { launcher_type: ImportLauncherType, instance_folder: string, };
 
-export type InstanceToImport = { launcher_type: ImportLauncherType, base_path: string, 
-/**
- * The folder's name under `base_path`.
- */
-instance_folder: string, };
-
-export type ImportJob = InstallJobSnapshot;
-
 export type CreatePackLocation = { "type": "fromVersionId", project_id: string, version_id: string, title: string, icon_url?: string | null, } | { "type": "fromFile", path: string, };
 
 export type InstallModpackPreview = { name: string, gameVersion: string, modloader: ModLoader, loaderVersion: string | null, icon: string | null, iconUrl: string | null, link: InstanceLink | null, 
@@ -481,16 +473,6 @@ export type InstallModpackPreview = { name: string, gameVersion: string, modload
  * Modrinth does not know the file.
  */
 unknownFile: boolean, externalFilesInModpack: Array<string>, };
-
-export type InstallCreateInstanceRequest = { name: string, gameVersion: string, loader: ModLoader, loaderVersion: string | null, iconPath: string | null, iconConfig?: IconConfig | null, link?: InstanceLink | null, };
-
-export type PackInstall = { location: CreatePackLocation, postInstallEdit?: InstallPostInstallEdit | null, };
-
-export type InstallPostInstallEdit = { name?: string | null, 
-/**
- * Absent keeps the pack's icon; `null` removes it.
- */
-iconPath?: string | null, link?: InstanceLink | null, };
 
 export type InstancePlay = { instance_id: string, server_address?: string | null, };
 
@@ -725,14 +707,10 @@ export const launcherImport = {
 	listImportableInstances: { method: "GET", path: "/app/import/instances", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, LauncherFolder, void, Array<string>>,
 	checkImportableInstance: { method: "GET", path: "/app/import/instance", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, ImportableInstance, void, boolean>,
 	getDefaultLauncherPath: { method: "GET", path: "/app/import/default-path", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, Launcher, void, string | null>,
-	importInstance: { method: "POST", path: "/app/import", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, InstanceToImport, ImportJob>,
 }
 
 export const localInstalls = {
 	previewModpack: { method: "POST", path: "/app/install/modpack-preview", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, CreatePackLocation, InstallModpackPreview>,
-	createInstance: { method: "POST", path: "/app/install/instances", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, InstallCreateInstanceRequest, InstallJobSnapshot>,
-	createModpackInstance: { method: "POST", path: "/app/install/modpack-instances", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, PackInstall, InstallJobSnapshot>,
-	installPackToInstance: { method: "POST", path: "/app/install/instances/{id}/pack", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<IdParams, null, PackInstall, InstallJobSnapshot>,
 }
 
 export const instancePaths = {

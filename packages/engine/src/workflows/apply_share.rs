@@ -1,6 +1,6 @@
-//! `ApplyShare` updates a shared instance to a share: its latest, or a kept version its owner puts
-//! back. It backs up what the update can change first, and cancelling puts the instance back from
-//! that backup.
+//! `ApplyShare` applies a version of a share to an instance: its own share's latest, a kept version
+//! its owner puts back, or the latest of a share a server follows. It backs up what the update can
+//! change first, and cancelling puts the instance back from that backup.
 
 use std::sync::Arc;
 
@@ -10,7 +10,6 @@ use super::runs::{phase_details, phase_id};
 use super::{Kind, RunProgress, Steps, backup};
 use crate::event::InstancePayloadType;
 use crate::event::emit::emit_instance;
-use crate::install::report::Report;
 use crate::install::runner::{
     disabled_project_ids, lock_instance, restore_disabled_projects,
     shared_update_backup_scope,
@@ -26,7 +25,7 @@ use crate::state::InstanceMetadata;
 use crate::{Engine, ErrorKind};
 
 rsfx::import!({
-    ApplyShare, InstallFailed, WorkflowName, WorkflowRun, WorkflowStatus
+    ApplyShare, InstallFailed, ShareVersion, WorkflowName, WorkflowRun, WorkflowStatus
 } from "@amberite/contracts/engine");
 
 impl Kind for ApplyShare {
@@ -90,13 +89,21 @@ async fn plan(
     .await?
     .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     crate::api::instance::ensure_metadata_content_unlocked(&metadata)?;
-    let share = match payload.version {
-        Some(version) => {
-            crate::api::instance::restore_data(engine, id, version).await?
-        }
-        None => {
+    let share = match &payload.share {
+        ShareVersion::Latest {} => {
             crate::api::instance::shared_instance_update_data(id, engine)
                 .await?
+        }
+        ShareVersion::Kept { version } => {
+            crate::api::instance::restore_data(engine, id, *version).await?
+        }
+        ShareVersion::Followed { shared_instance_id } => {
+            crate::api::instance::followed_shared_instance_version(
+                engine,
+                id,
+                shared_instance_id,
+            )
+            .await?
         }
     };
     Ok((metadata, share))
@@ -109,12 +116,11 @@ async fn take_backup(
     share: &SharedInstanceInstallData,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.job_semaphore.acquire().await?;
+    let _permit = engine.installs.semaphore.acquire().await?;
     lock_instance(&metadata.instance.id, engine).await?;
     progress.update(Phase::PreparingInstance, None, Details::Empty);
-    let report = Report::Run(progress);
     let scope =
-        shared_update_backup_scope(&report, engine, metadata, share).await?;
+        shared_update_backup_scope(&progress, engine, metadata, share).await?;
     backup::take(engine, owner, metadata, scope).await
 }
 
@@ -125,7 +131,7 @@ async fn update(
     share: &SharedInstanceInstallData,
     progress: RunProgress,
 ) -> crate::Result<()> {
-    let _permit = engine.installs.job_semaphore.acquire().await?;
+    let _permit = engine.installs.semaphore.acquire().await?;
     let id = &metadata.instance.id;
     backup::start_change(engine, owner, metadata).await?;
     #[cfg(test)]
@@ -133,8 +139,7 @@ async fn update(
         return step.run().await;
     }
     let disabled = disabled_project_ids(id, engine).await?;
-    apply_shared_instance_update(&mut Report::Run(progress), engine, id, share)
-        .await?;
+    apply_shared_instance_update(&progress, engine, id, share).await?;
     restore_disabled_projects(id, disabled, engine).await?;
     finalize_shared_instance_attachment(id, share, engine).await?;
     emit_instance(&engine.events, id, InstancePayloadType::Edited).await

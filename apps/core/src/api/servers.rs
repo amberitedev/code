@@ -355,8 +355,8 @@ pub async fn power(
     })
 }
 
-/// A long op: install a loader on a stopped server through the engine's install job for it, held
-/// until the job is done. Its progress reaches the event socket as the job's events.
+/// A long op: install a loader on a stopped server through an engine install run, held until the
+/// run is done.
 pub async fn install(
     CoreCaller(caller): CoreCaller,
     State(state): State<Arc<CoreState>>,
@@ -365,7 +365,7 @@ pub async fn install(
     let id = params.id;
     state.access.require(&caller, &id).await?;
     let loader = body.loader.into();
-    if state.servers.engine_installing(&id).await? {
+    if state.servers.engine_installing(&id) {
         return Err(ServerError::Installing.into());
     }
     let hold = state.servers.hold(&id)?;
@@ -407,7 +407,7 @@ pub async fn install_modpack_file(
 ) -> Result<Empty, ApiError> {
     let id = params.id;
     state.access.require(&caller, &id).await?;
-    if state.servers.engine_installing(&id).await? {
+    if state.servers.engine_installing(&id) {
         return Err(ServerError::Installing.into());
     }
     let hold = state.servers.hold(&id)?;
@@ -437,14 +437,9 @@ pub async fn install_modpack_file(
     {
         state.backups.pre_update(&id).await?;
     }
-    engine::install::install_pack_to_existing_instance(
-        id.clone(),
-        engine::pack::install_from::CreatePackLocation::FromFile { path: pack },
-        None,
-        &state.engine,
-    )
-    .await
-    .map_err(api_error)?;
+    engine::install::install_pack_file(&state.engine, &id, pack)
+        .await
+        .map_err(api_error)?;
     activity::log(&state.db, &caller, Some(&id), Action::ContentChanged).await;
     tokio::spawn(finish_job(Arc::clone(&state), hold));
     Ok(Empty)
@@ -655,13 +650,13 @@ pub(super) async fn forget_players(
     Ok(())
 }
 
-/// Keeps `hold` until the server's install jobs end, then says the server changed.
+/// Keeps `hold` until the server's installs end or fail, then says the server changed.
 pub(super) async fn finish_job(
     state: Arc<CoreState>,
     hold: crate::servers::Hold,
 ) {
     let id = hold.id().to_owned();
-    wait_for_jobs(&state, &id).await;
+    engine::install::idle(&state.engine, &id).await;
     drop(hold);
     let _ = engine::emit_instance(
         &state.engine.events,
@@ -669,33 +664,6 @@ pub(super) async fn finish_job(
         engine::InstancePayloadType::Edited,
     )
     .await;
-}
-
-async fn wait_for_jobs(state: &CoreState, id: &str) {
-    loop {
-        match engine::install::store::list_active_for_instance(
-            id,
-            state.engine.pool(),
-        )
-        .await
-        {
-            Ok(jobs) if jobs.is_empty() => break,
-            Ok(jobs) => {
-                for job in jobs {
-                    // Returns once the job ended, however it ended.
-                    let _ = engine::install::runner::wait_for_job(
-                        job.id,
-                        &state.engine,
-                    )
-                    .await;
-                }
-            }
-            Err(error) => {
-                tracing::warn!(server = %id, %error, "could not follow the install");
-                return;
-            }
-        }
-    }
 }
 
 #[cfg(test)]

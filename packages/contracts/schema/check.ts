@@ -235,10 +235,6 @@ export type EngineTypes = None<
 		ProcessPayloadType: [generatedEngine.ProcessPayloadType, typeof engine.ProcessPayloadType]
 		InstancePayload: [generatedEngine.InstancePayload, typeof engine.InstancePayload]
 		InstancePayloadType: [generatedEngine.InstancePayloadType, typeof engine.InstancePayloadType]
-		InstallJobSnapshot: [generatedEngine.InstallJobSnapshot, typeof engine.InstallJobSnapshot]
-		InstallJobKind: [generatedEngine.InstallJobKind, typeof engine.InstallJobKind]
-		InstallJobStatus: [generatedEngine.InstallJobStatus, typeof engine.InstallJobStatus]
-		InstallTarget: [generatedEngine.InstallTarget, typeof engine.InstallTarget]
 		InstallPhaseId: [generatedEngine.InstallPhaseId, typeof engine.InstallPhaseId]
 		InstallProgress: [generatedEngine.InstallProgress, typeof engine.InstallProgress]
 		InstallProgressSecondary: [
@@ -247,13 +243,6 @@ export type EngineTypes = None<
 		]
 		InstallPhaseDetails: [generatedEngine.InstallPhaseDetails, typeof engine.InstallPhaseDetails]
 		InstallJavaStep: [generatedEngine.InstallJavaStep, typeof engine.InstallJavaStep]
-		InstallJobDisplay: [generatedEngine.InstallJobDisplay, typeof engine.InstallJobDisplay]
-		InstallErrorView: [generatedEngine.InstallErrorView, typeof engine.InstallErrorView]
-		InstallApiErrorDetails: [
-			generatedEngine.InstallApiErrorDetails,
-			typeof engine.InstallApiErrorDetails,
-		]
-		InstallErrorContext: [generatedEngine.InstallErrorContext, typeof engine.InstallErrorContext]
 		ImportLauncherType: [generatedEngine.ImportLauncherType, typeof engine.ImportLauncherType]
 		WarningPayload: [generatedEngine.WarningPayload, typeof engine.WarningPayload]
 		LogPayload: [generatedEngine.LogPayload, typeof engine.LogPayload]
@@ -385,7 +374,6 @@ export type EngineTypes = None<
 		InstanceUploadStatus: [generatedEngine.InstanceUploadStatus, typeof engine.InstanceUploadStatus]
 		InstanceUpload: [generatedEngine.InstanceUpload, typeof engine.InstanceUpload]
 		EditedInstanceIcon: [generatedEngine.EditedInstanceIcon, typeof engine.EditedInstanceIcon]
-		InstanceInstall: [generatedEngine.InstanceInstall, typeof engine.InstanceInstall]
 		ContentUpdateSelection: [
 			generatedEngine.ContentUpdateSelection,
 			typeof engine.ContentUpdateSelection,
@@ -397,21 +385,7 @@ export type EngineTypes = None<
 			typeof engine.SharedInstanceInviteRef,
 		]
 		SharedInstanceName: [generatedEngine.SharedInstanceName, typeof engine.SharedInstanceName]
-		SharedInstanceInstall: [
-			generatedEngine.SharedInstanceInstall,
-			typeof engine.SharedInstanceInstall,
-		]
 		SharedHistoryKept: [generatedEngine.SharedHistoryKept, typeof engine.SharedHistoryKept]
-		InstallJobQuery: [generatedEngine.InstallJobQuery, typeof engine.InstallJobQuery]
-		InstallJobRef: [generatedEngine.InstallJobRef, typeof engine.InstallJobRef]
-		InstallJobSupportDetails: [
-			generatedEngine.InstallJobSupportDetails,
-			typeof engine.InstallJobSupportDetails,
-		]
-		InstallJobSupportPaste: [
-			generatedEngine.InstallJobSupportPaste,
-			typeof engine.InstallJobSupportPaste,
-		]
 		SharedInstanceUpdatePreview: [
 			generatedEngine.SharedInstanceUpdatePreview,
 			typeof engine.SharedInstanceUpdatePreview,
@@ -501,8 +475,6 @@ export type EngineTypes = None<
 		ProjectVersionSwitch: [generatedEngine.ProjectVersionSwitch, typeof engine.ProjectVersionSwitch]
 		ProjectToggle: [generatedEngine.ProjectToggle, typeof engine.ProjectToggle]
 		ProjectLock: [generatedEngine.ProjectLock, typeof engine.ProjectLock]
-		ModpackProject: [generatedEngine.ModpackProject, typeof engine.ModpackProject]
-		ModpackVersion: [generatedEngine.ModpackVersion, typeof engine.ModpackVersion]
 		ExportCandidatesQuery: [
 			generatedEngine.ExportCandidatesQuery,
 			typeof engine.ExportCandidatesQuery,
@@ -762,16 +734,8 @@ export type AppTypes = None<
 		Launcher: [generatedApp.Launcher, typeof app.Launcher]
 		LauncherFolder: [generatedApp.LauncherFolder, typeof app.LauncherFolder]
 		ImportableInstance: [generatedApp.ImportableInstance, typeof app.ImportableInstance]
-		InstanceToImport: [generatedApp.InstanceToImport, typeof app.InstanceToImport]
-		ImportJob: [generatedApp.ImportJob, typeof app.ImportJob]
 		CreatePackLocation: [generatedApp.CreatePackLocation, typeof app.CreatePackLocation]
 		InstallModpackPreview: [generatedApp.InstallModpackPreview, typeof app.InstallModpackPreview]
-		InstallCreateInstanceRequest: [
-			generatedApp.InstallCreateInstanceRequest,
-			typeof app.InstallCreateInstanceRequest,
-		]
-		PackInstall: [generatedApp.PackInstall, typeof app.PackInstall]
-		InstallPostInstallEdit: [generatedApp.InstallPostInstallEdit, typeof app.InstallPostInstallEdit]
 		InstancePlay: [generatedApp.InstancePlay, typeof app.InstancePlay]
 		ContentPathQuery: [generatedApp.ContentPathQuery, typeof app.ContentPathQuery]
 		LocalProject: [generatedApp.LocalProject, typeof app.LocalProject]

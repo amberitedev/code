@@ -186,9 +186,20 @@ export const InstallPackToExistingInstance = install(
 	}),
 )
 
+/** Which version of a share `ApplyShare` applies. */
+export const ShareVersion = Schema.TaggedUnion({
+	/** The latest of the instance's own share. */
+	Latest: {},
+	/** A version its owner kept, to put back. */
+	Kept: { version: Num.i32 },
+	/** The latest of another instance's share, which a server follows as one more member. */
+	Followed: { sharedInstanceId: Schema.String },
+})
+export type ShareVersion = typeof ShareVersion.Type
+
 /**
- * Applies a share to a shared instance: its share's latest version, or for its owner a kept
- * `version`. Cancelling it puts back what the update can change from a backup taken first.
+ * Applies a version of a share to an instance. Cancelling it puts back what the update can change
+ * from a backup taken first.
  */
 export const ApplyShare = install(
 	Workflow.make('ApplyShare', {
@@ -196,8 +207,7 @@ export const ApplyShare = install(
 			/** As `InstallExistingInstance`'s. */
 			runId: Schema.String,
 			instanceId: Schema.String,
-			/** A kept version to put back, or null for the latest. */
-			version: Schema.NullOr(Num.i32),
+			share: ShareVersion,
 		},
 		error: InstallFailed,
 		idempotencyKey: ({ runId }) => runId,

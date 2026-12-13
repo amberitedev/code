@@ -1,10 +1,3 @@
-use super::events::emit_install_job;
-use super::model::{
-    InstallCleanup, InstallErrorView, InstallInterruptReason,
-    InstallJobDisplay, InstallJobEventKind, InstallJobState, InstallJobStatus,
-    InstallPhaseDetails, InstallPhaseId, InstallRequest, InstallTarget,
-};
-use super::store;
 use crate::ErrorKind;
 use crate::event::InstancePayloadType;
 use crate::event::emit::emit_instance;
@@ -22,7 +15,6 @@ use chrono::Utc;
 use futures::StreamExt;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
-use std::future::Future;
 use std::path::{Path, PathBuf};
 
 const SHARED_INSTANCE_ROLLBACK_FILE: &str = "rollback.json";
@@ -42,7 +34,7 @@ struct SharedInstanceUpdateRollback {
     scoped_paths: Option<Vec<String>>,
 }
 
-/// Backs the instance up for an update by `owner`, a job or a run. With `scoped_paths`, only
+/// Backs the instance up for an update by `owner`, a run. With `scoped_paths`, only
 /// those instance-relative files and folders are backed up. A path that does not exist yet is
 /// removed again on rollback.
 pub(crate) async fn prepare_instance_update_backup(
@@ -230,68 +222,6 @@ pub(crate) async fn discard_instance_update_backup(
         content_store.release("rollback", owner).await?;
     }
     Ok(())
-}
-
-async fn recover_unrecorded_instance_update_backup(
-    job: &mut store::InstallJobRecord,
-    request: Option<&InstallRequest>,
-    state: &Engine,
-) -> crate::Result<()> {
-    if job.state.paths.staging_dir.is_some()
-        || !matches!(
-            request,
-            Some(
-                InstallRequest::BulkUpdateContent { .. }
-                    | InstallRequest::UpdateSharedInstance { .. }
-                    | InstallRequest::InstallPackToExistingInstance { .. }
-            )
-        )
-    {
-        return Ok(());
-    }
-    let staging_dir =
-        instance_update_backup_dir(&job.id.to_string(), &state.directories);
-    if !tokio::fs::try_exists(&staging_dir).await? {
-        return Ok(());
-    }
-    let snapshot = match crate::util::io::read(
-        staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE),
-    )
-    .await
-    {
-        Ok(bytes) => {
-            serde_json::from_slice::<SharedInstanceUpdateRollback>(&bytes).ok()
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
-    if snapshot.is_some() {
-        job.state.paths.staging_dir = Some(staging_dir);
-    } else {
-        crate::util::io::remove_dir_all(&staging_dir).await?;
-        state
-            .content_store
-            .release("rollback", &job.id.to_string())
-            .await?;
-    }
-    Ok(())
-}
-
-pub(super) async fn clear_staging_dir(
-    job_state: &InstallJobState,
-    content_store: &ContentStore,
-) {
-    let Some(staging_dir) = &job_state.paths.staging_dir else {
-        return;
-    };
-    if let Err(error) =
-        discard_instance_update_backup(staging_dir, content_store).await
-    {
-        tracing::warn!(
-            path = %staging_dir.display(),
-            "Failed to discard install rollback backup: {error}"
-        );
-    }
 }
 
 /// Puts the instance back as `metadata` and the backup in `staging_dir` hold it.
@@ -614,311 +544,30 @@ async fn copy_symlink(source: &Path, target: &Path) -> crate::Result<()> {
     Ok(())
 }
 
-pub async fn recover_interrupted_jobs(state: &Engine) -> crate::Result<()> {
-    let jobs = store::list_interrupted_candidates(&state.pool).await?;
-
-    for job in jobs {
-        let job_id = job.id;
-        if let Err(error) = recover_interrupted_job(job, state).await {
-            tracing::error!(
-                "Error recovering interrupted install job {job_id}: {error}"
-            );
-        }
-    }
-
-    if let Err(error) = recover_orphaned_install_stages(state).await {
-        tracing::error!(
-            "Could not recover orphaned installation states: {error}"
-        );
-    }
-    Ok(())
-}
-
-async fn recover_orphaned_install_stages(state: &Engine) -> crate::Result<()> {
-    let jobs = store::list_all(&state.pool).await?;
+/// Puts an instance a stopped process left mid-install back to not installed, unless a run
+/// still works on it or its game is open: a launch installs Minecraft without a run.
+pub(crate) async fn reset_orphaned_install_stages(
+    state: &Engine,
+) -> crate::Result<()> {
     for instance in instance_rows::list_instances(&state.pool).await? {
-        let needs_recovery = jobs.iter().any(|job| {
-            job.instance_id.as_deref() == Some(instance.id.as_str())
-                && job.needs_recovery()
-        });
-        let stage = if needs_recovery {
+        if !matches!(
+            instance.install_stage,
             crate::state::InstanceInstallStage::MinecraftInstalling
-        } else {
-            if !matches!(
-                instance.install_stage,
-                crate::state::InstanceInstallStage::MinecraftInstalling
-                    | crate::state::InstanceInstallStage::PackInstalling
-            ) || jobs.iter().any(|job| {
-                job.instance_id.as_deref() == Some(instance.id.as_str())
-                    && !job.status.is_finished()
-            }) || crate::state::instance_has_running_process(
-                &instance.id,
-                state,
-            )
-            .await?
-            {
-                continue;
-            }
-            crate::state::InstanceInstallStage::NotInstalled
-        };
-        if stage == instance.install_stage {
+                | crate::state::InstanceInstallStage::PackInstalling
+        ) || !state.workflows.runs.for_instance(&instance.id).is_empty()
+            || crate::state::instance_has_running_process(&instance.id, state)
+                .await?
+        {
             continue;
         }
         crate::state::instances::commands::set_instance_install_stage(
             &instance.id,
-            stage,
+            crate::state::InstanceInstallStage::NotInstalled,
             &state.pool,
         )
         .await?;
         emit_instance(&state.events, &instance.id, InstancePayloadType::Edited)
             .await?;
     }
-    Ok(())
-}
-
-fn recover_interrupted_job<'a>(
-    job: store::InstallJobRecord,
-    state: &'a Engine,
-) -> impl Future<Output = crate::Result<()>> + Send + 'a {
-    Box::pin(recover_interrupted_job_inner(job, state))
-}
-
-async fn recover_interrupted_job_inner(
-    mut job: store::InstallJobRecord,
-    state: &Engine,
-) -> crate::Result<()> {
-    let request = store::get_request(job.id, &state.pool).await?;
-    recover_unrecorded_instance_update_backup(
-        &mut job,
-        request.as_ref(),
-        state,
-    )
-    .await?;
-    if job.state.display.is_none() {
-        job.state.display = request
-            .as_ref()
-            .and_then(|request| display_from_request(request, &job.state));
-    }
-
-    if let Some(instance_id) = target_instance_id(&job.state.target)
-        && instance_rows::get_instance_by_id(instance_id, &state.pool)
-            .await?
-            .is_none()
-    {
-        let canceled_phase = job.state.progress.phase;
-        job.state.error = Some(InstallErrorView::from_message(
-            "canceled",
-            canceled_phase,
-            "Install canceled because the instance was deleted",
-        ));
-        job.state.record_event(InstallJobEventKind::JobCanceled {
-            phase: canceled_phase,
-        });
-
-        if let Some(record) = store::finish_active(
-            job.id,
-            InstallJobStatus::Canceled,
-            &job.state,
-            &state.pool,
-            &state.installs,
-        )
-        .await?
-        {
-            store::dismiss(job.id, &state.pool).await?;
-            clear_staging_dir(&job.state, &state.content_store).await;
-            emit_install_job(&state.events, &record.snapshot(&state.installs))
-                .await?;
-        }
-
-        return Ok(());
-    }
-
-    let interrupted_phase = job.state.progress.phase;
-    job.state.record_event(InstallJobEventKind::Interrupted {
-        reason: InstallInterruptReason::AppClosed,
-        phase: interrupted_phase,
-    });
-    job.state.progress.phase = InstallPhaseId::RollingBack;
-    job.state.progress.progress = None;
-    job.state.progress.details = InstallPhaseDetails::Empty;
-    job.state.error = Some(InstallErrorView::from_message(
-        "app_closed",
-        interrupted_phase,
-        "App closed while install was running",
-    ));
-
-    job.state
-        .record_event(InstallJobEventKind::RollbackStarted {
-            cleanup: job.state.cleanup.clone(),
-        });
-    let cleanup_succeeded = match apply_cleanup(&job.state, state).await {
-        Ok(()) => {
-            job.state
-                .record_event(InstallJobEventKind::RollbackCompleted);
-            clear_deleted_new_instance_id(&mut job.state);
-            true
-        }
-        Err(error) => {
-            tracing::error!(
-                "Error cleaning up interrupted install job {}: {error}",
-                job.id
-            );
-            job.state.rollback_error = Some(InstallErrorView::from_error(
-                "rollback_error",
-                InstallPhaseId::RollingBack,
-                &error,
-                None,
-            ));
-            job.state.record_event(InstallJobEventKind::RollbackFailed {
-                message: error.to_string(),
-            });
-            false
-        }
-    };
-
-    if let Some(record) = store::finish_active(
-        job.id,
-        InstallJobStatus::Interrupted,
-        &job.state,
-        &state.pool,
-        &state.installs,
-    )
-    .await?
-    {
-        if cleanup_succeeded {
-            clear_staging_dir(&job.state, &state.content_store).await;
-        }
-        emit_install_job(&state.events, &record.snapshot(&state.installs))
-            .await?;
-    }
-
-    Ok(())
-}
-
-fn target_instance_id(target: &InstallTarget) -> Option<&str> {
-    match target {
-        InstallTarget::NewInstance { instance_id } => instance_id.as_deref(),
-        InstallTarget::ExistingInstance { instance_id } => Some(instance_id),
-    }
-}
-
-fn clear_deleted_new_instance_id(job_state: &mut InstallJobState) {
-    if matches!(job_state.cleanup, InstallCleanup::DeleteNewInstance { .. }) {
-        job_state.target = InstallTarget::NewInstance { instance_id: None };
-        job_state.cleanup =
-            InstallCleanup::DeleteNewInstance { instance_id: None };
-    }
-}
-
-fn display_from_request(
-    request: &InstallRequest,
-    state: &InstallJobState,
-) -> Option<InstallJobDisplay> {
-    match request {
-        InstallRequest::CreateInstance { name, icon_path, .. } => {
-            Some(InstallJobDisplay {
-                title: name.clone(),
-                icon: icon_path.clone(),
-            })
-        }
-        InstallRequest::CreateModpackInstance { location, .. } => match location {
-            crate::api::pack::install_from::CreatePackLocation::FromVersionId {
-                title,
-                icon_url,
-                ..
-            } => Some(InstallJobDisplay {
-                title: title.clone(),
-                icon: icon_url.clone(),
-            }),
-            crate::api::pack::install_from::CreatePackLocation::FromFile {
-                ..
-            } => None,
-        },
-        InstallRequest::CreateSharedInstance { data } => {
-            Some(InstallJobDisplay {
-                title: data.name.clone(),
-                icon: data
-                    .modpack
-                    .as_ref()
-                    .and_then(|modpack| modpack.icon_url.clone()),
-            })
-        }
-        InstallRequest::ImportInstance {
-            instance_folder, ..
-        } => Some(InstallJobDisplay {
-            title: instance_folder.clone(),
-            icon: None,
-        }),
-        InstallRequest::DuplicateInstance { .. }
-        | InstallRequest::InstallExistingInstance { .. }
-        | InstallRequest::InstallPackToExistingInstance { .. }
-		| InstallRequest::BulkUpdateContent { .. }
-        | InstallRequest::UpdateSharedInstance { .. } => {
-            state.rollback.as_ref().map(|rollback| InstallJobDisplay {
-                title: rollback.instance.instance.name.clone(),
-                icon: rollback.instance.instance.icon_path.clone(),
-            })
-        }
-    }
-}
-
-pub async fn apply_cleanup(
-    job_state: &InstallJobState,
-    state: &Engine,
-) -> crate::Result<()> {
-    match &job_state.cleanup {
-        InstallCleanup::DeleteNewInstance { instance_id } => {
-            if let Some(instance_id) = instance_id {
-                if crate::state::get_instance(instance_id, &state.pool)
-                    .await?
-                    .is_some()
-                {
-                    crate::state::remove_instance(instance_id, state).await?;
-                }
-                if let Err(error) = emit_instance(
-                    &state.events,
-                    instance_id,
-                    InstancePayloadType::Removed,
-                )
-                .await
-                {
-                    tracing::warn!(
-                        "Failed to emit removed instance {instance_id}: {error}"
-                    );
-                }
-            }
-        }
-        InstallCleanup::RestoreExistingInstance { instance_id } => {
-            if let Some(rollback) = &job_state.rollback {
-                if let Some(staging_dir) = &job_state.paths.staging_dir {
-                    restore_instance_update(
-                        staging_dir,
-                        &rollback.instance,
-                        state,
-                    )
-                    .await?;
-                } else {
-                    crate::state::instances::commands::set_instance_install_stage(
-                        instance_id,
-                        rollback.install_stage,
-                        &state.pool,
-                    )
-                    .await?;
-                }
-                if let Err(error) = emit_instance(
-                    &state.events,
-                    instance_id,
-                    InstancePayloadType::Edited,
-                )
-                .await
-                {
-                    tracing::warn!(
-                        "Failed to emit restored instance {instance_id}: {error}"
-                    );
-                }
-            }
-        }
-    }
-
     Ok(())
 }

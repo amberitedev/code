@@ -13,8 +13,6 @@ pub const TABLES: &[&str] = &[
     "cache",
     "engine_metadata",
     "engine_migrations",
-    "install_job_requests",
-    "install_jobs",
     "instance_content_entries",
     "instance_content_locks",
     "instance_content_set_remote_refs",

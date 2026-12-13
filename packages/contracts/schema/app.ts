@@ -9,7 +9,6 @@ import {
 	DesyncServerMode,
 	EngineEvent,
 	ImportLauncherType,
-	InstallJobSnapshot,
 	InstanceLink,
 	InstanceSyncedOptions,
 	JavaVersion,
@@ -1142,17 +1141,6 @@ export const ImportableInstance = Schema.Struct({
 })
 export type ImportableInstance = typeof ImportableInstance.Type
 
-export const InstanceToImport = Schema.Struct({
-	launcher_type: ImportLauncherType,
-	base_path: Schema.String,
-	/** The folder's name under `base_path`. */
-	instance_folder: Schema.String,
-})
-export type InstanceToImport = typeof InstanceToImport.Type
-
-export const ImportJob = InstallJobSnapshot
-export type ImportJob = typeof ImportJob.Type
-
 export const CreatePackLocation = Schema.Union([
 	Schema.Struct({
 		type: Schema.Literal('fromVersionId'),
@@ -1181,31 +1169,6 @@ export const InstallModpackPreview = Schema.Struct({
 	externalFilesInModpack: Schema.Array(Schema.String),
 })
 export type InstallModpackPreview = typeof InstallModpackPreview.Type
-
-export const InstallCreateInstanceRequest = Schema.Struct({
-	name: Schema.String,
-	gameVersion: Schema.String,
-	loader: ModLoader,
-	loaderVersion: Schema.NullOr(Schema.String),
-	iconPath: Schema.NullOr(Schema.String),
-	iconConfig: Schema.optionalKey(Schema.NullOr(IconConfig)),
-	link: Schema.optionalKey(Schema.NullOr(InstanceLink)),
-})
-export type InstallCreateInstanceRequest = typeof InstallCreateInstanceRequest.Type
-
-export const InstallPostInstallEdit = Schema.Struct({
-	name: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	/** Absent keeps the pack's icon; `null` removes it. */
-	iconPath: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	link: Schema.optionalKey(Schema.NullOr(InstanceLink)),
-})
-export type InstallPostInstallEdit = typeof InstallPostInstallEdit.Type
-
-export const PackInstall = Schema.Struct({
-	location: CreatePackLocation,
-	postInstallEdit: Schema.optionalKey(Schema.NullOr(InstallPostInstallEdit)),
-})
-export type PackInstall = typeof PackInstall.Type
 
 export const InstancePlay = Schema.Struct({
 	instance_id: Schema.String,
@@ -1842,11 +1805,6 @@ export const launcherImport = {
 		query: Launcher,
 		response: Schema.NullOr(Schema.String),
 	}),
-	importInstance: endpoint('POST', '/app/import', {
-		auth: 'none',
-		body: InstanceToImport,
-		response: ImportJob,
-	}),
 }
 
 export const localInstalls = {
@@ -1854,22 +1812,6 @@ export const localInstalls = {
 		auth: 'none',
 		body: CreatePackLocation,
 		response: InstallModpackPreview,
-	}),
-	createInstance: endpoint('POST', '/app/install/instances', {
-		auth: 'none',
-		body: InstallCreateInstanceRequest,
-		response: InstallJobSnapshot,
-	}),
-	createModpackInstance: endpoint('POST', '/app/install/modpack-instances', {
-		auth: 'none',
-		body: PackInstall,
-		response: InstallJobSnapshot,
-	}),
-	installPackToInstance: endpoint('POST', '/app/install/instances/{id}/pack', {
-		auth: 'none',
-		params: IdParams,
-		body: PackInstall,
-		response: InstallJobSnapshot,
 	}),
 }
 

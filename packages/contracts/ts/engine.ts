@@ -3,7 +3,7 @@
 
 import type { ModLoader, ReleaseChannel, StoreUsage, IconConfig, RemovedFile, UserIds, Endpoint } from './protocol'
 
-export type EngineEvent = { "type": "loading", "payload": LoadingPayload } | { "type": "process", "payload": ProcessPayload } | { "type": "instance", "payload": InstancePayload } | { "type": "install_job", "payload": InstallJobSnapshot } | { "type": "warning", "payload": WarningPayload } | { "type": "log", "payload": LogPayload } | { "type": "files_changed", "payload": { instance_id: string, } };
+export type EngineEvent = { "type": "loading", "payload": LoadingPayload } | { "type": "process", "payload": ProcessPayload } | { "type": "instance", "payload": InstancePayload } | { "type": "warning", "payload": WarningPayload } | { "type": "log", "payload": LogPayload } | { "type": "files_changed", "payload": { instance_id: string, } };
 
 export type LoadingPayload = { event: LoadingBarType, loader_uuid: string, fraction: number | null, message: string, };
 
@@ -21,13 +21,9 @@ export type InstancePayload = { instance_id: string, } & ({ "event": "created" }
 
 export type InstancePayloadType = { "event": "created" } | { "event": "synced" } | { "event": "servers_updated" } | { "event": "screenshots_updated" } | { "event": "world_updated", world: string, } | { "event": "server_joined", host: string, port: number, timestamp: string, } | { "event": "edited" } | { "event": "content_install_finished", project_ids: Array<string>, } | { "event": "content_install_failed", project_ids: Array<string>, message: string, } | { "event": "removed" };
 
-export type InstallJobSnapshot = { content_count: number | null, job_id: string, instance_id: string | null, kind: InstallJobKind, status: InstallJobStatus, paused: boolean, canceling: boolean, can_pause: boolean, can_cancel: boolean, target: InstallTarget, phase: InstallPhaseId, progress: InstallProgress | null, details: InstallPhaseDetails, display: InstallJobDisplay | null, error: InstallErrorView | null, rollback_error: InstallErrorView | null, created: string, modified: string, finished: string | null, };
 
-export type InstallJobKind = "create_instance" | "create_modpack_instance" | "create_shared_instance" | "import_instance" | "duplicate_instance" | "install_existing_instance" | "install_pack_to_existing_instance" | "update_shared_instance" | "bulk_update_content";
 
-export type InstallJobStatus = "queued" | "running" | "succeeded" | "failed" | "interrupted" | "canceled";
 
-export type InstallTarget = { "type": "new_instance", instance_id: string | null, } | { "type": "existing_instance", instance_id: string, };
 
 export type InstallPhaseId = "preparing_instance" | "resolving_pack" | "downloading_pack_file" | "reading_pack_manifest" | "downloading_content" | "extracting_overrides" | "resolving_minecraft" | "resolving_loader" | "preparing_java" | "downloading_minecraft" | "running_loader_processors" | "finalizing" | "rolling_back";
 
@@ -39,13 +35,9 @@ export type InstallPhaseDetails = { "type": "empty" } | { "type": "instance", na
 
 export type InstallJavaStep = "resolving" | "fetching_metadata" | "downloading" | "extracting" | "validating";
 
-export type InstallJobDisplay = { title: string, icon: string | null, };
 
-export type InstallErrorView = { code: string, phase?: InstallPhaseId, message: string, api?: InstallApiErrorDetails, context?: InstallErrorContext, };
 
-export type InstallApiErrorDetails = { error: string, status?: number, method?: string, url?: string, route?: string, };
 
-export type InstallErrorContext = { operation: string, source_path?: string, target_path?: string, file_path?: string, entry_path?: string, urls: Array<string>, expected_hash?: string, expected_size?: number, project_id?: string, version_id?: string, minecraft_version?: string, loader?: string, java_version?: number, os?: string, arch?: string, };
 
 export type ImportLauncherType = "MultiMC" | "PrismLauncher" | "ATLauncher" | "GDLauncher" | "Curseforge" | "Unknown";
 
@@ -287,7 +279,6 @@ export type EditedInstanceIcon = { config: IconConfig,
  */
 image: Array<number>, };
 
-export type InstanceInstall = { force: boolean, };
 
 export type ContentUpdateSelection = { project_path: string, version_id: string, };
 
@@ -299,17 +290,12 @@ export type SharedInstanceInviteRef = { id: string, invite_id: string, };
 
 export type SharedInstanceName = { name: string, };
 
-export type SharedInstanceInstall = { name: string, manager_id: string | null, server_manager_name: string | null, server_manager_icon_url: string | null, instance_icon_url: string | null, instance_icon_config: IconConfig | null, };
 
 export type SharedHistoryKept = { kept: number | null, };
 
-export type InstallJobQuery = { include_finished: boolean, };
 
-export type InstallJobRef = { id: string, };
 
-export type InstallJobSupportDetails = { details: string, finished_modified: number | null, };
 
-export type InstallJobSupportPaste = { url: string, finished_modified: number, };
 
 export type SharedInstanceUpdatePreview = { sharedInstanceId: string, currentVersion: number | null, latestVersion: number, updateAvailable: boolean, diffs: Array<SharedInstanceUpdateDiff>, };
 
@@ -426,9 +412,7 @@ desired_enabled?: boolean | null, };
 
 export type ProjectLock = { project_path: string, locked: boolean, };
 
-export type ModpackProject = { project_id: string, version_id: string, };
 
-export type ModpackVersion = { version_id: string, };
 
 export type ExportCandidatesQuery = { parent?: string, };
 
@@ -611,31 +595,15 @@ export const instanceFiles = {
 }
 
 export const installs = {
-	InstallInstance: { method: "POST", path: "/instances/{id}/install", auth: "session", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<InstanceRef, null, InstanceInstall, InstallJobSnapshot>,
-	DuplicateInstance: { method: "POST", path: "/instances/{id}/duplicate", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, null, void, InstallJobSnapshot>,
-	UpdateInstanceContent: { method: "POST", path: "/instances/{id}/content-updates", auth: "session", dangerous: false, untimed: true, body: "json", response: "json" } as Endpoint<InstanceRef, null, Array<ContentUpdateSelection>, InstallJobSnapshot>,
 	GetSharedInstanceUpdatePreview: { method: "GET", path: "/instances/{id}/shared/update-preview", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, null, void, SharedInstanceUpdatePreview | null>,
-	UpdateSharedInstance: { method: "POST", path: "/instances/{id}/shared/update", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, null, void, InstallJobSnapshot>,
 	GetSharedInstanceHistory: { method: "GET", path: "/instances/{id}/shared/history", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, null, void, Array<SharedInstanceHistoryEntry>>,
-	RestoreSharedInstanceVersion: { method: "POST", path: "/instances/{id}/shared/history/{version}/restore", auth: "session", dangerous: false, untimed: true, body: "empty", response: "json" } as Endpoint<SharedVersionRef, null, void, InstallJobSnapshot>,
 	DeleteSharedInstanceVersion: { method: "DELETE", path: "/instances/{id}/shared/history/{version}", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<SharedVersionRef, null, void, void>,
 	GetSharedInstanceInstallPreview: { method: "GET", path: "/shared-instances/{id}/install-preview", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<SharedInstanceRef, SharedInstanceName, void, SharedInstanceInstallPreview>,
-	InstallSharedInstance: { method: "POST", path: "/shared-instances/{id}/install", auth: "session", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<SharedInstanceRef, null, SharedInstanceInstall, InstallJobSnapshot>,
 	AcceptSharedInstanceInvite: { method: "POST", path: "/shared-instances/{id}/invites/{invite_id}/accept", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<SharedInstanceInviteRef, null, void, void>,
 	AcceptPendingSharedInstanceInvite: { method: "POST", path: "/shared-instances/{id}/accept", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<SharedInstanceRef, null, void, void>,
 	GetSharedInstanceInvitePreview: { method: "GET", path: "/shared-instance-invites/{id}/install-preview", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<SharedInstanceRef, null, void, SharedInstanceInviteInstallPreview>,
 	GetSharedHistorySettings: { method: "GET", path: "/shared-history", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, SharedHistorySettings>,
 	SetSharedHistoryKept: { method: "PUT", path: "/shared-history/kept", auth: "session", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, SharedHistoryKept, SharedHistorySettings>,
-	ListInstallJobs: { method: "GET", path: "/install-jobs", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, InstallJobQuery, void, Array<InstallJobSnapshot>>,
-	GetInstallJob: { method: "GET", path: "/install-jobs/{id}", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstallJobRef, null, void, InstallJobSnapshot>,
-	RetryInstallJob: { method: "POST", path: "/install-jobs/{id}/retry", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstallJobRef, null, void, InstallJobSnapshot>,
-	PauseInstallJob: { method: "POST", path: "/install-jobs/{id}/pause", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstallJobRef, null, void, InstallJobSnapshot>,
-	ResumeInstallJob: { method: "POST", path: "/install-jobs/{id}/resume", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstallJobRef, null, void, InstallJobSnapshot>,
-	CancelInstallJob: { method: "POST", path: "/install-jobs/{id}/cancel", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstallJobRef, null, void, InstallJobSnapshot>,
-	DismissInstallJob: { method: "DELETE", path: "/install-jobs/{id}", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<InstallJobRef, null, void, void>,
-	GetInstallJobSupportDetails: { method: "GET", path: "/install-jobs/{id}/support-details", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstallJobRef, null, void, InstallJobSupportDetails>,
-	GetInstallJobSupportPasteUrl: { method: "GET", path: "/install-jobs/{id}/support-paste-url", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstallJobRef, null, void, string | null>,
-	SetInstallJobSupportPasteUrl: { method: "PUT", path: "/install-jobs/{id}/support-paste-url", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<InstallJobRef, null, InstallJobSupportPaste, void>,
 }
 
 export const instanceContent = {
@@ -657,10 +625,7 @@ export const instanceContent = {
 	ToggleProject: { method: "POST", path: "/instances/{id}/projects/toggle", auth: "session", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<InstanceRef, null, ProjectToggle, string>,
 	SetProjectLocked: { method: "PUT", path: "/instances/{id}/projects/locked", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<InstanceRef, null, ProjectLock, void>,
 	RemoveProject: { method: "POST", path: "/instances/{id}/projects/remove", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<InstanceRef, null, ProjectPath, void>,
-	InstallModpack: { method: "POST", path: "/instances/{id}/modpack", auth: "session", dangerous: false, untimed: true, body: "json", response: "json" } as Endpoint<InstanceRef, null, ModpackProject, InstallJobSnapshot>,
-	UpdateModpackVersion: { method: "POST", path: "/instances/{id}/modpack/update", auth: "session", dangerous: false, untimed: true, body: "json", response: "json" } as Endpoint<InstanceRef, null, ModpackVersion, InstallJobSnapshot>,
 	UnlinkModpack: { method: "POST", path: "/instances/{id}/modpack/unlink", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<InstanceRef, null, void, void>,
-	RepairModpack: { method: "POST", path: "/instances/{id}/modpack/repair", auth: "session", dangerous: false, untimed: true, body: "empty", response: "json" } as Endpoint<InstanceRef, null, void, InstallJobSnapshot>,
 	ListPackExportCandidates: { method: "GET", path: "/instances/{id}/export-candidates", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, ExportCandidatesQuery, void, Array<PackExportCandidate>>,
 	SetSide: { method: "POST", path: "/instances/{id}/content/side", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<InstanceRef, null, SideChange, void>,
 	SetSidesUnlocked: { method: "POST", path: "/instances/{id}/content/sides-unlocked", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<InstanceRef, null, SidesUnlocked, void>,
