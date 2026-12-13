@@ -8,8 +8,9 @@ pub(crate) mod diagnostics;
 pub mod events;
 pub mod model;
 pub mod recovery;
+pub(crate) mod report;
 pub mod runner;
-mod shared_instance;
+pub(crate) mod shared_instance;
 pub mod store;
 
 pub use events::InstallProgressReporter;

@@ -3,6 +3,9 @@
 //! engine opens again.
 
 mod create_instance;
+mod create_modpack_instance;
+mod create_shared_instance;
+mod new_instance;
 mod runs;
 #[cfg(test)]
 pub(crate) mod stub;
@@ -24,7 +27,8 @@ use crate::Engine;
 use crate::install::control::{CURRENT_INSTALL, InstallControl};
 
 rsfx::import!({
-    CreateInstance, InstallFailed, WorkflowName, WorkflowRun
+    CreateInstance, CreateModpackInstance, CreateSharedInstance, InstallFailed,
+    WorkflowName, WorkflowRun
 } from "@amberite/contracts/engine");
 
 pub(crate) struct Workflows {
@@ -47,6 +51,8 @@ impl Workflows {
     /// `runs` in step with rsfx's.
     pub(crate) async fn start(engine: &Arc<Engine>) {
         register::<CreateInstance>(engine).await;
+        register::<CreateModpackInstance>(engine).await;
+        register::<CreateSharedInstance>(engine).await;
         let open = engine.workflows.open.subscribe();
         tokio::spawn(follow(Arc::downgrade(engine), open));
     }
@@ -110,7 +116,8 @@ async fn register<K: Kind>(engine: &Arc<Engine>) {
                 let runs = engine.workflows.runs.clone();
                 runs.begin(payload.row(&execution_id));
                 let steps = Steps { runs, execution_id };
-                payload.run(engine, workflow, steps).await
+                // Boxed, as install stages are: their futures outgrow a test thread's stack.
+                Box::pin(payload.run(engine, workflow, steps)).await
             }
         })
         .await;
@@ -162,7 +169,7 @@ impl Steps {
         let steps = self.clone();
         async move {
             CURRENT_INSTALL
-                .scope(InstallControl::running(), work)
+                .scope(InstallControl::running(), Box::pin(work))
                 .await
                 .map_err(|error| {
                     tracing::warn!("Install step failed: {error:#}");

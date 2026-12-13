@@ -7,6 +7,7 @@ use super::model::{
     InstallRequest, InstallRollbackState, InstallTarget,
     SharedInstanceInstallData,
 };
+use super::report::Report;
 use super::shared_instance::{
     apply_shared_instance_content, apply_shared_instance_update,
     attach_pending_shared_instance, finalize_shared_instance_attachment,
@@ -35,12 +36,139 @@ use crate::state::{
 use crate::util::fetch::DownloadReason;
 use anyhow::{Context, bail};
 use rsfx::sql_sqlite::SqliteClient;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use tokio::sync::{Mutex as AsyncMutex, MutexGuard, OwnedMutexGuard};
 use uuid::Uuid;
+
+/// What a new instance is made with, before its content installs.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub(crate) struct NewInstance {
+    pub name: String,
+    pub game_version: String,
+    pub loader: ModLoader,
+    pub loader_version: Option<String>,
+    pub icon_path: Option<String>,
+    pub icon_config: Option<IconConfig>,
+    pub link: InstanceLink,
+}
+
+impl NewInstance {
+    pub(crate) async fn create(
+        self,
+        state: &Engine,
+        id: Option<String>,
+        folder: Option<String>,
+    ) -> crate::Result<crate::state::InstanceMetadata> {
+        crate::api::instance::create(
+            state,
+            self.name,
+            self.game_version,
+            self.loader,
+            self.loader_version,
+            self.icon_path,
+            self.icon_config,
+            self.link,
+            id,
+            folder,
+        )
+        .await
+    }
+}
+
+/// The instance a modpack makes, from the pack's own name, versions and icon, unless `edit`
+/// replaces them.
+pub(crate) async fn modpack_instance(
+    state: &Engine,
+    location: CreatePackLocation,
+    edit: Option<&InstallPostInstallEdit>,
+) -> crate::Result<NewInstance> {
+    let preview = match location {
+        CreatePackLocation::FromFile { path } => get_local_pack_instance(&path),
+        location => get_instance_from_pack(state, location).await?,
+    };
+    let icon_path = match edit.and_then(|edit| edit.icon_path.as_ref()) {
+        Some(icon_path) => icon_path.clone(),
+        None => preview
+            .icon
+            .as_ref()
+            .map(|path| path.to_string_lossy().to_string())
+            .or_else(|| preview.icon_url.clone()),
+    };
+    Ok(NewInstance {
+        name: edit
+            .and_then(|edit| edit.name.clone())
+            .unwrap_or(preview.name),
+        game_version: preview.game_version,
+        loader: preview.modloader,
+        loader_version: preview.loader_version,
+        icon_path,
+        icon_config: None,
+        link: edit
+            .and_then(|edit| edit.link.clone())
+            .or(preview.link)
+            .unwrap_or(InstanceLink::Unmanaged),
+    })
+}
+
+/// The instance a share makes: its modpack's versions, or its own, and the linked server's icon
+/// before the share's.
+pub(crate) async fn shared_instance(
+    state: &Engine,
+    data: &SharedInstanceInstallData,
+) -> crate::Result<NewInstance> {
+    let linked_icon = match data.linked_server {
+        Some(_) => Some(linked_server_icon(data, state).await?),
+        None => None,
+    };
+    let icon_config = data
+        .instance_icon_url
+        .as_ref()
+        .filter(|_| linked_icon.is_none())
+        .and(data.instance_icon_config.clone())
+        .filter(|config| config.validate().is_ok());
+    let (game_version, loader, loader_version, icon_path) =
+        if let Some(modpack) = data.modpack.clone() {
+            let preview = get_instance_from_pack(
+                state,
+                shared_instance_pack_location(modpack),
+            )
+            .await?;
+            (
+                preview.game_version,
+                preview.modloader,
+                preview.loader_version,
+                linked_icon
+                    .or_else(|| data.instance_icon_url.clone())
+                    .or_else(|| {
+                        preview
+                            .icon
+                            .as_ref()
+                            .map(|path| path.to_string_lossy().to_string())
+                    })
+                    .or(preview.icon_url),
+            )
+        } else {
+            (
+                data.game_version.clone(),
+                data.loader,
+                data.loader_version.clone(),
+                linked_icon.or_else(|| data.instance_icon_url.clone()),
+            )
+        };
+    Ok(NewInstance {
+        name: data.name.clone(),
+        game_version,
+        loader,
+        loader_version,
+        icon_path,
+        icon_config,
+        link: shared_instance_link(data.modpack.as_ref()),
+    })
+}
 
 /// Game settings files that pack updates prepare, detach or replace.
 const SYNCED_OPTION_FILES: [&str; 4] = [
@@ -770,46 +898,13 @@ async fn prepare_initial_instance(
                 job_id,
                 "prepare_modpack_instance",
                 || async move {
-                    let preview = match location {
-                        CreatePackLocation::FromFile { path } => {
-                            get_local_pack_instance(&path)
-                        }
-                        location => {
-                            get_instance_from_pack(state, location).await?
-                        }
-                    };
-                    let name = post_install_edit
-                        .as_ref()
-                        .and_then(|edit| edit.name.clone())
-                        .unwrap_or_else(|| preview.name.clone());
-                    let icon_path = match post_install_edit
-                        .as_ref()
-                        .and_then(|edit| edit.icon_path.as_ref())
-                    {
-                        Some(icon_path) => icon_path.clone(),
-                        None => preview
-                            .icon
-                            .as_ref()
-                            .map(|path| path.to_string_lossy().to_string())
-                            .or_else(|| preview.icon_url.clone()),
-                    };
-                    let link = post_install_edit
-                        .as_ref()
-                        .and_then(|edit| edit.link.clone())
-                        .or_else(|| preview.link.clone())
-                        .unwrap_or(InstanceLink::Unmanaged);
-                    let metadata = Box::pin(crate::api::instance::create(
+                    let metadata = modpack_instance(
                         state,
-                        name,
-                        preview.game_version,
-                        preview.modloader,
-                        preview.loader_version,
-                        icon_path,
-                        None,
-                        link,
-                        None,
-                        None,
-                    ))
+                        location,
+                        post_install_edit.as_ref(),
+                    )
+                    .await?
+                    .create(state, None, None)
                     .await?;
                     set_display(
                         job_state,
@@ -827,61 +922,10 @@ async fn prepare_initial_instance(
                 job_id,
                 "prepare_shared_instance",
                 || async move {
-                    let shared_link =
-                        shared_instance_link(data.modpack.as_ref());
-                    let linked_icon = if data.linked_server.is_some() {
-                        Some(linked_server_icon(&data, state).await?)
-                    } else {
-                        None
-                    };
-                    let icon_config = data
-                        .instance_icon_url
-                        .as_ref()
-                        .filter(|_| linked_icon.is_none())
-                        .and(data.instance_icon_config.clone())
-                        .filter(|config| config.validate().is_ok());
-                    let (game_version, loader, loader_version, icon_path) =
-                        if let Some(modpack) = data.modpack.clone() {
-                            let preview = get_instance_from_pack(
-                                state,
-                                shared_instance_pack_location(modpack),
-                            )
-                            .await?;
-                            (
-                                preview.game_version,
-                                preview.modloader,
-                                preview.loader_version,
-                                linked_icon
-                                    .or_else(|| data.instance_icon_url.clone())
-                                    .or_else(|| {
-                                        preview.icon.as_ref().map(|path| {
-                                            path.to_string_lossy().to_string()
-                                        })
-                                    })
-                                    .or_else(|| preview.icon_url.clone()),
-                            )
-                        } else {
-                            (
-                                data.game_version.clone(),
-                                data.loader,
-                                data.loader_version.clone(),
-                                linked_icon
-                                    .or_else(|| data.instance_icon_url.clone()),
-                            )
-                        };
-                    let metadata = Box::pin(crate::api::instance::create(
-                        state,
-                        data.name.clone(),
-                        game_version,
-                        loader,
-                        loader_version,
-                        icon_path,
-                        icon_config,
-                        shared_link,
-                        None,
-                        None,
-                    ))
-                    .await?;
+                    let metadata = shared_instance(state, &data)
+                        .await?
+                        .create(state, None, None)
+                        .await?;
                     set_display(
                         job_state,
                         metadata.instance.name,
@@ -1387,8 +1431,10 @@ async fn run_request(
                     )
                     .await?;
                     install_pack(
-                        job_id,
-                        job_state,
+                        &Report::Job {
+                            id: job_id,
+                            state: job_state,
+                        },
                         location,
                         instance_id.clone(),
                         DownloadReason::Modpack,
@@ -1422,8 +1468,10 @@ async fn run_request(
                         ));
                     };
                     apply_shared_instance_content(
-                        job_id,
-                        job_state,
+                        &mut Report::Job {
+                            id: job_id,
+                            state: job_state,
+                        },
                         state,
                         &instance_id,
                         &data,
@@ -1639,8 +1687,10 @@ async fn run_request(
                     )
                     .await?;
                     install_pack(
-                        job_id,
-                        job_state,
+                        &Report::Job {
+                            id: job_id,
+                            state: job_state,
+                        },
                         location,
                         instance_id.clone(),
                         DownloadReason::Modpack,
@@ -1754,8 +1804,10 @@ async fn run_request(
                     let disabled_project_ids =
                         disabled_project_ids(&instance_id, state).await?;
                     apply_shared_instance_update(
-                        job_id,
-                        job_state,
+                        &mut Report::Job {
+                            id: job_id,
+                            state: job_state,
+                        },
                         state,
                         &instance_id,
                         &data,
@@ -2038,21 +2090,19 @@ fn linked_modpack_project_id(link: &InstanceLink) -> Option<&str> {
 
 /// Boxes pack installation before its caller polls it.
 #[inline(never)]
-pub(super) fn install_pack(
-    job_id: Uuid,
-    job_state: &mut InstallJobState,
+pub(crate) fn install_pack<'a>(
+    report: &'a Report<'_>,
     location: CreatePackLocation,
     instance_id: String,
     reason: DownloadReason,
     keep_instance_icon: bool,
-    state: &Engine,
+    state: &'a Engine,
     ignore_modpack_servers: bool,
     preserve_icon: bool,
-) -> impl Future<Output = crate::Result<()>> + Send {
-    diagnostics::install_step(job_id, "install_pack", move || {
+) -> impl Future<Output = crate::Result<()>> + Send + 'a {
+    diagnostics::install_step(report.id(), "install_pack", move || {
         install_pack_inner(
-            job_id,
-            job_state,
+            report,
             location,
             instance_id,
             reason,
@@ -2065,8 +2115,7 @@ pub(super) fn install_pack(
 }
 
 async fn install_pack_inner(
-    job_id: Uuid,
-    job_state: &mut InstallJobState,
+    report: &Report<'_>,
     location: CreatePackLocation,
     instance_id: String,
     reason: DownloadReason,
@@ -2075,8 +2124,7 @@ async fn install_pack_inner(
     ignore_modpack_servers: bool,
     preserve_icon: bool,
 ) -> crate::Result<()> {
-    let reporter =
-        InstallProgressReporter::new(job_id, job_state.clone(), state);
+    let reporter = report.reporter(state);
     reporter
         .update(
             InstallPhaseId::DownloadingPackFile,
@@ -2128,7 +2176,7 @@ async fn install_pack_inner(
         create_pack.description.icon = kept_icon;
     }
 
-    diagnostics::install_step(job_id, "install_mrpack_files", || {
+    diagnostics::install_step(report.id(), "install_mrpack_files", || {
         install_zipped_mrpack_files_with_reporter(
             state,
             create_pack,
@@ -2460,19 +2508,6 @@ pub(super) async fn update_progress(
     Ok(())
 }
 
-pub(super) async fn update_content_progress(
-    job_id: Uuid,
-    job_state: &mut InstallJobState,
-    state: &Engine,
-    current: u64,
-    total: u64,
-) -> crate::Result<()> {
-    update_content_progress_with_bytes(
-        job_id, job_state, state, current, total, None,
-    )
-    .await
-}
-
 pub(super) async fn update_content_progress_with_bytes(
     job_id: Uuid,
     job_state: &mut InstallJobState,
@@ -2657,7 +2692,7 @@ fn current_instance_id(job_state: &InstallJobState) -> Option<String> {
     }
 }
 
-pub(super) fn modpack_details(
+pub(crate) fn modpack_details(
     location: &CreatePackLocation,
 ) -> InstallPhaseDetails {
     match location {

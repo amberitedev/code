@@ -6,7 +6,9 @@ use rsfx::rpc::{
 use rsfx::workflow::Workflow;
 
 use super::engine_rpcs::{
-    CancelWorkflow, CreateInstanceDiscard, CreateInstanceResume, WatchWorkflows,
+    CancelWorkflow, CreateInstanceDiscard, CreateInstanceResume,
+    CreateModpackInstanceDiscard, CreateModpackInstanceResume,
+    CreateSharedInstanceDiscard, CreateSharedInstanceResume, WatchWorkflows,
 };
 use super::shared::{die, fail};
 use super::{EngineError, EngineRpcs, Forbidden, Handlers, streams, unary};
@@ -14,8 +16,8 @@ use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::workflows::Kind;
 
 rsfx::import!({
-    CreateInstance, HostAccess, InstallFailed, WorkflowRun,
-    WorkflowRunNotFound
+    CreateInstance, CreateModpackInstance, CreateSharedInstance, HostAccess,
+    InstallFailed, WorkflowRun, WorkflowRunNotFound
 } from "@amberite/contracts/engine");
 
 pub(super) fn register(
@@ -30,6 +32,12 @@ pub(super) fn register(
             create_instance,
             create_instance_discard,
             create_instance_resume,
+            create_modpack_instance,
+            create_modpack_instance_discard,
+            create_modpack_instance_resume,
+            create_shared_instance,
+            create_shared_instance_discard,
+            create_shared_instance_resume,
             cancel_workflow
         ]
     );
@@ -65,8 +73,7 @@ impl Handlers {
         super::engine_rpcs::CreateInstance(payload): super::engine_rpcs::CreateInstance,
         _: RpcContext,
     ) -> Result<(), Failure<InstallFailed>> {
-        self.start(&payload).await?;
-        Ok(self.engine.workflows.engine.execute(payload).await?)
+        self.execute(payload).await
     }
 
     async fn create_instance_discard(
@@ -74,8 +81,7 @@ impl Handlers {
         CreateInstanceDiscard(payload): CreateInstanceDiscard,
         _: RpcContext,
     ) -> Result<String, Failure<rsfx::Never>> {
-        self.start(&payload).await?;
-        Ok(self.engine.workflows.engine.execute_discard(payload).await)
+        self.execute_discard(payload).await
     }
 
     async fn create_instance_resume(
@@ -83,27 +89,95 @@ impl Handlers {
         CreateInstanceResume { execution_id }: CreateInstanceResume,
         _: RpcContext,
     ) -> Result<(), Failure<rsfx::Never>> {
-        self.owned::<CreateInstance, _>(&execution_id).await?;
-        self.engine.workflows.engine.resume(&execution_id).await;
+        self.resume::<CreateInstance>(&execution_id).await
+    }
+
+    async fn create_modpack_instance(
+        &self,
+        super::engine_rpcs::CreateModpackInstance(payload): super::engine_rpcs::CreateModpackInstance,
+        _: RpcContext,
+    ) -> Result<(), Failure<InstallFailed>> {
+        self.execute(payload).await
+    }
+
+    async fn create_modpack_instance_discard(
+        &self,
+        CreateModpackInstanceDiscard(payload): CreateModpackInstanceDiscard,
+        _: RpcContext,
+    ) -> Result<String, Failure<rsfx::Never>> {
+        self.execute_discard(payload).await
+    }
+
+    async fn create_modpack_instance_resume(
+        &self,
+        CreateModpackInstanceResume { execution_id }: CreateModpackInstanceResume,
+        _: RpcContext,
+    ) -> Result<(), Failure<rsfx::Never>> {
+        self.resume::<CreateModpackInstance>(&execution_id).await
+    }
+
+    async fn create_shared_instance(
+        &self,
+        super::engine_rpcs::CreateSharedInstance(payload): super::engine_rpcs::CreateSharedInstance,
+        _: RpcContext,
+    ) -> Result<(), Failure<InstallFailed>> {
+        self.execute(payload).await
+    }
+
+    async fn create_shared_instance_discard(
+        &self,
+        CreateSharedInstanceDiscard(payload): CreateSharedInstanceDiscard,
+        _: RpcContext,
+    ) -> Result<String, Failure<rsfx::Never>> {
+        self.execute_discard(payload).await
+    }
+
+    async fn create_shared_instance_resume(
+        &self,
+        CreateSharedInstanceResume { execution_id }: CreateSharedInstanceResume,
+        _: RpcContext,
+    ) -> Result<(), Failure<rsfx::Never>> {
+        self.resume::<CreateSharedInstance>(&execution_id).await
+    }
+
+    async fn execute<K: Kind>(
+        &self,
+        payload: K,
+    ) -> Result<(), Failure<InstallFailed>> {
+        self.start(&payload).await?;
+        Ok(self.engine.workflows.engine.execute(payload).await?)
+    }
+
+    async fn execute_discard<K: Kind>(
+        &self,
+        payload: K,
+    ) -> Result<String, Failure<rsfx::Never>> {
+        self.start(&payload).await?;
+        Ok(self.engine.workflows.engine.execute_discard(payload).await)
+    }
+
+    async fn resume<K: Kind>(
+        &self,
+        execution_id: &str,
+    ) -> Result<(), Failure<rsfx::Never>> {
+        self.owned::<K, _>(execution_id).await?;
+        self.engine.workflows.engine.resume(execution_id).await;
         Ok(())
     }
 
     /// Lists a new run before it is called, so a cancel right after finds it. Its instance id
     /// must be free: cancelling the run deletes the instance.
-    async fn start<E>(
-        &self,
-        payload: &CreateInstance,
-    ) -> Result<(), Failure<E>> {
+    async fn start<K: Kind, E>(&self, payload: &K) -> Result<(), Failure<E>> {
         let workflows = &self.engine.workflows;
         let execution_id = workflows.engine.execution_id(payload);
         let started = workflows
             .engine
-            .payload::<CreateInstance>(&execution_id)
+            .payload::<K>(&execution_id)
             .await
             .map_err(die)?
             .is_some();
         if !started {
-            let id = &payload.instance_id;
+            let id = payload.instance_id();
             let taken =
                 instance_rows::get_instance_by_id(id, &self.engine.pool)
                     .await

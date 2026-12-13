@@ -1,21 +1,18 @@
 //! `CreateInstance`: makes the instance, then installs Minecraft and its loader into it.
-//! Cancelling deletes the instance.
 
-use std::future::ready;
 use std::sync::Arc;
 
 use rsfx::workflow::WorkflowInstance;
 
 use super::runs::{phase_details, phase_id};
-use super::{Kind, Steps};
+use super::{Kind, Steps, new_instance};
+use crate::install::runner::NewInstance;
 use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
     InstallProgressReporter,
 };
 use crate::rpc::shared::{modrinth, to_engine_loader};
 use crate::state::InstanceLink;
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::util::io;
 use crate::{Engine, ErrorKind};
 
 rsfx::import!({
@@ -54,24 +51,23 @@ impl Kind for CreateInstance {
         workflow: WorkflowInstance<Self>,
         steps: Steps,
     ) -> Result<(), InstallFailed> {
-        let folder = workflow
-            .activity("folder", steps.step(free_folder(&engine, &self.name)))
-            .await?;
-        // Before `create`: a cancel drops a step mid-way, and only a stored step compensates.
-        let (undo, instance_id, kept) = (
-            Arc::clone(&engine),
-            self.instance_id.clone(),
-            folder.clone(),
-        );
-        workflow
-            .with_compensation(
-                ready(Ok::<_, InstallFailed>(())),
-                move |(), _| delete(undo, instance_id, kept),
-            )
-            .await?;
-        workflow
-            .activity("create", steps.step(create(&engine, &self, &folder)))
-            .await?;
+        let instance = NewInstance {
+            name: self.name.clone(),
+            game_version: self.game_version.clone(),
+            loader: to_engine_loader(self.loader.clone()),
+            loader_version: self.loader_version.clone(),
+            icon_path: self.icon_path.clone(),
+            icon_config: self.icon_config.as_ref().map(modrinth),
+            link: InstanceLink::Unmanaged,
+        };
+        new_instance::make(
+            &engine,
+            &workflow,
+            &steps,
+            &self.instance_id,
+            instance,
+        )
+        .await?;
 
         let progress = steps.progress();
         progress.update(
@@ -85,76 +81,6 @@ impl Kind for CreateInstance {
         let install = install(&engine, &self.instance_id, progress);
         workflow.activity("install", steps.step(install)).await
     }
-}
-
-async fn free_folder(engine: &Engine, name: &str) -> crate::Result<String> {
-    crate::state::instances::commands::free_instance_folder(name.trim(), engine)
-        .await
-}
-
-/// Creates the instance in the folder this run picked, unless a run that stopped already did.
-async fn create(
-    engine: &Engine,
-    payload: &CreateInstance,
-    folder: &str,
-) -> crate::Result<()> {
-    let id = &payload.instance_id;
-    if instance_rows::get_instance_by_id(id, &engine.pool)
-        .await?
-        .is_some()
-    {
-        return Ok(());
-    }
-    // A run stopped mid-way may have made the folder; it was free when this run picked it.
-    let full = engine.directories.instances_dir().join(folder);
-    if full.exists()
-        && instance_rows::get_instance_by_path(folder, &engine.pool)
-            .await?
-            .is_none()
-    {
-        io::remove_dir_all(&full).await?;
-    }
-    crate::api::instance::create(
-        engine,
-        payload.name.trim().to_owned(),
-        payload.game_version.clone(),
-        to_engine_loader(payload.loader.clone()),
-        payload.loader_version.clone(),
-        payload.icon_path.clone(),
-        payload.icon_config.as_ref().map(modrinth),
-        InstanceLink::Unmanaged,
-        Some(id.clone()),
-        Some(folder.to_owned()),
-    )
-    .await
-    .map(drop)
-}
-
-async fn delete(engine: Arc<Engine>, instance_id: String, folder: String) {
-    super::cleanup("delete the cancelled instance", || {
-        remove(&engine, &instance_id, &folder)
-    })
-    .await;
-}
-
-/// Deletes the instance, and its folder whether or not its row is left.
-async fn remove(
-    engine: &Engine,
-    instance_id: &str,
-    folder: &str,
-) -> crate::Result<()> {
-    #[cfg(test)]
-    super::stub::removal(instance_id)?;
-    crate::api::instance::remove(engine, instance_id).await?;
-    let full = engine.directories.instances_dir().join(folder);
-    if full.exists()
-        && instance_rows::get_instance_by_path(folder, &engine.pool)
-            .await?
-            .is_none()
-    {
-        io::remove_dir_all(&full).await?;
-    }
-    Ok(())
 }
 
 async fn install(

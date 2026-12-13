@@ -19,6 +19,8 @@ mod projects;
 mod run;
 mod shared;
 
+pub(crate) use self::shared::shared_install_data;
+
 pub use self::content::{
     ContentSide, get_dependencies_as_content_items, get_install_candidates,
     get_installed_project_ids, get_linked_modpack_content,
