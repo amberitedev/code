@@ -10,6 +10,7 @@ import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 
+import { runAll, summarize } from './check-steps.ts'
 import { importedPackages, submodules } from './dev-runner.ts'
 
 const root = git(['rev-parse', '--show-toplevel'])
@@ -273,39 +274,33 @@ const passedFile = NodePath.join(root, '.data', 'check-passed.json')
 const passed = readPassed()
 const checkout = checkoutHash()
 // Every step runs at once; each one's output is printed whole when it finishes.
-const results = await Promise.all(
-	steps.map(async (step) => {
-		// vp steps read only the checkout and its installed packages, which `checkout` covers. The
-		// Rust build and tests skip by their own inputs in the dev runner.
-		const key = step.command === 'vp' ? stepKey(step, checkout) : undefined
-		if (key && passed[step.name] === key) {
-			console.log(`\n[check] ${step.name}\npassed already on these files`)
-			return { name: step.name, ok: true, reused: true }
-		}
-		let ok = true
-		let output = ''
-		if (step.buildInfo) shareBuildInfo(step.buildInfo, 'in')
-		for (const files of batches(step.files ?? [])) {
-			const result = await run(step.command, [...step.args, ...files])
-			ok &&= result.ok
-			output += result.output
-		}
-		if (ok && step.buildInfo) shareBuildInfo(step.buildInfo, 'out')
-		console.log(`\n[check] ${step.name}\n${output.trimEnd()}`)
-		if (key) delete passed[step.name]
-		if (key && ok) passed[step.name] = key
-		return { name: step.name, ok, reused: false }
-	}),
-)
+const results = await runAll(steps, async (step) => {
+	// vp steps read only the checkout and its installed packages, which `checkout` covers. The
+	// Rust build and tests skip by their own inputs in the dev runner.
+	const key = step.command === 'vp' ? stepKey(step, checkout) : undefined
+	if (key && passed[step.name] === key) {
+		console.log(`\n[check] ${step.name}\npassed already on these files`)
+		return { name: step.name, ok: true, reused: true }
+	}
+	let ok = true
+	let output = ''
+	if (step.buildInfo) shareBuildInfo(step.buildInfo, 'in')
+	for (const files of batches(step.files ?? [])) {
+		const result = await run(step.command, [...step.args, ...files])
+		ok &&= result.ok
+		output += result.output
+	}
+	if (ok && step.buildInfo) shareBuildInfo(step.buildInfo, 'out')
+	console.log(`\n[check] ${step.name}\n${output.trimEnd()}`)
+	if (key) delete passed[step.name]
+	if (key && ok) passed[step.name] = key
+	return { name: step.name, ok, reused: false }
+})
 // A file edited while the steps ran may have been read by one, so no pass is kept then.
 if (checkoutHash() === checkout) writePassed(passed)
-console.log('\n[check] summary')
-for (const { name, ok, reused } of results) {
-	console.log(`  ${ok ? 'pass' : 'FAIL'}  ${name}${reused ? ' (unchanged)' : ''}`)
-}
-for (const name of failed) console.log(`  FAIL  ${name}`)
-for (const name of skipped) console.log(`  skip  ${name}`)
-if (failed.length > 0 || results.some((result) => !result.ok)) process.exitCode = 1
+const report = summarize(results, failed, skipped)
+console.log(report.lines.join('\n'))
+process.exitCode = report.exitCode
 
 /**
  * A typecheck's incremental state, shared by every checkout, so a new worktree checks only what
