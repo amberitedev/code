@@ -627,8 +627,12 @@ pub(crate) async fn repair_server_pack(
     instance_id: &str,
 ) -> crate::Result<()> {
     let metadata = instance_metadata(state, instance_id).await?;
-    let _content = state.instance_locks.lock_content(instance_id).await;
-    install_kept_pack(state, &metadata).await
+    state
+        .instance_locks
+        .content(instance_id, async {
+            install_kept_pack(state, &metadata).await
+        })
+        .await
 }
 
 async fn install_kept_pack(

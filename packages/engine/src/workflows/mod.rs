@@ -170,26 +170,27 @@ async fn register<K: Kind>(engine: &Arc<Engine>) {
                 let Some(engine) = weak.upgrade() else {
                     rsfx::die("the engine closed while an install ran")
                 };
-                let _target = crate::install::runner::target_lock(
-                    payload.instance_id(),
-                    &engine.installs,
-                )
-                .lock_owned()
-                .await;
-                let execution_id = workflow.execution_id().to_owned();
-                let runs = engine.workflows.runs.clone();
-                runs.begin(payload.row(&execution_id));
-                let steps = Steps { runs, execution_id };
                 let instance_id = payload.instance_id().to_owned();
-                // Boxed, as install stages are: their futures outgrow a test thread's stack.
-                Box::pin(payload.run(
-                    Arc::clone(&engine),
-                    workflow.clone(),
-                    steps.clone(),
-                ))
-                .await?;
-                let installed = installed(&engine, &instance_id);
-                workflow.activity("installed", steps.step(installed)).await
+                let locks = &engine.instance_locks;
+                locks
+                    .install(&instance_id, async {
+                        let execution_id = workflow.execution_id().to_owned();
+                        let runs = engine.workflows.runs.clone();
+                        runs.begin(payload.row(&execution_id));
+                        let steps = Steps { runs, execution_id };
+                        // Boxed, as install stages are: their futures outgrow a test thread's stack.
+                        Box::pin(payload.run(
+                            Arc::clone(&engine),
+                            workflow.clone(),
+                            steps.clone(),
+                        ))
+                        .await?;
+                        let installed = installed(&engine, &instance_id);
+                        workflow
+                            .activity("installed", steps.step(installed))
+                            .await
+                    })
+                    .await
             }
         })
         .await;

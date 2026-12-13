@@ -14,7 +14,7 @@ use anyhow::bail;
 use chrono::Utc;
 use std::path::Path;
 use tokio::fs;
-use tokio::sync::{MutexGuard, OwnedMutexGuard};
+use tokio::sync::MutexGuard;
 
 #[derive(Clone, Copy)]
 pub struct ContentOrigin<'a> {
@@ -77,32 +77,38 @@ pub(super) struct InstanceContent<'a> {
     state: &'a Engine,
     instance: crate::state::Instance,
     content_set_id: Option<String>,
-    _content_lock: OwnedMutexGuard<()>,
     _store_lock: MutexGuard<'a, ()>,
 }
 
 impl<'a> InstanceContent<'a> {
-    pub(super) async fn lock(
+    /// Runs `work` on the instance's content, holding the instance's content lock until it ends.
+    pub(super) async fn with<T, F>(
         instance_id: &str,
         state: &'a Engine,
-    ) -> crate::Result<Self> {
-        let content_lock = state.instance_locks.lock_content(instance_id).await;
-        let store_lock = state.content_store.files_lock.lock().await;
-        let instance =
-            instance_rows::get_instance_by_id(instance_id, &state.pool)
-                .await?
-                .ok_or_else(|| {
-                    ErrorKind::ContentStoreError("unknown instance".into())
-                })?;
-        let content_set_id = instance.applied_content_set_id.clone();
-        state.content_store.recover(Some(instance_id)).await?;
-        Ok(Self {
-            state,
-            instance,
-            content_set_id,
-            _content_lock: content_lock,
-            _store_lock: store_lock,
-        })
+        work: impl FnOnce(Self) -> F,
+    ) -> crate::Result<T>
+    where
+        F: Future<Output = crate::Result<T>>,
+    {
+        let content = async {
+            let store_lock = state.content_store.files_lock.lock().await;
+            let instance =
+                instance_rows::get_instance_by_id(instance_id, &state.pool)
+                    .await?
+                    .ok_or_else(|| {
+                        ErrorKind::ContentStoreError("unknown instance".into())
+                    })?;
+            let content_set_id = instance.applied_content_set_id.clone();
+            state.content_store.recover(Some(instance_id)).await?;
+            work(Self {
+                state,
+                instance,
+                content_set_id,
+                _store_lock: store_lock,
+            })
+            .await
+        };
+        state.instance_locks.content(instance_id, content).await
     }
 
     pub(super) fn instance(&self) -> &crate::state::Instance {
@@ -661,11 +667,8 @@ pub async fn install_stored_file(
     request: InstallContent<'_>,
     state: &Engine,
 ) -> crate::Result<String> {
-    let instance_content = InstanceContent::lock(instance_id, state).await?;
-    match instance_content
-        .apply_change(ContentChange::Install(request))
-        .await?
-    {
+    let change = ContentChange::Install(request);
+    match apply(instance_id, change, state).await? {
         ContentChangeResult::File(file) => Ok(file.relative_path),
         _ => unreachable!("install mutations return a content path"),
     }
@@ -677,14 +680,11 @@ pub async fn toggle_disable_project(
     desired_enabled: Option<bool>,
     state: &Engine,
 ) -> crate::Result<String> {
-    let instance_content = InstanceContent::lock(instance_id, state).await?;
-    match instance_content
-        .apply_change(ContentChange::Toggle {
-            project_path,
-            desired_enabled,
-        })
-        .await?
-    {
+    let change = ContentChange::Toggle {
+        project_path,
+        desired_enabled,
+    };
+    match apply(instance_id, change, state).await? {
         ContentChangeResult::File(file) => Ok(file.relative_path),
         _ => unreachable!("toggle mutations return a content path"),
     }
@@ -695,14 +695,22 @@ pub async fn remove_project(
     project_path: &str,
     state: &Engine,
 ) -> crate::Result<()> {
-    let instance_content = InstanceContent::lock(instance_id, state).await?;
-    match instance_content
-        .apply_change(ContentChange::Remove { project_path })
-        .await?
-    {
+    let change = ContentChange::Remove { project_path };
+    match apply(instance_id, change, state).await? {
         ContentChangeResult::Removed => Ok(()),
         _ => unreachable!("remove mutations return no content"),
     }
+}
+
+async fn apply(
+    instance_id: &str,
+    change: ContentChange<'_>,
+    state: &Engine,
+) -> crate::Result<ContentChangeResult> {
+    InstanceContent::with(instance_id, state, |content| async move {
+        content.apply_change(change).await
+    })
+    .await
 }
 
 fn canonical_content_path(path: &str) -> &str {

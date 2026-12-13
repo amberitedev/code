@@ -44,66 +44,72 @@ pub(crate) async fn prepare_instance_update_backup(
     state: &Engine,
 ) -> crate::Result<PathBuf> {
     let _lease = state.content_store.lease().await;
-    let _content_lock = state
+    state
         .instance_locks
-        .lock_content(&metadata.instance.id)
-        .await;
-    let _store_lock = state.content_store.files_lock.lock().await;
-    if crate::state::instance_has_running_process(&metadata.instance.id, state)
-        .await?
-    {
-        bail!(ErrorKind::InputError(
-            "stop this instance before backing it up for an update".to_string(),
-        ));
-    }
-    let staging_dir = instance_update_backup_dir(owner, &state.directories);
-    if tokio::fs::try_exists(&staging_dir).await? {
-        crate::util::io::remove_dir_all(&staging_dir).await?;
-    }
-    crate::util::io::create_dir_all(&staging_dir).await?;
-
-    let result = async {
-        crate::state::instances::commands::reconcile_instance_renames(
-            &metadata.instance,
-            state,
-        )
-        .await?;
-        let mut files = content_rows::get_instance_files(
-            &metadata.instance.id,
-            &state.pool,
-        )
-        .await?;
-        let entries = content_rows::get_content_entries(
-            &metadata.applied_content_set.id,
-            &state.pool,
-        )
-        .await?;
-        let bindings = crate::state::content_store::instance_storage(
-            &state.pool,
-            &metadata.instance.id,
-        )
-        .await?;
-        let mut missing_file_ids = std::collections::HashSet::new();
-        let mut copied_file_ids = std::collections::HashSet::new();
-        for binding in &bindings {
-            let file = files
-                .iter_mut()
-                .find(|file| file.id == binding.file_id)
-                .ok_or(ErrorKind::InputError(
-                    "backup content reference has no file record".to_string(),
-                ))?;
-            let file_status = state
-                .content_store
-                .check_instance_file(&metadata.instance, file, binding)
-                .await?;
-            file.missing = file_status
-                == crate::state::content_store::InstanceFileStatus::Missing;
-            if file.missing {
-                missing_file_ids.insert(file.id.clone());
-                continue;
+        .content(&metadata.instance.id, async {
+            let _store_lock = state.content_store.files_lock.lock().await;
+            if crate::state::instance_has_running_process(
+                &metadata.instance.id,
+                state,
+            )
+            .await?
+            {
+                bail!(ErrorKind::InputError(
+                    "stop this instance before backing it up for an update"
+                        .to_string(),
+                ));
             }
-            let content = state.content_store.file_content(file).await?;
-            if file_status
+            let staging_dir =
+                instance_update_backup_dir(owner, &state.directories);
+            if tokio::fs::try_exists(&staging_dir).await? {
+                crate::util::io::remove_dir_all(&staging_dir).await?;
+            }
+            crate::util::io::create_dir_all(&staging_dir).await?;
+
+            let result = async {
+                crate::state::instances::commands::reconcile_instance_renames(
+                    &metadata.instance,
+                    state,
+                )
+                .await?;
+                let mut files = content_rows::get_instance_files(
+                    &metadata.instance.id,
+                    &state.pool,
+                )
+                .await?;
+                let entries = content_rows::get_content_entries(
+                    &metadata.applied_content_set.id,
+                    &state.pool,
+                )
+                .await?;
+                let bindings = crate::state::content_store::instance_storage(
+                    &state.pool,
+                    &metadata.instance.id,
+                )
+                .await?;
+                let mut missing_file_ids = std::collections::HashSet::new();
+                let mut copied_file_ids = std::collections::HashSet::new();
+                for binding in &bindings {
+                    let file = files
+                        .iter_mut()
+                        .find(|file| file.id == binding.file_id)
+                        .ok_or(ErrorKind::InputError(
+                            "backup content reference has no file record"
+                                .to_string(),
+                        ))?;
+                    let file_status = state
+                        .content_store
+                        .check_instance_file(&metadata.instance, file, binding)
+                        .await?;
+                    file.missing = file_status
+                == crate::state::content_store::InstanceFileStatus::Missing;
+                    if file.missing {
+                        missing_file_ids.insert(file.id.clone());
+                        continue;
+                    }
+                    let content =
+                        state.content_store.file_content(file).await?;
+                    if file_status
                 != crate::state::content_store::InstanceFileStatus::Healthy
                 || !matches!(
                     content,
@@ -112,82 +118,88 @@ pub(crate) async fn prepare_instance_update_backup(
             {
                 copied_file_ids.insert(file.id.clone());
             }
-        }
-        let skipped: std::collections::HashSet<String> = files
-            .iter()
-            .filter(|file| {
-                bindings.iter().any(|binding| binding.file_id == file.id)
-                    && !copied_file_ids.contains(&file.id)
-            })
-            .map(crate::state::content_store::content_file_path)
-            .collect();
-        let retained = bindings
-            .iter()
-            .map(|binding| binding.blob_sha512.clone())
-            .collect::<Vec<_>>();
-        let scoped_paths = scoped_paths.map(outermost_paths);
-        let instance_path = state
-            .directories
-            .instances_dir()
-            .join(&metadata.instance.path);
-        let backup_path =
-            staging_dir.join(SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR);
-        match &scoped_paths {
-            Some(paths) => {
-                for path in paths {
-                    let prefix = format!("{path}/");
-                    let skipped = skipped
-                        .iter()
-                        .filter_map(|skipped| skipped.strip_prefix(&prefix))
-                        .map(str::to_string)
-                        .collect();
-                    copy_path(
-                        &instance_path.join(path),
-                        &backup_path.join(path),
-                        &skipped,
-                        &state.io_semaphore,
-                    )
-                    .await?;
                 }
-            }
-            None => {
-                copy_directory(
-                    &instance_path,
-                    &backup_path,
-                    &skipped,
-                    &state.io_semaphore,
+                let skipped: std::collections::HashSet<String> = files
+                    .iter()
+                    .filter(|file| {
+                        bindings
+                            .iter()
+                            .any(|binding| binding.file_id == file.id)
+                            && !copied_file_ids.contains(&file.id)
+                    })
+                    .map(crate::state::content_store::content_file_path)
+                    .collect();
+                let retained = bindings
+                    .iter()
+                    .map(|binding| binding.blob_sha512.clone())
+                    .collect::<Vec<_>>();
+                let scoped_paths = scoped_paths.map(outermost_paths);
+                let instance_path = state
+                    .directories
+                    .instances_dir()
+                    .join(&metadata.instance.path);
+                let backup_path =
+                    staging_dir.join(SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR);
+                match &scoped_paths {
+                    Some(paths) => {
+                        for path in paths {
+                            let prefix = format!("{path}/");
+                            let skipped = skipped
+                                .iter()
+                                .filter_map(|skipped| {
+                                    skipped.strip_prefix(&prefix)
+                                })
+                                .map(str::to_string)
+                                .collect();
+                            copy_path(
+                                &instance_path.join(path),
+                                &backup_path.join(path),
+                                &skipped,
+                                &state.io_semaphore,
+                            )
+                            .await?;
+                        }
+                    }
+                    None => {
+                        copy_directory(
+                            &instance_path,
+                            &backup_path,
+                            &skipped,
+                            &state.io_semaphore,
+                        )
+                        .await?;
+                    }
+                }
+                let snapshot = SharedInstanceUpdateRollback {
+                    files,
+                    entries,
+                    bindings,
+                    missing_file_ids,
+                    copied_file_ids,
+                    scoped_paths,
+                };
+                crate::util::io::write(
+                    staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE),
+                    serde_json::to_vec(&snapshot)?,
                 )
                 .await?;
+                state
+                    .content_store
+                    .retain("rollback", owner, &retained)
+                    .await?;
+
+                Ok::<(), crate::Error>(())
             }
-        }
-        let snapshot = SharedInstanceUpdateRollback {
-            files,
-            entries,
-            bindings,
-            missing_file_ids,
-            copied_file_ids,
-            scoped_paths,
-        };
-        crate::util::io::write(
-            staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE),
-            serde_json::to_vec(&snapshot)?,
-        )
-        .await?;
-        state
-            .content_store
-            .retain("rollback", owner, &retained)
-            .await?;
+            .await;
 
-        Ok::<(), crate::Error>(())
-    }
-    .await;
-
-    if result.is_err() {
-        let _ = crate::util::io::remove_dir_all(&staging_dir).await;
-        let _ = state.content_store.release("rollback", owner).await;
-    }
-    result?;
-    Ok(staging_dir)
+            if result.is_err() {
+                let _ = crate::util::io::remove_dir_all(&staging_dir).await;
+                let _ = state.content_store.release("rollback", owner).await;
+            }
+            result?;
+            Ok(staging_dir)
+        })
+        .await
 }
 
 pub(crate) fn instance_update_backup_dir(
@@ -231,7 +243,7 @@ pub(crate) async fn restore_instance_update(
     state: &Engine,
 ) -> crate::Result<()> {
     let instance_id = &metadata.instance.id;
-    let _content_lock = state.instance_locks.lock_content(instance_id).await;
+    state.instance_locks.content(instance_id, async {
     let _store_lock = state.content_store.files_lock.lock().await;
     let _lease = state.content_store.lease().await;
     if crate::state::instance_has_running_process(instance_id, state).await? {
@@ -336,6 +348,8 @@ pub(crate) async fn restore_instance_update(
     restore_instance_metadata(metadata, &state.pool).await?;
 
     Ok(())
+})
+.await
 }
 
 async fn restore_instance_metadata(

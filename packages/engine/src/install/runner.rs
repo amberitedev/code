@@ -25,8 +25,8 @@ use crate::event::emit::emit_instance;
 use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::instances::commands::resolve_icon_path;
 use crate::state::{
-    CachedEntry, ContentSourceKind, Engine, IconConfig, Installs,
-    InstanceInstallStage, InstanceLink, ModLoader, ProjectType,
+    CachedEntry, ContentSourceKind, Engine, IconConfig, InstanceInstallStage,
+    InstanceLink, ModLoader, ProjectType,
 };
 use crate::util::fetch::DownloadReason;
 use crate::workflows::RunProgress;
@@ -35,8 +35,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
-use tokio::sync::Mutex as AsyncMutex;
+use std::sync::Arc;
 
 /// What a new instance is made with, before its content installs.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -171,23 +170,6 @@ const SYNCED_OPTION_FILES: [&str; 4] = [
     "hotbar.nbt",
     "command_history.txt",
 ];
-
-pub(crate) fn target_lock(
-    instance_id: &str,
-    installs: &Installs,
-) -> Arc<AsyncMutex<()>> {
-    let mut targets = installs
-        .targets
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    targets.retain(|_, lock| lock.strong_count() > 0);
-    if let Some(lock) = targets.get(instance_id).and_then(Weak::upgrade) {
-        return lock;
-    }
-    let lock = Arc::new(AsyncMutex::new(()));
-    targets.insert(instance_id.to_string(), Arc::downgrade(&lock));
-    lock
-}
 
 pub(crate) async fn apply_post_install_edit(
     instance_id: &str,
@@ -721,23 +703,33 @@ pub(crate) async fn lock_instance(
     instance_id: &str,
     state: &Engine,
 ) -> crate::Result<()> {
-    let _content_lock = state.instance_locks.lock_content(instance_id).await;
-    if crate::state::instance_has_running_process(instance_id, state).await? {
-        bail!(ErrorKind::InputError(
+    state
+        .instance_locks
+        .content(instance_id, async {
+            if crate::state::instance_has_running_process(instance_id, state)
+                .await?
+            {
+                bail!(ErrorKind::InputError(
             "stop this instance before installing or updating its content"
                 .to_string(),
         ));
-    }
-    crate::state::instances::commands::set_instance_install_stage(
-        instance_id,
-        InstanceInstallStage::MinecraftInstalling,
-        &state.pool,
-    )
-    .await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+            }
+            crate::state::instances::commands::set_instance_install_stage(
+                instance_id,
+                InstanceInstallStage::MinecraftInstalling,
+                &state.pool,
+            )
+            .await?;
+            emit_instance(
+                &state.events,
+                instance_id,
+                InstancePayloadType::Edited,
+            )
+            .await?;
 
-    Ok(())
+            Ok(())
+        })
+        .await
 }
 
 pub(crate) fn modpack_details(

@@ -13,23 +13,33 @@ pub async fn unpublish_shared_instance(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<()> {
-    let _shared_instance_lock =
-        state.instance_locks.lock_shared(instance_id).await;
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
-        .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
-    let Some(attachment) = metadata.shared_instance.clone() else {
-        return Ok(());
-    };
-    ensure_owner(&attachment)?;
+    state
+        .instance_locks
+        .shared(instance_id, async {
+            let metadata = crate::state::get_instance(instance_id, &state.pool)
+                .await?
+                .ok_or(crate::ErrorKind::InputError(
+                    "unknown instance".to_string(),
+                ))?;
+            let Some(attachment) = metadata.shared_instance.clone() else {
+                return Ok(());
+            };
+            ensure_owner(&attachment)?;
 
-    delete_remote_instance(&attachment.id, state).await?;
-    super::history::forget_share_history(&attachment.id, state).await?;
-    detach_local_shared_instance(instance_id, metadata.link, state).await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+            delete_remote_instance(&attachment.id, state).await?;
+            super::history::forget_share_history(&attachment.id, state).await?;
+            detach_local_shared_instance(instance_id, metadata.link, state)
+                .await?;
+            emit_instance(
+                &state.events,
+                instance_id,
+                InstancePayloadType::Edited,
+            )
+            .await?;
 
-    Ok(())
+            Ok(())
+        })
+        .await
 }
 
 #[tracing::instrument(skip(state))]
@@ -57,21 +67,31 @@ pub async fn unlink_shared_instance(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<()> {
-    let _shared_instance_lock =
-        state.instance_locks.lock_shared(instance_id).await;
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
-        .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
-    let Some(attachment) = metadata.shared_instance.clone() else {
-        return Ok(());
-    };
-    ensure_member(&attachment)?;
+    state
+        .instance_locks
+        .shared(instance_id, async {
+            let metadata = crate::state::get_instance(instance_id, &state.pool)
+                .await?
+                .ok_or(crate::ErrorKind::InputError(
+                    "unknown instance".to_string(),
+                ))?;
+            let Some(attachment) = metadata.shared_instance.clone() else {
+                return Ok(());
+            };
+            ensure_member(&attachment)?;
 
-    detach_local_shared_instance(instance_id, metadata.link, state).await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+            detach_local_shared_instance(instance_id, metadata.link, state)
+                .await?;
+            emit_instance(
+                &state.events,
+                instance_id,
+                InstancePayloadType::Edited,
+            )
+            .await?;
 
-    Ok(())
+            Ok(())
+        })
+        .await
 }
 
 pub(super) async fn detach_local_shared_instance(

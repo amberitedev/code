@@ -343,7 +343,7 @@ where
 /// Put every staged file in place. Files go where their names say, unless their side refuses one
 /// ([`place`]); content goes through the instance's content.
 pub(super) async fn finalize<E>(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     caller: &Caller,
     instance_id: &str,
     upload_id: &str,

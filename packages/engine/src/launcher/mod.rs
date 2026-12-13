@@ -1269,150 +1269,151 @@ pub async fn launch_minecraft(
     crate::state::instances::commands::sync_content_files(&instance.id, state)
         .await
         .context("syncing instance content files")?;
-    let _instance_content_lock =
-        state.instance_locks.lock_content(&instance.id).await;
-    let current =
-		crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(
-			&instance.id, &state.pool,
-		)
-		.await?
-		.ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    if current.install_stage != InstanceInstallStage::Installed {
-        bail!(ErrorKind::LauncherError(
-			"instance is not ready to launch; finish or recover its installation first".to_string(),
-		));
-    }
-    let _store_lock = state.content_store.files_lock.lock().await;
-    let _store_lease = state.content_store.lease().await;
-    state
-        .content_store
-        .recover(Some(&instance.id))
-        .await
-        .context("recovering interrupted content changes")?;
-    if crate::state::instance_has_running_process(&instance.id, state).await? {
-        bail!(ErrorKind::LauncherError(format!(
-            "instance {} is already running",
-            instance.id
-        )));
-    }
+    state.instance_locks.content(&instance.id, async {
+        let current =
+			crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(
+				&instance.id, &state.pool,
+			)
+			.await?
+			.ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+        if current.install_stage != InstanceInstallStage::Installed {
+            bail!(ErrorKind::LauncherError(
+				"instance is not ready to launch; finish or recover its installation first".to_string(),
+			));
+        }
+        let _store_lock = state.content_store.files_lock.lock().await;
+        let _store_lease = state.content_store.lease().await;
+        state
+            .content_store
+            .recover(Some(&instance.id))
+            .await
+            .context("recovering interrupted content changes")?;
+        if crate::state::instance_has_running_process(&instance.id, state).await? {
+            bail!(ErrorKind::LauncherError(format!(
+                "instance {} is already running",
+                instance.id
+            )));
+        }
 
-    let sandboxed = sandbox::should_sandbox(
-        sandbox_settings,
-        current
-            .applied_content_set_id
-            .as_deref()
-            .unwrap_or(&content_set.id),
-        &state.pool,
-    )
-    .await?;
-    if sandboxed && wrapper.is_some() {
-        bail!(ErrorKind::LauncherError(
-			"Custom wrapper hooks are not supported for sandboxed launches. Remove the wrapper or turn off sandboxing for this instance."
-				.to_owned()
-		));
-    }
-    let sandbox_env = sandbox::select_env(state, sandboxed)?;
-    tracing::info!(instance_id = %instance.id, sandboxed, "Resolved sandbox for launch");
-
-    let sandbox_session = sandbox::prepare_session(
-        credentials.uuid,
-        credentials.access_token.clone(),
-        sandboxed,
-    );
-
-    let game_args = args::get_minecraft_arguments(
-        args.get(&d::minecraft::ArgumentType::Game)
-            .map(|x| x.as_slice()),
-        version_info.minecraft_arguments.as_deref(),
-        &sandbox_session.access_token,
-        &credentials.username,
-        credentials.uuid,
-        &version.id,
-        &version_info.asset_index.id,
-        &instance_path,
-        &assets_path,
-        &version.ty,
-        *resolution,
-        &java_version.architecture,
-        &quick_play_type,
-        quick_play_version,
-    )?;
-
-    let command = sandbox::prepare_command(
-        sandbox_session,
-        sandbox::CommandInput {
-            directories: &state.directories,
-            java: &java_version,
-            version_info: &version_info,
-            version_jar: &version_jar,
-            java_agent: main_class_path,
-            classpath,
-            rpc_address: rpc_server.address(),
-            instance_path: instance_path.clone(),
-            jvm_args,
-            game_args,
-            granted_paths: if sandboxed {
-                sandbox::granted_paths(sandbox_settings)
-            } else {
-                sandbox::GrantedPaths::default()
-            },
-            allow_network: !sandboxed || sandbox_settings.allow_network,
-        },
-        &env_args,
-    )?;
-
-    crate::state::instances::commands::set_instance_last_played(
-        &instance.id,
-        Utc::now(),
-        &state.pool,
-    )
-    .await?;
-
-    // Create Minecraft child by inserting it into the state
-    // This also spawns the process and prepares the subsequent processes
-    state
-        .process_manager
-        .insert_new_process(
-            &instance.id,
-            &instance.path,
-            &instance.name,
-            &sandbox_env,
-            command,
-            wrapper,
-            post_exit_hook,
-            env_args,
-            version_info.logging.is_some(),
-            rpc_server,
-            state,
-            async |process: &ProcessMetadata, rpc_server| {
-                let process_start_time = process.start_time.to_rfc3339();
-                let instance_created_time = instance.created.to_rfc3339();
-                let instance_modified_time = instance.modified.to_rfc3339();
-                let (link_project_id, link_version_id) =
-                    link_project_and_version(&context.link);
-                let system_properties = [
-                    ("modrinth.process.startTime", Some(&process_start_time)),
-                    ("modrinth.profile.created", Some(&instance_created_time)),
-                    ("modrinth.profile.icon", instance.icon_path.as_ref()),
-                    ("modrinth.profile.link.project", link_project_id),
-                    ("modrinth.profile.link.version", link_version_id),
-                    (
-                        "modrinth.profile.modified",
-                        Some(&instance_modified_time),
-                    ),
-                    ("modrinth.profile.name", Some(&instance.name)),
-                ];
-                for (key, value) in system_properties {
-                    let Some(value) = value else {
-                        continue;
-                    };
-                    rpc_server
-                        .call_method_2::<()>("set_system_property", key, value)
-                        .await?;
-                }
-                rpc_server.call_method::<()>("launch").await?;
-                Ok(())
-            },
+        let sandboxed = sandbox::should_sandbox(
+            sandbox_settings,
+            current
+                .applied_content_set_id
+                .as_deref()
+                .unwrap_or(&content_set.id),
+            &state.pool,
         )
-        .await
+        .await?;
+        if sandboxed && wrapper.is_some() {
+            bail!(ErrorKind::LauncherError(
+				"Custom wrapper hooks are not supported for sandboxed launches. Remove the wrapper or turn off sandboxing for this instance."
+					.to_owned()
+			));
+        }
+        let sandbox_env = sandbox::select_env(state, sandboxed)?;
+        tracing::info!(instance_id = %instance.id, sandboxed, "Resolved sandbox for launch");
+
+        let sandbox_session = sandbox::prepare_session(
+            credentials.uuid,
+            credentials.access_token.clone(),
+            sandboxed,
+        );
+
+        let game_args = args::get_minecraft_arguments(
+            args.get(&d::minecraft::ArgumentType::Game)
+                .map(|x| x.as_slice()),
+            version_info.minecraft_arguments.as_deref(),
+            &sandbox_session.access_token,
+            &credentials.username,
+            credentials.uuid,
+            &version.id,
+            &version_info.asset_index.id,
+            &instance_path,
+            &assets_path,
+            &version.ty,
+            *resolution,
+            &java_version.architecture,
+            &quick_play_type,
+            quick_play_version,
+        )?;
+
+        let command = sandbox::prepare_command(
+            sandbox_session,
+            sandbox::CommandInput {
+                directories: &state.directories,
+                java: &java_version,
+                version_info: &version_info,
+                version_jar: &version_jar,
+                java_agent: main_class_path,
+                classpath,
+                rpc_address: rpc_server.address(),
+                instance_path: instance_path.clone(),
+                jvm_args,
+                game_args,
+                granted_paths: if sandboxed {
+                    sandbox::granted_paths(sandbox_settings)
+                } else {
+                    sandbox::GrantedPaths::default()
+                },
+                allow_network: !sandboxed || sandbox_settings.allow_network,
+            },
+            &env_args,
+        )?;
+
+        crate::state::instances::commands::set_instance_last_played(
+            &instance.id,
+            Utc::now(),
+            &state.pool,
+        )
+        .await?;
+
+        // Create Minecraft child by inserting it into the state
+        // This also spawns the process and prepares the subsequent processes
+        state
+            .process_manager
+            .insert_new_process(
+                &instance.id,
+                &instance.path,
+                &instance.name,
+                &sandbox_env,
+                command,
+                wrapper,
+                post_exit_hook,
+                env_args,
+                version_info.logging.is_some(),
+                rpc_server,
+                state,
+                async |process: &ProcessMetadata, rpc_server| {
+                    let process_start_time = process.start_time.to_rfc3339();
+                    let instance_created_time = instance.created.to_rfc3339();
+                    let instance_modified_time = instance.modified.to_rfc3339();
+                    let (link_project_id, link_version_id) =
+                        link_project_and_version(&context.link);
+                    let system_properties = [
+                        ("modrinth.process.startTime", Some(&process_start_time)),
+                        ("modrinth.profile.created", Some(&instance_created_time)),
+                        ("modrinth.profile.icon", instance.icon_path.as_ref()),
+                        ("modrinth.profile.link.project", link_project_id),
+                        ("modrinth.profile.link.version", link_version_id),
+                        (
+                            "modrinth.profile.modified",
+                            Some(&instance_modified_time),
+                        ),
+                        ("modrinth.profile.name", Some(&instance.name)),
+                    ];
+                    for (key, value) in system_properties {
+                        let Some(value) = value else {
+                            continue;
+                        };
+                        rpc_server
+                            .call_method_2::<()>("set_system_property", key, value)
+                            .await?;
+                    }
+                    rpc_server.call_method::<()>("launch").await?;
+                    Ok(())
+                },
+            )
+            .await
+    })
+    .await
 }
