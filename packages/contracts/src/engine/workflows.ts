@@ -143,6 +143,23 @@ export const CopyInstance = install(
 	}),
 )
 
+/**
+ * Installs Minecraft for an instance that exists, or reinstalls it with `force`. Cancelling it
+ * puts back the instance's install stage, not its files: running it again is the repair.
+ */
+export const InstallExistingInstance = install(
+	Workflow.make('InstallExistingInstance', {
+		payload: {
+			/** A UUID the caller makes, reused only to retry the same request. */
+			runId: Schema.String,
+			instanceId: Schema.String,
+			force: Schema.Boolean,
+		},
+		error: InstallFailed,
+		idempotencyKey: ({ runId }) => runId,
+	}),
+)
+
 /** Each install's call, its `Discard` and its `Resume`. */
 export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 	CreateInstance,
@@ -150,6 +167,7 @@ export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 	CreateSharedInstance,
 	ImportInstance,
 	CopyInstance,
+	InstallExistingInstance,
 ]).middleware(HostAccess)
 
 export const WorkflowName = Schema.Literals([
@@ -158,6 +176,7 @@ export const WorkflowName = Schema.Literals([
 	CreateSharedInstance._tag,
 	ImportInstance._tag,
 	CopyInstance._tag,
+	InstallExistingInstance._tag,
 ])
 export type WorkflowName = typeof WorkflowName.Type
 
@@ -174,6 +193,7 @@ export const WorkflowRun = Schema.Struct({
 	workflow: WorkflowName,
 	/** Null until the run knows its instance. */
 	instanceId: Schema.NullOr(Schema.String),
+	/** Empty, with no icon, for a run on an instance that exists: show the instance's own. */
 	title: Schema.String,
 	icon: Schema.NullOr(hostPath('omittedRemotely')),
 	status: WorkflowStatus,

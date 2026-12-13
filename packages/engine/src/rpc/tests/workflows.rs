@@ -12,7 +12,8 @@ use rsfx::workflow::WorkflowRun as LiveRun;
 use super::super::engine_rpcs::{
     CancelWorkflow, CopyInstanceDiscard, CreateInstanceDiscard,
     CreateInstanceResume, CreateModpackInstanceDiscard,
-    CreateSharedInstanceDiscard, ImportInstanceDiscard, WatchWorkflows,
+    CreateSharedInstanceDiscard, ImportInstanceDiscard,
+    InstallExistingInstanceDiscard, WatchWorkflows,
 };
 use super::{Ended, Host, config, failed, serve};
 use crate::Engine;
@@ -25,7 +26,8 @@ use sharing_client::backend::fake::FakeBackend;
 
 rsfx::import!({
     CopyInstance, CreateInstance, CreateModpackInstance, CreateSharedInstance,
-    EngineFailureKind, ImportInstance, ImportLauncherType, InstallFailed,
+    EngineFailureKind, ImportInstance, ImportLauncherType,
+    InstallExistingInstance, InstallFailed,
     InstallPhaseId, ModLoader, PackLocation,
     WorkflowRun, WorkflowStatus
 } from "@amberite/contracts/engine");
@@ -703,4 +705,54 @@ async fn a_copy_takes_its_own_folder_and_a_cancel_leaves_the_source() {
     watch_until(&client, gone(&execution_id)).await;
     assert!(!exists(&engine, "local:copy").await);
     assert!(exists(&engine, "local:source").await);
+}
+
+async fn stage(
+    engine: &Engine,
+    id: &str,
+) -> crate::state::InstanceInstallStage {
+    crate::state::get_instance(id, &engine.pool)
+        .await
+        .unwrap()
+        .unwrap()
+        .instance
+        .install_stage
+}
+
+#[tokio::test]
+async fn each_install_of_an_instance_runs_and_a_cancel_puts_its_stage_back() {
+    use crate::state::InstanceInstallStage::{Installed, MinecraftInstalling};
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    add_instance(&engine, "local:repair", "repair").await;
+    stub::installs("local:repair", [Install::Succeed, Install::Fail]);
+    let install = |run_id: &str| InstallExistingInstance {
+        run_id: run_id.into(),
+        instance_id: "local:repair".into(),
+        force: true,
+    };
+
+    let first = client
+        .call(InstallExistingInstanceDiscard(install("first")))
+        .await
+        .unwrap();
+    watch_until(&client, gone(&first)).await;
+    let second = client
+        .call(InstallExistingInstanceDiscard(install("second")))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| failed_with(rows, &second).is_some()).await;
+    assert_eq!(stub::left("local:repair"), 0);
+    assert_eq!(stage(&engine, "local:repair").await, MinecraftInstalling);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: second.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&second)).await;
+    assert_eq!(stage(&engine, "local:repair").await, Installed);
+    assert!(exists(&engine, "local:repair").await);
 }
