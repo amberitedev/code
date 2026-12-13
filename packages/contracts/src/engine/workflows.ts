@@ -24,6 +24,15 @@ export class InstallFailed extends Schema.TaggedError<InstallFailed>()('InstallF
 	}
 }
 
+/** The instance's game is open, so a run that changes the instance was not started. */
+export class InstanceRunning extends Schema.TaggedError<InstanceRunning>()('InstanceRunning', {
+	instanceId: Schema.String,
+}) {
+	override get message(): string {
+		return 'Close the game before installing this instance.'
+	}
+}
+
 /** The caller may use the whole engine, as its owner does. */
 export class HostAccess extends RpcMiddleware.Service<HostAccess>()('amberite/engine/HostAccess', {
 	error: Schema.Union([SessionEnded, Forbidden]),
@@ -143,14 +152,49 @@ export const CopyInstance = install(
 	}),
 )
 
-/** Each install's call, its `Discard` and its `Resume`. */
+/**
+ * Installs Minecraft for an instance that exists, or reinstalls it with `force`. Cancelling it
+ * puts back the instance's install stage, not its files: running it again is the repair.
+ */
+export const InstallExistingInstance = install(
+	Workflow.make('InstallExistingInstance', {
+		payload: {
+			/** A UUID the caller makes, reused only to retry the same request. */
+			runId: Schema.String,
+			instanceId: Schema.String,
+			force: Schema.Boolean,
+		},
+		error: InstallFailed,
+		idempotencyKey: ({ runId }) => runId,
+	}),
+)
+
+/**
+ * Each install's call, its `Discard` and its `Resume`. A run on an instance that exists is
+ * refused before it starts while the instance's game is open, so its two calls that start it
+ * also fail with `InstanceRunning`.
+ */
 export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 	CreateInstance,
 	CreateModpackInstance,
 	CreateSharedInstance,
 	ImportInstance,
 	CopyInstance,
-]).middleware(HostAccess)
+	InstallExistingInstance,
+])
+	.omit('InstallExistingInstance', 'InstallExistingInstanceDiscard')
+	.add(
+		Rpc.make('InstallExistingInstance', {
+			payload: InstallExistingInstance.payloadSchema,
+			error: Schema.Union([InstallFailed, InstanceRunning]),
+		}).annotateMerge(InstallExistingInstance.annotations),
+		Rpc.make('InstallExistingInstanceDiscard', {
+			payload: InstallExistingInstance.payloadSchema,
+			success: Schema.String,
+			error: InstanceRunning,
+		}).annotateMerge(InstallExistingInstance.annotations),
+	)
+	.middleware(HostAccess)
 
 export const WorkflowName = Schema.Literals([
 	CreateInstance._tag,
@@ -158,6 +202,7 @@ export const WorkflowName = Schema.Literals([
 	CreateSharedInstance._tag,
 	ImportInstance._tag,
 	CopyInstance._tag,
+	InstallExistingInstance._tag,
 ])
 export type WorkflowName = typeof WorkflowName.Type
 
@@ -174,6 +219,7 @@ export const WorkflowRun = Schema.Struct({
 	workflow: WorkflowName,
 	/** Null until the run knows its instance. */
 	instanceId: Schema.NullOr(Schema.String),
+	/** Empty, with no icon, for a run on an instance that exists: show the instance's own. */
 	title: Schema.String,
 	icon: Schema.NullOr(hostPath('omittedRemotely')),
 	status: WorkflowStatus,

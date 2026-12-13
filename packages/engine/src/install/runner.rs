@@ -2472,7 +2472,10 @@ async fn lock_install_target(
     Ok(())
 }
 
-async fn lock_instance(instance_id: &str, state: &Engine) -> crate::Result<()> {
+pub(crate) async fn lock_instance(
+    instance_id: &str,
+    state: &Engine,
+) -> crate::Result<()> {
     let _content_lock = state.instance_locks.lock_content(instance_id).await;
     if crate::state::instance_has_running_process(instance_id, state).await? {
         bail!(ErrorKind::InputError(

@@ -10,7 +10,8 @@ use super::engine_rpcs::{
     CreateInstanceDiscard, CreateInstanceResume, CreateModpackInstanceDiscard,
     CreateModpackInstanceResume, CreateSharedInstanceDiscard,
     CreateSharedInstanceResume, ImportInstanceDiscard, ImportInstanceResume,
-    WatchWorkflows,
+    InstallExistingInstanceDiscard, InstallExistingInstanceError,
+    InstallExistingInstanceResume, WatchWorkflows,
 };
 use super::shared::{die, fail};
 use super::{EngineError, EngineRpcs, Forbidden, Handlers, streams, unary};
@@ -19,7 +20,7 @@ use crate::workflows::Kind;
 
 rsfx::import!({
     CreateInstance, CreateModpackInstance, CreateSharedInstance, HostAccess,
-    CopyInstance, ImportInstance,
+    CopyInstance, ImportInstance, InstallExistingInstance, InstanceRunning,
     InstallFailed, WorkflowRun, WorkflowRunNotFound
 } from "@amberite/contracts/engine");
 
@@ -47,6 +48,9 @@ pub(super) fn register(
             copy_instance,
             copy_instance_discard,
             copy_instance_resume,
+            install_existing_instance,
+            install_existing_instance_discard,
+            install_existing_instance_resume,
             cancel_workflow
         ]
     );
@@ -197,6 +201,34 @@ impl Handlers {
         self.resume::<CopyInstance>(&execution_id).await
     }
 
+    async fn install_existing_instance(
+        &self,
+        super::engine_rpcs::InstallExistingInstance(payload): super::engine_rpcs::InstallExistingInstance,
+        _: RpcContext,
+    ) -> Result<(), Failure<InstallExistingInstanceError>> {
+        self.refuse_running(&payload)
+            .await
+            .map_err(Failure::widen)?;
+        self.execute(payload).await.map_err(Failure::widen)
+    }
+
+    async fn install_existing_instance_discard(
+        &self,
+        InstallExistingInstanceDiscard(payload): InstallExistingInstanceDiscard,
+        _: RpcContext,
+    ) -> Result<String, Failure<InstanceRunning>> {
+        self.refuse_running(&payload).await?;
+        self.execute_discard(payload).await
+    }
+
+    async fn install_existing_instance_resume(
+        &self,
+        InstallExistingInstanceResume { execution_id }: InstallExistingInstanceResume,
+        _: RpcContext,
+    ) -> Result<(), Failure<rsfx::Never>> {
+        self.resume::<InstallExistingInstance>(&execution_id).await
+    }
+
     async fn execute<K: Kind>(
         &self,
         payload: K,
@@ -205,10 +237,10 @@ impl Handlers {
         Ok(self.engine.workflows.engine.execute(payload).await?)
     }
 
-    async fn execute_discard<K: Kind>(
+    async fn execute_discard<K: Kind, E>(
         &self,
         payload: K,
-    ) -> Result<String, Failure<rsfx::Never>> {
+    ) -> Result<String, Failure<E>> {
         self.start(&payload).await?;
         Ok(self.engine.workflows.engine.execute_discard(payload).await)
     }
@@ -222,8 +254,39 @@ impl Handlers {
         Ok(())
     }
 
-    /// Lists a new run before it is called, so a cancel right after finds it. Its instance id
-    /// must be free: cancelling the run deletes the instance.
+    /// Refuses a new run while its instance's game is open. A retry of a run that started joins
+    /// it instead; the run's own step refuses the game opened in between.
+    async fn refuse_running<K: Kind>(
+        &self,
+        payload: &K,
+    ) -> Result<(), Failure<InstanceRunning>> {
+        let workflows = &self.engine.workflows.engine;
+        let execution_id = workflows.execution_id(payload);
+        if workflows
+            .payload::<K>(&execution_id)
+            .await
+            .map_err(die)?
+            .is_some()
+        {
+            return Ok(());
+        }
+        let instance_id = payload.instance_id();
+        let running = crate::state::instance_has_running_process(
+            instance_id,
+            &self.engine,
+        )
+        .await
+        .map_err(|error| die(format!("{error:#}")))?;
+        if running {
+            return Err(fail(InstanceRunning {
+                instance_id: instance_id.to_owned(),
+            }));
+        }
+        Ok(())
+    }
+
+    /// Lists a new run before it is called, so a cancel right after finds it. A run that makes
+    /// its instance must take a free id: cancelling the run deletes the instance.
     async fn start<K: Kind, E>(&self, payload: &K) -> Result<(), Failure<E>> {
         let workflows = &self.engine.workflows;
         let execution_id = workflows.engine.execution_id(payload);
@@ -233,7 +296,7 @@ impl Handlers {
             .await
             .map_err(die)?
             .is_some();
-        if !started {
+        if K::MAKES_INSTANCE && !started {
             let id = payload.instance_id();
             let taken =
                 instance_rows::get_instance_by_id(id, &self.engine.pool)
