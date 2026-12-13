@@ -306,6 +306,38 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_server_list_call_it_refuses_says_why() {
+        use engine::server_list::{DesyncServerMode, ServerListProblem};
+
+        let dir = tempfile::tempdir().unwrap();
+        let engine = offline_engine(dir.path()).await;
+        let metadata = create(&engine).await;
+        let id = metadata.instance.id.clone();
+        let problem = |error: engine::Error| {
+            error.downcast_ref::<ServerListProblem>().copied()
+        };
+
+        let none = engine
+            .hooks()
+            .remove_server(&engine, &metadata, 0)
+            .await
+            .unwrap_err();
+        assert_eq!(problem(none), Some(ServerListProblem::NoServerThere));
+        // Syncing is off for this instance.
+        let unsynced = engine
+            .hooks()
+            .desync_server(
+                &engine,
+                &id,
+                "server",
+                DesyncServerMode::KeepInOtherInstances,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(problem(unsynced), Some(ServerListProblem::NotSyncing));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_pack_update_keeps_a_changed_options_value() {
         let dir = tempfile::tempdir().unwrap();
         let engine = offline_engine(dir.path()).await;

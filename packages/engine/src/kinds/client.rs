@@ -12,6 +12,10 @@ use crate::{
 pub(super) struct Client;
 
 impl Kind for Client {
+    fn is_played(&self) -> bool {
+        true
+    }
+
     /// Any name the player's own OS takes.
     fn file_path(&self, path: &str) -> Result<Option<String>, BadPath> {
         let trimmed = path.trim_start_matches('/').trim_end_matches('/');

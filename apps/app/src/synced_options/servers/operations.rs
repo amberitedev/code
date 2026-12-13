@@ -26,9 +26,9 @@ use super::types::{
     ProjectionOwner, ServerRecord, ServerSource, SyncedServer,
 };
 use engine::server_list::{
-    add_local, list_local, read_servers, remove_local, server_address,
-    server_identity_address, server_identity_name, servers_to_bytes,
-    update_local, update_server_data, write_servers,
+    ServerListProblem, add_local, list_local, read_servers, remove_local,
+    server_address, server_identity_address, server_identity_name,
+    servers_to_bytes, update_local, update_server_data, write_servers,
 };
 use std::collections::HashSet;
 
@@ -690,9 +690,7 @@ pub(crate) async fn update_server_by_index(
         let record = records
             .get(index)
             .filter(|record| !record.hidden())
-            .ok_or(ErrorKind::InputError(format!(
-                "no editable server at index {index}"
-            )))?;
+            .ok_or(ServerListProblem::NoServerThere)?;
         let mut data = record.data.clone();
         update_server_data(&mut data, name, address, accept_textures);
         return update_server_locked(metadata, &record.id, data, state).await;
@@ -741,9 +739,7 @@ pub(crate) async fn remove_server_by_index(
         let record = records
             .get(index)
             .filter(|record| !record.hidden())
-            .ok_or(ErrorKind::InputError(format!(
-                "no removable server at index {index}"
-            )))?;
+            .ok_or(ServerListProblem::NoServerThere)?;
         return remove_server_locked(metadata, &record.id, state).await;
     }
     let path = instance_dir(metadata, state).join(SERVERS_FILE);
@@ -762,19 +758,14 @@ pub async fn desync_server(
             .await?
             .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     if !participating(&metadata, state).await? {
-        bail!(ErrorKind::InputError(
-            "this instance is not participating in multiplayer server syncing"
-                .to_string(),
-        ));
+        bail!(ServerListProblem::NotSyncing);
     }
     let mut canonical = read_canonical(state).await?;
     let server = canonical
         .iter()
         .find(|server| server.id == server_id)
         .cloned()
-        .ok_or(ErrorKind::InputError(
-            "only a synced user server can be desynced".to_string(),
-        ))?;
+        .ok_or(ServerListProblem::NoSyncedServer)?;
     let local_position = compose_records(&metadata, state)
         .await?
         .iter()

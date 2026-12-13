@@ -12,6 +12,10 @@ use crate::{
 pub(super) struct Server;
 
 impl Kind for Server {
+    fn is_played(&self) -> bool {
+        false
+    }
+
     /// A path names the same file on every OS ([`sandbox::clean`]).
     fn file_path(&self, path: &str) -> Result<Option<String>, BadPath> {
         sandbox::from_api(path).map_err(|_| BadPath)

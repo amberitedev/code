@@ -8,12 +8,12 @@
 //! declares what it can fail with. Anything else, such as the database failing or an I/O error
 //! no call names, is a defect.
 
-use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
 use rsfx::rpc::Failure;
 use tokio::sync::{MutexGuard, OwnedMutexGuard};
 
+use super::super::shared::{cause, die, fail};
 use super::{
     CreateInstanceDirectoryError, DeleteInstanceFileError, DiskFull,
     ExtractDryRunResult, ExtractInstanceZipError, FileBusy, FileExists,
@@ -32,23 +32,6 @@ use crate::{
     sandbox::{self, Folder},
     state::instances::adapters::sqlite::instance_rows,
 };
-
-/// The call's typed `error`.
-pub(super) fn fail<E: From<T>, T>(error: T) -> Failure<E> {
-    Failure::Fail(error.into())
-}
-
-/// What went wrong underneath a typed error, for its `cause`.
-fn cause(error: &impl Display) -> rsfx::schema::Json {
-    rsfx::schema::Json(error.to_string().into())
-}
-
-/// A failure the call has no typed error for.
-pub(super) fn die<E>(error: impl Display) -> Failure<E> {
-    let message = error.to_string();
-    tracing::warn!("{message}");
-    Failure::die(message)
-}
 
 /// A folder's refusal of the path, such as one through a link, is the caller's, and a file
 /// another program holds may pass once it lets go; any other failure is a defect.

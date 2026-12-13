@@ -1,7 +1,10 @@
 //! Conversions of the engine's types that every part of the contract shares.
 
+use std::fmt::Display;
+
 use rsfx::import;
-use rsfx::schema::{self, JsonCodec, Schema};
+use rsfx::rpc::Failure;
+use rsfx::schema::{self, Json, JsonCodec, Schema};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -96,4 +99,28 @@ pub(super) fn from_wire<T: JsonCodec, U: DeserializeOwned>(
 ) -> Result<U, super::EngineError> {
     serde_json::from_value(value.to_json())
         .map_err(|error| super::failed(error.into()))
+}
+
+/// The call's typed `error`.
+pub(super) fn fail<E: From<T>, T>(error: T) -> Failure<E> {
+    Failure::Fail(error.into())
+}
+
+/// What went wrong underneath a typed error, for its `cause`.
+pub(super) fn cause(error: &impl Display) -> Json {
+    Json(format!("{error:#}").into())
+}
+
+/// A failure the call has no typed error for.
+pub(super) fn die<E>(error: impl Display) -> Failure<E> {
+    let message = error.to_string();
+    tracing::warn!("{message}");
+    Failure::die(message)
+}
+
+/// The typed problem an engine call attached to its error, if it did.
+pub(super) fn problem<P: Copy + std::error::Error + Send + Sync + 'static>(
+    error: &crate::Error,
+) -> Option<P> {
+    error.downcast_ref::<P>().copied()
 }

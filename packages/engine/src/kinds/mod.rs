@@ -15,6 +15,10 @@ rsfx::import!({ InstanceKind, NotForThisKind } from "@amberite/contracts/engine"
 
 /// One kind of instance, as the engine calls it.
 pub(crate) trait Kind: Send + Sync {
+    /// Whether the instance is one a player launches, with singleplayer worlds and a server list
+    /// of its own.
+    fn is_played(&self) -> bool;
+
     /// A path the caller sent to the Files tab, checked as this kind reads it: `None` is the
     /// instance's own folder.
     fn file_path(&self, path: &str) -> Result<Option<String>, BadPath>;

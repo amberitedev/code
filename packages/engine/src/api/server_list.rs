@@ -10,6 +10,20 @@ use std::io::Cursor;
 use std::path::Path;
 use uuid::Uuid;
 
+/// What a server list call fails with that its caller can act on. It rides on an error as context,
+/// and `error.downcast_ref::<ServerListProblem>()` finds it again. Any other failure is a bug.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ServerListProblem {
+    #[error("the instance's servers.dat is not a server list")]
+    Damaged,
+    #[error("there is no server to change at that place")]
+    NoServerThere,
+    #[error("the instance does not sync its servers")]
+    NotSyncing,
+    #[error("there is no such synced server")]
+    NoSyncedServer,
+}
+
 pub const SERVERS_FILE: &str = "servers.dat";
 
 /// Where a modpack can ship its server list.
@@ -23,7 +37,8 @@ pub async fn read_servers(path: &Path) -> crate::Result<Vec<NbtCompound>> {
     if !path.exists() {
         return Ok(Vec::new());
     }
-    servers_from_root(read_nbt_file(path).await?)
+    let bytes = io::read(path).await?;
+    servers_from_bytes(bytes).context(ServerListProblem::Damaged)
 }
 
 pub fn servers_from_bytes(bytes: Vec<u8>) -> crate::Result<Vec<NbtCompound>> {
@@ -259,9 +274,7 @@ pub async fn update_local(
     let server = servers
         .get_mut(index)
         .filter(|server| !server_hidden(server))
-        .ok_or(ErrorKind::InputError(format!(
-            "no editable server at index {index}"
-        )))?;
+        .ok_or(ServerListProblem::NoServerThere)?;
     update_server_data(server, name, address, accept_textures);
     write_servers(path, &servers).await
 }
@@ -269,9 +282,7 @@ pub async fn update_local(
 pub async fn remove_local(path: &Path, index: usize) -> crate::Result<()> {
     let mut servers = read_servers(path).await?;
     if servers.get(index).is_none_or(server_hidden) {
-        bail!(ErrorKind::InputError(format!(
-            "no removable server at index {index}"
-        )));
+        bail!(ServerListProblem::NoServerThere);
     }
     servers.remove(index);
     write_servers(path, &servers).await
