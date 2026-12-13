@@ -11,7 +11,8 @@ use rsfx::workflow::WorkflowRun as LiveRun;
 
 use super::super::engine_rpcs::{
     CancelWorkflow, CreateInstanceDiscard, CreateInstanceResume,
-    CreateModpackInstanceDiscard, CreateSharedInstanceDiscard, WatchWorkflows,
+    CreateModpackInstanceDiscard, CreateSharedInstanceDiscard,
+    ImportInstanceDiscard, WatchWorkflows,
 };
 use super::{Ended, Host, config, failed, serve};
 use crate::Engine;
@@ -24,7 +25,8 @@ use sharing_client::backend::fake::FakeBackend;
 
 rsfx::import!({
     CreateInstance, CreateModpackInstance, CreateSharedInstance,
-    EngineFailureKind, InstallFailed, InstallPhaseId, ModLoader, PackLocation,
+    EngineFailureKind, ImportInstance, ImportLauncherType, InstallFailed,
+    InstallPhaseId, ModLoader, PackLocation,
     WorkflowRun, WorkflowStatus
 } from "@amberite/contracts/engine");
 rsfx::import!({
@@ -629,5 +631,39 @@ async fn a_share_the_backend_does_not_know_makes_nothing() {
     let error = failed_with(&rows, &execution_id).unwrap();
     assert_eq!(error.phase, InstallPhaseId::PreparingInstance);
     assert!(!exists(&engine, "local:unknown").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn an_import_is_named_after_its_folder_and_a_cancel_deletes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:imported", [Install::Fail]);
+    let import = ImportInstance {
+        instance_id: "local:imported".into(),
+        launcher_type: ImportLauncherType::PrismLauncher,
+        base_path: dir.path().join("prism").to_string_lossy().into_owned(),
+        instance_folder: "Survival".into(),
+    };
+    let execution_id =
+        client.call(ImportInstanceDiscard(import)).await.unwrap();
+
+    let rows =
+        watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+            .await;
+    let error = failed_with(&rows, &execution_id).unwrap();
+    assert_eq!(error.phase, InstallPhaseId::PreparingInstance);
+    assert_eq!(rows[&execution_id].title, "Survival");
+    assert_eq!(folders(&engine), ["Survival"]);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:imported").await);
     assert!(folders(&engine).is_empty());
 }

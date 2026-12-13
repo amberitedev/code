@@ -8,7 +8,8 @@ use rsfx::workflow::Workflow;
 use super::engine_rpcs::{
     CancelWorkflow, CreateInstanceDiscard, CreateInstanceResume,
     CreateModpackInstanceDiscard, CreateModpackInstanceResume,
-    CreateSharedInstanceDiscard, CreateSharedInstanceResume, WatchWorkflows,
+    CreateSharedInstanceDiscard, CreateSharedInstanceResume,
+    ImportInstanceDiscard, ImportInstanceResume, WatchWorkflows,
 };
 use super::shared::{die, fail};
 use super::{EngineError, EngineRpcs, Forbidden, Handlers, streams, unary};
@@ -17,6 +18,7 @@ use crate::workflows::Kind;
 
 rsfx::import!({
     CreateInstance, CreateModpackInstance, CreateSharedInstance, HostAccess,
+    ImportInstance,
     InstallFailed, WorkflowRun, WorkflowRunNotFound
 } from "@amberite/contracts/engine");
 
@@ -38,6 +40,9 @@ pub(super) fn register(
             create_shared_instance,
             create_shared_instance_discard,
             create_shared_instance_resume,
+            import_instance,
+            import_instance_discard,
+            import_instance_resume,
             cancel_workflow
         ]
     );
@@ -138,6 +143,30 @@ impl Handlers {
         _: RpcContext,
     ) -> Result<(), Failure<rsfx::Never>> {
         self.resume::<CreateSharedInstance>(&execution_id).await
+    }
+
+    async fn import_instance(
+        &self,
+        super::engine_rpcs::ImportInstance(payload): super::engine_rpcs::ImportInstance,
+        _: RpcContext,
+    ) -> Result<(), Failure<InstallFailed>> {
+        self.execute(payload).await
+    }
+
+    async fn import_instance_discard(
+        &self,
+        ImportInstanceDiscard(payload): ImportInstanceDiscard,
+        _: RpcContext,
+    ) -> Result<String, Failure<rsfx::Never>> {
+        self.execute_discard(payload).await
+    }
+
+    async fn import_instance_resume(
+        &self,
+        ImportInstanceResume { execution_id }: ImportInstanceResume,
+        _: RpcContext,
+    ) -> Result<(), Failure<rsfx::Never>> {
+        self.resume::<ImportInstance>(&execution_id).await
     }
 
     async fn execute<K: Kind>(
