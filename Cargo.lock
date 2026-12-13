@@ -223,7 +223,6 @@ dependencies = [
  "sha1_smol",
  "sha2 0.11.1",
  "sharing-client",
- "shlex 2.0.1",
  "sqlx",
  "tauri",
  "tauri-build",
