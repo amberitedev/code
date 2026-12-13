@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use contracts::Side;
+use futures::StreamExt;
+use rsfx::MapChange;
 
 use super::super::engine_rpcs::{
     GetJavaVersions, GetSystemMemory, KillProcess, ListInstanceProcesses,
-    ListProcesses, SetJavaVersion,
+    SetJavaVersion, WatchProcesses,
 };
 use super::{Ended, client, failed, host, serve};
 use crate::state::tests::engine;
@@ -45,7 +47,8 @@ async fn processes_fail_as_the_calls_declare() {
         instance_id: "theirs".into(),
     };
     assert_eq!(failed(client.call(theirs).await), "Forbidden");
-    assert!(client.call(ListProcesses).await.unwrap().is_empty());
+    let running = client.stream(WatchProcesses).next().await.unwrap();
+    assert_eq!(running.unwrap(), MapChange::Snapshot { rows: vec![] });
 
     let (_, owner) = host(&dir.path().join("host"), Side::Client).await;
     let ghost = ListInstanceProcesses {
@@ -67,6 +70,7 @@ async fn processes_fail_as_the_calls_declare() {
         .unwrap();
 
     let ended = serve(engine(dir.path().join("ended")).await, Arc::new(Ended));
-    assert_eq!(failed(ended.call(ListProcesses).await), "SessionEnded");
+    let running = ended.stream(WatchProcesses).next().await.unwrap();
+    assert_eq!(failed(running), "SessionEnded");
     assert_eq!(failed(ended.call(kill("x")).await), "SessionEnded");
 }

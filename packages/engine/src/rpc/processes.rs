@@ -1,14 +1,20 @@
-use rsfx::import;
+use std::sync::Arc;
+
+use futures::Stream;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
+use rsfx::{MapChange, import};
 use uuid::Uuid;
 
 use super::engine_rpcs::{
     KillProcess, KillProcessError, ListInstanceProcesses,
-    ListInstanceProcessesError, ListProcesses, ListProcessesError,
+    ListInstanceProcessesError, WatchProcesses, WatchProcessesError,
 };
 use super::shared::{die, fail};
-use super::{EngineRpcs, Handlers, host_failure, instance_failure, unary};
-use crate::{process, state::ProcessMetadata};
+use super::{
+    EngineRpcs, Handlers, host_failure, instance_failure, streams, unary,
+};
+use crate::event::Event;
+use crate::{Engine, process, state::ProcessMetadata};
 
 import!({ InvalidProcessId, Process } from "@amberite/contracts/engine");
 
@@ -16,32 +22,25 @@ pub(super) fn register(
     builder: RpcServerBuilder<EngineRpcs>,
     rpc: &Handlers,
 ) -> RpcServerBuilder<EngineRpcs> {
-    unary!(
-        builder,
-        rpc,
-        [list_processes, list_instance_processes, kill_process]
-    )
+    let builder = streams!(builder, rpc, [watch_processes]);
+    unary!(builder, rpc, [list_instance_processes, kill_process])
 }
 
 impl Handlers {
-    async fn list_processes(
+    fn watch_processes(
         &self,
-        _: ListProcesses,
+        _: WatchProcesses,
         call: RpcContext,
-    ) -> Result<Vec<Process>, Failure<ListProcessesError>> {
-        let caller = self.caller(&call).await.map_err(host_failure)?;
-        let running = process::get_all(&self.engine)
-            .await
-            .map_err(|error| die(format!("{error:#}")))?;
-        let mut visible = Vec::new();
-        for metadata in running {
-            let allowed =
-                self.access.require(&caller, Some(&metadata.instance_id));
-            if allowed.await.is_ok() {
-                visible.push(to_process(metadata));
-            }
-        }
-        Ok(visible)
+    ) -> impl Stream<
+        Item = Result<MapChange<Process, String>, Failure<WatchProcessesError>>,
+    > + Send
+    + use<> {
+        self.visible_changes(
+            call,
+            |engine| async move { watch(&engine).await },
+            |row: &Process| row.process_id.clone(),
+            |row: &Process| &row.instance_id,
+        )
     }
 
     async fn list_instance_processes(
@@ -79,6 +78,30 @@ impl Handlers {
             .await
             .map_err(|error| die(format!("{error:#}")))
     }
+}
+
+/// Every running game, live, shared by all readers and read again when one starts or exits.
+async fn watch(
+    engine: &Arc<Engine>,
+) -> crate::Result<impl Stream<Item = MapChange<Process, String>> + Send + use<>>
+{
+    let changed = engine
+        .events
+        .signals(|event| matches!(event, Event::Process(_)));
+    let read = {
+        let engine = Arc::clone(engine);
+        move || {
+            let engine = Arc::clone(&engine);
+            async move {
+                let running = process::get_all(&engine).await?;
+                Ok(Some(running.into_iter().map(to_process).collect()))
+            }
+        }
+    };
+    engine
+        .live_processes
+        .watch("", |row: &Process| row.process_id.clone(), read, changed)
+        .await
 }
 
 fn to_process(metadata: ProcessMetadata) -> Process {

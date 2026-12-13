@@ -1,7 +1,6 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 
-use futures::{Stream, StreamExt, stream};
+use futures::Stream;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use rsfx::{MapChange, import};
 
@@ -62,31 +61,12 @@ impl Handlers {
         >,
     > + Send
     + use<> {
-        let rpc = self.clone();
-        stream::once(async move {
-            let caller = rpc.on_caller(&call).await?;
-            let changes = watch(&rpc.engine).await.map_err(defect)?;
-            let shown = HashSet::new();
-            Ok(stream::unfold(
-                (Box::pin(changes), shown, rpc, caller),
-                |(mut changes, mut shown, rpc, caller)| async move {
-                    loop {
-                        let change = changes.next().await?;
-                        let seen = rpc.seen(&caller, change, &mut shown).await;
-                        if let Some(seen) = seen {
-                            return Some((
-                                Ok(seen),
-                                (changes, shown, rpc, caller),
-                            ));
-                        }
-                    }
-                },
-            ))
-        })
-        .flat_map(|opened| match opened {
-            Ok(changes) => changes.left_stream(),
-            Err(error) => stream::iter([Err(error)]).right_stream(),
-        })
+        self.visible_changes(
+            call,
+            |engine| async move { watch(&engine).await },
+            |row: &Instance| row.id.clone(),
+            |row: &Instance| &row.id,
+        )
     }
 
     async fn get_instances(
@@ -177,46 +157,6 @@ impl Handlers {
         }
         visible
     }
-
-    async fn may_view(&self, caller: &Caller, instance_id: &str) -> bool {
-        self.access.require(caller, Some(instance_id)).await.is_ok()
-    }
-
-    /// `change` as the caller may see it, given the rows it was shown: a row it may not view
-    /// leaves its list, and `None` sends nothing.
-    async fn seen(
-        &self,
-        caller: &Caller,
-        change: MapChange<Instance, String>,
-        shown: &mut HashSet<String>,
-    ) -> Option<MapChange<Instance, String>> {
-        match change {
-            MapChange::Snapshot { rows } => {
-                shown.clear();
-                let mut visible = Vec::with_capacity(rows.len());
-                for row in rows {
-                    if self.may_view(caller, &row.id).await {
-                        shown.insert(row.id.clone());
-                        visible.push(row);
-                    }
-                }
-                Some(MapChange::Snapshot { rows: visible })
-            }
-            MapChange::Upsert { row } => {
-                if self.may_view(caller, &row.id).await {
-                    shown.insert(row.id.clone());
-                    Some(MapChange::Upsert { row })
-                } else {
-                    shown
-                        .remove(&row.id)
-                        .then_some(MapChange::Remove { id: row.id })
-                }
-            }
-            MapChange::Remove { id } => {
-                shown.remove(&id).then_some(MapChange::Remove { id })
-            }
-        }
-    }
 }
 
 /// Every instance, live, shared by all readers and read again when one may have changed.
@@ -230,6 +170,7 @@ async fn watch(
             InstancePayloadType::Created
                 | InstancePayloadType::Edited
                 | InstancePayloadType::Removed
+                | InstancePayloadType::Synced
         ),
         Event::Process(_) => true,
         _ => false,
