@@ -82,7 +82,8 @@ normal browser tab.
   change, and a fresh snapshot on reconnect. The engine keeps a list only while someone watches it
   ([`live.rs`](../../packages/engine/src/live.rs)), so leaving a screen stops its work on a Core.
   A row sent between machines carries Modrinth ids and state only; the screen names it from its
-  Modrinth cache. A single value is a `SubscriptionRef`, streamed whole.
+  Modrinth cache. A single value is a `SubscriptionRef`, streamed whole. The engine's in-process
+  events stay as the signals a list reads again on; a write that changes a row must send one.
 - **Removed:** Vue, REST, axum, `tauri-plugin-http`, the loopback proxy, `ts-rs`, the hand-written
   Rust contracts and the checker that compared them.
 - **Modrinth's packages stay where they are, our additions included,** so their changes keep

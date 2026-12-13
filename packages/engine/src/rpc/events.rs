@@ -6,32 +6,17 @@ use rsfx::rpc::{RpcContext, RpcServerBuilder};
 use tokio::sync::broadcast::error::RecvError;
 
 use super::{EngineError, EngineRpcs, Handlers, Lagged, streams};
-use crate::access::Caller;
-use crate::event::{
-    Event, EventSink, InstancePayload, InstancePayloadType, LoadingBarType,
-    ProcessPayload, ProcessPayloadType,
-};
+use crate::event::{Event, EventSink, LoadingBarType};
 
-import!({ InstanceEvent, LoadingBar, LoadingBarKind, ProcessEvent, Warning } from "@amberite/contracts/engine");
+import!({ LoadingBar, LoadingBarKind, Warning } from "@amberite/contracts/engine");
 
-use super::engine_rpcs::{
-    WatchInstanceEvents, WatchLoadingBars, WatchProcessEvents, WatchWarnings,
-};
+use super::engine_rpcs::{WatchLoadingBars, WatchWarnings};
 
 pub(super) fn register(
     builder: RpcServerBuilder<EngineRpcs>,
     rpc: &Handlers,
 ) -> RpcServerBuilder<EngineRpcs> {
-    streams!(
-        builder,
-        rpc,
-        [
-            watch_loading_bars,
-            watch_instance_events,
-            watch_process_events,
-            watch_warnings,
-        ]
-    )
+    streams!(builder, rpc, [watch_loading_bars, watch_warnings])
 }
 
 impl Handlers {
@@ -57,70 +42,6 @@ impl Handlers {
             .map(move |()| Ok(loading_bars(&events)));
         let rpc = self.clone();
         allowed(async move { rpc.host(&call).await.map(drop) }, bars)
-    }
-
-    fn watch_instance_events(
-        &self,
-        _: WatchInstanceEvents,
-        call: RpcContext,
-    ) -> impl Stream<Item = Result<InstanceEvent, EngineError>> + Send + use<>
-    {
-        let rpc = self.clone();
-        let events = changes(&self.engine.events, |event| match event {
-            Event::Instance(payload) => Some(instance_event(payload)),
-            Event::FilesChanged { instance_id } => {
-                Some(InstanceEvent::FilesChanged { instance_id })
-            }
-            _ => None,
-        });
-        let check = {
-            let rpc = rpc.clone();
-            async move { rpc.caller(&call).await }
-        };
-        as_caller(check, move |caller| {
-            events.filter_map(move |event| {
-                let (rpc, caller) = (rpc.clone(), caller.clone());
-                async move {
-                    let Ok(event) = event else { return Some(event) };
-                    let instance = instance_of(&event).to_owned();
-                    let allowed = rpc.access.require(&caller, Some(&instance));
-                    allowed.await.is_ok().then_some(Ok(event))
-                }
-            })
-        })
-    }
-
-    fn watch_process_events(
-        &self,
-        _: WatchProcessEvents,
-        call: RpcContext,
-    ) -> impl Stream<Item = Result<ProcessEvent, EngineError>> + Send + use<>
-    {
-        let rpc = self.clone();
-        let events = changes(&self.engine.events, |event| match event {
-            Event::Process(payload) => Some(process_event(payload)),
-            _ => None,
-        });
-        let check = {
-            let rpc = rpc.clone();
-            async move { rpc.caller(&call).await }
-        };
-        as_caller(check, move |caller| {
-            events.filter_map(move |event| {
-                let (rpc, caller) = (rpc.clone(), caller.clone());
-                async move {
-                    let Ok(event) = event else { return Some(event) };
-                    let instance = match &event {
-                        ProcessEvent::Launched { instance_id, .. }
-                        | ProcessEvent::Finished { instance_id, .. } => {
-                            instance_id.clone()
-                        }
-                    };
-                    let allowed = rpc.access.require(&caller, Some(&instance));
-                    allowed.await.is_ok().then_some(Ok(event))
-                }
-            })
-        })
     }
 
     fn watch_warnings(
@@ -183,17 +104,6 @@ pub(super) fn lagged() -> EngineError {
         message: "The stream fell behind and missed changes.".into(),
     }
     .into()
-}
-
-/// `stream` made for the caller `caller` finds; else `caller`'s error alone.
-fn as_caller<T: Send + 'static, S>(
-    caller: impl Future<Output = Result<Caller, EngineError>> + Send + 'static,
-    stream: impl FnOnce(Caller) -> S + Send + 'static,
-) -> impl Stream<Item = Result<T, EngineError>> + Send
-where
-    S: Stream<Item = Result<T, EngineError>> + Send + 'static,
-{
-    allowed_with(async move { caller.await.map(stream) })
 }
 
 /// `stream`, once `check` passes; else `check`'s error alone.
@@ -305,89 +215,6 @@ fn loading_bar_kind(kind: LoadingBarType) -> LoadingBarKind {
         } => LoadingBarKind::LauncherUpdate {
             version,
             current_version,
-        },
-    }
-}
-
-fn instance_event(
-    InstancePayload { instance_id, event }: InstancePayload,
-) -> InstanceEvent {
-    match event {
-        InstancePayloadType::Created => InstanceEvent::Created { instance_id },
-        InstancePayloadType::Edited => InstanceEvent::Edited { instance_id },
-        InstancePayloadType::Removed => InstanceEvent::Removed { instance_id },
-        InstancePayloadType::Synced => InstanceEvent::Synced { instance_id },
-        InstancePayloadType::ServersUpdated => {
-            InstanceEvent::ServersUpdated { instance_id }
-        }
-        InstancePayloadType::ScreenshotsUpdated => {
-            InstanceEvent::ScreenshotsUpdated { instance_id }
-        }
-        InstancePayloadType::WorldUpdated { world } => {
-            InstanceEvent::WorldUpdated { instance_id, world }
-        }
-        InstancePayloadType::ServerJoined {
-            host,
-            port,
-            timestamp,
-        } => InstanceEvent::ServerJoined {
-            instance_id,
-            host,
-            port,
-            timestamp,
-        },
-        InstancePayloadType::ContentInstallFinished { project_ids } => {
-            InstanceEvent::ContentInstallFinished {
-                instance_id,
-                project_ids,
-            }
-        }
-        InstancePayloadType::ContentInstallFailed {
-            project_ids,
-            message,
-        } => InstanceEvent::ContentInstallFailed {
-            instance_id,
-            project_ids,
-            message,
-        },
-    }
-}
-
-fn instance_of(event: &InstanceEvent) -> &str {
-    match event {
-        InstanceEvent::Created { instance_id }
-        | InstanceEvent::Edited { instance_id }
-        | InstanceEvent::Removed { instance_id }
-        | InstanceEvent::Synced { instance_id }
-        | InstanceEvent::ServersUpdated { instance_id }
-        | InstanceEvent::ScreenshotsUpdated { instance_id }
-        | InstanceEvent::WorldUpdated { instance_id, .. }
-        | InstanceEvent::ServerJoined { instance_id, .. }
-        | InstanceEvent::ContentInstallFinished { instance_id, .. }
-        | InstanceEvent::ContentInstallFailed { instance_id, .. }
-        | InstanceEvent::FilesChanged { instance_id } => instance_id,
-    }
-}
-
-fn process_event(payload: ProcessPayload) -> ProcessEvent {
-    let ProcessPayload {
-        instance_id,
-        uuid,
-        event,
-        crashed,
-        message,
-    } = payload;
-    match event {
-        ProcessPayloadType::Launched => ProcessEvent::Launched {
-            instance_id,
-            process_id: uuid,
-            message,
-        },
-        ProcessPayloadType::Finished => ProcessEvent::Finished {
-            instance_id,
-            process_id: uuid,
-            crashed,
-            message,
         },
     }
 }

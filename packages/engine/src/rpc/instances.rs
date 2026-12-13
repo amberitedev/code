@@ -172,7 +172,7 @@ async fn watch(
                 | InstancePayloadType::Removed
                 | InstancePayloadType::Synced
         ),
-        Event::Process(_) => true,
+        Event::Process(_) | Event::PlayTimeChanged { .. } => true,
         _ => false,
     });
     let read = {

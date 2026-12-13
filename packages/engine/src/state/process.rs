@@ -71,7 +71,8 @@ fn push_log_line(log_buffers: &LogBuffers, instance_id: &str, line: String) {
         .push(line);
 }
 
-async fn save_playtime(instance_id: &str, seconds: u64, pool: &SqliteClient) {
+async fn save_playtime(state: &Engine, instance_id: &str, seconds: u64) {
+    let pool = &state.pool;
     if let Err(e) =
         crate::state::instances::commands::add_instance_recent_playtime(
             instance_id,
@@ -85,6 +86,12 @@ async fn save_playtime(instance_id: &str, seconds: u64, pool: &SqliteClient) {
             instance_id,
             e
         );
+        return;
+    }
+    if seconds > 0 {
+        state.events.send(crate::event::Event::PlayTimeChanged {
+            instance_id: instance_id.to_owned(),
+        });
     }
 }
 
@@ -100,7 +107,7 @@ pub(crate) async fn record_exit(
 ) -> crate::Result<()> {
     let crashed = state.process_manager.remove(uuid, status);
     clear_persisted_process(&state.pool, persisted_process).await;
-    save_playtime(instance_id, unsaved_seconds, &state.pool).await;
+    save_playtime(state, instance_id, unsaved_seconds).await;
     emit_process(
         &state.events,
         instance_id,
@@ -1111,7 +1118,7 @@ impl Process {
             // Auto-update playtime every minute
             let elapsed = last_updated_playtime.elapsed().as_secs();
             if elapsed >= 60 {
-                save_playtime(&instance_id, elapsed, &state.pool).await;
+                save_playtime(&state, &instance_id, elapsed).await;
                 last_updated_playtime = Instant::now();
             }
         }
