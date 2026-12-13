@@ -1,0 +1,115 @@
+/**
+ * Installs as Effect workflows, which the engine runs and stores: a run the App's closing stops
+ * continues when it opens again. A failed run waits, so the caller resumes it or cancels it.
+ * `WorkflowProxy` makes each workflow's calls, and `WorkflowRpcs` adds watching and cancelling,
+ * which Effect leaves to the app.
+ */
+import { LiveMap, WorkflowAnnotations } from '@rsfx/effect'
+import * as Schema from 'effect/Schema'
+import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
+import { Workflow, WorkflowProxy } from 'effect/workflow'
+
+import { IconConfig } from '@modrinth/content-management'
+import { InstallPhaseDetails, InstallPhaseId, InstallProgress } from './installs'
+import { EngineFailureKind, Forbidden, hostPath, ModLoader, SessionEnded } from './shared'
+
+/** A step of an install failed. The run waits until it is resumed or cancelled. */
+export class InstallFailed extends Schema.TaggedError<InstallFailed>()('InstallFailed', {
+	phase: InstallPhaseId,
+	kind: EngineFailureKind,
+	cause: Schema.Defect(),
+}) {
+	override get message(): string {
+		return `The install stopped at its ${this.phase.replaceAll('_', ' ')} step.`
+	}
+}
+
+/** The caller may use the whole engine, as its owner does. */
+export class HostAccess extends RpcMiddleware.Service<HostAccess>()('amberite/engine/HostAccess', {
+	error: Schema.Union([SessionEnded, Forbidden]),
+}) {}
+
+/**
+ * How every install runs: a failure waits for a resume or a cancel, and so does a defect or a
+ * cleanup that failed, instead of ending the install with what it made left behind.
+ */
+const install = <
+	Tag extends string,
+	Payload extends Workflow.AnyStructSchema,
+	Success extends Schema.Top,
+	Error extends Schema.Top,
+>(
+	workflow: Workflow.Workflow<Tag, Payload, Success, Error>,
+) =>
+	workflow
+		.annotate(Workflow.SuspendOnFailure, true)
+		.annotate(Workflow.CaptureDefects, false)
+		.annotate(WorkflowAnnotations.SuspendOnCompensationFailure, true)
+
+/** A new instance with Minecraft and its loader installed. Cancelling it deletes the instance. */
+export const CreateInstance = install(
+	Workflow.make('CreateInstance', {
+		payload: {
+			/** The caller picks it, as `local:` and a UUID, so a repeated call joins the same run. */
+			instanceId: Schema.String,
+			name: Schema.String,
+			gameVersion: Schema.String,
+			loader: ModLoader,
+			loaderVersion: Schema.NullOr(Schema.String),
+			iconPath: Schema.NullOr(hostPath()),
+			iconConfig: Schema.NullOr(IconConfig),
+		},
+		error: InstallFailed,
+		idempotencyKey: ({ instanceId }) => instanceId,
+	}),
+)
+
+/** `CreateInstance`, `CreateInstanceDiscard` and `CreateInstanceResume`. */
+export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([CreateInstance]).middleware(HostAccess)
+
+export const WorkflowName = Schema.Literals([CreateInstance._tag])
+export type WorkflowName = typeof WorkflowName.Type
+
+export const WorkflowStatus = Schema.TaggedUnion({
+	Running: {},
+	/** Waiting for a resume, which runs the failed step again, or a cancel. */
+	Failed: { error: InstallFailed },
+})
+export type WorkflowStatus = typeof WorkflowStatus.Type
+
+/** A run that has not finished, as the download manager shows it. */
+export const WorkflowRun = Schema.Struct({
+	executionId: Schema.String,
+	workflow: WorkflowName,
+	/** Null until the run knows its instance. */
+	instanceId: Schema.NullOr(Schema.String),
+	title: Schema.String,
+	icon: Schema.NullOr(hostPath('omittedRemotely')),
+	status: WorkflowStatus,
+	phase: InstallPhaseId,
+	details: InstallPhaseDetails,
+	progress: Schema.NullOr(InstallProgress),
+})
+export type WorkflowRun = typeof WorkflowRun.Type
+
+export class WorkflowRunNotFound extends Schema.TaggedError<WorkflowRunNotFound>()(
+	'WorkflowRunNotFound',
+	{ executionId: Schema.String },
+) {
+	override get message(): string {
+		return 'That install has already finished.'
+	}
+}
+
+export const WorkflowRpcs = RpcGroup.make(
+	/** Every run that has not finished, then each change. A finished run is removed. */
+	Rpc.make('WatchWorkflows', {
+		success: LiveMap.Change(WorkflowRun, Schema.String),
+		stream: true,
+	}),
+	/** Stops the run, even mid-download, and undoes what it did. */
+	Rpc.make('CancelWorkflow', {
+		payload: { executionId: Schema.String },
+		error: WorkflowRunNotFound,
+	}),
+).middleware(HostAccess)

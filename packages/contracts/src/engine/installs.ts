@@ -64,10 +64,12 @@ export const InstallPhaseId = Schema.Literals([
 ])
 export type InstallPhaseId = typeof InstallPhaseId.Type
 
+export const InstallProgressSecondary = Schema.Struct({ current: Num.u64, total: Num.u64 })
+
 export const InstallProgress = Schema.Struct({
 	current: Num.u64,
 	total: Num.u64,
-	secondary: Schema.optionalKey(Schema.Struct({ current: Num.u64, total: Num.u64 })),
+	secondary: Schema.optionalKey(InstallProgressSecondary),
 })
 export type InstallProgress = typeof InstallProgress.Type
 

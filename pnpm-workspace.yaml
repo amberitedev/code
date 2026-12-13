@@ -4,6 +4,7 @@ packages:
   # rsfx, a git submodule: its own repo root is not ours, only the packages we use.
   - '!packages/effect-rs'
   - 'packages/effect-rs/packages/codegen'
+  - 'packages/effect-rs/packages/effect'
   - 'packages/effect-rs/packages/vitest'
   - 'packages/effect-rs/packages/platform/tauri'
 overrides:

@@ -50,7 +50,10 @@ const SYNCED_OPTION_FILES: [&str; 4] = [
     "command_history.txt",
 ];
 
-fn target_lock(instance_id: &str, installs: &Installs) -> Arc<AsyncMutex<()>> {
+pub(crate) fn target_lock(
+    instance_id: &str,
+    installs: &Installs,
+) -> Arc<AsyncMutex<()>> {
     let mut targets = installs
         .targets
         .lock()

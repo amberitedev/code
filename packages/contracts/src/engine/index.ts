@@ -13,6 +13,7 @@ import { ModrinthRpcs } from './modrinth'
 import { ProcessRpcs } from './processes'
 import { SharingRpcs } from './sharing'
 import { StoreRpcs } from './store'
+import { InstallWorkflowRpcs, WorkflowRpcs } from './workflows'
 import { WorldRpcs } from './worlds'
 
 export { GameVersion, LoaderVersion, Manifest, VersionGroup } from '@minecraft/meta-manifest'
@@ -38,6 +39,7 @@ export * from './processes'
 export * from './shared'
 export * from './sharing'
 export * from './store'
+export * from './workflows'
 export * from './worlds'
 
 export const EngineRpcs = InstanceRpcs.merge(
@@ -50,4 +52,6 @@ export const EngineRpcs = InstanceRpcs.merge(
 	JavaRpcs,
 	StoreRpcs,
 	ModrinthRpcs,
+	InstallWorkflowRpcs,
+	WorkflowRpcs,
 )

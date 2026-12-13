@@ -29,6 +29,7 @@ pub mod rpc;
 
 pub mod self_hosted;
 pub mod state;
+mod workflows;
 
 pub use api::*;
 pub use error::*;

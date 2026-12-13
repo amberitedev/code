@@ -1,0 +1,162 @@
+use futures::{Stream, StreamExt};
+use rsfx::MapChange;
+use rsfx::rpc::{
+    Failure, MiddlewareKey, RpcContext, RpcMiddleware, RpcServerBuilder,
+};
+use rsfx::workflow::Workflow;
+
+use super::engine_rpcs::{
+    CancelWorkflow, CreateInstanceDiscard, CreateInstanceResume, WatchWorkflows,
+};
+use super::shared::{die, fail};
+use super::{EngineError, EngineRpcs, Forbidden, Handlers, streams, unary};
+use crate::state::instances::adapters::sqlite::instance_rows;
+use crate::workflows::Kind;
+
+rsfx::import!({
+    CreateInstance, HostAccess, InstallFailed, WorkflowRun,
+    WorkflowRunNotFound
+} from "@amberite/contracts/engine");
+
+pub(super) fn register(
+    builder: RpcServerBuilder<EngineRpcs>,
+    rpc: &Handlers,
+) -> RpcServerBuilder<EngineRpcs> {
+    let builder = builder.provide::<HostAccess>(RequireHost(rpc.clone()));
+    let builder = unary!(
+        builder,
+        rpc,
+        [
+            create_instance,
+            create_instance_discard,
+            create_instance_resume,
+            cancel_workflow
+        ]
+    );
+    streams!(builder, rpc, [watch_workflows])
+}
+
+/// The contract's `HostAccess`, for the workflows' calls.
+struct RequireHost(Handlers);
+
+impl RpcMiddleware for RequireHost {
+    type Error = <HostAccess as MiddlewareKey>::Error;
+
+    async fn call(&self, call: &mut RpcContext) -> Result<(), Self::Error> {
+        match self.0.host(call).await {
+            Ok(_) => Ok(()),
+            Err(EngineError::SessionEnded(error)) => Err(error.into()),
+            Err(EngineError::Forbidden(error)) => Err(error.into()),
+            Err(error) => {
+                tracing::warn!("Could not check a workflow caller: {error:?}");
+                Err(Forbidden {
+                    message: "Amberite could not check who is calling."
+                        .to_owned(),
+                }
+                .into())
+            }
+        }
+    }
+}
+
+impl Handlers {
+    async fn create_instance(
+        &self,
+        super::engine_rpcs::CreateInstance(payload): super::engine_rpcs::CreateInstance,
+        _: RpcContext,
+    ) -> Result<(), Failure<InstallFailed>> {
+        self.start(&payload).await?;
+        Ok(self.engine.workflows.engine.execute(payload).await?)
+    }
+
+    async fn create_instance_discard(
+        &self,
+        CreateInstanceDiscard(payload): CreateInstanceDiscard,
+        _: RpcContext,
+    ) -> Result<String, Failure<rsfx::Never>> {
+        self.start(&payload).await?;
+        Ok(self.engine.workflows.engine.execute_discard(payload).await)
+    }
+
+    async fn create_instance_resume(
+        &self,
+        CreateInstanceResume { execution_id }: CreateInstanceResume,
+        _: RpcContext,
+    ) -> Result<(), Failure<rsfx::Never>> {
+        self.owned::<CreateInstance, _>(&execution_id).await?;
+        self.engine.workflows.engine.resume(&execution_id).await;
+        Ok(())
+    }
+
+    /// Lists a new run before it is called, so a cancel right after finds it. Its instance id
+    /// must be free: cancelling the run deletes the instance.
+    async fn start<E>(
+        &self,
+        payload: &CreateInstance,
+    ) -> Result<(), Failure<E>> {
+        let workflows = &self.engine.workflows;
+        let execution_id = workflows.engine.execution_id(payload);
+        let started = workflows
+            .engine
+            .payload::<CreateInstance>(&execution_id)
+            .await
+            .map_err(die)?
+            .is_some();
+        if !started {
+            let id = &payload.instance_id;
+            let taken =
+                instance_rows::get_instance_by_id(id, &self.engine.pool)
+                    .await
+                    .map_err(|error| die(format!("{error:#}")))?;
+            if taken.is_some() {
+                return Err(die(format!("instance id {id} is already in use")));
+            }
+        }
+        workflows.runs.begin(payload.row(&execution_id));
+        Ok(())
+    }
+
+    /// Resume has no error of its own in Effect's proxy, so a run of another workflow is a defect.
+    async fn owned<W: Workflow, E>(
+        &self,
+        execution_id: &str,
+    ) -> Result<(), Failure<E>> {
+        match self
+            .engine
+            .workflows
+            .engine
+            .payload::<W>(execution_id)
+            .await
+        {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => {
+                Err(die(format!("no {} run is {execution_id}", W::TAG)))
+            }
+            Err(error) => Err(die(error)),
+        }
+    }
+
+    async fn cancel_workflow(
+        &self,
+        CancelWorkflow { execution_id }: CancelWorkflow,
+        _: RpcContext,
+    ) -> Result<(), Failure<WorkflowRunNotFound>> {
+        let workflows = &self.engine.workflows.engine;
+        if !workflows.runs().get().contains_key(&execution_id) {
+            return Err(fail(WorkflowRunNotFound { execution_id }));
+        }
+        workflows.interrupt_unsafe(&execution_id).await;
+        Ok(())
+    }
+
+    fn watch_workflows(
+        &self,
+        _: WatchWorkflows,
+        _: RpcContext,
+    ) -> impl Stream<
+        Item = Result<MapChange<WorkflowRun, String>, Failure<rsfx::Never>>,
+    > + Send
+    + use<> {
+        self.engine.workflows.runs.changes().map(Ok)
+    }
+}

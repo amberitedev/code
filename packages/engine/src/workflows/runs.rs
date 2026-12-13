@@ -1,0 +1,346 @@
+//! `WatchWorkflows`' list: rsfx's live runs, with what the download manager shows of each.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use futures::future::BoxFuture;
+use rsfx::schema::{Json, JsonCodec};
+use rsfx::workflow::{RunStatus, WorkflowEngine, WorkflowRun as LiveRun};
+use rsfx::{Cause, LiveMap, MapChanges, Never, Reason};
+
+use super::Kind;
+use crate::install::{
+    InstallJavaStep as JavaStep, InstallPhaseDetails as Details,
+    InstallPhaseId as Phase, InstallProgress as Progress,
+};
+
+rsfx::import!({
+    EngineFailureKind, ImportLauncherType, InstallFailed, InstallJavaStep,
+    InstallPhaseDetails, InstallPhaseId, InstallProgress,
+    InstallProgressSecondary, WorkflowName, WorkflowRun, WorkflowStatus
+} from "@amberite/contracts/engine");
+
+/// How often a run's progress may publish within one phase.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Reads a run's payload back into its row, after a restart: none once it has finished.
+type Describe = Arc<
+    dyn Fn(WorkflowEngine, String) -> BoxFuture<'static, Option<WorkflowRun>>
+        + Send
+        + Sync,
+>;
+
+#[derive(Clone)]
+pub(crate) struct Runs {
+    rows: LiveMap<String, WorkflowRun>,
+    describers: Arc<Mutex<BTreeMap<&'static str, Describe>>>,
+}
+
+impl Default for Runs {
+    fn default() -> Self {
+        Self {
+            rows: LiveMap::new(|run: &WorkflowRun| run.execution_id.clone()),
+            describers: Arc::default(),
+        }
+    }
+}
+
+impl Runs {
+    pub(crate) fn changes(&self) -> MapChanges<String, WorkflowRun> {
+        self.rows.changes()
+    }
+
+    /// Lists a run, unless it is listed.
+    pub(crate) fn begin(&self, row: WorkflowRun) {
+        if self.rows.get(&row.execution_id).is_none() {
+            self.rows.upsert(row);
+        }
+    }
+
+    pub(super) fn for_instance(&self, instance_id: &str) -> Vec<String> {
+        self.rows
+            .rows()
+            .into_iter()
+            .filter(|row| row.instance_id.as_deref() == Some(instance_id))
+            .map(|row| row.execution_id)
+            .collect()
+    }
+
+    pub(super) fn describe<K: Kind>(&self) {
+        let describe: Describe = Arc::new(|engine, execution_id| {
+            Box::pin(async move {
+                match engine.payload::<K>(&execution_id).await {
+                    Ok(payload) => {
+                        payload.map(|payload| payload.row(&execution_id))
+                    }
+                    Err(error) => {
+                        tracing::error!(
+                            execution_id,
+                            "Could not read an install's payload: {error}"
+                        );
+                        Some(unreadable(K::NAME, execution_id, error))
+                    }
+                }
+            })
+        });
+        self.describers
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(K::TAG, describe);
+    }
+
+    pub(super) fn progress(&self, execution_id: &str) -> RunProgress {
+        RunProgress {
+            execution_id: execution_id.to_owned(),
+            runs: self.clone(),
+            published: Arc::default(),
+        }
+    }
+
+    /// The step a run is at, for the error of a step that failed.
+    pub(super) fn phase(&self, execution_id: &str) -> InstallPhaseId {
+        self.rows
+            .get(&execution_id.to_owned())
+            .map_or(InstallPhaseId::PreparingInstance, |row| row.phase)
+    }
+
+    /// Matches the list to rsfx's runs: a finished run leaves, one a restart found joins from its
+    /// payload, and a row changes only when its status does.
+    pub(super) async fn follow(
+        &self,
+        engine: &WorkflowEngine,
+        live: &BTreeMap<String, LiveRun>,
+    ) {
+        for row in self.rows.rows() {
+            if !live.contains_key(&row.execution_id) {
+                self.rows.remove(&row.execution_id);
+            }
+        }
+        for (id, run) in live {
+            let (row, listed) = match self.rows.get(id) {
+                Some(row) => (row, true),
+                None => match self.read(engine, run).await {
+                    Some(row) => (row, false),
+                    None => continue,
+                },
+            };
+            let status = status(&run.status, row.phase.clone());
+            if !listed || row.status != status {
+                self.rows.upsert(WorkflowRun { status, ..row });
+            }
+        }
+    }
+
+    /// The row of a run this list has not seen. rsfx lists registered workflows only.
+    async fn read(
+        &self,
+        engine: &WorkflowEngine,
+        run: &LiveRun,
+    ) -> Option<WorkflowRun> {
+        let describe = self
+            .describers
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(run.workflow)
+            .cloned()?;
+        describe(engine.clone(), run.execution_id.clone()).await
+    }
+}
+
+/// A run whose payload cannot be read stays listed, so it can still be cancelled.
+fn unreadable(
+    workflow: WorkflowName,
+    execution_id: String,
+    error: impl fmt::Display,
+) -> WorkflowRun {
+    WorkflowRun {
+        execution_id,
+        workflow,
+        instance_id: None,
+        title: "Install".to_owned(),
+        icon: None,
+        status: WorkflowStatus::Failed {
+            error: InstallFailed {
+                phase: InstallPhaseId::PreparingInstance,
+                kind: EngineFailureKind::Internal,
+                cause: Json(serde_json::Value::String(error.to_string())),
+            },
+        },
+        phase: InstallPhaseId::PreparingInstance,
+        details: InstallPhaseDetails::Empty {},
+        progress: None,
+    }
+}
+
+fn status(status: &RunStatus, phase: InstallPhaseId) -> WorkflowStatus {
+    match status {
+        RunStatus::Suspended {
+            failed: true,
+            cause,
+        } => WorkflowStatus::Failed {
+            error: failure(cause.as_ref(), phase),
+        },
+        RunStatus::Running | RunStatus::Suspended { .. } => {
+            WorkflowStatus::Running {}
+        }
+    }
+}
+
+/// The error a failed run suspended with. rsfx keeps a failure as a defect of the error's JSON;
+/// a panic keeps its own.
+fn failure(
+    cause: Option<&Cause<Never>>,
+    phase: InstallPhaseId,
+) -> InstallFailed {
+    let defect = match cause.cloned().map(Cause::squash) {
+        Some(Reason::Die { defect }) => defect.0,
+        _ => serde_json::Value::Null,
+    };
+    InstallFailed::from_json(defect.clone()).unwrap_or_else(|_| InstallFailed {
+        phase,
+        kind: EngineFailureKind::Internal,
+        cause: Json(defect),
+    })
+}
+
+/// A run's phase and progress, as an install reports them. Progress within a phase publishes at
+/// most every [`PROGRESS_INTERVAL`].
+#[derive(Clone)]
+pub(crate) struct RunProgress {
+    execution_id: String,
+    runs: Runs,
+    published: Arc<Mutex<Option<(Phase, Instant)>>>,
+}
+
+impl fmt::Debug for RunProgress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RunProgress")
+            .field("execution_id", &self.execution_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RunProgress {
+    pub(crate) fn update(
+        &self,
+        phase: Phase,
+        progress: Option<Progress>,
+        details: Details,
+    ) {
+        let done = progress.as_ref().is_none_or(|p| p.current >= p.total);
+        {
+            let mut published = self
+                .published
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let due = published.is_none_or(|(last, at)| {
+                last != phase || at.elapsed() >= PROGRESS_INTERVAL
+            });
+            if !due && !done {
+                return;
+            }
+            *published = Some((phase, Instant::now()));
+        }
+        self.runs.rows.update(&self.execution_id, |row| {
+            row.phase = phase_id(phase);
+            row.details = phase_details(details);
+            row.progress = progress.map(install_progress);
+        });
+    }
+}
+
+pub(super) fn phase_id(phase: Phase) -> InstallPhaseId {
+    match phase {
+        Phase::PreparingInstance => InstallPhaseId::PreparingInstance,
+        Phase::ResolvingPack => InstallPhaseId::ResolvingPack,
+        Phase::DownloadingPackFile => InstallPhaseId::DownloadingPackFile,
+        Phase::ReadingPackManifest => InstallPhaseId::ReadingPackManifest,
+        Phase::DownloadingContent => InstallPhaseId::DownloadingContent,
+        Phase::ExtractingOverrides => InstallPhaseId::ExtractingOverrides,
+        Phase::ResolvingMinecraft => InstallPhaseId::ResolvingMinecraft,
+        Phase::ResolvingLoader => InstallPhaseId::ResolvingLoader,
+        Phase::PreparingJava => InstallPhaseId::PreparingJava,
+        Phase::DownloadingMinecraft => InstallPhaseId::DownloadingMinecraft,
+        Phase::RunningLoaderProcessors => {
+            InstallPhaseId::RunningLoaderProcessors
+        }
+        Phase::Finalizing => InstallPhaseId::Finalizing,
+        Phase::RollingBack => InstallPhaseId::RollingBack,
+    }
+}
+
+pub(super) fn phase_details(details: Details) -> InstallPhaseDetails {
+    match details {
+        Details::Empty => InstallPhaseDetails::Empty {},
+        Details::Instance { name } => InstallPhaseDetails::Instance { name },
+        Details::Minecraft {
+            game_version,
+            loader,
+        } => InstallPhaseDetails::Minecraft {
+            game_version,
+            loader: crate::rpc::shared::loader(loader),
+        },
+        Details::Java {
+            major_version,
+            step,
+        } => InstallPhaseDetails::Java {
+            major_version,
+            step: java_step(step),
+        },
+        Details::Modpack {
+            project_id,
+            version_id,
+            title,
+        } => InstallPhaseDetails::Modpack {
+            project_id,
+            version_id,
+            title,
+        },
+        Details::Import {
+            launcher_type,
+            instance_folder,
+        } => InstallPhaseDetails::Import {
+            launcher_type: launcher(launcher_type),
+            instance_folder,
+        },
+    }
+}
+
+fn java_step(step: JavaStep) -> InstallJavaStep {
+    match step {
+        JavaStep::Resolving => InstallJavaStep::Resolving,
+        JavaStep::FetchingMetadata => InstallJavaStep::FetchingMetadata,
+        JavaStep::Downloading => InstallJavaStep::Downloading,
+        JavaStep::Extracting => InstallJavaStep::Extracting,
+        JavaStep::Validating => InstallJavaStep::Validating,
+    }
+}
+
+fn launcher(
+    launcher: crate::api::pack::import::ImportLauncherType,
+) -> ImportLauncherType {
+    use crate::api::pack::import::ImportLauncherType as Launcher;
+    match launcher {
+        Launcher::MultiMC => ImportLauncherType::MultiMC,
+        Launcher::PrismLauncher => ImportLauncherType::PrismLauncher,
+        Launcher::ATLauncher => ImportLauncherType::ATLauncher,
+        Launcher::GDLauncher => ImportLauncherType::GDLauncher,
+        Launcher::Curseforge => ImportLauncherType::Curseforge,
+        Launcher::Unknown => ImportLauncherType::Unknown,
+    }
+}
+
+fn install_progress(progress: Progress) -> InstallProgress {
+    InstallProgress {
+        current: progress.current,
+        total: progress.total,
+        secondary: progress.secondary.map(|secondary| {
+            InstallProgressSecondary {
+                current: secondary.current,
+                total: secondary.total,
+            }
+        }),
+    }
+}
