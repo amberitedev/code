@@ -10,21 +10,21 @@ use rsfx::rpc::RpcClient;
 use rsfx::workflow::WorkflowRun as LiveRun;
 
 use super::super::engine_rpcs::{
-    CancelWorkflow, CreateInstanceDiscard, CreateInstanceResume,
-    CreateModpackInstanceDiscard, CreateSharedInstanceDiscard,
-    ImportInstanceDiscard, WatchWorkflows,
+    CancelWorkflow, CopyInstanceDiscard, CreateInstanceDiscard,
+    CreateInstanceResume, CreateModpackInstanceDiscard,
+    CreateSharedInstanceDiscard, ImportInstanceDiscard, WatchWorkflows,
 };
 use super::{Ended, Host, config, failed, serve};
 use crate::Engine;
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::tests::engine;
+use crate::state::tests::{add_instance, engine};
 use crate::state::{BackendSession, BackendSessionKind};
 use crate::workflows::stub::{self, Install};
 use sharing_client::backend::fake::FakeBackend;
 
 rsfx::import!({
-    CreateInstance, CreateModpackInstance, CreateSharedInstance,
+    CopyInstance, CreateInstance, CreateModpackInstance, CreateSharedInstance,
     EngineFailureKind, ImportInstance, ImportLauncherType, InstallFailed,
     InstallPhaseId, ModLoader, PackLocation,
     WorkflowRun, WorkflowStatus
@@ -666,4 +666,34 @@ async fn an_import_is_named_after_its_folder_and_a_cancel_deletes_it() {
     watch_until(&client, gone(&execution_id)).await;
     assert!(!exists(&engine, "local:imported").await);
     assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_copy_takes_its_own_folder_and_a_cancel_leaves_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    add_instance(&engine, "local:source", "source").await;
+    stub::installs("local:copy", [Install::Fail]);
+    let copy = CopyInstance {
+        instance_id: "local:copy".into(),
+        source_instance_id: "local:source".into(),
+        name: "Survival".into(),
+    };
+    let execution_id = client.call(CopyInstanceDiscard(copy)).await.unwrap();
+
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    assert!(exists(&engine, "local:copy").await);
+    assert_eq!(folders(&engine), ["Survival"]);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:copy").await);
+    assert!(exists(&engine, "local:source").await);
 }
