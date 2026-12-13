@@ -19,7 +19,7 @@ export class InvalidInput extends Schema.TaggedError<InvalidInput>()('InvalidInp
 	message: Schema.String,
 }) {}
 
-const NotFoundResource = Schema.Literals([
+export const NotFoundResource = Schema.Literals([
 	'user',
 	'userLock',
 	'twoFactor',
@@ -62,7 +62,7 @@ export class NotFound extends Schema.TaggedError<NotFound>()('NotFound', {
 }
 
 /** The caller may not do this, such as a member editing a share only its owner may. */
-const ForbiddenReason = Schema.Literals([
+export const ForbiddenReason = Schema.Literals([
 	'notAdmin',
 	'staffAccount',
 	'notModerator',
@@ -119,7 +119,7 @@ export class Forbidden extends Schema.TaggedError<Forbidden>()('Forbidden', {
 }
 
 /** The request clashes with what is there, such as a friend request to a friend. */
-const ConflictReason = Schema.Literals([
+export const ConflictReason = Schema.Literals([
 	'twoFactorOn',
 	'emailTaken',
 	'emailTakenSignIn',
