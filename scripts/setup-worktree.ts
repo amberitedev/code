@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-// Prepares a checkout for work: the rsfx submodule, dependencies and the engine's environment
-// file. T3 Code runs this when it creates a worktree (see t3.json); it is safe to run again.
+// Prepares a checkout (rsfx submodule, dependencies, engine env file); safe to run again. Plain
+// Node, not Effect: t3.json runs it before the install, when no package can be imported.
 // Progress goes to .data/setup.json, naming this process's pid while it runs: a pid that no longer
 // exists means setup was killed, so run it again.
 
