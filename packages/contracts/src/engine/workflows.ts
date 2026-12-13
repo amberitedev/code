@@ -64,10 +64,65 @@ export const CreateInstance = install(
 	}),
 )
 
-/** `CreateInstance`, `CreateInstanceDiscard` and `CreateInstanceResume`. */
-export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([CreateInstance]).middleware(HostAccess)
+/** Where a modpack comes from: a Modrinth version, or an `.mrpack` file on the host. */
+export const PackLocation = Schema.TaggedUnion({
+	FromVersionId: {
+		projectId: Schema.String,
+		versionId: Schema.String,
+		title: Schema.String,
+		iconUrl: Schema.NullOr(Schema.String),
+	},
+	FromFile: { path: hostPath() },
+})
+export type PackLocation = typeof PackLocation.Type
 
-export const WorkflowName = Schema.Literals([CreateInstance._tag])
+/** A new instance with a modpack, its loader and Minecraft installed. Cancelling it deletes the instance. */
+export const CreateModpackInstance = install(
+	Workflow.make('CreateModpackInstance', {
+		payload: {
+			/** As `CreateInstance`'s. */
+			instanceId: Schema.String,
+			location: PackLocation,
+		},
+		error: InstallFailed,
+		idempotencyKey: ({ instanceId }) => instanceId,
+	}),
+)
+
+/**
+ * A new instance with the latest version of a share the caller can see, as a member or as its
+ * owner on a new device. Cancelling it deletes the instance.
+ */
+export const CreateSharedInstance = install(
+	Workflow.make('CreateSharedInstance', {
+		payload: {
+			/** As `CreateInstance`'s. */
+			instanceId: Schema.String,
+			sharedInstanceId: Schema.String,
+			name: Schema.String,
+			managerId: Schema.NullOr(Schema.String),
+			serverManagerName: Schema.NullOr(Schema.String),
+			serverManagerIconUrl: Schema.NullOr(Schema.String),
+			instanceIconUrl: Schema.NullOr(Schema.String),
+			instanceIconConfig: Schema.NullOr(IconConfig),
+		},
+		error: InstallFailed,
+		idempotencyKey: ({ instanceId }) => instanceId,
+	}),
+)
+
+/** Each install's call, its `Discard` and its `Resume`. */
+export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
+	CreateInstance,
+	CreateModpackInstance,
+	CreateSharedInstance,
+]).middleware(HostAccess)
+
+export const WorkflowName = Schema.Literals([
+	CreateInstance._tag,
+	CreateModpackInstance._tag,
+	CreateSharedInstance._tag,
+])
 export type WorkflowName = typeof WorkflowName.Type
 
 export const WorkflowStatus = Schema.TaggedUnion({

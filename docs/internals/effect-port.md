@@ -98,7 +98,7 @@ normal browser tab.
   list of runs, so `WatchWorkflows` adds one. Each step must be safe to run twice. Cancel drops
   the step in progress with nothing stored, and only stored steps compensate, so a workflow
   registers the compensation that undoes a step before that step runs, and the compensation must
-  clean up a half-done step too (`workflows/create_instance.rs`). A compensation retries its
+  clean up a half-done step too (`workflows/new_instance.rs`). A compensation retries its
   cleanup a few times, then dies. Install workflows set rsfx's `SuspendOnCompensationFailure`,
   so the run waits as failed for another cancel instead of finishing with its cleanup undone.
 - **`effect` stays on 4.2.0**, the version rsfx supports. Upgrades are deliberate.

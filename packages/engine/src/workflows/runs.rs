@@ -223,6 +223,10 @@ impl fmt::Debug for RunProgress {
 }
 
 impl RunProgress {
+    pub(crate) fn execution_id(&self) -> &str {
+        &self.execution_id
+    }
+
     pub(crate) fn update(
         &self,
         phase: Phase,

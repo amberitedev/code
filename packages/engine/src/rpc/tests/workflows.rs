@@ -10,18 +10,28 @@ use rsfx::rpc::RpcClient;
 use rsfx::workflow::WorkflowRun as LiveRun;
 
 use super::super::engine_rpcs::{
-    CancelWorkflow, CreateInstanceDiscard, CreateInstanceResume, WatchWorkflows,
+    CancelWorkflow, CreateInstanceDiscard, CreateInstanceResume,
+    CreateModpackInstanceDiscard, CreateSharedInstanceDiscard, WatchWorkflows,
 };
-use super::{Ended, Host, failed, serve};
+use super::{Ended, Host, config, failed, serve};
 use crate::Engine;
+use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::tests::engine;
+use crate::state::{BackendSession, BackendSessionKind};
 use crate::workflows::stub::{self, Install};
+use sharing_client::backend::fake::FakeBackend;
 
 rsfx::import!({
-    CreateInstance, EngineFailureKind, InstallFailed, InstallPhaseId, ModLoader,
+    CreateInstance, CreateModpackInstance, CreateSharedInstance,
+    EngineFailureKind, InstallFailed, InstallPhaseId, ModLoader, PackLocation,
     WorkflowRun, WorkflowStatus
 } from "@amberite/contracts/engine");
+rsfx::import!({
+    BackendError, BackendRpcs, NotFound as BackendNotFound, NotFoundResource
+} from "@amberite/contracts/backend");
+use backend_rpcs::{GetLatestVersion, GetSharedInstance, ListInstanceUsers};
+rsfx::rpc::rpc_group!(struct Join { GetLatestVersion, GetSharedInstance, ListInstanceUsers });
 
 fn create(instance_id: &str, icon_path: Option<&str>) -> CreateInstance {
     CreateInstance {
@@ -449,4 +459,175 @@ async fn the_workflow_calls_fail_with_their_own_errors() {
         execution_id: "nope".into(),
     };
     assert_eq!(failed(ended.call(cancel).await), "SessionEnded");
+}
+
+fn pack(instance_id: &str, path: &std::path::Path) -> CreateModpackInstance {
+    CreateModpackInstance {
+        instance_id: instance_id.into(),
+        location: PackLocation::FromFile {
+            path: path.to_string_lossy().into_owned(),
+        },
+    }
+}
+
+#[tokio::test]
+async fn a_modpack_from_a_file_is_named_after_it_and_a_cancel_deletes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:pack", [Install::Fail]);
+    let file = dir.path().join("Cool Pack.mrpack");
+    let execution_id = client
+        .call(CreateModpackInstanceDiscard(pack("local:pack", &file)))
+        .await
+        .unwrap();
+
+    let rows =
+        watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+            .await;
+    let error = failed_with(&rows, &execution_id).unwrap();
+    assert_eq!(error.phase, InstallPhaseId::ResolvingPack);
+    assert_eq!(rows[&execution_id].title, "Cool Pack");
+    assert_eq!(folders(&engine), ["Cool Pack"]);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:pack").await);
+    assert!(folders(&engine).is_empty());
+}
+
+/// A backend with the share `share`, whose latest version is vanilla 1.20.1 with no content.
+async fn share_backend() -> String {
+    let fake = FakeBackend::default();
+    fake.succeed::<GetLatestVersion>(serde_json::json!({
+        "manifest": {
+            "content": {
+                "modrinthIds": [],
+                "modpackId": null,
+                "removedFiles": [],
+                "gameVersion": "1.20.1",
+                "loader": "vanilla",
+                "loaderVersion": "",
+            },
+            "versionHash": "0".repeat(64),
+            "externalFiles": [],
+        },
+        "version": 3,
+        "ready": true,
+    }))
+    .succeed::<GetSharedInstance>(serde_json::json!({
+        "name": "Friends",
+        "icon": null,
+        "iconConfig": null,
+        "quarantine": false,
+        "installedOnce": true,
+        "linkedServer": null,
+    }))
+    .succeed::<ListInstanceUsers>(
+        serde_json::json!({ "users": [], "tokens": 0 }),
+    );
+    let server = fake
+        .server::<Join>()
+        .handle(fake.handler::<GetLatestVersion>())
+        .handle(fake.handler::<GetSharedInstance>())
+        .handle(fake.handler::<ListInstanceUsers>())
+        .build()
+        .unwrap();
+    FakeBackend::serve(server).await
+}
+
+/// An App engine signed in to the backend at `url`.
+async fn signed_in(dir: &std::path::Path, url: &str) -> Arc<Engine> {
+    let mut config = config(dir.to_path_buf()).await;
+    config.side = contracts::Side::Client;
+    config.accounts = Some(AccountEndpoints::new(url, None).unwrap());
+    let engine = Engine::new(config).await.unwrap();
+    engine.sessions.set_backend_session(Some(BackendSession {
+        base_url: url.parse().unwrap(),
+        bearer: "token".into(),
+        kind: BackendSessionKind::User {
+            user_id: "me".into(),
+        },
+    }));
+    engine
+}
+
+fn join(instance_id: &str) -> CreateSharedInstance {
+    CreateSharedInstance {
+        instance_id: instance_id.into(),
+        shared_instance_id: "share".into(),
+        name: "Friends".into(),
+        manager_id: None,
+        server_manager_name: None,
+        server_manager_icon_url: None,
+        instance_icon_url: None,
+        instance_icon_config: None,
+    }
+}
+
+#[tokio::test]
+async fn a_shared_instance_is_attached_to_its_share_and_a_cancel_deletes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = signed_in(dir.path(), &share_backend().await).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:joined", [Install::Fail]);
+    let execution_id = client
+        .call(CreateSharedInstanceDiscard(join("local:joined")))
+        .await
+        .unwrap();
+
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    let metadata = crate::state::get_instance("local:joined", &engine.pool)
+        .await
+        .unwrap()
+        .expect("a failed install keeps the instance");
+    assert_eq!(metadata.shared_instance.unwrap().id, "share");
+    assert_eq!(folders(&engine), ["Friends"]);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:joined").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_share_the_backend_does_not_know_makes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeBackend::default();
+    fake.fail::<GetLatestVersion>(BackendError::NotFound(BackendNotFound {
+        resource: NotFoundResource::Share,
+        message: "gone".into(),
+    }));
+    let server = fake
+        .server::<Join>()
+        .handle(fake.handler::<GetLatestVersion>())
+        .handle(fake.handler::<GetSharedInstance>())
+        .handle(fake.handler::<ListInstanceUsers>())
+        .build()
+        .unwrap();
+    let engine = signed_in(dir.path(), &FakeBackend::serve(server).await).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let execution_id = client
+        .call(CreateSharedInstanceDiscard(join("local:unknown")))
+        .await
+        .unwrap();
+
+    let rows =
+        watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+            .await;
+    let error = failed_with(&rows, &execution_id).unwrap();
+    assert_eq!(error.phase, InstallPhaseId::PreparingInstance);
+    assert!(!exists(&engine, "local:unknown").await);
+    assert!(folders(&engine).is_empty());
 }

@@ -261,6 +261,12 @@ describe('the workflow calls', () => {
 		['CreateInstance', ['InstallFailed']],
 		['CreateInstanceDiscard', []],
 		['CreateInstanceResume', []],
+		['CreateModpackInstance', ['InstallFailed']],
+		['CreateModpackInstanceDiscard', []],
+		['CreateModpackInstanceResume', []],
+		['CreateSharedInstance', ['InstallFailed']],
+		['CreateSharedInstanceDiscard', []],
+		['CreateSharedInstanceResume', []],
 		['WatchWorkflows', []],
 		['CancelWorkflow', ['WorkflowRunNotFound']],
 	])('%s fails with its own errors and the owner check', (tag, own) => {

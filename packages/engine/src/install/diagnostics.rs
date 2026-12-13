@@ -20,7 +20,7 @@ pub(super) fn install_step<
     T,
     F: std::future::Future<Output = crate::Result<T>>,
 >(
-    job_id: uuid::Uuid,
+    job_id: impl std::fmt::Display,
     step: &'static str,
     create: impl FnOnce() -> F,
 ) -> impl std::future::Future<Output = crate::Result<T>> {

@@ -45,6 +45,31 @@ async fn install_shared_instance_inner(
     instance_icon_url: Option<String>,
     instance_icon_config: Option<IconConfig>,
 ) -> crate::Result<InstallJobSnapshot> {
+    let data = shared_install_data(
+        state,
+        shared_instance_id,
+        name,
+        manager_id,
+        server_manager_name,
+        server_manager_icon_url,
+        instance_icon_url,
+        instance_icon_config,
+    )
+    .await?;
+    crate::install::create_shared_instance(data, state).await
+}
+
+/// What installing the share's latest version needs, as the caller who installs it.
+pub(crate) async fn shared_install_data(
+    state: &Engine,
+    shared_instance_id: &str,
+    name: String,
+    manager_id: Option<String>,
+    server_manager_name: Option<String>,
+    server_manager_icon_url: Option<String>,
+    instance_icon_url: Option<String>,
+    instance_icon_config: Option<IconConfig>,
+) -> crate::Result<SharedInstanceInstallData> {
     let version = get_latest_remote_version(shared_instance_id, state).await?;
     let configs = remote_config_update(None, None, &version, state).await?;
     let mut data = shared_instance_install_data(
@@ -75,8 +100,7 @@ async fn install_shared_instance_inner(
         data.restored_from_remote = true;
         data.server_manager_icon_url = None;
     }
-
-    crate::install::create_shared_instance(data, state).await
+    Ok(data)
 }
 
 async fn is_remote_shared_instance_owner(
