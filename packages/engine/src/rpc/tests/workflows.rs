@@ -339,7 +339,7 @@ async fn a_cancel_at_start_and_again_leaves_nothing() {
 }
 
 #[tokio::test]
-async fn a_finished_run_leaves_the_list() {
+async fn a_finished_run_leaves_the_list_and_the_instance_installed() {
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
@@ -349,7 +349,14 @@ async fn a_finished_run_leaves_the_list() {
         .await
         .unwrap();
     watch_until(&client, gone(&execution_id)).await;
-    assert!(exists(&engine, "local:done").await);
+    let done = crate::state::get_instance("local:done", &engine.pool)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        done.instance.install_stage,
+        crate::state::InstanceInstallStage::Installed
+    );
 }
 
 #[tokio::test]

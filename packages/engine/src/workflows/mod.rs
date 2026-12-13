@@ -120,11 +120,36 @@ async fn register<K: Kind>(engine: &Arc<Engine>) {
                 let runs = engine.workflows.runs.clone();
                 runs.begin(payload.row(&execution_id));
                 let steps = Steps { runs, execution_id };
+                let instance_id = payload.instance_id().to_owned();
                 // Boxed, as install stages are: their futures outgrow a test thread's stack.
-                Box::pin(payload.run(engine, workflow, steps)).await
+                Box::pin(payload.run(
+                    Arc::clone(&engine),
+                    workflow.clone(),
+                    steps.clone(),
+                ))
+                .await?;
+                let installed = installed(&engine, &instance_id);
+                workflow.activity("installed", steps.step(installed)).await
             }
         })
         .await;
+}
+
+/// Every install ends here, as an install job's success did: Minecraft's install leaves the
+/// instance at `minecraft_installing` when it reports to a run.
+async fn installed(engine: &Engine, instance_id: &str) -> crate::Result<()> {
+    crate::state::instances::commands::set_instance_install_stage(
+        instance_id,
+        crate::state::InstanceInstallStage::Installed,
+        &engine.pool,
+    )
+    .await?;
+    crate::event::emit::emit_instance(
+        &engine.events,
+        instance_id,
+        crate::event::InstancePayloadType::Edited,
+    )
+    .await
 }
 
 /// Waits between tries of a cleanup, to ride out a file another program holds for a moment.
