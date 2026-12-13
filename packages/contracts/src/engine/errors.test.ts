@@ -89,6 +89,7 @@ describe('the world and server list calls', () => {
 	const serverList = ['InvalidServerList', 'ServerNotFound']
 	// Every per-instance call here answers a server with NotForThisKind.
 	it.each([
+		['WatchInstanceWorlds', []],
 		['SetWorldDisplayStatus', []],
 		['GetInstanceProtocolVersion', ['VersionDataUnavailable']],
 		['GetSingleplayerWorld', [...worldIsKnown, 'InvalidWorld']],

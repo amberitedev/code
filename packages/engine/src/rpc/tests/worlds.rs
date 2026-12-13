@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use contracts::Side;
 use fs4::tokio::AsyncFileExt;
+use futures::StreamExt;
 use quartz_nbt::NbtCompound;
 use quartz_nbt::io::{Flavor, write_nbt};
+use rsfx::MapChange;
 use rsfx::rpc::RpcClient;
 
 use super::super::EngineRpcs;
@@ -16,6 +18,7 @@ use super::super::engine_rpcs::{
     EditInstanceServer, EnsureManagedInstanceServer,
     GetInstanceProtocolVersion, GetServerStatus, GetSingleplayerWorld,
     RemoveInstanceServer, RenameWorld, ResetWorldIcon, SetWorldDisplayStatus,
+    WatchInstanceWorlds,
 };
 use super::{Ended, Host, client, failed, failure, host, mine, serve};
 use crate::Engine;
@@ -161,6 +164,10 @@ async fn a_server_does_not_have_worlds_or_a_server_list() {
         assert_eq!(error["operation"], operation);
         assert_eq!(error["kind"]["_tag"], "Server");
     };
+    let mut worlds = server.stream(WatchInstanceWorlds {
+        instance_id: "mine".into(),
+    });
+    refused(failure(worlds.next().await.unwrap()), "WatchInstanceWorlds");
     refused(failure(server.call(get("W")).await), "GetSingleplayerWorld");
     refused(failure(server.call(delete("W")).await), "DeleteWorld");
     refused(failure(server.call(rename("W")).await), "RenameWorld");
@@ -400,4 +407,70 @@ async fn an_address_is_parsed_and_pinged() {
         failed(client.call(ping(&format!("127.0.0.1:{port}"))).await),
         "ServerUnreachable"
     );
+}
+
+/// Join times kept in memory, as the App keeps them in its own database.
+#[derive(Default)]
+struct Joins(std::sync::Mutex<crate::worlds::ServerJoins>);
+
+impl InstanceHooks for Joins {
+    fn server_joins<'a>(
+        &'a self,
+        _: &'a Engine,
+        _: &'a str,
+    ) -> BoxFuture<'a, crate::Result<crate::worlds::ServerJoins>> {
+        Box::pin(async { Ok(self.0.lock().unwrap().clone()) })
+    }
+
+    fn record_join<'a>(
+        &'a self,
+        _: &'a Engine,
+        _: &'a str,
+        host: &'a str,
+        port: u16,
+        time: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, ()> {
+        self.0.lock().unwrap().insert((host.to_owned(), port), time);
+        Box::pin(async {})
+    }
+}
+
+#[tokio::test]
+async fn the_worlds_list_shows_a_join_and_ends_with_its_instance() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.hooks = Some(Arc::new(Joins::default()));
+    let engine = Engine::new(config).await.unwrap();
+    add_instance(&engine, "mine", "mine").await;
+    let client: RpcClient<EngineRpcs> =
+        serve(Arc::clone(&engine), Arc::new(Host));
+    client.call(add_server()).await.unwrap();
+
+    let mut worlds = client.stream(WatchInstanceWorlds {
+        instance_id: "mine".into(),
+    });
+    let Some(Ok(MapChange::Snapshot { rows })) = worlds.next().await else {
+        panic!("the list opens with every row");
+    };
+    let keys: Vec<_> = rows.iter().map(|row| row.key.as_str()).collect();
+    assert_eq!(keys, ["server:0"]);
+    assert_eq!(rows[0].last_played, None);
+
+    let time = chrono::DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z")
+        .unwrap()
+        .to_utc();
+    let join = crate::state::ServerJoin {
+        host: "play.example.com".into(),
+        port: 25565,
+        time,
+    };
+    crate::state::record_join(&engine, "mine", join).await;
+    let Some(Ok(MapChange::Upsert { row })) = worlds.next().await else {
+        panic!("the join changes the server's row");
+    };
+    assert_eq!(row.last_played, Some(time.into()));
+
+    crate::api::instance::remove(&engine, "mine").await.unwrap();
+    let ended = worlds.next().await.unwrap();
+    assert_eq!(failed(ended), "InstanceNotFound");
 }

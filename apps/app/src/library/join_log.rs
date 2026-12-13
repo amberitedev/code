@@ -1,5 +1,5 @@
-//! When each instance last joined each server, from the engine's `ServerJoined` events, for the
-//! worlds lists.
+//! When each instance last joined each server, recorded through the engine's `record_join` hook,
+//! for the worlds lists.
 
 use std::collections::HashMap;
 

@@ -112,6 +112,76 @@ pub(crate) async fn record_exit(
     .await
 }
 
+/// A game joining a server, as its log reports it.
+#[derive(Debug, PartialEq)]
+pub(crate) struct ServerJoin {
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) time: DateTime<Utc>,
+}
+
+/// The join a log4j event reports, if it reports one.
+fn server_join(
+    timestamp: &str,
+    message: &str,
+) -> crate::Result<Option<ServerJoin>> {
+    let timestamp = timestamp
+        .parse::<i64>()
+        .map(|x| x / 1000)
+        .context("failed to parse timestamp")
+        .and_then(|x| {
+            Utc.timestamp_opt(x, 0)
+                .single()
+                .context("failed to convert timestamp to DateTime")
+        })?;
+    Ok(join_in(message, timestamp))
+}
+
+/// The join a plain log line reports, if it reports one.
+fn old_server_join(line: &str) -> crate::Result<Option<ServerJoin>> {
+    let Some((timestamp, message)) = line.split_once(" [CLIENT] [INFO] ")
+    else {
+        return Ok(join_in(line, Utc::now()));
+    };
+    let timestamp =
+        NaiveDateTime::parse_from_str(timestamp, "%Y-%m-%d %H:%M:%S")?
+            .and_local_timezone(chrono::Local)
+            .map(|x| x.to_utc())
+            .single()
+            .unwrap_or_else(Utc::now);
+    Ok(join_in(message, timestamp))
+}
+
+/// A "Connecting to host, port" message as a join.
+fn join_in(message: &str, time: DateTime<Utc>) -> Option<ServerJoin> {
+    let (host, port) =
+        message.strip_prefix("Connecting to ")?.rsplit_once(", ")?;
+    Some(ServerJoin {
+        host: host.to_owned(),
+        port: port.parse().ok()?,
+        time,
+    })
+}
+
+/// Has the host record `join`, then reports it.
+pub(crate) async fn record_join(
+    state: &Engine,
+    instance_id: &str,
+    join: ServerJoin,
+) {
+    state
+        .hooks()
+        .record_join(state, instance_id, &join.host, join.port, join.time)
+        .await;
+    emit_server_joined(
+        &state.events,
+        instance_id,
+        &join.host,
+        join.port,
+        join.time,
+    );
+}
+
 async fn clear_persisted_process(
     pool: &SqliteClient,
     process: Option<(i64, i64)>,
@@ -378,7 +448,7 @@ impl ProcessManager {
             let instance_id = metadata.instance_id.clone();
             let instance_path = metadata.instance_path.clone();
             let log_buffers = Arc::clone(&self.log_buffers);
-            let events = state.events.clone();
+            let state = Arc::clone(state);
             tokio::spawn(async move {
                 Process::process_output(
                     &instance_id,
@@ -387,7 +457,7 @@ impl ProcessManager {
                     log_file,
                     xml_logging,
                     &log_buffers,
-                    &events,
+                    &state,
                 )
                 .await;
             })
@@ -398,7 +468,7 @@ impl ProcessManager {
             let instance_id = metadata.instance_id.clone();
             let instance_path = metadata.instance_path.clone();
             let log_buffers = Arc::clone(&self.log_buffers);
-            let events = state.events.clone();
+            let state = Arc::clone(state);
             tokio::spawn(async move {
                 Process::process_output(
                     &instance_id,
@@ -407,7 +477,7 @@ impl ProcessManager {
                     log_file,
                     xml_logging,
                     &log_buffers,
-                    &events,
+                    &state,
                 )
                 .await;
             })
@@ -661,10 +731,11 @@ impl Process {
         log_file: Option<Arc<File>>,
         xml_logging: bool,
         log_buffers: &LogBuffers,
-        events: &EventSink,
+        state: &Engine,
     ) where
         R: tokio::io::AsyncRead + Unpin,
     {
+        let events = &state.events;
         let mut buf_reader = BufReader::new(reader);
 
         if xml_logging {
@@ -816,13 +887,19 @@ impl Process {
                                             .as_deref()
                                             .unwrap_or("")
                                             .trim();
-                                        if let Err(e) = Self::maybe_handle_server_join_logging(
-											instance_id,
-											&timestamp,
-											message,
-											events,
-                                        ) {
-                                            tracing::error!("Failed to handle server join logging: {e}");
+                                        match server_join(&timestamp, message) {
+                                            Ok(Some(join)) => {
+                                                record_join(
+                                                    state,
+                                                    instance_id,
+                                                    join,
+                                                )
+                                                .await
+                                            }
+                                            Ok(None) => {}
+                                            Err(e) => tracing::error!(
+                                                "Failed to handle server join logging: {e}"
+                                            ),
                                         }
                                     }
 
@@ -892,14 +969,14 @@ impl Process {
                         instance_id,
                         line.trim_ascii_end(),
                     );
-                    if let Err(e) = Self::maybe_handle_old_server_join_logging(
-                        instance_id,
-                        line.trim_ascii_end(),
-                        events,
-                    ) {
-                        tracing::error!(
+                    match old_server_join(line.trim_ascii_end()) {
+                        Ok(Some(join)) => {
+                            record_join(state, instance_id, join).await;
+                        }
+                        Ok(None) => {}
+                        Err(e) => tracing::error!(
                             "Failed to handle old server join logging: {e}"
-                        );
+                        ),
                     }
                 }
 
@@ -998,81 +1075,6 @@ impl Process {
             return Ok(());
         };
         log_file.write_all(line.as_bytes())
-    }
-
-    fn maybe_handle_server_join_logging(
-        instance_id: &str,
-        timestamp: &str,
-        message: &str,
-        events: &EventSink,
-    ) -> crate::Result<()> {
-        let timestamp = timestamp
-            .parse::<i64>()
-            .map(|x| x / 1000)
-            .context("failed to parse timestamp")
-            .and_then(|x| {
-                Utc.timestamp_opt(x, 0)
-                    .single()
-                    .context("failed to convert timestamp to DateTime")
-            })?;
-        Self::parse_and_emit_server_join(
-            instance_id,
-            message,
-            timestamp,
-            events,
-        );
-        Ok(())
-    }
-
-    fn maybe_handle_old_server_join_logging(
-        instance_id: &str,
-        line: &str,
-        events: &EventSink,
-    ) -> crate::Result<()> {
-        if let Some((timestamp, message)) = line.split_once(" [CLIENT] [INFO] ")
-        {
-            let timestamp =
-                NaiveDateTime::parse_from_str(timestamp, "%Y-%m-%d %H:%M:%S")?
-                    .and_local_timezone(chrono::Local)
-                    .map(|x| x.to_utc())
-                    .single()
-                    .unwrap_or_else(Utc::now);
-            Self::parse_and_emit_server_join(
-                instance_id,
-                message,
-                timestamp,
-                events,
-            );
-        } else {
-            Self::parse_and_emit_server_join(
-                instance_id,
-                line,
-                Utc::now(),
-                events,
-            );
-        }
-        Ok(())
-    }
-
-    /// Reports a "Connecting to host, port" line as a join, which the host records.
-    fn parse_and_emit_server_join(
-        instance_id: &str,
-        message: &str,
-        timestamp: DateTime<Utc>,
-        events: &EventSink,
-    ) {
-        let Some(host_port_string) = message.strip_prefix("Connecting to ")
-        else {
-            return;
-        };
-        let Some((host, port_string)) = host_port_string.rsplit_once(", ")
-        else {
-            return;
-        };
-        let Some(port) = port_string.parse::<u16>().ok() else {
-            return;
-        };
-        emit_server_joined(events, instance_id, host, port, timestamp);
     }
 
     // Spawns a new child process and inserts it into the hashmap
@@ -1180,29 +1182,18 @@ impl Process {
 #[cfg(test)]
 mod tests {
     use super::running_process_start_times;
-    use crate::event::{
-        Event, EventSink, InstancePayload, InstancePayloadType,
-    };
     use modrinth_sandbox::{SandboxCommand, SandboxEnv, SandboxStdio};
 
-    /// The engine reports a join for the host to record, and records none itself.
     #[test]
-    fn a_connecting_line_reports_the_join() {
-        let events = EventSink::new();
-        let mut received = events.subscribe();
-        super::Process::maybe_handle_old_server_join_logging(
-            "local:a",
+    fn a_connecting_line_is_a_join() {
+        let join = super::old_server_join(
             "2026-01-02 03:04:05 [CLIENT] [INFO] Connecting to play.example, 25566",
-            &events,
         )
+        .unwrap()
         .unwrap();
-        assert!(matches!(
-            received.try_recv(),
-            Ok(Event::Instance(InstancePayload {
-                instance_id,
-                event: InstancePayloadType::ServerJoined { host, port: 25566, .. },
-            })) if instance_id == "local:a" && host == "play.example"
-        ));
+        assert_eq!((join.host.as_str(), join.port), ("play.example", 25566));
+        let other = "2026-01-02 03:04:05 [CLIENT] [INFO] Loaded 7 recipes";
+        assert_eq!(super::old_server_join(other).unwrap(), None);
     }
 
     #[tokio::test]

@@ -13,7 +13,7 @@ use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::watcher::FileWatcher;
 use rsfx::sql_sqlite::SqliteClient;
 
-rsfx::import!({ ContentRow, Instance as InstanceRow, Process as ProcessRow } from "@amberite/contracts/engine");
+rsfx::import!({ ContentRow, Instance as InstanceRow, InstanceWorld, Process as ProcessRow } from "@amberite/contracts/engine");
 
 // Submodules
 mod dirs;
@@ -147,6 +147,28 @@ pub trait InstanceHooks: Send + Sync {
         _engine: &'a Engine,
         _instance_id: &'a str,
         _paths: &'a [&'a str],
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
+    /// When this machine last joined each server of the instance. The host keeps them.
+    fn server_joins<'a>(
+        &'a self,
+        _engine: &'a Engine,
+        _instance_id: &'a str,
+    ) -> BoxFuture<'a, crate::Result<crate::worlds::ServerJoins>> {
+        Box::pin(async { Ok(crate::worlds::ServerJoins::new()) })
+    }
+
+    /// A game in the instance joined a server. The engine reports the join once this returns, so
+    /// a list read on the report sees it.
+    fn record_join<'a>(
+        &'a self,
+        _engine: &'a Engine,
+        _instance_id: &'a str,
+        _host: &'a str,
+        _port: u16,
+        _time: chrono::DateTime<chrono::Utc>,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
@@ -372,6 +394,8 @@ pub struct Engine {
     pub(crate) live_instances: crate::live::Watched<String, InstanceRow>,
     /// The running games, while anyone watches them.
     pub(crate) live_processes: crate::live::Watched<String, ProcessRow>,
+    /// Each instance's worlds list, while anyone watches it.
+    pub(crate) live_worlds: crate::live::Watched<String, InstanceWorld>,
 
     pub sessions: Sessions,
 
@@ -521,6 +545,7 @@ impl Engine {
                 live_content: crate::live::Watched::default(),
                 live_instances: crate::live::Watched::default(),
                 live_processes: crate::live::Watched::default(),
+                live_worlds: crate::live::Watched::default(),
                 sessions,
                 modrinth,
                 pack_client,

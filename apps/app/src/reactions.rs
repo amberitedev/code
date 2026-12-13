@@ -189,15 +189,6 @@ async fn follow(engine: Desktop, event: Event) {
                     )
                     .await
                 }
-                InstancePayloadType::ServerJoined {
-                    host,
-                    port,
-                    timestamp,
-                } => {
-                    record_join(&engine, &instance_id, &host, port, &timestamp)
-                        .await;
-                    return;
-                }
                 InstancePayloadType::Edited => {
                     crate::synced_options::reconcile_instance_synced_options(
                         &engine,
@@ -263,31 +254,6 @@ async fn follow(engine: Desktop, event: Event) {
         tracing::warn!(
             "Synced options could not catch up with {instance_id}: {error}"
         );
-    }
-}
-
-async fn record_join(
-    engine: &Desktop,
-    instance_id: &str,
-    host: &str,
-    port: u16,
-    timestamp: &str,
-) {
-    let recorded = match chrono::DateTime::parse_from_rfc3339(timestamp) {
-        Ok(time) => {
-            crate::library::join_log::record(
-                engine.db(),
-                instance_id,
-                host,
-                port,
-                time.to_utc(),
-            )
-            .await
-        }
-        Err(error) => Err(anyhow::Error::new(error)),
-    };
-    if let Err(error) = recorded {
-        tracing::warn!("Failed to record joining {host}:{port}: {error}");
     }
 }
 
@@ -495,24 +461,17 @@ mod tests {
         assert!(synced().await);
         let recents = crate::library::recent_icons::list(engine.db());
         assert_eq!(recents.await.unwrap(), [icon]);
-        let joined = Event::Instance(InstancePayload {
-            instance_id: id.clone(),
-            event: InstancePayloadType::ServerJoined {
-                host: "play.example".to_string(),
-                port: 25565,
-                timestamp: "2026-01-02T03:04:05+00:00".to_string(),
-            },
-        });
-        follow(engine.clone(), joined).await;
+        let joined = chrono::Utc::now();
+        engine
+            .hooks()
+            .record_join(&engine, &id, "play.example", 25565, joined)
+            .await;
         let joins = async || {
             crate::library::join_log::joins(engine.db(), &id)
                 .await
                 .unwrap()
         };
-        assert_eq!(
-            joins().await[&("play.example".to_string(), 25565)].to_rfc3339(),
-            "2026-01-02T03:04:05+00:00"
-        );
+        assert!(!joins().await.is_empty());
         let favorites = crate::library::groups::FAVORITES_GROUP_ID.to_string();
         crate::library::groups::set_group_memberships(
             &engine,

@@ -8,6 +8,7 @@ use engine::{
     access::BoxFuture,
     data::InstanceMetadata,
     server_list::{DesyncServerMode, ServerRecord},
+    worlds::ServerJoins,
 };
 use quartz_nbt::NbtCompound;
 
@@ -148,6 +149,38 @@ impl InstanceHooks for DesktopHooks {
                     instance_id,
                 )
                 .await;
+            }
+        })
+    }
+
+    fn server_joins<'a>(
+        &'a self,
+        _: &'a Engine,
+        instance_id: &'a str,
+    ) -> BoxFuture<'a, engine::Result<ServerJoins>> {
+        Box::pin(crate::library::join_log::joins(&self.state.db, instance_id))
+    }
+
+    fn record_join<'a>(
+        &'a self,
+        _: &'a Engine,
+        instance_id: &'a str,
+        host: &'a str,
+        port: u16,
+        time: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let recorded = crate::library::join_log::record(
+                &self.state.db,
+                instance_id,
+                host,
+                port,
+                time,
+            );
+            if let Err(error) = recorded.await {
+                tracing::warn!(
+                    "Failed to record joining {host}:{port}: {error}"
+                );
             }
         })
     }
@@ -305,6 +338,22 @@ pub(crate) mod tests {
         )
         .await
         .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_recorded_join_is_one_the_engine_reads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = offline_engine(dir.path()).await;
+        let id = create(&engine).await.instance.id;
+        let time = chrono::DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z")
+            .unwrap()
+            .to_utc();
+        let hooks = engine.hooks();
+        hooks
+            .record_join(&engine, &id, "play.example", 25565, time)
+            .await;
+        let joins = hooks.server_joins(&engine, &id).await.unwrap();
+        assert_eq!(joins[&("play.example".to_owned(), 25565)], time);
     }
 
     #[tokio::test(flavor = "multi_thread")]
