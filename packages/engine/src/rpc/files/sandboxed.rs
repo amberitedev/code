@@ -10,8 +10,10 @@
 
 use std::path::{Path, PathBuf};
 
+use std::sync::Arc;
+
 use rsfx::rpc::Failure;
-use tokio::sync::{MutexGuard, OwnedMutexGuard};
+use rsfx::{Fiber, Reason};
 
 use super::super::shared::{cause, die, fail};
 use super::{
@@ -141,13 +143,6 @@ impl Files {
     }
 }
 
-/// The locks a change holds: the instance's, which installs hold, so an edit never lands between
-/// an install's plan and its writes, and what its kind adds ([`Kind::file_lock`]).
-pub(super) struct Held<'a> {
-    instance: OwnedMutexGuard<()>,
-    kind: Option<MutexGuard<'a, ()>>,
-}
-
 /// The instance's kind, which answers what the kinds do differently.
 pub(super) fn kind<'a>(engine: &'a Engine, id: &str) -> &'a dyn Kind {
     engine.kinds.of(&engine.kind_of(id))
@@ -192,21 +187,39 @@ async fn open_at<E>(
     Ok(Files { folder, guard })
 }
 
-/// The folder, taken for a change, and made if the instance has none yet. Do the change through
-/// [`locked`].
-pub(super) async fn changing<'a, E: From<InstanceNotFound>>(
-    engine: &'a Engine,
+/// Runs `work` on the folder, made if the instance has none yet, holding the instance's lock,
+/// which installs hold so an edit never lands between an install's plan and its writes, and
+/// what its kind adds ([`Kind::file_lock`]). A request dropped while it waits stops waiting;
+/// once `work` starts it runs to its end, and holds the locks until then.
+pub(super) async fn change<T, E>(
+    engine: &Arc<Engine>,
     id: &str,
-) -> Result<(Files, Held<'a>), Failure<E>> {
-    let instance = engine.instance_locks.lock_content(id).await;
-    let held_by_kind = kind(engine, id).file_lock(engine).await;
-    let root = root(engine, id).await?;
-    tokio::fs::create_dir_all(&root).await.map_err(die)?;
-    let held = Held {
-        instance,
-        kind: held_by_kind,
-    };
-    Ok((open_at(engine, id, &root).await?, held))
+    work: impl FnOnce(Files) -> Result<T, Failure<E>> + Send + 'static,
+) -> Result<T, Failure<E>>
+where
+    T: Send + 'static,
+    E: From<InstanceNotFound> + Send + 'static,
+{
+    let engine = Arc::clone(engine);
+    let id = id.to_owned();
+    let fiber = Fiber::spawn(async move {
+        let change = async {
+            let _kind = kind(&engine, &id).file_lock(&engine).await;
+            let root = root(&engine, &id).await?;
+            tokio::fs::create_dir_all(&root).await.map_err(die)?;
+            let files = open_at(&engine, &id, &root).await?;
+            rsfx::uninterruptible(blocking(move || work(files))).await
+        };
+        engine.instance_locks.content(&id, change).await
+    });
+    let waiting = fiber.handle();
+    let exit =
+        rsfx::ensuring(fiber.join(), async move { waiting.interrupt() }).await;
+    exit.into_result().map_err(|cause| match cause.squash() {
+        Reason::Fail { error } => error,
+        Reason::Die { defect } => Failure::Die(defect),
+        Reason::Interrupt { .. } => die("the change was interrupted"),
+    })
 }
 
 pub(super) async fn blocking<T, E>(
@@ -217,26 +230,6 @@ where
     E: Send + 'static,
 {
     tokio::task::spawn_blocking(work).await.map_err(die)?
-}
-
-/// As [`blocking`], keeping the instance's lock until `work` itself ends: a request that is
-/// dropped stops waiting, but the work it started holds the lock to the end.
-pub(super) async fn locked<T, E>(
-    held: Held<'_>,
-    work: impl FnOnce() -> Result<T, Failure<E>> + Send + 'static,
-) -> Result<T, Failure<E>>
-where
-    T: Send + 'static,
-    E: Send + 'static,
-{
-    let Held { instance, kind } = held;
-    let result = blocking(move || {
-        let _instance = instance;
-        work()
-    })
-    .await;
-    drop(kind);
-    result
 }
 
 fn since_epoch(time: std::io::Result<cap_std::time::SystemTime>) -> u64 {
@@ -328,15 +321,14 @@ pub(super) async fn open_file(
 }
 
 pub(super) async fn write(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     id: &str,
     path: &str,
     bytes: Vec<u8>,
     create_only: bool,
 ) -> Result<(), Failure<WriteInstanceFileError>> {
     let path = inner_path(kind(engine, id), path)?;
-    let (files, held) = changing(engine, id).await?;
-    locked(held, move || {
+    change(engine, id, move |files| {
         files.edit(&path)?;
         if create_only && files.folder.exists(&path) {
             return Err(fail(FileExists { path }));
@@ -351,13 +343,12 @@ pub(super) async fn write(
 }
 
 pub(super) async fn create_directory(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     id: &str,
     path: &str,
 ) -> Result<(), Failure<CreateInstanceDirectoryError>> {
     let path = inner_path(kind(engine, id), path)?;
-    let (files, held) = changing(engine, id).await?;
-    locked(held, move || {
+    change(engine, id, move |files| {
         files.edit(&path)?;
         files
             .folder
@@ -370,15 +361,14 @@ pub(super) async fn create_directory(
 
 /// Never onto something that exists.
 pub(super) async fn rename(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     id: &str,
     from: &str,
     to: &str,
 ) -> Result<(), Failure<MoveInstanceFileError>> {
     let from = inner_path(kind(engine, id), from)?;
     let to = inner_path(kind(engine, id), to)?;
-    let (files, held) = changing(engine, id).await?;
-    locked(held, move || {
+    change(engine, id, move |files| {
         files.edit(&from)?;
         files.edit(&to)?;
         if !files.folder.exists(&from) {
@@ -397,14 +387,13 @@ pub(super) async fn rename(
 
 /// A folder with something in it needs `recursive`.
 pub(super) async fn delete(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     id: &str,
     path: &str,
     recursive: bool,
 ) -> Result<(), Failure<DeleteInstanceFileError>> {
     let path = inner_path(kind(engine, id), path)?;
-    let (files, held) = changing(engine, id).await?;
-    locked(held, move || {
+    change(engine, id, move |files| {
         files.edit(&path)?;
         let meta =
             files.folder.metadata(&path).map_err(|_| not_found(&path))?;
@@ -429,7 +418,7 @@ pub(super) async fn delete(
 /// except what the kind keeps ([`FileGuard::keeps`]). A pack's name is reported so the caller can
 /// offer to install it as one.
 pub(super) async fn extract(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     id: &str,
     source: &str,
     target: Option<&str>,
@@ -443,8 +432,7 @@ pub(super) async fn extract(
         None => source.rsplit_once('/').map(|(parent, _)| parent.to_owned()),
     };
     let room = archive::room(&root(engine, id).await?).map_err(die)?;
-    let (files, held) = changing(engine, id).await?;
-    locked(held, move || {
+    change(engine, id, move |files| {
         let folder = &files.folder;
         let file = folder
             .open_file(&source)
@@ -592,7 +580,7 @@ fn zip_tree(
 
 /// Zip a folder into `<folder>.zip`, or paths inside `parent` into `target`.
 pub(super) async fn zip(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     id: &str,
     request: InstanceZipRequest,
 ) -> Result<(), Failure<ZipInstanceFilesError>> {
@@ -627,10 +615,9 @@ pub(super) async fn zip(
     tokio::fs::create_dir_all(staging(engine))
         .await
         .map_err(die)?;
-    let (files, held) = changing(engine, id).await?;
-    let result = locked(held, {
+    let result = change(engine, id, {
         let staged = staged.clone();
-        move || {
+        move |files| {
             let folder = &files.folder;
             files.place(&target)?;
             let mut zip = zip::ZipWriter::new(
@@ -687,7 +674,7 @@ pub(super) async fn zip(
 /// Put staged files in place, all or none: each `(path, staged)` goes to `path` unless the
 /// instance's kind refuses one ([`FileGuard`]).
 pub(super) async fn place<E>(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     id: &str,
     placed: Vec<(String, PathBuf)>,
 ) -> Result<(), Failure<E>>
@@ -700,8 +687,7 @@ where
         + Send
         + 'static,
 {
-    let (files, held) = changing(engine, id).await?;
-    locked(held, move || {
+    change(engine, id, move |files| {
         for (path, _) in &placed {
             files.place(path)?;
         }
@@ -719,6 +705,76 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::tests::{add_instance, engine};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn a_dropped_change_stops_waiting_and_a_started_one_finishes_holding_the_lock()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(dir.path().into()).await;
+        add_instance(&engine, "a", "A").await;
+        let ran = Arc::new(AtomicBool::new(false));
+        let work = |ran: Arc<AtomicBool>| {
+            move |_: Files| {
+                ran.store(true, Ordering::SeqCst);
+                Ok::<_, Failure<InstanceNotFound>>(())
+            }
+        };
+
+        // Dropped while another change holds the lock: it never runs.
+        let (release, held) = tokio::sync::oneshot::channel::<()>();
+        let holder = tokio::spawn({
+            let engine = Arc::clone(&engine);
+            async move { engine.instance_locks.content("a", held).await }
+        });
+        tokio::task::yield_now().await;
+        let waiting = change(&engine, "a", work(Arc::clone(&ran)));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), waiting)
+                .await
+                .is_err()
+        );
+        tokio::task::yield_now().await;
+        release.send(()).unwrap();
+        holder.await.unwrap().unwrap();
+        engine.instance_locks.content("a", async {}).await;
+        assert!(!ran.load(Ordering::SeqCst), "a dropped change never runs");
+
+        // Dropped once its work started: the work ends, and holds the lock until then.
+        let (started, starting) = std::sync::mpsc::channel();
+        let (finish, finishing) = std::sync::mpsc::channel::<()>();
+        let running = tokio::spawn({
+            let engine = Arc::clone(&engine);
+            let ran = Arc::clone(&ran);
+            async move {
+                change(&engine, "a", move |_: Files| {
+                    started.send(()).unwrap();
+                    finishing.recv().unwrap();
+                    ran.store(true, Ordering::SeqCst);
+                    Ok::<_, Failure<InstanceNotFound>>(())
+                })
+                .await
+            }
+        });
+        tokio::task::spawn_blocking(move || starting.recv().unwrap())
+            .await
+            .unwrap();
+        running.abort();
+        let next = tokio::spawn(async move {
+            engine
+                .instance_locks
+                .content("a", async { ran.load(Ordering::SeqCst) })
+                .await
+        });
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!next.is_finished());
+        finish.send(()).unwrap();
+        assert!(next.await.unwrap(), "the lock waits for the started work");
+    }
 
     // Another program holding a file, and a full disk, are hard to make on demand: these check
     // what they become.

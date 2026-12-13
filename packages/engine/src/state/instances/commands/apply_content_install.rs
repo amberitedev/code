@@ -701,15 +701,20 @@ pub(crate) async fn set_project_locked(
     locked: bool,
     state: &Engine,
 ) -> crate::Result<()> {
-    let _content_lock = state.instance_locks.lock_content(instance_id).await;
-    let scope = resolve_content_scope(instance_id, None, &state.pool).await?;
-    content_rows::set_instance_file_locked(
-        &scope.instance.id,
-        project_path,
-        locked,
-        &state.pool,
-    )
-    .await
+    state
+        .instance_locks
+        .content(instance_id, async {
+            let scope =
+                resolve_content_scope(instance_id, None, &state.pool).await?;
+            content_rows::set_instance_file_locked(
+                &scope.instance.id,
+                project_path,
+                locked,
+                &state.pool,
+            )
+            .await
+        })
+        .await
 }
 
 pub(crate) async fn rename_project_companion_file(

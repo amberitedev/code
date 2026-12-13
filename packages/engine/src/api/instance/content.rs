@@ -357,49 +357,58 @@ pub async fn set_content_side(
     let path = addon_path(path)?;
     let metadata = instance_metadata(state, instance_id).await?;
     server_first(&metadata)?;
-    let _content = state.instance_locks.lock_content(instance_id).await;
-    let folder = open_folder(&instance_dir(state, &metadata)).await?;
-    if side == ContentSide::Server {
-        if enabled
-            && let Some(skipped) =
-                content_rows::skipped_files(&state.pool, instance_id)
+    state
+        .instance_locks
+        .content(instance_id, async {
+            let folder = open_folder(&instance_dir(state, &metadata)).await?;
+            if side == ContentSide::Server {
+                if enabled
+                    && let Some(skipped) =
+                        content_rows::skipped_files(&state.pool, instance_id)
+                            .await?
+                            .into_iter()
+                            .find(|file| file.relative_path == path)
+                {
+                    place_client_only_file(state, &metadata, &folder, skipped)
+                        .await?;
+                    changed(state, instance_id, &path);
+                    return Ok(());
+                }
+                if !enabled
+                    && let Some((row, sides)) = content_rows::tracked_file(
+                        &state.pool,
+                        instance_id,
+                        &path,
+                    )
                     .await?
-                    .into_iter()
-                    .find(|file| file.relative_path == path)
-        {
-            place_client_only_file(state, &metadata, &folder, skipped).await?;
+                    && sides.server_override
+                    && row.by_pack()
+                {
+                    return_client_only_file(state, &metadata, &folder, row)
+                        .await?;
+                    changed(state, instance_id, &path);
+                    return Ok(());
+                }
+            }
+            let (path, on_disk) = locate(&folder, &path)?;
+            let mut sides = sides(state, instance_id, &path).await?;
+            let requirement = if enabled {
+                ContentRequirement::Required
+            } else {
+                ContentRequirement::Unsupported
+            };
+            match side {
+                ContentSide::Server => {
+                    rename_enabled(&folder, &path, &on_disk, enabled)?;
+                    sides.server_requirement = requirement;
+                }
+                ContentSide::Player => sides.client_requirement = requirement,
+            }
+            save_sides(state, &metadata, &folder, &path, &sides).await?;
             changed(state, instance_id, &path);
-            return Ok(());
-        }
-        if !enabled
-            && let Some((row, sides)) =
-                content_rows::tracked_file(&state.pool, instance_id, &path)
-                    .await?
-            && sides.server_override
-            && row.by_pack()
-        {
-            return_client_only_file(state, &metadata, &folder, row).await?;
-            changed(state, instance_id, &path);
-            return Ok(());
-        }
-    }
-    let (path, on_disk) = locate(&folder, &path)?;
-    let mut sides = sides(state, instance_id, &path).await?;
-    let requirement = if enabled {
-        ContentRequirement::Required
-    } else {
-        ContentRequirement::Unsupported
-    };
-    match side {
-        ContentSide::Server => {
-            rename_enabled(&folder, &path, &on_disk, enabled)?;
-            sides.server_requirement = requirement;
-        }
-        ContentSide::Player => sides.client_requirement = requirement,
-    }
-    save_sides(state, &metadata, &folder, &path, &sides).await?;
-    changed(state, instance_id, &path);
-    Ok(())
+            Ok(())
+        })
+        .await
 }
 
 /// Mark an addon's sides as set by hand, or as following the file again.
@@ -413,12 +422,16 @@ pub async fn set_content_sides_unlocked(
     let path = addon_path(path)?;
     let metadata = instance_metadata(state, instance_id).await?;
     server_first(&metadata)?;
-    let _content = state.instance_locks.lock_content(instance_id).await;
-    let folder = open_folder(&instance_dir(state, &metadata)).await?;
-    let (path, _) = locate(&folder, &path)?;
-    let mut sides = sides(state, instance_id, &path).await?;
-    sides.unlocked = unlocked;
-    save_sides(state, &metadata, &folder, &path, &sides).await
+    state
+        .instance_locks
+        .content(instance_id, async {
+            let folder = open_folder(&instance_dir(state, &metadata)).await?;
+            let (path, _) = locate(&folder, &path)?;
+            let mut sides = sides(state, instance_id, &path).await?;
+            sides.unlocked = unlocked;
+            save_sides(state, &metadata, &folder, &path, &sides).await
+        })
+        .await
 }
 
 /// Install the pack the server follows again, placing every file of it that is missing or

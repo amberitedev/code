@@ -31,40 +31,43 @@ pub async fn relink_shared_instance(
     instance_id: &str,
     shared_instance_id: &str,
 ) -> crate::Result<()> {
-    let _shared_instance_lock =
-        state.instance_locks.lock_shared(instance_id).await;
-    let _relink_lock =
-        state.instance_locks.lock_relink(shared_instance_id).await;
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
-        .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
-    let target = relink_target(&metadata, shared_instance_id, state).await?;
-    if target.preview.blocker.is_some() {
-        bail!(crate::state::SharingProblem::Blocked);
-    }
+    let locks = &state.instance_locks;
+    let relink = locks.relink(shared_instance_id, async {
+        let metadata = crate::state::get_instance(instance_id, &state.pool)
+            .await?
+            .ok_or(crate::ErrorKind::InputError(
+                "unknown instance".to_string(),
+            ))?;
+        let target =
+            relink_target(&metadata, shared_instance_id, state).await?;
+        if target.preview.blocker.is_some() {
+            bail!(crate::state::SharingProblem::Blocked);
+        }
 
-    crate::state::attach_shared_instance(
-        instance_id,
-        crate::state::SharedInstanceAttachmentInput {
-            id: shared_instance_id.to_string(),
-            role: SharedInstanceRole::Owner,
-            restored_from_remote: false,
-            manager_id: None,
-            server_manager_name: None,
-            server_manager_icon_url: None,
-            linked_user_id: Some(target.user_id),
-            status: ContentSetSyncStatus::Unknown,
-            applied_version: Some(target.preview.version),
-            applied_backtrack_version: None,
-            latest_version: Some(target.preview.version),
-        },
-        &state.pool,
-    )
-    .await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
+        crate::state::attach_shared_instance(
+            instance_id,
+            crate::state::SharedInstanceAttachmentInput {
+                id: shared_instance_id.to_string(),
+                role: SharedInstanceRole::Owner,
+                restored_from_remote: false,
+                manager_id: None,
+                server_manager_name: None,
+                server_manager_icon_url: None,
+                linked_user_id: Some(target.user_id),
+                status: ContentSetSyncStatus::Unknown,
+                applied_version: Some(target.preview.version),
+                applied_backtrack_version: None,
+                latest_version: Some(target.preview.version),
+            },
+            &state.pool,
+        )
         .await?;
+        emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
+            .await?;
 
-    Ok(())
+        Ok(())
+    });
+    locks.shared(instance_id, relink).await
 }
 
 /// Where to find the shared instance pasted to relink an instance.
