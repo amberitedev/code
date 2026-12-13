@@ -694,10 +694,7 @@ async fn read_kept_pack(
 ) -> crate::Result<(PackFormat, Split)> {
     let path = kept_pack(state, &metadata.instance.id);
     if !path.exists() {
-        return Err(crate::ErrorKind::InputError(
-            "This server follows no pack.".to_string(),
-        )
-        .into());
+        return Err(crate::state::ContentProblem::NoPack.into());
     }
     let room = archive::room(&instance_dir(state, metadata))?;
     let loader = metadata.applied_content_set.loader;

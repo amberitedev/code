@@ -2,6 +2,7 @@ import * as RpcSchema from 'effect/rpc/RpcSchema'
 import * as SchemaAST from 'effect/SchemaAST'
 import { describe, expect, it } from 'vite-plus/test'
 
+import { HashNotFound, ProjectNotFound, VersionNotFound } from '../modrinth'
 import { EngineRpcs, NotForThisKind } from './index'
 
 /** The `_tag` of each error the call `tag` declares, sorted. */
@@ -134,6 +135,72 @@ describe('the logs, Java and process calls', () => {
 		['ListProcesses', []],
 	])('%s belongs to no instance', (tag, own) => {
 		expect(errors(tag)).toEqual([...owner, ...own].toSorted())
+	})
+})
+
+describe('the content calls', () => {
+	const owner = ['Forbidden', 'SessionEnded']
+	const change = [...access, 'ContentLocked']
+	const fetching = ['ModrinthUnavailable']
+	const ownPath = ['InvalidPath', 'ManagedBySharedInstance']
+	it.each([
+		['ListInstanceProjects', []],
+		['ListInstalledProjectIds', []],
+		['CheckProjectInstalled', []],
+		['ListContentItems', []],
+		['RefreshContentUpdates', ['ModrinthUnavailable']],
+		['SyncContentFiles', []],
+		['GetLinkedModpack', ['ModrinthUnavailable', 'ProjectNotFound']],
+		['ListLinkedModpackContent', []],
+		['CountLinkedModpackContent', []],
+		['UnlinkModpack', []],
+		['ListPackExportCandidates', ['InvalidPath']],
+		['RepairContent', ['FollowsNoPack', 'ModrinthUnavailable', 'NotForThisKind']],
+		[
+			'SetSide',
+			['ContentNotFound', 'FollowsSharedInstance', 'InvalidPath', 'NotAnAddon', 'NotForThisKind'],
+		],
+		[
+			'SetSidesUnlocked',
+			['ContentNotFound', 'FollowsSharedInstance', 'InvalidPath', 'NotAnAddon', 'NotForThisKind'],
+		],
+	])('%s fails with its own errors', (tag, own) => {
+		expect(errors(tag)).toEqual([...access, ...own].toSorted())
+	})
+
+	it.each([
+		['AddProjectFromVersion', [...fetching, 'VersionNotFound']],
+		[
+			'InstallProjectWithDependencies',
+			[...fetching, 'NoCompatibleVersion', 'ProjectNotFound', 'VersionNotFound'],
+		],
+		['UpdateProject', [...fetching, ...ownPath, 'NoUpdate', 'ProjectFrozen', 'VersionNotFound']],
+		['SwitchProjectVersion', [...fetching, ...ownPath, 'ProjectFrozen', 'VersionNotFound']],
+		['ToggleProject', [...ownPath, 'ContentDamaged', 'ContentNotFound']],
+		['SetProjectLocked', [...ownPath, 'ContentNotFound']],
+		['RemoveProject', [...ownPath, 'ContentDamaged', 'ContentNotFound']],
+		['InstallModpack', []],
+		['UpdateModpackVersion', ['FollowsNoPack']],
+		['RepairModpack', ['FollowsNoPack']],
+	])('%s refuses locked content, and fails with its own errors', (tag, own) => {
+		expect(errors(tag)).toEqual([...change, ...own].toSorted())
+	})
+
+	it.each([['ListInstallCandidates'], ['ListDependencyContentItems']])(
+		'%s belongs to no instance',
+		(tag) => {
+			expect(errors(tag)).toEqual(owner)
+		},
+	)
+})
+
+describe('the Modrinth not-found errors', () => {
+	it.each([
+		[new ProjectNotFound(), 'Modrinth has no such project.'],
+		[new VersionNotFound(), 'Modrinth has no such version.'],
+		[new HashNotFound(), 'Modrinth has no file with this hash.'],
+	])('%s says what Modrinth lacks', (error, message) => {
+		expect(error.message).toBe(message)
 	})
 })
 

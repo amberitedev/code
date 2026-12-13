@@ -1,3 +1,4 @@
+mod content;
 mod files;
 mod instances;
 mod java_processes;

@@ -96,8 +96,11 @@ fn resolve_provider_error(error: crate::Error) -> ResolveError {
     ResolveError::Provider(error.to_string())
 }
 
+/// The resolver's error stays in the chain, for the caller to tell a missing project from a
+/// missing version.
 fn resolver_error(error: ResolveError) -> crate::Error {
-    crate::ErrorKind::InputError(error.to_string()).into()
+    crate::Error::from(crate::ErrorKind::InputError(error.to_string()))
+        .context(error)
 }
 
 fn version_to_resolver(
@@ -258,11 +261,11 @@ pub(crate) async fn switch_project_version_with_dependencies(
     version_id: &str,
     state: &Engine,
 ) -> crate::Result<String> {
-    let version = state.modrinth.version(version_id).await?.ok_or(
-        ErrorKind::InputError(format!(
-            "unable to install version id {version_id}, not found"
-        )),
-    )?;
+    let version = state
+        .modrinth
+        .version(version_id)
+        .await?
+        .ok_or(crate::state::ContentProblem::VersionMissing)?;
     let primary_file_name = version
         .files
         .iter()
@@ -425,11 +428,11 @@ pub(crate) async fn download_project_version_with_progress(
                 "unknown content set {}",
                 scope.content_set_id
             )))?;
-    let version = state.modrinth.version(version_id).await?.ok_or(
-        ErrorKind::InputError(format!(
-            "unable to install version id {version_id}, not found"
-        )),
-    )?;
+    let version = state
+        .modrinth
+        .version(version_id)
+        .await?
+        .ok_or(crate::state::ContentProblem::VersionMissing)?;
     let file = version
         .files
         .iter()

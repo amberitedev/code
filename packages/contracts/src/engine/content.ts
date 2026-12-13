@@ -3,7 +3,8 @@
  * Modrinth's app's own shapes, snake_case included, which Modrinth's UI reads.
  */
 import * as Schema from 'effect/Schema'
-import { Rpc, RpcGroup } from 'effect/rpc'
+import * as Rpc from 'effect/rpc/Rpc'
+import * as RpcGroup from 'effect/rpc/RpcGroup'
 
 import {
 	ContentType,
@@ -12,14 +13,18 @@ import {
 } from '@modrinth/content-management'
 import { InstallJobSnapshot } from './installs'
 import * as Modrinth from '../modrinth'
+import { InvalidPath } from './files'
 import {
-	EngineError,
+	Forbidden,
 	hostPath,
+	InstanceNotFound,
 	ModLoader,
+	NotForThisKind,
 	Num,
 	ProjectType,
 	ReleaseChannel,
 	Remote,
+	SessionEnded,
 } from './shared'
 
 export const ContentSourceKind = Schema.Literals([
@@ -161,6 +166,121 @@ export const DownloadReason = Schema.Literals(['standalone', 'dependency', 'modp
 /** A server's side an addon can be turned off for. */
 export const ContentSide = Schema.Literals(['server', 'player'])
 
+// A path in these errors is the one the caller sent, from the instance's folder.
+
+export const ContentLockReason = Schema.Literals(['quarantined', 'installing'])
+export type ContentLockReason = typeof ContentLockReason.Type
+
+/** The instance's content cannot change: it is quarantined, or still installing. */
+export class ContentLocked extends Schema.TaggedError<ContentLocked>()('ContentLocked', {
+	reason: ContentLockReason,
+}) {
+	override get message(): string {
+		return this.reason === 'quarantined'
+			? 'Content in a quarantined instance cannot be changed.'
+			: 'Content cannot be changed while the instance is installing or updating.'
+	}
+}
+
+/** The instance has no such content file. */
+export class ContentNotFound extends Schema.TaggedError<ContentNotFound>()('ContentNotFound', {
+	path: Schema.String,
+}) {
+	override get message(): string {
+		return `There is no content at ${this.path}. Refresh the Content tab and try again.`
+	}
+}
+
+/** A shared instance's owner decides this file, so a member cannot change it. */
+export class ManagedBySharedInstance extends Schema.TaggedError<ManagedBySharedInstance>()(
+	'ManagedBySharedInstance',
+	{ path: Schema.String },
+) {
+	override get message(): string {
+		return `${this.path} comes from the shared instance, so only its owner can change it.`
+	}
+}
+
+/** The file is frozen, so it keeps its version until it is unfrozen. */
+export class ProjectFrozen extends Schema.TaggedError<ProjectFrozen>()('ProjectFrozen', {
+	path: Schema.String,
+}) {
+	override get message(): string {
+		return `${this.path} is frozen. Unfreeze it to change its version.`
+	}
+}
+
+/** Modrinth has no newer version of the file, or does not know the file. */
+export class NoUpdate extends Schema.TaggedError<NoUpdate>()('NoUpdate', {
+	path: Schema.String,
+}) {
+	override get message(): string {
+		return `${this.path} has no update.`
+	}
+}
+
+/** The file changed or went missing outside Amberite, so it needs repair or a fresh import first. */
+export class ContentDamaged extends Schema.TaggedError<ContentDamaged>()('ContentDamaged', {
+	path: Schema.String,
+}) {
+	override get message(): string {
+		return `${this.path} was changed or lost outside Amberite. Repair or re-import it first.`
+	}
+}
+
+/** The instance follows no modpack the call could install again. */
+export class FollowsNoPack extends Schema.TaggedError<FollowsNoPack>()('FollowsNoPack', {
+	instanceId: Schema.String,
+}) {
+	override get message(): string {
+		return 'This instance does not follow a modpack.'
+	}
+}
+
+/** The server follows a shared instance, which takes its addons' sides from the share's owner. */
+export class FollowsSharedInstance extends Schema.TaggedError<FollowsSharedInstance>()(
+	'FollowsSharedInstance',
+	{ instanceId: Schema.String },
+) {
+	override get message(): string {
+		return 'This server follows an instance, which its owner shares.'
+	}
+}
+
+/** The path is not a file directly in a content folder, such as `mods` or `plugins`. */
+export class NotAnAddon extends Schema.TaggedError<NotAnAddon>()('NotAnAddon', {
+	path: Schema.String,
+}) {
+	override get message(): string {
+		return `${this.path} is not an addon.`
+	}
+}
+
+/** Modrinth, or its files, could not be reached. */
+export class ModrinthUnavailable extends Schema.TaggedError<ModrinthUnavailable>()(
+	'ModrinthUnavailable',
+	{ cause: Schema.Defect() },
+) {
+	override get message(): string {
+		return 'Modrinth could not be reached. Check the connection and try again.'
+	}
+}
+
+/** The project, or a dependency of it, has no version for the instance's game version and loader. */
+export class NoCompatibleVersion extends Schema.TaggedError<NoCompatibleVersion>()(
+	'NoCompatibleVersion',
+	{ projectId: Schema.String },
+) {
+	override get message(): string {
+		return `Project ${this.projectId} has no version for this instance.`
+	}
+}
+
+const access = [SessionEnded, Forbidden, InstanceNotFound] as const
+const host = [SessionEnded, Forbidden] as const
+/** What a call that changes an instance's content fails with when the content is not open to change. */
+const change = [...access, ContentLocked] as const
+
 const Instance = { instanceId: Schema.String }
 /** A content file's path in the instance, such as `mods/sodium.jar`. */
 const Project = { instanceId: Schema.String, projectPath: Schema.String }
@@ -170,18 +290,18 @@ export const ContentRpcs = RpcGroup.make(
 	Rpc.make('ListInstanceProjects', {
 		payload: Instance,
 		success: Schema.Record(Schema.String, ContentFile),
-		error: EngineError,
+		error: Schema.Union([...access]),
 	}),
 	Rpc.make('ListInstalledProjectIds', {
 		payload: Instance,
 		success: Schema.Array(Schema.String),
-		error: EngineError,
+		error: Schema.Union([...access]),
 	}),
 	/** `false` when the instance's content cannot be read. */
 	Rpc.make('CheckProjectInstalled', {
 		payload: { ...Instance, projectId: Schema.String },
 		success: Schema.Boolean,
-		error: EngineError,
+		error: Schema.Union([...access]),
 	}),
 	/** Which instances could take the project, among the targets. */
 	Rpc.make('ListInstallCandidates', {
@@ -191,41 +311,41 @@ export const ContentRpcs = RpcGroup.make(
 			targets: Schema.Array(InstanceInstallTarget),
 		},
 		success: Schema.Array(InstanceInstallCandidate),
-		error: EngineError,
+		error: Schema.Union([...host]),
 	}),
 	/** The content outside the linked modpack, sorted by name. */
 	Rpc.make('ListContentItems', {
 		payload: Instance,
 		success: Schema.Array(ContentItem),
-		error: EngineError,
+		error: Schema.Union([...access]),
 	}).annotate(Remote, true),
-	Rpc.make('RefreshContentUpdates', { payload: Instance, error: EngineError }).annotate(
-		Remote,
-		true,
-	),
+	Rpc.make('RefreshContentUpdates', {
+		payload: Instance,
+		error: Schema.Union([...access, ModrinthUnavailable]),
+	}).annotate(Remote, true),
 	/** Indexes content files added or removed on disk. */
-	Rpc.make('SyncContentFiles', { payload: Instance, error: EngineError }),
+	Rpc.make('SyncContentFiles', { payload: Instance, error: Schema.Union([...access]) }),
 	Rpc.make('ListDependencyContentItems', {
 		payload: { dependencies: Schema.Array(Modrinth.Dependency) },
 		success: Schema.Array(ContentItem),
-		error: EngineError,
+		error: Schema.Union([...host]),
 	}),
 	/** `null` when the instance follows no modpack. */
 	Rpc.make('GetLinkedModpack', {
 		payload: Instance,
 		success: Schema.NullOr(LinkedModpackInfo),
-		error: EngineError,
+		error: Schema.Union([...access, Modrinth.ProjectNotFound, ModrinthUnavailable]),
 	}).annotate(Remote, true),
 	Rpc.make('ListLinkedModpackContent', {
 		payload: Instance,
 		success: Schema.Array(ContentItem),
-		error: EngineError,
+		error: Schema.Union([...access]),
 	}).annotate(Remote, true),
 	/** How many files of each project type the linked modpack holds. */
 	Rpc.make('CountLinkedModpackContent', {
 		payload: Instance,
 		success: Schema.Record(Schema.String, Num.u32),
-		error: EngineError,
+		error: Schema.Union([...access]),
 	}),
 	/** Answers the new file's path. */
 	Rpc.make('AddProjectFromVersion', {
@@ -236,7 +356,7 @@ export const ContentRpcs = RpcGroup.make(
 			dependentOnVersionId: Schema.NullOr(Schema.String),
 		},
 		success: Schema.String,
-		error: EngineError,
+		error: Schema.Union([...change, ModrinthUnavailable, Modrinth.VersionNotFound]),
 	}).annotate(Remote, true),
 	Rpc.make('InstallProjectWithDependencies', {
 		payload: {
@@ -247,19 +367,40 @@ export const ContentRpcs = RpcGroup.make(
 			selected: Schema.optionalKey(ResolutionPreferences),
 		},
 		success: ResolveContentPlan,
-		error: EngineError,
+		error: Schema.Union([
+			...change,
+			ModrinthUnavailable,
+			Modrinth.ProjectNotFound,
+			Modrinth.VersionNotFound,
+			NoCompatibleVersion,
+		]),
 	}).annotate(Remote, true),
 	/** Answers the new file's path. */
 	Rpc.make('UpdateProject', {
 		payload: Project,
 		success: Schema.String,
-		error: EngineError,
+		error: Schema.Union([
+			...change,
+			ModrinthUnavailable,
+			InvalidPath,
+			ManagedBySharedInstance,
+			ProjectFrozen,
+			NoUpdate,
+			Modrinth.VersionNotFound,
+		]),
 	}).annotate(Remote, true),
 	/** Answers the new file's path. */
 	Rpc.make('SwitchProjectVersion', {
 		payload: { ...Project, versionId: Schema.String },
 		success: Schema.String,
-		error: EngineError,
+		error: Schema.Union([
+			...change,
+			ModrinthUnavailable,
+			InvalidPath,
+			ManagedBySharedInstance,
+			ProjectFrozen,
+			Modrinth.VersionNotFound,
+		]),
 	}).annotate(Remote, true),
 	/** Answers the file's path, which disabling renames. */
 	Rpc.make('ToggleProject', {
@@ -269,46 +410,81 @@ export const ContentRpcs = RpcGroup.make(
 			desiredEnabled: Schema.NullOr(Schema.Boolean),
 		},
 		success: Schema.String,
-		error: EngineError,
+		error: Schema.Union([
+			...change,
+			InvalidPath,
+			ManagedBySharedInstance,
+			ContentNotFound,
+			ContentDamaged,
+		]),
 	}).annotate(Remote, true),
 	Rpc.make('SetProjectLocked', {
 		payload: { ...Project, locked: Schema.Boolean },
-		error: EngineError,
+		error: Schema.Union([...change, InvalidPath, ManagedBySharedInstance, ContentNotFound]),
 	}),
-	Rpc.make('RemoveProject', { payload: Project, error: EngineError }).annotate(Remote, true),
+	Rpc.make('RemoveProject', {
+		payload: Project,
+		error: Schema.Union([
+			...change,
+			InvalidPath,
+			ManagedBySharedInstance,
+			ContentNotFound,
+			ContentDamaged,
+		]),
+	}).annotate(Remote, true),
 	/** Installs a Modrinth modpack version over the instance, which then follows it. */
 	Rpc.make('InstallModpack', {
 		payload: { ...Instance, projectId: Schema.String, versionId: Schema.String },
 		success: InstallJobSnapshot,
-		error: EngineError,
+		error: Schema.Union([...change]),
 	}).annotate(Remote, true),
 	Rpc.make('UpdateModpackVersion', {
 		payload: { ...Instance, versionId: Schema.String },
 		success: InstallJobSnapshot,
-		error: EngineError,
+		error: Schema.Union([...change, FollowsNoPack]),
 	}).annotate(Remote, true),
 	/** Stops following the modpack. Its files stay. */
-	Rpc.make('UnlinkModpack', { payload: Instance, error: EngineError }).annotate(Remote, true),
+	Rpc.make('UnlinkModpack', { payload: Instance, error: Schema.Union([...access]) }).annotate(
+		Remote,
+		true,
+	),
 	Rpc.make('RepairModpack', {
 		payload: Instance,
 		success: InstallJobSnapshot,
-		error: EngineError,
+		error: Schema.Union([...change, FollowsNoPack]),
 	}).annotate(Remote, true),
 	/** The direct children of `parent`, the instance's folder when null, an mrpack export can hold. */
 	Rpc.make('ListPackExportCandidates', {
 		payload: { ...Instance, parent: Schema.NullOr(Schema.String) },
 		success: Schema.Array(PackExportCandidate),
-		error: EngineError,
+		error: Schema.Union([...access, InvalidPath]),
 	}),
 	/** Turns an addon on or off for the server or for players. A Core's alone, as are the two below. */
 	Rpc.make('SetSide', {
 		payload: { ...Project, side: ContentSide, enabled: Schema.Boolean },
-		error: EngineError,
+		error: Schema.Union([
+			...access,
+			NotForThisKind,
+			InvalidPath,
+			NotAnAddon,
+			ContentNotFound,
+			FollowsSharedInstance,
+		]),
 	}).annotate(Remote, true),
 	Rpc.make('SetSidesUnlocked', {
 		payload: { ...Project, unlocked: Schema.Boolean },
-		error: EngineError,
+		error: Schema.Union([
+			...access,
+			NotForThisKind,
+			InvalidPath,
+			NotAnAddon,
+			ContentNotFound,
+			FollowsSharedInstance,
+		]),
 	}).annotate(Remote, true),
 	/** Installs the followed pack again, placing every file of it that is missing or changed. */
-	Rpc.make('RepairContent', { payload: Instance, error: EngineError }).annotate(Remote, true),
+	Rpc.make('RepairContent', {
+		payload: Instance,
+		error: Schema.Union([...access, ModrinthUnavailable, NotForThisKind, FollowsNoPack]),
+	}).annotate(Remote, true),
 )

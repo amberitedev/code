@@ -597,9 +597,7 @@ pub(crate) async fn set_instance_file_locked(
     let file =
         get_instance_file_by_relative_path(instance_id, relative_path, pool)
             .await?
-            .ok_or(ErrorKind::InputError(format!(
-                "unknown content file {relative_path}"
-            )))?;
+            .ok_or(crate::state::ContentProblem::NotFound)?;
 
     if locked {
         sqlx::query(
