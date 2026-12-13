@@ -10,7 +10,7 @@ use tokio::sync::watch;
 
 /// One live map per key, such as an instance's content. The first reader opens it, a fiber keeps
 /// it current, and the last reader to leave stops that fiber.
-pub(crate) struct Watched<Id, Row> {
+pub struct Watched<Id, Row> {
     open: Arc<Mutex<HashMap<String, Weak<Open<Id, Row>>>>>,
 }
 
@@ -43,7 +43,7 @@ where
     /// The rows of `key`: every row, then each change. A reader that opens the list reads it with
     /// `read`, then again after `changed` signals, which must already be listening so no change
     /// between the two is missed. `read` answers `None` once `key` is gone, which ends the stream.
-    pub(crate) async fn watch<R, F, C>(
+    pub async fn watch<R, F, C>(
         &self,
         key: &str,
         id_of: fn(&Row) -> Id,

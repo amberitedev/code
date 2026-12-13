@@ -38,7 +38,7 @@ impl EventSink {
 
     /// One item for each event `pick` keeps, from now on, and one whenever the reader fell behind
     /// and may have missed one.
-    pub(crate) fn signals<P>(
+    pub fn signals<P>(
         &self,
         pick: P,
     ) -> impl futures::Stream<Item = ()> + Send + use<P>

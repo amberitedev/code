@@ -3,6 +3,7 @@ mod operations;
 mod reconciliation;
 pub mod routes;
 mod rows;
+mod watch;
 
 pub use self::groups::{
     ScreenshotGroup, ScreenshotGroupImport, ScreenshotGroupMembershipUpdate,
@@ -17,3 +18,4 @@ pub use self::operations::{
     move_screenshots, save_edited_screenshot,
 };
 pub use self::reconciliation::reconcile_screenshots;
+pub use self::watch::watch_screenshots;
