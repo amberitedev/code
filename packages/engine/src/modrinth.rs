@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use rsfx::http::http::HeaderValue;
-use rsfx::http::http::header::USER_AGENT;
+use rsfx::http::http::header::{AUTHORIZATION, USER_AGENT};
 use rsfx::http::{HttpClient, RetryTransient, WithRateLimiter};
 use rsfx::http_api::{ClientError, HttpApiClient};
 use rsfx::persistence::{
@@ -18,9 +18,10 @@ use rsfx::persistence::{
 };
 use rsfx::request_resolver::persisted;
 use rsfx::schedule::Schedule;
+use rsfx::schema::JsonString;
 use rsfx::{Exit, Never};
 
-use crate::state::ReleaseChannel;
+use crate::state::{ContentProblem, ReleaseChannel, Sessions};
 
 rsfx::import!({
     Environment, HashAlgorithm, ModrinthApi, Organization, Project, ProjectNotFound, TeamMember,
@@ -43,10 +44,13 @@ pub struct Modrinth {
 }
 
 impl Modrinth {
-    pub(crate) fn new(persistence: BackingPersistence) -> Self {
+    pub(crate) fn new(
+        persistence: BackingPersistence,
+        sessions: Sessions,
+    ) -> Self {
         Self {
             persistence: Persistence::new(persistence),
-            api: client(),
+            api: client(sessions),
             fresh: false,
         }
     }
@@ -173,13 +177,14 @@ impl Modrinth {
     }
 
     /// A project's versions, without changelogs: `getProjectVersions`.
+    /// A project Modrinth does not know fails with [`ContentProblem::ProjectMissing`].
     pub async fn project_versions(
         &self,
         id: &str,
     ) -> crate::Result<Vec<Version>> {
-        let found = self
-            .found(
-                [GetProjectVersions { id: id.to_owned() }],
+        let exits = self
+            .run(
+                vec![GetProjectVersions { id: id.to_owned() }],
                 |batch| async move {
                     let mut exits = Vec::new();
                     for key in batch {
@@ -206,7 +211,10 @@ impl Modrinth {
                 },
             )
             .await?;
-        Ok(found.into_iter().flatten().collect())
+        match exits.into_iter().next().map(Exit::into_result) {
+            Some(Ok(versions)) => Ok(versions),
+            _ => Err(ContentProblem::ProjectMissing.into()),
+        }
     }
 
     /// A team's members; empty for a team Modrinth does not know.
@@ -462,7 +470,7 @@ impl Modrinth {
 /// One `?ids=` call per [`IDS_PER_CALL`] keys: what `matches` each key, if anything.
 async fn by_ids<K: Lookup, T: Clone, Fut>(
     keys: &[K],
-    fetch: impl Fn(String) -> Fut,
+    fetch: impl Fn(JsonString<Vec<String>>) -> Fut,
     matches: impl Fn(&K, &T) -> bool,
 ) -> crate::Result<Vec<Option<T>>>
 where
@@ -470,10 +478,8 @@ where
 {
     let mut found = Vec::new();
     for chunk in keys.chunks(IDS_PER_CALL) {
-        let ids = serde_json::to_string(
-            &chunk.iter().map(Lookup::id).collect::<Vec<_>>(),
-        )?;
-        found.extend(fetch(ids).await?);
+        let ids = chunk.iter().map(|key| key.id().to_owned()).collect();
+        found.extend(fetch(JsonString(ids)).await?);
     }
     Ok(keys
         .iter()
@@ -493,16 +499,25 @@ fn version_type_fallbacks(channel: ReleaseChannel) -> Vec<Vec<VersionType>> {
 
 /// Modrinth's API with the page's user agent, rate limit and retries: see
 /// `@amberite/client-runtime/modrinth`.
-fn client() -> modrinth_api::Client {
+fn client(sessions: Sessions) -> modrinth_api::Client {
     let http = HttpClient::new()
-        .map_request(|mut request| {
+        .map_request(move |mut request| {
+            // Private and draft projects answer only their owners.
+            let token = sessions.modrinth_token(&request.uri().to_string());
+            let headers = request.headers_mut();
             if let Ok(agent) =
                 HeaderValue::from_str(&crate::launcher_user_agent())
             {
-                request.headers_mut().insert(USER_AGENT, agent);
+                headers.insert(USER_AGENT, agent);
+            }
+            if let Some(token) =
+                token.and_then(|token| HeaderValue::from_str(&token).ok())
+            {
+                headers.insert(AUTHORIZATION, token);
             }
             request
         })
+        .timeout(Duration::from_secs(30))
         .with_rate_limiter(WithRateLimiter {
             limiter: RateLimiter::memory(),
             key: "modrinth".to_owned(),
@@ -676,7 +691,7 @@ mod tests {
         for case in cases {
             let page = BackingPersistence::memory();
             page.make(STORE).set(&case.key, case.stored.clone(), None);
-            let modrinth = Modrinth::new(page);
+            let modrinth = Modrinth::new(page, Sessions::new(None));
             let found = modrinth.project(&case.lookup).await.unwrap();
             assert_eq!(found.is_some(), case.stored["_tag"] == "Success");
 

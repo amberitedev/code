@@ -484,7 +484,8 @@ impl Engine {
 
         let hooks = hooks.unwrap_or_else(|| Arc::new(NoHooks));
         let sessions = Sessions::new(accounts);
-        let modrinth = crate::modrinth::Modrinth::new(persistence);
+        let modrinth =
+            crate::modrinth::Modrinth::new(persistence, sessions.clone());
         let installs = Arc::new(Installs::new(side, &directories));
         let state = Arc::new_cyclic(|engine| {
             hooks.bind(engine.clone());
