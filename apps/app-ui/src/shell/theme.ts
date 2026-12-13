@@ -1,9 +1,9 @@
 import * as Effect from 'effect/Effect'
-import * as Queue from 'effect/Queue'
+import * as Option from 'effect/Option'
+import { KeyValueStore } from 'effect/persistence'
 import * as Schema from 'effect/Schema'
-import * as Stream from 'effect/Stream'
-import { Command, Component, Subscription, UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Command, Component, UiSchema } from 'effect/ui'
+import { Html, HtmlSubscription } from 'effect/ui/html'
 
 export const ColorTheme = Schema.Literals(['dark', 'cocoa', 'light', 'oled', 'retro', 'system'])
 export type ColorTheme = typeof ColorTheme.Type
@@ -34,38 +34,42 @@ export const Theme = Component.sharedKey({
 /** @public */
 export const { PickedTheme } = ThemeMessage
 
-// The old App's key, so a theme picked there carries over in the same browser profile.
-const STORAGE_KEY = 'modrinth-theme'
+const STORAGE_KEY = 'theme'
 
-const isColorTheme = Schema.is(ColorTheme)
+const themeStore = Effect.map(KeyValueStore.KeyValueStore, (store) =>
+	KeyValueStore.toSchemaStore(store, ColorTheme),
+)
 
-/** The theme the user last picked in this browser, else cocoa. */
-export const storedTheme = (): ColorTheme => {
-	try {
-		const stored = localStorage.getItem(STORAGE_KEY)
-		if (isColorTheme(stored)) return stored
-	} catch {}
-	return 'cocoa'
-}
+/** The theme the user last picked, else cocoa. */
+export const storedTheme = themeStore.pipe(
+	Effect.flatMap((store) => store.get(STORAGE_KEY)),
+	Effect.map(Option.getOrElse((): ColorTheme => 'cocoa')),
+	Effect.orElseSucceed((): ColorTheme => 'cocoa'),
+)
 
 const activeOf = (preferred: ColorTheme, dark: boolean): ActiveTheme =>
 	preferred !== 'system' ? preferred : dark ? 'cocoa' : 'light'
 
-/** Puts the theme's class on `<html>`, where `variables.css` reads it, and keeps the pick. */
-const ApplyTheme = Command.make(
-	'ApplyTheme',
-	{ args: { preferred: ColorTheme, active: ThemeValue.fields.active } },
-	({ preferred, active }) =>
-		Effect.sync(() => {
+/**
+ * Puts the theme's class on `<html>`, where `variables.css` reads it, and keeps the pick. Whoever
+ * mounts `ProvideTheme` provides its `layer`.
+ */
+export class ApplyTheme extends Command.Service<ApplyTheme>()('shell/ApplyTheme', {
+	args: { preferred: ColorTheme, active: ThemeValue.fields.active },
+	mode: 'switch',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(themeStore, (store) => ({ preferred, active }) => {
 			const html = document.documentElement
 			for (const theme of ColorTheme.literals) html.classList.remove(`${theme}-mode`)
 			html.classList.add(`${active}-mode`)
-			try {
-				localStorage.setItem(STORAGE_KEY, preferred)
-			} catch {}
-			return Component.noop
+			return store.set(STORAGE_KEY, preferred).pipe(
+				Effect.tapError((cause) => Effect.logError('Could not keep the theme', cause)),
+				Effect.ignore,
+			)
 		}),
-)
+	)
+}
 
 /** Owns the theme for everything `view` draws. It adds no element. */
 export const ProvideTheme = Html.component({
@@ -106,20 +110,8 @@ export const ProvideTheme = Html.component({
 		)
 	},
 	subscriptions: () => [
-		Subscription.make('system-theme', null, () =>
-			Stream.callback<typeof ThemeMessage.Type>((queue) =>
-				Effect.acquireRelease(
-					Effect.sync(() => {
-						const query = window.matchMedia('(prefers-color-scheme: dark)')
-						const changed = (event: MediaQueryListEvent) =>
-							Queue.offerUnsafe(queue, ThemeMessage.ChangedSystemTheme({ dark: event.matches }))
-						query.addEventListener('change', changed)
-						Queue.offerUnsafe(queue, ThemeMessage.ChangedSystemTheme({ dark: query.matches }))
-						return () => query.removeEventListener('change', changed)
-					}),
-					(stop) => Effect.sync(stop),
-				),
-			),
+		HtmlSubscription.onMediaQuery('(prefers-color-scheme: dark)', (dark) =>
+			ThemeMessage.ChangedSystemTheme({ dark }),
 		),
 	],
 	parts: () => ({}),

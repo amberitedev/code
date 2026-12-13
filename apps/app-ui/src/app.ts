@@ -16,7 +16,7 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, Router, Subscription, UiSchema } from 'effect/ui'
+import { Command, Component, Router, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { OverlayScrollbarsMount } from './directives/overlayScrollbars.ts'
@@ -26,7 +26,7 @@ import { AppRoute } from './routes.ts'
 import { NavRail } from './shell/nav.ts'
 import { Sidebar } from './shell/sidebar.ts'
 import { Startup } from './shell/startup.ts'
-import { ColorTheme, ProvideTheme } from './shell/theme.ts'
+import { ApplyTheme, ColorTheme, ProvideTheme } from './shell/theme.ts'
 import { TitleBar } from './shell/title-bar.ts'
 import { WindowControls } from './shell/window-controls.ts'
 
@@ -173,45 +173,47 @@ export const App = Html.component({
 	}),
 	model: Schema.Struct({ route: AppRoute }),
 	message: AppMessage,
-}).make({
-	init: ($) => ({ route: $.props.route }),
-	update: (_, { route }) => ({ route }),
-	subscriptions: ({ model }) => [
-		Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
-	],
-	view: (h, model) =>
-		ProvideTheme(h, {
-			props: { initial: h.props.theme },
-			view: () =>
-				// PORT: the language setting picks the locale, through `LoadLocale` (`i18n.ts`).
-				ProvideI18n(h, {
-					props: { intl: englishIntl },
-					view: () =>
-						ProvideNotifications(h, {
-							view: () =>
-								ProvideModalStack(h, {
-									view: () =>
-										ProvideActiveTooltip(h, {
-											view: () =>
-												// PORT: `noblur` follows the advanced rendering setting.
-												ProvideModalBehavior(h, {
-													props: { noblur: false },
-													view: () =>
-														Startup(h, {
-															props: { windowControls: h.props.windowControls },
-															slots: {
-																default: Shell(h, {
-																	props: {
-																		route: model.route,
-																		windowControls: h.props.windowControls,
-																	},
-																}),
-															},
-														}),
-												}),
-										}),
-								}),
-						}),
-				}),
-		}),
 })
+	.make({
+		init: ($) => ({ route: $.props.route }),
+		update: (_, { route }) => ({ route }),
+		subscriptions: ({ model }) => [
+			Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+		],
+		view: (h, model) =>
+			ProvideTheme(h, {
+				props: { initial: h.props.theme },
+				view: () =>
+					// PORT: the language setting picks the locale, through `LoadLocale` (`i18n.ts`).
+					ProvideI18n(h, {
+						props: { intl: englishIntl },
+						view: () =>
+							ProvideNotifications(h, {
+								view: () =>
+									ProvideModalStack(h, {
+										view: () =>
+											ProvideActiveTooltip(h, {
+												view: () =>
+													// PORT: `noblur` follows the advanced rendering setting.
+													ProvideModalBehavior(h, {
+														props: { noblur: false },
+														view: () =>
+															Startup(h, {
+																props: { windowControls: h.props.windowControls },
+																slots: {
+																	default: Shell(h, {
+																		props: {
+																			route: model.route,
+																			windowControls: h.props.windowControls,
+																		},
+																	}),
+																},
+															}),
+													}),
+											}),
+									}),
+							}),
+					}),
+			}),
+	})
+	.pipe(Component.provide(ApplyTheme.layer))
