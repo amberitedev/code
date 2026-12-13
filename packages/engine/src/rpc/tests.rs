@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use contracts::Side;
+use modrinth_sandbox::SandboxExitStatus;
 
 use futures::StreamExt;
 use rsfx::MapChange;
@@ -214,6 +215,36 @@ async fn access_decides_what_a_caller_sees() {
         })
         .await;
     assert_eq!(failed(refused), "Forbidden");
+}
+
+#[tokio::test]
+async fn the_instance_list_shows_a_game_s_play_time_once_it_exits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, client) = host(dir.path(), Side::Client).await;
+    let mut instances = client.stream(WatchInstances);
+    let Some(Ok(MapChange::Snapshot { rows })) = instances.next().await else {
+        panic!("the list opens with every row");
+    };
+    assert_eq!(rows[0].recent_time_played, 0);
+
+    crate::state::record_exit(
+        &engine,
+        "mine",
+        uuid::Uuid::new_v4(),
+        SandboxExitStatus::default(),
+        None,
+        90,
+    )
+    .await
+    .unwrap();
+    let exited =
+        tokio::time::timeout(Duration::from_secs(10), instances.next())
+            .await
+            .expect("the exit changes the row");
+    let Some(Ok(MapChange::Upsert { row })) = exited else {
+        panic!("expected the row again, got {exited:?}");
+    };
+    assert_eq!(row.recent_time_played, 90);
 }
 
 #[tokio::test]

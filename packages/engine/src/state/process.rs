@@ -71,6 +71,47 @@ fn push_log_line(log_buffers: &LogBuffers, instance_id: &str, line: String) {
         .push(line);
 }
 
+async fn save_playtime(instance_id: &str, seconds: u64, pool: &SqliteClient) {
+    if let Err(e) =
+        crate::state::instances::commands::add_instance_recent_playtime(
+            instance_id,
+            seconds,
+            pool,
+        )
+        .await
+    {
+        tracing::warn!(
+            "Failed to update playtime for instance {}: {}",
+            instance_id,
+            e
+        );
+    }
+}
+
+/// Records that a game exited. Its last play time is saved first, so whoever reads the
+/// instance on `Finished` sees it.
+pub(crate) async fn record_exit(
+    state: &Engine,
+    instance_id: &str,
+    uuid: Uuid,
+    status: SandboxExitStatus,
+    persisted_process: Option<(i64, i64)>,
+    unsaved_seconds: u64,
+) -> crate::Result<()> {
+    let crashed = state.process_manager.remove(uuid, status);
+    clear_persisted_process(&state.pool, persisted_process).await;
+    save_playtime(instance_id, unsaved_seconds, &state.pool).await;
+    emit_process(
+        &state.events,
+        instance_id,
+        uuid,
+        ProcessPayloadType::Finished,
+        crashed,
+        "Exited process",
+    )
+    .await
+}
+
 async fn clear_persisted_process(
     pool: &SqliteClient,
     process: Option<(i64, i64)>,
@@ -1047,34 +1088,6 @@ impl Process {
         log_file: Option<Arc<File>>,
         state: Arc<Engine>,
     ) -> crate::Result<()> {
-        async fn update_playtime(
-            last_updated_playtime: &mut Instant,
-            instance_id: &str,
-            force_update: bool,
-            pool: &SqliteClient,
-        ) {
-            let elapsed = last_updated_playtime.elapsed().as_secs();
-            if elapsed == 0 || (!force_update && elapsed < 60) {
-                return;
-            }
-
-            if let Err(e) =
-                crate::state::instances::commands::add_instance_recent_playtime(
-                    instance_id,
-                    elapsed,
-                    pool,
-                )
-                .await
-            {
-                tracing::warn!(
-                    "Failed to update playtime for instance {}: {}",
-                    instance_id,
-                    e
-                );
-            }
-            *last_updated_playtime = Instant::now();
-        }
-
         // Wait on current Minecraft Child
         let mc_exit_status;
         let mut last_updated_playtime = Instant::now();
@@ -1094,35 +1107,22 @@ impl Process {
             tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
 
             // Auto-update playtime every minute
-            update_playtime(
-                &mut last_updated_playtime,
-                &instance_id,
-                false,
-                &state.pool,
-            )
-            .await;
+            let elapsed = last_updated_playtime.elapsed().as_secs();
+            if elapsed >= 60 {
+                save_playtime(&instance_id, elapsed, &state.pool).await;
+                last_updated_playtime = Instant::now();
+            }
         }
 
-        let crashed = state.process_manager.remove(uuid, mc_exit_status);
-        clear_persisted_process(&state.pool, persisted_process).await;
-        emit_process(
-            &state.events,
+        record_exit(
+            &state,
             &instance_id,
             uuid,
-            ProcessPayloadType::Finished,
-            crashed,
-            "Exited process",
+            mc_exit_status,
+            persisted_process,
+            last_updated_playtime.elapsed().as_secs(),
         )
         .await?;
-
-        // Now fully complete- update playtime one last time
-        update_playtime(
-            &mut last_updated_playtime,
-            &instance_id,
-            true,
-            &state.pool,
-        )
-        .await;
 
         // Publish play time update
         // Allow failure, it will be stored locally and sent next time
