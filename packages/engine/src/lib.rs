@@ -22,6 +22,7 @@ pub mod crash_reports;
 mod error;
 mod event;
 pub mod install;
+mod kinds;
 mod launcher;
 pub mod rpc;
 

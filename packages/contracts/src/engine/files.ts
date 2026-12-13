@@ -3,11 +3,12 @@
  * Modrinth's UI reads. Bytes cross as `Uint8Array`: a read streams chunks, and an upload sends its
  * files in chunks, each at the offset it continues from.
  */
-import { Schema } from 'effect'
-import { Rpc, RpcGroup } from 'effect/rpc'
+import * as Schema from 'effect/Schema'
+import * as Rpc from 'effect/rpc/Rpc'
+import * as RpcGroup from 'effect/rpc/RpcGroup'
 
 import { IconConfig } from '@modrinth/content-management'
-import { EngineError, Num, Remote } from './shared'
+import { EngineError, Forbidden, InstanceNotFound, Num, Remote, SessionEnded } from './shared'
 
 export const InstanceFileItem = Schema.Struct({
 	name: Schema.String,
@@ -80,23 +81,122 @@ export const InstanceUpload = Schema.Struct({
 })
 export type InstanceUpload = typeof InstanceUpload.Type
 
+// A path in these errors is the one the caller sent, from the instance's folder.
+
+/** The path leaves the instance's folder, or names the folder itself where a file is needed. */
+export class InvalidPath extends Schema.TaggedError<InvalidPath>()('InvalidPath', {
+	path: Schema.String,
+}) {
+	override get message(): string {
+		return `"${this.path}" does not name a file or folder inside the instance.`
+	}
+}
+
+export class FileNotFound extends Schema.TaggedError<FileNotFound>()('FileNotFound', {
+	path: Schema.String,
+}) {
+	override get message(): string {
+		return `There is no ${this.path}.`
+	}
+}
+
+/** Something is at the path already, and the call does not replace it. */
+export class FileExists extends Schema.TaggedError<FileExists>()('FileExists', {
+	path: Schema.String,
+}) {
+	override get message(): string {
+		return `${this.path} already exists.`
+	}
+}
+
+export class FolderNotEmpty extends Schema.TaggedError<FolderNotEmpty>()('FolderNotEmpty', {
+	path: Schema.String,
+}) {
+	override get message(): string {
+		return `${this.path} is not empty.`
+	}
+}
+
+/** On a player's instance, `mods/` and installed content belong to the Content tab. */
+export class ManagedByContent extends Schema.TaggedError<ManagedByContent>()('ManagedByContent', {
+	path: Schema.String,
+}) {
+	override get message(): string {
+		return `${this.path} is managed from the Content tab.`
+	}
+}
+
+/** The path goes through a link, or names something other than a file or folder. */
+export class LinkRefused extends Schema.TaggedError<LinkRefused>()('LinkRefused', {
+	path: Schema.String,
+}) {
+	override get message(): string {
+		return `Files does not follow links, so it cannot reach ${this.path}.`
+	}
+}
+
+/** A server's own file, such as `server.properties`, which only an explicit edit replaces. */
+export class ServerOwnedFile extends Schema.TaggedError<ServerOwnedFile>()('ServerOwnedFile', {
+	path: Schema.String,
+}) {
+	override get message(): string {
+		return `${this.path} belongs to the server and is never replaced in bulk. Edit it instead.`
+	}
+}
+
+/** Another program holds the file. It may pass once that program lets go. */
+export class FileBusy extends Schema.TaggedError<FileBusy>()('FileBusy', {
+	path: Schema.String,
+	cause: Schema.Defect(),
+}) {
+	override get message(): string {
+		return `${this.path} is open in another program. Close it and try again.`
+	}
+}
+
+export class InvalidArchive extends Schema.TaggedError<InvalidArchive>()('InvalidArchive', {
+	path: Schema.String,
+	cause: Schema.Defect(),
+}) {
+	override get message(): string {
+		return `${this.path} is not a zip that can be extracted here.`
+	}
+}
+
+/** In bytes. `needed` is null when the size is not known ahead. */
+export class DiskFull extends Schema.TaggedError<DiskFull>()('DiskFull', {
+	needed: Schema.NullOr(Num.u64),
+	room: Num.u64,
+}) {
+	override get message(): string {
+		return 'There is not enough room on the disk.'
+	}
+}
+
 const Instance = { instanceId: Schema.String }
 /** A path inside the instance's folder, `/`-separated. */
 const Path = { instanceId: Schema.String, path: Schema.String }
 const Upload = { instanceId: Schema.String, uploadId: Schema.String }
 
-export const FileRpcs = RpcGroup.make(
+/** Every instance call can be refused by the host's access check. */
+const access = [SessionEnded, Forbidden, InstanceNotFound] as const
+
+/**
+ * The Files tab. Each call fails only with its own errors; anything else is a defect. An engine
+ * answers each for the instance's kind (`InstanceKind`), and both kinds do all of them.
+ */
+export const InstanceFileRpcs = RpcGroup.make(
 	/** A folder's entries; `path` is `""` for the instance's own folder. */
 	Rpc.make('ListInstanceFiles', {
 		payload: Path,
 		success: Schema.Array(InstanceFileItem),
-		error: EngineError,
+		error: Schema.Union([...access, InvalidPath, FileNotFound]),
 	}).annotate(Remote, true),
 	/** The file's bytes, in chunks. */
 	Rpc.make('ReadInstanceFile', {
 		payload: Path,
 		success: Schema.Uint8Array,
-		error: EngineError,
+		error: Schema.Union([...access, InvalidPath, FileNotFound, FileBusy]),
 		stream: true,
 	}).annotate(Remote, true),
 	Rpc.make('WriteInstanceFile', {
@@ -106,13 +206,31 @@ export const FileRpcs = RpcGroup.make(
 			createOnly: Schema.Boolean,
 			bytes: Schema.Uint8Array,
 		},
-		error: EngineError,
+		error: Schema.Union([
+			...access,
+			InvalidPath,
+			FileExists,
+			ManagedByContent,
+			LinkRefused,
+			FileBusy,
+		]),
 	}).annotate(Remote, true),
-	Rpc.make('CreateInstanceDirectory', { payload: Path, error: EngineError }).annotate(Remote, true),
+	Rpc.make('CreateInstanceDirectory', {
+		payload: Path,
+		error: Schema.Union([...access, InvalidPath, ManagedByContent, LinkRefused, FileBusy]),
+	}).annotate(Remote, true),
 	/** Renames or moves; refused when something is at `destination` already. */
 	Rpc.make('MoveInstanceFile', {
 		payload: { ...Instance, source: Schema.String, destination: Schema.String },
-		error: EngineError,
+		error: Schema.Union([
+			...access,
+			InvalidPath,
+			FileNotFound,
+			FileExists,
+			ManagedByContent,
+			LinkRefused,
+			FileBusy,
+		]),
 	}).annotate(Remote, true),
 	Rpc.make('DeleteInstanceFile', {
 		payload: {
@@ -120,7 +238,15 @@ export const FileRpcs = RpcGroup.make(
 			/** Deletes a folder that is not empty. */
 			recursive: Schema.Boolean,
 		},
-		error: EngineError,
+		error: Schema.Union([
+			...access,
+			InvalidPath,
+			FileNotFound,
+			FolderNotEmpty,
+			ManagedByContent,
+			LinkRefused,
+			FileBusy,
+		]),
 	}).annotate(Remote, true),
 	/**
 	 * Extracts a zip into `target`, its own folder when null. A dry run extracts nothing and
@@ -134,19 +260,40 @@ export const FileRpcs = RpcGroup.make(
 			dryRun: Schema.Boolean,
 		},
 		success: Schema.NullOr(ExtractDryRunResult),
-		error: EngineError,
+		error: Schema.Union([
+			...access,
+			InvalidPath,
+			FileNotFound,
+			ManagedByContent,
+			LinkRefused,
+			FileBusy,
+			InvalidArchive,
+			DiskFull,
+		]),
 	}).annotate(Remote, true),
 	/** What is at `path`, without following a link there. */
 	Rpc.make('StatInstanceFile', {
 		payload: Path,
 		success: InstanceFileStat,
-		error: EngineError,
+		error: Schema.Union([...access, InvalidPath, FileNotFound]),
 	}).annotate(Remote, true),
 	/** Writes a zip of a folder, or of some paths in one folder, skipping links. */
 	Rpc.make('ZipInstanceFiles', {
 		payload: { ...Instance, request: InstanceZipRequest },
-		error: EngineError,
+		error: Schema.Union([
+			...access,
+			InvalidPath,
+			FileNotFound,
+			ManagedByContent,
+			LinkRefused,
+			ServerOwnedFile,
+			FileBusy,
+		]),
 	}).annotate(Remote, true),
+)
+
+/** Uploads and the icon, which still fail with `EngineError` until they get their own errors. */
+export const FileRpcs = RpcGroup.make(
 	/**
 	 * Opens an upload for the caller, ending any open one they had in its scope. Files wait outside
 	 * the instance until it is finalized.

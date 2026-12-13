@@ -87,6 +87,35 @@ export class Lagged extends Schema.TaggedError<Lagged>()('Lagged', {
 	message: Schema.String,
 }) {}
 
+/** No instance by this id that the caller may use. */
+export class InstanceNotFound extends Schema.TaggedError<InstanceNotFound>()('InstanceNotFound', {
+	instanceId: Schema.String,
+}) {
+	override get message(): string {
+		return `There is no instance ${this.instanceId}.`
+	}
+}
+
+/**
+ * Which kind of instance it is. An engine answers every instance call, sending each to the
+ * implementation for the instance's kind.
+ */
+export const InstanceKind = Schema.TaggedUnion({ Client: {}, Server: {} })
+export type InstanceKind = typeof InstanceKind.Type
+
+/** The call is one the instance's kind does not do, such as a server asked to launch as a player. */
+export class NotForThisKind extends Schema.TaggedError<NotForThisKind>()('NotForThisKind', {
+	instanceId: Schema.String,
+	kind: InstanceKind,
+	/** The call's tag. */
+	operation: Schema.String,
+}) {
+	override get message(): string {
+		const kind = this.kind._tag === 'Client' ? 'a player instance' : 'a server'
+		return `${this.operation} does not apply to ${kind}.`
+	}
+}
+
 /** Every error an engine call fails with. */
 export const EngineError = Schema.Union([
 	InvalidInput,

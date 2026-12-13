@@ -3,7 +3,8 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { IconConfig } from '@modrinth/content-management'
-import { EngineError, hostPath, ModLoader, Num, ReleaseChannel } from './shared'
+import { InstanceFileRpcs } from './files'
+import { EngineError, hostPath, InstanceKind, ModLoader, Num, ReleaseChannel } from './shared'
 
 export const InstanceInstallStage = Schema.Literals([
 	'installed',
@@ -114,6 +115,7 @@ export type EnvironmentVariable = typeof EnvironmentVariable.Type
 
 export const Instance = Schema.Struct({
 	id: Schema.String,
+	kind: InstanceKind,
 	/** The instance's folder, relative to the instances folder. */
 	path: Schema.String,
 	installStage: InstanceInstallStage,
@@ -170,6 +172,10 @@ export const InstanceUpdate = Schema.Struct({
 })
 export type InstanceUpdate = typeof InstanceUpdate.Type
 
+/**
+ * Every call on one instance, whatever its kind. Areas still on `EngineError` live in their own
+ * groups until they move here with their own errors.
+ */
 export const InstanceRpcs = RpcGroup.make(
 	/** Every instance the caller may view. */
 	Rpc.make('ListInstances', { success: Schema.Array(Instance), error: EngineError }),
@@ -198,4 +204,4 @@ export const InstanceRpcs = RpcGroup.make(
 		success: Num.u32,
 		error: EngineError,
 	}),
-)
+).merge(InstanceFileRpcs)

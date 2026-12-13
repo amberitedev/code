@@ -23,7 +23,7 @@ use std::sync::Arc;
 pub(crate) use self::files::Uploads;
 
 use rsfx::import;
-use rsfx::rpc::{RpcContext, RpcServerBuilder};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder, RpcServerOptions};
 
 use crate::{
     Engine, EngineRpcs, ErrorKind,
@@ -32,17 +32,25 @@ use crate::{
 };
 
 import!({
-    Conflict, EngineError, EngineFailure, EngineFailureKind, InvalidInput, Lagged,
-    NotFound, SharedInstanceUnavailable, SharedInstanceUnavailableReason,
+    Conflict, EngineError, EngineFailure, EngineFailureKind, Forbidden, InstanceNotFound,
+    InvalidInput, Lagged, NotFound, SessionEnded, SharedInstanceUnavailable,
+    SharedInstanceUnavailableReason,
 } from "@amberite/contracts/engine");
 
 /// Registers every engine RPC on `builder`, answering for `engine` to the callers `access` lets
-/// in. The host adds its own middleware and options, builds the server and serves it.
+/// in. The host adds its own middleware, builds the server and serves it.
+///
+/// A defect fails only its own call: with Effect's default, one buggy call would end the
+/// connection, and every stream on it, such as a log or the instance events.
 pub fn handlers(
     builder: RpcServerBuilder<EngineRpcs>,
     engine: Arc<Engine>,
     access: Arc<dyn Access>,
 ) -> RpcServerBuilder<EngineRpcs> {
+    let builder = builder.options(RpcServerOptions {
+        disable_fatal_defects: true,
+        ..RpcServerOptions::default()
+    });
     let rpc = Handlers { engine, access };
     let builder = instances::register(builder, &rpc);
     let builder = events::register(builder, &rpc);
@@ -81,6 +89,31 @@ impl Handlers {
         Ok(caller)
     }
 
+    /// As [`Self::instance`], for a call that fails with its own errors: every instance call
+    /// declares the access errors, and an instance the caller may not see is not found.
+    async fn on_instance<E>(
+        &self,
+        call: &RpcContext,
+        instance: &str,
+    ) -> Result<Caller, Failure<E>>
+    where
+        E: From<SessionEnded> + From<Forbidden> + From<InstanceNotFound>,
+    {
+        self.instance(call, instance)
+            .await
+            .map_err(|error| match error {
+                EngineError::SessionEnded(error) => Failure::Fail(error.into()),
+                EngineError::Forbidden(error) => Failure::Fail(error.into()),
+                EngineError::NotFound(_) => Failure::Fail(
+                    InstanceNotFound {
+                        instance_id: instance.to_owned(),
+                    }
+                    .into(),
+                ),
+                error => Failure::die(format!("{error:?}")),
+            })
+    }
+
     /// The caller, allowed over the whole engine, such as its settings and Java.
     async fn host(&self, call: &RpcContext) -> Result<Caller, EngineError> {
         let caller = self.caller(call).await?;
@@ -90,7 +123,7 @@ impl Handlers {
 }
 
 /// Adds unary handlers that are methods of [`Handlers`]: `async fn(&self, Payload, RpcContext)
-/// -> Result<Success, EngineError>`.
+/// -> Result<Success, E>`, where `E` is the RPC's error or its [`Failure`](rsfx::rpc::Failure).
 macro_rules! unary {
     ($builder:expr, $rpc:expr, [$($method:ident),+ $(,)?]) => {{
         let builder = $builder;
@@ -99,7 +132,7 @@ macro_rules! unary {
                 let rpc = $rpc.clone();
                 move |payload, call| {
                     let rpc = rpc.clone();
-                    async move { Ok(rpc.$method(payload, call).await?) }
+                    async move { rpc.$method(payload, call).await.map_err(Into::into) }
                 }
             });
         )+
@@ -108,7 +141,7 @@ macro_rules! unary {
 }
 
 /// Adds stream handlers that are methods of [`Handlers`]: `fn(&self, Payload, RpcContext) ->
-/// impl Stream<Item = Result<Success, EngineError>> + Send + 'static`.
+/// impl Stream<Item = Result<Success, E>> + Send + 'static`, `E` as for [`unary`].
 macro_rules! streams {
     ($builder:expr, $rpc:expr, [$($method:ident),+ $(,)?]) => {{
         let builder = $builder;
@@ -117,7 +150,7 @@ macro_rules! streams {
                 let rpc = $rpc.clone();
                 move |payload, call| {
                     futures::StreamExt::map(rpc.$method(payload, call), |item| {
-                        item.map_err(rsfx::rpc::Failure::Fail)
+                        item.map_err(Into::into)
                     })
                 }
             });

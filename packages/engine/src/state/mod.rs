@@ -343,6 +343,8 @@ pub struct Engine {
     pub(crate) instance_locks: InstanceLocks,
     pub(crate) publish_reports: crate::api::instance::PublishReports,
     pub(crate) uploads: crate::rpc::Uploads,
+    /// What each kind of instance does its own way.
+    pub(crate) kinds: crate::kinds::Kinds,
 
     /// Process manager
     pub process_manager: ProcessManager,
@@ -484,6 +486,7 @@ impl Engine {
                 publish_reports: crate::api::instance::PublishReports::default(
                 ),
                 uploads: crate::rpc::Uploads::default(),
+                kinds: crate::kinds::Kinds::default(),
                 process_manager: ProcessManager::new(),
                 pool,
                 file_watcher,

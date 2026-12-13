@@ -1,0 +1,90 @@
+import * as RpcSchema from 'effect/rpc/RpcSchema'
+import * as SchemaAST from 'effect/SchemaAST'
+import { describe, expect, it } from 'vite-plus/test'
+
+import { InstanceRpcs, NotForThisKind } from './index'
+
+/** The `_tag` of each error the call `tag` declares, sorted. */
+const errors = (tag: string) => {
+	const rpc = InstanceRpcs.requests.get(tag)
+	if (!rpc) throw new Error(`InstanceRpcs has no ${tag}`)
+	// A stream's errors are on its stream schema; its own error schema is `Never`.
+	const ast = RpcSchema.isStreamSchema(rpc.successSchema)
+		? rpc.successSchema.error.ast
+		: rpc.errorSchema.ast
+	const members = SchemaAST.isUnion(ast) ? ast.types : [ast]
+	return members.map(tagOf).toSorted()
+}
+
+/** The `_tag` literal of an error class, whose fields are its declaration's first parameter. */
+const tagOf = (ast: SchemaAST.AST): string => {
+	const fields = SchemaAST.isDeclaration(ast) ? ast.typeParameters[0] : ast
+	const tag =
+		fields && SchemaAST.isObjects(fields)
+			? fields.propertySignatures.find((property) => property.name === '_tag')?.type
+			: undefined
+	return tag && SchemaAST.isLiteral(tag) ? String(tag.literal) : ast._tag
+}
+
+const access = ['Forbidden', 'InstanceNotFound', 'SessionEnded']
+
+describe('the Files calls', () => {
+	// Each call declares only what it can fail with. A change here is a change to what callers handle.
+	it.each([
+		['ListInstanceFiles', ['FileNotFound', 'InvalidPath']],
+		['ReadInstanceFile', ['FileBusy', 'FileNotFound', 'InvalidPath']],
+		[
+			'WriteInstanceFile',
+			['FileBusy', 'FileExists', 'InvalidPath', 'LinkRefused', 'ManagedByContent'],
+		],
+		['CreateInstanceDirectory', ['FileBusy', 'InvalidPath', 'LinkRefused', 'ManagedByContent']],
+		[
+			'MoveInstanceFile',
+			['FileBusy', 'FileExists', 'FileNotFound', 'InvalidPath', 'LinkRefused', 'ManagedByContent'],
+		],
+		[
+			'DeleteInstanceFile',
+			[
+				'FileBusy',
+				'FileNotFound',
+				'FolderNotEmpty',
+				'InvalidPath',
+				'LinkRefused',
+				'ManagedByContent',
+			],
+		],
+		[
+			'ExtractInstanceZip',
+			[
+				'DiskFull',
+				'FileBusy',
+				'FileNotFound',
+				'InvalidArchive',
+				'InvalidPath',
+				'LinkRefused',
+				'ManagedByContent',
+			],
+		],
+		['StatInstanceFile', ['FileNotFound', 'InvalidPath']],
+		[
+			'ZipInstanceFiles',
+			[
+				'FileBusy',
+				'FileNotFound',
+				'InvalidPath',
+				'LinkRefused',
+				'ManagedByContent',
+				'ServerOwnedFile',
+			],
+		],
+	])('%s fails with its own errors', (tag, own) => {
+		expect(errors(tag)).toEqual([...access, ...own].toSorted())
+	})
+})
+
+describe('NotForThisKind', () => {
+	it('says which kind the call does not apply to', () => {
+		const error = new NotForThisKind({ instanceId: 'a', kind: { _tag: 'Server' }, operation: 'Launch' })
+		expect(error.message).toBe('Launch does not apply to a server.')
+	})
+})

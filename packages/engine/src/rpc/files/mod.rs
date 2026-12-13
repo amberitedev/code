@@ -7,17 +7,20 @@ use std::io::Read;
 
 use futures::{Stream, StreamExt, stream};
 use rsfx::import;
-use rsfx::rpc::{RpcContext, RpcServerBuilder};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use rsfx::schema::Uint8Array;
 
 pub use self::uploads::Uploads;
 use super::engine_rpcs::{
     AddInstanceUploadChunk, CancelInstanceUpload, CreateInstanceDirectory,
-    DeleteInstanceFile, ExtractInstanceZip, FinalizeInstanceUpload,
-    GetInstanceIcon, GetInstanceUpload, ListInstanceFiles, MoveInstanceFile,
-    OpenInstanceUpload, ReadInstanceFile, RemoveInstanceIcon,
-    SetEditedInstanceIcon, SetInstanceIcon, StatInstanceFile,
-    WriteInstanceFile, ZipInstanceFiles,
+    CreateInstanceDirectoryError, DeleteInstanceFile, DeleteInstanceFileError,
+    ExtractInstanceZip, ExtractInstanceZipError, FinalizeInstanceUpload,
+    GetInstanceIcon, GetInstanceUpload, ListInstanceFiles,
+    ListInstanceFilesError, MoveInstanceFile, MoveInstanceFileError,
+    OpenInstanceUpload, ReadInstanceFile, ReadInstanceFileError,
+    RemoveInstanceIcon, SetEditedInstanceIcon, SetInstanceIcon,
+    StatInstanceFile, StatInstanceFileError, WriteInstanceFile,
+    WriteInstanceFileError, ZipInstanceFiles, ZipInstanceFilesError,
 };
 use super::shared::{modrinth, to_wire};
 use super::{
@@ -27,7 +30,9 @@ use super::{
 use crate::instance;
 
 import!({
-    ExtractDryRunResult, InstanceFileItem, InstanceFileKind, InstanceFileStat, InstanceUpload,
+    DiskFull, ExtractDryRunResult, FileBusy, FileExists, FileNotFound, FolderNotEmpty,
+    InstanceNotFound, InvalidArchive, InvalidPath, LinkRefused, ManagedByContent,
+    ServerOwnedFile, InstanceFileItem, InstanceFileKind, InstanceFileStat, InstanceUpload,
     InstanceUploadStatus, InstanceZipRequest, UploadScope,
 } from "@amberite/contracts/engine");
 
@@ -75,20 +80,22 @@ impl Handlers {
         &self,
         ListInstanceFiles { instance_id, path }: ListInstanceFiles,
         call: RpcContext,
-    ) -> Result<Vec<InstanceFileItem>, EngineError> {
-        self.instance(&call, &instance_id).await?;
-        to_wire(&sandboxed::list(&self.engine, &instance_id, &path).await?)
+    ) -> Result<Vec<InstanceFileItem>, Failure<ListInstanceFilesError>> {
+        self.on_instance(&call, &instance_id).await?;
+        let items = sandboxed::list(&self.engine, &instance_id, &path).await?;
+        to_wire(&items).map_err(|error| sandboxed::die(format!("{error:?}")))
     }
 
     fn read_instance_file(
         &self,
         ReadInstanceFile { instance_id, path }: ReadInstanceFile,
         call: RpcContext,
-    ) -> impl Stream<Item = Result<Uint8Array, EngineError>> + Send + use<>
-    {
+    ) -> impl Stream<Item = Result<Uint8Array, Failure<ReadInstanceFileError>>>
+    + Send
+    + use<> {
         let rpc = self.clone();
         let opened = async move {
-            rpc.instance(&call, &instance_id).await?;
+            rpc.on_instance(&call, &instance_id).await?;
             sandboxed::open_file(&rpc.engine, &instance_id, &path).await
         };
         stream::once(opened).flat_map(|opened| match opened {
@@ -106,8 +113,8 @@ impl Handlers {
             bytes,
         }: WriteInstanceFile,
         call: RpcContext,
-    ) -> Answer<WriteInstanceFile> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<(), Failure<WriteInstanceFileError>> {
+        self.on_instance(&call, &instance_id).await?;
         sandboxed::write(
             &self.engine,
             &instance_id,
@@ -122,8 +129,8 @@ impl Handlers {
         &self,
         CreateInstanceDirectory { instance_id, path }: CreateInstanceDirectory,
         call: RpcContext,
-    ) -> Answer<CreateInstanceDirectory> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<(), Failure<CreateInstanceDirectoryError>> {
+        self.on_instance(&call, &instance_id).await?;
         sandboxed::create_directory(&self.engine, &instance_id, &path).await
     }
 
@@ -135,8 +142,8 @@ impl Handlers {
             destination,
         }: MoveInstanceFile,
         call: RpcContext,
-    ) -> Answer<MoveInstanceFile> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<(), Failure<MoveInstanceFileError>> {
+        self.on_instance(&call, &instance_id).await?;
         sandboxed::rename(&self.engine, &instance_id, &source, &destination)
             .await
     }
@@ -149,8 +156,8 @@ impl Handlers {
             recursive,
         }: DeleteInstanceFile,
         call: RpcContext,
-    ) -> Answer<DeleteInstanceFile> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<(), Failure<DeleteInstanceFileError>> {
+        self.on_instance(&call, &instance_id).await?;
         sandboxed::delete(&self.engine, &instance_id, &path, recursive).await
     }
 
@@ -164,8 +171,9 @@ impl Handlers {
             dry_run,
         }: ExtractInstanceZip,
         call: RpcContext,
-    ) -> Answer<ExtractInstanceZip> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<Option<ExtractDryRunResult>, Failure<ExtractInstanceZipError>>
+    {
+        self.on_instance(&call, &instance_id).await?;
         sandboxed::extract(
             &self.engine,
             &instance_id,
@@ -181,8 +189,8 @@ impl Handlers {
         &self,
         StatInstanceFile { instance_id, path }: StatInstanceFile,
         call: RpcContext,
-    ) -> Result<InstanceFileStat, EngineError> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<InstanceFileStat, Failure<StatInstanceFileError>> {
+        self.on_instance(&call, &instance_id).await?;
         sandboxed::stat(&self.engine, &instance_id, &path).await
     }
 
@@ -193,8 +201,8 @@ impl Handlers {
             request,
         }: ZipInstanceFiles,
         call: RpcContext,
-    ) -> Answer<ZipInstanceFiles> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<(), Failure<ZipInstanceFilesError>> {
+        self.on_instance(&call, &instance_id).await?;
         sandboxed::zip(&self.engine, &instance_id, request).await
     }
 
@@ -328,7 +336,10 @@ impl Handlers {
 /// The next chunk of `file`, read on a blocking thread; the stream ends with the file.
 async fn read_chunk(
     file: Option<std::fs::File>,
-) -> Option<(Result<Uint8Array, EngineError>, Option<std::fs::File>)> {
+) -> Option<(
+    Result<Uint8Array, Failure<ReadInstanceFileError>>,
+    Option<std::fs::File>,
+)> {
     let mut file = file?;
     let read = tokio::task::spawn_blocking(move || {
         let mut chunk = Vec::with_capacity(READ_CHUNK);
@@ -341,7 +352,7 @@ async fn read_chunk(
     match read {
         Ok(Ok((chunk, _))) if chunk.is_empty() => None,
         Ok(Ok((chunk, file))) => Some((Ok(Uint8Array(chunk)), Some(file))),
-        Ok(Err(error)) => Some((Err(sandboxed::internal(error)), None)),
-        Err(error) => Some((Err(sandboxed::internal(error)), None)),
+        Ok(Err(error)) => Some((Err(sandboxed::die(error)), None)),
+        Err(error) => Some((Err(sandboxed::die(error)), None)),
     }
 }

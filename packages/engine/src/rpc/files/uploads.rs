@@ -9,15 +9,104 @@ use std::{
 
 use tokio::io::AsyncWriteExt;
 
-use super::super::{EngineError, conflict, invalid, invalid_input};
-use super::sandboxed::{inner_path, internal, no_room, place, staging};
-use super::{InstanceUpload, InstanceUploadStatus, UploadScope};
-use crate::{
-    Engine,
-    access::Caller,
-    archive::{self, NoRoom},
-    sandbox,
+use rsfx::rpc::Failure;
+
+use super::super::{
+    EngineError, EngineFailure, EngineFailureKind, conflict, invalid,
+    invalid_input,
 };
+use super::sandboxed::{inner_path, kind, place, staging};
+use super::{
+    DiskFull, FileBusy, InstanceNotFound, InstanceUpload, InstanceUploadStatus,
+    InvalidPath, LinkRefused, ManagedByContent, ServerOwnedFile, UploadScope,
+};
+use crate::{Engine, access::Caller, archive, sandbox};
+
+/// An upload's failure, still an `EngineError` until uploads get their own errors: the Files
+/// tab's errors they share become its classes here.
+struct Upload(EngineError);
+
+impl From<InvalidPath> for Upload {
+    fn from(InvalidPath { path }: InvalidPath) -> Self {
+        Self(invalid_input(format!(
+            "{path:?} is not a path inside the instance's folder"
+        )))
+    }
+}
+
+impl From<InstanceNotFound> for Upload {
+    fn from(InstanceNotFound { instance_id }: InstanceNotFound) -> Self {
+        Self(super::super::not_found(format!(
+            "There is no {instance_id}."
+        )))
+    }
+}
+
+impl From<ManagedByContent> for Upload {
+    fn from(ManagedByContent { path }: ManagedByContent) -> Self {
+        Self(invalid_input(format!(
+            "{path} is managed by the Content tab."
+        )))
+    }
+}
+
+impl From<LinkRefused> for Upload {
+    fn from(LinkRefused { path }: LinkRefused) -> Self {
+        Self(invalid_input(format!(
+            "Files cannot access the link {path}."
+        )))
+    }
+}
+
+impl From<ServerOwnedFile> for Upload {
+    fn from(ServerOwnedFile { path }: ServerOwnedFile) -> Self {
+        Self(conflict(format!(
+            "{path} belongs to the server; uploads never replace it. Edit it instead."
+        )))
+    }
+}
+
+impl From<FileBusy> for Upload {
+    fn from(FileBusy { path, .. }: FileBusy) -> Self {
+        Self(conflict(format!("Another program is using {path}.")))
+    }
+}
+
+impl From<DiskFull> for Upload {
+    fn from(DiskFull { needed, room }: DiskFull) -> Self {
+        let message = match needed {
+            Some(needed) => {
+                format!("This needs {needed} bytes, and the disk has {room}.")
+            }
+            None => format!("The disk has only {room} bytes free."),
+        };
+        Self(
+            EngineFailure {
+                kind: EngineFailureKind::DiskFull,
+                message,
+            }
+            .into(),
+        )
+    }
+}
+
+/// A Files tab failure, as uploads still answer.
+fn bridge(failure: Failure<Upload>) -> EngineError {
+    match failure {
+        Failure::Fail(Upload(error)) => error,
+        Failure::Die(defect) => internal(defect.0),
+    }
+}
+
+fn internal(error: impl std::fmt::Display) -> EngineError {
+    let message = error.to_string();
+    tracing::warn!("{message}");
+    EngineFailure {
+        kind: EngineFailureKind::Internal,
+        message,
+    }
+    .into()
+}
 
 /// How long an upload session lives without a request.
 const SESSION_IDLE_S: i64 = 3600;
@@ -218,11 +307,11 @@ async fn stage(
     tokio::fs::create_dir_all(parent).await.map_err(internal)?;
     let room = archive::room(parent).map_err(internal)?;
     if bytes.len() as u64 > room {
-        return Err(no_room(NoRoom {
-            what: "the upload".into(),
+        return Err(Upload::from(DiskFull {
             needed: Some(bytes.len() as u64),
             room,
-        }));
+        })
+        .0);
     }
     let mut file = if offset == 0 {
         tokio::fs::File::create(staged).await
@@ -254,7 +343,9 @@ pub(super) async fn add_chunk(
             Ok((Arc::clone(&session.turn), session.scope.clone()))
         })?;
     let key = match scope {
-        UploadScope::Files => inner_path(engine.side, name)?,
+        UploadScope::Files => {
+            inner_path(kind(engine, instance_id), name).map_err(bridge)?
+        }
         UploadScope::Content => sandbox::clean(name)
             .map_err(|error| invalid_input(error.to_string()))?,
     };
@@ -337,7 +428,9 @@ pub(super) async fn finalize(
             })?;
     let result = async {
         match scope {
-            UploadScope::Files => place(engine, instance_id, files).await,
+            UploadScope::Files => {
+                place(engine, instance_id, files).await.map_err(bridge)
+            }
             UploadScope::Content => {
                 for (_, staged) in &files {
                     // Read here: a file the engine cannot read as content is the caller's.
