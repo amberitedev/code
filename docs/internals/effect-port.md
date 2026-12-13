@@ -77,6 +77,12 @@ normal browser tab.
   write goes through the program's one `SqliteClient` (the engine's `pool()`) and invalidates its
   section's key; a watch, the screen's or Rust's, is `sql.reactive` on that key. A write straight
   to the sqlx pool, or through another client, reaches no watcher.
+- **Lists and live values are streams,** not "something changed" events the screen refetches
+  on (#279). A list is `LiveMap.Change(Row, Id)`: a snapshot, then an `Upsert` or `Remove` per
+  change, and a fresh snapshot on reconnect. The engine keeps a list only while someone watches it
+  ([`live.rs`](../../packages/engine/src/live.rs)), so leaving a screen stops its work on a Core.
+  A row sent between machines carries Modrinth ids and state only; the screen names it from its
+  Modrinth cache. A single value is a `SubscriptionRef`, streamed whole.
 - **Removed:** Vue, REST, axum, `tauri-plugin-http`, the loopback proxy, `ts-rs`, the hand-written
   Rust contracts and the checker that compared them.
 - **Modrinth's packages stay where they are, our additions included,** so their changes keep

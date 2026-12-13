@@ -6,13 +6,15 @@ use std::sync::{Arc, OnceLock, Weak};
 use engine::{
     Engine, InstanceHooks, PackOverrides, PackServers, SavedSecrets,
     access::BoxFuture,
-    data::{ContentItem, InstanceMetadata},
+    data::InstanceMetadata,
     server_list::{DesyncServerMode, ServerRecord},
 };
 use quartz_nbt::NbtCompound;
 
 use crate::state::{Desktop, DesktopState};
 use crate::synced_options as synced;
+
+rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
 
 pub struct DesktopHooks {
     engine: OnceLock<Weak<Engine>>,
@@ -115,10 +117,10 @@ impl InstanceHooks for DesktopHooks {
         &'a self,
         _: &'a Engine,
         instance_id: &'a str,
-        items: &'a mut [ContentItem],
+        rows: &'a mut [ContentRow],
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
-            synced::decorate_content(instance_id, items, &self.desktop()).await
+            synced::decorate_content(instance_id, rows, &self.desktop()).await
         })
     }
 

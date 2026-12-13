@@ -24,6 +24,7 @@ mod event;
 pub mod install;
 mod kinds;
 mod launcher;
+mod live;
 pub mod modrinth;
 pub mod rpc;
 

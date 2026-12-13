@@ -147,7 +147,7 @@ describe('the content calls', () => {
 		['ListInstanceProjects', []],
 		['ListInstalledProjectIds', []],
 		['CheckProjectInstalled', []],
-		['ListContentItems', []],
+		['WatchContent', []],
 		['RefreshContentUpdates', ['ModrinthUnavailable']],
 		['SyncContentFiles', []],
 		['GetLinkedModpack', ['ModrinthUnavailable', 'ProjectNotFound']],

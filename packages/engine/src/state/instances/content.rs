@@ -3,6 +3,7 @@ use crate::state::ProjectType;
 use serde::{Deserialize, Serialize};
 
 rsfx::import!({ Environment, License, Project, Version } from "@amberite/contracts/modrinth");
+rsfx::import!({ ServerSides, SyncedPack } from "@amberite/contracts/engine");
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ContentItem {
@@ -29,29 +30,8 @@ pub struct ContentItem {
     pub server: Option<ServerSides>,
 }
 
-/// Where an addon of a server runs.
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, Default)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct ServerSides {
-    /// Off for the server alone: its file is `.disabled`, and players still get it.
-    pub disabled_server: bool,
-    /// Off for players: the server runs it, and its share leaves it out.
-    pub disabled_player: bool,
-    /// Someone set the sides by hand.
-    pub sides_unlocked: bool,
-    /// A client-only file of the pack someone turned on for the server.
-    pub server_override: bool,
-    /// False for a client-only file of the pack, which is never on the server's disk.
-    pub installed: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct SyncedPackInfo {
-    pub id: String,
-    pub instance_ids: Vec<String>,
-    pub update_pending: bool,
-}
+/// The App's synced pack a content file is placed by.
+pub type SyncedPackInfo = SyncedPack;
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]

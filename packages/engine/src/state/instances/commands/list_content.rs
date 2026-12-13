@@ -6,6 +6,7 @@ use crate::modrinth::{FileUpdates, environment, release_channel, team_owner};
 use crate::pack::install_from::{PackFileHash, PackFormat};
 use crate::state::content_store::content_file_path;
 use crate::state::instances::adapters::sqlite;
+use crate::state::instances::adapters::sqlite::content_rows::EntrySides;
 use crate::state::instances::{
     ContentEntry, ContentSet, ContentSourceKind, Instance,
     InstanceInstallCandidate, InstanceInstallTarget, InstanceLink,
@@ -14,7 +15,7 @@ use crate::state::{
     CacheBehaviour, CachedEntry, CachedFile, ContentFile, ContentItem,
     ContentItemOwner, ContentItemProject, ContentItemVersion,
     LinkedModpackInfo, ModLoader, OwnerType, ProjectType, ReleaseChannel,
-    ServerSides, Sessions,
+    Sessions,
 };
 use crate::util::fetch::{DownloadMeta, DownloadReason, FetchSemaphore};
 use crate::{Engine, ErrorKind};
@@ -23,16 +24,17 @@ use dashmap::DashMap;
 use rsfx::sql_sqlite::SqliteClient;
 use std::collections::{HashMap, HashSet};
 
+rsfx::import!({ ServerSides } from "@amberite/contracts/engine");
 rsfx::import!({ Dependency, Environment, Organization, Project, TeamMember, Version, VersionV3 } from "@amberite/contracts/modrinth");
 
 #[derive(Clone, Debug)]
-struct ResolvedContentScope {
-    instance: Instance,
-    content_set: ContentSet,
+pub(super) struct ResolvedContentScope {
+    pub(super) instance: Instance,
+    pub(super) content_set: ContentSet,
 }
 
 #[derive(Clone, Copy)]
-enum ContentReadMode {
+pub(super) enum ContentReadMode {
     Indexed,
     Reconcile,
 }
@@ -216,22 +218,6 @@ pub(crate) async fn list_content(
     .await
 }
 
-pub(crate) async fn list_indexed_content(
-    instance_id: &str,
-    cache_behaviour: Option<CacheBehaviour>,
-    state: &Engine,
-) -> crate::Result<Vec<ContentItem>> {
-    list_content_inner(
-        instance_id,
-        None,
-        cache_behaviour,
-        false,
-        ContentReadMode::Indexed,
-        state,
-    )
-    .await
-}
-
 pub async fn list_pack_content(
     instance_id: &str,
     state: &Engine,
@@ -255,6 +241,34 @@ async fn list_content_inner(
     read_mode: ContentReadMode,
     state: &Engine,
 ) -> crate::Result<Vec<ContentItem>> {
+    let (resolved, files) = content_scope(
+        instance_id,
+        content_set_id,
+        cache_behaviour,
+        packs_only,
+        read_mode,
+        state,
+    )
+    .await?;
+    content_files_to_content_items(
+        &resolved.instance,
+        resolved.content_set.loader,
+        &files,
+        cache_behaviour,
+        state,
+    )
+    .await
+}
+
+/// The instance's content files outside its linked modpack, keyed by path.
+pub(super) async fn content_scope(
+    instance_id: &str,
+    content_set_id: Option<&str>,
+    cache_behaviour: Option<CacheBehaviour>,
+    packs_only: bool,
+    read_mode: ContentReadMode,
+    state: &Engine,
+) -> crate::Result<(ResolvedContentScope, Vec<(String, ContentFile)>)> {
     let resolved = resolve_content_scope_with_instance(
         instance_id,
         content_set_id,
@@ -316,16 +330,7 @@ async fn list_content_inner(
         read_mode,
     )
     .await?;
-    let files = files.into_iter().collect::<Vec<_>>();
-
-    content_files_to_content_items(
-        &resolved.instance,
-        resolved.content_set.loader,
-        &files,
-        cache_behaviour,
-        state,
-    )
-    .await
+    Ok((resolved, files.into_iter().collect()))
 }
 
 pub(crate) async fn list_linked_modpack_content(
@@ -1034,27 +1039,7 @@ async fn content_files_to_content_items(
             instance, loader, files, state,
         )
         .await?;
-    let instance_path = state.directories.instances_dir().join(&instance.path);
-    let paths = files
-        .iter()
-        .map(|(_, file)| instance_path.join(&file.on_disk_path))
-        .collect::<Vec<_>>();
-    let modification_times: Vec<Option<String>> =
-        tokio::task::spawn_blocking(move || {
-            paths
-                .iter()
-                .map(|path| {
-                    std::fs::metadata(path)
-                        .and_then(|metadata| metadata.modified())
-                        .ok()
-                        .map(|time| {
-                            chrono::DateTime::<chrono::Utc>::from(time)
-                                .to_rfc3339()
-                        })
-                })
-                .collect()
-        })
-        .await?;
+    let modification_times = modification_times(instance, files, state).await?;
     let mut items = files
         .iter()
         .enumerate()
@@ -1105,38 +1090,80 @@ async fn content_files_to_content_items(
             }
         })
         .collect::<Vec<_>>();
-    if state.side == contracts::Side::Server {
-        add_server_sides(&instance.id, &mut items, state).await?;
+    if let Some(sides) = server_sides(&instance.id, state).await? {
+        for item in &mut items {
+            item.server = Some(sides.of(&item.file_path, item.enabled));
+        }
     }
     sort_content_items(&mut items);
 
     Ok(items)
 }
 
-async fn add_server_sides(
-    instance_id: &str,
-    items: &mut [ContentItem],
+/// When each file last changed on disk, in the order of `files`.
+pub(super) async fn modification_times(
+    instance: &Instance,
+    files: &[(String, ContentFile)],
     state: &Engine,
-) -> crate::Result<()> {
-    let sides = sqlite::content_rows::tracked_files(&state.pool, instance_id)
-        .await?
-        .into_iter()
-        .map(|(row, sides)| (row.relative_path, sides))
-        .collect::<HashMap<_, _>>();
+) -> crate::Result<Vec<Option<String>>> {
+    let instance_path = state.directories.instances_dir().join(&instance.path);
+    let paths = files
+        .iter()
+        .map(|(_, file)| instance_path.join(&file.on_disk_path))
+        .collect::<Vec<_>>();
+    Ok(tokio::task::spawn_blocking(move || {
+        paths
+            .iter()
+            .map(|path| {
+                std::fs::metadata(path)
+                    .and_then(|metadata| metadata.modified())
+                    .ok()
+                    .map(|time| {
+                        chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339()
+                    })
+            })
+            .collect()
+    })
+    .await?)
+}
+
+/// Where a server's addons run; `None` on an App.
+pub(super) struct Sides {
+    recorded: HashMap<String, EntrySides>,
+    skipped: HashSet<String>,
+}
+
+pub(super) async fn server_sides(
+    instance_id: &str,
+    state: &Engine,
+) -> crate::Result<Option<Sides>> {
+    if state.side != contracts::Side::Server {
+        return Ok(None);
+    }
+    let recorded =
+        sqlite::content_rows::tracked_files(&state.pool, instance_id)
+            .await?
+            .into_iter()
+            .map(|(row, sides)| (row.relative_path, sides))
+            .collect();
     let skipped = sqlite::content_rows::skipped_files(&state.pool, instance_id)
         .await?
         .into_iter()
         .map(|file| file.relative_path)
-        .collect::<HashSet<_>>();
-    for item in items {
-        let recorded = sides.get(&item.file_path);
+        .collect();
+    Ok(Some(Sides { recorded, skipped }))
+}
+
+impl Sides {
+    pub(super) fn of(&self, path: &str, enabled: bool) -> ServerSides {
+        let recorded = self.recorded.get(path);
         let unsupported = |requirement| {
             requirement == crate::state::ContentRequirement::Unsupported
         };
-        let installed = !skipped.contains(&item.file_path);
-        item.server = Some(ServerSides {
+        let installed = !self.skipped.contains(path);
+        ServerSides {
             disabled_server: !installed
-                || (!item.enabled
+                || (!enabled
                     && recorded.is_some_and(|sides| {
                         unsupported(sides.server_requirement)
                     })),
@@ -1146,9 +1173,8 @@ async fn add_server_sides(
             server_override: recorded
                 .is_some_and(|sides| sides.server_override),
             installed,
-        });
+        }
     }
-    Ok(())
 }
 
 struct ResolvedMetadata {

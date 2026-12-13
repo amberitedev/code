@@ -36,6 +36,33 @@ impl EventSink {
         let _ = self.tx.send(event);
     }
 
+    /// One item for each event `pick` keeps, from now on, and one whenever the reader fell behind
+    /// and may have missed one.
+    pub(crate) fn signals<P>(
+        &self,
+        pick: P,
+    ) -> impl futures::Stream<Item = ()> + Send + use<P>
+    where
+        P: Fn(&Event) -> bool + Send + 'static,
+    {
+        futures::stream::unfold(
+            (self.subscribe(), pick),
+            |(mut receiver, pick)| async move {
+                loop {
+                    match receiver.recv().await {
+                        Ok(event) if !pick(&event) => continue,
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                            return Some(((), (receiver, pick)));
+                        }
+                        Err(broadcast::error::RecvError::Closed) => {
+                            return None;
+                        }
+                    }
+                }
+            },
+        )
+    }
+
     // Values provided should not be used directly, as they are clones and are not guaranteed to be up-to-date
     pub fn loading_bars(&self) -> DashMap<Uuid, LoadingBar> {
         (*self.loading_bars).clone()

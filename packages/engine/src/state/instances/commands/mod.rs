@@ -23,9 +23,12 @@ pub(crate) use self::list_content::{
     count_linked_modpack_content, dependencies_to_content_items,
     get_content_projects, get_installed_project_ids_for_instance,
     get_instance_install_candidates, get_linked_modpack_info, list_content,
-    list_content_sets, list_indexed_content, list_linked_modpack_content,
+    list_content_sets, list_linked_modpack_content,
     refresh_linked_modpack_update,
 };
+
+mod live_content;
+pub(crate) use self::live_content::list_content_rows;
 
 mod embedded_content_metadata;
 pub(crate) use self::embedded_content_metadata::{

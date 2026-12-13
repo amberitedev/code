@@ -5,6 +5,7 @@
 import * as Schema from 'effect/Schema'
 import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
+import { LiveMap } from '@rsfx/effect'
 
 import {
 	ContentType,
@@ -71,6 +72,47 @@ export const ServerSides = Schema.Struct({
 	installed: Schema.Boolean,
 })
 
+/** What a content file says of itself, for a file Modrinth does not know. */
+export const EmbeddedMetadata = Schema.Struct({
+	name: Schema.NullOr(Schema.String),
+	version: Schema.NullOr(Schema.String),
+	icon_path: Schema.NullOr(hostPath('omittedRemotely')),
+})
+
+/** The App's synced pack a content file is placed by. */
+export const SyncedPack = Schema.Struct({
+	id: Schema.String,
+	instance_ids: Schema.Array(Schema.String),
+	update_pending: Schema.Boolean,
+})
+
+/**
+ * A content file of an instance, as its live list sends it: what the instance knows of the file,
+ * by Modrinth ids. The screen names it from its own Modrinth cache.
+ */
+export const ContentRow = Schema.Struct({
+	/** From the instance's folder, the same whether the file is on or off. The row's id. */
+	path: Schema.String,
+	file_name: Schema.String,
+	hash: Schema.String,
+	size: Num.u64,
+	enabled: Schema.Boolean,
+	locked: Schema.Boolean,
+	project_type: ProjectType,
+	project_id: Schema.NullOr(Schema.String),
+	version_id: Schema.NullOr(Schema.String),
+	/** The newer version Modrinth offered when updates were last checked. */
+	update_version_id: Schema.NullOr(Schema.String),
+	/** When the file last changed on disk. */
+	modified: Schema.NullOr(Schema.String),
+	source_kind: Schema.NullOr(ContentSourceKind),
+	embedded_metadata: Schema.NullOr(EmbeddedMetadata),
+	synced_pack: Schema.optionalKey(SyncedPack),
+	/** Where the addon runs, on a Core. */
+	server: Schema.optionalKey(ServerSides),
+})
+export type ContentRow = typeof ContentRow.Type
+
 export const ContentItem = Schema.Struct({
 	file_name: Schema.String,
 	file_path: Schema.String,
@@ -104,20 +146,8 @@ export const ContentItem = Schema.Struct({
 	update_version_id: Schema.NullOr(Schema.String),
 	date_added: Schema.NullOr(Schema.String),
 	source_kind: Schema.NullOr(ContentSourceKind),
-	embedded_metadata: Schema.NullOr(
-		Schema.Struct({
-			name: Schema.NullOr(Schema.String),
-			version: Schema.NullOr(Schema.String),
-			icon_path: Schema.NullOr(hostPath('omittedRemotely')),
-		}),
-	),
-	synced_pack: Schema.optionalKey(
-		Schema.Struct({
-			id: Schema.String,
-			instance_ids: Schema.Array(Schema.String),
-			update_pending: Schema.Boolean,
-		}),
-	),
+	embedded_metadata: Schema.NullOr(EmbeddedMetadata),
+	synced_pack: Schema.optionalKey(SyncedPack),
 	/** Where the addon runs, on a Core. */
 	server: Schema.optionalKey(ServerSides),
 })
@@ -313,11 +343,12 @@ export const ContentRpcs = RpcGroup.make(
 		success: Schema.Array(InstanceInstallCandidate),
 		error: Schema.Union([...host]),
 	}),
-	/** The content outside the linked modpack, sorted by name. */
-	Rpc.make('ListContentItems', {
+	/** The content outside the linked modpack, live: every row, then each change. */
+	Rpc.make('WatchContent', {
 		payload: Instance,
-		success: Schema.Array(ContentItem),
+		success: LiveMap.Change(ContentRow, Schema.String),
 		error: Schema.Union([...access]),
+		stream: true,
 	}).annotate(Remote, true),
 	Rpc.make('RefreshContentUpdates', {
 		payload: Instance,

@@ -1,20 +1,22 @@
 //! The content calls each fail with their own errors.
 
-use std::sync::Arc;
-
 use contracts::Side;
+use futures::StreamExt;
+use rsfx::MapChange;
 use rsfx::persistence::BackingPersistence;
 use rsfx::rpc::RpcClient;
 use serde_json::json;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::super::EngineRpcs;
 use super::super::engine_rpcs::{
     AddProjectFromVersion, GetLinkedModpack, InstallModpack,
-    InstallProjectWithDependencies, ListContentItems, ListInstallCandidates,
+    InstallProjectWithDependencies, ListInstallCandidates,
     ListInstanceProjects, ListPackExportCandidates, RemoveProject,
     RepairContent, RepairModpack, SetProjectLocked, SetSide, SetSidesUnlocked,
     SwitchProjectVersion, SyncContentFiles, ToggleProject,
-    UpdateModpackVersion, UpdateProject,
+    UpdateModpackVersion, UpdateProject, WatchContent,
 };
 use super::super::shared::modrinth;
 use super::{Ended, client, config, failed, failure, mine, serve};
@@ -23,7 +25,7 @@ use crate::state::tests::{add_instance, engine};
 use crate::state::{EditInstance, InstanceInstallStage, InstanceLink};
 
 rsfx::import!({
-    ContentSide, DownloadReason, ProjectType
+    ContentRow, ContentSide, DownloadReason, ProjectType
 } from "@amberite/contracts/engine");
 
 /// A client of an engine of `side` that lets its host in everywhere, with the instance `mine`,
@@ -98,6 +100,12 @@ fn side(path: &str) -> SetSide {
     }
 }
 
+fn watch(instance_id: &str) -> WatchContent {
+    WatchContent {
+        instance_id: instance_id.into(),
+    }
+}
+
 fn candidates() -> ListInstallCandidates {
     ListInstallCandidates {
         project_id: "p".into(),
@@ -115,10 +123,8 @@ async fn access_fails_as_each_call_declares() {
         project_path: "mods/a.jar".into(),
     };
     assert_eq!(failed(client.call(theirs).await), "Forbidden");
-    let theirs = ListContentItems {
-        instance_id: "theirs".into(),
-    };
-    assert_eq!(failed(client.call(theirs).await), "Forbidden");
+    let mut theirs = client.stream(watch("theirs"));
+    assert_eq!(failed(theirs.next().await.unwrap()), "Forbidden");
     // Install candidates need the engine's owner, which this caller is not.
     assert_eq!(failed(client.call(candidates()).await), "Forbidden");
 
@@ -130,6 +136,8 @@ async fn access_fails_as_each_call_declares() {
         desired_enabled: None,
     };
     assert_eq!(failed(host.call(ghost).await), "InstanceNotFound");
+    let mut ghost = host.stream(watch("ghost"));
+    assert_eq!(failed(ghost.next().await.unwrap()), "InstanceNotFound");
 
     let ended = serve(engine(dir.path().join("ended")).await, Arc::new(Ended));
     assert_eq!(
@@ -363,4 +371,80 @@ async fn the_calls_that_only_read_answer() {
         .await
         .unwrap();
     assert!(projects.is_empty());
+}
+
+/// Applies `changes` to `rows` until `done` holds, answering the changes it applied.
+async fn settle(
+    changes: &mut (
+             impl futures::Stream<
+        Item = Result<MapChange<ContentRow, String>, impl std::fmt::Debug>,
+    > + Unpin
+         ),
+    rows: &mut BTreeMap<String, ContentRow>,
+    done: impl Fn(&BTreeMap<String, ContentRow>) -> bool,
+) -> Vec<MapChange<ContentRow, String>> {
+    let mut applied = Vec::new();
+    while !done(rows) {
+        let change = changes.next().await.unwrap().unwrap();
+        match &change {
+            MapChange::Snapshot { rows: all } => {
+                *rows = all
+                    .iter()
+                    .map(|row| (row.path.clone(), row.clone()))
+                    .collect();
+            }
+            MapChange::Upsert { row } => {
+                rows.insert(row.path.clone(), row.clone());
+            }
+            MapChange::Remove { id } => {
+                rows.remove(id);
+            }
+        }
+        applied.push(change);
+    }
+    applied
+}
+
+#[tokio::test]
+async fn the_content_list_sends_each_change_as_a_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, _) = modrinth_host(dir.path(), Side::Client).await;
+    let mods = mine(dir.path()).join("mods");
+    std::fs::write(mods.join("a.jar"), b"not a jar").unwrap();
+    let sync = || SyncContentFiles {
+        instance_id: "mine".into(),
+    };
+    client.call(sync()).await.unwrap();
+
+    let mut changes = client.stream(watch("mine"));
+    let mut rows = BTreeMap::new();
+    let first = settle(&mut changes, &mut rows, |rows| !rows.is_empty()).await;
+    assert!(matches!(first[..], [MapChange::Snapshot { .. }]));
+    assert!(rows["mods/a.jar"].enabled);
+
+    client.call(toggle("mods/a.jar")).await.unwrap();
+    let toggled = settle(&mut changes, &mut rows, |rows| {
+        rows.get("mods/a.jar").is_some_and(|row| !row.enabled)
+    })
+    .await;
+    // Turning a file off keeps its row: its path is the same either way.
+    assert!(
+        toggled
+            .iter()
+            .all(|change| matches!(change, MapChange::Upsert { .. }))
+    );
+
+    std::fs::write(mods.join("b.jar"), b"another").unwrap();
+    client.call(sync()).await.unwrap();
+    settle(&mut changes, &mut rows, |rows| {
+        rows.contains_key("mods/b.jar")
+    })
+    .await;
+
+    client.call(remove("mods/a.jar")).await.unwrap();
+    settle(&mut changes, &mut rows, |rows| {
+        !rows.contains_key("mods/a.jar")
+    })
+    .await;
+    assert_eq!(rows.keys().collect::<Vec<_>>(), ["mods/b.jar"]);
 }

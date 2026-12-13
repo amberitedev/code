@@ -66,7 +66,7 @@ describe('host paths', () => {
 		const found = new Map(rpcs.flatMap((rpc) => [...rpc.found]))
 		expect(found.get('GetJavaVersions success[].path')).toBe('local')
 		expect(found.get('ListInstances success[].sandbox.extraPaths[]')).toBe('local')
-		expect(found.get('ListContentItems success[].embedded_metadata.icon_path')).toBe(
+		expect(found.get('WatchContent success.rows[].embedded_metadata.icon_path')).toBe(
 			'omittedRemotely',
 		)
 		expect(found.get('WatchInstallJobs success.error.context.source_path')).toBe('omittedRemotely')
