@@ -14,6 +14,7 @@ use std::time::Duration;
 use contracts::Side;
 
 use futures::StreamExt;
+use rsfx::MapChange;
 use rsfx::rpc::{
     RpcClient, RpcContext, RpcError, RpcSerialization, RpcServer, serve_socket,
 };
@@ -21,8 +22,9 @@ use rsfx::schema::Uint8Array;
 use rsfx::socket::Socket;
 
 use super::engine_rpcs::{
-    AddInstanceUploadChunk, FinalizeInstanceUpload, GetInstance, ListInstances,
-    OpenInstanceUpload, ReadInstanceFile, WatchLoadingBars, WatchWarnings,
+    AddInstanceUploadChunk, FinalizeInstanceUpload, GetInstance, GetInstances,
+    OpenInstanceUpload, ReadInstanceFile, WatchInstances, WatchLoadingBars,
+    WatchWarnings,
 };
 use super::{EngineError, EngineRpcs};
 use crate::Engine;
@@ -183,11 +185,29 @@ fn serve(
 #[tokio::test]
 async fn access_decides_what_a_caller_sees() {
     let dir = tempfile::tempdir().unwrap();
-    let client = client(dir.path(), &["mine", "theirs"]).await;
+    let engine = engine(dir.path().to_path_buf()).await;
+    for id in ["mine", "theirs"] {
+        add_instance(&engine, id, id).await;
+    }
+    let client = serve(
+        Arc::clone(&engine),
+        Arc::new(OneInstance { allowed: "mine" }),
+    );
 
-    let listed = client.call(ListInstances).await.unwrap();
-    let ids: Vec<_> = listed.iter().map(|instance| &instance.id).collect();
+    let mut instances = client.stream(WatchInstances);
+    let Some(Ok(MapChange::Snapshot { rows })) = instances.next().await else {
+        panic!("the list opens with every row");
+    };
+    let ids: Vec<_> = rows.iter().map(|instance| &instance.id).collect();
     assert_eq!(ids, ["mine"]);
+    // Their instance leaving is not news to this caller; theirs only is.
+    crate::api::instance::remove(&engine, "theirs")
+        .await
+        .unwrap();
+    crate::api::instance::remove(&engine, "mine").await.unwrap();
+    let removed = instances.next().await.unwrap().unwrap();
+    assert_eq!(removed, MapChange::Remove { id: "mine".into() });
+
     let refused = client
         .call(GetInstance {
             id: "theirs".into(),
@@ -273,7 +293,7 @@ async fn a_lagging_change_stream_ends_with_lagged() {
     let mut warnings = client.stream(WatchWarnings);
     // The first poll sends the request; a call answered after it means the stream subscribed.
     assert!(futures::poll!(warnings.next()).is_pending());
-    client.call(ListInstances).await.unwrap();
+    client.call(GetInstances { ids: vec![] }).await.unwrap();
 
     flood(&engine);
     let ended = tokio::time::timeout(Duration::from_secs(10), warnings.next())

@@ -3,14 +3,15 @@
 use std::sync::Arc;
 
 use contracts::Side;
+use futures::StreamExt;
 use rsfx::schema::Uint8Array;
 
 use super::super::engine_rpcs::{
     AddInstanceUploadChunk, CancelInstanceUpload, CleanStore, EditInstance,
     FinalizeInstanceUpload, GetInstance, GetInstanceIcon, GetInstanceUpload,
     GetInstances, GetRecommendedJavaVersion, GetStoreUsage, KillInstance,
-    ListInstances, OpenInstanceUpload, RemoveInstance, RemoveInstanceIcon,
-    SetEditedInstanceIcon, SetInstanceIcon, SetStoreCacheLimit,
+    OpenInstanceUpload, RemoveInstance, RemoveInstanceIcon,
+    SetEditedInstanceIcon, SetInstanceIcon, SetStoreCacheLimit, WatchInstances,
 };
 use super::{Ended, client, failed, host, mine, serve};
 use crate::state::tests::{engine, link_dir};
@@ -94,7 +95,8 @@ async fn a_session_that_ended_fails_every_area() {
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
     let ended = serve(engine, Arc::new(Ended));
-    assert_eq!(failed(ended.call(ListInstances).await), "SessionEnded");
+    let mut instances = ended.stream(WatchInstances);
+    assert_eq!(failed(instances.next().await.unwrap()), "SessionEnded");
     let many = GetInstances { ids: vec![] };
     assert_eq!(failed(ended.call(many).await), "SessionEnded");
     assert_eq!(failed(ended.call(CleanStore).await), "SessionEnded");
