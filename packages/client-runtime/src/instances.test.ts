@@ -6,10 +6,12 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
+import { KeyValueStore } from 'effect/persistence'
 import * as Queue from 'effect/Queue'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { TestClock } from 'effect/testing'
+import { Query, QueryPersistence } from 'effect/ui'
 import { it } from '@effect/vitest'
 import { expect } from 'vite-plus/test'
 
@@ -129,7 +131,12 @@ const feed = Effect.gen(function* () {
 
 const snapshot = (...rows: Array<Instance>): Change => ({ _tag: 'Snapshot', rows })
 
+/** A list over fresh fakes and a fresh cache; the `KeyValueStore` it saves to comes from the test. */
 const setup = Effect.gen(function* () {
+	const queries = Query.layer().pipe(
+		Layer.provide(QueryPersistence.layerKvs({ prefix: 'test', maxAge: '30 days' })),
+		Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore)(yield* KeyValueStore.KeyValueStore)),
+	)
 	const local = yield* feed
 	const feeds = new Map([
 		['a', yield* feed],
@@ -158,7 +165,7 @@ const setup = Effect.gen(function* () {
 	} as unknown as Backend['Service'])
 	const context = yield* Layer.build(
 		InstanceList.layer.pipe(
-			Layer.provideMerge(Layer.mergeAll(engine, cores, backendClient, Session.layer)),
+			Layer.provideMerge(Layer.mergeAll(engine, cores, backendClient, Session.layer, queries)),
 		),
 	)
 	const list = Context.get(context, InstanceList)
@@ -174,7 +181,9 @@ const setup = Effect.gen(function* () {
 				rows.map((row) =>
 					row._tag === 'Install'
 						? `install ${row.share.id}`
-						: `${row.where._tag === 'Local' ? 'local' : row.where.coreId} ${row.instance.id}`,
+						: row._tag === 'LastSeen'
+							? `seen ${row.where.coreId} ${row.instance.id}`
+							: `${row.where._tag === 'Local' ? 'local' : row.where.coreId} ${row.instance.id}`,
 				),
 			),
 			Stream.filter((shown) => JSON.stringify(shown) === JSON.stringify(expected)),
@@ -195,10 +204,10 @@ it.effect('lists this machine, each Core, and the shares nothing follows yet', (
 		yield* signIn
 		yield* feeds.get('a')!.send(snapshot(instance('smp')))
 		yield* shows('local mine', 'a smp', 'install s2')
-	}),
+	}).pipe(Effect.provide(KeyValueStore.layerMemory)),
 )
 
-it.effect('a Core that drops takes only its own rows, then comes back fresh', () =>
+it.effect('a Core that drops shows its last rows as seen, then comes back fresh', () =>
 	Effect.gen(function* () {
 		const { local, feeds, shows, signIn } = yield* setup
 		yield* signIn
@@ -208,12 +217,12 @@ it.effect('a Core that drops takes only its own rows, then comes back fresh', ()
 		yield* shows('local mine', 'a smp', 'a old', 'install s1', 'install s2')
 
 		yield* a.drop
-		yield* shows('local mine', 'install s1', 'install s2')
+		yield* shows('local mine', 'seen a smp', 'seen a old', 'install s1', 'install s2')
 
 		yield* TestClock.adjust('5 seconds')
 		yield* a.send(snapshot(instance('smp')))
 		yield* shows('local mine', 'a smp', 'install s1', 'install s2')
-	}),
+	}).pipe(Effect.provide(KeyValueStore.layerMemory)),
 )
 
 it.effect('a refresh fetches the account again, and an unlisted Core leaves', () =>
@@ -231,5 +240,25 @@ it.effect('a refresh fetches the account again, and an unlisted Core leaves', ()
 		yield* feeds.get('b')!.send(snapshot(instance('creative')))
 		yield* shows('b creative', 'install s1')
 		expect(backend.shareFetches).toBe(2)
-	}),
+	}).pipe(Effect.provide(KeyValueStore.layerMemory)),
+)
+
+it.effect('the next start shows a Core as last seen until its live copy replaces it', () =>
+	Effect.gen(function* () {
+		/** A session that sees Core a's `rows`, then ends, as the App closing does. */
+		const session = (rows: ReadonlyArray<string>, expected: ReadonlyArray<string>) =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { local, feeds, shows, signIn } = yield* setup
+					yield* signIn
+					yield* local.send(snapshot())
+					yield* shows(...expected, 'install s1', 'install s2')
+					yield* feeds.get('a')!.send(snapshot(...rows.map((id) => instance(id))))
+					yield* shows(...rows.map((id) => `a ${id}`), 'install s1', 'install s2')
+				}),
+			)
+		yield* session(['smp'], [])
+		yield* session(['creative'], ['seen a smp'])
+		yield* session([], ['seen a creative'])
+	}).pipe(Effect.provide(KeyValueStore.layerMemory)),
 )

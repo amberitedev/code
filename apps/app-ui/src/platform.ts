@@ -4,6 +4,7 @@ import { DesktopRpcs } from '@amberite/contracts/desktop'
 import {
 	AppEvents,
 	AppWindow,
+	TauriKeyValueStore,
 	TauriPersistence,
 	TauriServices,
 	TauriSocket,
@@ -12,8 +13,9 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Stream from 'effect/Stream'
 import { FetchHttpClient } from 'effect/http'
-import { Persistence } from 'effect/persistence'
+import { KeyValueStore, Persistence } from 'effect/persistence'
 import { RpcTest } from 'effect/rpc'
+import { QueryPersistence } from 'effect/ui'
 
 /** The desktop host serves this page: in its window, or in a dev tab its dev server opened. */
 const hosted = () => '__TAURI_INTERNALS__' in globalThis || globalThis.__RSFX_DEV__ !== undefined
@@ -63,23 +65,31 @@ const hostless = Layer.mergeAll(
 	),
 	FetchHttpClient.layer,
 	Persistence.layerMemory,
+	// PORT: the page's localStorage, until the web App picks where it keeps saved queries.
+	KeyValueStore.layerStorage(() => globalThis.localStorage),
 	Layer.succeed(CoreSocket)(() =>
 		Effect.die(new Error('A plain browser tab cannot reach a Core: run the desktop host.')),
+	),
+)
+
+const PlatformServices = Layer.unwrap(
+	Effect.sync(() =>
+		hosted()
+			? Layer.mergeAll(
+					Desktop.layer.pipe(Layer.provideMerge(TauriServices.layer.pipe(Layer.orDie))),
+					TauriPersistence.layerMemory.pipe(Layer.orDie),
+					TauriKeyValueStore.layer.pipe(Layer.orDie),
+					Layer.succeed(CoreSocket)((coreId) => TauriSocket.make(`core/${coreId}`)),
+				)
+			: hostless,
 	),
 )
 
 /**
  * The services the desktop host gives the page, from `@rsfx/platform-tauri`. Caches such as
  * Modrinth's live in the host's Rust, so they outlive the webview and the host's Rust reads them too.
+ * `persist` queries are saved to the host's app.db, so they outlive a restart.
  */
-export const Platform = Layer.unwrap(
-	Effect.sync(() =>
-		hosted()
-			? Layer.mergeAll(
-					Desktop.layer.pipe(Layer.provideMerge(TauriServices.layer.pipe(Layer.orDie))),
-					TauriPersistence.layerMemory.pipe(Layer.orDie),
-					Layer.succeed(CoreSocket)((coreId) => TauriSocket.make(`core/${coreId}`)),
-				)
-			: hostless,
-	),
+export const Platform = QueryPersistence.layerKvs({ prefix: 'amberite', maxAge: '30 days' }).pipe(
+	Layer.provideMerge(PlatformServices),
 )

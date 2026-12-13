@@ -84,6 +84,9 @@ normal browser tab.
   A row sent between machines carries Modrinth ids and state only; the screen names it from its
   Modrinth cache. A single value is a `SubscriptionRef`, streamed whole. The engine's in-process
   events stay as the signals a list reads again on; a write that changes a row must send one.
+- **Where data lives:** Does Rust need the data? Keep it in Rust. If not, does it need to
+  outlive the window (minimised, closed or restarted)? Keep it in Rust. Otherwise, keep it in the
+  webview.
 - **Removed:** Vue, REST, axum, `tauri-plugin-http`, the loopback proxy, `ts-rs`, the hand-written
   Rust contracts and the checker that compared them.
 - **Modrinth's packages stay where they are, our additions included,** so their changes keep

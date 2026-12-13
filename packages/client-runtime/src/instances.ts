@@ -8,10 +8,12 @@ import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as PubSub from 'effect/PubSub'
 import * as Queue from 'effect/Queue'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
+import { Query } from 'effect/ui'
 
 import { Backend } from './backend.ts'
 import { Cores } from './core.ts'
@@ -28,6 +30,11 @@ export type Where = typeof Where.Type
 /** One card of the instance list: an instance somewhere, or a share to install. */
 export const InstanceListRow = Schema.TaggedUnion({
 	Instance: { where: Where, instance: Instance },
+	/**
+	 * An instance of a Core that is off or not yet answering, as the App last saw it.
+	 * PORT: the mod count and last status, once the Core streams them with the server pages.
+	 */
+	LastSeen: { where: Where.cases.Core, instance: Instance },
 	/** A share the account can install and nothing listed follows yet. */
 	Install: { share: SharedInstanceSummary },
 })
@@ -38,6 +45,50 @@ const RETRY_AFTER = '5 seconds'
 
 type Rows = ReadonlyMap<string, Instance>
 
+const idOf = (instance: Instance) => instance.id
+
+/** A Core whose watch failed or ended. */
+export class CoreOffline extends Schema.TaggedError<CoreOffline>()('CoreOffline', {
+	coreId: Schema.String,
+}) {}
+
+/**
+ * A Core's instances, following its watch. `QueryPersistence` saves them, so a later start shows
+ * them while the Core answers, and a Core that drops keeps them as the failure's `previousSuccess`.
+ */
+export class CoreInstances extends Query.StreamService<CoreInstances>()('instances/CoreInstances', {
+	args: { coreId: Schema.String },
+	success: Schema.Array(Instance),
+	error: CoreOffline,
+	persist: true,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const cores = yield* Cores
+			return ({ coreId }: { readonly coreId: string }) =>
+				Stream.unwrap(Effect.map(cores.client(coreId), (core) => core.WatchInstances())).pipe(
+					Stream.mapAccum(
+						(): Rows => new Map(),
+						(rows, change) => {
+							const next = LiveMap.applyChange(rows, change, idOf)
+							return [next, [Array.from(next.values())]] as const
+						},
+					),
+					// An end is a drop too: only a failure keeps the rows and leaves the entry to retry.
+					Stream.concat(Stream.fail(new CoreOffline({ coreId }))),
+					Stream.catchCause((cause) =>
+						Stream.fromEffect(
+							Effect.andThen(
+								Effect.logWarning(`Lost the instances of Core ${coreId}`, cause),
+								Effect.fail(new CoreOffline({ coreId })),
+							),
+						),
+					),
+				)
+		}),
+	)
+}
+
 /** What the account's backend says, as of the latest fetch that answered. */
 type Account = {
 	readonly cores: ReadonlyArray<ListedCore>
@@ -45,34 +96,55 @@ type Account = {
 }
 
 type Event =
-	/** A change to this machine's instances (`coreId` null) or a Core's. */
+	/** A change to this machine's instances. */
+	| { readonly _tag: 'Changed'; readonly change: LiveMap.Change<Instance, string> }
+	/** This machine's watch failed or ended: its rows are gone until it answers again. */
+	| { readonly _tag: 'Dropped' }
 	| {
-			readonly _tag: 'Changed'
-			readonly coreId: string | null
-			readonly change: LiveMap.Change<Instance, string>
+			readonly _tag: 'Core'
+			readonly coreId: string
+			readonly result: AsyncResult.AsyncResult<ReadonlyArray<Instance>, CoreOffline>
 	  }
 	| ({ readonly _tag: 'Account' } & Account)
 
-type State = Account & { readonly local: Rows; readonly onCores: ReadonlyMap<string, Rows> }
+/** A Core's rows: live while it answers, otherwise as last seen. */
+type CoreRows = { readonly live: boolean; readonly instances: ReadonlyArray<Instance> }
 
-const idOf = (instance: Instance) => instance.id
+type State = Account & {
+	readonly local: Rows
+	readonly onCores: ReadonlyMap<string, CoreRows>
+}
 
 const step = (state: State, event: Event): State => {
-	if (event._tag === 'Account') {
-		const listed = new Set(event.cores.map((core) => core.id))
-		return {
-			...state,
-			cores: event.cores,
-			shares: event.shares,
-			onCores: new Map([...state.onCores].filter(([coreId]) => listed.has(coreId))),
+	switch (event._tag) {
+		case 'Account': {
+			const listed = new Set(event.cores.map((core) => core.id))
+			return {
+				...state,
+				cores: event.cores,
+				shares: event.shares,
+				onCores: new Map([...state.onCores].filter(([coreId]) => listed.has(coreId))),
+			}
+		}
+		case 'Changed':
+			return { ...state, local: LiveMap.applyChange(state.local, event.change, idOf) }
+		case 'Dropped':
+			return { ...state, local: new Map() }
+		case 'Core': {
+			// A late result from a Core that is no longer listed.
+			if (!state.cores.some((core) => core.id === event.coreId)) return state
+			const onCores = new Map(state.onCores)
+			const instances = AsyncResult.value(event.result)
+			if (Option.isSome(instances))
+				onCores.set(event.coreId, {
+					// A restored entry is a Success that waits for the Core's first answer.
+					live: AsyncResult.isSuccess(event.result) && !event.result.waiting,
+					instances: instances.value,
+				})
+			else onCores.delete(event.coreId)
+			return { ...state, onCores }
 		}
 	}
-	const { coreId, change } = event
-	if (coreId === null) return { ...state, local: LiveMap.applyChange(state.local, change, idOf) }
-	// A late change from a Core that is no longer listed.
-	if (!state.cores.some((core) => core.id === coreId)) return state
-	const rows = LiveMap.applyChange(state.onCores.get(coreId) ?? new Map(), change, idOf)
-	return { ...state, onCores: new Map(state.onCores).set(coreId, rows) }
 }
 
 const rowsOf = (state: State): ReadonlyArray<InstanceListRow> => {
@@ -82,17 +154,31 @@ const rowsOf = (state: State): ReadonlyArray<InstanceListRow> => {
 			where: { _tag: 'Local' as const },
 			instance,
 		})),
-		...state.cores.flatMap((core) =>
-			Array.from(state.onCores.get(core.id)?.values() ?? [], (instance) => ({
-				_tag: 'Instance' as const,
-				where: { _tag: 'Core' as const, coreId: core.id, name: core.name },
-				instance,
-			})),
-		),
+		...state.cores.flatMap((core) => {
+			const rows = state.onCores.get(core.id)
+			return rows?.live
+				? rows.instances.map((instance) => ({
+						_tag: 'Instance' as const,
+						where: { _tag: 'Core' as const, coreId: core.id, name: core.name },
+						instance,
+					}))
+				: []
+		}),
 	]
+	const lastSeen = state.cores.flatMap((core) => {
+		const rows = state.onCores.get(core.id)
+		return rows && !rows.live
+			? rows.instances.map((instance) => ({
+					_tag: 'LastSeen' as const,
+					where: { _tag: 'Core' as const, coreId: core.id, name: core.name },
+					instance,
+				}))
+			: []
+	})
 	const followed = new Set(instances.flatMap(({ instance }) => instance.sharedInstance?.id ?? []))
 	return [
 		...instances,
+		...lastSeen,
 		...state.shares
 			.filter((share) => !followed.has(share.id))
 			.map((share) => ({ _tag: 'Install' as const, share })),
@@ -108,8 +194,9 @@ export class InstanceList extends Context.Service<
 	{
 		/**
 		 * Every row, whole, after each change. Each source is watched live; one that fails or drops
-		 * takes only its own rows out, and watches again with a fresh copy. The Cores and the
-		 * shares are fetched once per subscriber, again on sign-in and on `refresh`.
+		 * takes only its own rows out, and watches again with a fresh copy. A Core's rows are its
+		 * `CoreInstances` entry: `LastSeen` while the Core is off or before it first answers. The
+		 * Cores and the shares are fetched once per subscriber, again on sign-in and on `refresh`.
 		 */
 		readonly rows: Stream.Stream<ReadonlyArray<InstanceListRow>>
 		/** Fetches the Cores and the shares again, after this App changed them. */
@@ -120,9 +207,9 @@ export class InstanceList extends Context.Service<
 		InstanceList,
 		Effect.gen(function* () {
 			const engine = yield* Engine
-			const cores = yield* Cores
 			const backend = yield* Backend
 			const session = yield* Session
+			const queries = yield* Effect.context<CoreInstances | Query.Cache>()
 			const refreshes = yield* PubSub.unbounded<void>()
 
 			/** A backend list, retried while the transport fails. None when it cannot be read. */
@@ -161,24 +248,39 @@ export class InstanceList extends Context.Service<
 			const rows = Stream.unwrap(
 				Effect.gen(function* () {
 					const events = yield* Queue.unbounded<Event>()
-					const changed = (coreId: string | null) => (change: LiveMap.Change<Instance, string>) =>
-						Queue.offer(events, { _tag: 'Changed', coreId, change })
+					/** Follows this machine's list: on a failure or an end it drops, then it retries. */
+					const followLocal = Stream.runForEach(engine.WatchInstances(), (change) =>
+						Queue.offer(events, { _tag: 'Changed', change }),
+					).pipe(
+						Effect.catchCause((cause) =>
+							Effect.logWarning('Lost the instances of this machine', cause),
+						),
+						Effect.andThen(Queue.offer(events, { _tag: 'Dropped' })),
+						Effect.andThen(Effect.sleep(RETRY_AFTER)),
+						Effect.forever,
+					)
 
-					/** Follows one source's list: on a failure or an end its rows leave, then it retries. */
-					const follow = <E, R>(
-						coreId: string | null,
-						watch: Stream.Stream<LiveMap.Change<Instance, string>, E, R>,
-					) =>
-						Stream.runForEach(watch, changed(coreId)).pipe(
-							Effect.catchCause((cause) =>
-								Effect.logWarning(`Lost the instances of ${coreId ?? 'this machine'}`, cause),
+					/** Follows a Core's entry, opening it again a while after the Core drops. */
+					const watchCore = (coreId: string) =>
+						CoreInstances.changes({ coreId }).pipe(
+							Stream.switchMap((result) =>
+								AsyncResult.isFailure(result) && !result.waiting
+									? Stream.concat(
+											Stream.succeed(result),
+											Stream.fromEffectDrain(
+												Effect.andThen(
+													Effect.sleep(RETRY_AFTER),
+													CoreInstances.invalidate({ coreId }),
+												),
+											),
+										)
+									: Stream.succeed(result),
 							),
-							Effect.andThen(changed(coreId)({ _tag: 'Snapshot', rows: [] })),
-							Effect.andThen(Effect.sleep(RETRY_AFTER)),
-							Effect.forever,
+							Stream.runForEach((result) => Queue.offer(events, { _tag: 'Core', coreId, result })),
+							Effect.provideContext(queries),
 						)
 
-					yield* Effect.forkScoped(follow(null, engine.WatchInstances()), {
+					yield* Effect.forkScoped(followLocal, {
 						startImmediately: true,
 					})
 
@@ -193,14 +295,7 @@ export class InstanceList extends Context.Service<
 						yield* Queue.offer(events, { _tag: 'Account', ...next })
 						for (const { id } of next.cores)
 							if (!(yield* FiberMap.has(watches, id)))
-								yield* FiberMap.run(
-									watches,
-									id,
-									follow(
-										id,
-										Stream.unwrap(Effect.map(cores.client(id), (core) => core.WatchInstances())),
-									),
-								)
+								yield* FiberMap.run(watches, id, watchCore(id))
 					})
 					yield* Stream.merge(
 						SubscriptionRef.changes(session.token),
@@ -213,7 +308,12 @@ export class InstanceList extends Context.Service<
 
 					return Stream.fromQueue(events).pipe(
 						Stream.mapAccum(
-							(): State => ({ cores: [], shares: [], local: new Map(), onCores: new Map() }),
+							(): State => ({
+								cores: [],
+								shares: [],
+								local: new Map(),
+								onCores: new Map(),
+							}),
 							(state, event) => {
 								const next = step(state, event)
 								return [next, [rowsOf(next)]] as const
@@ -228,5 +328,5 @@ export class InstanceList extends Context.Service<
 				refresh: PubSub.publish(refreshes, undefined).pipe(Effect.asVoid),
 			})
 		}),
-	)
+	).pipe(Layer.provide(CoreInstances.layer))
 }

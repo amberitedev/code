@@ -114,6 +114,7 @@ pub fn plugin<R: Runtime>(rpc: EngineRpc, cores: Arc<Cores>) -> impl Plugin<R> {
         .single_instance(false)
         .deep_links(false)
         .dev_port(0)
+        .key_value_store(crate::key_value_store::app_db(rpc.engine.clone()))
         .socket("engine", move |_| {
             let rpc = rpc.clone();
             async move {
