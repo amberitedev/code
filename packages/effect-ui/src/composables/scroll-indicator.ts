@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import * as FiberHandle from 'effect/FiberHandle'
 import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
@@ -35,6 +36,11 @@ export function computeScrollIndicator(
 	}
 }
 
+const nextFrame = Effect.callback<void>((resume) => {
+	const id = requestAnimationFrame(() => resume(Effect.void))
+	return Effect.sync(() => cancelAnimationFrame(id))
+})
+
 const sameState = (a: ScrollIndicatorState, b: ScrollIndicatorState) =>
 	a.showTopFade === b.showTopFade && a.showBottomFade === b.showBottomFade
 
@@ -59,44 +65,32 @@ export const ScrollIndicatorMount = Mount.makeStream(
 				let currentArgs = initialArgs
 				const log = useDebugLogger('ScrollIndicator')
 				let last: ScrollIndicatorState | undefined
-				let rafId: number | null = null
-				let debounceTimer: ReturnType<typeof setTimeout> | null = null
 
-				const checkInternal = () => {
-					if (rafId !== null) cancelAnimationFrame(rafId)
-					rafId = requestAnimationFrame(() => {
-						rafId = null
-						const tolerance = currentArgs.tolerance ?? 1
-						const next = computeScrollIndicator(container, tolerance)
-						if (currentArgs.debug) {
-							log('Checking scroll state', {
-								scrollTop: container.scrollTop,
-								scrollHeight: container.scrollHeight,
-								clientHeight: container.clientHeight,
-								...next,
-							})
-						}
-						if (last !== undefined && sameState(last, next)) return
-						last = next
-						Queue.offerUnsafe(queue, next)
-					})
-				}
-
-				const checkScrollState = () => {
-					if (debounceTimer !== null) clearTimeout(debounceTimer)
-					debounceTimer = setTimeout(() => {
-						debounceTimer = null
-						checkInternal()
-					}, currentArgs.debounceMs ?? 0)
-				}
-
-				const forceCheck = () => {
-					if (debounceTimer !== null) {
-						clearTimeout(debounceTimer)
-						debounceTimer = null
+				const check = Effect.sync(() => {
+					const tolerance = currentArgs.tolerance ?? 1
+					const next = computeScrollIndicator(container, tolerance)
+					if (currentArgs.debug) {
+						log('Checking scroll state', {
+							scrollTop: container.scrollTop,
+							scrollHeight: container.scrollHeight,
+							clientHeight: container.clientHeight,
+							...next,
+						})
 					}
-					checkInternal()
-				}
+					if (last !== undefined && sameState(last, next)) return
+					last = next
+					Queue.offerUnsafe(queue, next)
+				})
+				const atNextFrame = Effect.andThen(nextFrame, check)
+
+				// A new request replaces the pending wait, but not a check already waiting for its frame,
+				// so a scroll that fires every frame still checks once a frame.
+				const runWait = yield* FiberHandle.makeRuntime<never>()
+				const runFrame = yield* FiberHandle.makeRuntime<never>()
+				const requestFrame = Effect.sync(() => runFrame(atNextFrame))
+				const checkScrollState = () =>
+					runWait(Effect.delay(requestFrame, currentArgs.debounceMs ?? 0))
+				const forceCheck = () => runWait(requestFrame)
 
 				yield* Effect.acquireRelease(
 					Effect.sync(() => {
@@ -113,31 +107,22 @@ export const ScrollIndicatorMount = Mount.makeStream(
 								attributes: false,
 							})
 						}
-
-						const onScroll = () => checkScrollState()
-						const onResize = () => checkScrollState()
-						container.addEventListener('scroll', onScroll, { passive: true })
-						window.addEventListener('resize', onResize, { passive: true })
-
-						forceCheck()
-						return { resizeObserver, mutationObserver, onScroll, onResize }
+						return { resizeObserver, mutationObserver }
 					}),
-					({ resizeObserver, mutationObserver, onScroll, onResize }) =>
+					({ resizeObserver, mutationObserver }) =>
 						Effect.sync(() => {
-							if (debounceTimer !== null) {
-								clearTimeout(debounceTimer)
-								debounceTimer = null
-							}
-							if (rafId !== null) {
-								cancelAnimationFrame(rafId)
-								rafId = null
-							}
 							resizeObserver.disconnect()
 							mutationObserver?.disconnect()
-							container.removeEventListener('scroll', onScroll)
-							window.removeEventListener('resize', onResize)
 						}),
 				)
+				yield* Stream.merge(
+					Stream.fromEventListener(container, 'scroll', { passive: true }),
+					Stream.fromEventListener(window, 'resize', { passive: true }),
+				).pipe(
+					Stream.runForEach(() => Effect.sync(checkScrollState)),
+					Effect.forkScoped({ startImmediately: true }),
+				)
+				forceCheck()
 
 				yield* Stream.runForEach(changes, (nextArgs) =>
 					Effect.sync(() => {

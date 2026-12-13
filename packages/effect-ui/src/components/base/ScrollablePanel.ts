@@ -27,14 +27,13 @@ const ScrollEdges = Mount.makeStream('ScrollEdges', {}, (pane: HTMLElement) =>
 				Effect.sync(() => {
 					const observer = new ResizeObserver(read)
 					observer.observe(pane)
-					pane.addEventListener('scroll', read)
 					return observer
 				}),
-				(observer) =>
-					Effect.sync(() => {
-						observer.disconnect()
-						pane.removeEventListener('scroll', read)
-					}),
+				(observer) => Effect.sync(() => observer.disconnect()),
+			)
+			yield* Stream.fromEventListener(pane, 'scroll').pipe(
+				Stream.runForEach(() => Effect.sync(read)),
+				Effect.forkScoped({ startImmediately: true }),
 			)
 		}),
 	),
