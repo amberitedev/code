@@ -13,6 +13,8 @@ use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::watcher::FileWatcher;
 use rsfx::sql_sqlite::SqliteClient;
 
+rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
+
 // Submodules
 mod dirs;
 pub use self::dirs::*;
@@ -124,7 +126,7 @@ pub trait InstanceHooks: Send + Sync {
         &'a self,
         _engine: &'a Engine,
         _instance_id: &'a str,
-        _items: &'a mut [ContentItem],
+        _rows: &'a mut [ContentRow],
     ) -> BoxFuture<'a, crate::Result<()>> {
         Box::pin(async { Ok(()) })
     }
@@ -364,6 +366,8 @@ pub struct Engine {
     pub(crate) file_watcher: FileWatcher,
 
     pub events: EventSink,
+    /// Each watched instance's content list.
+    pub(crate) live_content: crate::live::Watched<String, ContentRow>,
 
     pub sessions: Sessions,
 
@@ -510,6 +514,7 @@ impl Engine {
                 pool,
                 file_watcher,
                 events,
+                live_content: crate::live::Watched::default(),
                 sessions,
                 modrinth,
                 pack_client,

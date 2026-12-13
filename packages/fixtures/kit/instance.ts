@@ -110,8 +110,10 @@ export async function instance(
 	const ref = { instanceId: made.id }
 	const dir = NodePath.join(owner.dir, 'profiles', made.path)
 
+	const listed = async () =>
+		Object.keys(await engine(owner, (rpc) => rpc.ListInstanceProjects(ref))).length
 	for (const { mod, version } of mods) {
-		const before = (await engine(owner, (rpc) => rpc.ListContentItems(ref))).length
+		const before = await listed()
 		try {
 			await engine(owner, (rpc) =>
 				rpc.AddProjectFromVersion({
@@ -130,7 +132,7 @@ export async function instance(
 		await step(`${owner.name} adds the mod ${mod}`, () =>
 			until(`"${spec.name}" lists the mod ${mod}`, async () => {
 				await engine(owner, (rpc) => rpc.SyncContentFiles(ref))
-				return (await engine(owner, (rpc) => rpc.ListContentItems(ref))).length > before
+				return (await listed()) > before
 			}),
 		)
 	}

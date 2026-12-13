@@ -3,16 +3,20 @@ use std::sync::Arc;
 
 use contracts::Side;
 use dashmap::DashMap;
+use futures::Stream;
+use rsfx::MapChange;
 use serde::{Deserialize, Serialize};
 
 use crate::api::pack::sandboxed_install::{
     instance_dir, instance_metadata, open_folder, pack_kind, place_turned_on,
     repair_server_pack,
 };
+use crate::event::{Event, InstancePayload, InstancePayloadType};
 use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::{
     self, EntrySides, SkippedFile, TrackedFile,
 };
+use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
     CacheBehaviour, ContentFile, ContentItem, ContentProblem,
     ContentRequirement, ContentSet, ContentSourceKind, Engine,
@@ -22,6 +26,7 @@ use crate::state::{
 use crate::util::sandbox::{self, Folder};
 
 rsfx::import!({ Dependency } from "@amberite/contracts/modrinth");
+rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
 
 #[tracing::instrument(skip(state))]
 pub async fn sync_content_files(
@@ -83,20 +88,71 @@ pub async fn get_install_candidates(
     .await
 }
 
-#[tracing::instrument(skip(state))]
-pub async fn get_content_items(
-    state: &Engine,
+/// The instance's content outside its linked modpack: every row, then each change, while the
+/// stream lives. Readers of one instance share one list, read again when its files change. The
+/// stream ends once the instance is deleted.
+pub async fn watch_content(
+    state: &Arc<Engine>,
     instance_id: &str,
-    cache_behaviour: Option<CacheBehaviour>,
-) -> crate::Result<Vec<ContentItem>> {
-    let mut items =
-        crate::state::list_indexed_content(instance_id, cache_behaviour, state)
-            .await?;
+) -> crate::Result<
+    impl Stream<Item = MapChange<ContentRow, String>> + Send + use<>,
+> {
+    let id = instance_id.to_owned();
+    let changed = state
+        .events
+        .signals(move |event| touches_content(event, &id));
+    let read = {
+        let (engine, id) = (Arc::clone(state), instance_id.to_owned());
+        move || {
+            let (engine, id) = (Arc::clone(&engine), id.clone());
+            async move {
+                let path =
+                    instance_rows::get_instance_path_by_id(&id, &engine.pool)
+                        .await?;
+                match path {
+                    Some(_) => crate::state::list_content_rows(&id, &engine)
+                        .await
+                        .map(Some),
+                    None => Ok(None),
+                }
+            }
+        }
+    };
     state
-        .hooks()
-        .decorate_content(state, instance_id, &mut items)
-        .await?;
-    Ok(items)
+        .live_content
+        .watch(
+            instance_id,
+            |row: &ContentRow| row.path.clone(),
+            read,
+            changed,
+        )
+        .await
+}
+
+/// Whether `event` may have changed what an instance's content list shows.
+fn touches_content(event: &Event, instance_id: &str) -> bool {
+    match event {
+        Event::Instance(InstancePayload {
+            instance_id: id,
+            event,
+        }) => {
+            id == instance_id
+                && matches!(
+                    event,
+                    InstancePayloadType::Created
+                        | InstancePayloadType::Removed
+                        | InstancePayloadType::Edited
+                        | InstancePayloadType::Synced
+                        | InstancePayloadType::ContentInstallFinished { .. }
+                        | InstancePayloadType::ContentInstallFailed { .. }
+                )
+        }
+        Event::FilesChanged { instance_id: id }
+        | Event::PathsChanged {
+            instance_id: id, ..
+        } => id == instance_id,
+        _ => false,
+    }
 }
 
 #[tracing::instrument(skip(state))]

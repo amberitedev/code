@@ -1,6 +1,7 @@
+use futures::{Stream, StreamExt, stream};
 use path_util::SafeRelativeUtf8UnixPathBuf;
-use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
+use rsfx::{MapChange, import};
 use serde::Serialize;
 
 use super::engine_rpcs::{
@@ -8,8 +9,7 @@ use super::engine_rpcs::{
     CheckProjectInstalledError, CountLinkedModpackContent,
     CountLinkedModpackContentError, GetLinkedModpack, GetLinkedModpackError,
     InstallModpack, InstallModpackError, InstallProjectWithDependencies,
-    InstallProjectWithDependenciesError, ListContentItems,
-    ListContentItemsError, ListDependencyContentItems,
+    InstallProjectWithDependenciesError, ListDependencyContentItems,
     ListDependencyContentItemsError, ListInstallCandidates,
     ListInstallCandidatesError, ListInstalledProjectIds,
     ListInstalledProjectIdsError, ListInstanceProjects,
@@ -23,20 +23,21 @@ use super::engine_rpcs::{
     SwitchProjectVersionError, SyncContentFiles, SyncContentFilesError,
     ToggleProject, ToggleProjectError, UnlinkModpack, UnlinkModpackError,
     UpdateModpackVersion, UpdateModpackVersionError, UpdateProject,
-    UpdateProjectError,
+    UpdateProjectError, WatchContent, WatchContentError,
 };
 use super::shared::{
     cause, die, fail, from_wire, modrinth, problem, to_engine_project_type,
     to_wire,
 };
-use super::{EngineRpcs, Handlers, inside_instance, unary};
+use super::{EngineRpcs, Handlers, inside_instance, streams, unary};
 use crate::{
     Engine, instance,
     state::{self, ContentItem, ContentProblem, InstanceLink},
 };
 
 import!({
-    ContentDamaged, ContentLockReason, ContentLocked, ContentNotFound, ContentSide, DownloadReason,
+    ContentDamaged, ContentLockReason, ContentLocked, ContentNotFound, ContentRow, ContentSide,
+    DownloadReason, InstanceNotFound,
     FollowsNoPack, FollowsSharedInstance, InstallJobSnapshot, InvalidPath, ManagedBySharedInstance,
     ModrinthUnavailable, NoCompatibleVersion, NoUpdate, NotAnAddon, ProjectFrozen,
     ResolveContentPlan,
@@ -48,6 +49,7 @@ pub(super) fn register(
     builder: RpcServerBuilder<EngineRpcs>,
     rpc: &Handlers,
 ) -> RpcServerBuilder<EngineRpcs> {
+    let builder = streams!(builder, rpc, [watch_content]);
     unary!(
         builder,
         rpc,
@@ -56,7 +58,6 @@ pub(super) fn register(
             list_installed_project_ids,
             check_project_installed,
             list_install_candidates,
-            list_content_items,
             refresh_content_updates,
             sync_content_files,
             list_dependency_content_items,
@@ -202,20 +203,31 @@ impl Handlers {
         wire(&candidates)
     }
 
-    async fn list_content_items(
+    fn watch_content(
         &self,
-        ListContentItems { instance_id }: ListContentItems,
+        WatchContent { instance_id }: WatchContent,
         call: RpcContext,
-    ) -> Result<
-        <ListContentItems as rsfx::rpc::Rpc>::Success,
-        Failure<ListContentItemsError>,
-    > {
-        self.on_existing_instance(&call, &instance_id).await?;
-        let items =
-            instance::get_content_items(&self.engine, &instance_id, None)
+    ) -> impl Stream<
+        Item = Result<
+            MapChange<ContentRow, String>,
+            Failure<WatchContentError>,
+        >,
+    > + Send
+    + use<> {
+        let rpc = self.clone();
+        stream::once(async move {
+            rpc.on_existing_instance(&call, &instance_id).await?;
+            let changes = instance::watch_content(&rpc.engine, &instance_id)
                 .await
                 .map_err(|error| other(&error))?;
-        wire(&without_host_paths(&self.engine, items))
+            let deleted =
+                stream::iter([Err(fail(InstanceNotFound { instance_id }))]);
+            Ok(changes.map(Ok).chain(deleted))
+        })
+        .flat_map(|opened| match opened {
+            Ok(changes) => changes.left_stream(),
+            Err(error) => stream::iter([Err(error)]).right_stream(),
+        })
     }
 
     async fn refresh_content_updates(

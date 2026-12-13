@@ -24,6 +24,10 @@ use super::super::options::{
 };
 
 rsfx::import!({ Version } from "@amberite/contracts/modrinth");
+rsfx::import!({
+    ContentRow, ContentSourceKind as WireSourceKind,
+    ProjectType as WireProjectType
+} from "@amberite/contracts/engine");
 
 pub(super) fn participating(
     metadata: &SyncedInstance,
@@ -1182,7 +1186,7 @@ pub(in crate::synced_options) async fn detach(
 
 pub(crate) async fn decorate_content(
     instance_id: &str,
-    items: &mut [ContentItem],
+    rows: &mut [ContentRow],
     state: &Desktop,
 ) -> engine::Result<()> {
     let library = read_library(state).await?;
@@ -1195,8 +1199,12 @@ pub(crate) async fn decorate_content(
             .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     let global = get_global_options(state).await?;
     let instances = crate::synced_options::state::list_instances(state).await?;
-    for item in items {
-        if !local(item) {
+    for row in rows {
+        if row
+            .source_kind
+            .as_ref()
+            .is_some_and(|kind| *kind != WireSourceKind::Local)
+        {
             continue;
         }
         for (id, placement) in placements {
@@ -1205,25 +1213,22 @@ pub(crate) async fn decorate_content(
             };
             if !placement.excluded
                 && !placement.suspended
-                && same_path(&placement.path, &item.file_path)
-                && item.project_type == pack.item.project_type
+                && same_path(&placement.path, &row.path)
+                && WireProjectType::from(pack.item.project_type)
+                    == row.project_type
                 && pack.item.project.as_ref().map_or_else(
-                    || item.id == placement.sha1,
-                    |project| {
-                        item.project
-                            .as_ref()
-                            .is_some_and(|candidate| candidate.id == project.id)
-                    },
+                    || row.hash == placement.sha1,
+                    |project| row.project_id.as_ref() == Some(&project.id),
                 )
                 && participating(&metadata, pack, global)
             {
-                item.synced_pack = Some(SyncedPackInfo {
+                row.synced_pack = Some(SyncedPackInfo {
                     id: id.clone(),
                     instance_ids: synced_instance_ids(
                         id, &library, &instances, global,
                     ),
                     update_pending: placement.pending
-                        || item.enabled != pack.item.enabled
+                        || row.enabled != pack.item.enabled
                         || placement.error.is_some(),
                 });
                 break;
