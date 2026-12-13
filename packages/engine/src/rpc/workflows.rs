@@ -6,8 +6,9 @@ use rsfx::rpc::{
 use rsfx::workflow::Workflow;
 
 use super::engine_rpcs::{
-    CancelWorkflow, CopyInstanceDiscard, CopyInstanceResume,
-    CreateInstanceDiscard, CreateInstanceResume, CreateModpackInstanceDiscard,
+    ApplyShareDiscard, ApplyShareError, ApplyShareResume, CancelWorkflow,
+    CopyInstanceDiscard, CopyInstanceResume, CreateInstanceDiscard,
+    CreateInstanceResume, CreateModpackInstanceDiscard,
     CreateModpackInstanceResume, CreateSharedInstanceDiscard,
     CreateSharedInstanceResume, ImportInstanceDiscard, ImportInstanceResume,
     InstallExistingInstanceDiscard, InstallExistingInstanceError,
@@ -21,7 +22,8 @@ use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::workflows::Kind;
 
 rsfx::import!({
-    CreateInstance, CreateModpackInstance, CreateSharedInstance, HostAccess,
+    ApplyShare, CreateInstance, CreateModpackInstance, CreateSharedInstance,
+    HostAccess,
     CopyInstance, ImportInstance, InstallExistingInstance, InstallPackToExistingInstance, InstanceRunning,
     InstallFailed, WorkflowRun, WorkflowRunNotFound
 } from "@amberite/contracts/engine");
@@ -56,6 +58,9 @@ pub(super) fn register(
             install_pack_to_existing_instance,
             install_pack_to_existing_instance_discard,
             install_pack_to_existing_instance_resume,
+            apply_share,
+            apply_share_discard,
+            apply_share_resume,
             cancel_workflow
         ]
     );
@@ -261,6 +266,34 @@ impl Handlers {
     ) -> Result<(), Failure<rsfx::Never>> {
         self.resume::<InstallPackToExistingInstance>(&execution_id)
             .await
+    }
+
+    async fn apply_share(
+        &self,
+        super::engine_rpcs::ApplyShare(payload): super::engine_rpcs::ApplyShare,
+        _: RpcContext,
+    ) -> Result<(), Failure<ApplyShareError>> {
+        self.refuse_running(&payload)
+            .await
+            .map_err(Failure::widen)?;
+        self.execute(payload).await.map_err(Failure::widen)
+    }
+
+    async fn apply_share_discard(
+        &self,
+        ApplyShareDiscard(payload): ApplyShareDiscard,
+        _: RpcContext,
+    ) -> Result<String, Failure<InstanceRunning>> {
+        self.refuse_running(&payload).await?;
+        self.execute_discard(payload).await
+    }
+
+    async fn apply_share_resume(
+        &self,
+        ApplyShareResume { execution_id }: ApplyShareResume,
+        _: RpcContext,
+    ) -> Result<(), Failure<rsfx::Never>> {
+        self.resume::<ApplyShare>(&execution_id).await
     }
 
     async fn execute<K: Kind>(

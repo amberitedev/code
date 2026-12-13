@@ -60,7 +60,7 @@ pub use self::run::{
 };
 pub(crate) use self::shared::{
     CONFIG_DIRECTORY, CONFIG_FILE_EXTENSIONS, CONFIG_FILE_TYPE,
-    CONFIG_SYNC_ENABLED, PublishReports, is_shareable_file_path,
+    CONFIG_SYNC_ENABLED, PublishReports, is_shareable_file_path, restore_data,
     set_applied_files, share_backend, shared_instance_update_data,
     shared_modpack_files,
 };

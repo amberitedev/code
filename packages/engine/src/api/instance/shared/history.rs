@@ -162,6 +162,21 @@ pub async fn restore_shared_instance_version(
     instance_id: &str,
     version: i32,
 ) -> crate::Result<InstallJobSnapshot> {
+    let data = restore_data(state, instance_id, version).await?;
+    crate::install::update_shared_instance(
+        instance_id.to_string(),
+        Some(data),
+        state,
+    )
+    .await
+}
+
+/// What putting the owner's instance back to `version` applies.
+pub(crate) async fn restore_data(
+    state: &Engine,
+    instance_id: &str,
+    version: i32,
+) -> crate::Result<crate::install::SharedInstanceInstallData> {
     let metadata = crate::state::get_instance(instance_id, &state.pool)
         .await?
         .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
@@ -190,12 +205,7 @@ pub async fn restore_shared_instance_version(
     )
     .await?;
     data.restore = Some(carried);
-    crate::install::update_shared_instance(
-        instance_id.to_string(),
-        Some(data),
-        state,
-    )
-    .await
+    Ok(data)
 }
 
 /// Deletes `version` from the instance's share history. The newest entry is the last push, so it

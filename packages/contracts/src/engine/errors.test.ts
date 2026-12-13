@@ -280,6 +280,9 @@ describe('the workflow calls', () => {
 		['InstallPackToExistingInstance', ['InstallFailed', 'InstanceRunning']],
 		['InstallPackToExistingInstanceDiscard', ['InstanceRunning']],
 		['InstallPackToExistingInstanceResume', []],
+		['ApplyShare', ['InstallFailed', 'InstanceRunning']],
+		['ApplyShareDiscard', ['InstanceRunning']],
+		['ApplyShareResume', []],
 		['WatchWorkflows', []],
 		['CancelWorkflow', ['WorkflowRunNotFound']],
 	])('%s fails with its own errors and the owner check', (tag, own) => {

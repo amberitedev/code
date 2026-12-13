@@ -66,6 +66,7 @@ mod types;
 
 pub(crate) use self::client::share_backend;
 pub(crate) use self::content::{set_applied_files, shared_modpack_files};
+pub(crate) use self::history::restore_data;
 pub(crate) use self::install::{
     check_shared_instance_availability_before_launch, shared_install_data,
     shared_instance_update_data,
