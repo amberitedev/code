@@ -1,8 +1,9 @@
 /** An instance's game logs, saved and live. Output has the user's name and tokens censored. */
 import * as Schema from 'effect/Schema'
-import { Rpc, RpcGroup } from 'effect/rpc'
+import * as Rpc from 'effect/rpc/Rpc'
+import * as RpcGroup from 'effect/rpc/RpcGroup'
 
-import { EngineError, Num, Remote } from './shared'
+import { Forbidden, InstanceNotFound, Num, Remote, SessionEnded } from './shared'
 
 export const LogType = Schema.Literals(['infoLog', 'crashReport'])
 export type LogType = typeof LogType.Type
@@ -36,7 +37,40 @@ export const LiveLog = Schema.TaggedUnion({
 })
 export type LiveLog = typeof LiveLog.Type
 
-export const LogRpcs = RpcGroup.make(
+/** The name is not that of a log file: not one plain file name ending in `.log`, `.txt` or `.gz`. */
+export class InvalidLogName extends Schema.TaggedError<InvalidLogName>()('InvalidLogName', {
+	filename: Schema.String,
+}) {
+	override get message(): string {
+		return `"${this.filename}" is not the name of a log.`
+	}
+}
+
+export class LogNotFound extends Schema.TaggedError<LogNotFound>()('LogNotFound', {
+	filename: Schema.String,
+}) {
+	override get message(): string {
+		return `There is no log ${this.filename}.`
+	}
+}
+
+/** Another program holds the log, usually the running game. It may pass once the game exits. */
+export class LogInUse extends Schema.TaggedError<LogInUse>()('LogInUse', {
+	filename: Schema.String,
+}) {
+	override get message(): string {
+		return `${this.filename} is in use. Try again once the game has closed.`
+	}
+}
+
+/** Every instance call can be refused by the host's access check. */
+const access = [SessionEnded, Forbidden, InstanceNotFound] as const
+
+/**
+ * The instance's logs. Each call fails only with its own errors; anything else is a defect. Both
+ * kinds do all of them.
+ */
+export const InstanceLogRpcs = RpcGroup.make(
 	/** The instance's log files and crash reports, newest first. */
 	Rpc.make('ListInstanceLogs', {
 		payload: {
@@ -45,19 +79,25 @@ export const LogRpcs = RpcGroup.make(
 			withoutOutput: Schema.optionalKey(Schema.Boolean),
 		},
 		success: Schema.Array(Log),
-		error: EngineError,
+		error: Schema.Union(access),
 	}).annotate(Remote, true),
 	Rpc.make('GetInstanceLogOutput', {
 		payload: LogFile,
 		success: Schema.String,
-		error: EngineError,
+		error: Schema.Union([...access, InvalidLogName, LogNotFound]),
 	}).annotate(Remote, true),
-	Rpc.make('DeleteInstanceLog', { payload: LogFile, error: EngineError }).annotate(Remote, true),
+	Rpc.make('DeleteInstanceLog', {
+		payload: LogFile,
+		error: Schema.Union([...access, InvalidLogName, LogNotFound, LogInUse]),
+	}).annotate(Remote, true),
 	Rpc.make('WatchLiveLog', {
 		payload: { instanceId: Schema.String },
 		success: LiveLog,
-		error: EngineError,
+		error: Schema.Union(access),
 		stream: true,
 	}),
-	Rpc.make('ClearLiveLog', { payload: { instanceId: Schema.String }, error: EngineError }),
+	Rpc.make('ClearLiveLog', {
+		payload: { instanceId: Schema.String },
+		error: Schema.Union(access),
+	}),
 )

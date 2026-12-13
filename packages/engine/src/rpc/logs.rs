@@ -2,19 +2,22 @@ use std::path::{Component, Path};
 
 use futures::{Stream, StreamExt, stream};
 use rsfx::import;
-use rsfx::rpc::{RpcContext, RpcServerBuilder};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
 use super::engine_rpcs::{
-    ClearLiveLog, DeleteInstanceLog, GetInstanceLogOutput, ListInstanceLogs,
-    WatchLiveLog,
+    ClearLiveLog, ClearLiveLogError, DeleteInstanceLog, DeleteInstanceLogError,
+    GetInstanceLogOutput, GetInstanceLogOutputError, ListInstanceLogs,
+    ListInstanceLogsError, WatchLiveLog, WatchLiveLogError,
 };
-use super::events::{Received, allowed, receive};
-use super::{
-    EngineError, EngineRpcs, Handlers, failed, invalid_input, streams, unary,
-};
+use super::events::{Received, receive};
+use super::shared::{die, fail, problem};
+use super::{EngineRpcs, Handlers, streams, unary};
+use crate::logs::LogProblem;
 use crate::{Event, LogEvent, logs};
 
-import!({ LiveLog, Log, LogType } from "@amberite/contracts/engine");
+import!({
+    InvalidLogName, LiveLog, Log, LogInUse, LogNotFound, LogType
+} from "@amberite/contracts/engine");
 
 pub(super) fn register(
     builder: RpcServerBuilder<EngineRpcs>,
@@ -41,11 +44,11 @@ impl Handlers {
             without_output,
         }: ListInstanceLogs,
         call: RpcContext,
-    ) -> Result<Vec<Log>, EngineError> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<Vec<Log>, Failure<ListInstanceLogsError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
         let logs = logs::get_logs(&self.engine, &instance_id, without_output)
             .await
-            .map_err(failed)?;
+            .map_err(|error| die(format!("{error:#}")))?;
         Ok(logs
             .into_iter()
             .map(|log| Log {
@@ -65,8 +68,8 @@ impl Handlers {
             filename,
         }: GetInstanceLogOutput,
         call: RpcContext,
-    ) -> Result<String, EngineError> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<String, Failure<GetInstanceLogOutputError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
         let output = logs::get_output_by_filename(
             &self.engine,
             &instance_id,
@@ -74,7 +77,11 @@ impl Handlers {
             log_file_name(&filename)?,
         )
         .await
-        .map_err(failed)?;
+        .map_err(|error| match problem(&error) {
+            Some(LogProblem::Missing) => not_found(&filename),
+            Some(LogProblem::NotALog) => invalid_name(&filename),
+            _ => die(format!("{error:#}")),
+        })?;
         Ok(output.into_string())
     }
 
@@ -86,8 +93,8 @@ impl Handlers {
             filename,
         }: DeleteInstanceLog,
         call: RpcContext,
-    ) -> Result<(), EngineError> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<(), Failure<DeleteInstanceLogError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
         logs::delete_logs_by_filename(
             &self.engine,
             &instance_id,
@@ -95,18 +102,24 @@ impl Handlers {
             log_file_name(&filename)?,
         )
         .await
-        .map_err(failed)
+        .map_err(|error| match problem(&error) {
+            Some(LogProblem::Missing) => not_found(&filename),
+            Some(LogProblem::InUse) => fail(LogInUse {
+                filename: filename.clone(),
+            }),
+            _ => die(format!("{error:#}")),
+        })
     }
 
     async fn clear_live_log(
         &self,
         ClearLiveLog { instance_id }: ClearLiveLog,
         call: RpcContext,
-    ) -> Result<(), EngineError> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<(), Failure<ClearLiveLogError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
         logs::clear_live_log_buffer(&self.engine, &instance_id)
             .await
-            .map_err(failed)
+            .map_err(|error| die(format!("{error:#}")))
     }
 
     /// Subscribes before reading the buffer, so a line written between the two may come twice but
@@ -115,7 +128,8 @@ impl Handlers {
         &self,
         WatchLiveLog { instance_id }: WatchLiveLog,
         call: RpcContext,
-    ) -> impl Stream<Item = Result<LiveLog, EngineError>> + Send + use<> {
+    ) -> impl Stream<Item = Result<LiveLog, Failure<WatchLiveLogError>>> + Send + use<>
+    {
         let rpc = self.clone();
         let lines = {
             let (rpc, instance_id) = (rpc.clone(), instance_id.clone());
@@ -141,20 +155,27 @@ impl Handlers {
             let (rpc, instance_id) = (rpc.clone(), instance_id.clone());
             stream::once(async move { rpc.buffered(&instance_id).await })
         };
-        let check =
-            async move { rpc.instance(&call, &instance_id).await.map(drop) };
-        allowed(check, buffered.chain(lines))
+        let lines = buffered.chain(lines);
+        stream::once(async move {
+            rpc.on_existing_instance(&call, &instance_id)
+                .await
+                .map(|_| lines)
+        })
+        .flat_map(|checked| match checked {
+            Ok(lines) => lines.left_stream(),
+            Err(error) => stream::iter([Err(error)]).right_stream(),
+        })
     }
 }
 
 impl Handlers {
-    async fn buffered(
+    async fn buffered<E>(
         &self,
         instance_id: &str,
-    ) -> Result<LiveLog, EngineError> {
+    ) -> Result<LiveLog, Failure<E>> {
         let output = logs::get_live_log_buffer(&self.engine, instance_id)
             .await
-            .map_err(failed)?;
+            .map_err(|error| die(format!("{error:#}")))?;
         Ok(LiveLog::Buffered {
             output: output.into_string(),
         })
@@ -190,10 +211,24 @@ fn to_engine_log_type(kind: LogType) -> logs::LogType {
 }
 
 /// The engine joins the name onto the instance's log folder, so it must not leave it.
-fn log_file_name(filename: &str) -> Result<&str, EngineError> {
+fn log_file_name<E: From<InvalidLogName>>(
+    filename: &str,
+) -> Result<&str, Failure<E>> {
     let mut components = Path::new(filename).components();
     match (components.next(), components.next()) {
         (Some(Component::Normal(_)), None) => Ok(filename),
-        _ => Err(invalid_input("A log is named by its file name")),
+        _ => Err(invalid_name(filename)),
     }
+}
+
+fn invalid_name<E: From<InvalidLogName>>(filename: &str) -> Failure<E> {
+    fail(InvalidLogName {
+        filename: filename.to_owned(),
+    })
+}
+
+fn not_found<E: From<LogNotFound>>(filename: &str) -> Failure<E> {
+    fail(LogNotFound {
+        filename: filename.to_owned(),
+    })
 }

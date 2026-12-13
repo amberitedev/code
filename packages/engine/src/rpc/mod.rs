@@ -107,6 +107,29 @@ impl Handlers {
             .map_err(|error| instance_failure(error, instance))
     }
 
+    /// As [`Self::on_instance`], and the instance exists: a host that lets a caller into any
+    /// instance does not know which do.
+    async fn on_existing_instance<E>(
+        &self,
+        call: &RpcContext,
+        instance: &str,
+    ) -> Result<Caller, Failure<E>>
+    where
+        E: From<SessionEnded> + From<Forbidden> + From<InstanceNotFound>,
+    {
+        let caller = self.on_instance(call, instance).await?;
+        let path =
+            instance_rows::get_instance_path_by_id(instance, &self.engine.pool)
+                .await
+                .map_err(|error| die(format!("{error:#}")))?;
+        if path.is_none() {
+            return Err(fail(InstanceNotFound {
+                instance_id: instance.to_owned(),
+            }));
+        }
+        Ok(caller)
+    }
+
     /// As [`Self::on_instance`], for a call only a player's instance does: a server answers
     /// `NotForThisKind`. `operation` is the call's tag.
     async fn on_played_instance<E>(
@@ -121,18 +144,7 @@ impl Handlers {
             + From<InstanceNotFound>
             + From<NotForThisKind>,
     {
-        let caller = self.on_instance(call, instance).await?;
-        // A host that lets a caller into any instance does not know which exist.
-        let exists =
-            instance_rows::get_instance_path_by_id(instance, &self.engine.pool)
-                .await
-                .map_err(|error| die(format!("{error:#}")))?
-                .is_some();
-        if !exists {
-            return Err(fail(InstanceNotFound {
-                instance_id: instance.to_owned(),
-            }));
-        }
+        let caller = self.on_existing_instance(call, instance).await?;
         let kind = self.engine.kind_of(instance);
         if self.engine.kinds.of(&kind).is_played() {
             return Ok(caller);

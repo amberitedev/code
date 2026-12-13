@@ -1,12 +1,16 @@
 use rsfx::import;
-use rsfx::rpc::{RpcContext, RpcServerBuilder};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use uuid::Uuid;
 
-use super::engine_rpcs::{KillProcess, ListInstanceProcesses, ListProcesses};
-use super::{EngineError, EngineRpcs, Handlers, failed, invalid_input, unary};
+use super::engine_rpcs::{
+    KillProcess, KillProcessError, ListInstanceProcesses,
+    ListInstanceProcessesError, ListProcesses, ListProcessesError,
+};
+use super::shared::{die, fail};
+use super::{EngineRpcs, Handlers, host_failure, instance_failure, unary};
 use crate::{process, state::ProcessMetadata};
 
-import!({ Process } from "@amberite/contracts/engine");
+import!({ InvalidProcessId, Process } from "@amberite/contracts/engine");
 
 pub(super) fn register(
     builder: RpcServerBuilder<EngineRpcs>,
@@ -24,10 +28,13 @@ impl Handlers {
         &self,
         _: ListProcesses,
         call: RpcContext,
-    ) -> Result<Vec<Process>, EngineError> {
-        let caller = self.caller(&call).await?;
+    ) -> Result<Vec<Process>, Failure<ListProcessesError>> {
+        let caller = self.caller(&call).await.map_err(host_failure)?;
+        let running = process::get_all(&self.engine)
+            .await
+            .map_err(|error| die(format!("{error:#}")))?;
         let mut visible = Vec::new();
-        for metadata in process::get_all(&self.engine).await.map_err(failed)? {
+        for metadata in running {
             let allowed =
                 self.access.require(&caller, Some(&metadata.instance_id));
             if allowed.await.is_ok() {
@@ -41,11 +48,11 @@ impl Handlers {
         &self,
         ListInstanceProcesses { instance_id }: ListInstanceProcesses,
         call: RpcContext,
-    ) -> Result<Vec<Process>, EngineError> {
-        self.instance(&call, &instance_id).await?;
+    ) -> Result<Vec<Process>, Failure<ListInstanceProcessesError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
         let running = process::get_by_instance_id(&self.engine, &instance_id)
             .await
-            .map_err(failed)?;
+            .map_err(|error| die(format!("{error:#}")))?;
         Ok(running.into_iter().map(to_process).collect())
     }
 
@@ -53,19 +60,24 @@ impl Handlers {
         &self,
         KillProcess { process_id }: KillProcess,
         call: RpcContext,
-    ) -> Result<(), EngineError> {
-        let caller = self.caller(&call).await?;
+    ) -> Result<(), Failure<KillProcessError>> {
+        let caller = self.caller(&call).await.map_err(host_failure)?;
         let uuid = Uuid::parse_str(&process_id)
-            .map_err(|_| invalid_input("A process is named by its UUID"))?;
-        let running = process::get_all(&self.engine).await.map_err(failed)?;
+            .map_err(|_| fail(InvalidProcessId { process_id }))?;
+        let running = process::get_all(&self.engine)
+            .await
+            .map_err(|error| die(format!("{error:#}")))?;
         let Some(metadata) = running.into_iter().find(|it| it.uuid == uuid)
         else {
             return Ok(());
         };
         self.access
             .require(&caller, Some(&metadata.instance_id))
-            .await?;
-        process::kill(&self.engine, uuid).await.map_err(failed)
+            .await
+            .map_err(|error| instance_failure(error, &metadata.instance_id))?;
+        process::kill(&self.engine, uuid)
+            .await
+            .map_err(|error| die(format!("{error:#}")))
     }
 }
 

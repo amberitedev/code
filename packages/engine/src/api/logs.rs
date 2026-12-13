@@ -35,6 +35,34 @@ pub enum LogType {
     CrashReport,
 }
 
+/// What a log call fails with that its caller can act on. It rides on an error as context, and
+/// `error.downcast_ref::<LogProblem>()` finds it again. Any other failure is a bug.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum LogProblem {
+    #[error("there is no such log")]
+    Missing,
+    #[error("the file is not a log")]
+    NotALog,
+    #[error("another program holds the log")]
+    InUse,
+}
+
+/// An I/O failure on the log at `path`, with the problem it names, if it names one.
+fn log_io(error: std::io::Error, path: &std::path::Path) -> crate::Error {
+    let problem = if error.kind() == std::io::ErrorKind::NotFound {
+        Some(LogProblem::Missing)
+    } else if crate::sandbox::is_held_elsewhere(&error) {
+        Some(LogProblem::InUse)
+    } else {
+        None
+    };
+    let error = crate::Error::from(IOError::with_path(error, path));
+    match problem {
+        Some(problem) => error.context(problem),
+        None => error,
+    }
+}
+
 const LOG_COMPACTION_THRESHOLD: usize = 20;
 
 #[derive(Serialize, Debug)]
@@ -89,8 +117,7 @@ fn open_log(
     path: &std::path::Path,
 ) -> crate::Result<std::fs::File> {
     let Some(folder) = server_folder(state, instance_path)? else {
-        return Ok(std::fs::File::open(path)
-            .map_err(|e| IOError::with_path(e, path))?);
+        return std::fs::File::open(path).map_err(|e| log_io(e, path));
     };
     let not_found = || std::io::Error::from(std::io::ErrorKind::NotFound);
     let file =
@@ -102,7 +129,7 @@ fn open_log(
             }
             Err(error) => Err(error),
         };
-    Ok(file.map_err(|e| IOError::with_path(e, path))?.into_std())
+    Ok(file.map_err(|e| log_io(e, path))?.into_std())
 }
 
 async fn resolve_instance_path(
@@ -473,7 +500,7 @@ async fn get_output_by_filename_from_path(
             return Ok(CensoredString::censor(compacted.output, &credentials));
         }
     }
-    bail!("file extension not supported {}", path.display())
+    bail!(LogProblem::NotALog)
 }
 
 #[tracing::instrument(skip(state))]
@@ -532,18 +559,17 @@ pub async fn delete_logs_by_filename(
             .metadata(&name)
             .is_ok_and(|metadata| metadata.is_file())
         {
-            return Err(IOError::with_path(
+            return Err(log_io(
                 std::io::Error::from(std::io::ErrorKind::NotFound),
                 &path,
-            )
-            .into());
+            ));
         }
-        folder
-            .remove(&name)
-            .map_err(|e| IOError::with_path(e, &path))?;
+        folder.remove(&name).map_err(|e| log_io(e, &path))?;
         return Ok(());
     }
-    io::remove_file(&path).await?;
+    tokio::fs::remove_file(&path)
+        .await
+        .map_err(|e| log_io(e, &path))?;
     Ok(())
 }
 
@@ -644,4 +670,27 @@ pub async fn get_generic_live_log_cursor(
         new_file,
         output,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::ErrorKind;
+
+    // Which program holds a log is not something every OS lets a test arrange, so the mapping is
+    // tested on the errors it receives.
+    #[test]
+    fn an_io_failure_names_the_problem_of_a_log() {
+        for (kind, problem) in [
+            (ErrorKind::NotFound, Some(LogProblem::Missing)),
+            (ErrorKind::ResourceBusy, Some(LogProblem::InUse)),
+            (ErrorKind::PermissionDenied, None),
+        ] {
+            let error = log_io(
+                std::io::Error::from(kind),
+                std::path::Path::new("latest.log"),
+            );
+            assert_eq!(error.downcast_ref::<LogProblem>().copied(), problem);
+        }
+    }
 }

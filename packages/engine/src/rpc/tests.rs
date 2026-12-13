@@ -1,4 +1,6 @@
 mod files;
+mod java_processes;
+mod logs;
 mod worlds;
 
 use std::fmt::Debug;
