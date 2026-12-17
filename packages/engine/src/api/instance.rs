@@ -3,13 +3,10 @@
 mod content;
 mod export_mrpack;
 mod files;
-pub use files::{
-    InstanceFileItem, check_save_destination, create_instance_directory,
-    delete_instance_file, list_instance_files, read_instance_file,
-    rename_instance_file, save_instance_file_as, store_file_paths,
-    validate_instance_file_write, write_instance_file,
-};
 pub(crate) use files::{InstanceFileWriter, ManagedPaths};
+pub use files::{
+    check_save_destination, save_instance_file_as, store_file_paths,
+};
 mod get;
 mod icon;
 mod install;

@@ -1,20 +1,11 @@
 use std::fmt::Write as _;
-use std::io::{BufRead, SeekFrom};
+use std::io::BufRead;
 use std::time::SystemTime;
 
 use anyhow::bail;
-use futures::TryFutureExt;
 use serde::{Deserialize, Serialize};
-use tokio::{
-    fs::File,
-    io::{AsyncReadExt, AsyncSeekExt},
-};
 
-use crate::{
-    Engine, ErrorKind,
-    sandbox::Folder,
-    util::io::{self, IOError},
-};
+use crate::{Engine, ErrorKind, sandbox::Folder, util::io::IOError};
 use contracts::Side;
 
 pub use crate::util::redactions::CensoredString;
@@ -64,13 +55,6 @@ fn log_io(error: std::io::Error, path: &std::path::Path) -> crate::Error {
 }
 
 const LOG_COMPACTION_THRESHOLD: usize = 20;
-
-#[derive(Serialize, Debug)]
-pub struct LatestLogCursor {
-    pub cursor: u64,
-    pub output: CensoredString,
-    pub new_file: bool,
-}
 
 #[derive(Clone, Copy, Debug, Default)]
 struct LogCompactionStats {
@@ -428,30 +412,6 @@ pub async fn get_logs(
     Ok(logs)
 }
 
-#[tracing::instrument(skip(state))]
-pub async fn get_logs_by_filename(
-    state: &Engine,
-    instance_id: &str,
-    log_type: LogType,
-    filename: String,
-) -> crate::Result<Logs> {
-    let instance_path = resolve_instance_path(instance_id, state).await?;
-
-    let path = match log_type {
-        LogType::InfoLog => state.directories.instance_logs_dir(&instance_path),
-        LogType::CrashReport => {
-            state.directories.crash_reports_dir(&instance_path)
-        }
-    }
-    .join(&filename);
-
-    let metadata = std::fs::metadata(&path)?;
-    let age = metadata.created().unwrap_or(SystemTime::UNIX_EPOCH);
-
-    Logs::build(state, log_type, age, &instance_path, filename, Some(true))
-        .await
-}
-
 async fn get_output_by_filename_from_path(
     state: &Engine,
     instance_path: &str,
@@ -507,26 +467,6 @@ pub async fn get_output_by_filename(
     let instance_path = resolve_instance_path(instance_id, state).await?;
     get_output_by_filename_from_path(state, &instance_path, log_type, file_name)
         .await
-}
-
-#[tracing::instrument(skip(state))]
-pub async fn delete_logs(
-    state: &Engine,
-    instance_id: &str,
-) -> crate::Result<()> {
-    let instance_path = resolve_instance_path(instance_id, state).await?;
-
-    let logs_folder = state.directories.instance_logs_dir(&instance_path);
-    for entry in std::fs::read_dir(&logs_folder)
-        .map_err(|e| IOError::with_path(e, &logs_folder))?
-    {
-        let entry = entry.map_err(|e| IOError::with_path(e, &logs_folder))?;
-        let path = entry.path();
-        if path.is_dir() {
-            io::remove_dir_all(&path).await?;
-        }
-    }
-    Ok(())
 }
 
 #[tracing::instrument(skip(state))]
@@ -592,78 +532,6 @@ pub async fn clear_live_log_buffer(
 ) -> crate::Result<()> {
     state.process_manager.remove_log_buffer(instance_id);
     Ok(())
-}
-
-#[tracing::instrument(skip(state))]
-pub async fn get_latest_log_cursor(
-    state: &crate::Engine,
-    instance_id: &str,
-    cursor: u64, // 0 to start at beginning of file
-) -> crate::Result<LatestLogCursor> {
-    get_generic_live_log_cursor(state, instance_id, "launcher_log.txt", cursor)
-        .await
-}
-
-#[tracing::instrument(skip(state))]
-pub async fn get_generic_live_log_cursor(
-    state: &Engine,
-    instance_id: &str,
-    log_file_name: &str,
-    mut cursor: u64, // 0 to start at beginning of file
-) -> crate::Result<LatestLogCursor> {
-    let instance_path = resolve_instance_path(instance_id, state).await?;
-    let logs_folder = state.directories.instance_logs_dir(&instance_path);
-    let path = logs_folder.join(log_file_name);
-    if !path.exists() {
-        // Allow silent failure if latest.log doesn't exist (as the instance may have been launched, but not yet created the file)
-        return Ok(LatestLogCursor {
-            cursor: 0,
-            new_file: false,
-            output: CensoredString::default(),
-        });
-    }
-
-    let mut file = File::open(&path)
-        .await
-        .map_err(|e| IOError::with_path(e, &path))?;
-    let metadata = file
-        .metadata()
-        .await
-        .map_err(|e| IOError::with_path(e, &path))?;
-
-    let mut new_file = false;
-    if cursor > metadata.len() {
-        // Cursor is greater than file length, reset cursor to 0
-        // Likely cause is that the file was rotated while the log was being read
-        cursor = 0;
-        new_file = true;
-    }
-
-    let mut buffer = Vec::new();
-    file.seek(SeekFrom::Start(cursor))
-        .map_err(|e| IOError::with_path(e, &path))
-        .await?; // Seek to cursor
-    let bytes_read = file
-        .read_to_end(&mut buffer)
-        .map_err(|e| IOError::with_path(e, &path))
-        .await?; // Read to end of file
-    let output = String::from_utf8_lossy(&buffer); // Convert to String
-    let compacted = compact_duplicate_lines(&output);
-    let cursor = cursor + bytes_read as u64; // Update cursor
-
-    let credentials = state.hooks().secrets(state).await?.minecraft;
-    maybe_emit_log_compaction_warning(
-        &state.events,
-        log_file_name,
-        compacted.stats,
-    )
-    .await;
-    let output = CensoredString::censor(compacted.output, &credentials);
-    Ok(LatestLogCursor {
-        cursor,
-        new_file,
-        output,
-    })
 }
 
 #[cfg(test)]

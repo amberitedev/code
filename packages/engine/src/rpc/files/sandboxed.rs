@@ -19,17 +19,17 @@ use super::super::shared::{cause, die, fail};
 use super::{
     CreateInstanceDirectoryError, DeleteInstanceFileError, DiskFull,
     ExtractDryRunResult, ExtractInstanceZipError, FileBusy, FileExists,
-    FileNotFound, FolderNotEmpty, InstanceFileKind, InstanceFileStat,
-    InstanceNotFound, InstanceZipRequest, InvalidArchive, InvalidPath,
-    LinkRefused, ListInstanceFilesError, ManagedByContent,
-    MoveInstanceFileError, ReadInstanceFileError, ServerOwnedFile,
-    StatInstanceFileError, WriteInstanceFileError, ZipInstanceFilesError,
+    FileNotFound, FolderNotEmpty, InstanceFileItem, InstanceFileKind,
+    InstanceFileStat, InstanceFileType, InstanceNotFound, InstanceZipRequest,
+    InvalidArchive, InvalidPath, LinkRefused, ListInstanceFilesError,
+    ManagedByContent, MoveInstanceFileError, ReadInstanceFileError,
+    ServerOwnedFile, StatInstanceFileError, WriteInstanceFileError,
+    ZipInstanceFilesError,
 };
 use crate::{
     Engine,
     api::pack::install_from::PackFormat,
     archive::{self, ArchiveError, NoRoom},
-    instance::InstanceFileItem,
     kinds::{FileGuard, Kind, Refusal},
     sandbox::{self, Folder},
     state::instances::adapters::sqlite::instance_rows,
@@ -263,15 +263,16 @@ pub(super) async fn list(
             }
             let Ok(meta) = entry.metadata() else { continue };
             let kind = if meta.file_type().is_symlink() {
-                "symlink"
+                InstanceFileType::Symlink
             } else if meta.is_dir() {
-                "directory"
+                InstanceFileType::Directory
             } else {
-                "file"
+                InstanceFileType::File
             };
-            let count = (kind == "directory")
+            let count = (kind == InstanceFileType::Directory)
                 .then(|| {
-                    entry.open_dir().ok()?.entries().ok().map(Iterator::count)
+                    let entries = entry.open_dir().ok()?.entries().ok()?;
+                    Some(entries.count() as u64)
                 })
                 .flatten();
             let path = path
@@ -281,10 +282,10 @@ pub(super) async fn list(
                 read_only: files.guard.edit(&files.folder, &path).is_err(),
                 path,
                 name,
-                kind: kind.to_owned(),
                 modified: since_epoch(meta.modified()),
                 created: since_epoch(meta.created()),
-                size: (kind == "file").then(|| meta.len()),
+                size: (kind == InstanceFileType::File).then(|| meta.len()),
+                r#type: kind,
                 count,
             });
         }
