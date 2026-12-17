@@ -8,9 +8,11 @@ import * as NodePath from 'node:path'
 
 const DISPATCHER = '.vite-hooks/_'
 
-const configured = NodeChildProcess.spawnSync('git', ['config', '--get', 'core.hooksPath'], {
+// No git, or no hooksPath set: nothing to fix.
+const read = NodeChildProcess.spawnSync('git', ['config', '--get', 'core.hooksPath'], {
 	encoding: 'utf8',
-}).stdout.trim()
+})
+const configured = read.status === 0 ? read.stdout.trim() : ''
 const normalized = configured.replaceAll('\\', '/').replace(/\/$/, '')
 if (NodePath.isAbsolute(configured) && normalized.endsWith(`/${DISPATCHER}`)) {
 	NodeChildProcess.spawnSync('git', ['config', 'core.hooksPath', DISPATCHER])
