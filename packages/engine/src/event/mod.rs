@@ -1,28 +1,66 @@
-//! Theseus state management system
-use dashmap::DashMap;
+//! What the engine tells its host and its screens. Live data never rides the event bus: a list
+//! that lives in the database re-reads on its [`keys`], and what lives only in memory is a
+//! `SubscriptionRef` (loading bars) or a `PubSub` (warnings, game log lines). The bus is left for
+//! the host's follow-ups, such as Discord status and synced options, and its REST sockets.
+use rsfx::{PubSub, SubscriptionRef};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
 pub mod emit;
 
-/// Log lines are an event each, so the buffer absorbs a burst before a slow subscriber lags.
 const EVENT_CAPACITY: usize = 4096;
 
-/// Where an engine sends its events. The host creates it and subscribes before the engine
-/// starts, so startup events reach it; with no subscriber, events are dropped.
+/// Game log lines a slow reader may fall behind by before it loses the oldest.
+const LOG_CAPACITY: usize = 4096;
+
+const WARNING_CAPACITY: usize = 64;
+
+/// The Reactivity keys the engine's lists read on. A write invalidates the keys of what it
+/// changed, through [`emit`].
+pub mod keys {
+    /// The instance list.
+    pub const INSTANCES: &str = "instances";
+    /// Every instance's screenshots, as the App lists them.
+    pub const SCREENSHOTS: &str = "screenshots";
+
+    /// One instance's row.
+    pub fn instance(id: &str) -> String {
+        format!("instance:{id}")
+    }
+
+    /// The files in one instance's folder.
+    pub fn files(id: &str) -> String {
+        format!("files:{id}")
+    }
+
+    /// One instance's worlds and servers.
+    pub fn worlds(id: &str) -> String {
+        format!("worlds:{id}")
+    }
+}
+
+/// Where an engine sends what it does. The host creates it before the engine starts, so its
+/// startup reaches the host; with no subscriber, events are dropped.
 #[derive(Clone)]
 pub struct EventSink {
     tx: broadcast::Sender<Event>,
-    loading_bars: Arc<DashMap<Uuid, LoadingBar>>,
+    loading: Arc<Mutex<BTreeMap<Uuid, LoadingBar>>>,
+    loading_bars: SubscriptionRef<Vec<LoadingBar>>,
+    warnings: PubSub<String>,
+    logs: PubSub<LogPayload>,
 }
 
 impl EventSink {
     pub fn new() -> Self {
         Self {
             tx: broadcast::Sender::new(EVENT_CAPACITY),
-            loading_bars: Arc::new(DashMap::new()),
+            loading: Arc::default(),
+            loading_bars: SubscriptionRef::new(Vec::new()),
+            warnings: PubSub::sliding(WARNING_CAPACITY),
+            logs: PubSub::sliding(LOG_CAPACITY),
         }
     }
 
@@ -34,36 +72,23 @@ impl EventSink {
         let _ = self.tx.send(event);
     }
 
-    /// One item for each event `pick` keeps, from now on, and one whenever the reader fell behind
-    /// and may have missed one.
-    pub fn signals<P>(
-        &self,
-        pick: P,
-    ) -> impl futures::Stream<Item = ()> + Send + use<P>
-    where
-        P: Fn(&Event) -> bool + Send + 'static,
-    {
-        futures::stream::unfold(
-            (self.subscribe(), pick),
-            |(mut receiver, pick)| async move {
-                loop {
-                    match receiver.recv().await {
-                        Ok(event) if !pick(&event) => continue,
-                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                            return Some(((), (receiver, pick)));
-                        }
-                        Err(broadcast::error::RecvError::Closed) => {
-                            return None;
-                        }
-                    }
-                }
-            },
-        )
+    /// The loading bars now, then after each change worth showing.
+    pub fn loading_bars(&self) -> &SubscriptionRef<Vec<LoadingBar>> {
+        &self.loading_bars
     }
 
-    // Values provided should not be used directly, as they are clones and are not guaranteed to be up-to-date
-    pub fn loading_bars(&self) -> DashMap<Uuid, LoadingBar> {
-        (*self.loading_bars).clone()
+    /// Each warning raised for a person to see.
+    pub fn warnings(&self) -> &PubSub<String> {
+        &self.warnings
+    }
+
+    /// Each line a game logs.
+    pub fn logs(&self) -> &PubSub<LogPayload> {
+        &self.logs
+    }
+
+    fn publish_loading(&self, bars: &BTreeMap<Uuid, LoadingBar>) {
+        self.loading_bars.set(bars.values().cloned().collect());
     }
 }
 
@@ -92,14 +117,10 @@ impl std::fmt::Debug for EventSink {
     )
 )]
 pub enum Event {
-    Loading(LoadingPayload),
     Process(ProcessPayload),
     Instance(InstancePayload),
-    Warning(WarningPayload),
-    Log(LogPayload),
     /// Something in an instance's watched files changed on disk, once per batch of the watcher and
-    /// again once the content index caught up: whoever lists its files reads them again. No
-    /// paths, so it stays one small event.
+    /// again once the content index caught up. No paths, so it stays one small event.
     FilesChanged {
         instance_id: String,
     },
@@ -111,18 +132,11 @@ pub enum Event {
         instance_id: String,
         paths: Vec<String>,
     },
-    /// An instance's play time was saved or submitted. In-process only, for the instance list: an
-    /// `Edited` would make the App reconcile synced options once a minute while a game runs.
-    #[serde(skip)]
-    PlayTimeChanged {
-        instance_id: String,
-    },
 }
 
-#[derive(Serialize, Debug, Clone)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct LoadingBar {
-    // loading_bar_uuid not be used directly by external functions as it may not reflect the current state of the loading bar/hashmap
     pub loading_bar_uuid: Uuid,
     pub message: String,
     pub total: f64,
@@ -135,20 +149,19 @@ pub struct LoadingBar {
 #[derive(Debug)]
 pub struct LoadingBarId(Uuid, EventSink);
 
-// When Loading bar id is dropped, we should remove it from the hashmap
+/// The bar is done once its id drops.
 impl Drop for LoadingBarId {
     fn drop(&mut self) {
         let Self(loader_uuid, events) = self;
-        if let Some((_, bar)) = events.loading_bars.remove(loader_uuid) {
-            let fraction = bar.current / bar.total;
-            events.send(Event::Loading(LoadingPayload {
-                fraction: None,
-                message: "Completed".to_string(),
-                event: bar.bar_type,
-                loader_uuid: loader_uuid.to_string(),
-            }));
+        let mut bars = events
+            .loading
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let Some(bar) = bars.remove(loader_uuid) {
+            events.publish_loading(&bars);
             tracing::trace!(
-                "Exited at {fraction} for loading bar: {:?}",
+                "Exited at {} for loading bar: {:?}",
+                bar.current / bar.total,
                 loader_uuid
             );
         }
@@ -208,21 +221,6 @@ pub enum LoadingBarType {
         version: String,
         current_version: String,
     },
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct LoadingPayload {
-    pub event: LoadingBarType,
-    pub loader_uuid: String,
-    pub fraction: Option<f64>, // by convention, if optional, it means the loading is done
-    pub message: String,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct WarningPayload {
-    pub message: String,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -317,11 +315,11 @@ pub enum EventError {
 
 #[cfg(test)]
 mod tests {
-    use super::emit::{emit_instance, emit_loading, init_loading};
+    use super::emit::{emit_loading, init_loading};
     use super::*;
 
     #[tokio::test]
-    async fn loading_bars_need_no_subscriber_and_events_reach_one() {
+    async fn a_loading_bar_shows_until_its_id_drops() {
         let events = EventSink::new();
         let bar = init_loading(
             &events,
@@ -331,17 +329,9 @@ mod tests {
         )
         .await
         .unwrap();
-        emit_loading(&bar, 1.0, None).unwrap();
+        emit_loading(&bar, 0.5, None).unwrap();
+        assert_eq!(events.loading_bars().get()[0].current, 0.5);
         drop(bar);
-        assert!(events.loading_bars().is_empty());
-
-        let mut received = events.subscribe();
-        emit_instance(&events, "a", InstancePayloadType::Edited)
-            .await
-            .unwrap();
-        assert!(matches!(
-            received.try_recv(),
-            Ok(Event::Instance(InstancePayload { instance_id, .. })) if instance_id == "a"
-        ));
+        assert!(events.loading_bars().get().is_empty());
     }
 }

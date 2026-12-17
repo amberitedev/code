@@ -455,8 +455,7 @@ async fn install_minecraft_inner(
         &state.pool,
     )
     .await?;
-    emit_instance(&state.events, &instance.id, InstancePayloadType::Edited)
-        .await?;
+    emit_instance(state, &instance.id, InstancePayloadType::Edited).await?;
 
     let result = Box::pin(async {
 		let instance_path =
@@ -814,7 +813,7 @@ async fn install_minecraft_inner(
 			&state.pool,
 		)
 		.await?;
-		emit_instance(&state.events, &instance.id, InstancePayloadType::Edited).await?;
+		emit_instance(state, &instance.id, InstancePayloadType::Edited).await?;
 	}
     if let Some(loading_bar) = &loading_bar {
         emit_loading(loading_bar, 1.0, Some("Finished installing"))?;
@@ -837,12 +836,9 @@ async fn install_minecraft_inner(
                 "Failed to restore install stage for instance {}: {error}",
                 instance.id
             );
-        } else if let Err(error) = emit_instance(
-            &state.events,
-            &instance.id,
-            InstancePayloadType::Edited,
-        )
-        .await
+        } else if let Err(error) =
+            emit_instance(state, &instance.id, InstancePayloadType::Edited)
+                .await
         {
             tracing::error!(
                 "Failed to emit restored install stage for instance {}: {error}",
@@ -1214,12 +1210,13 @@ pub async fn launch_minecraft(
         };
         if let Some((host, port)) = original {
             crate::event::emit::emit_server_joined(
-                &state.events,
+                state,
                 &instance.id,
                 &host,
                 port,
                 Utc::now(),
-            );
+            )
+            .await;
         }
 
         address.resolve().await?;

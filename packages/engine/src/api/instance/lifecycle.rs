@@ -70,12 +70,8 @@ async fn create_inner(
     .await?;
 
     let result = async {
-        emit_instance(
-            &state.events,
-            &instance.id,
-            InstancePayloadType::Created,
-        )
-        .await?;
+        emit_instance(state, &instance.id, InstancePayloadType::Created)
+            .await?;
 
         crate::state::get_instance(&instance.id, &state.pool)
             .await?
@@ -119,12 +115,8 @@ pub async fn edit(
         .await?
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
 
-    emit_instance(
-        &state.events,
-        &instance.instance.id,
-        InstancePayloadType::Edited,
-    )
-    .await?;
+    emit_instance(state, &instance.instance.id, InstancePayloadType::Edited)
+        .await?;
 
     Ok(instance)
 }
@@ -145,12 +137,8 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
         .await?;
 
     if let Some(instance) = instance {
-        emit_instance(
-            &state.events,
-            &instance.id,
-            InstancePayloadType::Removed,
-        )
-        .await?;
+        emit_instance(state, &instance.id, InstancePayloadType::Removed)
+            .await?;
     }
 
     Ok(())

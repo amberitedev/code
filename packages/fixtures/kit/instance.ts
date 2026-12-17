@@ -218,17 +218,9 @@ export async function finished(who: App | Core, executionId: string): Promise<vo
 	// Undefined while the run goes on, null once it is gone, or why it failed. A finished run is removed.
 	const outcome = await engine(who, (rpc) =>
 		rpc.WatchWorkflows().pipe(
-			Stream.map((change) => {
-				switch (change._tag) {
-					case 'Snapshot': {
-						const run = change.rows.find((row) => row.executionId === executionId)
-						return run ? failed(run) : null
-					}
-					case 'Upsert':
-						return change.row.executionId === executionId ? failed(change.row) : undefined
-					case 'Remove':
-						return change.id === executionId ? null : undefined
-				}
+			Stream.map((runs) => {
+				const run = runs.find((row) => row.executionId === executionId)
+				return run ? failed(run) : null
 			}),
 			Stream.filter((each) => each !== undefined),
 			Stream.runHead,

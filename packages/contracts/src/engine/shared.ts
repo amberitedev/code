@@ -81,14 +81,6 @@ export class SessionEnded extends Schema.TaggedError<SessionEnded>()('SessionEnd
 	message: Schema.String,
 }) {}
 
-/**
- * A stream of changes fell behind and missed some, so it ended. Subscribe again, and read the
- * current state again too.
- */
-export class Lagged extends Schema.TaggedError<Lagged>()('Lagged', {
-	message: Schema.String,
-}) {}
-
 /** No instance by this id that the caller may use. */
 export class InstanceNotFound extends Schema.TaggedError<InstanceNotFound>()('InstanceNotFound', {
 	instanceId: Schema.String,
@@ -126,7 +118,6 @@ export const EngineError = Schema.Union([
 	NotFound,
 	Conflict,
 	SharedInstanceUnavailable,
-	Lagged,
 	EngineFailure,
 ])
 export type EngineError = typeof EngineError.Type

@@ -659,7 +659,7 @@ pub(super) async fn finish_job(
     engine::install::idle(&state.engine, &id).await;
     drop(hold);
     let _ = engine::emit_instance(
-        &state.engine.events,
+        &state.engine,
         &id,
         engine::InstancePayloadType::Edited,
     )

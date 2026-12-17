@@ -22,8 +22,7 @@ pub async fn ensure_shared_instance(
         return Ok(attachment);
     }
     let (_, attachment) = owned_shared_instance(instance_id, state).await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
     Ok(attachment)
 }
 
@@ -41,8 +40,7 @@ pub async fn ensure_unpublished_shared_instance(
         .await?
         .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
     attach_new_shared_instance(&metadata, state).await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
     shared_attachment(instance_id, state).await?.ok_or_else(|| {
         crate::ErrorKind::InputError(
             "shared instance attachment was not persisted".to_string(),

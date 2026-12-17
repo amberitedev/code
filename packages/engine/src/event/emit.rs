@@ -1,15 +1,15 @@
-use super::{EventSink, LoadingBarId};
+use super::{EventSink, LoadingBarId, keys};
 use crate::event::{
     Event, EventError, InstancePayload, InstancePayloadType, LoadingBar,
-    LoadingBarType, LoadingPayload, ProcessPayload, ProcessPayloadType,
-    WarningPayload,
+    LoadingBarType, ProcessPayload, ProcessPayloadType,
 };
+use crate::state::Engine;
 use futures::prelude::*;
 use uuid::Uuid;
 
 /*
-   Events are how the engine tells its host what happened. The host creates an EventSink,
-   subscribes to it, and passes it to Engine; the emit_x functions send through it.
+   Loading bars, warnings and the changes the engine announces. A change invalidates the
+   Reactivity keys of the lists it touches and tells the host on the event bus.
 
    For emit_loading() specifically, we need to initialize the loading bar with init_loading() first and pass the received loader in
 
@@ -27,48 +27,41 @@ use uuid::Uuid;
 /// This will generate a LoadingBarId, which is used to refer to the loading bar uniquely.
 /// total is the total amount of work to be done- all emissions will be considered a fraction of this value (should be 1 or 100 for simplicity)
 /// title is the title of the loading bar
-/// The app will wait for this loading bar to finish before exiting, as it is considered safe.
 pub async fn init_loading(
     events: &EventSink,
     bar_type: LoadingBarType,
     total: f64,
     title: &str,
 ) -> crate::Result<LoadingBarId> {
-    let key = init_loading_unsafe(events, bar_type, total, title).await?;
-    Ok(key)
-}
-
-/// An unsafe loading bar can be created without adding it to the SafeProcesses list,
-/// meaning that the app won't ask to wait for it to finish before exiting.
-pub async fn init_loading_unsafe(
-    events: &EventSink,
-    bar_type: LoadingBarType,
-    total: f64,
-    title: &str,
-) -> crate::Result<LoadingBarId> {
     let key = LoadingBarId(Uuid::new_v4(), events.clone());
-
-    events.loading_bars.insert(
+    let mut bars = lock(events);
+    bars.insert(
         key.0,
         LoadingBar {
             loading_bar_uuid: key.0,
             message: title.to_string(),
             total,
             current: 0.0,
-            last_sent: -1.0,
+            last_sent: 0.0,
             bar_type,
         },
     );
-    // attempt an initial loading_emit event to the frontend
-    emit_loading(&key, 0.0, None)?;
+    events.publish_loading(&bars);
+    drop(bars);
     Ok(key)
 }
 
-// emit_loading emits a loading event to the frontend
-// key refers to the loading bar to update
-// increment refers to by what relative increment to the loading struct's total to update
-// message is the message to display on the loading bar- if None, use the loading bar's default one
-// By convention, fraction is the fraction of the progress bar that is filled
+fn lock(
+    events: &EventSink,
+) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<Uuid, LoadingBar>> {
+    events
+        .loading
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Moves a loading bar `increment_frac` of its total along, with `message` in place of its own.
+/// Its watchers hear of it once it has moved half a percent since they last did.
 #[tracing::instrument(level = "debug")]
 pub fn emit_loading(
     key: &LoadingBarId,
@@ -76,56 +69,43 @@ pub fn emit_loading(
     message: Option<&str>,
 ) -> crate::Result<()> {
     let LoadingBarId(uuid, events) = key;
-
-    let Some(mut loading_bar) = events.loading_bars.get_mut(uuid) else {
+    let mut bars = lock(events);
+    let Some(bar) = bars.get_mut(uuid) else {
         return Err(EventError::NoLoadingBar(*uuid).into());
     };
-
-    // Tick up loading bar
-    loading_bar.current += increment_frac;
-    let display_frac = loading_bar.current / loading_bar.total;
-
-    if f64::abs(display_frac - loading_bar.last_sent) > 0.005 {
-        events.send(Event::Loading(LoadingPayload {
-            fraction: if display_frac >= 1.0 {
-                None // by convention, when its done, we submit None
-            // any further updates will be ignored (also sending None)
-            } else {
-                Some(display_frac)
-            },
-            message: message.unwrap_or(&loading_bar.message).to_string(),
-            event: loading_bar.bar_type.clone(),
-            loader_uuid: loading_bar.loading_bar_uuid.to_string(),
-        }));
-
-        loading_bar.last_sent = display_frac;
+    bar.current += increment_frac;
+    let fraction = bar.current / bar.total;
+    if f64::abs(fraction - bar.last_sent) > 0.005 {
+        bar.last_sent = fraction;
+        if let Some(message) = message {
+            message.clone_into(&mut bar.message);
+        }
+        events.publish_loading(&bars);
     }
-
     Ok(())
 }
 
-// emit_warning(message)
+/// Raises a warning for a person to see.
 pub async fn emit_warning(
     events: &EventSink,
     message: &str,
 ) -> crate::Result<()> {
-    events.send(Event::Warning(WarningPayload {
-        message: message.to_string(),
-    }));
+    events.warnings.publish(message.to_string()).await;
     tracing::warn!("{}", message);
     Ok(())
 }
 
-// emit_process(instance_id, uuid, event, crashed, message)
+/// A game started or exited, which changes its instance's play times.
 pub async fn emit_process(
-    events: &EventSink,
+    engine: &Engine,
     instance_id: &str,
     uuid: Uuid,
     event: ProcessPayloadType,
     crashed: bool,
     message: &str,
 ) -> crate::Result<()> {
-    events.send(Event::Process(ProcessPayload {
+    engine.pool.reactivity().invalidate([keys::INSTANCES]);
+    engine.events.send(Event::Process(ProcessPayload {
         instance_id: instance_id.to_string(),
         uuid: uuid.to_string(),
         event,
@@ -135,13 +115,36 @@ pub async fn emit_process(
     Ok(())
 }
 
-// emit_instance(path, event)
+/// Something about an instance changed: the lists that show it read again, and the host hears.
 pub async fn emit_instance(
-    events: &EventSink,
+    engine: &Engine,
     instance_id: &str,
     event: InstancePayloadType,
 ) -> crate::Result<()> {
-    events.send(Event::Instance(InstancePayload {
+    let row = [keys::INSTANCES.to_owned(), keys::instance(instance_id)];
+    let reactivity = engine.pool.reactivity();
+    match &event {
+        InstancePayloadType::Created
+        | InstancePayloadType::Edited
+        | InstancePayloadType::Removed => {
+            reactivity.invalidate(row);
+            reactivity.invalidate([keys::SCREENSHOTS]);
+        }
+        InstancePayloadType::Synced => reactivity.invalidate(row),
+        InstancePayloadType::ContentInstallFinished { .. }
+        | InstancePayloadType::ContentInstallFailed { .. } => {
+            reactivity.invalidate([keys::instance(instance_id)])
+        }
+        InstancePayloadType::ServersUpdated
+        | InstancePayloadType::WorldUpdated { .. }
+        | InstancePayloadType::ServerJoined { .. } => {
+            reactivity.invalidate([keys::worlds(instance_id)])
+        }
+        InstancePayloadType::ScreenshotsUpdated => {
+            reactivity.invalidate([keys::SCREENSHOTS])
+        }
+    }
+    engine.events.send(Event::Instance(InstancePayload {
         instance_id: instance_id.to_string(),
         event,
     }));
@@ -149,21 +152,56 @@ pub async fn emit_instance(
 }
 
 /// A game in `instance_id` joined a server, which the host has recorded by now.
-pub(crate) fn emit_server_joined(
-    events: &EventSink,
+pub(crate) async fn emit_server_joined(
+    engine: &Engine,
     instance_id: &str,
     host: &str,
     port: u16,
     timestamp: chrono::DateTime<chrono::Utc>,
 ) {
-    events.send(Event::Instance(InstancePayload {
-        instance_id: instance_id.to_string(),
-        event: InstancePayloadType::ServerJoined {
+    let _ = emit_instance(
+        engine,
+        instance_id,
+        InstancePayloadType::ServerJoined {
             host: host.to_string(),
             port,
             timestamp: timestamp.to_rfc3339(),
         },
-    }));
+    )
+    .await;
+}
+
+/// Files in `instance_id` changed, as paths relative to its folder.
+pub(crate) fn emit_paths_changed(
+    engine: &Engine,
+    instance_id: &str,
+    paths: Vec<String>,
+) {
+    engine
+        .pool
+        .reactivity()
+        .invalidate([keys::files(instance_id)]);
+    engine.events.send(Event::PathsChanged {
+        instance_id: instance_id.to_owned(),
+        paths,
+    });
+}
+
+/// Something in `instance_id`'s watched files changed on disk.
+pub(crate) fn emit_files_changed(engine: &Engine, instance_id: &str) {
+    engine
+        .pool
+        .reactivity()
+        .invalidate([keys::files(instance_id)]);
+    engine.events.send(Event::FilesChanged {
+        instance_id: instance_id.to_owned(),
+    });
+}
+
+/// An instance's play time was saved or submitted. Only the instance list shows it: an `Edited`
+/// would make the App reconcile synced options once a minute while a game runs.
+pub(crate) fn emit_play_time(engine: &Engine) {
+    engine.pool.reactivity().invalidate([keys::INSTANCES]);
 }
 
 // loading_join! macro

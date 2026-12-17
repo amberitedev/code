@@ -590,8 +590,7 @@ pub(crate) async fn reset_orphaned_install_stages(
             &state.pool,
         )
         .await?;
-        emit_instance(&state.events, &instance.id, InstancePayloadType::Edited)
-            .await?;
+        emit_instance(state, &instance.id, InstancePayloadType::Edited).await?;
     }
     Ok(())
 }

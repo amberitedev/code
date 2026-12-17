@@ -9,7 +9,7 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use rsfx::schema::{Json, JsonCodec};
 use rsfx::workflow::{RunStatus, WorkflowEngine, WorkflowRun as LiveRun};
-use rsfx::{Cause, LiveMap, MapChanges, Never, Reason};
+use rsfx::{Cause, Never, Reason, SubscriptionRef};
 
 use super::Kind;
 use crate::install::{
@@ -35,44 +35,51 @@ type Describe = Arc<
 
 #[derive(Clone)]
 pub(crate) struct Runs {
-    rows: LiveMap<String, WorkflowRun>,
+    rows: SubscriptionRef<BTreeMap<String, WorkflowRun>>,
     describers: Arc<Mutex<BTreeMap<&'static str, Describe>>>,
 }
 
 impl Default for Runs {
     fn default() -> Self {
         Self {
-            rows: LiveMap::new(|run: &WorkflowRun| run.execution_id.clone()),
+            rows: SubscriptionRef::new(BTreeMap::new()),
             describers: Arc::default(),
         }
     }
 }
 
 impl Runs {
-    pub(crate) fn changes(&self) -> MapChanges<String, WorkflowRun> {
-        self.rows.changes()
+    /// The list now, then the whole list after each change.
+    pub(crate) fn changes(
+        &self,
+    ) -> impl futures::Stream<Item = Vec<WorkflowRun>> + Send + use<> {
+        self.rows.changes().map(|rows| rows.into_values().collect())
+    }
+
+    fn row(&self, execution_id: &str) -> Option<WorkflowRun> {
+        self.rows.get().get(execution_id).cloned()
     }
 
     /// Lists a run, unless it is listed.
     pub(crate) fn begin(&self, row: WorkflowRun) {
-        if self.rows.get(&row.execution_id).is_none() {
-            self.rows.upsert(row);
+        if self.row(&row.execution_id).is_none() {
+            self.rows.update(|rows| {
+                rows.entry(row.execution_id.clone()).or_insert(row);
+            });
         }
     }
 
     /// Whether a run on the instance failed and waits for a resume or a cancel, which leaves the
     /// instance mid-change until then.
     pub(crate) fn paused(&self, instance_id: &str) -> bool {
-        self.rows.rows().into_iter().any(|row| {
+        self.rows.get().values().any(|row| {
             row.instance_id.as_deref() == Some(instance_id)
                 && matches!(row.status, WorkflowStatus::Failed { .. })
         })
     }
 
     pub(super) fn status(&self, execution_id: &str) -> Option<WorkflowStatus> {
-        self.rows
-            .get(&execution_id.to_owned())
-            .map(|row| row.status)
+        self.row(execution_id).map(|row| row.status)
     }
 
     /// Waits until `done` answers, asking again after each change to the list.
@@ -93,8 +100,8 @@ impl Runs {
 
     pub(crate) fn for_instance(&self, instance_id: &str) -> Vec<String> {
         self.rows
-            .rows()
-            .into_iter()
+            .get()
+            .into_values()
             .filter(|row| row.instance_id.as_deref() == Some(instance_id))
             .map(|row| row.execution_id)
             .collect()
@@ -133,36 +140,33 @@ impl Runs {
 
     /// The step a run is at, for the error of a step that failed.
     pub(super) fn phase(&self, execution_id: &str) -> InstallPhaseId {
-        self.rows
-            .get(&execution_id.to_owned())
+        self.row(execution_id)
             .map_or(InstallPhaseId::PreparingInstance, |row| row.phase)
     }
 
     /// Matches the list to rsfx's runs: a finished run leaves, one a restart found joins from its
-    /// payload, and a row changes only when its status does.
+    /// payload, and a listed run takes rsfx's status.
     pub(super) async fn follow(
         &self,
         engine: &WorkflowEngine,
         live: &BTreeMap<String, LiveRun>,
     ) {
-        for row in self.rows.rows() {
-            if !live.contains_key(&row.execution_id) {
-                self.rows.remove(&row.execution_id);
-            }
-        }
+        let listed = self.rows.get();
+        let mut found = BTreeMap::new();
         for (id, run) in live {
-            let (row, listed) = match self.rows.get(id) {
-                Some(row) => (row, true),
-                None => match self.read(engine, run).await {
-                    Some(row) => (row, false),
-                    None => continue,
-                },
-            };
-            let status = status(&run.status, row.phase.clone());
-            if !listed || row.status != status {
-                self.rows.upsert(WorkflowRun { status, ..row });
+            if !listed.contains_key(id)
+                && let Some(row) = self.read(engine, run).await
+            {
+                found.insert(id.clone(), row);
             }
         }
+        self.rows.update(|rows| {
+            rows.retain(|id, _| live.contains_key(id));
+            rows.extend(found);
+            for (id, row) in rows.iter_mut() {
+                row.status = status(&live[id].status, row.phase.clone());
+            }
+        });
     }
 
     /// The row of a run this list has not seen. rsfx lists registered workflows only.
@@ -297,10 +301,12 @@ impl RunProgress {
             }
             *published = Some((phase, Instant::now()));
         }
-        self.runs.rows.update(&self.execution_id, |row| {
-            row.phase = phase_id(phase);
-            row.details = phase_details(details);
-            row.progress = progress.map(install_progress);
+        self.runs.rows.update(|rows| {
+            if let Some(row) = rows.get_mut(&self.execution_id) {
+                row.phase = phase_id(phase);
+                row.details = phase_details(details);
+                row.progress = progress.map(install_progress);
+            }
         });
     }
 }

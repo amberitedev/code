@@ -70,12 +70,7 @@ async fn react(
                 let Some(engine) = engine.upgrade() else {
                     return;
                 };
-                if !matches!(
-                    event,
-                    Event::Log(_)
-                        | Event::Loading(_)
-                        | Event::FilesChanged { .. }
-                ) {
+                if !matches!(event, Event::FilesChanged { .. }) {
                     tauri::async_runtime::spawn(follow(
                         engine.clone(),
                         event.clone(),

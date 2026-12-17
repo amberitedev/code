@@ -49,8 +49,7 @@ pub async fn update_project(
         .content_changed(state, instance_id, &[project_path, &path])
         .await;
     if !skip_send_event.unwrap_or(false) {
-        emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-            .await?;
+        emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
     }
 
     Ok(path)
@@ -79,8 +78,7 @@ pub async fn add_project_from_version(
         .hooks()
         .content_installed(state, instance_id, &project_path)
         .await;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
 
     Ok(project_path)
 }
@@ -153,7 +151,7 @@ pub async fn install_content_plan(
     match &result {
         Ok(()) => {
             if let Err(error) = emit_instance(
-                &state.events,
+                state,
                 instance_id,
                 InstancePayloadType::ContentInstallFinished {
                     project_ids: project_ids.clone(),
@@ -165,12 +163,9 @@ pub async fn install_content_plan(
                     "Failed to emit content install finished event: {error}"
                 );
             }
-            if let Err(error) = emit_instance(
-                &state.events,
-                instance_id,
-                InstancePayloadType::Edited,
-            )
-            .await
+            if let Err(error) =
+                emit_instance(state, instance_id, InstancePayloadType::Edited)
+                    .await
             {
                 tracing::error!(
                     "Failed to emit instance edited event after content install: {error}"
@@ -179,7 +174,7 @@ pub async fn install_content_plan(
         }
         Err(error) => {
             if let Err(emit_error) = emit_instance(
-                &state.events,
+                state,
                 instance_id,
                 InstancePayloadType::ContentInstallFailed {
                     project_ids,
@@ -233,12 +228,8 @@ pub async fn switch_project_version_with_dependencies(
         .hooks()
         .content_changed(state, instance_id, &[project_path, &path])
         .await;
-    emit_instance(
-        &state.events,
-        &metadata.instance.id,
-        InstancePayloadType::Edited,
-    )
-    .await?;
+    emit_instance(state, &metadata.instance.id, InstancePayloadType::Edited)
+        .await?;
 
     Ok(path)
 }
@@ -263,8 +254,7 @@ pub async fn add_project_from_path(
         .hooks()
         .content_installed(state, instance_id, &project_path)
         .await;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
 
     Ok(project_path)
 }
@@ -307,8 +297,7 @@ pub async fn toggle_disable_project(
         .hooks()
         .content_changed(state, instance_id, &[project])
         .await;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
 
     Ok(res)
 }
@@ -331,8 +320,7 @@ pub async fn remove_project(
         .hooks()
         .content_changed(state, instance_id, &[project])
         .await;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
 
     Ok(())
 }
@@ -353,8 +341,7 @@ pub async fn set_project_locked(
         state,
     )
     .await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
 
     Ok(())
 }

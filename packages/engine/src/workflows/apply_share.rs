@@ -149,7 +149,7 @@ async fn update(
             apply_shared_instance_update(&progress, engine, id, share).await?;
             restore_disabled_projects(id, disabled, engine).await?;
             finalize_shared_instance_attachment(id, share, engine).await?;
-            emit_instance(&engine.events, id, InstancePayloadType::Edited).await
+            emit_instance(engine, id, InstancePayloadType::Edited).await
         })
         .await
 }

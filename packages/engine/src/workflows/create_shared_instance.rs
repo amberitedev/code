@@ -112,8 +112,7 @@ async fn attach(
     data: &SharedInstanceInstallData,
 ) -> crate::Result<()> {
     attach_pending_shared_instance(instance_id, data, &engine.pool).await?;
-    emit_instance(&engine.events, instance_id, InstancePayloadType::Edited)
-        .await
+    emit_instance(engine, instance_id, InstancePayloadType::Edited).await
 }
 
 async fn install(
@@ -133,12 +132,8 @@ async fn install(
                 .await?;
             finalize_shared_instance_attachment(instance_id, data, engine)
                 .await?;
-            emit_instance(
-                &engine.events,
-                instance_id,
-                InstancePayloadType::Edited,
-            )
-            .await
+            emit_instance(engine, instance_id, InstancePayloadType::Edited)
+                .await
         })
         .await
 }

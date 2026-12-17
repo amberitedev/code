@@ -118,9 +118,15 @@ enum Line {
     Lagged,
 }
 
-/// A console line as the engine's `log` event, the same as an App instance's.
-fn log_event(server: String, line: String) -> Event {
-    Event::Log(LogPayload {
+/// A console line, sent the way engine events are: `{ type: "log", payload }`.
+#[derive(serde::Serialize)]
+#[serde(tag = "type", content = "payload", rename_all = "snake_case")]
+enum ConsoleEvent {
+    Log(LogPayload),
+}
+
+fn log_event(server: String, line: String) -> ConsoleEvent {
+    ConsoleEvent::Log(LogPayload {
         instance_id: server,
         event: LogEvent::Legacy { message: line },
     })

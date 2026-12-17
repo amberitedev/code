@@ -2,8 +2,8 @@ use super::rows as screenshot_rows;
 use crate::state::Desktop;
 use anyhow::bail;
 use engine::ErrorKind;
+use engine::InstancePayloadType;
 use engine::emit_instance;
-use engine::{EventSink, InstancePayloadType};
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, Transaction};
 use std::collections::HashSet;
@@ -91,7 +91,7 @@ pub async fn create_screenshot_group(
     )
     .await?;
     tx.commit().await?;
-    emit_screenshot_updates(&state.events, instance_ids).await;
+    emit_screenshot_updates(state, instance_ids).await;
 
     Ok(ScreenshotGroup {
         id,
@@ -148,7 +148,7 @@ pub async fn delete_screenshot_group(
             "unknown screenshot group {id}"
         )));
     }
-    emit_screenshot_updates(&state.events, instance_ids).await;
+    emit_screenshot_updates(state, instance_ids).await;
     Ok(())
 }
 
@@ -192,7 +192,7 @@ pub async fn set_screenshot_group_memberships(
         }
     }
     tx.commit().await?;
-    emit_screenshot_updates(&state.events, instance_ids).await;
+    emit_screenshot_updates(state, instance_ids).await;
     Ok(())
 }
 
@@ -244,7 +244,7 @@ pub async fn import_screenshot_groups(
         );
     }
     tx.commit().await?;
-    emit_screenshot_updates(&state.events, affected_instance_ids).await;
+    emit_screenshot_updates(state, affected_instance_ids).await;
     Ok(())
 }
 
@@ -337,12 +337,12 @@ async fn screenshot_instance_id(
 }
 
 async fn emit_screenshot_updates(
-    events: &EventSink,
+    engine: &engine::Engine,
     instance_ids: impl IntoIterator<Item = String>,
 ) {
     for instance_id in instance_ids {
         let _ = emit_instance(
-            events,
+            engine,
             &instance_id,
             InstancePayloadType::ScreenshotsUpdated,
         )

@@ -1,7 +1,7 @@
-use futures::{Stream, StreamExt, stream};
+use futures::{Stream, StreamExt, TryStreamExt, stream};
 use path_util::SafeRelativeUtf8UnixPathBuf;
+use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
-use rsfx::{MapChange, import};
 use serde::Serialize;
 
 use super::engine_rpcs::{
@@ -202,27 +202,24 @@ impl Handlers {
         &self,
         WatchContent { instance_id }: WatchContent,
         call: RpcContext,
-    ) -> impl Stream<
-        Item = Result<
-            MapChange<ContentRow, String>,
-            Failure<WatchContentError>,
-        >,
-    > + Send
+    ) -> impl Stream<Item = Result<Vec<ContentRow>, Failure<WatchContentError>>>
+    + Send
     + use<> {
         let rpc = self.clone();
         stream::once(async move {
             rpc.on_existing_instance(&call, &instance_id).await?;
-            let changes = instance::watch_content(&rpc.engine, &instance_id)
-                .await
-                .map_err(|error| other(&error))?;
-            let deleted =
-                stream::iter([Err(fail(InstanceNotFound { instance_id }))]);
-            Ok(changes.map(Ok).chain(deleted))
+            let rows = instance::watch_content(&rpc.engine, &instance_id);
+            Ok::<_, Failure<WatchContentError>>(rows.map(
+                move |rows| match rows {
+                    Ok(Some(rows)) => Ok(rows),
+                    Ok(None) => Err(fail(InstanceNotFound {
+                        instance_id: instance_id.clone(),
+                    })),
+                    Err(error) => Err(other(&error)),
+                },
+            ))
         })
-        .flat_map(|opened| match opened {
-            Ok(changes) => changes.left_stream(),
-            Err(error) => stream::iter([Err(error)]).right_stream(),
-        })
+        .try_flatten()
     }
 
     async fn refresh_content_updates(

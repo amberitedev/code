@@ -1,6 +1,8 @@
 use crate::Engine;
 use crate::api::instance::CONFIG_DIRECTORY;
-use crate::event::emit::{emit_instance, emit_warning};
+use crate::event::emit::{
+    emit_files_changed, emit_instance, emit_paths_changed, emit_warning,
+};
 use crate::event::{EventSink, InstancePayloadType};
 use crate::state::{
     DirectoryInfo, InstanceInstallStage, ProjectType, attached_world_data,
@@ -204,15 +206,13 @@ fn queue_content_sync(instance_id: String, state: Arc<Engine>) {
                 );
             }
             let _ = emit_instance(
-                &state.events,
+                &state,
                 &instance_id,
                 InstancePayloadType::Synced,
             )
             .await;
             // The listing's read-only marks follow the index this sync just wrote.
-            state.events.send(crate::event::Event::FilesChanged {
-                instance_id: instance_id.clone(),
-            });
+            emit_files_changed(&state, &instance_id);
             match state.file_watcher.content_syncs.entry(instance_id.clone()) {
                 Entry::Occupied(mut entry) if *entry.get() => {
                     *entry.get_mut() = false
@@ -397,10 +397,10 @@ pub(crate) fn watch_instance_events(
                                             Arc::clone(&state),
                                         );
                                     } else {
-                                        let events = state.events.clone();
+                                        let state = Arc::clone(&state);
                                         tokio::spawn(async move {
                                             let _ = emit_instance(
-                                                &events,
+                                                &state,
                                                 &emit_instance_id,
                                                 event,
                                             )
@@ -419,15 +419,14 @@ pub(crate) fn watch_instance_events(
                     }
 
                     for (instance_id, names) in changed_files {
-                        state.events.send(crate::event::Event::PathsChanged {
-                            instance_id,
-                            paths: names.into_iter().collect(),
-                        });
+                        emit_paths_changed(
+                            &state,
+                            &instance_id,
+                            names.into_iter().collect(),
+                        );
                     }
                     for instance_id in touched {
-                        state.events.send(crate::event::Event::FilesChanged {
-                            instance_id,
-                        });
+                        emit_files_changed(&state, &instance_id);
                     }
                 }
                 Err(error) => tracing::warn!("Unable to watch file: {error:?}"),

@@ -24,7 +24,6 @@ mod event;
 pub mod install;
 mod kinds;
 mod launcher;
-pub mod live;
 pub mod modrinth;
 pub mod rpc;
 
@@ -38,7 +37,7 @@ pub use event::{
     Event, EventSink, InstancePayload, InstancePayloadType, LoadingBar,
     LoadingBarType, LogEvent, LogPayload, ProcessPayload, ProcessPayloadType,
     emit::emit_instance, emit::emit_loading, emit::emit_warning,
-    emit::init_loading,
+    emit::init_loading, keys,
 };
 pub use launcher::server;
 pub use launcher::{

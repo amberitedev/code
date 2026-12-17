@@ -67,7 +67,7 @@ const hostless = Layer.mergeAll(
 				GetClientSettings: () => Effect.die(noSettings),
 				SetClientSettings: () => Effect.die(noSettings),
 				WatchClientSettings: () => Stream.die(noSettings),
-				WatchScreenshots: () => Stream.make({ _tag: 'Snapshot', rows: [] } as const),
+				WatchScreenshots: () => Stream.make([]),
 			}),
 		),
 	),

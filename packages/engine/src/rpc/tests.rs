@@ -15,7 +15,6 @@ use contracts::Side;
 use modrinth_sandbox::SandboxExitStatus;
 
 use futures::StreamExt;
-use rsfx::MapChange;
 use rsfx::rpc::{
     RpcClient, RpcContext, RpcError, RpcSerialization, RpcServer, serve_socket,
 };
@@ -23,14 +22,12 @@ use rsfx::schema::Uint8Array;
 use rsfx::socket::Socket;
 
 use super::engine_rpcs::{
-    AddInstanceUploadChunk, FinalizeInstanceUpload, GetInstance, GetInstances,
-    OpenInstanceUpload, ReadInstanceFile, WatchInstances, WatchLoadingBars,
-    WatchWarnings,
+    AddInstanceUploadChunk, FinalizeInstanceUpload, GetInstance,
+    OpenInstanceUpload, ReadInstanceFile, WatchInstances,
 };
 use super::{EngineError, EngineRpcs};
 use crate::Engine;
 use crate::access::{Access, BoxFuture, Caller};
-use crate::event::{Event, WarningPayload};
 use crate::state::tests::{add_instance, config, engine};
 
 rsfx::import!({
@@ -166,6 +163,24 @@ async fn client(
     serve(engine, Arc::new(OneInstance { allowed: "mine" }))
 }
 
+/// The first whole list `watch` sends that passes `done`.
+async fn list_until<T>(
+    watch: &mut (impl futures::Stream<Item = Result<Vec<T>, impl Debug>> + Unpin),
+    done: impl Fn(&[T]) -> bool,
+) -> Vec<T> {
+    let wait = async {
+        loop {
+            let rows = watch.next().await.expect("the list ended").unwrap();
+            if done(&rows) {
+                return rows;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), wait)
+        .await
+        .expect("the list reached the state in time")
+}
+
 fn serve(
     engine: Arc<Engine>,
     access: Arc<dyn Access>,
@@ -196,18 +211,18 @@ async fn access_decides_what_a_caller_sees() {
     );
 
     let mut instances = client.stream(WatchInstances);
-    let Some(Ok(MapChange::Snapshot { rows })) = instances.next().await else {
-        panic!("the list opens with every row");
-    };
+    let rows = instances.next().await.unwrap().unwrap();
     let ids: Vec<_> = rows.iter().map(|instance| &instance.id).collect();
     assert_eq!(ids, ["mine"]);
-    // Their instance leaving is not news to this caller; theirs only is.
     crate::api::instance::remove(&engine, "theirs")
         .await
         .unwrap();
     crate::api::instance::remove(&engine, "mine").await.unwrap();
-    let removed = instances.next().await.unwrap().unwrap();
-    assert_eq!(removed, MapChange::Remove { id: "mine".into() });
+    list_until(&mut instances, |rows| {
+        assert!(rows.iter().all(|instance| instance.id == "mine"));
+        rows.is_empty()
+    })
+    .await;
 
     let refused = client
         .call(GetInstance {
@@ -222,9 +237,7 @@ async fn the_instance_list_shows_a_game_s_play_time_once_it_exits() {
     let dir = tempfile::tempdir().unwrap();
     let (engine, client) = host(dir.path(), Side::Client).await;
     let mut instances = client.stream(WatchInstances);
-    let Some(Ok(MapChange::Snapshot { rows })) = instances.next().await else {
-        panic!("the list opens with every row");
-    };
+    let rows = instances.next().await.unwrap().unwrap();
     assert_eq!(rows[0].recent_time_played, 0);
 
     crate::state::record_exit(
@@ -237,14 +250,7 @@ async fn the_instance_list_shows_a_game_s_play_time_once_it_exits() {
     )
     .await
     .unwrap();
-    let exited =
-        tokio::time::timeout(Duration::from_secs(10), instances.next())
-            .await
-            .expect("the exit changes the row");
-    let Some(Ok(MapChange::Upsert { row })) = exited else {
-        panic!("expected the row again, got {exited:?}");
-    };
-    assert_eq!(row.recent_time_played, 90);
+    list_until(&mut instances, |rows| rows[0].recent_time_played == 90).await;
 }
 
 #[tokio::test]
@@ -252,9 +258,7 @@ async fn play_time_saved_during_a_game_reaches_the_instance_list() {
     let dir = tempfile::tempdir().unwrap();
     let (engine, client) = host(dir.path(), Side::Client).await;
     let mut instances = client.stream(WatchInstances);
-    let Some(Ok(MapChange::Snapshot { .. })) = instances.next().await else {
-        panic!("the list opens with every row");
-    };
+    instances.next().await.unwrap().unwrap();
 
     crate::state::instances::commands::add_instance_recent_playtime(
         "mine",
@@ -263,13 +267,8 @@ async fn play_time_saved_during_a_game_reaches_the_instance_list() {
     )
     .await
     .unwrap();
-    engine.events.send(Event::PlayTimeChanged {
-        instance_id: "mine".into(),
-    });
-    let Some(Ok(MapChange::Upsert { row })) = instances.next().await else {
-        panic!("the saved play time changes the row");
-    };
-    assert_eq!(row.recent_time_played, 60);
+    crate::event::emit::emit_play_time(&engine);
+    list_until(&mut instances, |rows| rows[0].recent_time_played == 60).await;
 }
 
 #[tokio::test]
@@ -314,52 +313,6 @@ async fn an_upload_arrives_in_chunks_and_reads_back() {
         .collect()
         .await;
     assert_eq!(read, b"hello world");
-}
-
-/// More events than a subscriber holds, sent without yielding, so one that waits falls behind.
-fn flood(engine: &Engine) {
-    for n in 0..5000 {
-        engine.events.send(Event::Warning(WarningPayload {
-            message: n.to_string(),
-        }));
-    }
-}
-
-#[tokio::test]
-async fn a_lagging_snapshot_stream_sends_its_list_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let engine = engine(dir.path().to_path_buf()).await;
-    let client = serve(Arc::clone(&engine), Arc::new(Host));
-    let mut bars = client.stream(WatchLoadingBars);
-    assert!(bars.next().await.unwrap().unwrap().is_empty());
-
-    flood(&engine);
-    // A warning changes no loading bar, so only having missed some sends the list again.
-    let again = tokio::time::timeout(Duration::from_secs(10), bars.next())
-        .await
-        .expect("a fresh list after falling behind");
-    assert!(again.unwrap().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn a_lagging_change_stream_ends_with_lagged() {
-    let dir = tempfile::tempdir().unwrap();
-    let engine = engine(dir.path().to_path_buf()).await;
-    let client = serve(Arc::clone(&engine), Arc::new(Host));
-    let mut warnings = client.stream(WatchWarnings);
-    // The first poll sends the request; a call answered after it means the stream subscribed.
-    assert!(futures::poll!(warnings.next()).is_pending());
-    client.call(GetInstances { ids: vec![] }).await.unwrap();
-
-    flood(&engine);
-    let ended = tokio::time::timeout(Duration::from_secs(10), warnings.next())
-        .await
-        .expect("an answer after falling behind");
-    assert!(
-        matches!(ended, Some(Err(RpcError::Failure(EngineError::Lagged(_))))),
-        "{ended:?}"
-    );
-    assert!(warnings.next().await.is_none());
 }
 
 #[test]

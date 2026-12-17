@@ -65,10 +65,8 @@ describe('host paths', () => {
 	it('are found under nulls, arrays, optional keys and streams', () => {
 		const found = new Map(rpcs.flatMap((rpc) => [...rpc.found]))
 		expect(found.get('GetJavaVersions success[].path')).toBe('local')
-		expect(found.get('WatchInstances success.rows[].sandbox.extraPaths[]')).toBe('local')
-		expect(found.get('WatchContent success.rows[].embedded_metadata.icon_path')).toBe(
-			'omittedRemotely',
-		)
+		expect(found.get('WatchInstances success[].sandbox.extraPaths[]')).toBe('local')
+		expect(found.get('WatchContent success[].embedded_metadata.icon_path')).toBe('omittedRemotely')
 		expect(found.get('EditInstance payload.update.javaPath')).toBe('local')
 	})
 })

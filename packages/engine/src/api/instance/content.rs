@@ -4,14 +4,13 @@ use std::sync::Arc;
 use contracts::Side;
 use dashmap::DashMap;
 use futures::Stream;
-use rsfx::MapChange;
 use serde::{Deserialize, Serialize};
 
 use crate::api::pack::sandboxed_install::{
     instance_dir, instance_metadata, open_folder, pack_kind, place_turned_on,
     repair_server_pack,
 };
-use crate::event::{Event, InstancePayload, InstancePayloadType};
+use crate::event::keys;
 use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::{
     self, EntrySides, SkippedFile, TrackedFile,
@@ -88,21 +87,15 @@ pub async fn get_install_candidates(
     .await
 }
 
-/// The instance's content outside its linked modpack: every row, then each change, while the
-/// stream lives. Readers of one instance share one list, read again when its files change. The
-/// stream ends once the instance is deleted.
-pub async fn watch_content(
+/// The instance's content outside its linked modpack, now and again after each change to the
+/// instance or its files. `None` once the instance is gone. An error ends the stream.
+pub fn watch_content(
     state: &Arc<Engine>,
     instance_id: &str,
-) -> crate::Result<
-    impl Stream<Item = MapChange<ContentRow, String>> + Send + use<>,
-> {
-    let id = instance_id.to_owned();
-    let changed = state
-        .events
-        .signals(move |event| touches_content(event, &id));
-    let read = {
-        let (engine, id) = (Arc::clone(state), instance_id.to_owned());
+) -> impl Stream<Item = crate::Result<Option<Vec<ContentRow>>>> + Send + use<> {
+    let (engine, id) = (Arc::clone(state), instance_id.to_owned());
+    state.pool.reactive(
+        [keys::instance(instance_id), keys::files(instance_id)],
         move || {
             let (engine, id) = (Arc::clone(&engine), id.clone());
             async move {
@@ -116,43 +109,8 @@ pub async fn watch_content(
                     None => Ok(None),
                 }
             }
-        }
-    };
-    state
-        .live_content
-        .watch(
-            instance_id,
-            |row: &ContentRow| row.path.clone(),
-            read,
-            changed,
-        )
-        .await
-}
-
-/// Whether `event` may have changed what an instance's content list shows.
-fn touches_content(event: &Event, instance_id: &str) -> bool {
-    match event {
-        Event::Instance(InstancePayload {
-            instance_id: id,
-            event,
-        }) => {
-            id == instance_id
-                && matches!(
-                    event,
-                    InstancePayloadType::Created
-                        | InstancePayloadType::Removed
-                        | InstancePayloadType::Edited
-                        | InstancePayloadType::Synced
-                        | InstancePayloadType::ContentInstallFinished { .. }
-                        | InstancePayloadType::ContentInstallFailed { .. }
-                )
-        }
-        Event::FilesChanged { instance_id: id }
-        | Event::PathsChanged {
-            instance_id: id, ..
-        } => id == instance_id,
-        _ => false,
-    }
+        },
+    )
 }
 
 #[tracing::instrument(skip(state))]
@@ -285,10 +243,11 @@ fn server_first(metadata: &InstanceMetadata) -> crate::Result<()> {
 }
 
 fn changed(state: &Engine, instance_id: &str, path: &str) {
-    state.events.send(crate::event::Event::PathsChanged {
-        instance_id: instance_id.to_owned(),
-        paths: vec![path.to_owned()],
-    });
+    crate::event::emit::emit_paths_changed(
+        state,
+        instance_id,
+        vec![path.to_owned()],
+    );
 }
 
 /// The sides recorded for the addon at its enabled `path`; on for both when none are.

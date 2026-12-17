@@ -38,7 +38,7 @@ use crate::{
 
 import!({
     Conflict, EngineError, EngineFailure, EngineFailureKind, Forbidden, InstanceNotFound,
-    InvalidInput, InvalidPath, Lagged, NotFound, NotForThisKind, SessionEnded, SharedInstanceUnavailable,
+    InvalidInput, InvalidPath, NotFound, NotForThisKind, SessionEnded, SharedInstanceUnavailable,
     SharedInstanceUnavailableReason,
 } from "@amberite/contracts/engine");
 

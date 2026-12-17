@@ -207,7 +207,7 @@ async fn installed(engine: &Engine, instance_id: &str) -> crate::Result<()> {
     .await?;
     engine.hooks().installed(engine, instance_id).await;
     crate::event::emit::emit_instance(
-        &engine.events,
+        engine,
         instance_id,
         crate::event::InstancePayloadType::Edited,
     )

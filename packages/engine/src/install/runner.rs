@@ -205,8 +205,7 @@ pub(crate) async fn apply_post_install_edit(
         },
     )
     .await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
 
     Ok(())
 }
@@ -720,12 +719,8 @@ pub(crate) async fn lock_instance(
                 &state.pool,
             )
             .await?;
-            emit_instance(
-                &state.events,
-                instance_id,
-                InstancePayloadType::Edited,
-            )
-            .await?;
+            emit_instance(state, instance_id, InstancePayloadType::Edited)
+                .await?;
 
             Ok(())
         })

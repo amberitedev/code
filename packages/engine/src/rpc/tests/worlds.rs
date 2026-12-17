@@ -9,7 +9,6 @@ use fs4::tokio::AsyncFileExt;
 use futures::StreamExt;
 use quartz_nbt::NbtCompound;
 use quartz_nbt::io::{Flavor, write_nbt};
-use rsfx::MapChange;
 use rsfx::rpc::RpcClient;
 
 use super::super::EngineRpcs;
@@ -20,7 +19,9 @@ use super::super::engine_rpcs::{
     RemoveInstanceServer, RenameWorld, ResetWorldIcon, SetWorldDisplayStatus,
     WatchInstanceWorlds,
 };
-use super::{Ended, Host, client, failed, failure, host, mine, serve};
+use super::{
+    Ended, Host, client, failed, failure, host, list_until, mine, serve,
+};
 use crate::Engine;
 use crate::access::BoxFuture;
 use crate::server_list::{DesyncServerMode as Mode, ServerListProblem};
@@ -449,9 +450,7 @@ async fn the_worlds_list_shows_a_join_and_ends_with_its_instance() {
     let mut worlds = client.stream(WatchInstanceWorlds {
         instance_id: "mine".into(),
     });
-    let Some(Ok(MapChange::Snapshot { rows })) = worlds.next().await else {
-        panic!("the list opens with every row");
-    };
+    let rows = worlds.next().await.unwrap().unwrap();
     let keys: Vec<_> = rows.iter().map(|row| row.key.as_str()).collect();
     assert_eq!(keys, ["server:0"]);
     assert_eq!(rows[0].last_played, None);
@@ -465,10 +464,8 @@ async fn the_worlds_list_shows_a_join_and_ends_with_its_instance() {
         time,
     };
     crate::state::record_join(&engine, "mine", join).await;
-    let Some(Ok(MapChange::Upsert { row })) = worlds.next().await else {
-        panic!("the join changes the server's row");
-    };
-    assert_eq!(row.last_played, Some(time.into()));
+    list_until(&mut worlds, |rows| rows[0].last_played == Some(time.into()))
+        .await;
 
     crate::api::instance::remove(&engine, "mine").await.unwrap();
     let ended = worlds.next().await.unwrap();

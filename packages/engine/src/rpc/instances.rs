@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use futures::Stream;
+use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
-use rsfx::{MapChange, import};
 
 use super::{EngineRpcs, Handlers, defect, streams, unary};
-use crate::event::{Event, InstancePayload, InstancePayloadType};
+use crate::event::keys;
 use crate::{
     access::Caller,
     instance,
@@ -54,17 +54,25 @@ impl Handlers {
         &self,
         _: WatchInstances,
         call: RpcContext,
-    ) -> impl Stream<
-        Item = Result<
-            MapChange<Instance, String>,
-            Failure<WatchInstancesError>,
-        >,
-    > + Send
+    ) -> impl Stream<Item = Result<Vec<Instance>, Failure<WatchInstancesError>>>
+    + Send
     + use<> {
-        self.visible_changes(
+        self.visible_list(
             call,
-            |engine| async move { watch(&engine).await },
-            |row: &Instance| row.id.clone(),
+            |engine| {
+                let reader = Arc::clone(engine);
+                engine.pool.reactive([keys::INSTANCES], move || {
+                    let engine = Arc::clone(&reader);
+                    async move {
+                        let instances =
+                            instance::list(&engine).await.map_err(defect)?;
+                        Ok(instances
+                            .into_iter()
+                            .map(|metadata| to_instance(&engine, metadata))
+                            .collect())
+                    }
+                })
+            },
             |row: &Instance| &row.id,
         )
     }
@@ -157,43 +165,6 @@ impl Handlers {
         }
         visible
     }
-}
-
-/// Every instance, live, shared by all readers and read again when one may have changed.
-async fn watch(
-    engine: &Arc<crate::Engine>,
-) -> crate::Result<impl Stream<Item = MapChange<Instance, String>> + Send + use<>>
-{
-    let changed = engine.events.signals(|event| match event {
-        Event::Instance(InstancePayload { event, .. }) => matches!(
-            event,
-            InstancePayloadType::Created
-                | InstancePayloadType::Edited
-                | InstancePayloadType::Removed
-                | InstancePayloadType::Synced
-        ),
-        Event::Process(_) | Event::PlayTimeChanged { .. } => true,
-        _ => false,
-    });
-    let read = {
-        let engine = Arc::clone(engine);
-        move || {
-            let engine = Arc::clone(&engine);
-            async move {
-                let instances = instance::list(&engine).await?;
-                Ok(Some(
-                    instances
-                        .into_iter()
-                        .map(|metadata| to_instance(&engine, metadata))
-                        .collect(),
-                ))
-            }
-        }
-    };
-    engine
-        .live_instances
-        .watch("", |row: &Instance| row.id.clone(), read, changed)
-        .await
 }
 
 pub(super) fn to_instance(

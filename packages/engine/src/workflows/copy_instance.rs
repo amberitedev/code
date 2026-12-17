@@ -137,7 +137,7 @@ async fn copy(
                 engine,
             )
             .await?;
-            emit_instance(&engine.events, id, InstancePayloadType::Edited).await
+            emit_instance(engine, id, InstancePayloadType::Edited).await
         })
         .await
 }

@@ -595,7 +595,7 @@ pub async fn set_world_display_status(
     )
     .await?;
     crate::event::emit::emit_instance(
-        &state.events,
+        state,
         &instance_id,
         crate::event::InstancePayloadType::WorldUpdated {
             world: world_id.to_owned(),

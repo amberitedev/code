@@ -467,12 +467,8 @@ async fn set_global_option_with_state(
     if option == SyncedOption::Screenshots {
         // Linking or unlinking the shared folder moves screenshots between instances.
         for id in ids {
-            emit_instance(
-                &state.events,
-                &id,
-                InstancePayloadType::ScreenshotsUpdated,
-            )
-            .await?;
+            emit_instance(state, &id, InstancePayloadType::ScreenshotsUpdated)
+                .await?;
         }
     }
 
@@ -798,12 +794,8 @@ pub async fn set_synced_option(
         set_instance_option(state, instance_id, option, enabled, resolution)
             .await?;
 
-    emit_instance(
-        &state.events,
-        &instance.instance.id,
-        InstancePayloadType::Edited,
-    )
-    .await?;
+    emit_instance(state, &instance.instance.id, InstancePayloadType::Edited)
+        .await?;
 
     Ok(instance)
 }

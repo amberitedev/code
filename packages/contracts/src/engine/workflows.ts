@@ -4,13 +4,18 @@
  * `WorkflowProxy` makes each workflow's calls, and `WorkflowRpcs` adds watching and cancelling,
  * which Effect leaves to the app.
  */
-import { LiveMap, WorkflowAnnotations } from '@rsfx/effect'
+import { WorkflowAnnotations } from '@rsfx/effect'
 import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 import { Workflow, WorkflowProxy } from 'effect/workflow'
 
 import { IconConfig } from '@modrinth/content-management'
-import { ImportLauncherType, InstallPhaseDetails, InstallPhaseId, InstallProgress } from './installs'
+import {
+	ImportLauncherType,
+	InstallPhaseDetails,
+	InstallPhaseId,
+	InstallProgress,
+} from './installs'
 import { EngineFailureKind, Forbidden, hostPath, ModLoader, Num, SessionEnded } from './shared'
 
 /** A step of an install failed. The run waits until it is resumed or cancelled. */
@@ -340,9 +345,9 @@ export class WorkflowRunNotFound extends Schema.TaggedError<WorkflowRunNotFound>
 }
 
 export const WorkflowRpcs = RpcGroup.make(
-	/** Every run that has not finished, then each change. A finished run is removed. */
+	/** Every run that has not finished, now and again after each change. */
 	Rpc.make('WatchWorkflows', {
-		success: LiveMap.Change(WorkflowRun, Schema.String),
+		success: Schema.Array(WorkflowRun),
 		stream: true,
 	}),
 	/** Stops the run, even mid-download, and undoes what it did. */

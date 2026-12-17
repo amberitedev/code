@@ -77,15 +77,16 @@ normal browser tab.
   write goes through the program's one `SqliteClient` (the engine's `pool()`) and invalidates its
   section's key; a watch, the screen's or Rust's, is `sql.reactive` on that key. A write straight
   to the sqlx pool, or through another client, reaches no watcher.
-- **Live data is a whole value,** streamed, not "something changed" events the screen refetches
-  on (#279), and not changes the screen folds. A watch sends the whole value, then the whole value
-  again after each change. Database data is a query keyed with `Reactivity`: a write invalidates
-  its keys and the watch runs the query again (`sql.reactive`, as settings do). In-memory state
-  is a `SubscriptionRef`, streamed with `SubscriptionRef.changes`. Logs and console output only
-  grow, so they are the one exception: a `PubSub` stream of new lines. A watch runs only while
-  someone watches it, so leaving a screen stops its work on a Core. A row sent between machines
-  carries Modrinth ids and state only; the screen names it from its Modrinth cache. The
-  `LiveMap` watches left in `contracts` move to this shape with their features.
+- **Live data is a whole value on a stream,** not "something changed" events the screen refetches
+  on (#279), and never a list of row changes the screen merges. Data in the database is a
+  `sql.reactive` query on Reactivity keys ([`event::keys`](../../packages/engine/src/event/mod.rs)),
+  as settings are: a write invalidates its keys, and each watching query reads the whole list
+  again. The engine's `emit_*` helpers invalidate for the change they announce, so a write that
+  skips them reaches no watcher. Data only in memory, such as running games, loading bars and
+  install runs, is a `SubscriptionRef`. Messages, such as game log lines and warnings, go through
+  a sliding `PubSub`, which drops the oldest for a reader that falls behind. A watch runs only while
+  someone watches it, so leaving a screen stops its work on a Core. A row sent between
+  machines carries Modrinth ids and state only; the screen names it from its Modrinth cache.
 - **Where data lives:** Does Rust need the data? Keep it in Rust. If not, does it need to
   outlive the window (minimised, closed or restarted)? Keep it in Rust. Otherwise, keep it in the
   webview.

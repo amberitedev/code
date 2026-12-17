@@ -1,3 +1,4 @@
+use std::future::ready;
 use std::path::{Component, Path};
 
 use futures::{Stream, StreamExt, stream};
@@ -9,11 +10,10 @@ use super::engine_rpcs::{
     GetInstanceLogOutput, GetInstanceLogOutputError, ListInstanceLogs,
     ListInstanceLogsError, WatchLiveLog, WatchLiveLogError,
 };
-use super::events::{Received, receive};
 use super::shared::{die, fail, problem};
 use super::{EngineRpcs, Handlers, streams, unary};
 use crate::logs::LogProblem;
-use crate::{Event, LogEvent, logs};
+use crate::{LogEvent, logs};
 
 import!({
     InvalidLogName, LiveLog, Log, LogInUse, LogNotFound, LogType
@@ -132,24 +132,17 @@ impl Handlers {
     {
         let rpc = self.clone();
         let lines = {
-            let (rpc, instance_id) = (rpc.clone(), instance_id.clone());
-            receive(&self.engine.events).filter_map(move |received| {
-                let (rpc, instance_id) = (rpc.clone(), instance_id.clone());
-                async move {
-                    match received {
-                        Received::Event(Event::Log(payload))
-                            if payload.instance_id == instance_id =>
-                        {
-                            Some(Ok(live_log(payload.event)))
-                        }
-                        Received::Event(_) => None,
-                        // The lines it missed are in the buffer, which replaces what came before.
-                        Received::Lagged => {
-                            Some(rpc.buffered(&instance_id).await)
-                        }
-                    }
-                }
-            })
+            let instance_id = instance_id.clone();
+            self.engine
+                .events
+                .logs()
+                .subscribe()
+                .filter_map(move |line| {
+                    ready(
+                        (line.instance_id == instance_id)
+                            .then(|| Ok(live_log(line.event))),
+                    )
+                })
         };
         let buffered = {
             let (rpc, instance_id) = (rpc.clone(), instance_id.clone());

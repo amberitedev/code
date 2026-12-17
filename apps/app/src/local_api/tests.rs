@@ -335,9 +335,9 @@ async fn next_event(stream: &mut tokio::net::TcpStream) -> Value {
     .expect("no event arrived")
 }
 
-/// The socket opens before the engine starts: the page sees startup events, such as a directory
-/// move's, and then how the start ended. The op list answers meanwhile, so a page that connects
-/// after an op ended learns that it did.
+/// The socket opens before the engine starts: the page sees events sent meanwhile, such as a
+/// deep link's command, and then how the start ended. The op list answers meanwhile, so a page
+/// that connects after an op ended learns that it did.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_event_socket_opens_before_the_engine_and_reports_its_start() {
     let events = Events::default();
@@ -349,13 +349,6 @@ async fn the_event_socket_opens_before_the_engine_and_reports_its_start() {
     let body = to_bytes(ops.into_body(), usize::MAX).await.unwrap();
     assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!([]));
 
-    engine::emit_warning(&events.engine, "low disk")
-        .await
-        .unwrap();
-    assert_eq!(
-        next_event(&mut socket).await,
-        json!({ "type": "warning", "payload": { "message": "low disk" } })
-    );
     let command = crate::desktop::deep_links::parse_command(
         &events.engine,
         "modrinth://mod/sodium",

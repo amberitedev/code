@@ -132,8 +132,7 @@ async fn restore(
             &engine.pool,
         )
         .await?;
-        emit_instance(&engine.events, &instance_id, InstancePayloadType::Edited)
-            .await
+        emit_instance(&engine, &instance_id, InstancePayloadType::Edited).await
     })
     .await;
 }

@@ -124,7 +124,7 @@ async fn put_back(
     }
     discard_instance_update_backup(&staging, &engine.content_store).await?;
     if exists {
-        emit_instance(&engine.events, id, InstancePayloadType::Edited).await?;
+        emit_instance(engine, id, InstancePayloadType::Edited).await?;
     }
     Ok(())
 }

@@ -1,6 +1,6 @@
 use crate::Engine;
 use crate::ErrorKind;
-use crate::event::emit::{emit_process, emit_server_joined};
+use crate::event::emit::{emit_play_time, emit_process, emit_server_joined};
 use crate::event::{EventSink, ProcessPayloadType};
 use crate::event::{LogEvent, LogPayload};
 use crate::util::io::{IOError, OpenMode, open_no_follow};
@@ -8,11 +8,13 @@ use crate::util::rpc::RpcServer;
 use anyhow::Context;
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use dashmap::DashMap;
+use futures::Stream;
 use modrinth_sandbox::{
     SandboxChild, SandboxEnv, SandboxExitStatus, minecraft::MinecraftCommand,
 };
 use quick_xml::Reader;
 use quick_xml::events::Event;
+use rsfx::SubscriptionRef;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::Deserialize;
 use serde::Serialize;
@@ -89,9 +91,7 @@ async fn save_playtime(state: &Engine, instance_id: &str, seconds: u64) {
         return;
     }
     if seconds > 0 {
-        state.events.send(crate::event::Event::PlayTimeChanged {
-            instance_id: instance_id.to_owned(),
-        });
+        emit_play_time(state);
     }
 }
 
@@ -109,7 +109,7 @@ pub(crate) async fn record_exit(
     clear_persisted_process(&state.pool, persisted_process).await;
     save_playtime(state, instance_id, unsaved_seconds).await;
     emit_process(
-        &state.events,
+        state,
         instance_id,
         uuid,
         ProcessPayloadType::Finished,
@@ -180,13 +180,8 @@ pub(crate) async fn record_join(
         .hooks()
         .record_join(state, instance_id, &join.host, join.port, join.time)
         .await;
-    emit_server_joined(
-        &state.events,
-        instance_id,
-        &join.host,
-        join.port,
-        join.time,
-    );
+    emit_server_joined(state, instance_id, &join.host, join.port, join.time)
+        .await;
 }
 
 async fn clear_persisted_process(
@@ -289,6 +284,7 @@ pub async fn instance_has_running_process(
 
 pub struct ProcessManager {
     processes: DashMap<Uuid, Process>,
+    running: SubscriptionRef<Vec<ProcessMetadata>>,
     log_buffers: Arc<LogBuffers>,
 }
 
@@ -302,6 +298,7 @@ impl ProcessManager {
     pub fn new() -> Self {
         Self {
             processes: DashMap::new(),
+            running: SubscriptionRef::new(Vec::new()),
             log_buffers: Arc::default(),
         }
     }
@@ -614,6 +611,7 @@ impl ProcessManager {
         info!(%rpc_address, "Minecraft launcher RPC initialization completed");
 
         self.processes.insert(process.metadata.uuid, process);
+        self.publish();
 
         tokio::spawn(Process::sequential_process_manager(
             instance_id.to_string(),
@@ -627,7 +625,7 @@ impl ProcessManager {
         ));
 
         emit_process(
-            &state.events,
+            state,
             instance_id,
             metadata.uuid,
             ProcessPayloadType::Launched,
@@ -645,6 +643,18 @@ impl ProcessManager {
 
     pub fn get_rpc(&self, id: Uuid) -> Option<RpcServer> {
         self.processes.get(&id).map(|x| x.rpc_server.clone())
+    }
+
+    /// The running games now, then after each launch or exit.
+    pub fn watch(
+        &self,
+    ) -> impl Stream<Item = Vec<ProcessMetadata>> + Send + use<> {
+        self.running.changes()
+    }
+
+    /// Reads the list under the ref's lock, so the last publish always holds the latest list.
+    fn publish(&self) {
+        self.running.update(|running| *running = self.get_all());
     }
 
     pub fn get_all(&self) -> Vec<ProcessMetadata> {
@@ -697,6 +707,7 @@ impl ProcessManager {
             .processes
             .remove(&id)
             .is_some_and(|(_, process)| process.stopped);
+        self.publish();
         !stopped && !status.success()
     }
 }
@@ -862,7 +873,8 @@ impl Process {
                                     events,
                                     instance_id,
                                     &current_event,
-                                );
+                                )
+                                .await;
                             }
                             "log4j:Event" => {
                                 in_event = false;
@@ -915,7 +927,8 @@ impl Process {
                                         events,
                                         instance_id,
                                         &current_event,
-                                    );
+                                    )
+                                    .await;
                                 }
                             }
                             _ => {}
@@ -944,7 +957,8 @@ impl Process {
                                 events,
                                 instance_id,
                                 &text,
-                            );
+                            )
+                            .await;
                         }
                     }
                     Ok(Event::CData(e)) if in_message || in_throwable => {
@@ -975,7 +989,8 @@ impl Process {
                         events,
                         instance_id,
                         line.trim_ascii_end(),
-                    );
+                    )
+                    .await;
                     match old_server_join(line.trim_ascii_end()) {
                         Ok(Some(join)) => {
                             record_join(state, instance_id, join).await;
@@ -1033,7 +1048,7 @@ impl Process {
         ))
     }
 
-    fn emit_log4j_event(
+    async fn emit_log4j_event(
         log_buffers: &LogBuffers,
         events: &EventSink,
         instance_id: &str,
@@ -1052,13 +1067,16 @@ impl Process {
             }
         }
 
-        events.send(crate::event::Event::Log(LogPayload {
-            instance_id: instance_id.to_string(),
-            event: LogEvent::Log4j(event.clone()),
-        }));
+        events
+            .logs()
+            .publish(LogPayload {
+                instance_id: instance_id.to_string(),
+                event: LogEvent::Log4j(event.clone()),
+            })
+            .await;
     }
 
-    fn emit_legacy_log(
+    async fn emit_legacy_log(
         log_buffers: &LogBuffers,
         events: &EventSink,
         instance_id: &str,
@@ -1066,12 +1084,15 @@ impl Process {
     ) {
         push_log_line(log_buffers, instance_id, message.to_string());
 
-        events.send(crate::event::Event::Log(LogPayload {
-            instance_id: instance_id.to_string(),
-            event: LogEvent::Legacy {
-                message: message.to_string(),
-            },
-        }));
+        events
+            .logs()
+            .publish(LogPayload {
+                instance_id: instance_id.to_string(),
+                event: LogEvent::Legacy {
+                    message: message.to_string(),
+                },
+            })
+            .await;
     }
 
     fn append_to_log_file(
