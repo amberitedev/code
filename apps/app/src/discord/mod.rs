@@ -1,149 +1,88 @@
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use discord_rich_presence::{
     DiscordIpc, DiscordIpcClient,
     activity::{Activity, Assets},
 };
 use rsfx::sql_sqlite::SqliteClient;
-use tokio::sync::RwLock;
 
 use engine::ProcessManager;
 
 pub struct DiscordGuard {
-    client: Arc<RwLock<DiscordIpcClient>>,
-    connected: Arc<AtomicBool>,
+    ipc: Arc<Mutex<Ipc>>,
+}
+
+struct Ipc {
+    client: DiscordIpcClient,
+    connected: bool,
 }
 
 impl DiscordGuard {
-    /// Initialize discord IPC client, and attempt to connect to it
-    /// If it fails, it will still return a DiscordGuard, but the client will be unconnected
+    /// An unconnected client: it connects on first use, and again after a failed attempt.
     pub fn init() -> engine::Result<DiscordGuard> {
-        let dipc = DiscordIpcClient::new("1123683254248148992");
-
         Ok(DiscordGuard {
-            client: Arc::new(RwLock::new(dipc)),
-            connected: Arc::new(AtomicBool::new(false)),
+            ipc: Arc::new(Mutex::new(Ipc {
+                client: DiscordIpcClient::new("1123683254248148992"),
+                connected: false,
+            })),
         })
     }
 
-    /// If the client failed connecting during init(), this will check for connection and attempt to reconnect
-    /// This MUST be called first in any client method that requires a connection, because those can PANIC if the client is not connected
-    /// (No connection is different than a failed connection, the latter will not panic and can be retried)
-    pub async fn retry_if_not_ready(&self) -> bool {
-        let mut client = self.client.write().await;
-        if !self.connected.load(std::sync::atomic::Ordering::Relaxed) {
-            if client.connect().is_ok() {
-                self.connected
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
-                return true;
-            }
-            return false;
-        }
-        true
-    }
-
-    /// Set the activity to the given message
-    /// First checks if discord is disabled, and if so, clear the activity instead
-    pub async fn set_activity(
-        &self,
-        msg: &str,
-        reconnect_if_fail: bool,
-        sql: &SqliteClient,
-    ) -> engine::Result<()> {
-        // Check if discord is disabled, and if so, clear the activity instead
-        if !crate::settings::client(sql).await?.discord_rpc {
-            Ok(self.clear_activity(true).await?)
-        } else {
-            Ok(self.force_set_activity(msg, reconnect_if_fail).await?)
-        }
-    }
-
-    /// Sets the activity to the given message, regardless of if discord is disabled or offline
-    /// Should not be used except for in the above method, or if it is already known that discord is enabled (specifically for state initialization) and we are connected to the internet
-    pub async fn force_set_activity(
-        &self,
-        msg: &str,
-        reconnect_if_fail: bool,
-    ) -> engine::Result<()> {
-        // Attempt to connect if not connected. Do not continue if it fails, as the client.set_activity can panic if it never was connected
-        if !self.retry_if_not_ready().await {
-            return Ok(());
-        }
-
-        let activity = Activity::new().state(msg).assets(
-            Assets::new()
-                .large_image("modrinth_simple")
-                .large_text("Modrinth Logo"),
-        );
-
-        // Attempt to set the activity
-        // If the existing connection fails, attempt to reconnect and try again
-        let mut client: tokio::sync::RwLockWriteGuard<'_, DiscordIpcClient> =
-            self.client.write().await;
-        let res = client.set_activity(activity.clone());
-
-        if reconnect_if_fail {
-            if let Err(_e) = res {
-                client.reconnect()?;
-                return Ok(client.set_activity(activity)?); // try again, but don't reconnect if it fails again
-            }
-        } else {
-            res?;
-        }
-
-        Ok(())
-    }
-
-    /// Clear the activity entirely ('disabling' the RPC until the next set_activity)
-    pub async fn clear_activity(
-        &self,
-        reconnect_if_fail: bool,
-    ) -> engine::Result<()> {
-        // Attempt to connect if not connected. Do not continue if it fails, as the client.clear_activity can panic if it never was connected
-        if !self.retry_if_not_ready().await {
-            return Ok(());
-        }
-
-        // Attempt to clear the activity
-        // If the existing connection fails, attempt to reconnect and try again
-        let mut client = self.client.write().await;
-        let res = client.clear_activity();
-
-        if reconnect_if_fail {
-            if res.is_err() {
-                client.reconnect()?;
-                return Ok(client.clear_activity()?); // try again, but don't reconnect if it fails again
-            }
-        } else {
-            res?;
-        }
-        Ok(())
-    }
-
-    /// Clear the activity, but if there is a running profile, set the activity to that instead
+    /// Shows the first running instance, or idling, on Discord; clears it when Discord presence
+    /// is off in settings.
     pub async fn clear_to_default(
         &self,
-        reconnect_if_fail: bool,
         sql: &SqliteClient,
         process_manager: &ProcessManager,
     ) -> engine::Result<()> {
-        if !crate::settings::client(sql).await?.discord_rpc {
-            println!("Discord is disabled, clearing activity");
-            return self.clear_activity(true).await;
-        }
+        let message =
+            crate::settings::client(sql).await?.discord_rpc.then(|| {
+                match process_manager.get_all().first() {
+                    Some(child) => format!("Playing {}", child.instance_name),
+                    None => "Idling...".to_owned(),
+                }
+            });
+        let ipc = Arc::clone(&self.ipc);
+        // Discord's IPC blocks on a named pipe for as long as Discord takes to answer. On a
+        // runtime thread that stalls the tasks queued behind it, the database's included.
+        tokio::task::spawn_blocking(move || lock(&ipc).show(message.as_deref()))
+            .await?
+    }
+}
 
-        let running_instances = process_manager.get_all();
-        if let Some(existing_child) = running_instances.first() {
-            self.set_activity(
-                &format!("Playing {}", existing_child.instance_name),
-                reconnect_if_fail,
-                sql,
-            )
-            .await?;
-        } else {
-            self.set_activity("Idling...", reconnect_if_fail, sql)
-                .await?;
+impl Ipc {
+    /// The client's other calls panic if it never connected, so each one checks this first.
+    fn ready(&mut self) -> bool {
+        if !self.connected {
+            self.connected = self.client.connect().is_ok();
+        }
+        self.connected
+    }
+
+    /// Sets the activity to `message`, or clears it, reconnecting once if the connection dropped.
+    fn show(&mut self, message: Option<&str>) -> engine::Result<()> {
+        if !self.ready() {
+            return Ok(());
+        }
+        let send = |client: &mut DiscordIpcClient| match message {
+            Some(message) => client.set_activity(
+                Activity::new().state(message).assets(
+                    Assets::new()
+                        .large_image("modrinth_simple")
+                        .large_text("Modrinth Logo"),
+                ),
+            ),
+            None => client.clear_activity(),
+        };
+        if send(&mut self.client).is_err() {
+            self.client.reconnect()?;
+            send(&mut self.client)?;
         }
         Ok(())
     }
+}
+
+// A panic mid-call leaves the client as it was; the next call reconnects if it must.
+fn lock(ipc: &Mutex<Ipc>) -> MutexGuard<'_, Ipc> {
+    ipc.lock().unwrap_or_else(|poison| poison.into_inner())
 }
