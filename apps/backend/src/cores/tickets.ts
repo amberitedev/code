@@ -19,9 +19,9 @@ import * as Schema from 'effect/Schema'
 import { randomId } from '../common/crypto'
 import { Bindings } from '../common/services'
 
-// Tickets (`contracts::tickets`): short Ed25519 JWTs a Core verifies with the public keys in
-// `public/core/keys.json`. The private key is the `TICKET_KEY` secret, an Ed25519 JWK with its
-// `kid`; README.md says how to make one and how to rotate it.
+// Tickets (`@amberite/contracts/tickets`): short Ed25519 JWTs a Core verifies with the public
+// keys in `public/core/keys.json`. The private key is the `TICKET_KEY` secret, an Ed25519 JWK with
+// its `kid`; README.md says how to make one and how to rotate it.
 
 const SESSION_TTL_S = 5 * 60
 const STORE_TTL_S = 60 * 60

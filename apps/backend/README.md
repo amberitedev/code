@@ -98,7 +98,7 @@ The App removes a Core by telling the Core first, with a ticket, and then callin
 Core that was off learns from `CoreRemoved` at its next start.
 
 `IssueTicket` gives the App a ticket for one Core, to its owner only: an Ed25519 JWT
-whose claims are a `SessionTicket` (`contracts::tickets`), good for five minutes. It writes
+whose claims are a `SessionTicket` (`@amberite/contracts/tickets`), good for five minutes. It writes
 nothing. The Core verifies it against `public/core/keys.json`, served as a static asset at
 `/core/keys.json` so it costs no requests. The pool's `store`, `fetch`, and
 `pull` tickets are signed the same way.
