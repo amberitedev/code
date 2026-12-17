@@ -145,8 +145,9 @@ apps/app-ui/src/
   `$.send(Notifications, NotificationChange.Added(...))` from a component, or a plain toast from a
   service's `Toaster`.
 - **Layers:** the root provides who is signed in, the account's query cache, and the Engine,
-  Cores, Backend and Modrinth clients ([`clients.ts`](../../apps/app-ui/src/clients.ts)). A page
-  or component provides only its own Queries and Commands.
+  Cores, Backend and Modrinth clients ([`clients.ts`](../../apps/app-ui/src/clients.ts)). The
+  Shell keys the query cache on the signed-in account, so signing in or out remounts the page with
+  a fresh cache. A page or component provides only its own Queries and Commands.
 - **Looks** come from `packages/effect-ui`. Its popups, menus, tooltips, dialogs, toasts, tabs
   and toggles are `effect/ui/kit` parts with Modrinth's styles. A missing one is another styled
   kit part there, never built by hand.

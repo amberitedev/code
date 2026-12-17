@@ -46,9 +46,15 @@ export const Chips = <M, T>(
 			items.map((item) => {
 				const disabled = disabledItems?.includes(item) ?? false
 				const isSelected = current === item
-				const button = Button(h, { disabled })
+				// `aria-disabled`, not `disabled`: a disabled button may get no pointer events, so its
+				// tooltip would never show. With no click handler it does nothing.
+				const button = Button(h, {})
 					.key(formatLabel(item))
-					.attrs({ role: 'radio', 'aria-checked': isSelected ? 'true' : 'false' })
+					.attrs({
+						role: 'radio',
+						'aria-checked': isSelected ? 'true' : 'false',
+						'aria-disabled': disabled ? 'true' : undefined,
+					})
 					.class(
 						'btn !brightness-100 hover:!brightness-125',
 						isSelected && 'selected',

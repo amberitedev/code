@@ -45,27 +45,3 @@
 	height: 100%;
 	overflow: hidden auto;
 }
-.scrollable-pane::-webkit-scrollbar {
-	display: none;
-}
-/* Drawn like the App's native scrollbars (global.css). */
-.scrollable-pane-scrollbar {
-	position: absolute;
-	top: 0;
-	right: 0;
-	bottom: 0;
-	width: 8px;
-}
-.scrollable-pane-thumb {
-	width: 100%;
-	height: var(--scroll-area-thumb-height);
-	border: 2px solid transparent;
-	border-radius: 9999px;
-	background-clip: content-box;
-	background-color: var(--color-scrollbar-thumb);
-}
-.scrollable-pane-thumb:hover,
-.scrollable-pane-thumb[data-scrolling] {
-	border-width: 1px;
-	background-color: var(--color-scrollbar-thumb-hover);
-}

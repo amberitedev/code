@@ -1,16 +1,12 @@
+import '../base/ScrollArea.css'
 import './NewModal.css'
 
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Schema from 'effect/Schema'
-import { Mount, UiSchema } from 'effect/ui'
+import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { Dialog, DialogDismissReason } from 'effect/ui/kit'
+import { Dialog, DialogDismissReason, ScrollArea } from 'effect/ui/kit'
 
-import {
-	initialScrollIndicatorState,
-	ScrollIndicatorMount,
-	ScrollIndicatorState,
-} from '../../composables/scroll-indicator.ts'
 import { I18n } from '../../providers/i18n.ts'
 import { ModalBehavior } from '../../providers/modal-behavior.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
@@ -20,7 +16,6 @@ import { Tooltip } from '../floating/Tooltip.ts'
 const Message = UiSchema.TaggedEnum({
 	RequestedClose: { reason: DialogDismissReason },
 	Closed: {},
-	Scrolled: { fades: ScrollIndicatorState },
 })
 
 export const NewModalEvents = UiSchema.TaggedEnum({
@@ -65,7 +60,7 @@ export const NewModal = Html.component({
 		ariaLabelledby: Schema.optional(Schema.String),
 		// PORT: animateResize, the mobile sheet's drag to dismiss, warnOnClose and initialFocus.
 	}),
-	model: Schema.Struct({ fades: ScrollIndicatorState }),
+	model: Schema.Null,
 	message: Message,
 	events: NewModalEvents,
 	slots: ['title', 'headerActions', 'body', 'actions'],
@@ -74,7 +69,7 @@ export const NewModal = Html.component({
 		behavior: { owner: ModalBehavior, optional: true },
 	},
 }).make({
-	init: () => ({ fades: initialScrollIndicatorState }),
+	init: () => null,
 	update: {
 		RequestedClose: ($, { reason }) => {
 			const { closable = true, disableClose = false, blockHide = false } = $.props
@@ -86,9 +81,8 @@ export const NewModal = Html.component({
 			return refused ? $.model : $.emit(NewModalEvents.Hide())
 		},
 		Closed: ($) => $.emit(NewModalEvents.AfterHide()),
-		Scrolled: ($, { fades }) => $.evolve({ fades }),
 	},
-	view: (h, model) => {
+	view: (h) => {
 		const {
 			open,
 			header,
@@ -106,13 +100,13 @@ export const NewModal = Html.component({
 		const noblur = h.props.noblur ?? h.reads.behavior?.noblur ?? false
 		const fade = h.props.fade ?? (danger ? 'danger' : 'standard')
 		const closeLabel = h.reads.intl.formatMessage(commonMessages.closeButton)
-		const edgeFade = (shown: boolean, edge: 'top' | 'bottom') =>
+		// Shown while more content is hidden past that edge, from the kit ScrollArea's root.
+		const edgeFade = (edge: 'top' | 'bottom') =>
 			h.div.class(
-				'pointer-events-none absolute left-0 right-0 z-10 h-6 transition-opacity duration-200',
+				'pointer-events-none absolute left-0 right-0 z-10 h-6 opacity-0 transition-opacity duration-200',
 				edge === 'top'
-					? 'top-0 bg-linear-to-b from-bg-raised to-transparent'
-					: 'bottom-0 bg-linear-to-t from-bg-raised to-transparent',
-				shown ? 'opacity-100' : 'opacity-0',
+					? 'top-0 bg-linear-to-b from-bg-raised to-transparent group-data-[overflow-y-start]:opacity-100'
+					: 'bottom-0 bg-linear-to-t from-bg-raised to-transparent group-data-[overflow-y-end]:opacity-100',
 			)
 		const body = (content: ReturnType<typeof h.div>) =>
 			content
@@ -139,7 +133,13 @@ export const NewModal = Html.component({
 						key,
 						text: closeLabel,
 						trigger: dialog
-							.close(IconButton(h, { label: closeLabel, type, disabled: disableClose }))
+							// `aria-disabled` keeps its tooltip; `RequestedClose` refuses while `disableClose`.
+							.close(
+								IconButton(h, { label: closeLabel, type }).attr(
+									'aria-disabled',
+									disableClose ? 'true' : undefined,
+								),
+							)
 							.children(XIcon(h).attr('aria-hidden', 'true')),
 					})
 				// The portal is in the top layer, so the modal shows over the page from where it is declared.
@@ -207,23 +207,25 @@ export const NewModal = Html.component({
 												.class('absolute right-4 top-4 z-10')
 												.children(closeButton('merged-close', 'quiet')),
 										scrollable
-											? h.div
-													.key('scrollable')
-													.class('relative flex min-h-0 flex-1 flex-col')
-													.children(
-														edgeFade(model.fades.showTopFade, 'top'),
-														body(
-															h.div
-																.class('min-h-0 flex-1 overflow-y-auto', !noPadding && 'p-6')
-																.style({ maxHeight: h.props.maxContentHeight ?? '70vh' })
-																.onMount(
-																	ScrollIndicatorMount({}).pipe(
-																		Mount.map((fades) => Message.Scrolled({ fades })),
-																	),
-																),
+											? ScrollArea(h, {
+													key: 'scrollable',
+													view: (area) =>
+														area.root(h.div.class('group flex min-h-0 flex-1 flex-col')).children(
+															edgeFade('top'),
+															area
+																.viewport(
+																	h.div
+																		.class('scroll-area-viewport min-h-0 flex-1')
+																		.style({ maxHeight: h.props.maxContentHeight ?? '70vh' }),
+																)
+																.children(area.content(body(h.div.class(!noPadding && 'p-6')))),
+															edgeFade('bottom'),
+															area.scrollbar({
+																element: h.div.class('scroll-area-scrollbar'),
+																thumb: h.div.class('scroll-area-thumb'),
+															}),
 														),
-														edgeFade(model.fades.showBottomFade, 'bottom'),
-													)
+												})
 											: body(
 													h.div
 														.key('content')

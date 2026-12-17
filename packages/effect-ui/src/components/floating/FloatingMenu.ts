@@ -1,7 +1,8 @@
 import './FloatingMenu.css'
 
 import * as Schema from 'effect/Schema'
-import { UiSchema } from 'effect/ui'
+import * as Stream from 'effect/Stream'
+import { Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Popover, PopoverAlign, PopoverSide } from 'effect/ui/kit'
 
@@ -9,14 +10,16 @@ const Message = UiSchema.TaggedEnum({
 	RequestedOpen: {},
 	RequestedClose: {},
 	ClickedPanel: {},
+	ChangedOpenProp: { open: Schema.Boolean },
 })
 
 export const FloatingMenuEvents = UiSchema.TaggedEnum({ Opened: {}, Closed: {} })
 
 /**
  * A dropdown panel (the `popper` slot) next to a button holding the `default` slot, styled as the
- * old dropdown theme. A press outside, Escape, or a click inside the panel unless
- * `closeOnClick: false`, closes it. `label` names the button when its content is only an icon.
+ * old dropdown theme. A press outside or Escape closes it, and with `closeOnClick` a click inside
+ * does too. Pass `open` to open or close it from a parent. `label` names the button when its
+ * content is only an icon.
  */
 export const FloatingMenu = Html.component({
 	name: 'FloatingMenu',
@@ -25,6 +28,7 @@ export const FloatingMenu = Html.component({
 		align: Schema.optional(PopoverAlign),
 		openOnHover: Schema.optional(Schema.Boolean),
 		closeOnClick: Schema.optional(Schema.Boolean),
+		open: Schema.optional(Schema.Boolean),
 		disabled: Schema.optional(Schema.Boolean),
 		label: Schema.optional(Schema.String),
 		/** Classes for the button. */
@@ -37,15 +41,25 @@ export const FloatingMenu = Html.component({
 	slots: ['default', 'popper'],
 	restore: false,
 }).make({
-	init: () => false,
+	init: ($) => $.props.open ?? false,
 	update: {
 		RequestedOpen: ($) => $.set(true).emit(FloatingMenuEvents.Opened()),
 		RequestedClose: ($) => ($.model ? $.set(false).emit(FloatingMenuEvents.Closed()) : $.model),
 		ClickedPanel: ($) =>
-			$.props.closeOnClick !== false && $.model
+			$.props.closeOnClick === true && $.model
 				? $.set(false).emit(FloatingMenuEvents.Closed())
 				: $.model,
+		ChangedOpenProp: ($, { open }) =>
+			open === $.model
+				? $.model
+				: $.set(open).emit(open ? FloatingMenuEvents.Opened() : FloatingMenuEvents.Closed()),
 	},
+	subscriptions: ({ props }) => [
+		props.open !== undefined &&
+			Subscription.make('open', props.open, (open) =>
+				Stream.make(Message.ChangedOpenProp({ open })),
+			),
+	],
 	view: (h, open) =>
 		Popover(h, {
 			props: {

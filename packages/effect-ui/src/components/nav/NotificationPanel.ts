@@ -76,110 +76,113 @@ export const NotificationPanel = <M>(
 				const supportData = notification?.supportData
 				const errorCode = notification?.errorCode
 				const count = notification?.count ?? 1
-				return toastProvider
-					.root({ element: h.div.class('notification'), toast })
-					.attr('data-swipe-ignore', dismissible ? undefined : '')
-					.children(
-						toastProvider
-							.content({
-								element: h.div.class(
-									'flex w-full gap-2 overflow-hidden rounded-lg border border-solid border-surface-5 bg-bg-raised',
-									notification?.containerClass,
-								),
-								toast,
-							})
-							.children(
-								h.div.class(
-									'w-2',
-									typeClass(toast.type, {
-										error: 'bg-red',
-										warning: 'bg-orange',
-										success: 'bg-brand',
-										info: 'bg-blue',
-										neutral: 'bg-transparent',
-									}),
-								),
-								h.div
-									.class(
-										'grid w-full grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1 py-2 pl-1 pr-3',
-									)
-									.children(
-										!noIcon &&
-											h.div
-												.class(
-													'flex items-center',
-													typeClass(toast.type, {
-														error: 'text-red',
-														warning: 'text-orange',
-														success: 'text-brand',
-														info: 'text-blue',
-														neutral: 'text-contrast',
-													}),
-												)
-												.children(
-													(toast.type === 'warning'
-														? IssuesIcon(h)
-														: toast.type === 'success'
-															? CheckCircleIcon(h)
-															: toast.type === 'error'
-																? XCircleIcon(h)
-																: InfoIcon(h)
-													).class('h-6 w-6'),
-												),
-										toastProvider
-											.title({
-												element: h.div.class(
-													'm-0 text-wrap font-bold text-contrast',
-													noIcon && 'col-span-2',
-												),
-												toast,
-											})
-											.children(toast.title ?? ''),
-										h.div.class('flex items-center gap-1').children(
-											count > 1 &&
-												h.div.class('text-xs font-bold text-contrast').children(`x${count}`),
-											notification?.copyable !== false &&
-												CopyNotification(h, {
-													props: supportData
-														? {
-																label: 'Copy error details for support',
-																text: JSON.stringify(supportData, null, 2),
-															}
-														: {
-																label: 'Copy to clipboard',
-																text: [toast.title, toast.description, errorCode]
-																	.filter(Boolean)
-																	.join('\n'),
-															},
-												}),
-											dismissible &&
-												Tooltip(h, {
-													text: 'Dismiss',
-													trigger: toastProvider
-														.close({
-															element: IconButton(h, { label: 'Dismiss', size: 'xs' }),
-															toast,
-														})
-														.children(XIcon(h)),
-												}),
-										),
-										toast.type !== 'neutral' && h.div,
-										toastProvider
-											.description({
-												element: h.div.class(
-													'col-span-2 max-h-[80vh] overflow-y-auto whitespace-pre-wrap text-sm text-primary',
-												),
-												toast,
-											})
-											.children(toast.description ?? ''),
-										errorCode !== undefined && [
-											h.div,
-											h.div
-												.class('m-0 text-wrap text-xs font-medium text-secondary')
-												.children(errorCode),
-										],
+				return (
+					toastProvider
+						.root({ element: h.div.class('notification'), toast })
+						// The kit still closes a focused toast on Escape, which it has no setting to stop.
+						.attr('data-swipe-ignore', dismissible ? undefined : '')
+						.children(
+							toastProvider
+								.content({
+									element: h.div.class(
+										'flex w-full gap-2 overflow-hidden rounded-lg border border-solid border-surface-5 bg-bg-raised',
+										notification?.containerClass,
 									),
-							),
-					)
+									toast,
+								})
+								.children(
+									h.div.class(
+										'w-2',
+										typeClass(toast.type, {
+											error: 'bg-red',
+											warning: 'bg-orange',
+											success: 'bg-brand',
+											info: 'bg-blue',
+											neutral: 'bg-transparent',
+										}),
+									),
+									h.div
+										.class(
+											'grid w-full grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1 py-2 pl-1 pr-3',
+										)
+										.children(
+											!noIcon &&
+												h.div
+													.class(
+														'flex items-center',
+														typeClass(toast.type, {
+															error: 'text-red',
+															warning: 'text-orange',
+															success: 'text-brand',
+															info: 'text-blue',
+															neutral: 'text-contrast',
+														}),
+													)
+													.children(
+														(toast.type === 'warning'
+															? IssuesIcon(h)
+															: toast.type === 'success'
+																? CheckCircleIcon(h)
+																: toast.type === 'error'
+																	? XCircleIcon(h)
+																	: InfoIcon(h)
+														).class('h-6 w-6'),
+													),
+											toastProvider
+												.title({
+													element: h.div.class(
+														'm-0 text-wrap font-bold text-contrast',
+														noIcon && 'col-span-2',
+													),
+													toast,
+												})
+												.children(toast.title ?? ''),
+											h.div.class('flex items-center gap-1').children(
+												count > 1 &&
+													h.div.class('text-xs font-bold text-contrast').children(`x${count}`),
+												notification?.copyable !== false &&
+													CopyNotification(h, {
+														props: supportData
+															? {
+																	label: 'Copy error details for support',
+																	text: JSON.stringify(supportData, null, 2),
+																}
+															: {
+																	label: 'Copy to clipboard',
+																	text: [toast.title, toast.description, errorCode]
+																		.filter(Boolean)
+																		.join('\n'),
+																},
+													}),
+												dismissible &&
+													Tooltip(h, {
+														text: 'Dismiss',
+														trigger: toastProvider
+															.close({
+																element: IconButton(h, { label: 'Dismiss', size: 'xs' }),
+																toast,
+															})
+															.children(XIcon(h)),
+													}),
+											),
+											toast.type !== 'neutral' && h.div,
+											toastProvider
+												.description({
+													element: h.div.class(
+														'col-span-2 max-h-[80vh] overflow-y-auto whitespace-pre-wrap text-sm text-primary',
+													),
+													toast,
+												})
+												.children(toast.description ?? ''),
+											errorCode !== undefined && [
+												h.div,
+												h.div
+													.class('m-0 text-wrap text-xs font-medium text-secondary')
+													.children(errorCode),
+											],
+										),
+								),
+						)
+				)
 			}),
 		)

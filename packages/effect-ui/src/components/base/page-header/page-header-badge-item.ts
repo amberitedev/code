@@ -53,9 +53,10 @@ export const PageHeaderBadgeItem = <M, R = never>(
 	}
 	// A tooltip needs a link or a button to hang on, so a plain badge with one is a button.
 	if (action !== undefined || disabled || tooltip) {
+		// `aria-disabled`, not `disabled`: a disabled button may get no pointer events, so its tooltip
+		// would never show.
 		const button = h.button
-			.attr('type', 'button')
-			.disabled(disabled)
+			.attrs({ type: 'button', 'aria-disabled': disabled ? 'true' : undefined })
 			.attr('aria-label', ariaLabel)
 			.class(
 				badgeBaseClass,
@@ -65,7 +66,7 @@ export const PageHeaderBadgeItem = <M, R = never>(
 			.children(renderedIcon, children)
 		return Tooltip(h, {
 			text: tooltip,
-			trigger: action !== undefined ? button.on('click', action) : button,
+			trigger: action !== undefined && !disabled ? button.on('click', action) : button,
 		})
 	}
 	return h.div

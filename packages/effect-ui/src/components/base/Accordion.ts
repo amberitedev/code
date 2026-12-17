@@ -2,13 +2,15 @@ import './Collapsible.css'
 
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import * as Schema from 'effect/Schema'
-import { UiSchema } from 'effect/ui'
+import * as Stream from 'effect/Stream'
+import { Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Collapsible } from 'effect/ui/kit'
 
 const Message = UiSchema.TaggedEnum({
 	Toggled: { open: Schema.Boolean },
 	Settled: { open: Schema.Boolean },
+	ChangedOpenByDefault: { open: Schema.Boolean },
 })
 
 export const AccordionEvents = UiSchema.TaggedEnum({
@@ -20,7 +22,8 @@ export const AccordionEvents = UiSchema.TaggedEnum({
 
 /**
  * A titled section that folds its body away, on the kit's `Collapsible`. It keeps whether it is
- * open, starting from `openByDefault`, and tells its parent with `OnOpen` and `OnClose`. The header
+ * open, starting from `openByDefault` and following it when it changes, so a parent that tracks
+ * `OnOpen` and `OnClose` opens and closes it through that prop. The header
  * shows when `hasTitle` or `hasButton` says the `title` or `button` slot is filled.
  */
 export const Accordion = Html.component({
@@ -52,7 +55,13 @@ export const Accordion = Html.component({
 				? $.model
 				: $.evolve({ open }).emit(open ? AccordionEvents.OnOpen() : AccordionEvents.OnClose()),
 		Settled: ($, { open }) => $.evolve({ settledOpen: open }),
+		ChangedOpenByDefault: ($, { open }) => $.evolve({ open }),
 	},
+	subscriptions: ({ props }) => [
+		Subscription.make('openByDefault', props.openByDefault ?? false, (open) =>
+			Stream.make(Message.ChangedOpenByDefault({ open })),
+		),
+	],
 	view: (h, model) => {
 		const {
 			buttonClass,

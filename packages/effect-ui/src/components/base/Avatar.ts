@@ -248,7 +248,7 @@ function hash(str: string): number {
 
 /**
  * An icon or profile picture on the kit's `Avatar`, or the cube placeholder when there is none or
- * it fails. `pending` shows a pulsing blank while the caller is still fetching `src`. Style its
+ * it fails. `pending` shows a dimmed blank while the caller is still fetching `src`. Style its
  * root with the `class` prop.
  */
 export const Avatar = Html.component({
@@ -307,7 +307,7 @@ export const Avatar = Html.component({
 					...classes,
 				)
 				.style({ '--_size': cssSize })
-		if (pending) return root(['animate-pulse']).key('pending').attr('aria-hidden', 'true')
+		if (pending) return root(['opacity-60']).key('pending').attr('aria-hidden', 'true')
 		const cachedSrc = src ?? undefined
 		const loaded = cachedSrc !== undefined && model.loaded?.src === cachedSrc ? model.loaded : null
 		const transparent =

@@ -39,13 +39,18 @@ export const SkinLikeTextButton = <M>(
 	},
 ) => {
 	const highlighted = selected || dragActive
+	// `aria-disabled`, not `disabled`: a disabled button may get no pointer events, so its
+	// tooltip would never show. With no click handler it does nothing.
 	const button = h.button
-		.attrs({ type: 'button', 'aria-label': tooltip })
+		.attrs({
+			type: 'button',
+			'aria-label': tooltip,
+			'aria-disabled': disabled ? 'true' : undefined,
+		})
 		.class(
 			'absolute inset-0 z-0 cursor-pointer border-none bg-transparent p-0',
 			disabled && 'cursor-not-allowed',
 		)
-		.disabled(disabled)
 	const root = h.div
 		.class(
 			'group relative flex flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed transition-[background,border-color,box-shadow] duration-200 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand',

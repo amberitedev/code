@@ -23,9 +23,9 @@ const hosted = () => '__TAURI_INTERNALS__' in globalThis || globalThis.__RSFX_DE
 
 const noSettings = new Error('A plain browser tab has no settings: run the desktop host.')
 
+// Not an open error: the RPC client retries those without telling its calls, so they would hang.
 const noEngine = new Socket.SocketError({
-	reason: new Socket.SocketOpenError({
-		kind: 'Unknown',
+	reason: new Socket.SocketReadError({
 		cause: new Error('A plain browser tab has no engine: run the desktop host.'),
 	}),
 })
@@ -78,8 +78,19 @@ const hostless = Layer.mergeAll(
 	Layer.succeed(CoreSocket)(() =>
 		Effect.die(new Error('A plain browser tab cannot reach a Core: run the desktop host.')),
 	),
-	// The Engine client is built with the App, so its socket opens and fails only when it is used.
-	Layer.succeed(EngineSocket)(Socket.fromTransformStream(Effect.fail(noEngine))),
+	// The Engine client is built with the App: its reads fail from the start, and each call's write
+	// fails at once.
+	Layer.succeed(EngineSocket)(
+		Effect.succeed(
+			Socket.make({
+				reader: Effect.fail(noEngine),
+				writer: Effect.succeed({
+					write: () => Effect.fail(noEngine),
+					writeAll: () => Effect.fail(noEngine),
+				}),
+			}),
+		),
+	),
 )
 
 /**

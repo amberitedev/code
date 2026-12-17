@@ -1,3 +1,4 @@
+import './ScrollArea.css'
 import './ScrollablePanel.css'
 
 import * as Schema from 'effect/Schema'
@@ -28,7 +29,7 @@ export const ScrollablePanel = Html.component({
 						scrollArea
 							.viewport(
 								h.div.class(
-									'scrollable-pane',
+									'scrollable-pane scroll-area-viewport',
 									h.props.disableScrolling !== true && 'max-h-[19rem]',
 								),
 							)
@@ -36,8 +37,8 @@ export const ScrollablePanel = Html.component({
 								scrollArea.content(h.div.class('flex flex-col gap-1')).children(h.slots.default),
 							),
 						scrollArea.scrollbar({
-							element: h.div.class('scrollable-pane-scrollbar'),
-							thumb: h.div.class('scrollable-pane-thumb'),
+							element: h.div.class('scroll-area-scrollbar'),
+							thumb: h.div.class('scroll-area-thumb'),
 						}),
 					),
 			}),

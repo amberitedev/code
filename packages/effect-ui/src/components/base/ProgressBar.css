@@ -3,22 +3,8 @@
 }
 
 .progress-bar--waiting {
-	animation: 1s linear infinite progress-bar-waiting;
-	position: relative;
-}
-
-@keyframes progress-bar-waiting {
-	0% {
-		width: 20%;
-		left: -50%;
-	}
-	50% {
-		width: 60%;
-	}
-	to {
-		width: 20%;
-		left: 100%;
-	}
+	width: 100%;
+	opacity: 0.5;
 }
 
 .progress-bar--gradient-border {

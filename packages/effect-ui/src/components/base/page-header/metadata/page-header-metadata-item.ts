@@ -42,13 +42,14 @@ export const PageHeaderMetadataItem = <M, R = never>(
 			.attrs(iconProps ?? {})
 
 	const button = () => {
+		// `aria-disabled`, not `disabled`: a disabled button may get no pointer events, so its tooltip
+		// would never show.
 		const button = h.button
-			.attr('type', 'button')
-			.disabled(disabled)
+			.attrs({ type: 'button', 'aria-disabled': disabled ? 'true' : undefined })
 			.attr('aria-label', ariaLabel)
 			.class(contentBaseClass, interactive ? interactiveClass : 'cursor-default')
 			.children(renderedIcon, children)
-		return action !== undefined ? button.on('click', action) : button
+		return action !== undefined && !disabled ? button.on('click', action) : button
 	}
 	// A tooltip needs a link or a button to hang on, so a plain item with one is a button.
 	const inner =

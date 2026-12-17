@@ -385,8 +385,8 @@ export const Table = <
 			),
 		)
 
-	// Only the rows near the visible part of the nearest scrolling ancestor render. A row below
-	// a row is never virtualized.
+	// Only the rows near the visible part of the nearest scrolling ancestor render, and rows below
+	// rows aren't drawn at all.
 	return virtualized && data.length > 0
 		? VirtualList(h, {
 				props: {

@@ -1,6 +1,5 @@
 import './ProgressBar.css'
 
-import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { Progress } from 'effect/ui/kit'
@@ -18,8 +17,8 @@ const colors = {
 export type ProgressBarColor = keyof typeof colors
 
 /**
- * A bar filled to `progress` out of `max`, or sweeping while `waiting`, on the kit's `Progress`.
- * `progressIcon` replaces the spinner beside the percentage, as the old `#progress-icon` slot did.
+ * A bar filled to `progress` out of `max`, or full and dimmed while `waiting`, on the kit's
+ * `Progress`. `progressIcon` shows beside the percentage, as the old `#progress-icon` slot did.
  */
 export const ProgressBar = <M, R = never>(
 	h: Html.H<M>,
@@ -68,8 +67,7 @@ export const ProgressBar = <M, R = never>(
 										.class('flex items-center gap-1 text-sm text-secondary')
 										.children(
 											bar.value(h.span).children(`${Math.round((progress / max) * 100)}%`),
-											progressIcon ??
-												SpinnerIcon(h).class('size-5 animate-spin').attr('aria-hidden', 'true'),
+											progressIcon,
 										),
 							),
 					bar
