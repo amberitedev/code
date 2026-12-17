@@ -9,8 +9,9 @@ code, never edit it.
 
 - Every route starts as `NotPorted` in `App`'s `AppRoute.match` (`src/app.ts`). Porting a page
   replaces its case with a component from its own file in `src/pages/`, keyed by the path so a
-  new path starts it fresh. `src/pages/not-ported.ts` shows the shape. What the page draws lives
-  in its feature's folder.
+  new path starts it fresh. `src/pages/not-ported.ts` shows the shape: the page draws itself in
+  a `PageLayout` (`src/shell/page-layout.ts`), which also takes its sidebar. What the page draws
+  lives in its feature's folder.
 - Reads, writes, live data, Layers and which feature owns a shared tab follow
   [A feature in the App](../../docs/internals/effect-port.md#a-feature-in-the-app).
 - Looks come from `packages/effect-ui`. It never fetches or stores anything. Port a missing

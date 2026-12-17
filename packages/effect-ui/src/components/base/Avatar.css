@@ -3,8 +3,8 @@
 	outline: 1px solid var(--color-divider-dark);
 	outline-offset: -1px;
 	background-color: var(--color-button-bg);
-	-o-object-fit: contain;
-	object-fit: contain;
+	display: inline-block;
+	overflow: hidden;
 	border-radius: min(0.166667 * var(--_override-size, var(--_size)), var(--radius-control));
 	height: var(--_override-size, var(--_size));
 	width: var(--_override-size, var(--_size));
@@ -21,14 +21,16 @@
 .avatar.no-shadow {
 	box-shadow: none;
 }
-.avatar.pixelated {
+.avatar img,
+.avatar svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	border-radius: inherit;
+}
+.avatar img.pixelated {
 	image-rendering: pixelated;
-}
-.avatar.fade-in {
-	transition: opacity 0.2s ease-out;
-}
-.avatar.fade-in-pending {
-	opacity: 0;
 }
 .avatar.detecting {
 	visibility: hidden;

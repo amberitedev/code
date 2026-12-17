@@ -44,3 +44,8 @@
 .notification[data-swiping] {
 	transform: translateX(var(--toast-swipe-movement-x, 0px));
 }
+
+/* An open modal covers the sidebar, so the notifications move back to the corner. */
+:root:has(.modal-container) .notification-viewport.has-sidebar {
+	right: 1.5rem;
+}

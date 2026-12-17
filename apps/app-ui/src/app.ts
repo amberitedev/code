@@ -5,6 +5,11 @@ import { Session } from '@amberite/client-runtime/session'
 import { NotificationPanel } from '@amberite/effect-ui/components/nav/NotificationPanel'
 import { ProvideI18n, I18n } from '@amberite/effect-ui/providers/i18n'
 import { ProvideModalBehavior } from '@amberite/effect-ui/providers/modal-behavior'
+import {
+	NotificationChange,
+	Notifications,
+	ProvideNotifications,
+} from '@amberite/effect-ui/providers/notifications'
 import { AppEvents } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -17,12 +22,10 @@ import { Html } from 'effect/ui/html'
 import { ToastProvider, Toaster, ToasterRelay, TooltipProvider } from 'effect/ui/kit'
 
 import { Clients } from './clients.ts'
-import { OverlayScrollbarsMount } from './directives/overlayScrollbars.ts'
 import { englishIntl } from './i18n.ts'
 import { NotPorted } from './pages/not-ported.ts'
 import { AppRoute } from './routes.ts'
 import { NavRail } from './shell/nav.ts'
-import { Sidebar } from './shell/sidebar.ts'
 import { Startup } from './shell/startup.ts'
 import { ApplyTheme, ColorTheme, ProvideTheme } from './shell/theme.ts'
 import { TitleBar } from './shell/title-bar.ts'
@@ -59,10 +62,12 @@ const ShellView = Html.component({
 		ClickedForward: ($) => $.run(Router.Forward.make({}).pipe(Command.asNoop)),
 		// PORT: the creation flow, the settings modal and sign-in open here.
 		ClickedNotPorted: ($, { what }) =>
-			$.send(ToastProvider, {
-				_tag: 'RequestedAdd',
-				toast: { id: `not-ported-${what}`, title: `${what} is not ported yet`, type: 'info' },
-			}),
+			$.send(
+				Notifications,
+				NotificationChange.Added({
+					notification: { title: `${what} is not ported yet`, type: 'info', autoCloseMs: 5000 },
+				}),
+			),
 		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
 		OpenedDeepLink: ($, { url }) =>
 			Option.match(deepLinkRoute(url), {
@@ -108,49 +113,37 @@ const ShellView = Html.component({
 				}),
 			),
 			h.div.class('app-contents sidebar-enabled').children(
-				h.main
-					.class('app-viewport router-view grow')
-					.attr('data-overlayscrollbars-initialize', '')
-					.onMount(OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } }))
-					.children(
-						// PORT: the route loading bar.
-						h.div
-							.id('background-teleport-target')
-							.class('absolute -z-10 h-full overflow-hidden rounded-tl-(--radius-xl)')
-							.style({ width: 'calc(100% - var(--right-bar-width))' }),
-						// One case per page. Porting a page replaces its `NotPorted` with the page,
-						// keyed by its path so a new path starts it fresh.
-						AppRoute.match(route, {
-							Home: (route) => notPorted(h, route),
-							Servers: (route) => notPorted(h, route),
-							ServerManageOverview: (route) => notPorted(h, route),
-							ServerManagePlay: (route) => notPorted(h, route),
-							ServerManageContent: (route) => notPorted(h, route),
-							ServerManageFiles: (route) => notPorted(h, route),
-							ServerManageBackups: (route) => notPorted(h, route),
-							ServerManageAccess: (route) => notPorted(h, route),
-							ServerManageHistory: (route) => notPorted(h, route),
-							Browse: (route) => notPorted(h, route),
-							Skins: (route) => notPorted(h, route),
-							Screenshots: (route) => notPorted(h, route),
-							User: (route) => notPorted(h, route),
-							UserProjects: (route) => notPorted(h, route),
-							Description: (route) => notPorted(h, route),
-							Versions: (route) => notPorted(h, route),
-							Version: (route) => notPorted(h, route),
-							Gallery: (route) => notPorted(h, route),
-							InstanceContent: (route) => notPorted(h, route),
-							InstanceWorlds: (route) => notPorted(h, route),
-							InstanceShare: (route) => notPorted(h, route),
-							InstanceHistory: (route) => notPorted(h, route),
-							InstanceContentFilter: (route) => notPorted(h, route),
-							InstanceFiles: (route) => notPorted(h, route),
-							InstanceScreenshots: (route) => notPorted(h, route),
-							InstanceLogs: (route) => notPorted(h, route),
-							NotFound: (route) => notPorted(h, route),
-						}),
-					),
-				Sidebar(h, { visible: true }),
+				// One case per page. Porting a page replaces its `NotPorted` with the page, keyed by
+				// its path so a new path starts it fresh. Each page draws itself in a `PageLayout`.
+				AppRoute.match(route, {
+					Home: (route) => notPorted(h, route),
+					Servers: (route) => notPorted(h, route),
+					ServerManageOverview: (route) => notPorted(h, route),
+					ServerManagePlay: (route) => notPorted(h, route),
+					ServerManageContent: (route) => notPorted(h, route),
+					ServerManageFiles: (route) => notPorted(h, route),
+					ServerManageBackups: (route) => notPorted(h, route),
+					ServerManageAccess: (route) => notPorted(h, route),
+					ServerManageHistory: (route) => notPorted(h, route),
+					Browse: (route) => notPorted(h, route),
+					Skins: (route) => notPorted(h, route),
+					Screenshots: (route) => notPorted(h, route),
+					User: (route) => notPorted(h, route),
+					UserProjects: (route) => notPorted(h, route),
+					Description: (route) => notPorted(h, route),
+					Versions: (route) => notPorted(h, route),
+					Version: (route) => notPorted(h, route),
+					Gallery: (route) => notPorted(h, route),
+					InstanceContent: (route) => notPorted(h, route),
+					InstanceWorlds: (route) => notPorted(h, route),
+					InstanceShare: (route) => notPorted(h, route),
+					InstanceHistory: (route) => notPorted(h, route),
+					InstanceContentFilter: (route) => notPorted(h, route),
+					InstanceFiles: (route) => notPorted(h, route),
+					InstanceScreenshots: (route) => notPorted(h, route),
+					InstanceLogs: (route) => notPorted(h, route),
+					NotFound: (route) => notPorted(h, route),
+				}),
 			),
 			windowControls && WindowControls(h, {}),
 		)
@@ -199,28 +192,35 @@ export const App = Html.component({
 							TooltipProvider(h, {
 								view: () =>
 									ToastProvider(h, {
-										props: { swipeDirections: ['right'] },
+										// The old panel showed every notification, so none waits behind a limit.
+										props: { swipeDirections: ['right'], limit: 100 },
 										view: (toastProvider) =>
-											h.div.class('contents').children(
-												ToasterRelay(h, {}),
-												// PORT: `noblur` follows the advanced rendering setting.
-												ProvideModalBehavior(h, {
-													props: { noblur: false },
-													view: () =>
-														Startup(h, {
-															props: { windowControls: h.props.windowControls },
-															slots: {
-																default: Shell(h, {
-																	props: {
-																		route: model.route,
-																		windowControls: h.props.windowControls,
+											ProvideNotifications(h, {
+												props: { open: toastProvider.toasts.map(({ id }) => id) },
+												view: (notifications) =>
+													h.div.class('contents').children(
+														ToasterRelay(h, {}),
+														// PORT: `noblur` follows the advanced rendering setting.
+														ProvideModalBehavior(h, {
+															props: { noblur: false },
+															view: () =>
+																Startup(h, {
+																	props: { windowControls: h.props.windowControls },
+																	slots: {
+																		default: Shell(h, {
+																			props: {
+																				route: model.route,
+																				windowControls: h.props.windowControls,
+																			},
+																		}),
 																	},
 																}),
-															},
 														}),
-												}),
-												NotificationPanel(h, toastProvider, { hasSidebar: true }),
-											),
+														NotificationPanel(h, toastProvider, notifications, {
+															hasSidebar: true,
+														}),
+													),
+											}),
 									}),
 							}),
 					}),

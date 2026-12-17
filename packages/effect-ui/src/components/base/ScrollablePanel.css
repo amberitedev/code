@@ -13,7 +13,7 @@
 	display: flex;
 	position: relative;
 }
-.wrapper-wrapper {
+.scrollable-pane-fades {
 	--_fade-height: 3rem;
 	-webkit-mask-image: linear-gradient(
 		transparent,
@@ -32,21 +32,40 @@
 		--_top-fade-height 50ms linear,
 		--_bottom-fade-height 50ms linear;
 	display: flex;
-	position: relative;
 	overflow: hidden;
 }
-.wrapper-wrapper.top-fade {
+.scrollable-pane-fades[data-overflow-y-start] {
 	--_top-fade-height: var(--_fade-height);
 }
-.wrapper-wrapper.bottom-fade {
+.scrollable-pane-fades[data-overflow-y-end] {
 	--_bottom-fade-height: var(--_fade-height);
 }
 .scrollable-pane {
-	flex-direction: column;
-	gap: 0.25rem;
 	width: 100%;
 	height: 100%;
-	display: flex;
-	position: relative;
 	overflow: hidden auto;
+}
+.scrollable-pane::-webkit-scrollbar {
+	display: none;
+}
+/* Drawn like the App's native scrollbars (global.css). */
+.scrollable-pane-scrollbar {
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	width: 8px;
+}
+.scrollable-pane-thumb {
+	width: 100%;
+	height: var(--scroll-area-thumb-height);
+	border: 2px solid transparent;
+	border-radius: 9999px;
+	background-clip: content-box;
+	background-color: var(--color-scrollbar-thumb);
+}
+.scrollable-pane-thumb:hover,
+.scrollable-pane-thumb[data-scrolling] {
+	border-width: 1px;
+	background-color: var(--color-scrollbar-thumb-hover);
 }

@@ -115,8 +115,3 @@
 	--color-button-bg-hover: var(--brand-gradient-border);
 	--surface-5: var(--brand-gradient-border);
 }
-
-/* A page's own sidebar replaces the default content. */
-.sidebar-teleport-content:empty + .sidebar-default-content.sidebar-enabled {
-	display: contents;
-}

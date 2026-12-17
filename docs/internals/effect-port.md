@@ -141,8 +141,9 @@ apps/app-ui/src/
 - **Write:** a `client-runtime` service method or an RPC call, wrapped in a `Command.Service` in
   the file of the component that runs it, which invalidates the feature's `Query.Tag`. Two
   components with the same write share the method and keep a Command each.
-- **UI-only state** is the component's Model. A toast is `$.send(ToastProvider, ...)` from a
-  component, or `Toaster` from a service.
+- **UI-only state** is the component's Model. A notification is
+  `$.send(Notifications, NotificationChange.Added(...))` from a component, or a plain toast from a
+  service's `Toaster`.
 - **Layers:** the root provides who is signed in, the account's query cache, and the Engine,
   Cores, Backend and Modrinth clients ([`clients.ts`](../../apps/app-ui/src/clients.ts)). A page
   or component provides only its own Queries and Commands.
