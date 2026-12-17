@@ -58,7 +58,7 @@ const PACKAGES = [
 		name: '@modrinth/api-client',
 		folder: 'packages/api-client',
 		test: false,
-		reachedBy: ['packages/api-client', 'packages/contracts'],
+		reachedBy: ['packages/api-client'],
 	},
 	// A fixture helper calls the generated endpoints, so a changed contract shows up here.
 	{

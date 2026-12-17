@@ -1,6 +1,5 @@
 import type { AbstractModrinthClient } from '../core/abstract-client'
 import type { AbstractModule } from '../core/abstract-module'
-import { SharedInstancesPlayersV1Module } from '../sharing/players/v1'
 import { ISO3166Module } from './iso3166'
 import { LabrinthVersionsV2Module, LabrinthVersionsV3Module } from './labrinth'
 import { LabrinthAttributionInternalModule } from './labrinth/attribution/internal'
@@ -100,7 +99,6 @@ const MODULE_REGISTRY = {
 	sharedinstances_invites_v1: SharedInstancesInvitesV1Module,
 	sharedinstances_instances_v1: SharedInstancesInstancesV1Module,
 	sharedinstances_moderation_v1: SharedInstancesModerationV1Module,
-	sharedinstances_players_v1: SharedInstancesPlayersV1Module,
 	sharedinstances_users_v1: SharedInstancesUsersV1Module,
 } as const satisfies Record<string, ModuleConstructor>
 

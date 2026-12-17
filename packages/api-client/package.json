@@ -38,9 +38,8 @@
 		"prepare": "tsc -p tsconfig.types.json"
 	},
 	"dependencies": {
-		"@amberite/contracts": "workspace:*",
-		"ofetch": "^1.5.1",
-		"effect": "4.2.0"
+		"effect": "4.2.0",
+		"ofetch": "^1.5.1"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.1",
