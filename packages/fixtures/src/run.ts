@@ -43,6 +43,7 @@ export async function checkTypes(worktree: string, file: string): Promise<boolea
 				target: 'ES2023',
 				module: 'Preserve',
 				moduleResolution: 'Bundler',
+				customConditions: ['rsfx-source'],
 				lib: ['ES2023'],
 				// A fixture may live outside the repo, where it has no dependencies of its own.
 				typeRoots: [NodePath.join(worktree, 'node_modules', '@types').replaceAll('\\', '/')],
