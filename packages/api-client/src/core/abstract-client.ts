@@ -34,14 +34,12 @@ export abstract class AbstractModrinthClient extends AbstractUploadClient {
 	public readonly paper!: InferredClientModules['paper']
 	public readonly paste!: InferredClientModules['paste']
 	public readonly purpur!: InferredClientModules['purpur']
-	public readonly sharedinstances!: InferredClientModules['sharedinstances']
 
 	constructor(config: ClientConfig) {
 		super()
 		this.config = {
 			timeout: 10000,
 			labrinthBaseUrl: 'https://api.modrinth.com',
-			sharedInstancesBaseUrl: 'https://shared-instances.modrinth.com',
 			...config,
 		}
 		this.features = config.features ?? []
@@ -300,8 +298,6 @@ export abstract class AbstractModrinthClient extends AbstractUploadClient {
 	/** Where a request's `api` lives. There is no Modrinth Hosting. */
 	protected async resolveApiBaseUrl(options: Pick<RequestOptions, 'api'>): Promise<string> {
 		if (options.api === 'labrinth') return this.resolveBaseUrl(this.config.labrinthBaseUrl!)
-		if (options.api === 'sharedinstances')
-			return this.resolveBaseUrl(this.config.sharedInstancesBaseUrl!)
 		return options.api
 	}
 

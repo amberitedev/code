@@ -10,10 +10,9 @@ export type RequestOptions = {
 	/**
 	 * API to use for this request
 	 * - 'labrinth': Main Modrinth API (resolves to labrinthBaseUrl)
-	 * - 'sharedinstances': Shared Instances API (resolves to sharedInstancesBaseUrl)
 	 * - string: Custom base URL (e.g., 'https://custom-api.com')
 	 */
-	api: 'labrinth' | 'sharedinstances' | string
+	api: 'labrinth' | string
 
 	/**
 	 * API version to use

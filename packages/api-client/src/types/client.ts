@@ -44,12 +44,6 @@ export interface ClientConfig {
 	labrinthBaseUrl?: BaseUrlConfig
 
 	/**
-	 * Base URL for the Shared Instances API
-	 * @default 'https://shared-instances.modrinth.com'
-	 */
-	sharedInstancesBaseUrl?: BaseUrlConfig
-
-	/**
 	 * Default request timeout in milliseconds
 	 * @default 10000
 	 */
