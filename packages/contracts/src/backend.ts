@@ -10,7 +10,7 @@ import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import { IconConfig } from '@modrinth/content-management'
 
-import { PUSH_BATCH_FILES } from '../schema/protocol'
+import { MAX_VERSION_FILES, PUSH_BATCH_FILES } from './limits'
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
@@ -321,9 +321,6 @@ const Text = (max = 256) => Schema.String.check(Schema.isMaxLength(max), Schema.
 /** A key the caller may leave out, which reads as null. */
 const Nullable = <S extends Schema.Top>(schema: S) =>
 	Schema.NullOr(schema).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null)))
-
-/** The most files one version holds. */
-export const MAX_VERSION_FILES = 4096
 
 /** An uploaded image, at most 256 KiB. */
 const IconImage = Schema.Uint8Array.check(Schema.isMaxLength(256 * 1024))

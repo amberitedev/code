@@ -11,7 +11,6 @@ import {
 	type InstanceVersion,
 	InvalidInput,
 	LimitReached,
-	MAX_VERSION_FILES,
 	type NewInstanceVersion,
 	NoStorage,
 	NotFound,
@@ -22,8 +21,9 @@ import {
 import {
 	ALLOWANCE_BYTES,
 	MAX_SHARE_BYTES,
+	MAX_VERSION_FILES,
 	PUSH_BATCH_FILES,
-} from '@amberite/contracts/schema/protocol'
+} from '@amberite/contracts/limits'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 

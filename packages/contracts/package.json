@@ -13,10 +13,13 @@
 		"./core-rpcs": "./src/core-rpcs.ts",
 		"./desktop": "./src/desktop.ts",
 		"./engine": "./src/engine/index.ts",
+		"./limits": "./src/limits.ts",
 		"./modrinth": "./src/modrinth.ts",
 		"./protocol": "./ts/protocol.ts",
+		"./rules": "./src/rules.ts",
 		"./schema/*": "./schema/*.ts",
-		"./settings": "./src/settings.ts"
+		"./settings": "./src/settings.ts",
+		"./tickets": "./src/tickets.ts"
 	},
 	"scripts": {
 		"prepare": "rsfx-codegen rust",

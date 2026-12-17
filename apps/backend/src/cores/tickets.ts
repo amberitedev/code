@@ -6,7 +6,7 @@ import {
 	SessionTicket,
 	StoreTicket,
 	TICKET_ISSUER,
-} from '@amberite/contracts/schema/protocol'
+} from '@amberite/contracts/tickets'
 import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
