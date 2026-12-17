@@ -9,9 +9,9 @@ import { Html } from 'effect/ui/html'
 
 import { useFormatDateTime } from '../../composables/format-date-time.ts'
 import { useRelativeTime } from '../../composables/how-ago.ts'
-import { TooltipMount } from '../../directives/tooltip.ts'
 import { I18n } from '../../providers/i18n.ts'
 import { getSeverityIcon } from '../../utils/auto-icons.ts'
+import { Tooltip } from '../floating/Tooltip.ts'
 import { IconButton } from './buttons/IconButton.ts'
 import type { ButtonColor } from './buttons/types.ts'
 
@@ -107,10 +107,15 @@ const AdmonitionTimestamp = Html.component({
 		const tooltip = useFormatDateTime(h.reads.intl, { dateStyle: 'long', timeStyle: 'short' })(
 			timestamp,
 		)
-		return h.span
-			.class('flex items-center gap-1.5 text-base font-medium leading-normal text-secondary')
-			.onMount(TooltipMount({ text: tooltip }))
-			.children(ClockIcon(h).class('size-4'), ` ${useRelativeTime(h.reads.intl)(timestamp)}`)
+		return Tooltip(h, {
+			text: tooltip,
+			trigger: h.button
+				.attr('type', 'button')
+				.class(
+					'flex cursor-default items-center gap-1.5 text-base font-medium leading-normal text-secondary',
+				)
+				.children(ClockIcon(h).class('size-4'), ` ${useRelativeTime(h.reads.intl)(timestamp)}`),
+		})
 	},
 })
 

@@ -1,8 +1,7 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { TooltipMount } from '../../../../directives/tooltip.ts'
-import { AutoLink } from '../../AutoLink.ts'
+import { Tooltip } from '../../../floating/Tooltip.ts'
 import { BulletDivider } from '../../BulletDivider.ts'
 import type { PageHeaderMetadataItemProps } from '../types.ts'
 
@@ -18,6 +17,7 @@ const interactiveClass = 'm-0 cursor-pointer border-0 bg-transparent p-0 hover:u
 export const PageHeaderMetadataItem = <M, R = never>(
 	h: Html.H<M>,
 	{
+		key,
 		icon,
 		iconProps,
 		iconClass,
@@ -28,6 +28,7 @@ export const PageHeaderMetadataItem = <M, R = never>(
 		disabled = false,
 		children,
 	}: PageHeaderMetadataItemProps<M> & {
+		readonly key?: string | undefined
 		readonly children?: View.Children<M, R>
 	},
 ) => {
@@ -42,27 +43,33 @@ export const PageHeaderMetadataItem = <M, R = never>(
 			.attr('aria-hidden', 'true')
 			.attrs(iconProps ?? {})
 
+	const button = () => {
+		// `aria-disabled`, not `disabled`: a disabled button may get no pointer events, so its tooltip
+		// would never show.
+		const button = h.button
+			.attrs({ type: 'button', 'aria-disabled': disabled ? 'true' : undefined })
+			.attr('aria-label', ariaLabel)
+			.class(contentBaseClass, interactive ? interactiveClass : 'cursor-default')
+			.children(renderedIcon, children)
+		return action !== undefined && !disabled ? button.on('click', action) : button
+	}
+	// A tooltip needs a link or a button to hang on, so a plain item with one is a button.
 	const inner =
 		to && !disabled
-			? AutoLink(h, { to, linkClass: contentClassString })
-					.attr('aria-label', ariaLabel)
-					.onMount(TooltipMount({ text: tooltip }))
-					.children(renderedIcon, children)
-			: action !== undefined || disabled
-				? (() => {
-						const button = h.button
-							.attr('type', 'button')
-							.disabled(disabled)
-							.attr('aria-label', ariaLabel)
-							.class(contentBaseClass, interactive && interactiveClass)
-							.onMount(TooltipMount({ text: tooltip }))
-							.children(renderedIcon, children)
-						return action !== undefined ? button.on('click', action) : button
-					})()
+			? Tooltip(h, {
+					key,
+					text: tooltip,
+					trigger: h.a
+						.attr('href', to)
+						.class(contentClassString)
+						.attr('aria-label', ariaLabel)
+						.children(renderedIcon, children),
+				})
+			: action !== undefined || disabled || tooltip
+				? Tooltip(h, { key, text: tooltip, trigger: button() })
 				: h.div
 						.attr('aria-label', ariaLabel)
 						.class(contentBaseClass, interactive && interactiveClass)
-						.onMount(TooltipMount({ text: tooltip }))
 						.children(renderedIcon, children)
 
 	return h.div

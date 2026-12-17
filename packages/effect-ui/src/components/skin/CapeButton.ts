@@ -3,7 +3,7 @@ import './CapeButton.css'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { TooltipMount } from '../../directives/tooltip.ts'
+import { Tooltip } from '../floating/Tooltip.ts'
 
 /**
  * A cape's texture cropped to its back, as a button. `selected` overrides the equipped highlight.
@@ -13,6 +13,7 @@ export const CapeButton = <M>(
 	h: Html.H<M>,
 	{
 		name,
+		id,
 		texture,
 		isEquipped = false,
 		selected,
@@ -35,7 +36,6 @@ export const CapeButton = <M>(
 	const highlighted = selected ?? isEquipped
 	const button = h.button
 		.class('block border-0 m-0 p-0 bg-transparent group cursor-pointer')
-		.onMount(TooltipMount({ text: name }))
 		.children(
 			h.span
 				.class(
@@ -63,5 +63,9 @@ export const CapeButton = <M>(
 							),
 				),
 		)
-	return onSelect === undefined ? button : button.on('click', onSelect)
+	return Tooltip(h, {
+		key: id,
+		text: name,
+		trigger: onSelect === undefined ? button : button.on('click', onSelect),
+	})
 }

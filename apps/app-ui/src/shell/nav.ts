@@ -1,4 +1,4 @@
-import { TooltipMount } from '@amberite/effect-ui/directives/tooltip'
+import { Tooltip } from '@amberite/effect-ui/components/floating/Tooltip'
 import { commonMessages } from '@amberite/effect-ui/utils/common-messages'
 import type { VIntl } from '@amberite/effect-ui/composables/i18n'
 import { defineMessages } from '@amberite/effect-ui/composables/i18n'
@@ -43,36 +43,47 @@ const SERVER_PAGES: ReadonlySet<Route['_tag']> = new Set([
 ])
 
 /**
- * One square button of the rail: a link when `href` is given, else a button. `primary` is the
- * page itself, `subpage` one under it.
+ * One square button of the rail: a link when `href` is given, else a button sending `onClick`.
+ * `primary` is the page itself, `subpage` one under it.
  */
 const NavButton = <M>(
 	h: Html.H<M>,
 	{
 		label,
 		href,
+		onClick,
 		primary = false,
 		subpage = false,
 		disabled = false,
 	}: {
 		readonly label: string
 		readonly href?: string
+		readonly onClick?: M
 		readonly primary?: boolean
 		readonly subpage?: boolean
 		readonly disabled?: boolean
 	},
 	...icon: View.Children<M, never>
 ) =>
-	(href === undefined ? h.button.attr('type', 'button').disabled(disabled) : h.a.attr('href', href))
-		.class(
-			'nav-button flex h-12 w-12 cursor-pointer items-center justify-center rounded border-none bg-transparent text-2xl text-secondary transition-colors hover:bg-button-bg hover:text-contrast',
-			primary && 'nav-button--active',
-			subpage && 'bg-button-bg text-contrast',
-			disabled && 'disabled',
+	Tooltip(h, {
+		key: label,
+		text: label,
+		side: 'right',
+		trigger: (href !== undefined
+			? h.a.attr('href', href)
+			: onClick !== undefined
+				? h.button.attr('type', 'button').disabled(disabled).on('click', onClick)
+				: h.button.attr('type', 'button').disabled(disabled)
 		)
-		.attrs({ draggable: 'false', 'aria-label': label })
-		.onMount(TooltipMount({ text: label, placement: 'right' }))
-		.children(...icon)
+			.class(
+				'nav-button flex h-12 w-12 cursor-pointer items-center justify-center rounded border-none bg-transparent text-2xl text-secondary transition-colors hover:bg-button-bg hover:text-contrast',
+				primary && 'nav-button--active',
+				subpage && 'bg-button-bg text-contrast',
+				disabled && 'disabled',
+			)
+			.attrs({ draggable: 'false', 'aria-label': label })
+			.children(...icon),
+	})
 
 /** The rail on the window's left: the App's sections, a new instance, settings and the account. */
 export const NavRail = <M>(
@@ -145,31 +156,31 @@ export const NavRail = <M>(
 				ServerStackIcon(h),
 			),
 			// PORT: the quick instance switcher's recent instances go above this divider.
-			h.div
-				.class('flex min-h-0 flex-1 flex-col gap-1')
-				.children(
-					h.div
-						.class('flex shrink-0 items-center justify-center py-2')
-						.attrs({ role: 'separator', 'aria-orientation': 'horizontal' })
-						.children(h.div.class('h-px w-8 bg-surface-5')),
-					h.div
-						.class('flex shrink-0 flex-col items-center')
-						.children(
-							NavButton(
-								h,
-								{ label: intl.formatMessage(messages.createNewInstance) },
-								PlusIcon(h),
-							).on('click', onCreateInstance),
-						),
+			h.div.class('flex min-h-0 flex-1 flex-col gap-1').children(
+				h.div
+					.class('flex shrink-0 items-center justify-center py-2')
+					.attrs({ role: 'separator', 'aria-orientation': 'horizontal' })
+					.children(h.div.class('h-px w-8 bg-surface-5')),
+				h.div.class('flex shrink-0 flex-col items-center').children(
+					NavButton(
+						h,
+						{
+							label: intl.formatMessage(messages.createNewInstance),
+							onClick: onCreateInstance,
+						},
+						PlusIcon(h),
+					),
 				),
-			NavButton(h, { label: intl.formatMessage(commonMessages.settingsLabel) }, SettingsIcon(h)).on(
-				'click',
-				onOpenSettings,
+			),
+			NavButton(
+				h,
+				{ label: intl.formatMessage(commonMessages.settingsLabel), onClick: onOpenSettings },
+				SettingsIcon(h),
 			),
 			// PORT: a signed-in account shows its avatar and the account menu here.
 			NavButton(
 				h,
-				{ label: intl.formatMessage(messages.signIn) },
+				{ label: intl.formatMessage(messages.signIn), onClick: onSignIn },
 				LogInIcon(h).class('text-brand'),
-			).on('click', onSignIn),
+			),
 		)

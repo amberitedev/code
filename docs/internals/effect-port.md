@@ -38,7 +38,7 @@ almost everything imports `shared`.
 
 - **`client-runtime` exists for the website.** The website will control servers too, so
   everything both UIs need (the clients for the backend, the desktop host, Cores and Modrinth,
-  sign-in, queries and commands) lives here, not in the App.
+  sign-in, queries and the service methods behind writes) lives here, not in the App.
 - **`ui` never imports `client-runtime`.** Components take values and send messages. Logic sits at
   the adapter boundary, in `client-runtime` and the App's pages.
 - **A rule both languages run lives in `shared`, written in both.** One file of cases (input and
@@ -77,13 +77,15 @@ normal browser tab.
   write goes through the program's one `SqliteClient` (the engine's `pool()`) and invalidates its
   section's key; a watch, the screen's or Rust's, is `sql.reactive` on that key. A write straight
   to the sqlx pool, or through another client, reaches no watcher.
-- **Lists and live values are streams,** not "something changed" events the screen refetches
-  on (#279). A list is `LiveMap.Change(Row, Id)`: a snapshot, then an `Upsert` or `Remove` per
-  change, and a fresh snapshot on reconnect. The engine keeps a list only while someone watches it
-  ([`live.rs`](../../packages/engine/src/live.rs)), so leaving a screen stops its work on a Core.
-  A row sent between machines carries Modrinth ids and state only; the screen names it from its
-  Modrinth cache. A single value is a `SubscriptionRef`, streamed whole. The engine's in-process
-  events stay as the signals a list reads again on; a write that changes a row must send one.
+- **Live data is a whole value,** streamed, not "something changed" events the screen refetches
+  on (#279), and not changes the screen folds. A watch sends the whole value, then the whole value
+  again after each change. Database data is a query keyed with `Reactivity`: a write invalidates
+  its keys and the watch runs the query again (`sql.reactive`, as settings do). In-memory state
+  is a `SubscriptionRef`, streamed with `SubscriptionRef.changes`. Logs and console output only
+  grow, so they are the one exception: a `PubSub` stream of new lines. A watch runs only while
+  someone watches it, so leaving a screen stops its work on a Core. A row sent between machines
+  carries Modrinth ids and state only; the screen names it from its Modrinth cache. The
+  `LiveMap` watches left in `contracts` move to this shape with their features.
 - **Where data lives:** Does Rust need the data? Keep it in Rust. If not, does it need to
   outlive the window (minimised, closed or restarted)? Keep it in Rust. Otherwise, keep it in the
   webview.
@@ -115,6 +117,57 @@ normal browser tab.
 - **Renames happen last**, in the final pull request.
 - **AGENTS.md's "Built on Modrinth" section does not apply during the port.** It will be
   rewritten.
+
+## A feature in the App
+
+`apps/app-ui` follows Effect UI's project layout
+(`node_modules/effect/ai-docs/src/90_ui/02_composition/70_project-structure.ts`):
+
+```
+apps/app-ui/src/
+  main.ts      platform Layers only
+  app.ts       the root: provides the shared clients and picks one page per route
+  shell/       the window around the page
+  components/  App pieces two or more features use
+  pages/       one file per URL; only app.ts imports a page
+  playing/ content/ sharing/ servers/ account/
+    components/Thing.ts   a component and the Commands it runs
+    thing.ts              pure helpers, tested beside them
+```
+
+- **Read:** a `Query.Service` in `client-runtime/src/queries/`, listed in the component's
+  `queries:`. Fetched data stays in the query result, never in the Model.
+- **Watch:** a `Query.StreamService` whose body is the watch RPC, listed the same way.
+- **Write:** a `client-runtime` service method or an RPC call, wrapped in a `Command.Service` in
+  the file of the component that runs it, which invalidates the feature's `Query.Tag`. Two
+  components with the same write share the method and keep a Command each.
+- **UI-only state** is the component's Model. A notification is
+  `$.send(Notifications, NotificationChange.Added(...))` from a component, or a plain toast from a
+  service's `Toaster`.
+- **Layers:** the root provides who is signed in, the account's query cache, and the Engine,
+  Cores, Backend and Modrinth clients ([`clients.ts`](../../apps/app-ui/src/clients.ts)). The
+  Shell keys the query cache on the signed-in account, so signing in or out remounts the page with
+  a fresh cache. A page or component provides only its own Queries and Commands.
+- **Looks** come from `packages/effect-ui`. Its popups, menus, tooltips, dialogs, toasts, tabs
+  and toggles are `effect/ui/kit` parts with Modrinth's styles. A missing one is another styled
+  kit part there, never built by hand. A kit part is a child component, so one drawn more than
+  once by the same component (a list row's tooltip or checkbox) needs a `key`, even when each
+  sits in a different element; without one the whole component fails to draw.
+
+An instance's page and a server's page show the same tabs, so each tab has one owner, built once
+and taking a `Where` ([`instances.ts`](../../packages/client-runtime/src/instances.ts)). The pages
+under `/instance/:id` and `/hosting/manage/:id` only import the owner's pieces.
+
+| Feature             | Owns                                    |
+| :------------------ | :-------------------------------------- |
+| Playing             | the instance page frame and its tab bar |
+| Content             | the content list and files              |
+| Sharing and friends | history and share                       |
+| Servers             | the console                             |
+| Account and App     | settings and sign-in                    |
+
+Feature logic still in `effect-ui` (`layouts/`, skin rendering, the update-all modal) moves to
+its feature's folder when that feature first needs it.
 
 ## rsfx
 

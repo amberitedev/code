@@ -432,7 +432,7 @@ const settle = (parent: Node | null): void => {
 	Reflect.deleteProperty(parent, 'textContent')
 }
 
-// Removes the node from where it is now, which a Teleport may have changed.
+// Removes the node from where it is now.
 const finish = (via: Node, child: Node): void => {
 	const at = child.parentNode
 	if (at !== null) removeNode(at, child)
@@ -470,9 +470,8 @@ const drop = (parent: Node, child: Node): void => {
 
 /**
  * Makes `parent.removeChild` and `parent.textContent` keep a transitioning child until its leave
- * ends, then remove it from wherever it is by then. The renderer removes a node through its current
- * parent, so a Teleport keeps the parent it moves a node into, and leaves the node there for the
- * renderer to remove. A kept parent goes back to normal once no tracked children are left in it.
+ * ends, then remove it from wherever it is by then. A kept parent goes back to normal once no
+ * tracked children are left in it.
  */
 export const keep = (parent: Node): void => {
 	if (kept.has(parent)) return

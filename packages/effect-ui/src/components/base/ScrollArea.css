@@ -1,0 +1,24 @@
+/* A kit ScrollArea's scrollbar, drawn like the App's native scrollbars (global.css). */
+.scroll-area-viewport::-webkit-scrollbar {
+	display: none;
+}
+.scroll-area-scrollbar {
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	width: 8px;
+}
+.scroll-area-thumb {
+	width: 100%;
+	height: var(--scroll-area-thumb-height);
+	border: 2px solid transparent;
+	border-radius: 9999px;
+	background-clip: content-box;
+	background-color: var(--color-scrollbar-thumb);
+}
+.scroll-area-thumb:hover,
+.scroll-area-thumb[data-scrolling] {
+	border-width: 1px;
+	background-color: var(--color-scrollbar-thumb-hover);
+}

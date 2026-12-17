@@ -6,6 +6,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { Avatar as KitAvatar } from 'effect/ui/kit'
 
 import { useDebugLogger } from '../../composables/debug-logger.ts'
 
@@ -93,7 +94,6 @@ function swapImageSrc(
 const ImageEvent = UiSchema.TaggedEnum({
 	Loaded: { src: Schema.String, pixelated: Schema.Boolean },
 	Detected: { src: Schema.String, transparent: Schema.Boolean },
-	Failed: { src: Schema.String },
 })
 
 /**
@@ -173,7 +173,6 @@ const AvatarImage = Mount.makeStream(
 					clear()
 					detectingSource = undefined
 					debug('Avatar image failed to load:', args.src, event)
-					emit(ImageEvent.Failed({ src: args.src }))
 				}
 				const onContextMenu = () => {
 					if (!args.rawSrc) return
@@ -206,10 +205,8 @@ const AvatarImage = Mount.makeStream(
 						img.removeEventListener('pointerdown', onPointerDown)
 					}),
 				)
-				if (img.complete && !knownTransparentCorners.has(img.currentSrc)) {
-					if (img.naturalWidth > 0) onLoad()
-					else emit(ImageEvent.Failed({ src: args.src }))
-				}
+				// The kit draws the image once it has loaded, so its load event has passed.
+				if (img.complete && img.naturalWidth > 0) onLoad()
 				yield* Effect.forkScoped(
 					Stream.runForEach(changes, (next) =>
 						Effect.sync(() => {
@@ -250,9 +247,9 @@ function hash(str: string): number {
 }
 
 /**
- * An icon or profile picture, or the cube placeholder when there is none or it fails. `pending`
- * shows a pulsing blank while the caller is still fetching `src`. Style its root with the `class`
- * prop.
+ * An icon or profile picture on the kit's `Avatar`, or the cube placeholder when there is none or
+ * it fails. `pending` shows a dimmed blank while the caller is still fetching `src`. Style its
+ * root with the `class` prop.
  */
 export const Avatar = Html.component({
 	name: 'Avatar',
@@ -264,7 +261,6 @@ export const Avatar = Html.component({
 		circle: Schema.optional(Schema.Boolean),
 		noShadow: Schema.optional(Schema.Boolean),
 		padTransparentCorners: Schema.optional(Schema.Boolean),
-		loading: Schema.optional(Schema.Literals(['eager', 'lazy'])),
 		raised: Schema.optional(Schema.Boolean),
 		tintBy: Schema.optional(Schema.NullOr(Schema.String)),
 		pending: Schema.optional(Schema.Boolean),
@@ -274,18 +270,16 @@ export const Avatar = Html.component({
 		// Each one holds for the source it was read from, so a new source starts fresh.
 		loaded: Schema.NullOr(Schema.Struct({ src: Schema.String, pixelated: Schema.Boolean })),
 		corners: Schema.NullOr(Schema.Struct({ src: Schema.String, transparent: Schema.Boolean })),
-		failed: Schema.NullOr(Schema.String),
 	}),
 	message: Message,
 }).make({
-	init: () => ({ loaded: null, corners: null, failed: null }),
+	init: () => ({ loaded: null, corners: null }),
 	update: ($, message) =>
 		Message.match(message, {
 			Image: ({ event }) =>
 				ImageEvent.match(event, {
 					Loaded: ({ src, pixelated }) => $.evolve({ loaded: { src, pixelated } }),
 					Detected: ({ src, transparent }) => $.evolve({ corners: { src, transparent } }),
-					Failed: ({ src }) => $.evolve({ failed: src }),
 				}),
 		}),
 	view: (h, model) => {
@@ -297,77 +291,68 @@ export const Avatar = Html.component({
 			circle = false,
 			noShadow = false,
 			padTransparentCorners = false,
-			loading = 'eager',
 			raised = false,
 			tintBy = null,
 			pending = false,
 		} = h.props
 		const cssSize = LEGACY_PRESETS[size] ?? size
-		const cachedSrc = pending ? undefined : (src ?? undefined)
-
-		if (cachedSrc && model.failed !== cachedSrc) {
-			const loaded = model.loaded?.src === cachedSrc ? model.loaded : null
-			const read = model.corners?.src === cachedSrc ? model.corners.transparent : undefined
-			const transparent = read ?? knownTransparentCorners.get(cachedSrc)
-			return h.img
-				.attr('src', cachedSrc)
-				.attrs({ alt, loading })
+		const root = (classes: ReadonlyArray<string | false>) =>
+			h.span
 				.class(
 					'avatar shrink-0',
 					h.props.class,
 					circle && 'circle',
-					padTransparentCorners && transparent === undefined && 'detecting',
-					noShadow && 'no-shadow',
-					padTransparentCorners && transparent === true && 'padded',
-					raised && 'raised',
-					loaded?.pixelated === true && 'pixelated',
-				)
-				.style({ '--_size': cssSize })
-				.onMount(
-					AvatarImage({
-						src: cachedSrc,
-						rawSrc,
-						pad: padTransparentCorners,
-					}).pipe(Mount.map((event) => Message.Image({ event }))),
-				)
-		}
-		if (pending) {
-			return h.span
-				.key('pending')
-				.class(
-					'avatar shrink-0 animate-pulse',
-					h.props.class,
-					circle && 'circle',
 					noShadow && 'no-shadow',
 					raised && 'raised',
+					...classes,
 				)
 				.style({ '--_size': cssSize })
-				.attr('aria-hidden', 'true')
-		}
+		if (pending) return root(['opacity-60']).key('pending').attr('aria-hidden', 'true')
+		const cachedSrc = src ?? undefined
+		const loaded = cachedSrc !== undefined && model.loaded?.src === cachedSrc ? model.loaded : null
+		const transparent =
+			cachedSrc === undefined
+				? undefined
+				: model.corners?.src === cachedSrc
+					? model.corners.transparent
+					: knownTransparentCorners.get(cachedSrc)
 		const tint = tintBy ? hash(tintBy) % 360 : null
-		return h.svg
-			.key('placeholder')
-			.class(
-				'avatar shrink-0',
-				h.props.class,
-				tint !== null && 'tint',
-				circle && 'circle',
-				noShadow && 'no-shadow',
-				raised && 'raised',
-			)
-			.style({
-				'--_size': cssSize,
-				...(tint !== null ? { '--_tint': `oklch(50% 75% ${tint})` } : {}),
-			})
-			.attrs(PLACEHOLDER_ATTRIBUTES)
-			.children(
-				h.path.attrs({ fill: 'none', d: 'M0 0h103.4v103.4H0z' }),
-				h.path.attrs({
-					fill: 'none',
-					stroke: '#9a9a9a',
-					'stroke-width': '5',
-					d: 'M51.7 92.5V51.7L16.4 31.3l35.3 20.4L87 31.3 51.7 11 16.4 31.3v40.8l35.3 20.4L87 72V31.3L51.7 11',
-				}),
-			)
+		return KitAvatar(h, {
+			props: cachedSrc === undefined ? {} : { src: cachedSrc },
+			view: (avatar) => {
+				const failed = avatar.imageLoadingStatus === 'error'
+				return avatar
+					.root(
+						root([
+							failed && tint !== null && 'tint',
+							!failed && padTransparentCorners && transparent === undefined && 'detecting',
+							!failed && padTransparentCorners && transparent === true && 'padded',
+						]),
+					)
+					.style(failed && tint !== null ? { '--_tint': `oklch(50% 75% ${tint})` } : {})
+					.children(
+						cachedSrc &&
+							avatar
+								.image(h.img.attr('alt', alt).class(loaded?.pixelated === true && 'pixelated'))
+								?.onMount(
+									AvatarImage({ src: cachedSrc, rawSrc, pad: padTransparentCorners }).pipe(
+										Mount.map((event) => Message.Image({ event })),
+									),
+								),
+						failed &&
+							avatar.fallback(h.span.class('contents'))?.children(
+								h.svg.attrs(PLACEHOLDER_ATTRIBUTES).children(
+									h.path.attrs({ fill: 'none', d: 'M0 0h103.4v103.4H0z' }),
+									h.path.attrs({
+										fill: 'none',
+										stroke: '#9a9a9a',
+										'stroke-width': '5',
+										d: 'M51.7 92.5V51.7L16.4 31.3l35.3 20.4L87 31.3 51.7 11 16.4 31.3v40.8l35.3 20.4L87 72V31.3L51.7 11',
+									}),
+								),
+							),
+					)
+			},
+		})
 	},
 })

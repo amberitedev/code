@@ -10,8 +10,8 @@ import { Platform } from './platform.ts'
 import { AppRoute } from './routes.ts'
 import { storedTheme } from './shell/theme.ts'
 
-// Only platform Layers here: the Router and what the desktop host gives the page. Each page
-// provides its own domain Layers.
+// Only platform Layers here: the Router and what the desktop host gives the page. `App` provides
+// the shared clients.
 const Main = Layer.suspend(() =>
 	BrowserHost.mount(
 		App,

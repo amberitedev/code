@@ -1,6 +1,41 @@
-.tooltip-moving,
-.tooltip-moving .tooltip-arrow {
+/* The browser gives a popover a box of its own; the popup draws the tooltip instead. */
+.tooltip-positioner {
+	margin: 0;
+	border: 0;
+	padding: 0;
+	background: none;
+	overflow: visible;
+}
+
+.tooltip-popup {
+	transform-origin: var(--transform-origin);
 	transition:
-		left 0.15s var(--ease-out-expo),
-		top 0.15s var(--ease-out-expo);
+		opacity 0.1s ease-out,
+		scale 0.1s ease-out 50ms;
+}
+@starting-style {
+	.tooltip-popup[data-open] {
+		opacity: 0;
+		scale: 0.9;
+	}
+}
+.tooltip-popup[data-instant] {
+	transition: none;
+}
+
+.tooltip-arrow[data-side='top'] {
+	bottom: -5px;
+	rotate: 45deg;
+}
+.tooltip-arrow[data-side='right'] {
+	left: -5px;
+	rotate: 135deg;
+}
+.tooltip-arrow[data-side='bottom'] {
+	top: -5px;
+	rotate: 225deg;
+}
+.tooltip-arrow[data-side='left'] {
+	right: -5px;
+	rotate: 315deg;
 }

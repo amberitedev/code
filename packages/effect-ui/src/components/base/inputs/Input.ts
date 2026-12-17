@@ -1,6 +1,7 @@
 import * as Effect from 'effect/Effect'
 import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
+import { Input as KitInput } from 'effect/ui/kit'
 
 import type { Icon } from '../../../icons/Icon.ts'
 import { InputClearButton } from './InputClearButton.ts'
@@ -22,6 +23,7 @@ export const FocusInputOnClick = Mount.make('FocusInputOnClick', {}, (area: HTML
 )
 
 export interface InputOptions<M, R> {
+	readonly key?: string | undefined
 	readonly value?: string | number | undefined
 	/** The new value: a string, or for `type: 'number'` a number (`undefined` when empty). */
 	readonly onInput?: ((value: string | number | undefined) => M) | undefined
@@ -81,12 +83,14 @@ const parseNumber = (raw: string, clamp: boolean, min?: number, max?: number) =>
 }
 
 /**
- * A text field: `Input(h, { value: model.query, onInput: (value) => Msg.Typed({ value: String(value ?? '') }) })`.
+ * A text field around the kit's `Input`:
+ * `Input(h, { value: model.query, onInput: (value) => Msg.Typed({ value: String(value ?? '') }) })`.
  * Classes chained onto the result land on the frame, as the old class fallthrough did.
  */
 export const Input = <M, R = never>(
 	h: Html.H<M>,
 	{
+		key,
 		value,
 		onInput,
 		onClear,
@@ -128,7 +132,13 @@ export const Input = <M, R = never>(
 	const textSize = size === 'small' ? 'text-sm' : 'text-base'
 	const hasSuffix = suffix !== undefined
 
-	const control = h.input
+	const control = KitInput(h, {
+		...(key === undefined ? {} : { key }),
+		props: { value: value === undefined ? '' : String(value), disabled },
+		onUpdate:
+			onInput &&
+			(({ value: raw }) => onInput(type === 'number' ? parseNumber(raw, clamp, min, max) : raw)),
+	})
 		.attrs({ ...inputAttrs })
 		.attrs({
 			id,
@@ -146,10 +156,8 @@ export const Input = <M, R = never>(
 			step: step === undefined ? undefined : String(step),
 			'aria-invalid': error ? 'true' : undefined,
 		})
-		.value(value === undefined ? '' : String(value))
 		// Vue's `:value` also wrote the attribute.
 		.attr('value', value === undefined ? undefined : String(value))
-		.disabled(disabled)
 		.attr('readonly', readonly ? '' : undefined)
 		.class(
 			'min-w-0 appearance-none !min-h-0 !border-0 !bg-transparent !p-0 font-medium text-primary !shadow-none !outline-hidden placeholder:text-secondary focus:ring-0',
@@ -159,12 +167,6 @@ export const Input = <M, R = never>(
 			textSize,
 			disabled && 'cursor-not-allowed',
 		)
-	const listened = onInput
-		? control.on('input', ({ value: raw }) =>
-				onInput(type === 'number' ? parseNumber(raw, clamp, min, max) : raw),
-			)
-		: control
-
 	const clearButton = InputClearButton(h, { label: clearLabel })
 	const cleared = onClear ?? onInput?.(type === 'number' ? undefined : '')
 
@@ -203,7 +205,7 @@ export const Input = <M, R = never>(
 										controlClass,
 									)
 									.children(hasValue ? String(value) : placeholder || ' '),
-							decorate ? decorate(listened) : listened,
+							decorate ? decorate(control) : control,
 						),
 						hasSuffix &&
 							h.span
