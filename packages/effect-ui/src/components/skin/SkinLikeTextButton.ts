@@ -1,7 +1,7 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { TooltipMount } from '../../directives/tooltip.ts'
+import { Tooltip } from '../floating/Tooltip.ts'
 
 /**
  * A dashed tile the size of a skin card, with an icon, text and a subtitle, such as "Add a skin".
@@ -47,7 +47,6 @@ export const SkinLikeTextButton = <M>(
 		)
 		.disabled(disabled)
 	const root = h.div
-		.onMount(TooltipMount({ text: tooltip }))
 		.class(
 			'group relative flex flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed transition-[background,border-color,box-shadow] duration-200 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand',
 			highlighted
@@ -58,7 +57,11 @@ export const SkinLikeTextButton = <M>(
 			disabled ? 'opacity-[0.65]' : '',
 		)
 		.children(
-			onClick === undefined || disabled ? button : button.on('click', onClick),
+			// The button covers the whole card, so its tooltip is the card's.
+			Tooltip(h, {
+				text: tooltip,
+				trigger: onClick === undefined || disabled ? button : button.on('click', onClick),
+			}),
 			h.div
 				.class(
 					'pointer-events-none relative z-10 flex h-full w-full flex-col items-center justify-center gap-4 px-3 text-center',

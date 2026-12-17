@@ -3,7 +3,7 @@ import './Chips.css'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import type { Html } from 'effect/ui/html'
 
-import { TooltipMount } from '../../directives/tooltip.ts'
+import { Tooltip } from '../floating/Tooltip.ts'
 import { Button } from './buttons/Button.ts'
 
 /**
@@ -55,18 +55,20 @@ export const Chips = <M, T>(
 						capitalize && 'capitalize',
 						size === 'small' && '!px-2.5 !py-1.5',
 					)
-					.onMount(TooltipMount({ text: disabled ? disabledTooltip : undefined }))
 					.children(
 						isSelected &&
 							!hideCheckmarkIcon &&
-							CheckIcon(h)
-								.class('text-(--color-selected-icon)')
-								.attr('aria-hidden', 'true'),
+							CheckIcon(h).class('text-(--color-selected-icon)').attr('aria-hidden', 'true'),
 						h.span.children(formatLabel(item)),
 					)
-				return onInput && !disabled
-					? button.on('click', onInput(isSelected && !neverEmpty ? null : item))
-					: button
+				return Tooltip(h, {
+					key: formatLabel(item),
+					text: disabled ? disabledTooltip : undefined,
+					trigger:
+						onInput && !disabled
+							? button.on('click', onInput(isSelected && !neverEmpty ? null : item))
+							: button,
+				})
 			}),
 		)
 }

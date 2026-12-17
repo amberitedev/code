@@ -9,14 +9,13 @@ code, never edit it.
 
 - Every route starts as `NotPorted` in `App`'s `AppRoute.match` (`src/app.ts`). Porting a page
   replaces its case with a component from its own file in `src/pages/`, keyed by the path so a
-  new path starts it fresh. `src/pages/not-ported.ts` shows the shape.
-- Page state is the component's model and messages. Shared state (the theme, notifications, the
-  modal stack) lives in an owner component: read it with `reads`, change it with `$.send`.
-- Data comes from `packages/client-runtime`: queries for reads and commands for writes, over
-  the clients it provides as Layers. A page provides the Layers it needs with
-  `Component.provide`; `main.ts` gives only the platform.
+  new path starts it fresh. `src/pages/not-ported.ts` shows the shape. What the page draws lives
+  in its feature's folder.
+- Reads, writes, live data, Layers and which feature owns a shared tab follow
+  [A feature in the App](../../docs/internals/effect-port.md#a-feature-in-the-app).
 - Looks come from `packages/effect-ui`. It never fetches or stores anything. Port a missing
-  `packages/ui` component there before the page uses it, and test what it does, not how it looks.
+  `packages/ui` component there before the page uses it, on an `effect/ui/kit` part when the kit
+  has one, and test what it does, not how it looks.
 - Icons and illustrations are `@modrinth/assets/icons/<name>.svg?view`, called like a view:
   `PlusIcon(h).class('size-5')`.
 - Styles are Tailwind 4 classes on the old theme (`packages/effect-ui/src/styles/tailwind.css`).

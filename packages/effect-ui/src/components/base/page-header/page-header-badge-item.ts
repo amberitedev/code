@@ -1,8 +1,7 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { TooltipMount } from '../../../directives/tooltip.ts'
-import { AutoLink } from '../AutoLink.ts'
+import { Tooltip } from '../../floating/Tooltip.ts'
 import type { PageHeaderIconProps, PageHeaderInteractiveProps } from './types.ts'
 
 const badgeBaseClass =
@@ -43,24 +42,31 @@ export const PageHeaderBadgeItem = <M, R = never>(
 			.attrs(iconProps ?? {})
 
 	if (to && !disabled) {
-		return AutoLink(h, { to, linkClass: badgeClassString })
-			.attr('aria-label', ariaLabel)
-			.onMount(TooltipMount({ text: tooltip }))
-			.children(renderedIcon, children)
+		return Tooltip(h, {
+			text: tooltip,
+			trigger: h.a
+				.attr('href', to)
+				.class(badgeClassString)
+				.attr('aria-label', ariaLabel)
+				.children(renderedIcon, children),
+		})
 	}
-	if (action !== undefined || disabled) {
+	// A tooltip needs a link or a button to hang on, so a plain badge with one is a button.
+	if (action !== undefined || disabled || tooltip) {
 		const button = h.button
 			.attr('type', 'button')
 			.disabled(disabled)
 			.attr('aria-label', ariaLabel)
 			.class(
 				badgeBaseClass,
-				interactive && 'm-0 cursor-pointer hover:underline',
+				interactive ? 'm-0 cursor-pointer hover:underline' : 'cursor-default',
 				disabled && 'cursor-not-allowed opacity-60',
 			)
-			.onMount(TooltipMount({ text: tooltip }))
 			.children(renderedIcon, children)
-		return action !== undefined ? button.on('click', action) : button
+		return Tooltip(h, {
+			text: tooltip,
+			trigger: action !== undefined ? button.on('click', action) : button,
+		})
 	}
 	return h.div
 		.attr('aria-label', ariaLabel)
@@ -69,6 +75,5 @@ export const PageHeaderBadgeItem = <M, R = never>(
 			interactive && 'm-0 cursor-pointer hover:underline',
 			disabled && 'cursor-not-allowed opacity-60',
 		)
-		.onMount(TooltipMount({ text: tooltip }))
 		.children(renderedIcon, children)
 }

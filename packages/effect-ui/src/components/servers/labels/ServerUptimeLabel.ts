@@ -1,7 +1,7 @@
 import { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { TooltipMount } from '../../../directives/tooltip.ts'
+import { Tooltip } from '../../floating/Tooltip.ts'
 import { Separator } from './Separator.ts'
 
 export function formatServerUptime(uptimeSeconds: number): string {
@@ -58,19 +58,22 @@ export const ServerUptimeLabel = <M>(
 	const formattedUptime = formatServerUptime(uptimeSeconds)
 	const verboseUptime = formatVerboseServerUptime(uptimeSeconds)
 
-	return h.div
-		.class('server-action-buttons-anim flex min-w-0 flex-row items-center gap-2')
-		.attr('data-pyro-uptime', '')
-		.onMount(TooltipMount({ text: `Online for ${verboseUptime}` }))
-		.children(
-			!noSeparator && Separator(h),
-			h.div
-				.class('flex gap-1.5')
-				.children(
-					h.time
-						.class('truncate text-sm font-medium')
-						.attr('aria-label', verboseUptime)
-						.children(formattedUptime),
-				),
-		)
+	return Tooltip(h, {
+		text: `Online for ${verboseUptime}`,
+		trigger: h.button
+			.attr('type', 'button')
+			.class('server-action-buttons-anim flex min-w-0 cursor-default flex-row items-center gap-2')
+			.attr('data-pyro-uptime', '')
+			.children(
+				!noSeparator && Separator(h),
+				h.div
+					.class('flex gap-1.5')
+					.children(
+						h.time
+							.class('truncate text-sm font-medium')
+							.attr('aria-label', verboseUptime)
+							.children(formattedUptime),
+					),
+			),
+	})
 }

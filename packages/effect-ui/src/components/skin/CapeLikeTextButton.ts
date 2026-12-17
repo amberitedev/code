@@ -1,7 +1,7 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { TooltipMount } from '../../directives/tooltip.ts'
+import { Tooltip } from '../floating/Tooltip.ts'
 
 /** A button the size of a CapeButton, with an icon and text in place of a cape. */
 export const CapeLikeTextButton = <M>(
@@ -23,7 +23,6 @@ export const CapeLikeTextButton = <M>(
 	const button = h.button
 		.attrs({ type: 'button', 'aria-pressed': highlighted ? 'true' : 'false' })
 		.class('cape-like-text-button group m-0 block cursor-pointer border-0 bg-transparent p-0')
-		.onMount(TooltipMount({ text: tooltip }))
 		.children(
 			h.span
 				.class(
@@ -48,5 +47,8 @@ export const CapeLikeTextButton = <M>(
 						),
 				),
 		)
-	return onClick === undefined ? button : button.on('click', onClick)
+	return Tooltip(h, {
+		text: tooltip,
+		trigger: onClick === undefined ? button : button.on('click', onClick),
+	})
 }

@@ -1,8 +1,7 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { TooltipMount } from '../../../../directives/tooltip.ts'
-import { AutoLink } from '../../AutoLink.ts'
+import { Tooltip } from '../../../floating/Tooltip.ts'
 import { BulletDivider } from '../../BulletDivider.ts'
 import type { PageHeaderMetadataItemProps } from '../types.ts'
 
@@ -42,27 +41,31 @@ export const PageHeaderMetadataItem = <M, R = never>(
 			.attr('aria-hidden', 'true')
 			.attrs(iconProps ?? {})
 
+	const button = () => {
+		const button = h.button
+			.attr('type', 'button')
+			.disabled(disabled)
+			.attr('aria-label', ariaLabel)
+			.class(contentBaseClass, interactive ? interactiveClass : 'cursor-default')
+			.children(renderedIcon, children)
+		return action !== undefined ? button.on('click', action) : button
+	}
+	// A tooltip needs a link or a button to hang on, so a plain item with one is a button.
 	const inner =
 		to && !disabled
-			? AutoLink(h, { to, linkClass: contentClassString })
-					.attr('aria-label', ariaLabel)
-					.onMount(TooltipMount({ text: tooltip }))
-					.children(renderedIcon, children)
-			: action !== undefined || disabled
-				? (() => {
-						const button = h.button
-							.attr('type', 'button')
-							.disabled(disabled)
-							.attr('aria-label', ariaLabel)
-							.class(contentBaseClass, interactive && interactiveClass)
-							.onMount(TooltipMount({ text: tooltip }))
-							.children(renderedIcon, children)
-						return action !== undefined ? button.on('click', action) : button
-					})()
+			? Tooltip(h, {
+					text: tooltip,
+					trigger: h.a
+						.attr('href', to)
+						.class(contentClassString)
+						.attr('aria-label', ariaLabel)
+						.children(renderedIcon, children),
+				})
+			: action !== undefined || disabled || tooltip
+				? Tooltip(h, { text: tooltip, trigger: button() })
 				: h.div
 						.attr('aria-label', ariaLabel)
 						.class(contentBaseClass, interactive && interactiveClass)
-						.onMount(TooltipMount({ text: tooltip }))
 						.children(renderedIcon, children)
 
 	return h.div

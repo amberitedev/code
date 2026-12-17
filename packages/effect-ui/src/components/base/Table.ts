@@ -1,13 +1,9 @@
 import ChevronDownIcon from '@modrinth/assets/icons/chevron-down.svg?view'
 import ChevronUpIcon from '@modrinth/assets/icons/chevron-up.svg?view'
-import { Mount, type View } from 'effect/ui'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
+import { VirtualList } from 'effect/ui/kit'
 
-import {
-	type ScrollViewport,
-	ScrollViewportMount,
-	virtualRange,
-} from '../../composables/virtual-scroll.ts'
 import { TransitionGroup } from '../../transition.ts'
 import { Checkbox } from './Checkbox.ts'
 
@@ -120,8 +116,6 @@ export const Table = <
 		virtualized = false,
 		virtualRowHeight = 56,
 		virtualBufferSize = 5,
-		viewport = null,
-		onViewportChange,
 		rowTransitionName,
 		tableMinWidth,
 		tableLayout = 'fixed',
@@ -151,8 +145,6 @@ export const Table = <
 		readonly virtualized?: boolean | undefined
 		readonly virtualRowHeight?: number | undefined
 		readonly virtualBufferSize?: number | undefined
-		readonly viewport?: ScrollViewport | null | undefined
-		readonly onViewportChange?: ((viewport: ScrollViewport) => M) | undefined
 		readonly rowTransitionName?: string | undefined
 		readonly tableMinWidth?: string | undefined
 		readonly tableLayout?: TableLayout | undefined
@@ -170,17 +162,6 @@ export const Table = <
 	const columnSpan = Math.max(columns.length + (showSelection ? 1 : 0), 1)
 	const getRowId = (row: T): unknown => row[rowKey]
 	const getSelectionId = (row: T): unknown => row[selectionKey ?? rowKey]
-
-	const range = virtualRange(data.length, viewport, {
-		itemHeight: virtualRowHeight,
-		bufferSize: virtualBufferSize,
-		enabled: virtualized,
-	})
-	const renderedRows = virtualized ? data.slice(range.start, range.end) : data
-	const topSpacerHeight = virtualized ? range.top : 0
-	const bottomSpacerHeight = virtualized
-		? Math.max(0, range.totalHeight - topSpacerHeight - renderedRows.length * virtualRowHeight)
-		: 0
 
 	const selectableRows = selectionData ?? data
 	const selectableRowIds = selectionIds ?? selectableRows.map(getSelectionId)
@@ -239,88 +220,87 @@ export const Table = <
 					),
 			)
 
-	const renderDataRows = () =>
-		renderedRows.flatMap((row, rowIndex) => {
-			const absIndex = virtualized ? range.start + rowIndex : rowIndex
-			const rowIdKey = getRowRenderKey(row, absIndex)
-			const clickable = isRowClickable(row, absIndex)
-			const selected = selectedIdSet.has(getSelectionId(row))
+	// The row at `absIndex` in `data`, and the row below it when `rowBelow` shows one.
+	const renderRow = (row: T, absIndex: number) => {
+		const rowIdKey = getRowRenderKey(row, absIndex)
+		const clickable = isRowClickable(row, absIndex)
+		const selected = selectedIdSet.has(getSelectionId(row))
 
-			const checkboxBase = Checkbox(h, { value: selected }).class(
-				'shrink-0 p-4 -outline-offset-[14px] outline rounded-2xl',
-			)
-			const rowCheckbox = onSelect
-				? checkboxBase.on('click', ({ shift }) => {
-						const next = toggleTableRowSelection(
-							selectableRowIds,
-							selectedIds,
-							selectionAnchorId,
-							getSelectionId(row),
-							!selected,
-							shift,
-						)
-						return onSelect(next.selectedIds, next.anchorId)
-					})
-				: checkboxBase
-
-			const mainTrBase = h.tr
-				.key(`${rowIdKey}-row`)
-				.class(...getRowClasses(row, absIndex))
-				.children(
-					showSelection &&
-						h.td
-							.class('w-12 border-solid border-0 border-t border-surface-4 focus:outline-hidden')
-							.children(rowCheckbox),
-					...columns.map((column) => {
-						const customCell = cells?.[column.key]
-						const raw = row[column.key]
-						return h.td
-							.key(column.key)
-							.class(
-								'text-secondary h-14 overflow-hidden first:pl-4 last:pr-4 border-solid border-0 border-t border-surface-4',
-								ALIGN_CLASSES[column.align ?? 'left'],
-								column.cellClass,
-							)
-							.children(
-								customCell
-									? customCell({ row, value: raw, column, index: absIndex })
-									: raw == null
-										? ''
-										: String(raw),
-							)
-					}),
-				)
-			const mainTr =
-				clickable && onRowClick ? mainTrBase.on('click', onRowClick(row, absIndex)) : mainTrBase
-
-			if (!isRowBelowShown(row, absIndex) || !rowBelow) {
-				return [mainTr]
-			}
-
-			const belowTrBase = h.tr
-				.key(`${rowIdKey}-below`)
-				.class(...getRowBelowClasses(row, absIndex))
-				.children(
-					h.td
-						.attr('colspan', String(columnSpan))
-						.class('p-0')
-						.children(rowBelow({ row, index: absIndex })),
-				)
-			const belowTr =
-				clickable && onRowClick ? belowTrBase.on('click', onRowClick(row, absIndex)) : belowTrBase
-
-			return [mainTr, belowTr]
+		const rowCheckbox = Checkbox(h, {
+			value: selected,
+			class: 'shrink-0 p-4 -outline-offset-[14px] outline rounded-2xl',
+			onClick:
+				onSelect &&
+				(({ shift }) => {
+					const next = toggleTableRowSelection(
+						selectableRowIds,
+						selectedIds,
+						selectionAnchorId,
+						getSelectionId(row),
+						!selected,
+						shift,
+					)
+					return onSelect(next.selectedIds, next.anchorId)
+				}),
 		})
 
-	const headerCheckboxBase = Checkbox(h, {
+		const mainTrBase = h.tr
+			.key(`${rowIdKey}-row`)
+			.class(...getRowClasses(row, absIndex))
+			.children(
+				showSelection &&
+					h.td
+						.class('w-12 border-solid border-0 border-t border-surface-4 focus:outline-hidden')
+						.children(rowCheckbox),
+				...columns.map((column) => {
+					const customCell = cells?.[column.key]
+					const raw = row[column.key]
+					return h.td
+						.key(column.key)
+						.class(
+							'text-secondary h-14 overflow-hidden first:pl-4 last:pr-4 border-solid border-0 border-t border-surface-4',
+							ALIGN_CLASSES[column.align ?? 'left'],
+							column.cellClass,
+						)
+						.children(
+							customCell
+								? customCell({ row, value: raw, column, index: absIndex })
+								: raw == null
+									? ''
+									: String(raw),
+						)
+				}),
+			)
+		const mainTr =
+			clickable && onRowClick ? mainTrBase.on('click', onRowClick(row, absIndex)) : mainTrBase
+
+		if (!isRowBelowShown(row, absIndex) || !rowBelow) {
+			return [mainTr, false] as const
+		}
+
+		const belowTrBase = h.tr
+			.key(`${rowIdKey}-below`)
+			.class(...getRowBelowClasses(row, absIndex))
+			.children(
+				h.td
+					.attr('colspan', String(columnSpan))
+					.class('p-0')
+					.children(rowBelow({ row, index: absIndex })),
+			)
+		const belowTr =
+			clickable && onRowClick ? belowTrBase.on('click', onRowClick(row, absIndex)) : belowTrBase
+
+		return [mainTr, belowTr] as const
+	}
+
+	const renderDataRows = () => data.flatMap((row, index) => renderRow(row, index))
+
+	const headerCheckbox = Checkbox(h, {
 		value: allSelected,
 		indeterminate: someSelected,
-	}).class('shrink-0 p-4 focus-visible:!outline-hidden')
-	const headerCheckbox = onSelect
-		? headerCheckboxBase.on('click', () =>
-				onSelect(allSelected ? [] : [...selectableRowIds], undefined),
-			)
-		: headerCheckboxBase
+		class: 'shrink-0 p-4 focus-visible:!outline-hidden',
+		onInput: onSelect && (() => onSelect(allSelected ? [] : [...selectableRowIds], undefined)),
+	})
 
 	const tbody =
 		rowTransitionName && !virtualized
@@ -333,56 +313,23 @@ export const Table = <
 								: renderDataRows().map((tr) => group.el(tr)),
 						),
 				})
-			: (() => {
-					const body = h.tbody.children(
-						data.length === 0
-							? renderEmptyRow()
-							: [
-									virtualized &&
-										topSpacerHeight > 0 &&
-										h.tr
-											.key('virtual-top-spacer')
-											.attr('aria-hidden', 'true')
-											.children(
-												h.td
-													.attr('colspan', String(columnSpan))
-													.class('border-0 p-0')
-													.style({ height: `${topSpacerHeight}px` }),
-											),
-									...renderDataRows(),
-									virtualized &&
-										bottomSpacerHeight > 0 &&
-										h.tr
-											.key('virtual-bottom-spacer')
-											.attr('aria-hidden', 'true')
-											.children(
-												h.td
-													.attr('colspan', String(columnSpan))
-													.class('border-0 p-0')
-													.style({ height: `${bottomSpacerHeight}px` }),
-											),
-								],
-					)
-					return virtualized && onViewportChange
-						? body.onMount(
-								ScrollViewportMount({ syncKey: data.length }).pipe(Mount.map(onViewportChange)),
-							)
-						: body
-				})()
+			: h.tbody.children(data.length === 0 ? renderEmptyRow() : renderDataRows())
 
-	return h.div.class('overflow-hidden rounded-2xl border border-solid border-surface-4').children(
-		header !== undefined &&
-			h.div
-				.class('border-solid border-0 border-b border-surface-4 bg-surface-3 p-4')
-				.children(header),
-		h.div.class('overflow-x-auto overflow-y-hidden').children(
-			h.table
-				.class(
-					'w-full border-separate border-spacing-0 border-surface-4',
-					tableLayout === 'auto' ? 'table-auto' : 'table-fixed',
-				)
-				.style(tableMinWidth ? { minWidth: tableMinWidth } : {})
-				.children(
+	const tableElement = h.table
+		.class(
+			'w-full border-separate border-spacing-0 border-surface-4',
+			tableLayout === 'auto' ? 'table-auto' : 'table-fixed',
+		)
+		.style(tableMinWidth ? { minWidth: tableMinWidth } : {})
+
+	const frame = (table: typeof tableElement, body: View.Content<M, R>) =>
+		h.div.class('overflow-hidden rounded-2xl border border-solid border-surface-4').children(
+			header !== undefined &&
+				h.div
+					.class('border-solid border-0 border-b border-surface-4 bg-surface-3 p-4')
+					.children(header),
+			h.div.class('overflow-x-auto overflow-y-hidden').children(
+				table.children(
 					h.colgroup.children(
 						showSelection && h.col.class('w-12'),
 						...columns.map((column) =>
@@ -433,8 +380,36 @@ export const Table = <
 							}),
 						),
 					),
-					tbody,
+					body,
 				),
-		),
-	)
+			),
+		)
+
+	// Only the rows near the visible part of the nearest scrolling ancestor render. A row below
+	// a row is never virtualized.
+	return virtualized && data.length > 0
+		? VirtualList(h, {
+				props: {
+					count: data.length,
+					itemSize: virtualRowHeight,
+					overscan: virtualBufferSize,
+					keys: data.map(getRowRenderKey),
+					scrollContainer: 'nearest',
+					// The header row counts as the first row.
+					firstPosition: 2,
+					setSize: data.length + 1,
+				},
+				view: (list) =>
+					frame(
+						list.table(tableElement),
+						list
+							.list(h.tbody)
+							.children(
+								list.items.map((index) =>
+									list.item({ element: renderRow(data[index]!, index)[0], index }),
+								),
+							),
+					),
+			})
+		: frame(tableElement, tbody)
 }

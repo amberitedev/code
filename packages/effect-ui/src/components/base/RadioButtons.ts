@@ -2,41 +2,56 @@ import RadioButtonCheckedIcon from '@modrinth/assets/icons/radio-button-checked.
 import RadioButtonIcon from '@modrinth/assets/icons/radio-button.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
+import { RadioGroup } from 'effect/ui/kit'
 
 /**
- * A column of radio buttons, one per item, each drawn by `item` as the old scoped slot did. The
- * owner keeps `value` and takes the picked item from `onInput`. The old `forceSelection` picked
+ * A column of radio buttons on the kit's `RadioGroup`, one per value in `items`, each drawn by
+ * `item`. The owner keeps `value` and stores what `onInput` picks. The old `forceSelection` picked
  * the first item on setup: an owner that wants it starts its `value` there.
  */
-export const RadioButtons = <M, T, R = never>(
+export const RadioButtons = <M, R = never>(
 	h: Html.H<M>,
 	{
+		key,
 		value,
 		items,
+		label,
 		onInput,
 		item,
 	}: {
-		readonly value: T
-		readonly items: ReadonlyArray<T>
-		readonly onInput?: ((value: T) => M) | undefined
-		readonly item?: ((item: T) => View.Content<M, R> | string) | undefined
+		readonly key?: string | undefined
+		readonly value: string | null
+		readonly items: ReadonlyArray<string>
+		/** The group's accessible name. */
+		readonly label?: string | undefined
+		readonly onInput?: ((value: string) => M) | undefined
+		readonly item?: ((value: string) => View.Content<M, R> | string) | undefined
 	},
 ) =>
-	h.div.class('flex flex-col gap-1').children(
-		...items.map((entry, index) => {
-			const selected = value === entry
-			const button = h.button
-				.key(`radio-button-${index}`)
-				.class(
-					'p-0 py-2 px-2 w-fit border-0 font-medium flex gap-2 transition-all items-center cursor-pointer active:scale-95 hover:bg-button-bg rounded-xl',
-					selected ? 'text-contrast bg-button-bg' : 'text-primary bg-transparent',
-				)
-				.children(
-					selected
-						? RadioButtonCheckedIcon(h).class('text-brand h-5 w-5')
-						: RadioButtonIcon(h).class('h-5 w-5'),
-					item?.(entry),
-				)
-			return onInput ? button.on('click', onInput(entry)) : button
-		}),
-	)
+	RadioGroup(h, {
+		...(key === undefined ? {} : { key }),
+		props: { value, items: items.map((value) => ({ value })) },
+		onEmit: { Picked: ({ value }) => onInput?.(value) },
+		view: (radioGroup) =>
+			radioGroup.root(h.div.class('flex flex-col gap-1').attr('aria-label', label)).children(
+				items.map((entry) => {
+					const selected = value === entry
+					return radioGroup
+						.radio({
+							element: h.button
+								.key(entry)
+								.class(
+									'flex w-fit cursor-pointer items-center gap-2 rounded-xl border-0 p-0 px-2 py-2 font-medium transition-all hover:bg-button-bg active:scale-95',
+									selected ? 'bg-button-bg text-contrast' : 'bg-transparent text-primary',
+								),
+							value: entry,
+						})
+						.children(
+							selected
+								? RadioButtonCheckedIcon(h).class('h-5 w-5 text-brand')
+								: RadioButtonIcon(h).class('h-5 w-5'),
+							item?.(entry),
+						)
+				}),
+			),
+	})

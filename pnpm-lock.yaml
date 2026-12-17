@@ -655,9 +655,6 @@ importers:
       '@amberite/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@floating-ui/dom':
-        specifier: ^1.8.0
-        version: 1.8.0
       '@modrinth/assets':
         specifier: workspace:*
         version: link:../assets

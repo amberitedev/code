@@ -1,24 +1,22 @@
 import './app.css'
 
-import { TooltipDirective } from '@amberite/effect-ui/components/floating/TooltipDirective'
+import * as queryCache from '@amberite/client-runtime/queryCache'
+import { Session } from '@amberite/client-runtime/session'
 import { NotificationPanel } from '@amberite/effect-ui/components/nav/NotificationPanel'
-import { ProvideModalStack } from '@amberite/effect-ui/composables/modal-stack'
 import { ProvideI18n, I18n } from '@amberite/effect-ui/providers/i18n'
 import { ProvideModalBehavior } from '@amberite/effect-ui/providers/modal-behavior'
-import { ProvideActiveTooltip } from '@amberite/effect-ui/providers/tooltip'
-import {
-	NotificationChange,
-	Notifications,
-	ProvideNotifications,
-} from '@amberite/effect-ui/providers/web-notifications'
 import { AppEvents } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
+import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { Command, Component, Router, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { ToastProvider, Toaster, ToasterRelay, TooltipProvider } from 'effect/ui/kit'
 
+import { Clients } from './clients.ts'
 import { OverlayScrollbarsMount } from './directives/overlayScrollbars.ts'
 import { englishIntl } from './i18n.ts'
 import { NotPorted } from './pages/not-ported.ts'
@@ -35,6 +33,7 @@ const ShellMessage = UiSchema.TaggedEnum({
 	ClickedForward: {},
 	ClickedNotPorted: { what: Schema.String },
 	OpenedDeepLink: { url: Schema.String },
+	ChangedAccount: { userId: Schema.NullOr(Schema.String) },
 })
 
 /** `modrinth://mod/sodium` as the route of `/mod/sodium`, if the App has one. */
@@ -44,28 +43,27 @@ const deepLinkRoute = (url: string) =>
 	)
 
 /**
- * The window around the page: the nav rail, the title bar, the page's viewport and the sidebar,
- * with the notifications and the one tooltip over them.
+ * The window around the page: the nav rail, the title bar, the page's viewport and the sidebar.
+ * It follows who is signed in, so each account gets its own query cache.
  */
-const Shell = Html.component({
+const ShellView = Html.component({
 	name: 'Shell',
 	props: Schema.Struct({ route: AppRoute, windowControls: Schema.Boolean }),
-	model: Schema.Null,
+	model: Schema.Struct({ userId: Schema.NullOr(Schema.String) }),
 	message: ShellMessage,
 	reads: { intl: I18n },
 }).make({
-	init: () => null,
+	init: () => ({ userId: null }),
 	update: {
 		ClickedBack: ($) => $.run(Router.Back.make({}).pipe(Command.asNoop)),
 		ClickedForward: ($) => $.run(Router.Forward.make({}).pipe(Command.asNoop)),
 		// PORT: the creation flow, the settings modal and sign-in open here.
 		ClickedNotPorted: ($, { what }) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: { title: `${what} is not ported yet`, type: 'info', autoCloseMs: 5000 },
-				}),
-			),
+			$.send(ToastProvider, {
+				_tag: 'RequestedAdd',
+				toast: { id: `not-ported-${what}`, title: `${what} is not ported yet`, type: 'info' },
+			}),
+		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
 		OpenedDeepLink: ($, { url }) =>
 			Option.match(deepLinkRoute(url), {
 				onNone: () => $.model,
@@ -73,6 +71,15 @@ const Shell = Html.component({
 			}),
 	},
 	subscriptions: () => [
+		Subscription.make('account', null, () =>
+			Stream.unwrap(
+				Effect.map(Session, ({ signedIn }) =>
+					Stream.map(SubscriptionRef.changes(signedIn), (signedIn) =>
+						ShellMessage.ChangedAccount({ userId: signedIn?.userId ?? null }),
+					),
+				),
+			),
+		),
 		Subscription.make('deep-links', null, () =>
 			Stream.unwrap(
 				Effect.map(AppEvents.AppEvents, (events) =>
@@ -85,8 +92,6 @@ const Shell = Html.component({
 		const { route, windowControls } = h.props
 		const intl = h.reads.intl
 		return h.div.class('contents').children(
-			TooltipDirective(h, {}),
-			h.div.id('teleports'),
 			h.div.class('app-grid-layout relative').children(
 				NavRail(h, {
 					route,
@@ -147,10 +152,14 @@ const Shell = Html.component({
 					),
 				Sidebar(h, { visible: true }),
 			),
-			NotificationPanel(h, { props: { hasSidebar: true } }),
 			windowControls && WindowControls(h, {}),
 		)
 	},
+})
+
+const Shell = Component.provide(ShellView, {
+	key: (_, model) => model.userId,
+	layer: queryCache.layer,
 })
 
 const notPorted = <M>(h: Html.H<M>, route: typeof AppRoute.Type) =>
@@ -159,9 +168,8 @@ const notPorted = <M>(h: Html.H<M>, route: typeof AppRoute.Type) =>
 const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: AppRoute } })
 
 /**
- * The App's root: it follows the route and owns what every page shares (the theme, the
- * translations, notifications, the modal stack and the tooltip), then draws the `Shell` once the
- * App has started.
+ * The App's root: it follows the route and owns what every page shares (the clients, the theme,
+ * the translations, notifications and tooltips), then draws the `Shell` once the App has started.
  */
 export const App = Html.component({
 	name: 'App',
@@ -188,32 +196,34 @@ export const App = Html.component({
 					ProvideI18n(h, {
 						props: { intl: englishIntl },
 						view: () =>
-							ProvideNotifications(h, {
+							TooltipProvider(h, {
 								view: () =>
-									ProvideModalStack(h, {
-										view: () =>
-											ProvideActiveTooltip(h, {
-												view: () =>
-													// PORT: `noblur` follows the advanced rendering setting.
-													ProvideModalBehavior(h, {
-														props: { noblur: false },
-														view: () =>
-															Startup(h, {
-																props: { windowControls: h.props.windowControls },
-																slots: {
-																	default: Shell(h, {
-																		props: {
-																			route: model.route,
-																			windowControls: h.props.windowControls,
-																		},
-																	}),
-																},
-															}),
-													}),
-											}),
+									ToastProvider(h, {
+										props: { swipeDirections: ['right'] },
+										view: (toastProvider) =>
+											h.div.class('contents').children(
+												ToasterRelay(h, {}),
+												// PORT: `noblur` follows the advanced rendering setting.
+												ProvideModalBehavior(h, {
+													props: { noblur: false },
+													view: () =>
+														Startup(h, {
+															props: { windowControls: h.props.windowControls },
+															slots: {
+																default: Shell(h, {
+																	props: {
+																		route: model.route,
+																		windowControls: h.props.windowControls,
+																	},
+																}),
+															},
+														}),
+												}),
+												NotificationPanel(h, toastProvider, { hasSidebar: true }),
+											),
 									}),
 							}),
 					}),
 			}),
 	})
-	.pipe(Component.provide(ApplyTheme.layer))
+	.pipe(Component.provide(Layer.mergeAll(ApplyTheme.layer, Toaster.layer, Clients)))

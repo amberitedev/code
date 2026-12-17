@@ -1,0 +1,12 @@
+.floating-menu {
+	transform-origin: var(--transform-origin);
+	transition:
+		transform 0.125s ease-in-out,
+		opacity 0.125s ease-in-out;
+}
+
+.floating-menu[data-starting-style],
+.floating-menu[data-ending-style] {
+	transform: scale(0.85);
+	opacity: 0;
+}
