@@ -1026,7 +1026,8 @@ impl Servers {
             self.paths.run(id),
             self.paths.backups().join(id),
         ] {
-            if_present(std::fs::remove_dir_all(&folder))?;
+            // A world can be thousands of files; tokio removes them on a blocking thread.
+            if_present(tokio::fs::remove_dir_all(&folder).await)?;
         }
         Ok(())
     }

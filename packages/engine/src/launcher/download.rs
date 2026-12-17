@@ -990,27 +990,23 @@ pub async fn download_libraries(
                     )
                     .await?;
 
-                    if let Ok(mut archive) =
-                        zip::ZipArchive::new(std::fs::File::open(data.path())?)
-                    {
-                        match archive.extract(
-                            st.directories.version_natives_dir(version),
-                        ) {
-                            Ok(_) => tracing::debug!(
-                                "Fetched native {}",
-                                &library.name
-                            ),
+                    let natives = st.directories.version_natives_dir(version);
+                    let name = library.name.clone();
+                    // A natives jar holds megabytes to unpack: on a runtime thread, that stalls
+                    // the tasks queued behind it.
+                    tokio::task::spawn_blocking(move || -> crate::Result<()> {
+                        let file = std::fs::File::open(data.path())?;
+                        match zip::ZipArchive::new(file)
+                            .and_then(|mut archive| archive.extract(natives))
+                        {
+                            Ok(()) => tracing::debug!("Fetched native {name}"),
                             Err(err) => tracing::error!(
-                                "Failed extracting native {}. err: {err}",
-                                &library.name
+                                "Failed extracting native {name}. err: {err}"
                             ),
                         }
-                    } else {
-                        tracing::error!(
-                            "Failed extracting native {}",
-                            &library.name
-                        );
-                    }
+                        Ok(())
+                    })
+                    .await??;
             } else {
 					let artifact_path =
 						d::util::get_path_from_artifact(&library.name)?;
