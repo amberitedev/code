@@ -15,7 +15,7 @@ pub use listing::{
     list_shareable,
 };
 
-use contracts::rules::SERVER_SHARE_FOLDER;
+rsfx::import!({ SERVER_SHARE_FOLDER } from "@amberite/contracts/rules");
 use modrinth_content_management::ContentType;
 use shared::share_paths::{
     extension, is_safe_relative, server_share_carries, server_share_reaches,

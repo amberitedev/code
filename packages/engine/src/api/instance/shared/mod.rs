@@ -24,7 +24,8 @@ rsfx::import!({
     BackendRpcs, ExternalFile, InstanceUser, InstanceVersion, Invite, InviteManager, JoinType,
     RemovedFile, SharedInstance, VersionContent, VersionManifest
 } from "@amberite/contracts/backend");
-pub(crate) use contracts::rules::SHAREABLE_CONFIG_EXTENSIONS as CONFIG_FILE_EXTENSIONS;
+rsfx::import!({ SHAREABLE_CONFIG_EXTENSIONS } from "@amberite/contracts/rules");
+pub(crate) const CONFIG_FILE_EXTENSIONS: &[&str] = SHAREABLE_CONFIG_EXTENSIONS;
 pub(crate) use sharing_client::rules::CONFIG_FILE_TYPE;
 use sharing_client::rules::ShareScope;
 pub(crate) const CONFIG_SYNC_ENABLED: bool = true;

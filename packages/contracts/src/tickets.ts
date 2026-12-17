@@ -18,9 +18,9 @@ export const SessionTicket = Schema.Struct({
 	/** The Core it is for. */
 	aud: Schema.String,
 	/** Unix seconds. */
-	iat: Schema.Number,
+	iat: Schema.Int,
 	/** Unix seconds. */
-	exp: Schema.Number,
+	exp: Schema.Int,
 	/** Random one-time id. The Core records it in the same write that uses the ticket. */
 	jti: Schema.String,
 })
@@ -35,9 +35,9 @@ export const StoreTicket = Schema.Struct({
 	aud: Audience,
 	/** The version's hash. */
 	root: Schema.String,
-	bytes: Schema.Number,
-	iat: Schema.Number,
-	exp: Schema.Number,
+	bytes: Schema.Int,
+	iat: Schema.Int,
+	exp: Schema.Int,
 	jti: Schema.String,
 })
 export type StoreTicket = typeof StoreTicket.Type
@@ -48,8 +48,8 @@ export const FetchTicket = Schema.Struct({
 	aud: Audience,
 	/** The version's hash. */
 	root: Schema.String,
-	iat: Schema.Number,
-	exp: Schema.Number,
+	iat: Schema.Int,
+	exp: Schema.Int,
 	jti: Schema.String,
 })
 export type FetchTicket = typeof FetchTicket.Type
@@ -79,8 +79,8 @@ export const PullTicket = Schema.Struct({
 	/** The version's hash. */
 	root: Schema.String,
 	source: PullSource,
-	iat: Schema.Number,
-	exp: Schema.Number,
+	iat: Schema.Int,
+	exp: Schema.Int,
 	jti: Schema.String,
 })
 export type PullTicket = typeof PullTicket.Type

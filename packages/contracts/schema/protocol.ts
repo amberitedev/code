@@ -5,11 +5,6 @@ export { IconBackground, IconConfig } from '@modrinth/content-management'
 
 export const PROTOCOL_VERSION = 2
 
-// Checked against the generated TypeScript while the Rust copies last.
-export * from '../src/limits'
-export * from '../src/rules'
-export * from '../src/tickets'
-
 export const Method = Schema.Literals(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 export type Method = typeof Method.Type
 

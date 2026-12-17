@@ -1,14 +1,13 @@
-//! The pool's tickets ([`contracts::tickets`]). The store checks them itself, with the backend's
+//! The pool's tickets (`@amberite/contracts/tickets`). The store checks them itself, with the backend's
 //! keys, so it stays the authority on what it serves. Each route takes one kind, and a ticket
 //! names one version.
 
-use contracts::{
-    ApiError, ErrorCode, Hash,
-    tickets::{Audience, TICKET_ISSUER, Ticket, TicketKind},
-};
+use contracts::{ApiError, ErrorCode, Hash};
 use serde::Deserialize;
 
-use sharing_client::keys::LEEWAY_S;
+use sharing_client::keys::{LEEWAY_S, Ticket};
+
+rsfx::import!({ Audience, TICKET_ISSUER, TicketKind } from "@amberite/contracts/tickets");
 
 use crate::keys::Keys;
 
@@ -52,8 +51,8 @@ pub async fn verify<T: Ticket>(
         ));
     }
     let for_core = match &common.aud {
-        Audience::One(one) => one == core_id,
-        Audience::Many(many) => many.iter().any(|id| id == core_id),
+        Audience::String(one) => one == core_id,
+        Audience::Array(many) => many.iter().any(|id| id == core_id),
     };
     if !for_core {
         return Err(ApiError::new(
@@ -82,7 +81,7 @@ pub async fn verify<T: Ticket>(
 /// Pool tickets as the backend signs them, for tests.
 #[cfg(test)]
 pub mod test_support {
-    use contracts::tickets::TICKET_ISSUER;
+    rsfx::import!({ TICKET_ISSUER } from "@amberite/contracts/tickets");
     use serde_json::{Value, json};
 
     use sharing_client::keys::test_support::Signer;
@@ -117,7 +116,7 @@ pub mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use contracts::tickets::{FetchTicket, PullTicket, StoreTicket};
+    rsfx::import!({ FetchTicket, PullTicket, StoreTicket } from "@amberite/contracts/tickets");
     use serde_json::json;
 
     use super::{test_support::ticket, *};

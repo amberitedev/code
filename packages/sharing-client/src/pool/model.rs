@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use contracts::Hash;
-use contracts::tickets::StoreHost;
+rsfx::import!({ StoreHost } from "@amberite/contracts/tickets");
 use rsfx::import;
 use serde::{Deserialize, Serialize};
 

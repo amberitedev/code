@@ -3,7 +3,7 @@
 
 use std::path::{Component, Path};
 
-use contracts::rules::{SERVER_SHARE_FOLDER, SHAREABLE_CONFIG_EXTENSIONS};
+rsfx::import!({ SERVER_SHARE_FOLDER, SHAREABLE_CONFIG_EXTENSIONS } from "@amberite/contracts/rules");
 
 /// A relative path with `/` separators that stays inside the folder: no empty, `.` or `..`
 /// parts, no drive or `\`, and no part ending in a dot or space, which Windows drops. As the

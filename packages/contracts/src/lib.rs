@@ -14,14 +14,11 @@ pub mod core;
 pub mod error;
 mod hash;
 mod instance;
-pub mod limits;
 pub mod rest;
-pub mod rules;
 #[cfg(feature = "server")]
 pub mod server;
 mod side;
 pub mod store;
-pub mod tickets;
 #[cfg(feature = "export-ts")]
 pub mod ts;
 
@@ -271,16 +268,3 @@ pub enum Reach {
     /// Only the App.
     ClientOnly,
 }
-
-/// Declares documented `pub const`s and, for the tests, their TypeScript.
-macro_rules! consts {
-    ($($(#[doc = $doc:literal])+ $name:ident: $ty:ty = $value:expr;)+) => {
-        $($(#[doc = $doc])+ pub const $name: $ty = $value;)+
-
-        #[cfg(test)]
-        pub(crate) fn ts() -> String {
-            [$(crate::ts::constant(stringify!($name), &[$($doc),+], &$name)),+].concat()
-        }
-    };
-}
-pub(crate) use consts;

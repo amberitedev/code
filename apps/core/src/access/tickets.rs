@@ -2,14 +2,13 @@
 //! makes a session (`sessions::sign_in`) or authorizes one dangerous action
 //! (`access::fresh_ticket`), and is good for one use either way.
 
-use contracts::{
-    ApiError, ErrorCode,
-    tickets::{SessionTicket, TICKET_ISSUER, Ticket, TicketKind},
-};
+use contracts::{ApiError, ErrorCode};
 use serde::Deserialize;
 use sqlx::SqliteConnection;
 
-use sharing_client::keys::LEEWAY_S;
+use sharing_client::keys::{LEEWAY_S, Ticket};
+
+rsfx::import!({ SessionTicket, TICKET_ISSUER, TicketKind } from "@amberite/contracts/tickets");
 
 use super::keys::Keys;
 use crate::api::internal;

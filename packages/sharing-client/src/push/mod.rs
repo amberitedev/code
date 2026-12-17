@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use contracts::Hash;
-use contracts::limits::{MAX_SHARE_BYTES, PUSH_BATCH_FILES};
+rsfx::import!({ MAX_SHARE_BYTES, PUSH_BATCH_FILES } from "@amberite/contracts/limits");
 use futures::future::BoxFuture;
 use futures::{StreamExt, TryStreamExt};
 use rsfx::import;
@@ -184,7 +184,7 @@ pub async fn push(
     let total_size = hashed
         .iter()
         .fold(0_u64, |total, file| total.saturating_add(file.size));
-    if total_size > MAX_SHARE_BYTES {
+    if total_size > MAX_SHARE_BYTES as u64 {
         return Err(PushError::TooLarge);
     }
 
@@ -348,7 +348,8 @@ async fn create_version(
     version_hash: &str,
     files: &[ExternalFile],
 ) -> Result<CreatedVersion, BackendCallError> {
-    let mut batches = files.chunks(PUSH_BATCH_FILES).collect::<Vec<_>>();
+    let mut batches =
+        files.chunks(PUSH_BATCH_FILES as usize).collect::<Vec<_>>();
     let last = batches.pop().unwrap_or_default();
     for (batch, files) in batches.iter().enumerate() {
         let (id, version_hash, files) =

@@ -3,12 +3,11 @@
 //! to that Core's certificate, no proxy and no redirect, so it cannot be turned into a general
 //! downloader.
 
-use contracts::{
-    ApiError, ErrorCode, Hash,
-    tickets::{PullSource, StoreHost},
-};
+use contracts::{ApiError, ErrorCode, Hash};
 use sharing_client::net::{CoreAddress, ip};
 use tracing::info;
+
+rsfx::import!({ PullSource, StoreHost } from "@amberite/contracts/tickets");
 
 use crate::{
     Store,

@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use contracts::tickets::PublicKeys;
+rsfx::import!({ PublicKeys } from "@amberite/contracts/tickets");
 use serde::{Deserialize, Serialize};
 use sharing_client::keys::Persist;
 
@@ -12,7 +12,7 @@ pub type Keys = sharing_client::keys::Keys<JsonFile>;
 /// The store's `keys.json`.
 pub struct JsonFile(PathBuf);
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Saved {
     fetched_at: i64,
     #[serde(flatten)]
@@ -50,7 +50,10 @@ pub fn load_file(
     let saved: Saved = std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
+        .unwrap_or(Saved {
+            fetched_at: 0,
+            keys: PublicKeys { keys: Vec::new() },
+        });
     Keys::new(
         JsonFile(path),
         &saved.keys,
