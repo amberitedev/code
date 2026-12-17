@@ -187,7 +187,7 @@ export async function answers(label: string): Promise<boolean> {
 }
 
 /** One request. A Core serves its own certificate, which only the App pins, so it is not checked. */
-export function send(
+export async function send(
 	url: string,
 	init: {
 		readonly method: string
@@ -196,6 +196,17 @@ export function send(
 		readonly body?: string | Buffer
 	},
 ): Promise<{ readonly status: number; readonly text: string }> {
+	const response = await open(url, init)
+	const chunks: Buffer[] = []
+	for await (const chunk of response) chunks.push(chunk as Buffer)
+	return { status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }
+}
+
+/** `send`'s request, answered once the headers arrive, for a caller that reads the body as it comes. */
+export function open(
+	url: string,
+	init: Parameters<typeof send>[1],
+): Promise<NodeHttp.IncomingMessage> {
 	return new Promise((resolve, reject) => {
 		const target = new URL(url)
 		const headers =
@@ -213,14 +224,7 @@ export function send(
 				: NodeHttp.request(target, options)
 		request.once('timeout', () => request.destroy(new Error(`${init.method} ${url} timed out`)))
 		request.once('error', reject)
-		request.once('response', (response) => {
-			const chunks: Buffer[] = []
-			response.on('data', (chunk: Buffer) => chunks.push(chunk))
-			response.once('error', reject)
-			response.once('end', () =>
-				resolve({ status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }),
-			)
-		})
+		request.once('response', resolve)
 		request.end(init.body)
 	})
 }

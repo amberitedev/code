@@ -467,40 +467,34 @@ async fn get_output_by_filename_from_path(
 
     let path = logs_folder.join(file_name);
 
+    let gzipped = match path.extension().and_then(|ext| ext.to_str()) {
+        Some("gz") => true,
+        Some("log" | "txt") => false,
+        _ => bail!(LogProblem::NotALog),
+    };
     let credentials = state.hooks().secrets(state).await?.minecraft;
-
-    if let Some(ext) = path.extension() {
-        if ext == "gz" {
-            let file =
-                open_log(state, instance_path, log_type, file_name, &path)?;
-            let gz =
-                flate2::read::GzDecoder::new(std::io::BufReader::new(file));
-            let mut reader = std::io::BufReader::new(gz);
-            let compacted = read_compacted_log(&mut reader)
-                .map_err(|e| IOError::with_path(e, &path))?;
-            maybe_emit_log_compaction_warning(
-                &state.events,
-                file_name,
-                compacted.stats,
-            )
-            .await;
-            return Ok(CensoredString::censor(compacted.output, &credentials));
-        } else if ext == "log" || ext == "txt" {
-            let file =
-                open_log(state, instance_path, log_type, file_name, &path)?;
-            let mut reader = std::io::BufReader::new(file);
-            let compacted = read_compacted_log(&mut reader)
-                .map_err(|e| IOError::with_path(e, &path))?;
-            maybe_emit_log_compaction_warning(
-                &state.events,
-                file_name,
-                compacted.stats,
-            )
-            .await;
-            return Ok(CensoredString::censor(compacted.output, &credentials));
-        }
-    }
-    bail!(LogProblem::NotALog)
+    let file = open_log(state, instance_path, log_type, file_name, &path)?;
+    // A log can run to hundreds of megabytes: read on a runtime thread, it would stall the tasks
+    // queued behind it.
+    let compacted = tokio::task::spawn_blocking(move || {
+        let file = std::io::BufReader::new(file);
+        let compacted = if gzipped {
+            read_compacted_log(&mut std::io::BufReader::new(
+                flate2::read::GzDecoder::new(file),
+            ))
+        } else {
+            read_compacted_log(&mut { file })
+        };
+        compacted.map_err(|e| IOError::with_path(e, &path))
+    })
+    .await??;
+    maybe_emit_log_compaction_warning(
+        &state.events,
+        file_name,
+        compacted.stats,
+    )
+    .await;
+    Ok(CensoredString::censor(compacted.output, &credentials))
 }
 
 #[tracing::instrument(skip(state))]

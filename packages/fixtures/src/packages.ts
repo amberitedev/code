@@ -51,7 +51,8 @@ export function resolvePackages(): void {
 				const file = new URL(`${specifier}.ts`, context.parentURL)
 				if (NodeFS.existsSync(file)) return { url: file.href, shortCircuit: true }
 			}
-			return next(specifier, context)
+			// rsfx's TypeScript is a submodule with no build; this condition picks its source, as Vite does.
+			return next(specifier, { ...context, conditions: [...context.conditions, 'rsfx-source'] })
 		},
 		load(url, context, next) {
 			// A fixture outside the repo has no package.json to say it is an ES module.

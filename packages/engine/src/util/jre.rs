@@ -3,8 +3,8 @@ use crate::state::JavaVersion;
 use futures::prelude::*;
 use std::env;
 use std::path::PathBuf;
-use std::process::Command;
 use std::{collections::HashSet, path::Path};
+use tokio::process::Command;
 use tokio::task::JoinError;
 
 use crate::get_resource_file;
@@ -280,7 +280,8 @@ pub async fn check_java_at_filepath(path: &Path) -> crate::Result<JavaVersion> {
         .arg(file_path)
         .arg("com.modrinth.theseus.JavaInfo")
         .env_remove("_JAVA_OPTIONS")
-        .output()?;
+        .output()
+        .await?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
 

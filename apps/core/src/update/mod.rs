@@ -497,9 +497,16 @@ impl Updater {
     async fn install(&self, candidate: &Candidate) -> Result<(), UpdateError> {
         let version = candidate.version.to_string();
         let binary = versions::binary(&self.paths, &version);
-        if std::fs::read(&binary).is_ok_and(|bytes| {
-            hex::encode(Sha256::digest(bytes)) == candidate.file.sha256
-        }) {
+        let installed = tokio::task::spawn_blocking({
+            let binary = binary.clone();
+            move || {
+                std::fs::read(binary)
+                    .map(|bytes| hex::encode(Sha256::digest(bytes)))
+            }
+        })
+        .await;
+        if matches!(installed, Ok(Ok(sha256)) if sha256 == candidate.file.sha256)
+        {
             return Ok(());
         }
         let staging = self.paths.versions().join(format!("{version}.partial"));
