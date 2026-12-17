@@ -6,16 +6,19 @@ import { Tooltip } from '../../../floating/Tooltip.ts'
 export const EventInlineText = <M, C extends View.Children<M> = []>(
 	h: Html.H<M>,
 	{
+		key,
 		text,
 		tooltip,
 		children,
 	}: {
+		readonly key?: string | undefined
 		readonly text: string | number
 		readonly tooltip?: string
 		readonly children?: C
 	},
 ) =>
 	Tooltip(h, {
+		key,
 		text: tooltip ?? String(text),
 		truncated: true,
 		trigger: h.button

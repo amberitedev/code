@@ -142,6 +142,7 @@ export const NotificationPanel = <M>(
 													h.div.class('text-xs font-bold text-contrast').children(`x${count}`),
 												notification?.copyable !== false &&
 													CopyNotification(h, {
+														key: toast.id,
 														props: supportData
 															? {
 																	label: 'Copy error details for support',
@@ -156,6 +157,7 @@ export const NotificationPanel = <M>(
 													}),
 												dismissible &&
 													Tooltip(h, {
+														key: toast.id,
 														text: 'Dismiss',
 														trigger: toastProvider
 															.close({

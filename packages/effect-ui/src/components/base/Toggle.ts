@@ -10,6 +10,7 @@ import { Switch } from 'effect/ui/kit'
 export const Toggle = <M>(
 	h: Html.H<M>,
 	{
+		key,
 		value,
 		onInput,
 		id,
@@ -17,6 +18,7 @@ export const Toggle = <M>(
 		disabled = false,
 		small = false,
 	}: {
+		readonly key?: string | undefined
 		readonly value: boolean
 		readonly onInput?: ((value: boolean) => M) | undefined
 		readonly id?: string | undefined
@@ -27,6 +29,7 @@ export const Toggle = <M>(
 	},
 ) =>
 	Switch(h, {
+		...(key === undefined ? {} : { key }),
 		props: { checked: value, disabled },
 		onToggle: onInput && (({ checked }) => onInput(checked)),
 		view: (parts) =>

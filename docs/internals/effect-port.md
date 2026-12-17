@@ -150,7 +150,9 @@ apps/app-ui/src/
   a fresh cache. A page or component provides only its own Queries and Commands.
 - **Looks** come from `packages/effect-ui`. Its popups, menus, tooltips, dialogs, toasts, tabs
   and toggles are `effect/ui/kit` parts with Modrinth's styles. A missing one is another styled
-  kit part there, never built by hand.
+  kit part there, never built by hand. A kit part is a child component, so one drawn more than
+  once by the same component (a list row's tooltip or checkbox) needs a `key`, even when each
+  sits in a different element; without one the whole component fails to draw.
 
 An instance's page and a server's page show the same tabs, so each tab has one owner, built once
 and taking a `Where` ([`instances.ts`](../../packages/client-runtime/src/instances.ts)). The pages

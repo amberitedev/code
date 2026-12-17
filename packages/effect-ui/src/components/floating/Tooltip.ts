@@ -4,7 +4,7 @@ import * as Effect from 'effect/Effect'
 import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Mount, UiSchema, type View } from 'effect/ui'
+import { Mount, UiSchema, View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Tooltip as KitTooltip, TooltipSide } from 'effect/ui/kit'
 
@@ -58,8 +58,17 @@ const OwnedTooltip = Html.component({
 		RequestedClose: ($) => $.evolve({ open: false }),
 		MeasuredTrigger: ($, { truncated }) => $.evolve({ truncated }),
 	},
-	parts: (p, model) =>
-		p.child(KitTooltip, {
+	parts: (p, model) => {
+		// A part can't apply another part inside itself, so the measuring is a part of its own,
+		// stacked on the element after the kit's trigger.
+		const measure = p.part(['button', 'a'], (b) =>
+			b.onMount(
+				MeasureTruncation({}).pipe(
+					Mount.map((truncated) => Message.MeasuredTrigger({ truncated })),
+				),
+			),
+		)
+		return p.child(KitTooltip, {
 			props: {
 				open: model.open,
 				disabled: p.props.disabled === true || (p.props.truncated === true && !model.truncated),
@@ -75,18 +84,16 @@ const OwnedTooltip = Html.component({
 			},
 			parts: (tooltip) => ({
 				...tooltip,
-				trigger: p.part(['button', 'a'], (b) => {
-					const trigger = tooltip.trigger(b)
-					return p.props.truncated === true
-						? trigger.onMount(
-								MeasureTruncation({}).pipe(
-									Mount.map((truncated) => Message.MeasuredTrigger({ truncated })),
-								),
-							)
-						: trigger
-				}),
+				trigger: View.wrapPart(
+					tooltip.trigger,
+					<B extends View.PartTarget<'a' | 'button'>>(element: B) =>
+						p.props.truncated === true
+							? measure(tooltip.trigger(element))
+							: tooltip.trigger(element),
+				),
 			}),
-		}),
+		})
+	},
 })
 
 /**

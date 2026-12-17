@@ -23,6 +23,7 @@ export const FocusInputOnClick = Mount.make('FocusInputOnClick', {}, (area: HTML
 )
 
 export interface InputOptions<M, R> {
+	readonly key?: string | undefined
 	readonly value?: string | number | undefined
 	/** The new value: a string, or for `type: 'number'` a number (`undefined` when empty). */
 	readonly onInput?: ((value: string | number | undefined) => M) | undefined
@@ -89,6 +90,7 @@ const parseNumber = (raw: string, clamp: boolean, min?: number, max?: number) =>
 export const Input = <M, R = never>(
 	h: Html.H<M>,
 	{
+		key,
 		value,
 		onInput,
 		onClear,
@@ -131,6 +133,7 @@ export const Input = <M, R = never>(
 	const hasSuffix = suffix !== undefined
 
 	const control = KitInput(h, {
+		...(key === undefined ? {} : { key }),
 		props: { value: value === undefined ? '' : String(value), disabled },
 		onUpdate:
 			onInput &&

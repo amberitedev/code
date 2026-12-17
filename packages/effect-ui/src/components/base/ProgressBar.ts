@@ -23,6 +23,7 @@ export type ProgressBarColor = keyof typeof colors
 export const ProgressBar = <M, R = never>(
 	h: Html.H<M>,
 	{
+		key,
 		progress,
 		max = 1,
 		color = 'brand',
@@ -36,6 +37,7 @@ export const ProgressBar = <M, R = never>(
 		showProgress = false,
 		progressIcon,
 	}: {
+		readonly key?: string | undefined
 		readonly progress: number
 		readonly max?: number
 		readonly color?: ProgressBarColor
@@ -51,6 +53,7 @@ export const ProgressBar = <M, R = never>(
 	},
 ) =>
 	Progress(h, {
+		...(key === undefined ? {} : { key }),
 		props: { value: waiting ? null : progress, max },
 		view: (bar) =>
 			bar

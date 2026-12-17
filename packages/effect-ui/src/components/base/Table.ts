@@ -227,6 +227,7 @@ export const Table = <
 		const selected = selectedIdSet.has(getSelectionId(row))
 
 		const rowCheckbox = Checkbox(h, {
+			key: `${rowIdKey}-select`,
 			value: selected,
 			class: 'shrink-0 p-4 -outline-offset-[14px] outline rounded-2xl',
 			onClick:
@@ -296,6 +297,7 @@ export const Table = <
 	const renderDataRows = () => data.flatMap((row, index) => renderRow(row, index))
 
 	const headerCheckbox = Checkbox(h, {
+		key: 'select-all',
 		value: allSelected,
 		indeterminate: someSelected,
 		class: 'shrink-0 p-4 focus-visible:!outline-hidden',

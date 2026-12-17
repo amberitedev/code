@@ -17,6 +17,7 @@ const interactiveClass = 'm-0 cursor-pointer border-0 bg-transparent p-0 hover:u
 export const PageHeaderMetadataItem = <M, R = never>(
 	h: Html.H<M>,
 	{
+		key,
 		icon,
 		iconProps,
 		iconClass,
@@ -27,6 +28,7 @@ export const PageHeaderMetadataItem = <M, R = never>(
 		disabled = false,
 		children,
 	}: PageHeaderMetadataItemProps<M> & {
+		readonly key?: string | undefined
 		readonly children?: View.Children<M, R>
 	},
 ) => {
@@ -55,6 +57,7 @@ export const PageHeaderMetadataItem = <M, R = never>(
 	const inner =
 		to && !disabled
 			? Tooltip(h, {
+					key,
 					text: tooltip,
 					trigger: h.a
 						.attr('href', to)
@@ -63,7 +66,7 @@ export const PageHeaderMetadataItem = <M, R = never>(
 						.children(renderedIcon, children),
 				})
 			: action !== undefined || disabled || tooltip
-				? Tooltip(h, { text: tooltip, trigger: button() })
+				? Tooltip(h, { key, text: tooltip, trigger: button() })
 				: h.div
 						.attr('aria-label', ariaLabel)
 						.class(contentBaseClass, interactive && interactiveClass)

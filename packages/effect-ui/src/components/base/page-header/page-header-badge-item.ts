@@ -12,6 +12,7 @@ const defaultIconClass = 'block size-4 shrink-0 text-current'
 export const PageHeaderBadgeItem = <M, R = never>(
 	h: Html.H<M>,
 	{
+		key,
 		icon,
 		iconProps,
 		iconClass,
@@ -23,6 +24,7 @@ export const PageHeaderBadgeItem = <M, R = never>(
 		children,
 	}: PageHeaderIconProps &
 		PageHeaderInteractiveProps<M> & {
+			readonly key?: string | undefined
 			readonly children?: View.Children<M, R>
 		},
 ) => {
@@ -43,6 +45,7 @@ export const PageHeaderBadgeItem = <M, R = never>(
 
 	if (to && !disabled) {
 		return Tooltip(h, {
+			key,
 			text: tooltip,
 			trigger: h.a
 				.attr('href', to)
@@ -65,6 +68,7 @@ export const PageHeaderBadgeItem = <M, R = never>(
 			)
 			.children(renderedIcon, children)
 		return Tooltip(h, {
+			key,
 			text: tooltip,
 			trigger: action !== undefined && !disabled ? button.on('click', action) : button,
 		})
