@@ -10,9 +10,12 @@ import * as RpcGroup from 'effect/rpc/RpcGroup'
 import { IconConfig } from '@modrinth/content-management'
 import { Forbidden, InstanceNotFound, Num, Remote, SessionEnded } from './shared'
 
+export const InstanceFileType = Schema.Literals(['file', 'directory', 'symlink'])
+export type InstanceFileType = typeof InstanceFileType.Type
+
 export const InstanceFileItem = Schema.Struct({
 	name: Schema.String,
-	type: Schema.Literals(['file', 'directory', 'symlink']),
+	type: InstanceFileType,
 	path: Schema.String,
 	/** Unix seconds. */
 	modified: Num.u64,

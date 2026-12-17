@@ -259,53 +259,6 @@ fn json(value: &impl Serialize) -> String {
     serde_json::to_string(value).expect("plain values serialize")
 }
 
-/// A constant's TypeScript initializer, with its type where inference would widen it.
-#[cfg(test)]
-pub(crate) trait Const {
-    fn ts(&self) -> String;
-}
-
-#[cfg(test)]
-impl Const for u64 {
-    fn ts(&self) -> String {
-        format!(" = {self}")
-    }
-}
-
-#[cfg(test)]
-impl Const for usize {
-    fn ts(&self) -> String {
-        format!(" = {self}")
-    }
-}
-
-#[cfg(test)]
-impl Const for &str {
-    fn ts(&self) -> String {
-        format!(" = {}", json(self))
-    }
-}
-
-#[cfg(test)]
-impl<const N: usize> Const for [&str; N] {
-    fn ts(&self) -> String {
-        format!(": readonly string[] = {}", json(&self.as_slice()))
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn constant(
-    name: &str,
-    docs: &[&str],
-    value: &impl Const,
-) -> String {
-    let docs: String = docs
-        .iter()
-        .map(|line| format!(" *{}\n", line.trim_end()))
-        .collect();
-    format!("\n/**\n{docs} */\nexport const {name}{}\n", value.ts())
-}
-
 #[cfg(test)]
 mod tests {
     use ts_rs::TS;
@@ -313,7 +266,7 @@ mod tests {
     use crate::{
         ApiError, Auth, BodyKind, Empty, Endpoint, ErrorCode, Hash, Json,
         Method, ModLoader, PROTOCOL_VERSION, ReleaseChannel, StoreUsage, core,
-        limits, rest, rules, tickets,
+        rest,
     };
 
     // Relative to the crate, where `cargo test` runs: a build copied from another checkout
@@ -334,8 +287,8 @@ export interface Endpoint<P = unknown, Q = unknown, B = unknown, R = unknown> {
 }
 ";
 
-    /// Shared primitives: the Endpoint machinery, errors, limits, rules, tickets, and the
-    /// backend's shapes the REST routes carry.
+    /// Shared primitives: the Endpoint machinery, errors, and the backend's shapes the REST
+    /// routes carry.
     fn protocol() -> String {
         let cfg = super::config();
         let declarations = [
@@ -350,15 +303,11 @@ export interface Endpoint<P = unknown, Q = unknown, B = unknown, R = unknown> {
             StoreUsage::decl(&cfg),
         ]
         .into_iter()
-        .chain(tickets::ts_types())
         .chain(rest::ts_types())
         .map(|declaration| format!("\nexport {declaration}\n"))
         .collect::<String>();
         let body = format!(
-            "export const PROTOCOL_VERSION = {PROTOCOL_VERSION}\n{declarations}{ENDPOINT}{}{}{}",
-            limits::ts(),
-            rules::ts(),
-            tickets::ts(),
+            "export const PROTOCOL_VERSION = {PROTOCOL_VERSION}\n{declarations}{ENDPOINT}"
         );
         super::file("contracts", &body, &[])
     }

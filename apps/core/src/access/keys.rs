@@ -1,6 +1,6 @@
 //! The backend's public ticket keys ([`sharing_client::keys`]), kept in Core's database.
 
-use contracts::tickets::PublicKeys;
+rsfx::import!({ PublicKeys } from "@amberite/contracts/tickets");
 use sharing_client::keys::Persist;
 use sqlx::SqlitePool;
 
@@ -41,7 +41,7 @@ pub async fn load(
     .unwrap_or_default();
     let keys: PublicKeys = stored
         .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default();
+        .unwrap_or_else(|| PublicKeys { keys: Vec::new() });
     Ok(Keys::new(
         Db(db),
         &keys,

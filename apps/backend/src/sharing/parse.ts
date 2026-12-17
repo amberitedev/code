@@ -4,7 +4,7 @@ import {
 	type RemovedFile,
 	type VersionContent,
 } from '@amberite/contracts/backend'
-import { REMOVED_FILE_FOLDERS, REMOVED_FILE_SUFFIXES } from '@amberite/contracts/schema/protocol'
+import { REMOVED_FILE_FOLDERS, REMOVED_FILE_SUFFIXES } from '@amberite/contracts/rules'
 import * as Effect from 'effect/Effect'
 
 const invalid = (message: string) => new InvalidInput({ message })

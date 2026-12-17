@@ -1,7 +1,7 @@
 use rsfx::import;
 
 import!({ RemovedFile } from "@amberite/contracts/backend");
-use contracts::rules::{REMOVED_FILE_FOLDERS, REMOVED_FILE_SUFFIXES};
+rsfx::import!({ REMOVED_FILE_FOLDERS, REMOVED_FILE_SUFFIXES } from "@amberite/contracts/rules");
 
 /// A removed file the App and the backend would refuse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

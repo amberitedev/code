@@ -8,6 +8,8 @@ use crate::self_hosted::pool;
 use futures::{StreamExt, TryStreamExt};
 use sharing_client::push;
 
+rsfx::import!({ MAX_SHARE_BYTES } from "@amberite/contracts/limits");
+
 #[tracing::instrument(skip(state))]
 pub async fn unpublish_shared_instance(
     state: &Engine,
@@ -972,7 +974,7 @@ fn push_error(error: push::PushError) -> crate::Error {
         }
         PushError::TooLarge => crate::ErrorKind::PoolTooLarge(format!(
             "A shared instance can hold at most {} of files.",
-            crate::util::io::format_bytes(contracts::limits::MAX_SHARE_BYTES)
+            crate::util::io::format_bytes(MAX_SHARE_BYTES as u64)
         ))
         .into(),
         PushError::FileChanged(file_name) => {

@@ -8,10 +8,11 @@ use axum::extract::State;
 use contracts::{
     ApiError, Json,
     core::{CheckDetail, CheckState, Doctor, DoctorCheck, GetDoctor},
-    limits::DISK_MARGIN_BYTES,
     server::Req,
 };
 use sharing_client::{backend::Backend, disk::label};
+
+rsfx::import!({ DISK_MARGIN_BYTES } from "@amberite/contracts/limits");
 
 use super::{CoreState, internal};
 use crate::{
@@ -447,7 +448,7 @@ fn disk(root: &Path, space: std::io::Result<(u64, u64)>) -> DoctorCheck {
             );
         }
     };
-    let state = if free < DISK_MARGIN_BYTES {
+    let state = if free < DISK_MARGIN_BYTES as u64 {
         CheckState::Fail
     } else if free < LOW_DISK {
         CheckState::Warn
@@ -623,7 +624,7 @@ mod tests {
         assert_eq!(at(212 * gb).summary, "212.0 GB free of 931.0 GB");
         assert_eq!(at(212 * gb).state, CheckState::Ok);
         assert_eq!(at(4 * gb).state, CheckState::Warn);
-        assert_eq!(at(DISK_MARGIN_BYTES - 1).state, CheckState::Fail);
-        assert_eq!(at(DISK_MARGIN_BYTES - 1).fix.len(), 1);
+        assert_eq!(at(DISK_MARGIN_BYTES as u64 - 1).state, CheckState::Fail);
+        assert_eq!(at(DISK_MARGIN_BYTES as u64 - 1).fix.len(), 1);
     }
 }

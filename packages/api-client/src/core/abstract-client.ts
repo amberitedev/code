@@ -1,16 +1,3 @@
-import {
-	type ClientMessage,
-	core as coreRoutes,
-	type CoreEvent,
-	type Topic,
-} from '@amberite/contracts/core'
-import type { EngineEvent } from '@amberite/contracts/schema/engine'
-import { events as localRoutes, type LocalEvent } from '@amberite/contracts/app'
-
-import { ContractClient } from '../contracts/client'
-import { ApiCallError } from '../contracts/errors'
-import { Cores } from '../cores/cores'
-import { EventStream } from '../events/event-stream'
 import type { InferredClientModules } from '../modules'
 import { buildModuleStructure } from '../modules'
 import type { BaseUrlConfig, ClientConfig } from '../types/client'
@@ -20,14 +7,8 @@ import type { UploadMetadata, UploadProgress, UploadRequestOptions } from '../ty
 import { appendRequestParams } from '../utils/fetch'
 import type { AbstractFeature } from './abstract-feature'
 import type { AbstractModule } from './abstract-module'
-import { coreSessionTransport, protocolChecked } from '../features/core-session'
-import { SelfHostedFeature } from '../features/self-hosted'
-import type { Backend } from '../backend/client'
 import { AbstractUploadClient } from './abstract-upload-client'
 import { ModrinthApiError, ModrinthServerError } from './errors'
-
-/** What a Core's event socket sends: its own events and its engine's. */
-export type CoreStreamEvent = CoreEvent | EngineEvent
 
 /**
  * Abstract base client for Modrinth APIs
@@ -46,99 +27,13 @@ export abstract class AbstractModrinthClient extends AbstractUploadClient {
 	 */
 	private _moduleNamespaces: Map<string, Record<string, AbstractModule>> = new Map()
 
-	private _local?: ContractClient
-	private _localEvents?: EventStream<LocalEvent>
-	private _coreClients: Map<string, ContractClient> = new Map()
-	private _coreEvents: Map<string, EventStream<CoreStreamEvent, Topic>> = new Map()
-	private _cores?: Cores
-
 	public readonly labrinth!: InferredClientModules['labrinth']
-	/** See `ClientConfig.connectCore`. */
-	public get connectCore(): ClientConfig['connectCore'] {
-		return this.config.connectCore
-	}
-
-	/** See `ClientConfig.coreSessions`. */
-	public get coreSessions(): ClientConfig['coreSessions'] {
-		return this.config.coreSessions
-	}
-
-	/** Our account backend's RPCs, at the URL and with the session the client's `SelfHostedFeature` uses. */
-	public get backend(): Backend {
-		return this.selfHosted().backend
-	}
-
-	/** The account's Cores, and the servers on them. */
-	public get cores(): Cores {
-		return (this._cores ??= new Cores(this))
-	}
-
-	/** The App's local server: engine and App routes. */
-	public get local(): ContractClient {
-		if (this._local) return this._local
-		const transport = this.config.localTransport
-		if (!transport) throw new Error('This client has no local server')
-		return (this._local = new ContractClient(transport))
-	}
-
-	/**
-	 * A listed Core's routes: engine and Core routes. A call throws `ProtocolMismatch` when the Core
-	 * speaks another protocol version.
-	 */
-	public core(coreId: string): ContractClient {
-		const known = this._coreClients.get(coreId)
-		if (known) return known
-		const transport =
-			this.config.coreTransport?.(coreId) ??
-			coreSessionTransport(this, coreId, (input, init) => this.platformFetch(input, init))
-		const client = new ContractClient(protocolChecked(transport))
-		this._coreClients.set(coreId, client)
-		return client
-	}
-
-	/** The App's events: its own and its engine's, everything on one socket. */
-	public get localEvents(): EventStream<LocalEvent> {
-		return (this._localEvents ??= new EventStream({
-			url: async () => this.local.url(localRoutes.eventSocket).replace(/^http/, 'ws'),
-		}))
-	}
-
-	/**
-	 * A listed Core's events on its one socket, for the topics subscribed to: every server's, which
-	 * the Core's owner may all see.
-	 */
-	public coreEvents(coreId: string): EventStream<CoreStreamEvent, Topic> {
-		const known = this._coreEvents.get(coreId)
-		if (known) return known
-		if (!coreId) throw new ApiCallError(404, 'not_found', 'There is no Core to listen to')
-		const stream = new EventStream<CoreStreamEvent, Topic>({
-			url: async () =>
-				`${(await this.cores.url(coreId)).replace(/^http/, 'ws').replace(/\/$/, '')}${coreRoutes.EventSocket.path}`,
-			message: (topic, subscribe): ClientMessage => ({
-				type: subscribe ? 'subscribe' : 'unsubscribe',
-				topic,
-			}),
-			// The socket cannot sign in again itself: a call does, once its session ended.
-			beforeReopen: () => this.core(coreId).call(coreRoutes.GetPairing),
-		})
-		this._coreEvents.set(coreId, stream)
-		return stream
-	}
-
-	/** Close a Core's socket and drop its routes, such as once it is removed. */
-	public forgetCore(coreId: string): void {
-		this._coreEvents.get(coreId)?.close()
-		this._coreEvents.delete(coreId)
-		this._coreClients.delete(coreId)
-	}
-
 	public readonly iso3166!: InferredClientModules['iso3166']
 	public readonly mclogs!: InferredClientModules['mclogs']
 	public readonly launchermeta!: InferredClientModules['launchermeta']
 	public readonly paper!: InferredClientModules['paper']
 	public readonly paste!: InferredClientModules['paste']
 	public readonly purpur!: InferredClientModules['purpur']
-	public readonly sharedinstances!: InferredClientModules['sharedinstances']
 
 	constructor(config: ClientConfig) {
 		super()
@@ -148,7 +43,6 @@ export abstract class AbstractModrinthClient extends AbstractUploadClient {
 			...config,
 		}
 		this.features = config.features ?? []
-		for (const feature of this.features) this.attach(feature)
 		this.initializeModules()
 	}
 
@@ -392,9 +286,7 @@ export abstract class AbstractModrinthClient extends AbstractUploadClient {
 			versionPath = `/${version}`
 		}
 
-		// An empty path addresses the version root itself (a Core's /health), which must not gain a
-		// trailing slash: the Core answers 404 to `/health/`.
-		const cleanPath = path === '' ? '' : path.startsWith('/') ? path : `/${path}`
+		const cleanPath = path.startsWith('/') ? path : `/${path}`
 
 		return `${base}${versionPath}${cleanPath}`
 	}
@@ -403,20 +295,10 @@ export abstract class AbstractModrinthClient extends AbstractUploadClient {
 		return typeof baseUrl === 'function' ? baseUrl() : baseUrl
 	}
 
-	/**
-	 * Where a request's `api` lives. There is no Modrinth Hosting: a Core's routes are called with
-	 * `core(id)`. Shared instances are our account backend's.
-	 */
+	/** Where a request's `api` lives. There is no Modrinth Hosting. */
 	protected async resolveApiBaseUrl(options: Pick<RequestOptions, 'api'>): Promise<string> {
 		if (options.api === 'labrinth') return this.resolveBaseUrl(this.config.labrinthBaseUrl!)
-		if (options.api === 'sharedinstances') return this.selfHosted().baseUrl
 		return options.api
-	}
-
-	private selfHosted(): SelfHostedFeature {
-		const selfHosted = this.features.find((feature) => feature instanceof SelfHostedFeature)
-		if (!selfHosted) throw new Error('This client has no account backend')
-		return selfHosted
 	}
 
 	/**
@@ -503,11 +385,6 @@ export abstract class AbstractModrinthClient extends AbstractUploadClient {
 		return typeof userAgent === 'function' ? await userAgent() : userAgent
 	}
 
-	/** The fetch the backend and Cores are called with. A platform whose requests skip the page's fetch overrides it. */
-	protected platformFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-		return fetch(input, init)
-	}
-
 	/**
 	 * Execute the actual HTTP request
 	 *
@@ -588,21 +465,8 @@ export abstract class AbstractModrinthClient extends AbstractUploadClient {
 	 * ```
 	 */
 	addFeature(feature: AbstractFeature): this {
-		this.attach(feature)
 		this.features.push(feature)
 		return this
-	}
-
-	/** Gives a `SelfHostedFeature` this platform's fetch and headers for the backend. */
-	private attach(feature: AbstractFeature): void {
-		if (!(feature instanceof SelfHostedFeature)) return
-		feature.usePlatform({
-			fetch: (input, init) => this.platformFetch(input, init),
-			headers: async (): Promise<Record<string, string>> => {
-				const userAgent = await this.resolveUserAgent()
-				return userAgent ? { 'User-Agent': userAgent } : {}
-			},
-		})
 	}
 
 	/**

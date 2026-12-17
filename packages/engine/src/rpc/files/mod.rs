@@ -26,14 +26,14 @@ use super::engine_rpcs::{
     WriteInstanceFile, WriteInstanceFileError, ZipInstanceFiles,
     ZipInstanceFilesError,
 };
-use super::shared::{die, fail, modrinth, to_wire};
+use super::shared::{die, fail, modrinth};
 use super::{EngineRpcs, Handlers, defect, input_reason, streams, unary};
 use crate::instance;
 
 import!({
     DiskFull, ExtractDryRunResult, FileBusy, FileExists, FileNotFound, FolderNotEmpty,
     InstanceNotFound, InvalidArchive, InvalidIcon, InvalidPath, LinkRefused, ManagedByContent,
-    NoIcon, ServerOwnedFile, InstanceFileItem, InstanceFileKind, InstanceFileStat, InstanceUpload,
+    NoIcon, ServerOwnedFile, InstanceFileItem, InstanceFileType, InstanceFileKind, InstanceFileStat, InstanceUpload,
     InstanceUploadStatus, InstanceZipRequest, UnreadableContent, UploadNotFound, UploadOver,
     UploadScope, WrongOffset,
 } from "@amberite/contracts/engine");
@@ -78,8 +78,7 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<Vec<InstanceFileItem>, Failure<ListInstanceFilesError>> {
         self.on_instance(&call, &instance_id).await?;
-        let items = sandboxed::list(&self.engine, &instance_id, &path).await?;
-        to_wire(&items).map_err(|error| die(format!("{error:?}")))
+        sandboxed::list(&self.engine, &instance_id, &path).await
     }
 
     fn read_instance_file(

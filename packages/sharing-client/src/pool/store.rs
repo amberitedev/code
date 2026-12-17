@@ -18,7 +18,7 @@ use contracts::store::{
     GetObject, ListVersion, MissingObjects, ObjectHashes, UploadStatus,
     UploadVersion, UploadedVersion, VersionHash, VersionList, VersionObject,
 };
-use contracts::tickets::StoreHost;
+rsfx::import!({ StoreHost } from "@amberite/contracts/tickets");
 use contracts::{Empty, ErrorCode, Hash, Json};
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
@@ -30,6 +30,7 @@ use crate::crypto::{DecryptError, Decryptor};
 use crate::net::{CoreAddress, tls};
 
 import!({ FaultKind } from "@amberite/contracts/backend");
+import!({ MAX_VERSION_LIST_BYTES } from "@amberite/contracts/limits");
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -323,7 +324,7 @@ impl StoreClient {
     }
 
     /// The list of version `root` as the Core stored it, refused past
-    /// [`MAX_VERSION_LIST_BYTES`](contracts::limits::MAX_VERSION_LIST_BYTES).
+    /// [`MAX_VERSION_LIST_BYTES`].
     pub async fn version_list(
         &self,
         core: &StoreHost,
@@ -337,7 +338,7 @@ impl StoreClient {
                     &VersionHash { root },
                     &(),
                     Empty,
-                    contracts::limits::MAX_VERSION_LIST_BYTES as usize,
+                    MAX_VERSION_LIST_BYTES as usize,
                 )
                 .await
             })

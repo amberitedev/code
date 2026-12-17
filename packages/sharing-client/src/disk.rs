@@ -3,12 +3,12 @@
 
 use std::{io, path::Path};
 
-use contracts::limits::DISK_MARGIN_BYTES;
+rsfx::import!({ DISK_MARGIN_BYTES } from "@amberite/contracts/limits");
 
 /// The bytes a Core may still write on the disk that holds `path`: its free space less
 /// [`DISK_MARGIN_BYTES`], which it always leaves free.
 pub fn room(path: &Path) -> io::Result<u64> {
-    Ok(free(path)?.saturating_sub(DISK_MARGIN_BYTES))
+    Ok(free(path)?.saturating_sub(DISK_MARGIN_BYTES as u64))
 }
 
 const MB: u64 = 1024 * 1024;

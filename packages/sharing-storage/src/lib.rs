@@ -41,6 +41,7 @@ use rsfx::import;
 use tracing::{info, warn};
 
 import!({ HeldVersion } from "@amberite/contracts/backend");
+import!({ DISK_MARGIN_BYTES } from "@amberite/contracts/limits");
 
 use keys::Keys;
 use limits::Limits;
@@ -191,7 +192,7 @@ impl Store {
         let free = sharing_client::disk::free(self.layout.root())
             .inspect_err(|_| unreserve())
             .map_err(io_error)?;
-        if free < needed + contracts::limits::DISK_MARGIN_BYTES {
+        if free < needed + DISK_MARGIN_BYTES as u64 {
             unreserve();
             return Err(ApiError::new(
                 ErrorCode::DiskFull,

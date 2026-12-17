@@ -4,13 +4,12 @@ import {
 	HeldVersion,
 	InstanceVersion,
 	Invite,
-	MAX_VERSION_FILES,
 	RemovedFile,
 	StorageReport,
 	VersionContent,
 	VersionManifest,
 } from '@amberite/contracts/backend'
-import { PUSH_BATCH_FILES } from '@amberite/contracts/schema/protocol'
+import { MAX_VERSION_FILES, PUSH_BATCH_FILES } from '@amberite/contracts/limits'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import * as SchemaIssue from 'effect/SchemaIssue'

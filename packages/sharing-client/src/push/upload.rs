@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use contracts::Hash;
 use contracts::store::{ListedObject, VersionList};
-use contracts::tickets::StoreHost;
+rsfx::import!({ StoreHost } from "@amberite/contracts/tickets");
 
 use super::{Object, PushError, PushEvent};
 use crate::pool::StoreClient;

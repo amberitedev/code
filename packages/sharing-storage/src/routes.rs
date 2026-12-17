@@ -28,11 +28,15 @@ use contracts::{
         PulledVersion, UploadStatus, UploadVersion, UploadedVersion,
         VersionHash, VersionList, VersionObject,
     },
-    tickets::{FetchTicket, PullTicket, StoreTicket, Ticket},
 };
 use futures::{StreamExt, TryStreamExt};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::{ReaderStream, StreamReader};
+
+use sharing_client::keys::Ticket;
+
+rsfx::import!({ MAX_VERSION_LIST_BYTES } from "@amberite/contracts/limits");
+rsfx::import!({ FetchTicket, PullTicket, StoreTicket } from "@amberite/contracts/tickets");
 
 use crate::{
     Store, io_error, now,
@@ -169,14 +173,23 @@ async fn upload(
     let first = first
         .filter(|entry| entry.name == "version.json")
         .ok_or_else(|| invalid("The upload must start with version.json."))?;
-    if first.size > contracts::limits::MAX_VERSION_LIST_BYTES {
+    if first.size > MAX_VERSION_LIST_BYTES as u64 {
         return Err(invalid("version.json is too large."));
     }
     let mut json = Vec::new();
     tar.body().read_to_end(&mut json).await.map_err(bad_tar)?;
     let list: VersionList = serde_json::from_slice(&json)
         .map_err(|_| invalid("version.json is unreadable."))?;
-    store.begin(&root, list.clone(), Some(claims.bytes)).await?;
+    store
+        .begin(
+            &root,
+            list.clone(),
+            Some(
+                u64::try_from(claims.bytes)
+                    .map_err(|_| invalid("The ticket's size is negative."))?,
+            ),
+        )
+        .await?;
     while let Some(entry) = tar.next().await.map_err(bad_tar)? {
         let hash = Hash::parse(&entry.name).ok_or_else(|| {
             invalid("Every entry after version.json is named by its hash.")

@@ -1,7 +1,7 @@
 //! Free disk space, checked before every backup and restore so a full disk refuses it up front
 //! instead of failing halfway.
 
-use contracts::limits::DISK_MARGIN_BYTES;
+rsfx::import!({ DISK_MARGIN_BYTES } from "@amberite/contracts/limits");
 pub use sharing_client::disk::free;
 use sharing_client::disk::label;
 
@@ -20,7 +20,8 @@ pub struct NoSpace {
 /// Refuse a copy of `needed` bytes unless the disk keeps some room after it: a twentieth of the
 /// copy, and at least [`DISK_MARGIN_BYTES`], so a backup never fills the disk a server writes to.
 pub fn enough_space(needed: u64, free: u64) -> Result<(), NoSpace> {
-    let wanted = needed.saturating_add((needed / 20).max(DISK_MARGIN_BYTES));
+    let wanted =
+        needed.saturating_add((needed / 20).max(DISK_MARGIN_BYTES as u64));
     if wanted > free {
         return Err(NoSpace {
             needed: wanted,

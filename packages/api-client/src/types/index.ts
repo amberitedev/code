@@ -7,13 +7,7 @@ export type {
 } from '../features/circuit-breaker'
 export type { BackoffStrategy, RetryConfig } from '../features/retry'
 export type { Archon } from '../modules/archon/types'
-export type {
-	BaseUrlConfig,
-	ClientConfig,
-	CoreCallError,
-	CoreSessions,
-	RequestHooks,
-} from './client'
+export type { BaseUrlConfig, ClientConfig, RequestHooks } from './client'
 export type { DownloadSink } from './download'
 export type { ApiErrorData, ModrinthErrorResponse } from './errors'
 export { isModrinthErrorResponse } from './errors'

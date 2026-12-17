@@ -15,7 +15,7 @@ await build({
 	external: ['ofetch', '@tauri-apps/plugin-http'],
 	plugins: [
 		dts({
-			bundleTypes: { bundledPackages: ['@amberite/contracts'] },
+			bundleTypes: true,
 			outDirs: 'dist',
 			processor: 'ts',
 			tsconfigPath: './tsconfig.build.json',

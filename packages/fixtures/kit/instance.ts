@@ -2,8 +2,7 @@ import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 import * as NodeUtil from 'node:util'
-import type { ModLoader } from '@amberite/contracts/protocol'
-import type { WorkflowRun } from '@amberite/contracts/engine'
+import type { ModLoader, WorkflowRun } from '@amberite/contracts/engine'
 import { localSharing } from '@amberite/contracts/app'
 import * as Effect from 'effect/Effect'
 import * as Stream from 'effect/Stream'
@@ -213,7 +212,9 @@ export async function instance(
 export async function finished(who: App | Core, executionId: string): Promise<void> {
 	const name = who.kind === 'app' ? `${who.name}'s App` : `Core ${who.index}`
 	const failed = (run: WorkflowRun) =>
-		run.status._tag === 'Failed' ? `${run.status.error.message} ${String(run.status.error.cause)}` : undefined
+		run.status._tag === 'Failed'
+			? `${run.status.error.message} ${String(run.status.error.cause)}`
+			: undefined
 	// Undefined while the run goes on, null once it is gone, or why it failed. A finished run is removed.
 	const outcome = await engine(who, (rpc) =>
 		rpc.WatchWorkflows().pipe(
@@ -236,6 +237,5 @@ export async function finished(who: App | Core, executionId: string): Promise<vo
 		),
 	)
 	const reason = outcome._tag === 'Some' ? outcome.value : 'the run never ended'
-	if (reason !== null)
-		throw new FixtureError({ message: `${name} could not install: ${reason}` })
+	if (reason !== null) throw new FixtureError({ message: `${name} could not install: ${reason}` })
 }

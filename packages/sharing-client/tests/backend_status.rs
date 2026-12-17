@@ -3,7 +3,7 @@
 //! RPCs it calls from a local fake backend.
 use std::path::Path;
 
-use contracts::limits::PUSH_BATCH_FILES;
+rsfx::import!({ PUSH_BATCH_FILES } from "@amberite/contracts/limits");
 use rsfx::import;
 use rsfx::rpc::{RpcServer, rpc_group};
 use serde_json::json;
@@ -196,7 +196,7 @@ async fn a_push_too_large_for_one_request_sends_whole_batches_first() {
             .fail::<GetLatestShareVersion>(not_found())
             .succeed::<CreateVersion>(created.clone())
             .succeed::<CreateServerShareVersion>(created.clone());
-        let files = mods(folder.path(), PUSH_BATCH_FILES * 2 + 1);
+        let files = mods(folder.path(), PUSH_BATCH_FILES as usize * 2 + 1);
         push_against(caller, &fake, files).await.unwrap();
 
         let calls = fake.calls();
@@ -208,11 +208,11 @@ async fn a_push_too_large_for_one_request_sends_whole_batches_first() {
         };
         assert_eq!(
             (first.payload["batch"].as_u64(), count(first)),
-            (Some(0), PUSH_BATCH_FILES)
+            (Some(0), PUSH_BATCH_FILES as usize)
         );
         assert_eq!(
             (second.payload["batch"].as_u64(), count(second)),
-            (Some(1), PUSH_BATCH_FILES)
+            (Some(1), PUSH_BATCH_FILES as usize)
         );
         assert_eq!(
             (last.payload["batches"].as_u64(), count(last)),

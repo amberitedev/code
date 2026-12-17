@@ -8,8 +8,11 @@
 
 use std::io::{self, Read, Seek};
 
-pub use contracts::limits::MAX_ARCHIVE_ENTRIES as MAX_ENTRIES;
-use contracts::limits::{DISK_MARGIN_BYTES, MAX_COMPRESSION_RATIO};
+rsfx::import!({
+    DISK_MARGIN_BYTES, MAX_ARCHIVE_ENTRIES, MAX_COMPRESSION_RATIO
+} from "@amberite/contracts/limits");
+
+pub const MAX_ENTRIES: usize = MAX_ARCHIVE_ENTRIES as usize;
 use sha1::Digest;
 use sharing_client::disk::label;
 /// What Core may still write on the disk at a path: its free space less the margin it keeps.
@@ -26,7 +29,7 @@ const SMALL_ENTRY: u64 = 1024 * 1024;
 #[error(
     "There is not enough disk space on the Core for {what}{}. The Core keeps {} free.",
     needed.map(|needed| format!(": it needs about {} and {} can be used", label(needed), label(*room))).unwrap_or_default(),
-    label(DISK_MARGIN_BYTES)
+    label(DISK_MARGIN_BYTES as u64)
 )]
 pub struct NoRoom {
     /// What did not fit, such as "the pack" or "the upload".
@@ -197,7 +200,7 @@ impl<'a, R: Read> Inflating<zip::read::ZipFile<'a, R>> {
     ) -> Self {
         let bomb = entry
             .compressed_size()
-            .saturating_mul(MAX_COMPRESSION_RATIO)
+            .saturating_mul(MAX_COMPRESSION_RATIO as u64)
             .max(SMALL_ENTRY);
         Self {
             inner: entry,

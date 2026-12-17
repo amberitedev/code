@@ -436,28 +436,6 @@ pub(crate) async fn delete_content_set_remote_ref(
     Ok(())
 }
 
-pub(crate) async fn get_content_set_sync_state<'e, E>(
-    content_set_id: &str,
-    exec: E,
-) -> crate::Result<Option<ContentSetSyncState>>
-where
-    E: Executor<'e, Database = Sqlite>,
-{
-    let row = sqlx::query_as!(
-        ContentSetSyncStateRow,
-        "
-		SELECT *
-		FROM instance_content_set_sync_state
-		WHERE content_set_id = ?
-		",
-        content_set_id,
-    )
-    .fetch_optional(exec)
-    .await?;
-
-    row.map(TryInto::try_into).transpose()
-}
-
 pub(crate) async fn upsert_content_set_sync_state(
     sync_state: &ContentSetSyncState,
     tx: &mut Transaction<Sqlite>,
@@ -1093,28 +1071,6 @@ pub(crate) struct UpsertContentEntry<'a> {
     pub server_requirement: ContentRequirement,
     pub client_requirement: ContentRequirement,
     pub enabled: bool,
-}
-
-pub(crate) async fn get_content_entry_by_id(
-    id: &str,
-    pool: &SqliteClient,
-) -> crate::Result<Option<ContentEntry>> {
-    let row = sqlx::query_as!(
-        ContentEntryRow,
-        "
-		SELECT
-			id, instance_id, content_set_id, file_id, project_type AS \"project_type!\", project_id,
-			version_id, source_kind, server_requirement, client_requirement, enabled,
-			sides_unlocked, server_override, added_at, modified_at
-		FROM instance_content_entries
-		WHERE id = ? AND project_type IS NOT NULL
-		",
-        id,
-    )
-    .fetch_optional(pool)
-    .await?;
-
-    row.map(TryInto::try_into).transpose()
 }
 
 pub(crate) async fn get_content_entry_by_file(

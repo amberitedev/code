@@ -13,7 +13,6 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use contracts::tickets::PublicKeys;
 use ring::signature::{ED25519, UnparsedPublicKey};
 use rsfx::import;
 use serde::{Deserialize, de::DeserializeOwned};
@@ -21,6 +20,30 @@ use tokio::sync::Mutex;
 use tracing::{debug, warn};
 
 import!({ Paths } from "@amberite/contracts/backend");
+import!({
+    FetchTicket, PublicKeys, PullTicket, SessionTicket, StoreTicket, TicketKind
+} from "@amberite/contracts/tickets");
+
+/// The claims of one kind of ticket, so a verifier can require the kind before it reads the rest.
+pub trait Ticket: DeserializeOwned {
+    const KIND: TicketKind;
+}
+
+impl Ticket for SessionTicket {
+    const KIND: TicketKind = TicketKind::Session;
+}
+
+impl Ticket for StoreTicket {
+    const KIND: TicketKind = TicketKind::Store;
+}
+
+impl Ticket for FetchTicket {
+    const KIND: TicketKind = TicketKind::Fetch;
+}
+
+impl Ticket for PullTicket {
+    const KIND: TicketKind = TicketKind::Pull;
+}
 
 /// How far apart this machine's clock and the backend's may be.
 pub const LEEWAY_S: i64 = 60;
@@ -257,7 +280,7 @@ impl<'a> Unverified<'a> {
 /// Signing tickets the way the backend does, for tests here and in Core.
 #[cfg(any(test, feature = "testing"))]
 pub mod test_support {
-    use contracts::tickets::PublicKey;
+    rsfx::import!({ PublicKey } from "@amberite/contracts/tickets");
     use ring::{
         rand::SystemRandom,
         signature::{Ed25519KeyPair, KeyPair},

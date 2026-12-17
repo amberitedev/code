@@ -1,7 +1,4 @@
-import {
-	SERVER_SHARE_FOLDER,
-	SHAREABLE_CONFIG_EXTENSIONS,
-} from '@amberite/contracts/schema/protocol'
+import { SERVER_SHARE_FOLDER, SHAREABLE_CONFIG_EXTENSIONS } from '@amberite/contracts/rules'
 
 // Twin of `share_paths.rs`; both run `cases/server-share-carries.json`.
 
