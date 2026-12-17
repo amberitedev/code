@@ -1,20 +1,14 @@
 //! The App's RPCs for its windows, through rsfx's Tauri plugin. The plugin's app server is the
 //! desktop host's own `DesktopRpcs`, which answer before the engine starts. The engine starts
 //! after the plugin registers, so its RPCs are not the app server: a window opens the `engine`
-//! socket, which waits for the engine and then speaks NDJSON. `core/<id>` reaches the same RPCs on
-//! a paired Core, over Connect.
+//! socket, which waits for the engine and then speaks NDJSON; the dev fixtures open it through
+//! rsfx's dev server. `core/<id>` reaches the same RPCs on a paired Core, over Connect.
 
 use std::sync::Arc;
 
-use axum::{
-    Router, extract::Request, http::StatusCode, response::IntoResponse,
-    routing::post,
-};
-use contracts::{ApiError, ErrorCode};
 use engine::access::{Access, BoxFuture, Caller};
 use futures::{Stream, StreamExt as _, stream};
 use rsfx::Never;
-use rsfx::http::Handler as _;
 use rsfx::rpc::{Failure, RpcServerBuilder};
 use rsfx::rpc::{RpcContext, RpcSerialization, RpcServer, serve_socket};
 use rsfx::socket::Socket;
@@ -36,8 +30,6 @@ use desktop_rpcs::{
 
 /// A window's NDJSON frames can carry a whole file chunk.
 const SOCKET_BUFFER: usize = 1 << 20;
-/// What one `/rpc` POST may carry: its calls, with their file chunks.
-const MAX_BODY: usize = 64 << 20;
 
 /// The engine's RPC server, built once the engine has started.
 #[derive(Clone)]
@@ -54,19 +46,22 @@ impl EngineRpc {
         }
     }
 
-    async fn server(&self) -> Result<RpcServer, ApiError> {
+    /// Why the window cannot have the engine yet, ready to show.
+    async fn server(&self) -> Result<RpcServer, String> {
         self.server
             .get_or_try_init(async || {
-                let desktop = self.engine.ready().await?;
+                let desktop = self
+                    .engine
+                    .ready()
+                    .await
+                    .map_err(|error| error.description)?;
                 engine::rpc::handlers(
                     RpcServer::builder::<EngineRpcs>(),
                     Arc::clone(desktop.engine()),
                     Arc::new(AppAccess),
                 )
                 .build()
-                .map_err(|missing| {
-                    ApiError::new(ErrorCode::InternalError, missing.to_string())
-                })
+                .map_err(|missing| missing.to_string())
             })
             .await
             .cloned()
@@ -118,7 +113,7 @@ pub fn plugin<R: Runtime>(rpc: EngineRpc, cores: Arc<Cores>) -> impl Plugin<R> {
         .socket("engine", move |_| {
             let rpc = rpc.clone();
             async move {
-                let server = rpc.server().await.map_err(|e| e.description)?;
+                let server = rpc.server().await?;
                 let (window, ours) = tokio::io::duplex(SOCKET_BUFFER);
                 tokio::spawn(serve_socket(
                     server,
@@ -133,36 +128,6 @@ pub fn plugin<R: Runtime>(rpc: EngineRpc, cores: Arc<Cores>) -> impl Plugin<R> {
             async move { cores.open_rpc(&request.path).await }
         })
         .build()
-}
-
-/// `POST /rpc` on the local API: the engine's RPCs as NDJSON, for what reaches the App without a
-/// window, such as the dev fixtures.
-pub fn routes(rpc: EngineRpc) -> Router {
-    let handler = post(move |request: Request| {
-        let rpc = rpc.clone();
-        async move {
-            let server = match rpc.server().await {
-                Ok(server) => server,
-                Err(error) => return error.into_response(),
-            };
-            let (parts, body) = request.into_parts();
-            let Ok(body) = axum::body::to_bytes(body, MAX_BODY).await else {
-                return StatusCode::PAYLOAD_TOO_LARGE.into_response();
-            };
-            let request =
-                Request::from_parts(parts, rsfx::http::Body::full(body));
-            server
-                .http_handler(RpcSerialization::Ndjson)
-                .call(request)
-                .await
-                .map(axum::body::Body::new)
-                .into_response()
-        }
-    });
-    // Effect's HTTP protocol posts to `/rpc/`.
-    Router::new()
-        .route("/rpc", handler.clone())
-        .route("/rpc/", handler)
 }
 
 /// The App's settings, once its database is open: they wait for the engine to start.

@@ -1,15 +1,19 @@
-// The engine's RPCs (`EngineRpcs`) on an App or a Core, at `/rpc` on the same API `call` reaches.
+// The engine's RPCs (`EngineRpcs`) on an App or a Core. An App's are its window's `engine`
+// socket, reached the way a dev browser tab reaches it; a Core's are its `/rpc`.
 
+import * as NodeFS from 'node:fs'
+import * as NodeSocket from '@effect/platform-node/NodeSocket'
 import { EngineRpcs } from '@amberite/contracts/engine'
 import * as NodeStream from 'node:stream'
+import { handoffFile } from '@rsfx/platform-tauri/vite'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import { FetchHttpClient } from 'effect/http'
 import { RpcClient, type RpcClientError, RpcSerialization } from 'effect/rpc'
 
-import { open, reach } from './call.ts'
-import { type App, type Core, FixtureError } from './context.ts'
+import { open, reach, restartIfPatched } from './call.ts'
+import { type App, type Core, FixtureError, runtime } from './context.ts'
 
 export type Engine = RpcClient.FromGroup<typeof EngineRpcs, RpcClientError.RpcClientError>
 
@@ -21,7 +25,52 @@ export async function engine<A, E>(
 	who: App | Core,
 	use: (rpc: Engine) => Effect.Effect<A, E>,
 ): Promise<A> {
-	const target = await reach(who, { auth: 'session', dangerous: false })
+	const { name, provide } = who.kind === 'app' ? await appProtocol(who) : await coreProtocol(who)
+	const exit = await Effect.runPromiseExit(
+		RpcClient.make(EngineRpcs).pipe(Effect.flatMap(use), Effect.scoped, provide),
+	)
+	if (exit._tag === 'Success') return exit.value
+	throw new FixtureError({
+		message: `The engine on ${name} failed: ${Cause.pretty(exit.cause)}`,
+	})
+}
+
+/**
+ * The App's `engine` socket on the dev server rsfx runs beside it. That server takes a page of the
+ * App's dev URL, so the socket opens with that origin and the run's secret from the handoff file.
+ */
+async function appProtocol(app: App) {
+	await restartIfPatched(`app:${app.index}`)
+	const tabUrl = runtime().apps.find((entry) => entry.index === app.index)?.tabUrl
+	if (!tabUrl)
+		throw new FixtureError({ message: `${app.name}'s App is not part of the running stack.` })
+	const page = new URL(tabUrl)
+	const file = handoffFile(page.hostname, Number(page.port))
+	let handoff: { readonly port: number; readonly secret: string }
+	try {
+		handoff = JSON.parse(NodeFS.readFileSync(file, 'utf8'))
+	} catch (cause) {
+		throw new FixtureError({
+			message: `${app.name}'s App has not handed its dev server to ${file}: ${String(cause)}`,
+		})
+	}
+	const url = new URL(`ws://127.0.0.1:${handoff.port}/socket`)
+	url.searchParams.set('secret', handoff.secret)
+	url.searchParams.set('name', 'engine')
+	const socket = NodeSocket.layerWebSocket(url.href, { headers: { origin: page.origin } })
+	const protocol = RpcClient.layerProtocolSocket().pipe(
+		Layer.provide([socket, RpcSerialization.layerNdjson]),
+	)
+	return {
+		name: `${app.name}'s App`,
+		provide: <A, E>(effect: Effect.Effect<A, E, RpcClient.Protocol>) =>
+			Effect.provide(effect, protocol),
+	}
+}
+
+/** The Core's `/rpc`, as its owner. */
+async function coreProtocol(core: Core) {
+	const target = await reach(core, { auth: 'session', dangerous: false })
 	// Node's fetch cannot trust a Core's own certificate; `open` can. The body streams through, so a
 	// watch delivers each change as it comes.
 	const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -40,16 +89,9 @@ export async function engine<A, E>(
 	const protocol = RpcClient.layerProtocolHttp({ url: `${target.base}/rpc` }).pipe(
 		Layer.provide([FetchHttpClient.layer, RpcSerialization.layerNdjson]),
 	)
-	const exit = await Effect.runPromiseExit(
-		RpcClient.make(EngineRpcs).pipe(
-			Effect.flatMap(use),
-			Effect.scoped,
-			Effect.provide(protocol),
-			Effect.provideService(FetchHttpClient.Fetch, fetch),
-		),
-	)
-	if (exit._tag === 'Success') return exit.value
-	throw new FixtureError({
-		message: `The engine on ${target.name} failed: ${Cause.pretty(exit.cause)}`,
-	})
+	return {
+		name: target.name,
+		provide: <A, E>(effect: Effect.Effect<A, E, RpcClient.Protocol>) =>
+			effect.pipe(Effect.provide(protocol), Effect.provideService(FetchHttpClient.Fetch, fetch)),
+	}
 }
