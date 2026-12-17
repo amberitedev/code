@@ -51,7 +51,8 @@ impl DiscordGuard {
 }
 
 impl Ipc {
-    /// The client's other calls panic if it never connected, so each one checks this first.
+    /// `reconnect` closes the connection first, which fails while unconnected, so a client that
+    /// never connected connects here instead.
     fn ready(&mut self) -> bool {
         if !self.connected {
             self.connected = self.client.connect().is_ok();
@@ -82,7 +83,6 @@ impl Ipc {
     }
 }
 
-// A panic mid-call leaves the client as it was; the next call reconnects if it must.
 fn lock(ipc: &Mutex<Ipc>) -> MutexGuard<'_, Ipc> {
     ipc.lock().unwrap_or_else(|poison| poison.into_inner())
 }
