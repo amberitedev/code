@@ -13,10 +13,7 @@ use crate::launcher::library::LibraryExt;
 use crate::launcher::parse_rules;
 use crate::{
     ErrorKind,
-    event::{
-        LoadingBarId,
-        emit::{emit_loading, loading_try_for_each_concurrent},
-    },
+    feeds::{LoadingBarId, emit_loading, loading_try_for_each_concurrent},
     state::Engine,
     util::{fetch::*, io},
 };

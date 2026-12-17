@@ -350,10 +350,6 @@ export type PairingStatus = typeof PairingStatus.Type
 
 export const Topic = Schema.Union([
 	Schema.Struct({
-		type: Schema.Literal('instance'),
-		id: Schema.String,
-	}),
-	Schema.Struct({
 		type: Schema.Literal('console'),
 		id: Schema.String,
 	}),

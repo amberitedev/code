@@ -14,7 +14,6 @@ use engine::state::{
     ProjectType, SyncedOption, SyncedPackInfo,
 };
 use engine::util::fetch;
-use engine::{InstancePayloadType, emit_instance};
 use modrinth_content_management::ResolutionPreferences;
 use std::collections::BTreeMap;
 
@@ -461,8 +460,7 @@ async fn apply_pack(
                 cached.enabled = pack.item.enabled;
             }
             if changed || joined {
-                emit_instance(state, instance_id, InstancePayloadType::Synced)
-                    .await?;
+                engine::changes::content(state, instance_id);
             }
             return Ok(());
         }
@@ -481,8 +479,7 @@ async fn apply_pack(
             commands::remove_project(instance_id, &previous.path, state)
                 .await?;
             items.retain(|item| item.file_path != previous.path);
-            emit_instance(state, instance_id, InstancePayloadType::Synced)
-                .await?;
+            engine::changes::content(state, instance_id);
         }
         library
             .instances
@@ -636,7 +633,7 @@ async fn apply_pack(
                 ..Default::default()
             },
         );
-    emit_instance(state, instance_id, InstancePayloadType::Synced).await?;
+    engine::changes::content(state, instance_id);
     Ok(())
 }
 
@@ -664,7 +661,7 @@ pub(super) async fn run_queued(
     )
     .await?;
     write_library(&library, state).await?;
-    emit_instance(state, instance_id, InstancePayloadType::Synced).await?;
+    engine::changes::content(state, instance_id);
     Ok(())
 }
 
@@ -907,12 +904,7 @@ async fn apply_instance_inner(
                 state,
             )
             .await?;
-            emit_instance(
-                state,
-                &metadata.instance.id,
-                InstancePayloadType::Synced,
-            )
-            .await?;
+            engine::changes::content(state, &metadata.instance.id);
         }
         removed_ids.push(id);
     }

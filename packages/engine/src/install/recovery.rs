@@ -1,6 +1,4 @@
 use crate::ErrorKind;
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
 use crate::state::content_store::ContentStore;
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
 use crate::state::{
@@ -590,7 +588,7 @@ pub(crate) async fn reset_orphaned_install_stages(
             &state.pool,
         )
         .await?;
-        emit_instance(state, &instance.id, InstancePayloadType::Edited).await?;
+        crate::changes::instance(state, &instance.id);
     }
     Ok(())
 }

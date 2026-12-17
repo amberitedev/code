@@ -1,28 +1,18 @@
-//! The desktop follows engine events: Discord and friends status show the running instance, and
-//! the main window hides on launch and returns on exit. Synced options, packs, screenshots,
-//! setting labels, onboarding, recent icons and server joins catch up with each instance as it is
-//! created, edited, changed on disk, removed, installed, played or closed.
+//! The desktop follows the engine's live data: Discord and friends status show the running
+//! instance, and the main window hides on launch and returns on exit. Synced options, packs,
+//! screenshots, setting labels, onboarding and recent icons catch up with each instance as it is
+//! created, edited, changed on disk, removed or closed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use engine::data::ProjectType;
-use engine::{
-    Event, InstancePayload, InstancePayloadType, ProcessPayload,
-    ProcessPayloadType,
-};
+use engine::state::{InstanceMetadata, ProcessMetadata};
+use futures::{Stream, StreamExt};
 use tauri::{AppHandle, Manager};
-use tokio::sync::broadcast::{Receiver, error::RecvError};
 
-use crate::local_api::events::AppEvent;
-use crate::presence::{Presence, show_presence, start_presence};
+use crate::presence::{Presence, show_playing, start_presence};
 use crate::state::{Desktop, WeakDesktop};
-
-#[derive(Debug, PartialEq)]
-struct Reaction {
-    presence: bool,
-    window: Option<WindowChange>,
-}
 
 #[derive(Debug, PartialEq)]
 enum WindowChange {
@@ -30,206 +20,223 @@ enum WindowChange {
     Restore,
 }
 
-/// Connects presence, starts synced options and reacts to `events`, which must be subscribed
-/// before the engine starts so no event is missed.
-pub fn start(
-    engine: &Desktop,
-    presence: Arc<Presence>,
-    app: AppHandle,
-    events: Receiver<Event>,
-) {
+/// Connects presence, starts synced options and follows the running games, the instance list
+/// and the files that change in instances.
+pub fn start(engine: &Desktop, presence: Arc<Presence>, app: AppHandle) {
     tauri::async_runtime::spawn(start_presence(
         engine.clone(),
         Arc::clone(&presence),
     ));
-    let app_events = engine.app_events().clone();
-    crate::synced_options::start_synced_options(engine, move || {
-        let _ = app_events.send(AppEvent::GameOptionLocalesUpdated);
-    });
-    let reconciling = engine.clone();
-    tauri::async_runtime::spawn(async move {
-        reconcile_instances(&reconciling).await;
-    });
-    tauri::async_runtime::spawn(react(
+    crate::synced_options::start_synced_options(engine);
+    tauri::async_runtime::spawn(follow_games(
         engine.downgrade(),
         presence,
         app,
-        events,
+        engine.process_manager.watch(),
     ));
+    tauri::async_runtime::spawn(follow_instances(
+        engine.downgrade(),
+        instance_lists(engine),
+    ));
+    let paths = engine.feeds.paths().subscribe();
+    let weak = engine.downgrade();
+    tauri::async_runtime::spawn(paths.for_each(move |changed| {
+        let engine = weak.upgrade();
+        async move {
+            if let Some(engine) = engine {
+                paths_changed(&engine, &changed.instance_id, &changed.paths)
+                    .await;
+            }
+        }
+    }));
 }
 
-async fn react(
+async fn follow_games(
     engine: WeakDesktop,
     presence: Arc<Presence>,
     app: AppHandle,
-    mut events: Receiver<Event>,
+    running: impl Stream<Item = Vec<ProcessMetadata>>,
 ) {
-    loop {
-        let reaction = match events.recv().await {
-            Ok(event) => {
-                let Some(engine) = engine.upgrade() else {
-                    return;
-                };
-                if !matches!(event, Event::FilesChanged { .. }) {
-                    tauri::async_runtime::spawn(follow(
-                        engine.clone(),
-                        event.clone(),
-                    ));
-                }
-                reaction(&engine, &event).await
-            }
-            Err(RecvError::Lagged(_)) => {
-                if let Some(engine) = engine.upgrade() {
-                    tauri::async_runtime::spawn(async move {
-                        reconcile_instances(&engine).await;
-                        if let Err(error) =
-                            crate::synced_options::reconcile_all_synced_options(
-                                &engine,
-                            )
-                            .await
-                        {
-                            tracing::warn!(
-                                "Failed to reconcile synced options after missed events: {error}"
-                            );
-                        }
-                    });
-                }
-                Some(Reaction {
-                    presence: true,
-                    window: None,
-                })
-            }
-            Err(RecvError::Closed) => return,
+    let mut running = std::pin::pin!(running);
+    // The friends socket shows the games running when it connects.
+    let Some(mut before) = running.next().await else {
+        return;
+    };
+    while let Some(now) = running.next().await {
+        let Some(engine) = engine.upgrade() else {
+            return;
         };
-        let Some(reaction) = reaction else { continue };
-        if reaction.presence
-            && let Some(engine) = engine.upgrade()
-        {
-            show_presence(&engine, &presence).await;
-        }
-        if let Some(change) = reaction.window {
+        let (window, exited) = games_changed(&engine, &before, &now).await;
+        show_playing(&presence, &now).await;
+        if let Some(change) = window {
             change_window(&app, change);
         }
+        for instance_id in exited {
+            reconcile_synced_options(&engine, &instance_id).await;
+        }
+        before = now;
     }
 }
 
-async fn reconcile_instances(engine: &Desktop) {
-    if let Err(error) = crate::db::reconcile_instances(engine).await {
+/// How the window follows games launching and exiting, and the instances whose game exited.
+async fn games_changed(
+    engine: &Desktop,
+    before: &[ProcessMetadata],
+    now: &[ProcessMetadata],
+) -> (Option<WindowChange>, Vec<String>) {
+    let ids = |games: &[ProcessMetadata]| -> HashSet<uuid::Uuid> {
+        games.iter().map(|game| game.uuid).collect()
+    };
+    let (before_ids, now_ids) = (ids(before), ids(now));
+    let launched = now.iter().any(|game| !before_ids.contains(&game.uuid));
+    let exited: Vec<_> = before
+        .iter()
+        .filter(|game| !now_ids.contains(&game.uuid))
+        .map(|game| game.instance_id.clone())
+        .collect();
+    let window = match crate::settings::client(engine.pool()).await {
+        Ok(settings) if launched => settings
+            .hide_on_process_start
+            .then_some(WindowChange::Minimize),
+        Ok(settings) if !exited.is_empty() => settings
+            .refocus_on_game_close
+            .then_some(WindowChange::Restore),
+        Ok(_) => None,
+        Err(error) => {
+            tracing::warn!("Failed to read window settings: {error}");
+            None
+        }
+    };
+    (window, exited)
+}
+
+/// The instance list now, then after each change. A list that fails to read is skipped.
+fn instance_lists(
+    engine: &Desktop,
+) -> impl Stream<Item = Vec<InstanceMetadata>> + Send + use<> {
+    let pool = engine.pool().clone();
+    engine
+        .pool()
+        .reactive([engine::keys::INSTANCES], move || {
+            let pool = pool.clone();
+            async move {
+                let listed = engine::state::list_instances(&pool).await;
+                if let Err(error) = &listed {
+                    tracing::warn!("Failed to read the instances: {error}");
+                }
+                Ok::<_, rsfx::Never>(listed.ok())
+            }
+        })
+        .filter_map(|listed| std::future::ready(listed.ok().flatten()))
+}
+
+async fn follow_instances(
+    engine: WeakDesktop,
+    lists: impl Stream<Item = Vec<InstanceMetadata>>,
+) {
+    let mut lists = std::pin::pin!(lists);
+    let mut instances = Instances::default();
+    while let Some(list) = lists.next().await {
+        let Some(engine) = engine.upgrade() else {
+            return;
+        };
+        instances.follow(&engine, &list).await;
+    }
+}
+
+/// The instances last seen, by id, with what synced options read of each.
+#[derive(Default)]
+struct Instances(Option<HashMap<String, serde_json::Value>>);
+
+impl Instances {
+    /// Catches up with `list`. The first list only reconciles the App's rows, which the startup
+    /// passes of synced options and screenshots then follow.
+    async fn follow(&mut self, engine: &Desktop, list: &[InstanceMetadata]) {
+        let now: HashMap<_, _> = list
+            .iter()
+            .map(|metadata| {
+                (metadata.instance.id.clone(), synced_inputs(metadata))
+            })
+            .collect();
+        let ids_changed = self.0.as_ref().is_none_or(|before| {
+            before.len() != now.len()
+                || now.keys().any(|id| !before.contains_key(id))
+        });
+        if ids_changed
+            && let Err(error) = crate::db::reconcile_instances(engine).await
+        {
+            tracing::warn!(
+                "Failed to catch up with the engine's instances: {error}"
+            );
+        }
+        if let Some(before) = &self.0 {
+            for (id, inputs) in &now {
+                match before.get(id) {
+                    None => created(engine, id).await,
+                    Some(previous) if previous != inputs => {
+                        reconcile_synced_options(engine, id).await;
+                    }
+                    Some(_) => {}
+                }
+            }
+            for id in before.keys().filter(|id| !now.contains_key(*id)) {
+                removed(engine, id).await;
+            }
+        }
+        self.0 = Some(now);
+    }
+}
+
+/// What synced options read of an instance, so an edit to anything else, such as its play time,
+/// does not reconcile it again.
+fn synced_inputs(metadata: &InstanceMetadata) -> serde_json::Value {
+    serde_json::json!([
+        metadata.instance.install_stage,
+        metadata.instance.path,
+        metadata.applied_content_set.id,
+        metadata.applied_content_set.game_version,
+        metadata.applied_content_set.loader,
+        metadata.link,
+        metadata.launch_overrides,
+    ])
+}
+
+async fn created(engine: &Desktop, instance_id: &str) {
+    if let Err(error) = crate::onboarding::mark_created_instance(engine).await {
         tracing::warn!(
-            "Failed to catch up with the engine's instances: {error}"
+            "Failed to mark instance creation in onboarding checklist: {error}"
+        );
+    }
+    if let Err(error) = remember_icon(engine, instance_id).await {
+        tracing::warn!(
+            "Failed to add {instance_id}'s icon to the recent icons: {error}"
+        );
+    }
+    reconcile_synced_options(engine, instance_id).await;
+}
+
+async fn removed(engine: &Desktop, instance_id: &str) {
+    engine.forget_instance(instance_id);
+    if let Err(error) = crate::synced_options::remove_generated_instance_files(
+        instance_id,
+        engine,
+    )
+    .await
+    {
+        tracing::warn!(
+            "Synced options could not catch up with {instance_id}: {error}"
         );
     }
 }
 
-async fn reaction(engine: &Desktop, event: &Event) -> Option<Reaction> {
-    match event {
-        Event::Process(process) => {
-            let window = match crate::settings::client(engine.pool()).await {
-                Ok(settings) => match process.event {
-                    ProcessPayloadType::Launched => settings
-                        .hide_on_process_start
-                        .then_some(WindowChange::Minimize),
-                    ProcessPayloadType::Finished => settings
-                        .refocus_on_game_close
-                        .then_some(WindowChange::Restore),
-                },
-                Err(error) => {
-                    tracing::warn!("Failed to read window settings: {error}");
-                    None
-                }
-            };
-            Some(Reaction {
-                presence: true,
-                window,
-            })
-        }
-        _ => None,
-    }
-}
-
-async fn follow(engine: Desktop, event: Event) {
-    let (instance_id, result) = match event {
-        Event::Instance(InstancePayload { instance_id, event }) => {
-            let result = match event {
-                InstancePayloadType::Created => {
-                    if let Err(error) =
-                        crate::synced_options::state::insert_default_instance_sync_preferences(
-                            &instance_id,
-                            engine.db(),
-                        )
-                        .await
-                    {
-                        tracing::warn!(
-                            "Failed to give {instance_id} the default synced options: {error}"
-                        );
-                    }
-                    if let Err(error) =
-                        crate::onboarding::mark_created_instance(&engine).await
-                    {
-                        tracing::warn!(
-                            "Failed to mark instance creation in onboarding checklist: {error}"
-                        );
-                    }
-                    if let Err(error) =
-                        remember_icon(&engine, &instance_id).await
-                    {
-                        tracing::warn!(
-                            "Failed to add {instance_id}'s icon to the recent icons: {error}"
-                        );
-                    }
-                    crate::synced_options::reconcile_instance_synced_options(
-                        &engine,
-                        &instance_id,
-                    )
-                    .await
-                }
-                InstancePayloadType::Edited => {
-                    crate::synced_options::reconcile_instance_synced_options(
-                        &engine,
-                        &instance_id,
-                    )
-                    .await
-                }
-                InstancePayloadType::Removed => {
-                    engine.forget_instance(&instance_id);
-                    if let Err(error) =
-                        crate::db::forget_instance(engine.db(), &instance_id)
-                            .await
-                    {
-                        tracing::warn!(
-                            "Failed to forget instance {instance_id}: {error}"
-                        );
-                    }
-                    crate::synced_options::remove_generated_instance_files(
-                        &instance_id,
-                        &engine,
-                    )
-                    .await
-                }
-                _ => Ok(()),
-            };
-            (instance_id, result)
-        }
-        Event::Process(ProcessPayload {
+async fn reconcile_synced_options(engine: &Desktop, instance_id: &str) {
+    if let Err(error) =
+        crate::synced_options::reconcile_instance_synced_options(
+            engine,
             instance_id,
-            event: ProcessPayloadType::Finished,
-            ..
-        }) => {
-            let result =
-                crate::synced_options::reconcile_instance_synced_options(
-                    &engine,
-                    &instance_id,
-                )
-                .await;
-            (instance_id, result)
-        }
-        Event::PathsChanged { instance_id, paths } => {
-            paths_changed(&engine, &instance_id, &paths).await;
-            return;
-        }
-        _ => return,
-    };
-    if let Err(error) = result {
+        )
+        .await
+    {
         tracing::warn!(
             "Synced options could not catch up with {instance_id}: {error}"
         );
@@ -328,25 +335,26 @@ fn change_window(app: &AppHandle, change: WindowChange) {
 mod tests {
     use super::*;
     use engine::data::{IconBackground, IconConfig, InstanceLink, ModLoader};
-    use engine::{ProcessPayload, instance};
+    use engine::instance;
 
-    fn process(event: ProcessPayloadType) -> Event {
-        Event::Process(ProcessPayload {
+    fn game(uuid: u128) -> ProcessMetadata {
+        ProcessMetadata {
+            uuid: uuid::Uuid::from_u128(uuid),
             instance_id: "instance".to_string(),
-            uuid: uuid::Uuid::nil().to_string(),
-            event,
-            crashed: false,
-            message: String::new(),
-        })
+            instance_path: "instance".to_string(),
+            instance_name: "Instance".to_string(),
+            start_time: chrono::Utc::now(),
+        }
     }
 
     #[tokio::test]
-    async fn process_events_update_presence_and_follow_the_window_settings() {
+    async fn the_window_follows_games_and_its_settings() {
         engine::install_crypto_provider();
         let dir = tempfile::tempdir().unwrap();
         let engine = crate::data_dir::tests::open(dir.path(), None)
             .await
             .unwrap();
+        let (none, one) = (vec![], vec![game(1)]);
 
         for (hide, refocus, on_launch, on_exit) in [
             (true, false, Some(WindowChange::Minimize), None),
@@ -360,32 +368,14 @@ mod tests {
                 .await
                 .unwrap();
 
-            for (event, window) in [
-                (ProcessPayloadType::Launched, on_launch),
-                (ProcessPayloadType::Finished, on_exit),
-            ] {
-                assert_eq!(
-                    reaction(&engine, &process(event)).await,
-                    Some(Reaction {
-                        presence: true,
-                        window,
-                    })
-                );
-            }
-        }
-    }
-
-    async fn next_instance_event(
-        events: &mut Receiver<Event>,
-        wanted: fn(&InstancePayloadType) -> bool,
-    ) -> Event {
-        loop {
-            let event = events.recv().await.unwrap();
-            if let Event::Instance(payload) = &event
-                && wanted(&payload.event)
-            {
-                return event;
-            }
+            assert_eq!(
+                games_changed(&engine, &none, &one).await,
+                (on_launch, vec![])
+            );
+            assert_eq!(
+                games_changed(&engine, &one, &none).await,
+                (on_exit, vec!["instance".to_string()])
+            );
         }
     }
 
@@ -393,7 +383,9 @@ mod tests {
     async fn created_and_removed_instances_are_followed() {
         let dir = tempfile::tempdir().unwrap();
         let engine = crate::hooks::tests::offline_engine(dir.path()).await;
-        let mut events = engine.events.subscribe();
+        let mut instances = Instances::default();
+        let list = async || instance::list(&engine).await.unwrap();
+        instances.follow(&engine, &list().await).await;
         let icon = IconConfig {
             background: IconBackground::Color {
                 value: "#123456".to_string(),
@@ -416,10 +408,6 @@ mod tests {
         .unwrap();
         let id = created.instance.id;
 
-        let event = next_instance_event(&mut events, |event| {
-            matches!(event, InstancePayloadType::Created)
-        })
-        .await;
         let onboarding = async || {
             crate::onboarding::get(&engine)
                 .await
@@ -435,7 +423,7 @@ mod tests {
             .contains_key(&id)
         };
         assert!(!onboarding().await);
-        follow(engine.clone(), event).await;
+        instances.follow(&engine, &list().await).await;
         assert!(onboarding().await);
         assert!(synced().await);
         let recents = crate::library::recent_icons::list(engine.db());
@@ -482,13 +470,8 @@ mod tests {
             engine.db(),
         );
         hidden.await.unwrap();
-        let folder = instance::get_full_path(&engine, &id).await.unwrap();
         instance::remove(&engine, &id).await.unwrap();
-        let removed = next_instance_event(&mut events, |event| {
-            matches!(event, InstancePayloadType::Removed)
-        })
-        .await;
-        follow(engine.clone(), removed).await;
+        instances.follow(&engine, &list().await).await;
         assert!(!generated.exists());
         let hidden = crate::library::hidden_instances::get_hidden_instance_ids(
             "user",
@@ -498,65 +481,18 @@ mod tests {
         assert!(!synced().await);
         assert!(joins().await.is_empty());
         assert!(groups().await.is_empty());
-
-        // An edit can still be in flight for an instance removed under it.
-        let edited = Event::Instance(InstancePayload {
-            instance_id: id.clone(),
-            event: InstancePayloadType::Edited,
-        });
-        follow(engine.clone(), edited).await;
-        assert!(!folder.exists());
-        crate::synced_options::reconcile_instance_synced_options(&engine, &id)
-            .await
-            .unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn following_a_synced_instance_settles() {
+    async fn playing_an_instance_does_not_reconcile_it() {
         let dir = tempfile::tempdir().unwrap();
         let engine = crate::hooks::tests::offline_engine(dir.path()).await;
-        let id = crate::hooks::tests::create(&engine).await.instance.id;
-        // A library that places packs makes every pack pass emit Synced.
-        let packs = crate::synced_options::get_synced_options_folder(&engine)
-            .await
-            .unwrap()
-            .join("packs");
-        std::fs::create_dir_all(&packs).unwrap();
-        std::fs::write(
-            packs.join("packs.json"),
-            format!(r#"{{"packs":{{}},"instances":{{"{id}":{{}}}}}}"#),
-        )
-        .unwrap();
-        crate::synced_options::start_synced_options(&engine, || {});
-        let mut events = engine.events.subscribe();
-
-        follow(
-            engine.clone(),
-            Event::Instance(InstancePayload {
-                instance_id: id.clone(),
-                event: InstancePayloadType::Synced,
-            }),
-        )
-        .await;
-        let mut synced = 0;
-        while let Ok(event) = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            events.recv(),
-        )
-        .await
-        {
-            let event = event.unwrap();
-            if matches!(
-                &event,
-                Event::Instance(InstancePayload {
-                    event: InstancePayloadType::Synced,
-                    ..
-                })
-            ) {
-                synced += 1;
-                assert!(synced < 5, "following Synced keeps re-running packs");
-            }
-            follow(engine.clone(), event).await;
-        }
+        let mut played = crate::hooks::tests::create(&engine).await;
+        let before = synced_inputs(&played);
+        played.instance.recent_time_played += 90;
+        played.instance.last_played = Some(chrono::Utc::now());
+        assert_eq!(synced_inputs(&played), before);
+        played.applied_content_set.game_version = "1.20.1".to_string();
+        assert_ne!(synced_inputs(&played), before);
     }
 }

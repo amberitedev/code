@@ -5,7 +5,7 @@ use rsfx::import;
 use rsfx::rpc::{RpcContext, RpcServerBuilder};
 
 use super::{EngineError, EngineRpcs, Handlers, streams};
-use crate::event::LoadingBarType;
+use crate::feeds::LoadingBarType;
 
 import!({ LoadingBar, LoadingBarKind, Warning } from "@amberite/contracts/engine");
 
@@ -27,7 +27,7 @@ impl Handlers {
     {
         let bars = self
             .engine
-            .events
+            .feeds
             .loading_bars()
             .changes()
             .map(|bars| Ok(bars.into_iter().map(loading_bar).collect()));
@@ -42,7 +42,7 @@ impl Handlers {
     ) -> impl Stream<Item = Result<Warning, EngineError>> + Send + use<> {
         let warnings = self
             .engine
-            .events
+            .feeds
             .warnings()
             .subscribe()
             .map(|message| Ok(Warning { message }));
@@ -64,7 +64,7 @@ fn allowed<T: Send + 'static>(
     })
 }
 
-fn loading_bar(bar: crate::event::LoadingBar) -> LoadingBar {
+fn loading_bar(bar: crate::feeds::LoadingBar) -> LoadingBar {
     LoadingBar {
         id: bar.loading_bar_uuid.to_string(),
         message: bar.message,

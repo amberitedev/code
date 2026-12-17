@@ -252,7 +252,7 @@ fn format_count(count: usize) -> String {
 }
 
 async fn maybe_emit_log_compaction_warning(
-    events: &crate::event::EventSink,
+    feeds: &crate::feeds::Feeds,
     file_name: &str,
     stats: LogCompactionStats,
 ) {
@@ -260,7 +260,7 @@ async fn maybe_emit_log_compaction_warning(
         return;
     }
 
-    let _ = crate::event::emit::emit_warning(events, &format!(
+    let _ = crate::feeds::emit_warning(feeds, &format!(
         "Modrinth App has compacted {} repeated log lines in {} before displaying it for performance reasons.",
         format_count(stats.compacted_lines),
         file_name,
@@ -448,12 +448,8 @@ async fn get_output_by_filename_from_path(
         compacted.map_err(|e| IOError::with_path(e, &path))
     })
     .await??;
-    maybe_emit_log_compaction_warning(
-        &state.events,
-        file_name,
-        compacted.stats,
-    )
-    .await;
+    maybe_emit_log_compaction_warning(&state.feeds, file_name, compacted.stats)
+        .await;
     Ok(CensoredString::censor(compacted.output, &credentials))
 }
 
@@ -518,7 +514,7 @@ pub async fn get_live_log_buffer(
 
     let credentials = state.hooks().secrets(state).await?.minecraft;
     maybe_emit_log_compaction_warning(
-        &state.events,
+        &state.feeds,
         "live log",
         compacted.stats,
     )

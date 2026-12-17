@@ -1,6 +1,4 @@
 use crate::ErrorKind;
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
 use crate::state::{
     CacheBehaviour, CachedEntry, ContentProblem, ContentSourceKind, Engine,
     ProjectType,
@@ -49,7 +47,7 @@ pub async fn update_project(
         .content_changed(state, instance_id, &[project_path, &path])
         .await;
     if !skip_send_event.unwrap_or(false) {
-        emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
+        crate::changes::instance(state, instance_id);
     }
 
     Ok(path)
@@ -78,7 +76,7 @@ pub async fn add_project_from_version(
         .hooks()
         .content_installed(state, instance_id, &project_path)
         .await;
-    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(project_path)
 }
@@ -124,13 +122,12 @@ pub async fn resolve_project_with_dependencies(
     .await
 }
 
-/// Installs a resolved plan and announces how it went.
+/// Installs a resolved plan. Its content lists re-read whether or not it succeeded.
 pub async fn install_content_plan(
     state: &Engine,
     instance_id: &str,
     plan: &ResolveContentPlan,
 ) -> crate::Result<()> {
-    let project_ids = plan_project_ids(plan);
     let result = async {
         let paths =
             crate::state::instances::commands::install_resolved_content_plan(
@@ -148,59 +145,8 @@ pub async fn install_content_plan(
         Ok::<(), crate::Error>(())
     }
     .await;
-    match &result {
-        Ok(()) => {
-            if let Err(error) = emit_instance(
-                state,
-                instance_id,
-                InstancePayloadType::ContentInstallFinished {
-                    project_ids: project_ids.clone(),
-                },
-            )
-            .await
-            {
-                tracing::error!(
-                    "Failed to emit content install finished event: {error}"
-                );
-            }
-            if let Err(error) =
-                emit_instance(state, instance_id, InstancePayloadType::Edited)
-                    .await
-            {
-                tracing::error!(
-                    "Failed to emit instance edited event after content install: {error}"
-                );
-            }
-        }
-        Err(error) => {
-            if let Err(emit_error) = emit_instance(
-                state,
-                instance_id,
-                InstancePayloadType::ContentInstallFailed {
-                    project_ids,
-                    message: error.to_string(),
-                },
-            )
-            .await
-            {
-                tracing::error!(
-                    "Failed to emit content install failed event: {emit_error}"
-                );
-            }
-        }
-    }
+    crate::changes::content(state, instance_id);
     result
-}
-
-fn plan_project_ids(plan: &ResolveContentPlan) -> Vec<String> {
-    let mut project_ids = Vec::with_capacity(plan.dependencies.len() + 1);
-    project_ids.push(plan.primary.project_id.clone());
-    project_ids.extend(
-        plan.dependencies
-            .iter()
-            .map(|dependency| dependency.project_id.clone()),
-    );
-    project_ids
 }
 
 #[tracing::instrument(skip(state))]
@@ -228,8 +174,7 @@ pub async fn switch_project_version_with_dependencies(
         .hooks()
         .content_changed(state, instance_id, &[project_path, &path])
         .await;
-    emit_instance(state, &metadata.instance.id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, &metadata.instance.id);
 
     Ok(path)
 }
@@ -254,7 +199,7 @@ pub async fn add_project_from_path(
         .hooks()
         .content_installed(state, instance_id, &project_path)
         .await;
-    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(project_path)
 }
@@ -297,7 +242,7 @@ pub async fn toggle_disable_project(
         .hooks()
         .content_changed(state, instance_id, &[project])
         .await;
-    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(res)
 }
@@ -320,7 +265,7 @@ pub async fn remove_project(
         .hooks()
         .content_changed(state, instance_id, &[project])
         .await;
-    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(())
 }
@@ -341,7 +286,7 @@ pub async fn set_project_locked(
         state,
     )
     .await?;
-    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(())
 }

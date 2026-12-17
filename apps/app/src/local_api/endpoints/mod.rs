@@ -6,7 +6,6 @@ pub mod accounts;
 pub mod boot;
 pub mod cores;
 pub mod desktop;
-pub mod events;
 pub mod files;
 pub mod friends;
 pub mod game_options;
@@ -48,11 +47,10 @@ mod tests {
             Reached,
         },
         desktop::{
-            self, AppFolder, DialogFilter, ExternalLink, JavaAtPath, JavaTest,
-            LocalPath, NewShortcut, OpenDialog, SaveDialog, WebviewLog,
-            WebviewLogLevel,
+            self, AmberiteCommand, AppFolder, Command, DialogFilter,
+            ExternalLink, JavaAtPath, JavaTest, LocalPath, NewShortcut,
+            OpenDialog, SaveDialog, WebviewLog, WebviewLogLevel,
         },
-        events,
         files::{self, FileStat, LocalFileQuery, RemoteIcon, ThumbnailQuery},
         friends,
         game_options::{self, GameSettingLabelsRequest},
@@ -72,10 +70,7 @@ mod tests {
             RecentIconConfigs, RecentWorldsQuery,
         },
         onboarding,
-        ops::{
-            self, DebugExport, ExternalSave, InstanceFileSave, LocalUpload,
-            OpResponse,
-        },
+        ops::{self, DebugExport, ExternalSave, InstanceFileSave, LocalUpload},
         screenshots::{
             self, NewScreenshotGroup, ScreenshotEdit, ScreenshotExport,
             ScreenshotFile, ScreenshotGroupUpdate, ScreenshotMove,
@@ -106,13 +101,8 @@ mod tests {
         },
     };
     use crate::desktop::deep_links::CommandPayload;
-    use crate::friends::{FriendPayload, FriendStatusPayload};
     use crate::library::groups::{
         InstanceGroup, InstanceGroupMembershipUpdate,
-        InstanceGroupsChangedPayload,
-    };
-    use crate::local_api::events::{
-        AmberiteCommand, AppEvent, Command, LocalEvent,
     };
     use crate::onboarding::state::OnboardingChecklist;
     use crate::screenshots::{
@@ -168,8 +158,6 @@ mod tests {
             NewShortcut::decl(&cfg),
             WebviewLog::decl(&cfg),
             WebviewLogLevel::decl(&cfg),
-            LocalEvent::decl(&cfg),
-            AppEvent::decl(&cfg),
             Command::decl(&cfg),
             AmberiteCommand::decl(&cfg),
             RecentIconConfigs::decl(&cfg),
@@ -249,7 +237,6 @@ mod tests {
             ExternalSave::decl(&cfg),
             LocalUpload::decl(&cfg),
             InstanceFileSave::decl(&cfg),
-            OpResponse::decl(&cfg),
             AvailableUpdate::decl(&cfg),
             UpdateDownload::decl(&cfg),
             RestartAfterUpdate::decl(&cfg),
@@ -271,10 +258,7 @@ mod tests {
             InstanceGroupRef::decl(&cfg),
             NewInstanceGroup::decl(&cfg),
             InstanceGroupUpdate::decl(&cfg),
-            InstanceGroupsChangedPayload::decl(&cfg),
             OnboardingChecklist::decl(&cfg),
-            FriendPayload::decl(&cfg),
-            FriendStatusPayload::decl(&cfg),
             CommandPayload::decl(&cfg),
             JavaTest::decl(&cfg),
             JavaAtPath::decl(&cfg),
@@ -299,7 +283,6 @@ mod tests {
             health::ts_module(),
             boot::ts_module(),
             cores::ts_module(),
-            events::ts_module(),
             files::ts_module(),
             desktop::ts_module(),
             library::ts_module(),

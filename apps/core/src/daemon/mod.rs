@@ -320,7 +320,7 @@ pub async fn start_engine(
         side: contracts::Side::Server,
         max_concurrent_downloads: 10,
         max_concurrent_writes: 10,
-        events: engine::EventSink::new(),
+        feeds: engine::Feeds::new(),
         accounts,
         hooks: None,
         user_agent: USER_AGENT.to_owned(),

@@ -9,8 +9,6 @@ use rsfx::workflow::WorkflowInstance;
 
 use super::{Kind, Steps};
 use crate::Engine;
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
 use crate::install::recovery::{
     discard_instance_update_backup, instance_update_backup_dir,
     instance_update_backup_is_complete, prepare_instance_update_backup,
@@ -124,7 +122,7 @@ async fn put_back(
     }
     discard_instance_update_backup(&staging, &engine.content_store).await?;
     if exists {
-        emit_instance(engine, id, InstancePayloadType::Edited).await?;
+        crate::changes::instance(engine, id);
     }
     Ok(())
 }

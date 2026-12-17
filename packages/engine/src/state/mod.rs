@@ -1,7 +1,7 @@
 //! Theseus state management system
 use crate::access::BoxFuture;
 use crate::api::server_list::{self, DesyncServerMode, ServerRecord};
-use crate::event::EventSink;
+use crate::feeds::Feeds;
 use crate::util::fetch::{FetchSemaphore, IoSemaphore};
 use contracts::Side;
 use modrinth_sandbox::SandboxEnv;
@@ -71,7 +71,7 @@ pub struct EngineConfig {
     pub side: Side,
     pub max_concurrent_downloads: usize,
     pub max_concurrent_writes: usize,
-    pub events: EventSink,
+    pub feeds: Feeds,
     pub accounts: Option<AccountEndpoints>,
     pub hooks: Option<Arc<dyn InstanceHooks>>,
     /// What every request from this process sends as its user agent; the first engine sets it.
@@ -396,7 +396,7 @@ pub struct Engine {
 
     pub(crate) file_watcher: FileWatcher,
 
-    pub events: EventSink,
+    pub feeds: Feeds,
 
     pub sessions: Sessions,
 
@@ -458,7 +458,7 @@ impl Engine {
             side,
             max_concurrent_downloads,
             max_concurrent_writes,
-            events,
+            feeds,
             accounts,
             hooks,
             user_agent,
@@ -535,7 +535,7 @@ impl Engine {
                 process_manager: ProcessManager::new(),
                 pool,
                 file_watcher,
-                events,
+                feeds,
                 sessions,
                 modrinth,
                 pack_client,
@@ -714,7 +714,7 @@ pub(crate) mod tests {
             side: Side::Client,
             max_concurrent_downloads: 10,
             max_concurrent_writes: 10,
-            events: EventSink::new(),
+            feeds: Feeds::new(),
             accounts: None,
             hooks: None,
             user_agent: "engine-test".to_owned(),

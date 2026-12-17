@@ -1,40 +1,218 @@
-use super::{EventSink, LoadingBarId, keys};
-use crate::event::{
-    Event, EventError, InstancePayload, InstancePayloadType, LoadingBar,
-    LoadingBarType, ProcessPayload, ProcessPayloadType,
-};
-use crate::state::Engine;
+//! What an engine streams beside its lists: loading bars, a `SubscriptionRef` of the whole list,
+//! and warnings, game log lines and changed paths, each a `PubSub` of messages. The host makes the
+//! feeds before the engine starts, so the engine's startup is seen.
 use futures::prelude::*;
+use rsfx::{PubSub, SubscriptionRef};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
-/*
-   Loading bars, warnings and the changes the engine announces. A change invalidates the
-   Reactivity keys of the lists it touches and tells the host on the event bus.
+/// Game log lines a slow reader may fall behind by before it loses the oldest.
+const LOG_CAPACITY: usize = 4096;
 
-   For emit_loading() specifically, we need to initialize the loading bar with init_loading() first and pass the received loader in
+const WARNING_CAPACITY: usize = 64;
 
-   For example:
-   pub async fn loading_function(events: &EventSink) -> crate::Result<()> {
-       let loading_bar = init_loading(events, LoadingBarType::StateInit, 100.0, "Loading something long...").await?;
-       for i in 0..100 {
-           emit_loading(&loading_bar, 1.0, None)?;
-           tokio::time::sleep(Duration::from_millis(100)).await;
-       }
-   }
-*/
+#[derive(Clone)]
+pub struct Feeds {
+    loading: Arc<Mutex<BTreeMap<Uuid, LoadingBar>>>,
+    loading_bars: SubscriptionRef<Vec<LoadingBar>>,
+    warnings: PubSub<String>,
+    logs: PubSub<LogPayload>,
+    paths: PubSub<ChangedPaths>,
+}
+
+impl Feeds {
+    pub fn new() -> Self {
+        Self {
+            loading: Arc::default(),
+            loading_bars: SubscriptionRef::new(Vec::new()),
+            warnings: PubSub::sliding(WARNING_CAPACITY),
+            logs: PubSub::sliding(LOG_CAPACITY),
+            // Each message is a file the host must catch up with, so none is dropped.
+            paths: PubSub::unbounded(),
+        }
+    }
+
+    /// The loading bars now, then after each change worth showing.
+    pub fn loading_bars(&self) -> &SubscriptionRef<Vec<LoadingBar>> {
+        &self.loading_bars
+    }
+
+    /// Each warning raised for a person to see.
+    pub fn warnings(&self) -> &PubSub<String> {
+        &self.warnings
+    }
+
+    /// Each line a game logs. A reader that opens late reads the game's buffer first.
+    pub fn logs(&self) -> &PubSub<LogPayload> {
+        &self.logs
+    }
+
+    /// Files in an instance that changed, as paths relative to its folder: content files once the
+    /// engine has indexed them, anything else as the top-level entry holding it.
+    pub fn paths(&self) -> &PubSub<ChangedPaths> {
+        &self.paths
+    }
+
+    fn publish_loading(&self, bars: &BTreeMap<Uuid, LoadingBar>) {
+        self.loading_bars.set(bars.values().cloned().collect());
+    }
+}
+
+impl Default for Feeds {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for Feeds {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Feeds").finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedPaths {
+    pub instance_id: String,
+    pub paths: Vec<String>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+pub struct LoadingBar {
+    pub loading_bar_uuid: Uuid,
+    pub message: String,
+    pub total: f64,
+    pub current: f64,
+    #[serde(skip)]
+    pub last_sent: f64,
+    pub bar_type: LoadingBarType,
+}
+
+#[derive(Debug)]
+pub struct LoadingBarId(Uuid, Feeds);
+
+/// The bar is done once its id drops.
+impl Drop for LoadingBarId {
+    fn drop(&mut self) {
+        let Self(loader_uuid, feeds) = self;
+        let mut bars = feeds
+            .loading
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let Some(bar) = bars.remove(loader_uuid) {
+            feeds.publish_loading(&bars);
+            tracing::trace!(
+                "Exited at {} for loading bar: {:?}",
+                bar.current / bar.total,
+                loader_uuid
+            );
+        }
+    }
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+#[serde(tag = "type")]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "export-ts", ts(tag = "type", rename_all = "snake_case"))]
+pub enum LoadingBarType {
+    LegacyDataMigration,
+    DirectoryMove {
+        old: String,
+        new: String,
+    },
+    JavaDownload {
+        version: u32,
+    },
+    PackFileDownload {
+        instance_id: String,
+        pack_name: String,
+        icon: Option<String>,
+        pack_version: String,
+    },
+    PackDownload {
+        instance_id: String,
+        pack_name: String,
+        icon: Option<String>,
+        pack_id: Option<String>,
+        pack_version: Option<String>,
+    },
+    PackImport {
+        pack_name: String,
+    },
+    MinecraftDownload {
+        instance_id: String,
+        instance_name: String,
+    },
+    ZipExtract {
+        instance_id: String,
+        instance_name: String,
+    },
+    PackExport {
+        instance_id: String,
+        instance_name: String,
+    },
+    ConfigChange {
+        new_path: String,
+    },
+    CopyInstance {
+        import_location: String,
+        instance_name: String,
+    },
+    LauncherUpdate {
+        version: String,
+        current_version: String,
+    },
+}
+
+pub use self::log_types::*;
+
+mod log_types {
+    use crate::state::Log4jEvent;
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Clone, Serialize, Deserialize)]
+    #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    #[cfg_attr(
+        feature = "export-ts",
+        ts(tag = "type", rename_all = "snake_case")
+    )]
+    pub enum LogEvent {
+        Log4j(Log4jEvent),
+        Legacy { message: String },
+    }
+
+    #[derive(Clone, Serialize, Deserialize)]
+    #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+    pub struct LogPayload {
+        pub instance_id: String,
+        #[serde(flatten)]
+        #[cfg_attr(feature = "export-ts", ts(flatten))]
+        pub event: LogEvent,
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LoadingError {
+    #[error("Non-existent loading bar of key: {0}")]
+    NoLoadingBar(Uuid),
+}
 
 /// Initialize a loading bar for use in emit_loading
 /// This will generate a LoadingBarId, which is used to refer to the loading bar uniquely.
 /// total is the total amount of work to be done- all emissions will be considered a fraction of this value (should be 1 or 100 for simplicity)
 /// title is the title of the loading bar
 pub async fn init_loading(
-    events: &EventSink,
+    feeds: &Feeds,
     bar_type: LoadingBarType,
     total: f64,
     title: &str,
 ) -> crate::Result<LoadingBarId> {
-    let key = LoadingBarId(Uuid::new_v4(), events.clone());
-    let mut bars = lock(events);
+    let key = LoadingBarId(Uuid::new_v4(), feeds.clone());
+    let mut bars = lock(feeds);
     bars.insert(
         key.0,
         LoadingBar {
@@ -46,15 +224,15 @@ pub async fn init_loading(
             bar_type,
         },
     );
-    events.publish_loading(&bars);
+    feeds.publish_loading(&bars);
     drop(bars);
     Ok(key)
 }
 
 fn lock(
-    events: &EventSink,
+    feeds: &Feeds,
 ) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<Uuid, LoadingBar>> {
-    events
+    feeds
         .loading
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
@@ -68,10 +246,10 @@ pub fn emit_loading(
     increment_frac: f64,
     message: Option<&str>,
 ) -> crate::Result<()> {
-    let LoadingBarId(uuid, events) = key;
-    let mut bars = lock(events);
+    let LoadingBarId(uuid, feeds) = key;
+    let mut bars = lock(feeds);
     let Some(bar) = bars.get_mut(uuid) else {
-        return Err(EventError::NoLoadingBar(*uuid).into());
+        return Err(LoadingError::NoLoadingBar(*uuid).into());
     };
     bar.current += increment_frac;
     let fraction = bar.current / bar.total;
@@ -80,128 +258,16 @@ pub fn emit_loading(
         if let Some(message) = message {
             message.clone_into(&mut bar.message);
         }
-        events.publish_loading(&bars);
+        feeds.publish_loading(&bars);
     }
     Ok(())
 }
 
 /// Raises a warning for a person to see.
-pub async fn emit_warning(
-    events: &EventSink,
-    message: &str,
-) -> crate::Result<()> {
-    events.warnings.publish(message.to_string()).await;
+pub async fn emit_warning(feeds: &Feeds, message: &str) -> crate::Result<()> {
+    feeds.warnings.publish(message.to_string()).await;
     tracing::warn!("{}", message);
     Ok(())
-}
-
-/// A game started or exited, which changes its instance's play times.
-pub async fn emit_process(
-    engine: &Engine,
-    instance_id: &str,
-    uuid: Uuid,
-    event: ProcessPayloadType,
-    crashed: bool,
-    message: &str,
-) -> crate::Result<()> {
-    engine.pool.reactivity().invalidate([keys::INSTANCES]);
-    engine.events.send(Event::Process(ProcessPayload {
-        instance_id: instance_id.to_string(),
-        uuid: uuid.to_string(),
-        event,
-        crashed,
-        message: message.to_string(),
-    }));
-    Ok(())
-}
-
-/// Something about an instance changed: the lists that show it read again, and the host hears.
-pub async fn emit_instance(
-    engine: &Engine,
-    instance_id: &str,
-    event: InstancePayloadType,
-) -> crate::Result<()> {
-    let row = [keys::INSTANCES.to_owned(), keys::instance(instance_id)];
-    let reactivity = engine.pool.reactivity();
-    match &event {
-        InstancePayloadType::Created
-        | InstancePayloadType::Edited
-        | InstancePayloadType::Removed => {
-            reactivity.invalidate(row);
-            reactivity.invalidate([keys::SCREENSHOTS]);
-        }
-        InstancePayloadType::Synced => reactivity.invalidate(row),
-        InstancePayloadType::ContentInstallFinished { .. }
-        | InstancePayloadType::ContentInstallFailed { .. } => {
-            reactivity.invalidate([keys::instance(instance_id)])
-        }
-        InstancePayloadType::ServersUpdated
-        | InstancePayloadType::WorldUpdated { .. }
-        | InstancePayloadType::ServerJoined { .. } => {
-            reactivity.invalidate([keys::worlds(instance_id)])
-        }
-        InstancePayloadType::ScreenshotsUpdated => {
-            reactivity.invalidate([keys::SCREENSHOTS])
-        }
-    }
-    engine.events.send(Event::Instance(InstancePayload {
-        instance_id: instance_id.to_string(),
-        event,
-    }));
-    Ok(())
-}
-
-/// A game in `instance_id` joined a server, which the host has recorded by now.
-pub(crate) async fn emit_server_joined(
-    engine: &Engine,
-    instance_id: &str,
-    host: &str,
-    port: u16,
-    timestamp: chrono::DateTime<chrono::Utc>,
-) {
-    let _ = emit_instance(
-        engine,
-        instance_id,
-        InstancePayloadType::ServerJoined {
-            host: host.to_string(),
-            port,
-            timestamp: timestamp.to_rfc3339(),
-        },
-    )
-    .await;
-}
-
-/// Files in `instance_id` changed, as paths relative to its folder.
-pub(crate) fn emit_paths_changed(
-    engine: &Engine,
-    instance_id: &str,
-    paths: Vec<String>,
-) {
-    engine
-        .pool
-        .reactivity()
-        .invalidate([keys::files(instance_id)]);
-    engine.events.send(Event::PathsChanged {
-        instance_id: instance_id.to_owned(),
-        paths,
-    });
-}
-
-/// Something in `instance_id`'s watched files changed on disk.
-pub(crate) fn emit_files_changed(engine: &Engine, instance_id: &str) {
-    engine
-        .pool
-        .reactivity()
-        .invalidate([keys::files(instance_id)]);
-    engine.events.send(Event::FilesChanged {
-        instance_id: instance_id.to_owned(),
-    });
-}
-
-/// An instance's play time was saved or submitted. Only the instance list shows it: an `Edited`
-/// would make the App reconcile synced options once a minute while a game runs.
-pub(crate) fn emit_play_time(engine: &Engine) {
-    engine.pool.reactivity().invalidate([keys::INSTANCES]);
 }
 
 // loading_join! macro
@@ -230,7 +296,6 @@ macro_rules! loading_join {
             let num_futures = $crate::count!($($task)*);
             let increment = $total / num_futures as f64;
 
-
             paste::paste! {
                 $( let [ <unique_name $task>] = {
                     {
@@ -239,7 +304,7 @@ macro_rules! loading_join {
                         async move {
                             let res = $task.await;
                             if let Some(key) = key {
-                                $crate::event::emit::emit_loading(key, increment, message)?;
+                                $crate::feeds::emit_loading(key, increment, message)?;
                             }
                             res
                         }
@@ -257,7 +322,7 @@ macro_rules! loading_join {
 
 }
 
-// A drop in replacement to try_for_each_concurrent that emits loading events as it goes
+// A drop in replacement to try_for_each_concurrent that moves its loading bar as it goes
 // Key is the key to use for which loading bar- a LoadingBarId. If None, does nothing
 // Total is the total amount of progress that the loading bar should take up by all futures in this (will be split evenly amongst them).
 // If message is Some(t) you will overwrite this loading bar's message with a custom one
@@ -335,4 +400,26 @@ where
             }
         })
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_loading_bar_shows_until_its_id_drops() {
+        let feeds = Feeds::new();
+        let bar = init_loading(
+            &feeds,
+            LoadingBarType::LegacyDataMigration,
+            1.0,
+            "Loading",
+        )
+        .await
+        .unwrap();
+        emit_loading(&bar, 0.5, None).unwrap();
+        assert_eq!(feeds.loading_bars().get()[0].current, 0.5);
+        drop(bar);
+        assert!(feeds.loading_bars().get().is_empty());
+    }
 }

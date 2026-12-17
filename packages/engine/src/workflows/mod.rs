@@ -206,12 +206,8 @@ async fn installed(engine: &Engine, instance_id: &str) -> crate::Result<()> {
     )
     .await?;
     engine.hooks().installed(engine, instance_id).await;
-    crate::event::emit::emit_instance(
-        engine,
-        instance_id,
-        crate::event::InstancePayloadType::Edited,
-    )
-    .await
+    crate::changes::instance(engine, instance_id);
+    Ok(())
 }
 
 /// A compensation's work, which Effect gives no way to fail: it tries a few times, to ride out a

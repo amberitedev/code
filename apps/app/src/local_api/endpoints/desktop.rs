@@ -7,7 +7,7 @@ use contracts::{Empty, Json};
 use engine::data::JavaVersion;
 use serde::{Deserialize, Serialize};
 
-use crate::local_api::events::Command;
+use crate::desktop::deep_links::CommandPayload;
 
 contracts::endpoints! {
     group desktop;
@@ -134,3 +134,21 @@ pub struct JavaTest {
 pub struct JavaAtPath(
     #[cfg_attr(feature = "export-ts", ts(type = "JavaVersion"))] pub JavaVersion,
 );
+
+/// A link or file the App was opened with: a Modrinth one or an Amberite one. The page tells them
+/// apart by `event`.
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+#[serde(untagged)]
+pub enum Command {
+    Modrinth(CommandPayload),
+    Amberite(AmberiteCommand),
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+#[serde(tag = "event")]
+pub enum AmberiteCommand {
+    /// `amberite://approve/<code>`: open "Add Core" with the code a Core is showing filled in.
+    ApproveCore { code: String },
+}

@@ -12,7 +12,7 @@ use contracts::{
     ApiError, Empty, ErrorCode, Json,
     server::{Mount, Req},
 };
-use engine::{EventSink, LoadingBarType, emit_loading, init_loading};
+use engine::{Feeds, LoadingBarType, emit_loading, init_loading};
 use tauri::http::{HeaderValue, header::ACCEPT};
 use tauri_plugin_http::reqwest::{self, ClientBuilder};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -146,7 +146,7 @@ async fn size(
 }
 
 async fn download(
-    State(events): State<EventSink>,
+    State(events): State<Feeds>,
     State(ops): State<Arc<Ops>>,
     State(updater): State<Arc<Updater>>,
     Req { body, .. }: Req<DownloadUpdate>,
@@ -189,7 +189,7 @@ async fn download(
             .await?;
         tracing::info!("Downloaded update in {:?}", started.elapsed());
         *updater.downloaded.lock().unwrap() = Some((update, bytes));
-        Ok(None)
+        Ok(())
     })
 }
 

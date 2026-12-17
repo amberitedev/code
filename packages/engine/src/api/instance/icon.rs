@@ -1,6 +1,4 @@
 use crate::ErrorKind;
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{EditInstance, Engine, IconConfig};
 use crate::util::fetch::{sha1_async, write_atomic};
@@ -275,7 +273,7 @@ pub async fn edit_generated_icon_if_empty(
         );
     }
 
-    emit_instance(state, &instance.id, InstancePayloadType::Edited).await?;
+    crate::changes::instance(state, &instance.id);
 
     Ok(Some(icon_path))
 }
@@ -388,7 +386,7 @@ async fn apply_instance_icon(
         );
     }
 
-    emit_instance(state, &instance.id, InstancePayloadType::Edited).await?;
+    crate::changes::instance(state, &instance.id);
 
     Ok(())
 }

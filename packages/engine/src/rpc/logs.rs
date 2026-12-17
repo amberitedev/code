@@ -134,7 +134,7 @@ impl Handlers {
         let lines = {
             let instance_id = instance_id.clone();
             self.engine
-                .events
+                .feeds
                 .logs()
                 .subscribe()
                 .filter_map(move |line| {

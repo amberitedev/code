@@ -20,8 +20,6 @@ use crate::api::pack::install_from::{
 use crate::api::pack::install_mrpack::{
     install_zipped_mrpack_files_with_reporter, mrpack_instance_paths,
 };
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
 use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::instances::commands::resolve_icon_path;
 use crate::state::{
@@ -205,7 +203,7 @@ pub(crate) async fn apply_post_install_edit(
         },
     )
     .await?;
-    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(())
 }
@@ -719,8 +717,7 @@ pub(crate) async fn lock_instance(
                 &state.pool,
             )
             .await?;
-            emit_instance(state, instance_id, InstancePayloadType::Edited)
-                .await?;
+            crate::changes::instance(state, instance_id);
 
             Ok(())
         })

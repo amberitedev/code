@@ -68,78 +68,6 @@ export const LoadingBarType = Schema.Union([
 ])
 export type LoadingBarType = typeof LoadingBarType.Type
 
-export const LoadingPayload = Schema.Struct({
-	event: LoadingBarType,
-	loader_uuid: Schema.String,
-	fraction: Schema.NullOr(Schema.Number),
-	message: Schema.String,
-})
-export type LoadingPayload = typeof LoadingPayload.Type
-
-export const ProcessPayloadType = Schema.Literals(['launched', 'finished'])
-export type ProcessPayloadType = typeof ProcessPayloadType.Type
-
-export const ProcessPayload = Schema.Struct({
-	instance_id: Schema.String,
-	uuid: Schema.String,
-	event: ProcessPayloadType,
-	/** On `Finished`: the game exited with a failure without being stopped. */
-	crashed: Schema.Boolean,
-	message: Schema.String,
-})
-export type ProcessPayload = typeof ProcessPayload.Type
-
-export const InstancePayload = Schema.Union([
-	Schema.Struct({
-		instance_id: Schema.String,
-		event: Schema.Literal('created'),
-	}),
-	Schema.Struct({
-		instance_id: Schema.String,
-		event: Schema.Literal('synced'),
-	}),
-	Schema.Struct({
-		instance_id: Schema.String,
-		event: Schema.Literal('servers_updated'),
-	}),
-	Schema.Struct({
-		instance_id: Schema.String,
-		event: Schema.Literal('screenshots_updated'),
-	}),
-	Schema.Struct({
-		instance_id: Schema.String,
-		event: Schema.Literal('world_updated'),
-		world: Schema.String,
-	}),
-	Schema.Struct({
-		instance_id: Schema.String,
-		event: Schema.Literal('server_joined'),
-		host: Schema.String,
-		port: Schema.Number,
-		timestamp: Schema.String,
-	}),
-	Schema.Struct({
-		instance_id: Schema.String,
-		event: Schema.Literal('edited'),
-	}),
-	Schema.Struct({
-		instance_id: Schema.String,
-		event: Schema.Literal('content_install_finished'),
-		project_ids: Schema.Array(Schema.String),
-	}),
-	Schema.Struct({
-		instance_id: Schema.String,
-		event: Schema.Literal('content_install_failed'),
-		project_ids: Schema.Array(Schema.String),
-		message: Schema.String,
-	}),
-	Schema.Struct({
-		instance_id: Schema.String,
-		event: Schema.Literal('removed'),
-	}),
-])
-export type InstancePayload = typeof InstancePayload.Type
-
 export const InstallPhaseId = Schema.Literals([
 	'preparing_instance',
 	'resolving_pack',
@@ -221,11 +149,6 @@ export const InstallPhaseDetails = Schema.Union([
 ])
 export type InstallPhaseDetails = typeof InstallPhaseDetails.Type
 
-export const WarningPayload = Schema.Struct({
-	message: Schema.String,
-})
-export type WarningPayload = typeof WarningPayload.Type
-
 export const Log4jEvent = Schema.Struct({
 	timestamp_millis: Schema.NullOr(Schema.Number),
 	logger_name: Schema.NullOr(Schema.String),
@@ -249,77 +172,6 @@ export const LogPayload = Schema.Union([
 	}),
 ])
 export type LogPayload = typeof LogPayload.Type
-
-export const EngineEvent = Schema.Union([
-	Schema.Struct({
-		type: Schema.Literal('loading'),
-		payload: LoadingPayload,
-	}),
-	Schema.Struct({
-		type: Schema.Literal('process'),
-		payload: ProcessPayload,
-	}),
-	Schema.Struct({
-		type: Schema.Literal('instance'),
-		payload: InstancePayload,
-	}),
-	Schema.Struct({
-		type: Schema.Literal('warning'),
-		payload: WarningPayload,
-	}),
-	Schema.Struct({
-		type: Schema.Literal('log'),
-		payload: LogPayload,
-	}),
-	Schema.Struct({
-		type: Schema.Literal('files_changed'),
-		payload: Schema.Struct({
-			instance_id: Schema.String,
-		}),
-	}),
-])
-export type EngineEvent = typeof EngineEvent.Type
-
-export const InstancePayloadType = Schema.Union([
-	Schema.Struct({
-		event: Schema.Literal('created'),
-	}),
-	Schema.Struct({
-		event: Schema.Literal('synced'),
-	}),
-	Schema.Struct({
-		event: Schema.Literal('servers_updated'),
-	}),
-	Schema.Struct({
-		event: Schema.Literal('screenshots_updated'),
-	}),
-	Schema.Struct({
-		event: Schema.Literal('world_updated'),
-		world: Schema.String,
-	}),
-	Schema.Struct({
-		event: Schema.Literal('server_joined'),
-		host: Schema.String,
-		port: Schema.Number,
-		timestamp: Schema.String,
-	}),
-	Schema.Struct({
-		event: Schema.Literal('edited'),
-	}),
-	Schema.Struct({
-		event: Schema.Literal('content_install_finished'),
-		project_ids: Schema.Array(Schema.String),
-	}),
-	Schema.Struct({
-		event: Schema.Literal('content_install_failed'),
-		project_ids: Schema.Array(Schema.String),
-		message: Schema.String,
-	}),
-	Schema.Struct({
-		event: Schema.Literal('removed'),
-	}),
-])
-export type InstancePayloadType = typeof InstancePayloadType.Type
 
 export const LogEvent = Schema.Union([
 	Schema.Struct({

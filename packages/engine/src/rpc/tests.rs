@@ -12,7 +12,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use contracts::Side;
-use modrinth_sandbox::SandboxExitStatus;
 
 use futures::StreamExt;
 use rsfx::rpc::{
@@ -240,16 +239,8 @@ async fn the_instance_list_shows_a_game_s_play_time_once_it_exits() {
     let rows = instances.next().await.unwrap().unwrap();
     assert_eq!(rows[0].recent_time_played, 0);
 
-    crate::state::record_exit(
-        &engine,
-        "mine",
-        uuid::Uuid::new_v4(),
-        SandboxExitStatus::default(),
-        None,
-        90,
-    )
-    .await
-    .unwrap();
+    crate::state::record_exit(&engine, "mine", uuid::Uuid::new_v4(), None, 90)
+        .await;
     list_until(&mut instances, |rows| rows[0].recent_time_played == 90).await;
 }
 
@@ -267,7 +258,7 @@ async fn play_time_saved_during_a_game_reaches_the_instance_list() {
     )
     .await
     .unwrap();
-    crate::event::emit::emit_play_time(&engine);
+    crate::changes::play(&engine);
     list_until(&mut instances, |rows| rows[0].recent_time_played == 60).await;
 }
 

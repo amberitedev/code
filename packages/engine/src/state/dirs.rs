@@ -1,7 +1,7 @@
 //! Theseus directory information
 pub(crate) mod move_app_directory;
 use crate::ErrorKind;
-use crate::event::EventSink;
+use crate::feeds::Feeds;
 use anyhow::Context;
 use rsfx::sql_sqlite::SqliteClient;
 use std::path::{Path, PathBuf};
@@ -203,13 +203,13 @@ impl DirectoryInfo {
     /// Finishes a pending move of the data directory from `previous` to `destination`.
     /// `commit` records `destination` as the data directory; until then the move can be
     /// cancelled.
-    #[tracing::instrument(skip(sql, events, commit))]
+    #[tracing::instrument(skip(sql, feeds, commit))]
     pub(crate) async fn move_launcher_directory(
         previous: Option<&Path>,
         destination: &Path,
         settings_dir: &Path,
         sql: &SqliteClient,
-        events: &EventSink,
+        feeds: &Feeds,
         commit: impl AsyncFnOnce(&Path) -> crate::Result<()>,
     ) -> crate::Result<()> {
         Self::try_move_launcher_directory(
@@ -217,7 +217,7 @@ impl DirectoryInfo {
             destination,
             settings_dir,
             sql,
-            events,
+            feeds,
             commit,
         )
         .await
@@ -229,7 +229,7 @@ impl DirectoryInfo {
         destination: &Path,
         initial: &Path,
         pool: &SqliteClient,
-        events: &EventSink,
+        feeds: &Feeds,
         commit: impl AsyncFnOnce(&Path) -> crate::Result<()>,
     ) -> crate::Result<()> {
         let previous_root = match previous {
@@ -276,7 +276,7 @@ impl DirectoryInfo {
                 previous,
                 destination,
                 pool,
-                events,
+                feeds,
             )
             .await?;
         } else {

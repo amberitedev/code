@@ -32,8 +32,7 @@ pub async fn unpublish_shared_instance(
             super::history::forget_share_history(&attachment.id, state).await?;
             detach_local_shared_instance(instance_id, metadata.link, state)
                 .await?;
-            emit_instance(state, instance_id, InstancePayloadType::Edited)
-                .await?;
+            crate::changes::instance(state, instance_id);
 
             Ok(())
         })
@@ -80,8 +79,7 @@ pub async fn unlink_shared_instance(
 
             detach_local_shared_instance(instance_id, metadata.link, state)
                 .await?;
-            emit_instance(state, instance_id, InstancePayloadType::Edited)
-                .await?;
+            crate::changes::instance(state, instance_id);
 
             Ok(())
         })
@@ -155,7 +153,7 @@ pub async fn publish_shared_instance(
         state,
     )
     .await?;
-    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
+    crate::changes::instance(state, instance_id);
 
     shared_attachment(instance_id, state).await?.ok_or(
         crate::ErrorKind::InputError(
@@ -218,7 +216,7 @@ pub async fn get_shared_instance_publish_preview(
     )
     .await?
     {
-        emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
+        crate::changes::instance(state, instance_id);
     }
 
     Ok(Some(SharedInstancePublishPreview {
@@ -1287,7 +1285,7 @@ async fn ensure_owner_up_to_date(
         &state.pool,
     )
     .await?;
-    emit_instance(state, instance_id, InstancePayloadType::Edited).await?;
+    crate::changes::instance(state, instance_id);
     bail!(crate::ErrorKind::SharedInstanceOwnerBehind)
 }
 

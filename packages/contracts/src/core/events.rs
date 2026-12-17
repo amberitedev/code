@@ -1,5 +1,5 @@
-//! A Core's `/events` socket: what a client sends, and the [`CoreEvent`]s the Core answers with
-//! beside the engine's events for the topics it subscribed to.
+//! A Core's `/events` socket: what a client sends, and the [`CoreEvent`]s and console lines the
+//! Core answers with for the topics it subscribed to.
 
 use serde::{Deserialize, Serialize};
 
@@ -10,9 +10,7 @@ use crate::ApiError;
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Topic {
-    /// The engine's instance, process and `files_changed` events for one instance.
-    Instance { id: String },
-    /// A server's console lines, as the engine's `log` events, starting with its last 200.
+    /// A server's console lines, as `log` events, starting with its last 200.
     Console { id: String },
     /// A server's power state, starting with the current one, and its changes.
     Server { id: String },
@@ -31,9 +29,8 @@ pub enum ClientMessage {
     Unsubscribe { topic: Topic },
 }
 
-/// What the Core sends on `/events`, beside the engine's events. A console line is the engine's
-/// `log` event, the same as an App instance's. The payloads are Modrinth Hosting's server socket
-/// events (`Archon.Websocket.v0`), with the server they are about.
+/// What the Core sends on `/events`, beside console lines, which are `log` events. The payloads are
+/// Modrinth Hosting's server socket events (`Archon.Websocket.v0`), with the server they are about.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(tag = "type", content = "payload", rename_all = "snake_case")]
@@ -57,8 +54,9 @@ pub enum CoreEvent {
         start_time: Option<i64>,
         finish_time: Option<i64>,
     },
-    /// Something a server's `Server` shows changed, or the server was made or removed: fetch it
-    /// again.
+    /// What a server's `Server` shows from the Core changed: an install, the end of a run, or the
+    /// instance it follows. Fetch it again. Edits to its instance reach clients through the
+    /// engine's instance list instead.
     ServerChanged {
         server: String,
     },

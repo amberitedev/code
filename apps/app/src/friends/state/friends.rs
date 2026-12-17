@@ -17,10 +17,7 @@ use engine::LabrinthError;
 use engine::{
     FetchSemaphore, ProcessManager, Sessions, fetch_advanced, fetch_json,
 };
-use tokio::sync::broadcast;
 
-use crate::friends::{FriendPayload, FriendStatusPayload};
-use crate::local_api::events::AppEvent;
 use futures::{SinkExt, StreamExt};
 use reqwest::Method;
 use reqwest::header::HeaderValue;
@@ -76,7 +73,6 @@ impl FriendsSocket {
         semaphore: &FetchSemaphore,
         sessions: &Sessions,
         process_manager: &ProcessManager,
-        events: &broadcast::Sender<AppEvent>,
     ) -> engine::Result<()> {
         let _connection_guard = self.connection_lock.lock().await;
         if self.is_connected().await {
@@ -129,7 +125,6 @@ impl FriendsSocket {
                         self.connection_generation.clone();
                     let statuses = self.user_statuses.clone();
                     let sockets = self.tunnel_sockets.clone();
-                    let events = events.clone();
 
                     tokio::spawn(async move {
                         let mut read_stream = read;
@@ -180,26 +175,19 @@ impl FriendsSocket {
 
                                     match server_message {
                                         FriendsServerMessage::StatusUpdate { status } => {
-                                            statuses.insert(status.user_id.clone(), status.clone());
-                                            let _ = events.send(AppEvent::Friend(FriendPayload::StatusUpdate { user_status: FriendStatusPayload { user_id: status.user_id, profile_name: status.profile_name, last_update: status.last_update } }));
+                                            statuses.insert(status.user_id.clone(), status);
                                         },
                                         FriendsServerMessage::UserOffline { id } => {
                                             statuses.remove(&id);
-                                            let _ = events.send(AppEvent::Friend(FriendPayload::UserOffline { id }));
                                         }
                                         FriendsServerMessage::FriendStatuses { statuses: new_statuses } => {
                                             statuses.clear();
                                             new_statuses.into_iter().for_each(|status| {
                                                 statuses.insert(status.user_id.clone(), status);
                                             });
-                                            let _ = events.send(AppEvent::Friend(FriendPayload::StatusSync));
-                                        }
-                                        FriendsServerMessage::FriendRequest { from } => {
-                                            let _ = events.send(AppEvent::Friend(FriendPayload::FriendRequest { from }));
                                         }
                                         FriendsServerMessage::FriendRequestRejected { from } => {
                                             statuses.remove(&from);
-                                            let _ = events.send(AppEvent::Friend(FriendPayload::FriendRequestRejected { from }));
                                         },
 
                                         FriendsServerMessage::FriendSocketListening { .. } => {}, // TODO
@@ -231,21 +219,9 @@ impl FriendsSocket {
                                                     let _ = stream.lock().await.write_all(&data.0).await;
                                                 }
                                         },
-                                        FriendsServerMessage::Notified { notification } => {
-                                            if let Ok(notification) = serde_json::to_value(notification) {
-                                                let _ = events.send(AppEvent::Notification(notification));
-                                            }
-                                        }
-                                        // The UI reads a share's change as a notification whose body names it.
-                                        FriendsServerMessage::SharedInstanceChanged { shared_instance_id, list } => {
-                                            let list = serde_json::to_value(list).unwrap_or_default();
-                                            let _ = events.send(AppEvent::Notification(serde_json::json!({
-                                                "body": {
-                                                    "type": format!("shared_instance_{}", list.as_str().unwrap_or_default()),
-                                                    "shared_instance_id": shared_instance_id,
-                                                },
-                                            })));
-                                        }
+                                        FriendsServerMessage::FriendRequest { .. }
+                                        | FriendsServerMessage::Notified { .. }
+                                        | FriendsServerMessage::SharedInstanceChanged { .. } => {}
                                     }
                                 }
                                 Err(e) => {
@@ -308,7 +284,6 @@ impl FriendsSocket {
                             &state.api_semaphore,
                             &state.sessions,
                             &state.process_manager,
-                            state.app_events(),
                         )
                         .await;
                 } else if connected

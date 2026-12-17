@@ -10,7 +10,7 @@ use crate::api::pack::sandboxed_install::{
     instance_dir, instance_metadata, open_folder, pack_kind, place_turned_on,
     repair_server_pack,
 };
-use crate::event::keys;
+use crate::changes::keys;
 use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::{
     self, EntrySides, SkippedFile, TrackedFile,
@@ -243,11 +243,7 @@ fn server_first(metadata: &InstanceMetadata) -> crate::Result<()> {
 }
 
 fn changed(state: &Engine, instance_id: &str, path: &str) {
-    crate::event::emit::emit_paths_changed(
-        state,
-        instance_id,
-        vec![path.to_owned()],
-    );
+    crate::changes::paths(state, instance_id, vec![path.to_owned()]);
 }
 
 /// The sides recorded for the addon at its enabled `path`; on for both when none are.

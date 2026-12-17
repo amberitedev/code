@@ -173,7 +173,7 @@ async fn a_defect_fails_only_its_own_call() {
     let broken = client.call(list("/")).await;
     assert!(matches!(broken, Err(RpcError::Defect(_))), "{broken:?}");
 
-    crate::event::emit::emit_warning(&engine.events, "still here")
+    crate::feeds::emit_warning(&engine.feeds, "still here")
         .await
         .unwrap();
     let next = tokio::time::timeout(Duration::from_secs(10), warnings.next())

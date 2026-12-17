@@ -8,8 +8,6 @@ use rsfx::workflow::WorkflowInstance;
 
 use super::runs::{phase_details, phase_id};
 use super::{Kind, RunProgress, Steps, backup};
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
 use crate::install::runner::{
     disabled_project_ids, lock_instance, restore_disabled_projects,
     shared_update_backup_scope,
@@ -149,7 +147,8 @@ async fn update(
             apply_shared_instance_update(&progress, engine, id, share).await?;
             restore_disabled_projects(id, disabled, engine).await?;
             finalize_shared_instance_attachment(id, share, engine).await?;
-            emit_instance(engine, id, InstancePayloadType::Edited).await
+            crate::changes::instance(engine, id);
+            Ok(())
         })
         .await
 }

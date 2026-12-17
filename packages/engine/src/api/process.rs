@@ -83,11 +83,3 @@ pub async fn kill(state: &Engine, uuid: Uuid) -> crate::Result<()> {
 
     Ok(())
 }
-
-// Wait for a child process stored in the state by UUID
-#[tracing::instrument(skip(state))]
-pub async fn wait_for(state: &Engine, uuid: Uuid) -> crate::Result<()> {
-    state.process_manager.wait_for(uuid).await?;
-
-    Ok(())
-}

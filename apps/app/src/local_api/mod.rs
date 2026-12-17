@@ -4,7 +4,6 @@
 
 mod boot;
 pub mod endpoints;
-pub mod events;
 pub mod guard;
 pub mod ops;
 #[cfg(test)]
@@ -26,7 +25,7 @@ use contracts::{
     ApiError, Empty, ErrorCode, Json,
     server::{Mount, Req},
 };
-use engine::{Engine, EventSink};
+use engine::{Engine, Feeds};
 use serde::Deserialize;
 use url::Url;
 
@@ -95,12 +94,12 @@ impl LocalServer {
             .port()
     }
 
-    /// `/health`, `/app/boot` and `/events` answer from bind; the routes over the engine wait for
+    /// `/health` and `/app/boot` answer from bind; the routes over the engine wait for
     /// it. `identifier` is Tauri's app identifier, which names the App's data folder.
     pub fn router(
         &self,
         boot: Boot,
-        events: events::Events,
+        feeds: Feeds,
         engine: EngineHandle,
         presence: Arc<Presence>,
         app: AppSlot,
@@ -112,16 +111,15 @@ impl LocalServer {
             self.port(),
             self.dev_url.as_ref(),
         ));
-        let ops = Arc::new(ops::Ops::new(events.app.clone()));
+        let ops = Arc::new(ops::Ops::default());
         let state = AppState {
             engine: engine.clone(),
             presence,
             ops,
             updater,
             app: app.clone(),
-            events: events.engine.clone(),
+            feeds,
         };
-        let events = events::routes(events, engine.clone());
         // Updates come without the engine, so a release that cannot start it can still be fixed.
         let updates = ops::routes()
             .merge(desktop::updater::routes())
@@ -158,7 +156,6 @@ impl LocalServer {
                 let boot = boot.clone();
                 async move { Json(boot) }
             })
-            .merge(events)
             .merge(waiting)
             .merge(updates)
             .merge(cores::routes(Arc::clone(&self.cores)))
@@ -195,7 +192,7 @@ pub struct AppState {
     ops: Arc<ops::Ops>,
     updater: Arc<Updater>,
     app: AppSlot,
-    events: EventSink,
+    feeds: Feeds,
 }
 
 impl FromRef<AppState> for Desktop {
@@ -231,9 +228,9 @@ impl FromRef<AppState> for Arc<Updater> {
     }
 }
 
-impl FromRef<AppState> for EventSink {
+impl FromRef<AppState> for Feeds {
     fn from_ref(state: &AppState) -> Self {
-        state.events.clone()
+        state.feeds.clone()
     }
 }
 

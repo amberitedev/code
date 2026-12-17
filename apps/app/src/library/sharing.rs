@@ -1,8 +1,5 @@
 use crate::state::Desktop;
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
 
 use crate::local_api::api_error;
 use axum::{Router, extract::State, http::StatusCode};
@@ -77,31 +74,17 @@ async fn publish_shared_instance(
     State(ops): State<Arc<Ops>>,
     Req { body, .. }: Req<PublishSharedInstance>,
 ) -> Result<StatusCode, ApiError> {
-    ops.start(body.op, |op| async move {
-        let last_progress = Mutex::new(None::<Instant>);
-        let progress = |uploaded: u64, total: u64| {
-            let Ok(mut last) = last_progress.lock() else {
-                return;
-            };
-            if uploaded == total
-                || last.is_none_or(|last| {
-                    last.elapsed() >= Duration::from_millis(100)
-                })
-            {
-                op.progress(None, uploaded, Some(total));
-                *last = Some(Instant::now());
-            }
-        };
+    ops.start(body.op, |_| async move {
         engine::instance::publish_shared_instance(
             &engine,
             &body.instance_id,
             body.file_paths,
             body.removed_paths,
             body.server_core_id,
-            &progress,
+            &|_, _| {},
         )
         .await
-        .map(|_| None)
+        .map(drop)
         .map_err(api_error)
     })
 }

@@ -44,7 +44,7 @@ pub(crate) async fn get_onboarding_checklist(
 pub(crate) async fn mark_onboarding_checklist_item(
     item: OnboardingChecklistItem,
     pool: &sqlx::SqlitePool,
-) -> engine::Result<Option<OnboardingChecklist>> {
+) -> engine::Result<()> {
     let result = match item {
         OnboardingChecklistItem::CreatedInstance => {
             sqlx::query!(
@@ -82,7 +82,7 @@ pub(crate) async fn mark_onboarding_checklist_item(
     };
 
     if result.rows_affected() == 0 {
-        return Ok(None);
+        return Ok(());
     }
 
     sqlx::query!(
@@ -99,5 +99,5 @@ pub(crate) async fn mark_onboarding_checklist_item(
     .execute(pool)
     .await?;
 
-    Ok(Some(get_onboarding_checklist(pool).await?))
+    Ok(())
 }

@@ -21,7 +21,7 @@ use super::engine_rpcs::{
 use super::shared::{cause, die, fail, problem};
 use super::{EngineRpcs, Handlers, streams, unary};
 use crate::Engine;
-use crate::event::keys;
+use crate::changes::keys;
 use crate::server_address::parse_server_address;
 use crate::server_list::ServerListProblem;
 use crate::state::instances::adapters::sqlite::instance_rows;

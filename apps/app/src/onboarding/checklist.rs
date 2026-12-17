@@ -1,4 +1,3 @@
-use crate::local_api::events::AppEvent;
 use crate::state::Desktop;
 
 use super::state::{
@@ -28,11 +27,5 @@ async fn mark(
     state: &Desktop,
     item: OnboardingChecklistItem,
 ) -> engine::Result<()> {
-    if let Some(checklist) =
-        mark_onboarding_checklist_item(item, state.db()).await?
-    {
-        state.emit(AppEvent::OnboardingChecklist(checklist));
-    }
-
-    Ok(())
+    mark_onboarding_checklist_item(item, state.db()).await
 }

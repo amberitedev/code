@@ -1,13 +1,12 @@
 import * as Schema from 'effect/Schema'
-import { Raw, Socket, Stream, endpoint } from './endpoint'
-import { ApiError, ModLoader } from './protocol'
+import { Raw, Stream, endpoint } from './endpoint'
+import { ModLoader } from './protocol'
 import { IconConfig } from '@modrinth/content-management'
 import { Dialer, UserFriend, UserStatus } from './protocol'
 import { CoreSession } from './core'
 import {
 	CachedSharedInstanceSummary,
 	DesyncServerMode,
-	EngineEvent,
 	ImportLauncherType,
 	InstanceLink,
 	InstanceSyncedOptions,
@@ -168,36 +167,6 @@ export const WebviewLog = Schema.Struct({
 })
 export type WebviewLog = typeof WebviewLog.Type
 
-export const FriendStatusPayload = Schema.Struct({
-	user_id: Schema.String,
-	profile_name: Schema.NullOr(Schema.String),
-	last_update: Schema.String,
-})
-export type FriendStatusPayload = typeof FriendStatusPayload.Type
-
-export const FriendPayload = Schema.Union([
-	Schema.Struct({
-		event: Schema.Literal('friend_request'),
-		from: Schema.String,
-	}),
-	Schema.Struct({
-		event: Schema.Literal('user_offline'),
-		id: Schema.String,
-	}),
-	Schema.Struct({
-		event: Schema.Literal('status_update'),
-		user_status: FriendStatusPayload,
-	}),
-	Schema.Struct({
-		event: Schema.Literal('status_sync'),
-	}),
-	Schema.Struct({
-		event: Schema.Literal('friend_request_rejected'),
-		from: Schema.String,
-	}),
-])
-export type FriendPayload = typeof FriendPayload.Type
-
 export const OnboardingChecklist = Schema.Struct({
 	has_created_instance: Schema.Boolean,
 	has_logged_into_minecraft: Schema.Boolean,
@@ -205,11 +174,6 @@ export const OnboardingChecklist = Schema.Struct({
 	show_checklist: Schema.Boolean,
 })
 export type OnboardingChecklist = typeof OnboardingChecklist.Type
-
-export const InstanceGroupsChangedPayload = Schema.Struct({
-	instance_ids: Schema.Array(Schema.String),
-})
-export type InstanceGroupsChangedPayload = typeof InstanceGroupsChangedPayload.Type
 
 export const CommandPayload = Schema.Union([
 	Schema.Struct({
@@ -258,68 +222,6 @@ export type AmberiteCommand = typeof AmberiteCommand.Type
 
 export const Command = Schema.Union([CommandPayload, AmberiteCommand])
 export type Command = typeof Command.Type
-
-export const OpResponse = Schema.Struct({
-	status: Schema.Number,
-	body: Schema.String,
-})
-export type OpResponse = typeof OpResponse.Type
-
-export const AppEvent = Schema.Union([
-	Schema.Struct({
-		type: Schema.Literal('friend'),
-		payload: FriendPayload,
-	}),
-	Schema.Struct({
-		type: Schema.Literal('notification'),
-		payload: Schema.Unknown,
-	}),
-	Schema.Struct({
-		type: Schema.Literal('onboarding_checklist'),
-		payload: OnboardingChecklist,
-	}),
-	Schema.Struct({
-		type: Schema.Literal('instance_groups_changed'),
-		payload: InstanceGroupsChangedPayload,
-	}),
-	Schema.Struct({
-		type: Schema.Literal('command'),
-		payload: Command,
-	}),
-	Schema.Struct({
-		type: Schema.Literal('game_option_locales_updated'),
-	}),
-	Schema.Struct({
-		type: Schema.Literal('progress'),
-		payload: Schema.Struct({
-			op: Schema.String,
-			stage: Schema.NullOr(Schema.String),
-			done: Schema.Number,
-			total: Schema.NullOr(Schema.Number),
-		}),
-	}),
-	Schema.Struct({
-		type: Schema.Literal('op_ended'),
-		payload: Schema.Struct({
-			op: Schema.String,
-			error: Schema.NullOr(ApiError),
-			response: Schema.NullOr(OpResponse),
-		}),
-	}),
-	Schema.Struct({
-		type: Schema.Literal('resync'),
-	}),
-	Schema.Struct({
-		type: Schema.Literal('engine_started'),
-		payload: Schema.Struct({
-			error: Schema.NullOr(ApiError),
-		}),
-	}),
-])
-export type AppEvent = typeof AppEvent.Type
-
-export const LocalEvent = Schema.Union([EngineEvent, AppEvent])
-export type LocalEvent = typeof LocalEvent.Type
 
 export const RecentIconConfigs = Schema.Array(IconConfig)
 export type RecentIconConfigs = typeof RecentIconConfigs.Type
@@ -1262,13 +1164,6 @@ export const pairedCores = {
 		auth: 'none',
 		query: CoreSessionKey,
 		response: Schema.Boolean,
-	}),
-}
-
-export const events = {
-	eventSocket: endpoint('GET', '/events', {
-		auth: 'none',
-		response: Socket(LocalEvent, Schema.Null),
 	}),
 }
 

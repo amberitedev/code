@@ -1,9 +1,9 @@
 use crate::state::Desktop;
 use crate::synced_options::state::SyncedInstance;
 use anyhow::bail;
+use engine::ErrorKind;
 use engine::state::{InstanceLink, InstanceMetadata, SyncedOption};
 use engine::util::io;
-use engine::{ErrorKind, InstancePayloadType, emit_instance};
 use quartz_nbt::NbtCompound;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
@@ -420,8 +420,6 @@ async fn set_global_option_with_state(
         }
         Err(error) => return Err(error),
     };
-    let ids: Vec<_> =
-        instances.iter().map(|it| it.instance.id.clone()).collect();
     for metadata in instances {
         if pending::contains(&metadata.instance.id, option, state).await? {
             continue;
@@ -466,10 +464,7 @@ async fn set_global_option_with_state(
     }
     if option == SyncedOption::Screenshots {
         // Linking or unlinking the shared folder moves screenshots between instances.
-        for id in ids {
-            emit_instance(state, &id, InstancePayloadType::ScreenshotsUpdated)
-                .await?;
-        }
+        engine::changes::screenshots(state);
     }
 
     get_global_options_with_state(state).await
@@ -794,8 +789,12 @@ pub async fn set_synced_option(
         set_instance_option(state, instance_id, option, enabled, resolution)
             .await?;
 
-    emit_instance(state, &instance.instance.id, InstancePayloadType::Edited)
-        .await?;
+    engine::changes::instance(state, &instance.instance.id);
+    if let Err(error) = reconcile_instance(state, instance_id).await {
+        tracing::warn!(
+            "Synced options could not catch up with {instance_id}: {error}"
+        );
+    }
 
     Ok(instance)
 }
@@ -1024,14 +1023,11 @@ pub(crate) async fn monitor_persisted_processes(
     Ok(())
 }
 
-/// Starts the desktop's synced options: the pack worker, the locale indexer, which calls
-/// `on_locales_indexed` after each pass, the startup reconciles and the pack retention pass.
-pub fn start(engine: &Desktop, on_locales_indexed: impl Fn() + Send + 'static) {
+/// Starts the desktop's synced options: the pack worker, the locale indexer, the startup
+/// reconciles and the pack retention pass.
+pub fn start(engine: &Desktop) {
     engine.synced_options().packs.start();
-    super::game_options::start_game_locale_indexer(
-        engine.clone(),
-        on_locales_indexed,
-    );
+    super::game_options::start_game_locale_indexer(engine.clone());
 
     let state = engine.clone();
     tokio::spawn(async move {

@@ -1,6 +1,4 @@
 use crate::ErrorKind;
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
     CreateInstance, EditInstance, Engine, IconConfig, InstanceLink,
@@ -70,8 +68,7 @@ async fn create_inner(
     .await?;
 
     let result = async {
-        emit_instance(state, &instance.id, InstancePayloadType::Created)
-            .await?;
+        crate::changes::instance(state, &instance.id);
 
         crate::state::get_instance(&instance.id, &state.pool)
             .await?
@@ -115,8 +112,7 @@ pub async fn edit(
         .await?
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
 
-    emit_instance(state, &instance.instance.id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, &instance.instance.id);
 
     Ok(instance)
 }
@@ -137,8 +133,7 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
         .await?;
 
     if let Some(instance) = instance {
-        emit_instance(state, &instance.id, InstancePayloadType::Removed)
-            .await?;
+        crate::changes::instance(state, &instance.id);
     }
 
     Ok(())

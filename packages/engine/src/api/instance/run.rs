@@ -383,7 +383,7 @@ pub async fn try_update_playtime_by_instance_id(
             &state.pool,
         )
         .await?;
-        crate::event::emit::emit_play_time(state);
+        crate::changes::play(state);
     }
 
     res

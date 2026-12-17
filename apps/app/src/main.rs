@@ -50,20 +50,18 @@ fn user_agent() -> String {
 
 const CRASH_REPORTS_DSN: &str = "https://41be2737bd5d1543b964c7da351c2053@o4511631054733312.ingest.de.sentry.io/4512543945261136";
 
-/// Starts the engine and signs a dev App in before its routes open. Setup runs it, and opening the
-/// event socket runs it again after a failure.
+/// Starts the engine and signs a dev App in before its routes open. Setup runs it, and
+/// `RetryStartup` runs it again after a failure.
 async fn start_engine(
     app: tauri::AppHandle,
-    events: local_api::events::Events,
+    feeds: engine::Feeds,
     presence: Arc<presence::Presence>,
 ) -> anyhow::Result<Desktop> {
     tracing::info!("Initializing app state...");
     let started = async {
-        let reacting = events.engine.subscribe();
         let state = data_dir::open(
             data_dir::resolve(&app.config().identifier)?,
-            events.engine,
-            events.app,
+            feeds,
             dev::accounts()?,
             // The plugin's stores, behind the page's `TauriPersistence`.
             app.state::<rsfx::persistence::BackingPersistence>()
@@ -81,7 +79,7 @@ async fn start_engine(
             concat!("amberite-app@", env!("CARGO_PKG_VERSION")),
         );
         accounts::self_hosted::bind_origin(state.db(), &state.sessions).await?;
-        reactions::start(&state, Arc::clone(&presence), app.clone(), reacting);
+        reactions::start(&state, Arc::clone(&presence), app.clone());
         #[cfg(debug_assertions)]
         dev::sign_in(&state, &presence).await;
         let prewarming = state.clone();
@@ -222,7 +220,7 @@ fn main() {
     )
     .expect("failed to bind the App's local server");
     let cores = local.cores();
-    let events = local_api::events::Events::default();
+    let feeds = engine::Feeds::new();
     let engine = engine_handle::EngineHandle::default();
     let presence = Arc::new(
         presence::Presence::init()
@@ -234,7 +232,7 @@ fn main() {
         local_api::endpoints::boot::Boot::current(
             tauri_context.package_info().version.to_string(),
         ),
-        events.clone(),
+        feeds.clone(),
         engine.clone(),
         Arc::clone(&presence),
         desktop.clone(),
@@ -371,13 +369,12 @@ fn main() {
         )
         .setup(move |app| {
             let _ = desktop.set(app.handle().clone());
-            app.manage(events.engine.clone());
-            app.manage(events.app.clone());
+            app.manage(feeds.clone());
             let handle = app.handle().clone();
             app.state::<engine_handle::EngineHandle>().start(move || {
                 start_engine(
                     handle.clone(),
-                    events.clone(),
+                    feeds.clone(),
                     Arc::clone(&presence),
                 )
             });

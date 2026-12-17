@@ -169,7 +169,7 @@ impl<'a> InstanceContent<'a> {
             {
                 tracing::warn!(instance_id = %self.instance.id, %error, "Content installed, but metadata caching failed");
             }
-            crate::event::emit::emit_paths_changed(
+            crate::changes::paths(
                 self.state,
                 &self.instance.id,
                 vec![file.relative_path.clone()],

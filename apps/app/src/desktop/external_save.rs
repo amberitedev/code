@@ -2,10 +2,7 @@
 //! to a path the person picked outside the App.
 
 use crate::state::Desktop;
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use crate::local_api::api_error;
 use axum::{Router, extract::State, http::StatusCode};
@@ -18,10 +15,8 @@ use tokio::io::AsyncWriteExt;
 
 use crate::local_api::{
     AppState,
-    endpoints::ops::{
-        ExternalSave, OpResponse, SaveExternalFile, SaveInstanceFileAs,
-    },
-    ops::{Op, Ops},
+    endpoints::ops::{ExternalSave, SaveExternalFile, SaveInstanceFileAs},
+    ops::Ops,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -45,16 +40,11 @@ async fn save_external_file(
         .await
         .map_err(api_error)?;
     ops.start(body.op.clone(), |op| async move {
-        op.until_cancelled(download(&op, url, body)).await
+        op.until_cancelled(download(url, body)).await
     })
 }
 
-async fn download(
-    op: &Op,
-    url: url::Url,
-    save: ExternalSave,
-) -> Result<Option<OpResponse>, ApiError> {
-    op.progress(Some("waiting"), 0, None);
+async fn download(url: url::Url, save: ExternalSave) -> Result<(), ApiError> {
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(60))
@@ -67,15 +57,8 @@ async fn download(
     let mut response = request.send().await.map_err(save_failed)?;
     let status = response.status();
     if !status.is_success() {
-        return Ok(Some(OpResponse {
-            status: status.as_u16(),
-            body: response.text().await.unwrap_or_default(),
-        }));
+        return Err(save_failed(format!("the server answered {status}")));
     }
-    let total = response.content_length();
-    let mut done = 0;
-    let mut last_progress = Instant::now();
-    op.progress(Some("downloading"), done, total);
     let parent = save.path.parent().ok_or_else(|| {
         ApiError::new(ErrorCode::InvalidInput, "Invalid save destination")
     })?;
@@ -85,20 +68,14 @@ async fn download(
     let mut file = tokio::fs::File::from_std(file);
     while let Some(chunk) = response.chunk().await.map_err(save_failed)? {
         file.write_all(&chunk).await.map_err(save_failed)?;
-        done += chunk.len() as u64;
-        if last_progress.elapsed() >= Duration::from_millis(200) {
-            op.progress(Some("downloading"), done, total);
-            last_progress = Instant::now();
-        }
     }
-    op.progress(Some("saving"), done, total);
     file.flush().await.map_err(save_failed)?;
     file.sync_all().await.map_err(save_failed)?;
     drop(file);
     temporary
         .persist(&save.path)
         .map_err(|error| save_failed(error.error))?;
-    Ok(None)
+    Ok(())
 }
 
 fn save_failed(error: impl std::fmt::Display) -> ApiError {
@@ -118,8 +95,7 @@ async fn save_instance_file_as(
             &body.destination,
         )
         .await
-        .map_err(api_error)?;
-        Ok(None)
+        .map_err(api_error)
     })
 }
 
@@ -128,32 +104,20 @@ mod tests {
     use std::collections::HashMap;
 
     use axum::routing::get;
-    use tokio::sync::broadcast;
 
     use super::*;
-    use crate::local_api::events::AppEvent;
 
-    async fn save(url: String, path: std::path::PathBuf) -> AppEvent {
-        let events = broadcast::Sender::new(16);
-        let mut receiver = events.subscribe();
-        let ops = Arc::new(Ops::new(events));
+    async fn save(
+        url: String,
+        path: std::path::PathBuf,
+    ) -> Result<(), ApiError> {
         let save = ExternalSave {
             op: "save".into(),
             path,
             url,
             headers: HashMap::new(),
         };
-        let url = url::Url::parse(&save.url).unwrap();
-        ops.start(save.op.clone(), |op| async move {
-            download(&op, url, save).await
-        })
-        .unwrap();
-        loop {
-            let event = receiver.recv().await.unwrap();
-            if matches!(event, AppEvent::OpEnded { .. }) {
-                return event;
-            }
-        }
+        download(url::Url::parse(&save.url).unwrap(), save).await
     }
 
     #[tokio::test]
@@ -163,17 +127,13 @@ mod tests {
         let url = format!("http://{}/backup.zip", closed.local_addr().unwrap());
         drop(closed);
 
-        let ended = save(url, dir.path().join("backup.zip")).await;
+        let saved = save(url, dir.path().join("backup.zip")).await;
 
-        assert!(matches!(
-            ended,
-            AppEvent::OpEnded { error: Some(error), response: None, .. }
-                if error.error == ErrorCode::ExternalSaveFailed
-        ));
+        assert_eq!(saved.unwrap_err().error, ErrorCode::ExternalSaveFailed);
     }
 
     #[tokio::test]
-    async fn a_refused_download_saves_nothing_and_ends_with_its_status() {
+    async fn a_refused_download_saves_nothing() {
         let listener =
             tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -185,14 +145,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("backup.zip");
 
-        let ended =
+        let saved =
             save(format!("http://{address}/backup.zip"), path.clone()).await;
 
-        assert!(matches!(
-            ended,
-            AppEvent::OpEnded { error: None, response: Some(OpResponse { status: 401, body }), .. }
-                if body == "expired"
-        ));
+        assert_eq!(saved.unwrap_err().error, ErrorCode::ExternalSaveFailed);
         assert!(!path.exists());
     }
 }

@@ -41,7 +41,6 @@ fn screenshot(screenshot: InstanceScreenshot) -> Screenshot {
 mod tests {
     use std::time::Duration;
 
-    use engine::InstancePayloadType;
     use futures::StreamExt;
 
     use super::*;
@@ -88,13 +87,7 @@ mod tests {
         assert_eq!(names, ["a.png"]);
 
         std::fs::write(folder.join("b.png"), b"png").unwrap();
-        engine::emit_instance(
-            &desktop,
-            &id,
-            InstancePayloadType::ScreenshotsUpdated,
-        )
-        .await
-        .unwrap();
+        engine::changes::screenshots(&desktop);
         let joined = async {
             loop {
                 let rows = screenshots.next().await.unwrap().unwrap();

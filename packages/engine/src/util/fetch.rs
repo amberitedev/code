@@ -1,7 +1,7 @@
 //! Functions for fetching information from the Internet
 use super::io::{self, IOError};
-use crate::event::LoadingBarId;
-use crate::event::emit::emit_loading;
+use crate::feeds::LoadingBarId;
+use crate::feeds::emit_loading;
 use crate::state::Sessions;
 use crate::state::content_store::ContentStore;
 use crate::util::content_hash::{ContentHasher, temporary_file};

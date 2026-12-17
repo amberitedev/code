@@ -24,8 +24,8 @@
 //! After step 6, the new directory is the source of truth. If the app stops
 //! during step 7, the next startup finishes deleting the old directory.
 
-use crate::event::EventSink;
-use crate::event::emit::{emit_loading, init_loading};
+use crate::feeds::Feeds;
+use crate::feeds::{emit_loading, init_loading};
 use crate::state::content_store;
 use crate::{ErrorKind, LoadingBarType};
 mod managed_content;
@@ -549,7 +549,7 @@ pub(crate) async fn move_app_directory(
     from: &Path,
     to: &Path,
     pool: &SqliteClient,
-    events: &EventSink,
+    feeds: &Feeds,
 ) -> crate::Result<()> {
     let original_from = normalize(from);
     fs::create_dir_all(to).await?;
@@ -605,7 +605,7 @@ pub(crate) async fn move_app_directory(
         .await?;
     let started = Instant::now();
     let loading = init_loading(
-        events,
+        feeds,
         LoadingBarType::DirectoryMove {
             old: dunce::simplified(&from).to_string_lossy().into_owned(),
             new: dunce::simplified(&to).to_string_lossy().into_owned(),

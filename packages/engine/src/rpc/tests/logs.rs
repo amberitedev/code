@@ -10,7 +10,7 @@ use super::super::engine_rpcs::{
 use super::{Ended, client, failed, host, mine, serve};
 use crate::state::tests::engine;
 
-rsfx::import!({ LogType } from "@amberite/contracts/engine");
+rsfx::import!({ LiveLog, LogType } from "@amberite/contracts/engine");
 
 fn output(filename: &str) -> GetInstanceLogOutput {
     GetInstanceLogOutput {
@@ -61,6 +61,45 @@ async fn access_fails_as_each_call_declares() {
         std::sync::Arc::new(Ended),
     );
     assert_eq!(failed(ended.call(list("mine")).await), "SessionEnded");
+}
+
+/// A screen opened after the game started reads its recent lines first, then each new one.
+#[tokio::test]
+async fn a_late_reader_gets_the_recent_lines_then_the_new_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, host) = host(dir.path(), Side::Client).await;
+    engine
+        .process_manager
+        .print(
+            &engine,
+            "mine",
+            b"one
+two
+",
+        )
+        .await;
+
+    let mut watch = host.stream(WatchLiveLog {
+        instance_id: "mine".into(),
+    });
+    let recent = watch.next().await.unwrap().unwrap();
+    assert!(
+        matches!(&recent, LiveLog::Buffered { output } if output == "one
+two"),
+        "{recent:?}"
+    );
+    engine
+        .process_manager
+        .print(
+            &engine, "mine", b"three
+",
+        )
+        .await;
+    let new = watch.next().await.unwrap().unwrap();
+    assert!(
+        matches!(&new, LiveLog::Legacy { message } if message == "three"),
+        "{new:?}"
+    );
 }
 
 #[tokio::test]
