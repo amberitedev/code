@@ -14,8 +14,6 @@
 			"ignoreDependencies": ["@rsfx/codegen", "@effect/language-service"],
 		},
 		"apps/app": {
-			// The webview runs it, through `include_str!`.
-			"entry": ["src/desktop/webview-logs.js"],
 			// Tauri's `beforeBuildCommand` builds it.
 			"ignoreDependencies": ["@modrinth/app-frontend"],
 		},

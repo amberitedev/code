@@ -6,7 +6,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../i18n.ts'
-import { RetryStartup, Startup } from './startup.ts'
+import { CancelDirectoryChange, RetryStartup, Startup } from './startup.ts'
 
 const startup = Subscription.keyOf('startup', null)
 const starting = HtmlLocator.role('progressbar', { name: 'Starting' })
@@ -57,5 +57,24 @@ it.effect('shows the message of a failure the App cannot name', () =>
 			.subscription(startup, failed({ _tag: 'Unknown', detail: 'The data folder is in use' }))
 			.expect(HtmlLocator.role('alert'))
 			.toHaveText(/Amberite could not start.*The data folder is in use/),
+	),
+)
+
+it.effect('calls off a failed move of the data folder', () =>
+	scene((s) =>
+		s
+			.subscription(startup, failed({ _tag: 'DirectoryMoveFailed' }))
+			.click(HtmlLocator.role('button', { name: 'Cancel directory change' }))
+			.expectExact(CancelDirectoryChange)
+			.resolve(CancelDirectoryChange, Component.noop),
+	),
+)
+
+it.effect('offers no cancel when the start failed for another reason', () =>
+	scene((s) =>
+		s
+			.subscription(startup, failed({ _tag: 'Unknown', detail: 'The data folder is in use' }))
+			.expect(HtmlLocator.role('button', { name: 'Cancel directory change' }))
+			.toBeAbsent(),
 	),
 )

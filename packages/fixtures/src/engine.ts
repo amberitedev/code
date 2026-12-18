@@ -1,8 +1,9 @@
-// The engine's RPCs (`EngineRpcs`) on an App or a Core. An App's are its window's `engine`
-// socket, reached the way a dev browser tab reaches it; a Core's are its `/rpc`.
+// The engine's RPCs (`EngineRpcs`) on an App or a Core, and an App's own (`DesktopRpcs`). An App's
+// are its window's sockets, reached the way a dev browser tab reaches them; a Core's are its `/rpc`.
 
 import * as NodeFS from 'node:fs'
 import * as NodeSocket from '@effect/platform-node/NodeSocket'
+import { DesktopRpcs } from '@amberite/contracts/desktop'
 import { EngineRpcs } from '@amberite/contracts/engine'
 import * as NodeStream from 'node:stream'
 import { handoffFile } from '@rsfx/platform-tauri/vite'
@@ -16,6 +17,7 @@ import { open, reach, restartIfPatched } from './call.ts'
 import { type App, type Core, FixtureError, runtime } from './context.ts'
 
 export type Engine = RpcClient.FromGroup<typeof EngineRpcs, RpcClientError.RpcClientError>
+type Desktop = RpcClient.FromGroup<typeof DesktopRpcs, RpcClientError.RpcClientError>
 
 /**
  * Runs `use` with a client of `who`'s engine: an App's as its user, a Core's as its owner. A
@@ -35,25 +37,57 @@ export async function engine<A, E>(
 	})
 }
 
+/** Runs `use` with a client of `app`'s desktop host. A failure throws with the host's message. */
+export async function desktop<A, E>(
+	app: Pick<App, 'index' | 'name'>,
+	use: (rpc: Desktop) => Effect.Effect<A, E>,
+): Promise<A> {
+	const { page, handoff } = await appHandoff(app)
+	// rsfx's `TauriRpcClient.devSocketUrl('app', ...)`: its root pulls in the window's DOM types.
+	const url = new URL(`ws://127.0.0.1:${handoff.port}/app`)
+	url.searchParams.set('secret', handoff.secret)
+	const socket = NodeSocket.layerWebSocket(url.href, { headers: { origin: page.origin } })
+	const protocol = RpcClient.layerProtocolSocket().pipe(
+		Layer.provide([socket, RpcSerialization.layerJson]),
+	)
+	const exit = await Effect.runPromiseExit(
+		RpcClient.make(DesktopRpcs).pipe(Effect.flatMap(use), Effect.scoped, Effect.provide(protocol)),
+	)
+	if (exit._tag === 'Success') return exit.value
+	throw new FixtureError({
+		message: `${app.name}'s App failed: ${Cause.pretty(exit.cause)}`,
+	})
+}
+
 /**
- * The App's `engine` socket on the dev server rsfx runs beside it. That server takes a page of the
- * App's dev URL, so the socket opens with that origin and the run's secret from the handoff file.
+ * The dev server rsfx runs beside the App takes a page of the App's dev URL, so its sockets open
+ * with that origin and the run's secret from the handoff file.
  */
-async function appProtocol(app: App) {
+async function appHandoff(app: Pick<App, 'index' | 'name'>) {
 	await restartIfPatched(`app:${app.index}`)
 	const tabUrl = runtime().apps.find((entry) => entry.index === app.index)?.tabUrl
 	if (!tabUrl)
 		throw new FixtureError({ message: `${app.name}'s App is not part of the running stack.` })
 	const page = new URL(tabUrl)
 	const file = handoffFile(page.hostname, Number(page.port))
-	let handoff: { readonly port: number; readonly secret: string }
 	try {
-		handoff = JSON.parse(NodeFS.readFileSync(file, 'utf8'))
+		const handoff: { readonly port: number; readonly secret: string } = JSON.parse(
+			NodeFS.readFileSync(file, 'utf8'),
+		)
+		return { page, handoff }
 	} catch (cause) {
 		throw new FixtureError({
 			message: `${app.name}'s App has not handed its dev server to ${file}: ${String(cause)}`,
 		})
 	}
+}
+
+/**
+ * The App's `engine` socket on the dev server rsfx runs beside it. That server takes a page of the
+ * App's dev URL, so the socket opens with that origin and the run's secret from the handoff file.
+ */
+async function appProtocol(app: App) {
+	const { page, handoff } = await appHandoff(app)
 	const url = new URL(`ws://127.0.0.1:${handoff.port}/socket`)
 	url.searchParams.set('secret', handoff.secret)
 	url.searchParams.set('name', 'engine')

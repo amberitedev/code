@@ -13,6 +13,7 @@ use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey, LineEnding};
 use rand::RngExt;
 use reqwest::header::HeaderMap;
 use reqwest::{Response, StatusCode};
+use rsfx::sql_sqlite::SqliteClient;
 use serde::de::DeserializeOwned;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -219,11 +220,14 @@ async fn login_begin_inner(
 pub async fn login_finish(
     code: &str,
     flow: MinecraftLoginFlow,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+    db: &SqliteClient,
 ) -> engine::Result<Credentials> {
-    let (pair, _) =
-        DeviceTokenPair::refresh_and_get_device_token(Utc::now(), exec, true)
-            .await?;
+    let (pair, _) = DeviceTokenPair::refresh_and_get_device_token(
+        Utc::now(),
+        db.pool(),
+        true,
+    )
+    .await?;
 
     let oauth_token = oauth_token(code, &flow.verifier).await?;
     let sisu_authorize = sisu_authorize(
@@ -270,7 +274,7 @@ pub async fn login_finish(
         ..credentials.offline_profile
     };
 
-    credentials.upsert(exec).await?;
+    credentials.upsert(db).await?;
 
     Ok(credentials)
 }
@@ -291,7 +295,6 @@ pub struct Credentials {
 }
 
 #[derive(Serialize, Debug, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct MinecraftAccountSummary {
     pub profile: MinecraftProfile,
     pub expires: DateTime<Utc>,
@@ -361,10 +364,7 @@ impl Credentials {
 
     /// Refreshes the authentication tokens for this user if they are expired, or
     /// very close to expiration.
-    async fn refresh(
-        &mut self,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-    ) -> engine::Result<()> {
+    async fn refresh(&mut self, db: &SqliteClient) -> engine::Result<()> {
         // Use a margin of 5 minutes to give e.g. Minecraft and potentially
         // other operations that depend on a fresh token 5 minutes to complete
         // from now, and deal with some classes of clock skew
@@ -376,7 +376,7 @@ impl Credentials {
         let (pair, current_date) =
             DeviceTokenPair::refresh_and_get_device_token(
                 oauth_token.date,
-                exec,
+                db.pool(),
                 true,
             )
             .await?;
@@ -405,7 +405,7 @@ impl Credentials {
         self.expires = oauth_token.date
             + Duration::seconds(oauth_token.value.expires_in as i64);
 
-        self.upsert(exec).await?;
+        self.upsert(db).await?;
 
         Ok(())
     }
@@ -558,14 +558,14 @@ impl Credentials {
 
     /// Like [`get_active`](Self::get_active), but enforces credentials to be
     /// successfully refreshed unless the network is unreachable or times out.
-    #[tracing::instrument]
+    #[tracing::instrument(skip(db))]
     pub async fn get_default_credential(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+        db: &SqliteClient,
     ) -> engine::Result<Option<Credentials>> {
-        let credentials = Self::get_active(exec).await?;
+        let credentials = Self::get_active(db).await?;
 
         if let Some(mut creds) = credentials {
-            let res = creds.refresh(exec).await;
+            let res = creds.refresh(db).await;
 
             match res {
                 Ok(_) => Ok(Some(creds)),
@@ -584,13 +584,13 @@ impl Credentials {
 
                     if auth_error.is_some_and(|error| error.is_invalid_grant())
                     {
-                        Self::remove(creds.offline_profile.id, exec).await?;
+                        Self::remove(creds.offline_profile.id, db).await?;
 
                         if let Some((_, mut user)) =
-                            Self::get_all(exec).await?.into_iter().next()
+                            Self::get_all(db).await?.into_iter().next()
                         {
                             user.active = true;
-                            user.upsert(exec).await?;
+                            user.upsert(db).await?;
                         }
 
                         return Ok(None);
@@ -606,9 +606,7 @@ impl Credentials {
 
     /// Fetches the currently selected credentials from the database, attempting
     /// to refresh them if they are expired.
-    pub async fn get_active(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-    ) -> engine::Result<Option<Self>> {
+    pub async fn get_active(db: &SqliteClient) -> engine::Result<Option<Self>> {
         let res = sqlx::query!(
             "
             SELECT
@@ -617,7 +615,7 @@ impl Credentials {
             WHERE active = TRUE
             "
         )
-        .fetch_optional(exec)
+        .fetch_optional(db.pool())
         .await?;
 
         Ok(match res {
@@ -636,7 +634,7 @@ impl Credentials {
                         .unwrap_or_else(Utc::now),
                     active: x.active == 1,
                 };
-                credentials.refresh(exec).await.ok();
+                credentials.refresh(db).await.ok();
                 Some(credentials)
             }
             None => None,
@@ -644,7 +642,7 @@ impl Credentials {
     }
 
     pub async fn get_all(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+        db: &SqliteClient,
     ) -> engine::Result<DashMap<Uuid, Self>> {
         let rows = sqlx::query!(
             "
@@ -653,7 +651,7 @@ impl Credentials {
             FROM minecraft_users
             "
         )
-        .fetch_all(exec)
+        .fetch_all(db.pool())
         .await?;
 
         // Refreshing reads and writes the pool, so the rows are read first.
@@ -674,17 +672,14 @@ impl Credentials {
                     .unwrap_or_else(Utc::now),
                 active: x.active == 1,
             };
-            credentials.refresh(exec).await.ok();
+            credentials.refresh(db).await.ok();
             all.insert(uuid, credentials);
         }
 
         Ok(all)
     }
 
-    pub async fn upsert(
-        &self,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-    ) -> engine::Result<()> {
+    pub async fn upsert(&self, db: &SqliteClient) -> engine::Result<()> {
         let profile = self.maybe_online_profile().await;
         let expires = self.expires.timestamp();
         let uuid = profile.id.as_hyphenated().to_string();
@@ -696,7 +691,7 @@ impl Credentials {
                 SET active = FALSE
                 ",
             )
-            .execute(exec)
+            .execute(db.pool())
             .await?;
         }
 
@@ -718,16 +713,13 @@ impl Credentials {
             self.refresh_token,
             expires,
         )
-            .execute(exec)
+            .execute(db.pool())
             .await?;
-
+        changed(db);
         Ok(())
     }
 
-    pub async fn remove(
-        uuid: Uuid,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    ) -> engine::Result<()> {
+    pub async fn remove(uuid: Uuid, db: &SqliteClient) -> engine::Result<()> {
         let uuid = uuid.as_hyphenated().to_string();
 
         sqlx::query!(
@@ -736,11 +728,17 @@ impl Credentials {
             ",
             uuid,
         )
-        .execute(exec)
+        .execute(db.pool())
         .await?;
-
+        changed(db);
         Ok(())
     }
+}
+
+/// Every write of an account tells the account list, whichever path made it.
+fn changed(db: &SqliteClient) {
+    db.reactivity()
+        .invalidate([crate::accounts::keys::MINECRAFT]);
 }
 
 impl Serialize for Credentials {
@@ -1292,8 +1290,6 @@ async fn minecraft_token(
 #[derive(
     sqlx::Type, Deserialize, Serialize, Debug, Copy, Clone, PartialEq, Eq,
 )]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "SkinModel"))]
 #[serde(rename_all = "UPPERCASE")]
 #[sqlx(rename_all = "UPPERCASE")]
 pub enum MinecraftSkinVariant {
@@ -1308,7 +1304,6 @@ pub enum MinecraftSkinVariant {
 }
 
 #[derive(Deserialize, Serialize, Debug, Copy, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "UPPERCASE")]
 pub enum MinecraftCharacterExpressionState {
     /// This expression is selected for being displayed ingame.
@@ -1324,7 +1319,6 @@ pub enum MinecraftCharacterExpressionState {
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct MinecraftSkin {
     /// The UUID of this skin object.
     ///
@@ -1395,7 +1389,6 @@ fn normalize_skin_alias_case<'de, D: Deserializer<'de>>(
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct MinecraftCape {
     /// The UUID of the cape.
     pub id: Uuid,
@@ -1409,7 +1402,6 @@ pub struct MinecraftCape {
 }
 
 #[derive(Deserialize, Serialize, Debug, Default, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct MinecraftProfile {
     /// The UUID of the player.
     #[serde(default)]
@@ -1747,7 +1739,7 @@ mod persistence_tests {
     use super::*;
     use sqlx::sqlite::SqlitePoolOptions;
 
-    async fn pool() -> sqlx::SqlitePool {
+    async fn pool() -> SqliteClient {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
@@ -1765,7 +1757,7 @@ mod persistence_tests {
         .execute(&pool)
         .await
         .unwrap();
-        pool
+        rsfx::sql_sqlite::sqlite_client::from_pool(pool)
     }
 
     /// Seeds the profile cache, so `upsert` never asks Mojang for the profile.
@@ -1818,6 +1810,41 @@ mod persistence_tests {
     }
 
     #[tokio::test]
+    async fn removing_an_account_tells_the_account_list() {
+        use futures::StreamExt as _;
+
+        let pool = pool().await;
+        let uuid = Uuid::new_v4();
+        credentials(uuid, "Alex", true)
+            .await
+            .upsert(&pool)
+            .await
+            .unwrap();
+        let reader = pool.clone();
+        let mut list =
+            pool.reactivity().stream(
+                [crate::accounts::keys::MINECRAFT],
+                move || {
+                    let pool = reader.clone();
+                    async move {
+                        Credentials::get_all(&pool).await.map(|all| all.len())
+                    }
+                },
+            );
+        assert_eq!(list.next().await.unwrap().unwrap(), 1);
+
+        Credentials::remove(uuid, &pool).await.unwrap();
+
+        let after = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            list.next(),
+        )
+        .await
+        .expect("the list heard of the removal");
+        assert_eq!(after.unwrap().unwrap(), 0);
+    }
+
+    #[tokio::test]
     async fn device_token_and_private_key_round_trip_through_sqlite() {
         let pool = pool().await;
         let pair = DeviceTokenPair {
@@ -1832,9 +1859,9 @@ mod persistence_tests {
                 )]),
             },
         };
-        pair.upsert(&pool).await.unwrap();
+        pair.upsert(pool.pool()).await.unwrap();
 
-        let loaded = DeviceTokenPair::get(&pool).await.unwrap().unwrap();
+        let loaded = DeviceTokenPair::get(pool.pool()).await.unwrap().unwrap();
         assert_eq!(loaded.token.token, pair.token.token);
         assert_eq!(loaded.token.display_claims, pair.token.display_claims);
         assert_eq!(loaded.key.id, pair.key.id);

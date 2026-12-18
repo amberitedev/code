@@ -7,29 +7,11 @@ import {
 	DesyncServerMode,
 	ImportLauncherType,
 	InstanceSyncedOptions,
-	JavaVersion,
 	ProcessMetadata,
 	ProjectType,
 	World,
 	WorldWithInstance,
 } from './engine'
-
-export const Platform = Schema.Literals(['windows', 'macos', 'linux'])
-export type Platform = typeof Platform.Type
-
-export const Boot = Schema.Struct({
-	version: Schema.String,
-	platform: Platform,
-	os_version: Schema.String,
-	/** A debug build. */
-	dev: Schema.Boolean,
-	updates_enabled: Schema.Boolean,
-	/** Hover styles crash older macOS WebKit. */
-	disable_mouseover: Schema.Boolean,
-	/** The dev backend a debug build's dev config names. */
-	backend_url: Schema.NullOr(Schema.String),
-})
-export type Boot = typeof Boot.Type
 
 export const CoreTarget = Schema.Struct({
 	core_id: Schema.String,
@@ -72,58 +54,6 @@ export const CoreSessionKey = Schema.Struct({
 })
 export type CoreSessionKey = typeof CoreSessionKey.Type
 
-export const DialogFilter = Schema.Struct({
-	name: Schema.String,
-	/** Without the dot. */
-	extensions: Schema.Array(Schema.String),
-})
-export type DialogFilter = typeof DialogFilter.Type
-
-export const OpenDialog = Schema.Struct({
-	title: Schema.NullOr(Schema.String),
-	/** A folder to start in, or a file name, with or without its folder. */
-	default_path: Schema.NullOr(Schema.String),
-	directory: Schema.Boolean,
-	multiple: Schema.Boolean,
-	filters: Schema.Array(DialogFilter),
-})
-export type OpenDialog = typeof OpenDialog.Type
-
-export const SaveDialog = Schema.Struct({
-	title: Schema.NullOr(Schema.String),
-	default_path: Schema.NullOr(Schema.String),
-	filters: Schema.Array(DialogFilter),
-})
-export type SaveDialog = typeof SaveDialog.Type
-
-export const ExternalLink = Schema.Struct({
-	url: Schema.String,
-})
-export type ExternalLink = typeof ExternalLink.Type
-
-export const LocalPath = Schema.Struct({
-	path: Schema.String,
-})
-export type LocalPath = typeof LocalPath.Type
-
-export const AppFolder = Schema.Union([
-	Schema.Struct({
-		folder: Schema.Literal('launcher_logs'),
-	}),
-	Schema.Struct({
-		folder: Schema.Literal('app_db_backups'),
-	}),
-	Schema.Struct({
-		folder: Schema.Literal('synced_options'),
-	}),
-	Schema.Struct({
-		folder: Schema.Literal('screenshot'),
-		instance_id: Schema.String,
-		file_name: Schema.String,
-	}),
-])
-export type AppFolder = typeof AppFolder.Type
-
 export const NewShortcut = Schema.Struct({
 	instance_name: Schema.String,
 	instance_id: Schema.String,
@@ -132,71 +62,6 @@ export const NewShortcut = Schema.Struct({
 	singleplayer_world: Schema.NullOr(Schema.String),
 })
 export type NewShortcut = typeof NewShortcut.Type
-
-export const WebviewLogLevel = Schema.Literals(['trace', 'debug', 'info', 'warn', 'error'])
-export type WebviewLogLevel = typeof WebviewLogLevel.Type
-
-export const WebviewLog = Schema.Struct({
-	level: WebviewLogLevel,
-	message: Schema.String,
-})
-export type WebviewLog = typeof WebviewLog.Type
-
-export const OnboardingChecklist = Schema.Struct({
-	has_created_instance: Schema.Boolean,
-	has_logged_into_minecraft: Schema.Boolean,
-	has_logged_into_modrinth: Schema.Boolean,
-	show_checklist: Schema.Boolean,
-})
-export type OnboardingChecklist = typeof OnboardingChecklist.Type
-
-export const CommandPayload = Schema.Union([
-	Schema.Struct({
-		event: Schema.Literal('InstallMod'),
-		id: Schema.String,
-	}),
-	Schema.Struct({
-		event: Schema.Literal('InstallVersion'),
-		id: Schema.String,
-	}),
-	Schema.Struct({
-		event: Schema.Literal('InstallModpack'),
-		id: Schema.String,
-	}),
-	Schema.Struct({
-		event: Schema.Literal('InstallServer'),
-		id: Schema.String,
-	}),
-	Schema.Struct({
-		event: Schema.Literal('LaunchInstance'),
-		id: Schema.String,
-		server: Schema.NullOr(Schema.String),
-		singleplayer_world: Schema.NullOr(Schema.String),
-	}),
-	Schema.Struct({
-		event: Schema.Literal('InstallSharedInstanceInvite'),
-		invite_id: Schema.String,
-	}),
-	Schema.Struct({
-		event: Schema.Literal('RunMRPack'),
-		path: Schema.String,
-	}),
-	Schema.Struct({
-		event: Schema.Literal('PlayHostingServer'),
-		server_id: Schema.String,
-		world_id: Schema.String,
-	}),
-])
-export type CommandPayload = typeof CommandPayload.Type
-
-export const AmberiteCommand = Schema.Struct({
-	event: Schema.Literal('ApproveCore'),
-	code: Schema.String,
-})
-export type AmberiteCommand = typeof AmberiteCommand.Type
-
-export const Command = Schema.Union([CommandPayload, AmberiteCommand])
-export type Command = typeof Command.Type
 
 export const RecentIconConfigs = Schema.Array(IconConfig)
 export type RecentIconConfigs = typeof RecentIconConfigs.Type
@@ -669,134 +534,6 @@ export const ScreenshotGroupImport = Schema.Struct({
 })
 export type ScreenshotGroupImport = typeof ScreenshotGroupImport.Type
 
-export const Cape = Schema.Struct({
-	/** An identifier for this cape, potentially unique to the owning player. */
-	id: Schema.String,
-	/** The name of the cape. */
-	name: Schema.String,
-	/** The URL of the cape PNG texture. */
-	texture: Schema.String,
-	/**
-	 * Whether the cape is currently equipped in the Minecraft profile of its corresponding
-	 * player.
-	 */
-	is_equipped: Schema.Boolean,
-})
-export type Cape = typeof Cape.Type
-
-export const SkinModel = Schema.Literals(['CLASSIC', 'SLIM', 'UNKNOWN'])
-export type SkinModel = typeof SkinModel.Type
-
-export const SkinSource = Schema.Literals(['default', 'custom_external', 'custom'])
-export type SkinSource = typeof SkinSource.Type
-
-export const Skin = Schema.Struct({
-	/** A key used to recognize this skin texture. */
-	texture_key: Schema.String,
-	/** The name of the skin, if available. */
-	name: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	/** The section this skin should be grouped under, if available. */
-	section: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	/** The variant of the skin model. */
-	variant: SkinModel,
-	/**
-	 * The UUID of the cape that this skin uses, if any.
-	 *
-	 * If `None`, this skin uses no cape.
-	 */
-	cape_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	/** The URL of the skin PNG texture. Can also be a data URL. */
-	texture: Schema.String,
-	/** The source of the skin, which represents how the app knows about it. */
-	source: SkinSource,
-	/**
-	 * Whether the skin is currently equipped in the Minecraft profile of its corresponding
-	 * player.
-	 */
-	is_equipped: Schema.Boolean,
-})
-export type Skin = typeof Skin.Type
-
-export const NewCustomSkin = Schema.Struct({
-	texture_blob: Schema.Array(Schema.Number),
-	variant: SkinModel,
-	cape: Schema.optionalKey(Schema.NullOr(Cape)),
-})
-export type NewCustomSkin = typeof NewCustomSkin.Type
-
-export const CustomSkinSave = Schema.Struct({
-	skin: Skin,
-	texture_blob: Schema.Array(Schema.Number),
-	variant: SkinModel,
-	cape: Schema.optionalKey(Schema.NullOr(Cape)),
-	replace_texture: Schema.Boolean,
-})
-export type CustomSkinSave = typeof CustomSkinSave.Type
-
-export const SkinFlushQuery = Schema.Struct({
-	profile_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
-})
-export type SkinFlushQuery = typeof SkinFlushQuery.Type
-
-export const UrlOrBlob = Schema.Union([Schema.String, Schema.Array(Schema.Number)])
-export type UrlOrBlob = typeof UrlOrBlob.Type
-
-export const SkinPreviewRender = Schema.Struct({
-	skin: Skin,
-	cape_texture: Schema.optionalKey(Schema.NullOr(Schema.String)),
-})
-export type SkinPreviewRender = typeof SkinPreviewRender.Type
-
-export const SkinEarsQuery = Schema.Struct({
-	texture: UrlOrBlob,
-	slim: Schema.Boolean,
-})
-export type SkinEarsQuery = typeof SkinEarsQuery.Type
-
-export const SkinEarsTexture = Schema.Struct({
-	width: Schema.Number,
-	height: Schema.Number,
-	/** Base64. */
-	rgba: Schema.String,
-})
-export type SkinEarsTexture = typeof SkinEarsTexture.Type
-
-export const SkinEarsTexturePair = Schema.Struct({
-	base: SkinEarsTexture,
-	emissive: Schema.optionalKey(Schema.NullOr(SkinEarsTexture)),
-})
-export type SkinEarsTexturePair = typeof SkinEarsTexturePair.Type
-
-export const SkinEars = Schema.Struct({
-	skin: SkinEarsTexturePair,
-	displaced_skin: Schema.optionalKey(Schema.NullOr(SkinEarsTexturePair)),
-	wing: Schema.optionalKey(Schema.NullOr(SkinEarsTexturePair)),
-	cape: Schema.optionalKey(Schema.NullOr(SkinEarsTexturePair)),
-	quads: Schema.Array(
-		Schema.Struct({
-			part: Schema.Literals(['head', 'torso', 'left_arm', 'right_arm', 'left_leg', 'right_leg']),
-			texture: Schema.Literals(['skin', 'displaced_skin', 'wing', 'cape']),
-			positions: Schema.Array(Schema.Tuple([Schema.Number, Schema.Number, Schema.Number])),
-			uvs: Schema.Array(Schema.Tuple([Schema.Number, Schema.Number])),
-		}),
-	),
-})
-export type SkinEars = typeof SkinEars.Type
-
-export const DebugExport = Schema.Struct({
-	op: Schema.String,
-	path: Schema.String,
-})
-export type DebugExport = typeof DebugExport.Type
-
-export const ExternalSave = Schema.Struct({
-	op: Schema.String,
-	path: Schema.String,
-	url: Schema.String,
-	headers: Schema.Record(Schema.String, Schema.String),
-})
-export type ExternalSave = typeof ExternalSave.Type
-
 export const LocalUpload = Schema.Struct({
 	op: Schema.String,
 	url: Schema.String,
@@ -818,110 +555,6 @@ export const InstanceFileSave = Schema.Struct({
 })
 export type InstanceFileSave = typeof InstanceFileSave.Type
 
-export const AvailableUpdate = Schema.Struct({
-	version: Schema.String,
-})
-export type AvailableUpdate = typeof AvailableUpdate.Type
-
-export const UpdateDownload = Schema.Struct({
-	op: Schema.String,
-})
-export type UpdateDownload = typeof UpdateDownload.Type
-
-export const RestartAfterUpdate = Schema.Struct({
-	restart: Schema.Boolean,
-})
-export type RestartAfterUpdate = typeof RestartAfterUpdate.Type
-
-export const MinecraftCharacterExpressionState = Schema.Literals(['ACTIVE', 'INACTIVE', 'UNKNOWN'])
-export type MinecraftCharacterExpressionState = typeof MinecraftCharacterExpressionState.Type
-
-export const MinecraftSkin = Schema.Struct({
-	/**
-	 * The UUID of this skin object.
-	 *
-	 * As of 2025-04-08, in the production Mojang profile endpoint this UUID
-	 * changes every time the player changes their skin, even if the skin
-	 * texture is the same as before.
-	 */
-	id: Schema.String,
-	/**
-	 * The selection state of the skin.
-	 *
-	 * As of 2025-04-08, in the production Mojang profile endpoint this
-	 * is always `ACTIVE`, as only a single skin representing the current
-	 * skin is returned.
-	 */
-	state: MinecraftCharacterExpressionState,
-	/**
-	 * The URL to the skin texture.
-	 *
-	 * As of 2025-04-08, in the production Mojang profile endpoint the file
-	 * name for this URL is a hash of the skin texture, so that different
-	 * players using the same skin texture will share a texture URL.
-	 */
-	url: Schema.String,
-	/**
-	 * A hash of the skin texture.
-	 *
-	 * As of 2025-04-08, in the production Mojang profile endpoint this
-	 * is always set and the same as the file name of the skin texture URL.
-	 */
-	textureKey: Schema.NullOr(Schema.String),
-	/** The player model variant this skin is for. */
-	variant: SkinModel,
-	/**
-	 * User-friendly name for the skin.
-	 *
-	 * As of 2025-04-08, in the production Mojang profile endpoint this is
-	 * only set if the player has not set a custom skin, and this skin object
-	 * is therefore the default skin for the player's UUID.
-	 */
-	alias: Schema.NullOr(Schema.String),
-})
-export type MinecraftSkin = typeof MinecraftSkin.Type
-
-export const MinecraftCape = Schema.Struct({
-	/** The UUID of the cape. */
-	id: Schema.String,
-	/** The selection state of the cape. */
-	state: MinecraftCharacterExpressionState,
-	/** The URL to the cape texture. */
-	url: Schema.String,
-	/** The user-friendly name for the cape. */
-	alias: Schema.String,
-})
-export type MinecraftCape = typeof MinecraftCape.Type
-
-export const MinecraftProfile = Schema.Struct({
-	/** The UUID of the player. */
-	id: Schema.String,
-	/** The username of the player. */
-	name: Schema.String,
-	/**
-	 * The skins the player is known to have.
-	 *
-	 * As of 2025-04-08, in the production Mojang profile endpoint every
-	 * player has a single skin.
-	 */
-	skins: Schema.Array(MinecraftSkin),
-	/** The capes the player is known to have. */
-	capes: Schema.Array(MinecraftCape),
-})
-export type MinecraftProfile = typeof MinecraftProfile.Type
-
-export const MinecraftAccountSummary = Schema.Struct({
-	profile: MinecraftProfile,
-	expires: Schema.String,
-	active: Schema.Boolean,
-})
-export type MinecraftAccountSummary = typeof MinecraftAccountSummary.Type
-
-export const MinecraftAccountParams = Schema.Struct({
-	id: Schema.String,
-})
-export type MinecraftAccountParams = typeof MinecraftAccountParams.Type
-
 export const ModrinthCredentials = Schema.Struct({
 	session: Schema.String,
 	expires: Schema.String,
@@ -929,15 +562,6 @@ export const ModrinthCredentials = Schema.Struct({
 	active: Schema.Boolean,
 })
 export type ModrinthCredentials = typeof ModrinthCredentials.Type
-
-export const ModrinthAuthFlow = Schema.Literals(['sign-in', 'sign-up'])
-export type ModrinthAuthFlow = typeof ModrinthAuthFlow.Type
-
-export const ModrinthSignIn = Schema.Struct({
-	flow: ModrinthAuthFlow,
-	add_account: Schema.Boolean,
-})
-export type ModrinthSignIn = typeof ModrinthSignIn.Type
 
 export const ServerJoin = Schema.Struct({
 	instance_id: Schema.String,
@@ -991,15 +615,6 @@ export const InstanceGroupUpdate = Schema.Struct({
 	name: Schema.String,
 })
 export type InstanceGroupUpdate = typeof InstanceGroupUpdate.Type
-
-export const JavaTest = Schema.Struct({
-	path: Schema.String,
-	major_version: Schema.Number,
-})
-export type JavaTest = typeof JavaTest.Type
-
-export const JavaAtPath = JavaVersion
-export type JavaAtPath = typeof JavaAtPath.Type
 
 export const Launcher = Schema.Struct({
 	launcher_type: ImportLauncherType,
@@ -1075,10 +690,6 @@ export const health = {
 	checkHealth: endpoint('GET', '/health', { auth: 'none' }),
 }
 
-export const boot = {
-	getBoot: endpoint('GET', '/app/boot', { auth: 'none', response: Boot }),
-}
-
 export const pairedCores = {
 	connectCore: endpoint('POST', '/app/cores/connect', {
 		auth: 'none',
@@ -1099,42 +710,10 @@ export const pairedCores = {
 }
 
 export const desktop = {
-	pickFiles: endpoint('POST', '/app/dialog/open', {
-		auth: 'none',
-		body: OpenDialog,
-		response: Schema.NullOr(Schema.Array(Schema.String)),
-	}),
-	pickSavePath: endpoint('POST', '/app/dialog/save', {
-		auth: 'none',
-		body: SaveDialog,
-		response: Schema.NullOr(Schema.String),
-	}),
-	openUrl: endpoint('POST', '/app/opener/url', { auth: 'none', body: ExternalLink }),
-	openPath: endpoint('POST', '/app/opener/path', { auth: 'none', body: LocalPath }),
-	revealPath: endpoint('POST', '/app/opener/reveal', { auth: 'none', body: LocalPath }),
-	openFolder: endpoint('POST', '/app/folders/open', { auth: 'none', body: AppFolder }),
 	createShortcut: endpoint('POST', '/app/shortcuts', {
 		auth: 'none',
 		body: NewShortcut,
 		response: Schema.String,
-	}),
-	checkNetworkMetered: endpoint('GET', '/app/network/metered', {
-		auth: 'none',
-		response: Schema.Boolean,
-	}),
-	logFromWebview: endpoint('POST', '/app/webview-log', {
-		auth: 'none',
-		body: Schema.Array(WebviewLog),
-	}),
-	getOpeningCommand: endpoint('GET', '/app/opening-command', {
-		auth: 'none',
-		response: Schema.NullOr(Command),
-	}),
-	getJavaAt: endpoint('GET', '/app/java', { auth: 'none', query: LocalPath, response: JavaAtPath }),
-	testJavaAt: endpoint('GET', '/app/java/test', {
-		auth: 'none',
-		query: JavaTest,
-		response: Schema.Boolean,
 	}),
 }
 
@@ -1410,132 +989,13 @@ export const screenshots = {
 	}),
 }
 
-export const skins = {
-	listCapes: endpoint('GET', '/app/skins/capes', { auth: 'none', response: Schema.Array(Cape) }),
-	listSkins: endpoint('GET', '/app/skins', { auth: 'none', response: Schema.Array(Skin) }),
-	saveCustomSkin: endpoint('POST', '/app/skins', {
-		auth: 'none',
-		body: CustomSkinSave,
-		response: Skin,
-	}),
-	removeCustomSkin: endpoint('DELETE', '/app/skins', { auth: 'none', body: Skin }),
-	setCustomSkinOrder: endpoint('PUT', '/app/skins/order', {
-		auth: 'none',
-		body: Schema.Array(Schema.String),
-	}),
-	addAndEquipCustomSkin: endpoint('POST', '/app/skins/equipped', {
-		auth: 'none',
-		body: NewCustomSkin,
-		response: Skin,
-	}),
-	equipSkin: endpoint('PUT', '/app/skins/equipped', { auth: 'none', body: Skin }),
-	unequipSkin: endpoint('DELETE', '/app/skins/equipped', { auth: 'none' }),
-	flushPendingSkinChange: endpoint('POST', '/app/skins/flush', {
-		auth: 'none',
-		query: SkinFlushQuery,
-	}),
-	normalizeSkinTexture: endpoint('POST', '/app/skins/normalize', {
-		auth: 'none',
-		body: UrlOrBlob,
-		response: Raw,
-	}),
-	renderSkinPreview: endpoint('POST', '/app/skins/render/preview', {
-		auth: 'none',
-		body: SkinPreviewRender,
-		response: Schema.String,
-	}),
-	renderSkinHead: endpoint('POST', '/app/skins/render/head', {
-		auth: 'none',
-		body: Skin,
-		response: Schema.String,
-	}),
-	getSkinEars: endpoint('POST', '/app/skins/ears', {
-		auth: 'none',
-		body: SkinEarsQuery,
-		response: Schema.NullOr(SkinEars),
-	}),
-}
-
 export const ops = {
 	listOps: endpoint('GET', '/app/ops', { auth: 'none', response: Schema.Array(Schema.String) }),
 	cancelOp: endpoint('DELETE', '/app/ops/{id}', { auth: 'none', params: IdParams }),
-	exportDebugInfo: endpoint('POST', '/app/ops/debug-export', { auth: 'none', body: DebugExport }),
-	saveExternalFile: endpoint('POST', '/app/ops/external-save', {
-		auth: 'none',
-		body: ExternalSave,
-	}),
 	uploadLocalFile: endpoint('POST', '/app/ops/upload', { auth: 'none', body: LocalUpload }),
 	saveInstanceFileAs: endpoint('POST', '/app/ops/instance-file-save', {
 		auth: 'none',
 		body: InstanceFileSave,
-	}),
-}
-
-export const updates = {
-	checkForUpdate: endpoint('POST', '/app/updates/check', {
-		auth: 'none',
-		response: Schema.NullOr(AvailableUpdate),
-	}),
-	getUpdateSize: endpoint('GET', '/app/updates/size', {
-		auth: 'none',
-		response: Schema.NullOr(Schema.Number),
-	}),
-	downloadUpdate: endpoint('POST', '/app/ops/update-download', {
-		auth: 'none',
-		body: UpdateDownload,
-	}),
-	discardDownloadedUpdate: endpoint('DELETE', '/app/updates/downloaded', { auth: 'none' }),
-	setRestartAfterUpdate: endpoint('PUT', '/app/updates/restart-after', {
-		auth: 'none',
-		body: RestartAfterUpdate,
-	}),
-	restartApp: endpoint('POST', '/app/restart', { auth: 'none' }),
-}
-
-export const localAccounts = {
-	checkMinecraftReachable: endpoint('GET', '/app/accounts/minecraft/reachable', { auth: 'none' }),
-	signInToMinecraft: endpoint('POST', '/app/accounts/minecraft/login', {
-		auth: 'none',
-		response: MinecraftAccountSummary,
-	}),
-	listMinecraftAccounts: endpoint('GET', '/app/accounts/minecraft', {
-		auth: 'none',
-		response: Schema.Array(MinecraftAccountSummary),
-	}),
-	getDefaultMinecraftAccount: endpoint('GET', '/app/accounts/minecraft/default', {
-		auth: 'none',
-		response: Schema.NullOr(Schema.String),
-	}),
-	setDefaultMinecraftAccount: endpoint('PUT', '/app/accounts/minecraft/default', {
-		auth: 'none',
-		body: Schema.String,
-	}),
-	removeMinecraftAccount: endpoint('DELETE', '/app/accounts/minecraft/{id}', {
-		auth: 'none',
-		params: MinecraftAccountParams,
-	}),
-	signInToModrinth: endpoint('POST', '/app/accounts/modrinth/login', {
-		auth: 'none',
-		body: ModrinthSignIn,
-		response: ModrinthCredentials,
-	}),
-	cancelModrinthSignIn: endpoint('DELETE', '/app/accounts/modrinth/login', { auth: 'none' }),
-	signOutOfModrinth: endpoint('POST', '/app/accounts/modrinth/logout', { auth: 'none' }),
-	getActiveModrinthAccount: endpoint('GET', '/app/accounts/modrinth/active', {
-		auth: 'none',
-		response: Schema.NullOr(ModrinthCredentials),
-	}),
-	listModrinthAccounts: endpoint('GET', '/app/accounts/modrinth', {
-		auth: 'none',
-		response: Schema.Array(ModrinthCredentials),
-	}),
-	setActiveModrinthAccount: endpoint('PUT', '/app/accounts/modrinth/active', {
-		auth: 'none',
-		body: Schema.String,
-	}),
-	removeModrinthAccount: endpoint('DELETE', '/app/accounts/modrinth/{id}', {
-		auth: 'none',
-		params: IdParams,
 	}),
 }
 
@@ -1549,28 +1009,6 @@ export const launch = {
 	joinSingleplayerWorld: endpoint('POST', '/app/launch/singleplayer', {
 		auth: 'none',
 		body: SingleplayerJoin,
-	}),
-}
-
-export const settings = {
-	cancelDirectoryChange: endpoint('DELETE', '/app/settings/directory-change', { auth: 'none' }),
-	getDefaultAppDirectory: endpoint('GET', '/app/settings/default-directory', {
-		auth: 'none',
-		response: Schema.String,
-	}),
-	getSandboxUnavailableReason: endpoint('GET', '/app/settings/sandbox-unavailable-reason', {
-		auth: 'none',
-		response: Schema.NullOr(Schema.String),
-	}),
-}
-
-export const onboarding = {
-	getOnboardingChecklist: endpoint('GET', '/app/onboarding/checklist', {
-		auth: 'none',
-		response: OnboardingChecklist,
-	}),
-	skipCreateInstanceOnboarding: endpoint('POST', '/app/onboarding/checklist/skip-create-instance', {
-		auth: 'none',
 	}),
 }
 

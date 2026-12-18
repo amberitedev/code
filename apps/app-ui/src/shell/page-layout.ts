@@ -9,7 +9,7 @@ import { Sidebar } from './sidebar.ts'
  * (such as a project's gradient), and the sidebar column, showing the page's `sidebar` or the
  * App's default. Every page draws itself through this, so all of it stays in the page's own tree.
  */
-export const PageLayout = <M, R>(
+export const PageLayout = <M, R = never>(
 	h: Html.H<M>,
 	{
 		main,

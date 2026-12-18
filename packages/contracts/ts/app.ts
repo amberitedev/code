@@ -3,23 +3,7 @@
 
 import type { IconConfig, Dialer, Endpoint } from './protocol'
 import type { CoreSession } from './core'
-import type { ImportLauncherType, InstanceSyncedOptions, World, WorldWithInstance, DesyncServerMode, ProcessMetadata, JavaVersion, ProjectType } from './engine'
-
-export type Boot = { version: string, platform: Platform, os_version: string, 
-/**
- * A debug build.
- */
-dev: boolean, updates_enabled: boolean, 
-/**
- * Hover styles crash older macOS WebKit.
- */
-disable_mouseover: boolean, 
-/**
- * The dev backend a debug build's dev config names.
- */
-backend_url: string | null, };
-
-export type Platform = "windows" | "macos" | "linux";
+import type { ImportLauncherType, InstanceSyncedOptions, World, WorldWithInstance, DesyncServerMode, ProcessMetadata, ProjectType } from './engine'
 
 export type CoreTarget = { core_id: string, account: string, 
 /**
@@ -52,35 +36,7 @@ export type NewCoreSession = { core_id: string, account: string, fingerprint: st
 
 export type CoreSessionKey = { core_id: string, account: string, };
 
-export type OpenDialog = { title: string | null, 
-/**
- * A folder to start in, or a file name, with or without its folder.
- */
-default_path: string | null, directory: boolean, multiple: boolean, filters: Array<DialogFilter>, };
-
-export type SaveDialog = { title: string | null, default_path: string | null, filters: Array<DialogFilter>, };
-
-export type DialogFilter = { name: string, 
-/**
- * Without the dot.
- */
-extensions: Array<string>, };
-
-export type ExternalLink = { url: string, };
-
-export type LocalPath = { path: string, };
-
-export type AppFolder = { "folder": "launcher_logs" } | { "folder": "app_db_backups" } | { "folder": "synced_options" } | { "folder": "screenshot", instance_id: string, file_name: string, };
-
 export type NewShortcut = { instance_name: string, instance_id: string, output_path: string, server: string | null, singleplayer_world: string | null, };
-
-export type WebviewLog = { level: WebviewLogLevel, message: string, };
-
-export type WebviewLogLevel = "trace" | "debug" | "info" | "warn" | "error";
-
-export type Command = CommandPayload | AmberiteCommand;
-
-export type AmberiteCommand = { "event": "ApproveCore", code: string, };
 
 export type RecentIconConfigs = Array<IconConfig>;
 
@@ -202,92 +158,6 @@ export type ScreenshotGroupMembershipUpdate = { screenshot_id: string, group_id?
 
 export type ScreenshotGroupImport = { id: string, name: string, screenshot_ids: Array<string>, };
 
-export type Cape = { 
-/**
- * An identifier for this cape, potentially unique to the owning player.
- */
-id: string, 
-/**
- * The name of the cape.
- */
-name: string, 
-/**
- * The URL of the cape PNG texture.
- */
-texture: string, 
-/**
- * Whether the cape is currently equipped in the Minecraft profile of its corresponding
- * player.
- */
-is_equipped: boolean, };
-
-export type Skin = { 
-/**
- * A key used to recognize this skin texture.
- */
-texture_key: string, 
-/**
- * The name of the skin, if available.
- */
-name?: string | null, 
-/**
- * The section this skin should be grouped under, if available.
- */
-section?: string | null, 
-/**
- * The variant of the skin model.
- */
-variant: SkinModel, 
-/**
- * The UUID of the cape that this skin uses, if any.
- *
- * If `None`, this skin uses no cape.
- */
-cape_id?: string | null, 
-/**
- * The URL of the skin PNG texture. Can also be a data URL.
- */
-texture: string, 
-/**
- * The source of the skin, which represents how the app knows about it.
- */
-source: SkinSource, 
-/**
- * Whether the skin is currently equipped in the Minecraft profile of its corresponding
- * player.
- */
-is_equipped: boolean, };
-
-export type SkinModel = "CLASSIC" | "SLIM" | "UNKNOWN";
-
-export type SkinSource = "default" | "custom_external" | "custom";
-
-export type NewCustomSkin = { texture_blob: Array<number>, variant: SkinModel, cape?: Cape | null, };
-
-export type CustomSkinSave = { skin: Skin, texture_blob: Array<number>, variant: SkinModel, cape?: Cape | null, replace_texture: boolean, };
-
-export type SkinFlushQuery = { profile_id?: string | null, };
-
-export type UrlOrBlob = string | Array<number>;
-
-export type SkinPreviewRender = { skin: Skin, cape_texture?: string | null, };
-
-export type SkinEarsQuery = { texture: UrlOrBlob, slim: boolean, };
-
-export type SkinEars = { skin: SkinEarsTexturePair, displaced_skin?: SkinEarsTexturePair | null, wing?: SkinEarsTexturePair | null, cape?: SkinEarsTexturePair | null, quads: Array<{ part: 'head' | 'torso' | 'left_arm' | 'right_arm' | 'left_leg' | 'right_leg', texture: 'skin' | 'displaced_skin' | 'wing' | 'cape', positions: Array<[number, number, number]>, uvs: Array<[number, number]> }>, };
-
-export type SkinEarsTexturePair = { base: SkinEarsTexture, emissive?: SkinEarsTexture | null, };
-
-export type SkinEarsTexture = { width: number, height: number, 
-/**
- * Base64.
- */
-rgba: string, };
-
-export type DebugExport = { op: string, path: string, };
-
-export type ExternalSave = { op: string, path: string, url: string, headers: { [key in string]: string }, };
-
 export type LocalUpload = { op: string, url: string, headers: { [key in string]: string }, path: string, 
 /**
  * The name a multipart upload sends, the name of `path` by default.
@@ -304,107 +174,7 @@ export type InstanceFileSave = { op: string, instance_id: string,
  */
 path: string, destination: string, };
 
-export type AvailableUpdate = { version: string, };
-
-export type UpdateDownload = { op: string, };
-
-export type RestartAfterUpdate = { restart: boolean, };
-
-export type MinecraftAccountSummary = { profile: MinecraftProfile, expires: string, active: boolean, };
-
-export type MinecraftProfile = { 
-/**
- * The UUID of the player.
- */
-id: string, 
-/**
- * The username of the player.
- */
-name: string, 
-/**
- * The skins the player is known to have.
- *
- * As of 2025-04-08, in the production Mojang profile endpoint every
- * player has a single skin.
- */
-skins: Array<MinecraftSkin>, 
-/**
- * The capes the player is known to have.
- */
-capes: Array<MinecraftCape>, };
-
-export type MinecraftSkin = { 
-/**
- * The UUID of this skin object.
- *
- * As of 2025-04-08, in the production Mojang profile endpoint this UUID
- * changes every time the player changes their skin, even if the skin
- * texture is the same as before.
- */
-id: string, 
-/**
- * The selection state of the skin.
- *
- * As of 2025-04-08, in the production Mojang profile endpoint this
- * is always `ACTIVE`, as only a single skin representing the current
- * skin is returned.
- */
-state: MinecraftCharacterExpressionState, 
-/**
- * The URL to the skin texture.
- *
- * As of 2025-04-08, in the production Mojang profile endpoint the file
- * name for this URL is a hash of the skin texture, so that different
- * players using the same skin texture will share a texture URL.
- */
-url: string, 
-/**
- * A hash of the skin texture.
- *
- * As of 2025-04-08, in the production Mojang profile endpoint this
- * is always set and the same as the file name of the skin texture URL.
- */
-textureKey: string | null, 
-/**
- * The player model variant this skin is for.
- */
-variant: SkinModel, 
-/**
- * User-friendly name for the skin.
- *
- * As of 2025-04-08, in the production Mojang profile endpoint this is
- * only set if the player has not set a custom skin, and this skin object
- * is therefore the default skin for the player's UUID.
- */
-alias: string | null, };
-
-export type MinecraftCape = { 
-/**
- * The UUID of the cape.
- */
-id: string, 
-/**
- * The selection state of the cape.
- */
-state: MinecraftCharacterExpressionState, 
-/**
- * The URL to the cape texture.
- */
-url: string, 
-/**
- * The user-friendly name for the cape.
- */
-alias: string, };
-
-export type MinecraftCharacterExpressionState = "ACTIVE" | "INACTIVE" | "UNKNOWN";
-
-export type MinecraftAccountParams = { id: string, };
-
 export type ModrinthCredentials = { session: string, expires: string, user_id: string, active: boolean, };
-
-export type ModrinthSignIn = { flow: ModrinthAuthFlow, add_account: boolean, };
-
-export type ModrinthAuthFlow = "sign-in" | "sign-up";
 
 export type ServerJoin = { instance_id: string, address: string, };
 
@@ -431,14 +201,6 @@ export type InstanceGroupRef = { id: string, };
 export type NewInstanceGroup = { name: string, };
 
 export type InstanceGroupUpdate = { name: string, };
-
-export type OnboardingChecklist = { has_created_instance: boolean, has_logged_into_minecraft: boolean, has_logged_into_modrinth: boolean, show_checklist: boolean, };
-
-export type CommandPayload = { "event": "InstallMod", id: string, } | { "event": "InstallVersion", id: string, } | { "event": "InstallModpack", id: string, } | { "event": "InstallServer", id: string, } | { "event": "LaunchInstance", id: string, server: string | null, singleplayer_world: string | null, } | { "event": "InstallSharedInstanceInvite", invite_id: string, } | { "event": "RunMRPack", path: string, } | { "event": "PlayHostingServer", server_id: string, world_id: string, };
-
-export type JavaTest = { path: string, major_version: number, };
-
-export type JavaAtPath = JavaVersion;
 
 export type Launcher = { launcher_type: ImportLauncherType, };
 
@@ -474,10 +236,6 @@ export const health = {
 	checkHealth: { method: "GET", path: "/health", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, null, void, void>,
 }
 
-export const boot = {
-	getBoot: { method: "GET", path: "/app/boot", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Boot>,
-}
-
 export const pairedCores = {
 	connectCore: { method: "POST", path: "/app/cores/connect", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, CoreTarget, CoreRoute>,
 	signInToCore: { method: "POST", path: "/app/cores/sessions", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, NewCoreSession, CoreSession>,
@@ -486,18 +244,7 @@ export const pairedCores = {
 }
 
 export const desktop = {
-	pickFiles: { method: "POST", path: "/app/dialog/open", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, OpenDialog, Array<string> | null>,
-	pickSavePath: { method: "POST", path: "/app/dialog/save", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, SaveDialog, string | null>,
-	openUrl: { method: "POST", path: "/app/opener/url", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, ExternalLink, void>,
-	openPath: { method: "POST", path: "/app/opener/path", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, LocalPath, void>,
-	revealPath: { method: "POST", path: "/app/opener/reveal", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, LocalPath, void>,
-	openFolder: { method: "POST", path: "/app/folders/open", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, AppFolder, void>,
 	createShortcut: { method: "POST", path: "/app/shortcuts", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, NewShortcut, string>,
-	checkNetworkMetered: { method: "GET", path: "/app/network/metered", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, boolean>,
-	logFromWebview: { method: "POST", path: "/app/webview-log", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, Array<WebviewLog>, void>,
-	getOpeningCommand: { method: "GET", path: "/app/opening-command", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Command | null>,
-	getJavaAt: { method: "GET", path: "/app/java", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, LocalPath, void, JavaAtPath>,
-	testJavaAt: { method: "GET", path: "/app/java/test", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, JavaTest, void, boolean>,
 }
 
 export const library = {
@@ -574,71 +321,17 @@ export const screenshots = {
 	importScreenshotGroups: { method: "POST", path: "/app/screenshot-groups/import", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, Array<ScreenshotGroupImport>, void>,
 }
 
-export const skins = {
-	listCapes: { method: "GET", path: "/app/skins/capes", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Array<Cape>>,
-	listSkins: { method: "GET", path: "/app/skins", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Array<Skin>>,
-	saveCustomSkin: { method: "POST", path: "/app/skins", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, CustomSkinSave, Skin>,
-	removeCustomSkin: { method: "DELETE", path: "/app/skins", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, Skin, void>,
-	setCustomSkinOrder: { method: "PUT", path: "/app/skins/order", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, Array<string>, void>,
-	addAndEquipCustomSkin: { method: "POST", path: "/app/skins/equipped", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, NewCustomSkin, Skin>,
-	equipSkin: { method: "PUT", path: "/app/skins/equipped", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, Skin, void>,
-	unequipSkin: { method: "DELETE", path: "/app/skins/equipped", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, null, void, void>,
-	flushPendingSkinChange: { method: "POST", path: "/app/skins/flush", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, SkinFlushQuery, void, void>,
-	normalizeSkinTexture: { method: "POST", path: "/app/skins/normalize", auth: "none", dangerous: false, untimed: false, body: "json", response: "raw" } as Endpoint<null, null, UrlOrBlob, Blob>,
-	renderSkinPreview: { method: "POST", path: "/app/skins/render/preview", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, SkinPreviewRender, string>,
-	renderSkinHead: { method: "POST", path: "/app/skins/render/head", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, Skin, string>,
-	getSkinEars: { method: "POST", path: "/app/skins/ears", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, SkinEarsQuery, SkinEars | null>,
-}
-
 export const ops = {
 	listOps: { method: "GET", path: "/app/ops", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Array<string>>,
 	cancelOp: { method: "DELETE", path: "/app/ops/{id}", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<IdParams, null, void, void>,
-	exportDebugInfo: { method: "POST", path: "/app/ops/debug-export", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, DebugExport, void>,
-	saveExternalFile: { method: "POST", path: "/app/ops/external-save", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, ExternalSave, void>,
 	uploadLocalFile: { method: "POST", path: "/app/ops/upload", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, LocalUpload, void>,
 	saveInstanceFileAs: { method: "POST", path: "/app/ops/instance-file-save", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, InstanceFileSave, void>,
-}
-
-export const updates = {
-	checkForUpdate: { method: "POST", path: "/app/updates/check", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, AvailableUpdate | null>,
-	getUpdateSize: { method: "GET", path: "/app/updates/size", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, number | null>,
-	downloadUpdate: { method: "POST", path: "/app/ops/update-download", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, UpdateDownload, void>,
-	discardDownloadedUpdate: { method: "DELETE", path: "/app/updates/downloaded", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, null, void, void>,
-	setRestartAfterUpdate: { method: "PUT", path: "/app/updates/restart-after", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, RestartAfterUpdate, void>,
-	restartApp: { method: "POST", path: "/app/restart", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, null, void, void>,
-}
-
-export const localAccounts = {
-	checkMinecraftReachable: { method: "GET", path: "/app/accounts/minecraft/reachable", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, null, void, void>,
-	signInToMinecraft: { method: "POST", path: "/app/accounts/minecraft/login", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, MinecraftAccountSummary>,
-	listMinecraftAccounts: { method: "GET", path: "/app/accounts/minecraft", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Array<MinecraftAccountSummary>>,
-	getDefaultMinecraftAccount: { method: "GET", path: "/app/accounts/minecraft/default", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, string | null>,
-	setDefaultMinecraftAccount: { method: "PUT", path: "/app/accounts/minecraft/default", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, string, void>,
-	removeMinecraftAccount: { method: "DELETE", path: "/app/accounts/minecraft/{id}", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<MinecraftAccountParams, null, void, void>,
-	signInToModrinth: { method: "POST", path: "/app/accounts/modrinth/login", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, ModrinthSignIn, ModrinthCredentials>,
-	cancelModrinthSignIn: { method: "DELETE", path: "/app/accounts/modrinth/login", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, null, void, void>,
-	signOutOfModrinth: { method: "POST", path: "/app/accounts/modrinth/logout", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, null, void, void>,
-	getActiveModrinthAccount: { method: "GET", path: "/app/accounts/modrinth/active", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, ModrinthCredentials | null>,
-	listModrinthAccounts: { method: "GET", path: "/app/accounts/modrinth", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Array<ModrinthCredentials>>,
-	setActiveModrinthAccount: { method: "PUT", path: "/app/accounts/modrinth/active", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, string, void>,
-	removeModrinthAccount: { method: "DELETE", path: "/app/accounts/modrinth/{id}", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<IdParams, null, void, void>,
 }
 
 export const launch = {
 	playInstance: { method: "POST", path: "/app/launch/instance", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, InstancePlay, ProcessMetadata>,
 	joinServer: { method: "POST", path: "/app/launch/server", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, ServerJoin, void>,
 	joinSingleplayerWorld: { method: "POST", path: "/app/launch/singleplayer", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, SingleplayerJoin, void>,
-}
-
-export const settings = {
-	cancelDirectoryChange: { method: "DELETE", path: "/app/settings/directory-change", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, null, void, void>,
-	getDefaultAppDirectory: { method: "GET", path: "/app/settings/default-directory", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, string>,
-	getSandboxUnavailableReason: { method: "GET", path: "/app/settings/sandbox-unavailable-reason", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, string | null>,
-}
-
-export const onboarding = {
-	getOnboardingChecklist: { method: "GET", path: "/app/onboarding/checklist", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, OnboardingChecklist>,
-	skipCreateInstanceOnboarding: { method: "POST", path: "/app/onboarding/checklist/skip-create-instance", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, null, void, void>,
 }
 
 export const launcherImport = {

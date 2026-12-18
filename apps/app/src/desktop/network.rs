@@ -1,24 +1,5 @@
-use axum::Router;
-use contracts::{
-    ApiError, Json,
-    server::{Mount, Req},
-};
-
-use super::internal;
-use crate::local_api::endpoints::desktop::CheckNetworkMetered;
-
-pub fn routes() -> Router {
-    Router::new().endpoint::<CheckNetworkMetered, _, _>(is_metered)
-}
-
-async fn is_metered(
-    _: Req<CheckNetworkMetered>,
-) -> Result<Json<bool>, ApiError> {
-    is_network_metered().await.map(Json).map_err(internal)
-}
-
 #[cfg(windows)]
-async fn is_network_metered() -> anyhow::Result<bool> {
+pub(crate) async fn is_network_metered() -> anyhow::Result<bool> {
     use windows::Networking::Connectivity::{
         NetworkCostType, NetworkInformation,
     };
@@ -33,7 +14,7 @@ async fn is_network_metered() -> anyhow::Result<bool> {
 }
 
 #[cfg(target_os = "macos")]
-async fn is_network_metered() -> anyhow::Result<bool> {
+pub(crate) async fn is_network_metered() -> anyhow::Result<bool> {
     use anyhow::Context;
     use cidre::dispatch::Queue;
     use cidre::nw::PathMonitor;
@@ -61,7 +42,7 @@ async fn is_network_metered() -> anyhow::Result<bool> {
 }
 
 #[cfg(target_os = "linux")]
-async fn is_network_metered() -> anyhow::Result<bool> {
+pub(crate) async fn is_network_metered() -> anyhow::Result<bool> {
     // Thanks to https://github.com/Hakanbaban53/rclone-manager for showing how to do this
     use zbus::{Connection, Proxy};
 
@@ -78,7 +59,7 @@ async fn is_network_metered() -> anyhow::Result<bool> {
 }
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-async fn is_network_metered() -> anyhow::Result<bool> {
+pub(crate) async fn is_network_metered() -> anyhow::Result<bool> {
     tracing::warn!(
         "is_network_metered called on unsupported platform. Assuming unmetered."
     );

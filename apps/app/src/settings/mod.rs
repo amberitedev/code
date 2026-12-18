@@ -10,8 +10,6 @@ use serde::de::DeserializeOwned;
 
 use crate::state::Desktop;
 
-pub mod routes;
-
 rsfx::import!({ ClientSettings, SharedSettings } from "@amberite/contracts/settings");
 
 /// The key every write of the shared section invalidates.

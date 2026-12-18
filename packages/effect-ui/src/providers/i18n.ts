@@ -5,7 +5,7 @@ import { Html } from 'effect/ui/html'
 import type { VIntl } from '../composables/i18n.ts'
 
 // A formatter is functions, so two are the same only when they are the same object.
-const VIntlSchema = Schema.declare(
+export const VIntlSchema = Schema.declare(
 	(input: unknown): input is VIntl => typeof input === 'object' && input !== null,
 )
 

@@ -2,8 +2,6 @@
 //! `cargo test -p amberite-app` keeps fresh. Regenerate it with
 //! `WRITE_TS=1 node scripts/dev-runner.ts test amberite-app`.
 
-pub mod accounts;
-pub mod boot;
 pub mod cores;
 pub mod desktop;
 pub mod game_options;
@@ -13,14 +11,10 @@ pub mod import;
 pub mod instance_paths;
 pub mod launch;
 pub mod library;
-pub mod onboarding;
 pub mod ops;
 pub mod screenshots;
-pub mod settings;
-pub mod skins;
 pub mod synced_options;
 pub mod synced_packs;
-pub mod updates;
 
 /// The `{id}` of a route's path.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -36,17 +30,11 @@ mod tests {
 
     use super::{
         IdParams,
-        accounts::{self, MinecraftAccountParams, ModrinthSignIn},
-        boot::{self, Boot, Platform},
         cores::{
             self, CoreRoute, CoreSessionKey, CoreTarget, NewCoreSession,
             Reached,
         },
-        desktop::{
-            self, AmberiteCommand, AppFolder, Command, DialogFilter,
-            ExternalLink, JavaAtPath, JavaTest, LocalPath, NewShortcut,
-            OpenDialog, SaveDialog, WebviewLog, WebviewLogLevel,
-        },
+        desktop::{self, NewShortcut},
         game_options::{self, GameSettingLabelsRequest},
         groups::{
             self, InstanceGroupRef, InstanceGroupUpdate, NewInstanceGroup,
@@ -62,16 +50,10 @@ mod tests {
             self, GeneratedIcon, GeneratedInstanceIcon, InstanceVisibility,
             RecentIconConfigs, RecentWorldsQuery,
         },
-        onboarding,
-        ops::{self, DebugExport, ExternalSave, InstanceFileSave, LocalUpload},
+        ops::{self, InstanceFileSave, LocalUpload},
         screenshots::{
             self, NewScreenshotGroup, ScreenshotEdit, ScreenshotExport,
             ScreenshotFile, ScreenshotGroupUpdate, ScreenshotMove,
-        },
-        settings,
-        skins::{
-            self, CustomSkinSave, NewCustomSkin, SkinEarsQuery, SkinFlushQuery,
-            SkinPreviewRender,
         },
         synced_options::{
             self, CommandHistory, GlobalSyncedOptionUpdate,
@@ -82,28 +64,14 @@ mod tests {
             self, DesyncQuery, InstancePack, InstancePackParams, NewSyncedPack,
             SyncedPackQuery, SyncedPackType, SyncedPackUpdate, SyncedPacks,
         },
-        updates::{self, AvailableUpdate, RestartAfterUpdate, UpdateDownload},
     };
-    use crate::accounts::{
-        mr_auth::ModrinthAuthFlow,
-        state::{
-            MinecraftAccountSummary, MinecraftCape,
-            MinecraftCharacterExpressionState, MinecraftProfile, MinecraftSkin,
-            ModrinthCredentials,
-        },
-    };
-    use crate::desktop::deep_links::CommandPayload;
+    use crate::accounts::state::ModrinthCredentials;
     use crate::library::groups::{
         InstanceGroup, InstanceGroupMembershipUpdate,
     };
-    use crate::onboarding::state::OnboardingChecklist;
     use crate::screenshots::{
         ScreenshotEditSaveMode, ScreenshotGroup, ScreenshotGroupImport,
         ScreenshotGroupMembershipUpdate, ScreenshotKey,
-    };
-    use crate::skins::minecraft_skins::{
-        Cape, MinecraftSkinVariant, Skin, SkinEars, SkinEarsTexture,
-        SkinEarsTexturePair, SkinSource, UrlOrBlob,
     };
     use crate::synced_options::{
         EditableGameSetting, GameOptionCanonicalValue, GameOptionCompatibility,
@@ -129,24 +97,12 @@ mod tests {
     fn file() -> String {
         let cfg = config();
         let declarations = [
-            Boot::decl(&cfg),
-            Platform::decl(&cfg),
             CoreTarget::decl(&cfg),
             CoreRoute::decl(&cfg),
             Reached::decl(&cfg),
             NewCoreSession::decl(&cfg),
             CoreSessionKey::decl(&cfg),
-            OpenDialog::decl(&cfg),
-            SaveDialog::decl(&cfg),
-            DialogFilter::decl(&cfg),
-            ExternalLink::decl(&cfg),
-            LocalPath::decl(&cfg),
-            AppFolder::decl(&cfg),
             NewShortcut::decl(&cfg),
-            WebviewLog::decl(&cfg),
-            WebviewLogLevel::decl(&cfg),
-            Command::decl(&cfg),
-            AmberiteCommand::decl(&cfg),
             RecentIconConfigs::decl(&cfg),
             IdParams::decl(&cfg),
             GameSettingsEditorState::decl(&cfg),
@@ -207,35 +163,9 @@ mod tests {
             ScreenshotGroupUpdate::decl(&cfg),
             ScreenshotGroupMembershipUpdate::decl(&cfg),
             ScreenshotGroupImport::decl(&cfg),
-            Cape::decl(&cfg),
-            Skin::decl(&cfg),
-            MinecraftSkinVariant::decl(&cfg),
-            SkinSource::decl(&cfg),
-            NewCustomSkin::decl(&cfg),
-            CustomSkinSave::decl(&cfg),
-            SkinFlushQuery::decl(&cfg),
-            UrlOrBlob::decl(&cfg),
-            SkinPreviewRender::decl(&cfg),
-            SkinEarsQuery::decl(&cfg),
-            SkinEars::decl(&cfg),
-            SkinEarsTexturePair::decl(&cfg),
-            SkinEarsTexture::decl(&cfg),
-            DebugExport::decl(&cfg),
-            ExternalSave::decl(&cfg),
             LocalUpload::decl(&cfg),
             InstanceFileSave::decl(&cfg),
-            AvailableUpdate::decl(&cfg),
-            UpdateDownload::decl(&cfg),
-            RestartAfterUpdate::decl(&cfg),
-            MinecraftAccountSummary::decl(&cfg),
-            MinecraftProfile::decl(&cfg),
-            MinecraftSkin::decl(&cfg),
-            MinecraftCape::decl(&cfg),
-            MinecraftCharacterExpressionState::decl(&cfg),
-            MinecraftAccountParams::decl(&cfg),
             ModrinthCredentials::decl(&cfg),
-            ModrinthSignIn::decl(&cfg),
-            ModrinthAuthFlow::decl(&cfg),
             ServerJoin::decl(&cfg),
             SingleplayerJoin::decl(&cfg),
             InstanceVisibility::decl(&cfg),
@@ -245,10 +175,6 @@ mod tests {
             InstanceGroupRef::decl(&cfg),
             NewInstanceGroup::decl(&cfg),
             InstanceGroupUpdate::decl(&cfg),
-            OnboardingChecklist::decl(&cfg),
-            CommandPayload::decl(&cfg),
-            JavaTest::decl(&cfg),
-            JavaAtPath::decl(&cfg),
             Launcher::decl(&cfg),
             LauncherFolder::decl(&cfg),
             ImportableInstance::decl(&cfg),
@@ -265,7 +191,6 @@ mod tests {
         .concat();
         let modules: String = [
             health::ts_module(),
-            boot::ts_module(),
             cores::ts_module(),
             desktop::ts_module(),
             library::ts_module(),
@@ -274,13 +199,8 @@ mod tests {
             synced_options::ts_module(),
             synced_packs::ts_module(),
             screenshots::ts_module(),
-            skins::ts_module(),
             ops::ts_module(),
-            updates::ts_module(),
-            accounts::ts_module(),
             launch::ts_module(),
-            settings::ts_module(),
-            onboarding::ts_module(),
             import::ts_module(),
             instance_paths::ts_module(),
         ]

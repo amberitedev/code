@@ -1,35 +1,52 @@
-//! Serves `crate::local_api::endpoints::updates`. Only a build with the `updater` feature registers
-//! Tauri's updater plugin, so only it can find an update; the App installs a downloaded one on exit.
+//! App updates. A check keeps what it found, a download keeps the update, and the App installs a
+//! downloaded update when it exits. Only a build with the `updater` feature registers Tauri's
+//! updater plugin, so only it can find an update. Where it stands is a `SubscriptionRef`.
 
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
-use crate::local_api::api_error;
-use axum::{Router, extract::State, http::StatusCode};
-use contracts::{
-    ApiError, Empty, ErrorCode, Json,
-    server::{Mount, Req},
-};
-use engine::{Feeds, LoadingBarType, emit_loading, init_loading};
+use rsfx::SubscriptionRef;
 use tauri::http::{HeaderValue, header::ACCEPT};
-use tauri_plugin_http::reqwest::{self, ClientBuilder};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::time::Instant;
 
-use super::{AppSlot, internal};
-use crate::local_api::{
-    AppState,
-    endpoints::updates::{
-        AvailableUpdate, CheckForUpdate, DiscardDownloadedUpdate,
-        DownloadUpdate, GetUpdateSize, RestartApp, SetRestartAfterUpdate,
-    },
-    ops::Ops,
-};
+use super::AppSlot;
+
+rsfx::import!({ AppUpdate, UpdateFailed, UpdatesUnsupported } from "@amberite/contracts/host");
+
+/// Why an update call failed.
+pub enum UpdateError {
+    Unsupported,
+    Failed(String),
+}
+
+impl From<UpdateError> for super::rpc::CheckForUpdateError {
+    fn from(error: UpdateError) -> Self {
+        match error {
+            UpdateError::Unsupported => UpdatesUnsupported {}.into(),
+            UpdateError::Failed(detail) => UpdateFailed { detail }.into(),
+        }
+    }
+}
+
+impl From<UpdateError> for super::rpc::DownloadUpdateError {
+    fn from(error: UpdateError) -> Self {
+        match error {
+            UpdateError::Unsupported => UpdatesUnsupported {}.into(),
+            UpdateError::Failed(detail) => UpdateFailed { detail }.into(),
+        }
+    }
+}
+
+fn failed(error: impl std::fmt::Display) -> UpdateError {
+    UpdateError::Failed(error.to_string())
+}
 
 pub struct Updater {
     app: AppSlot,
+    state: SubscriptionRef<AppUpdate>,
     /// What the last check found.
     available: Mutex<Option<Arc<Update>>>,
     /// Installed when the App exits.
@@ -41,10 +58,15 @@ impl Updater {
     pub fn new(app: AppSlot) -> Self {
         Self {
             app,
+            state: SubscriptionRef::new(AppUpdate::UpToDate {}),
             available: Mutex::default(),
             downloaded: Mutex::default(),
             restart_after: AtomicBool::default(),
         }
+    }
+
+    pub fn state(&self) -> &SubscriptionRef<AppUpdate> {
+        &self.state
     }
 
     #[cfg(feature = "updater")]
@@ -52,61 +74,103 @@ impl Updater {
         self.downloaded.lock().unwrap().take()
     }
 
-    #[cfg(any(test, feature = "updater"))]
+    #[cfg(feature = "updater")]
     pub fn restarts_after(&self) -> bool {
         self.restart_after.load(Ordering::Relaxed)
     }
 
-    fn available(&self) -> Result<Arc<Update>, ApiError> {
-        self.available.lock().unwrap().clone().ok_or_else(|| {
-            ApiError::new(ErrorCode::NotFound, "No update has been found")
-        })
+    /// Looks for a newer release, and how big its download is.
+    pub async fn check(&self) -> Result<(), UpdateError> {
+        if !cfg!(feature = "updater") {
+            return Err(UpdateError::Unsupported);
+        }
+        let found = self
+            .app
+            .wait()
+            .await
+            .updater()
+            .map_err(failed)?
+            .check()
+            .await
+            .map_err(failed)?
+            .map(Arc::new);
+        let state = match &found {
+            Some(update) => AppUpdate::Available {
+                version: update.version.clone(),
+                size: size(update).await.ok().flatten(),
+            },
+            None => AppUpdate::UpToDate {},
+        };
+        *self.available.lock().unwrap() = found;
+        // A download in progress or done stays as it is.
+        self.state.update(|current| {
+            if matches!(
+                current,
+                AppUpdate::UpToDate {} | AppUpdate::Available { .. }
+            ) {
+                *current = state;
+            }
+        });
+        Ok(())
     }
-}
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .endpoint::<CheckForUpdate, _, _>(check)
-        .endpoint::<GetUpdateSize, _, _>(size)
-        .endpoint::<DownloadUpdate, _, _>(download)
-        .endpoint::<DiscardDownloadedUpdate, _, _>(discard)
-        .endpoint::<SetRestartAfterUpdate, _, _>(set_restart_after)
-        .endpoint::<RestartApp, _, _>(restart)
-}
-
-async fn check(
-    State(updater): State<Arc<Updater>>,
-    _: Req<CheckForUpdate>,
-) -> Result<Json<Option<AvailableUpdate>>, ApiError> {
-    if !cfg!(feature = "updater") {
-        return Err(ApiError::new(
-            ErrorCode::Unsupported,
-            "Updates are disabled in this build",
-        ));
+    /// Downloads the update the last check found, reporting through [`Self::state`].
+    pub async fn download(&self) -> Result<(), UpdateError> {
+        if !cfg!(feature = "updater") {
+            return Err(UpdateError::Unsupported);
+        }
+        let update = self
+            .available
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| failed("No update has been found"))?;
+        let version = update.version.clone();
+        let started = Instant::now();
+        self.state.set(AppUpdate::Downloading {
+            version: version.clone(),
+            progress: 0.0,
+        });
+        let mut done = 0usize;
+        let downloaded = update
+            .download(
+                |chunk, total| {
+                    done += chunk;
+                    let Some(total) = total else { return };
+                    self.state.set(AppUpdate::Downloading {
+                        version: version.clone(),
+                        progress: done as f64 / total as f64,
+                    });
+                },
+                || {},
+            )
+            .await;
+        let bytes = match downloaded {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.state.set(AppUpdate::Available {
+                    version,
+                    size: None,
+                });
+                return Err(failed(error));
+            }
+        };
+        tracing::info!("Downloaded update in {:?}", started.elapsed());
+        *self.downloaded.lock().unwrap() = Some((update, bytes));
+        self.state.set(AppUpdate::Downloaded { version });
+        Ok(())
     }
-    let found = updater
-        .app
-        .wait()
-        .await
-        .updater()
-        .map_err(internal)?
-        .check()
-        .await
-        .map_err(internal)?
-        .map(Arc::new);
-    let available = found.as_ref().map(|update| AvailableUpdate {
-        version: update.version.clone(),
-    });
-    *updater.available.lock().unwrap() = found;
-    Ok(Json(available))
+
+    /// Restarts the App. A downloaded update installs on the way out and the App opens again:
+    /// on Windows the installer ends the process itself, so the exit hook must ask for it.
+    pub async fn restart(&self) {
+        self.restart_after.store(true, Ordering::Relaxed);
+        self.app.wait().await.restart()
+    }
 }
 
 /// Asks for the headers alone, as `Update::download` would ask for the file.
-async fn size(
-    State(updater): State<Arc<Updater>>,
-    _: Req<GetUpdateSize>,
-) -> Result<Json<Option<u64>>, ApiError> {
-    let update = updater.available()?;
+async fn size(update: &Update) -> anyhow::Result<Option<u64>> {
     let mut headers = update.headers.clone();
     if !headers.contains_key(ACCEPT) {
         headers.insert(
@@ -114,104 +178,45 @@ async fn size(
             HeaderValue::from_static("application/octet-stream"),
         );
     }
-    let mut request = ClientBuilder::new().user_agent(crate::user_agent());
+    let mut request =
+        reqwest::Client::builder().user_agent(crate::user_agent());
     if let Some(timeout) = update.timeout {
         request = request.timeout(timeout);
     }
     if let Some(proxy) = &update.proxy {
-        request = request
-            .proxy(reqwest::Proxy::all(proxy.as_str()).map_err(internal)?);
+        request = request.proxy(reqwest::Proxy::all(proxy.as_str())?);
     }
     let response = request
-        .build()
-        .map_err(internal)?
+        .build()?
         .head(update.download_url.clone())
         .headers(headers)
         .send()
-        .await
-        .map_err(internal)?;
-    if !response.status().is_success() {
-        return Err(internal(format!(
-            "Download request failed with status: {}",
-            response.status()
-        )));
+        .await?
+        .error_for_status()?;
+    Ok(response
+        .headers()
+        .get("Content-Length")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse().ok()))
+}
+
+#[cfg(all(test, not(feature = "updater")))]
+mod tests {
+    use super::*;
+
+    /// Without the feature nothing waits for the Tauri app, which a test never builds.
+    #[tokio::test]
+    async fn without_the_updater_no_update_is_found_or_downloaded() {
+        let updater = Updater::new(AppSlot::default());
+
+        assert!(matches!(
+            updater.check().await,
+            Err(UpdateError::Unsupported)
+        ));
+        assert!(matches!(
+            updater.download().await,
+            Err(UpdateError::Unsupported)
+        ));
+        assert!(matches!(updater.state().get(), AppUpdate::UpToDate {}));
     }
-    Ok(Json(
-        response
-            .headers()
-            .get("Content-Length")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse().ok()),
-    ))
-}
-
-async fn download(
-    State(events): State<Feeds>,
-    State(ops): State<Arc<Ops>>,
-    State(updater): State<Arc<Updater>>,
-    Req { body, .. }: Req<DownloadUpdate>,
-) -> Result<StatusCode, ApiError> {
-    let update = updater.available()?;
-    ops.start(body.op, |op| async move {
-        let progress = init_loading(
-            &events,
-            LoadingBarType::LauncherUpdate {
-                version: update.version.clone(),
-                current_version: update.current_version.clone(),
-            },
-            1.0,
-            "Downloading update...",
-        )
-        .await
-        .map_err(api_error)?;
-        let started = Instant::now();
-        let bytes = op
-            .until_cancelled(async {
-                update
-                    .download(
-                        |chunk, total| {
-                            let Some(total) = total else { return };
-                            if let Err(e) = emit_loading(
-                                &progress,
-                                chunk as f64 / total as f64,
-                                None,
-                            ) {
-                                tracing::error!(
-                                    "Failed to update download progress bar: {e}"
-                                );
-                            }
-                        },
-                        || {},
-                    )
-                    .await
-                    .map_err(internal)
-            })
-            .await?;
-        tracing::info!("Downloaded update in {:?}", started.elapsed());
-        *updater.downloaded.lock().unwrap() = Some((update, bytes));
-        Ok(())
-    })
-}
-
-async fn discard(
-    State(updater): State<Arc<Updater>>,
-    _: Req<DiscardDownloadedUpdate>,
-) -> Empty {
-    updater.downloaded.lock().unwrap().take();
-    Empty
-}
-
-async fn set_restart_after(
-    State(updater): State<Arc<Updater>>,
-    Req { body, .. }: Req<SetRestartAfterUpdate>,
-) -> Empty {
-    updater.restart_after.store(body.restart, Ordering::Relaxed);
-    Empty
-}
-
-async fn restart(
-    State(updater): State<Arc<Updater>>,
-    _: Req<RestartApp>,
-) -> Empty {
-    updater.app.wait().await.restart()
 }

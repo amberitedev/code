@@ -18,9 +18,6 @@ const Main = Layer.suspend(() =>
 		Effect.map(Effect.all([Router.props(AppRoute), storedTheme]), ([{ route }, theme]) => ({
 			route,
 			theme,
-			// The window's native title bar is off by default (the `native_decorations` setting),
-			// except on macOS, which keeps its traffic lights.
-			// PORT: read the setting once the desktop host's contract has it.
 			windowControls: '__TAURI_INTERNALS__' in globalThis && !navigator.userAgent.includes('Mac'),
 		})),
 		document.getElementById('app')!,

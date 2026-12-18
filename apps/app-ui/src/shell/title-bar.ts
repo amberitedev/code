@@ -5,6 +5,7 @@ import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import type { Html } from 'effect/ui/html'
 
 import { DownloadManager } from '../downloads/DownloadManager.ts'
+import { UpdateButton } from './app-update.ts'
 import { WINDOW_CONTROLS_WIDTH } from './window-controls.ts'
 
 const messages = defineMessages({
@@ -63,7 +64,7 @@ export const TitleBar = <M>(
 				),
 			// PORT: the sidebar toggle and the action bar's running instances.
 			h.section
-				.class('ml-auto flex shrink-0 items-center')
+				.class('ml-auto flex shrink-0 items-center gap-2 pr-2')
 				.attr('data-tauri-drag-region', '')
-				.children(DownloadManager(h, { key: 'downloads' })),
+				.children(UpdateButton(h, {}), DownloadManager(h, { key: 'downloads' })),
 		)

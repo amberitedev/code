@@ -104,7 +104,7 @@ export async function reach(
 }
 
 /** The App's local API base, which its tab URL carries. */
-export function appUrl(app: Pick<App, 'index' | 'name'>): string {
+function appUrl(app: Pick<App, 'index' | 'name'>): string {
 	const tabUrl = runtime().apps.find((entry) => entry.index === app.index)?.tabUrl
 	const base = tabUrl && new URLSearchParams(new URL(tabUrl).hash.slice(1)).get('local')
 	if (!base)

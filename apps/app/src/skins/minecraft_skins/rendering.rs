@@ -2,21 +2,17 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
-use base64::Engine;
 use bytes::Bytes;
 use futures::TryStreamExt;
 use modrinth_skin_rendering::{
     ArmModel, BodyPart, Camera, Mat4, Model, RenderOptions, Scene, SkinTexture,
-    Texture, Vec3,
-    ears::{Ears, EarsQuad, TexturePair},
-    render, render_face,
+    Texture, Vec3, render,
 };
-use serde::Serialize;
 use tokio::sync::{OnceCell, Semaphore};
 use url::Url;
 
 use super::render_cache::{CacheKey, DirCache};
-use super::{MinecraftSkinVariant, Skin, UrlOrBlob, png_util};
+use super::{MinecraftSkinVariant, Skin, png_util};
 use crate::state::Desktop;
 
 const CACHE_FOLDER_NAME: &str = "skin-renders";
@@ -24,11 +20,9 @@ const CACHE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 const PRUNE_INTERVAL_BYTES: u64 = CACHE_LIMIT_BYTES / 8;
 const PREVIEW_WIDTH: u32 = 360;
 const PREVIEW_HEIGHT: u32 = 504;
-const HEAD_SIZE: u32 = 64;
 
 /// Part of the cache key. Bump when preview framing or lighting changes.
 const PREVIEW_STYLE: &str = "preview-1";
-const HEAD_STYLE: &str = "head-1";
 
 static RENDER_WORKERS: Semaphore = Semaphore::const_new(2);
 static CACHE_PRUNED: OnceCell<()> = OnceCell::const_new();
@@ -46,62 +40,6 @@ static SLIM_MODEL: LazyLock<Model> = LazyLock::new(|| {
     ))
     .expect("bundled slim player model is valid")
 });
-
-#[derive(Serialize, Debug, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct SkinEarsTexture {
-    pub width: u32,
-    pub height: u32,
-    /// Base64.
-    pub rgba: String,
-}
-
-#[derive(Serialize, Debug, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct SkinEarsTexturePair {
-    pub base: SkinEarsTexture,
-    #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
-    pub emissive: Option<SkinEarsTexture>,
-}
-
-#[derive(Serialize, Debug, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct SkinEars {
-    pub skin: SkinEarsTexturePair,
-    #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
-    pub displaced_skin: Option<SkinEarsTexturePair>,
-    #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
-    pub wing: Option<SkinEarsTexturePair>,
-    #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
-    pub cape: Option<SkinEarsTexturePair>,
-    #[cfg_attr(
-        feature = "export-ts",
-        ts(
-            type = "Array<{ part: 'head' | 'torso' | 'left_arm' | 'right_arm' | 'left_leg' | 'right_leg', texture: 'skin' | 'displaced_skin' | 'wing' | 'cape', positions: Array<[number, number, number]>, uvs: Array<[number, number]> }>"
-        )
-    )]
-    pub quads: Vec<EarsQuad>,
-}
-
-impl From<&Texture> for SkinEarsTexture {
-    fn from(texture: &Texture) -> Self {
-        Self {
-            width: texture.width(),
-            height: texture.height(),
-            rgba: base64::engine::general_purpose::STANDARD
-                .encode(texture.as_rgba8()),
-        }
-    }
-}
-
-impl From<&TexturePair> for SkinEarsTexturePair {
-    fn from(pair: &TexturePair) -> Self {
-        Self {
-            base: (&pair.base).into(),
-            emissive: pair.emissive.as_ref().map(Into::into),
-        }
-    }
-}
 
 /// Returns the path of the cached preview image, rendering it first if needed.
 #[tracing::instrument(skip(state, skin), fields(texture_key = %skin.texture_key))]
@@ -172,53 +110,6 @@ pub async fn prewarm_skin_previews(state: &Desktop) -> engine::Result<()> {
     }
 
     Ok(())
-}
-
-/// Returns the path of the cached head image, rendering it first if needed.
-#[tracing::instrument(skip(state, skin), fields(texture_key = %skin.texture_key))]
-pub async fn render_skin_head(
-    state: &Desktop,
-    skin: &Skin,
-) -> engine::Result<PathBuf> {
-    let key = CacheKey::builder()
-        .field(HEAD_STYLE)
-        .field(skin.texture_key.as_bytes())
-        .finish();
-
-    let cache = cache(state).await;
-    if let Some(path) = cache.lookup(&key) {
-        return Ok(path);
-    }
-
-    let texture = fetch_texture(&skin.texture).await?;
-    render_to_cache(cache, key, move || {
-        Ok(render_face(&SkinTexture::from_png(&texture)?, HEAD_SIZE))
-    })
-    .await
-}
-
-/// `None` if the texture has no Ears data.
-#[tracing::instrument(skip(texture))]
-pub async fn get_skin_ears(
-    texture: &UrlOrBlob,
-    slim: bool,
-) -> engine::Result<Option<SkinEars>> {
-    let texture = match texture {
-        UrlOrBlob::Url(url) => fetch_texture(url).await?,
-        UrlOrBlob::Blob(blob) => Bytes::clone(blob),
-    };
-
-    tokio::task::spawn_blocking(move || {
-        let skin = SkinTexture::from_png(&texture)?;
-        Ok(Ears::build(&skin, slim).map(|ears| SkinEars {
-            skin: (&ears.skin).into(),
-            displaced_skin: ears.displaced_skin.as_ref().map(Into::into),
-            wing: ears.wing.as_ref().map(Into::into),
-            cape: ears.cape.as_ref().map(Into::into),
-            quads: ears.quads,
-        }))
-    })
-    .await?
 }
 
 fn render_preview(

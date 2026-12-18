@@ -2,8 +2,12 @@ use crate::state::{Desktop, DesktopState};
 use anyhow::Context;
 use contracts::Side;
 use engine::{AccountEndpoints, Engine, EngineConfig, Feeds};
+use futures::Stream;
+use rsfx::sql_sqlite::SqliteClient;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+rsfx::import!({ AppDirectory } from "@amberite/contracts/host");
 
 const LOGS_FOLDER: &str = "launcher_logs";
 
@@ -73,30 +77,61 @@ pub async fn open(
     Ok(Desktop::new(Engine::new(config).await?, state))
 }
 
-/// Drops a pending data-directory move, so the next start opens the previous directory.
+/// Drops a pending data-directory move after a start failed, so the next start opens the
+/// previous directory. A running App calls [`cancel_move`] on its own database instead.
 pub async fn cancel_directory_change(identifier: &str) -> anyhow::Result<()> {
     let settings_dir = resolve(identifier)?;
     let sql = crate::db::open(&settings_dir).await?;
-    let db = sql.pool();
-    let previous = previous_dir(&sql).await?;
-    engine::settings::cancel_directory_change(
-        &sql,
-        previous.as_deref().map(Path::new),
-    )
-    .await?;
-    if previous.is_some() {
-        sqlx::query("UPDATE settings SET custom_dir = prev_custom_dir")
-            .execute(db)
-            .await?;
-    }
-    db.close().await;
+    cancel_move(&sql).await?;
+    sql.pool().close().await;
     Ok(())
 }
 
+/// Keeps the data where it is: the next start moves nothing.
+pub async fn cancel_move(sql: &SqliteClient) -> engine::Result<()> {
+    let previous = previous_dir(sql).await?;
+    engine::settings::cancel_directory_change(
+        sql,
+        previous.as_deref().map(Path::new),
+    )
+    .await?;
+    let keep = sqlx::query("UPDATE settings SET custom_dir = prev_custom_dir")
+        .execute(sql);
+    sql.reactivity()
+        .mutation([crate::settings::CLIENT], keep)
+        .await?;
+    Ok(())
+}
+
+/// Where the data is now, and where a pending move takes it, then again after each change of
+/// the settings. `default` is where it is when the settings name no folder.
+pub fn watch_location(
+    sql: &SqliteClient,
+    default: String,
+) -> impl Stream<Item = engine::Result<AppDirectory>> + Send + use<> {
+    let reader = sql.clone();
+    sql.reactive([crate::settings::CLIENT], move || {
+        let sql = reader.clone();
+        let default = default.clone();
+        async move {
+            let (previous, next): (Option<String>, Option<String>) =
+                sqlx::query_as(
+                    "SELECT prev_custom_dir, custom_dir FROM settings",
+                )
+                .fetch_one(&sql)
+                .await?;
+            let current = previous.unwrap_or_else(|| default.clone());
+            let next = next.unwrap_or(default);
+            Ok(AppDirectory {
+                moving_to: (next != current).then_some(next),
+                current,
+            })
+        }
+    })
+}
+
 /// The data directory a pending move started from, which only a move reads.
-async fn previous_dir(
-    sql: &rsfx::sql_sqlite::SqliteClient,
-) -> engine::Result<Option<String>> {
+async fn previous_dir(sql: &SqliteClient) -> engine::Result<Option<String>> {
     Ok(sqlx::query_scalar("SELECT prev_custom_dir FROM settings")
         .fetch_one(sql)
         .await?)
@@ -105,6 +140,7 @@ async fn previous_dir(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use futures::StreamExt as _;
 
     /// An App on `dir`.
     pub(crate) async fn open(
@@ -119,5 +155,32 @@ pub(crate) mod tests {
             rsfx::persistence::BackingPersistence::memory(),
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn canceling_a_move_keeps_the_data_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let desktop = open(dir.path(), None).await.unwrap();
+        let sql = desktop.engine().pool();
+        let mut location = std::pin::pin!(watch_location(sql, "home".into()));
+        let unmoved = AppDirectory {
+            current: dir.path().to_string_lossy().into_owned(),
+            moving_to: None,
+        };
+        assert_eq!(location.next().await.unwrap().unwrap(), unmoved);
+
+        let pick = sqlx::query("UPDATE settings SET custom_dir = 'games'")
+            .execute(sql);
+        sql.reactivity()
+            .mutation([crate::settings::CLIENT], pick)
+            .await
+            .unwrap();
+        assert_eq!(
+            location.next().await.unwrap().unwrap().moving_to.as_deref(),
+            Some("games")
+        );
+
+        cancel_move(sql).await.unwrap();
+        assert_eq!(location.next().await.unwrap().unwrap(), unmoved);
     }
 }

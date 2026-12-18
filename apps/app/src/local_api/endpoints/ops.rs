@@ -15,30 +15,10 @@ contracts::endpoints! {
     ListOps: Get "/app/ops", None, (), (), Empty => Json<Vec<String>>;
     /// Stops a running op, which ends with `cancelled`.
     CancelOp: Delete "/app/ops/{id}", None, IdParams, (), Empty => Empty;
-    /// Zips the App's logs and database to `path`.
-    ExportDebugInfo: Post "/app/ops/debug-export", None, (), (), Json<DebugExport> => Empty;
-    /// Downloads `url` to `path`. A status other than a success saves nothing.
-    SaveExternalFile: Post "/app/ops/external-save", None, (), (), Json<ExternalSave> => Empty;
     /// Uploads a file on this computer straight from disk.
     UploadLocalFile: Post "/app/ops/upload", None, (), (), Json<LocalUpload> => Empty;
     /// Copies a file of an instance to `destination`.
     SaveInstanceFileAs: Post "/app/ops/instance-file-save", None, (), (), Json<InstanceFileSave> => Empty;
-}
-
-#[derive(Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct DebugExport {
-    pub op: String,
-    pub path: PathBuf,
-}
-
-#[derive(Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct ExternalSave {
-    pub op: String,
-    pub path: PathBuf,
-    pub url: String,
-    pub headers: HashMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize)]

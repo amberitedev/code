@@ -16,33 +16,17 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tower::ServiceExt;
 
 use super::{
-    AppSlot, EngineHandle, LocalServer, Updater,
-    endpoints::boot::{Boot, Platform},
+    EngineHandle, LocalServer,
     guard::{APP_ORIGINS, Guard},
 };
 use crate::presence::Presence;
 
-fn boot() -> Boot {
-    Boot {
-        version: "1.2.3".into(),
-        platform: Platform::Linux,
-        os_version: "6.1".into(),
-        dev: false,
-        updates_enabled: false,
-        disable_mouseover: false,
-        backend_url: None,
-    }
-}
-
 struct Local {
     router: Router,
-    updater: Arc<Updater>,
     secret: String,
     host: String,
     /// The Core proxy's.
     proxy_origin: String,
-    /// The App's data folder: an absolute identifier replaces the OS data folder it joins.
-    _data: tempfile::TempDir,
 }
 
 fn local() -> Local {
@@ -51,34 +35,25 @@ fn local() -> Local {
 
 fn local_with(engine: EngineHandle) -> Local {
     let server = LocalServer::bind(None, None, None).unwrap();
-    let app = AppSlot::default();
-    let updater = Arc::new(Updater::new(app.clone()));
-    let data = tempfile::tempdir().unwrap();
     Local {
         router: server.router(
-            boot(),
             engine::Feeds::new(),
             engine,
             Arc::new(Presence::init().unwrap()),
-            app,
-            Arc::clone(&updater),
-            data.path().to_string_lossy().into_owned(),
         ),
-        updater,
         secret: server.secret.clone(),
         host: format!("127.0.0.1:{}", server.port()),
         proxy_origin: format!(
             "http://127.0.0.1:{}",
             server.proxy.local_addr().unwrap().port()
         ),
-        _data: data,
     }
 }
 
 impl Local {
-    /// A request to `/app/boot` with a correct secret and Host, plus `headers`.
-    async fn boot(&self, headers: &[(&str, &str)]) -> Response {
-        let mut request = Request::get(format!("/{}/app/boot", self.secret))
+    /// A request to `/health` with a correct secret and Host, plus `headers`.
+    async fn health(&self, headers: &[(&str, &str)]) -> Response {
+        let mut request = Request::get(format!("/{}/health", self.secret))
             .header(HOST, &self.host);
         for (name, value) in headers {
             request = request.header(*name, *value);
@@ -105,7 +80,7 @@ impl Local {
 #[tokio::test]
 async fn a_request_without_the_secret_is_not_found() {
     let local = local();
-    let request = Request::get("/app/boot")
+    let request = Request::get("/health")
         .header(HOST, &local.host)
         .body(Body::empty())
         .unwrap();
@@ -115,7 +90,7 @@ async fn a_request_without_the_secret_is_not_found() {
 #[tokio::test]
 async fn a_foreign_host_is_misdirected() {
     let local = local();
-    let request = Request::get(format!("/{}/app/boot", local.secret))
+    let request = Request::get(format!("/{}/health", local.secret))
         .header(HOST, "attacker.example:80")
         .body(Body::empty())
         .unwrap();
@@ -127,14 +102,14 @@ async fn a_foreign_host_is_misdirected() {
 
 #[tokio::test]
 async fn a_same_origin_request_is_refused() {
-    let response = local().boot(&[("sec-fetch-site", "same-origin")]).await;
+    let response = local().health(&[("sec-fetch-site", "same-origin")]).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
 async fn a_foreign_origin_is_refused() {
     let response = local()
-        .boot(&[(ORIGIN.as_str(), "https://example.com")])
+        .health(&[(ORIGIN.as_str(), "https://example.com")])
         .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
@@ -143,7 +118,9 @@ async fn a_foreign_origin_is_refused() {
 #[tokio::test]
 async fn another_loopback_port_is_refused() {
     let local = local();
-    let response = local.boot(&[(ORIGIN.as_str(), &local.proxy_origin)]).await;
+    let response = local
+        .health(&[(ORIGIN.as_str(), &local.proxy_origin)])
+        .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
@@ -177,26 +154,28 @@ async fn cores_are_reached_on_the_proxy_port() {
 
 #[tokio::test]
 async fn a_websocket_upgrade_without_an_origin_is_refused() {
-    let response = local().boot(&[(UPGRADE.as_str(), "websocket")]).await;
+    let response = local().health(&[(UPGRADE.as_str(), "websocket")]).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
 async fn the_app_origin_gets_cors_headers() {
     let local = local();
-    let response = local.boot(&[(ORIGIN.as_str(), "tauri://localhost")]).await;
-    assert_eq!(response.status(), StatusCode::OK);
+    let response = local
+        .health(&[(ORIGIN.as_str(), "tauri://localhost")])
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert_eq!(
         response.headers()[ACCESS_CONTROL_ALLOW_ORIGIN],
         "tauri://localhost"
     );
     assert_eq!(response.headers()[VARY], "Origin");
 
-    let response = local.boot(&[]).await;
+    let response = local.health(&[]).await;
     assert!(!response.headers().contains_key(ACCESS_CONTROL_ALLOW_ORIGIN));
     assert_eq!(response.headers()[VARY], "Origin");
 
-    let preflight = Request::options(format!("/{}/app/boot", local.secret))
+    let preflight = Request::options(format!("/{}/health", local.secret))
         .header(HOST, &local.host)
         .header(ORIGIN, "http://tauri.localhost")
         .header("access-control-request-method", "GET")
@@ -233,24 +212,20 @@ fn the_dev_origins_are_the_vite_port_on_loopback_names() {
     }
 }
 
-/// No engine exists in this test: boot answers as soon as the listener is bound.
+/// No engine exists in this test: health answers as soon as the listener is bound.
 #[tokio::test]
-async fn boot_answers_from_bind() {
+async fn health_answers_from_bind() {
     let server = LocalServer::bind(None, None, None).unwrap();
     let request = format!(
-        "GET /{}/app/boot HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+        "GET /{}/health HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
         server.secret,
         server.port()
     );
     let address = server.listener.local_addr().unwrap();
     let router = server.router(
-        boot(),
         engine::Feeds::new(),
         EngineHandle::default(),
         Arc::new(Presence::init().unwrap()),
-        AppSlot::default(),
-        Arc::new(Updater::new(AppSlot::default())),
-        "test".into(),
     );
     tokio::spawn(server.serve(router));
 
@@ -258,8 +233,7 @@ async fn boot_answers_from_bind() {
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).await.unwrap();
-    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
-    assert!(response.contains(r#""version":"1.2.3""#), "{response}");
+    assert!(response.starts_with("HTTP/1.1 204"), "{response}");
 }
 
 #[tokio::test]
@@ -267,10 +241,7 @@ async fn a_failed_start_answers_engine_unavailable() {
     let handle = EngineHandle::default();
     handle.set(Err(anyhow::anyhow!("the data folder is in use")));
     let local = local_with(handle);
-    for path in [
-        "app/library/recent-icon-configs",
-        "app/onboarding/checklist",
-    ] {
+    for path in ["app/library/recent-icon-configs"] {
         let request = Request::get(format!("/{}/{path}", local.secret))
             .header(HOST, &local.host)
             .header(ORIGIN, "tauri://localhost")
@@ -288,17 +259,6 @@ async fn a_failed_start_answers_engine_unavailable() {
             json!({ "error": "engine_unavailable", "description": "the data folder is in use" })
         );
     }
-
-    // The error page's way out of a failed directory move.
-    let request = Request::delete(format!(
-        "/{}/app/settings/directory-change",
-        local.secret
-    ))
-    .header(HOST, &local.host)
-    .header(ORIGIN, "tauri://localhost")
-    .body(Body::empty())
-    .unwrap();
-    assert_eq!(local.send(request).await.status(), StatusCode::NO_CONTENT);
 }
 
 /// The page offers to retry or cancel a directory move only when it reads the move's own code.
@@ -310,7 +270,9 @@ async fn a_failed_directory_move_keeps_its_code() {
     })
     .context(engine::ErrorKind::DirectoryMoveFailed)));
     let local = local_with(handle);
-    let response = local.send(local.get("app/onboarding/checklist", &[])).await;
+    let response = local
+        .send(local.get("app/library/recent-icon-configs", &[]))
+        .await;
     assert_eq!(response.status(), StatusCode::INSUFFICIENT_STORAGE);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap();
@@ -341,113 +303,6 @@ async fn a_screenshot_edit_past_axums_default_body_limit_reaches_the_engine() {
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(body["description"], "invalid input: unknown instance");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_external_save_into_the_apps_instances_is_refused() {
-    engine::install_crypto_provider();
-    let dir = tempfile::tempdir().unwrap();
-    let engine = crate::data_dir::tests::open(dir.path(), None)
-        .await
-        .unwrap();
-    let path = engine.directories.instances_dir().join("world.zip");
-    let handle = EngineHandle::default();
-    handle.set(Ok(engine));
-    let local = local_with(handle);
-    let request =
-        Request::post(format!("/{}/app/ops/external-save", local.secret))
-            .header(HOST, &local.host)
-            .header(ORIGIN, "tauri://localhost")
-            .header(CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                json!({
-                    "op": "save",
-                    "path": path,
-                    "url": "http://127.0.0.1:9/world.zip",
-                    "headers": {},
-                })
-                .to_string(),
-            ))
-            .unwrap();
-
-    let response = local.send(request).await;
-
-    assert_ne!(response.status(), StatusCode::ACCEPTED, "the save started");
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let body: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(
-        body["description"],
-        "invalid input: save a copy outside the store and instance directories"
-    );
-}
-
-/// Only a release build finds, downloads and installs a real update. The routes answer without the
-/// engine, since an update is how a release that cannot start it gets fixed.
-#[tokio::test]
-async fn without_the_updater_no_update_is_found_or_downloaded() {
-    let handle = EngineHandle::default();
-    handle.set(Err(anyhow::anyhow!("the data folder is in use")));
-    let local = &local_with(handle);
-    let send = |request: axum::http::request::Builder, body: Option<Value>| {
-        let request = request
-            .header(HOST, &local.host)
-            .header(ORIGIN, "tauri://localhost")
-            .header(CONTENT_TYPE, "application/json")
-            .body(body.map_or_else(Body::empty, |body| body.to_string().into()))
-            .unwrap();
-        async move {
-            let response = local.send(request).await;
-            let status = response.status();
-            let body =
-                to_bytes(response.into_body(), usize::MAX).await.unwrap();
-            (status, serde_json::from_slice::<Value>(&body).ok())
-        }
-    };
-    let path = |path: &str| format!("/{}/{path}", local.secret);
-
-    let (_, check) = send(Request::post(path("app/updates/check")), None).await;
-    assert_eq!(check.unwrap()["error"], "unsupported");
-    let (status, download) = send(
-        Request::post(path("app/ops/update-download")),
-        Some(json!({ "op": "update" })),
-    )
-    .await;
-    assert_ne!(status, StatusCode::ACCEPTED, "a download op started");
-    assert_eq!(download.unwrap()["error"], "not_found");
-
-    send(
-        Request::put(path("app/updates/restart-after")),
-        Some(json!({ "restart": true })),
-    )
-    .await;
-    assert!(local.updater.restarts_after());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn with_nobody_signed_in_the_account_reads_are_empty() {
-    engine::install_crypto_provider();
-    let dir = tempfile::tempdir().unwrap();
-    let handle = EngineHandle::default();
-    let engine = crate::data_dir::tests::open(dir.path(), None)
-        .await
-        .unwrap();
-    crate::accounts::self_hosted::bind_origin(engine.db(), &engine.sessions)
-        .await
-        .unwrap();
-    handle.set(Ok(engine));
-    let local = local_with(handle);
-
-    for (path, empty) in [
-        ("app/accounts/minecraft", json!([])),
-        ("app/accounts/minecraft/default", Value::Null),
-        ("app/accounts/modrinth", json!([])),
-        ("app/accounts/modrinth/active", Value::Null),
-    ] {
-        let response = local.send(local.get(path, &[])).await;
-        assert_eq!(response.status(), StatusCode::OK, "{path}");
-        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), empty);
-    }
 }
 
 /// Playing needs a Minecraft account, so with none the route answers before a game could start.

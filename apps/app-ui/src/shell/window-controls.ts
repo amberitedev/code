@@ -31,6 +31,20 @@ class ActOnWindow extends Command.Service<ActOnWindow>()('shell/ActOnWindow', {
 	)
 }
 
+/** Turns the window's native title bar on or off, as the `nativeDecorations` setting says. */
+export class SetDecorations extends Command.Service<SetDecorations>()('shell/SetDecorations', {
+	args: { decorations: Schema.Boolean },
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			AppWindow.AppWindow,
+			(window) =>
+				({ decorations }) =>
+					window.setDecorations(decorations),
+		),
+	)
+}
+
 /** The room the controls take at the title bar's right. */
 export const WINDOW_CONTROLS_WIDTH = '7.5rem'
 

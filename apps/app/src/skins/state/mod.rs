@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use futures::{Stream, StreamExt, stream};
 use sqlx::SqlitePool;
 use uuid::{Uuid, fmt::Hyphenated};
@@ -219,64 +217,6 @@ impl CustomMinecraftSkin {
         )
         .execute(&mut *db.acquire().await?)
         .await?;
-
-        Ok(())
-    }
-
-    pub async fn set_order(
-        minecraft_user_id: Uuid,
-        texture_keys: &[String],
-        db: &SqlitePool,
-    ) -> engine::Result<()> {
-        let minecraft_user_id = minecraft_user_id.as_hyphenated();
-        let mut transaction = db.begin_with("BEGIN IMMEDIATE").await?;
-
-        let existing_rows = sqlx::query!(
-            "SELECT texture_key FROM custom_minecraft_skins \
-            WHERE minecraft_user_uuid = ? \
-            ORDER BY display_order ASC, rowid ASC",
-            minecraft_user_id
-        )
-        .fetch_all(&mut *transaction)
-        .await?;
-
-        let existing_keys = existing_rows
-            .iter()
-            .map(|row| row.texture_key.as_str())
-            .collect::<HashSet<_>>();
-        let mut seen_keys = HashSet::new();
-        let mut ordered_keys = Vec::with_capacity(existing_rows.len());
-
-        for texture_key in texture_keys {
-            if seen_keys.insert(texture_key.as_str())
-                && existing_keys.contains(texture_key.as_str())
-            {
-                ordered_keys.push(texture_key.as_str());
-            }
-        }
-
-        for row in &existing_rows {
-            if seen_keys.insert(row.texture_key.as_str()) {
-                ordered_keys.push(row.texture_key.as_str());
-            }
-        }
-
-        for (display_order, texture_key) in ordered_keys.into_iter().enumerate()
-        {
-            let display_order = display_order as i64;
-
-            sqlx::query!(
-                "UPDATE custom_minecraft_skins SET display_order = ? \
-                WHERE minecraft_user_uuid = ? AND texture_key = ?",
-                display_order,
-                minecraft_user_id,
-                texture_key
-            )
-            .execute(&mut *transaction)
-            .await?;
-        }
-
-        transaction.commit().await?;
 
         Ok(())
     }

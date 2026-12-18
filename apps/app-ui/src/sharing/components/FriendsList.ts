@@ -29,6 +29,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { SignInRequiredModal } from '../../account/components/SignInRequiredModal.ts'
 import { AppRoute } from '../../routes.ts'
 import { incomingRequests, searchMatches, sections } from '../friends.ts'
 
@@ -94,6 +95,7 @@ const Message = UiSchema.TaggedEnum({
 	ClosedRequests: {},
 	PickedAction: { action: FriendAction, userId: Schema.String },
 	ClickedSignIn: {},
+	ClosedSignIn: {},
 	FailedAction: { reason: Schema.String },
 	Acted: {},
 })
@@ -133,6 +135,7 @@ export const FriendsListNoDeps = Html.component({
 		search: Schema.String,
 		menu: Schema.NullOr(Schema.String),
 		requestsOpen: Schema.Boolean,
+		signingIn: Schema.Boolean,
 		// PORT: the settings slice keeps which sections are closed (`friends*Collapsed`).
 		closed: Schema.Array(Section),
 	}),
@@ -150,7 +153,13 @@ export const FriendsListNoDeps = Html.component({
 		},
 	},
 }).make({
-	init: () => ({ search: '', menu: null, requestsOpen: false, closed: ['blocked'] }),
+	init: () => ({
+		search: '',
+		menu: null,
+		requestsOpen: false,
+		signingIn: false,
+		closed: ['blocked'],
+	}),
 	update: {
 		UpdatedSearch: ($, { search }) => $.evolve({ search }),
 		ToggledMenu: ($, { userId, open }) =>
@@ -166,14 +175,8 @@ export const FriendsListNoDeps = Html.component({
 			$.evolve({ menu: null, search: action === 'add' ? '' : $.model.search }).run(
 				ActOnFriend.make({ action, userId }),
 			),
-		// PORT: sign-in opens here once the account slice lands.
-		ClickedSignIn: ($) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: { title: 'Signing in is not ported yet', type: 'info', autoCloseMs: 5000 },
-				}),
-			),
+		ClickedSignIn: ($) => $.evolve({ signingIn: true }),
+		ClosedSignIn: ($) => $.evolve({ signingIn: false }),
 		FailedAction: ($, { reason }) =>
 			$.send(
 				Notifications,
@@ -231,6 +234,15 @@ export const FriendsListNoDeps = Html.component({
 							.class('w-full')
 							.on('click', Message.ClickedSignIn())
 							.children(UserIcon(h), t(messages.signIn)),
+					!signedIn &&
+						SignInRequiredModal(h, {
+							key: 'signIn',
+							props: { open: model.signingIn },
+							onEmit: {
+								Hide: () => Message.ClosedSignIn(),
+								SignedIn: () => Message.ClosedSignIn(),
+							},
+						}),
 				)
 
 		const row = (friend: Friend) => {

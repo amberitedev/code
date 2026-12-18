@@ -282,7 +282,7 @@ pub async fn move_screenshots(
     Ok(moved_keys)
 }
 
-pub async fn get_screenshot_path(
+async fn get_screenshot_path(
     state: &Desktop,
     key: &ScreenshotKey,
 ) -> engine::Result<PathBuf> {

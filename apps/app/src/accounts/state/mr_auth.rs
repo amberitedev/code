@@ -3,6 +3,7 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use engine::self_hosted::accounts::api;
 use engine::{FetchSemaphore, Sessions, fetch_advanced};
 use reqwest::Method;
+use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
 
 rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
@@ -20,11 +21,11 @@ pub struct ModrinthCredentials {
 
 impl ModrinthCredentials {
     pub async fn get_and_refresh(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+        db: &SqliteClient,
         semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> engine::Result<Option<Self>> {
-        let creds = Self::get_active(exec).await?;
+        let creds = Self::get_active(db.pool()).await?;
 
         if let Some(mut creds) = creds {
             if creds.expires < Utc::now() {
@@ -65,7 +66,7 @@ impl ModrinthCredentials {
                 if let Some(session) = refreshed {
                     creds.session = session;
                     creds.expires = Utc::now() + Duration::weeks(2);
-                    creds.upsert(exec).await?;
+                    creds.upsert(db).await?;
                     crate::accounts::self_hosted::set_sessions(
                         sessions,
                         Some(&creds),
@@ -73,7 +74,7 @@ impl ModrinthCredentials {
 
                     Ok(Some(creds))
                 } else {
-                    Self::remove(&creds.user_id, exec).await?;
+                    Self::remove(&creds.user_id, db).await?;
                     crate::accounts::self_hosted::set_sessions(sessions, None);
 
                     Ok(None)
@@ -136,14 +137,12 @@ impl ModrinthCredentials {
             .collect())
     }
 
-    pub async fn upsert(
-        &self,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-    ) -> engine::Result<()> {
+    /// Saves the account. Every write here tells the account lists, whichever path made it.
+    pub async fn upsert(&self, db: &SqliteClient) -> engine::Result<()> {
         let expires = self.expires.timestamp();
 
         if self.active {
-            Self::deactivate_all(exec).await?;
+            Self::deactivate_all(db).await?;
         }
 
         sqlx::query!(
@@ -160,30 +159,28 @@ impl ModrinthCredentials {
             self.session,
             expires,
         )
-        .execute(exec)
+        .execute(db.pool())
         .await?;
-
+        changed(db);
         Ok(())
     }
 
-    pub async fn deactivate_all(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    ) -> engine::Result<()> {
+    pub async fn deactivate_all(db: &SqliteClient) -> engine::Result<()> {
         sqlx::query!(
             "
                 UPDATE modrinth_users
                 SET active = FALSE
                 "
         )
-        .execute(exec)
+        .execute(db.pool())
         .await?;
-
+        changed(db);
         Ok(())
     }
 
     pub async fn remove(
         user_id: &str,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+        db: &SqliteClient,
     ) -> engine::Result<()> {
         sqlx::query!(
             "
@@ -191,11 +188,16 @@ impl ModrinthCredentials {
             ",
             user_id,
         )
-        .execute(exec)
+        .execute(db.pool())
         .await?;
-
+        changed(db);
         Ok(())
     }
+}
+
+fn changed(db: &SqliteClient) {
+    db.reactivity()
+        .invalidate([crate::accounts::keys::ACCOUNTS]);
 }
 
 pub const fn get_login_url() -> &'static str {

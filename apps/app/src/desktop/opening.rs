@@ -1,152 +1,250 @@
-//! Deep links and opened files, and `crate::local_api::endpoints::desktop::GetOpeningCommand`.
+//! Links and files the App is asked to open: at launch, from a second launch, or as a deep link.
+//! A sign-in link finishes the sign-in waiting for it; anything else waits in [`OpenRequests`]
+//! until a window takes it.
 
-use axum::{Router, extract::State};
-use contracts::{
-    ApiError, Json,
-    server::{Mount, Req},
-};
-use engine::emit_warning;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use rsfx::SubscriptionRef;
 use tauri::{Manager, Runtime};
+use url::form_urlencoded;
 
-use super::AppSlot;
 use crate::accounts::oauth_utils::auth_code_reply::{
     normalize_deep_link_command, parse_auth_deeplink, submit_deeplink,
 };
-use crate::local_api::endpoints::desktop::{
-    AmberiteCommand, Command, GetOpeningCommand,
-};
 
-pub fn routes(app: AppSlot) -> Router {
-    Router::new()
-        .endpoint::<GetOpeningCommand, _, _>(opening_route)
-        .with_state(app)
+rsfx::import!({ OpenRequest, PendingOpenRequest } from "@amberite/contracts/host");
+
+/// The requests no window took yet. Clones share them.
+#[derive(Clone)]
+pub struct OpenRequests {
+    pending: SubscriptionRef<Vec<PendingOpenRequest>>,
+    next: Arc<AtomicU64>,
 }
 
-async fn opening_route(
-    State(app): State<AppSlot>,
-    _: Req<GetOpeningCommand>,
-) -> Result<Json<Option<Command>>, ApiError> {
-    get_opening_command(app.wait().await)
-        .await
-        .map(Json)
-        .map_err(crate::local_api::api_error)
+impl Default for OpenRequests {
+    fn default() -> Self {
+        Self {
+            pending: SubscriptionRef::new(Vec::new()),
+            next: Arc::default(),
+        }
+    }
 }
 
-/// The Amberite command behind a deep link, or `None` for anything else.
-fn amberite_command(command: &str) -> Option<AmberiteCommand> {
-    let path = command.strip_prefix("amberite://")?.trim_end_matches('/');
-    let code = path.strip_prefix("approve/")?;
-    let valid = code.len() <= 9
-        && code.chars().all(|character| {
-            character.is_ascii_alphanumeric() || character == '-'
+impl OpenRequests {
+    pub fn pending(&self) -> &SubscriptionRef<Vec<PendingOpenRequest>> {
+        &self.pending
+    }
+
+    fn push(&self, request: OpenRequest) {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.pending.update(|pending| {
+            pending.push(PendingOpenRequest { id, request });
         });
-    valid.then(|| AmberiteCommand::ApproveCore {
-        code: code.to_uppercase(),
-    })
+    }
+
+    /// Whether this caller took the request, so it alone acts on it.
+    pub fn take(&self, id: u64) -> bool {
+        self.pending.update(|pending| {
+            let before = pending.len();
+            pending.retain(|pending| pending.id != id);
+            pending.len() < before
+        })
+    }
 }
 
-async fn parse_opening_command(
-    feeds: &engine::Feeds,
-    command: &str,
-) -> engine::Result<Command> {
-    if let Some(command) = amberite_command(command) {
-        return Ok(Command::Amberite(command));
+/// A link or file the App was asked to open. Brings the window forward for anything but a
+/// sign-in link, which only the sign-in waiting for it sees.
+pub fn handle_command<R: Runtime>(app: &tauri::AppHandle<R>, command: &str) {
+    let command = normalize_deep_link_command(command);
+    if let Some((code, nonce)) = parse_auth_deeplink(&command) {
+        if !submit_deeplink(code, &nonce) {
+            tracing::warn!(
+                "A sign-in link arrived with no sign-in waiting for it"
+            );
+        }
+        return;
     }
-    Ok(Command::Modrinth(
-        crate::desktop::deep_links::parse_command(feeds, command).await?,
-    ))
-}
-
-// Get opening command
-// For example, if a user clicks on an .mrpack to open the app.
-// This should be called once and only when the app is done booting up and ready to receive a command
-// Returns a Command struct
-#[cfg(target_os = "macos")]
-async fn get_opening_command(
-    app: &tauri::AppHandle,
-) -> engine::Result<Option<Command>> {
-    if crate::dev::config().is_some() {
-        return Ok(None);
+    match parse(&command) {
+        Some(request) => app.state::<OpenRequests>().push(request),
+        None => tracing::warn!("The App cannot open {command:?}"),
     }
-    let state = crate::macos::deep_link::get_or_init_payload(app);
-    let feeds = app.state::<engine::Feeds>();
-    let payload = state.payload.lock().await;
-    let cmd_arg = std::env::args_os()
-        .nth(1)
-        .map(|path| path.to_string_lossy().to_string());
-
-    return if let Some(payload) = payload.as_ref() {
-        opening_command(&feeds, payload).await
-    } else if let Some(cmd_arg) = cmd_arg {
-        opening_command(&feeds, &cmd_arg).await
-    } else {
-        Ok(None)
-    };
-}
-
-#[cfg(not(target_os = "macos"))]
-async fn get_opening_command(
-    app: &tauri::AppHandle,
-) -> engine::Result<Option<Command>> {
-    if crate::dev::config().is_some() {
-        return Ok(None);
-    }
-    let feeds = app.state::<engine::Feeds>();
-    // Tauri is not CLI, we use arguments as path to file to call
-    let cmd_arg = std::env::args_os().nth(1);
-
-    let cmd_arg = cmd_arg.map(|path| path.to_string_lossy().to_string());
-    if let Some(cmd) = cmd_arg {
-        return opening_command(&feeds, &cmd).await;
-    }
-    Ok(None)
-}
-
-/// A link or file the running App was asked to open. Only a sign-in link acts: nothing shows the
-/// others yet, so they only bring the App forward.
-pub async fn handle_command<R: Runtime>(
-    app: tauri::AppHandle<R>,
-    command: String,
-) -> engine::Result<()> {
-    let feeds = app.state::<engine::Feeds>();
-    let command = normalize_deep_link_command(&command);
-    if accept_auth_deeplink(&feeds, &command).await {
-        return Ok(());
-    }
-
-    tracing::info!("handle command: {command}");
     if crate::dev::may_take_focus()
         && let Some(window) = app.get_window("main")
     {
         let _ = window.set_focus();
     }
-    Ok(())
 }
 
-async fn opening_command(
-    feeds: &engine::Feeds,
-    command: &str,
-) -> engine::Result<Option<Command>> {
-    let command = normalize_deep_link_command(command);
-    if accept_auth_deeplink(feeds, &command).await {
-        return Ok(None);
+/// What the App was launched to open: its first argument, a link or a file.
+pub fn handle_launch<R: Runtime>(app: &tauri::AppHandle<R>) {
+    if crate::dev::config().is_some() {
+        return;
     }
-
-    tracing::info!("opening command {command}");
-    Ok(Some(parse_opening_command(feeds, &command).await?))
+    if let Some(command) = std::env::args_os().nth(1) {
+        handle_command(app, &command.to_string_lossy());
+    }
 }
 
-async fn accept_auth_deeplink(feeds: &engine::Feeds, command: &str) -> bool {
-    let Some((code, nonce)) = parse_auth_deeplink(command) else {
-        return false;
-    };
-
-    tracing::info!("Handling Modrinth auth deep link");
-    if !submit_deeplink(code, &nonce) {
-        const MESSAGE: &str = "Couldn't finish signing in. Please try again.";
-        if let Err(error) = emit_warning(feeds, MESSAGE).await {
-            tracing::error!("{MESSAGE} ({error})");
+/// The request behind a link or a file, or `None` when the App has none for it.
+fn parse(command: &str) -> Option<OpenRequest> {
+    let link = command
+        .strip_prefix("modrinth://")
+        .or_else(|| command.strip_prefix("amberite://"));
+    match link {
+        Some(link) => parse_link(link.trim_end_matches('/')),
+        None => {
+            let path = Path::new(command);
+            (path.extension()? == "mrpack").then(|| {
+                OpenRequest::InstallModpackFile {
+                    path: engine::util::io::canonicalize(path)
+                        .unwrap_or_else(|_| path.to_path_buf())
+                        .to_string_lossy()
+                        .into_owned(),
+                }
+            })
         }
     }
-    true
+}
+
+fn parse_link(link: &str) -> Option<OpenRequest> {
+    let (path, query) = link.split_once('?').unwrap_or((link, ""));
+    let (kind, rest) = path.split_once('/')?;
+    let rest = urlencoding::decode(rest).ok()?.into_owned();
+    if rest.is_empty() {
+        return None;
+    }
+    Some(match kind {
+        "mod" | "modpack" => OpenRequest::InstallProject { project_id: rest },
+        "version" => OpenRequest::InstallVersion { version_id: rest },
+        "server" => OpenRequest::PlayServerProject { project_id: rest },
+        "share" => OpenRequest::AcceptInvite { invite_id: rest },
+        "approve" => {
+            let valid = rest.len() <= 9
+                && rest.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || character == '-'
+                });
+            if !valid {
+                return None;
+            }
+            OpenRequest::ApproveCore {
+                code: rest.to_uppercase(),
+            }
+        }
+        "hosting" => {
+            let (server_id, world_id) = rest.split_once('/')?;
+            let world_id = uuid::Uuid::parse_str(world_id).ok()?;
+            if server_id.is_empty() {
+                return None;
+            }
+            OpenRequest::PlayHostingServer {
+                server_id: server_id.to_owned(),
+                world_id: world_id.to_string(),
+            }
+        }
+        "launch" => {
+            let instance_id = rest.strip_prefix("instance/")?.to_owned();
+            let mut server = None;
+            let mut singleplayer_world = None;
+            for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+                match &*key {
+                    "server" => server = Some(value.into_owned()),
+                    "singleplayer_world" => {
+                        singleplayer_world = Some(value.into_owned());
+                    }
+                    _ => {}
+                }
+            }
+            if server.is_some() && singleplayer_world.is_some() {
+                return None;
+            }
+            OpenRequest::LaunchInstance {
+                instance_id,
+                server,
+                singleplayer_world,
+            }
+        }
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_link_becomes_its_request() {
+        let rows = [
+            (
+                "modrinth://mod/sodium",
+                Some(OpenRequest::InstallProject {
+                    project_id: "sodium".into(),
+                }),
+            ),
+            (
+                "amberite://modpack/fabulously-optimized/",
+                Some(OpenRequest::InstallProject {
+                    project_id: "fabulously-optimized".into(),
+                }),
+            ),
+            (
+                "modrinth://version/abc",
+                Some(OpenRequest::InstallVersion {
+                    version_id: "abc".into(),
+                }),
+            ),
+            (
+                "modrinth://share/invite%20one",
+                Some(OpenRequest::AcceptInvite {
+                    invite_id: "invite one".into(),
+                }),
+            ),
+            (
+                "amberite://approve/ab-cd",
+                Some(OpenRequest::ApproveCore {
+                    code: "AB-CD".into(),
+                }),
+            ),
+            ("amberite://approve/not;a;code", None),
+            (
+                "modrinth://launch/instance/one?server=play.example.com",
+                Some(OpenRequest::LaunchInstance {
+                    instance_id: "one".into(),
+                    server: Some("play.example.com".into()),
+                    singleplayer_world: None,
+                }),
+            ),
+            (
+                "modrinth://launch/instance/one?server=a&singleplayer_world=b",
+                None,
+            ),
+            (
+                "modrinth://hosting/core/0b6bdf43-5d5c-4dd2-9f0e-26b2e4b3b5c1",
+                Some(OpenRequest::PlayHostingServer {
+                    server_id: "core".into(),
+                    world_id: "0b6bdf43-5d5c-4dd2-9f0e-26b2e4b3b5c1".into(),
+                }),
+            ),
+            ("modrinth://hosting/core/not-a-world", None),
+            ("modrinth://unknown/thing", None),
+            ("C:/Downloads/readme.txt", None),
+        ];
+        for (link, request) in rows {
+            assert_eq!(parse(link), request, "{link}");
+        }
+    }
+
+    #[test]
+    fn only_one_caller_takes_a_request() {
+        let requests = OpenRequests::default();
+        requests.push(OpenRequest::ApproveCore {
+            code: "ABCD".into(),
+        });
+        let id = requests.pending().get()[0].id;
+
+        assert!(requests.take(id));
+        assert!(!requests.take(id));
+        assert!(requests.pending().get().is_empty());
+    }
 }

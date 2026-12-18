@@ -2,12 +2,13 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { FriendsList } from '../sharing/components/FriendsList.ts'
+import { OnboardingSidebar } from '../account/components/Onboarding.ts'
 
 /**
  * The column on the window's right: the page's own sidebar `content`, or with none, the App's
  * default content.
  */
-export const Sidebar = <M, R>(
+export const Sidebar = <M, R = never>(
 	h: Html.H<M>,
 	{ visible, content }: { readonly visible: boolean; readonly content?: View.Content<M, R> },
 ) =>
@@ -17,13 +18,12 @@ export const Sidebar = <M, R>(
 		)
 		.children(
 			h.div.class('relative flex min-h-0 grow flex-col').children(
-				// PORT: the onboarding checklist.
 				content ??
 					(visible &&
 						h.div.class('contents').children(
-							// PORT: "Playing as" with the Minecraft accounts card above, and the campaign
-							// banner below, each in a `p-4 border-b border-divider` section.
+							OnboardingSidebar(h, {}),
 							h.div.class('border-b border-divider p-4').children(FriendsList(h, {})),
+							// PORT: the campaign banner, in a `p-4 border-b border-divider` section.
 						)),
 			),
 		)

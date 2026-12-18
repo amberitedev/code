@@ -169,7 +169,7 @@ mod tests {
         .await
         .unwrap();
         let (pool, sessions) = (engine.db(), &engine.sessions);
-        credentials().upsert(pool).await.unwrap();
+        credentials().upsert(engine.pool()).await.unwrap();
         sqlx::query("INSERT INTO app_metadata(key,value,updated_at) VALUES ('account_origin','https://another-service.example/',unixepoch())")
             .execute(pool).await.unwrap();
         set_sessions(sessions, Some(&credentials()));

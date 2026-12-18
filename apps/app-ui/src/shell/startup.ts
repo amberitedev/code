@@ -3,6 +3,7 @@ import { Startup as StartupState } from '@amberite/contracts/desktop'
 import { I18n } from '@amberite/effect-ui/providers/i18n'
 import { Transition } from '@amberite/effect-ui/transition'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Command, Component, Subscription, UiSchema } from 'effect/ui'
@@ -14,6 +15,7 @@ import { WindowControls } from './window-controls.ts'
 const Message = UiSchema.TaggedEnum({
 	ChangedStartup: { startup: StartupState },
 	ClickedRetry: {},
+	ClickedCancelMove: {},
 })
 
 /**
@@ -28,6 +30,25 @@ export class RetryStartup extends Command.Service<RetryStartup>()('shell/RetrySt
 				desktop
 					.RetryStartup()
 					.pipe(Effect.catch((error) => Effect.logWarning('Could not retry the start', error))),
+		),
+	)
+}
+
+/** Calls off a failed move of the data folder, then starts the App again on the old one. */
+export class CancelDirectoryChange extends Command.Service<CancelDirectoryChange>()(
+	'shell/CancelDirectoryChange',
+	{},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) => () =>
+				desktop.CancelDirectoryChange().pipe(
+					Effect.andThen(desktop.RetryStartup()),
+					Effect.catch((error) =>
+						Effect.logWarning('Could not cancel the directory change', error),
+					),
+				),
 		),
 	)
 }
@@ -52,6 +73,7 @@ export const Startup = Html.component({
 		update: {
 			ChangedStartup: ($, { startup }) => $.evolve({ startup }),
 			ClickedRetry: ($) => $.run(RetryStartup.make()),
+			ClickedCancelMove: ($) => $.run(CancelDirectoryChange.make()),
 		},
 		subscriptions: () => [
 			Subscription.make('startup', null, () =>
@@ -74,11 +96,16 @@ export const Startup = Html.component({
 					view: (transition) =>
 						transition.el(
 							startup._tag !== 'Ready' &&
-								Splash(h, { intl: h.reads.intl, startup, onRetry: Message.ClickedRetry() }),
+								Splash(h, {
+									intl: h.reads.intl,
+									startup,
+									onRetry: Message.ClickedRetry(),
+									onCancelMove: Message.ClickedCancelMove(),
+								}),
 						),
 				}),
 				// The splash covers the page's window controls.
 				startup._tag !== 'Ready' && h.props.windowControls && WindowControls(h, {}),
 			),
 	})
-	.pipe(Component.provide(RetryStartup.layer))
+	.pipe(Component.provide(Layer.mergeAll(RetryStartup.layer, CancelDirectoryChange.layer)))

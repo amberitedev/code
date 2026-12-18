@@ -85,12 +85,7 @@ mod png_util;
 mod render_cache;
 mod rendering;
 
-pub use rendering::{
-    SkinEars, get_skin_ears, prewarm_skin_previews, render_skin_head,
-    render_skin_preview,
-};
-#[cfg(all(test, feature = "export-ts"))]
-pub use rendering::{SkinEarsTexture, SkinEarsTexturePair};
+pub use rendering::{prewarm_skin_previews, render_skin_preview};
 
 const SKIN_CHANGE_DEBOUNCE: Duration = Duration::from_secs(10);
 
@@ -120,19 +115,13 @@ enum PendingEffectiveSkinChange {
     Equip {
         skin: Skin,
     },
-    Unequip,
 }
 
 impl PendingEffectiveSkinChange {
-    fn is_unequip(&self) -> bool {
-        matches!(self, Self::Unequip)
-    }
-
     fn cape_id(&self) -> Option<Uuid> {
         match self {
             Self::AddAndEquipCustom { cape_id, .. } => *cape_id,
             Self::Equip { skin } => skin.cape_id,
-            Self::Unequip => None,
         }
     }
 
@@ -160,7 +149,6 @@ impl PendingEffectiveSkinChange {
                 is_equipped: true,
             }),
             Self::Equip { skin } => Some(skin.clone()),
-            Self::Unequip => None,
         }
     }
 }
@@ -178,9 +166,6 @@ enum PendingSkinChange {
         selected_credentials: Credentials,
         skin: Skin,
     },
-    Unequip {
-        selected_credentials: Credentials,
-    },
 }
 
 impl PendingSkinChange {
@@ -193,9 +178,6 @@ impl PendingSkinChange {
             | Self::Equip {
                 selected_credentials,
                 ..
-            }
-            | Self::Unequip {
-                selected_credentials,
             } => selected_credentials.offline_profile.id,
         }
     }
@@ -208,13 +190,11 @@ impl PendingSkinChange {
             Self::Equip {
                 skin: pending_skin, ..
             } => pending_skin.texture_key == skin.texture_key,
-            Self::Unequip { .. } => false,
         }
     }
 }
 
 #[derive(Clone, Deserialize, Serialize, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct Cape {
     /// An identifier for this cape, potentially unique to the owning player.
     pub id: Uuid,
@@ -228,23 +208,19 @@ pub struct Cape {
 }
 
 #[derive(Clone, Deserialize, Serialize, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct Skin {
     /// A key used to recognize this skin texture.
     pub texture_key: Arc<str>,
     /// The name of the skin, if available.
-    #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
     pub name: Option<Arc<str>>,
     /// The section this skin should be grouped under, if available.
     #[serde(default)]
-    #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
     pub section: Option<Arc<str>>,
     /// The variant of the skin model.
     pub variant: MinecraftSkinVariant,
     /// The UUID of the cape that this skin uses, if any.
     ///
     /// If `None`, this skin uses no cape.
-    #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
     pub cape_id: Option<Uuid>,
     /// The URL of the skin PNG texture. Can also be a data URL.
     pub texture: Arc<Url>,
@@ -256,7 +232,6 @@ pub struct Skin {
 }
 
 #[derive(Clone, Deserialize, Serialize, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SkinSource {
     /// A default Minecraft skin, which may be assigned to players at random by default.
@@ -269,7 +244,6 @@ pub enum SkinSource {
 
 /// Represents either a URL or a blob for a Minecraft skin PNG texture.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(untagged)]
 pub enum UrlOrBlob {
     Url(Url),
@@ -280,9 +254,10 @@ pub enum UrlOrBlob {
 /// Only one cape can be equipped.
 #[tracing::instrument(skip(state))]
 pub async fn get_available_capes(state: &Desktop) -> engine::Result<Vec<Cape>> {
-    let selected_credentials = Credentials::get_default_credential(state.db())
-        .await?
-        .ok_or(ErrorKind::NotLoggedIn)?;
+    let selected_credentials =
+        Credentials::get_default_credential(state.pool())
+            .await?
+            .ok_or(ErrorKind::NotLoggedIn)?;
 
     let Some(profile) = selected_credentials.online_profile_fresh().await
     else {
@@ -319,7 +294,7 @@ pub async fn get_available_capes(state: &Desktop) -> engine::Result<Vec<Cape>> {
 #[tracing::instrument(skip(state))]
 pub async fn get_available_skins(state: &Desktop) -> engine::Result<Vec<Skin>> {
     let Some(selected_credentials) =
-        Credentials::get_default_credential(state.db()).await?
+        Credentials::get_default_credential(state.pool()).await?
     else {
         let fallback_default_skin = get_fallback_default_skin()?;
 
@@ -350,9 +325,6 @@ pub async fn get_available_skins(state: &Desktop) -> engine::Result<Vec<Skin>> {
         .and_then(|profile| profile.current_cape())
         .map(|cape| cape.id);
     let pending_skin_change = pending_effective_skin_change(profile_id).await;
-    let pending_unequip = pending_skin_change
-        .as_ref()
-        .is_some_and(PendingEffectiveSkinChange::is_unequip);
     let pending_skin = pending_skin_change
         .as_ref()
         .and_then(PendingEffectiveSkinChange::skin);
@@ -360,9 +332,7 @@ pub async fn get_available_skins(state: &Desktop) -> engine::Result<Vec<Skin>> {
     let fallback_default_skin = get_fallback_default_skin()?;
     let current_skin_texture_key = pending_skin.as_ref().map_or_else(
         || {
-            if pending_unequip {
-                Arc::clone(&fallback_default_skin.texture_key)
-            } else if let Some(current_skin) = current_skin {
+            if let Some(current_skin) = current_skin {
                 current_skin.texture_key()
             } else {
                 Arc::clone(&fallback_default_skin.texture_key)
@@ -372,9 +342,7 @@ pub async fn get_available_skins(state: &Desktop) -> engine::Result<Vec<Skin>> {
     );
     let current_skin_variant = pending_skin.as_ref().map_or_else(
         || {
-            if pending_unequip {
-                fallback_default_skin.variant
-            } else if let Some(current_skin) = current_skin {
+            if let Some(current_skin) = current_skin {
                 current_skin.variant
             } else {
                 fallback_default_skin.variant
@@ -383,9 +351,7 @@ pub async fn get_available_skins(state: &Desktop) -> engine::Result<Vec<Skin>> {
         |skin| skin.variant,
     );
     let current_cape_id = pending_skin.as_ref().map_or(
-        if pending_unequip {
-            None
-        } else if current_skin.is_some() {
+        if current_skin.is_some() {
             current_cape_id
         } else {
             None
@@ -540,17 +506,18 @@ pub async fn get_available_skins(state: &Desktop) -> engine::Result<Vec<Skin>> {
 pub async fn add_and_equip_custom_skin(
     state: &Desktop,
     texture_blob: Bytes,
-    variant: MinecraftSkinVariant,
     cape: Option<Cape>,
 ) -> engine::Result<Skin> {
     let (skin_width, skin_height) = png_util::dimensions(&texture_blob)?;
     if skin_width != 64 || ![32, 64].contains(&skin_height) {
         bail!(ErrorKind::InvalidSkinTexture);
     }
+    let variant = png_util::arms_of(&texture_blob)?;
 
-    let selected_credentials = Credentials::get_default_credential(state.db())
-        .await?
-        .ok_or(ErrorKind::NotLoggedIn)?;
+    let selected_credentials =
+        Credentials::get_default_credential(state.pool())
+            .await?
+            .ok_or(ErrorKind::NotLoggedIn)?;
     let cape_id = cape.map(|cape| cape.id);
     let local_texture_key = local_skin_texture_key(&texture_blob);
 
@@ -705,9 +672,10 @@ async fn add_and_equip_custom_skin_now(
 /// This does not check whether a custom skin exists in the app database.
 #[tracing::instrument(skip(state))]
 pub async fn equip_skin(state: &Desktop, skin: Skin) -> engine::Result<()> {
-    let selected_credentials = Credentials::get_default_credential(state.db())
-        .await?
-        .ok_or(ErrorKind::NotLoggedIn)?;
+    let selected_credentials =
+        Credentials::get_default_credential(state.pool())
+            .await?
+            .ok_or(ErrorKind::NotLoggedIn)?;
 
     set_pending_skin_change(
         state,
@@ -853,9 +821,10 @@ pub async fn remove_custom_skin(
     state: &Desktop,
     skin: Skin,
 ) -> engine::Result<()> {
-    let selected_credentials = Credentials::get_default_credential(state.db())
-        .await?
-        .ok_or(ErrorKind::NotLoggedIn)?;
+    let selected_credentials =
+        Credentials::get_default_credential(state.pool())
+            .await?
+            .ok_or(ErrorKind::NotLoggedIn)?;
 
     CustomMinecraftSkin {
         texture_key: skin.texture_key.to_string(),
@@ -871,26 +840,9 @@ pub async fn remove_custom_skin(
         &skin,
     )
     .await;
+    skins_changed(state);
 
     Ok(())
-}
-
-/// Persists the custom saved skin order for the currently selected Minecraft profile.
-#[tracing::instrument(skip(state))]
-pub async fn set_custom_skin_order(
-    state: &Desktop,
-    texture_keys: Vec<String>,
-) -> engine::Result<()> {
-    let selected_credentials = Credentials::get_default_credential(state.db())
-        .await?
-        .ok_or(ErrorKind::NotLoggedIn)?;
-
-    CustomMinecraftSkin::set_order(
-        selected_credentials.offline_profile.id,
-        &texture_keys,
-        state.db(),
-    )
-    .await
 }
 
 /// Adds or updates a saved skin locally without applying it to Mojang.
@@ -911,9 +863,10 @@ pub async fn save_custom_skin(
         bail!(ErrorKind::InvalidSkinTexture);
     }
 
-    let selected_credentials = Credentials::get_default_credential(state.db())
-        .await?
-        .ok_or(ErrorKind::NotLoggedIn)?;
+    let selected_credentials =
+        Credentials::get_default_credential(state.pool())
+            .await?
+            .ok_or(ErrorKind::NotLoggedIn)?;
 
     let old_texture_key = Arc::clone(&skin.texture_key);
     let texture_key = if replace_texture {
@@ -979,50 +932,9 @@ pub async fn save_custom_skin(
             ))
         })
         .unwrap();
+    skins_changed(state);
 
     Ok(skin)
-}
-
-/// Unequips the currently equipped skin for the currently selected Minecraft profile, resetting
-/// it to one of the default skins and unequipping any cape.
-#[tracing::instrument(skip(state))]
-pub async fn unequip_skin(state: &Desktop) -> engine::Result<()> {
-    let selected_credentials = Credentials::get_default_credential(state.db())
-        .await?
-        .ok_or(ErrorKind::NotLoggedIn)?;
-
-    set_pending_skin_change(
-        state,
-        PendingSkinChange::Unequip {
-            selected_credentials,
-        },
-    )
-    .await;
-
-    Ok(())
-}
-
-async fn unequip_skin_now(
-    state: &Desktop,
-    selected_credentials: &Credentials,
-) -> engine::Result<()> {
-    let profile = selected_credentials.online_profile_fresh().await.ok_or(
-        ErrorKind::OnlineMinecraftProfileUnavailable {
-            user_name: selected_credentials.offline_profile.name.clone(),
-        },
-    )?;
-
-    preserve_current_profile_skin(state, &profile).await?;
-
-    mojang_api::MinecraftSkinOperation::unequip_any(selected_credentials)
-        .await?;
-
-    if let Err(error) = sync_cape(selected_credentials, &profile, None).await {
-        refresh_profile_cache(selected_credentials).await;
-        return Err(error);
-    }
-
-    Ok(())
 }
 
 /// Normalizes the texture of a Minecraft skin to the modern 64x64 format, handling
@@ -1047,19 +959,6 @@ pub async fn flush_pending_skin_change(state: &Desktop) -> engine::Result<()> {
     flush_pending_skin_change_inner(state, None).await
 }
 
-/// Sends any pending skin change for a specific Minecraft account immediately.
-#[tracing::instrument(skip(state))]
-pub async fn flush_pending_skin_change_for_profile(
-    state: &Desktop,
-    profile_id: Uuid,
-) -> engine::Result<()> {
-    flush_pending_skin_change_inner(
-        state,
-        Some(PendingSkinChangeFilter::Profile(profile_id)),
-    )
-    .await
-}
-
 async fn set_pending_skin_change(state: &Desktop, change: PendingSkinChange) {
     let profile_id = change.profile_id();
     let generation = {
@@ -1077,6 +976,15 @@ async fn set_pending_skin_change(state: &Desktop, change: PendingSkinChange) {
     };
 
     schedule_pending_skin_change_flush(state, profile_id, generation);
+    skins_changed(state);
+}
+
+/// Tells the skins and capes lists to read again.
+fn skins_changed(state: &Desktop) {
+    state
+        .pool()
+        .reactivity()
+        .invalidate([crate::accounts::keys::MINECRAFT]);
 }
 
 fn schedule_pending_skin_change_flush(
@@ -1132,9 +1040,6 @@ async fn pending_effective_skin_change(
             PendingSkinChange::Equip { skin, .. } => {
                 PendingEffectiveSkinChange::Equip { skin: skin.clone() }
             }
-            PendingSkinChange::Unequip { .. } => {
-                PendingEffectiveSkinChange::Unequip
-            }
         })
 }
 
@@ -1153,7 +1058,6 @@ async fn cancel_pending_skin_change_for_skin(profile_id: Uuid, skin: &Skin) {
 #[derive(Clone, Copy, Debug)]
 enum PendingSkinChangeFilter {
     Generation { profile_id: Uuid, generation: u64 },
-    Profile(Uuid),
 }
 
 async fn flush_pending_skin_change_inner(
@@ -1181,9 +1085,6 @@ async fn flush_pending_skin_change_inner(
 
                     state.pending.remove(&profile_id)
                 }
-                Some(PendingSkinChangeFilter::Profile(profile_id)) => {
-                    state.pending.remove(&profile_id)
-                }
                 None => {
                     let profile_id = state.pending.keys().next().copied();
                     profile_id.and_then(|profile_id| {
@@ -1197,9 +1098,10 @@ async fn flush_pending_skin_change_inner(
             return Ok(());
         };
 
-        if let Err(error) =
-            execute_pending_skin_change(state, &entry.change).await
-        {
+        let result = execute_pending_skin_change(state, &entry.change).await;
+        // A synced skin's key changes from its local one to Mojang's.
+        skins_changed(state);
+        if let Err(error) = result {
             let profile_id = entry.change.profile_id();
             let generation = entry.generation;
             PENDING_SKIN_CHANGE
@@ -1245,9 +1147,6 @@ async fn execute_pending_skin_change(
             selected_credentials,
             skin,
         } => equip_skin_now(state, selected_credentials, skin).await,
-        PendingSkinChange::Unequip {
-            selected_credentials,
-        } => unequip_skin_now(state, selected_credentials).await,
     }
 }
 

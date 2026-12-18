@@ -8,11 +8,13 @@ import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 import * as NodeSqlite from 'node:sqlite'
 import { core as coreApi } from '@amberite/contracts/core'
-import { localAccounts } from '@amberite/contracts/app'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Stream from 'effect/Stream'
 
 import { writeLocalWranglerConfig } from '../../../scripts/wrangler-config.ts'
 import { backendSession, rpc } from './backend.ts'
-import { answers, appUrl, call, send } from './call.ts'
+import { answers, call } from './call.ts'
 import {
 	type Account,
 	type App,
@@ -25,6 +27,7 @@ import {
 	until,
 } from './context.ts'
 import { fillGameFiles, forgetMergedProfiles } from './downloads.ts'
+import { desktop } from './engine.ts'
 import { useKeptJava } from './java.ts'
 
 /** A first Rust build of the App and the Core fits in this. */
@@ -242,22 +245,27 @@ async function started<T>(
 async function appSignedIn(name: string, index: number): Promise<void> {
 	const app = { index, name }
 	await started(`app:${index}`, `${name}'s App starts`, () => answers(`app:${index}`))
-	const active = localAccounts.getActiveModrinthAccount
+	let reason = 'it never answered'
 	try {
 		await until(
 			`${name}'s App signs in`,
-			async () => {
-				const answer = await send(`${appUrl(app)}${active.path}`, {
-					method: active.method,
-					headers: {},
-				})
-				return answer.status < 400 && answer.text !== 'null' && answer.text !== ''
-			},
+			() =>
+				desktop(app, (rpc) =>
+					rpc.WatchAccounts().pipe(
+						Stream.filter((accounts) => accounts.signedIn !== null),
+						Stream.runHead,
+						Effect.map(Option.isSome),
+						Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.succeed(false) }),
+					),
+				).catch((error: unknown) => {
+					reason = String(error)
+					return false
+				}),
 			{ timeoutMs: 30_000 },
 		)
 	} catch {
 		throw new FixtureError({
-			message: `${name}'s App started but did not sign in. Its reason is in ${NodePath.join(current().data, 'dev.log')}`,
+			message: `${name}'s App started but did not sign in: ${reason}. More is in ${NodePath.join(current().data, 'dev.log')}`,
 		})
 	}
 }
