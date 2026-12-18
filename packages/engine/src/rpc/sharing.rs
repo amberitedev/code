@@ -1,4 +1,8 @@
+use std::future::Future;
+use std::sync::Arc;
+
 use crate::sharing::backend::BackendCallError;
+use futures::{Stream, StreamExt, stream};
 use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
@@ -11,23 +15,24 @@ use super::engine_rpcs::{
     GetSharedInstancePublishSupportDetails,
     GetSharedInstancePublishSupportDetailsError,
     GetSharedInstanceRelinkPreview, GetSharedInstanceRelinkPreviewError,
-    GetSharedInstanceUsers, GetSharedInstanceUsersError,
     InviteSharedInstanceUsers, InviteSharedInstanceUsersError,
     LeaveRemoteSharedInstance, LeaveRemoteSharedInstanceError,
-    ListSharedInstanceInvites, ListSharedInstanceInvitesError,
     PublishSharedInstance, PublishSharedInstanceError, RelinkSharedInstance,
     RelinkSharedInstanceError, RemoveSharedInstanceUsers,
     RemoveSharedInstanceUsersError, RevokeSharedInstanceInvite,
     RevokeSharedInstanceInviteError, UnlinkSharedInstance,
     UnlinkSharedInstanceError, UnpublishRemoteSharedInstance,
     UnpublishRemoteSharedInstanceError, UnpublishSharedInstance,
-    UnpublishSharedInstanceError,
+    UnpublishSharedInstanceError, WatchSharedInstanceInvites,
+    WatchSharedInstanceInvitesError, WatchSharedInstanceUsers,
+    WatchSharedInstanceUsersError,
 };
 use super::instances::shared_instance;
 use super::shared::{cause, die, fail, modrinth, problem, to_wire};
-use super::{EngineRpcs, Handlers, unary};
+use super::{EngineRpcs, Handlers, streams, unary};
+use crate::changes::keys;
 use crate::state::SharingProblem;
-use crate::{ErrorKind, instance};
+use crate::{Engine, ErrorKind, instance};
 
 import!({
     BackendRefused, InvalidInviteSettings, InvalidShareLink, InviteSettingsProblem, NotShareMember,
@@ -42,14 +47,17 @@ pub(super) fn register(
     builder: RpcServerBuilder<EngineRpcs>,
     rpc: &Handlers,
 ) -> RpcServerBuilder<EngineRpcs> {
+    let builder = streams!(
+        builder,
+        rpc,
+        [watch_shared_instance_users, watch_shared_instance_invites]
+    );
     unary!(
         builder,
         rpc,
         [
-            get_shared_instance_users,
             invite_shared_instance_users,
             remove_shared_instance_users,
-            list_shared_instance_invites,
             create_shared_instance_invite_link,
             revoke_shared_instance_invite,
             get_shared_instance_publish_preview,
@@ -68,17 +76,31 @@ pub(super) fn register(
 }
 
 impl Handlers {
-    async fn get_shared_instance_users(
+    fn watch_shared_instance_users(
         &self,
-        GetSharedInstanceUsers { instance_id }: GetSharedInstanceUsers,
+        WatchSharedInstanceUsers { instance_id }: WatchSharedInstanceUsers,
         call: RpcContext,
-    ) -> Result<SharedInstanceUsers, Failure<GetSharedInstanceUsersError>> {
-        self.on_existing_instance(&call, &instance_id).await?;
-        let users =
-            instance::get_shared_instance_users(&self.engine, &instance_id)
-                .await
-                .map_err(|error| remote_failure(&error))?;
-        wire(&users)
+    ) -> impl Stream<
+        Item = Result<
+            SharedInstanceUsers,
+            Failure<WatchSharedInstanceUsersError>,
+        >,
+    > + Send
+    + use<> {
+        let rpc = self.clone();
+        let id = instance_id.clone();
+        watch_share(
+            Arc::clone(&self.engine),
+            instance_id,
+            async move { rpc.on_existing_instance(&call, &id).await.map(drop) },
+            |engine, instance_id| async move {
+                let users =
+                    instance::get_shared_instance_users(&engine, &instance_id)
+                        .await
+                        .map_err(|error| remote_failure(&error))?;
+                wire(&users)
+            },
+        )
     }
 
     async fn invite_shared_instance_users(
@@ -130,23 +152,36 @@ impl Handlers {
         wire(&users)
     }
 
-    async fn list_shared_instance_invites(
+    fn watch_shared_instance_invites(
         &self,
-        ListSharedInstanceInvites { instance_id }: ListSharedInstanceInvites,
+        WatchSharedInstanceInvites { instance_id }: WatchSharedInstanceInvites,
         call: RpcContext,
-    ) -> Result<
-        Vec<SharedInstanceInvite>,
-        Failure<ListSharedInstanceInvitesError>,
-    > {
-        self.on_existing_instance(&call, &instance_id).await?;
-        let invites =
-            instance::get_shared_instance_invites(&self.engine, &instance_id)
+    ) -> impl Stream<
+        Item = Result<
+            Vec<SharedInstanceInvite>,
+            Failure<WatchSharedInstanceInvitesError>,
+        >,
+    > + Send
+    + use<> {
+        let rpc = self.clone();
+        let id = instance_id.clone();
+        watch_share(
+            Arc::clone(&self.engine),
+            instance_id,
+            async move { rpc.on_existing_instance(&call, &id).await.map(drop) },
+            |engine, instance_id| async move {
+                let invites = instance::get_shared_instance_invites(
+                    &engine,
+                    &instance_id,
+                )
                 .await
                 .map_err(|error| {
                     owner_failure(&error, &instance_id)
                         .unwrap_or_else(|| remote_failure(&error))
                 })?;
-        wire(&invites)
+                wire(&invites)
+            },
+        )
     }
 
     async fn create_shared_instance_invite_link(
@@ -440,6 +475,33 @@ impl Handlers {
     }
 }
 
+/// `read` of the instance's share once `check` passes, and again each time the share changes
+/// ([`crate::changes::share`]) or every share might have ([`crate::changes::shares`]). Else
+/// `check`'s error alone.
+pub(super) fn watch_share<A, E, Fut>(
+    engine: Arc<Engine>,
+    instance_id: String,
+    check: impl Future<Output = Result<(), E>> + Send + 'static,
+    read: impl Fn(Arc<Engine>, String) -> Fut + Send + 'static,
+) -> impl Stream<Item = Result<A, E>> + Send + 'static
+where
+    Fut: Future<Output = Result<A, E>> + Send + 'static,
+    A: Send + 'static,
+    E: Send + 'static,
+{
+    let keys = [keys::SHARES.to_owned(), keys::share(&instance_id)];
+    let reader = Arc::clone(&engine);
+    let reads = engine
+        .pool
+        .reactive(keys, move || read(Arc::clone(&reader), instance_id.clone()));
+    stream::once(async move { check.await.map(|()| reads) }).flat_map(|made| {
+        match made {
+            Ok(reads) => reads.left_stream(),
+            Err(error) => stream::iter([Err(error)]).right_stream(),
+        }
+    })
+}
+
 /// What the engine failed with that nobody can act on.
 fn other<E>(error: &crate::Error) -> Failure<E> {
     die(format!("{error:#}"))
@@ -508,6 +570,7 @@ fn publish_failure<E: From<PublishFailed>>(
         "pool_too_large" => PublishFailureKind::TooLarge,
         "pool_no_storage" => PublishFailureKind::NoStorage,
         "pool_push_in_flight" => PublishFailureKind::PushInFlight,
+        "pool_push_unchanged" => PublishFailureKind::Unchanged,
         "pool_push_unconfirmed" => PublishFailureKind::PushUnconfirmed,
         "pool_disk_full" | "directory_move_no_space" => {
             PublishFailureKind::DiskFull
@@ -646,7 +709,7 @@ mod tests {
 
     #[test]
     fn anything_else_is_a_defect() {
-        let failure = remote_failure::<GetSharedInstanceUsersError>(
+        let failure = remote_failure::<WatchSharedInstanceUsersError>(
             &anyhow::anyhow!("disk exploded"),
         );
         assert!(matches!(failure, Failure::Die(_)));

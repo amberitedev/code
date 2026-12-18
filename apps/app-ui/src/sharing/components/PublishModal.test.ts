@@ -42,3 +42,21 @@ it.effect('pushes the files the owner ticked and drops the ones they unticked', 
 			.emitted({ _tag: 'Closed' }),
 	),
 )
+
+it.effect('cannot push when nothing changed until a file is toggled', () =>
+	Effect.map(HtmlScene.make(PublishModalNoDeps, { instanceId: 'mine' }), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('preview', {
+				sharedInstanceId: 'share',
+				latestVersion: 2,
+				diffs: [],
+				files: [file('options.txt', true), file('saves/world', false, true)],
+			})
+			.expect(HtmlLocator.role('button', { name: 'Push update' }))
+			.toBeDisabled()
+			.childEmit(Checkbox, 'options.txt', { _tag: 'Toggled', checked: false })
+			.expect(HtmlLocator.role('button', { name: 'Push update' }))
+			.toBeDisabled(false),
+	),
+)

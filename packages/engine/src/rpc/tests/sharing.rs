@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use futures::StreamExt;
+
 use crate::sharing::backend::fake::FakeBackend;
 use contracts::Side;
 use rsfx::rpc::RpcClient;
@@ -10,10 +12,10 @@ use super::super::EngineRpcs;
 use super::super::engine_rpcs::{
     DismissSharedInstanceRestoredNotice, EnsureSharedInstance,
     GetSharedInstancePublishPreview, GetSharedInstancePublishSupportDetails,
-    GetSharedInstanceRelinkPreview, GetSharedInstanceUsers,
-    LeaveRemoteSharedInstance, ListSharedInstanceInvites, RelinkSharedInstance,
-    RemoveSharedInstanceUsers, RevokeSharedInstanceInvite,
-    UnlinkSharedInstance, UnpublishSharedInstance,
+    GetSharedInstanceRelinkPreview, LeaveRemoteSharedInstance,
+    RelinkSharedInstance, RemoveSharedInstanceUsers,
+    RevokeSharedInstanceInvite, UnlinkSharedInstance, UnpublishSharedInstance,
+    WatchSharedInstanceInvites, WatchSharedInstanceUsers,
 };
 use super::{Ended, client, config, failed, failure, serve};
 use crate::Engine;
@@ -96,8 +98,8 @@ async fn refusing(error: BackendError) -> String {
     FakeBackend::serve(server).await
 }
 
-fn users() -> GetSharedInstanceUsers {
-    GetSharedInstanceUsers {
+fn users() -> WatchSharedInstanceUsers {
+    WatchSharedInstanceUsers {
         instance_id: "mine".into(),
     }
 }
@@ -106,10 +108,13 @@ fn users() -> GetSharedInstanceUsers {
 async fn access_fails_as_each_call_declares() {
     let dir = tempfile::tempdir().unwrap();
     let client = client(dir.path(), &["mine", "theirs"]).await;
-    let theirs = GetSharedInstanceUsers {
+    let theirs = WatchSharedInstanceUsers {
         instance_id: "theirs".into(),
     };
-    assert_eq!(failed(client.call(theirs).await), "Forbidden");
+    assert_eq!(
+        failed(client.stream(theirs).next().await.unwrap()),
+        "Forbidden"
+    );
     // Leaving a share belongs to the engine's owner, which this caller is not.
     let leave = LeaveRemoteSharedInstance {
         shared_instance_id: "share".into(),
@@ -117,13 +122,19 @@ async fn access_fails_as_each_call_declares() {
     assert_eq!(failed(client.call(leave).await), "Forbidden");
 
     let (_, host) = host(&dir.path().join("host"), None, false).await;
-    let ghost = GetSharedInstanceUsers {
+    let ghost = WatchSharedInstanceUsers {
         instance_id: "ghost".into(),
     };
-    assert_eq!(failed(host.call(ghost).await), "InstanceNotFound");
+    assert_eq!(
+        failed(host.stream(ghost).next().await.unwrap()),
+        "InstanceNotFound"
+    );
 
     let ended = serve(engine(dir.path().join("ended")).await, Arc::new(Ended));
-    assert_eq!(failed(ended.call(users()).await), "SessionEnded");
+    assert_eq!(
+        failed(ended.stream(users()).next().await.unwrap()),
+        "SessionEnded"
+    );
 }
 
 #[tokio::test]
@@ -131,12 +142,20 @@ async fn an_instance_that_is_not_shared_has_nothing_to_ask_the_backend() {
     let dir = tempfile::tempdir().unwrap();
     let (_, client) = host(dir.path(), None, false).await;
 
-    let users = client.call(users()).await.unwrap();
+    let users = client.stream(users()).next().await.unwrap().unwrap();
     assert!(users.users.is_empty());
-    let invites = ListSharedInstanceInvites {
+    let invites = WatchSharedInstanceInvites {
         instance_id: "mine".into(),
     };
-    assert!(client.call(invites).await.unwrap().is_empty());
+    assert!(
+        client
+            .stream(invites)
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -147,10 +166,12 @@ async fn a_member_cannot_manage_the_share() {
 
     let error = failure(
         client
-            .call(ListSharedInstanceInvites {
+            .stream(WatchSharedInstanceInvites {
                 instance_id: "mine".into(),
             })
-            .await,
+            .next()
+            .await
+            .unwrap(),
     );
     assert_eq!(error["_tag"], "NotShareOwner");
     assert_eq!(error["instanceId"], "mine");
@@ -190,7 +211,10 @@ async fn a_host_without_the_backend_or_a_sign_in_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let (engine, client) = host(dir.path(), None, false).await;
     attach(&engine, SharedInstanceRole::Member).await;
-    assert_eq!(failed(client.call(users()).await), "SharingUnavailable");
+    assert_eq!(
+        failed(client.stream(users()).next().await.unwrap()),
+        "SharingUnavailable"
+    );
 
     let (engine, client) = host(
         &dir.path().join("signed-out"),
@@ -199,7 +223,10 @@ async fn a_host_without_the_backend_or_a_sign_in_says_so() {
     )
     .await;
     attach(&engine, SharedInstanceRole::Member).await;
-    assert_eq!(failed(client.call(users()).await), "NotSignedIn");
+    assert_eq!(
+        failed(client.stream(users()).next().await.unwrap()),
+        "NotSignedIn"
+    );
     let leave = LeaveRemoteSharedInstance {
         shared_instance_id: "share".into(),
     };
@@ -213,7 +240,10 @@ async fn a_backend_that_cannot_be_reached_is_unavailable() {
         host(dir.path(), Some("http://127.0.0.1:1"), true).await;
     attach(&engine, SharedInstanceRole::Member).await;
 
-    assert_eq!(failed(client.call(users()).await), "SharingUnavailable");
+    assert_eq!(
+        failed(client.stream(users()).next().await.unwrap()),
+        "SharingUnavailable"
+    );
 }
 
 #[tokio::test]
@@ -227,7 +257,7 @@ async fn a_share_the_backend_no_longer_knows_is_unavailable() {
     let (engine, client) = host(dir.path(), Some(&url), true).await;
     attach(&engine, SharedInstanceRole::Member).await;
 
-    let error = failure(client.call(users()).await);
+    let error = failure(client.stream(users()).next().await.unwrap());
     assert_eq!(error["_tag"], "SharedInstanceUnavailable");
     assert_eq!(error["reason"], "deleted");
 }
@@ -243,10 +273,41 @@ async fn what_the_backend_refuses_is_passed_through() {
     let (engine, client) = host(dir.path(), Some(&url), true).await;
     attach(&engine, SharedInstanceRole::Member).await;
 
-    let error = failure(client.call(users()).await);
+    let error = failure(client.stream(users()).next().await.unwrap());
     assert_eq!(error["_tag"], "BackendRefused");
     assert_eq!(error["error"]["_tag"], "Forbidden");
     assert_eq!(error["error"]["reason"], "notOwner");
+}
+
+#[tokio::test]
+async fn members_are_read_again_when_the_share_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeBackend::default();
+    let none = serde_json::json!({ "users": [], "tokens": 0 });
+    fake.succeed::<ListInstanceUsers>(none.clone())
+        .succeed::<ListInstanceUsers>(none);
+    let server = fake
+        .server::<Share>()
+        .handle(fake.handler::<ListInstanceUsers>())
+        .handle(fake.handler::<GetSharedInstance>())
+        .handle(fake.handler::<GetInvite>())
+        .build()
+        .unwrap();
+    let url = FakeBackend::serve(server).await;
+    let (engine, client) = host(dir.path(), Some(&url), true).await;
+    attach(&engine, SharedInstanceRole::Owner).await;
+    let reads = || {
+        fake.tags()
+            .into_iter()
+            .filter(|tag| *tag == "ListInstanceUsers")
+            .count()
+    };
+
+    let mut users = client.stream(users());
+    users.next().await.unwrap().unwrap();
+    crate::changes::share(&engine, "mine");
+    users.next().await.unwrap().unwrap();
+    assert_eq!(reads(), 2);
 }
 
 #[tokio::test]

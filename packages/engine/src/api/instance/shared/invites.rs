@@ -56,6 +56,7 @@ pub async fn invite_shared_instance_users(
                     .await?;
             }
             crate::changes::instance(state, instance_id);
+            crate::changes::share(state, instance_id);
 
             get_remote_users(&attachment.id, state).await
         })
@@ -117,6 +118,7 @@ pub async fn create_shared_instance_invite_link(
     }
 
     crate::changes::instance(state, instance_id);
+    crate::changes::share(state, instance_id);
 
     Ok(SharedInstanceInviteLink {
         invite_id,
@@ -159,6 +161,7 @@ pub async fn revoke_shared_instance_invite(
 
             delete_remote_invite(&attachment.id, &invite_id, state).await?;
             crate::changes::instance(state, instance_id);
+            crate::changes::share(state, instance_id);
             Ok(())
         })
         .await
@@ -199,11 +202,13 @@ pub async fn remove_shared_instance_users(
                 crate::state::clear_shared_instance(instance_id, &state.pool)
                     .await?;
                 crate::changes::instance(state, instance_id);
+                crate::changes::share(state, instance_id);
 
                 return Ok(SharedInstanceUsers::empty());
             }
 
             crate::changes::instance(state, instance_id);
+            crate::changes::share(state, instance_id);
 
             Ok(remaining_users)
         })

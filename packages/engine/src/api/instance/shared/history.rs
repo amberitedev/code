@@ -200,7 +200,9 @@ pub async fn delete_shared_instance_version(
     let attachment = owner_attachment(instance_id, state).await?;
     history::delete_older(&AppHistory(state), &attachment.id, version)
         .await
-        .map_err(history_error)
+        .map_err(history_error)?;
+    crate::changes::share(state, instance_id);
+    Ok(())
 }
 
 /// How many versions each share's history keeps, and how many each has now.

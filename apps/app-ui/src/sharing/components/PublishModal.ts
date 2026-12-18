@@ -83,6 +83,17 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 const isChecked = (file: { path: string; shared: boolean }, toggled: ReadonlyArray<string>) =>
 	file.shared !== toggled.includes(file.path)
 
+/** Nothing differs from the latest version and no file was toggled, so a push has nothing to add. */
+const unchanged = (
+	preview: {
+		diffs: ReadonlyArray<unknown>
+		files: ReadonlyArray<{ path: string; blocked: boolean }>
+	},
+	toggled: ReadonlyArray<string>,
+) =>
+	preview.diffs.length === 0 &&
+	!preview.files.some((file) => !file.blocked && toggled.includes(file.path))
+
 /**
  * What a push would change for the share's members, and which of the instance's own files go with
  * it. The parent draws it while it is wanted and drops it on `Closed`.
@@ -160,14 +171,17 @@ export const PublishModalNoDeps = Html.component({
 						),
 					model.error !== null &&
 						h.p.attr('role', 'alert').class('m-0 text-red').children(model.error),
-					h.div
-						.class('flex justify-end gap-2')
-						.children(
-							Button(h, {}).on('click', Message.Hid()).children(t(messages.cancel)),
-							Button(h, { type: 'colored', color: 'brand', loading: pushing })
-								.on('click', Message.ClickedPush())
-								.children(UploadIcon(h), t(messages.push)),
-						),
+					h.div.class('flex justify-end gap-2').children(
+						Button(h, {}).on('click', Message.Hid()).children(t(messages.cancel)),
+						Button(h, {
+							type: 'colored',
+							color: 'brand',
+							loading: pushing,
+							disabled: value !== null && unchanged(value, model.toggled),
+						})
+							.on('click', Message.ClickedPush())
+							.children(UploadIcon(h), t(messages.push)),
+					),
 				),
 		})
 		return NewModal(h, {

@@ -33,6 +33,7 @@ pub async fn unpublish_shared_instance(
             detach_local_shared_instance(instance_id, metadata.link, state)
                 .await?;
             crate::changes::instance(state, instance_id);
+            crate::changes::share(state, instance_id);
 
             Ok(())
         })
@@ -80,6 +81,7 @@ pub async fn unlink_shared_instance(
             detach_local_shared_instance(instance_id, metadata.link, state)
                 .await?;
             crate::changes::instance(state, instance_id);
+            crate::changes::share(state, instance_id);
 
             Ok(())
         })
@@ -161,6 +163,7 @@ pub async fn publish_shared_instance(
         )
         .await?;
     crate::changes::instance(state, instance_id);
+    crate::changes::share(state, instance_id);
 
     shared_attachment(instance_id, state).await?.ok_or(
         crate::ErrorKind::InputError(
@@ -247,6 +250,7 @@ pub async fn get_shared_instance_publish_preview(
             .await?
             {
                 crate::changes::instance(state, instance_id);
+                crate::changes::share(state, instance_id);
             }
             Ok::<_, crate::Error>(())
         })
@@ -1006,6 +1010,7 @@ fn push_error(error: push::PushError) -> crate::Error {
         }
         PushError::NoStorage => crate::ErrorKind::PoolNoStorage.into(),
         PushError::PushInFlight => crate::ErrorKind::PoolPushInFlight.into(),
+        PushError::Unchanged => crate::ErrorKind::PoolPushUnchanged.into(),
         PushError::Refused(description) => {
             crate::ErrorKind::PoolTooLarge(description).into()
         }
@@ -1319,6 +1324,7 @@ async fn ensure_owner_up_to_date(
     )
     .await?;
     crate::changes::instance(state, instance_id);
+    crate::changes::share(state, instance_id);
     bail!(crate::ErrorKind::SharedInstanceOwnerBehind)
 }
 

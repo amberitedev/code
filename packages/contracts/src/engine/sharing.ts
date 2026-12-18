@@ -286,6 +286,7 @@ export const PublishFailureKind = Schema.Literals([
 	'tooLarge',
 	'noStorage',
 	'pushInFlight',
+	'unchanged',
 	'pushUnconfirmed',
 	'diskFull',
 	'egressSpent',
@@ -310,10 +311,12 @@ const publishing = [...remote, PublishFailed] as const
 const Instance = { instanceId: Schema.String }
 
 export const SharingRpcs = RpcGroup.make(
-	Rpc.make('GetSharedInstanceUsers', {
+	/** The share's members and invited friends, again each time the share changes. */
+	Rpc.make('WatchSharedInstanceUsers', {
 		payload: Instance,
 		success: SharedInstanceUsers,
 		error: Schema.Union([...access, ...remote]),
+		stream: true,
 	}),
 	Rpc.make('InviteSharedInstanceUsers', {
 		payload: { ...Instance, userIds: Schema.Array(Schema.String) },
@@ -329,10 +332,12 @@ export const SharingRpcs = RpcGroup.make(
 		success: SharedInstanceUsers,
 		error: Schema.Union([...access, ...remote, NotShareOwner]),
 	}),
-	Rpc.make('ListSharedInstanceInvites', {
+	/** The owner's invite links that still work, again each time the share changes. */
+	Rpc.make('WatchSharedInstanceInvites', {
 		payload: Instance,
 		success: Schema.Array(SharedInstanceInvite),
 		error: Schema.Union([...access, ...remote, NotShareOwner]),
+		stream: true,
 	}),
 	Rpc.make('CreateSharedInstanceInviteLink', {
 		payload: {

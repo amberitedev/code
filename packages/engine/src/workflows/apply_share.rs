@@ -148,6 +148,7 @@ async fn update(
             restore_disabled_projects(id, disabled, engine).await?;
             finalize_shared_instance_attachment(id, share, engine).await?;
             crate::changes::instance(engine, id);
+            crate::changes::share(engine, id);
             Ok(())
         })
         .await

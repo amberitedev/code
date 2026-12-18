@@ -1,26 +1,34 @@
+use futures::Stream;
 use rsfx::rpc::{Rpc, RpcContext, RpcServerBuilder};
 
 use super::engine_rpcs::{
     AcceptPendingSharedInstanceInvite, AcceptSharedInstanceInvite,
     DeleteSharedInstanceVersion, GetSharedHistorySettings,
-    GetSharedInstanceHistory, GetSharedInstanceInstallPreview,
-    GetSharedInstanceInvitePreview, GetSharedInstanceUpdatePreview,
-    SetSharedHistoryKept,
+    GetSharedInstanceInstallPreview, GetSharedInstanceInvitePreview,
+    SetSharedHistoryKept, WatchSharedInstanceHistory,
+    WatchSharedInstanceUpdatePreview,
 };
 use super::shared::to_wire;
-use super::{EngineError, EngineRpcs, Handlers, failed, unary};
+use super::sharing::watch_share;
+use super::{EngineError, EngineRpcs, Handlers, failed, streams, unary};
 use crate::instance;
 
 pub(super) fn register(
     builder: RpcServerBuilder<EngineRpcs>,
     rpc: &Handlers,
 ) -> RpcServerBuilder<EngineRpcs> {
+    let builder = streams!(
+        builder,
+        rpc,
+        [
+            watch_shared_instance_update_preview,
+            watch_shared_instance_history
+        ]
+    );
     unary!(
         builder,
         rpc,
         [
-            get_shared_instance_update_preview,
-            get_shared_instance_history,
             delete_shared_instance_version,
             get_shared_instance_install_preview,
             accept_shared_instance_invite,
@@ -35,32 +43,52 @@ pub(super) fn register(
 type Answer<R> = Result<<R as Rpc>::Success, EngineError>;
 
 impl Handlers {
-    async fn get_shared_instance_update_preview(
+    fn watch_shared_instance_update_preview(
         &self,
-        GetSharedInstanceUpdatePreview { instance_id }: GetSharedInstanceUpdatePreview,
+        WatchSharedInstanceUpdatePreview { instance_id }: WatchSharedInstanceUpdatePreview,
         call: RpcContext,
-    ) -> Answer<GetSharedInstanceUpdatePreview> {
-        self.instance(&call, &instance_id).await?;
-        let preview = instance::get_shared_instance_update_preview(
-            &self.engine,
-            &instance_id,
-        )
-        .await
-        .map_err(failed)?;
-        to_wire(&preview)
-    }
-
-    async fn get_shared_instance_history(
-        &self,
-        GetSharedInstanceHistory { instance_id }: GetSharedInstanceHistory,
-        call: RpcContext,
-    ) -> Answer<GetSharedInstanceHistory> {
-        self.instance(&call, &instance_id).await?;
-        let history =
-            instance::get_shared_instance_history(&self.engine, &instance_id)
+    ) -> impl Stream<Item = Answer<WatchSharedInstanceUpdatePreview>> + Send + use<>
+    {
+        let rpc = self.clone();
+        let id = instance_id.clone();
+        watch_share(
+            std::sync::Arc::clone(&self.engine),
+            instance_id,
+            async move { rpc.instance(&call, &id).await.map(drop) },
+            |engine, instance_id| async move {
+                let preview = instance::get_shared_instance_update_preview(
+                    &engine,
+                    &instance_id,
+                )
                 .await
                 .map_err(failed)?;
-        to_wire(&history)
+                to_wire(&preview)
+            },
+        )
+    }
+
+    fn watch_shared_instance_history(
+        &self,
+        WatchSharedInstanceHistory { instance_id }: WatchSharedInstanceHistory,
+        call: RpcContext,
+    ) -> impl Stream<Item = Answer<WatchSharedInstanceHistory>> + Send + use<>
+    {
+        let rpc = self.clone();
+        let id = instance_id.clone();
+        watch_share(
+            std::sync::Arc::clone(&self.engine),
+            instance_id,
+            async move { rpc.instance(&call, &id).await.map(drop) },
+            |engine, instance_id| async move {
+                let history = instance::get_shared_instance_history(
+                    &engine,
+                    &instance_id,
+                )
+                .await
+                .map_err(failed)?;
+                to_wire(&history)
+            },
+        )
     }
 
     async fn delete_shared_instance_version(

@@ -202,13 +202,13 @@ describe('the sharing calls', () => {
 	]
 	const publishing = [...remote, 'PublishFailed']
 	it.each([
-		['GetSharedInstanceUsers', remote],
+		['WatchSharedInstanceUsers', remote],
 		['GetSharedInstancePublishPreview', remote],
 		['GetSharedInstancePublishSupportDetails', []],
 		['DismissSharedInstanceRestoredNotice', []],
 		['UnlinkSharedInstance', ['NotShareMember']],
 		['RemoveSharedInstanceUsers', [...remote, 'NotShareOwner']],
-		['ListSharedInstanceInvites', [...remote, 'NotShareOwner']],
+		['WatchSharedInstanceInvites', [...remote, 'NotShareOwner']],
 		['RevokeSharedInstanceInvite', [...remote, 'NotShareOwner']],
 		['UnpublishSharedInstance', [...remote, 'NotShareOwner']],
 		['InviteSharedInstanceUsers', [...publishing, 'NotShareOwner']],

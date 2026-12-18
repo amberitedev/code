@@ -1,10 +1,7 @@
 import { Cores } from '@amberite/client-runtime/core'
 import { Engine } from '@amberite/client-runtime/engine'
 import { Where } from '@amberite/client-runtime/instances'
-import {
-	ShareHistory as ShareHistoryQuery,
-	ShareUpdatePreview,
-} from '@amberite/client-runtime/queries/sharing'
+import { ShareHistory as ShareHistoryQuery } from '@amberite/client-runtime/queries/sharing'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/effect-ui/components/base/EmptyState'
 import { ConfirmModal } from '@amberite/effect-ui/components/modal/ConfirmModal'
@@ -80,10 +77,6 @@ const Message = UiSchema.TaggedEnum({
 export class ChangeHistory extends Command.Service<ChangeHistory>()('sharing/ChangeHistory', {
 	args: { where: Where, instanceId: Schema.String, change: Change },
 	success: Message,
-	invalidates: ({ where, instanceId }) => [
-		ShareHistoryQuery.entry({ where, instanceId }),
-		ShareUpdatePreview.entry({ instanceId }),
-	],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {

@@ -84,17 +84,22 @@ export type InstallPhaseDetails = typeof InstallPhaseDetails.Type
 const Instance = { instanceId: Schema.String }
 
 export const InstallRpcs = RpcGroup.make(
-	/** `null` when the instance follows no share. */
-	Rpc.make('GetSharedInstanceUpdatePreview', {
+	/** Again each time the share changes. `null` when the instance follows no share. */
+	Rpc.make('WatchSharedInstanceUpdatePreview', {
 		payload: Instance,
 		success: Schema.NullOr(SharedInstanceUpdatePreview),
 		error: EngineError,
+		stream: true,
 	}),
-	/** The share's pushed versions, newest first. Empty for a member's instance. */
-	Rpc.make('GetSharedInstanceHistory', {
+	/**
+	 * The share's pushed versions, newest first, again each time the share changes. Empty for a
+	 * member's instance.
+	 */
+	Rpc.make('WatchSharedInstanceHistory', {
 		payload: Instance,
 		success: Schema.Array(SharedInstanceHistoryEntry),
 		error: EngineError,
+		stream: true,
 	}).annotate(Remote, true),
 	/** The latest version stays. */
 	Rpc.make('DeleteSharedInstanceVersion', {

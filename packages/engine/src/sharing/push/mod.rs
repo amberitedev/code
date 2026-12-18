@@ -68,6 +68,8 @@ pub enum PushError {
     NoStorage,
     #[error("another push of this share is still uploading")]
     PushInFlight,
+    #[error("nothing changed since the latest version")]
+    Unchanged,
     /// A limit the backend names in its own words.
     #[error("{0}")]
     Refused(String),
@@ -186,6 +188,9 @@ pub async fn push(
         .fold(0_u64, |total, file| total.saturating_add(file.size));
     if total_size > MAX_SHARE_BYTES as u64 {
         return Err(PushError::TooLarge);
+    }
+    if unchanged(&previous, content, &hashed) {
+        return Err(PushError::Unchanged);
     }
 
     let folder = scratch.join(hex::encode(rand::random::<[u8; 16]>()));
@@ -482,6 +487,40 @@ async fn previous_versions(
     Ok([latest].into_iter().chain(pending).collect())
 }
 
+/// Whether the latest version is ready and has this content and exactly these files, so a push
+/// would only add an identical version.
+fn unchanged(
+    previous: &[InstanceVersion],
+    content: &VersionContent,
+    files: &[HashedFile],
+) -> bool {
+    let Some(latest) = previous.first().filter(|latest| latest.ready) else {
+        return false;
+    };
+    let key = |name: &str, kind: &str, sha256| {
+        (name.to_owned(), kind.to_owned(), sha256)
+    };
+    let shared = latest
+        .manifest
+        .external_files
+        .iter()
+        .map(|file| {
+            key(
+                &file.file_name,
+                &file.file_type,
+                Hash::parse(&file.sha256.0),
+            )
+        })
+        .collect::<HashSet<_>>();
+    let pushed = files
+        .iter()
+        .map(|file| {
+            key(&file.file_name, &file.file_type, Some(Hash(file.sha256)))
+        })
+        .collect::<HashSet<_>>();
+    latest.manifest.content == *content && shared == pushed
+}
+
 /// `files` plus the configs of the latest ready version that this push does not send again and
 /// that `kept` keeps. Reports the ones it leaves out.
 async fn with_kept_configs(
@@ -646,6 +685,28 @@ mod tests {
             file_type: file_type.into(),
             path: PathBuf::new(),
         }
+    }
+
+    #[test]
+    fn a_push_of_the_latest_ready_version_is_unchanged() {
+        let content = version(1, true, Vec::new()).manifest.content;
+        let latest = [version(1, true, vec![manifest("mod", "a.jar", 1, 9)])];
+        let same = [HashedFile::test("mod", "a.jar", 1)];
+        assert!(unchanged(&latest, &content, &same));
+        assert!(!unchanged(
+            &latest,
+            &content,
+            &[HashedFile::test("mod", "a.jar", 2)]
+        ));
+        assert!(!unchanged(&latest, &content, &[]));
+        let other = VersionContent {
+            game_version: "1.20.1".into(),
+            ..content.clone()
+        };
+        assert!(!unchanged(&latest, &other, &same));
+        // A version still uploading is resumed by the same push.
+        let pending = [version(1, false, vec![manifest("mod", "a.jar", 1, 9)])];
+        assert!(!unchanged(&pending, &content, &same));
     }
 
     #[test]

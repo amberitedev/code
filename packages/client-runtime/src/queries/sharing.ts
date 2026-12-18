@@ -24,7 +24,6 @@ import { Query } from 'effect/ui'
 
 import { Backend } from '../backend.ts'
 import { Cores } from '../core.ts'
-import { Desktop } from '../desktop.ts'
 import { Engine } from '../engine.ts'
 import { Where } from '../instances.ts'
 
@@ -185,16 +184,6 @@ export const ShareMember = Schema.Struct({
 })
 export type ShareMember = typeof ShareMember.Type
 
-/**
- * `read` now, and again each time the backend says a share the account is in changed. Any share's
- * change reads again: changes are rare, and the share's id is not known before its instance is.
- */
-const live = <A, E>(desktop: Desktop['Service'], read: Effect.Effect<A, E>) =>
-	desktop.WatchShareRevisions().pipe(
-		Stream.orDie,
-		Stream.switchMap(() => Stream.fromEffect(read)),
-	)
-
 /** The people an instance's share reaches, with their names from the backend's public profiles, live. */
 export class ShareMembers extends Query.StreamService<ShareMembers>()('sharing/ShareMembers', {
 	args: { instanceId: Schema.String },
@@ -203,27 +192,29 @@ export class ShareMembers extends Query.StreamService<ShareMembers>()('sharing/S
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Effect.all([Engine, Backend, Desktop]),
-			([engine, backend, desktop]) =>
+			Effect.all([Engine, Backend]),
+			([engine, backend]) =>
 				({ instanceId }) =>
-					live(
-						desktop,
-						Effect.gen(function* () {
-							const { users } = yield* engine.GetSharedInstanceUsers({ instanceId })
-							if (users.length === 0) return []
-							const profiles = yield* backend
-								.GetUsers({ ids: users.map((user) => user.id) })
-								.pipe(Effect.orElseSucceed(() => []))
-							return users.map((user) => {
-								const profile = profiles.find((each) => each.id === user.id)
-								return {
-									id: user.id,
-									username: profile?.username ?? user.id,
-									avatarUrl: profile?.avatarUrl ?? null,
-									joined: user.joinedAt !== null,
-								}
-							})
-						}).pipe(Effect.catchTags({ RpcClientError: Effect.die })),
+					engine.WatchSharedInstanceUsers({ instanceId }).pipe(
+						Stream.catchTags({ RpcClientError: Stream.die }),
+						Stream.mapEffect(({ users }) =>
+							users.length === 0
+								? Effect.succeed([])
+								: backend.GetUsers({ ids: users.map((user) => user.id) }).pipe(
+										Effect.orElseSucceed(() => []),
+										Effect.map((profiles) =>
+											users.map((user) => {
+												const profile = profiles.find((each) => each.id === user.id)
+												return {
+													id: user.id,
+													username: profile?.username ?? user.id,
+													avatarUrl: profile?.avatarUrl ?? null,
+													joined: user.joinedAt !== null,
+												}
+											}),
+										),
+									),
+						),
 					),
 		),
 	)
@@ -240,15 +231,12 @@ export class ShareInviteLinks extends Query.StreamService<ShareInviteLinks>()(
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Effect.all([Engine, Desktop]),
-			([engine, desktop]) =>
+			Engine,
+			(engine) =>
 				({ instanceId }) =>
-					live(
-						desktop,
-						engine
-							.ListSharedInstanceInvites({ instanceId })
-							.pipe(Effect.catchTags({ RpcClientError: Effect.die })),
-					),
+					engine
+						.WatchSharedInstanceInvites({ instanceId })
+						.pipe(Stream.catchTags({ RpcClientError: Stream.die })),
 		),
 	)
 }
@@ -286,25 +274,23 @@ export class ShareUpdatePreview extends Query.StreamService<ShareUpdatePreview>(
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Effect.all([Engine, Desktop]),
-			([engine, desktop]) =>
+			Engine,
+			(engine) =>
 				({ instanceId }) =>
-					live(
-						desktop,
-						engine
-							.GetSharedInstanceUpdatePreview({ instanceId })
-							.pipe(Effect.catchTags({ RpcClientError: Effect.die })),
-					),
+					engine
+						.WatchSharedInstanceUpdatePreview({ instanceId })
+						.pipe(Stream.catchTags({ RpcClientError: Stream.die })),
 		),
 	)
 }
 
-/** The versions an owner's instance pushed, newest first, on this machine or one of the Cores. */
-export class ShareHistory extends Query.Service<ShareHistory>()('sharing/ShareHistory', {
+/**
+ * The versions an owner's instance pushed, newest first, on this machine or one of the Cores, live.
+ */
+export class ShareHistory extends Query.StreamService<ShareHistory>()('sharing/ShareHistory', {
 	args: { where: Where, instanceId: Schema.String },
 	success: Schema.Array(SharedInstanceHistoryEntry),
 	error: EngineError,
-	staleTime: '30 seconds',
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -312,13 +298,13 @@ export class ShareHistory extends Query.Service<ShareHistory>()('sharing/ShareHi
 			([engine, cores]) =>
 				({ where, instanceId }) =>
 					(where._tag === 'Local'
-						? engine.GetSharedInstanceHistory({ instanceId })
-						: Effect.scoped(
-								Effect.flatMap(cores.client(where.coreId), (core) =>
-									core.GetSharedInstanceHistory({ instanceId }),
+						? engine.WatchSharedInstanceHistory({ instanceId })
+						: Stream.unwrap(
+								Effect.map(cores.client(where.coreId), (core) =>
+									core.WatchSharedInstanceHistory({ instanceId }),
 								),
 							)
-					).pipe(Effect.catchTags({ RpcClientError: Effect.die })),
+					).pipe(Stream.catchTags({ RpcClientError: Stream.die })),
 		),
 	)
 }

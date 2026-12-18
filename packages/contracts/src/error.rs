@@ -94,6 +94,7 @@ pub enum ErrorCode {
     SharedInstanceLimitReached,
     PoolNoStorage,
     PoolPushInFlight,
+    PoolPushUnchanged,
     PoolTooLarge,
     PoolDiskFull,
     PoolEgressSpent,
@@ -211,6 +212,7 @@ impl ErrorCode {
             | Self::Installing
             | Self::InstallPaused
             | Self::PoolPushInFlight
+            | Self::PoolPushUnchanged
             | Self::SharedInstanceOwnerBehind
             | Self::LoginCanceled
             | Self::Cancelled => 409,

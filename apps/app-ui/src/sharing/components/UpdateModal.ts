@@ -39,7 +39,6 @@ const Applied = UiSchema.TaggedEnum({
 class ApplyShareVersion extends Command.Service<ApplyShareVersion>()('sharing/ApplyShareVersion', {
 	args: { instanceId: Schema.String, share: ShareVersion },
 	success: Applied,
-	invalidates: ({ instanceId }) => [ShareUpdatePreview.entry({ instanceId })],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
