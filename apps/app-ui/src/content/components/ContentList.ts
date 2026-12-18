@@ -175,7 +175,7 @@ type ContentListMessage = typeof ContentListMessage.Type
 const At = { where: Where, instanceId: Schema.String }
 
 /** Changes files of the list, one after another; the list's watch shows each as it lands. */
-class ChangeContent extends Command.Service<ChangeContent>()('content/ChangeContent', {
+export class ChangeContent extends Command.Service<ChangeContent>()('content/ChangeContent', {
 	args: { ...At, paths: Schema.Array(Schema.String), change: ContentChange },
 	success: ContentListMessage,
 }) {

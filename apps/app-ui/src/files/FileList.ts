@@ -204,7 +204,7 @@ const run = Effect.fn('files.run')(function* (
 })
 
 /** Changes an instance's files, then lists its folders again. */
-class ChangeFiles extends Command.Service<ChangeFiles>()('files/ChangeFiles', {
+export class ChangeFiles extends Command.Service<ChangeFiles>()('files/ChangeFiles', {
 	args: { ...At, action: FileAction },
 	success: Message,
 	invalidates: () => [InstanceFilesTag],
