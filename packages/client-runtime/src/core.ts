@@ -158,10 +158,12 @@ export const renewing = <C extends object>(
 						),
 					)
 				if (Effect.isEffect(result))
+					// @effect-diagnostics-next-line anyUnknownInErrorContext:off -- any call of the client, whose types the proxy cannot name
 					return Effect.catchIf(result, sessionEnded, () =>
 						Effect.scoped(
 							Effect.flatMap(renewed, (core) => {
 								const next = again(core)
+								// @effect-diagnostics-next-line anyUnknownInErrorContext:off -- as above
 								return Effect.isEffect(next) ? next : result
 							}),
 						),
