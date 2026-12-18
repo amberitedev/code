@@ -25,6 +25,8 @@ import { Clients } from './clients.ts'
 import { englishIntl } from './i18n.ts'
 import { InstanceHistoryPage, InstanceSharePage } from './pages/instance-sharing.ts'
 import { BrowsePage } from './browse/BrowsePage.ts'
+import { ProjectPage, type ProjectTab } from './project/ProjectPage.ts'
+import { UserPage } from './project/UserPage.ts'
 import { InstanceContentPage } from './pages/instance/content.ts'
 import { InstanceFilesPage } from './pages/instance/files.ts'
 import { NotPorted } from './pages/not-ported.ts'
@@ -142,12 +144,17 @@ const ShellView = Html.component({
 						}),
 					Skins: (route) => notPorted(h, route),
 					Screenshots: (route) => notPorted(h, route),
-					User: (route) => notPorted(h, route),
-					UserProjects: (route) => notPorted(h, route),
-					Description: (route) => notPorted(h, route),
-					Versions: (route) => notPorted(h, route),
-					Version: (route) => notPorted(h, route),
-					Gallery: (route) => notPorted(h, route),
+					User: (route) =>
+						UserPage(h, { key: `user:${route.params.user}`, props: { user: route.params.user } }),
+					UserProjects: (route) =>
+						UserPage(h, {
+							key: `user:${route.params.user}`,
+							props: { user: route.params.user, projectType: route.params.projectType },
+						}),
+					Description: (route) => projectPage(h, 'description', route),
+					Versions: (route) => projectPage(h, 'versions', route),
+					Version: (route) => projectPage(h, 'version', route, route.params.version),
+					Gallery: (route) => projectPage(h, 'gallery', route),
 					InstanceContent: (route) =>
 						InstanceContentPage(h, {
 							key: AppRoute.printPath(route),
@@ -189,6 +196,27 @@ const Shell = Component.provide(ShellView, {
 
 const notPorted = <M>(h: Html.H<M>, route: typeof AppRoute.Type) =>
 	NotPorted(h, { key: AppRoute.printPath(route), props: { path: AppRoute.print(route) } })
+
+// One page per project and target, so switching its tabs keeps what it loaded.
+const projectPage = <M>(
+	h: Html.H<M>,
+	tab: ProjectTab,
+	route: {
+		readonly params: { readonly id: string }
+		readonly search: { readonly i?: string | undefined; readonly core?: string | undefined }
+	},
+	versionId?: string,
+) =>
+	ProjectPage(h, {
+		key: `project:${route.params.id}:${route.search.i ?? ''}:${route.search.core ?? ''}`,
+		props: {
+			id: route.params.id,
+			tab,
+			...(versionId === undefined ? {} : { versionId }),
+			...(route.search.i === undefined ? {} : { instanceId: route.search.i }),
+			...(route.search.core === undefined ? {} : { coreId: route.search.core }),
+		},
+	})
 
 const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: AppRoute } })
 

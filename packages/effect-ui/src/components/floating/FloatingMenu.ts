@@ -85,23 +85,22 @@ export const FloatingMenu = Html.component({
 							disabled: h.props.disabled,
 						})
 						.children(h.slots.default),
-					popover
-						.portal(h.div)
-						?.children(
+					popover.portal(h.div)?.children(
+						popover.positioner(h.div.key('positioner').class('v-popper--theme-dropdown')).children(
 							popover
-								.positioner(h.div.key('positioner').class('v-popper--theme-dropdown'))
-								.children(
-									popover
-										.popup(
-											h.div.class(
-												'floating-menu v-popper__inner text-sm font-medium text-contrast',
-												h.props.panelClass,
-											),
-										)
-										.on('click', Message.ClickedPanel())
-										.children(h.slots.popper),
-								),
+								.popup(
+									h.div.class(
+										'floating-menu v-popper__inner text-sm font-medium text-contrast',
+										h.props.panelClass,
+									),
+								)
+								// An event reaches only the innermost handler, so an item's `click` hides
+								// this one; items handle no `pointerup`, so it reaches the panel.
+								.on('pointerup', Message.ClickedPanel())
+								.on('click', Message.ClickedPanel())
+								.children(h.slots.popper),
 						),
+					),
 				),
 		}),
 })

@@ -425,6 +425,9 @@ importers:
       '@modrinth/assets':
         specifier: workspace:*
         version: link:../../packages/assets
+      '@modrinth/utils':
+        specifier: workspace:*
+        version: link:../../packages/utils
       '@rsfx/platform-tauri':
         specifier: workspace:*
         version: link:../../packages/effect-rs/packages/platform/tauri
