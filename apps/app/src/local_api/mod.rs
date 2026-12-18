@@ -129,7 +129,6 @@ impl LocalServer {
         let waiting = Router::new()
             .merge(
                 library::routes::routes()
-                    .merge(library::install::routes())
                     .merge(synced_options::routes::routes())
                     .merge(screenshots::routes::routes())
                     .merge(skins::routes::routes())

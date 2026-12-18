@@ -296,7 +296,7 @@ export const Avatar = Html.component({
 			pending = false,
 		} = h.props
 		const cssSize = LEGACY_PRESETS[size] ?? size
-		const root = (classes: ReadonlyArray<string | false>) =>
+		const root = (classes: ReadonlyArray<string | false>, tintColor?: string) =>
 			h.span
 				.class(
 					'avatar shrink-0',
@@ -306,7 +306,11 @@ export const Avatar = Html.component({
 					raised && 'raised',
 					...classes,
 				)
-				.style({ '--_size': cssSize })
+				.style(
+					tintColor === undefined
+						? { '--_size': cssSize }
+						: { '--_size': cssSize, '--_tint': tintColor },
+				)
 		if (pending) return root(['opacity-60']).key('pending').attr('aria-hidden', 'true')
 		const cachedSrc = src ?? undefined
 		const loaded = cachedSrc !== undefined && model.loaded?.src === cachedSrc ? model.loaded : null
@@ -323,13 +327,15 @@ export const Avatar = Html.component({
 				const failed = avatar.imageLoadingStatus === 'error'
 				return avatar
 					.root(
-						root([
-							failed && tint !== null && 'tint',
-							!failed && padTransparentCorners && transparent === undefined && 'detecting',
-							!failed && padTransparentCorners && transparent === true && 'padded',
-						]),
+						root(
+							[
+								failed && tint !== null && 'tint',
+								!failed && padTransparentCorners && transparent === undefined && 'detecting',
+								!failed && padTransparentCorners && transparent === true && 'padded',
+							],
+							failed && tint !== null ? `oklch(50% 75% ${tint})` : undefined,
+						),
 					)
-					.style(failed && tint !== null ? { '--_tint': `oklch(50% 75% ${tint})` } : {})
 					.children(
 						cachedSrc &&
 							avatar

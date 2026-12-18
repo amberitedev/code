@@ -79,6 +79,8 @@ pub struct EngineConfig {
     /// The stores [`Modrinth`](crate::modrinth::Modrinth) caches in. The App passes the ones its
     /// page's `TauriPersistence` uses, so both share answers.
     pub persistence: rsfx::persistence::BackingPersistence,
+    /// Another Modrinth API, such as a test's fake; `None` asks Modrinth.
+    pub modrinth_api: Option<String>,
 }
 
 /// Host work the engine's own instance changes wait on, the host's view of an instance's server
@@ -463,6 +465,7 @@ impl Engine {
             hooks,
             user_agent,
             persistence,
+            modrinth_api,
         } = config;
         let _ = crate::USER_AGENT.set(user_agent);
         let directories = DirectoryInfo::init(
@@ -511,8 +514,11 @@ impl Engine {
 
         let hooks = hooks.unwrap_or_else(|| Arc::new(NoHooks));
         let sessions = Sessions::new(accounts);
-        let modrinth =
-            crate::modrinth::Modrinth::new(persistence, sessions.clone());
+        let modrinth = crate::modrinth::Modrinth::new(
+            persistence,
+            sessions.clone(),
+            modrinth_api.as_deref(),
+        );
         let installs = Arc::new(Installs::default());
         let workflows = crate::workflows::Workflows::new(&pool).await?;
         let uploads = crate::rpc::Uploads::new(&directories);
@@ -719,6 +725,7 @@ pub(crate) mod tests {
             hooks: None,
             user_agent: "engine-test".to_owned(),
             persistence: rsfx::persistence::BackingPersistence::memory(),
+            modrinth_api: None,
         }
     }
 

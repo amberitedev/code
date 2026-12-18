@@ -105,17 +105,11 @@ impl Local {
 #[tokio::test]
 async fn a_request_without_the_secret_is_not_found() {
     let local = local();
-    for path in ["/app/boot", "/app/file?path=Cargo.toml"] {
-        let request = Request::get(path)
-            .header(HOST, &local.host)
-            .body(Body::empty())
-            .unwrap();
-        assert_eq!(
-            local.send(request).await.status(),
-            StatusCode::NOT_FOUND,
-            "{path}"
-        );
-    }
+    let request = Request::get("/app/boot")
+        .header(HOST, &local.host)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(local.send(request).await.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

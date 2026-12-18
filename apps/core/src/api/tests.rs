@@ -1742,13 +1742,14 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
     rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
 
     use engine_rpcs::{
-        GetInstance, GetInstanceError, ListInstanceLogs, ListInstanceLogsError,
+        GetInstances, GetInstancesError, ListInstanceLogs,
+        ListInstanceLogsError,
     };
 
     let core = core().await;
     // Reaches this machine, so it is not marked `Remote`.
-    let get = || GetInstance {
-        id: core.server.clone(),
+    let get = || GetInstances {
+        ids: vec![core.server.clone()],
     };
     // A server's logs, which the contract marks `Remote`.
     let logs = || ListInstanceLogs {
@@ -1762,7 +1763,7 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
     tokio::spawn(axum::serve(listener, cli).into_future());
     let cli =
         RpcClient::<EngineRpcs>::http(&url, RpcSerialization::Ndjson).unwrap();
-    assert_eq!(cli.call(get()).await.unwrap().id, core.server);
+    assert_eq!(cli.call(get()).await.unwrap()[0].id, core.server);
 
     let socket =
         async |token: &str| rpc_socket::<EngineRpcs>(&core, token).await;
@@ -1772,7 +1773,7 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
     assert!(
         matches!(
             machine,
-            Err(RpcError::Failure(GetInstanceError::Forbidden(_)))
+            Err(RpcError::Failure(GetInstancesError::Forbidden(_)))
         ),
         "{machine:?}"
     );

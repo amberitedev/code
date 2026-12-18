@@ -1,4 +1,17 @@
-import { Project, ProjectNotFound } from '@amberite/contracts/modrinth'
+import {
+	Category,
+	GameVersion,
+	Loader,
+	Project,
+	ProjectNotFound,
+	SearchIndex,
+	SearchResults,
+	TeamMember,
+	User,
+	UserNotFound,
+	Version,
+	VersionNotFound,
+} from '@amberite/contracts/modrinth'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { HttpClientError } from 'effect/http'
@@ -6,15 +19,17 @@ import { Query } from 'effect/ui'
 
 import { Modrinth } from '../modrinth.ts'
 
+/** What any Modrinth call can fail with: the network, or an answer the contract cannot read. */
+const Unreachable = [
+	Schema.instanceOf(HttpClientError.HttpClientError),
+	Schema.instanceOf(Schema.SchemaError),
+] as const
+
 /** A Modrinth project by id or slug. */
 export class GetProject extends Query.Service<GetProject>()('modrinth/GetProject', {
 	args: { id: Schema.String },
 	success: Project,
-	error: Schema.Union([
-		ProjectNotFound,
-		Schema.instanceOf(HttpClientError.HttpClientError),
-		Schema.instanceOf(Schema.SchemaError),
-	]),
+	error: Schema.Union([ProjectNotFound, ...Unreachable]),
 	staleTime: '5 minutes',
 }) {
 	static readonly layer = this.toLayer(
@@ -23,6 +38,166 @@ export class GetProject extends Query.Service<GetProject>()('modrinth/GetProject
 			(modrinth) =>
 				({ id }) =>
 					modrinth.getProject(id),
+		),
+	)
+}
+
+/** A Modrinth version by id. */
+export class GetVersion extends Query.Service<GetVersion>()('modrinth/GetVersion', {
+	args: { id: Schema.String },
+	success: Version,
+	error: Schema.Union([VersionNotFound, ...Unreachable]),
+	staleTime: '5 minutes',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ id }) =>
+					modrinth.getVersion(id),
+		),
+	)
+}
+
+/** A project's versions, newest first, only those for `loaders` and `gameVersions` when given. */
+export class GetProjectVersions extends Query.Service<GetProjectVersions>()(
+	'modrinth/GetProjectVersions',
+	{
+		args: {
+			id: Schema.String,
+			loaders: Schema.optional(Schema.Array(Schema.String)),
+			gameVersions: Schema.optional(Schema.Array(Schema.String)),
+		},
+		success: Schema.Array(Version),
+		error: Schema.Union([ProjectNotFound, ...Unreachable]),
+		staleTime: '5 minutes',
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ id, loaders, gameVersions }) =>
+					modrinth.api.projects.getProjectVersions({
+						params: { id },
+						query: {
+							...(loaders === undefined ? {} : { loaders }),
+							...(gameVersions === undefined ? {} : { gameVersions }),
+						},
+					}),
+		),
+	)
+}
+
+/** One page of Modrinth's search. */
+export class SearchProjects extends Query.Service<SearchProjects>()('modrinth/SearchProjects', {
+	args: {
+		query: Schema.String,
+		facets: Schema.Array(Schema.Array(Schema.String)),
+		index: SearchIndex,
+		offset: Schema.Number,
+		limit: Schema.Number,
+	},
+	success: SearchResults,
+	error: Schema.Union(Unreachable),
+	staleTime: '1 minute',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ query, facets, index, offset, limit }) =>
+					modrinth.api.projects.search({
+						query: {
+							...(query === '' ? {} : { query }),
+							...(facets.length === 0 ? {} : { facets }),
+							index,
+							offset,
+							limit,
+						},
+					}),
+		),
+	)
+}
+
+/** A team's members, by the team's id: a project's `team`. */
+export class GetTeamMembers extends Query.Service<GetTeamMembers>()('modrinth/GetTeamMembers', {
+	args: { id: Schema.String },
+	success: Schema.Array(TeamMember),
+	error: Schema.Union(Unreachable),
+	staleTime: '5 minutes',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ id }) =>
+					modrinth.getTeam(id),
+		),
+	)
+}
+
+/** A Modrinth user by id or username. */
+export class GetUser extends Query.Service<GetUser>()('modrinth/GetUser', {
+	args: { id: Schema.String },
+	success: User,
+	error: Schema.Union([UserNotFound, ...Unreachable]),
+	staleTime: '5 minutes',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ id }) =>
+					modrinth.api.users.getUser({ params: { id } }),
+		),
+	)
+}
+
+/** The projects a user is a member of. */
+export class GetUserProjects extends Query.Service<GetUserProjects>()('modrinth/GetUserProjects', {
+	args: { id: Schema.String },
+	success: Schema.Array(Project),
+	error: Schema.Union([UserNotFound, ...Unreachable]),
+	staleTime: '5 minutes',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ id }) =>
+					modrinth.api.users.getUserProjects({ params: { id } }),
+		),
+	)
+}
+
+/** Modrinth's tags: categories, loaders and game versions, which change rarely. */
+export const Tags = Schema.Struct({
+	categories: Schema.Array(Category),
+	loaders: Schema.Array(Loader),
+	gameVersions: Schema.Array(GameVersion),
+})
+export type Tags = typeof Tags.Type
+
+export class GetTags extends Query.Service<GetTags>()('modrinth/GetTags', {
+	success: Tags,
+	error: Schema.Union(Unreachable),
+	staleTime: '1 hour',
+	persist: true,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			({ api }) =>
+				() =>
+					Effect.all(
+						{
+							categories: api.tags.getCategories(),
+							loaders: api.tags.getLoaders(),
+							gameVersions: api.tags.getGameVersions(),
+						},
+						{ concurrency: 'unbounded' },
+					),
 		),
 	)
 }

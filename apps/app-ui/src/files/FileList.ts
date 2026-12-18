@@ -1,0 +1,1139 @@
+import { InstanceFileItem, InstanceZipRequest } from '@amberite/contracts/engine'
+import { type EngineClient, Where } from '@amberite/client-runtime/instances'
+import {
+	InstanceFiles,
+	InstanceFilesTag,
+} from '@amberite/client-runtime/queries/content/InstanceFiles'
+import { Admonition } from '@amberite/effect-ui/components/base/Admonition'
+import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
+import { IconButton } from '@amberite/effect-ui/components/base/buttons/IconButton'
+import { Checkbox } from '@amberite/effect-ui/components/base/Checkbox'
+import { EmptyState } from '@amberite/effect-ui/components/base/EmptyState'
+import { Input } from '@amberite/effect-ui/components/base/inputs/Input'
+import { FloatingMenu } from '@amberite/effect-ui/components/floating/FloatingMenu'
+import { ConfirmModal } from '@amberite/effect-ui/components/modal/ConfirmModal'
+import { NewModal } from '@amberite/effect-ui/components/modal/NewModal'
+import { defineMessages, type VIntl } from '@amberite/effect-ui/composables/i18n'
+import { I18n } from '@amberite/effect-ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
+import { commonMessages } from '@amberite/effect-ui/utils/common-messages'
+import { getFileExtension, isEditableFile } from '@amberite/effect-ui/utils/file-extensions'
+import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
+import FileIcon from '@modrinth/assets/icons/file.svg?view'
+import FolderArchiveIcon from '@modrinth/assets/icons/folder-archive.svg?view'
+import FolderIcon from '@modrinth/assets/icons/folder-open.svg?view'
+import HomeIcon from '@modrinth/assets/icons/home.svg?view'
+import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
+import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
+import SaveIcon from '@modrinth/assets/icons/save.svg?view'
+import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
+import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
+import XIcon from '@modrinth/assets/icons/x.svg?view'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
+import { Command, Component, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+import { FileDrop } from 'effect/ui/kit'
+
+import { MenuItem } from '../content/components/ContentRow.ts'
+import { engines, onEngine } from '../content/engineCall.ts'
+import { LoadFailed } from '../content/components/LoadFailed.ts'
+import { upload } from '../content/upload.ts'
+import {
+	FileSortField,
+	FileSortState,
+	handleFileSort,
+	initialFileSortState,
+	sortFileItems,
+} from './sorting.ts'
+
+const messages = defineMessages({
+	home: { id: 'files.navbar.home', defaultMessage: 'Home' },
+	backToHome: { id: 'files.navbar.back-to-home', defaultMessage: 'Back to home' },
+	searchFiles: { id: 'files.navbar.search-files', defaultMessage: 'Search files' },
+	createNew: { id: 'files.navbar.create-new', defaultMessage: 'Create new...' },
+	newFile: { id: 'files.navbar.new-file', defaultMessage: 'New file' },
+	newFolder: { id: 'files.navbar.new-folder', defaultMessage: 'New folder' },
+	uploadFile: { id: 'files.navbar.upload-file', defaultMessage: 'Upload file' },
+	name: { id: 'files.table-header.name', defaultMessage: 'Name' },
+	size: { id: 'files.table-header.size', defaultMessage: 'Size' },
+	created: { id: 'files.table-header.created', defaultMessage: 'Created' },
+	modified: { id: 'files.table-header.modified', defaultMessage: 'Modified' },
+	itemCount: {
+		id: 'files.row.item-count',
+		defaultMessage: '{count, plural, one {# item} other {# items}}',
+	},
+	createHeader: { id: 'files.create-modal.header', defaultMessage: 'Create a {type}' },
+	createButton: { id: 'files.create-modal.create-button', defaultMessage: 'Create {type}' },
+	placeholderFile: { id: 'files.create-modal.placeholder-file', defaultMessage: 'e.g. config.yml' },
+	placeholderFolder: {
+		id: 'files.create-modal.placeholder-directory',
+		defaultMessage: 'e.g. my-folder',
+	},
+	renameHeader: { id: 'files.rename-modal.header', defaultMessage: 'Rename {name}' },
+	moveHeader: { id: 'files.move-modal.header', defaultMessage: 'Move {type}' },
+	moveLabel: { id: 'files.move-modal.destination', defaultMessage: 'Folder to move it to' },
+	deleteHeader: { id: 'files.delete-modal.deleting-name', defaultMessage: 'Deleting "{name}"' },
+	deleteFile: {
+		id: 'files.delete-modal.warning.file',
+		defaultMessage: 'This file will be permanently deleted. This action cannot be undone.',
+	},
+	deleteFolder: {
+		id: 'files.delete-modal.warning.folder',
+		defaultMessage:
+			'This folder and everything in it will be permanently deleted. This action cannot be undone.',
+	},
+	emptyTitle: { id: 'files.layout.empty-folder-title', defaultMessage: 'This folder is empty' },
+	emptyDescription: {
+		id: 'files.layout.empty-folder-description',
+		defaultMessage: 'There are no files or folders.',
+	},
+	errorTitle: { id: 'files.layout.error-title', defaultMessage: 'Unable to load files' },
+	saved: { id: 'files.editor.file-saved-title', defaultMessage: 'File saved' },
+	openFailed: { id: 'files.editor.failed-to-open-title', defaultMessage: 'Failed to open file' },
+	failed: { id: 'files.layout.action-failed', defaultMessage: 'Could not change the files' },
+	unsaved: { id: 'files.layout.unsaved-changes', defaultMessage: 'You have unsaved changes.' },
+	file: { id: 'files.type.file', defaultMessage: 'file' },
+	folder: { id: 'files.type.folder', defaultMessage: 'folder' },
+	selectedCount: { id: 'files.layout.selected-count', defaultMessage: '{count} selected' },
+	selectItem: { id: 'files.row.select', defaultMessage: 'Select {name}' },
+	createZip: { id: 'files.layout.create-zip', defaultMessage: 'Create ZIP' },
+	zipName: { id: 'files.create-zip-modal.name-label', defaultMessage: 'Archive name' },
+	zipNameInvalid: {
+		id: 'files.create-zip-modal.invalid-name',
+		defaultMessage: 'The archive name must be a single file name.',
+	},
+	deleteManyHeader: {
+		id: 'files.delete-modal.deleting-many',
+		defaultMessage: 'Deleting {count, plural, one {# item} other {# items}}',
+	},
+	deleteMany: {
+		id: 'files.delete-modal.warning.many',
+		defaultMessage:
+			'These files and folders, and everything in them, will be permanently deleted. This action cannot be undone.',
+	},
+	extracted: { id: 'files.layout.extracted', defaultMessage: 'Extracted {name}' },
+	conflictHeader: { id: 'files.conflict-modal.header', defaultMessage: 'Extract summary' },
+	conflictWarningHeader: {
+		id: 'files.conflict-modal.warning-header',
+		defaultMessage: 'Files will be overwritten',
+	},
+	conflictWarning: {
+		id: 'files.conflict-modal.overwrite-warning-instance',
+		defaultMessage:
+			'The following {count} files already exist in this instance, and will be overwritten if you proceed with extraction.',
+	},
+	conflictWarningServer: {
+		id: 'files.conflict-modal.overwrite-warning',
+		defaultMessage:
+			'The following {count} files already exist on your server, and will be overwritten if you proceed with extraction.',
+	},
+	overwrite: { id: 'files.conflict-modal.overwrite-button', defaultMessage: 'Overwrite' },
+	readOnlyFile: {
+		id: 'files.editor.read-only',
+		defaultMessage: 'This file is managed by Amberite and cannot be edited here.',
+	},
+})
+
+/** A change to an instance's files. */
+const FileAction = Schema.TaggedUnion({
+	CreateFile: { path: Schema.String },
+	CreateFolder: { path: Schema.String },
+	Move: { source: Schema.String, destination: Schema.String },
+	Delete: { items: Schema.Array(InstanceFileItem) },
+	Extract: { path: Schema.String, name: Schema.String },
+	Zip: { request: InstanceZipRequest },
+	Write: { path: Schema.String, text: Schema.String },
+	Upload: { folder: Schema.String, files: Schema.Array(Schema.instanceOf(File)) },
+})
+type FileAction = typeof FileAction.Type
+
+const Dialog = Schema.TaggedUnion({
+	None: {},
+	Create: { kind: Schema.Literals(['file', 'directory']) },
+	Rename: { item: InstanceFileItem },
+	Move: { item: InstanceFileItem },
+	Delete: { items: Schema.Array(InstanceFileItem) },
+	Zip: {},
+	/** A zip whose extraction would replace `files`, waiting for the user to agree. */
+	Conflicts: { item: InstanceFileItem, files: Schema.Array(Schema.String) },
+})
+type Dialog = typeof Dialog.Type
+
+const Editing = Schema.Struct({
+	path: Schema.String,
+	name: Schema.String,
+	text: Schema.String,
+	/** What the file held when it was last read or saved. */
+	original: Schema.String,
+	readOnly: Schema.Boolean,
+})
+
+const Message = UiSchema.TaggedEnum({
+	Opened: { path: Schema.String },
+	Searched: { search: Schema.String },
+	Sorted: { field: FileSortField },
+	OpenedDialog: { dialog: Dialog },
+	ClosedDialog: {},
+	TypedName: { name: Schema.String },
+	Submitted: {},
+	ConfirmedDelete: {},
+	ConfirmedOverwrite: {},
+	ClickedItem: { item: InstanceFileItem },
+	ClickedDownload: { item: InstanceFileItem },
+	ClickedExtract: { item: InstanceFileItem },
+	CheckedExtract: { item: InstanceFileItem, conflicts: Schema.Array(Schema.String) },
+	ClickedZip: { item: InstanceFileItem },
+	SelectedRow: { path: Schema.String, selected: Schema.Boolean },
+	SelectedAll: { paths: Schema.Array(Schema.String) },
+	ClearedSelection: {},
+	Read: {
+		path: Schema.String,
+		name: Schema.String,
+		text: Schema.String,
+		readOnly: Schema.Boolean,
+	},
+	Saved: { path: Schema.String, text: Schema.String },
+	Extracted: { name: Schema.String },
+	Edited: { text: Schema.String },
+	ClickedSave: {},
+	ClosedEditor: {},
+	ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+	Done: { action: Schema.String },
+	Failed: { title: Schema.String, reason: Schema.String },
+	Ignored: {},
+})
+
+const At = { where: Where, instanceId: Schema.String }
+
+/** `name` inside `folder`, the instance's own folder when `""`. */
+const join = (folder: string, name: string) =>
+	[folder, name.replace(/^[\\/]+/, '')].filter((part) => part !== '').join('/')
+
+const parentOf = (path: string) => path.split('/').slice(0, -1).join('/')
+
+/** A name an archive can take in the open folder: one file name, no path. */
+const zipName = (name: string) => name.trim() !== '' && !/[\\/]/.test(name) && name !== '..'
+
+const readAll = (engine: EngineClient, instanceId: string, path: string) =>
+	engine.ReadInstanceFile({ instanceId, path }).pipe(
+		Stream.runCollect,
+		Effect.map((chunks) => new Blob(Array.from(chunks, (chunk) => new Uint8Array(chunk)))),
+	)
+
+const run = Effect.fn('files.run')(function* (
+	engine: EngineClient,
+	instanceId: string,
+	action: FileAction,
+) {
+	switch (action._tag) {
+		case 'CreateFile':
+			return yield* engine.WriteInstanceFile({
+				instanceId,
+				path: action.path,
+				createOnly: true,
+				bytes: new Uint8Array(),
+			})
+		case 'CreateFolder':
+			return yield* engine.CreateInstanceDirectory({ instanceId, path: action.path })
+		case 'Move':
+			return yield* engine.MoveInstanceFile({ instanceId, ...action })
+		case 'Delete':
+			return yield* Effect.forEach(
+				action.items,
+				(item) =>
+					engine.DeleteInstanceFile({
+						instanceId,
+						path: item.path,
+						recursive: item.type === 'directory',
+					}),
+				{ discard: true },
+			)
+		case 'Extract':
+			// The dry run before it showed the user what this replaces.
+			yield* engine.ExtractInstanceZip({
+				instanceId,
+				path: action.path,
+				target: null,
+				overrideConflicts: true,
+				dryRun: false,
+			})
+			return
+		case 'Zip':
+			return yield* engine.ZipInstanceFiles({ instanceId, request: action.request })
+		case 'Write':
+			return yield* engine.WriteInstanceFile({
+				instanceId,
+				path: action.path,
+				createOnly: false,
+				bytes: new TextEncoder().encode(action.text),
+			})
+		case 'Upload':
+			return yield* upload(
+				engine,
+				instanceId,
+				'files',
+				action.files.map((file) => ({ path: join(action.folder, file.name), file })),
+			)
+	}
+})
+
+/** Changes an instance's files, then lists its folders again. */
+export class ChangeFiles extends Command.Service<ChangeFiles>()('files/ChangeFiles', {
+	args: { ...At, action: FileAction },
+	success: Message,
+	invalidates: () => [InstanceFilesTag],
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			engines,
+			(context) =>
+				({ where, instanceId, action }) =>
+					onEngine(where, (engine) => run(engine, instanceId, action)).pipe(
+						Effect.match({
+							onSuccess: () =>
+								action._tag === 'Write'
+									? Message.Saved({ path: action.path, text: action.text })
+									: action._tag === 'Extract'
+										? Message.Extracted({ name: action.name })
+										: Message.Done({ action: action._tag }),
+							onFailure: (error) => Message.Failed({ title: 'failed', reason: error.message }),
+						}),
+						Effect.provideContext(context),
+					),
+		),
+	)
+}
+
+const extract = (
+	{ where, instanceId }: { readonly where: Where; readonly instanceId: string },
+	item: InstanceFileItem,
+) =>
+	ChangeFiles.make({
+		where,
+		instanceId,
+		action: { _tag: 'Extract', path: item.path, name: item.name },
+	})
+
+/** Which files extracting the zip `item` would replace, before it replaces any. */
+export class CheckExtract extends Command.Service<CheckExtract>()('files/CheckExtract', {
+	args: { ...At, item: InstanceFileItem },
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			engines,
+			(context) =>
+				({ where, instanceId, item }) =>
+					onEngine(where, (engine) =>
+						engine.ExtractInstanceZip({
+							instanceId,
+							path: item.path,
+							target: null,
+							overrideConflicts: false,
+							dryRun: true,
+						}),
+					).pipe(
+						Effect.match({
+							onSuccess: (dry) =>
+								Message.CheckedExtract({ item, conflicts: dry?.conflicting_files ?? [] }),
+							onFailure: (error) => Message.Failed({ title: 'failed', reason: error.message }),
+						}),
+						Effect.provideContext(context),
+					),
+		),
+	)
+}
+
+/** A file the editor opens: no extension, or a text or code one. Anything else downloads. */
+const opensAsText = (name: string) => !name.includes('.') || isEditableFile(getFileExtension(name))
+
+/** Reads a file as text, for the editor. */
+export class ReadTextFile extends Command.Service<ReadTextFile>()('files/ReadTextFile', {
+	args: { ...At, path: Schema.String, name: Schema.String, readOnly: Schema.Boolean },
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			engines,
+			(context) =>
+				({ where, instanceId, path, name, readOnly }) =>
+					onEngine(where, (engine) => readAll(engine, instanceId, path)).pipe(
+						Effect.flatMap((blob) => Effect.promise(() => blob.text())),
+						Effect.match({
+							onSuccess: (text) => Message.Read({ path, name, text, readOnly }),
+							onFailure: (error) => Message.Failed({ title: 'open', reason: error.message }),
+						}),
+						Effect.provideContext(context),
+					),
+		),
+	)
+}
+
+/** Saves a file of the instance through the page's own download. */
+export class DownloadFile extends Command.Service<DownloadFile>()('files/DownloadFile', {
+	args: { ...At, path: Schema.String, name: Schema.String },
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			engines,
+			(context) =>
+				({ where, instanceId, path, name }) =>
+					onEngine(where, (engine) => readAll(engine, instanceId, path)).pipe(
+						Effect.map((blob) => {
+							const url = URL.createObjectURL(blob)
+							const link = Object.assign(document.createElement('a'), { href: url, download: name })
+							link.click()
+							URL.revokeObjectURL(url)
+						}),
+						Effect.match({
+							onSuccess: () => Message.Ignored(),
+							onFailure: (error) => Message.Failed({ title: 'failed', reason: error.message }),
+						}),
+						Effect.provideContext(context),
+					),
+		),
+	)
+}
+
+const formatSize = (bytes: number) =>
+	new Intl.NumberFormat(undefined, {
+		style: 'unit',
+		unit: 'byte',
+		notation: 'compact',
+		unitDisplay: 'narrow',
+	}).format(bytes)
+
+const formatDate = (seconds: number) =>
+	new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
+		seconds * 1000,
+	)
+
+const COLUMNS = 'grid grid-cols-[minmax(0,1fr)_7rem_11rem_11rem_3rem] items-center gap-x-4 px-4'
+
+/**
+ * An instance's files, wherever the instance lives: a folder at a time, with creating, renaming,
+ * moving, deleting, extracting, uploading (also by drop), downloading and editing text files.
+ */
+export const FileList = Html.component({
+	name: 'FileList',
+	props: Schema.Struct(At),
+	model: Schema.Struct({
+		path: Schema.String,
+		search: Schema.String,
+		sort: FileSortState,
+		dialog: Dialog,
+		name: Schema.String,
+		editing: Schema.NullOr(Editing),
+		/** Paths of the open folder's items picked for the selection bar. */
+		selected: Schema.Array(Schema.String),
+	}),
+	message: Message,
+	reads: { intl: I18n },
+	queries: {
+		files: {
+			query: InstanceFiles,
+			args: ({ props, model }) => ({
+				where: props.where,
+				instanceId: props.instanceId,
+				path: model.path,
+			}),
+		},
+	},
+})
+	.make({
+		init: () => ({
+			path: '',
+			search: '',
+			sort: initialFileSortState,
+			dialog: { _tag: 'None' },
+			name: '',
+			editing: null,
+			selected: [],
+		}),
+		update: {
+			Opened: ($, { path }) => $.evolve({ path, search: '', editing: null, selected: [] }),
+			Searched: ($, { search }) => $.evolve({ search }),
+			Sorted: ($, { field }) => $.evolve({ sort: (sort) => handleFileSort(sort, field) }),
+			OpenedDialog: ($, { dialog }) =>
+				$.evolve({
+					dialog,
+					name:
+						dialog._tag === 'Rename'
+							? dialog.item.name
+							: dialog._tag === 'Move'
+								? parentOf(dialog.item.path)
+								: dialog._tag === 'Zip'
+									? 'archive.zip'
+									: '',
+				}),
+			ClosedDialog: ($) => $.evolve({ dialog: { _tag: 'None' } }),
+			TypedName: ($, { name }) => $.evolve({ name }),
+			Submitted: ($) => {
+				const { dialog, name, path, selected } = $.model
+				const archive = name.toLowerCase().endsWith('.zip') ? name : `${name}.zip`
+				const action: FileAction | undefined =
+					dialog._tag === 'Zip'
+						? zipName(name)
+							? {
+									_tag: 'Zip',
+									request: {
+										target_type: 'ManyPaths',
+										parent: path,
+										include: selected.map((item) => item.split('/').at(-1) ?? item),
+										target: join(path, archive),
+									},
+								}
+							: undefined
+						: dialog._tag === 'Create'
+							? dialog.kind === 'file'
+								? { _tag: 'CreateFile', path: join(path, name) }
+								: { _tag: 'CreateFolder', path: join(path, name) }
+							: dialog._tag === 'Rename'
+								? {
+										_tag: 'Move',
+										source: dialog.item.path,
+										destination: join(parentOf(dialog.item.path), name),
+									}
+								: dialog._tag === 'Move'
+									? {
+											_tag: 'Move',
+											source: dialog.item.path,
+											destination: join(name, dialog.item.name),
+										}
+									: undefined
+				if (action === undefined || name.trim() === '') return $.model
+				return $.evolve({
+					dialog: { _tag: 'None' },
+					selected: dialog._tag === 'Zip' ? [] : selected,
+				}).run(ChangeFiles.make({ where: $.props.where, instanceId: $.props.instanceId, action }))
+			},
+			ConfirmedDelete: ($) => {
+				const { dialog } = $.model
+				if (dialog._tag !== 'Delete') return $.model
+				const gone = dialog.items.map((item) => item.path)
+				return $.evolve({
+					dialog: { _tag: 'None' },
+					selected: (selected) => selected.filter((path) => !gone.includes(path)),
+				}).run(
+					ChangeFiles.make({
+						where: $.props.where,
+						instanceId: $.props.instanceId,
+						action: { _tag: 'Delete', items: dialog.items },
+					}),
+				)
+			},
+			ConfirmedOverwrite: ($) => {
+				const { dialog } = $.model
+				if (dialog._tag !== 'Conflicts') return $.model
+				return $.evolve({ dialog: { _tag: 'None' } }).run(extract($.props, dialog.item))
+			},
+			ClickedItem: ($, { item }) =>
+				item.type === 'directory'
+					? $.evolve({ path: item.path, search: '', selected: [] })
+					: opensAsText(item.name)
+						? $.run(
+								ReadTextFile.make({
+									where: $.props.where,
+									instanceId: $.props.instanceId,
+									path: item.path,
+									name: item.name,
+									readOnly: item.readOnly,
+								}),
+							)
+						: $.run(
+								DownloadFile.make({
+									where: $.props.where,
+									instanceId: $.props.instanceId,
+									path: item.path,
+									name: item.name,
+								}),
+							),
+			ClickedDownload: ($, { item }) =>
+				$.run(
+					DownloadFile.make({
+						where: $.props.where,
+						instanceId: $.props.instanceId,
+						path: item.path,
+						name: item.name,
+					}),
+				),
+			ClickedExtract: ($, { item }) =>
+				$.run(CheckExtract.make({ where: $.props.where, instanceId: $.props.instanceId, item })),
+			CheckedExtract: ($, { item, conflicts }) =>
+				conflicts.length === 0
+					? $.run(extract($.props, item))
+					: $.evolve({ dialog: { _tag: 'Conflicts', item, files: conflicts } }),
+			ClickedZip: ($, { item }) =>
+				$.run(
+					ChangeFiles.make({
+						where: $.props.where,
+						instanceId: $.props.instanceId,
+						action: { _tag: 'Zip', request: { target_type: 'Directory', path: item.path } },
+					}),
+				),
+			SelectedRow: ($, { path, selected }) =>
+				$.evolve({
+					selected: (paths) => [
+						...paths.filter((other) => other !== path),
+						...(selected ? [path] : []),
+					],
+				}),
+			SelectedAll: ($, { paths }) => $.evolve({ selected: paths }),
+			ClearedSelection: ($) => $.evolve({ selected: [] }),
+			Read: ($, { path, name, text, readOnly }) =>
+				$.evolve({ editing: { path, name, text, original: text, readOnly } }),
+			Edited: ($, { text }) =>
+				$.evolve({ editing: (editing) => (editing === null ? null : { ...editing, text }) }),
+			ClickedSave: ($) => {
+				const { editing } = $.model
+				if (editing === null || editing.readOnly) return $.model
+				return $.run(
+					ChangeFiles.make({
+						where: $.props.where,
+						instanceId: $.props.instanceId,
+						action: { _tag: 'Write', path: editing.path, text: editing.text },
+					}),
+				)
+			},
+			Saved: ($, { path, text }) =>
+				$.evolve({
+					editing: (editing) => (editing?.path === path ? { ...editing, original: text } : editing),
+				}).send(
+					Notifications,
+					NotificationChange.Added({
+						notification: { title: $.reads.intl.formatMessage(messages.saved), type: 'success' },
+					}),
+				),
+			Extracted: ($, { name }) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(messages.extracted, { name }),
+							type: 'success',
+						},
+					}),
+				),
+			ClosedEditor: ($) => $.evolve({ editing: null }),
+			ChoseFiles: ($, { files }) =>
+				files.length === 0
+					? $.model
+					: $.run(
+							ChangeFiles.make({
+								where: $.props.where,
+								instanceId: $.props.instanceId,
+								action: { _tag: 'Upload', folder: $.model.path, files },
+							}),
+						),
+			Done: ($) => $.model,
+			Failed: ($, { title, reason }) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(
+								title === 'open' ? messages.openFailed : messages.failed,
+							),
+							text: reason,
+							type: 'error',
+						},
+					}),
+				),
+			Ignored: ($) => $.model,
+		},
+		view: (h, model) => {
+			const intl = h.reads.intl
+			const segments = model.path === '' ? [] : model.path.split('/')
+			const shown = AsyncResult.isSuccess(h.queries.files)
+				? sortFileItems(
+						h.queries.files.value.filter((item) =>
+							item.name.toLowerCase().includes(model.search.toLowerCase()),
+						),
+						model.sort,
+					)
+				: []
+			const selected = shown.filter((item) => model.selected.includes(item.path))
+			const allSelected = shown.length > 0 && selected.length === shown.length
+			const { dialog } = model
+			const deleting = dialog._tag === 'Delete' ? dialog.items : []
+			const [onlyDeleting] = deleting
+			return h.div.class('flex flex-col gap-4 pb-6').children(
+				Navbar(h, intl, model.search, segments, model.editing?.name),
+				model.editing !== null
+					? Editor(h, intl, model.editing)
+					: FileDrop(h, {
+							key: 'drop',
+							props: { multiple: true },
+							onEmit: {
+								Picked: ({ files }) => Message.ChoseFiles({ files }),
+								Rejected: () => undefined,
+							},
+							view: (drop) =>
+								drop
+									.root(
+										h.div.class(
+											'overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm data-[drag-over]:border-brand',
+										),
+									)
+									.children(
+										h.div.class(COLUMNS, 'h-12 bg-surface-3 font-semibold text-secondary').children(
+											h.div.class('flex min-w-0 items-center gap-4').children(
+												Checkbox(h, {
+													key: 'select-all',
+													value: allSelected,
+													indeterminate: !allSelected && selected.length > 0,
+													description: intl.formatMessage(commonMessages.selectAllLabel),
+													onInput: (all) =>
+														Message.SelectedAll({
+															paths: all ? shown.map((item) => item.path) : [],
+														}),
+												}),
+												SortHeader(h, intl.formatMessage(messages.name), 'name', model.sort),
+											),
+											SortHeader(h, intl.formatMessage(messages.size), 'size', model.sort),
+											SortHeader(h, intl.formatMessage(messages.created), 'created', model.sort),
+											SortHeader(h, intl.formatMessage(messages.modified), 'modified', model.sort),
+											h.span,
+										),
+										AsyncResult.match(h.queries.files, {
+											onInitial: () => h.div.class('h-24'),
+											onFailure: ({ cause }) =>
+												LoadFailed(
+													h,
+													intl,
+													h.props.where,
+													intl.formatMessage(messages.errorTitle),
+													cause,
+												),
+											onSuccess: () =>
+												shown.length === 0
+													? EmptyState(h, {
+															type: 'empty-inbox',
+															heading: intl.formatMessage(messages.emptyTitle),
+															description: intl.formatMessage(messages.emptyDescription),
+														})
+													: h.div
+															.class('flex flex-col divide-y divide-surface-4 bg-surface-2')
+															.children(
+																shown.map((item) =>
+																	Row(h, intl, item, model.selected.includes(item.path)),
+																),
+															),
+										}),
+									),
+						}),
+				model.editing === null && selected.length > 0 && SelectionBar(h, intl, selected),
+				CreateOrRename(h, intl, dialog, model.name),
+				ConfirmModal(h, {
+					key: 'delete',
+					props: {
+						open: dialog._tag === 'Delete',
+						title:
+							deleting.length === 1 && onlyDeleting !== undefined
+								? intl.formatMessage(messages.deleteHeader, { name: onlyDeleting.name })
+								: intl.formatMessage(messages.deleteManyHeader, { count: deleting.length }),
+						description: intl.formatMessage(
+							deleting.length > 1
+								? messages.deleteMany
+								: onlyDeleting?.type === 'directory'
+									? messages.deleteFolder
+									: messages.deleteFile,
+						),
+						proceedLabel: intl.formatMessage(commonMessages.deleteLabel),
+						markdown: false,
+					},
+					onEmit: {
+						Proceed: () => Message.ConfirmedDelete(),
+						Hide: () => Message.ClosedDialog(),
+						AfterHide: () => undefined,
+					},
+				}),
+				Conflicts(h, intl, h.props.where, dialog._tag === 'Conflicts' ? dialog.files : null),
+			)
+		},
+	})
+	.pipe(
+		Component.provide(
+			Layer.mergeAll(
+				InstanceFiles.layer,
+				ChangeFiles.layer,
+				CheckExtract.layer,
+				ReadTextFile.layer,
+				DownloadFile.layer,
+			),
+		),
+	)
+
+type H = Html.H<typeof Message.Type>
+
+/** Home, the folders down to the one open, search and the create menu. */
+const Navbar = (
+	h: H,
+	intl: VIntl,
+	search: string,
+	segments: ReadonlyArray<string>,
+	editing: string | undefined,
+) =>
+	h.header.class('flex items-center justify-between gap-2').children(
+		h.nav.class('flex min-w-0 items-center gap-1 text-contrast').children(
+			IconButton(h, { label: intl.formatMessage(messages.backToHome) })
+				.class('mr-2 bg-surface-4')
+				.on('click', Message.Opened({ path: '' }))
+				.children(HomeIcon(h)),
+			segments.map((segment, index) =>
+				h.span
+					.key(`${index}:${segment}`)
+					.class('flex shrink-0 items-center')
+					.children(
+						Button(h, { type: 'quiet' })
+							.class(index === segments.length - 1 && editing === undefined && '!text-contrast')
+							.on('click', Message.Opened({ path: segments.slice(0, index + 1).join('/') }))
+							.children(segment),
+						(index < segments.length - 1 || editing !== undefined) &&
+							ChevronRightIcon(h).class('size-4 text-secondary'),
+					),
+			),
+			editing !== undefined && h.span.class('px-2 font-semibold').children(editing),
+		),
+		editing === undefined &&
+			h.div.class('flex items-center gap-2').children(
+				FileDrop(h, {
+					key: 'upload',
+					props: { multiple: true },
+					onEmit: {
+						Picked: ({ files }) => Message.ChoseFiles({ files }),
+						Rejected: () => undefined,
+					},
+					view: (drop) =>
+						drop
+							.trigger(Button(h, { type: 'outlined' }))
+							.children(UploadIcon(h), intl.formatMessage(messages.uploadFile)),
+				}),
+				Input(h, {
+					key: 'search',
+					value: search,
+					icon: SearchIcon,
+					type: 'search',
+					size: 'medium',
+					placeholder: intl.formatMessage(messages.searchFiles),
+					onInput: (value) => Message.Searched({ search: String(value ?? '') }),
+				}),
+				FloatingMenu(h, {
+					key: 'create',
+					props: {
+						label: intl.formatMessage(messages.createNew),
+						align: 'end',
+						closeOnClick: true,
+						class:
+							'inline-flex h-10 items-center gap-2 rounded-xl border-0 bg-brand px-4 font-semibold text-[var(--color-accent-contrast)]',
+					},
+					slots: {
+						default: [PlusIcon(h).class('size-5'), intl.formatMessage(messages.createNew)],
+						popper: h.div.class('flex flex-col gap-1 p-1').children(
+							MenuItem(h)
+								.on('click', Message.OpenedDialog({ dialog: { _tag: 'Create', kind: 'file' } }))
+								.children(FileIcon(h).class('size-5'), intl.formatMessage(messages.newFile)),
+							MenuItem(h)
+								.on(
+									'click',
+									Message.OpenedDialog({ dialog: { _tag: 'Create', kind: 'directory' } }),
+								)
+								.children(FolderIcon(h).class('size-5'), intl.formatMessage(messages.newFolder)),
+						),
+					},
+				}),
+			),
+	)
+
+const SortHeader = (h: H, label: string, field: FileSortField, sort: FileSortState) =>
+	h.button
+		.attr('type', 'button')
+		.attr(
+			'aria-sort',
+			sort.sortField === field ? (sort.sortDesc ? 'descending' : 'ascending') : 'none',
+		)
+		.class(
+			'cursor-pointer truncate border-0 bg-transparent p-0 text-left font-semibold text-secondary hover:text-contrast',
+			sort.sortField === field && '!text-contrast',
+		)
+		.on('click', Message.Sorted({ field }))
+		.children(label)
+
+const Row = (h: H, intl: VIntl, item: InstanceFileItem, selected: boolean) => {
+	const actions = [
+		item.name.toLowerCase().endsWith('.zip') &&
+			MenuItem(h)
+				.on('click', Message.ClickedExtract({ item }))
+				.children(intl.formatMessage(commonMessages.extractButton)),
+		item.type === 'directory' &&
+			MenuItem(h)
+				.on('click', Message.ClickedZip({ item }))
+				.children(intl.formatMessage(messages.createZip)),
+		!item.readOnly &&
+			MenuItem(h)
+				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Rename', item } }))
+				.children(intl.formatMessage(commonMessages.renameButton)),
+		!item.readOnly &&
+			MenuItem(h)
+				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Move', item } }))
+				.children(intl.formatMessage(commonMessages.moveButton)),
+		item.type === 'file' &&
+			MenuItem(h)
+				.on('click', Message.ClickedDownload({ item }))
+				.children(intl.formatMessage(commonMessages.downloadButton)),
+		!item.readOnly &&
+			MenuItem(h)
+				.class('!text-red')
+				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Delete', items: [item] } }))
+				.children(intl.formatMessage(commonMessages.deleteLabel)),
+	].filter((action) => action !== false)
+	return h.div
+		.key(item.path)
+		.class(COLUMNS, 'h-12 hover:bg-surface-3')
+		.children(
+			h.div.class('flex min-w-0 items-center gap-4').children(
+				Checkbox(h, {
+					key: `select:${item.path}`,
+					value: selected,
+					description: intl.formatMessage(messages.selectItem, { name: item.name }),
+					onInput: (selected) => Message.SelectedRow({ path: item.path, selected }),
+				}),
+				h.button
+					.attr('type', 'button')
+					.class(
+						'flex min-w-0 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left font-semibold text-contrast hover:underline',
+					)
+					.on('click', Message.ClickedItem({ item }))
+					.children(
+						(item.type === 'directory' ? FolderIcon : FileIcon)(h).class(
+							'size-5 shrink-0 text-secondary',
+						),
+						h.span.class('truncate').children(item.name),
+					),
+			),
+			h.span
+				.class('truncate text-secondary tabular-nums')
+				.children(
+					item.type === 'directory'
+						? intl.formatMessage(messages.itemCount, { count: item.count ?? 0 })
+						: item.size === null
+							? ''
+							: formatSize(item.size),
+				),
+			h.span.class('truncate text-secondary tabular-nums').children(formatDate(item.created)),
+			h.span.class('truncate text-secondary tabular-nums').children(formatDate(item.modified)),
+			actions.length > 0 &&
+				FloatingMenu(h, {
+					key: `more:${item.path}`,
+					props: {
+						label: intl.formatMessage(commonMessages.moreOptionsButton),
+						align: 'end',
+						closeOnClick: true,
+						class:
+							'inline-flex size-9 items-center justify-center rounded-full border-0 bg-transparent text-primary hover:bg-button-bg',
+					},
+					slots: {
+						default: MoreVerticalIcon(h).class('size-5'),
+						popper: h.div.class('flex flex-col gap-1 p-1').children(actions),
+					},
+				}),
+		)
+}
+
+/** One modal for naming a new file or folder, renaming, and picking where to move. */
+const CreateOrRename = (h: H, intl: VIntl, dialog: Dialog, name: string) => {
+	const open =
+		dialog._tag === 'Create' ||
+		dialog._tag === 'Rename' ||
+		dialog._tag === 'Move' ||
+		dialog._tag === 'Zip'
+	const kind =
+		dialog._tag === 'Create'
+			? dialog.kind
+			: dialog._tag === 'Rename' || dialog._tag === 'Move'
+				? dialog.item.type
+				: 'file'
+	const type = intl.formatMessage(kind === 'directory' ? messages.folder : messages.file)
+	const header =
+		dialog._tag === 'Zip'
+			? intl.formatMessage(messages.createZip)
+			: dialog._tag === 'Rename'
+				? intl.formatMessage(messages.renameHeader, { name: dialog.item.name })
+				: dialog._tag === 'Move'
+					? intl.formatMessage(messages.moveHeader, { type })
+					: intl.formatMessage(messages.createHeader, { type })
+	const submit =
+		dialog._tag === 'Zip'
+			? intl.formatMessage(messages.createZip)
+			: dialog._tag === 'Create'
+				? intl.formatMessage(messages.createButton, { type })
+				: dialog._tag === 'Move'
+					? intl.formatMessage(commonMessages.moveButton)
+					: intl.formatMessage(commonMessages.renameButton)
+	return NewModal(h, {
+		key: 'name',
+		props: { open, header, maxWidth: '500px', width: '500px' },
+		onEmit: { Hide: () => Message.ClosedDialog(), AfterHide: () => undefined },
+		slots: {
+			body: h.form
+				.class('flex flex-col gap-4')
+				.on('submit', Message.Submitted())
+				.children(
+					(dialog._tag === 'Move' || dialog._tag === 'Zip') &&
+						h.label
+							.class('font-semibold text-contrast')
+							.children(
+								intl.formatMessage(dialog._tag === 'Zip' ? messages.zipName : messages.moveLabel),
+							),
+					Input(h, {
+						key: 'name-input',
+						value: name,
+						placeholder:
+							dialog._tag === 'Create'
+								? intl.formatMessage(
+										dialog.kind === 'file' ? messages.placeholderFile : messages.placeholderFolder,
+									)
+								: undefined,
+						onInput: (value) => Message.TypedName({ name: String(value ?? '') }),
+					}),
+					h.div.class('flex justify-end gap-2').children(
+						Button(h, { type: 'outlined' })
+							.on('click', Message.ClosedDialog())
+							.children(intl.formatMessage(commonMessages.cancelButton)),
+						Button(h, {
+							type: 'colored',
+							color: 'brand',
+							nativeType: 'submit',
+							disabled: name.trim() === '' || (dialog._tag === 'Zip' && !zipName(name)),
+						}).children(submit),
+					),
+					dialog._tag === 'Zip' &&
+						name.trim() !== '' &&
+						!zipName(name) &&
+						h.p.class('m-0 text-red').children(intl.formatMessage(messages.zipNameInvalid)),
+				),
+		},
+	})
+}
+
+/** A text file open for editing in place of the folder. */
+const Editor = (h: H, intl: VIntl, editing: typeof Editing.Type) =>
+	h.div.class('flex flex-col gap-2').children(
+		h.div.class('flex items-center justify-between gap-2').children(
+			h.span
+				.class('text-secondary')
+				.children(
+					editing.readOnly
+						? intl.formatMessage(messages.readOnlyFile)
+						: editing.text !== editing.original
+							? intl.formatMessage(messages.unsaved)
+							: '',
+				),
+			h.div.class('flex gap-2').children(
+				Button(h, { type: 'outlined' })
+					.on('click', Message.ClosedEditor())
+					.children(intl.formatMessage(commonMessages.closeButton)),
+				Button(h, {
+					type: 'colored',
+					color: 'brand',
+					disabled: editing.readOnly || editing.text === editing.original,
+				})
+					.on('click', Message.ClickedSave())
+					.children(SaveIcon(h), intl.formatMessage(commonMessages.saveButton)),
+			),
+		),
+		h.textarea
+			.attr('spellcheck', 'false')
+			.attr('aria-label', editing.name)
+			.prop('readOnly', editing.readOnly)
+			.class(
+				'h-[60vh] w-full resize-none rounded-xl border border-solid border-surface-4 bg-surface-2 p-4 font-mono text-sm text-contrast',
+			)
+			.prop('value', editing.text)
+			.on('input', ({ value }) => Message.Edited({ text: value })),
+	)
+
+/** The bar of actions on the selected items, pinned to the bottom of the window. */
+const SelectionBar = (h: H, intl: VIntl, selected: ReadonlyArray<InstanceFileItem>) =>
+	h.div
+		.class(
+			'fixed bottom-0 left-[var(--left-bar-width,4rem)] right-[var(--right-bar-width,0px)] z-20 p-4',
+		)
+		.children(
+			h.div
+				.attr('role', 'toolbar')
+				.attr('aria-label', intl.formatMessage(commonMessages.selectionActionsLabel))
+				.class(
+					'mx-auto flex max-w-[760px] items-center gap-1.5 rounded-xl border border-solid border-surface-5 bg-surface-3 px-3 py-2.5 shadow-[0px_1px_3px_0px_rgba(0,0,0,0.3),0px_6px_10px_0px_rgba(0,0,0,0.15)]',
+				)
+				.children(
+					h.span
+						.class('px-3 py-2 text-base font-semibold text-contrast tabular-nums')
+						.children(intl.formatMessage(messages.selectedCount, { count: selected.length })),
+					h.div.class('mx-0.5 h-6 w-px bg-surface-5'),
+					Button(h, { type: 'quiet' })
+						.on('click', Message.ClearedSelection())
+						.children(XIcon(h), intl.formatMessage(commonMessages.clearButton)),
+					h.div.class('ml-auto flex items-center gap-0.5').children(
+						Button(h, { type: 'quiet' })
+							.on('click', Message.OpenedDialog({ dialog: { _tag: 'Zip' } }))
+							.children(FolderArchiveIcon(h), intl.formatMessage(messages.createZip)),
+						h.div.class('mx-1 h-6 w-px bg-surface-5'),
+						Button(h, {
+							type: 'quiet',
+							color: 'red',
+							disabled: selected.some((item) => item.readOnly),
+						})
+							.on('click', Message.OpenedDialog({ dialog: { _tag: 'Delete', items: selected } }))
+							.children(TrashIcon(h), intl.formatMessage(commonMessages.deleteLabel)),
+					),
+				),
+		)
+
+/** The files extracting a zip would replace, for the user to agree to before it does. */
+const Conflicts = (h: H, intl: VIntl, where: Where, files: ReadonlyArray<string> | null) =>
+	NewModal(h, {
+		key: 'conflicts',
+		props: {
+			open: files !== null,
+			header: intl.formatMessage(messages.conflictHeader),
+			maxWidth: '500px',
+			width: '500px',
+		},
+		onEmit: { Hide: () => Message.ClosedDialog(), AfterHide: () => undefined },
+		slots: {
+			body: h.div.class('flex flex-col gap-4').children(
+				Admonition(h, {
+					type: 'warning',
+					header: intl.formatMessage(messages.conflictWarningHeader),
+					body: intl.formatMessage(
+						where._tag === 'Core' ? messages.conflictWarningServer : messages.conflictWarning,
+						{ count: files?.length ?? 0 },
+					),
+				}),
+				h.ul
+					.class('m-0 flex max-h-64 flex-col gap-1 overflow-y-auto p-0')
+					.children(
+						(files ?? []).map((file) =>
+							h.li.key(file).class('list-none truncate text-sm text-contrast').children(file),
+						),
+					),
+				h.div
+					.class('flex justify-end gap-2')
+					.children(
+						Button(h, { type: 'outlined' })
+							.on('click', Message.ClosedDialog())
+							.children(intl.formatMessage(commonMessages.cancelButton)),
+						Button(h, { type: 'colored', color: 'brand' })
+							.on('click', Message.ConfirmedOverwrite())
+							.children(intl.formatMessage(messages.overwrite)),
+					),
+			),
+		},
+	})

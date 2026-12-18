@@ -68,6 +68,7 @@ pub async fn open(
         )))),
         user_agent: crate::user_agent(),
         persistence,
+        modrinth_api: None,
     };
     Ok(Desktop::new(Engine::new(config).await?, state))
 }

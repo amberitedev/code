@@ -425,6 +425,9 @@ importers:
       '@modrinth/assets':
         specifier: workspace:*
         version: link:../../packages/assets
+      '@modrinth/utils':
+        specifier: workspace:*
+        version: link:../../packages/utils
       '@rsfx/platform-tauri':
         specifier: workspace:*
         version: link:../../packages/effect-rs/packages/platform/tauri
@@ -664,9 +667,6 @@ importers:
       effect:
         specifier: 4.2.0
         version: 4.2.0
-      fuse.js:
-        specifier: ^7.5.0
-        version: 7.5.0
       intl-messageformat:
         specifier: ^12.2.1
         version: 12.2.1

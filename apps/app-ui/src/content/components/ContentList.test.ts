@@ -1,0 +1,176 @@
+import { type ContentRow, type Instance, InstanceNotFound } from '@amberite/contracts/engine'
+import type { Project } from '@amberite/contracts/modrinth'
+import { FocusInputOnClick } from '@amberite/effect-ui/components/base/inputs/Input'
+import { ConfirmModal, ConfirmModalEvents } from '@amberite/effect-ui/components/modal/ConfirmModal'
+import { I18n } from '@amberite/effect-ui/providers/i18n'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import { Locator } from 'effect/ui/testing'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Checkbox, CheckboxEvents } from 'effect/ui/kit/Checkbox'
+import { it } from '@effect/vitest'
+
+import { englishIntl } from '../../i18n.ts'
+import { ChangeContent, ContentList, RefreshUpdates } from './ContentList.ts'
+
+const file = (path: string): ContentRow => ({
+	path,
+	file_name: path.slice('mods/'.length),
+	hash: path,
+	size: 1,
+	enabled: true,
+	locked: false,
+	project_type: 'mod',
+	project_id: null,
+	version_id: null,
+	update_version_id: null,
+	modified: null,
+	source_kind: null,
+	embedded_metadata: null,
+})
+
+const instance = (installStage: Instance['installStage']): Instance => ({
+	id: 'local:survival',
+	kind: { _tag: 'Client' },
+	path: 'survival',
+	installStage,
+	name: 'Survival',
+	iconPath: null,
+	iconConfig: null,
+	gameVersion: '1.21.1',
+	protocolVersion: null,
+	loader: 'fabric',
+	loaderVersion: null,
+	link: null,
+	sharedInstance: null,
+	quarantined: false,
+	launchBlocked: false,
+	contentLocked: false,
+	updateChannel: 'release',
+	created: DateTime.makeUnsafe(0),
+	modified: DateTime.makeUnsafe(0),
+	lastPlayed: null,
+	submittedTimePlayed: 0,
+	recentTimePlayed: 0,
+	javaPath: null,
+	extraLaunchArgs: null,
+	customEnvVars: null,
+	memory: null,
+	forceFullscreen: null,
+	gameResolution: null,
+	hooks: { preLaunch: null, wrapper: null, postExit: null },
+	sandbox: {
+		mode: null,
+		allowNetwork: null,
+		allowDownloads: null,
+		allowDocuments: null,
+		extraPaths: null,
+	},
+	visibleTabs: { files: true, worlds: true, screenshots: true },
+})
+
+const at = { where: { _tag: 'Local' as const }, instanceId: 'local:survival' }
+const toolbar = HtmlLocator.role('toolbar')
+const deleteSelected = HtmlLocator.role('button', { name: 'Delete' }).pipe(Locator.inside(toolbar))
+
+it.effect(
+	'deleting selected content asks first, then deletes all of it and clears the selection',
+	() =>
+		Effect.map(HtmlScene.make(ContentList, at), (scene) =>
+			scene
+				.shared(I18n, englishIntl)
+				.loaded('instance', instance('installed'))
+				.loaded('runs', [])
+				.loaded('content', [file('mods/a.jar'), file('mods/b.jar')])
+				.loaded('linked', null)
+				.expectMount(FocusInputOnClick({}))
+				.childEmit(Checkbox, 'select:mods/a.jar', CheckboxEvents.Toggled({ checked: true }))
+				.childEmit(Checkbox, 'select:mods/b.jar', CheckboxEvents.Toggled({ checked: true }))
+				.click(deleteSelected)
+				.expectNone()
+				.childEmit(ConfirmModal, 'remove', ConfirmModalEvents.Proceed())
+				.expectExact(
+					ChangeContent.make({ ...at, paths: ['mods/a.jar', 'mods/b.jar'], change: 'remove' }),
+				)
+				.expect(toolbar)
+				.toBeAbsent()
+				.resolve(ChangeContent, { _tag: 'FinishedChange', paths: ['mods/a.jar', 'mods/b.jar'] }),
+		),
+)
+
+it.effect('an instance still installing shows why its content cannot change', () =>
+	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('instance', instance('packInstalling'))
+			.loaded('runs', [])
+			.loaded('content', [file('mods/a.jar')])
+			.loaded('linked', null)
+			.expectMount(FocusInputOnClick({}))
+			.expect(
+				Locator.text('Content cannot be changed while the instance is installing or updating.'),
+			)
+			.toExist()
+			.expect(HtmlLocator.role('button', { name: 'Delete' }))
+			.toBeAbsent(),
+	),
+)
+
+const pack: Project = {
+	id: 'pack',
+	projectType: 'modpack',
+	team: 'team',
+	title: 'Pack',
+	description: '',
+	body: '',
+	status: 'approved',
+	clientSide: 'required',
+	serverSide: 'required',
+	categories: [],
+	additionalCategories: [],
+	loaders: ['fabric'],
+	gameVersions: ['1.21.1'],
+	versions: ['v1'],
+	downloads: 0,
+	followers: 0,
+	license: { id: 'MIT', name: 'MIT' },
+	gallery: [],
+	published: DateTime.makeUnsafe(0),
+	updated: DateTime.makeUnsafe(0),
+}
+
+it.effect('a modpack with nothing added on top can still look for its own update', () =>
+	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('instance', instance('installed'))
+			.loaded('runs', [])
+			.loaded('content', [])
+			.loaded('linked', {
+				project: pack,
+				version: null,
+				owner: null,
+				has_update: false,
+				update_version_id: null,
+				update_version: null,
+			})
+			.click(HtmlLocator.role('button', { name: 'Refresh' }))
+			.expectExact(RefreshUpdates.make(at))
+			.resolve(RefreshUpdates, { _tag: 'FinishedChange', paths: [] }),
+	),
+)
+
+it.effect('an instance that does not exist says so and links home', () =>
+	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loadFailed('instance', new InstanceNotFound({ instanceId: 'local:survival' }))
+			.loaded('runs', [])
+			.loadFailed('content', new InstanceNotFound({ instanceId: 'local:survival' }))
+			.loaded('linked', null)
+			.expect(Locator.text('This instance doesn’t exist'))
+			.toExist()
+			.expect(HtmlLocator.role('link', { name: 'Back to home' }))
+			.toHaveAttribute('href', '/'),
+	),
+)

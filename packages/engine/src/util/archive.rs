@@ -106,9 +106,12 @@ pub fn entries<R: Read + Seek>(
         if entry.is_symlink() {
             return Err(refuse("it is a link".into()));
         }
-        let is_dir = entry.is_dir();
+        // Windows PowerShell 5.1 writes `\` separators, against the zip spec. Converting them
+        // first means `..`, roots and drives are still refused however they are spelled.
+        let slashed = name.replace('\\', "/");
+        let is_dir = slashed.ends_with('/');
         let path =
-            sandbox::clean(name.trim_end_matches('/')).map_err(|error| {
+            sandbox::clean(slashed.trim_end_matches('/')).map_err(|error| {
                 refuse(match error {
                     PathError::Escapes(_) => "it leaves the folder".into(),
                     PathError::Invalid(_) => "it is not a usable name".into(),
@@ -317,6 +320,8 @@ mod tests {
             "mods/../../x",
             "C:/Windows/x",
             "mods\\..\\x",
+            "\\etc\\x",
+            "C:\\Windows\\x",
         ] {
             let dir = tempfile::tempdir().unwrap();
             let folder = Folder::open(dir.path()).unwrap();
@@ -337,6 +342,28 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn backslash_separators_from_windows_powershell_unpack_as_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = Folder::open(dir.path()).unwrap();
+        let mut zip = archive(|writer| {
+            writer
+                .add_directory("world\\region\\", SimpleFileOptions::default())
+                .unwrap();
+            file(writer, "config\\sodium\\options.json", b"{}");
+        });
+        let placed = extract(&folder, &mut zip, u64::MAX, anywhere).unwrap();
+        assert_eq!(placed[0].path, "config/sodium/options.json");
+        assert_eq!(
+            std::fs::read_to_string(
+                dir.path().join("config/sodium/options.json")
+            )
+            .unwrap(),
+            "{}"
+        );
+        assert!(dir.path().join("world/region").is_dir());
     }
 
     #[test]

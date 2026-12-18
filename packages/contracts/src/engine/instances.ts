@@ -14,6 +14,7 @@ import {
 	ModLoader,
 	Num,
 	ReleaseChannel,
+	Remote,
 	SessionEnded,
 } from './shared'
 import { InstanceWorldRpcs } from './worlds'
@@ -111,7 +112,7 @@ export const SandboxOverrides = Schema.Struct({
 	allowNetwork: Schema.NullOr(Schema.Boolean),
 	allowDownloads: Schema.NullOr(Schema.Boolean),
 	allowDocuments: Schema.NullOr(Schema.Boolean),
-	extraPaths: Schema.NullOr(Schema.Array(hostPath())),
+	extraPaths: Schema.NullOr(Schema.Array(hostPath('omittedRemotely'))),
 })
 export type SandboxOverrides = typeof SandboxOverrides.Type
 
@@ -132,7 +133,7 @@ export const Instance = Schema.Struct({
 	path: Schema.String,
 	installStage: InstanceInstallStage,
 	name: Schema.String,
-	iconPath: Schema.NullOr(hostPath()),
+	iconPath: Schema.NullOr(hostPath('omittedRemotely')),
 	iconConfig: Schema.NullOr(IconConfig),
 	gameVersion: Schema.String,
 	protocolVersion: Schema.NullOr(Num.u32),
@@ -150,7 +151,7 @@ export const Instance = Schema.Struct({
 	/** Seconds played, sent to Modrinth already and not yet. */
 	submittedTimePlayed: Num.u64,
 	recentTimePlayed: Num.u64,
-	javaPath: Schema.NullOr(hostPath()),
+	javaPath: Schema.NullOr(hostPath('omittedRemotely')),
 	extraLaunchArgs: Schema.NullOr(Schema.Array(Schema.String)),
 	customEnvVars: Schema.NullOr(Schema.Array(EnvironmentVariable)),
 	memory: Schema.NullOr(MemorySettings),
@@ -209,7 +210,7 @@ export const InstanceRpcs = RpcGroup.make(
 		success: Schema.Array(Instance),
 		error: Schema.Union([SessionEnded, Forbidden]),
 		stream: true,
-	}),
+	}).annotate(Remote, true),
 	/** The instances among `ids` that exist and the caller may view. */
 	Rpc.make('GetInstances', {
 		payload: { ids: Schema.Array(Schema.String) },
@@ -220,7 +221,7 @@ export const InstanceRpcs = RpcGroup.make(
 		payload: { id: Schema.String },
 		success: Instance,
 		error: Schema.Union([...access]),
-	}),
+	}).annotate(Remote, true),
 	/** Deletes the instance and its folder. */
 	Rpc.make('RemoveInstance', { payload: { id: Schema.String }, error: Schema.Union([...access]) }),
 	Rpc.make('EditInstance', {

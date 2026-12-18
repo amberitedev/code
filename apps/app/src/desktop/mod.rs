@@ -2,14 +2,12 @@ mod debug_export;
 pub mod deep_links;
 mod dialog;
 mod external_save;
-pub mod files;
 pub mod instance_paths;
 mod jre;
 mod network;
 mod opener;
 pub mod opening;
 mod shortcuts;
-mod thumbnails;
 pub mod updater;
 mod upload;
 pub mod webview_log;
@@ -26,8 +24,7 @@ use crate::{engine_handle::EngineHandle, local_api::AppState};
 pub type AppSlot = Arc<tokio::sync::SetOnce<tauri::AppHandle>>;
 
 pub fn routes(engine: EngineHandle, app: AppSlot, secret: &str) -> Router {
-    files::routes(engine.clone())
-        .merge(dialog::routes(app.clone()))
+    dialog::routes(app.clone())
         .merge(opening::routes(app))
         .merge(opener::routes(engine))
         .merge(shortcuts::routes())

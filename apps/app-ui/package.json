@@ -14,6 +14,7 @@
 		"@amberite/contracts": "workspace:*",
 		"@amberite/effect-ui": "workspace:*",
 		"@modrinth/assets": "workspace:*",
+		"@modrinth/utils": "workspace:*",
 		"@rsfx/platform-tauri": "workspace:*",
 		"@tauri-apps/api": "~2.11.1",
 		"effect": "4.2.0",

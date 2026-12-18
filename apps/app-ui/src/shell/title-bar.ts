@@ -4,6 +4,7 @@ import ChevronLeftIcon from '@modrinth/assets/icons/chevron-left.svg?view'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import type { Html } from 'effect/ui/html'
 
+import { DownloadManager } from '../downloads/DownloadManager.ts'
 import { WINDOW_CONTROLS_WIDTH } from './window-controls.ts'
 
 const messages = defineMessages({
@@ -60,6 +61,9 @@ export const TitleBar = <M>(
 						),
 					// PORT: the page's breadcrumbs (app/shell/title-bar/breadcrumbs.vue).
 				),
-			// PORT: the sidebar toggle and the action bar (downloads, running instances).
-			h.section.class('ml-auto flex shrink-0 items-center').attr('data-tauri-drag-region', ''),
+			// PORT: the sidebar toggle and the action bar's running instances.
+			h.section
+				.class('ml-auto flex shrink-0 items-center')
+				.attr('data-tauri-drag-region', '')
+				.children(DownloadManager(h, { key: 'downloads' })),
 		)

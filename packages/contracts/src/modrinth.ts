@@ -20,6 +20,13 @@ export class VersionNotFound extends Schema.TaggedError<VersionNotFound>()('Vers
 	}
 }
 
+/** Modrinth has no user with this id or username. */
+export class UserNotFound extends Schema.TaggedError<UserNotFound>()('UserNotFound', {}) {
+	override get message(): string {
+		return 'Modrinth has no such user.'
+	}
+}
+
 /** No file on Modrinth has this hash. */
 export class HashNotFound extends Schema.TaggedError<HashNotFound>()('HashNotFound', {}) {
 	override get message(): string {
@@ -35,6 +42,10 @@ const projectNotFound = ProjectNotFound.pipe(
 const versionNotFound = VersionNotFound.pipe(
 	HttpApiSchema.status(404),
 	HttpApiSchema.asNoContent({ decode: () => new VersionNotFound() }),
+)
+const userNotFound = UserNotFound.pipe(
+	HttpApiSchema.status(404),
+	HttpApiSchema.asNoContent({ decode: () => new UserNotFound() }),
 )
 const hashNotFound = HashNotFound.pipe(
 	HttpApiSchema.status(404),
@@ -76,6 +87,7 @@ export const GalleryImage = Schema.Struct({
 		rawUrl: 'raw_url',
 	}),
 )
+export type GalleryImage = typeof GalleryImage.Type
 
 export const License = Schema.Struct({
 	id: Schema.String,
@@ -154,6 +166,7 @@ export const Dependency = Schema.Struct({
 		fileName: 'file_name',
 	}),
 )
+export type Dependency = typeof Dependency.Type
 
 export const VersionFile = Schema.Struct({
 	url: Schema.String,
@@ -280,6 +293,7 @@ export const SearchHit = Schema.Struct({
 		dateModified: 'date_modified',
 	}),
 )
+export type SearchHit = typeof SearchHit.Type
 
 export const SearchResults = Schema.Struct({
 	hits: Schema.Array(SearchHit),
@@ -291,6 +305,7 @@ export const SearchResults = Schema.Struct({
 		totalHits: 'total_hits',
 	}),
 )
+export type SearchResults = typeof SearchResults.Type
 
 export const SearchIndex = Schema.Literals([
 	'relevance',
@@ -314,6 +329,7 @@ export const User = Schema.Struct({
 		avatarUrl: 'avatar_url',
 	}),
 )
+export type User = typeof User.Type
 
 export const TeamMember = Schema.Struct({
 	teamId: Schema.String,
@@ -326,6 +342,7 @@ export const TeamMember = Schema.Struct({
 		teamId: 'team_id',
 	}),
 )
+export type TeamMember = typeof TeamMember.Type
 
 export const Category = Schema.Struct({
 	name: Schema.String,
@@ -337,6 +354,7 @@ export const Category = Schema.Struct({
 		projectType: 'project_type',
 	}),
 )
+export type Category = typeof Category.Type
 
 export const Loader = Schema.Struct({
 	name: Schema.String,
@@ -347,6 +365,7 @@ export const Loader = Schema.Struct({
 		supportedProjectTypes: 'supported_project_types',
 	}),
 )
+export type Loader = typeof Loader.Type
 
 export const GameVersion = Schema.Struct({
 	version: Schema.String,
@@ -358,6 +377,7 @@ export const GameVersion = Schema.Struct({
 		versionType: 'version_type',
 	}),
 )
+export type GameVersion = typeof GameVersion.Type
 
 const Projects = HttpApiGroup.make('projects')
 	.add(
@@ -467,6 +487,20 @@ const Organizations = HttpApiGroup.make('organizations').add(
 )
 
 const Users = HttpApiGroup.make('users')
+	.add(
+		HttpApiEndpoint.get('getUser', '/v2/user/:id', {
+			params: { id: Schema.String },
+			success: User,
+			error: userNotFound,
+		}),
+	)
+	.add(
+		HttpApiEndpoint.get('getUserProjects', '/v2/user/:id/projects', {
+			params: { id: Schema.String },
+			success: Schema.Array(Project),
+			error: userNotFound,
+		}),
+	)
 	.add(
 		HttpApiEndpoint.get('getUsers', '/v2/users', {
 			query: { ids: JsonList },

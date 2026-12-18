@@ -116,10 +116,9 @@ export const configuredXss = new FilterXSS({
 			}
 		}
 
-		if (name === 'class' && allowedClassesByTag[tag]) {
-			const classes = value
-				.split(/\s+/)
-				.filter((className) => allowedClassesByTag[tag].includes(className))
+		const allowedClasses = name === 'class' ? allowedClassesByTag[tag] : undefined
+		if (allowedClasses) {
+			const classes = value.split(/\s+/).filter((className) => allowedClasses.includes(className))
 			if (classes.length) return `class="${escapeAttrValue(classes.join(' '))}"`
 		}
 
@@ -219,12 +218,11 @@ export const md = (options = {}) => {
 	})
 
 	md.renderer.rules.link_open = function (tokens, idx, options, env, self) {
-		const token = tokens[idx]
+		const token = tokens[idx]!
 		const index = token.attrIndex('href')
+		const href = token.attrs?.[index]?.[1]
 
-		if (token.attrs && index !== -1) {
-			const href = token.attrs[index][1]
-
+		if (href !== undefined) {
 			try {
 				const url = new URL(href)
 				const allowedHostnames = ['modrinth.com']
@@ -237,7 +235,7 @@ export const md = (options = {}) => {
 			}
 		}
 
-		tokens[idx].attrSet('rel', 'noopener nofollow ugc')
+		token.attrSet('rel', 'noopener nofollow ugc')
 
 		return defaultLinkOpenRenderer(tokens, idx, options, env, self)
 	}
@@ -285,7 +283,7 @@ export const renderBasicInlineMarkdown = (
 		}
 
 	instance.renderer.rules.link_open = function (tokens, idx, renderOptions, env, self) {
-		const token = tokens[idx]
+		const token = tokens[idx]!
 		token.attrSet('rel', 'noopener nofollow ugc')
 
 		if (options.target) {

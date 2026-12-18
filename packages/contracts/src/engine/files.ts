@@ -256,7 +256,7 @@ export const InstanceFileRpcs = RpcGroup.make(
 	Rpc.make('ReadInstanceFile', {
 		payload: Path,
 		success: Schema.Uint8Array,
-		error: Schema.Union([...access, InvalidPath, FileNotFound, FileBusy]),
+		error: Schema.Union([...access, InvalidPath, FileNotFound, LinkRefused, FileBusy]),
 		stream: true,
 	}).annotate(Remote, true),
 	Rpc.make('WriteInstanceFile', {

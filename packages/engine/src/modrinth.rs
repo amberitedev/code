@@ -44,13 +44,15 @@ pub struct Modrinth {
 }
 
 impl Modrinth {
+    /// Asks Modrinth at `MODRINTH_API_URL`, or at `api` (a test's fake) when given.
     pub(crate) fn new(
         persistence: BackingPersistence,
         sessions: Sessions,
+        api: Option<&str>,
     ) -> Self {
         Self {
             persistence: Persistence::new(persistence),
-            api: client(sessions),
+            api: client(sessions, api.unwrap_or(env!("MODRINTH_API_URL"))),
             fresh: false,
         }
     }
@@ -499,7 +501,7 @@ fn version_type_fallbacks(channel: ReleaseChannel) -> Vec<Vec<VersionType>> {
 
 /// Modrinth's API with the page's user agent, rate limit and retries: see
 /// `@amberite/client-runtime/modrinth`.
-fn client(sessions: Sessions) -> modrinth_api::Client {
+fn client(sessions: Sessions, api: &str) -> modrinth_api::Client {
     let http = HttpClient::new()
         .map_request(move |mut request| {
             // Private and draft projects answer only their owners.
@@ -530,9 +532,7 @@ fn client(sessions: Sessions) -> modrinth_api::Client {
             schedule: Schedule::exponential(Duration::from_millis(250)),
         });
     // The contract's paths carry the API version.
-    let origin = env!("MODRINTH_API_URL")
-        .trim_end_matches('/')
-        .trim_end_matches("/v2");
+    let origin = api.trim_end_matches('/').trim_end_matches("/v2");
     ModrinthApi::client(HttpApiClient::with_http_client(origin, http))
 }
 
@@ -691,7 +691,7 @@ mod tests {
         for case in cases {
             let page = BackingPersistence::memory();
             page.make(STORE).set(&case.key, case.stored.clone(), None);
-            let modrinth = Modrinth::new(page, Sessions::new(None));
+            let modrinth = Modrinth::new(page, Sessions::new(None), None);
             let found = modrinth.project(&case.lookup).await.unwrap();
             assert_eq!(found.is_some(), case.stored["_tag"] == "Success");
 

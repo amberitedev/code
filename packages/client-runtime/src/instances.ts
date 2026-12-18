@@ -10,6 +10,7 @@ import * as Queue from 'effect/Queue'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
+import type * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { Query } from 'effect/ui'
@@ -25,6 +26,17 @@ export const Where = Schema.TaggedUnion({
 	Core: { coreId: Schema.String, name: Schema.String },
 })
 export type Where = typeof Where.Type
+
+/** An engine's RPC client: this machine's, or a Core's, which answers the same calls. */
+export type EngineClient = Engine['Service']
+
+/** The engine that holds the instances at `where`. A Core's client lives while the scope does. */
+export const engineAt = Effect.fn('engineAt')(function* (
+	where: Where,
+): Effect.fn.Return<EngineClient, never, Engine | Cores | Scope.Scope> {
+	if (where._tag === 'Local') return yield* Engine
+	return yield* Effect.flatMap(Cores, (cores) => cores.client(where.coreId))
+})
 
 /** One card of the instance list: an instance somewhere, or a share to install. */
 export const InstanceListRow = Schema.TaggedUnion({
