@@ -1,6 +1,7 @@
 import type { Server, ServerPower } from '@amberite/contracts/core'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
 
 export type ServerOnCore = {
 	readonly coreId: string
@@ -15,6 +16,18 @@ const POWER_LABELS: Record<ServerPower, string> = {
 	stopping: 'Stopping',
 	crashed: 'Crashed',
 	killed: 'Offline',
+}
+
+/** False once `CoreReachable` says the Core's socket dropped; true until it knows. */
+export const reached = (
+	watched: ReadonlyArray<{
+		readonly args: { readonly coreId: string }
+		readonly result: AsyncResult.AsyncResult<boolean, unknown>
+	}>,
+	coreId: string,
+): boolean => {
+	const result = watched.find((each) => each.args.coreId === coreId)?.result
+	return result === undefined || !AsyncResult.isSuccess(result) || result.value
 }
 
 /** How the server's power reads in a badge. */

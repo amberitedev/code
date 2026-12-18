@@ -1,6 +1,6 @@
 import type { Server } from '@amberite/contracts/core'
 import { Cores } from '@amberite/client-runtime/core'
-import { CoreServers, ServerInstalls } from '@amberite/client-runtime/servers'
+import { CoreReachable, CoreServers, ServerInstalls } from '@amberite/client-runtime/servers'
 import { Admonition } from '@amberite/effect-ui/components/base/Admonition'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { CopyCode } from '@amberite/effect-ui/components/base/CopyCode'
@@ -29,6 +29,7 @@ import {
 	joinAddress,
 	powerLabel,
 	powerTone,
+	reached,
 	runs,
 } from '../servers.ts'
 import { Activity } from './Activity.ts'
@@ -248,6 +249,11 @@ export const ServerManage = Html.component({
 			queryMany: CoreServers,
 			args: ({ props }) => props.cores.map((core) => ({ coreId: core.id })),
 		},
+		// Watched so a Core that drops is reconnected while its page is open.
+		reachable: {
+			queryMany: CoreReachable,
+			args: ({ props }) => props.cores.map((core) => ({ coreId: core.id })),
+		},
 		installs: {
 			queryMany: ServerInstalls,
 			args: ({ props }) =>
@@ -345,7 +351,12 @@ export const ServerManage = Html.component({
 						? (Option.getOrUndefined(result.previousSuccess)?.value ?? [])
 						: []
 				const server = servers.find((each) => each.serverId === h.props.serverId)
-				if (server) found = { coreId: args.coreId, server, live: AsyncResult.isSuccess(result) }
+				if (server)
+					found = {
+						coreId: args.coreId,
+						server,
+						live: AsyncResult.isSuccess(result) && reached(h.queries.reachable, args.coreId),
+					}
 			}
 			if (found === null)
 				return waiting
@@ -491,6 +502,7 @@ export const ServerManage = Html.component({
 		Component.provide(
 			Layer.mergeAll(
 				CoreServers.layer,
+				CoreReachable.layer,
 				ServerInstalls.layer,
 				SetServerPower.layer,
 				CheckServerReach.layer,

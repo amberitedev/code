@@ -88,6 +88,22 @@ export class CoreServers extends Query.StreamService<CoreServers>()('servers/Cor
 	)
 }
 
+/** Whether a Core is reached now. Watched, the Core goes on reconnecting until it is. */
+export class CoreReachable extends Query.StreamService<CoreReachable>()('servers/CoreReachable', {
+	args: { coreId: Schema.String },
+	reactivityKeys: ({ coreId }) => coreKeys(coreId),
+	success: Schema.Boolean,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Cores,
+			(cores) =>
+				({ coreId }: { readonly coreId: string }) =>
+					cores.reachable(coreId),
+		),
+	)
+}
+
 const lost = (error: unknown) =>
 	new ServerFeedLost({
 		message:

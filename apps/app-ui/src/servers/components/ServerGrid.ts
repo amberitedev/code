@@ -1,6 +1,7 @@
-import { CoreServers } from '@amberite/client-runtime/servers'
+import { CoreReachable, CoreServers } from '@amberite/client-runtime/servers'
 import { EmptyState } from '@amberite/effect-ui/components/base/EmptyState'
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
+import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
@@ -8,7 +9,7 @@ import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
-import { listed, powerLabel, powerTone, runs, type ServerOnCore } from '../servers.ts'
+import { listed, powerLabel, powerTone, reached, runs, type ServerOnCore } from '../servers.ts'
 
 const CoreRef = Schema.Struct({ id: Schema.String, name: Schema.String })
 
@@ -51,6 +52,11 @@ export const ServerGrid = Html.component({
 			queryMany: CoreServers,
 			args: ({ props }) => props.cores.map((core) => ({ coreId: core.id })),
 		},
+		// Watched so a Core that drops is reconnected while the list is open.
+		reachable: {
+			queryMany: CoreReachable,
+			args: ({ props }) => props.cores.map((core) => ({ coreId: core.id })),
+		},
 	},
 })
 	.make({
@@ -66,7 +72,8 @@ export const ServerGrid = Html.component({
 					: AsyncResult.isFailure(result)
 						? (Option.getOrUndefined(result.previousSuccess)?.value ?? [])
 						: []
-				if (AsyncResult.isFailure(result)) offline += 1
+				if (AsyncResult.isFailure(result) || !reached(h.queries.reachable, args.coreId))
+					offline += 1
 				for (const server of servers)
 					all.push({ coreId: args.coreId, coreName: names.get(args.coreId) ?? '', server })
 			}
@@ -93,4 +100,4 @@ export const ServerGrid = Html.component({
 			)
 		},
 	})
-	.pipe(Component.provide(CoreServers.layer))
+	.pipe(Component.provide(Layer.mergeAll(CoreServers.layer, CoreReachable.layer)))

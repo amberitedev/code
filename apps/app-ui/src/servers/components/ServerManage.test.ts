@@ -54,7 +54,13 @@ const scene = (tab: ServerTab, steps: (scene: HtmlScene.Steps<typeof ServerManag
 			serverId: 'survival',
 			tab,
 		}),
-		(scene) => steps(scene.shared(I18n, englishIntl).loaded('installs', target, [])),
+		(scene) =>
+			steps(
+				scene
+					.shared(I18n, englishIntl)
+					.loaded('installs', target, [])
+					.loaded('reachable', core, true),
+			),
 	)
 
 const button = (name: string) => HtmlLocator.role('button', { name })
@@ -73,6 +79,21 @@ it.effect('starts a stopped server, and offers Stop once it runs', () =>
 			.toExist()
 			.expect(button('Start'))
 			.toBeAbsent(),
+	),
+)
+
+it.effect('holds power changes while its Core is not reached', () =>
+	scene('overview', (s) =>
+		s
+			.loaded('servers', core, [server()])
+			.loaded('reachable', core, false)
+			.expect(Locator.text('Core not reachable', { exact: false }))
+			.toExist()
+			.expect(button('Start'))
+			.toBeDisabled()
+			.loaded('reachable', core, true)
+			.expect(button('Start'))
+			.toBeDisabled(false),
 	),
 )
 

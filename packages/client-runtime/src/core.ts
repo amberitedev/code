@@ -181,13 +181,18 @@ export const renewing = <C extends object>(
 	})
 
 /**
- * One RPC client per Core, opened on first use and closed once no scope holds it. A call refused
- * because the session ended signs in again on a new socket and is made once more. A socket that
- * dropped or failed to open invalidates `coreKeys` once it opens again.
+ * One RPC client per Core, opened on first use and kept 5 minutes once no scope holds it. A call
+ * refused because the session ended signs in again on a new socket and is made once more. While
+ * held, a socket that dropped or failed to open goes on reopening. A reopened socket or a new session
+ * invalidates `coreKeys`. `reachable` holds the client while read: a page that shows a Core reads it.
  */
 export class Cores extends Context.Service<
 	Cores,
-	{ readonly client: (coreId: string) => Effect.Effect<CoreClient, never, Scope.Scope> }
+	{
+		readonly client: (coreId: string) => Effect.Effect<CoreClient, never, Scope.Scope>
+		/** Whether the Core's socket is open, now and on each change. False once a try fails. */
+		readonly reachable: (coreId: string) => Stream.Stream<boolean>
+	}
 >()('@amberite/client-runtime/core/Cores') {
 	static readonly layer = Layer.effect(
 		Cores,
@@ -196,27 +201,21 @@ export class Cores extends Context.Service<
 			const socket = yield* CoreSocket
 			const reactivity = yield* Reactivity.Reactivity
 			const clients = yield* RcMap.make({
-				lookup: (coreId: string) => {
+				lookup: Effect.fnUntraced(function* (coreId: string) {
+					const open = yield* SubscriptionRef.make(true)
 					// Every try that ends, failed to open or dropped, runs `onDisconnect`.
-					let lost = false
-					const reopened = Layer.succeed(RpcClient.ConnectionHooks)({
-						onConnect: Effect.suspend(() => {
-							const was = lost
-							lost = false
-							return was ? reactivity.invalidate(coreKeys(coreId)) : Effect.void
-						}),
-						onDisconnect: Effect.sync(() => {
-							lost = true
-						}),
-					})
-					return Effect.flatMap(
-						Layer.build(
-							socketProtocol(socket.open(coreId), { failFast: true }).pipe(Layer.provide(reopened)),
+					const hooks = Layer.succeed(RpcClient.ConnectionHooks)({
+						onConnect: Effect.flatMap(SubscriptionRef.getAndSet(open, true), (was) =>
+							was ? Effect.void : reactivity.invalidate(coreKeys(coreId)),
 						),
-						(protocol) => RpcClient.make(CoreRpcs).pipe(Effect.provide(protocol)),
+						onDisconnect: SubscriptionRef.set(open, false),
+					})
+					const protocol = yield* Layer.build(
+						socketProtocol(socket.open(coreId), { failFast: true }).pipe(Layer.provide(hooks)),
 					)
-				},
-				// A feed that failed lets go of its client; kept, the socket goes on reopening.
+					const core = yield* RpcClient.make(CoreRpcs).pipe(Effect.provide(protocol))
+					return { core, open }
+				}),
 				idleTimeToLive: '5 minutes',
 			})
 			// Many calls on one socket fail at once when its session ends; the first renews it.
@@ -227,14 +226,25 @@ export class Cores extends Context.Service<
 					Effect.suspend(() => {
 						if (renewedFrom.has(failed)) return Effect.void
 						renewedFrom.add(failed)
-						return Effect.andThen(socket.ended(coreId), RcMap.invalidate(clients, coreId))
+						return socket.ended(coreId).pipe(
+							Effect.andThen(RcMap.invalidate(clients, coreId)),
+							// Feeds still holding the old client let go of it.
+							Effect.andThen(reactivity.invalidate(coreKeys(coreId))),
+						)
 					}),
 				)
+			const client = (coreId: string) => Effect.map(RcMap.get(clients, coreId), ({ core }) => core)
 			return Cores.of({
 				client: Effect.fn('Cores.client')(function* (coreId: string) {
-					const core = yield* RcMap.get(clients, coreId)
-					return renewing(core, Effect.andThen(renew(coreId, core), RcMap.get(clients, coreId)))
+					const core = yield* client(coreId)
+					return renewing(core, Effect.andThen(renew(coreId, core), client(coreId)))
 				}),
+				reachable: (coreId) =>
+					Stream.unwrap(
+						Effect.map(RcMap.get(clients, coreId), ({ open }) =>
+							SubscriptionRef.changes(open).pipe(Stream.changes),
+						),
+					),
 			})
 		}),
 	)
