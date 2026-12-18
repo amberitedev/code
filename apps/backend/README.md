@@ -33,7 +33,8 @@ Pages, `amberite-backend`, Metrics, CPU time.
 Wrangler is pinned to 4.113.0 to avoid the local ProxyWorker connection-loss regression observed
 with 4.115.0. See the [upstream report](https://github.com/cloudflare/workers-sdk/issues/15002).
 
-Account and social handlers port the public Labrinth behavior from:
+Account and social handlers port the public Labrinth behavior from these files in Modrinth's
+repository:
 
 - `apps/labrinth/src/routes/internal/flows.rs` and `session.rs`
 - `apps/labrinth/src/routes/v3/users.rs`, `friends.rs`, `blocked_users.rs`, `notifications.rs`

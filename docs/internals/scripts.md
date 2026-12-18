@@ -115,8 +115,8 @@ The key is a hash of everything that goes into the build:
 
 - The root `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo`, the Cargo arguments,
   and the folders of both programs' crates and every local crate they build with, as
-  `cargo metadata` reports them. Crates they do not use, such as `toasty`, can change without a
-  rebuild.
+  `cargo metadata` reports them. Crates they do not use, such as `server-meta`, can change without
+  a rebuild.
 - All of a submodule holding one of those crates (rsfx). Git lists a submodule as one commit, so its
   own files are hashed, edits included.
 - The TypeScript packages that `rsfx::import!` names in those crates, since Rust compiles their
