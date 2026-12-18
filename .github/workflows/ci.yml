@@ -74,7 +74,6 @@ jobs:
               - packages/path-util/**
               - packages/shared/**
               - packages/sharing-storage/**
-              - packages/toasty/**
               - .github/workflows/ci.yml
       # Builds are cached per architecture and toolchain, and only main saves one. With a saved build,
       # the Rust job recompiles what changed on the cheapest runner; without one, it compiles
@@ -303,7 +302,7 @@ jobs:
       - run: cargo shear
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # No doc tests: rustdoc rebuilds them every run, and their one example is a README's.
-      - run: cargo test --workspace --exclude toasty --lib --bins --tests --locked --no-fail-fast --features amberite-app/export-ts
+      - run: cargo test --workspace --lib --bins --tests --locked --no-fail-fast --features amberite-app/export-ts
       - run: sh -n apps/core/scripts/install.sh
       # Built with the App, Copal gets the App's `os-sandbox`. Alone it gets what a release does.
       - run: cargo check -p copal --locked

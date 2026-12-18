@@ -225,22 +225,16 @@ if (rust.length > 0) {
 		files: rust,
 	})
 }
-const linted: string[] = []
-const rustTests: string[] = []
+const changedCrates: string[] = []
 const crates = under('apps', 'packages') ? workspaceCrates() : []
 if (crates === 'no cargo') skipped.push('rust tests (cargo is not installed)')
 else if (crates === 'failed') failed.push('rust tests (cargo metadata failed)')
 else {
-	// The crates CI leaves out of the workspace tests (ci.yml, rust job).
-	const untested = new Set(['toasty'])
-	const changedCrates = crates.filter((crate) => under(crate.folder)).map((crate) => crate.name)
-	const tested = changedCrates.filter((crate) => !untested.has(crate))
+	changedCrates.push(...crates.filter((crate) => under(crate.folder)).map((crate) => crate.name))
 	if (changedCrates.includes('amberite-app')) {
 		// Tauri only checks that the frontend build folder exists, as in CI.
 		NodeFS.mkdirSync(NodePath.join(root, 'apps', 'app-ui', 'dist'), { recursive: true })
 	}
-	linted.push(...changedCrates)
-	rustTests.push(...tested)
 }
 // Rust also compiles rsfx, a submodule that shows as one path, and the TypeScript packages it
 // imports.
@@ -257,20 +251,19 @@ if (
 	)
 ) {
 	steps.push({
-		name: linted.length > 0 ? 'rust build, clippy and tests' : 'rust build',
+		name: changedCrates.length > 0 ? 'rust build, clippy and tests' : 'rust build',
 		command: 'node',
 		args: [
 			'scripts/dev-runner.ts',
 			'build',
-			...linted.flatMap((crate) => ['--clippy', crate]),
-			...rustTests.flatMap((crate) => ['--test', crate]),
+			...changedCrates.flatMap((crate) => ['--clippy', crate, '--test', crate]),
 		],
 	})
-} else if (linted.length > 0) {
+} else if (changedCrates.length > 0) {
 	steps.push({
 		name: 'clippy and rust tests',
 		command: 'node',
-		args: ['scripts/dev-runner.ts', 'clippy', ...linted, '--test', ...rustTests],
+		args: ['scripts/dev-runner.ts', 'clippy', ...changedCrates, '--test', ...changedCrates],
 	})
 }
 

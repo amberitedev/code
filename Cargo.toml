@@ -14,7 +14,6 @@ members = [
   "packages/path-util",
   "packages/shared",
   "packages/sharing-storage",
-  "packages/toasty",
 ]
 # rsfx is its own workspace. Without this, Cargo makes its crates inherit our workspace settings.
 exclude = ["packages/effect-rs"]
@@ -144,7 +143,6 @@ tauri-plugin-updater = { git = "https://github.com/modrinth/plugins-workspace", 
 tauri-plugin-window-state = "=2.4.0"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-toasty = { version = "0.11.0" }
 tokio = "1.54.0"
 tokio-util = "0.7.20"
 toml = "1.1.8"
@@ -220,8 +218,6 @@ tauri-macros = { git = "https://github.com/tauri-apps/tauri", rev = "7cc68e74ff6
 tauri-runtime = { git = "https://github.com/tauri-apps/tauri", rev = "7cc68e74ff6981f5c50a52a67d56c5eb2d227188" }
 tauri-runtime-wry = { git = "https://github.com/tauri-apps/tauri", rev = "7cc68e74ff6981f5c50a52a67d56c5eb2d227188" }
 tauri-utils = { git = "https://github.com/tauri-apps/tauri", rev = "7cc68e74ff6981f5c50a52a67d56c5eb2d227188" }
-# Toasty's unused SQLite driver conflicts with SQLx's native SQLite bindings.
-toasty = { path = "packages/toasty" }
 
 # Line numbers in backtraces, without the full debugger information that made each build output
 # about 20 GB and slowed every link.

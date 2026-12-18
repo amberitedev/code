@@ -19,7 +19,6 @@ use crate::util::{Sha1, de_error};
     Serialize,
     Deserialize,
 )]
-#[cfg_attr(feature = "toasty", derive(toasty::Embed))]
 pub struct MinecraftVersionName(pub String);
 
 pub const CATALOG_URL: &str =
