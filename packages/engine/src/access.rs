@@ -46,4 +46,13 @@ pub trait Access: Send + Sync + 'static {
         caller: &'a Caller,
         instance: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), EngineError>>;
+
+    /// Resolves once the session that made `call` ends, which ends its streams. Never, unless
+    /// the host has sessions.
+    fn ended(
+        self: std::sync::Arc<Self>,
+        _call: &RpcContext,
+    ) -> BoxFuture<'static, ()> {
+        Box::pin(std::future::pending())
+    }
 }

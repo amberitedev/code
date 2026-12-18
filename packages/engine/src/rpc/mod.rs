@@ -23,6 +23,9 @@ mod worlds;
 use std::sync::Arc;
 
 pub(crate) use self::files::Uploads;
+pub use self::shared::{
+    loader, release_channel, to_engine_loader, to_engine_release_channel,
+};
 
 use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder, RpcServerOptions};
@@ -262,17 +265,20 @@ macro_rules! unary {
 }
 
 /// Adds stream handlers that are methods of [`Handlers`]: `fn(&self, Payload, RpcContext) ->
-/// impl Stream<Item = Result<Success, E>> + Send + 'static`, `E` as for [`unary`].
+/// impl Stream<Item = Result<Success, E>> + Send + 'static`, `E` as for [`unary`]. A stream ends
+/// with the caller's session.
 macro_rules! streams {
     ($builder:expr, $rpc:expr, [$($method:ident),+ $(,)?]) => {{
         let builder = $builder;
         $(
             let builder = builder.handle_stream({
                 let rpc = $rpc.clone();
-                move |payload, call| {
-                    futures::StreamExt::map(rpc.$method(payload, call), |item| {
+                move |payload, call: rsfx::rpc::RpcContext| {
+                    let ended = rpc.access.clone().ended(&call);
+                    let stream = futures::StreamExt::map(rpc.$method(payload, call), |item| {
                         item.map_err(Into::into)
-                    })
+                    });
+                    futures::StreamExt::take_until(stream, ended)
                 }
             });
         )+
@@ -306,6 +312,15 @@ fn failed(error: crate::Error) -> EngineError {
         _ => failure_kind(&error),
     };
     EngineFailure { kind, message }.into()
+}
+
+/// The engine failed in a host's own call: its error as the contract's.
+pub fn failure(error: &crate::Error) -> EngineFailure {
+    tracing::warn!("{error:?}");
+    EngineFailure {
+        kind: failure_kind(error),
+        message: format!("{error:#}"),
+    }
 }
 
 /// What went wrong, as the UI tells failures apart.

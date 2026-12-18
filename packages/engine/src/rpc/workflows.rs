@@ -431,6 +431,15 @@ impl Handlers {
     ) -> impl Stream<Item = Result<Vec<WorkflowRun>, Failure<rsfx::Never>>>
     + Send
     + use<> {
-        self.engine.workflows.runs.changes().map(Ok)
+        // A run's icon is a path on this machine, which a Core's callers cannot open.
+        let remote = self.engine.side == contracts::Side::Server;
+        self.engine.workflows.runs.changes().map(move |mut runs| {
+            if remote {
+                for run in &mut runs {
+                    run.icon = None;
+                }
+            }
+            Ok(runs)
+        })
     }
 }
