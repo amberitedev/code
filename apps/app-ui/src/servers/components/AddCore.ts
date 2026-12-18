@@ -93,11 +93,12 @@ const normalized = (typed: string) =>
 
 /**
  * Pairs a Core with the account: the person types the code their Core shows, sees which machine
- * is asking, and approves it. The Core then signs in on its own.
+ * is asking, and approves it. The Core then signs in on its own. A `code` from an
+ * `amberite://approve` link is looked up at once.
  */
 export const AddCore = Html.component({
 	name: 'AddCore',
-	props: Schema.Struct({ open: Schema.Boolean }),
+	props: Schema.Struct({ open: Schema.Boolean, code: Schema.optional(Schema.String) }),
 	model: Schema.Struct({
 		code: Schema.String,
 		// The code that was looked up and the Core behind it. Approving always sends this code.
@@ -108,7 +109,11 @@ export const AddCore = Html.component({
 	events: AddCoreEvents,
 })
 	.make({
-		init: () => ({ code: '', found: null, error: '' }),
+		init: ($) => {
+			const code = normalized($.props.code ?? '')
+			const step = $.set({ code, found: null, error: '' })
+			return code.length < CODE_LENGTH ? step : step.run(LookUpCode.make({ code }))
+		},
 		update: {
 			UpdatedCode: ($, { code }) => $.evolve({ code: normalized(code), error: '' }),
 			SubmittedCode: ($) =>

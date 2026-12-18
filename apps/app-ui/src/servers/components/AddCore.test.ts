@@ -11,8 +11,8 @@ import { AddCore, AddCoreEvents, ApproveCode, LookUpCode } from './AddCore.ts'
 const code = HtmlLocator.label('Code')
 const button = (name: string) => HtmlLocator.role('button', { name })
 
-const scene = (steps: (scene: HtmlScene.Steps<typeof AddCore>) => void) =>
-	Effect.map(HtmlScene.make(AddCore, { open: true }), (scene) =>
+const scene = (steps: (scene: HtmlScene.Steps<typeof AddCore>) => void, linked?: string) =>
+	Effect.map(HtmlScene.make(AddCore, { open: true, code: linked }), (scene) =>
 		steps(scene.shared(I18n, englishIntl).expectMount(FocusInputOnClick({}))),
 	)
 
@@ -49,5 +49,17 @@ it.effect('says why a code was refused', () =>
 			})
 			.expect(HtmlLocator.role('alert'))
 			.toHaveText('Code invalid. Please check your Core and try again.'),
+	),
+)
+
+it.effect('looks up the code an approve link brought, without asking for it', () =>
+	scene(
+		(s) =>
+			s
+				.expectExact(LookUpCode.make({ code: 'MZUXD576' }))
+				.resolve(LookUpCode, { _tag: 'FoundCore', code: 'MZUXD576', name: 'Basement PC' })
+				.expect(button('Approve'))
+				.toExist(),
+		'mzux-d576',
 	),
 )

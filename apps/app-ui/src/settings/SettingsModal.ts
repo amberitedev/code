@@ -42,6 +42,7 @@ import { Html } from 'effect/ui/html'
 
 import { ChecklistDismissed, SetChecklistDismissed } from '../account/components/Onboarding.ts'
 import AppLogo from '../shell/app-logo.svg?view'
+import { CoresSettings } from '../servers/components/CoresSettings.ts'
 import { RestartApp } from '../shell/app-update.ts'
 import { PickedTheme, Theme } from '../shell/theme.ts'
 import {
@@ -468,6 +469,8 @@ export const SettingsModalNoDeps = Html.component({
 					)
 				case 'troubleshooting':
 					return TroubleshootingTab(h, system, { exporting: model.exporting })
+				case 'cores':
+					return CoresSettings(h, { key: 'cores', props: {} })
 				case 'profile':
 					return forAccount(intl.formatMessage(messages.profileSignIn), (id) =>
 						ProfileTab(h, { key: `profile-${id}`, props: { userId: id } }),
@@ -480,8 +483,7 @@ export const SettingsModalNoDeps = Html.component({
 					return forAccount(intl.formatMessage(messages.sharingSignIn), (id) =>
 						SharingTab(h, { key: `sharing-${id}` }),
 					)
-				// PORT: cores come with Cores, and sandboxing with instance settings' sandbox form.
-				case 'cores':
+				// PORT: sandboxing comes with instance settings' sandbox form.
 				case 'sandbox':
 					return h.p.class('m-0 text-secondary').children('This tab is not ported yet.')
 			}

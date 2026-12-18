@@ -8,7 +8,7 @@ import * as Schema from 'effect/Schema'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { Command } from 'effect/ui'
 
-import { failureMessage } from './servers.ts'
+import { causeMessage } from '../causeMessage.ts'
 
 /** How a transfer ended: done, cancelled at the file picker, or failed with words to show. */
 export const Transfer = Schema.TaggedUnion({
@@ -29,7 +29,7 @@ const signedInAccount = Effect.flatMap(Session, ({ signedIn }) =>
 const ended = Effect.matchCause({
 	onSuccess: (transfer: Transfer) => transfer,
 	onFailure: (cause: Cause.Cause<unknown>) =>
-		Transfer.cases.Failed.make({ message: failureMessage(Cause.squash(cause)) }),
+		Transfer.cases.Failed.make({ message: causeMessage(cause) }),
 })
 
 /** Saves a Core's file where the person picks, `name.extension` to start with. */

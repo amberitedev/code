@@ -20,6 +20,7 @@ import { InstallToInstanceModal } from '../browse/InstallToInstanceModal.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import { AlreadyInstalled, InstallModpack } from '../content/install.ts'
 import { AppRoute } from '../routes.ts'
+import { AddCore } from '../servers/components/AddCore.ts'
 import { takeOpenRequests } from './open-requests.ts'
 import { FindOpenedInstall, InstallModpackFile, OpenedInstall } from './opened-installs.ts'
 
@@ -47,6 +48,7 @@ const Message = UiSchema.TaggedEnum({
 	InstallPack: { path: Schema.String },
 	ClosedUnknownPack: {},
 	StartedInstall: {},
+	ClosedApprove: {},
 	FailedOpening: { title: Schema.String, detail: Schema.String },
 })
 
@@ -146,16 +148,15 @@ const openedRoute = (request: OpenRequest): typeof AppRoute.Type | undefined => 
 		// PORT: Playing launches it, into its server or world.
 		case 'LaunchInstance':
 			return { _tag: 'InstanceContent', params: { id: request.instanceId }, search: {} }
-		// PORT: Servers joins the world.
+		// PORT: Playing joins the world, once launching is on RPC.
 		case 'PlayHostingServer':
-			return { _tag: 'ServerManageOverview', params: { id: request.serverId }, search: {} }
+			return { _tag: 'ServerManagePlay', params: { id: request.serverId }, search: {} }
 		case 'AcceptInvite':
 			return { _tag: 'ShareInvite', params: { inviteId: request.inviteId }, search: {} }
 		// These are looked up and started before they would route.
 		case 'InstallProject':
 		case 'InstallVersion':
 		case 'InstallModpackFile':
-		// PORT: Servers adds the Core.
 		case 'ApproveCore':
 			return undefined
 	}
@@ -210,10 +211,18 @@ export const OpenedLinksView = Html.component({
 		offer: Schema.NullOr(OpenedInstall),
 		/** A linked modpack this machine has already, asking whether to make another. */
 		duplicating: Schema.NullOr(AlreadyInstalled),
+		/** The code of an opened `amberite://approve` link, while its Core is being added. */
+		approveCode: Schema.NullOr(Schema.String),
 	}),
 	message: Message,
 }).make({
-	init: () => ({ signInFor: null, unknownPack: null, offer: null, duplicating: null }),
+	init: () => ({
+		signInFor: null,
+		unknownPack: null,
+		offer: null,
+		duplicating: null,
+		approveCode: null,
+	}),
 	update: {
 		OpenedRequest: ($, { request }) => $.run(AllowRequest.make({ request })),
 		RequestNeedsAccount: ($, { request }) => $.evolve({ signInFor: request }),
@@ -250,6 +259,7 @@ export const OpenedLinksView = Html.component({
 		InstallPack: ($, { path }) => $.run(installPack(path)),
 		ClosedUnknownPack: ($) => $.evolve({ unknownPack: null }),
 		StartedInstall: ($) => $.model,
+		ClosedApprove: ($) => $.evolve({ approveCode: null }),
 		FailedOpening: ($, { title, detail }) =>
 			$.send(
 				Notifications,
@@ -271,6 +281,7 @@ export const OpenedLinksView = Html.component({
 			}
 			if (request._tag === 'InstallModpackFile')
 				return $.run(PreviewModpackFile.make({ path: request.path }))
+			if (request._tag === 'ApproveCore') return $.evolve({ approveCode: request.code })
 			const route = openedRoute(request)
 			return route === undefined
 				? $.send(
@@ -309,6 +320,12 @@ export const OpenedLinksView = Html.component({
 					SignedIn: () => Message.SignedInForRequest(),
 				},
 			}),
+			model.approveCode !== null &&
+				AddCore(h, {
+					key: `approve-${model.approveCode}`,
+					props: { open: true, code: model.approveCode },
+					onEmit: { Hide: () => Message.ClosedApprove() },
+				}),
 			UnknownFileWarningModal(h, {
 				props: {
 					open: model.unknownPack !== null,

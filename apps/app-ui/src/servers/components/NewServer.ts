@@ -5,7 +5,6 @@ import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { Chips } from '@amberite/effect-ui/components/base/Chips'
 import { Input } from '@amberite/effect-ui/components/base/inputs/Input'
 import { NewModal } from '@amberite/effect-ui/components/modal/NewModal'
-import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -13,7 +12,7 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { failureMessage } from '../servers.ts'
+import { causeMessage } from '../../causeMessage.ts'
 
 /** Modrinth did not list Minecraft's versions. */
 class VersionsUnlisted extends Schema.TaggedError<VersionsUnlisted>()('VersionsUnlisted', {}) {}
@@ -111,8 +110,7 @@ class CreateServer extends Command.Service<CreateServer>()('servers/CreateServer
 					).pipe(
 						Effect.matchCause({
 							onSuccess: (message) => message,
-							onFailure: (cause) =>
-								Message.Failed({ message: failureMessage(Cause.squash(cause)) }),
+							onFailure: (cause) => Message.Failed({ message: causeMessage(cause) }),
 						}),
 					),
 		),

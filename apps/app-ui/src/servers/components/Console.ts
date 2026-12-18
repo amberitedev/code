@@ -5,7 +5,6 @@ import { Input } from '@amberite/effect-ui/components/base/inputs/Input'
 import { detectLogLevel } from '@amberite/effect-ui/layouts/shared/console/composables/log-level'
 import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
 import TerminalIcon from '@modrinth/assets/icons/terminal-square.svg?view'
-import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -13,7 +12,8 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { answer, failureMessage } from '../servers.ts'
+import { causeMessage } from '../../causeMessage.ts'
+import { answer } from '../servers.ts'
 
 const Message = UiSchema.TaggedEnum({
 	UpdatedCommand: { command: Schema.String },
@@ -102,9 +102,7 @@ export const Console = Html.component({
 								onFailure: ({ cause }) =>
 									h.span
 										.class('text-secondary')
-										.children(
-											`The console is not available: ${failureMessage(Cause.squash(cause))}`,
-										),
+										.children(`The console is not available: ${causeMessage(cause)}`),
 								onSuccess: ({ value }) =>
 									value.length === 0
 										? h.span.class('text-secondary').children('Nothing logged yet.')

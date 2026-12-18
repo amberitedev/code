@@ -59,8 +59,6 @@ it.effect('opens the page of a server once it is made', () =>
 	scene((s) =>
 		s
 			.loaded('cores', [home])
-			.expect(button('Cores'))
-			.toExist()
 			.click(button('New server'))
 			.childEmit(
 				NewServer,

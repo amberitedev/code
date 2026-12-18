@@ -23,19 +23,12 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
+import { ContentList } from '../../content/components/ContentList.ts'
+import { FileList } from '../../files/FileList.ts'
 import { PublishModal } from '../../sharing/components/PublishModal.ts'
 import { ShareHistory } from '../../sharing/components/ShareHistory.ts'
 import { DownloadFromCore, InstallModpackOnCore, Transfer } from '../files.ts'
-import {
-	answer,
-	failureMessage,
-	isUp,
-	joinAddress,
-	powerLabel,
-	powerTone,
-	reached,
-	runs,
-} from '../servers.ts'
+import { answer, isUp, joinAddress, powerLabel, powerTone, reached, runs } from '../servers.ts'
 import { Activity } from './Activity.ts'
 import { Backups } from './Backups.ts'
 import { Console } from './Console.ts'
@@ -448,6 +441,11 @@ export const ServerManage = Html.component({
 			const up = isUp(server.power)
 			const busy = h.isRunning(SetServerPower) || server.installing || !live
 			const tab = h.props.tab
+			const where = {
+				_tag: 'Core' as const,
+				coreId,
+				name: h.props.cores.find((core) => core.id === coreId)?.name ?? '',
+			}
 			return h.div.class('flex flex-col gap-4 p-6').children(
 				h.div.class('flex items-center gap-4').children(
 					h.div.class('flex min-w-0 grow flex-col gap-1').children(
@@ -504,7 +502,7 @@ export const ServerManage = Html.component({
 						? Admonition(h, {
 								type: 'critical',
 								header: 'The install failed',
-								body: failureMessage(run.status.error),
+								body: run.status.error.message,
 								actions: [
 									Button(h, { loading: h.isRunning(CancelInstall) })
 										.on(
@@ -572,21 +570,17 @@ export const ServerManage = Html.component({
 				tab === 'history' &&
 					ShareHistory(h, {
 						key: `history-${server.serverId}`,
-						props: {
-							where: {
-								_tag: 'Core',
-								coreId,
-								name: h.props.cores.find((core) => core.id === coreId)?.name ?? '',
-							},
-							instanceId: server.serverId,
-						},
+						props: { where, instanceId: server.serverId },
 					}),
-				// PORT: the Content and Files tabs are the Content feature's.
-				(tab === 'content' || tab === 'files') &&
-					EmptyState(h, {
-						type: 'no-documents',
-						heading: 'Not ported yet',
-						description: 'This tab arrives with the instance page.',
+				tab === 'content' &&
+					ContentList(h, {
+						key: `content-${server.serverId}`,
+						props: { where, instanceId: server.serverId },
+					}),
+				tab === 'files' &&
+					FileList(h, {
+						key: `files-${server.serverId}`,
+						props: { where, instanceId: server.serverId },
 					}),
 				model.pushing !== null &&
 					server.linkedInstance !== null &&
