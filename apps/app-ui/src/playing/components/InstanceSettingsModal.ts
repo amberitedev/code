@@ -1,9 +1,15 @@
 import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
 import { ClientSettings } from '@amberite/client-runtime/queries/settings/ClientSettings'
-import { Instance, ReleaseChannel, type SandboxOverrides } from '@amberite/contracts/engine'
+import {
+	IconConfig,
+	Instance,
+	ReleaseChannel,
+	type SandboxOverrides,
+} from '@amberite/contracts/engine'
 import type { SandboxSettings } from '@amberite/contracts/settings'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/effect-ui/components/base/Checkbox'
+import { IconEditorModal } from '@amberite/effect-ui/components/base/icon-editor-modal/IconEditorModal'
 import { Chips } from '@amberite/effect-ui/components/base/Chips'
 import { IconButton } from '@amberite/effect-ui/components/base/buttons/IconButton'
 import { Input } from '@amberite/effect-ui/components/base/inputs/Input'
@@ -42,6 +48,7 @@ import { Picker } from '../../components/Picker.ts'
 import { loaderLabel } from '../instance.ts'
 import { instanceUpdate, SettingsDraft, settingsDraft } from '../instanceSettings.ts'
 import { newInstanceLoaders, offeredGameVersions } from '../newInstance.ts'
+import { RecentIcons, SaveEditedIcon } from '../icons.ts'
 import { GameVersions, LoaderGameVersions, LoaderVersions } from '../versions.ts'
 
 const messages = defineMessages({
@@ -54,6 +61,18 @@ const messages = defineMessages({
 	name: { id: 'instance.settings.tabs.general.name', defaultMessage: 'Name' },
 	icon: { id: 'instance.settings.tabs.general.icon', defaultMessage: 'Icon' },
 	selectIcon: { id: 'instance.settings.tabs.general.icon.select', defaultMessage: 'Select icon' },
+	replaceIcon: {
+		id: 'instance.settings.tabs.general.edit-icon.replace',
+		defaultMessage: 'Replace icon',
+	},
+	createIcon: {
+		id: 'instance.settings.tabs.general.edit-icon.create',
+		defaultMessage: 'Create an icon',
+	},
+	editIcon: {
+		id: 'instance.settings.tabs.general.edit-icon.edit-created',
+		defaultMessage: 'Edit icon',
+	},
 	removeIcon: { id: 'instance.settings.tabs.general.icon.remove', defaultMessage: 'Remove icon' },
 	groups: { id: 'instance.settings.tabs.general.library-groups', defaultMessage: 'Library groups' },
 	noGroups: {
@@ -198,6 +217,8 @@ const Message = UiSchema.TaggedEnum({
 	Repairing: {},
 	ClickedIcon: { change: Schema.Literals(['pick', 'remove']) },
 	ChangedIcon: {},
+	ToggledIconEditor: { open: Schema.Boolean },
+	SavedIcon: { config: IconConfig, symbolAsset: Schema.String },
 	ClickedSave: {},
 	Saved: {},
 	Failed: { reason: Schema.String },
@@ -224,6 +245,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 		snapshots: Schema.Boolean,
 		/** The folder being typed for the sandbox to allow. */
 		folder: Schema.String,
+		iconEditor: Schema.Boolean,
 	}),
 	message: Message,
 	events: InstanceSettingsModalEvents,
@@ -232,6 +254,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 		groups: { query: InstanceGroups, args: () => ({}) },
 		settings: { query: ClientSettings, args: () => ({}) },
 		gameVersions: { query: GameVersions, args: () => ({}) },
+		recentIcons: { query: RecentIcons, args: ({ model }) => (model.iconEditor ? {} : undefined) },
 		loaderGameVersions: {
 			query: LoaderGameVersions,
 			args: ({ model }) =>
@@ -251,6 +274,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 		draft: settingsDraft(props.instance),
 		snapshots: false,
 		folder: '',
+		iconEditor: false,
 	}),
 	update: {
 		PickedTab: ($, { tab }) => $.evolve({ tab }),
@@ -300,6 +324,16 @@ const InstanceSettingsModalNoDeps = Html.component({
 				),
 			),
 		ChangedIcon: ($) => $.model,
+		ToggledIconEditor: ($, { open }) => $.evolve({ iconEditor: open }),
+		SavedIcon: ($, { config, symbolAsset }) =>
+			$.run(
+				SaveEditedIcon.make({ instanceId: $.props.instance.id, config, symbolAsset }).pipe(
+					Command.match({
+						onSuccess: () => Message.ToggledIconEditor({ open: false }),
+						onFailure: (error) => Message.Failed({ reason: error.reason }),
+					}),
+				),
+			),
 		ClickedRepair: ($) =>
 			$.run(
 				RepairInstance.make({ instanceId: $.props.instance.id }).pipe(
@@ -351,7 +385,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 			),
 		RequestedHide: ($) => $.emit(InstanceSettingsModalEvents.Closed()),
 	},
-	view: (h, { tab, draft, snapshots, folder }) => {
+	view: (h, { tab, draft, snapshots, folder, iconEditor }) => {
 		const intl = h.reads.intl
 		const instance = h.props.instance
 		const edit = (change: Partial<SettingsDraft>) =>
@@ -622,7 +656,18 @@ const InstanceSettingsModalNoDeps = Html.component({
 								}),
 								Button(h, { loading: h.isRunning(ChangeInstanceIcon) })
 									.on('click', Message.ClickedIcon({ change: 'pick' }))
-									.children(intl.formatMessage(messages.selectIcon)),
+									.children(
+										intl.formatMessage(
+											instance.iconPath === null ? messages.selectIcon : messages.replaceIcon,
+										),
+									),
+								Button(h, {})
+									.on('click', Message.ToggledIconEditor({ open: true }))
+									.children(
+										intl.formatMessage(
+											instance.iconConfig === null ? messages.createIcon : messages.editIcon,
+										),
+									),
 								instance.iconPath !== null &&
 									Button(h, {})
 										.on('click', Message.ClickedIcon({ change: 'remove' }))
@@ -824,6 +869,20 @@ const InstanceSettingsModalNoDeps = Html.component({
 							),
 						),
 					h.div.class('min-w-0').children(body),
+					IconEditorModal(h, {
+						props: {
+							open: iconEditor,
+							config: instance.iconConfig,
+							recents: AsyncResult.isSuccess(h.queries.recentIcons)
+								? h.queries.recentIcons.value
+								: [],
+							saving: h.isRunning(SaveEditedIcon),
+						},
+						onEmit: {
+							Save: ({ config, symbolAsset }) => Message.SavedIcon({ config, symbolAsset }),
+							Hide: () => Message.ToggledIconEditor({ open: false }),
+						},
+					}),
 				),
 				actions: h.div.class('flex justify-end gap-2').children(
 					Button(h, {})
@@ -849,6 +908,8 @@ export const InstanceSettingsModal = InstanceSettingsModalNoDeps.pipe(
 			PickFolder.layer,
 			SetInstanceGroups.layer,
 			ChangeInstanceIcon.layer,
+			RecentIcons.layer,
+			SaveEditedIcon.layer,
 			RepairInstance.layer,
 			EditInstance.layer,
 		),

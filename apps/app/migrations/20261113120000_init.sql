@@ -140,14 +140,6 @@ CREATE TABLE onboarding_checklist (
 	PRIMARY KEY (id)
 );
 
-CREATE TABLE recent_instance_icon_configs (
-	background TEXT NOT NULL,
-	symbol TEXT NOT NULL,
-	used_at INTEGER NOT NULL,
-
-	PRIMARY KEY (background, symbol)
-);
-
 CREATE TABLE sync_feature_settings (
 	feature TEXT PRIMARY KEY NOT NULL,
 	globally_enabled INTEGER NOT NULL CHECK (globally_enabled IN (0, 1)),
@@ -348,9 +340,6 @@ CREATE UNIQUE INDEX custom_minecraft_skins_one_per_texture
 
 CREATE INDEX custom_minecraft_skins_user_display_order
 	ON custom_minecraft_skins (minecraft_user_uuid, display_order);
-
-CREATE INDEX recent_instance_icon_configs_used_at
-	ON recent_instance_icon_configs(used_at DESC);
 
 CREATE INDEX instance_sync_preferences_feature_enabled ON instance_sync_preferences (
 	feature,

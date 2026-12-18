@@ -100,11 +100,9 @@ const groupOrder: Record<Exclude<LibraryGroupBy, 'group'>, (a: string, b: string
 }
 
 /**
- * The instances the library shows, matching `search` by name, sorted and grouped as `display`
- * says. Locked instances are left out, and so are hidden ones, unless `showHidden` lists only
- * them. Grouped by the user's groups, an instance shows
- * in each of its groups, and every group shows, empty or not, with the ungrouped instances, if
- * any, last.
+ * The instances the library shows, matching `search`, sorted and grouped as `display` says,
+ * without locked ones. Hidden ones show only with `showHidden`, which shows only them. By group,
+ * an instance shows in each of its groups, every group shows, and the ungrouped come last.
  */
 export const libraryGroups = (
 	instances: ReadonlyArray<Instance>,
