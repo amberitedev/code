@@ -43,7 +43,7 @@ export const UserPage = Html.component({
 		view: (h) => {
 			const intl = h.reads.intl
 			return AsyncResult.match(h.queries.user, {
-				onInitial: () => PageLayout(h, { main: h.div }),
+				onInitial: () => PageLayout(h, { main: h.div, loading: true }),
 				onFailure: () =>
 					PageLayout(h, {
 						main: EmptyState(h, {

@@ -29,7 +29,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
-import { FocusFriendSearch } from '../../sharing/components/FriendsList.ts'
+import { FocusFriendSearch } from '../../sharing/friend-search.ts'
 import { signInFailedNotification } from '../sign-in-failure.ts'
 
 const messages = defineMessages({

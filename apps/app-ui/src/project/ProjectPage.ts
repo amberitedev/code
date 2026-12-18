@@ -31,7 +31,7 @@ import { Html } from 'effect/ui/html'
 import { causeMessage } from '../causeMessage.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import { AlreadyInstalled, InstallModpack, InstallProject } from '../content/install.ts'
-import { InstallToInstanceModal } from '../browse/InstallToInstanceModal.ts'
+import { InstallToInstanceModal, Picking, pickingOf } from '../browse/InstallToInstanceModal.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
 
@@ -61,13 +61,6 @@ const Message = UiSchema.TaggedEnum({
 	AlreadyInstalled: AlreadyInstalled.fields,
 	ClickedDuplicate: {},
 	ClosedDuplicate: {},
-})
-
-const Picking = Schema.Struct({
-	projectId: Schema.String,
-	title: Schema.String,
-	projectType: Schema.String,
-	targets: Schema.Array(Schema.Struct({ game_version: Schema.String, loader: Schema.String })),
 })
 
 /**
@@ -137,7 +130,7 @@ export const ProjectPage = Html.component({
 			ClickedInstall: ($, { versionId }) => {
 				const project = $.queries.project
 				if (!AsyncResult.isSuccess(project)) return $.model
-				const { id, title, projectType, iconUrl, gameVersions, loaders } = project.value
+				const { id, title, projectType, iconUrl } = project.value
 				const { instanceId, coreId } = $.props
 				if (instanceId !== undefined)
 					return $.evolve({ installing: true }).run(
@@ -165,19 +158,7 @@ export const ProjectPage = Html.component({
 								}),
 							)
 				}
-				return $.evolve({
-					picking: {
-						projectId: id,
-						title,
-						projectType,
-						targets: gameVersions.flatMap((game_version) =>
-							(loaders.length === 0 ? ['vanilla'] : loaders).map((loader) => ({
-								game_version,
-								loader,
-							})),
-						),
-					},
-				})
+				return $.evolve({ picking: pickingOf(project.value, versionId) })
 			},
 			ClosedPicker: ($) => $.evolve({ picking: null }),
 			AlreadyInstalled: ($, found) => $.evolve({ installing: false, duplicating: found }),
@@ -232,7 +213,7 @@ export const ProjectPage = Html.component({
 					: { i: instanceId, ...(coreId === undefined ? {} : { core: coreId }) }
 			const content = h.queries.content[0]?.result
 			return AsyncResult.match(h.queries.project, {
-				onInitial: () => PageLayout(h, { main: h.div }),
+				onInitial: () => PageLayout(h, { main: h.div, loading: true }),
 				onFailure: () =>
 					PageLayout(h, {
 						main: EmptyState(h, {

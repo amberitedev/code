@@ -87,7 +87,11 @@ const ShellView = Html.component({
 		OpenedSettings: ($, { tab }) => $.evolve({ settingsOpen: true, settingsTab: tab }),
 		ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
 	},
-	subscriptions: () => [
+	subscriptions: ({ props }) => [
+		// A link in settings, such as a share's history, leaves settings for its page.
+		Subscription.make('route', AppRoute.print(props.route), () =>
+			Stream.make(ShellMessage.ClosedSettings()),
+		),
 		Subscription.make('account', null, () =>
 			Stream.unwrap(
 				Effect.map(Session, ({ signedIn }) =>
@@ -116,6 +120,7 @@ const ShellView = Html.component({
 				}),
 				TitleBar(h, {
 					intl,
+					route,
 					windowControls,
 					onBack: ShellMessage.ClickedBack(),
 					onForward: ShellMessage.ClickedForward(),

@@ -38,7 +38,7 @@ import { AlreadyInstalled, InstallModpack, InstallProject, loadersOf } from '../
 import { MenuItem } from '../content/components/ContentRow.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
-import { InstallToInstanceModal } from './InstallToInstanceModal.ts'
+import { InstallToInstanceModal, Picking } from './InstallToInstanceModal.ts'
 
 const PAGE_SIZE = 20
 
@@ -87,14 +87,6 @@ const Message = UiSchema.TaggedEnum({
 	AlreadyInstalled: AlreadyInstalled.fields,
 	ClickedDuplicate: {},
 	ClosedDuplicate: {},
-})
-
-/** The project a picker is open for, to choose the instance it goes into. */
-const Picking = Schema.Struct({
-	projectId: Schema.String,
-	title: Schema.String,
-	projectType: Schema.String,
-	targets: Schema.Array(Schema.Struct({ game_version: Schema.String, loader: Schema.String })),
 })
 
 /**
@@ -190,6 +182,7 @@ export const BrowsePage = Html.component({
 					return $.evolve({
 						picking: {
 							projectId: hit.projectId,
+							versionId: null,
 							title: hit.title,
 							projectType: hit.projectType,
 							targets: hit.targets,
@@ -255,6 +248,7 @@ export const BrowsePage = Html.component({
 					: { i: instanceId, ...(coreId === undefined ? {} : { core: coreId }) }
 			const typeLabel = intl.formatMessage(getProjectTypeCategoryMessage(projectType)).toLowerCase()
 			return PageLayout(h, {
+				loading: AsyncResult.isInitial(h.queries.results),
 				main: h.div.class('flex flex-col gap-4 p-6').children(
 					target !== undefined &&
 						h.div

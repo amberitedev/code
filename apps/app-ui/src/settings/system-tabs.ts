@@ -11,6 +11,7 @@ import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import type { Html } from 'effect/ui/html'
 
+import { ContentStorage } from './ContentStorage.ts'
 import { type Draft, SettingsMessage } from './message.ts'
 import { fieldRow, section, toggleRow } from './rows.ts'
 
@@ -487,8 +488,8 @@ export const ResourcesTab = (
 			}),
 		})
 	return h.div.children(
+		section(h, { first: true, children: ContentStorage(h, {}) }),
 		section(h, {
-			first: true,
 			children: fieldRow(h, {
 				title: intl.formatMessage(m.appDirectory),
 				description: intl.formatMessage(m.appDirectoryDescription),
@@ -529,7 +530,6 @@ export const ResourcesTab = (
 				],
 			}),
 		}),
-		// PORT: the content storage section, with the shared store's settings.
 		section(h, {
 			children: [
 				countRow(

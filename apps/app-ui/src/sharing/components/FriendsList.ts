@@ -33,6 +33,7 @@ import { Html } from 'effect/ui/html'
 import { SignInRequiredModal } from '../../account/components/SignInRequiredModal.ts'
 import { AppRoute } from '../../routes.ts'
 import { incomingRequests, searchMatches, sections } from '../friends.ts'
+import { FRIEND_SEARCH_ID } from '../friend-search.ts'
 
 const messages = defineMessages({
 	viewFriendRequests: {
@@ -111,18 +112,6 @@ const Message = UiSchema.TaggedEnum({
 	Acted: {},
 	Saved: {},
 })
-
-const SEARCH_ID = 'friends-search'
-
-/** Focuses the friends search, as the account menu's "Add a friend" does. */
-export class FocusFriendSearch extends Command.Service<FocusFriendSearch>()(
-	'friends/FocusFriendSearch',
-	{},
-) {
-	static readonly layer = this.toLayer(
-		Effect.succeed(() => Effect.sync(() => document.getElementById(SEARCH_ID)?.focus())),
-	)
-}
 
 /** Keeps a section closed or open in the settings, read fresh so no other change is lost. */
 export class SetSectionClosed extends Command.Service<SetSectionClosed>()(
@@ -478,7 +467,7 @@ export const FriendsListNoDeps = Html.component({
 						h.div.class('flex items-center gap-2').children(
 							Input(h, {
 								key: 'search',
-								id: SEARCH_ID,
+								id: FRIEND_SEARCH_ID,
 								value: model.search,
 								onInput: (search) => Message.UpdatedSearch({ search: String(search ?? '') }),
 								placeholder: t(messages.searchFriends),

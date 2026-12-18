@@ -18,7 +18,6 @@ export const SettingsTab = Schema.Literals([
 	'javaAndMemory',
 	'window',
 	'launchHooks',
-	'syncing',
 	'resources',
 	'troubleshooting',
 ])

@@ -1,11 +1,13 @@
+import { ConfirmModal } from '@amberite/effect-ui/components/modal/ConfirmModal'
 import { UnknownFileWarningModal } from '@amberite/effect-ui/components/modal/UnknownFileWarningModal'
-import { it } from '@effect/vitest'
+import { expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
-import { Component } from 'effect/ui'
+import { Component, Router } from 'effect/ui'
 import { HtmlScene } from 'effect/ui/html/testing'
 
+import { InstallModpack } from '../content/install.ts'
 import { AllowRequest, OpenedLinksView, PreviewModpackFile } from './opened-links.ts'
-import { InstallModpackFile } from './opened-installs.ts'
+import { FindOpenedInstall, InstallModpackFile, type OpenedInstall } from './opened-installs.ts'
 
 const path = 'C:/Downloads/pack.mrpack'
 const request = { _tag: 'InstallModpackFile', path } as const
@@ -39,5 +41,74 @@ it.effect('an unknown pack installs only once the user confirms the warning', ()
 			.childEmit(UnknownFileWarningModal, { _tag: 'Continue', dontShowAgain: false })
 			.expectExact(InstallModpackFile)
 			.resolve(InstallModpackFile, Component.noop),
+	),
+)
+
+/** An install link opened and let through, looked up as `install`, and its project's page shown. */
+const offered = (
+	request:
+		| { readonly _tag: 'InstallProject'; readonly projectId: string }
+		| { readonly _tag: 'InstallVersion'; readonly versionId: string },
+	install: OpenedInstall,
+) =>
+	Effect.map(HtmlScene.make(OpenedLinksView, {}), (scene) =>
+		scene
+			.subscription('open-requests:null', { _tag: 'OpenedRequest', request })
+			.expectExact(AllowRequest.make({ request }))
+			.resolve(AllowRequest, { _tag: 'AllowedRequest', request })
+			.expectExact(FindOpenedInstall)
+			.resolve(FindOpenedInstall, install)
+			.expectExact(Router.Push)
+			.resolve(Router.Push, 'navigated'),
+	)
+
+/** The props of the child at `key` in a rendered view. */
+const childProps = (node: unknown, key: string): unknown => {
+	if (typeof node !== 'object' || node === null) return undefined
+	if ('_tag' in node && node._tag === 'Child' && 'key' in node && node.key === key)
+		return 'props' in node ? node.props : undefined
+	const children = 'children' in node && Array.isArray(node.children) ? node.children : []
+	for (const child of children) {
+		const props = childProps(child, key)
+		if (props !== undefined) return props
+	}
+	return undefined
+}
+
+const pack = { projectId: 'pack', versionId: 'v1', title: 'Pack', iconUrl: null }
+
+it.effect('a modpack link installs only once the user confirms', () =>
+	Effect.map(
+		offered({ _tag: 'InstallProject', projectId: 'pack' }, { _tag: 'Modpack', ...pack }),
+		(scene) =>
+			scene
+				.expectNone()
+				.childEmit(ConfirmModal, 'install-modpack', { _tag: 'Proceed' })
+				.expectExact(InstallModpack.make({ ...pack, duplicate: false }))
+				.resolve(InstallModpack, { _tag: 'Installed', projectId: 'pack' }),
+	),
+)
+
+it.effect("a version link offers that version to the instance it's picked for", () =>
+	Effect.map(
+		offered(
+			{ _tag: 'InstallVersion', versionId: 'v2' },
+			{
+				_tag: 'Project',
+				picking: {
+					projectId: 'sodium',
+					versionId: 'v2',
+					title: 'Sodium',
+					projectType: 'mod',
+					targets: [{ game_version: '1.21.1', loader: 'fabric' }],
+				},
+			},
+		),
+		(scene) =>
+			scene.check((current) =>
+				expect(childProps(current.view(), 'install-project')).toMatchObject({
+					picking: { versionId: 'v2' },
+				}),
+			),
 	),
 )
