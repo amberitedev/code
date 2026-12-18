@@ -2,11 +2,9 @@
 
 use contracts::Side;
 use futures::StreamExt;
-use rsfx::MapChange;
 use rsfx::persistence::BackingPersistence;
 use rsfx::rpc::RpcClient;
 use serde_json::json;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::super::EngineRpcs;
@@ -19,7 +17,7 @@ use super::super::engine_rpcs::{
     WatchContent,
 };
 use super::super::shared::modrinth;
-use super::{Ended, client, config, failed, failure, mine, serve};
+use super::{Ended, client, config, failed, failure, list_until, mine, serve};
 use crate::Engine;
 use crate::state::tests::{add_instance, engine};
 use crate::state::{EditInstance, InstanceInstallStage, InstanceLink};
@@ -351,40 +349,12 @@ async fn the_calls_that_only_read_answer() {
     assert!(projects.is_empty());
 }
 
-/// Applies `changes` to `rows` until `done` holds, answering the changes it applied.
-async fn settle(
-    changes: &mut (
-             impl futures::Stream<
-        Item = Result<MapChange<ContentRow, String>, impl std::fmt::Debug>,
-    > + Unpin
-         ),
-    rows: &mut BTreeMap<String, ContentRow>,
-    done: impl Fn(&BTreeMap<String, ContentRow>) -> bool,
-) -> Vec<MapChange<ContentRow, String>> {
-    let mut applied = Vec::new();
-    while !done(rows) {
-        let change = changes.next().await.unwrap().unwrap();
-        match &change {
-            MapChange::Snapshot { rows: all } => {
-                *rows = all
-                    .iter()
-                    .map(|row| (row.path.clone(), row.clone()))
-                    .collect();
-            }
-            MapChange::Upsert { row } => {
-                rows.insert(row.path.clone(), row.clone());
-            }
-            MapChange::Remove { id } => {
-                rows.remove(id);
-            }
-        }
-        applied.push(change);
-    }
-    applied
+fn row<'a>(rows: &'a [ContentRow], path: &str) -> Option<&'a ContentRow> {
+    rows.iter().find(|row| row.path == path)
 }
 
 #[tokio::test]
-async fn the_content_list_sends_each_change_as_a_row() {
+async fn the_content_list_follows_each_change() {
     let dir = tempfile::tempdir().unwrap();
     let (_, client, _) = modrinth_host(dir.path(), Side::Client).await;
     let mods = mine(dir.path()).join("mods");
@@ -394,37 +364,25 @@ async fn the_content_list_sends_each_change_as_a_row() {
     };
     client.call(sync()).await.unwrap();
 
-    let mut changes = client.stream(watch("mine"));
-    let mut rows = BTreeMap::new();
-    let first = settle(&mut changes, &mut rows, |rows| !rows.is_empty()).await;
-    assert!(matches!(first[..], [MapChange::Snapshot { .. }]));
-    assert!(rows["mods/a.jar"].enabled);
+    let mut rows = client.stream(watch("mine"));
+    let first = list_until(&mut rows, |rows| !rows.is_empty()).await;
+    assert!(row(&first, "mods/a.jar").unwrap().enabled);
 
     client.call(toggle("mods/a.jar")).await.unwrap();
-    let toggled = settle(&mut changes, &mut rows, |rows| {
-        rows.get("mods/a.jar").is_some_and(|row| !row.enabled)
+    list_until(&mut rows, |rows| {
+        row(rows, "mods/a.jar").is_some_and(|row| !row.enabled)
     })
     .await;
-    // Turning a file off keeps its row: its path is the same either way.
-    assert!(
-        toggled
-            .iter()
-            .all(|change| matches!(change, MapChange::Upsert { .. }))
-    );
 
     std::fs::write(mods.join("b.jar"), b"another").unwrap();
     client.call(sync()).await.unwrap();
-    settle(&mut changes, &mut rows, |rows| {
-        rows.contains_key("mods/b.jar")
-    })
-    .await;
+    list_until(&mut rows, |rows| row(rows, "mods/b.jar").is_some()).await;
 
     client.call(remove("mods/a.jar")).await.unwrap();
-    settle(&mut changes, &mut rows, |rows| {
-        !rows.contains_key("mods/a.jar")
-    })
-    .await;
-    assert_eq!(rows.keys().collect::<Vec<_>>(), ["mods/b.jar"]);
+    let last =
+        list_until(&mut rows, |rows| row(rows, "mods/a.jar").is_none()).await;
+    let paths: Vec<_> = last.iter().map(|row| row.path.as_str()).collect();
+    assert_eq!(paths, ["mods/b.jar"]);
 }
 
 #[tokio::test]
@@ -432,10 +390,7 @@ async fn deleting_the_instance_ends_its_content_list() {
     let dir = tempfile::tempdir().unwrap();
     let (_, client, _) = modrinth_host(dir.path(), Side::Client).await;
     let mut changes = client.stream(watch("mine"));
-    assert!(matches!(
-        changes.next().await,
-        Some(Ok(MapChange::Snapshot { .. }))
-    ));
+    assert!(matches!(changes.next().await, Some(Ok(_))));
 
     client
         .call(RemoveInstance { id: "mine".into() })

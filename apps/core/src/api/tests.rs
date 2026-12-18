@@ -1367,7 +1367,7 @@ async fn console_lines_are_log_events_and_a_missing_server_is_not_found() {
         core._dir.path().join("outside").display().to_string(),
     ];
     for id in ["missing", &escaping[0], &escaping[1]] {
-        for kind in ["server", "console", "backups", "instance"] {
+        for kind in ["server", "console", "backups"] {
             let topic = json!({ "type": kind, "id": id });
             subscribe(&mut socket, topic.clone()).await;
             let refused = next(&mut socket).await.unwrap();
@@ -1382,39 +1382,6 @@ async fn console_lines_are_log_events_and_a_missing_server_is_not_found() {
     let power = next(&mut socket).await.unwrap();
     assert_eq!(power["type"], "power_state");
     assert_eq!(power["payload"]["server"], core.server.as_str());
-}
-
-#[tokio::test]
-async fn files_changed_on_disk_reach_the_instance_topic_without_paths() {
-    let core = core().await;
-    let owner = core.sign_in("owner").await;
-    let mut socket = core.events(&owner).await;
-    subscribe(
-        &mut socket,
-        json!({ "type": "instance", "id": core.server }),
-    )
-    .await;
-    // Topics apply in order, so the server's power means the instance topic is in place.
-    subscribe(&mut socket, json!({ "type": "server", "id": core.server }))
-        .await;
-    next_of(&mut socket, "power_state").await;
-
-    // `config` sends no `synced`, so only `files_changed` tells the Files tab.
-    let config = core
-        .state
-        .servers
-        .paths()
-        .server(&core.server)
-        .join("config");
-    std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(config.join("plugin.json"), "{}").unwrap();
-    assert_eq!(
-        next_of(&mut socket, "files_changed").await,
-        json!({
-            "type": "files_changed",
-            "payload": { "instance_id": core.server },
-        })
-    );
 }
 
 /// The next event of `kind`, skipping others.
@@ -1488,27 +1455,13 @@ async fn a_failed_op_names_paths_from_the_cores_folder_on() {
 }
 
 #[tokio::test]
-async fn the_servers_topic_has_every_servers_power_and_changes() {
+async fn the_servers_topic_has_every_servers_power() {
     let core = core().await;
     let owner = core.sign_in("owner").await;
     let mut socket = core.events(&owner).await;
     subscribe(&mut socket, json!({ "type": "servers" })).await;
     let power = next_of(&mut socket, "power_state").await;
     assert_eq!(power["payload"]["server"], core.server.as_str());
-
-    let rename = Some(json!({ "name": "Renamed", "update_channel": null }));
-    let (status, _) = core
-        .call(
-            Method::PATCH,
-            &format!("/servers/{}", core.server),
-            Some(&owner),
-            None,
-            rename,
-        )
-        .await;
-    assert!(status.is_success());
-    let changed = next_of(&mut socket, "server_changed").await;
-    assert_eq!(changed["payload"]["server"], core.server.as_str());
 }
 
 #[tokio::test]
@@ -1536,22 +1489,19 @@ async fn ending_the_session_closes_the_socket() {
 #[tokio::test]
 async fn the_content_is_announced_once_an_install_lets_the_server_go() {
     let core = core().await;
-    let mut events = core.state.engine.events.subscribe();
+    let mut server = Box::pin(
+        core.state
+            .engine
+            .pool()
+            .reactive([engine::keys::instance(&core.server)], || {
+                std::future::ready(Ok::<_, rsfx::Never>(()))
+            }),
+    );
+    futures::StreamExt::next(&mut server).await;
     let hold = core.state.servers.hold(&core.server).unwrap();
     super::servers::finish_job(Arc::clone(&core.state), hold).await;
 
-    let edited = loop {
-        match events.try_recv() {
-            Ok(engine::Event::Instance(payload))
-                if payload.instance_id == core.server =>
-            {
-                break payload;
-            }
-            Ok(_) => {}
-            Err(error) => panic!("no edited event for the server: {error}"),
-        }
-    };
-    assert!(matches!(edited.event, engine::InstancePayloadType::Edited));
+    futures::StreamExt::next(&mut server).await;
     assert_eq!(core.state.servers.phase(&core.server), None);
 }
 

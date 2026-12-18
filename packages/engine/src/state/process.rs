@@ -1,18 +1,19 @@
 use crate::Engine;
 use crate::ErrorKind;
-use crate::event::emit::{emit_process, emit_server_joined};
-use crate::event::{EventSink, ProcessPayloadType};
-use crate::event::{LogEvent, LogPayload};
+use crate::changes;
+use crate::feeds::{Feeds, LogEvent, LogPayload};
 use crate::util::io::{IOError, OpenMode, open_no_follow};
 use crate::util::rpc::RpcServer;
 use anyhow::Context;
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use dashmap::DashMap;
+use futures::Stream;
 use modrinth_sandbox::{
     SandboxChild, SandboxEnv, SandboxExitStatus, minecraft::MinecraftCommand,
 };
 use quick_xml::Reader;
 use quick_xml::events::Event;
+use rsfx::SubscriptionRef;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::Deserialize;
 use serde::Serialize;
@@ -22,6 +23,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -37,12 +39,15 @@ const LAUNCH_FAILURE_OUTPUT_LINES: usize = 10;
 
 struct LogRingBuffer {
     lines: VecDeque<String>,
+    /// The sequence number of the last message pushed.
+    last: u64,
 }
 
 impl LogRingBuffer {
     fn new() -> Self {
         Self {
             lines: VecDeque::new(),
+            last: 0,
         }
     }
 
@@ -62,16 +67,40 @@ impl LogRingBuffer {
     }
 }
 
-type LogBuffers = DashMap<String, LogRingBuffer>;
-
-fn push_log_line(log_buffers: &LogBuffers, instance_id: &str, line: String) {
-    log_buffers
-        .entry(instance_id.to_string())
-        .or_insert_with(LogRingBuffer::new)
-        .push(line);
+/// Each game's recent lines. Every message pushed takes the next sequence number, under its
+/// buffer's lock, so a reader can tell which published messages its read of the buffer held.
+#[derive(Default)]
+struct LogBuffers {
+    buffers: DashMap<String, LogRingBuffer>,
+    seq: AtomicU64,
 }
 
-async fn save_playtime(state: &Engine, instance_id: &str, seconds: u64) {
+impl LogBuffers {
+    /// Pushes one message's lines and returns its sequence number.
+    fn push(
+        &self,
+        instance_id: &str,
+        lines: impl IntoIterator<Item = String>,
+    ) -> u64 {
+        let mut buffer = self
+            .buffers
+            .entry(instance_id.to_string())
+            .or_insert_with(LogRingBuffer::new);
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        for line in lines {
+            buffer.push(line);
+        }
+        buffer.last = seq;
+        seq
+    }
+}
+
+/// Adds to an instance's play time, answering whether it saved any.
+async fn save_playtime(
+    state: &Engine,
+    instance_id: &str,
+    seconds: u64,
+) -> bool {
     let pool = &state.pool;
     if let Err(e) =
         crate::state::instances::commands::add_instance_recent_playtime(
@@ -86,37 +115,24 @@ async fn save_playtime(state: &Engine, instance_id: &str, seconds: u64) {
             instance_id,
             e
         );
-        return;
+        return false;
     }
-    if seconds > 0 {
-        state.events.send(crate::event::Event::PlayTimeChanged {
-            instance_id: instance_id.to_owned(),
-        });
-    }
+    seconds > 0
 }
 
-/// Records that a game exited. Its last play time is saved first, so whoever reads the
-/// instance on `Finished` sees it.
+/// Records that a game exited. Its last play time is saved before it leaves the running games, so
+/// whoever follows them reads the instance with it.
 pub(crate) async fn record_exit(
     state: &Engine,
     instance_id: &str,
     uuid: Uuid,
-    status: SandboxExitStatus,
     persisted_process: Option<(i64, i64)>,
     unsaved_seconds: u64,
-) -> crate::Result<()> {
-    let crashed = state.process_manager.remove(uuid, status);
+) {
     clear_persisted_process(&state.pool, persisted_process).await;
     save_playtime(state, instance_id, unsaved_seconds).await;
-    emit_process(
-        &state.events,
-        instance_id,
-        uuid,
-        ProcessPayloadType::Finished,
-        crashed,
-        "Exited process",
-    )
-    .await
+    state.process_manager.remove(uuid);
+    changes::play(state);
 }
 
 /// A game joining a server, as its log reports it.
@@ -180,13 +196,7 @@ pub(crate) async fn record_join(
         .hooks()
         .record_join(state, instance_id, &join.host, join.port, join.time)
         .await;
-    emit_server_joined(
-        &state.events,
-        instance_id,
-        &join.host,
-        join.port,
-        join.time,
-    );
+    changes::worlds(state, instance_id);
 }
 
 async fn clear_persisted_process(
@@ -289,6 +299,7 @@ pub async fn instance_has_running_process(
 
 pub struct ProcessManager {
     processes: DashMap<Uuid, Process>,
+    running: SubscriptionRef<Vec<ProcessMetadata>>,
     log_buffers: Arc<LogBuffers>,
 }
 
@@ -302,19 +313,42 @@ impl ProcessManager {
     pub fn new() -> Self {
         Self {
             processes: DashMap::new(),
+            running: SubscriptionRef::new(Vec::new()),
             log_buffers: Arc::default(),
         }
     }
 
-    pub fn get_log_buffer(&self, instance_id: &str) -> Vec<String> {
+    /// Reads `output` as a game of `instance_id` printed it.
+    #[cfg(test)]
+    pub(crate) async fn print(
+        &self,
+        state: &Engine,
+        instance_id: &str,
+        output: &[u8],
+    ) {
+        Process::process_output(
+            instance_id,
+            "",
+            output,
+            None,
+            false,
+            &self.log_buffers,
+            state,
+        )
+        .await;
+    }
+
+    /// A game's buffered lines, and the sequence number of the last message they hold.
+    pub fn get_log_buffer(&self, instance_id: &str) -> (Vec<String>, u64) {
         self.log_buffers
+            .buffers
             .get(instance_id)
-            .map(|buf| buf.get_all())
+            .map(|buf| (buf.get_all(), buf.last))
             .unwrap_or_default()
     }
 
     pub fn remove_log_buffer(&self, instance_id: &str) {
-        self.log_buffers.remove(instance_id);
+        self.log_buffers.buffers.remove(instance_id);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -347,7 +381,7 @@ impl ProcessManager {
         let relative_log_path = PathBuf::from_iter(LAUNCHER_LOG_PATH);
         let log_path = instance_dir.join(&relative_log_path);
 
-        if let Some(mut buf) = self.log_buffers.get_mut(instance_id) {
+        if let Some(mut buf) = self.log_buffers.buffers.get_mut(instance_id) {
             buf.clear();
         }
 
@@ -436,7 +470,7 @@ impl ProcessManager {
             })
             .expect("`stderr` is set to `Pipe` so should be available")?;
 
-        let mut process = Process {
+        let process = Process {
             metadata: ProcessMetadata {
                 uuid: Uuid::new_v4(),
                 start_time: Utc::now(),
@@ -444,9 +478,8 @@ impl ProcessManager {
                 instance_path: instance_path.to_string(),
                 instance_name: instance_name.to_string(),
             },
-            child: mc_proc,
+            child: Arc::new(tokio::sync::Mutex::new(mc_proc)),
             rpc_server,
-            stopped: false,
         };
         let metadata = process.metadata.clone();
 
@@ -518,7 +551,7 @@ impl ProcessManager {
             .execute(&state.pool)
             .await
             {
-                let _ = process.child.kill().await;
+                let _ = process.child.lock().await.kill().await;
                 return Err(error.into());
             }
         }
@@ -554,7 +587,7 @@ impl ProcessManager {
                     // TODO: it's not good that we're polling here. we should use `child.wait()`,
                     // but that's not cancel-safe (bwrap's isnt cancel safe yet).
                     _ = child_poll.tick() => {
-                        match process.child.try_wait() {
+                        match process.child.lock().await.try_wait() {
                             Ok(Some(status)) => {
                                 break Err(crate::ErrorKind::LauncherError(format!(
                                     "Minecraft launcher exited with {status} before initializing; see {}",
@@ -571,13 +604,15 @@ impl ProcessManager {
         if let Err(error) = post_process_result {
             tracing::error!("Failed to launch Minecraft: {error:#}");
             clear_persisted_process(&state.pool, persisted_process).await;
-            let exit_status = match process.child.try_wait() {
+            let mut child = process.child.lock().await;
+            let exit_status = match child.try_wait() {
                 Ok(Some(status)) => Some(status),
                 _ => {
-                    let _ = process.child.kill().await;
-                    process.child.wait().await.ok()
+                    let _ = child.kill().await;
+                    child.wait().await.ok()
                 }
             };
+            drop(child);
             let mut readers = [stdout_reader, stderr_reader];
             let _ = tokio::time::timeout(
                 OUTPUT_DRAIN_TIMEOUT,
@@ -596,7 +631,7 @@ impl ProcessManager {
                 tracing::warn!("Failed to write exit status to log file: {e}");
             }
 
-            let output = self.get_log_buffer(instance_id);
+            let (output, _) = self.get_log_buffer(instance_id);
             let output_tail = output
                 .iter()
                 .skip(output.len().saturating_sub(LAUNCH_FAILURE_OUTPUT_LINES))
@@ -614,6 +649,7 @@ impl ProcessManager {
         info!(%rpc_address, "Minecraft launcher RPC initialization completed");
 
         self.processes.insert(process.metadata.uuid, process);
+        self.publish();
 
         tokio::spawn(Process::sequential_process_manager(
             instance_id.to_string(),
@@ -626,15 +662,7 @@ impl ProcessManager {
             Arc::clone(state),
         ));
 
-        emit_process(
-            &state.events,
-            instance_id,
-            metadata.uuid,
-            ProcessPayloadType::Launched,
-            false,
-            "Launched Minecraft",
-        )
-        .await?;
+        changes::play(state);
 
         Ok(metadata)
     }
@@ -647,6 +675,18 @@ impl ProcessManager {
         self.processes.get(&id).map(|x| x.rpc_server.clone())
     }
 
+    /// The running games now, then after each launch or exit.
+    pub fn watch(
+        &self,
+    ) -> impl Stream<Item = Vec<ProcessMetadata>> + Send + use<> {
+        self.running.changes()
+    }
+
+    /// Reads the list under the ref's lock, so the last publish always holds the latest list.
+    fn publish(&self) {
+        self.running.update(|running| *running = self.get_all());
+    }
+
     pub fn get_all(&self) -> Vec<ProcessMetadata> {
         self.processes
             .iter()
@@ -654,50 +694,46 @@ impl ProcessManager {
             .collect()
     }
 
+    /// `None` for a game this manager does not run, `Some(None)` while it runs. A game being
+    /// killed is still running.
     pub fn try_wait(
         &self,
         id: Uuid,
     ) -> crate::Result<Option<Option<SandboxExitStatus>>> {
-        if let Some(mut process) = self.processes.get_mut(&id) {
-            Ok(Some(process.child.try_wait().map_err(|error| {
-                anyhow::Error::from_boxed(error.into())
-            })?))
-        } else {
-            Ok(None)
-        }
-    }
-
-    pub async fn wait_for(&self, id: Uuid) -> crate::Result<()> {
-        if let Some(mut process) = self.processes.get_mut(&id) {
-            process
-                .child
-                .wait()
-                .await
-                .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
-        }
-        Ok(())
+        let Some(child) = self.child(id) else {
+            return Ok(None);
+        };
+        let Ok(mut child) = child.try_lock() else {
+            return Ok(Some(None));
+        };
+        Ok(Some(child.try_wait().map_err(|error| {
+            anyhow::Error::from_boxed(error.into())
+        })?))
     }
 
     pub async fn kill(&self, id: Uuid) -> crate::Result<()> {
-        if let Some(mut process) = self.processes.get_mut(&id) {
-            process.stopped = true;
-            process
-                .child
+        if let Some(child) = self.child(id) {
+            child
+                .lock()
+                .await
                 .kill()
                 .await
                 .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
         }
-
         Ok(())
     }
 
-    /// Forgets a process that exited, and says whether it crashed: it failed without being stopped.
-    fn remove(&self, id: Uuid, status: SandboxExitStatus) -> bool {
-        let stopped = self
-            .processes
-            .remove(&id)
-            .is_some_and(|(_, process)| process.stopped);
-        !stopped && !status.success()
+    /// The game's process, out of the map, so a slow call on it holds no other game up.
+    fn child(&self, id: Uuid) -> Option<Arc<tokio::sync::Mutex<SandboxChild>>> {
+        self.processes
+            .get(&id)
+            .map(|process| Arc::clone(&process.child))
+    }
+
+    /// Forgets a process that exited.
+    fn remove(&self, id: Uuid) {
+        self.processes.remove(&id);
+        self.publish();
     }
 }
 
@@ -714,9 +750,8 @@ pub struct ProcessMetadata {
 #[derive(Debug)]
 struct Process {
     metadata: ProcessMetadata,
-    child: SandboxChild,
+    child: Arc<tokio::sync::Mutex<SandboxChild>>,
     rpc_server: RpcServer,
-    stopped: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, Clone)]
@@ -742,7 +777,7 @@ impl Process {
     ) where
         R: tokio::io::AsyncRead + Unpin,
     {
-        let events = &state.events;
+        let feeds = &state.feeds;
         let mut buf_reader = BufReader::new(reader);
 
         if xml_logging {
@@ -859,10 +894,11 @@ impl Process {
 
                                 Self::emit_log4j_event(
                                     log_buffers,
-                                    events,
+                                    feeds,
                                     instance_id,
                                     &current_event,
-                                );
+                                )
+                                .await;
                             }
                             "log4j:Event" => {
                                 in_event = false;
@@ -912,10 +948,11 @@ impl Process {
 
                                     Self::emit_log4j_event(
                                         log_buffers,
-                                        events,
+                                        feeds,
                                         instance_id,
                                         &current_event,
-                                    );
+                                    )
+                                    .await;
                                 }
                             }
                             _ => {}
@@ -941,10 +978,11 @@ impl Process {
                             }
                             Self::emit_legacy_log(
                                 log_buffers,
-                                events,
+                                feeds,
                                 instance_id,
                                 &text,
-                            );
+                            )
+                            .await;
                         }
                     }
                     Ok(Event::CData(e)) if in_message || in_throwable => {
@@ -972,10 +1010,11 @@ impl Process {
                     }
                     Self::emit_legacy_log(
                         log_buffers,
-                        events,
+                        feeds,
                         instance_id,
                         line.trim_ascii_end(),
-                    );
+                    )
+                    .await;
                     match old_server_join(line.trim_ascii_end()) {
                         Ok(Some(join)) => {
                             record_join(state, instance_id, join).await;
@@ -1033,45 +1072,51 @@ impl Process {
         ))
     }
 
-    fn emit_log4j_event(
+    async fn emit_log4j_event(
         log_buffers: &LogBuffers,
-        events: &EventSink,
+        feeds: &Feeds,
         instance_id: &str,
         event: &Log4jEvent,
     ) {
-        if let Some(formatted) = Self::format_log4j_entry(event) {
-            push_log_line(
-                log_buffers,
-                instance_id,
-                formatted.trim_end().to_string(),
-            );
-        }
-        if let Some(ref throwable) = event.throwable {
-            for line in throwable.lines().filter(|l| !l.is_empty()) {
-                push_log_line(log_buffers, instance_id, line.to_string());
-            }
-        }
+        let formatted = Self::format_log4j_entry(event)
+            .map(|formatted| formatted.trim_end().to_string());
+        let throwable = event
+            .throwable
+            .iter()
+            .flat_map(|throwable| throwable.lines())
+            .filter(|line| !line.is_empty())
+            .map(str::to_string);
+        let seq = log_buffers
+            .push(instance_id, formatted.into_iter().chain(throwable));
 
-        events.send(crate::event::Event::Log(LogPayload {
-            instance_id: instance_id.to_string(),
-            event: LogEvent::Log4j(event.clone()),
-        }));
+        feeds
+            .logs()
+            .publish(LogPayload {
+                instance_id: instance_id.to_string(),
+                seq,
+                event: LogEvent::Log4j(event.clone()),
+            })
+            .await;
     }
 
-    fn emit_legacy_log(
+    async fn emit_legacy_log(
         log_buffers: &LogBuffers,
-        events: &EventSink,
+        feeds: &Feeds,
         instance_id: &str,
         message: &str,
     ) {
-        push_log_line(log_buffers, instance_id, message.to_string());
+        let seq = log_buffers.push(instance_id, [message.to_string()]);
 
-        events.send(crate::event::Event::Log(LogPayload {
-            instance_id: instance_id.to_string(),
-            event: LogEvent::Legacy {
-                message: message.to_string(),
-            },
-        }));
+        feeds
+            .logs()
+            .publish(LogPayload {
+                instance_id: instance_id.to_string(),
+                seq,
+                event: LogEvent::Legacy {
+                    message: message.to_string(),
+                },
+            })
+            .await;
     }
 
     fn append_to_log_file(
@@ -1097,41 +1142,35 @@ impl Process {
         log_file: Option<Arc<File>>,
         state: Arc<Engine>,
     ) -> crate::Result<()> {
-        // Wait on current Minecraft Child
-        let mc_exit_status;
         let mut last_updated_playtime = Instant::now();
 
-        loop {
-            if let Some(process) = state.process_manager.try_wait(uuid)? {
-                if let Some(t) = process {
-                    mc_exit_status = t;
-                    break;
-                }
-            } else {
-                mc_exit_status = SandboxExitStatus::default();
-                break;
+        let mc_exit_status = loop {
+            match state.process_manager.try_wait(uuid)? {
+                Some(Some(status)) => break status,
+                Some(None) => {}
+                None => break SandboxExitStatus::default(),
             }
 
-            // sleep for 10ms
             tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
 
             // Auto-update playtime every minute
             let elapsed = last_updated_playtime.elapsed().as_secs();
             if elapsed >= 60 {
-                save_playtime(&state, &instance_id, elapsed).await;
+                if save_playtime(&state, &instance_id, elapsed).await {
+                    changes::play(&state);
+                }
                 last_updated_playtime = Instant::now();
             }
-        }
+        };
 
         record_exit(
             &state,
             &instance_id,
             uuid,
-            mc_exit_status,
             persisted_process,
             last_updated_playtime.elapsed().as_secs(),
         )
-        .await?;
+        .await;
 
         // Publish play time update
         // Allow failure, it will be stored locally and sent next time
@@ -1189,7 +1228,6 @@ impl Process {
 #[cfg(test)]
 mod tests {
     use super::running_process_start_times;
-    use modrinth_sandbox::{SandboxCommand, SandboxEnv, SandboxStdio};
 
     #[test]
     fn a_connecting_line_is_a_join() {
@@ -1214,52 +1252,5 @@ mod tests {
         let now = chrono::Utc::now().timestamp();
         assert!(started_at > 0 && started_at <= now);
         assert_eq!(start_times.len(), 1);
-    }
-
-    #[tokio::test]
-    async fn a_failed_exit_is_a_crash_unless_the_game_was_stopped() {
-        let manager = super::ProcessManager::new();
-        let dir = tempfile::tempdir().unwrap();
-        // `sort` fails on a missing file, and waits on its open stdin otherwise.
-        let spawn = async |args: &[&std::path::Path]| {
-            let mut command = SandboxCommand::default();
-            command.executable = "sort".into();
-            command.args =
-                args.iter().map(|arg| arg.to_path_buf().into()).collect();
-            command.passthrough_environment =
-                ["PATH", "SYSTEMROOT"].into_iter().map(Into::into).collect();
-            command.stdin = SandboxStdio::Pipe;
-            command.stdout = SandboxStdio::Null;
-            command.stderr = SandboxStdio::Null;
-            let child = SandboxEnv::noop().spawn(command).await.unwrap();
-            let uuid = uuid::Uuid::new_v4();
-            let process = super::Process {
-                metadata: super::ProcessMetadata {
-                    uuid,
-                    instance_id: "local:a".to_string(),
-                    instance_path: "a".to_string(),
-                    instance_name: "A".to_string(),
-                    start_time: chrono::Utc::now(),
-                },
-                child,
-                rpc_server: crate::util::rpc::RpcServerBuilder::new()
-                    .launch()
-                    .await
-                    .unwrap(),
-                stopped: false,
-            };
-            manager.processes.insert(uuid, process);
-            uuid
-        };
-        let failed = spawn(&[&dir.path().join("missing")]).await;
-        let stopped = spawn(&[]).await;
-        manager.kill(stopped).await.unwrap();
-
-        for (uuid, crashed) in [(failed, true), (stopped, false)] {
-            manager.wait_for(uuid).await.unwrap();
-            let status = manager.try_wait(uuid).unwrap().flatten().unwrap();
-            assert!(!status.success());
-            assert_eq!(manager.remove(uuid, status), crashed);
-        }
     }
 }

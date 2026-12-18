@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use rsfx::MapChange;
 use rsfx::rpc::RpcClient;
 use rsfx::workflow::WorkflowRun as LiveRun;
 
@@ -69,7 +68,7 @@ async fn until(
         .expect("the runs reached the state in time");
 }
 
-/// Folds `WatchWorkflows` until its rows pass `done`.
+/// Watches `WatchWorkflows` until its rows pass `done`.
 async fn watch_until(
     client: &RpcClient<crate::EngineRpcs>,
     done: impl Fn(&BTreeMap<String, WorkflowRun>) -> bool,
@@ -77,21 +76,12 @@ async fn watch_until(
     let mut changes = client.stream(WatchWorkflows {});
     let mut rows = BTreeMap::new();
     let wait = async {
-        while let Some(change) = changes.next().await {
-            match change.unwrap() {
-                MapChange::Snapshot { rows: all } => {
-                    rows = all
-                        .into_iter()
-                        .map(|row: WorkflowRun| (row.execution_id.clone(), row))
-                        .collect();
-                }
-                MapChange::Upsert { row } => {
-                    rows.insert(row.execution_id.clone(), row);
-                }
-                MapChange::Remove { id } => {
-                    rows.remove(&id);
-                }
-            }
+        while let Some(list) = changes.next().await {
+            rows = list
+                .unwrap()
+                .into_iter()
+                .map(|row: WorkflowRun| (row.execution_id.clone(), row))
+                .collect();
             if done(&rows) {
                 return;
             }

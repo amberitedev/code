@@ -1,8 +1,6 @@
-use std::sync::Arc;
-
-use futures::Stream;
+use futures::{Stream, StreamExt};
+use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
-use rsfx::{MapChange, import};
 use uuid::Uuid;
 
 use super::engine_rpcs::{
@@ -13,8 +11,7 @@ use super::shared::{die, fail};
 use super::{
     EngineRpcs, Handlers, host_failure, instance_failure, streams, unary,
 };
-use crate::event::Event;
-use crate::{Engine, process, state::ProcessMetadata};
+use crate::{process, state::ProcessMetadata};
 
 import!({ InvalidProcessId, Process } from "@amberite/contracts/engine");
 
@@ -31,14 +28,16 @@ impl Handlers {
         &self,
         _: WatchProcesses,
         call: RpcContext,
-    ) -> impl Stream<
-        Item = Result<MapChange<Process, String>, Failure<WatchProcessesError>>,
-    > + Send
+    ) -> impl Stream<Item = Result<Vec<Process>, Failure<WatchProcessesError>>>
+    + Send
     + use<> {
-        self.visible_changes(
+        self.visible_list(
             call,
-            |engine| async move { watch(&engine).await },
-            |row: &Process| row.process_id.clone(),
+            |engine| {
+                engine.process_manager.watch().map(|running| {
+                    Ok(running.into_iter().map(to_process).collect())
+                })
+            },
             |row: &Process| &row.instance_id,
         )
     }
@@ -78,30 +77,6 @@ impl Handlers {
             .await
             .map_err(|error| die(format!("{error:#}")))
     }
-}
-
-/// Every running game, live, shared by all readers and read again when one starts or exits.
-async fn watch(
-    engine: &Arc<Engine>,
-) -> crate::Result<impl Stream<Item = MapChange<Process, String>> + Send + use<>>
-{
-    let changed = engine
-        .events
-        .signals(|event| matches!(event, Event::Process(_)));
-    let read = {
-        let engine = Arc::clone(engine);
-        move || {
-            let engine = Arc::clone(&engine);
-            async move {
-                let running = process::get_all(&engine).await?;
-                Ok(Some(running.into_iter().map(to_process).collect()))
-            }
-        }
-    };
-    engine
-        .live_processes
-        .watch("", |row: &Process| row.process_id.clone(), read, changed)
-        .await
 }
 
 fn to_process(metadata: ProcessMetadata) -> Process {

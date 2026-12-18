@@ -3,7 +3,7 @@
 //! the engine's own types into the contract's.
 
 mod content;
-mod events;
+mod feeds;
 mod files;
 mod installs;
 mod instances;
@@ -38,7 +38,7 @@ use crate::{
 
 import!({
     Conflict, EngineError, EngineFailure, EngineFailureKind, Forbidden, InstanceNotFound,
-    InvalidInput, InvalidPath, Lagged, NotFound, NotForThisKind, SessionEnded, SharedInstanceUnavailable,
+    InvalidInput, InvalidPath, NotFound, NotForThisKind, SessionEnded, SharedInstanceUnavailable,
     SharedInstanceUnavailableReason,
 } from "@amberite/contracts/engine");
 
@@ -58,7 +58,7 @@ pub fn handlers(
     });
     let rpc = Handlers { engine, access };
     let builder = instances::register(builder, &rpc);
-    let builder = events::register(builder, &rpc);
+    let builder = feeds::register(builder, &rpc);
     let builder = content::register(builder, &rpc);
     let builder = files::register(builder, &rpc);
     let builder = installs::register(builder, &rpc);

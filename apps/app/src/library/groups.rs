@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
-use crate::local_api::events::AppEvent;
 use crate::state::Desktop;
 
 const MAX_GROUP_NAME_LENGTH: usize = 256;
@@ -29,12 +28,6 @@ pub struct InstanceGroup {
 pub struct InstanceGroupMembershipUpdate {
     pub instance_id: String,
     pub group_ids: Vec<String>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct InstanceGroupsChangedPayload {
-    pub instance_ids: Vec<String>,
 }
 
 fn validate_group_name(name: &str) -> engine::Result<&str> {
@@ -80,12 +73,6 @@ fn normalize_membership_updates(
     }
 
     Ok(updates)
-}
-
-fn changed(state: &Desktop, instance_ids: Vec<String>) {
-    state.emit(AppEvent::InstanceGroupsChanged(
-        InstanceGroupsChangedPayload { instance_ids },
-    ));
 }
 
 pub async fn list_groups(
@@ -302,14 +289,6 @@ pub async fn set_group_memberships(
         )
         .await?;
     }
-    changed(
-        state,
-        updates
-            .into_iter()
-            .map(|update| update.instance_id)
-            .collect(),
-    );
-
     Ok(())
 }
 
@@ -325,23 +304,18 @@ pub async fn rename_group(
     }
 
     let new_name = validate_group_name(&new_name)?;
-    let mut tx = state.db().begin_with("BEGIN IMMEDIATE").await?;
-    let instance_ids = members(&id, &mut tx).await?;
     let result = sqlx::query!(
         "UPDATE instance_groups SET name = ? WHERE id = ?",
         new_name,
         id,
     )
-    .execute(&mut *tx)
+    .execute(state.db())
     .await?;
     if result.rows_affected() == 0 {
         bail!(ErrorKind::InputError(format!(
             "unknown instance group {id}"
         )));
     }
-    tx.commit().await?;
-
-    changed(state, instance_ids);
 
     Ok(InstanceGroup {
         id,
@@ -357,33 +331,16 @@ pub async fn delete_group(state: &Desktop, id: String) -> engine::Result<()> {
         ));
     }
 
-    let mut tx = state.db().begin_with("BEGIN IMMEDIATE").await?;
-    let instance_ids = members(&id, &mut tx).await?;
     let result = sqlx::query!("DELETE FROM instance_groups WHERE id = ?", id)
-        .execute(&mut *tx)
+        .execute(state.db())
         .await?;
     if result.rows_affected() == 0 {
         bail!(ErrorKind::InputError(format!(
             "unknown instance group {id}"
         )));
     }
-    tx.commit().await?;
-
-    changed(state, instance_ids);
 
     Ok(())
-}
-
-async fn members(
-    group_id: &str,
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-) -> engine::Result<Vec<String>> {
-    Ok(sqlx::query_scalar!(
-        "SELECT instance_id FROM instance_group_memberships WHERE group_id = ?",
-        group_id,
-    )
-    .fetch_all(&mut **tx)
-    .await?)
 }
 
 #[cfg(test)]

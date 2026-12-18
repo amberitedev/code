@@ -1098,7 +1098,7 @@ fn schedule_pending_skin_change_flush(
         .await
         {
             let _ = engine::emit_warning(
-                &state.events,
+                &state.feeds,
                 &format!(
                     "Failed to apply pending Minecraft skin change: {error}"
                 ),

@@ -1,12 +1,11 @@
-use std::future::{Future, ready};
+use std::future::Future;
 
 use futures::{Stream, StreamExt, stream};
 use rsfx::import;
 use rsfx::rpc::{RpcContext, RpcServerBuilder};
-use tokio::sync::broadcast::error::RecvError;
 
-use super::{EngineError, EngineRpcs, Handlers, Lagged, streams};
-use crate::event::{Event, EventSink, LoadingBarType};
+use super::{EngineError, EngineRpcs, Handlers, streams};
+use crate::feeds::LoadingBarType;
 
 import!({ LoadingBar, LoadingBarKind, Warning } from "@amberite/contracts/engine");
 
@@ -26,20 +25,12 @@ impl Handlers {
         call: RpcContext,
     ) -> impl Stream<Item = Result<Vec<LoadingBar>, EngineError>> + Send + use<>
     {
-        let events = self.engine.events.clone();
-        // Missed changes only make the next list fresher.
-        let changes = receive(&events).filter_map(|received| {
-            ready(
-                matches!(
-                    received,
-                    Received::Event(Event::Loading(_)) | Received::Lagged
-                )
-                .then_some(()),
-            )
-        });
-        let bars = stream::once(ready(()))
-            .chain(changes)
-            .map(move |()| Ok(loading_bars(&events)));
+        let bars = self
+            .engine
+            .feeds
+            .loading_bars()
+            .changes()
+            .map(|bars| Ok(bars.into_iter().map(loading_bar).collect()));
         let rpc = self.clone();
         allowed(async move { rpc.host(&call).await.map(drop) }, bars)
     }
@@ -49,95 +40,38 @@ impl Handlers {
         _: WatchWarnings,
         call: RpcContext,
     ) -> impl Stream<Item = Result<Warning, EngineError>> + Send + use<> {
-        let warnings = changes(&self.engine.events, |event| match event {
-            Event::Warning(warning) => Some(Warning {
-                message: warning.message,
-            }),
-            _ => None,
-        });
+        let warnings = self
+            .engine
+            .feeds
+            .warnings()
+            .subscribe()
+            .map(|message| Ok(Warning { message }));
         let rpc = self.clone();
         allowed(async move { rpc.host(&call).await.map(drop) }, warnings)
     }
 }
 
-/// What a subscriber to the engine's events gets.
-pub(super) enum Received {
-    Event(Event),
-    /// It fell behind, and the events it missed are gone.
-    Lagged,
-}
-
-/// The engine's events from now on.
-pub(super) fn receive(
-    events: &EventSink,
-) -> impl Stream<Item = Received> + Send + use<> {
-    stream::unfold(events.subscribe(), |mut receiver| async move {
-        let received = match receiver.recv().await {
-            Ok(event) => Received::Event(event),
-            Err(RecvError::Lagged(_)) => Received::Lagged,
-            Err(RecvError::Closed) => return None,
-        };
-        Some((received, receiver))
-    })
-}
-
-/// The events `pick` keeps, as a stream of changes. A change missed can't be sent again, so a
-/// subscriber that falls behind gets [`Lagged`], which ends the stream.
-fn changes<T, F>(
-    events: &EventSink,
-    pick: F,
-) -> impl Stream<Item = Result<T, EngineError>> + Send + use<T, F>
-where
-    T: Send + 'static,
-    F: Fn(Event) -> Option<T> + Send + 'static,
-{
-    receive(events).filter_map(move |received| {
-        ready(match received {
-            Received::Event(event) => pick(event).map(Ok),
-            Received::Lagged => Some(Err(lagged())),
-        })
-    })
-}
-
-pub(super) fn lagged() -> EngineError {
-    Lagged {
-        message: "The stream fell behind and missed changes.".into(),
-    }
-    .into()
-}
-
 /// `stream`, once `check` passes; else `check`'s error alone.
-pub(super) fn allowed<T: Send + 'static>(
+fn allowed<T: Send + 'static>(
     check: impl Future<Output = Result<(), EngineError>> + Send + 'static,
     stream: impl Stream<Item = Result<T, EngineError>> + Send + 'static,
 ) -> impl Stream<Item = Result<T, EngineError>> + Send {
-    allowed_with(async move { check.await.map(|()| stream) })
-}
-
-pub(super) fn allowed_with<T: Send + 'static, S>(
-    stream: impl Future<Output = Result<S, EngineError>> + Send + 'static,
-) -> impl Stream<Item = Result<T, EngineError>> + Send
-where
-    S: Stream<Item = Result<T, EngineError>> + Send + 'static,
-{
-    stream::once(stream).flat_map(|made| match made {
-        Ok(stream) => stream.left_stream(),
-        Err(error) => stream::iter([Err(error)]).right_stream(),
+    stream::once(async move { check.await.map(|()| stream) }).flat_map(|made| {
+        match made {
+            Ok(stream) => stream.left_stream(),
+            Err(error) => stream::iter([Err(error)]).right_stream(),
+        }
     })
 }
 
-fn loading_bars(events: &EventSink) -> Vec<LoadingBar> {
-    events
-        .loading_bars()
-        .into_iter()
-        .map(|(id, bar)| LoadingBar {
-            id: id.to_string(),
-            message: bar.message,
-            total: bar.total,
-            current: bar.current,
-            kind: loading_bar_kind(bar.bar_type),
-        })
-        .collect()
+fn loading_bar(bar: crate::feeds::LoadingBar) -> LoadingBar {
+    LoadingBar {
+        id: bar.loading_bar_uuid.to_string(),
+        message: bar.message,
+        total: bar.total,
+        current: bar.current,
+        kind: loading_bar_kind(bar.bar_type),
+    }
 }
 
 fn loading_bar_kind(kind: LoadingBarType) -> LoadingBarKind {

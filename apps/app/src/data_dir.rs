@@ -1,12 +1,9 @@
+use crate::state::{Desktop, DesktopState};
 use anyhow::Context;
 use contracts::Side;
-use engine::{AccountEndpoints, Engine, EngineConfig, EventSink};
+use engine::{AccountEndpoints, Engine, EngineConfig, Feeds};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::sync::broadcast;
-
-use crate::local_api::events::AppEvent;
-use crate::state::{Desktop, DesktopState};
 
 const LOGS_FOLDER: &str = "launcher_logs";
 
@@ -27,8 +24,7 @@ pub fn logs_dir(identifier: &str) -> anyhow::Result<PathBuf> {
 /// engine on the data where it now is. A failed move keeps its `directory_move_*` code.
 pub async fn open(
     settings_dir: PathBuf,
-    events: EventSink,
-    app_events: broadcast::Sender<AppEvent>,
+    feeds: Feeds,
     accounts: Option<AccountEndpoints>,
     persistence: rsfx::persistence::BackingPersistence,
 ) -> anyhow::Result<Desktop> {
@@ -40,7 +36,7 @@ pub async fn open(
         settings.custom_dir.as_deref().map(Path::new),
         previous_dir(&sql).await?.as_deref().map(Path::new),
         &sql,
-        &events,
+        &feeds,
         async |dir: &Path| {
             let dir = dir.to_string_lossy();
             let commit = sqlx::query(
@@ -55,7 +51,7 @@ pub async fn open(
         },
     )
     .await?;
-    let state = Arc::new(DesktopState::new(db, app_events));
+    let state = Arc::new(DesktopState::new(db));
     let config = EngineConfig {
         db: sql,
         instances_dir: data_dir.join(engine::INSTANCES_FOLDER_NAME),
@@ -65,7 +61,7 @@ pub async fn open(
         side: Side::Client,
         max_concurrent_downloads: settings.max_concurrent_downloads as usize,
         max_concurrent_writes: settings.max_concurrent_writes as usize,
-        events,
+        feeds,
         accounts,
         hooks: Some(Arc::new(crate::hooks::DesktopHooks::new(Arc::clone(
             &state,
@@ -109,7 +105,7 @@ async fn previous_dir(
 pub(crate) mod tests {
     use super::*;
 
-    /// An App on `dir` whose events nobody reads.
+    /// An App on `dir`.
     pub(crate) async fn open(
         dir: &Path,
         accounts: Option<AccountEndpoints>,
@@ -117,8 +113,7 @@ pub(crate) mod tests {
         engine::install_crypto_provider();
         super::open(
             dir.to_path_buf(),
-            EventSink::new(),
-            broadcast::Sender::new(16),
+            Feeds::new(),
             accounts,
             rsfx::persistence::BackingPersistence::memory(),
         )

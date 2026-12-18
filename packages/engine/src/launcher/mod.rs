@@ -1,7 +1,7 @@
 //! Logic for launching Minecraft
 use crate::data::ModLoader;
-use crate::event::emit::{emit_instance, emit_loading, init_loading};
-use crate::event::{InstancePayloadType, LoadingBarType};
+use crate::feeds::LoadingBarType;
+use crate::feeds::{emit_loading, init_loading};
 use crate::install::{
     InstallJavaStep, InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
@@ -431,7 +431,7 @@ async fn install_minecraft_inner(
     let loading_bar = if reporter.is_none() {
         Some(
             init_loading(
-                &state.events,
+                &state.feeds,
                 LoadingBarType::MinecraftDownload {
                     // If we are downloading minecraft for a profile, provide its name and uuid
                     instance_name: instance.name.clone(),
@@ -455,8 +455,7 @@ async fn install_minecraft_inner(
         &state.pool,
     )
     .await?;
-    emit_instance(&state.events, &instance.id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, &instance.id);
 
     let result = Box::pin(async {
 		let instance_path =
@@ -814,7 +813,7 @@ async fn install_minecraft_inner(
 			&state.pool,
 		)
 		.await?;
-		emit_instance(&state.events, &instance.id, InstancePayloadType::Edited).await?;
+		crate::changes::instance(state, &instance.id);
 	}
     if let Some(loading_bar) = &loading_bar {
         emit_loading(loading_bar, 1.0, Some("Finished installing"))?;
@@ -837,17 +836,8 @@ async fn install_minecraft_inner(
                 "Failed to restore install stage for instance {}: {error}",
                 instance.id
             );
-        } else if let Err(error) = emit_instance(
-            &state.events,
-            &instance.id,
-            InstancePayloadType::Edited,
-        )
-        .await
-        {
-            tracing::error!(
-                "Failed to emit restored install stage for instance {}: {error}",
-                instance.id
-            );
+        } else {
+            crate::changes::instance(state, &instance.id);
         }
     }
 
@@ -1200,8 +1190,8 @@ pub async fn launch_minecraft(
     if let QuickPlayType::Server(address) = &mut quick_play_type
         && quick_play_version.server >= QuickPlayServerVersion::BuiltinLegacy
     {
-        // Report the join for the original server address immediately so
-        // recent-worlds can match without DNS/SRV resolution.
+        // Record the join for the original server address now, so recent worlds
+        // match it without DNS/SRV resolution.
         let original = match address {
             ServerAddress::Unresolved(address) => parse_server_address(address)
                 .ok()
@@ -1213,13 +1203,16 @@ pub async fn launch_minecraft(
             } => Some((original_host.clone(), *original_port)),
         };
         if let Some((host, port)) = original {
-            crate::event::emit::emit_server_joined(
-                &state.events,
+            crate::state::record_join(
+                state,
                 &instance.id,
-                &host,
-                port,
-                Utc::now(),
-            );
+                crate::state::ServerJoin {
+                    host,
+                    port,
+                    time: Utc::now(),
+                },
+            )
+            .await;
         }
 
         address.resolve().await?;

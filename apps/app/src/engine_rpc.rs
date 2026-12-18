@@ -86,19 +86,13 @@ pub fn plugin<R: Runtime>(rpc: EngineRpc, cores: Arc<Cores>) -> impl Plugin<R> {
             let startup = startup.clone();
             move |_: WatchScreenshots, _| {
                 let startup = startup.clone();
-                stream::once(async move {
-                    let desktop = startup
+                let ready = async move {
+                    startup
                         .ready()
                         .await
-                        .map_err(|error| Failure::die(error.description))?;
-                    crate::screenshots::watch_screenshots(&desktop)
-                        .await
-                        .map_err(die)
-                })
-                .flat_map(|opened| match opened {
-                    Ok(changes) => changes.map(Ok).left_stream(),
-                    Err(failure) => stream::iter([Err(failure)]).right_stream(),
-                })
+                        .map_err(|error| Failure::die(error.description))
+                };
+                watch(ready, crate::screenshots::watch_screenshots)
             }
         })
         .include(|builder| settings_handlers(builder, startup))

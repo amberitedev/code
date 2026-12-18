@@ -76,8 +76,8 @@ export async function server(
 			// The server is let go however the install ended; a failed run stays listed, waiting.
 			const runs = await engine(core, (rpc) => rpc.WatchWorkflows().pipe(Stream.runHead))
 			const failed =
-				runs._tag === 'Some' && runs.value._tag === 'Snapshot'
-					? runs.value.rows.find((run) => run.instanceId === id && run.status._tag === 'Failed')
+				runs._tag === 'Some'
+					? runs.value.find((run) => run.instanceId === id && run.status._tag === 'Failed')
 					: undefined
 			if (failed?.status._tag === 'Failed')
 				throw new FixtureError({

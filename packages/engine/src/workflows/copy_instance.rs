@@ -7,8 +7,6 @@ use rsfx::workflow::WorkflowInstance;
 
 use super::runs::{phase_details, phase_id};
 use super::{Kind, RunProgress, Steps, new_instance};
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
 use crate::install::runner::NewInstance;
 use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
@@ -137,7 +135,8 @@ async fn copy(
                 engine,
             )
             .await?;
-            emit_instance(&engine.events, id, InstancePayloadType::Edited).await
+            crate::changes::instance(engine, id);
+            Ok(())
         })
         .await
 }

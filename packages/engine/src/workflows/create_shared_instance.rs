@@ -9,8 +9,6 @@ use super::runs::{phase_details, phase_id};
 use super::{Kind, RunProgress, Steps, new_instance};
 use crate::Engine;
 use crate::api::instance::shared_install_data;
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
 use crate::install::runner::shared_instance;
 use crate::install::shared_instance::{
     apply_shared_instance_content, attach_pending_shared_instance,
@@ -112,8 +110,8 @@ async fn attach(
     data: &SharedInstanceInstallData,
 ) -> crate::Result<()> {
     attach_pending_shared_instance(instance_id, data, &engine.pool).await?;
-    emit_instance(&engine.events, instance_id, InstancePayloadType::Edited)
-        .await
+    crate::changes::instance(engine, instance_id);
+    Ok(())
 }
 
 async fn install(
@@ -133,12 +131,8 @@ async fn install(
                 .await?;
             finalize_shared_instance_attachment(instance_id, data, engine)
                 .await?;
-            emit_instance(
-                &engine.events,
-                instance_id,
-                InstancePayloadType::Edited,
-            )
-            .await
+            crate::changes::instance(engine, instance_id);
+            Ok(())
         })
         .await
 }

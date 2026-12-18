@@ -77,7 +77,7 @@ impl EngineHandle {
         });
     }
 
-    /// Never returns after a failed start; the page shows that failure from `/events` instead.
+    /// Never returns after a failed start; the page shows that failure from `WatchStartup` instead.
     pub async fn get(&self) -> Desktop {
         let mut startup = self.startup.subscribe();
         let startup = startup

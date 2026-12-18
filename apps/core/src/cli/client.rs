@@ -213,7 +213,7 @@ impl Client {
             let Message::Text(text) = message? else {
                 continue;
             };
-            // The engine's events read as no `CoreEvent`, and are skipped.
+            // Console lines read as no `CoreEvent`, and are skipped.
             if let Ok(CoreEvent::OpEnded { op: ended, error }) =
                 serde_json::from_str(&text)
                 && ended == op

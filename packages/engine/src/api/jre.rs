@@ -1,5 +1,5 @@
 //! Authentication flow interface
-use crate::event::emit::{emit_loading, init_loading};
+use crate::feeds::{emit_loading, init_loading};
 use crate::install::{
     InstallJavaStep, InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
@@ -451,7 +451,7 @@ async fn install_java(
     let loading_bar = if show_loading {
         Some(
             init_loading(
-                &state.events,
+                &state.feeds,
                 LoadingBarType::JavaDownload {
                     version: java_version,
                 },

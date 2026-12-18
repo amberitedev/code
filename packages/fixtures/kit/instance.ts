@@ -10,7 +10,6 @@ import * as Stream from 'effect/Stream'
 import { call } from '../src/call.ts'
 import { type App, type Core, FixtureError, state, step, until } from '../src/context.ts'
 import { engine } from '../src/engine.ts'
-import { ended } from '../src/ops.ts'
 import { sql } from '../src/rows.ts'
 import { pinnedVersion } from './mods.ts'
 
@@ -163,20 +162,31 @@ export async function instance(
 	// That first version leaves loose files out; they go up in a second one, before anyone joins.
 	if (files.length > 0) {
 		const preview = await engine(owner, (rpc) => rpc.GetSharedInstancePublishPreview(ref))
-		const publish = NodeCrypto.randomUUID()
-		await step(`${owner.name} shares the files of "${spec.name}"`, () =>
-			ended(owner, publish, () =>
-				call(owner, localSharing.publishSharedInstance, null, {
-					op: publish,
-					instance_id: made.id,
-					file_paths: (preview?.files ?? [])
-						.filter((file) => !file.blocked)
-						.map((file) => file.path),
-					removed_paths: [],
-					server_core_id: null,
-				}),
-			),
-		)
+		const paths = (preview?.files ?? []).filter((file) => !file.blocked).map((file) => file.path)
+		await step(`${owner.name} shares the files of "${spec.name}"`, async () => {
+			await call(owner, localSharing.publishSharedInstance, null, {
+				op: NodeCrypto.randomUUID(),
+				instance_id: made.id,
+				file_paths: paths,
+				removed_paths: [],
+				server_core_id: null,
+			})
+			// The publish runs in the background and reports nothing: its new version shows it ended.
+			await until(
+				`"${spec.name}" publishes a version with its files (the App's log says why not)`,
+				async () => {
+					const published = await engine(owner, (rpc) => rpc.GetSharedInstancePublishPreview(ref))
+					const shared = new Set(
+						published?.files.filter((file) => file.shared).map((file) => file.path),
+					)
+					return (
+						(published?.latestVersion ?? 0) > (preview?.latestVersion ?? 0) &&
+						paths.every((path) => shared.has(path))
+					)
+				},
+				{ timeoutMs: 15 * 60_000, everyMs: 1000 },
+			)
+		})
 	}
 	for (const member of members) {
 		if (!invited.users.some((user) => user.id === member.account.id)) {
@@ -218,17 +228,9 @@ export async function finished(who: App | Core, executionId: string): Promise<vo
 	// Undefined while the run goes on, null once it is gone, or why it failed. A finished run is removed.
 	const outcome = await engine(who, (rpc) =>
 		rpc.WatchWorkflows().pipe(
-			Stream.map((change) => {
-				switch (change._tag) {
-					case 'Snapshot': {
-						const run = change.rows.find((row) => row.executionId === executionId)
-						return run ? failed(run) : null
-					}
-					case 'Upsert':
-						return change.row.executionId === executionId ? failed(change.row) : undefined
-					case 'Remove':
-						return change.id === executionId ? null : undefined
-				}
+			Stream.map((runs) => {
+				const run = runs.find((row) => row.executionId === executionId)
+				return run ? failed(run) : null
 			}),
 			Stream.filter((each) => each !== undefined),
 			Stream.runHead,

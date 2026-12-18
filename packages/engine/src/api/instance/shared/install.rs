@@ -88,8 +88,7 @@ pub async fn dismiss_shared_instance_restored_notice(
         &state.pool,
     )
     .await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(())
 }
@@ -420,8 +419,7 @@ pub(crate) async fn check_shared_instance_availability_before_launch(
             &state.pool,
         )
         .await?;
-        emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-            .await?;
+        crate::changes::instance(state, instance_id);
     }
 
     if let Some(server) = remote.linked_server
@@ -673,8 +671,7 @@ pub(super) async fn handle_unavailable_shared_instance_if_current_user(
             }
         }
     }
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(())
 }

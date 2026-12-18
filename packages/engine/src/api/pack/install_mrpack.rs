@@ -1,7 +1,7 @@
 use crate::Engine;
 use crate::api::instance::CONFIG_FILE_EXTENSIONS;
 use crate::api::server_list::MODPACK_SERVER_PATHS;
-use crate::event::emit::loading_try_for_each_concurrent;
+use crate::feeds::loading_try_for_each_concurrent;
 use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter, InstallProgressSecondary,

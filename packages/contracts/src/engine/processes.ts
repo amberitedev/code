@@ -1,5 +1,4 @@
 /** Running games. */
-import { LiveMap } from '@rsfx/effect'
 import * as Schema from 'effect/Schema'
 import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
@@ -38,9 +37,9 @@ export const InstanceProcessRpcs = RpcGroup.make(
 
 /** Running games, whichever instance. Each call fails only with its own errors. */
 export const ProcessRpcs = RpcGroup.make(
-	/** The running games of every instance the caller may view, live: every row, then each change. */
+	/** The running games of every instance the caller may view, the whole list now, then again after each change. */
 	Rpc.make('WatchProcesses', {
-		success: LiveMap.Change(Process, Schema.String),
+		success: Schema.Array(Process),
 		error: Schema.Union([SessionEnded, Forbidden]),
 		stream: true,
 	}),

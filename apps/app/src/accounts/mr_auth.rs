@@ -162,7 +162,6 @@ async fn reconnect_friends(
             &state.api_semaphore,
             &state.sessions,
             &state.process_manager,
-            state.app_events(),
         )
         .await
     {

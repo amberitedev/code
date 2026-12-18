@@ -94,10 +94,7 @@ pub fn queue_game_locale_index(state: &Desktop) {
     state.synced_options().locales.queue();
 }
 
-pub(crate) fn start_game_locale_indexer(
-    state: Desktop,
-    on_indexed: impl Fn() + Send + 'static,
-) {
+pub(crate) fn start_game_locale_indexer(state: Desktop) {
     if state
         .synced_options()
         .locales
@@ -114,7 +111,6 @@ pub(crate) fn start_game_locale_indexer(
             if let Err(error) = index_installed_sources(&state).await {
                 tracing::warn!(%error, "Game setting locales: indexing failed");
             }
-            on_indexed();
         }
     });
 }

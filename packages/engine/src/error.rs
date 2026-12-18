@@ -206,8 +206,8 @@ pub enum ErrorKind {
     #[error("error parsing date: {0}")]
     ChronoParseError(#[from] chrono::ParseError),
 
-    #[error("event error: {0}")]
-    EventError(#[from] crate::event::EventError),
+    #[error("loading error: {0}")]
+    LoadingError(#[from] crate::feeds::LoadingError),
 
     #[error("zip error: {0}")]
     ZipError(#[from] ZipError),

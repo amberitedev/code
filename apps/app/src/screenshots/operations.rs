@@ -16,8 +16,6 @@ use super::reconciliation::{
 use super::rows as screenshot_rows;
 use anyhow::{Context, bail};
 use engine::ErrorKind;
-use engine::InstancePayloadType;
-use engine::emit_instance;
 use engine::state::DirectoryInfo;
 use engine::state::instances::adapters::sqlite::instance_rows::{
     self, InstanceScreenshotSource,
@@ -480,12 +478,7 @@ pub async fn save_edited_screenshot(
     saved.modified_at = saved_row.modified_at;
     saved.group_id = saved_row.group_id;
 
-    let _ = emit_instance(
-        &state.events,
-        &saved.instance_id,
-        InstancePayloadType::ScreenshotsUpdated,
-    )
-    .await;
+    engine::changes::screenshots(state);
 
     Ok(saved)
 }

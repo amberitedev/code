@@ -218,13 +218,7 @@ export type CoreValues = None<WrongValues<typeof generatedCore, typeof core>>
 
 export type EngineTypes = None<
 	WrongTypes<{
-		EngineEvent: [generatedEngine.EngineEvent, typeof engine.EngineEvent]
-		LoadingPayload: [generatedEngine.LoadingPayload, typeof engine.LoadingPayload]
 		LoadingBarType: [generatedEngine.LoadingBarType, typeof engine.LoadingBarType]
-		ProcessPayload: [generatedEngine.ProcessPayload, typeof engine.ProcessPayload]
-		ProcessPayloadType: [generatedEngine.ProcessPayloadType, typeof engine.ProcessPayloadType]
-		InstancePayload: [generatedEngine.InstancePayload, typeof engine.InstancePayload]
-		InstancePayloadType: [generatedEngine.InstancePayloadType, typeof engine.InstancePayloadType]
 		InstallPhaseId: [generatedEngine.InstallPhaseId, typeof engine.InstallPhaseId]
 		InstallProgress: [generatedEngine.InstallProgress, typeof engine.InstallProgress]
 		InstallProgressSecondary: [
@@ -234,7 +228,6 @@ export type EngineTypes = None<
 		InstallPhaseDetails: [generatedEngine.InstallPhaseDetails, typeof engine.InstallPhaseDetails]
 		InstallJavaStep: [generatedEngine.InstallJavaStep, typeof engine.InstallJavaStep]
 		ImportLauncherType: [generatedEngine.ImportLauncherType, typeof engine.ImportLauncherType]
-		WarningPayload: [generatedEngine.WarningPayload, typeof engine.WarningPayload]
 		LogPayload: [generatedEngine.LogPayload, typeof engine.LogPayload]
 		LogEvent: [generatedEngine.LogEvent, typeof engine.LogEvent]
 		Log4jEvent: [generatedEngine.Log4jEvent, typeof engine.Log4jEvent]
@@ -542,8 +535,6 @@ export type AppTypes = None<
 		NewShortcut: [generatedApp.NewShortcut, typeof app.NewShortcut]
 		WebviewLog: [generatedApp.WebviewLog, typeof app.WebviewLog]
 		WebviewLogLevel: [generatedApp.WebviewLogLevel, typeof app.WebviewLogLevel]
-		LocalEvent: [generatedApp.LocalEvent, typeof app.LocalEvent]
-		AppEvent: [generatedApp.AppEvent, typeof app.AppEvent]
 		Command: [generatedApp.Command, typeof app.Command]
 		AmberiteCommand: [generatedApp.AmberiteCommand, typeof app.AmberiteCommand]
 		RecentIconConfigs: [generatedApp.RecentIconConfigs, typeof app.RecentIconConfigs]
@@ -677,7 +668,6 @@ export type AppTypes = None<
 		ExternalSave: [generatedApp.ExternalSave, typeof app.ExternalSave]
 		LocalUpload: [generatedApp.LocalUpload, typeof app.LocalUpload]
 		InstanceFileSave: [generatedApp.InstanceFileSave, typeof app.InstanceFileSave]
-		OpResponse: [generatedApp.OpResponse, typeof app.OpResponse]
 		AvailableUpdate: [generatedApp.AvailableUpdate, typeof app.AvailableUpdate]
 		UpdateDownload: [generatedApp.UpdateDownload, typeof app.UpdateDownload]
 		RestartAfterUpdate: [generatedApp.RestartAfterUpdate, typeof app.RestartAfterUpdate]
@@ -711,13 +701,7 @@ export type AppTypes = None<
 		InstanceGroupRef: [generatedApp.InstanceGroupRef, typeof app.InstanceGroupRef]
 		NewInstanceGroup: [generatedApp.NewInstanceGroup, typeof app.NewInstanceGroup]
 		InstanceGroupUpdate: [generatedApp.InstanceGroupUpdate, typeof app.InstanceGroupUpdate]
-		InstanceGroupsChangedPayload: [
-			generatedApp.InstanceGroupsChangedPayload,
-			typeof app.InstanceGroupsChangedPayload,
-		]
 		OnboardingChecklist: [generatedApp.OnboardingChecklist, typeof app.OnboardingChecklist]
-		FriendPayload: [generatedApp.FriendPayload, typeof app.FriendPayload]
-		FriendStatusPayload: [generatedApp.FriendStatusPayload, typeof app.FriendStatusPayload]
 		CommandPayload: [generatedApp.CommandPayload, typeof app.CommandPayload]
 		JavaTest: [generatedApp.JavaTest, typeof app.JavaTest]
 		JavaAtPath: [generatedApp.JavaAtPath, typeof app.JavaAtPath]

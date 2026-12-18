@@ -1,5 +1,5 @@
 //! `GET /events`: one socket per client, on which it subscribes to topics
-//! (`contracts::core::Topic`) and gets the Core's [`CoreEvent`]s and the engine's events for them.
+//! (`contracts::core::Topic`) and gets the Core's [`CoreEvent`]s and console lines for them.
 //! Only the owner opens one, and the owner sees every topic of a server that exists. The session
 //! is checked again when it changes, when the socket falls behind, and every [`RECHECK_EVERY`];
 //! one that ended closes the socket.
@@ -24,7 +24,7 @@ use contracts::{
     ApiError, ErrorCode,
     core::{ClientMessage, PowerState, ServerPower, Topic},
 };
-use engine::{Event, LogEvent, LogPayload};
+use engine::{LogEvent, LogPayload};
 use tokio::sync::{
     broadcast::{self, error::RecvError},
     mpsc,
@@ -72,7 +72,6 @@ pub async fn socket(
         .into_response();
     };
     let core = state.events.subscribe();
-    let engine = state.engine.events.subscribe();
     upgrade.on_upgrade(move |socket| {
         let (console, consoles) = mpsc::channel(CONSOLE_CAPACITY);
         Loop {
@@ -82,7 +81,7 @@ pub async fn socket(
             topics: HashMap::new(),
             console,
         }
-        .run(socket, changes, core, engine, consoles)
+        .run(socket, changes, core, consoles)
     })
 }
 
@@ -118,10 +117,17 @@ enum Line {
     Lagged,
 }
 
-/// A console line as the engine's `log` event, the same as an App instance's.
-fn log_event(server: String, line: String) -> Event {
-    Event::Log(LogPayload {
+/// A console line: `{ type: "log", payload }`.
+#[derive(serde::Serialize)]
+#[serde(tag = "type", content = "payload", rename_all = "snake_case")]
+enum ConsoleEvent {
+    Log(LogPayload),
+}
+
+fn log_event(server: String, line: String) -> ConsoleEvent {
+    ConsoleEvent::Log(LogPayload {
         instance_id: server,
+        seq: 0,
         event: LogEvent::Legacy { message: line },
     })
 }
@@ -132,7 +138,6 @@ impl Loop {
         mut socket: WebSocket,
         mut changes: broadcast::Receiver<Changed>,
         mut core: broadcast::Receiver<CoreEvent>,
-        mut engine: broadcast::Receiver<Event>,
         mut consoles: mpsc::Receiver<Line>,
     ) {
         let mut recheck = tokio::time::interval(RECHECK_EVERY);
@@ -142,7 +147,6 @@ impl Loop {
                 &mut socket,
                 &mut changes,
                 &mut core,
-                &mut engine,
                 &mut consoles,
                 &mut recheck,
             )
@@ -155,7 +159,6 @@ impl Loop {
         socket: &mut WebSocket,
         changes: &mut broadcast::Receiver<Changed>,
         core: &mut broadcast::Receiver<CoreEvent>,
-        engine: &mut broadcast::Receiver<Event>,
         consoles: &mut mpsc::Receiver<Line>,
         recheck: &mut tokio::time::Interval,
     ) -> Result<(), Closed> {
@@ -165,19 +168,6 @@ impl Loop {
                     Ok(event) => {
                         if self.wants(&event) {
                             send(socket, &event).await?;
-                        }
-                        false
-                    }
-                    Err(RecvError::Lagged(_)) => true,
-                    Err(RecvError::Closed) => return Err(Closed),
-                },
-                event = engine.recv() => match event {
-                    Ok(event) => {
-                        if self.wants_engine(&event) {
-                            send(socket, &event).await?;
-                        }
-                        if let Some(changed) = self.server_changed(&event) {
-                            send(socket, &changed).await?;
                         }
                         false
                     }
@@ -331,29 +321,6 @@ impl Loop {
         self.topics.contains_key(&topic)
     }
 
-    /// A server's instance was made, edited, removed or had content installed: what its `Server`
-    /// shows may have changed, for whoever watches it.
-    fn server_changed(&self, event: &Event) -> Option<CoreEvent> {
-        let Event::Instance(payload) = event else {
-            return None;
-        };
-        use engine::InstancePayloadType::*;
-        if !matches!(
-            payload.event,
-            Created
-                | Edited
-                | Removed
-                | ContentInstallFinished { .. }
-                | ContentInstallFailed { .. }
-        ) {
-            return None;
-        }
-        let changed = CoreEvent::ServerChanged {
-            server: payload.instance_id.clone(),
-        };
-        self.wants(&changed).then_some(changed)
-    }
-
     /// Every server on the Core.
     async fn all_servers(&self) -> Vec<String> {
         crate::servers::server_rows::ids(&self.state.db)
@@ -377,25 +344,12 @@ impl Loop {
             })
             .collect()
     }
-
-    fn wants_engine(&self, event: &Event) -> bool {
-        let instance = match event {
-            Event::Instance(payload) => &payload.instance_id,
-            Event::Process(payload) => &payload.instance_id,
-            Event::FilesChanged { instance_id } => instance_id,
-            _ => return false,
-        };
-        self.topics.contains_key(&Topic::Instance {
-            id: instance.clone(),
-        })
-    }
 }
 
-/// The server a topic is about. On a Core an instance is a server.
+/// The server a topic is about.
 fn server_of(topic: &Topic) -> Option<&str> {
     match topic {
-        Topic::Instance { id }
-        | Topic::Console { id }
+        Topic::Console { id }
         | Topic::Server { id }
         | Topic::Backups { id } => Some(id),
         Topic::Servers => None,

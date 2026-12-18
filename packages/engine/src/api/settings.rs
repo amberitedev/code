@@ -1,6 +1,6 @@
 //! Theseus settings management interface
 
-use crate::event::EventSink;
+use crate::feeds::Feeds;
 use crate::state::DirectoryInfo;
 use crate::state::content_store::ContentStore;
 pub use crate::state::content_store::StoreUsage;
@@ -34,13 +34,13 @@ pub async fn store_set_cache_limit(
 /// Finishes a pending data-directory move before `Engine::new`, and returns the data directory:
 /// `custom_dir`, else `settings_dir`. `commit` records it in the host's settings as both the
 /// custom and the previous directory.
-#[tracing::instrument(skip(sql, events, commit))]
+#[tracing::instrument(skip(sql, feeds, commit))]
 pub async fn prepare_data_dir(
     settings_dir: &Path,
     custom_dir: Option<&Path>,
     prev_custom_dir: Option<&Path>,
     sql: &SqliteClient,
-    events: &EventSink,
+    feeds: &Feeds,
     commit: impl AsyncFnOnce(&Path) -> crate::Result<()>,
 ) -> crate::Result<PathBuf> {
     let _lock = ContentStore::lock_process(settings_dir).await?;
@@ -50,7 +50,7 @@ pub async fn prepare_data_dir(
         data_dir,
         settings_dir,
         sql,
-        events,
+        feeds,
         commit,
     )
     .await?;
@@ -87,7 +87,7 @@ mod tests {
             Some(&new),
             Some(&old),
             &sql,
-            &EventSink::new(),
+            &Feeds::new(),
             async |dir: &Path| {
                 committed = Some(dir.to_path_buf());
                 Ok(())

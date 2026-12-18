@@ -252,7 +252,7 @@ fn format_count(count: usize) -> String {
 }
 
 async fn maybe_emit_log_compaction_warning(
-    events: &crate::event::EventSink,
+    feeds: &crate::feeds::Feeds,
     file_name: &str,
     stats: LogCompactionStats,
 ) {
@@ -260,7 +260,7 @@ async fn maybe_emit_log_compaction_warning(
         return;
     }
 
-    let _ = crate::event::emit::emit_warning(events, &format!(
+    let _ = crate::feeds::emit_warning(feeds, &format!(
         "Modrinth App has compacted {} repeated log lines in {} before displaying it for performance reasons.",
         format_count(stats.compacted_lines),
         file_name,
@@ -448,12 +448,8 @@ async fn get_output_by_filename_from_path(
         compacted.map_err(|e| IOError::with_path(e, &path))
     })
     .await??;
-    maybe_emit_log_compaction_warning(
-        &state.events,
-        file_name,
-        compacted.stats,
-    )
-    .await;
+    maybe_emit_log_compaction_warning(&state.feeds, file_name, compacted.stats)
+        .await;
     Ok(CensoredString::censor(compacted.output, &credentials))
 }
 
@@ -507,23 +503,24 @@ pub async fn delete_logs_by_filename(
     Ok(())
 }
 
+/// A game's recent output, and the sequence number of the last message it holds.
 #[tracing::instrument(skip(state))]
 pub async fn get_live_log_buffer(
     state: &Engine,
     instance_id: &str,
-) -> crate::Result<CensoredString> {
-    let lines = state.process_manager.get_log_buffer(instance_id);
+) -> crate::Result<(CensoredString, u64)> {
+    let (lines, last) = state.process_manager.get_log_buffer(instance_id);
     let joined = lines.join("\n");
     let compacted = compact_duplicate_lines(&joined);
 
     let credentials = state.hooks().secrets(state).await?.minecraft;
     maybe_emit_log_compaction_warning(
-        &state.events,
+        &state.feeds,
         "live log",
         compacted.stats,
     )
     .await;
-    Ok(CensoredString::censor(compacted.output, &credentials))
+    Ok((CensoredString::censor(compacted.output, &credentials), last))
 }
 
 pub async fn clear_live_log_buffer(

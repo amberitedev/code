@@ -9,8 +9,6 @@ use rsfx::workflow::WorkflowInstance;
 
 use super::runs::{phase_details, phase_id};
 use super::{Kind, RunProgress, Steps};
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
 use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
     InstallProgressReporter,
@@ -132,8 +130,8 @@ async fn restore(
             &engine.pool,
         )
         .await?;
-        emit_instance(&engine.events, &instance_id, InstancePayloadType::Edited)
-            .await
+        crate::changes::instance(&engine, &instance_id);
+        Ok(())
     })
     .await;
 }

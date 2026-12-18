@@ -22,7 +22,6 @@ use engine::state::{
 };
 use engine::util::io;
 use engine::{ErrorKind, InvalidPack};
-use engine::{InstancePayloadType, emit_instance};
 use std::io::{Cursor, Read};
 use std::path::Path;
 use uuid::Uuid;
@@ -491,8 +490,7 @@ async fn sync_pack_once(
         );
     }
     apply_all(&mut library, state).await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Synced)
-        .await?;
+    engine::changes::content(state, instance_id);
     Ok(())
 }
 
@@ -681,7 +679,6 @@ pub async fn desync_pack(
     } else {
         write_library(&library, state).await?;
     }
-    emit_instance(&state.events, instance_id, InstancePayloadType::Synced)
-        .await?;
+    engine::changes::content(state, instance_id);
     Ok(())
 }

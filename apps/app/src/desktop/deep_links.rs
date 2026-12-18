@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, bail};
-use engine::{ErrorKind, EventSink, emit_warning, util::io};
+use engine::{ErrorKind, Feeds, emit_warning, util::io};
 use serde::{Deserialize, Serialize};
 use url::form_urlencoded;
 use urlencoding::decode;
@@ -47,7 +47,7 @@ pub enum CommandPayload {
 /// subdomain1/subdomain2
 /// (Does not include modrinth://)
 pub async fn handle_url(
-    events: &EventSink,
+    feeds: &Feeds,
     sublink: &str,
 ) -> engine::Result<CommandPayload> {
     Ok(match sublink.split_once('/') {
@@ -93,7 +93,7 @@ pub async fn handle_url(
                 },
                 Err(e) => {
                     emit_warning(
-                        events,
+                        feeds,
                         &format!(
                             "Invalid UTF-8 in shared instance invite path: {e}"
                         ),
@@ -125,7 +125,7 @@ pub async fn handle_url(
 
             if server.is_some() && singleplayer_world.is_some() {
                 emit_warning(
-                    events,
+                    feeds,
                     "Invalid command, cannot launch both a server and a singleplayer world",
                 )
                 .await?;
@@ -143,7 +143,7 @@ pub async fn handle_url(
                 },
                 Err(e) => {
                     emit_warning(
-                        events,
+                        feeds,
                         &format!("Invalid UTF-8 in instance path: {e}"),
                     )
                     .await?;
@@ -155,7 +155,7 @@ pub async fn handle_url(
         }
         _ => {
             emit_warning(
-                events,
+                feeds,
                 &format!("Invalid command, unrecognized path: {sublink}"),
             )
             .await?;
@@ -167,7 +167,7 @@ pub async fn handle_url(
 }
 
 pub async fn parse_command(
-    events: &EventSink,
+    feeds: &Feeds,
     command_string: &str,
 ) -> engine::Result<CommandPayload> {
     tracing::debug!("Parsing external command");
@@ -175,7 +175,7 @@ pub async fn parse_command(
     // modrinth://some-command
     // This occurs when following a web redirect link
     if let Some(sublink) = command_string.strip_prefix("modrinth://") {
-        Ok(handle_url(events, sublink).await?)
+        Ok(handle_url(feeds, sublink).await?)
     } else {
         // We assume anything else is a filepath to an .mrpack file
         let path = PathBuf::from(command_string);
@@ -188,7 +188,7 @@ pub async fn parse_command(
             });
         }
         emit_warning(
-            events,
+            feeds,
             &format!(
                 "Invalid command, unrecognized filetype: {}",
                 path.display()

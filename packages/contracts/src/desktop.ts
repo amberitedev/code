@@ -1,5 +1,4 @@
 /** The desktop host's own RPCs, beside the engine's: what only the App's Rust answers. */
-import { LiveMap } from '@rsfx/effect'
 import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
@@ -45,9 +44,9 @@ export const DesktopRpcs = RpcGroup.make(
 	Rpc.make('WatchStartup', { success: Startup, stream: true }),
 	/** Starts the engine again after it failed. Does nothing while starting or once ready. */
 	Rpc.make('RetryStartup', {}),
-	/** Every instance's screenshots, live: every row, then each change. */
+	/** Every instance's screenshots, the whole list now, then again after each change. */
 	Rpc.make('WatchScreenshots', {
-		success: LiveMap.Change(Screenshot, Schema.String),
+		success: Schema.Array(Screenshot),
 		stream: true,
 	}),
 ).merge(AppSettingsRpcs)

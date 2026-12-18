@@ -7,12 +7,9 @@ use std::sync::{Arc, Weak};
 use dashmap::DashMap;
 use engine::Engine;
 use sqlx::SqlitePool;
-use tokio::sync::{Mutex, OwnedMutexGuard, broadcast};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
-use crate::local_api::events::AppEvent;
 use crate::synced_options::state::SyncedOptions;
-
-rsfx::import!({ Screenshot } from "@amberite/contracts/desktop");
 
 /// The App's engine with app.db and the state that lives as long as it. Clones share both. It
 /// derefs to the engine, so engine calls take it as they are.
@@ -25,32 +22,21 @@ pub struct Desktop {
 /// What the App keeps beside its engine.
 pub struct DesktopState {
     pub(crate) db: SqlitePool,
-    events: broadcast::Sender<AppEvent>,
     pub(crate) synced_options: SyncedOptions,
     screenshots: DashMap<String, Arc<Mutex<()>>>,
-    live_screenshots: engine::live::Watched<String, Screenshot>,
 }
 
 impl DesktopState {
-    pub fn new(db: SqlitePool, events: broadcast::Sender<AppEvent>) -> Self {
+    pub fn new(db: SqlitePool) -> Self {
         Self {
             db,
-            events,
             synced_options: SyncedOptions::default(),
             screenshots: DashMap::default(),
-            live_screenshots: engine::live::Watched::default(),
         }
     }
 }
 
 impl Desktop {
-    /// Every screenshot, while anyone watches them.
-    pub(crate) fn live_screenshots(
-        &self,
-    ) -> &engine::live::Watched<String, Screenshot> {
-        &self.state.live_screenshots
-    }
-
     pub fn new(engine: Arc<Engine>, state: Arc<DesktopState>) -> Self {
         Self { engine, state }
     }
@@ -73,15 +59,6 @@ impl Desktop {
 
     pub(crate) fn synced_options(&self) -> &SyncedOptions {
         &self.state.synced_options
-    }
-
-    /// Sends an App event to every `/events` socket.
-    pub fn emit(&self, event: AppEvent) {
-        let _ = self.state.events.send(event);
-    }
-
-    pub fn app_events(&self) -> &broadcast::Sender<AppEvent> {
-        &self.state.events
     }
 
     /// Serializes screenshot changes in one instance.

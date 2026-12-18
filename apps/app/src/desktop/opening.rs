@@ -7,15 +7,13 @@ use contracts::{
 };
 use engine::emit_warning;
 use tauri::{Manager, Runtime};
-use tokio::sync::broadcast;
 
 use super::AppSlot;
 use crate::accounts::oauth_utils::auth_code_reply::{
     normalize_deep_link_command, parse_auth_deeplink, submit_deeplink,
 };
-use crate::local_api::{
-    endpoints::desktop::GetOpeningCommand,
-    events::{AmberiteCommand, AppEvent, Command},
+use crate::local_api::endpoints::desktop::{
+    AmberiteCommand, Command, GetOpeningCommand,
 };
 
 pub fn routes(app: AppSlot) -> Router {
@@ -48,21 +46,21 @@ fn amberite_command(command: &str) -> Option<AmberiteCommand> {
 }
 
 async fn parse_opening_command(
-    events: &engine::EventSink,
+    feeds: &engine::Feeds,
     command: &str,
 ) -> engine::Result<Command> {
     if let Some(command) = amberite_command(command) {
         return Ok(Command::Amberite(command));
     }
     Ok(Command::Modrinth(
-        crate::desktop::deep_links::parse_command(events, command).await?,
+        crate::desktop::deep_links::parse_command(feeds, command).await?,
     ))
 }
 
 // Get opening command
 // For example, if a user clicks on an .mrpack to open the app.
 // This should be called once and only when the app is done booting up and ready to receive a command
-// Returns a Command struct- see events.js
+// Returns a Command struct
 #[cfg(target_os = "macos")]
 async fn get_opening_command(
     app: &tauri::AppHandle,
@@ -71,16 +69,16 @@ async fn get_opening_command(
         return Ok(None);
     }
     let state = crate::macos::deep_link::get_or_init_payload(app);
-    let events = app.state::<engine::EventSink>();
+    let feeds = app.state::<engine::Feeds>();
     let payload = state.payload.lock().await;
     let cmd_arg = std::env::args_os()
         .nth(1)
         .map(|path| path.to_string_lossy().to_string());
 
     return if let Some(payload) = payload.as_ref() {
-        opening_command(&events, payload).await
+        opening_command(&feeds, payload).await
     } else if let Some(cmd_arg) = cmd_arg {
-        opening_command(&events, &cmd_arg).await
+        opening_command(&feeds, &cmd_arg).await
     } else {
         Ok(None)
     };
@@ -93,34 +91,30 @@ async fn get_opening_command(
     if crate::dev::config().is_some() {
         return Ok(None);
     }
-    let events = app.state::<engine::EventSink>();
+    let feeds = app.state::<engine::Feeds>();
     // Tauri is not CLI, we use arguments as path to file to call
     let cmd_arg = std::env::args_os().nth(1);
 
     let cmd_arg = cmd_arg.map(|path| path.to_string_lossy().to_string());
     if let Some(cmd) = cmd_arg {
-        return opening_command(&events, &cmd).await;
+        return opening_command(&feeds, &cmd).await;
     }
     Ok(None)
 }
 
-// helper function called when redirected by a weblink (ie: modrith://do-something) or when redirected by a .mrpack file (in which case its a filepath)
-// We hijack the deep link library (which also contains functionality for instance-checking)
+/// A link or file the running App was asked to open. Only a sign-in link acts: nothing shows the
+/// others yet, so they only bring the App forward.
 pub async fn handle_command<R: Runtime>(
     app: tauri::AppHandle<R>,
     command: String,
 ) -> engine::Result<()> {
-    let events = app.state::<engine::EventSink>();
+    let feeds = app.state::<engine::Feeds>();
     let command = normalize_deep_link_command(&command);
-    if accept_auth_deeplink(&events, &command).await {
+    if accept_auth_deeplink(&feeds, &command).await {
         return Ok(());
     }
 
     tracing::info!("handle command: {command}");
-    let command = parse_opening_command(&events, &command).await?;
-    let _ = app
-        .state::<broadcast::Sender<AppEvent>>()
-        .send(AppEvent::Command(command));
     if crate::dev::may_take_focus()
         && let Some(window) = app.get_window("main")
     {
@@ -130,22 +124,19 @@ pub async fn handle_command<R: Runtime>(
 }
 
 async fn opening_command(
-    events: &engine::EventSink,
+    feeds: &engine::Feeds,
     command: &str,
 ) -> engine::Result<Option<Command>> {
     let command = normalize_deep_link_command(command);
-    if accept_auth_deeplink(events, &command).await {
+    if accept_auth_deeplink(feeds, &command).await {
         return Ok(None);
     }
 
     tracing::info!("opening command {command}");
-    Ok(Some(parse_opening_command(events, &command).await?))
+    Ok(Some(parse_opening_command(feeds, &command).await?))
 }
 
-async fn accept_auth_deeplink(
-    events: &engine::EventSink,
-    command: &str,
-) -> bool {
+async fn accept_auth_deeplink(feeds: &engine::Feeds, command: &str) -> bool {
     let Some((code, nonce)) = parse_auth_deeplink(command) else {
         return false;
     };
@@ -153,7 +144,7 @@ async fn accept_auth_deeplink(
     tracing::info!("Handling Modrinth auth deep link");
     if !submit_deeplink(code, &nonce) {
         const MESSAGE: &str = "Couldn't finish signing in. Please try again.";
-        if let Err(error) = emit_warning(events, MESSAGE).await {
+        if let Err(error) = emit_warning(feeds, MESSAGE).await {
             tracing::error!("{MESSAGE} ({error})");
         }
     }

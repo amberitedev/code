@@ -55,12 +55,7 @@ pub async fn invite_shared_instance_users(
                 add_remote_users(&attachment.id, user_ids.clone(), state)
                     .await?;
             }
-            emit_instance(
-                &state.events,
-                instance_id,
-                InstancePayloadType::Edited,
-            )
-            .await?;
+            crate::changes::instance(state, instance_id);
 
             get_remote_users(&attachment.id, state).await
         })
@@ -121,8 +116,7 @@ pub async fn create_shared_instance_invite_link(
         return Err(error);
     }
 
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(SharedInstanceInviteLink {
         invite_id,
@@ -164,12 +158,8 @@ pub async fn revoke_shared_instance_invite(
             ensure_owner(&attachment)?;
 
             delete_remote_invite(&attachment.id, &invite_id, state).await?;
-            emit_instance(
-                &state.events,
-                instance_id,
-                InstancePayloadType::Edited,
-            )
-            .await
+            crate::changes::instance(state, instance_id);
+            Ok(())
         })
         .await
 }
@@ -208,22 +198,12 @@ pub async fn remove_shared_instance_users(
                 delete_remote_instance(&attachment.id, state).await?;
                 crate::state::clear_shared_instance(instance_id, &state.pool)
                     .await?;
-                emit_instance(
-                    &state.events,
-                    instance_id,
-                    InstancePayloadType::Edited,
-                )
-                .await?;
+                crate::changes::instance(state, instance_id);
 
                 return Ok(SharedInstanceUsers::empty());
             }
 
-            emit_instance(
-                &state.events,
-                instance_id,
-                InstancePayloadType::Edited,
-            )
-            .await?;
+            crate::changes::instance(state, instance_id);
 
             Ok(remaining_users)
         })

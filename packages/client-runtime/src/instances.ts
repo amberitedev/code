@@ -1,6 +1,5 @@
 import { type ListedCore, SharedInstanceSummary } from '@amberite/contracts/backend'
 import { Instance } from '@amberite/contracts/engine'
-import { LiveMap } from '@rsfx/effect'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as FiberMap from 'effect/FiberMap'
@@ -43,10 +42,6 @@ export type InstanceListRow = typeof InstanceListRow.Type
 /** How long a source that failed or dropped waits before it watches again. */
 const RETRY_AFTER = '5 seconds'
 
-type Rows = ReadonlyMap<string, Instance>
-
-const idOf = (instance: Instance) => instance.id
-
 /** A Core whose watch failed or ended. */
 export class CoreOffline extends Schema.TaggedError<CoreOffline>()('CoreOffline', {
 	coreId: Schema.String,
@@ -67,13 +62,6 @@ export class CoreInstances extends Query.StreamService<CoreInstances>()('instanc
 			const cores = yield* Cores
 			return ({ coreId }: { readonly coreId: string }) =>
 				Stream.unwrap(Effect.map(cores.client(coreId), (core) => core.WatchInstances())).pipe(
-					Stream.mapAccum(
-						(): Rows => new Map(),
-						(rows, change) => {
-							const next = LiveMap.applyChange(rows, change, idOf)
-							return [next, [Array.from(next.values())]] as const
-						},
-					),
 					// An end is a drop too: only a failure keeps the rows and leaves the entry to retry.
 					Stream.concat(Stream.fail(new CoreOffline({ coreId }))),
 					Stream.catchCause((cause) =>
@@ -96,8 +84,8 @@ type Account = {
 }
 
 type Event =
-	/** A change to this machine's instances. */
-	| { readonly _tag: 'Changed'; readonly change: LiveMap.Change<Instance, string> }
+	/** This machine's instances, whole. */
+	| { readonly _tag: 'Local'; readonly instances: ReadonlyArray<Instance> }
 	/** This machine's watch failed or ended: its rows are gone until it answers again. */
 	| { readonly _tag: 'Dropped' }
 	| {
@@ -111,7 +99,7 @@ type Event =
 type CoreRows = { readonly live: boolean; readonly instances: ReadonlyArray<Instance> }
 
 type State = Account & {
-	readonly local: Rows
+	readonly local: ReadonlyArray<Instance>
 	readonly onCores: ReadonlyMap<string, CoreRows>
 }
 
@@ -126,10 +114,10 @@ const step = (state: State, event: Event): State => {
 				onCores: new Map([...state.onCores].filter(([coreId]) => listed.has(coreId))),
 			}
 		}
-		case 'Changed':
-			return { ...state, local: LiveMap.applyChange(state.local, event.change, idOf) }
+		case 'Local':
+			return { ...state, local: event.instances }
 		case 'Dropped':
-			return { ...state, local: new Map() }
+			return { ...state, local: [] }
 		case 'Core': {
 			// A late result from a Core that is no longer listed.
 			if (!state.cores.some((core) => core.id === event.coreId)) return state
@@ -149,7 +137,7 @@ const step = (state: State, event: Event): State => {
 
 const rowsOf = (state: State): ReadonlyArray<InstanceListRow> => {
 	const instances: Array<InstanceListRow & { _tag: 'Instance' }> = [
-		...Array.from(state.local.values(), (instance) => ({
+		...state.local.map((instance) => ({
 			_tag: 'Instance' as const,
 			where: { _tag: 'Local' as const },
 			instance,
@@ -250,8 +238,8 @@ export class InstanceList extends Context.Service<
 				Effect.gen(function* () {
 					const events = yield* Queue.unbounded<Event>()
 					/** Follows this machine's list: on a failure or an end it drops, then it retries. */
-					const followLocal = Stream.runForEach(engine.WatchInstances(), (change) =>
-						Queue.offer(events, { _tag: 'Changed', change }),
+					const followLocal = Stream.runForEach(engine.WatchInstances(), (instances) =>
+						Queue.offer(events, { _tag: 'Local', instances }),
 					).pipe(
 						Effect.catchCause((cause) =>
 							Effect.logWarning('Lost the instances of this machine', cause),
@@ -311,7 +299,7 @@ export class InstanceList extends Context.Service<
 							(): State => ({
 								cores: [],
 								shares: [],
-								local: new Map(),
+								local: [],
 								onCores: new Map(),
 							}),
 							(state, event) => {

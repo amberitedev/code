@@ -1,3 +1,4 @@
+use std::future::ready;
 use std::path::{Component, Path};
 
 use futures::{Stream, StreamExt, stream};
@@ -9,11 +10,10 @@ use super::engine_rpcs::{
     GetInstanceLogOutput, GetInstanceLogOutputError, ListInstanceLogs,
     ListInstanceLogsError, WatchLiveLog, WatchLiveLogError,
 };
-use super::events::{Received, receive};
 use super::shared::{die, fail, problem};
 use super::{EngineRpcs, Handlers, streams, unary};
 use crate::logs::LogProblem;
-use crate::{Event, LogEvent, logs};
+use crate::{LogEvent, logs};
 
 import!({
     InvalidLogName, LiveLog, Log, LogInUse, LogNotFound, LogType
@@ -122,8 +122,8 @@ impl Handlers {
             .map_err(|error| die(format!("{error:#}")))
     }
 
-    /// Subscribes before reading the buffer, so a line written between the two may come twice but
-    /// none is lost.
+    /// Subscribes before reading the buffer, so no line is lost, and skips the streamed lines the
+    /// buffer already held.
     fn watch_live_log(
         &self,
         WatchLiveLog { instance_id }: WatchLiveLog,
@@ -131,40 +131,27 @@ impl Handlers {
     ) -> impl Stream<Item = Result<LiveLog, Failure<WatchLiveLogError>>> + Send + use<>
     {
         let rpc = self.clone();
-        let lines = {
-            let (rpc, instance_id) = (rpc.clone(), instance_id.clone());
-            receive(&self.engine.events).filter_map(move |received| {
-                let (rpc, instance_id) = (rpc.clone(), instance_id.clone());
-                async move {
-                    match received {
-                        Received::Event(Event::Log(payload))
-                            if payload.instance_id == instance_id =>
-                        {
-                            Some(Ok(live_log(payload.event)))
-                        }
-                        Received::Event(_) => None,
-                        // The lines it missed are in the buffer, which replaces what came before.
-                        Received::Lagged => {
-                            Some(rpc.buffered(&instance_id).await)
-                        }
-                    }
-                }
-            })
-        };
-        let buffered = {
-            let (rpc, instance_id) = (rpc.clone(), instance_id.clone());
-            stream::once(async move { rpc.buffered(&instance_id).await })
-        };
-        let lines = buffered.chain(lines);
+        let subscribed = self.engine.feeds.logs().subscribe();
         stream::once(async move {
-            rpc.on_existing_instance(&call, &instance_id)
-                .await
-                .map(|_| lines)
+            let read = async {
+                rpc.on_existing_instance(&call, &instance_id).await?;
+                rpc.buffered(&instance_id).await
+            };
+            match read.await {
+                Ok((buffered, last)) => {
+                    let lines = subscribed.filter_map(move |line| {
+                        ready(
+                            (line.instance_id == instance_id
+                                && line.seq > last)
+                                .then(|| Ok(live_log(line.event))),
+                        )
+                    });
+                    stream::once(ready(Ok(buffered))).chain(lines).left_stream()
+                }
+                Err(error) => stream::iter([Err(error)]).right_stream(),
+            }
         })
-        .flat_map(|checked| match checked {
-            Ok(lines) => lines.left_stream(),
-            Err(error) => stream::iter([Err(error)]).right_stream(),
-        })
+        .flatten()
     }
 }
 
@@ -172,13 +159,15 @@ impl Handlers {
     async fn buffered<E>(
         &self,
         instance_id: &str,
-    ) -> Result<LiveLog, Failure<E>> {
-        let output = logs::get_live_log_buffer(&self.engine, instance_id)
-            .await
-            .map_err(|error| die(format!("{error:#}")))?;
-        Ok(LiveLog::Buffered {
+    ) -> Result<(LiveLog, u64), Failure<E>> {
+        let (output, last) =
+            logs::get_live_log_buffer(&self.engine, instance_id)
+                .await
+                .map_err(|error| die(format!("{error:#}")))?;
+        let output = LiveLog::Buffered {
             output: output.into_string(),
-        })
+        };
+        Ok((output, last))
     }
 }
 

@@ -9,7 +9,7 @@ use contracts::{
     ApiError,
     server::{Mount, Req},
 };
-use engine::debug_info::{DebugInfoExportStage, export_debug_info};
+use engine::debug_info::export_debug_info;
 
 use crate::local_api::{
     AppState,
@@ -28,21 +28,9 @@ async fn export(
 ) -> Result<StatusCode, ApiError> {
     ops.start(body.op, |op| async move {
         let cancel = op.cancel_token();
-        let saved =
-            export_debug_info(&engine, body.path, cancel, move |progress| {
-                let stage = match progress.stage {
-                    DebugInfoExportStage::Preparing => "preparing",
-                    DebugInfoExportStage::Exporting => "exporting",
-                    DebugInfoExportStage::Finishing => "finishing",
-                };
-                op.progress(
-                    Some(stage),
-                    progress.processed_bytes,
-                    progress.total_bytes,
-                );
-            })
+        let saved = export_debug_info(&engine, body.path, cancel, |_| {})
             .await
             .map_err(api_error)?;
-        if saved { Ok(None) } else { Err(cancelled()) }
+        if saved { Ok(()) } else { Err(cancelled()) }
     })
 }

@@ -389,10 +389,11 @@ pub(crate) async fn sync_instance_content_files(
         .await?;
     if changed {
         super::mark_shared_instance_stale(&instance.id, &state.pool).await?;
-        state.events.send(crate::event::Event::PathsChanged {
-            instance_id: instance.id.clone(),
-            paths: changed_paths,
-        });
+        crate::changes::paths(
+            state,
+            &instance.id,
+            changed_paths,
+        );
     }
     Ok(stored)
 })
@@ -785,10 +786,7 @@ async fn sync_server_content_files(
         })
         .await?;
     if !changed_paths.is_empty() {
-        state.events.send(crate::event::Event::PathsChanged {
-            instance_id: instance.id.clone(),
-            paths: changed_paths,
-        });
+        crate::changes::paths(state, &instance.id, changed_paths);
     }
     sqlite::content_rows::get_instance_files(&instance.id, &state.pool).await
 }

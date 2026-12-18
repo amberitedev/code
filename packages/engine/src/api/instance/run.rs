@@ -383,9 +383,7 @@ pub async fn try_update_playtime_by_instance_id(
             &state.pool,
         )
         .await?;
-        state.events.send(crate::event::Event::PlayTimeChanged {
-            instance_id: context.instance.id.clone(),
-        });
+        crate::changes::play(state);
     }
 
     res

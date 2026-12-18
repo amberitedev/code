@@ -5,7 +5,6 @@
 import * as Schema from 'effect/Schema'
 import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
-import { LiveMap } from '@rsfx/effect'
 
 import {
 	ContentType,
@@ -342,10 +341,10 @@ export const ContentRpcs = RpcGroup.make(
 		success: Schema.Array(InstanceInstallCandidate),
 		error: Schema.Union([...host]),
 	}),
-	/** The content outside the linked modpack, live: every row, then each change. */
+	/** The content outside the linked modpack, the whole list now, then again after each change. */
 	Rpc.make('WatchContent', {
 		payload: Instance,
-		success: LiveMap.Change(ContentRow, Schema.String),
+		success: Schema.Array(ContentRow),
 		error: Schema.Union([...access]),
 		stream: true,
 	}).annotate(Remote, true),

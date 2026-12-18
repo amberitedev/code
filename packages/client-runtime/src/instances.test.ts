@@ -1,6 +1,5 @@
 import type { ListedCore, SharedInstanceSummary } from '@amberite/contracts/backend'
 import type { Instance } from '@amberite/contracts/engine'
-import type { LiveMap } from '@rsfx/effect'
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -21,7 +20,7 @@ import { InstanceList, type InstanceListRow } from './instances.ts'
 import * as QueryCache from './queryCache.ts'
 import { Session } from './session.ts'
 
-type Change = LiveMap.Change<Instance, string>
+type Instances = ReadonlyArray<Instance>
 
 /** An instance named `id`, following the share `share` when given. */
 const instance = (id: string, share?: string): Instance => ({
@@ -99,9 +98,9 @@ const share = (id: string): SharedInstanceSummary => ({
 	loader: 'fabric',
 })
 
-/** One source's `WatchInstances`: each watch opens a feed the test sends changes to, or drops. */
+/** One source's `WatchInstances`: each watch opens a feed the test sends lists to, or drops. */
 const feed = Effect.gen(function* () {
-	const open = yield* SubscriptionRef.make<Queue.Queue<Change | 'drop'> | null>(null)
+	const open = yield* SubscriptionRef.make<Queue.Queue<Instances | 'drop'> | null>(null)
 	const opened = SubscriptionRef.changes(open).pipe(
 		Stream.filter((queue) => queue !== null),
 		Stream.runHead,
@@ -111,16 +110,17 @@ const feed = Effect.gen(function* () {
 		watch: () =>
 			Stream.unwrap(
 				Effect.gen(function* () {
-					const queue = yield* Queue.unbounded<Change | 'drop'>()
+					const queue = yield* Queue.unbounded<Instances | 'drop'>()
 					yield* SubscriptionRef.set(open, queue)
 					return Stream.fromQueue(queue).pipe(
-						Stream.takeWhile((change) => change !== 'drop'),
+						Stream.takeWhile((instances) => instances !== 'drop'),
 						Stream.concat(Stream.die('the connection dropped')),
 					)
 				}),
 			),
-		/** Sends `change` once the source is watched. */
-		send: (change: Change) => Effect.flatMap(opened, (queue) => Queue.offer(queue, change)),
+		/** Sends a whole list once the source is watched. */
+		send: (instances: Instances) =>
+			Effect.flatMap(opened, (queue) => Queue.offer(queue, instances)),
 		/** Drops the watch, as a Core going offline does. */
 		drop: Effect.gen(function* () {
 			yield* Queue.offer(yield* opened, 'drop')
@@ -128,8 +128,6 @@ const feed = Effect.gen(function* () {
 		}),
 	}
 })
-
-const snapshot = (...rows: Array<Instance>): Change => ({ _tag: 'Snapshot', rows })
 
 /**
  * A list over fresh fakes and `user`'s fresh cache, which `signIn` signs in as. The
@@ -199,12 +197,12 @@ const setup = Effect.fn(function* (user = 'u1') {
 it.effect('lists this machine, each Core, and the shares nothing follows yet', () =>
 	Effect.gen(function* () {
 		const { local, feeds, backend, shows, signIn } = yield* setup()
-		yield* local.send(snapshot(instance('mine', 's1')))
+		yield* local.send([instance('mine', 's1')])
 		yield* shows('local mine')
 		expect(backend.shareFetches).toBe(0)
 
 		yield* signIn
-		yield* feeds.get('a')!.send(snapshot(instance('smp')))
+		yield* feeds.get('a')!.send([instance('smp')])
 		yield* shows('local mine', 'a smp', 'install s2')
 	}).pipe(Effect.provide(KeyValueStore.layerMemory)),
 )
@@ -213,16 +211,16 @@ it.effect('a Core that drops shows its last rows as seen, then comes back fresh'
 	Effect.gen(function* () {
 		const { local, feeds, shows, signIn } = yield* setup()
 		yield* signIn
-		yield* local.send(snapshot(instance('mine')))
+		yield* local.send([instance('mine')])
 		const a = feeds.get('a')!
-		yield* a.send(snapshot(instance('smp'), instance('old')))
+		yield* a.send([instance('smp'), instance('old')])
 		yield* shows('local mine', 'a smp', 'a old', 'install s1', 'install s2')
 
 		yield* a.drop
 		yield* shows('local mine', 'seen a smp', 'seen a old', 'install s1', 'install s2')
 
 		yield* TestClock.adjust('5 seconds')
-		yield* a.send(snapshot(instance('smp')))
+		yield* a.send([instance('smp')])
 		yield* shows('local mine', 'a smp', 'install s1', 'install s2')
 	}).pipe(Effect.provide(KeyValueStore.layerMemory)),
 )
@@ -231,15 +229,15 @@ it.effect('a refresh fetches the account again, and an unlisted Core leaves', ()
 	Effect.gen(function* () {
 		const { local, feeds, backend, shows, signIn, refresh } = yield* setup()
 		yield* signIn
-		yield* local.send(snapshot())
-		yield* feeds.get('a')!.send(snapshot(instance('smp')))
+		yield* local.send([])
+		yield* feeds.get('a')!.send([instance('smp')])
 		yield* shows('a smp', 'install s1', 'install s2')
 		expect(backend.shareFetches).toBe(1)
 
 		backend.cores = [core('b')]
 		backend.shares = [share('s1')]
 		yield* refresh
-		yield* feeds.get('b')!.send(snapshot(instance('creative')))
+		yield* feeds.get('b')!.send([instance('creative')])
 		yield* shows('b creative', 'install s1')
 		expect(backend.shareFetches).toBe(2)
 	}).pipe(Effect.provide(KeyValueStore.layerMemory)),
@@ -253,9 +251,9 @@ it.effect('the next start shows a Core as last seen until its live copy replaces
 				Effect.gen(function* () {
 					const { local, feeds, shows, signIn } = yield* setup(user)
 					yield* signIn
-					yield* local.send(snapshot())
+					yield* local.send([])
 					yield* shows(...expected, 'install s1', 'install s2')
-					yield* feeds.get('a')!.send(snapshot(...rows.map((id) => instance(id))))
+					yield* feeds.get('a')!.send(rows.map((id) => instance(id)))
 					yield* shows(...rows.map((id) => `a ${id}`), 'install s1', 'install s2')
 				}),
 			)

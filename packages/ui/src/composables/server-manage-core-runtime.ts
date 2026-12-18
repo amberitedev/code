@@ -91,7 +91,6 @@ export function useServerManageCoreRuntime(options: UseServerManageCoreRuntimeOp
 			{ type: 'server' as const, id: serverId },
 			{ type: 'backups' as const, id: serverId },
 			{ type: 'console' as const, id: serverId },
-			{ type: 'instance' as const, id: serverId },
 		].map((topic) => events.subscribe(topic)),
 		events.onStatus((open) => {
 			isConnected.value = open
@@ -120,9 +119,6 @@ export function useServerManageCoreRuntime(options: UseServerManageCoreRuntimeOp
 		}),
 		events.on('server_changed', (change) => {
 			if (change.server === serverId) changed()
-		}),
-		events.on('instance', (instance) => {
-			if (instance.instance_id === serverId) changed()
 		}),
 	]
 	onScopeDispose(() => {

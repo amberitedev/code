@@ -1,6 +1,6 @@
 use crate::data::ModLoader;
-use crate::event::LoadingBarType;
-use crate::event::emit::{emit_loading, init_loading};
+use crate::feeds::LoadingBarType;
+use crate::feeds::{emit_loading, init_loading};
 use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
@@ -216,7 +216,7 @@ pub async fn get_instance_from_pack(
                 .saturating_add(external_file_hashing_bytes)
                 .max(1);
             let inspection = init_loading(
-                &state.events,
+                &state.feeds,
                 LoadingBarType::PackImport {
                     pack_name: instance.name.clone(),
                 },

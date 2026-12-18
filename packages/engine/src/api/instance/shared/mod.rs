@@ -1,6 +1,4 @@
 use crate::SharedInstanceUnavailableReason;
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
 use crate::install::{
     SharedInstanceExternalFileData, SharedInstanceInstallData,
 };

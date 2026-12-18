@@ -1,5 +1,4 @@
 use futures::{Stream, StreamExt};
-use rsfx::MapChange;
 use rsfx::rpc::{
     Failure, MiddlewareKey, RpcContext, RpcMiddleware, RpcServerBuilder,
 };
@@ -429,9 +428,8 @@ impl Handlers {
         &self,
         _: WatchWorkflows,
         _: RpcContext,
-    ) -> impl Stream<
-        Item = Result<MapChange<WorkflowRun, String>, Failure<rsfx::Never>>,
-    > + Send
+    ) -> impl Stream<Item = Result<Vec<WorkflowRun>, Failure<rsfx::Never>>>
+    + Send
     + use<> {
         self.engine.workflows.runs.changes().map(Ok)
     }

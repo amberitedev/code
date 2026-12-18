@@ -1,7 +1,7 @@
 //! Theseus state management system
 use crate::access::BoxFuture;
 use crate::api::server_list::{self, DesyncServerMode, ServerRecord};
-use crate::event::EventSink;
+use crate::feeds::Feeds;
 use crate::util::fetch::{FetchSemaphore, IoSemaphore};
 use contracts::Side;
 use modrinth_sandbox::SandboxEnv;
@@ -13,7 +13,7 @@ use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::watcher::FileWatcher;
 use rsfx::sql_sqlite::SqliteClient;
 
-rsfx::import!({ ContentRow, Instance as InstanceRow, InstanceWorld, Process as ProcessRow } from "@amberite/contracts/engine");
+rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
 
 // Submodules
 mod dirs;
@@ -71,7 +71,7 @@ pub struct EngineConfig {
     pub side: Side,
     pub max_concurrent_downloads: usize,
     pub max_concurrent_writes: usize,
-    pub events: EventSink,
+    pub feeds: Feeds,
     pub accounts: Option<AccountEndpoints>,
     pub hooks: Option<Arc<dyn InstanceHooks>>,
     /// What every request from this process sends as its user agent; the first engine sets it.
@@ -396,15 +396,7 @@ pub struct Engine {
 
     pub(crate) file_watcher: FileWatcher,
 
-    pub events: EventSink,
-    /// Each watched instance's content list.
-    pub(crate) live_content: crate::live::Watched<String, ContentRow>,
-    /// The instance list, while anyone watches it.
-    pub(crate) live_instances: crate::live::Watched<String, InstanceRow>,
-    /// The running games, while anyone watches them.
-    pub(crate) live_processes: crate::live::Watched<String, ProcessRow>,
-    /// Each instance's worlds list, while anyone watches it.
-    pub(crate) live_worlds: crate::live::Watched<String, InstanceWorld>,
+    pub feeds: Feeds,
 
     pub sessions: Sessions,
 
@@ -466,7 +458,7 @@ impl Engine {
             side,
             max_concurrent_downloads,
             max_concurrent_writes,
-            events,
+            feeds,
             accounts,
             hooks,
             user_agent,
@@ -543,11 +535,7 @@ impl Engine {
                 process_manager: ProcessManager::new(),
                 pool,
                 file_watcher,
-                events,
-                live_content: crate::live::Watched::default(),
-                live_instances: crate::live::Watched::default(),
-                live_processes: crate::live::Watched::default(),
-                live_worlds: crate::live::Watched::default(),
+                feeds,
                 sessions,
                 modrinth,
                 pack_client,
@@ -726,7 +714,7 @@ pub(crate) mod tests {
             side: Side::Client,
             max_concurrent_downloads: 10,
             max_concurrent_writes: 10,
-            events: EventSink::new(),
+            feeds: Feeds::new(),
             accounts: None,
             hooks: None,
             user_agent: "engine-test".to_owned(),

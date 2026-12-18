@@ -1,4 +1,5 @@
 use crate::state::Desktop;
+use engine::state::ProcessMetadata;
 use std::sync::Arc;
 
 use crate::discord::DiscordGuard;
@@ -19,17 +20,10 @@ impl Presence {
     }
 }
 
-/// Connects Discord and the friends socket, then keeps the socket connected.
+/// Starts Discord following the running games, then connects the friends socket and keeps it
+/// connected.
 pub async fn start_presence(engine: Desktop, presence: Arc<Presence>) {
-    let res = presence
-        .discord_rpc
-        .clear_to_default(engine.pool(), &engine.process_manager)
-        .await;
-
-    if let Err(e) = res {
-        tracing::error!("Error running discord RPC: {e}");
-    }
-
+    tokio::spawn(presence.discord_rpc.follow(&engine));
     let _ = presence
         .friends_socket
         .connect(
@@ -37,23 +31,13 @@ pub async fn start_presence(engine: Desktop, presence: Arc<Presence>) {
             &engine.api_semaphore,
             &engine.sessions,
             &engine.process_manager,
-            engine.app_events(),
         )
         .await;
     let _ = FriendsSocket::socket_loop(engine, presence).await;
 }
 
-/// Shows the first running instance, or none, on Discord and to friends.
-pub async fn show_presence(engine: &Desktop, presence: &Presence) {
-    let _ = presence
-        .discord_rpc
-        .clear_to_default(engine.pool(), &engine.process_manager)
-        .await;
-    let playing = engine
-        .process_manager
-        .get_all()
-        .into_iter()
-        .next()
-        .map(|process| process.instance_name);
+/// Shows friends the first of the `running` games, or none.
+pub async fn show_playing(presence: &Presence, running: &[ProcessMetadata]) {
+    let playing = running.first().map(|game| game.instance_name.clone());
     let _ = presence.friends_socket.update_status(playing).await;
 }

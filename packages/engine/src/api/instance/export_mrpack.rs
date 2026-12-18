@@ -2,8 +2,8 @@ use super::content::get_projects;
 use super::get::get;
 use super::paths::get_full_path;
 use crate::ErrorKind;
-use crate::event::LoadingBarType;
-use crate::event::emit::{emit_loading, init_loading};
+use crate::feeds::LoadingBarType;
+use crate::feeds::{emit_loading, init_loading};
 use crate::modrinth::environment;
 use crate::pack::install_from::{
     EnvType, PackDependency, PackFile, PackFileHash, PackFormat,
@@ -322,7 +322,7 @@ pub async fn export_mrpack(
         .iter()
         .fold(1_u64, |total, (_, _, size)| total.saturating_add(*size));
     let loading_bar = init_loading(
-        &state.events,
+        &state.feeds,
         LoadingBarType::PackExport {
             instance_id: metadata.instance.id.clone(),
             instance_name: metadata.instance.name.clone(),

@@ -594,14 +594,8 @@ pub async fn set_world_display_status(
         &state.pool,
     )
     .await?;
-    crate::event::emit::emit_instance(
-        &state.events,
-        &instance_id,
-        crate::event::InstancePayloadType::WorldUpdated {
-            world: world_id.to_owned(),
-        },
-    )
-    .await
+    crate::changes::worlds(state, &instance_id);
+    Ok(())
 }
 
 pub async fn rename_world(

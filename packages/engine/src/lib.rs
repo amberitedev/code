@@ -19,12 +19,12 @@ pub mod access;
 mod api;
 pub mod crash_reports;
 
+pub mod changes;
 mod error;
-mod event;
+pub mod feeds;
 pub mod install;
 mod kinds;
 mod launcher;
-pub mod live;
 pub mod modrinth;
 pub mod rpc;
 
@@ -33,12 +33,11 @@ pub mod state;
 mod workflows;
 
 pub use api::*;
+pub use changes::keys;
 pub use error::*;
-pub use event::{
-    Event, EventSink, InstancePayload, InstancePayloadType, LoadingBar,
-    LoadingBarType, LogEvent, LogPayload, ProcessPayload, ProcessPayloadType,
-    emit::emit_instance, emit::emit_loading, emit::emit_warning,
-    emit::init_loading,
+pub use feeds::{
+    ChangedPaths, Feeds, LoadingBar, LoadingBarType, LogEvent, LogPayload,
+    emit_loading, emit_warning, init_loading,
 };
 pub use launcher::server;
 pub use launcher::{

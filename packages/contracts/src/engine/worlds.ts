@@ -1,5 +1,4 @@
 /** A player's instance's singleplayer worlds and server list, and pinging a server. */
-import { LiveMap } from '@rsfx/effect'
 import * as Schema from 'effect/Schema'
 import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
@@ -245,10 +244,10 @@ export const WorldRpcs = RpcGroup.make(
  * with `NotForThisKind`.
  */
 export const InstanceWorldRpcs = RpcGroup.make(
-	/** The instance's worlds and servers, live: every row, then each change. */
+	/** The instance's worlds and servers, the whole list now, then again after each change. */
 	Rpc.make('WatchInstanceWorlds', {
 		payload: { instanceId: Schema.String },
-		success: LiveMap.Change(InstanceWorld, Schema.String),
+		success: Schema.Array(InstanceWorld),
 		error: Schema.Union([...access, NotForThisKind]),
 		stream: true,
 	}),

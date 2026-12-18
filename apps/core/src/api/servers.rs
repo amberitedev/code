@@ -650,7 +650,9 @@ pub(super) async fn forget_players(
     Ok(())
 }
 
-/// Keeps `hold` until the server's installs end or fail, then says the server changed.
+/// Keeps `hold` until the server's installs end or fail, then refreshes its instance's watchers.
+/// Dropping the hold ends its `Installing` phase, from which the power follower in `events.rs`
+/// sends `ServerChanged`.
 pub(super) async fn finish_job(
     state: Arc<CoreState>,
     hold: crate::servers::Hold,
@@ -658,12 +660,7 @@ pub(super) async fn finish_job(
     let id = hold.id().to_owned();
     engine::install::idle(&state.engine, &id).await;
     drop(hold);
-    let _ = engine::emit_instance(
-        &state.engine.events,
-        &id,
-        engine::InstancePayloadType::Edited,
-    )
-    .await;
+    engine::changes::instance(&state.engine, &id);
 }
 
 #[cfg(test)]

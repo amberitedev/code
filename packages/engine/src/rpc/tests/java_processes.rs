@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use contracts::Side;
 use futures::StreamExt;
-use rsfx::MapChange;
 
 use super::super::engine_rpcs::{
     GetJavaVersions, GetSystemMemory, KillProcess, ListInstanceProcesses,
@@ -48,7 +47,7 @@ async fn processes_fail_as_the_calls_declare() {
     };
     assert_eq!(failed(client.call(theirs).await), "Forbidden");
     let running = client.stream(WatchProcesses).next().await.unwrap();
-    assert_eq!(running.unwrap(), MapChange::Snapshot { rows: vec![] });
+    assert!(running.unwrap().is_empty());
 
     let (_, owner) = host(&dir.path().join("host"), Side::Client).await;
     let ghost = ListInstanceProcesses {
