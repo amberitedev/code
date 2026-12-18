@@ -2,6 +2,7 @@ import { CoreSocket } from '@amberite/client-runtime/core'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { EngineSocket } from '@amberite/client-runtime/engine'
 import { DesktopRpcs } from '@amberite/contracts/desktop'
+import { NotSignedIn } from '@amberite/contracts/engine'
 import {
 	AppEvents,
 	AppWindow,
@@ -68,6 +69,15 @@ const hostless = Layer.mergeAll(
 				SetClientSettings: () => Effect.die(noSettings),
 				WatchClientSettings: () => Stream.die(noSettings),
 				WatchScreenshots: () => Stream.make([]),
+				WatchFriends: () => Stream.make({ userId: null, friends: [], blocked: [] }),
+				AddFriend: () => Effect.fail(new NotSignedIn()),
+				RemoveFriend: () => Effect.fail(new NotSignedIn()),
+				BlockUser: () => Effect.fail(new NotSignedIn()),
+				UnblockUser: () => Effect.fail(new NotSignedIn()),
+				WatchNotifications: () => Stream.make([]),
+				WatchShareRevisions: () => Stream.make(0),
+				ReadNotification: () => Effect.fail(new NotSignedIn()),
+				DeclineShareInvite: () => Effect.fail(new NotSignedIn()),
 			}),
 		),
 	),

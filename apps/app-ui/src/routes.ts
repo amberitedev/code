@@ -43,6 +43,8 @@ export const AppRoute = Route.union(
 		InstanceFiles: Route.make('/instance/:id/files', id),
 		InstanceScreenshots: Route.make('/instance/:id/screenshots', id),
 		InstanceLogs: Route.make('/instance/:id/logs', id),
+		/** An invite link to a share, as `modrinth://share/:inviteId` opens it. */
+		ShareInvite: Route.make('/share/:inviteId', { params: { inviteId: Schema.String } }),
 		NotFound: Route.make('/*'),
 	},
 	// The old site's project links: `/mod/:id/versions` is `/project/:id/versions`.

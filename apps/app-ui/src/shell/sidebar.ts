@@ -1,6 +1,8 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { FriendsList } from '../sharing/components/FriendsList.ts'
+
 /**
  * The column on the window's right: the page's own sidebar `content`, or with none, the App's
  * default content.
@@ -19,8 +21,9 @@ export const Sidebar = <M, R>(
 				content ??
 					(visible &&
 						h.div.class('contents').children(
-							// PORT: "Playing as" with the Minecraft accounts card, the friends list and the
-							// campaign banner, each in a `p-4 border-b border-divider` section.
+							// PORT: "Playing as" with the Minecraft accounts card above, and the campaign
+							// banner below, each in a `p-4 border-b border-divider` section.
+							h.div.class('border-b border-divider p-4').children(FriendsList(h, {})),
 						)),
 			),
 		)
