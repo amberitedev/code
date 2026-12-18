@@ -450,7 +450,7 @@ export const ContentRpcs = RpcGroup.make(
 	Rpc.make('SetProjectLocked', {
 		payload: { ...Project, locked: Schema.Boolean },
 		error: Schema.Union([...change, InvalidPath, ManagedBySharedInstance, ContentNotFound]),
-	}),
+	}).annotate(Remote, true),
 	Rpc.make('RemoveProject', {
 		payload: Project,
 		error: Schema.Union([

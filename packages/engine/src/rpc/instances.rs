@@ -174,13 +174,15 @@ pub(super) fn to_instance(
     let overrides = metadata.launch_overrides;
     let content = metadata.applied_content_set;
     let instance = metadata.instance;
+    // A Core's own paths mean nothing to the App that reads its instances.
+    let local = engine.side != contracts::Side::Server;
     Instance {
         kind: engine.kind_of(&instance.id),
         id: instance.id,
         path: instance.path,
         install_stage: install_stage(instance.install_stage),
         name: instance.name,
-        icon_path: instance.icon_path,
+        icon_path: instance.icon_path.filter(|_| local),
         icon_config: metadata.icon_config.as_ref().map(modrinth),
         game_version: content.game_version,
         protocol_version: content.protocol_version,
@@ -197,7 +199,7 @@ pub(super) fn to_instance(
         last_played: instance.last_played.map(Into::into),
         submitted_time_played: instance.submitted_time_played,
         recent_time_played: instance.recent_time_played,
-        java_path: overrides.java_path,
+        java_path: overrides.java_path.filter(|_| local),
         extra_launch_args: overrides.extra_launch_args,
         custom_env_vars: overrides.custom_env_vars.map(|vars| {
             vars.into_iter()
@@ -208,7 +210,7 @@ pub(super) fn to_instance(
         force_fullscreen: overrides.force_fullscreen,
         game_resolution: overrides.game_resolution.map(window_size),
         hooks: hooks(overrides.hooks),
-        sandbox: sandbox(overrides.sandbox),
+        sandbox: sandbox(overrides.sandbox, local),
         visible_tabs: visible_tabs(overrides.visible_tabs),
     }
 }
@@ -407,7 +409,7 @@ fn hooks(hooks: state::Hooks) -> Hooks {
     }
 }
 
-fn sandbox(sandbox: state::SandboxOverrides) -> SandboxOverrides {
+fn sandbox(sandbox: state::SandboxOverrides, local: bool) -> SandboxOverrides {
     SandboxOverrides {
         mode: sandbox.mode.map(|mode| match mode {
             state::SandboxMode::Never => SandboxMode::Never,
@@ -417,7 +419,7 @@ fn sandbox(sandbox: state::SandboxOverrides) -> SandboxOverrides {
         allow_network: sandbox.allow_network,
         allow_downloads: sandbox.allow_downloads,
         allow_documents: sandbox.allow_documents,
-        extra_paths: sandbox.extra_paths,
+        extra_paths: sandbox.extra_paths.filter(|_| local),
     }
 }
 

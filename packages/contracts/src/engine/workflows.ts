@@ -16,7 +16,15 @@ import {
 	InstallPhaseId,
 	InstallProgress,
 } from './installs'
-import { EngineFailureKind, Forbidden, hostPath, ModLoader, Num, SessionEnded } from './shared'
+import {
+	EngineFailureKind,
+	Forbidden,
+	hostPath,
+	ModLoader,
+	Num,
+	Remote,
+	SessionEnded,
+} from './shared'
 
 /** A step of an install failed. The run waits until it is resumed or cancelled. */
 export class InstallFailed extends Schema.TaggedError<InstallFailed>()('InstallFailed', {
@@ -241,7 +249,7 @@ export const BulkUpdateContent = install(
 		error: InstallFailed,
 		idempotencyKey: ({ runId }) => runId,
 	}),
-)
+).annotate(Remote, true)
 
 /**
  * A workflow's call and its `Discard`, as `WorkflowProxy` makes them, also failing with
@@ -349,10 +357,10 @@ export const WorkflowRpcs = RpcGroup.make(
 	Rpc.make('WatchWorkflows', {
 		success: Schema.Array(WorkflowRun),
 		stream: true,
-	}),
+	}).annotate(Remote, true),
 	/** Stops the run, even mid-download, and undoes what it did. */
 	Rpc.make('CancelWorkflow', {
 		payload: { executionId: Schema.String },
 		error: WorkflowRunNotFound,
-	}),
+	}).annotate(Remote, true),
 ).middleware(HostAccess)
