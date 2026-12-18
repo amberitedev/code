@@ -6,6 +6,7 @@ import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { Session } from '@amberite/client-runtime/session'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Stream from 'effect/Stream'
 
 /** Who is signed in, as the desktop host keeps it across restarts. */
@@ -32,6 +33,8 @@ export const Clients = Layer.mergeAll(
 		),
 	),
 ).pipe(
+	// Feeds start again through it when a Core is reached again.
+	Layer.provideMerge(Reactivity.layer),
 	Layer.provideMerge(Backend.layer(import.meta.env.VITE_ACCOUNT_API_URL ?? '')),
 	Layer.provideMerge(Session.follow(signedIn)),
 )

@@ -5,6 +5,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Predicate from 'effect/Predicate'
 import * as RcMap from 'effect/RcMap'
+import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Schedule from 'effect/Schedule'
 import type * as Scope from 'effect/Scope'
 import * as Semaphore from 'effect/Semaphore'
@@ -122,6 +123,12 @@ export const socketProtocol = <R>(
 		Layer.provide(RpcSerialization.layerNdjson),
 	)
 
+/**
+ * The Reactivity keys of what the Core `coreId` serves. A live feed of it declares them, so it
+ * starts again once the Core is reached again after its socket dropped.
+ */
+export const coreKeys = (coreId: string) => ({ core: [coreId] })
+
 /** What a Core answers: the engine's RPCs and the Core's own, such as its settings. */
 export type CoreClient = RpcClient.FromGroup<typeof CoreRpcs, RpcClientError.RpcClientError>
 
@@ -175,7 +182,8 @@ export const renewing = <C extends object>(
 
 /**
  * One RPC client per Core, opened on first use and closed once no scope holds it. A call refused
- * because the session ended signs in again on a new socket and is made once more.
+ * because the session ended signs in again on a new socket and is made once more. A socket that
+ * dropped or failed to open invalidates `coreKeys` once it opens again.
  */
 export class Cores extends Context.Service<
 	Cores,
@@ -186,12 +194,30 @@ export class Cores extends Context.Service<
 		Effect.gen(function* () {
 			// Taken here: `RcMap.get` runs the lookup with its caller's services, not this layer's.
 			const socket = yield* CoreSocket
+			const reactivity = yield* Reactivity.Reactivity
 			const clients = yield* RcMap.make({
-				lookup: (coreId: string) =>
-					Effect.flatMap(
-						Layer.build(socketProtocol(socket.open(coreId), { failFast: true })),
+				lookup: (coreId: string) => {
+					// Every try that ends, failed to open or dropped, runs `onDisconnect`.
+					let lost = false
+					const reopened = Layer.succeed(RpcClient.ConnectionHooks)({
+						onConnect: Effect.suspend(() => {
+							const was = lost
+							lost = false
+							return was ? reactivity.invalidate(coreKeys(coreId)) : Effect.void
+						}),
+						onDisconnect: Effect.sync(() => {
+							lost = true
+						}),
+					})
+					return Effect.flatMap(
+						Layer.build(
+							socketProtocol(socket.open(coreId), { failFast: true }).pipe(Layer.provide(reopened)),
+						),
 						(protocol) => RpcClient.make(CoreRpcs).pipe(Effect.provide(protocol)),
-					),
+					)
+				},
+				// A feed that failed lets go of its client; kept, the socket goes on reopening.
+				idleTimeToLive: '5 minutes',
 			})
 			// Many calls on one socket fail at once when its session ends; the first renews it.
 			const renewal = yield* Semaphore.make(1)

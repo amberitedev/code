@@ -11,7 +11,7 @@ import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { Query } from 'effect/ui'
 
 import { Backend } from './backend.ts'
-import { Cores } from './core.ts'
+import { coreKeys, Cores } from './core.ts'
 import { CoreOffline } from './instances.ts'
 import { Session } from './session.ts'
 
@@ -56,6 +56,7 @@ export class AccountCores extends Query.StreamService<AccountCores>()('servers/A
  */
 export class CoreServers extends Query.StreamService<CoreServers>()('servers/CoreServers', {
 	args: { coreId: Schema.String },
+	reactivityKeys: ({ coreId }) => coreKeys(coreId),
 	success: Schema.Array(Server),
 	error: Schema.Union([CoreOffline, SessionEnded]),
 	persist: true,
@@ -95,6 +96,7 @@ const lost = (error: unknown) =>
 /** A server's backups, its schedule and what is queued, after each change. */
 export class ServerBackups extends Query.StreamService<ServerBackups>()('servers/ServerBackups', {
 	args: { coreId: Schema.String, serverId: Schema.String },
+	reactivityKeys: ({ coreId }) => coreKeys(coreId),
 	success: BackupsQueue,
 	error: ServerFeedLost,
 }) {
@@ -113,6 +115,7 @@ export class ServerBackups extends Query.StreamService<ServerBackups>()('servers
 /** A server's console: the lines it kept, then each new one, the newest last. */
 export class ServerConsole extends Query.StreamService<ServerConsole>()('servers/ServerConsole', {
 	args: { coreId: Schema.String, serverId: Schema.String },
+	reactivityKeys: ({ coreId }) => coreKeys(coreId),
 	success: Schema.Array(Schema.String),
 	error: ServerFeedLost,
 }) {
@@ -140,6 +143,7 @@ export class ServerInstalls extends Query.StreamService<ServerInstalls>()(
 	'servers/ServerInstalls',
 	{
 		args: { coreId: Schema.String, serverId: Schema.String },
+		reactivityKeys: ({ coreId }) => coreKeys(coreId),
 		success: Schema.Array(WorkflowRun),
 		error: ServerFeedLost,
 	},
@@ -170,6 +174,7 @@ export class ServerActivity extends Query.InfiniteService<ServerActivity>()(
 	'servers/ServerActivity',
 	{
 		args: ActivityArgs.fields,
+		reactivityKeys: ({ coreId }) => coreKeys(coreId),
 		page: ActivityPage,
 		items: (page) => page.entries,
 		key: (entry) => String(entry.id),

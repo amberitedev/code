@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Stream from 'effect/Stream'
 import { Socket } from 'effect/socket'
 import { it } from '@effect/vitest'
@@ -26,7 +27,10 @@ it.effect('a Core client opens the socket its layer was given, not its caller', 
 		const opened: Array<string> = []
 		yield* Effect.scoped(Effect.flatMap(Cores, (cores) => cores.client('core-1'))).pipe(
 			Effect.provide(
-				Cores.layer.pipe(Layer.provide(Layer.succeed(CoreSocket)(recording('given', opened)))),
+				Cores.layer.pipe(
+					Layer.provide(Reactivity.layer),
+					Layer.provide(Layer.succeed(CoreSocket)(recording('given', opened))),
+				),
 			),
 			Effect.provideService(CoreSocket, recording('caller', opened)),
 		)

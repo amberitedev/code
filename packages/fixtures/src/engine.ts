@@ -202,9 +202,11 @@ function protocolTo(core: Core, headers: Record<string, string>, name: string) {
 		})
 		// A watch may stay quiet for minutes; the caller's own timeout bounds it.
 		response.setTimeout(0)
-		return new Response(NodeStream.Readable.toWeb(response), {
-			status: response.statusCode ?? 0,
-		})
+		const status = response.statusCode ?? 0
+		// A Response refuses a body with these, such as an upload's 204.
+		const empty = status === 204 || status === 205 || status === 304
+		if (empty) response.resume()
+		return new Response(empty ? null : NodeStream.Readable.toWeb(response), { status })
 	}
 	const protocol = RpcClient.layerProtocolHttp({ url: `${target.base}/rpc` }).pipe(
 		Layer.provide([FetchHttpClient.layer, RpcSerialization.layerNdjson]),
