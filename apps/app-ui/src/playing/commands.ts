@@ -162,6 +162,21 @@ export class DeleteInstanceGroup extends Command.Service<DeleteInstanceGroup>()(
 	)
 }
 
+/** Orders the user's groups as `ids` lists them. */
+export class SetInstanceGroupOrder extends Command.Service<SetInstanceGroupOrder>()(
+	'playing/SetInstanceGroupOrder',
+	{ args: { ids: Schema.Array(Schema.String) }, error: ActionFailed },
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) =>
+				({ ids }) =>
+					desktop.SetInstanceGroupOrder({ ids }).pipe(Effect.mapError(failed)),
+		),
+	)
+}
+
 /** Deletes the instance and its folder. */
 export class RemoveInstance extends Command.Service<RemoveInstance>()('playing/RemoveInstance', {
 	args: { instanceId: Schema.String },

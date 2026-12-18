@@ -20,9 +20,9 @@ rsfx::import!({ ImportLauncherType, InstanceNotFound } from "@amberite/contracts
 use playing_rpcs::{
     CreateInstanceGroup, CreateShortcut, DeleteInstanceGroup, ExportModpack,
     GetDefaultLauncherPath, GetInstancePath, ListImportableInstances,
-    ListRecentWorlds, PlayInstance, PlayInstanceError, RenameInstanceGroup,
+    PlayInstance, PlayInstanceError, RenameInstanceGroup,
     SetInstanceGroupMemberships, SetInstanceGroupOrder, SetInstanceHidden,
-    WatchHiddenInstances, WatchInstanceGroups,
+    WatchHiddenInstances, WatchInstanceGroups, WatchRecentWorlds,
 };
 
 use crate::library::groups;
@@ -197,14 +197,18 @@ pub fn handlers(
                 })
             },
         )
-        .handle({
+        .handle_stream({
             let ready = ready.clone();
-            move |ListRecentWorlds { limit }, _| {
+            move |WatchRecentWorlds { limit }, _| {
                 let ready = ready();
-                async move {
-                    let desktop = ready.await.map_err(Failure::die)?;
-                    recent_worlds(&desktop, limit as usize).await.map_err(die)
-                }
+                stream::once(ready).flat_map(move |desktop| match desktop {
+                    Ok(desktop) => watch_recent_worlds(desktop, limit as usize)
+                        .left_stream(),
+                    Err(reason) => {
+                        stream::once(async { Err(Failure::die(reason)) })
+                            .right_stream()
+                    }
+                })
             }
         })
         .handle(
@@ -353,6 +357,24 @@ fn launcher(launcher: ImportLauncherType) -> import::ImportLauncherType {
         }
         ImportLauncherType::Unknown => import::ImportLauncherType::Unknown,
     }
+}
+
+/// The recent worlds now, then after each play or change to a world.
+fn watch_recent_worlds<E>(
+    desktop: Desktop,
+    limit: usize,
+) -> impl Stream<Item = Result<Vec<RecentWorld>, Failure<E>>> + Send + 'static
+where
+    E: Send + 'static,
+{
+    let reader = desktop.clone();
+    desktop
+        .pool()
+        .reactive([engine::keys::RECENT_WORLDS], move || {
+            let desktop = reader.clone();
+            async move { recent_worlds(&desktop, limit).await }
+        })
+        .map(|worlds| worlds.map_err(die))
 }
 
 async fn recent_worlds(

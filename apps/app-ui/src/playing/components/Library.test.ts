@@ -5,11 +5,12 @@ import { I18n } from '@amberite/effect-ui/providers/i18n'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { SortableList, SortableListEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
-import { CreateInstanceGroup, PlayInstance } from '../commands.ts'
+import { CreateInstanceGroup, PlayInstance, SetInstanceGroupOrder } from '../commands.ts'
 import { defaultLibraryDisplay } from '../library.ts'
 import { instance } from '../testInstance.ts'
 import { LibraryEvents, LibraryNoDeps, LoadLibraryDisplay, SaveLibraryDisplay } from './Library.ts'
@@ -37,13 +38,17 @@ const minecraftPrompt = openModal('the open Minecraft account prompt')
 
 const card = (name: string) => HtmlLocator.role('link', { name: `Open ${name}` })
 
-const scene = (steps: (scene: HtmlScene.Steps<typeof LibraryNoDeps>) => void) =>
+const scene = (
+	steps: (scene: HtmlScene.Steps<typeof LibraryNoDeps>) => void,
+	display = defaultLibraryDisplay,
+) =>
 	Effect.map(HtmlScene.make(LibraryNoDeps, {}), (scene) =>
 		steps(
 			scene
 				.shared(I18n, englishIntl)
-				.resolve(LoadLibraryDisplay, defaultLibraryDisplay)
+				.resolve(LoadLibraryDisplay, display)
 				.loaded('processes', [])
+				.loaded('launching', [])
 				.loaded('hidden', ['Hidden'])
 				.keepPending('settings')
 				.loaded('groups', { groups: [], memberships: {} })
@@ -59,6 +64,43 @@ it.effect('welcomes a user with no instances and asks to create one', () =>
 			.toExist()
 			.click(HtmlLocator.role('button', { name: 'Create an instance' }))
 			.emitted(LibraryEvents.RequestedNewInstance()),
+	),
+)
+
+it.effect('lists the hidden instances on their own, to bring them back', () =>
+	scene((s) =>
+		listed(s, [instance('Survival'), instance('Hidden')])
+			.click(HtmlLocator.role('button', { name: 'Hidden (1)' }))
+			.expect(card('Hidden'))
+			.toExist()
+			.expect(card('Survival'))
+			.toBeAbsent()
+			.click(HtmlLocator.role('button', { name: 'Hidden (1)' }))
+			.expect(card('Survival'))
+			.toExist()
+			.expect(card('Hidden'))
+			.toBeAbsent(),
+	),
+)
+
+it.effect('moves a group of the user', () =>
+	scene(
+		(s) =>
+			listed(s, [instance('Survival')])
+				.loaded('groups', {
+					groups: [
+						{ id: FAVORITES_GROUP_ID, name: 'Favorites' },
+						{ id: 'building', name: 'Building' },
+						{ id: 'farming', name: 'Farming' },
+					],
+					memberships: {},
+				})
+				.expect(HtmlLocator.role('button', { name: 'Move Farming' }))
+				.toExist()
+				.childEmit(SortableList, SortableListEvents.Reordered({ from: 1, to: 0 }))
+				.expectExact(SetInstanceGroupOrder)
+				.resolve(SetInstanceGroupOrder, Component.noop),
+		{ ...defaultLibraryDisplay, groupBy: 'group' },
 	),
 )
 

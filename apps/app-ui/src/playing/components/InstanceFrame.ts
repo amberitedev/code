@@ -1,6 +1,7 @@
 import { Crashes } from '@amberite/client-runtime/queries/playing/Crashes'
 import { HiddenInstances } from '@amberite/client-runtime/queries/playing/HiddenInstances'
 import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
+import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import type { Instance } from '@amberite/contracts/engine'
@@ -58,7 +59,14 @@ import { Html } from 'effect/ui/html'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
-import { isInstalling, isPlaying, loaderLabel, playtimeLabel, timePlayed } from '../instance.ts'
+import {
+	isInstalling,
+	isListed,
+	isPlaying,
+	loaderLabel,
+	playtimeLabel,
+	timePlayed,
+} from '../instance.ts'
 import {
 	type ActionFailed,
 	DismissCrash,
@@ -235,6 +243,7 @@ export const InstanceFrameNoDeps = Html.component({
 			onChange: (result) => (AsyncResult.isSuccess(result) ? Message.ListedInstances() : undefined),
 		},
 		processes: { query: Processes, args: () => ({}) },
+		launching: { query: Launching, args: () => ({}) },
 		hidden: { query: HiddenInstances, args: () => ({}) },
 		groups: { query: InstanceGroups, args: () => ({}) },
 		crashes: { query: Crashes, args: () => ({}) },
@@ -275,7 +284,7 @@ export const InstanceFrameNoDeps = Html.component({
 			$.run(
 				SetInstanceHidden.make({
 					instanceId: $.props.instanceId,
-					hidden: !hiddenIn($.queries.hidden, $.props.instanceId),
+					hidden: !isListed($.queries.hidden, $.props.instanceId),
 				}).pipe(finished),
 			),
 		ClickedToggleFavorite: ($) => {
@@ -400,7 +409,8 @@ export const InstanceFrameNoDeps = Html.component({
 		const playing =
 			AsyncResult.isSuccess(h.queries.processes) &&
 			isPlaying(h.queries.processes.value, instance.id)
-		const hidden = hiddenIn(h.queries.hidden, instance.id)
+		const hidden = isListed(h.queries.hidden, instance.id)
+		const starting = isListed(h.queries.launching, instance.id) || h.isRunning(PlayInstance)
 		const favorite = groupsOf(h.queries.groups, instance.id).includes(FAVORITES_GROUP_ID)
 		const crash = AsyncResult.isSuccess(h.queries.crashes)
 			? h.queries.crashes.value.find((each) => each.instanceId === instance.id)
@@ -457,7 +467,7 @@ export const InstanceFrameNoDeps = Html.component({
 		const fixed = h.props.tab === 'logs'
 		return h.div.class(fixed && 'flex h-full flex-col').children(
 			h.div.class('p-6 pr-2 pb-4', fixed && 'shrink-0').children(
-				header(h, intl, instance, { playing, hidden, favorite }),
+				header(h, intl, instance, { playing, starting, hidden, favorite }),
 				crash !== undefined &&
 					Admonition(h, {
 						type: 'critical',
@@ -528,9 +538,6 @@ const groupsOf = (
 	id: string,
 ) => (AsyncResult.isSuccess(result) ? (result.value.memberships[id] ?? []) : [])
 
-const hiddenIn = (result: AsyncResult.AsyncResult<ReadonlyArray<string>, never>, id: string) =>
-	AsyncResult.isSuccess(result) && result.value.includes(id)
-
 const menuItem = (
 	h: Html.H<Message>,
 	{
@@ -558,12 +565,17 @@ const header = (
 	instance: Instance,
 	{
 		playing,
+		starting,
 		hidden,
 		favorite,
-	}: { readonly playing: boolean; readonly hidden: boolean; readonly favorite: boolean },
+	}: {
+		readonly playing: boolean
+		readonly starting: boolean
+		readonly hidden: boolean
+		readonly favorite: boolean
+	},
 ) => {
 	const playtime = playtimeLabel(timePlayed(instance))
-	const starting = h.isRunning(PlayInstance)
 	const stopping = h.isRunning(StopInstance)
 	const playButton = playing
 		? Button(h, { type: 'colored', color: 'red', size: 'xl', disabled: stopping })
@@ -772,6 +784,7 @@ export const InstanceFrame = InstanceFrameNoDeps.pipe(
 		Layer.mergeAll(
 			LocalInstances.layer,
 			Processes.layer,
+			Launching.layer,
 			HiddenInstances.layer,
 			InstanceGroups.layer,
 			Crashes.layer,

@@ -1,4 +1,5 @@
 import type { Instance, Process } from '@amberite/contracts/engine'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import { formatLoaderLabel } from '@amberite/effect-ui/utils/loaders'
 
 /** The loader and Minecraft version, as "Fabric 1.21.1". */
@@ -27,6 +28,12 @@ export const isInstalling = (instance: Pick<Instance, 'installStage'>) =>
 /** A game of the instance is running. */
 export const isPlaying = (processes: ReadonlyArray<Process>, instanceId: string) =>
 	processes.some((process) => process.instanceId === instanceId)
+
+/** The instance is in a loaded list of instance ids, such as the hidden or the starting ones. */
+export const isListed = (
+	result: AsyncResult.AsyncResult<ReadonlyArray<string>, never>,
+	id: string,
+) => AsyncResult.isSuccess(result) && result.value.includes(id)
 
 /** Played most recently first, then created most recently. */
 export const byRecentlyPlayed = (a: Instance, b: Instance) => lastActive(b) - lastActive(a)

@@ -16,7 +16,7 @@ export const newInstanceLoaders = [
  * a loader only those its manifest has a version for. `undefined` while the manifest loads.
  */
 export const offeredGameVersions = (
-	gameVersions: ReadonlyArray<Pick<typeof GameVersion.Type, 'version' | 'versionType'>>,
+	gameVersions: ReadonlyArray<Pick<GameVersion, 'version' | 'versionType'>>,
 	loaderVersions: ReadonlySet<string> | 'any' | undefined,
 	snapshots: boolean,
 ) =>

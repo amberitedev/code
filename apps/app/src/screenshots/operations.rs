@@ -1,14 +1,17 @@
 use crate::state::Desktop;
 use chrono::{DateTime, Utc};
 use futures::stream::{self, StreamExt, TryStreamExt};
-use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::io::Cursor;
 use std::path::{Component, Path, PathBuf};
 use tokio::sync::OwnedMutexGuard;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use super::reconciliation::list_source_screenshots;
+use super::reconciliation::{
+    list_source_screenshots, reconcile_source_screenshots,
+    scan_source_screenshots,
+};
 use super::rows as screenshot_rows;
 use anyhow::{Context, bail};
 use engine::ErrorKind;
@@ -16,19 +19,19 @@ use engine::state::DirectoryInfo;
 use engine::state::instances::adapters::sqlite::instance_rows::{
     self, InstanceScreenshotSource,
 };
+use engine::util::fetch::sha1_file_async;
 use engine::util::io::{self, IOError};
 
 const SCREENSHOTS_DIRECTORY: &str = "screenshots";
 const SCREENSHOT_SCAN_CONCURRENCY: usize = 8;
 
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct ScreenshotKey {
     pub instance_id: String,
     pub file_name: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct InstanceScreenshot {
     pub id: String,
     pub instance_id: String,
@@ -37,7 +40,6 @@ pub struct InstanceScreenshot {
     pub created_at: DateTime<Utc>,
     pub modified_at: i64,
     pub group_id: Option<String>,
-    #[serde(skip)]
     pub path: PathBuf,
 }
 
@@ -283,6 +285,154 @@ async fn get_screenshot_path(
     Ok(canonical_path)
 }
 
+pub async fn save_edited_screenshot(
+    state: &Desktop,
+    key: ScreenshotKey,
+    png_bytes: Vec<u8>,
+    replace: bool,
+) -> engine::Result<String> {
+    validate_file_name(&key.file_name)?;
+
+    let source = instance_rows::get_instance_screenshot_source(
+        &key.instance_id,
+        state.pool(),
+    )
+    .await?
+    .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+    let _lock = state.lock_screenshots(&source.id).await;
+
+    let scanned = scan_source_screenshots(&state.directories, &source).await?;
+    let current = reconcile_source_screenshots(state, &source, scanned).await?;
+    let source_screenshot = current
+        .iter()
+        .find(|screenshot| screenshot.file_name == key.file_name)
+        .ok_or(ErrorKind::InputError("unknown screenshot".to_string()))?;
+    let source_row = screenshot_rows::get_screenshot_by_key(
+        &key.instance_id,
+        &key.file_name,
+        state.db(),
+    )
+    .await?
+    .ok_or(ErrorKind::InputError("unknown screenshot".to_string()))?;
+
+    let source_path = source_screenshot.path.clone();
+    let (source_dimensions, edited_dimensions, png_bytes) =
+        tokio::task::spawn_blocking(move || {
+            let source = std::fs::File::open(&source_path)
+                .map_err(|error| IOError::with_path(error, &source_path))?;
+            let source_dimensions = image::ImageReader::with_format(
+                std::io::BufReader::new(source),
+                image::ImageFormat::Png,
+            )
+            .into_dimensions()
+            .context(ErrorKind::InputError(
+                "could not read screenshot dimensions".to_string(),
+            ))?;
+            let edited_dimensions = validate_png_dimensions(&png_bytes)?;
+            Ok::<_, engine::Error>((
+                source_dimensions,
+                edited_dimensions,
+                png_bytes,
+            ))
+        })
+        .await??;
+    if edited_dimensions.0 > source_dimensions.0
+        || edited_dimensions.1 > source_dimensions.1
+    {
+        bail!(ErrorKind::InputError(format!(
+            "edited screenshot dimensions cannot exceed {}x{}",
+            source_dimensions.0, source_dimensions.1,
+        )));
+    }
+
+    let screenshots_dir =
+        source_screenshots_dir(&state.directories, &source).await?;
+    let target_path = if replace {
+        source_screenshot.path.clone()
+    } else {
+        available_target_path(&screenshots_dir, &source_row.file_name).await?
+    };
+    let copy_group = !replace;
+    let target_file_name = target_path
+        .file_name()
+        .and_then(|file_name| file_name.to_str())
+        .ok_or(ErrorKind::InputError(
+            "could not determine edited screenshot file name".to_string(),
+        ))?
+        .to_string();
+
+    io::write(&target_path, png_bytes).await?;
+    if !copy_group {
+        let (file_size, content_hash) = sha1_file_async(&target_path).await?;
+        let file_size =
+            i64::try_from(file_size).context(ErrorKind::InputError(
+                "screenshot is too large to index".to_string(),
+            ))?;
+        let mut source_row = source_row.clone();
+        source_row.content_hash = content_hash;
+        source_row.file_size = file_size;
+        let mut tx = state.db().begin_with("BEGIN IMMEDIATE").await?;
+        screenshot_rows::update_screenshot(&source_row, &mut tx).await?;
+        tx.commit().await?;
+    }
+    let scanned = scan_source_screenshots(&state.directories, &source).await?;
+    let reconciled =
+        reconcile_source_screenshots(state, &source, scanned).await?;
+    let saved = reconciled
+        .into_iter()
+        .find(|screenshot| screenshot.file_name == target_file_name)
+        .ok_or(ErrorKind::InputError(
+            "could not index edited screenshot".to_string(),
+        ))?;
+
+    if copy_group {
+        let result: engine::Result<()> = async {
+            let mut tx = state.db().begin_with("BEGIN IMMEDIATE").await?;
+            screenshot_rows::copy_group_membership(
+                &source_row.id,
+                &saved.id,
+                &mut tx,
+            )
+            .await?;
+            tx.commit().await?;
+            Ok(())
+        }
+        .await;
+        if let Err(error) = result {
+            let _ = io::remove_file(&target_path).await;
+            let _ = screenshot_rows::delete_screenshot_by_key(
+                &source.id,
+                &target_file_name,
+                state.db(),
+            )
+            .await;
+            return Err(error);
+        }
+    }
+
+    if !copy_group {
+        let mut saved_row = screenshot_rows::get_screenshot_by_key(
+            &saved.instance_id,
+            &saved.file_name,
+            state.db(),
+        )
+        .await?
+        .ok_or(ErrorKind::InputError(
+            "could not load edited screenshot".to_string(),
+        ))?;
+        if saved_row.created_at != source_row.created_at {
+            saved_row.created_at = source_row.created_at;
+            let mut tx = state.db().begin_with("BEGIN IMMEDIATE").await?;
+            screenshot_rows::update_screenshot(&saved_row, &mut tx).await?;
+            tx.commit().await?;
+        }
+    }
+
+    engine::changes::screenshots(state);
+
+    Ok(saved.id)
+}
+
 pub(super) async fn source_screenshots_dir(
     directories: &DirectoryInfo,
     source: &InstanceScreenshotSource,
@@ -354,6 +504,19 @@ async fn available_target_path(
     }
 
     unreachable!()
+}
+
+fn validate_png_dimensions(bytes: &[u8]) -> engine::Result<(u32, u32)> {
+    let validate = || -> Result<_, png::DecodingError> {
+        let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info()?;
+        let dimensions = (reader.info().width, reader.info().height);
+        while reader.next_row()?.is_some() {}
+        reader.finish()?;
+        Ok(dimensions)
+    };
+    validate().context(ErrorKind::InputError(
+        "could not decode screenshot as PNG".to_string(),
+    ))
 }
 
 fn ensure_unique_keys(keys: &[ScreenshotKey]) -> engine::Result<()> {

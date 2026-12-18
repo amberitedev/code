@@ -14,7 +14,8 @@ rsfx::import!({
 use screenshot_rpcs::{
     CreateScreenshotGroup, DeleteScreenshotGroup, DeleteScreenshots,
     ExportScreenshots, MoveScreenshots, RenameScreenshotGroup,
-    SetScreenshotGroup, WatchScreenshotGroups, WatchScreenshots,
+    SaveEditedScreenshot, SetScreenshotGroup, WatchScreenshotGroups,
+    WatchScreenshots,
 };
 
 /// Every handler of `ScreenshotRpcs`. Each waits for the engine to start.
@@ -59,6 +60,28 @@ pub fn handlers(
                         &desktop,
                         &keys_of(keys),
                         export_path.into(),
+                    )
+                    .await
+                    .map_err(refused)
+                }
+            }
+        })
+        .handle({
+            let ready = ready.clone();
+            move |SaveEditedScreenshot {
+                      key,
+                      image,
+                      replace,
+                  },
+                  _| {
+                let ready = ready();
+                async move {
+                    let desktop = ready.await.map_err(Failure::die)?;
+                    super::save_edited_screenshot(
+                        &desktop,
+                        key_of(key),
+                        image.0,
+                        replace,
                     )
                     .await
                     .map_err(refused)
@@ -199,12 +222,14 @@ where
 }
 
 fn keys_of(keys: Vec<ScreenshotKey>) -> Vec<super::ScreenshotKey> {
-    keys.into_iter()
-        .map(|key| super::ScreenshotKey {
-            instance_id: key.instance_id,
-            file_name: key.file_name,
-        })
-        .collect()
+    keys.into_iter().map(key_of).collect()
+}
+
+fn key_of(key: ScreenshotKey) -> super::ScreenshotKey {
+    super::ScreenshotKey {
+        instance_id: key.instance_id,
+        file_name: key.file_name,
+    }
 }
 
 fn group(group: super::ScreenshotGroup) -> ScreenshotGroup {

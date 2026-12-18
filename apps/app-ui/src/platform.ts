@@ -4,7 +4,6 @@ import { EngineSocket } from '@amberite/client-runtime/engine'
 import { DesktopRpcs } from '@amberite/contracts/desktop'
 import { NotSignedIn } from '@amberite/contracts/engine'
 import {
-	AppEvents,
 	AppWindow,
 	Dialog,
 	FileUrls,
@@ -129,7 +128,7 @@ const hostless = Layer.mergeAll(
 				WatchHiddenInstances: () => Stream.make([]),
 				WatchInstanceGroups: () => Stream.make({ groups: [], memberships: {} }),
 				GetDefaultLauncherPath: () => Effect.succeed(null),
-				ListRecentWorlds: () => Effect.succeed([]),
+				WatchRecentWorlds: () => Stream.make([]),
 			}),
 		),
 	),

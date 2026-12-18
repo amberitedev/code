@@ -1,4 +1,6 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
+import { HiddenInstances } from '@amberite/client-runtime/queries/playing/HiddenInstances'
+import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { RecentWorld } from '@amberite/contracts/playing'
@@ -12,7 +14,9 @@ import { FileUrls } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -30,20 +34,19 @@ const messages = defineMessages({
 
 const LIMIT = 6
 
-/** The worlds and servers played lately, with their icons as URLs the page can load. */
-class RecentWorlds extends Query.Service<RecentWorlds>()('playing/RecentWorlds', {
+/** The worlds and servers played lately, with their icons as URLs the page can load, after each play. */
+class RecentWorlds extends Query.StreamService<RecentWorlds>()('playing/RecentWorlds', {
 	success: Schema.Array(
 		Schema.Struct({ ...RecentWorld.fields, iconUrl: Schema.NullOr(Schema.String) }),
 	),
-	staleTime: '30 seconds',
 }) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
 			const desktop = yield* Desktop
 			const urls = yield* FileUrls.FileUrls
 			return () =>
-				desktop.ListRecentWorlds({ limit: LIMIT }).pipe(
-					Effect.map((recent) =>
+				desktop.WatchRecentWorlds({ limit: LIMIT }).pipe(
+					Stream.map((recent) =>
 						recent.map((each) => ({
 							...each,
 							iconUrl:
@@ -52,7 +55,10 @@ class RecentWorlds extends Query.Service<RecentWorlds>()('playing/RecentWorlds',
 									: urls.url(each.world.icon),
 						})),
 					),
-					Effect.orDie,
+					Stream.tapError((error) => Effect.logWarning('Lost the recent worlds', error)),
+					// Retries forever, so the error never reaches the entry.
+					Stream.retry(Schedule.spaced('2 seconds')),
+					Stream.orDie,
 				)
 		}),
 	)
@@ -75,7 +81,9 @@ export const JumpBackInNoDeps = Html.component({
 	queries: {
 		recent: { query: RecentWorlds, args: () => ({}) },
 		instances: { query: LocalInstances, args: () => ({}) },
+		hidden: { query: HiddenInstances, args: () => ({}) },
 		processes: { query: Processes, args: () => ({}) },
+		launching: { query: Launching, args: () => ({}) },
 	},
 }).make({
 	init: () => ({ minecraftRequired: false }),
@@ -115,14 +123,23 @@ export const JumpBackInNoDeps = Html.component({
 	},
 	view: (h, model) => {
 		const intl = h.reads.intl
-		const { recent, instances, processes } = h.queries
-		if (!AsyncResult.isSuccess(recent) || !AsyncResult.isSuccess(instances))
+		const { recent, instances, hidden, processes, launching } = h.queries
+		if (
+			!AsyncResult.isSuccess(recent) ||
+			!AsyncResult.isSuccess(instances) ||
+			!AsyncResult.isSuccess(hidden)
+		)
 			return h.div.class('contents')
-		const names = new Map(instances.value.map((instance) => [instance.id, instance.name]))
+		const hiddenIds = new Set(hidden.value)
+		const names = new Map(
+			instances.value
+				.filter((instance) => !instance.launchBlocked && !hiddenIds.has(instance.id))
+				.map((instance) => [instance.id, instance.name]),
+		)
 		const shown = recent.value.filter(({ instanceId }) => names.has(instanceId))
 		if (shown.length === 0) return h.div.class('contents')
 		const running = AsyncResult.isSuccess(processes) ? processes.value : []
-		const starting = h.isRunning(PlayInstance)
+		const starting = AsyncResult.isSuccess(launching) ? launching.value : []
 		return h.section.class('flex flex-col gap-3 px-6 pt-6').children(
 			h.h2
 				.class('m-0 text-2xl font-semibold text-contrast')
@@ -150,7 +167,11 @@ export const JumpBackInNoDeps = Html.component({
 									.class('truncate text-sm text-secondary hover:underline')
 									.children(names.get(each.instanceId) ?? ''),
 							),
-							Button(h, { type: 'colored', color: 'brand', disabled: playing || starting })
+							Button(h, {
+								type: 'colored',
+								color: 'brand',
+								disabled: playing || starting.includes(each.instanceId),
+							})
 								.on('click', Message.ClickedPlay({ recent: each }))
 								.children(
 									PlayIcon(h),
@@ -170,6 +191,13 @@ export const JumpBackInNoDeps = Html.component({
 
 export const JumpBackIn = JumpBackInNoDeps.pipe(
 	Component.provide(
-		Layer.mergeAll(RecentWorlds.layer, LocalInstances.layer, Processes.layer, PlayInstance.layer),
+		Layer.mergeAll(
+			RecentWorlds.layer,
+			LocalInstances.layer,
+			HiddenInstances.layer,
+			Processes.layer,
+			Launching.layer,
+			PlayInstance.layer,
+		),
 	),
 )

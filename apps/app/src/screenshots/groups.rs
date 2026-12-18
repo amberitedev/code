@@ -2,25 +2,21 @@ use super::rows as screenshot_rows;
 use crate::state::Desktop;
 use anyhow::bail;
 use engine::ErrorKind;
-use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, Transaction};
 use std::collections::HashSet;
 use uuid::Uuid;
 
 const MAX_GROUP_NAME_LENGTH: usize = 256;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+#[derive(Clone, Debug)]
 pub struct ScreenshotGroup {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+#[derive(Clone, Debug)]
 pub struct ScreenshotGroupMembershipUpdate {
     pub screenshot_id: String,
-    #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
     pub group_id: Option<String>,
 }
 

@@ -6,7 +6,8 @@ use uuid::Uuid;
 use super::engine_rpcs::{
     DismissCrash, DismissCrashError, KillProcess, KillProcessError,
     ListInstanceProcesses, ListInstanceProcessesError, WatchCrashes,
-    WatchCrashesError, WatchProcesses, WatchProcessesError,
+    WatchCrashesError, WatchLaunching, WatchLaunchingError, WatchProcesses,
+    WatchProcessesError,
 };
 use super::shared::{die, fail};
 use super::{
@@ -23,7 +24,11 @@ pub(super) fn register(
     builder: RpcServerBuilder<EngineRpcs>,
     rpc: &Handlers,
 ) -> RpcServerBuilder<EngineRpcs> {
-    let builder = streams!(builder, rpc, [watch_processes, watch_crashes]);
+    let builder = streams!(
+        builder,
+        rpc,
+        [watch_processes, watch_launching, watch_crashes]
+    );
     unary!(
         builder,
         rpc,
@@ -47,6 +52,20 @@ impl Handlers {
                 })
             },
             |row: &Process| &row.instance_id,
+        )
+    }
+
+    fn watch_launching(
+        &self,
+        _: WatchLaunching,
+        call: RpcContext,
+    ) -> impl Stream<Item = Result<Vec<String>, Failure<WatchLaunchingError>>>
+    + Send
+    + use<> {
+        self.visible_list(
+            call,
+            |engine| engine.process_manager.watch_launching().map(Ok),
+            String::as_str,
         )
     }
 

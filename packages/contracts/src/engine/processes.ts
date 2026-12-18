@@ -51,6 +51,15 @@ export const ProcessRpcs = RpcGroup.make(
 		error: Schema.Union([SessionEnded, Forbidden]),
 		stream: true,
 	}),
+	/**
+	 * The instances the caller may view whose launch has begun and whose game has not started
+	 * yet, now and after each change. An instance launches once at a time.
+	 */
+	Rpc.make('WatchLaunching', {
+		success: Schema.Array(Schema.String),
+		error: Schema.Union([SessionEnded, Forbidden]),
+		stream: true,
+	}),
 	/** The crashes of every instance the caller may view, now and after each change. */
 	Rpc.make('WatchCrashes', {
 		success: Schema.Array(GameCrash),

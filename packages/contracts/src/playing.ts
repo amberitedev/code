@@ -167,10 +167,14 @@ export const PlayingRpcs = RpcGroup.make(
 		success: Schema.Array(Schema.String),
 		error: LauncherFolderUnreadable,
 	}),
-	/** The worlds and servers played most recently across every instance, newest first. Hidden ones are left out. */
-	Rpc.make('ListRecentWorlds', {
+	/**
+	 * The worlds and servers played most recently across every instance, newest first, now and
+	 * after each play or change to them. Hidden ones are left out.
+	 */
+	Rpc.make('WatchRecentWorlds', {
 		payload: { limit: Num.u32 },
 		success: Schema.Array(RecentWorld),
+		stream: true,
 	}),
 	/** Writes a desktop shortcut that starts the instance, and answers where it went. */
 	Rpc.make('CreateShortcut', {

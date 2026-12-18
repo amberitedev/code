@@ -12,7 +12,7 @@ pub use self::groups::{
 };
 pub use self::operations::{
     InstanceScreenshot, ScreenshotKey, delete_screenshots, export_screenshots,
-    list_all_screenshots, move_screenshots,
+    list_all_screenshots, move_screenshots, save_edited_screenshot,
 };
 pub use self::reconciliation::reconcile_screenshots;
 pub use self::watch::watch_screenshots;

@@ -1,4 +1,5 @@
 import { Engine } from '@amberite/client-runtime/engine'
+import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { InstanceWorld } from '@amberite/contracts/engine'
 import { Avatar } from '@amberite/effect-ui/components/base/Avatar'
@@ -32,7 +33,7 @@ import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { type ActionFailed, PlayInstance } from '../commands.ts'
-import { isPlaying } from '../instance.ts'
+import { isListed, isPlaying } from '../instance.ts'
 import { shownWorlds, WorldFilter } from '../worlds.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
@@ -272,6 +273,7 @@ export const InstanceWorldsNoDeps = Html.component({
 	queries: {
 		worlds: { query: Worlds, args: ({ props }) => ({ instanceId: props.instanceId }) },
 		processes: { query: Processes, args: () => ({}) },
+		launching: { query: Launching, args: () => ({}) },
 		pings: {
 			query: ServerPings,
 			args: ({ queries }) =>
@@ -377,7 +379,7 @@ export const InstanceWorldsNoDeps = Html.component({
 			AsyncResult.isSuccess(h.queries.processes) &&
 			isPlaying(h.queries.processes.value, h.props.instanceId)
 		const shown = worlds === null ? [] : shownWorlds(worlds, model.search, model.filter)
-		const busy = h.isRunning(PlayInstance)
+		const busy = isListed(h.queries.launching, h.props.instanceId) || h.isRunning(PlayInstance)
 		const pings = AsyncResult.isSuccess(h.queries.pings) ? h.queries.pings.value : undefined
 		return h.div.class('flex flex-col gap-3').children(
 			h.div.class('flex flex-wrap items-center gap-2').children(
@@ -651,6 +653,7 @@ export const InstanceWorlds = InstanceWorldsNoDeps.pipe(
 		Layer.mergeAll(
 			Worlds.layer,
 			Processes.layer,
+			Launching.layer,
 			PlayInstance.layer,
 			RemoveWorld.layer,
 			RenameWorld.layer,

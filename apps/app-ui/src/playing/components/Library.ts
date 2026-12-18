@@ -2,6 +2,7 @@ import './Library.css'
 
 import { HiddenInstances } from '@amberite/client-runtime/queries/playing/HiddenInstances'
 import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
+import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { ClientSettings } from '@amberite/client-runtime/queries/settings/ClientSettings'
@@ -21,7 +22,10 @@ import { commonMessages } from '@amberite/effect-ui/utils/common-messages'
 import ArrowUpDownIcon from '@modrinth/assets/icons/arrow-up-down.svg?view'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
+import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
+import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
 import FolderPlusIcon from '@modrinth/assets/icons/folder.svg?view'
+import GripVerticalIcon from '@modrinth/assets/icons/grip-vertical.svg?view'
 import ImportIcon from '@modrinth/assets/icons/import.svg?view'
 import LayoutGridIcon from '@modrinth/assets/icons/layout-grid.svg?view'
 import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
@@ -38,6 +42,7 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { SortableList } from 'effect/ui/kit'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { Picker } from '../../components/Picker.ts'
@@ -49,6 +54,8 @@ import {
 	PlayInstance,
 	RemoveInstance,
 	RenameInstanceGroup,
+	SetInstanceGroupOrder,
+	SetInstanceHidden,
 	StopInstance,
 } from '../commands.ts'
 import { isInstalling, isPlaying, loaderLabel } from '../instance.ts'
@@ -87,7 +94,23 @@ const messages = defineMessages({
 	newGroup: { id: 'app.library.group.new', defaultMessage: 'New group' },
 	renameGroup: { id: 'app.library.group.rename', defaultMessage: 'Rename group' },
 	deleteGroup: { id: 'app.library.group.delete', defaultMessage: 'Delete group' },
+	moveGroup: { id: 'app.library.group.move', defaultMessage: 'Move {name}' },
+	groupPickedUp: {
+		id: 'app.library.group.picked-up',
+		defaultMessage:
+			'{name} picked up, position {position} of {count}. Use the arrow keys to move it, then press Enter to drop it.',
+	},
+	groupMoved: {
+		id: 'app.library.group.moved',
+		defaultMessage: '{name}, position {position} of {count}.',
+	},
 	moreActions: { id: 'app.library.instance.more', defaultMessage: 'More actions for {name}' },
+	hiddenInstances: { id: 'app.library.hidden', defaultMessage: 'Hidden ({count})' },
+	showInLibrary: { id: 'app.library.instance.show-in-library', defaultMessage: 'Show in library' },
+	hideFromLibrary: {
+		id: 'app.library.instance.hide-from-library',
+		defaultMessage: 'Hide from library',
+	},
 	deleteInstance: {
 		id: 'instance.settings.tabs.general.delete',
 		defaultMessage: 'Delete instance',
@@ -162,6 +185,9 @@ const Message = UiSchema.TaggedEnum({
 	PickedSort: { sortBy: LibrarySort },
 	PickedGroupBy: { groupBy: LibraryGroupBy },
 	ToggledGroup: { id: Schema.String },
+	ReorderedGroups: { from: Schema.Number, to: Schema.Number },
+	ToggledHiddenView: {},
+	ClickedSetHidden: { instanceId: Schema.String, hidden: Schema.Boolean },
 	ClickedPlay: { instanceId: Schema.String },
 	ClickedStop: { instanceId: Schema.String },
 	ClickedNewInstance: {},
@@ -238,6 +264,8 @@ const shownDisplay = (model: { readonly display: LibraryDisplay | null }) =>
 
 const Model = Schema.Struct({
 	search: Schema.String,
+	/** Shows the hidden instances in place of the others, so the user can bring them back. */
+	showHidden: Schema.Boolean,
 	/** Null until the kept layout is read, so the first frame already has it. */
 	display: Schema.NullOr(LibraryDisplay),
 	minecraftRequired: Schema.Boolean,
@@ -260,6 +288,7 @@ export const LibraryNoDeps = Html.component({
 	queries: {
 		instances: { query: LocalInstances, args: () => ({}) },
 		processes: { query: Processes, args: () => ({}) },
+		launching: { query: Launching, args: () => ({}) },
 		hidden: { query: HiddenInstances, args: () => ({}) },
 		settings: { query: ClientSettings, args: () => ({}) },
 		groups: { query: InstanceGroups, args: () => ({}) },
@@ -268,6 +297,7 @@ export const LibraryNoDeps = Html.component({
 	init: ($) =>
 		$.set({
 			search: '',
+			showHidden: false,
 			display: null,
 			minecraftRequired: false,
 			naming: null,
@@ -279,6 +309,18 @@ export const LibraryNoDeps = Html.component({
 	update: {
 		LoadedDisplay: ($, { display }) => $.evolve({ display }),
 		ChangedSearch: ($, { search }) => $.evolve({ search }),
+		ReorderedGroups: ($, { from, to }) => {
+			const ids = AsyncResult.isSuccess($.queries.groups)
+				? $.queries.groups.value.groups
+						.map(({ id }) => id)
+						.filter((id) => id !== FAVORITES_GROUP_ID)
+				: []
+			ids.splice(to, 0, ...ids.splice(from, 1))
+			return $.run(SetInstanceGroupOrder.make({ ids }).pipe(finished))
+		},
+		ToggledHiddenView: ($) => $.evolve({ showHidden: !$.model.showHidden }),
+		ClickedSetHidden: ($, { instanceId, hidden }) =>
+			$.run(SetInstanceHidden.make({ instanceId, hidden }).pipe(finished)),
 		PickedSort: ($, { sortBy }) => {
 			const display = { ...shownDisplay($.model), sortBy }
 			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
@@ -376,14 +418,20 @@ export const LibraryNoDeps = Html.component({
 		const intl = h.reads.intl
 		const { instances, processes, hidden, settings, groups: userGroups } = h.queries
 		const display = model.display
+		const hiddenIds = new Set(AsyncResult.isSuccess(hidden) ? hidden.value : [])
+		const hiddenCount = AsyncResult.isSuccess(instances)
+			? instances.value.filter((instance) => hiddenIds.has(instance.id)).length
+			: 0
+		const showHidden = model.showHidden && hiddenCount > 0
 		const groups =
 			display !== null && AsyncResult.isSuccess(instances)
 				? libraryGroups(
 						instances.value,
-						new Set(AsyncResult.isSuccess(hidden) ? hidden.value : []),
+						hiddenIds,
 						model.search,
 						display,
 						AsyncResult.isSuccess(userGroups) ? userGroups.value : { groups: [], memberships: {} },
+						showHidden,
 					)
 				: undefined
 		const running = AsyncResult.isSuccess(processes) ? processes.value : []
@@ -394,7 +442,7 @@ export const LibraryNoDeps = Html.component({
 				h.h2
 					.class('m-0 text-2xl font-semibold text-contrast')
 					.children(intl.formatMessage(messages.library)),
-				toolbar(h, intl, model.search, shownDisplay(model)),
+				toolbar(h, intl, model.search, shownDisplay(model), { hiddenCount, showHidden }),
 				groups === undefined || display === null
 					? undefined
 					: groups.length === 0
@@ -403,21 +451,23 @@ export const LibraryNoDeps = Html.component({
 							: h.p
 									.class('m-0 text-base text-primary')
 									.children(intl.formatMessage(messages.noSearchResults))
-						: h.div.class('flex flex-col').children(
-								groups.map((group) =>
+						: groupList(h, intl, groups, {
+								// The user's own groups, all of them shown, move by dragging.
+								sortable: display.groupBy === 'group' && model.search.trim() === '' && !showHidden,
+								section: (group, handle) =>
 									groupSection(h, intl, group, {
 										collapsed: model.search.trim() === '' && display.collapsed.includes(group.id),
 										showHeader: display.groupBy !== 'none',
-										editable:
-											display.groupBy === 'group' &&
-											group.id !== UNGROUPED &&
-											group.id !== FAVORITES_GROUP_ID,
+										editable: display.groupBy === 'group' && isUserGroup(group.id),
+										handle,
 										running,
 										compact,
-										starting: h.isRunning(PlayInstance),
+										hidden: showHidden,
+										starting: AsyncResult.isSuccess(h.queries.launching)
+											? h.queries.launching.value
+											: [],
 									}),
-								),
-							),
+							}),
 			),
 			MinecraftRequiredModal(h, {
 				key: 'minecraft-required',
@@ -499,7 +549,13 @@ export const LibraryNoDeps = Html.component({
 	},
 })
 
-const toolbar = (h: Html.H<Message>, intl: VIntl, search: string, display: LibraryDisplay) =>
+const toolbar = (
+	h: Html.H<Message>,
+	intl: VIntl,
+	search: string,
+	display: LibraryDisplay,
+	{ hiddenCount, showHidden }: { readonly hiddenCount: number; readonly showHidden: boolean },
+) =>
 	h.div.class('flex flex-col gap-2').children(
 		h.div.class('flex flex-wrap gap-2').children(
 			Input(h, {
@@ -541,8 +597,89 @@ const toolbar = (h: Html.H<Message>, intl: VIntl, search: string, display: Libra
 				onPick: (groupBy) => Message.PickedGroupBy({ groupBy }),
 			}),
 			// PORT: the filter menu (instance type, game version, loader, sharing) goes here.
+			hiddenCount > 0 &&
+				Button(h, showHidden ? { type: 'outlined', color: 'brand' } : {})
+					.attr('aria-pressed', showHidden ? 'true' : 'false')
+					.on('click', Message.ToggledHiddenView())
+					.children(
+						EyeOffIcon(h),
+						intl.formatMessage(messages.hiddenInstances, { count: hiddenCount }),
+					),
 		),
 	)
+
+const isUserGroup = (id: string) => id !== UNGROUPED && id !== FAVORITES_GROUP_ID
+
+type Handle = ReturnType<typeof IconButton<Message>>
+
+/** The library's groups, the user's own between Favorites and the ungrouped instances. */
+const groupList = (
+	h: Html.H<Message>,
+	intl: VIntl,
+	groups: ReadonlyArray<LibraryGroup>,
+	{
+		sortable,
+		section,
+	}: {
+		readonly sortable: boolean
+		readonly section: (group: LibraryGroup, handle?: Handle) => ReturnType<typeof groupSection>
+	},
+) => {
+	const movable = groups.filter((group) => isUserGroup(group.id))
+	if (!sortable || movable.length < 2)
+		return h.div.class('flex flex-col').children(groups.map((group) => section(group)))
+	const nameOf = (id: string) => movable.find((group) => group.id === id)?.name ?? ''
+	return h.div.class('flex flex-col').children(
+		groups.filter((group) => group.id === FAVORITES_GROUP_ID).map((group) => section(group)),
+		SortableList(h, {
+			props: { items: movable.map(({ id }) => id) },
+			onEmit: ({ from, to }) => Message.ReorderedGroups({ from, to }),
+			view: (list) =>
+				h.div.class('contents').children(
+					list.list(h.div.class('flex flex-col')).children(
+						movable.map((group) =>
+							list
+								.item({ element: h.div, id: group.id })
+								.class(
+									'rounded-xl data-[moving]:opacity-40 data-[drop-position=after]:shadow-[0_2px_0_0_var(--color-brand)] data-[drop-position=before]:shadow-[0_-2px_0_0_var(--color-brand)]',
+								)
+								.children(
+									section(
+										group,
+										list
+											.handle({
+												element: IconButton(h, {
+													label: intl.formatMessage(messages.moveGroup, { name: group.name }),
+													type: 'quiet',
+													size: 'sm',
+												}),
+												id: group.id,
+											})
+											.class('cursor-grab')
+											.children(GripVerticalIcon(h)),
+									),
+								),
+						),
+					),
+					list.status(h.div.class('sr-only')).children(
+						list.announcement === undefined
+							? ''
+							: intl.formatMessage(
+									list.announcement._tag === 'PickedUp'
+										? messages.groupPickedUp
+										: messages.groupMoved,
+									{
+										name: nameOf(list.announcement.id),
+										position: list.announcement.position,
+										count: list.announcement.count,
+									},
+								),
+					),
+				),
+		}),
+		groups.filter((group) => group.id === UNGROUPED).map((group) => section(group)),
+	)
+}
 
 const groupSection = (
 	h: Html.H<Message>,
@@ -553,9 +690,14 @@ const groupSection = (
 		readonly showHeader: boolean
 		/** A group the user made, which they can rename and delete. */
 		readonly editable: boolean
+		/** Moves the group, when the user can reorder their groups. */
+		readonly handle?: Handle | undefined
 		readonly running: Parameters<typeof isPlaying>[0]
 		readonly compact: boolean
-		readonly starting: boolean
+		/** The cards are of hidden instances. */
+		readonly hidden: boolean
+		/** The ids of the instances starting. */
+		readonly starting: ReadonlyArray<string>
 	},
 ) => {
 	const typeLabel = instanceTypeLabels[group.name]
@@ -599,6 +741,7 @@ const groupSection = (
 			options.showHeader &&
 				options.editable &&
 				h.div.class('-mt-10 mb-0 flex h-10 justify-end gap-1').children(
+					options.handle,
 					Tooltip(h, {
 						key: `rename:${group.id}`,
 						text: intl.formatMessage(messages.renameGroup),
@@ -635,7 +778,8 @@ const groupSection = (
 							card(h, intl, instance, {
 								playing: isPlaying(options.running, instance.id),
 								compact: options.compact,
-								starting: options.starting,
+								hidden: options.hidden,
+								starting: options.starting.includes(instance.id),
 							}),
 						),
 					),
@@ -650,8 +794,14 @@ const card = (
 	{
 		playing,
 		compact,
+		hidden,
 		starting,
-	}: { readonly playing: boolean; readonly compact: boolean; readonly starting: boolean },
+	}: {
+		readonly playing: boolean
+		readonly compact: boolean
+		readonly hidden: boolean
+		readonly starting: boolean
+	},
 ) => {
 	const installing = isInstalling(instance)
 	const action = playing
@@ -720,6 +870,21 @@ const card = (
 								.attr('role', 'menu')
 								.class('flex min-w-44 flex-col p-1')
 								.children(
+									h.button
+										.attrs({ type: 'button', role: 'menuitem' })
+										.class(
+											'flex w-full cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent px-3 py-2 text-left text-primary hover:bg-surface-5 hover:text-contrast',
+										)
+										.on(
+											'click',
+											Message.ClickedSetHidden({ instanceId: instance.id, hidden: !hidden }),
+										)
+										.children(
+											(hidden ? EyeIcon : EyeOffIcon)(h).class('size-5'),
+											intl.formatMessage(
+												hidden ? messages.showInLibrary : messages.hideFromLibrary,
+											),
+										),
 									h.button
 										.attrs({ type: 'button', role: 'menuitem' })
 										.class(
@@ -829,7 +994,10 @@ export const Library = LibraryNoDeps.pipe(
 		Layer.mergeAll(
 			LocalInstances.layer,
 			Processes.layer,
+			Launching.layer,
 			HiddenInstances.layer,
+			SetInstanceHidden.layer,
+			SetInstanceGroupOrder.layer,
 			ClientSettings.layer,
 			InstanceGroups.layer,
 			CreateInstanceGroup.layer,

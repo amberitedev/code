@@ -6,11 +6,7 @@ import { Session } from '@amberite/client-runtime/session'
 import { NotificationPanel } from '@amberite/effect-ui/components/nav/NotificationPanel'
 import { ProvideI18n, I18n, VIntlSchema } from '@amberite/effect-ui/providers/i18n'
 import { ProvideModalBehavior } from '@amberite/effect-ui/providers/modal-behavior'
-import {
-	NotificationChange,
-	Notifications,
-	ProvideNotifications,
-} from '@amberite/effect-ui/providers/notifications'
+import { ProvideNotifications } from '@amberite/effect-ui/providers/notifications'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
@@ -50,10 +46,8 @@ import { SetDecorations, WindowControls } from './shell/window-controls.ts'
 const ShellMessage = UiSchema.TaggedEnum({
 	ClickedBack: {},
 	ClickedForward: {},
-	ClickedNotPorted: { what: Schema.String },
 	OpenedNewInstance: { tab: NewInstanceTab },
 	ClosedNewInstance: {},
-	OpenedDeepLink: { url: Schema.String },
 	ChangedAccount: { userId: Schema.NullOr(Schema.String) },
 	OpenedSettings: { tab: SettingsTab },
 	ClosedSettings: {},
@@ -91,13 +85,6 @@ const ShellView = Html.component({
 		OpenedNewInstance: ($, { tab }) =>
 			$.evolve({ newInstance: tab, newInstanceRun: $.model.newInstanceRun + 1 }),
 		ClosedNewInstance: ($) => $.evolve({ newInstance: null }),
-		ClickedNotPorted: ($, { what }) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: { title: `${what} is not ported yet`, type: 'info', autoCloseMs: 5000 },
-				}),
-			),
 		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
 		OpenedSettings: ($, { tab }) => $.evolve({ settingsOpen: true, settingsTab: tab }),
 		ClosedSettings: ($) => $.evolve({ settingsOpen: false }),

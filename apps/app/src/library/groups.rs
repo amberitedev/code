@@ -6,7 +6,6 @@ use std::collections::{HashMap, HashSet};
 use anyhow::bail;
 use engine::ErrorKind;
 use engine::data::EditInstance;
-use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
@@ -21,16 +20,13 @@ fn changed(state: &Desktop) {
     state.pool().reactivity().invalidate([GROUPS_KEY]);
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "InstanceGroupDefinition"))]
+#[derive(Debug, Clone)]
 pub struct InstanceGroup {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone)]
 pub struct InstanceGroupMembershipUpdate {
     pub instance_id: String,
     pub group_ids: Vec<String>,

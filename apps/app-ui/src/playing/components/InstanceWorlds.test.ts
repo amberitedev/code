@@ -52,6 +52,7 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof InstanceWorldsNoDeps>) => v
 				.shared(I18n, englishIntl)
 				.loaded('worlds', [world, server(0, 'play.example.net'), server(1, 'down.example.net')])
 				.loaded('processes', [])
+				.loaded('launching', [])
 				.loaded('pings', {
 					'play.example.net': { online: 3, max: 20, ping: 42 },
 					'down.example.net': null,

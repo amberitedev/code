@@ -16,8 +16,8 @@ use tauri::{Runtime, plugin::Plugin};
 use tokio::sync::OnceCell;
 
 use crate::{
-    cores::Cores, engine_handle::EngineHandle, presence::Presence, settings,
-    state::Desktop,
+    cores::Cores, engine_handle::EngineHandle,
+    presence::Presence, settings, state::Desktop,
 };
 
 rsfx::import!({ EngineError, EngineRpcs } from "@amberite/contracts/engine");
@@ -25,7 +25,8 @@ rsfx::import!({ DesktopRpcs } from "@amberite/contracts/desktop");
 
 use desktop_rpcs::{
     GetClientSettings, GetSharedSettings, RetryStartup, SetClientSettings,
-    SetSharedSettings, WatchClientSettings, WatchSharedSettings, WatchStartup,
+    SetSharedSettings, WatchClientSettings,
+    WatchSharedSettings, WatchStartup,
 };
 
 /// A window's NDJSON frames can carry a whole file chunk.

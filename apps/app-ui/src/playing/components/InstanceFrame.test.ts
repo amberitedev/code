@@ -27,6 +27,7 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof InstanceFrameNoDeps>) => vo
 					.shared(I18n, englishIntl)
 					.loaded('instances', [instance('Survival')])
 					.loaded('processes', [])
+					.loaded('launching', [])
 					.loaded('hidden', [])
 					.loaded('groups', { groups: [], memberships: {} })
 					.expectMount(TrackRows({})),
