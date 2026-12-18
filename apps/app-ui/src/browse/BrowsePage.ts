@@ -32,7 +32,8 @@ import * as Schema from 'effect/Schema'
 import { Component, Head, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { InstallModpack, InstallProject, loadersOf } from '../content/install.ts'
+import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
+import { AlreadyInstalled, InstallModpack, InstallProject, loadersOf } from '../content/install.ts'
 import { MenuItem } from '../content/components/ContentRow.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
@@ -82,6 +83,9 @@ const Message = UiSchema.TaggedEnum({
 	ClosedPicker: {},
 	Installed: { projectId: Schema.String },
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
+	AlreadyInstalled: AlreadyInstalled.fields,
+	ClickedDuplicate: {},
+	ClosedDuplicate: {},
 })
 
 /** The project a picker is open for, to choose the instance it goes into. */
@@ -110,6 +114,7 @@ export const BrowsePage = Html.component({
 		page: Schema.Number,
 		installing: Schema.Array(Schema.String),
 		picking: Schema.NullOr(Picking),
+		duplicating: Schema.NullOr(AlreadyInstalled),
 	}),
 	message: Message,
 	reads: { intl: I18n },
@@ -152,7 +157,14 @@ export const BrowsePage = Html.component({
 	},
 })
 	.make({
-		init: () => ({ query: '', sort: 'relevance', page: 0, installing: [], picking: null }),
+		init: () => ({
+			query: '',
+			sort: 'relevance',
+			page: 0,
+			installing: [],
+			picking: null,
+			duplicating: null,
+		}),
 		update: {
 			Searched: ($, { query }) => $.evolve({ query, page: 0 }),
 			Sorted: ($, { sort }) => $.evolve({ sort, page: 0 }),
@@ -166,6 +178,7 @@ export const BrowsePage = Html.component({
 							versionId: hit.latestVersion,
 							title: hit.title,
 							iconUrl: hit.iconUrl,
+							duplicate: false,
 						}),
 					)
 				if (instanceId === undefined)
@@ -188,6 +201,20 @@ export const BrowsePage = Html.component({
 				)
 			},
 			ClosedPicker: ($) => $.evolve({ picking: null }),
+			AlreadyInstalled: ($, found) =>
+				$.evolve({
+					installing: (ids) => ids.filter((id) => id !== found.projectId),
+					duplicating: found,
+				}),
+			ClickedDuplicate: ($) => {
+				const found = $.model.duplicating
+				if (found === null) return $.model
+				const { projectId, versionId, title, iconUrl } = found
+				return $.evolve({ installing: (ids) => [...ids, projectId] }).run(
+					InstallModpack.make({ projectId, versionId, title, iconUrl, duplicate: true }),
+				)
+			},
+			ClosedDuplicate: ($) => $.evolve({ duplicating: null }),
 			Installed: ($, { projectId }) =>
 				$.evolve({ installing: (ids) => ids.filter((id) => id !== projectId) }),
 			InstallFailed: ($, { projectId, reason }) =>
@@ -294,6 +321,14 @@ export const BrowsePage = Html.component({
 						key: 'picker',
 						props: { picking: model.picking },
 						onEmit: { Closed: () => Message.ClosedPicker() },
+					}),
+					ModpackAlreadyInstalledModal(h, {
+						key: 'duplicate',
+						props: { found: model.duplicating },
+						onEmit: {
+							Duplicate: () => Message.ClickedDuplicate(),
+							Closed: () => Message.ClosedDuplicate(),
+						},
 					}),
 				),
 			})

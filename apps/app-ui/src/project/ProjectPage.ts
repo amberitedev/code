@@ -28,7 +28,8 @@ import * as Schema from 'effect/Schema'
 import { Component, Head, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { InstallModpack, InstallProject } from '../content/install.ts'
+import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
+import { AlreadyInstalled, InstallModpack, InstallProject } from '../content/install.ts'
 import { InstallToInstanceModal } from '../browse/InstallToInstanceModal.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
@@ -56,6 +57,9 @@ const Message = UiSchema.TaggedEnum({
 	ClosedPicker: {},
 	Installed: { projectId: Schema.String },
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
+	AlreadyInstalled: AlreadyInstalled.fields,
+	ClickedDuplicate: {},
+	ClosedDuplicate: {},
 })
 
 const Picking = Schema.Struct({
@@ -78,7 +82,11 @@ export const ProjectPage = Html.component({
 		instanceId: Schema.optional(Schema.String),
 		coreId: Schema.optional(Schema.String),
 	}),
-	model: Schema.Struct({ installing: Schema.Boolean, picking: Schema.NullOr(Picking) }),
+	model: Schema.Struct({
+		installing: Schema.Boolean,
+		picking: Schema.NullOr(Picking),
+		duplicating: Schema.NullOr(AlreadyInstalled),
+	}),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
@@ -118,7 +126,7 @@ export const ProjectPage = Html.component({
 	},
 })
 	.make({
-		init: () => ({ installing: false, picking: null }),
+		init: () => ({ installing: false, picking: null, duplicating: null }),
 		update: {
 			ClickedInstall: ($, { versionId }) => {
 				const project = $.queries.project
@@ -147,6 +155,7 @@ export const ProjectPage = Html.component({
 									versionId: latest,
 									title,
 									iconUrl: iconUrl ?? null,
+									duplicate: false,
 								}),
 							)
 				}
@@ -165,6 +174,16 @@ export const ProjectPage = Html.component({
 				})
 			},
 			ClosedPicker: ($) => $.evolve({ picking: null }),
+			AlreadyInstalled: ($, found) => $.evolve({ installing: false, duplicating: found }),
+			ClickedDuplicate: ($) => {
+				const found = $.model.duplicating
+				if (found === null) return $.model
+				const { projectId, versionId, title, iconUrl } = found
+				return $.evolve({ installing: true }).run(
+					InstallModpack.make({ projectId, versionId, title, iconUrl, duplicate: true }),
+				)
+			},
+			ClosedDuplicate: ($) => $.evolve({ duplicating: null }),
 			Installed: ($) => {
 				const project = $.queries.project
 				return $.evolve({ installing: false }).send(
@@ -344,6 +363,14 @@ export const ProjectPage = Html.component({
 								key: 'picker',
 								props: { picking: model.picking },
 								onEmit: { Closed: () => Message.ClosedPicker() },
+							}),
+							ModpackAlreadyInstalledModal(h, {
+								key: 'duplicate',
+								props: { found: model.duplicating },
+								onEmit: {
+									Duplicate: () => Message.ClickedDuplicate(),
+									Closed: () => Message.ClosedDuplicate(),
+								},
 							}),
 						),
 						...(team === undefined || !AsyncResult.isSuccess(team)
