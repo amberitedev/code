@@ -3,7 +3,6 @@ import type { Instance } from '@amberite/contracts/engine'
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
-import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import { KeyValueStore } from 'effect/persistence'
@@ -17,7 +16,7 @@ import { expect } from 'vite-plus/test'
 import { Backend } from './backend.ts'
 import { type CoreClient, Cores } from './core.ts'
 import { Engine } from './engine.ts'
-import { CoreInstances, coreWithShare, InstanceList, type InstanceListRow } from './instances.ts'
+import { InstanceList, type InstanceListRow } from './instances.ts'
 import * as QueryCache from './queryCache.ts'
 import { Session } from './session.ts'
 
@@ -263,38 +262,5 @@ it.effect('the next start shows a Core as last seen until its live copy replaces
 		// Another account on this device starts with nothing saved, and saves apart.
 		yield* session(['smp'], [], 'u2')
 		yield* session([], ['seen a creative'])
-	}).pipe(Effect.provide(KeyValueStore.layerMemory)),
-)
-
-it.effect('a push names the Core holding the share, and does not wait on a silent one', () =>
-	Effect.gen(function* () {
-		const lists = new Map<string, Stream.Stream<Instances>>([
-			['silent', Stream.never],
-			['other', Stream.make([instance('smp', 's1')])],
-			['home', Stream.make([instance('server', 's2')])],
-		])
-		const found = yield* coreWithShare('s2').pipe(
-			Effect.provide(
-				CoreInstances.layer.pipe(
-					Layer.provideMerge(
-						Layer.mergeAll(
-							Layer.succeed(Cores)({
-								client: (coreId) =>
-									Effect.succeed({
-										WatchInstances: () => lists.get(coreId)!,
-									} as unknown as CoreClient),
-							}),
-							Layer.succeed(Backend)({
-								ListCores: () => Effect.succeed([...lists.keys()].map(core)),
-							} as unknown as Backend['Service']),
-							QueryCache.layer('u1'),
-						),
-					),
-				),
-			),
-			Effect.forkChild({ startImmediately: true }),
-		)
-		yield* TestClock.adjust('3 seconds')
-		expect(yield* Fiber.join(found)).toBe('home')
 	}).pipe(Effect.provide(KeyValueStore.layerMemory)),
 )

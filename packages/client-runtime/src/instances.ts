@@ -318,36 +318,3 @@ export class InstanceList extends Context.Service<
 		}),
 	).pipe(Layer.provide(CoreInstances.layer))
 }
-
-/** How long a Core may take to list its instances before a push goes on without it. */
-const CORE_ANSWER = '3 seconds'
-
-/**
- * One of the account's Cores holding an instance of the share, as last seen, such as a server
- * made from it. A push names it so the backend keeps the share's home copy there.
- */
-export const coreWithShare = Effect.fn('coreWithShare')(function* (sharedInstanceId: string) {
-	const backend = yield* Backend
-	const cores = yield* backend.ListCores().pipe(Effect.orElseSucceed(() => []))
-	const holds = (coreId: string) =>
-		CoreInstances.changes({ coreId }).pipe(
-			Stream.map(AsyncResult.value),
-			Stream.filter(Option.isSome),
-			Stream.runHead,
-			Effect.map(Option.flatten),
-			Effect.timeoutOption(CORE_ANSWER),
-			Effect.map((seen) =>
-				Option.flatten(seen).pipe(
-					Option.exists((instances) =>
-						instances.some((each) => each.sharedInstance?.id === sharedInstanceId),
-					),
-				),
-			),
-		)
-	const found = yield* Effect.forEach(
-		cores,
-		(core) => Effect.map(holds(core.id), (held) => (held ? core.id : null)),
-		{ concurrency: 'unbounded' },
-	)
-	return found.find((coreId) => coreId !== null) ?? null
-})
