@@ -6,7 +6,7 @@ import { Component, Router } from 'effect/ui'
 import { HtmlScene } from 'effect/ui/html/testing'
 
 import { InstallModpack } from '../content/install.ts'
-import { AllowRequest, OpenedLinksView, PreviewModpackFile } from './opened-links.ts'
+import { AllowRequest, installPack, OpenedLinksView, PreviewModpackFile } from './opened-links.ts'
 import { FindOpenedInstall, InstallModpackFile, type OpenedInstall } from './opened-installs.ts'
 
 const path = 'C:/Downloads/pack.mrpack'
@@ -24,7 +24,7 @@ const read = Effect.map(HtmlScene.make(OpenedLinksView, {}), (scene) =>
 it.effect('a pack Modrinth knows installs at once', () =>
 	Effect.map(read, (scene) =>
 		scene
-			.resolve(PreviewModpackFile, { _tag: 'InstallPack', path })
+			.resolve(PreviewModpackFile, { _tag: 'InstallPack', path, sandbox: false })
 			.expectExact(InstallModpackFile)
 			.resolve(InstallModpackFile, Component.noop),
 	),
@@ -35,11 +35,29 @@ it.effect('an unknown pack installs only once the user confirms the warning', ()
 		scene
 			.resolve(PreviewModpackFile, {
 				_tag: 'FoundUnknownPack',
-				pack: { path, fileName: 'pack.mrpack', externalFiles: ['mods/elsewhere.jar'] },
+				pack: {
+					path,
+					fileName: 'pack.mrpack',
+					externalFiles: ['mods/elsewhere.jar'],
+					offerSandbox: false,
+				},
 			})
 			.expectNone()
 			.childEmit(UnknownFileWarningModal, { _tag: 'Continue', dontShowAgain: false })
-			.expectExact(InstallModpackFile)
+			.expectExact(installPack(path, false))
+			.resolve(InstallModpackFile, Component.noop),
+	),
+)
+
+it.effect('an unknown pack installs with the sandbox on when the user picks it', () =>
+	Effect.map(read, (scene) =>
+		scene
+			.resolve(PreviewModpackFile, {
+				_tag: 'FoundUnknownPack',
+				pack: { path, fileName: 'pack.mrpack', externalFiles: [], offerSandbox: true },
+			})
+			.childEmit(UnknownFileWarningModal, { _tag: 'Sandbox' })
+			.expectExact(installPack(path, true))
 			.resolve(InstallModpackFile, Component.noop),
 	),
 )

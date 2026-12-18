@@ -1,4 +1,5 @@
 import BanIcon from '@modrinth/assets/icons/ban.svg?view'
+import ShieldCheckIcon from '@modrinth/assets/icons/shield-check.svg?view'
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -10,6 +11,7 @@ import { Button } from '../base/buttons/Button.ts'
 import { Checkbox } from '../base/Checkbox.ts'
 import { Table } from '../base/Table.ts'
 import { NewModal } from './NewModal.ts'
+import { UnknownFileSandboxNotice } from './UnknownFileSandboxNotice.ts'
 
 const messages = defineMessages({
 	header: { id: 'unknown-file-warning-modal.header', defaultMessage: 'Confirm installation' },
@@ -52,12 +54,17 @@ const messages = defineMessages({
 		id: 'unknown-file-warning-modal.install-anyway',
 		defaultMessage: 'Install anyway',
 	},
+	sandboxAndInstall: {
+		id: 'unknown-file-warning-modal.sandbox-and-install',
+		defaultMessage: 'Sandbox and install',
+	},
 	dontInstall: { id: 'unknown-file-warning-modal.dont-install', defaultMessage: 'Don’t install' },
 })
 
 const Message = UiSchema.TaggedEnum({
 	Toggled: { value: Schema.Boolean },
 	ClickedInstall: {},
+	ClickedSandbox: {},
 	ClickedCancel: {},
 	Hid: {},
 })
@@ -65,15 +72,17 @@ const Message = UiSchema.TaggedEnum({
 export const UnknownFileWarningModalEvents = UiSchema.TaggedEnum({
 	/** The user chose to install anyway, and whether to stop warning about mods. */
 	Continue: { dontShowAgain: Schema.Boolean },
+	/** The user chose to install with the sandbox on. */
+	Sandbox: {},
 	/** It closed: installed, cancelled or dismissed. The parent sets `open` false. */
 	Hide: {},
 })
 
 /**
  * Asks before installing a file Modrinth doesn't know, or a modpack that downloads files from
- * elsewhere, which it lists. The parent owns `open`.
+ * elsewhere, which it lists. With `offerSandbox` it offers to install with the sandbox on instead
+ * of warning about malware. The parent owns `open`.
  */
-// PORT: the sandbox offer (`offerSandbox`, UnknownFileSandboxNotice) comes with the sandbox feature.
 export const UnknownFileWarningModal = Html.component({
 	name: 'UnknownFileWarningModal',
 	props: Schema.Struct({
@@ -81,6 +90,7 @@ export const UnknownFileWarningModal = Html.component({
 		mode: Schema.Literals(['modpack', 'mod']),
 		fileName: Schema.String,
 		externalFiles: Schema.Array(Schema.String),
+		offerSandbox: Schema.optional(Schema.Boolean),
 	}),
 	model: Schema.Struct({ dontShowAgain: Schema.Boolean }),
 	message: Message,
@@ -95,13 +105,17 @@ export const UnknownFileWarningModal = Html.component({
 				$.evolve({ dontShowAgain: false })
 					.emit(UnknownFileWarningModalEvents.Continue({ dontShowAgain: $.model.dontShowAgain }))
 					.emit(UnknownFileWarningModalEvents.Hide()),
+			ClickedSandbox: () =>
+				$.evolve({ dontShowAgain: false })
+					.emit(UnknownFileWarningModalEvents.Sandbox())
+					.emit(UnknownFileWarningModalEvents.Hide()),
 			ClickedCancel: () =>
 				$.evolve({ dontShowAgain: false }).emit(UnknownFileWarningModalEvents.Hide()),
 			Hid: () => $.evolve({ dontShowAgain: false }).emit(UnknownFileWarningModalEvents.Hide()),
 		}),
 	view: (h, model) => {
 		const { formatMessage } = h.reads.intl
-		const { open, mode, fileName, externalFiles } = h.props
+		const { open, mode, fileName, externalFiles, offerSandbox = false } = h.props
 		const modpack = mode === 'modpack'
 		return NewModal(h, {
 			props: { open, header: formatMessage(messages.header), maxWidth: '544px', width: '544px' },
@@ -118,9 +132,10 @@ export const UnknownFileWarningModal = Html.component({
 							formatMessage(modpack ? messages.modpackWarningBody : messages.modWarningBody),
 						],
 					}).class('w-full'),
-					h.p
-						.class('m-0 w-full leading-6 text-primary')
-						.children(formatMessage(messages.reviewedFiles)),
+					!offerSandbox &&
+						h.p
+							.class('m-0 w-full leading-6 text-primary')
+							.children(formatMessage(messages.reviewedFiles)),
 					modpack &&
 						externalFiles.length > 0 &&
 						h.div.class('max-h-[242px] w-full overflow-y-auto rounded-2xl shadow-sm').children(
@@ -137,10 +152,13 @@ export const UnknownFileWarningModal = Html.component({
 								virtualRowHeight: 48,
 							}),
 						),
-					h.p
-						.class('m-0 w-full font-medium leading-6 text-orange')
-						.children(formatMessage(messages.malwareWarning)),
-					!modpack &&
+					offerSandbox && UnknownFileSandboxNotice(h, { intl: h.reads.intl }),
+					!offerSandbox &&
+						h.p
+							.class('m-0 w-full font-medium leading-6 text-orange')
+							.children(formatMessage(messages.malwareWarning)),
+					!offerSandbox &&
+						!modpack &&
 						h.div.class('w-full').children(
 							Checkbox(h, {
 								value: model.dontShowAgain,
@@ -149,15 +167,26 @@ export const UnknownFileWarningModal = Html.component({
 							}),
 						),
 					h.div.class('flex items-center gap-2').children(
-						Button(h, { type: 'quiet', color: 'orange', nativeType: 'button' })
+						Button(h, {
+							type: 'quiet',
+							color: offerSandbox ? undefined : 'orange',
+							nativeType: 'button',
+						})
 							.on('click', Message.ClickedInstall())
 							.children(formatMessage(messages.installAnyway)),
-						Button(h, { type: 'colored', color: 'brand', nativeType: 'button' })
-							.on('click', Message.ClickedCancel())
-							.children(
-								BanIcon(h).attr('aria-hidden', 'true'),
-								` ${formatMessage(messages.dontInstall)}`,
-							),
+						offerSandbox
+							? Button(h, { type: 'colored', color: 'brand', nativeType: 'button' })
+									.on('click', Message.ClickedSandbox())
+									.children(
+										ShieldCheckIcon(h).attr('aria-hidden', 'true'),
+										` ${formatMessage(messages.sandboxAndInstall)}`,
+									)
+							: Button(h, { type: 'colored', color: 'brand', nativeType: 'button' })
+									.on('click', Message.ClickedCancel())
+									.children(
+										BanIcon(h).attr('aria-hidden', 'true'),
+										` ${formatMessage(messages.dontInstall)}`,
+									),
 					),
 				),
 			},

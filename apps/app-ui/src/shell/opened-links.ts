@@ -32,6 +32,8 @@ const UnknownPack = Schema.Struct({
 	path: Schema.String,
 	fileName: Schema.String,
 	externalFiles: Schema.Array(Schema.String),
+	/** The App's sandbox is off, so the warning offers to install with it on. */
+	offerSandbox: Schema.Boolean,
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -48,7 +50,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedDuplicate: {},
 	ClosedDuplicate: {},
 	FoundUnknownPack: { pack: UnknownPack },
-	InstallPack: { path: Schema.String },
+	InstallPack: { path: Schema.String, sandbox: Schema.Boolean },
 	ClosedUnknownPack: {},
 	StartedInstall: {},
 	ClosedApprove: {},
@@ -125,12 +127,17 @@ export class PreviewModpackFile extends Command.Service<PreviewModpackFile>()(
 				({ path }) =>
 					Effect.gen(function* () {
 						const preview = yield* engine.PreviewModpackFile({ path })
-						const { warnOnUnknownModpacks } = yield* desktop.GetClientSettings()
+						const settings = yield* desktop.GetClientSettings()
 						const unknown = preview.unknownFile || preview.externalFiles.length > 0
-						if (!unknown || !warnOnUnknownModpacks) return Message.InstallPack({ path })
+						if (!unknown || !settings.warnOnUnknownModpacks)
+							return Message.InstallPack({ path, sandbox: false })
 						const fileName = path.split(/[\\/]/).at(-1) ?? path
+						const offerSandbox =
+							settings.featureFlags['sandbox_install_ctas'] === true &&
+							settings.sandbox.mode === 'never' &&
+							(yield* desktop.GetSandboxUnavailableReason()) === null
 						return Message.FoundUnknownPack({
-							pack: { path, fileName, externalFiles: preview.externalFiles },
+							pack: { path, fileName, externalFiles: preview.externalFiles, offerSandbox },
 						})
 					}).pipe(
 						Effect.catch((error) =>
@@ -190,8 +197,8 @@ const installModpack = (
 		}),
 	)
 
-const installPack = (path: string) =>
-	InstallModpackFile.make({ path }).pipe(
+export const installPack = (path: string, sandbox: boolean) =>
+	InstallModpackFile.make({ path, sandbox }).pipe(
 		Command.match({
 			onSuccess: () => Message.StartedInstall(),
 			onFailure: (detail) =>
@@ -273,7 +280,7 @@ export const OpenedLinksView = Html.component({
 			$.model.duplicating === null ? $.model : $.run(installModpack($.model.duplicating, true)),
 		ClosedDuplicate: ($) => $.evolve({ duplicating: null }),
 		FoundUnknownPack: ($, { pack }) => $.evolve({ unknownPack: pack }),
-		InstallPack: ($, { path }) => $.run(installPack(path)),
+		InstallPack: ($, { path, sandbox }) => $.run(installPack(path, sandbox)),
 		ClosedUnknownPack: ($) => $.evolve({ unknownPack: null }),
 		StartedInstall: ($) => $.model,
 		ClosedApprove: ($) => $.evolve({ approveCode: null }),
@@ -391,12 +398,17 @@ export const OpenedLinksView = Html.component({
 					mode: 'modpack',
 					fileName: model.unknownPack?.fileName ?? '',
 					externalFiles: model.unknownPack?.externalFiles ?? [],
+					offerSandbox: model.unknownPack?.offerSandbox ?? false,
 				},
 				onEmit: {
 					Continue: () =>
 						model.unknownPack === null
 							? undefined
-							: Message.InstallPack({ path: model.unknownPack.path }),
+							: Message.InstallPack({ path: model.unknownPack.path, sandbox: false }),
+					Sandbox: () =>
+						model.unknownPack === null
+							? undefined
+							: Message.InstallPack({ path: model.unknownPack.path, sandbox: true }),
 					Hide: () => Message.ClosedUnknownPack(),
 				},
 			}),

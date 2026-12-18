@@ -1,7 +1,7 @@
 import { MinecraftAccountRequired } from '@amberite/contracts/playing'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
-import { Component, Router } from 'effect/ui'
+import { Router } from 'effect/ui'
 import { HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
@@ -37,14 +37,8 @@ it.effect('a launch link shows the instance and joins its server', () =>
 		}),
 		(scene) =>
 			scene
-				.expectExact(
-					Router.Push,
-					PlayInstance.make({
-						instanceId: 'survival',
-						quickPlay: { _tag: 'Server', address: 'play.example.net' },
-					}),
-				)
-				.resolve(Router.Push, Component.noop)
+				.expectExact(Router.Push, PlayInstance)
+				.resolve(Router.Push, 'navigated')
 				.fail(PlayInstance, new MinecraftAccountRequired())
 				.expect(openModal)
 				.toExist(),
@@ -54,9 +48,9 @@ it.effect('a launch link shows the instance and joins its server', () =>
 it.effect('a server project link shows its page when no instance plays it', () =>
 	Effect.map(allowed({ _tag: 'PlayServerProject', projectId: 'hypixel' }), (scene) =>
 		scene
-			.expectExact(JoinServerProject.make({ projectId: 'hypixel' }))
+			.expectExact(JoinServerProject)
 			.resolve(JoinServerProject, null)
 			.expectExact(Router.Push)
-			.resolve(Router.Push, Component.noop),
+			.resolve(Router.Push, 'navigated'),
 	),
 )

@@ -3,6 +3,7 @@ import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { uuidV4Unsafe } from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Command } from 'effect/ui'
 
 import { Picking, pickingOf } from '../browse/InstallToInstanceModal.ts'
@@ -59,22 +60,38 @@ export class FindOpenedInstall extends Command.Service<FindOpenedInstall>()(
 	)
 }
 
-/** Starts a new instance from an opened `.mrpack` file, which the download manager follows. */
+/**
+ * Starts a new instance from an opened `.mrpack` file, which the download manager follows. With
+ * `sandbox` it turns the sandbox on for the new instance once it exists.
+ */
 export class InstallModpackFile extends Command.Service<InstallModpackFile>()(
 	'shell/InstallModpackFile',
-	{ args: { path: Schema.String }, error: Schema.String },
+	{ args: { path: Schema.String, sandbox: Schema.Boolean }, error: Schema.String },
 ) {
 	static readonly layer = this.toLayer(
-		Effect.map(
-			Engine,
-			(engine) =>
-				({ path }) =>
-					engine
-						.CreateModpackInstanceDiscard({
-							instanceId: `local:${uuidV4Unsafe()}`,
-							location: { _tag: 'FromFile', path },
-						})
-						.pipe(Effect.mapError((error) => error.message)),
-		),
+		Effect.map(Engine, (engine) => {
+			const enableSandbox = (instanceId: string) =>
+				engine.WatchInstances().pipe(
+					Stream.flatMap((all) => Stream.fromIterable(all.filter(({ id }) => id === instanceId))),
+					Stream.take(1),
+					Stream.runForEach((instance) =>
+						engine.EditInstance({
+							id: instanceId,
+							update: { sandbox: { ...instance.sandbox, mode: 'unrecognized' } },
+						}),
+					),
+					Effect.timeout('1 minute'),
+				)
+			return ({ path, sandbox }) => {
+				const instanceId = `local:${uuidV4Unsafe()}`
+				const started = engine.CreateModpackInstanceDiscard({
+					instanceId,
+					location: { _tag: 'FromFile', path },
+				})
+				return (sandbox ? Effect.andThen(started, enableSandbox(instanceId)) : started).pipe(
+					Effect.mapError((error) => error.message),
+				)
+			}
+		}),
 	)
 }
