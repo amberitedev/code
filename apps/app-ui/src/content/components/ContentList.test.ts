@@ -1,4 +1,5 @@
 import type { ContentRow, Instance } from '@amberite/contracts/engine'
+import type { Project } from '@amberite/contracts/modrinth'
 import { FocusInputOnClick } from '@amberite/effect-ui/components/base/inputs/Input'
 import { ConfirmModal, ConfirmModalEvents } from '@amberite/effect-ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/effect-ui/providers/i18n'
@@ -10,7 +11,7 @@ import { Checkbox, CheckboxEvents } from 'effect/ui/kit/Checkbox'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
-import { ChangeContent, ContentList } from './ContentList.ts'
+import { ChangeContent, ContentList, RefreshUpdates } from './ContentList.ts'
 
 const file = (path: string): ContentRow => ({
 	path,
@@ -112,5 +113,49 @@ it.effect('an instance still installing shows why its content cannot change', ()
 			.toExist()
 			.expect(HtmlLocator.role('button', { name: 'Delete' }))
 			.toBeAbsent(),
+	),
+)
+
+const pack: Project = {
+	id: 'pack',
+	projectType: 'modpack',
+	team: 'team',
+	title: 'Pack',
+	description: '',
+	body: '',
+	status: 'approved',
+	clientSide: 'required',
+	serverSide: 'required',
+	categories: [],
+	additionalCategories: [],
+	loaders: ['fabric'],
+	gameVersions: ['1.21.1'],
+	versions: ['v1'],
+	downloads: 0,
+	followers: 0,
+	license: { id: 'MIT', name: 'MIT' },
+	gallery: [],
+	published: DateTime.makeUnsafe(0),
+	updated: DateTime.makeUnsafe(0),
+}
+
+it.effect('a modpack with nothing added on top can still look for its own update', () =>
+	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('instance', instance('installed'))
+			.loaded('runs', [])
+			.loaded('content', [])
+			.loaded('linked', {
+				project: pack,
+				version: null,
+				owner: null,
+				has_update: false,
+				update_version_id: null,
+				update_version: null,
+			})
+			.click(HtmlLocator.role('button', { name: 'Refresh' }))
+			.expectExact(RefreshUpdates.make(at))
+			.resolve(RefreshUpdates, { _tag: 'FinishedChange', paths: [] }),
 	),
 )

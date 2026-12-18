@@ -47,7 +47,7 @@ const messages = defineMessages({
 })
 
 /** A file with an update, as the modal lists it. */
-const UpdateItem = Schema.Struct({
+export const UpdateItem = Schema.Struct({
 	path: Schema.String,
 	title: Schema.String,
 	iconUrl: Schema.NullOr(Schema.String),
@@ -55,7 +55,7 @@ const UpdateItem = Schema.Struct({
 	next: Schema.String,
 	versionId: Schema.String,
 })
-type UpdateItem = typeof UpdateItem.Type
+export type UpdateItem = typeof UpdateItem.Type
 
 const Message = UiSchema.TaggedEnum({
 	Selected: { path: Schema.String, selected: Schema.Boolean },

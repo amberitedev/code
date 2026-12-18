@@ -1,3 +1,4 @@
+import type { Instance, WorkflowRun } from '@amberite/contracts/engine'
 import {
 	InstanceContent,
 	InstanceInfo,
@@ -58,7 +59,7 @@ import { upload } from '../upload.ts'
 import { CONTENT_COLUMNS, ContentRow, MenuItem } from './ContentRow.ts'
 import { LinkedModpackCard } from './LinkedModpackCard.ts'
 import { SwitchTarget, SwitchVersionModal } from './SwitchVersionModal.ts'
-import { UpdateAllModal } from './UpdateAllModal.ts'
+import { UpdateAllModal, UpdateItem } from './UpdateAllModal.ts'
 
 const messages = defineMessages({
 	failedToLoad: {
@@ -186,7 +187,7 @@ const ContentListMessage = UiSchema.TaggedEnum({
 	ClearedSelection: {},
 	ClickedCopyLink: { url: Schema.String },
 	ClickedRefresh: {},
-	ClickedUpdateAll: {},
+	ClickedUpdateAll: { items: Schema.Array(UpdateItem) },
 	ClosedUpdateAll: {},
 	ClickedSwitchVersion: { target: SwitchTarget },
 	ClosedSwitchVersion: {},
@@ -251,7 +252,7 @@ export class ChangeContent extends Command.Service<ChangeContent>()('content/Cha
 }
 
 /** Asks Modrinth for newer versions of every file, which the list's watch then shows. */
-class RefreshUpdates extends Command.Service<RefreshUpdates>()('content/RefreshUpdates', {
+export class RefreshUpdates extends Command.Service<RefreshUpdates>()('content/RefreshUpdates', {
 	args: At,
 	success: ContentListMessage,
 }) {
@@ -317,8 +318,20 @@ const ContentListModel = Schema.Struct({
 	/** Files a change is running on. */
 	busy: Schema.Array(Schema.String),
 	updatingAll: Schema.Boolean,
+	/** What Update all lists, kept as it opened so a running update doesn't empty it. */
+	updateItems: Schema.Array(UpdateItem),
 	switching: Schema.NullOr(SwitchTarget),
 })
+
+/** What the engine refuses: a member's quarantined instance, or one an install is changing. */
+const lockOf = (instance: Instance | null, runs: ReadonlyArray<WorkflowRun>, instanceId: string) =>
+	instance?.contentLocked
+		? messages.quarantined
+		: runs.some((run) => run.instanceId === instanceId && run.status._tag === 'Running') ||
+			  instance?.installStage === 'minecraftInstalling' ||
+			  instance?.installStage === 'packInstalling'
+			? messages.installing
+			: null
 
 const without = (paths: ReadonlyArray<string>, gone: ReadonlyArray<string>) =>
 	paths.filter((path) => !gone.includes(path))
@@ -378,6 +391,30 @@ const ContentListNoDeps = Html.component({
 				].map((id) => ({ id })),
 		},
 	},
+	// Bound so a run they start outlives a re-render that moves them, such as the lock appearing.
+	children: ($) => {
+		const { where, instanceId } = $.props
+		const linked = AsyncResult.isSuccess($.queries.linked) ? $.queries.linked.value : null
+		const readOnly =
+			lockOf(
+				AsyncResult.isSuccess($.queries.instance) ? $.queries.instance.value : null,
+				AsyncResult.isSuccess($.queries.runs) ? $.queries.runs.value : [],
+				instanceId,
+			) !== null
+		return {
+			linkedCard:
+				linked !== null &&
+				Component.child(LinkedModpackCard, { props: { where, instanceId, linked, readOnly } }),
+			updateAll: Component.child(UpdateAllModal, {
+				props: { open: $.model.updatingAll, where, instanceId, items: $.model.updateItems },
+				onEmit: { Closed: () => ContentListMessage.ClosedUpdateAll() },
+			}),
+			switchVersion: Component.child(SwitchVersionModal, {
+				props: { where, instanceId, target: $.model.switching },
+				onEmit: { Closed: () => ContentListMessage.ClosedSwitchVersion() },
+			}),
+		}
+	},
 }).make({
 	init: ($) => ({
 		search: '',
@@ -387,6 +424,7 @@ const ContentListNoDeps = Html.component({
 		removing: null,
 		busy: [],
 		updatingAll: false,
+		updateItems: [],
 		switching: null,
 	}),
 	update: {
@@ -425,7 +463,7 @@ const ContentListNoDeps = Html.component({
 		ClickedCopyLink: ($, { url }) => $.run(CopyLink.make({ url })),
 		ClickedRefresh: ($) =>
 			$.run(RefreshUpdates.make({ where: $.props.where, instanceId: $.props.instanceId })),
-		ClickedUpdateAll: ($) => $.evolve({ updatingAll: true }),
+		ClickedUpdateAll: ($, { items }) => $.evolve({ updatingAll: true, updateItems: items }),
 		ClosedUpdateAll: ($) => $.evolve({ updatingAll: false }),
 		ClickedSwitchVersion: ($, { target }) => $.evolve({ switching: target }),
 		ClosedSwitchVersion: ($) => $.evolve({ switching: null }),
@@ -474,19 +512,11 @@ const ContentListNoDeps = Html.component({
 		const intl = h.reads.intl
 		const { where, instanceId } = h.props
 		const instance = AsyncResult.isSuccess(h.queries.instance) ? h.queries.instance.value : null
-		const changing =
-			AsyncResult.isSuccess(h.queries.runs) &&
-			h.queries.runs.value.some(
-				(run) => run.instanceId === instanceId && run.status._tag === 'Running',
-			)
-		// What the engine refuses: a member's quarantined instance, or one an install is changing.
-		const lock = instance?.contentLocked
-			? messages.quarantined
-			: changing ||
-				  instance?.installStage === 'minecraftInstalling' ||
-				  instance?.installStage === 'packInstalling'
-				? messages.installing
-				: null
+		const lock = lockOf(
+			instance,
+			AsyncResult.isSuccess(h.queries.runs) ? h.queries.runs.value : [],
+			instanceId,
+		)
 		const readOnly = lock !== null
 		const member = instance?.sharedInstance?.role === 'member'
 		const managed = (entry: ContentEntry) =>
@@ -570,10 +600,7 @@ const ContentListNoDeps = Html.component({
 					header: intl.formatMessage(messages.readOnly),
 					body: intl.formatMessage(lock),
 				}),
-			linked !== null &&
-				LinkedModpackCard(h, {
-					props: { where, instanceId, linked, readOnly },
-				}),
+			h.children.linkedCard(),
 			AsyncResult.match(h.queries.content, {
 				onInitial: () => h.p.class('text-secondary').children(intl.formatMessage(messages.loading)),
 				onFailure: ({ cause }) =>
@@ -608,12 +635,46 @@ const ContentListNoDeps = Html.component({
 												'content',
 											),
 										}),
-							actions: addButtons,
+							// A pack's own update is found by Refresh too, even with nothing added on top.
+							actions:
+								linked !== null
+									? [
+											...addButtons,
+											Button(h, {
+												type: 'outlined',
+												size: 'lg',
+												disabled: h.isRunning(RefreshUpdates),
+											})
+												.on('click', ContentListMessage.ClickedRefresh())
+												.children(
+													RefreshCwIcon(h).class('size-5'),
+													intl.formatMessage(commonMessages.refreshButton),
+												),
+										]
+									: addButtons,
 						})
 					const shown = sortEntries(applyFilters(entries, model.filters, model.search), model.sort)
 					const selected = entries.filter(({ row }) => model.selected.includes(row.path))
 					const updatable = entries.filter(
 						({ row }) => row.update_version_id !== null && !row.locked,
+					)
+					const updateItems = (selected.length > 0 ? selected : entries).flatMap(
+						({ row, title, project, version }) => {
+							// The engine's update stands even when Modrinth's version lookup failed.
+							const next = row.locked ? null : row.update_version_id
+							return next === null
+								? []
+								: [
+										{
+											path: row.path,
+											title,
+											iconUrl: project?.iconUrl ?? null,
+											current: version?.versionNumber ?? row.file_name,
+											next: names.versions.get(next)?.versionNumber ?? next,
+											versionId: next,
+										},
+									]
+						},
 					)
 					const selectable = shown.filter((entry) => !managed(entry))
 					const allShownSelected =
@@ -677,7 +738,7 @@ const ContentListNoDeps = Html.component({
 									!readOnly &&
 									Button(h, { type: 'quiet' })
 										.class('!text-sm !font-medium')
-										.on('click', ContentListMessage.ClickedUpdateAll())
+										.on('click', ContentListMessage.ClickedUpdateAll({ items: updateItems }))
 										.children(DownloadIcon(h), intl.formatMessage(messages.updateAll)),
 								Button(h, { type: 'quiet', disabled: h.isRunning(RefreshUpdates) })
 									.class('!text-sm !font-medium')
@@ -759,40 +820,12 @@ const ContentListNoDeps = Html.component({
 											),
 										),
 							),
-						selected.length > 0 && SelectionBar(h, { selected, intl }),
-						UpdateAllModal(h, {
-							props: {
-								open: model.updatingAll,
-								where,
-								instanceId,
-								items: (selected.length > 0 ? selected : entries).flatMap(
-									({ row, title, project, version }) => {
-										// The engine's update stands even when Modrinth's version lookup failed.
-										const next = row.locked ? null : row.update_version_id
-										return next === null
-											? []
-											: [
-													{
-														path: row.path,
-														title,
-														iconUrl: project?.iconUrl ?? null,
-														current: version?.versionNumber ?? row.file_name,
-														next: names.versions.get(next)?.versionNumber ?? next,
-														versionId: next,
-													},
-												]
-									},
-								),
-							},
-							onEmit: { Closed: () => ContentListMessage.ClosedUpdateAll() },
-						}),
+						selected.length > 0 && SelectionBar(h, { selected, updateItems, intl }),
 					)
 				},
 			}),
-			SwitchVersionModal(h, {
-				props: { where, instanceId, target: model.switching },
-				onEmit: { Closed: () => ContentListMessage.ClosedSwitchVersion() },
-			}),
+			h.children.updateAll(),
+			h.children.switchVersion(),
 			ConfirmModal(h, {
 				key: 'remove',
 				props: {
@@ -845,16 +878,17 @@ const SelectionBar = (
 	h: Html.H<ContentListMessage>,
 	{
 		selected,
+		updateItems,
 		intl,
 	}: {
 		readonly selected: ReadonlyArray<ContentEntry>
+		readonly updateItems: ReadonlyArray<UpdateItem>
 		readonly intl: VIntl
 	},
 ) => {
 	const paths = selected.map(({ row }) => row.path)
 	const allEnabled = selected.every(({ row }) => row.enabled)
 	const allDisabled = selected.every(({ row }) => !row.enabled)
-	const updatable = selected.some(({ row }) => row.update_version_id !== null && !row.locked)
 	return h.div
 		.class(
 			'fixed bottom-0 left-[var(--left-bar-width,4rem)] right-[var(--right-bar-width,0px)] z-20 p-4',
@@ -875,9 +909,9 @@ const SelectionBar = (
 						.on('click', ContentListMessage.ClearedSelection())
 						.children(XIcon(h), intl.formatMessage(commonMessages.clearButton)),
 					h.div.class('ml-auto flex items-center gap-0.5').children(
-						updatable &&
+						updateItems.length > 0 &&
 							Button(h, { type: 'quiet' })
-								.on('click', ContentListMessage.ClickedUpdateAll())
+								.on('click', ContentListMessage.ClickedUpdateAll({ items: updateItems }))
 								.children(DownloadIcon(h), intl.formatMessage(commonMessages.updateButton)),
 						Button(h, { type: 'quiet', disabled: allEnabled })
 							.on('click', ContentListMessage.ClickedChange({ paths, change: 'enable' }))
