@@ -3,6 +3,7 @@ import { ActivityPage, BackupsQueue, Server, TICKET_HEADER } from '@amberite/con
 import { SessionEnded, WorkflowRun } from '@amberite/contracts/engine'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
@@ -157,32 +158,45 @@ export class ServerInstalls extends Query.StreamService<ServerInstalls>()(
 	)
 }
 
-/** What people did on a server, newest first. */
-export class ServerActivity extends Query.Service<ServerActivity>()('servers/ServerActivity', {
-	args: { coreId: Schema.String, serverId: Schema.String },
-	success: ActivityPage,
-	error: ServerFeedLost,
-	staleTime: '10 seconds',
-}) {
+const ActivityArgs = Schema.Struct({
+	coreId: Schema.String,
+	serverId: Schema.String,
+	actions: Schema.NullOr(Schema.Array(Schema.String)),
+	users: Schema.NullOr(Schema.Array(Schema.String)),
+})
+
+/** What people did on a server, newest first, 50 at a time. `actions` and `users` narrow it; null means all. */
+export class ServerActivity extends Query.InfiniteService<ServerActivity>()(
+	'servers/ServerActivity',
+	{
+		args: ActivityArgs.fields,
+		page: ActivityPage,
+		items: (page) => page.entries,
+		key: (entry) => String(entry.id),
+		error: ServerFeedLost,
+		cursor: Schema.Number,
+		next: (page) => Option.fromNullishOr(page.nextOffset),
+		staleTime: '10 seconds',
+	},
+) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Cores,
-			(cores) =>
-				({ coreId, serverId }: { readonly coreId: string; readonly serverId: string }) =>
-					Effect.scoped(
-						Effect.flatMap(cores.client(coreId), (core) =>
-							core.ListActivity({
-								serverId,
-								users: null,
-								actions: null,
-								limit: 100,
-								offset: null,
-								order: null,
-								from: null,
-								to: null,
-							}),
-						),
-					).pipe(Effect.mapError(lost)),
+			(cores) => (args: typeof ActivityArgs.Type, offset: Option.Option<number>) =>
+				Effect.scoped(
+					Effect.flatMap(cores.client(args.coreId), (core) =>
+						core.ListActivity({
+							serverId: args.serverId,
+							users: args.users,
+							actions: args.actions,
+							limit: null,
+							offset: Option.getOrNull(offset),
+							order: null,
+							from: null,
+							to: null,
+						}),
+					),
+				).pipe(Effect.mapError(lost)),
 		),
 	)
 }

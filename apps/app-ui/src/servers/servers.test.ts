@@ -1,7 +1,7 @@
 import type { Server } from '@amberite/contracts/core'
 import { describe, expect, it } from 'vitest'
 
-import { actionWords, joinAddress, listed, powerLabel, type ServerOnCore } from './servers.ts'
+import { joinAddress, listed, powerLabel, type ServerOnCore } from './servers.ts'
 
 const server = (overrides: Partial<Server>): Server =>
 	({
@@ -49,9 +49,5 @@ describe('servers', () => {
 				}),
 			),
 		).toBe('5.6.7.8:40000')
-	})
-
-	it('words an action tag', () => {
-		expect(actionWords('ServerCrashed')).toBe('server crashed')
 	})
 })
