@@ -1,4 +1,4 @@
-import type { ClientSettings, SharedSettings } from '@amberite/contracts/settings'
+import type { SharedSettings } from '@amberite/contracts/settings'
 import { FocusInputOnClick } from '@amberite/effect-ui/components/base/inputs/Input'
 import { I18n } from '@amberite/effect-ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
@@ -14,60 +14,8 @@ import { Theme } from '../shell/theme.ts'
 import type { SettingsTab } from './message.ts'
 import { RestartApp } from '../shell/app-update.ts'
 import { CancelMove, SaveClientSettings, SettingsModalNoDeps } from './SettingsModal.ts'
+import { clientSettings as client } from './fixtures.ts'
 import { parseArgs, parseEnvVars } from './system-tabs.ts'
-
-const client: ClientSettings = {
-	maxConcurrentDownloads: 10,
-	maxConcurrentWrites: 10,
-	theme: 'dark',
-	locale: 'en-US',
-	defaultPage: 'home',
-	collapsedNavigation: false,
-	hideNametagSkinsPage: false,
-	advancedRendering: true,
-	nativeDecorations: false,
-	toggleSidebar: false,
-	syncThemeAcrossDevices: false,
-	syncBehaviorAcrossDevices: false,
-	syncFeaturesAcrossDevices: false,
-	showFilesTabInInstances: true,
-	showWorldsTabInInstances: true,
-	showScreenshotsTabInInstances: true,
-	showSkinSelectorInSidebar: true,
-	showJumpIn: true,
-	alwaysShowCopyDetails: false,
-	hideInstalledModpacks: false,
-	advancedFiltersCollapsed: false,
-	dismissedPhotosensitivityFilterWarning: false,
-	friendsActiveCollapsed: false,
-	friendsOnlineCollapsed: false,
-	friendsOfflineCollapsed: false,
-	friendsPendingCollapsed: false,
-	telemetry: true,
-	discordRpc: true,
-	personalizedAds: false,
-	forceFullscreen: false,
-	gameResolution: { width: 854, height: 480 },
-	hideOnProcessStart: false,
-	refocusOnGameClose: false,
-	compactInstanceCards: false,
-	showPlayTime: true,
-	warnOnUnknownModpacks: true,
-	skipNonEssentialWarnings: false,
-	sandbox: {
-		mode: 'never',
-		allowNetwork: true,
-		allowDownloads: true,
-		allowDocuments: false,
-		extraPaths: [],
-	},
-	customDir: null,
-	developerMode: false,
-	featureFlags: {},
-	skippedUpdate: null,
-	pendingUpdateToastForVersion: null,
-	autoDownloadUpdates: null,
-}
 
 const shared: SharedSettings = {
 	memory: { maximum: 2048 },

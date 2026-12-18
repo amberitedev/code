@@ -24,6 +24,12 @@ export const Clients = Layer.mergeAll(
 	Engine.layer,
 	Cores.layer,
 	Backend.layer(import.meta.env.VITE_ACCOUNT_API_URL ?? ''),
-	// PORT: the App's version, once the desktop host's contract has it.
-	Modrinth.layer({ userAgent: 'amberite/app' }),
+	Layer.unwrap(
+		Effect.flatMap(Desktop, (desktop) => desktop.GetAppInfo()).pipe(
+			Effect.map(({ version }) => `amberite/app/${version}`),
+			// The host's own call fails only when the host is gone, and then nothing reaches Modrinth.
+			Effect.orElseSucceed(() => 'amberite/app'),
+			Effect.map((userAgent) => Modrinth.layer({ userAgent })),
+		),
+	),
 ).pipe(Layer.provideMerge(Session.follow(signedIn)))

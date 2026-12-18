@@ -1,3 +1,4 @@
+import { Accordion } from '@amberite/effect-ui/components/base/Accordion'
 import { FocusInputOnClick } from '@amberite/effect-ui/components/base/inputs/Input'
 import { I18n } from '@amberite/effect-ui/providers/i18n'
 import { it } from '@effect/vitest'
@@ -5,11 +6,12 @@ import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
 import { englishIntl } from '../../i18n.ts'
-import { ActOnFriend, FriendsListNoDeps } from './FriendsList.ts'
+import { clientSettings } from '../../settings/fixtures.ts'
+import { ActOnFriend, FriendsListNoDeps, SetSectionClosed } from './FriendsList.ts'
 
 const scene = (steps: (scene: HtmlScene.Steps<typeof FriendsListNoDeps>) => void) =>
 	Effect.map(HtmlScene.make(FriendsListNoDeps, {}), (scene) =>
-		steps(scene.shared(I18n, englishIntl)),
+		steps(scene.shared(I18n, englishIntl).loaded('settings', clientSettings)),
 	)
 
 it.effect('asks a signed-out user to sign in', () =>
@@ -57,5 +59,26 @@ it.effect('accepts a friend request from the requests list', () =>
 			.click(HtmlLocator.role('button', { name: 'Accept' }))
 			.expectExact(ActOnFriend.make({ action: 'add', userId: 'ana' }))
 			.resolve(ActOnFriend, { _tag: 'Acted' }),
+	),
+)
+
+const online = {
+	userId: 'ana',
+	username: 'ana',
+	avatarUrl: null,
+	accepted: true,
+	incoming: false,
+	created: '2026-01-01T00:00:00Z',
+	presence: { playing: null },
+}
+
+it.effect('keeps a closed section closed in the settings', () =>
+	scene((s) =>
+		s
+			.loaded('friends', { userId: 'me', friends: [online], blocked: [], connection: 'online' })
+			.expectMount(FocusInputOnClick({}))
+			.childEmit(Accordion, 'online', { _tag: 'OnClose' })
+			.expectExact(SetSectionClosed.make({ section: 'online', closed: true }))
+			.resolve(SetSectionClosed, { _tag: 'Saved' }),
 	),
 )

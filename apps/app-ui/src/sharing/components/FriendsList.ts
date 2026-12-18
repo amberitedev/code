@@ -1,4 +1,5 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
+import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { SearchUsers, WatchFriends } from '@amberite/client-runtime/queries/friends'
 import type { Friend, Person } from '@amberite/contracts/desktop'
 import { Accordion } from '@amberite/effect-ui/components/base/Accordion'
@@ -85,6 +86,16 @@ const messages = defineMessages({
 const Section = Schema.Literals(['active', 'online', 'offline', 'pending', 'blocked'])
 type Section = typeof Section.Type
 
+/** The sections whose closing the settings keep; the blocked list starts closed each time. */
+const KEPT = {
+	active: 'friendsActiveCollapsed',
+	online: 'friendsOnlineCollapsed',
+	offline: 'friendsOfflineCollapsed',
+	pending: 'friendsPendingCollapsed',
+} as const
+type KeptSection = keyof typeof KEPT
+const isKept = (section: Section): section is KeptSection => section in KEPT
+
 const FriendAction = Schema.Literals(['add', 'remove', 'block', 'unblock'])
 
 const Message = UiSchema.TaggedEnum({
@@ -98,7 +109,48 @@ const Message = UiSchema.TaggedEnum({
 	ClosedSignIn: {},
 	FailedAction: { reason: Schema.String },
 	Acted: {},
+	Saved: {},
 })
+
+const SEARCH_ID = 'friends-search'
+
+/** Focuses the friends search, as the account menu's "Add a friend" does. */
+export class FocusFriendSearch extends Command.Service<FocusFriendSearch>()(
+	'friends/FocusFriendSearch',
+	{},
+) {
+	static readonly layer = this.toLayer(
+		Effect.succeed(() => Effect.sync(() => document.getElementById(SEARCH_ID)?.focus())),
+	)
+}
+
+/** Keeps a section closed or open in the settings, read fresh so no other change is lost. */
+export class SetSectionClosed extends Command.Service<SetSectionClosed>()(
+	'friends/SetSectionClosed',
+	{
+		args: {
+			section: Schema.Literals(['active', 'online', 'offline', 'pending']),
+			closed: Schema.Boolean,
+		},
+		success: Message,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) =>
+				({ section, closed }) =>
+					Effect.flatMap(desktop.GetClientSettings(), (settings) =>
+						desktop.SetClientSettings({ settings: { ...settings, [KEPT[section]]: closed } }),
+					).pipe(
+						Effect.match({
+							onSuccess: () => Message.Saved(),
+							onFailure: (error) => Message.FailedAction({ reason: error.message }),
+						}),
+					),
+		),
+	)
+}
 
 /** Adds, accepts, removes, blocks or unblocks an account. The list follows on its own. */
 export class ActOnFriend extends Command.Service<ActOnFriend>()('friends/ActOnFriend', {
@@ -136,13 +188,13 @@ export const FriendsListNoDeps = Html.component({
 		menu: Schema.NullOr(Schema.String),
 		requestsOpen: Schema.Boolean,
 		signingIn: Schema.Boolean,
-		// PORT: the settings slice keeps which sections are closed (`friends*Collapsed`).
-		closed: Schema.Array(Section),
+		blockedOpen: Schema.Boolean,
 	}),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
 		friends: { query: WatchFriends, args: () => ({}) },
+		settings: { query: WatchClientSettings, args: () => ({}) },
 		people: {
 			query: SearchUsers,
 			debounce: '200 millis',
@@ -158,17 +210,16 @@ export const FriendsListNoDeps = Html.component({
 		menu: null,
 		requestsOpen: false,
 		signingIn: false,
-		closed: ['blocked'],
+		blockedOpen: false,
 	}),
 	update: {
 		UpdatedSearch: ($, { search }) => $.evolve({ search }),
 		ToggledMenu: ($, { userId, open }) =>
 			$.evolve({ menu: open ? userId : $.model.menu === userId ? null : $.model.menu }),
 		ToggledSection: ($, { section, open }) =>
-			$.evolve({
-				closed: (closed) =>
-					open ? closed.filter((each) => each !== section) : [...closed, section],
-			}),
+			isKept(section)
+				? $.run(SetSectionClosed.make({ section, closed: !open }))
+				: $.evolve({ blockedOpen: open }),
 		OpenedRequests: ($) => $.evolve({ requestsOpen: true }),
 		ClosedRequests: ($) => $.evolve({ requestsOpen: false }),
 		PickedAction: ($, { action, userId }) =>
@@ -189,6 +240,7 @@ export const FriendsListNoDeps = Html.component({
 				}),
 			),
 		Acted: ($) => $.model,
+		Saved: ($) => $.model,
 	},
 	view: (h, model) => {
 		const intl = h.reads.intl
@@ -359,6 +411,9 @@ export const FriendsListNoDeps = Html.component({
 						.children(t(messages.unblock)),
 				)
 
+		const settings = AsyncResult.isSuccess(h.queries.settings) ? h.queries.settings.value : null
+		const isClosed = (id: Section) =>
+			isKept(id) ? settings?.[KEPT[id]] === true : !model.blockedOpen
 		const section = (
 			id: Section,
 			heading: string,
@@ -369,7 +424,7 @@ export const FriendsListNoDeps = Html.component({
 			Accordion(h, {
 				key: id,
 				props: {
-					openByDefault: !model.closed.includes(id),
+					openByDefault: !isClosed(id),
 					overflowVisible: true,
 					hasButton: true,
 					buttonClass:
@@ -387,13 +442,15 @@ export const FriendsListNoDeps = Html.component({
 							h.span.class('opacity-70').children(String(rows.length)),
 							DropdownIcon(h).class(
 								'ml-auto size-4 shrink-0 transition-transform duration-300',
-								!model.closed.includes(id) && 'rotate-180',
+								!isClosed(id) && 'rotate-180',
 							),
 						),
 					body: h.div.class('flex flex-col pt-1').children(children),
 				},
 			})
 
+		// A section's first look comes from the settings, so the list waits for them.
+		if (settings === null) return skeleton()
 		return AsyncResult.match(h.queries.friends, {
 			onInitial: skeleton,
 			onFailure: skeleton,
@@ -421,6 +478,7 @@ export const FriendsListNoDeps = Html.component({
 						h.div.class('flex items-center gap-2').children(
 							Input(h, {
 								key: 'search',
+								id: SEARCH_ID,
 								value: model.search,
 								onInput: (search) => Message.UpdatedSearch({ search: String(search ?? '') }),
 								placeholder: t(messages.searchFriends),
@@ -562,5 +620,13 @@ export const FriendsListNoDeps = Html.component({
 const failedTitle = (intl: VIntl) => intl.formatMessage(messages.failed)
 
 export const FriendsList = FriendsListNoDeps.pipe(
-	Component.provide(Layer.mergeAll(WatchFriends.layer, SearchUsers.layer, ActOnFriend.layer)),
+	Component.provide(
+		Layer.mergeAll(
+			WatchFriends.layer,
+			WatchClientSettings.layer,
+			SearchUsers.layer,
+			ActOnFriend.layer,
+			SetSectionClosed.layer,
+		),
+	),
 )
