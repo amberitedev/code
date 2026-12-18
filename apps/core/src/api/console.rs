@@ -4,8 +4,11 @@
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use futures::{Stream, StreamExt};
@@ -24,7 +27,7 @@ use crate::{
 };
 
 rsfx::import!({ InvalidInput } from "@amberite/contracts/engine");
-rsfx::import!({ Action } from "@amberite/contracts/core");
+rsfx::import!({ Action, ConsoleLine } from "@amberite/contracts/core");
 
 /// The longest command Core passes on.
 const MAX_COMMAND: usize = 4096;
@@ -48,8 +51,9 @@ impl Core {
         &self,
         WatchConsole { server_id }: WatchConsole,
         call: RpcContext,
-    ) -> impl Stream<Item = Result<String, Failure<WatchConsoleError>>> + Send + use<>
-    {
+    ) -> impl Stream<Item = Result<ConsoleLine, Failure<WatchConsoleError>>>
+    + Send
+    + use<> {
         let core = self.clone();
         let id = server_id.clone();
         checked(
@@ -105,11 +109,27 @@ impl Core {
 }
 
 /// The consoles someone watches, each followed once however many watch it.
-#[derive(Default)]
-pub struct Consoles(Mutex<HashMap<String, Arc<Feed>>>);
+pub struct Consoles {
+    feeds: Mutex<HashMap<String, Arc<Feed>>>,
+    /// The next line's `seq`. It starts at the time in microseconds, so it grows across restarts.
+    next: Arc<AtomicU64>,
+}
+
+impl Default for Consoles {
+    fn default() -> Self {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_micros();
+        Self {
+            feeds: Mutex::default(),
+            next: Arc::new(AtomicU64::new(u64::try_from(now).unwrap_or(0))),
+        }
+    }
+}
 
 pub struct Feed {
-    lines: PubSub<String>,
+    lines: PubSub<ConsoleLine>,
 }
 
 impl Consoles {
@@ -118,8 +138,8 @@ impl Consoles {
         self: &Arc<Self>,
         path: PathBuf,
         server: &str,
-    ) -> (Arc<Feed>, Subscription<String>) {
-        let mut feeds = self.0.lock().expect("not poisoned");
+    ) -> (Arc<Feed>, Subscription<ConsoleLine>) {
+        let mut feeds = self.feeds.lock().expect("not poisoned");
         let feed = feeds
             .entry(server.to_owned())
             .or_insert_with(|| self.follow(path, server))
@@ -136,9 +156,14 @@ impl Consoles {
                 replay: BACKLOG,
             }),
         });
+        let next = Arc::clone(&self.next);
+        let numbered = move |text: String| ConsoleLine {
+            seq: next.fetch_add(1, Ordering::Relaxed),
+            text,
+        };
         for line in backlog.into_iter().filter(|line| console::for_people(line))
         {
-            feed.lines.try_publish(line);
+            feed.lines.try_publish(numbered(line));
         }
         let (sender, mut lines) = mpsc::channel(CAPACITY);
         console::follow(path, end, sender);
@@ -151,11 +176,11 @@ impl Consoles {
                     line = lines.recv() => {
                         let Some(line) = line else { break };
                         if console::for_people(&line) {
-                            followed.lines.try_publish(line);
+                            followed.lines.try_publish(numbered(line));
                         }
                     }
                     _ = idle.tick() => {
-                        let mut feeds = consoles.0.lock().expect("not poisoned");
+                        let mut feeds = consoles.feeds.lock().expect("not poisoned");
                         // Only the map and this task hold it: no one watches.
                         if Arc::strong_count(&followed) <= 2 {
                             feeds.remove(&server);
@@ -164,7 +189,7 @@ impl Consoles {
                     }
                 }
             }
-            let mut feeds = consoles.0.lock().expect("not poisoned");
+            let mut feeds = consoles.feeds.lock().expect("not poisoned");
             if feeds
                 .get(&server)
                 .is_some_and(|feed| Arc::ptr_eq(feed, &followed))

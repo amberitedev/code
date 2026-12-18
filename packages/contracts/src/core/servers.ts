@@ -147,6 +147,14 @@ export const Server = Schema.Struct({
 })
 export type Server = typeof Server.Type
 
+/** A line of a server's console for people. */
+export const ConsoleLine = Schema.Struct({
+	/** Larger for each later line, across restarts of the Core: a line read again has the same. */
+	seq: Num.u64,
+	text: Schema.String,
+})
+export type ConsoleLine = typeof ConsoleLine.Type
+
 export const PowerAction = Schema.Literals(['start', 'stop', 'restart', 'kill'])
 export type PowerAction = typeof PowerAction.Type
 
@@ -411,7 +419,7 @@ export const CoreServerRpcs = RpcGroup.make(
 	 */
 	Rpc.make('WatchConsole', {
 		payload: server,
-		success: Schema.String,
+		success: ConsoleLine,
 		error: Schema.Union(onServer),
 		stream: true,
 	}),

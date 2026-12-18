@@ -15,6 +15,9 @@ import { coreKeys, Cores } from './core.ts'
 import { CoreOffline } from './instances.ts'
 import { Session } from './session.ts'
 
+/** The console lines shown, and the `seq` of the last. */
+type Shown = { readonly lines: ReadonlyArray<string>; readonly last: number }
+
 /** The most console lines a screen keeps. The Core replays its last 200 on subscribe. */
 const CONSOLE_LINES = 1000
 
@@ -128,11 +131,17 @@ export class ServerConsole extends Query.StreamService<ServerConsole>()('servers
 						Effect.map(cores.client(coreId), (core) => core.WatchConsole({ serverId })),
 					).pipe(
 						Stream.mapError(lost),
-						// Starts empty, so a server with nothing logged yet shows an empty console.
+						// Starts empty, so a server with nothing logged yet shows an empty console. A
+						// stream made again after a new sign-in replays lines already shown; `seq` skips them.
 						Stream.scan(
-							(): ReadonlyArray<string> => [],
-							(lines, line) => [...lines, line].slice(-CONSOLE_LINES),
+							(): Shown => ({ lines: [], last: -1 }),
+							(shown, line): Shown =>
+								line.seq <= shown.last
+									? shown
+									: { lines: [...shown.lines, line.text].slice(-CONSOLE_LINES), last: line.seq },
 						),
+						Stream.changes,
+						Stream.map(({ lines }) => lines),
 					),
 		),
 	)

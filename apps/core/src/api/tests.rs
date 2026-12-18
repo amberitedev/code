@@ -579,10 +579,13 @@ async fn console_lines_stream_from_the_last_ones() {
     let mut console = owner.stream(WatchConsole {
         server_id: core.server.clone(),
     });
-    assert_eq!(
-        console.next().await.unwrap().unwrap(),
-        "[Server thread/INFO]: Done"
-    );
+    let done = console.next().await.unwrap().unwrap();
+    assert_eq!(done.text, "[Server thread/INFO]: Done");
+    // A line read again, as after the App signs in again, keeps its number, so the App skips it.
+    let mut again = owner.stream(WatchConsole {
+        server_id: core.server.clone(),
+    });
+    assert_eq!(again.next().await.unwrap().unwrap(), done);
     refused!(
         owner
             .call(SendCommand {
