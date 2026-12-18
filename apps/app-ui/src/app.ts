@@ -4,6 +4,7 @@ import { Desktop } from '@amberite/client-runtime/desktop'
 import * as queryCache from '@amberite/client-runtime/queryCache'
 import { Session } from '@amberite/client-runtime/session'
 import { NotificationPanel } from '@amberite/effect-ui/components/nav/NotificationPanel'
+import { defineMessages } from '@amberite/effect-ui/composables/i18n'
 import { ProvideI18n, I18n, VIntlSchema } from '@amberite/effect-ui/providers/i18n'
 import { ProvideModalBehavior } from '@amberite/effect-ui/providers/modal-behavior'
 import { ProvideNotifications } from '@amberite/effect-ui/providers/notifications'
@@ -31,6 +32,7 @@ import { ServersPage } from './pages/servers.ts'
 import { ShareInvitePage } from './pages/share-invite.ts'
 import { NewInstanceModal, NewInstanceTab } from './playing/components/NewInstanceModal.ts'
 import type { ServerTab } from './servers/components/ServerManage.ts'
+import { syncPreferences } from './settings/preferences-sync.ts'
 import { SettingsModal, SettingsTab } from './settings/SettingsModal.ts'
 import { SkinsPage } from './skins/SkinsPage.ts'
 import { ShareInvites } from './sharing/components/ShareInvites.ts'
@@ -49,6 +51,17 @@ import { TitleBar } from './shell/title-bar.ts'
 import { Warnings } from './shell/warnings.ts'
 import { SetDecorations, WindowControls } from './shell/window-controls.ts'
 
+const messages = defineMessages({
+	syncFailedTitle: {
+		id: 'settings.preferences.update-failed.title',
+		defaultMessage: 'Failed to sync settings',
+	},
+	syncFailedText: {
+		id: 'settings.preferences.update-failed.description',
+		defaultMessage: 'Your settings could not be saved to your account. Please try again.',
+	},
+})
+
 const ShellMessage = UiSchema.TaggedEnum({
 	ClickedBack: {},
 	ClickedForward: {},
@@ -57,6 +70,7 @@ const ShellMessage = UiSchema.TaggedEnum({
 	ChangedAccount: { userId: Schema.NullOr(Schema.String) },
 	OpenedSettings: { tab: SettingsTab },
 	ClosedSettings: {},
+	FailedToSync: {},
 })
 
 /**
@@ -87,8 +101,24 @@ const ShellView = Html.component({
 		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
 		OpenedSettings: ($, { tab }) => $.evolve({ settingsOpen: true, settingsTab: tab }),
 		ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
+		FailedToSync: ($) =>
+			$.send(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: $.reads.intl.formatMessage(messages.syncFailedTitle),
+						text: $.reads.intl.formatMessage(messages.syncFailedText),
+						type: 'warning',
+					},
+				}),
+			),
 	},
-	subscriptions: ({ props }) => [
+	subscriptions: ({ props, model }) => [
+		Subscription.make('preferences', model.userId, () =>
+			model.userId === null
+				? Stream.empty
+				: Stream.map(syncPreferences(model.userId), () => ShellMessage.FailedToSync()),
+		),
 		// A link in settings, such as a share's history, leaves settings for its page.
 		Subscription.make('route', AppRoute.print(props.route), () =>
 			Stream.make(ShellMessage.ClosedSettings()),
