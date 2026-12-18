@@ -1,10 +1,12 @@
-//! The backend's public ticket keys ([`sharing_client::keys`]), kept in Core's database.
+//! The backend's public ticket keys ([`sharing_storage::keys`]), kept in Core's database.
 
-rsfx::import!({ PublicKeys } from "@amberite/contracts/tickets");
-use sharing_client::keys::Persist;
+use rsfx::import;
+use sharing_storage::keys::Persist;
 use sqlx::SqlitePool;
 
-pub type Keys = sharing_client::keys::Keys<Db>;
+import!({ PublicKeys } from "@amberite/contracts/tickets");
+
+pub type Keys = sharing_storage::keys::Keys<Db>;
 
 /// The `core` table's `ticket_keys` and `ticket_keys_at`.
 pub struct Db(SqlitePool);
@@ -27,10 +29,9 @@ impl Persist for Db {
     }
 }
 
-/// The keys stored in the database.
+/// The keys stored in the database, refreshed from `backend_url`.
 pub async fn load(
     db: SqlitePool,
-    http: reqwest::Client,
     backend_url: Option<&str>,
 ) -> sqlx::Result<Keys> {
     let (stored, fetched_at): (Option<String>, Option<i64>) = sqlx::query_as(
@@ -46,14 +47,14 @@ pub async fn load(
         Db(db),
         &keys,
         fetched_at.unwrap_or(0),
-        http,
+        sharing_storage::keys::http(crate::daemon::USER_AGENT),
         backend_url,
     ))
 }
 
 #[cfg(test)]
 mod tests {
-    use sharing_client::keys::test_support::Signer;
+    use sharing_storage::keys::test_support::Signer;
 
     use super::*;
     use crate::db;
@@ -62,11 +63,10 @@ mod tests {
     async fn stored_keys_survive_a_restart() {
         let db = db::memory().await;
         db::core_id(&db).await.unwrap();
-        let http = crate::network::http().build().unwrap();
         let signer = Signer::new("one");
-        let keys = load(db.clone(), http.clone(), None).await.unwrap();
+        let keys = load(db.clone(), None).await.unwrap();
         keys.set(&signer.public_keys()).await;
-        let again = load(db, http, None).await.unwrap();
+        let again = load(db, None).await.unwrap();
         let ticket = signer.sign(&serde_json::json!({}));
         assert!(again.verify(&ticket).await.is_ok());
         let unknown = Signer::new("two").sign(&serde_json::json!({}));

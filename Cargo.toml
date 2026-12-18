@@ -13,7 +13,6 @@ members = [
   "packages/modrinth-skin-rendering",
   "packages/path-util",
   "packages/shared",
-  "packages/sharing-client",
   "packages/sharing-storage",
   "packages/toasty",
 ]
@@ -126,7 +125,6 @@ sha1 = "0.11.0"
 sha1_smol = { version = "1.0.1", features = ["std"] }
 sha2 = "0.11.1"
 shared = { path = "packages/shared" }
-sharing-client = { path = "packages/sharing-client" }
 sharing-storage = { path = "packages/sharing-storage" }
 shlex = "2.0.1"
 sqlx = { version = "0.9.0", default-features = false }

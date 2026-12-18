@@ -260,13 +260,7 @@ async fn core() -> (tempfile::TempDir, Arc<CoreState>, Client) {
         .unwrap();
     let db = sql.pool().clone();
     let core_id = db::core_id(&db).await.unwrap();
-    let keys = crate::access::keys::load(
-        db.clone(),
-        crate::network::http().build().unwrap(),
-        None,
-    )
-    .await
-    .unwrap();
+    let keys = crate::access::keys::load(db.clone(), None).await.unwrap();
     let servers = Servers::open(
         paths.clone(),
         db.clone(),

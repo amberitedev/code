@@ -1,11 +1,11 @@
 import * as NodeFS from 'node:fs'
-import * as Stream from 'effect/Stream'
 import { core as coreApi, type Loader } from '@amberite/contracts/core'
 
 import { rpc } from '../src/backend.ts'
 import { call } from '../src/call.ts'
 import { type App, type Core, FixtureError, step, until } from '../src/context.ts'
 import { engine } from '../src/engine.ts'
+import { sql } from '../src/rows.ts'
 import { ICON, expectIcon, finished } from './instance.ts'
 
 export interface Server {
@@ -73,15 +73,18 @@ export async function server(
 				async () => (await call(core, coreApi.GetServer, { id })).status !== 'installing',
 				{ timeoutMs: 15 * 60_000, everyMs: 500 },
 			)
-			// The server is let go however the install ended; a failed run stays listed, waiting.
-			const runs = await engine(core, (rpc) => rpc.WatchWorkflows().pipe(Stream.runHead))
-			const failed =
-				runs._tag === 'Some'
-					? runs.value.find((run) => run.instanceId === id && run.status._tag === 'Failed')
-					: undefined
-			if (failed?.status._tag === 'Failed')
+			// The server is let go however the install ended, and no call a Core takes from another
+			// machine lists its runs, so its database says how the latest pack run ended.
+			const [run] = await sql(
+				core,
+				`SELECT result, json_extract(result, '$.exit._tag') AS exit FROM workflow_executions
+					WHERE workflow_name = 'InstallPackToExistingInstance'
+					AND json_extract(payload, '$.instanceId') = ? ORDER BY rowid DESC LIMIT 1`,
+				[id],
+			)
+			if (run?.exit !== 'Success')
 				throw new FixtureError({
-					message: `The pack did not install on "${spec.name}": ${failed.status.error.message} ${String(failed.status.error.cause)}`,
+					message: `The pack did not install on "${spec.name}": ${run?.result ?? `its run has not ended. Core ${core.index}'s log says why.`}`,
 				})
 		})
 	}

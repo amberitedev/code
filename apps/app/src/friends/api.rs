@@ -5,8 +5,7 @@ use contracts::rest::{UserFriend, UserStatus};
 
 #[tracing::instrument(skip(state))]
 pub async fn friends(state: &Desktop) -> engine::Result<Vec<UserFriend>> {
-    let friends =
-        FriendsSocket::friends(&state.api_semaphore, &state.sessions).await?;
+    let friends = FriendsSocket::friends(&state.sessions).await?;
 
     Ok(friends)
 }
@@ -28,8 +27,7 @@ pub async fn friend_statuses(
 
 #[tracing::instrument(skip(state))]
 pub async fn add_friend(state: &Desktop, user_id: &str) -> engine::Result<()> {
-    FriendsSocket::add_friend(user_id, &state.api_semaphore, &state.sessions)
-        .await?;
+    FriendsSocket::add_friend(user_id, &state.sessions).await?;
 
     Ok(())
 }
@@ -39,12 +37,7 @@ pub async fn remove_friend(
     state: &Desktop,
     user_id: &str,
 ) -> engine::Result<()> {
-    FriendsSocket::remove_friend(
-        user_id,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    FriendsSocket::remove_friend(user_id, &state.sessions).await?;
 
     Ok(())
 }

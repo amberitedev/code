@@ -5,12 +5,12 @@
 use super::install::*;
 use super::*;
 use crate::ErrorKind;
-use crate::state::{BackendSessionKind, Sessions};
-use rsfx::rpc::{Member, Rpc, Unary};
-use sharing_client::backend::{Backend, BackendCallError};
-use sharing_client::shares::{
+use crate::sharing::backend::{Backend, BackendCallError};
+use crate::sharing::shares::{
     Caller, Icon, ShareBackend, Unavailable, delete_share, set_icon,
 };
+use crate::state::{BackendSessionKind, Sessions};
+use rsfx::rpc::{Member, Rpc, Unary};
 
 use backend_rpcs::{
     AcceptInvite, AcceptPendingInvite, CreateInvite, CreateServerShare,
@@ -48,7 +48,7 @@ pub(super) fn instance_loader(
     version: &InstanceVersion,
 ) -> (ModLoader, String) {
     let content = &version.manifest.content;
-    let loader = sharing_client::versions::loader_name(content);
+    let loader = crate::sharing::versions::loader_name(content);
     match ModLoader::from_string(&loader) {
         ModLoader::Vanilla => (ModLoader::Fabric, String::new()),
         loader => (loader, content.loader_version.clone()),
@@ -59,7 +59,7 @@ pub(super) fn instance_loader(
 pub(super) fn check_removed_files(
     version: &InstanceVersion,
 ) -> crate::Result<()> {
-    sharing_client::versions::check_removed_files(version)
+    crate::sharing::versions::check_removed_files(version)
         .map_err(|error| ErrorKind::InputError(error.to_string()).into())
 }
 

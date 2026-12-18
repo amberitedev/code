@@ -5,8 +5,8 @@ use super::publish::*;
 use super::types::*;
 use super::*;
 use crate::self_hosted::pool::{PoolAccess, PoolFile};
+use crate::sharing::install::ConfigUpdate;
 use crate::state::BackendSessionKind;
-use sharing_client::install::ConfigUpdate;
 
 /// What installing the share's latest version needs, as the caller who installs it.
 pub(crate) async fn shared_install_data(
@@ -807,11 +807,11 @@ pub(super) async fn shared_instance_install_data(
     };
     // The modpack's install places its own files, so only what the version adds is installed:
     // its Modrinth versions, the pool files it places and the configs that left the share.
-    let plan = sharing_client::install::install_plan(
+    let plan = crate::sharing::install::install_plan(
         &version, inherited, configs, state.side,
     );
     let access =
-        sharing_client::pool::pool_access(&version, shared_instance_id);
+        crate::sharing::pool::pool_access(&version, shared_instance_id);
     let external_files = plan
         .pool_files()
         .map(|(_, file)| {

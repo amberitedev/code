@@ -10,43 +10,47 @@
 //! Copal manages it over its stdin and stdout ([`local`]): the store says where it listens, then
 //! answers status, drop, and config calls. Only Copal holds the pipes, so the calls need no
 //! token. Closing stdin stops the store. stderr is its log, which Copal copies into its own.
+//!
+//! Its routes are `StoreApi` in `@amberite/contracts/store` ([`server`]), and [`client`] is how
+//! everyone else calls them. [`keys`] and [`tickets`] check the backend's tickets, for the store
+//! and for Copal's own sign-in.
 
-mod keys;
+pub mod client;
+pub mod keys;
 mod limits;
 pub mod local;
 mod objects;
-pub mod pull;
-mod routes;
+mod pull;
+mod server;
 mod tar;
-mod tickets;
-
-/// Where every reqwest client in the store starts. reqwest is built without a TLS provider so
-/// the store stays on ring, and it panics without one installed; installing it here covers
-/// tests too.
-pub(crate) fn http() -> reqwest::ClientBuilder {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    reqwest::Client::builder()
-}
+pub mod tickets;
 
 use std::{
-    net::{Ipv4Addr, SocketAddr},
+    net::Ipv4Addr,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use color_eyre::eyre::{Result, WrapErr};
-use contracts::{ApiError, ErrorCode, Hash, store::VersionList};
-use rsfx::import;
+use shared::Hash;
 use tracing::{info, warn};
 
-import!({ HeldVersion } from "@amberite/contracts/backend");
-import!({ DISK_MARGIN_BYTES } from "@amberite/contracts/limits");
+rsfx::import!({
+    EgressSpent, HeldVersion, InvalidUpload, ListedObject, NotHeld, PullFailed, PulledVersion,
+    RangeNotSatisfiable, Sha256, StoreApi, StoreBusy, StoreFailed, StoreFull, TicketProblem,
+    TicketRefused, UploadAbandoned, UploadStatus, VersionList
+} from "@amberite/contracts/store");
+rsfx::import!({
+    Audience, FetchTicket, PublicKey, PublicKeys, PullSource, PullTicket, StoreHost, StoreTicket,
+    TICKET_ISSUER, TicketCommon, TicketKeysApi, TicketKind
+} from "@amberite/contracts/tickets");
+rsfx::import!({ DISK_MARGIN_BYTES, MAX_VERSION_LIST_BYTES } from "@amberite/contracts/limits");
 
-use keys::Keys;
+use keys::{JsonFile, Keys};
 use limits::Limits;
 use local::{Caps, Status};
-use objects::{Index, Layout, ListExt, ListState};
+use objects::{Index, Layout, ListExt, ListState, ObjectExt};
 
 const GC_EVERY: Duration = Duration::from_secs(10 * 60);
 
@@ -73,13 +77,44 @@ pub struct Args {
     pub allow_private_sources: bool,
 }
 
+/// Why the store refuses a call: one of the contract's errors, which each route narrows to its
+/// own (`server`).
+#[derive(Debug)]
+pub(crate) enum Refusal {
+    TicketRefused(TicketRefused),
+    StoreBusy(StoreBusy),
+    EgressSpent(EgressSpent),
+    NotHeld(NotHeld),
+    RangeNotSatisfiable(RangeNotSatisfiable),
+    InvalidUpload(InvalidUpload),
+    StoreFull(StoreFull),
+    UploadAbandoned(UploadAbandoned),
+    PullFailed(PullFailed),
+    StoreFailed(StoreFailed),
+}
+
+pub(crate) fn invalid(message: impl Into<String>) -> Refusal {
+    Refusal::InvalidUpload(InvalidUpload {
+        message: message.into(),
+    })
+}
+
+pub(crate) fn not_held(message: &str) -> Refusal {
+    Refusal::NotHeld(NotHeld {
+        message: message.into(),
+    })
+}
+
+fn full(message: &str) -> Refusal {
+    Refusal::StoreFull(StoreFull {
+        message: message.into(),
+    })
+}
+
 /// An I/O failure as the answer a caller sees; the cause goes to the log.
-pub(crate) fn io_error(error: std::io::Error) -> ApiError {
+pub(crate) fn io_error(error: std::io::Error) -> Refusal {
     warn!(%error, "the store failed");
-    ApiError::new(
-        ErrorCode::InternalError,
-        "The store failed. Its log says why.",
-    )
+    Refusal::StoreFailed(StoreFailed {})
 }
 
 fn now() -> i64 {
@@ -90,10 +125,10 @@ fn now() -> i64 {
 pub struct Store {
     layout: Layout,
     core_id: String,
-    keys: Keys,
+    keys: Keys<JsonFile>,
     allow_private_sources: bool,
     /// Pulls from other Cores. One for the life of the store.
-    client: sharing_client::pool::StoreClient,
+    client: client::StoreClient,
     caps: Mutex<Caps>,
     index: Mutex<Index>,
     limits: Limits,
@@ -104,7 +139,7 @@ impl Store {
     fn open(
         layout: Layout,
         core_id: String,
-        keys: Keys,
+        keys: Keys<JsonFile>,
         allow_private_sources: bool,
         caps: Caps,
     ) -> std::io::Result<Self> {
@@ -116,7 +151,7 @@ impl Store {
             core_id,
             keys,
             allow_private_sources,
-            client: sharing_client::pool::StoreClient::direct(concat!(
+            client: client::StoreClient::new(concat!(
                 "copal-store/",
                 env!("CARGO_PKG_VERSION")
             )),
@@ -148,9 +183,7 @@ impl Store {
         root: &Hash,
         list: VersionList,
         max_bytes: Option<u64>,
-    ) -> Result<Vec<Hash>, ApiError> {
-        let invalid =
-            |description| ApiError::new(ErrorCode::InvalidInput, description);
+    ) -> Result<Vec<Hash>, Refusal> {
         list.check(root).map_err(invalid)?;
         if max_bytes.is_some_and(|max| list.bytes() > max) {
             return Err(invalid(
@@ -163,7 +196,7 @@ impl Store {
         let needed: u64 = list
             .objects
             .iter()
-            .filter(|entry| missing.contains(&entry.hash))
+            .filter(|entry| missing.contains(&entry.parsed()))
             .map(|entry| entry.size)
             .sum();
         // The cap check and the reservation are one step under the index lock, so concurrent
@@ -173,8 +206,7 @@ impl Store {
         let reserved = {
             let mut index = self.index();
             if index.used_with(Some(&list)) > cap {
-                return Err(ApiError::new(
-                    ErrorCode::DiskFull,
+                return Err(full(
                     "This Core's storage for shared files is full.",
                 ));
             }
@@ -189,15 +221,12 @@ impl Store {
                 self.index().pending.remove(root);
             }
         };
-        let free = sharing_client::disk::free(self.layout.root())
+        let free = shared::disk::free(self.layout.root())
             .inspect_err(|_| unreserve())
             .map_err(io_error)?;
         if free < needed + DISK_MARGIN_BYTES as u64 {
             unreserve();
-            return Err(ApiError::new(
-                ErrorCode::DiskFull,
-                "This Core's disk is full.",
-            ));
+            return Err(full("This Core's disk is full."));
         }
         if let Some(at) = reserved {
             objects::write_atomic(
@@ -212,16 +241,13 @@ impl Store {
     }
 
     /// Store `root`'s pending list once every object is present. Returns those still missing.
-    async fn finish(&self, root: &Hash) -> Result<Vec<Hash>, ApiError> {
+    async fn finish(&self, root: &Hash) -> Result<Vec<Hash>, Refusal> {
         let pending = self.index().pending.get(root).cloned();
         let Some((at, list)) = pending else {
             if self.is_stored(root) {
                 return Ok(Vec::new());
             }
-            return Err(ApiError::new(
-                ErrorCode::Conflict,
-                "This upload was abandoned. Start it again.",
-            ));
+            return Err(Refusal::UploadAbandoned(UploadAbandoned {}));
         };
         let missing = objects::missing(&self.layout, &list)
             .await
@@ -277,7 +303,7 @@ impl Store {
                 .stored
                 .iter()
                 .map(|(root, list)| HeldVersion {
-                    root: root.to_string(),
+                    root: (*root).into(),
                     bytes: list.bytes(),
                 })
                 .collect();
@@ -286,7 +312,7 @@ impl Store {
         Ok(Status {
             cap: caps.cap,
             used,
-            free: sharing_client::disk::free(self.layout.root())?,
+            free: shared::disk::free(self.layout.root())?,
             egress_cap: caps.egress_cap,
             egress_today: self.limits.egress_today(),
             versions,
@@ -322,12 +348,12 @@ pub async fn main(args: Args) -> Result<()> {
         .try_init();
     let backend_url =
         Some(args.backend_url).filter(|url| !url.is_empty() && url != "none");
-    let http = http()
-        .user_agent(concat!("copal-store/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(15))
-        .build()?;
     let layout = Layout::new(&args.data_dir);
-    let keys = keys::load_file(layout.keys(), http, backend_url.as_deref());
+    let keys = keys::load_file(
+        layout.keys(),
+        keys::http(concat!("copal-store/", env!("CARGO_PKG_VERSION"))),
+        backend_url.as_deref(),
+    );
     let store = Arc::new(
         Store::open(
             layout,
@@ -362,26 +388,23 @@ pub async fn main(args: Args) -> Result<()> {
         }
     });
 
-    let listener =
-        tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-    let port = listener.local_addr()?.port();
+    let server = rsfx::http::HttpServer::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let port = server.local_addr()?.port();
     let local = local::serve(
         Arc::clone(&store),
         port,
         tokio::io::stdin(),
         tokio::io::stdout(),
     );
-    axum::serve(
-        listener,
-        routes::router(Arc::clone(&store))
-            .into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(async {
-        if let Err(error) = local.await {
-            warn!(%error, "lost the pipes to Copal");
+    // Dropping the server when stdin closes closes its connections too.
+    tokio::select! {
+        served = server.serve(server::app(Arc::clone(&store))) => served?,
+        local = local => {
+            if let Err(error) = local {
+                warn!(%error, "lost the pipes to Copal");
+            }
         }
-    })
-    .await?;
+    }
     store.limits.save().await;
     Ok(())
 }

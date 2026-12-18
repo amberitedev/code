@@ -4,19 +4,20 @@ import { notificationBodyJson } from '../common/json'
 import {
 	Conflict,
 	CurrentAccount,
+	Email,
 	Forbidden,
 	InvalidInput,
 	type NewAccount,
 	NotFound,
+	Password,
 	RateLimited,
 	Unavailable,
+	Username,
 	UsernameTaken,
 } from '@amberite/contracts/backend'
-import { emailProblem } from '@amberite/shared/email'
-import { passwordProblem } from '@amberite/shared/password'
-import { usernameProblem } from '@amberite/shared/username'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
 import zxcvbn from 'zxcvbn'
 
 import {
@@ -50,10 +51,16 @@ type Flow = { id: string; kind: string; user_id: string; payload: string | null;
 
 const invalid = (message: string) => new InvalidInput({ message })
 
+/** `value` as `schema` takes it, or `InvalidInput` with the first check's message. */
+export const valid = <T>(schema: Schema.Codec<T>, value: unknown) =>
+	Effect.mapError(Schema.decodeUnknownEffect(schema)(value), (error) => invalid(error.message))
+
+const isPassword = Schema.is(Password)
+
 const requireStrongPassword = (password: string, username: string, email: string) =>
-	passwordProblem(password) || zxcvbn(password, [username, email]).score < 3
-		? Effect.fail(invalid('Specified password is too weak! Please improve its strength.'))
-		: Effect.void
+	isPassword(password) && zxcvbn(password, [username, email]).score >= 3
+		? Effect.void
+		: Effect.fail(invalid('Specified password is too weak! Please improve its strength.'))
 
 const usernameTaken = () => new UsernameTaken({ message: 'Username is already taken on Modrinth.' })
 
@@ -65,8 +72,8 @@ const requireNewAccount = Effect.fn('accounts.requireNewAccount')(function* ({
 	password,
 	email,
 }: NewAccount) {
-	const problem = usernameProblem(username) ?? emailProblem(email)
-	if (problem) return yield* invalid(problem)
+	yield* valid(Username, username)
+	yield* valid(Email, email)
 	yield* requireStrongPassword(password, username, email)
 	if (yield* findUser(username)) return yield* usernameTaken()
 	if (yield* emailOwner(email)) return yield* Conflict.of('emailTakenSignIn')
@@ -338,8 +345,7 @@ export const accountHandlers = {
 		if (!user.email_verified) yield* queueEmail(user, 'verify_email')
 	}),
 	ChangeEmail: Effect.fn('accounts.ChangeEmail')(function* ({ email }) {
-		const problem = emailProblem(email)
-		if (problem) return yield* invalid(problem)
+		yield* valid(Email, email)
 		const user = yield* CurrentAccount
 		if (
 			yield* first`SELECT id FROM users WHERE email = ${email} COLLATE NOCASE AND id != ${user.id}`
@@ -376,8 +382,7 @@ export const accountHandlers = {
 	ForcePasswordReset: Effect.fn('accounts.ForcePasswordReset')(function* (reset) {
 		const { target } = yield* adminTarget(reset.id)
 		const email = reset.email?.trim() || target.email
-		const problem = emailProblem(email)
-		if (problem) return yield* invalid(problem)
+		yield* valid(Email, email)
 		const sql = yield* D1Client
 		if (
 			yield* first`SELECT id FROM users WHERE email = ${email} COLLATE NOCASE AND id != ${target.id}`

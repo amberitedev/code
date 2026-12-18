@@ -25,6 +25,7 @@ use std::{
 };
 
 use axum::{Router, extract::State};
+use connect::CoreAddress;
 use connect::{PeerId, on_own_network};
 use contracts::{
     ApiError, Empty, Endpoint, ErrorCode, Json,
@@ -35,7 +36,6 @@ use contracts::{
 };
 use http_body_util::Full;
 use hyper::header::{HOST, HeaderValue};
-use sharing_client::net::CoreAddress;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use self::{

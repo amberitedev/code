@@ -39,8 +39,8 @@ pub const TABLES: &[&str] = &[
 pub async fn migrate(sql: &SqliteClient) -> Result<(), MigratorError> {
     let migrations = sqlite_migrator::from_record([
         ("1_init", include_str!("../../migrations/1_init.sql")),
-        // The share history table is sharing-client's, the same as Core's.
-        ("2_share_history", sharing_client::history::SCHEMA),
+        // The share history table is the same as Core's.
+        ("2_share_history", crate::sharing::history::SCHEMA),
     ]);
     sqlite_migrator::run(
         sql,

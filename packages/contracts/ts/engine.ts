@@ -452,7 +452,7 @@ export type SharedInstancePublishPreview = { sharedInstanceId: string, latestVer
 
 export type SharedInstancePublishFile = { path: string, size: number, 
 /**
- * In the instance, but a share cannot carry it (see `sharing_client::rules`).
+ * In the instance, but a share cannot carry it (see `crate::sharing::rules`).
  */
 blocked: boolean, 
 /**

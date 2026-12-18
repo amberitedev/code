@@ -1,11 +1,17 @@
 import { D1Client } from '@effect/sql-d1/D1Client'
-import { Forbidden, InvalidInput, OutboxEmail, SqlAnswer } from '@amberite/contracts/backend'
-import { usernameProblem } from '@amberite/shared/username'
+import {
+	Forbidden,
+	InvalidInput,
+	OutboxEmail,
+	SqlAnswer,
+	Username,
+} from '@amberite/contracts/backend'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { SqlSchema } from 'effect/sql'
 import { nowIso } from './common/time'
 
+import { valid } from './accounts'
 import { findUser, issueSession } from './common/auth'
 import { hashPassword, randomId } from './common/crypto'
 import { run } from './common/services'
@@ -32,8 +38,7 @@ const outbox = SqlSchema.findAll({
 /** The dev runner's calls. `DevAuth` answers `NotFound` outside a local dev backend. */
 export const devHandlers = {
 	Session: Effect.fn('dev.Session')(function* ({ username }, { headers }) {
-		const problem = usernameProblem(username)
-		if (problem) return yield* new InvalidInput({ message: problem })
+		yield* valid(Username, username)
 		let user = yield* findUser(username)
 		if (user && !user.is_dev) return yield* Forbidden.of('scenarioLogin')
 		if (!user) {

@@ -74,13 +74,7 @@ async fn core_with_backend(backend: Option<&str>) -> Core {
     .unwrap();
     let server = servers.create("A").await.unwrap().id;
     let signer = Signer::new("k1");
-    let keys = access::keys::load(
-        db.clone(),
-        crate::network::http().build().unwrap(),
-        None,
-    )
-    .await
-    .unwrap();
+    let keys = access::keys::load(db.clone(), None).await.unwrap();
     keys.set(&signer.public_keys()).await;
     let events = super::events::sender();
     let backups = crate::backups::Backups::open(
@@ -800,7 +794,7 @@ async fn the_cli_leaves_the_account_before_it_unpairs() {
         BackendError, BackendRpcs, CoreRemoved, Unavailable, UnavailableReason
     } from "@amberite/contracts/backend");
     use backend_rpcs::LeaveAccount;
-    use sharing_client::backend::fake::FakeBackend;
+    use engine::sharing::backend::fake::FakeBackend;
     rsfx::rpc::rpc_group!(struct Leave { LeaveAccount });
 
     // The backend is down for the first `LeaveAccount`, then has already removed the Core.
@@ -1566,7 +1560,7 @@ async fn share_versions(version: Arc<std::sync::atomic::AtomicI32>) -> String {
         .handle(latest)
         .build()
         .unwrap();
-    sharing_client::backend::fake::FakeBackend::serve(server).await
+    engine::sharing::backend::fake::FakeBackend::serve(server).await
 }
 
 /// The App's body.

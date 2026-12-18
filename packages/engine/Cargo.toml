@@ -14,8 +14,10 @@ async-walkdir = { workspace = true }
 bytes = { workspace = true, features = ["serde"] }
 cap-fs-ext = "3.4"
 cap-std = "3.4"
+chacha20poly1305 = { workspace = true }
 chardetng = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }
+connect = { workspace = true }
 contracts = { workspace = true, features = ["client", "server"] }
 dashmap = { workspace = true, features = ["serde"] }
 data-url = { workspace = true }
@@ -31,9 +33,11 @@ futures = { workspace = true, features = ["alloc", "async-await"] }
 governor = { workspace = true }
 hex = { workspace = true }
 hickory-resolver = { workspace = true }
+hkdf = { workspace = true }
 httpdate = { workspace = true }
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 indexmap = { workspace = true }
+infer = { workspace = true }
 itertools = { workspace = true }
 json5 = { workspace = true }
 minecraft-meta-manifest = { workspace = true }
@@ -81,7 +85,8 @@ serde_with = { workspace = true }
 sha1 = { workspace = true }
 sha1_smol = { workspace = true }
 sha2 = { workspace = true }
-sharing-client = { workspace = true }
+shared = { workspace = true }
+sharing-storage = { workspace = true }
 shlex = { workspace = true }
 sqlx = { workspace = true, features = [
   "json",
@@ -121,7 +126,7 @@ whoami = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
-sharing-client = { workspace = true, features = ["testing"] }
+sharing-storage = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }
 
 [build-dependencies]
@@ -144,8 +149,9 @@ export-ts = [
   "dep:ts-rs",
   "minecraft-meta-manifest/ts",
   "modrinth-content-management/ts",
-  "sharing-client/export-ts",
 ]
+# `sharing::backend::fake`, for the App's and Core's tests.
+testing = ["tokio/rt"]
 
 [lints]
 workspace = true

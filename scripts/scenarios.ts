@@ -40,7 +40,13 @@ try {
 		],
 		{
 			cwd: fixtures,
-			env: { ...process.env, E2E_TELEMETRY_DISABLED: '1', [STACK_ENV]: JSON.stringify(env) },
+			env: {
+				...process.env,
+				// rsfx's TypeScript has no build; e2e's workers import it through the contracts.
+				NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --conditions=rsfx-source`.trim(),
+				E2E_TELEMETRY_DISABLED: '1',
+				[STACK_ENV]: JSON.stringify(env),
+			},
 			stdio: 'inherit',
 			windowsHide: true,
 		},

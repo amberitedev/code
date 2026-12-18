@@ -151,12 +151,8 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         .user_agent(USER_AGENT)
         .connect_timeout(std::time::Duration::from_secs(15))
         .build()?;
-    let keys = access::keys::load(
-        db.clone(),
-        http.clone(),
-        config.backend_url.as_deref(),
-    )
-    .await?;
+    let keys =
+        access::keys::load(db.clone(), config.backend_url.as_deref()).await?;
     let access = Arc::new(access::CoreAccess::new(db.clone(), keys));
     let engine =
         start_engine(&paths, config.backend_url.as_deref(), sql).await?;

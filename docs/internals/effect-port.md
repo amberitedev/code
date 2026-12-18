@@ -18,7 +18,7 @@ packages/shared           TypeScript and Rust. Anything shared, inside one langu
 packages/engine           Rust. What the App and a Core both do to an instance
 packages/connect          Rust leaf. Direct connections to a Core
 packages/sharing-storage  Rust leaf. A Core's storage for shares
-packages/(Modrinth's)     Rust leaves such as ariadne and modrinth-content-management
+packages/(Modrinth's)     Rust leaves such as modrinth-content-management
 packages/client-runtime   TypeScript. The Effect services the App and the website call
 packages/ui               Effect UI components. Looks only
 packages/api-client       Modrinth's client, as upstream, plus one file that wraps it in Effect
@@ -44,7 +44,6 @@ almost everything imports `shared`.
 - **A rule both languages run lives in `shared`, written in both.** One file of cases (input and
   expected answer) is read by both test suites, so the two cannot drift apart. Effect checks in
   `contracts` already reach Rust through rsfx.
-- **`sharing-client` splits** into `shared` and `engine`.
 
 ## How a call works
 
@@ -98,9 +97,9 @@ normal browser tab.
   arriving. Nothing has to match upstream exactly. `assets` is wrapped for Effect UI the way
   `api-client` is wrapped in Effect, so Modrinth's icon changes still reach us.
 - **Everything that crosses the wire is in `contracts`,** including Modrinth's Rust types, such
-  as `ariadne`'s `UserStatus` and `modrinth-content-management`'s `IconConfig`. Their crates get
-  `#[derive(Schema)]` where they have `ts-rs` tags today, and `contracts` imports and re-exports
-  them, so a Modrinth change reaches TypeScript on its own.
+  as `modrinth-content-management`'s `IconConfig`. Their crates get `#[derive(Schema)]` where they
+  have `ts-rs` tags today, and `contracts` imports and re-exports them, so a Modrinth change
+  reaches TypeScript on its own. Friends' `UserStatus` is our own, in `contracts/src/backend.ts`.
 - **Installs are Effect workflows** (`contracts/src/engine/workflows.ts`), which rsfx runs and
   stores in the program's database. A run the program's end stopped continues when it starts
   again, a failed one waits for a resume or a cancel, and only a cancel undoes it. Effect has no

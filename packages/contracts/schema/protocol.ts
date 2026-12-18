@@ -64,12 +64,9 @@ export const ErrorCode = Schema.Literals([
 	'ticket_required',
 	'ticket_invalid',
 	'ticket_wrong_core',
-	'ticket_wrong_kind',
 	'ticket_expired',
 	'ticket_reused',
 	'clock_wrong',
-	'disk_full',
-	'egress_spent',
 	'eula_not_accepted',
 	'not_managed',
 	'already_running',
@@ -150,7 +147,6 @@ export const ERROR_STATUS = {
 	ticket_required: 401,
 	ticket_invalid: 401,
 	ticket_wrong_core: 401,
-	ticket_wrong_kind: 401,
 	ticket_expired: 401,
 	ticket_reused: 401,
 	clock_wrong: 401,
@@ -213,7 +209,6 @@ export const ERROR_STATUS = {
 	shared_instance_limit_reached: 413,
 	rate_limited: 429,
 	too_many_attempts: 429,
-	egress_spent: 429,
 	pool_egress_spent: 429,
 	minecraft_auth_rate_limited: 429,
 	unsupported: 501,
@@ -235,7 +230,6 @@ export const ERROR_STATUS = {
 	pool_no_storage: 503,
 	engine_unavailable: 503,
 	minecraft_auth_service_unavailable: 503,
-	disk_full: 507,
 	pool_disk_full: 507,
 	directory_move_no_space: 507,
 	internal_error: 500,
@@ -268,9 +262,6 @@ export class ApiFailure extends Schema.TaggedError<ApiFailure>('amberite/ApiFail
 		description: Schema.String,
 	},
 ) {}
-
-export const Hash = Schema.String
-export type Hash = typeof Hash.Type
 
 export const ModLoader = Schema.Literals([
 	'vanilla',

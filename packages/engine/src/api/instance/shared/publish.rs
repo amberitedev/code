@@ -5,8 +5,8 @@ use super::report::{PublishReport, PublishReportFile};
 use super::types::*;
 use super::*;
 use crate::self_hosted::pool;
+use crate::sharing::push;
 use futures::{StreamExt, TryStreamExt};
-use sharing_client::push;
 
 rsfx::import!({ MAX_SHARE_BYTES } from "@amberite/contracts/limits");
 
@@ -198,7 +198,7 @@ pub async fn get_shared_instance_publish_preview(
     let diffs =
         shared_instance_publish_diffs(&metadata, &version, &snapshot, state)
             .await?;
-    let shared = sharing_client::versions::configs(&version)
+    let shared = crate::sharing::versions::configs(&version)
         .map(|file| file.file_name.as_str())
         .collect::<HashSet<_>>();
     let mut files = snapshot.shared_files;
@@ -231,7 +231,7 @@ pub(super) async fn shared_instance_install_modpack(
     version: &InstanceVersion,
     state: &Engine,
 ) -> crate::Result<Option<crate::install::SharedInstanceInstallModpack>> {
-    let Some(modpack_id) = sharing_client::versions::modpack_id(version) else {
+    let Some(modpack_id) = crate::sharing::versions::modpack_id(version) else {
         return Ok(None);
     };
     let modpack_version = state.modrinth.version(modpack_id).await?.ok_or(
@@ -300,7 +300,7 @@ pub(super) async fn current_shared_content(
                 && entry.source_kind == ContentSourceKind::Local);
         if !include_entry
             || !entry.enabled
-            || !sharing_client::rules::shares_content(entry.project_type.into())
+            || !crate::sharing::rules::shares_content(entry.project_type.into())
             || (state.side == contracts::Side::Server
                 && entry.client_requirement
                     == crate::state::ContentRequirement::Unsupported)
@@ -954,7 +954,7 @@ fn report_push_event(
 /// The App's error for each way a push fails, worded for the push UI.
 fn push_error(error: push::PushError) -> crate::Error {
     use push::PushError;
-    use sharing_client::pool::StoreError;
+    use sharing_storage::client::StoreError;
 
     match error {
         PushError::Executable(file_name) => {
@@ -1002,9 +1002,9 @@ pub(super) async fn collect_shareable_files(
         contracts::Side::Server => MAX_SERVER_LISTED,
     };
     let listed = tokio::task::spawn_blocking(move || {
-        sharing_client::rules::list_shareable(
+        crate::sharing::rules::list_shareable(
             share_scope(side),
-            &sharing_client::rules::DiskFolder(&instance_path),
+            &crate::sharing::rules::DiskFolder(&instance_path),
             &BTreeSet::default(),
             limit,
         )

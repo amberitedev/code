@@ -11,13 +11,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use contracts::core::{Action, ActionUser};
+use engine::sharing::backend::{Backend, BackendCallError};
 use futures::{SinkExt, StreamExt};
 use reqwest::{
     StatusCode, Upgraded,
     header::{CONNECTION, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, UPGRADE},
 };
 use rsfx::rpc::{Member, Rpc, Unary};
-use sharing_client::backend::{Backend, BackendCallError};
 use sqlx::SqlitePool;
 use tokio::sync::Notify;
 use tokio_tungstenite::{
@@ -29,6 +29,7 @@ use tracing::warn;
 rsfx::import!({
     BackendError, BackendRpcs, CoreOwner, NewSignInCode, Paths, SignInStatus
 } from "@amberite/contracts/backend");
+rsfx::import!({ Sha256 } from "@amberite/contracts/store");
 
 /// Wait between attempts to reach the backend.
 const RETRY: Duration = Duration::from_secs(10);
@@ -316,7 +317,7 @@ async fn request_code(state: &Pairing<'_>) -> Result<Pending, String> {
         core_id: state.core_id.into(),
         name: core_name(),
         address: state.address.into(),
-        cert_fingerprint: Some(state.cert_fingerprint.into()),
+        cert_fingerprint: Some(Sha256(state.cert_fingerprint.into())),
     };
     let issued = call(state, None, backend_rpcs::RequestSignInCode(request))
         .await

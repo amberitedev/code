@@ -54,11 +54,12 @@ pub fn login_url(sessions: &Sessions, sign_up: bool) -> Option<String> {
     })
 }
 
-pub fn socket_base(sessions: &Sessions) -> &str {
+/// The account service's sockets, when the host routes accounts to one.
+pub fn socket_base(sessions: &Sessions) -> Option<&str> {
     sessions
         .accounts
         .as_ref()
-        .map_or(env!("MODRINTH_SOCKET_URL"), |config| config.socket.as_str())
+        .map(|config| config.socket.as_str())
 }
 
 pub(crate) fn may_send_credentials(sessions: &Sessions, url: &str) -> bool {

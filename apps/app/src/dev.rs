@@ -108,7 +108,7 @@ async fn open_session(
     headers.set("x-local-dev-secret", secret);
     // Startup waits on this, so a backend that is reloading must not hold the App on its splash.
     let backend =
-        sharing_client::backend::Backend::with_headers(backend_url, headers)?
+        engine::sharing::backend::Backend::with_headers(backend_url, headers)?
             .timeout(std::time::Duration::from_secs(10));
     let username = username.to_owned();
     let session = backend.call(backend_rpcs::Session { username }).await?;

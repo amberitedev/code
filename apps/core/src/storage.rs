@@ -25,14 +25,14 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
-use contracts::client::{Remote, call};
-use contracts::store::{PullVersion, VersionHash};
-use contracts::{ApiError, Empty, ErrorCode, Hash};
+use contracts::{ApiError, ErrorCode};
 use futures::StreamExt;
 use hyper_util::{
     client::legacy::{Client as HttpClient, connect::HttpConnector},
     rt::TokioExecutor,
 };
+use rsfx::http_api::HttpApiClient;
+use rsfx::import;
 use rsfx::sql_sqlite::SqliteClient;
 use sharing_storage::local::{Caps, Client, Status};
 use sqlx::SqlitePool;
@@ -42,6 +42,9 @@ use tokio::{
     sync::{Notify, watch},
 };
 use tracing::{info, warn};
+
+import!({ StoreApi } from "@amberite/contracts/store");
+use store_api::{PullVersionHeaders, PullVersionParams};
 
 rsfx::import!({
     PullOrder, StorageAnswer, StorageReport
@@ -113,7 +116,7 @@ pub struct Storage {
     owed: Arc<Notify>,
     pulling: Mutex<HashSet<String>>,
     forwarder: HttpClient<HttpConnector, Body>,
-    http: reqwest::Client,
+    pull: rsfx::http::HttpClient,
 }
 
 impl Storage {
@@ -140,10 +143,7 @@ impl Storage {
             owed,
             pulling: Mutex::default(),
             forwarder: HttpClient::builder(TokioExecutor::new()).build_http(),
-            http: crate::network::http()
-                .no_proxy()
-                .build()
-                .expect("a plain HTTP client builds"),
+            pull: rsfx::http::HttpClient::new(),
         }
     }
 
@@ -495,16 +495,21 @@ impl Storage {
 
     async fn pull(self: Arc<Self>, order: PullOrder) {
         let complete = async {
-            let root = Hash::parse(&order.root).ok_or("not a version")?;
+            let root =
+                shared::Hash::parse(&order.root).ok_or("not a version")?;
             let port = self.port().ok_or("the store is not running")?;
-            let remote = Remote {
-                http: &self.http,
-                base: &format!("http://127.0.0.1:{port}"),
-                bearer: None,
-                ticket: Some(&order.ticket),
-                timeout: None,
-            };
-            call::<PullVersion>(&remote, &VersionHash { root }, &(), Empty)
+            let store = StoreApi::client(HttpApiClient::with_http_client(
+                format!("http://127.0.0.1:{port}"),
+                self.pull.clone(),
+            ));
+            store
+                .pull_version(
+                    PullVersionParams { root: root.into() },
+                    PullVersionHeaders {
+                        authorization: Some(format!("Bearer {}", order.ticket)),
+                        x_forwarded_for: None,
+                    },
+                )
                 .await
                 .map(|pulled| pulled.complete)
                 .map_err(|error| error.to_string())

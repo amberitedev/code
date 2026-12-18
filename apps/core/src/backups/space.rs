@@ -2,8 +2,8 @@
 //! instead of failing halfway.
 
 rsfx::import!({ DISK_MARGIN_BYTES } from "@amberite/contracts/limits");
-pub use sharing_client::disk::free;
-use sharing_client::disk::label;
+pub use shared::disk::free;
+use shared::disk::label;
 
 /// Not enough room on the Core's disk for a backup or restore.
 #[derive(Debug, thiserror::Error)]

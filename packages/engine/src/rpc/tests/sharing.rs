@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
+use crate::sharing::backend::fake::FakeBackend;
 use contracts::Side;
 use rsfx::rpc::RpcClient;
-use sharing_client::backend::fake::FakeBackend;
 
 use super::super::EngineRpcs;
 use super::super::engine_rpcs::{

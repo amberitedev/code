@@ -20,16 +20,36 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use contracts::{Hash, store::VersionList};
 use sha2::{Digest, Sha256};
+use shared::Hash;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+
+use crate::{ListedObject, VersionList};
 
 /// How long a dropped or abandoned list keeps its objects: the life of a fetch ticket.
 pub const GRACE_S: i64 = 6 * 3600;
 
+/// An object's hash as the store names files with it.
+pub trait ObjectExt {
+    fn parsed(&self) -> Hash;
+}
+
+impl ObjectExt for ListedObject {
+    fn parsed(&self) -> Hash {
+        Hash::try_from(&self.hash).expect(
+            "every list is read through its schema, which checks its hashes",
+        )
+    }
+}
+
+/// A version list from JSON, through its schema, so its hashes are checked.
+pub(crate) fn read_list(json: &[u8]) -> Option<VersionList> {
+    rsfx::schema::decode(serde_json::from_slice(json).ok()?).ok()
+}
+
 /// What the store reads from a [`VersionList`].
 pub trait ListExt {
-    /// The hash of the listed objects ([`sharing_client::crypto::root`]). It names the list once
+    /// The hash of the listed objects ([`Hash::version_root`]). It names the list once
     /// [`Self::check`] has found it sorted and without repeats.
     fn root(&self) -> Hash;
     /// Require the list to be sorted, without repeats, and to name `root`.
@@ -41,9 +61,7 @@ pub trait ListExt {
 
 impl ListExt for VersionList {
     fn root(&self) -> Hash {
-        Hash(sharing_client::crypto::root(
-            self.objects.iter().map(|entry| entry.hash.0),
-        ))
+        Hash::version_root(self.objects.iter().map(ObjectExt::parsed))
     }
 
     fn check(&self, root: &Hash) -> Result<(), &'static str> {
@@ -77,8 +95,9 @@ impl ListExt for VersionList {
     }
 
     fn size_of(&self, hash: &Hash) -> Option<u64> {
+        let hash = hash.to_string();
         self.objects
-            .binary_search_by(|entry| entry.hash.cmp(hash))
+            .binary_search_by(|entry| entry.hash.0.cmp(&hash))
             .ok()
             .map(|index| self.objects[index].size)
     }
@@ -189,9 +208,9 @@ impl Index {
             else {
                 continue;
             };
-            let list = std::fs::read(file.path()).ok().and_then(|bytes| {
-                serde_json::from_slice::<VersionList>(&bytes).ok()
-            });
+            let list = std::fs::read(file.path())
+                .ok()
+                .and_then(|bytes| read_list(&bytes));
             let Some(list) = list.filter(|list| list.check(&root).is_ok())
             else {
                 tracing::warn!(file = ?name, "a version list is unreadable; ignored");
@@ -248,7 +267,7 @@ impl Index {
     fn referenced(&self) -> HashSet<Hash> {
         self.lists()
             .flat_map(|list| &list.objects)
-            .map(|entry| entry.hash)
+            .map(ObjectExt::parsed)
             .collect()
     }
 }
@@ -335,8 +354,9 @@ pub async fn missing(
 ) -> io::Result<Vec<Hash>> {
     let mut missing = Vec::new();
     for entry in &list.objects {
-        if !tokio::fs::try_exists(layout.object(&entry.hash)).await? {
-            missing.push(entry.hash);
+        let hash = entry.parsed();
+        if !tokio::fs::try_exists(layout.object(&hash)).await? {
+            missing.push(hash);
         }
     }
     Ok(missing)
@@ -405,12 +425,12 @@ fn remove(path: &Path) -> io::Result<()> {
 pub fn list_of(objects: &[&[u8]]) -> VersionList {
     let mut objects: Vec<_> = objects
         .iter()
-        .map(|bytes| contracts::store::ListedObject {
-            hash: Hash(Sha256::digest(bytes).into()),
+        .map(|bytes| ListedObject {
+            hash: Hash(Sha256::digest(bytes).into()).into(),
             size: bytes.len() as u64,
         })
         .collect();
-    objects.sort_by_key(|a| a.hash);
+    objects.sort_by(|a, b| a.hash.cmp(&b.hash));
     VersionList { objects }
 }
 
@@ -421,13 +441,13 @@ mod tests {
     #[test]
     fn the_root_is_the_hash_of_the_sorted_raw_hashes() {
         assert_eq!(
-            VersionList::default().root().to_string(),
+            VersionList { objects: vec![] }.root().to_string(),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
         let list = list_of(&[b"one", b"two"]);
         let mut raw = Vec::new();
         for entry in &list.objects {
-            raw.extend(entry.hash.0);
+            raw.extend(entry.parsed().0);
         }
         assert_eq!(list.root(), Hash(Sha256::digest(&raw).into()));
         assert!(list.check(&list.root()).is_ok());
@@ -478,7 +498,7 @@ mod tests {
         let layout = Layout::new(dir.path());
         layout.create().unwrap();
         let list = list_of(&[b"hello"]);
-        let hash = &list.objects[0].hash;
+        let hash = &list.objects[0].parsed();
         assert!(matches!(
             write_object(&layout, hash, 5, &b"jello"[..]).await,
             Err(WriteError::Mismatch(_))

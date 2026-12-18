@@ -1612,7 +1612,7 @@ export type NewSharedInviteLink = typeof NewSharedInviteLink.Type
 export const SharedInstancePublishFile = Schema.Struct({
 	path: Schema.String,
 	size: Schema.Number,
-	/** In the instance, but a share cannot carry it (see `sharing_client::rules`). */
+	/** In the instance, but a share cannot carry it (see the engine's `sharing::rules`). */
 	blocked: Schema.Boolean,
 	/** The share's latest version carries it. */
 	shared: Schema.Boolean,

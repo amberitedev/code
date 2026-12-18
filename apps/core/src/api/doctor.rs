@@ -10,7 +10,8 @@ use contracts::{
     core::{CheckDetail, CheckState, Doctor, DoctorCheck, GetDoctor},
     server::Req,
 };
-use sharing_client::{backend::Backend, disk::label};
+use engine::sharing::backend::Backend;
+use shared::disk::label;
 
 rsfx::import!({ DISK_MARGIN_BYTES } from "@amberite/contracts/limits");
 
