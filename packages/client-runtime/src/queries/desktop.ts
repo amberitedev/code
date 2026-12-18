@@ -35,11 +35,15 @@ export class WatchMinecraftAccounts extends Query.StreamService<WatchMinecraftAc
 	)
 }
 
+/** Every profile read; a change to the signed-in account's own profile invalidates it. */
+export const UsersTag = Query.Tag('accounts/users')
+
 /** The profiles of these accounts, in any order; one the backend no longer has is left out. */
 export class GetUsers extends Query.Service<GetUsers>()('accounts/GetUsers', {
 	args: { ids: Schema.Array(Schema.String) },
 	success: Schema.Array(User),
 	error: Schema.instanceOf(RpcClientError.RpcClientError),
+	tags: [UsersTag],
 	staleTime: '5 minutes',
 }) {
 	static readonly layer = this.toLayer(

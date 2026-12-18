@@ -5,7 +5,9 @@ import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import type { Html } from 'effect/ui/html'
 
 import { DownloadManager } from '../downloads/DownloadManager.ts'
+import type { AppRoute } from '../routes.ts'
 import { UpdateButton } from './app-update.ts'
+import { Breadcrumbs } from './Breadcrumbs.ts'
 import { WINDOW_CONTROLS_WIDTH } from './window-controls.ts'
 
 const messages = defineMessages({
@@ -20,11 +22,13 @@ export const TitleBar = <M>(
 	h: Html.H<M>,
 	{
 		intl,
+		route,
 		windowControls,
 		onBack,
 		onForward,
 	}: {
 		readonly intl: VIntl
+		readonly route: typeof AppRoute.Type
 		/** The App draws its own window controls at the right. */
 		readonly windowControls: boolean
 		readonly onBack: M
@@ -60,7 +64,7 @@ export const TitleBar = <M>(
 								.on('click', onForward)
 								.children(ChevronRightIcon(h).class('size-4! text-primary!')),
 						),
-					// PORT: the page's breadcrumbs (app/shell/title-bar/breadcrumbs.vue).
+					Breadcrumbs(h, { props: { route } }),
 				),
 			// PORT: the sidebar toggle and the action bar's running instances.
 			h.section

@@ -23,7 +23,6 @@ import HeartHandshakeIcon from '@modrinth/assets/icons/heart-handshake.svg?view'
 import LanguagesIcon from '@modrinth/assets/icons/languages.svg?view'
 import LightBulbIcon from '@modrinth/assets/icons/light-bulb.svg?view'
 import PaintbrushIcon from '@modrinth/assets/icons/paintbrush.svg?view'
-import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import ServerStackIcon from '@modrinth/assets/icons/server-stack.svg?view'
 import Settings2Icon from '@modrinth/assets/icons/settings-2.svg?view'
 import ShareIcon from '@modrinth/assets/icons/share.svg?view'
@@ -53,7 +52,11 @@ import {
 	FeaturesTab,
 	LanguageTab,
 } from './display-tabs.ts'
+import { AccountRequired } from './AccountRequired.ts'
 import { SettingsMessage, SettingsTab } from './message.ts'
+import { ProfileTab } from './ProfileTab.ts'
+import { SharingTab } from './SharingTab.ts'
+import { SocialTab } from './SocialTab.ts'
 import {
 	JavaAndMemoryTab,
 	LaunchHooksTab,
@@ -87,9 +90,25 @@ const messages = defineMessages({
 	javaAndMemory: { id: 'app.settings.tabs.java-and-memory', defaultMessage: 'Java and memory' },
 	window: { id: 'app.settings.tabs.window', defaultMessage: 'Window' },
 	launchHooks: { id: 'app.settings.tabs.launch-hooks', defaultMessage: 'Launch hooks' },
-	syncing: { id: 'app.settings.tabs.syncing', defaultMessage: 'Syncing' },
 	resources: { id: 'app.settings.tabs.resources', defaultMessage: 'Resources' },
 	troubleshooting: { id: 'app.settings.tabs.troubleshooting', defaultMessage: 'Troubleshooting' },
+	accountRequired: {
+		id: 'settings.profile.sign-in-required.title',
+		defaultMessage: 'Modrinth account required',
+	},
+	profileSignIn: {
+		id: 'settings.profile.sign-in-required.description',
+		defaultMessage: 'Sign in with a Modrinth account to customize your public profile.',
+	},
+	socialSignIn: {
+		id: 'settings.social.sign-in-required.description',
+		defaultMessage:
+			'You can control who can interact with you, and manage blocked users with a Modrinth Account',
+	},
+	sharingSignIn: {
+		id: 'app.settings.sharing.sign-in-required.description',
+		defaultMessage: 'Sign in to share instances',
+	},
 	downloading: { id: 'app.settings.downloading', defaultMessage: 'Downloading v{version}' },
 	appVersion: { id: 'app.settings.app-version', defaultMessage: 'Amberite {version}' },
 	macos: { id: 'app.settings.operating-system.macos', defaultMessage: 'macOS' },
@@ -285,7 +304,6 @@ const TABS: ReadonlyArray<TabDefinition> = [
 		label: messages.launchHooks,
 		category: 'instanceDefaults',
 	},
-	{ value: 'syncing', icon: RefreshCwIcon, label: messages.syncing, category: 'instanceDefaults' },
 	{ value: 'resources', icon: GaugeIcon, label: messages.resources, category: 'system' },
 	{
 		value: 'troubleshooting',
@@ -397,12 +415,22 @@ export const SettingsModalNoDeps = Html.component({
 					.class('m-0 text-secondary')
 					.children(intl.formatMessage(commonMessages.loadingLabel))
 			}
+			const userId = AsyncResult.isSuccess(accounts)
+				? (accounts.value.signedIn?.userId ?? null)
+				: null
 			const display: DisplayContext = {
 				intl,
 				client: client.value,
 				theme: h.reads.theme.preferred,
-				signedIn: AsyncResult.isSuccess(accounts) && accounts.value.signedIn !== null,
+				signedIn: userId !== null,
 			}
+			const forAccount = <C>(description: string, tab: (userId: string) => C) =>
+				userId === null
+					? AccountRequired(h, {
+							key: `signed-out-${selected}`,
+							props: { heading: intl.formatMessage(messages.accountRequired), description },
+						})
+					: tab(userId)
 			const system: SystemContext = {
 				intl,
 				client: client.value,
@@ -440,14 +468,21 @@ export const SettingsModalNoDeps = Html.component({
 					)
 				case 'troubleshooting':
 					return TroubleshootingTab(h, system, { exporting: model.exporting })
-				// PORT: profile and social come with friends, cores with Cores, sharing with Sharing,
-				// sandboxing with instance settings' sandbox form, and syncing with synced options.
 				case 'profile':
+					return forAccount(intl.formatMessage(messages.profileSignIn), (id) =>
+						ProfileTab(h, { key: `profile-${id}`, props: { userId: id } }),
+					)
 				case 'social':
-				case 'cores':
+					return forAccount(intl.formatMessage(messages.socialSignIn), (id) =>
+						SocialTab(h, { key: `social-${id}`, props: { userId: id } }),
+					)
 				case 'sharing':
+					return forAccount(intl.formatMessage(messages.sharingSignIn), (id) =>
+						SharingTab(h, { key: `sharing-${id}` }),
+					)
+				// PORT: cores come with Cores, and sandboxing with instance settings' sandbox form.
+				case 'cores':
 				case 'sandbox':
-				case 'syncing':
 					return h.p.class('m-0 text-secondary').children('This tab is not ported yet.')
 			}
 		}

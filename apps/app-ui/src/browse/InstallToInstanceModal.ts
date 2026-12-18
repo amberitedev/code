@@ -28,11 +28,37 @@ const messages = defineMessages({
 	failed: { id: 'install-modal.failed', defaultMessage: 'Could not install {project}' },
 })
 
-const Picking = Schema.Struct({
+/** A project waiting for an instance to go into. `versionId` null installs the newest that fits. */
+export const Picking = Schema.Struct({
 	projectId: Schema.String,
+	versionId: Schema.NullOr(Schema.String),
 	title: Schema.String,
 	projectType: Schema.String,
 	targets: Schema.Array(Schema.Struct({ game_version: Schema.String, loader: Schema.String })),
+})
+export type Picking = typeof Picking.Type
+
+/** What the picker needs of a Modrinth project, to install `versionId` or the newest that fits. */
+export const pickingOf = (
+	project: {
+		readonly id: string
+		readonly title: string
+		readonly projectType: string
+		readonly gameVersions: ReadonlyArray<string>
+		readonly loaders: ReadonlyArray<string>
+	},
+	versionId: string | null,
+): Picking => ({
+	projectId: project.id,
+	versionId,
+	title: project.title,
+	projectType: project.projectType,
+	targets: project.gameVersions.flatMap((game_version) =>
+		(project.loaders.length === 0 ? ['vanilla'] : project.loaders).map((loader) => ({
+			game_version,
+			loader,
+		})),
+	),
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -89,7 +115,7 @@ export const InstallToInstanceModal = Html.component({
 						where: { _tag: 'Local' },
 						instanceId,
 						projectId: picking.projectId,
-						versionId: null,
+						versionId: picking.versionId,
 						projectType: picking.projectType,
 					}),
 				)

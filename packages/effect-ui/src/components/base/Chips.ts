@@ -68,7 +68,8 @@ export const Chips = <M, T>(
 						h.span.children(formatLabel(item)),
 					)
 				return Tooltip(h, {
-					key: formatLabel(item),
+					// Two chip groups can share a label, so the group's name keeps their keys apart.
+					key: `${ariaLabel ?? ''}:${formatLabel(item)}`,
 					text: disabled ? disabledTooltip : undefined,
 					trigger:
 						onInput && !disabled

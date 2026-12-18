@@ -18,6 +18,7 @@ import LogInIcon from '@modrinth/assets/icons/log-in.svg?view'
 import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import ToggleRightIcon from '@modrinth/assets/icons/toggle-right.svg?view'
+import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
 import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
@@ -28,6 +29,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
+import { FocusFriendSearch } from '../../sharing/friend-search.ts'
 import { signInFailedNotification } from '../sign-in-failure.ts'
 
 const messages = defineMessages({
@@ -37,6 +39,7 @@ const messages = defineMessages({
 	},
 	modrinthAccount: { id: 'app.nav.modrinth-account', defaultMessage: 'Modrinth account' },
 	viewProfile: { id: 'app.nav.view-profile', defaultMessage: 'View profile' },
+	addFriend: { id: 'friends.action.add-friend', defaultMessage: 'Add a friend' },
 	signIn: { id: 'app.nav.sign-in-to-modrinth-account', defaultMessage: 'Sign into Modrinth' },
 	switchAccount: { id: 'app.nav.switch-account', defaultMessage: 'Switch account' },
 	addAccount: { id: 'app.nav.add-account', defaultMessage: 'Add account' },
@@ -49,6 +52,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedRemove: { userId: Schema.String },
 	ClickedSignOut: {},
 	ClickedFeatureFlags: {},
+	ClickedAddFriend: {},
 	Failed: { detail: Schema.String },
 	SignInFailed: { failure: SignInFailed },
 	Done: {},
@@ -182,6 +186,7 @@ export const AccountMenu = Html.component({
 		ClickedRemove: ($, { userId }) => $.run(RemoveAccount.make({ userId })),
 		ClickedSignOut: ($) => $.run(SignOut.make()),
 		ClickedFeatureFlags: ($) => $.emit(AccountButtonEvents.OpenFeatureFlags()),
+		ClickedAddFriend: ($) => $.run(FocusFriendSearch.make().pipe(Command.asNoop)),
 		SignInFailed: ($, { failure }) =>
 			$.send(
 				Notifications,
@@ -305,7 +310,13 @@ export const AccountMenu = Html.component({
 							.attr('href', AppRoute.User.href({ params: { user: me.username } }))
 							.class(ITEM, 'no-underline')
 							.children(UserIcon(h), intl.formatMessage(messages.viewProfile)),
-					// PORT: "Add a friend" focuses the friends list's search, once the sidebar has it.
+					signedIn !== null &&
+						h.button
+							.key('add-friend')
+							.attr('type', 'button')
+							.class(ITEM)
+							.on('click', Message.ClickedAddFriend())
+							.children(UserPlusIcon(h), intl.formatMessage(messages.addFriend)),
 					signedIn !== null &&
 						developerMode &&
 						h.button
@@ -376,6 +387,7 @@ export const AccountButton = Html.component({
 				SwitchAccount.layer,
 				RemoveAccount.layer,
 				SignOut.layer,
+				FocusFriendSearch.layer,
 			),
 		),
 	)
