@@ -28,7 +28,7 @@ const Message = UiSchema.TaggedEnum({
 	Hid: {},
 })
 
-export const ManageCoresEvents = UiSchema.TaggedEnum({
+const ManageCoresEvents = UiSchema.TaggedEnum({
 	/** The person asked to pair another Core. */
 	AddCore: {},
 	/** It closed. The parent sets `open` false. */

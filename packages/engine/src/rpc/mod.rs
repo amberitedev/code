@@ -299,20 +299,27 @@ where
     E: From<SessionEnded> + Send + 'static,
 {
     use futures::StreamExt as _;
-    let stream = Box::pin(stream.take_until(ended));
-    futures::stream::unfold(Some(stream), |state| async move {
-        let mut stream = state?;
-        match stream.next().await {
-            Some(item) => Some((item, Some(stream))),
-            None if stream.is_stopped() => Some((
+    use std::sync::atomic::{AtomicBool, Ordering};
+    // `TakeUntil::is_stopped` is also true once the stream ends by itself.
+    let stopped = std::sync::Arc::new(AtomicBool::new(false));
+    let stop = {
+        let stopped = stopped.clone();
+        async move {
+            ended.await;
+            stopped.store(true, Ordering::Relaxed);
+        }
+    };
+    stream
+        .map(Some)
+        .take_until(stop)
+        .chain(futures::stream::once(async move {
+            stopped.load(Ordering::Relaxed).then(|| {
                 Err(fail(SessionEnded {
                     message: "This session ended. Sign in again.".into(),
-                })),
-                None,
-            )),
-            None => None,
-        }
-    })
+                }))
+            })
+        }))
+        .filter_map(futures::future::ready)
 }
 
 /// The engine failed: its error as the contract's, classed as the UI shows it.
