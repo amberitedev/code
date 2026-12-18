@@ -20,7 +20,11 @@ pub fn register(
     builder: RpcServerBuilder<CoreRpcs>,
     core: &Core,
 ) -> RpcServerBuilder<CoreRpcs> {
-    unary!(builder, core, [sign_in, list_sessions, sign_out, revoke_session])
+    unary!(
+        builder,
+        core,
+        [sign_in, list_sessions, sign_out, revoke_session]
+    )
 }
 
 impl Core {

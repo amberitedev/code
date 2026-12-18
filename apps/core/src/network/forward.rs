@@ -557,7 +557,13 @@ impl Network {
     /// mapping only the router can remove stays, saved, until it can be asked: each reconcile
     /// tries again.
     async fn close(&self, key: &str) {
-        if self.reports.lock().expect("not poisoned").remove(key).is_some() {
+        if self
+            .reports
+            .lock()
+            .expect("not poisoned")
+            .remove(key)
+            .is_some()
+        {
             self.reactivity.invalidate([crate::servers::LIST]);
         }
         let mut routing = self.routing.lock().await;

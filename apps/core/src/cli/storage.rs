@@ -1,11 +1,11 @@
 //! `copal storage` and `copal sharing`: what takes up space on this computer's disk, what can
 //! go, and the space lent to friends' shares.
 
-use color_eyre::eyre::Result;
 use crate::core_rpcs::{
     CleanStore, DeleteBackups, GetDiskUsage, GetServerSettings, GetStorage,
     SetServerSettings, SetStoreCacheLimit,
 };
+use color_eyre::eyre::Result;
 rsfx::import!({ DiskUsage, ServerUsage, StorageStatus } from "@amberite/contracts/core");
 rsfx::import!({ StoreUsage } from "@amberite/contracts/engine");
 use serde::Serialize;
@@ -419,7 +419,7 @@ async fn clean(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
                     backup_ids: backups.clone(),
                 })
                 .await
-            .map(|_| *bytes),
+                .map(|_| *bytes),
         };
         match removed {
             Ok(bytes) => freed += bytes,
@@ -851,14 +851,12 @@ async fn browse(
         let screen = Screen::default();
         if tab == Tab::Sharing {
             if sharing.is_none() {
-                sharing =
-                    Some(client.call(GetStorage {}).await?);
+                sharing = Some(client.call(GetStorage {}).await?);
             }
             draw_sharing(&screen, sharing.as_ref().expect("fetched"));
         } else {
             if usage.is_none() {
-                usage =
-                    Some(client.call(GetDiskUsage {}).await?);
+                usage = Some(client.call(GetDiskUsage {}).await?);
             }
             let usage = usage.as_ref().expect("measured");
             match tab {

@@ -2,13 +2,12 @@
 
 use std::time::Duration;
 
-use color_eyre::eyre::Result;
 use crate::core_rpcs::{GetPairing, RequestPairingCode, Unpair};
+use color_eyre::eyre::Result;
 rsfx::import!({ PairingStatus } from "@amberite/contracts/core");
 
 use super::{
-    Client, Done,
-    draw,
+    Client, Done, draw,
     status::paired,
     ui::{self, Mark, Ui},
 };
@@ -56,12 +55,11 @@ pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
         show(ui, &status, true);
         let mut spinner = ui.spinner(WAITING);
         let shown = status.code.clone();
-        let approved =
-            approved_or_replaced(
-                client,
-                shown.clone(),
-                status.expires_at.map(|at| at.0),
-            );
+        let approved = approved_or_replaced(
+            client,
+            shown.clone(),
+            status.expires_at.map(|at| at.0),
+        );
         tokio::pin!(approved);
         // The browser opens on its own task, since an opener may not return until it closes.
         let mut opening: Option<(String, tokio::task::JoinHandle<bool>)> = None;
@@ -315,13 +313,11 @@ pub async fn unpair(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
     });
     ui.close();
     // It worked whatever Core says next, so what it says next cannot fail it.
-    let status = client.call(GetPairing {}).await.unwrap_or(
-        PairingStatus {
-            paired: false,
-            owner: None,
-            code: None,
-            expires_at: None,
-        },
-    );
+    let status = client.call(GetPairing {}).await.unwrap_or(PairingStatus {
+        paired: false,
+        owner: None,
+        code: None,
+        expires_at: None,
+    });
     Ok(Done::ok(&status))
 }

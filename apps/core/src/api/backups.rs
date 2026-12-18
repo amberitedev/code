@@ -294,7 +294,10 @@ impl Core {
 
     async fn create_backup(
         &self,
-        CreateBackup { server_id: id, name }: CreateBackup,
+        CreateBackup {
+            server_id: id,
+            name,
+        }: CreateBackup,
         call: RpcContext,
     ) -> Result<CreateBackupSuccess, Failure<CreateBackupError>> {
         let caller = self.on_server(&call, &id).await?;
@@ -388,9 +391,10 @@ impl Core {
         .map_err(die)?;
         self.backups.changed(&id);
         for old in &excess {
-            self.backups.delete(&id, old).await.map_err(|error| {
-                invalid_options(format!("{error:#}"))
-            })?;
+            self.backups
+                .delete(&id, old)
+                .await
+                .map_err(|error| invalid_options(format!("{error:#}")))?;
             log_deleted(self, &caller, &id, old).await;
         }
         activity::log(&self.db, &caller, Some(&id), Action::SettingsChanged {})
@@ -411,14 +415,13 @@ impl Core {
     ) -> Result<(), Failure<DeleteBackupsError>> {
         let caller = self.dangerous_on_server(&call, &id).await?;
         for backup in &backup_ids {
-            self.backups
-                .delete(&id, backup)
-                .await
-                .map_err(|error| match error {
+            self.backups.delete(&id, backup).await.map_err(
+                |error| match error {
                     backups::Error::NotFound(message) => missing(message),
                     backups::Error::Conflict(_) => in_use(&id),
                     error => die(format!("{error:#}")),
-                })?;
+                },
+            )?;
             log_deleted(self, &caller, &id, backup).await;
         }
         Ok(())

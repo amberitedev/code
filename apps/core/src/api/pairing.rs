@@ -15,8 +15,8 @@ use crate::{
     CoreRpcs,
     access::{Caller, Changed, activity, pairing, sync},
     core_rpcs::{
-        GetPairing, GetPairingError, RequestPairingCode, RequestPairingCodeError,
-        Unpair, UnpairError,
+        GetPairing, GetPairingError, RequestPairingCode,
+        RequestPairingCodeError, Unpair, UnpairError,
     },
 };
 

@@ -94,10 +94,11 @@ impl From<ServerError> for ApiError {
 pub fn api_error(error: engine::Error) -> ApiError {
     tracing::warn!("{error:?}");
     let code = engine::error_code(&error);
-    let code = serde::Deserialize::deserialize(serde::de::value::StrDeserializer::<
-        serde::de::value::Error,
-    >::new(code))
-    .unwrap_or(ErrorCode::Unknown);
+    let code =
+        serde::Deserialize::deserialize(serde::de::value::StrDeserializer::<
+            serde::de::value::Error,
+        >::new(code))
+        .unwrap_or(ErrorCode::Unknown);
     ApiError::new(code, format!("{error:#}"))
 }
 
@@ -138,7 +139,10 @@ impl Deref for Core {
 
 impl Core {
     /// The caller, if it is the owner. A session that ended or someone else is refused.
-    pub async fn owner<E>(&self, call: &RpcContext) -> Result<Caller, Failure<E>>
+    pub async fn owner<E>(
+        &self,
+        call: &RpcContext,
+    ) -> Result<Caller, Failure<E>>
     where
         E: From<SessionEnded> + From<Forbidden>,
     {
@@ -452,8 +456,9 @@ fn rpc_route(rpc: &RpcServer) -> MethodRouter {
                 .headers()
                 .get(UPGRADE)
                 .is_some_and(|asked| asked == RPC_PROTOCOL);
-            let upgrade =
-                request.extensions_mut().remove::<hyper::upgrade::OnUpgrade>();
+            let upgrade = request
+                .extensions_mut()
+                .remove::<hyper::upgrade::OnUpgrade>();
             let (true, Some(upgrade)) = (asked, upgrade) else {
                 return StatusCode::UPGRADE_REQUIRED.into_response();
             };
@@ -507,7 +512,8 @@ pub fn router(state: Arc<CoreState>, rpc: &RpcServer) -> Result<Router> {
                 let files = files.clone();
                 async move {
                     let (parts, body) = request.into_parts();
-                    let body = rsfx::http::Body::stream(body.into_data_stream());
+                    let body =
+                        rsfx::http::Body::stream(body.into_data_stream());
                     files
                         .call(axum::http::Request::from_parts(parts, body))
                         .await

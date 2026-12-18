@@ -50,14 +50,12 @@ pub async fn get(db: &SqlitePool, server_id: &str) -> sqlx::Result<Restarts> {
     .fetch_optional(db)
     .await?;
     Ok(
-        row.map_or_else(defaults, |(crash, schedule, smart)| {
-            Restarts {
-                crash,
-                schedule: schedule
-                    .and_then(|json| serde_json::from_str(&json).ok())
-                    .and_then(|json| Schedule::from_json(json).ok()),
-                smart_after_hours: smart,
-            }
+        row.map_or_else(defaults, |(crash, schedule, smart)| Restarts {
+            crash,
+            schedule: schedule
+                .and_then(|json| serde_json::from_str(&json).ok())
+                .and_then(|json| Schedule::from_json(json).ok()),
+            smart_after_hours: smart,
         }),
     )
 }

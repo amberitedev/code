@@ -10,8 +10,8 @@ use axum::{
 };
 use futures::StreamExt;
 use http_body_util::BodyExt;
-use serde_json::json;
 use rsfx::rpc::{CallOptions, RpcClient, RpcError};
+use serde_json::json;
 use tower::ServiceExt;
 
 use super::{CoreState, router};
@@ -195,7 +195,8 @@ impl Core {
             request = request.header("range", range);
         }
         if method == "POST" {
-            request = request.header("content-type", "application/octet-stream");
+            request =
+                request.header("content-type", "application/octet-stream");
         }
         self.router
             .clone()
@@ -230,7 +231,12 @@ impl Core {
 
 /// Every server now, as `WatchServers` first answers.
 async fn servers(client: &Client) -> Vec<Server> {
-    client.stream(WatchServers {}).next().await.unwrap().unwrap()
+    client
+        .stream(WatchServers {})
+        .next()
+        .await
+        .unwrap()
+        .unwrap()
 }
 
 /// The server's backups now, as `WatchBackups` first answers.
@@ -360,7 +366,10 @@ async fn dangerous_calls_need_a_fresh_ticket_of_the_owner() {
             .await,
         InstallUpdateError::FreshTicketNeeded
     );
-    refused!(owner.call(RollBack {}).await, RollBackError::FreshTicketNeeded);
+    refused!(
+        owner.call(RollBack {}).await,
+        RollBackError::FreshTicketNeeded
+    );
     refused!(
         owner
             .call(DeleteBackups {
@@ -383,7 +392,10 @@ async fn dangerous_calls_need_a_fresh_ticket_of_the_owner() {
     let delete = || DeleteServer {
         server_id: server(),
     };
-    refused!(owner.call(delete()).await, DeleteServerError::FreshTicketNeeded);
+    refused!(
+        owner.call(delete()).await,
+        DeleteServerError::FreshTicketNeeded
+    );
     let stranger = CallOptions::default()
         .header(contracts::TICKET_HEADER, core.ticket("stranger"));
     refused!(
@@ -600,7 +612,10 @@ async fn restores_need_the_owners_fresh_ticket_and_files_the_session() {
     core.state.backups.wait(operation).await.unwrap();
     let listed = backups(&owner, &server).await;
     assert_eq!(listed.backups[0].status, BackupStatus::Done);
-    assert_eq!(listed.backups[0].history[0].state, OperationState::Completed);
+    assert_eq!(
+        listed.backups[0].history[0].state,
+        OperationState::Completed
+    );
 
     // The whole server downloads as it is, copied as a backup is.
     let world = core
@@ -626,9 +641,8 @@ async fn restores_need_the_owners_fresh_ticket_and_files_the_session() {
 
     // Files take the session, as every call does, and a `Range`.
     let download = format!("/files/servers/{server}/backups/{backup}");
-    let get = |token, range| {
-        core.file("GET", &download, token, range, Body::empty())
-    };
+    let get =
+        |token, range| core.file("GET", &download, token, range, Body::empty());
     assert_eq!(get(None, None).await.status(), StatusCode::UNAUTHORIZED);
     let whole = get(Some(&token), None).await;
     assert_eq!(whole.status(), StatusCode::PARTIAL_CONTENT);
@@ -717,8 +731,10 @@ async fn removing_the_core_from_its_account_ends_every_session() {
         assert_eq!(core.count(sql).await, 0, "{what} left");
     }
     assert_eq!(
-        core.count("SELECT COUNT(*) FROM activity WHERE action = 'CoreRemoved'")
-            .await,
+        core.count(
+            "SELECT COUNT(*) FROM activity WHERE action = 'CoreRemoved'"
+        )
+        .await,
         1
     );
     refused!(
@@ -772,7 +788,10 @@ async fn the_cli_leaves_the_account_before_it_unpairs() {
         matches!(&left, Err(RpcError::Defect(defect)) if defect.to_string().contains("could not reach Amberite")),
         "{left:?}"
     );
-    assert!(cli.call(GetPairing {}).await.unwrap().paired, "nothing changed");
+    assert!(
+        cli.call(GetPairing {}).await.unwrap().paired,
+        "nothing changed"
+    );
 
     // Already gone from the backend: unpair here too.
     cli.call(Unpair {}).await.unwrap();
@@ -788,15 +807,14 @@ async fn slot_options_rotate_scheduled_backups_as_the_owners_dangerous_action()
     let core = core().await;
     let server = core.server.clone();
     let owner = core.client(&core.sign_in("owner").await).await;
-    let options = |automatic, manual, interval, delete_excess| {
-        SetBackupOptions {
+    let options =
+        |automatic, manual, interval, delete_excess| SetBackupOptions {
             server_id: server.clone(),
             split_automatic: automatic,
             split_manual: manual,
             interval,
             delete_excess,
-        }
-    };
+        };
 
     // Defaults: daily, 7 of the 15 slots for scheduled backups, due as soon as it can be.
     let listed = backups(&owner, &server).await;
@@ -1018,12 +1036,18 @@ async fn the_owner_sets_the_servers_name_channel_and_launch_settings_on_its_inst
         update_channel,
     };
 
-    assert_eq!(servers(&owner).await[0].update_channel, ReleaseChannel::Release);
+    assert_eq!(
+        servers(&owner).await[0].update_channel,
+        ReleaseChannel::Release
+    );
     owner
         .call(edit(None, Some(ReleaseChannel::Beta)))
         .await
         .unwrap();
-    assert_eq!(servers(&owner).await[0].update_channel, ReleaseChannel::Beta);
+    assert_eq!(
+        servers(&owner).await[0].update_channel,
+        ReleaseChannel::Beta
+    );
 
     refused!(
         owner.call(edit(Some("  "), None)).await,
@@ -1225,10 +1249,7 @@ async fn a_stopped_server_follows_an_instance_at_once() {
     let owner = core.client(&core.sign_in("owner").await).await;
 
     assert!(
-        owner
-            .call(follow_instance(&core, "another"))
-            .await
-            .is_err(),
+        owner.call(follow_instance(&core, "another")).await.is_err(),
         "only a share the owner reads"
     );
     owner.call(follow_instance(&core, "share")).await.unwrap();

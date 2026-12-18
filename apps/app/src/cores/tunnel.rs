@@ -250,30 +250,34 @@ impl Tunnel {
     /// The Core's files, each request on a stream of its own.
     pub fn files(self: &Arc<Self>) -> core_files_api::Client {
         let tunnel = Arc::clone(self);
-        let http = HttpClient::make(move |mut request: Request<rsfx::http::Body>| {
-            let tunnel = Arc::clone(&tunnel);
-            async move {
-                // A connection of its own takes the path alone.
-                let path = request
-                    .uri()
-                    .path_and_query()
-                    .map_or("/", |path| path.as_str())
-                    .to_owned();
-                *request.uri_mut() = path.parse()?;
-                request.headers_mut().insert(
-                    HOST,
-                    HeaderValue::from_static(connect::tls::SERVER_NAME),
-                );
-                let mut sender = tunnel.open().await.map_err(|unanswered| {
-                    match unanswered {
-                        Unanswered::Offline => "the Core is not connected".to_owned(),
-                        Unanswered::Lost(problem) => problem,
-                    }
-                })?;
-                let response = sender.send_request(request).await?;
-                Ok(response.map(rsfx::http::Body::from))
-            }
-        });
+        let http =
+            HttpClient::make(move |mut request: Request<rsfx::http::Body>| {
+                let tunnel = Arc::clone(&tunnel);
+                async move {
+                    // A connection of its own takes the path alone.
+                    let path = request
+                        .uri()
+                        .path_and_query()
+                        .map_or("/", |path| path.as_str())
+                        .to_owned();
+                    *request.uri_mut() = path.parse()?;
+                    request.headers_mut().insert(
+                        HOST,
+                        HeaderValue::from_static(connect::tls::SERVER_NAME),
+                    );
+                    let mut sender =
+                        tunnel.open().await.map_err(|unanswered| {
+                            match unanswered {
+                                Unanswered::Offline => {
+                                    "the Core is not connected".to_owned()
+                                }
+                                Unanswered::Lost(problem) => problem,
+                            }
+                        })?;
+                    let response = sender.send_request(request).await?;
+                    Ok(response.map(rsfx::http::Body::from))
+                }
+            });
         CoreFilesApi::client(HttpApiClient::with_http_client(
             format!("http://{}", connect::tls::SERVER_NAME),
             http,

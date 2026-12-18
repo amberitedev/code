@@ -8,8 +8,10 @@
 
 use std::time::Duration;
 
+use crate::core_rpcs::{
+    CheckHealth, GetDoctor, GetLogs, GetPairing, GetUpdate,
+};
 use color_eyre::eyre::Result;
-use crate::core_rpcs::{CheckHealth, GetDoctor, GetLogs, GetPairing, GetUpdate};
 rsfx::import!({ CheckDetail, CheckState, Doctor, DoctorCheck, UpdateStatus } from "@amberite/contracts/core");
 use serde::{Deserialize, Serialize};
 
@@ -792,9 +794,7 @@ async fn apply(
 /// whom Core hears and then refuses: that too says it is up and listening.
 async fn started(client: &Client) -> Result<(), String> {
     for _ in 0..30 {
-        match client.call(CheckHealth {})
-            .await
-        {
+        match client.call(CheckHealth {}).await {
             Ok(_) => return Ok(()),
             Err(error) if cfg!(unix) && error.is::<super::client::Closed>() => {
                 return Ok(());

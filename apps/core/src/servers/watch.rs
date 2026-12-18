@@ -523,9 +523,7 @@ mod tests {
         assert!(!servers.unsettled());
 
         // One that still stands starts the server. Here the EULA stops it, so it tried.
-        restarts::set(&db, &server, &defaults())
-            .await
-            .unwrap();
+        restarts::set(&db, &server, &defaults()).await.unwrap();
         servers
             .after_crash(&server, &run, servers.generation(&server))
             .await;

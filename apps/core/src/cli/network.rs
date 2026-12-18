@@ -2,14 +2,13 @@
 //! each with one state, and the first thing blocked with its fix. `copal network fix` repairs
 //! what can be repaired here: the firewall. The router Core asks by itself, every few minutes.
 
-use color_eyre::eyre::Result;
 use crate::core_rpcs::{GetDoctor, GetMachine};
+use color_eyre::eyre::Result;
 rsfx::import!({ CheckState, DoctorCheck, Reach, ReachabilityReport } from "@amberite/contracts/core");
 use serde::Serialize;
 
 use super::{
-    Client, Done,
-    doctor, draw, servers,
+    Client, Done, doctor, draw, servers,
     ui::{self, Mark, Ui},
 };
 use crate::network::firewall;
@@ -143,8 +142,8 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
     {
         let name = super::safe(&server.name);
         let report = server.reachability.as_ref();
-        let state =
-            report.map_or(State::Unknown, |report| State::of(report.state.clone()));
+        let state = report
+            .map_or(State::Unknown, |report| State::of(report.state.clone()));
         if state == State::Closed && problem.is_none() {
             problem = report.map(|report| {
                 from_report(

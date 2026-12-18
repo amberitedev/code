@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use color_eyre::eyre::Result;
 use crate::{
     core_rpcs::{
         CheckForUpdate, CheckHealth, GetServerSettings, GetUpdate,
@@ -10,6 +9,7 @@ use crate::{
     },
     update::release::Channel,
 };
+use color_eyre::eyre::Result;
 rsfx::import!({ UpdateStatus } from "@amberite/contracts/core");
 use serde::Serialize;
 
@@ -346,7 +346,9 @@ pub fn news(status: &UpdateStatus) -> Option<(bool, String)> {
     let how = status
         .failed_reason
         .clone()
-        .map_or("did not prove healthy", |trial| describe_failure(trial.into()));
+        .map_or("did not prove healthy", |trial| {
+            describe_failure(trial.into())
+        });
     Some((
         true,
         format!(
@@ -407,7 +409,9 @@ async fn restarted(
         .and_then(|status| status.failed_reason),
         _ => None,
     }
-    .map_or("did not prove healthy", |trial| describe_failure(trial.into()));
+    .map_or("did not prove healthy", |trial| {
+        describe_failure(trial.into())
+    });
     match (outcome, &running) {
         (RestartOutcome::Running, _) => {
             spinner.done(format!(

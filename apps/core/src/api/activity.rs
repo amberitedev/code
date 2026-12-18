@@ -6,7 +6,9 @@ use super::{Core, die, unary};
 use crate::{
     CoreRpcs,
     access::activity,
-    core_rpcs::{ListActivity, ListActivityError, ListEventLog, ListEventLogError},
+    core_rpcs::{
+        ListActivity, ListActivityError, ListEventLog, ListEventLogError,
+    },
 };
 
 rsfx::import!({ ActivityPage, EventLogPage } from "@amberite/contracts/core");

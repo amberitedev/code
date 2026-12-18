@@ -24,9 +24,9 @@ use std::{
 };
 
 use connect::{CoreAddress, PeerId, on_own_network};
-use rsfx::schema::JsonCodec;
 use rsfx::http_api::{Body, ClientError};
 use rsfx::rpc::{CallOptions, Failure, RpcError, RpcServerBuilder};
+use rsfx::schema::JsonCodec;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 
 use self::{
@@ -104,10 +104,7 @@ impl Cores {
     }
 
     /// The first tunnel to `core_id` whose account holds a session there, with its token.
-    async fn signed_in(
-        &self,
-        core_id: &str,
-    ) -> Option<(Arc<Tunnel>, String)> {
+    async fn signed_in(&self, core_id: &str) -> Option<(Arc<Tunnel>, String)> {
         let tunnels: Vec<_> = self
             .tunnels
             .lock()
@@ -250,12 +247,15 @@ impl Cores {
         request: DownloadCoreFile,
     ) -> Result<(), Failure<DownloadCoreFileError>> {
         let core_id = request.core_id;
-        let (tunnel, token) = self.signed_in(&core_id).await.ok_or_else(|| {
-            Failure::Fail(NotSignedInToCore {
-                core_id: core_id.clone(),
-            }
-            .into())
-        })?;
+        let (tunnel, token) =
+            self.signed_in(&core_id).await.ok_or_else(|| {
+                Failure::Fail(
+                    NotSignedInToCore {
+                        core_id: core_id.clone(),
+                    }
+                    .into(),
+                )
+            })?;
         let files = tunnel.files();
         let authorization = Some(format!("Bearer {token}"));
         let mut body = match request.file {
@@ -321,12 +321,15 @@ impl Cores {
         request: UploadModpackToCore,
     ) -> Result<(), Failure<UploadModpackToCoreError>> {
         let core_id = request.core_id;
-        let (tunnel, token) = self.signed_in(&core_id).await.ok_or_else(|| {
-            Failure::Fail(NotSignedInToCore {
-                core_id: core_id.clone(),
-            }
-            .into())
-        })?;
+        let (tunnel, token) =
+            self.signed_in(&core_id).await.ok_or_else(|| {
+                Failure::Fail(
+                    NotSignedInToCore {
+                        core_id: core_id.clone(),
+                    }
+                    .into(),
+                )
+            })?;
         let file = tokio::fs::File::open(&request.path)
             .await
             .map_err(|error| Failure::die(format!("{error:#}")))?;
@@ -443,7 +446,9 @@ fn relay<From: JsonCodec, To: JsonCodec>(error: From) -> To {
 }
 
 /// A Core that was not reached, or did not answer.
-fn reach<E: std::convert::From<CoreOffline> + std::convert::From<CoreUnanswered>>(
+fn reach<
+    E: std::convert::From<CoreOffline> + std::convert::From<CoreUnanswered>,
+>(
     core_id: &str,
     unanswered: Unanswered,
 ) -> Failure<E> {
@@ -498,8 +503,8 @@ async fn end_session(tunnel: &Tunnel, token: &str) -> bool {
     let Ok(client) = tunnel.client(None).await else {
         return false;
     };
-    let options =
-        CallOptions::default().header("authorization", format!("Bearer {token}"));
+    let options = CallOptions::default()
+        .header("authorization", format!("Bearer {token}"));
     match client.call_with(SignOut, options).await {
         Ok(()) | Err(RpcError::Failure(_)) => true,
         Err(problem) => {

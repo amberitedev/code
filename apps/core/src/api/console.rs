@@ -9,15 +9,17 @@ use std::{
 };
 
 use futures::{Stream, StreamExt};
-use rsfx::{Capacity, PubSub, Subscription};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
+use rsfx::{Capacity, PubSub, Subscription};
 use tokio::sync::mpsc;
 
 use super::{Core, busy, checked, fail, streams, unary};
 use crate::{
     CoreRpcs,
     access::activity,
-    core_rpcs::{SendCommand, SendCommandError, WatchConsole, WatchConsoleError},
+    core_rpcs::{
+        SendCommand, SendCommandError, WatchConsole, WatchConsoleError,
+    },
     servers::console,
 };
 
@@ -46,9 +48,8 @@ impl Core {
         &self,
         WatchConsole { server_id }: WatchConsole,
         call: RpcContext,
-    ) -> impl Stream<Item = Result<String, Failure<WatchConsoleError>>>
-    + Send
-    + use<> {
+    ) -> impl Stream<Item = Result<String, Failure<WatchConsoleError>>> + Send + use<>
+    {
         let core = self.clone();
         let id = server_id.clone();
         checked(
@@ -135,7 +136,8 @@ impl Consoles {
                 replay: BACKLOG,
             }),
         });
-        for line in backlog.into_iter().filter(|line| console::for_people(line)) {
+        for line in backlog.into_iter().filter(|line| console::for_people(line))
+        {
             feed.lines.try_publish(line);
         }
         let (sender, mut lines) = mpsc::channel(CAPACITY);

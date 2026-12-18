@@ -131,8 +131,13 @@ impl Core {
             .create(server_name(&name)?)
             .await
             .map_err(die)?;
-        activity::log(&self.db, &caller, Some(&row.id), Action::ServerCreated {})
-            .await;
+        activity::log(
+            &self.db,
+            &caller,
+            Some(&row.id),
+            Action::ServerCreated {},
+        )
+        .await;
         self.servers.list_changed();
         Ok(CreateServerSuccess { server_id: row.id })
     }
@@ -271,8 +276,13 @@ impl Core {
                 platform::install(&state.engine, hold.id(), &platform).await;
             drop(hold);
             installed.map_err(|error| fail(engine::rpc::failure(&error)))?;
-            activity::log(&state.db, &caller, Some(&id), Action::ContentChanged {})
-                .await;
+            activity::log(
+                &state.db,
+                &caller,
+                Some(&id),
+                Action::ContentChanged {},
+            )
+            .await;
             Ok(())
         })
         .await
@@ -309,8 +319,13 @@ impl Core {
                 )
                 .await
                 .map_err(failed)?;
-            activity::log(&self.db, &caller, Some(&id), Action::ContentChanged {})
-                .await;
+            activity::log(
+                &self.db,
+                &caller,
+                Some(&id),
+                Action::ContentChanged {},
+            )
+            .await;
             tokio::spawn(publish_after_install(Arc::clone(&self.0), id));
             return Ok(SharedServer {
                 shared_instance_id: attachment.id,

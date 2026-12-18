@@ -6,7 +6,7 @@ use contracts::{ApiError, ErrorCode};
 use engine::state::InstanceLaunchOverridesPatch;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
-use super::{Core, CoreState, die, invalid, internal, not_found, unary};
+use super::{Core, CoreState, die, internal, invalid, not_found, unary};
 use crate::{
     CoreRpcs,
     access::{Caller, activity},

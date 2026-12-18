@@ -19,7 +19,8 @@ pub fn register(
     builder: RpcServerBuilder<CoreRpcs>,
     core: &Core,
 ) -> RpcServerBuilder<CoreRpcs> {
-    let builder = unary!(builder, core, [get_server_settings, set_server_settings]);
+    let builder =
+        unary!(builder, core, [get_server_settings, set_server_settings]);
     streams!(builder, core, [watch_server_settings])
 }
 

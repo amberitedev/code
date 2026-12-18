@@ -103,10 +103,12 @@ impl Core {
         };
         let paths = self.servers.paths().clone();
         let now = chrono::Utc::now().timestamp();
-        tokio::task::spawn_blocking(move || usage(&paths, servers, content, now))
-            .await
-            .map_err(die)?
-            .map_err(die)
+        tokio::task::spawn_blocking(move || {
+            usage(&paths, servers, content, now)
+        })
+        .await
+        .map_err(die)?
+        .map_err(die)
     }
 }
 

@@ -257,13 +257,13 @@ impl Updater {
             check_error: checked.error,
             previous: state.as_ref().and_then(|state| state.previous.clone()),
             failed,
-            failed_reason: state
-                .and_then(|state| state.failed_reason)
-                .map(|trial| match trial {
+            failed_reason: state.and_then(|state| state.failed_reason).map(
+                |trial| match trial {
                     versions::FailedTrial::NotStarted => WireTrial::NotStarted,
                     versions::FailedTrial::Exited => WireTrial::Exited,
                     versions::FailedTrial::NoAnswer => WireTrial::NoAnswer,
-                }),
+                },
+            ),
         })
     }
 

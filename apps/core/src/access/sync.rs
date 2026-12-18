@@ -192,7 +192,8 @@ impl Sync {
                 warn!(%problem, "lost the backend, reconnecting");
                 if first {
                     let lost = Action::ConnectionLost { problem };
-                    activity::log(&self.db, ActionUser::Core {}, None, lost).await;
+                    activity::log(&self.db, ActionUser::Core {}, None, lost)
+                        .await;
                 }
             }
         };
@@ -213,7 +214,8 @@ impl Sync {
             .await?;
             if outage.swap(false, Ordering::Relaxed) {
                 let restored = Action::ConnectionRestored {};
-                activity::log(&self.db, ActionUser::Core {}, None, restored).await;
+                activity::log(&self.db, ActionUser::Core {}, None, restored)
+                    .await;
             }
             info!("connected to the backend");
             match self.serve_owed(key, addresses).await {

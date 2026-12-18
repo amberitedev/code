@@ -81,10 +81,11 @@ fn entries(zip: &Path) -> Vec<String> {
 async fn a_backup_holds_the_world_and_settings_and_restores_them() {
     let setup = setup().await;
     let backups = &setup.backups;
-    let mut changed = Box::pin(backups.reactivity.stream(
-        [super::key(&setup.server)],
-        || std::future::ready(Ok::<_, rsfx::Never>(())),
-    ));
+    let mut changed = Box::pin(
+        backups.reactivity.stream([super::key(&setup.server)], || {
+            std::future::ready(Ok::<_, rsfx::Never>(()))
+        }),
+    );
     futures::StreamExt::next(&mut changed).await;
     let (id, operation) = backups
         .create(&setup.server, "First", Kind::Manual, None)

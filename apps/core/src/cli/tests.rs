@@ -9,12 +9,12 @@ use super::{Cli, Client, Command, Done, ui::Ui, update::UpdateArgs};
 rsfx::import!({ CheckState } from "@amberite/contracts/core");
 use crate::{
     access::CoreAccess,
-    update::release::Channel,
     api::{self, CoreState},
     daemon::{accounts, folders, paths::Paths},
     db,
     servers::Servers,
     update::Updater,
+    update::release::Channel,
 };
 
 fn parse(args: &str) -> Result<Cli, clap::Error> {

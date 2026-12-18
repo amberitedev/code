@@ -1,7 +1,9 @@
 //! The CLI's typed calls to Core, and what it says when Core refuses one.
 
 use color_eyre::eyre::{Report, Result, eyre};
-use rsfx::rpc::{Member, Rpc, RpcClientError, RpcError, RpcStream, Streaming, Unary};
+use rsfx::rpc::{
+    Member, Rpc, RpcClientError, RpcError, RpcStream, Streaming, Unary,
+};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -27,7 +29,8 @@ impl Refused {
             "Forbidden" => "forbidden",
             "EulaNotAccepted" => "eula_not_accepted",
             "NoPorts" => "no_ports",
-            "Conflict" | "ServerBusy" | "PairingUnavailable" | "UpdateUnavailable" => "conflict",
+            "Conflict" | "ServerBusy" | "PairingUnavailable"
+            | "UpdateUnavailable" => "conflict",
             _ => "internal_error",
         };
         code.to_owned()
@@ -45,7 +48,10 @@ impl Client {
     }
 
     /// Call `payload`'s streaming RPC.
-    pub async fn stream<R>(&self, payload: R) -> Result<RpcStream<R::Success, R::Failure>>
+    pub async fn stream<R>(
+        &self,
+        payload: R,
+    ) -> Result<RpcStream<R::Success, R::Failure>>
     where
         R: Rpc<Kind = Streaming> + Member<CoreRpcs>,
     {
@@ -65,7 +71,9 @@ pub fn refused<E: Serialize>(error: RpcError<E>) -> Report {
             .into()
         }
         RpcError::Defect(defect) => eyre!("{defect}"),
-        RpcError::Interrupted => eyre!("Amberite Core stopped before it answered"),
+        RpcError::Interrupted => {
+            eyre!("Amberite Core stopped before it answered")
+        }
         RpcError::Client(RpcClientError::Closed) => {
             Closed(super::client::refused_message()).into()
         }

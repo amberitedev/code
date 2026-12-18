@@ -1,8 +1,8 @@
 //! `copal` typed alone: the commands. With `--json`, where this Core is on the way to being
 //! used, and the one next step, for scripts.
 
-use color_eyre::eyre::Result;
 use crate::core_rpcs::{CheckHealth, GetPairing};
+use color_eyre::eyre::Result;
 use serde::Serialize;
 
 use super::{Client, Done, ui::Ui};

@@ -68,7 +68,10 @@ async fn owner<E>(
     server: &str,
 ) -> Result<Caller, E>
 where
-    E: From<SessionEnded> + From<Forbidden> + From<ServerNotFound> + From<FileFailed>,
+    E: From<SessionEnded>
+        + From<Forbidden>
+        + From<ServerNotFound>
+        + From<FileFailed>,
 {
     let caller = if parts.extensions.get::<Local>().is_some() {
         Caller::Local
@@ -153,8 +156,7 @@ async fn download_backup(
     WithHeaders<ByteStream<206>, DownloadBackupSuccessHeaders>,
     DownloadBackupError,
 > {
-    let (id, backup) =
-        (request.params.server_id, request.params.backup_id);
+    let (id, backup) = (request.params.server_id, request.params.backup_id);
     let caller = owner::<DownloadBackupError>(
         &core,
         &request.parts,

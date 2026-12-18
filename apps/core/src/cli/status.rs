@@ -2,8 +2,10 @@
 
 use std::{path::PathBuf, time::Duration};
 
+use crate::core_rpcs::{
+    CheckHealth, GetLogs, GetMachine, GetPairing, GetStorage, GetUpdate,
+};
 use color_eyre::eyre::Result;
-use crate::core_rpcs::{CheckHealth, GetLogs, GetMachine, GetPairing, GetStorage, GetUpdate};
 rsfx::import!({ Health, Machine, PairingStatus, Reach, ReachabilityReport, Server, StorageStatus, UpdateStatus } from "@amberite/contracts/core");
 use serde::Serialize;
 use shared::disk::label;
@@ -338,57 +340,50 @@ pub async fn logs(
         from: from.map(Into::into),
         to: None,
     };
-    let (mut lines, from_core) =
-        match client.call(query).await {
-            Ok(logs) => (logs.lines, true),
-            // Core is down, or refuses this user (root, under sudo): the file itself, then. An
-            // answer Core did give, whatever it was, is not replaced by an old log.
-            Err(error)
-                if error.is::<Unreachable>()
-                    || error.is::<super::client::Closed>() =>
-            {
-                let count = count.clamp(1, 1000);
-                let lines = match from {
-                    Some(from) => {
-                        crate::api::logs::between(
-                            &folder,
-                            Some(from),
-                            None,
-                            count,
-                        )
+    let (mut lines, from_core) = match client.call(query).await {
+        Ok(logs) => (logs.lines, true),
+        // Core is down, or refuses this user (root, under sudo): the file itself, then. An
+        // answer Core did give, whatever it was, is not replaced by an old log.
+        Err(error)
+            if error.is::<Unreachable>()
+                || error.is::<super::client::Closed>() =>
+        {
+            let count = count.clamp(1, 1000);
+            let lines = match from {
+                Some(from) => {
+                    crate::api::logs::between(&folder, Some(from), None, count)
                         .0
-                    }
-                    None => crate::api::logs::tail(folder.clone(), count),
-                };
-                // Nothing in the range is an answer when the log itself can be read.
-                let readable = !lines.is_empty()
-                    || (from.is_some()
-                        && !crate::api::logs::tail(folder.clone(), 1)
-                            .is_empty());
-                if !readable && !error.is::<Unreachable>() {
-                    return Err(error);
                 }
-                if !readable {
-                    ui.begin();
-                    let mut stuck = super::client::why_unreachable();
-                    // Where Core was set up there is a log, which only an admin may read: someone
-                    // who is not one is told how. An admin who got nothing has no log to read.
-                    if crate::daemon::service::state()
-                        != crate::daemon::service::State::NotRegistered
-                        && !crate::daemon::dev::active()
-                        && !crate::daemon::install::is_admin()
-                    {
-                        stuck.next = crate::daemon::install::as_admin(
-                            "Read its log with",
-                            "copal logs --debug",
-                        );
-                    }
-                    return Err(stuck.into());
-                }
-                (lines, false)
+                None => crate::api::logs::tail(folder.clone(), count),
+            };
+            // Nothing in the range is an answer when the log itself can be read.
+            let readable = !lines.is_empty()
+                || (from.is_some()
+                    && !crate::api::logs::tail(folder.clone(), 1).is_empty());
+            if !readable && !error.is::<Unreachable>() {
+                return Err(error);
             }
-            Err(error) => return Err(error),
-        };
+            if !readable {
+                ui.begin();
+                let mut stuck = super::client::why_unreachable();
+                // Where Core was set up there is a log, which only an admin may read: someone
+                // who is not one is told how. An admin who got nothing has no log to read.
+                if crate::daemon::service::state()
+                    != crate::daemon::service::State::NotRegistered
+                    && !crate::daemon::dev::active()
+                    && !crate::daemon::install::is_admin()
+                {
+                    stuck.next = crate::daemon::install::as_admin(
+                        "Read its log with",
+                        "copal logs --debug",
+                    );
+                }
+                return Err(stuck.into());
+            }
+            (lines, false)
+        }
+        Err(error) => return Err(error),
+    };
     // Followed, new lines are the ones after where the whole log ended, not the filtered lines.
     let whole = follow.then(|| lines.clone());
     if problems {

@@ -142,9 +142,8 @@ impl Client {
     }
 
     async fn open(&self) -> Result<RpcClient<CoreRpcs>> {
-        let stream = local::connect(&self.paths)
-            .await
-            .map_err(|_| Unreachable)?;
+        let stream =
+            local::connect(&self.paths).await.map_err(|_| Unreachable)?;
         let (mut sender, connection) =
             hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
         tokio::spawn(connection.with_upgrades());

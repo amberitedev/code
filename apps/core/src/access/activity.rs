@@ -567,7 +567,9 @@ mod tests {
         .unwrap();
         drop(conn);
 
-        let listed = |users: Option<Vec<String>>, actions: Option<Vec<String>>, order| {
+        let listed = |users: Option<Vec<String>>,
+                      actions: Option<Vec<String>>,
+                      order| {
             let db = db.clone();
             async move {
                 page(
@@ -595,7 +597,8 @@ mod tests {
         ));
 
         let by_owner =
-            listed(Some(vec!["owner".into()]), None, Some(SortOrder::Asc)).await;
+            listed(Some(vec!["owner".into()]), None, Some(SortOrder::Asc))
+                .await;
         assert_eq!(by_owner.len(), 3);
         assert!(matches!(
             &by_owner[0].action,
@@ -664,7 +667,11 @@ mod tests {
                 },
             );
         }
-        recorder.note(ActionUser::Core {}, Some(&server), Action::ServerFrozen {});
+        recorder.note(
+            ActionUser::Core {},
+            Some(&server),
+            Action::ServerFrozen {},
+        );
         recorder.flush().await;
 
         let page = events(

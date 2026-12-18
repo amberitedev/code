@@ -317,7 +317,10 @@ impl Servers {
     }
 
     /// Tells `WatchServers` of every change of phase.
-    async fn forward_changes(me: Weak<Self>, mut changes: notify::Receiver<()>) {
+    async fn forward_changes(
+        me: Weak<Self>,
+        mut changes: notify::Receiver<()>,
+    ) {
         while changes.changed().await.is_ok() {
             let Some(servers) = me.upgrade() else { return };
             servers.list_changed();
@@ -530,7 +533,9 @@ impl Servers {
                             .await
                             .ok()
                             .flatten()
-                            .and_then(|server| u32::try_from(server.memory_mb).ok());
+                            .and_then(|server| {
+                                u32::try_from(server.memory_mb).ok()
+                            });
                     self.recorder.note_at(
                         ended.at,
                         ActionUser::Core {},

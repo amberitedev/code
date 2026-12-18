@@ -405,15 +405,13 @@ async fn start_one(
             return Err(error.wrap_err(format!("{name} did not start")));
         }
         if no_wait {
-            let server =
-                match get(client, &server).await
-                {
-                    Ok(server) => server,
-                    Err(error) => {
-                        spinner.clear();
-                        return Err(error);
-                    }
-                };
+            let server = match get(client, &server).await {
+                Ok(server) => server,
+                Err(error) => {
+                    spinner.clear();
+                    return Err(error);
+                }
+            };
             spinner.done(format!("{name} is starting"));
             return Ok(Started {
                 server,
@@ -803,8 +801,7 @@ pub async fn stop(
         // Nobody is thrown out that nobody was asked about: anyone who joined since the
         // question leaves the server running.
         if !yes {
-            let now =
-                get(client, server).await?;
+            let now = get(client, server).await?;
             let asked = server.players.as_deref().unwrap_or_default();
             if now
                 .players

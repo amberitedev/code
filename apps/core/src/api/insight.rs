@@ -56,7 +56,11 @@ pub fn register(
     builder: RpcServerBuilder<CoreRpcs>,
     core: &Core,
 ) -> RpcServerBuilder<CoreRpcs> {
-    unary!(builder, core, [get_insight, check_reachability, get_machine])
+    unary!(
+        builder,
+        core,
+        [get_insight, check_reachability, get_machine]
+    )
 }
 
 impl Core {

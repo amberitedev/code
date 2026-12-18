@@ -21,7 +21,11 @@ pub fn register(
     builder: RpcServerBuilder<CoreRpcs>,
     core: &Core,
 ) -> RpcServerBuilder<CoreRpcs> {
-    unary!(builder, core, [get_update, check_for_update, install_update, roll_back])
+    unary!(
+        builder,
+        core,
+        [get_update, check_for_update, install_update, roll_back]
+    )
 }
 
 impl Core {

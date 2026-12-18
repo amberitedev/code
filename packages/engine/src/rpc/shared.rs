@@ -36,9 +36,7 @@ pub fn to_engine_loader(loader: ModLoader) -> state::ModLoader {
     }
 }
 
-pub fn release_channel(
-    channel: state::ReleaseChannel,
-) -> ReleaseChannel {
+pub fn release_channel(channel: state::ReleaseChannel) -> ReleaseChannel {
     use state::ReleaseChannel as Channel;
     match channel {
         Channel::Release => ReleaseChannel::Release,

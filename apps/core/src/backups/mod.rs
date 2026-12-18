@@ -37,9 +37,9 @@ use std::{
 };
 
 rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
+use rsfx::reactivity::Reactivity;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use rsfx::reactivity::Reactivity;
 use tokio::sync::{Notify, broadcast};
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -482,10 +482,7 @@ impl Backups {
         let _ = self.finished.send(operation.id);
     }
 
-    async fn run_create(
-        &self,
-        operation: &Operation,
-    ) -> Result<u64, Error> {
+    async fn run_create(&self, operation: &Operation) -> Result<u64, Error> {
         let destination = self.file(&operation.server_id, &operation.backup_id);
         let (reactivity, progress) =
             (self.reactivity.clone(), Arc::clone(&self.progress));

@@ -4,18 +4,16 @@
 
 use std::{collections::HashMap, time::Duration};
 
+use crate::core_rpcs::ListEventLog;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use color_eyre::eyre::{Result, bail};
-use crate::core_rpcs::ListEventLog;
 rsfx::import!({ Action, ActionEntry, ActionUser, CrashCause, EventLevel, EventLogPage, SortOrder } from "@amberite/contracts/core");
 use serde::Serialize;
 
 use super::{
-    Client, Done,
-    draw, servers, status,
+    Client, Done, draw, servers, status,
     ui::{self, Ui},
 };
-
 
 /// Every event, oldest first, by the Core's default page.
 fn everything() -> ListEventLog {
@@ -101,13 +99,16 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
     if query.follow {
         let mut after = None;
         loop {
-            let page = client.call(ListEventLog {
+            let page = client
+                .call(ListEventLog {
                     limit: Some(if after.is_some() { 1000 } else { 1 }),
                     after,
                     ..everything()
                 })
-            .await?;
-            let Some(last) = page.entries.last() else { break };
+                .await?;
+            let Some(last) = page.entries.last() else {
+                break;
+            };
             newest = last.id;
             if after.is_some() && page.next.is_none() {
                 break;
@@ -148,12 +149,13 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
     let following = async {
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
-            let page = client.call(ListEventLog {
+            let page = client
+                .call(ListEventLog {
                     after: Some(follow.after),
                     limit: Some(1000),
                     ..base.clone()
                 })
-            .await;
+                .await;
             // A Core that restarts does not answer for a moment.
             let Ok(page) = page else { continue };
             for entry in follow.fresh(page.entries) {
@@ -204,13 +206,14 @@ async fn fetch(
     let mut entries = Vec::new();
     let mut cursor = None;
     loop {
-        let page: EventLogPage = client.call(ListEventLog {
+        let page: EventLogPage = client
+            .call(ListEventLog {
                 order: Some(SortOrder::Desc),
                 limit: Some(1000),
                 cursor,
                 ..query.clone()
             })
-        .await?;
+            .await?;
         entries.extend(page.entries);
         match page.next {
             Some(next) if entries.len() < limit => cursor = Some(next),
@@ -242,11 +245,8 @@ fn show(ui: &Ui, event: &Event) {
         EventLevel::Warning => "warning",
         EventLevel::Problem => "problem",
     };
-    let mut line = format!(
-        "{}\t{level}\t{}",
-        event.entry.at.to_rfc3339(),
-        event.text
-    );
+    let mut line =
+        format!("{}\t{level}\t{}", event.entry.at.to_rfc3339(), event.text);
     for help in &event.help {
         line.push(' ');
         line.push_str(help);
@@ -329,7 +329,9 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
         Action::ServerStarted {} => format!("{name} started{by}"),
         Action::ServerStopped {} => format!("{name} stopped{by}"),
         Action::ServerRestarted {} => format!("{name} restarted{by}"),
-        Action::ServerKilled {} => format!("{name} was ended without saving{by}"),
+        Action::ServerKilled {} => {
+            format!("{name} was ended without saving{by}")
+        }
         Action::ConsoleCommandExecuted { command } => {
             format!("{name} ran /{}{by}", super::safe(command))
         }
@@ -348,8 +350,12 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
         Action::BackupDownloaded { .. } => {
             format!("A backup of {name} was downloaded{by}")
         }
-        Action::WorldDownloaded {} => format!("{name}'s world was downloaded{by}"),
-        Action::EulaAccepted {} => format!("The Minecraft EULA was accepted{by}"),
+        Action::WorldDownloaded {} => {
+            format!("{name}'s world was downloaded{by}")
+        }
+        Action::EulaAccepted {} => {
+            format!("The Minecraft EULA was accepted{by}")
+        }
         Action::CoreUpdated { version } => {
             format!("Amberite Core updated to {version}")
         }

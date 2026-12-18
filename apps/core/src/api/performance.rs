@@ -9,11 +9,11 @@ use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use super::{Core, CoreState, api_error, die, fail, not_found, unary};
 use crate::{
     CoreRpcs,
+    access::activity,
     core_rpcs::{
         GetPerformance, GetPerformanceError, SetFlags, SetFlagsError,
         SetMemory, SetMemoryError, SetRestarts, SetRestartsError,
     },
-    access::activity,
     servers::{memory, restarts, server_rows},
 };
 
