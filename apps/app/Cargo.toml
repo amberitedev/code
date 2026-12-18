@@ -27,7 +27,6 @@ dirs = { workspace = true }
 discord-rich-presence = { workspace = true }
 encoding_rs = { workspace = true }
 engine = { workspace = true }
-enumset = { workspace = true }
 futures = { workspace = true, features = ["alloc", "async-await"] }
 heck = { workspace = true }
 hkdf = { workspace = true }
