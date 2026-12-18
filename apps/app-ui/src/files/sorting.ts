@@ -1,14 +1,16 @@
+import type { InstanceFileItem } from '@amberite/contracts/engine'
 import * as Schema from 'effect/Schema'
 
-import type { FileItem, FileSortField, FileViewFilter } from '../types.ts'
+export const FileSortField = Schema.Literals(['name', 'size', 'created', 'modified'])
+export type FileSortField = typeof FileSortField.Type
+export const FileViewFilter = Schema.Literals(['all', 'filesOnly', 'foldersOnly'])
+export type FileViewFilter = typeof FileViewFilter.Type
 
-export const FileSortFieldSchema = Schema.Literals(['name', 'size', 'created', 'modified'])
-export const FileViewFilterSchema = Schema.Literals(['all', 'filesOnly', 'foldersOnly'])
-
+/** How a folder's entries are ordered and which kinds show. Folders come first in `all`. */
 export const FileSortState = Schema.Struct({
-	sortField: FileSortFieldSchema,
+	sortField: FileSortField,
 	sortDesc: Schema.Boolean,
-	viewFilter: FileViewFilterSchema,
+	viewFilter: FileViewFilter,
 })
 export type FileSortState = typeof FileSortState.Type
 
@@ -25,15 +27,14 @@ export function handleFileSort(state: FileSortState, field: FileSortField): File
 	return { ...state, sortField: field, sortDesc: false }
 }
 
-export function resetFileSort(): FileSortState {
-	return initialFileSortState
-}
-
 export function setFileViewFilter(state: FileSortState, viewFilter: FileViewFilter): FileSortState {
 	return { ...state, viewFilter }
 }
 
-export function sortFileItems(items: ReadonlyArray<FileItem>, state: FileSortState): FileItem[] {
+export function sortFileItems(
+	items: ReadonlyArray<InstanceFileItem>,
+	state: FileSortState,
+): InstanceFileItem[] {
 	let result = [...items]
 
 	switch (state.viewFilter) {

@@ -6,12 +6,10 @@ pub mod accounts;
 pub mod boot;
 pub mod cores;
 pub mod desktop;
-pub mod files;
 pub mod game_options;
 pub mod groups;
 pub mod health;
 pub mod import;
-pub mod install;
 pub mod instance_paths;
 pub mod launch;
 pub mod library;
@@ -49,14 +47,12 @@ mod tests {
             ExternalLink, JavaAtPath, JavaTest, LocalPath, NewShortcut,
             OpenDialog, SaveDialog, WebviewLog, WebviewLogLevel,
         },
-        files::{self, FileStat, LocalFileQuery, RemoteIcon, ThumbnailQuery},
         game_options::{self, GameSettingLabelsRequest},
         groups::{
             self, InstanceGroupRef, InstanceGroupUpdate, NewInstanceGroup,
         },
         health,
         import::{self, ImportableInstance, Launcher, LauncherFolder},
-        install::{self, InstallModpackPreview},
         instance_paths::{
             self, ContentPathQuery, LocalContentFile, LocalIcon, LocalProject,
             MrpackExport,
@@ -124,7 +120,6 @@ mod tests {
         SyncedOptionJoinResolution, SyncedOptionsOverview, SyncedServer,
         UpdateGameSettingsRequest,
     };
-    use engine::pack::install_from::CreatePackLocation;
     use engine::prelude::InstanceSyncedOption;
 
     // Relative to the crate, where `cargo test` runs: a build copied from another checkout
@@ -141,10 +136,6 @@ mod tests {
             Reached::decl(&cfg),
             NewCoreSession::decl(&cfg),
             CoreSessionKey::decl(&cfg),
-            LocalFileQuery::decl(&cfg),
-            ThumbnailQuery::decl(&cfg),
-            RemoteIcon::decl(&cfg),
-            FileStat::decl(&cfg),
             OpenDialog::decl(&cfg),
             SaveDialog::decl(&cfg),
             DialogFilter::decl(&cfg),
@@ -261,8 +252,6 @@ mod tests {
             Launcher::decl(&cfg),
             LauncherFolder::decl(&cfg),
             ImportableInstance::decl(&cfg),
-            CreatePackLocation::decl(&cfg),
-            InstallModpackPreview::decl(&cfg),
             InstancePlay::decl(&cfg),
             ContentPathQuery::decl(&cfg),
             LocalProject::decl(&cfg),
@@ -278,7 +267,6 @@ mod tests {
             health::ts_module(),
             boot::ts_module(),
             cores::ts_module(),
-            files::ts_module(),
             desktop::ts_module(),
             library::ts_module(),
             groups::ts_module(),
@@ -294,7 +282,6 @@ mod tests {
             settings::ts_module(),
             onboarding::ts_module(),
             import::ts_module(),
-            install::ts_module(),
             instance_paths::ts_module(),
         ]
         .map(|module| module.ts(true))

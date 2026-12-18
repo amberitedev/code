@@ -1,5 +1,9 @@
 import {
 	ContentItem,
+	Instance,
+	InstanceInstallCandidate,
+	InstanceInstallTarget,
+	ProjectType,
 	ContentRow,
 	Forbidden,
 	InstanceNotFound,
@@ -94,5 +98,43 @@ export class LinkedModpackContent extends Query.Service<LinkedModpackContent>()(
 						),
 					).pipe(Effect.provideContext(context)),
 		),
+	)
+}
+
+/** One instance, for the pages that install to it. */
+export class InstanceInfo extends Query.Service<InstanceInfo>()('content/InstanceInfo', {
+	args: At,
+	success: Instance,
+	error: ContentReadError,
+	staleTime: '1 minute',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Effect.context<Engine | Cores>(),
+			(context) =>
+				({ where, instanceId }) =>
+					Effect.scoped(
+						Effect.flatMap(engineAt(where), (engine) => engine.GetInstance({ id: instanceId })),
+					).pipe(Effect.provideContext(context)),
+		),
+	)
+}
+
+/** This machine's instances that could take a project, given the versions and loaders it supports. */
+export class InstallCandidates extends Query.Service<InstallCandidates>()(
+	'content/InstallCandidates',
+	{
+		args: {
+			projectId: Schema.String,
+			projectType: ProjectType,
+			targets: Schema.Array(InstanceInstallTarget),
+		},
+		success: Schema.Array(InstanceInstallCandidate),
+		error: Schema.Union([SessionEnded, Forbidden, RpcClientError.RpcClientError]),
+		staleTime: '10 seconds',
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(Engine, (engine) => (args) => engine.ListInstallCandidates(args)),
 	)
 }

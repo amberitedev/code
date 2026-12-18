@@ -1,13 +1,11 @@
 import * as Schema from 'effect/Schema'
-import { Raw, Stream, endpoint } from './endpoint'
-import { ModLoader } from './protocol'
+import { Raw, endpoint } from './endpoint'
 import { IconConfig } from '@modrinth/content-management'
 import { Dialer } from './protocol'
 import { CoreSession } from './core'
 import {
 	DesyncServerMode,
 	ImportLauncherType,
-	InstanceLink,
 	InstanceSyncedOptions,
 	JavaVersion,
 	ProcessMetadata,
@@ -73,28 +71,6 @@ export const CoreSessionKey = Schema.Struct({
 	account: Schema.String,
 })
 export type CoreSessionKey = typeof CoreSessionKey.Type
-
-export const LocalFileQuery = Schema.Struct({
-	path: Schema.String,
-})
-export type LocalFileQuery = typeof LocalFileQuery.Type
-
-export const ThumbnailQuery = Schema.Struct({
-	path: Schema.String,
-	size: Schema.Number,
-})
-export type ThumbnailQuery = typeof ThumbnailQuery.Type
-
-export const RemoteIcon = Schema.Struct({
-	source: Schema.String,
-})
-export type RemoteIcon = typeof RemoteIcon.Type
-
-export const FileStat = Schema.Struct({
-	name: Schema.String,
-	size: Schema.Number,
-})
-export type FileStat = typeof FileStat.Type
 
 export const DialogFilter = Schema.Struct({
 	name: Schema.String,
@@ -1042,35 +1018,6 @@ export const ImportableInstance = Schema.Struct({
 })
 export type ImportableInstance = typeof ImportableInstance.Type
 
-export const CreatePackLocation = Schema.Union([
-	Schema.Struct({
-		type: Schema.Literal('fromVersionId'),
-		project_id: Schema.String,
-		version_id: Schema.String,
-		title: Schema.String,
-		icon_url: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	}),
-	Schema.Struct({
-		type: Schema.Literal('fromFile'),
-		path: Schema.String,
-	}),
-])
-export type CreatePackLocation = typeof CreatePackLocation.Type
-
-export const InstallModpackPreview = Schema.Struct({
-	name: Schema.String,
-	gameVersion: Schema.String,
-	modloader: ModLoader,
-	loaderVersion: Schema.NullOr(Schema.String),
-	icon: Schema.NullOr(Schema.String),
-	iconUrl: Schema.NullOr(Schema.String),
-	link: Schema.NullOr(InstanceLink),
-	/** Modrinth does not know the file. */
-	unknownFile: Schema.Boolean,
-	externalFilesInModpack: Schema.Array(Schema.String),
-})
-export type InstallModpackPreview = typeof InstallModpackPreview.Type
-
 export const InstancePlay = Schema.Struct({
 	instance_id: Schema.String,
 	server_address: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -1148,34 +1095,6 @@ export const pairedCores = {
 		auth: 'none',
 		query: CoreSessionKey,
 		response: Schema.Boolean,
-	}),
-}
-
-export const localFiles = {
-	getLocalFile: endpoint('GET', '/app/file', {
-		auth: 'none',
-		query: LocalFileQuery,
-		response: Stream,
-	}),
-	getThumbnail: endpoint('GET', '/app/thumbnail', {
-		auth: 'none',
-		query: ThumbnailQuery,
-		response: Stream,
-	}),
-	cacheRemoteIcon: endpoint('POST', '/app/icons/remote', {
-		auth: 'none',
-		body: RemoteIcon,
-		response: Schema.String,
-	}),
-	readLocalFile: endpoint('GET', '/app/fs/read', {
-		auth: 'none',
-		query: LocalFileQuery,
-		response: Stream,
-	}),
-	statLocalFile: endpoint('GET', '/app/fs/stat', {
-		auth: 'none',
-		query: LocalFileQuery,
-		response: FileStat,
 	}),
 }
 
@@ -1670,14 +1589,6 @@ export const launcherImport = {
 		auth: 'none',
 		query: Launcher,
 		response: Schema.NullOr(Schema.String),
-	}),
-}
-
-export const localInstalls = {
-	previewModpack: endpoint('POST', '/app/install/modpack-preview', {
-		auth: 'none',
-		body: CreatePackLocation,
-		response: InstallModpackPreview,
 	}),
 }
 

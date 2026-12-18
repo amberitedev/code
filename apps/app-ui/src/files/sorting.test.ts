@@ -1,19 +1,42 @@
 import { describe, expect, it } from 'vite-plus/test'
 
-import type { FileItem } from '../types.ts'
+import type { InstanceFileItem } from '@amberite/contracts/engine'
+
 import {
 	handleFileSort,
 	initialFileSortState,
-	resetFileSort,
 	setFileViewFilter,
 	sortFileItems,
-} from './file-sorting.ts'
+} from './sorting.ts'
 
-const items: FileItem[] = [
-	{ name: 'zeta.txt', type: 'file', path: '/zeta.txt', modified: 100, created: 50, size: 10 },
-	{ name: 'mods', type: 'directory', path: '/mods', modified: 300, created: 10, count: 5 },
-	{ name: 'alpha.txt', type: 'file', path: '/alpha.txt', modified: 200, created: 80, size: 500 },
-	{ name: 'config', type: 'directory', path: '/config', modified: 150, created: 90, count: 2 },
+const file = (name: string, modified: number, created: number, size: number) =>
+	({
+		name,
+		type: 'file',
+		path: `/${name}`,
+		modified,
+		created,
+		size,
+		count: null,
+		readOnly: false,
+	}) as const
+const folder = (name: string, modified: number, created: number, count: number) =>
+	({
+		name,
+		type: 'directory',
+		path: `/${name}`,
+		modified,
+		created,
+		size: null,
+		count,
+		readOnly: false,
+	}) as const
+
+const items: ReadonlyArray<InstanceFileItem> = [
+	file('zeta.txt', 100, 50, 10),
+	folder('mods', 300, 10, 5),
+	file('alpha.txt', 200, 80, 500),
+	folder('config', 150, 90, 2),
 ]
 
 describe('file-sorting', () => {
@@ -45,8 +68,6 @@ describe('file-sorting', () => {
 			'alpha.txt',
 			'zeta.txt',
 		])
-
-		expect(resetFileSort()).toEqual(initialFileSortState)
 	})
 
 	it('filters to filesOnly and foldersOnly', () => {

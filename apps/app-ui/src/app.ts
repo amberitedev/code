@@ -24,7 +24,9 @@ import { ToastProvider, Toaster, ToasterRelay, TooltipProvider } from 'effect/ui
 import { Clients } from './clients.ts'
 import { englishIntl } from './i18n.ts'
 import { InstanceHistoryPage, InstanceSharePage } from './pages/instance-sharing.ts'
+import { BrowsePage } from './browse/BrowsePage.ts'
 import { InstanceContentPage } from './pages/instance/content.ts'
+import { InstanceFilesPage } from './pages/instance/files.ts'
 import { NotPorted } from './pages/not-ported.ts'
 import { ShareInvitePage } from './pages/share-invite.ts'
 import { ShareInvites } from './sharing/components/ShareInvites.ts'
@@ -129,7 +131,15 @@ const ShellView = Html.component({
 					ServerManageBackups: (route) => notPorted(h, route),
 					ServerManageAccess: (route) => notPorted(h, route),
 					ServerManageHistory: (route) => notPorted(h, route),
-					Browse: (route) => notPorted(h, route),
+					Browse: (route) =>
+						BrowsePage(h, {
+							key: AppRoute.print(route),
+							props: {
+								projectType: route.params.projectType,
+								...(route.search.i === undefined ? {} : { instanceId: route.search.i }),
+								...(route.search.core === undefined ? {} : { coreId: route.search.core }),
+							},
+						}),
 					Skins: (route) => notPorted(h, route),
 					Screenshots: (route) => notPorted(h, route),
 					User: (route) => notPorted(h, route),
@@ -151,7 +161,11 @@ const ShellView = Html.component({
 							key: AppRoute.printPath(route),
 							props: { instanceId: route.params.id, projectType: route.params.type },
 						}),
-					InstanceFiles: (route) => notPorted(h, route),
+					InstanceFiles: (route) =>
+						InstanceFilesPage(h, {
+							key: AppRoute.printPath(route),
+							props: { instanceId: route.params.id },
+						}),
 					InstanceScreenshots: (route) => notPorted(h, route),
 					InstanceLogs: (route) => notPorted(h, route),
 					ShareInvite: (route) =>
