@@ -45,10 +45,13 @@ const match = (title: string) =>
 		(message) => Message.Failed({ title, message }),
 	)
 
-class CreateServerBackup extends Command.Service<CreateServerBackup>()('servers/CreateBackup', {
-	args: { ...target, name: Schema.String },
-	success: Message,
-}) {
+export class CreateServerBackup extends Command.Service<CreateServerBackup>()(
+	'servers/CreateBackup',
+	{
+		args: { ...target, name: Schema.String },
+		success: Message,
+	},
+) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Cores,
@@ -61,10 +64,13 @@ class CreateServerBackup extends Command.Service<CreateServerBackup>()('servers/
 	)
 }
 
-class ChangeServerBackup extends Command.Service<ChangeServerBackup>()('servers/ChangeBackup', {
-	args: { ...target, backupId: Schema.String, action: Schema.Literals(['restore', 'delete']) },
-	success: Message,
-}) {
+export class ChangeServerBackup extends Command.Service<ChangeServerBackup>()(
+	'servers/ChangeBackup',
+	{
+		args: { ...target, backupId: Schema.String, action: Schema.Literals(['restore', 'delete']) },
+		success: Message,
+	},
+) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
 			const cores = yield* Cores
@@ -95,7 +101,7 @@ const Step = Schema.Union([
 	Schema.TaggedStruct('Cancel', { operationId: Schema.Int }),
 ])
 
-class StepServerBackup extends Command.Service<StepServerBackup>()('servers/StepBackup', {
+export class StepServerBackup extends Command.Service<StepServerBackup>()('servers/StepBackup', {
 	args: { ...target, step: Step },
 	success: Message,
 }) {

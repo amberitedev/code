@@ -60,9 +60,12 @@ type Kind = keyof typeof kinds
 
 const isKind = (id: string): id is Kind => Object.hasOwn(kinds, id)
 
+// The name stays with the pick: a page narrowed to someone may name nobody.
+const Person = Schema.Struct({ id: Schema.String, label: Schema.String })
+
 const Message = UiSchema.TaggedEnum({
 	PickedKinds: { kinds: Schema.Array(Schema.String) },
-	PickedUsers: { users: Schema.Array(Schema.String) },
+	PickedPeople: { people: Schema.Array(Person) },
 	ClickedMore: {},
 })
 
@@ -72,7 +75,7 @@ export const Activity = Html.component({
 	props: Schema.Struct({ coreId: Schema.String, serverId: Schema.String }),
 	model: Schema.Struct({
 		kinds: Schema.Array(Schema.String),
-		users: Schema.Array(Schema.String),
+		people: Schema.Array(Person),
 	}),
 	message: Message,
 	queries: {
@@ -83,16 +86,16 @@ export const Activity = Html.component({
 				serverId: props.serverId,
 				actions:
 					model.kinds.length === 0 ? null : model.kinds.filter(isKind).flatMap((id) => kinds[id]),
-				users: model.users.length === 0 ? null : model.users,
+				users: model.people.length === 0 ? null : model.people.map((person) => person.id),
 			}),
 		},
 	},
 })
 	.make({
-		init: () => ({ kinds: [], users: [] }),
+		init: () => ({ kinds: [], people: [] }),
 		update: {
 			PickedKinds: ($, { kinds }) => $.set({ ...$.model, kinds }),
-			PickedUsers: ($, { users }) => $.set({ ...$.model, users }),
+			PickedPeople: ($, { people }) => $.set({ ...$.model, people }),
 			ClickedMore: ($) => $.loadMore('activity'),
 		},
 		view: (h, model) => {
@@ -100,8 +103,13 @@ export const Activity = Html.component({
 			const users = Object.fromEntries(
 				(loaded?.pages ?? []).flatMap((page) => Object.entries(page.users)),
 			)
-			const people = Object.entries(users).map(([id, user]) => ({ id, label: user.username }))
-			const filtered = model.kinds.length > 0 || model.users.length > 0
+			const people = [
+				...model.people,
+				...Object.entries(users)
+					.filter(([id]) => !model.people.some((person) => person.id === id))
+					.map(([id, user]) => ({ id, label: user.username })),
+			]
+			const filtered = model.kinds.length > 0 || model.people.length > 0
 			return h.div.class('flex flex-col gap-4').children(
 				h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Activity log'),
 				FilterPills(h, {
@@ -109,11 +117,14 @@ export const Activity = Html.component({
 					options: Object.keys(kinds).map((id) => ({ id, label: id })),
 					onInput: (kinds) => Message.PickedKinds({ kinds }),
 				}),
-				people.length > 1 || model.users.length > 0
+				people.length > 1 || model.people.length > 0
 					? FilterPills(h, {
-							value: model.users,
+							value: model.people.map((person) => person.id),
 							options: people,
-							onInput: (users) => Message.PickedUsers({ users }),
+							onInput: (ids) =>
+								Message.PickedPeople({
+									people: people.filter((person) => ids.includes(person.id)),
+								}),
 							all: ' Everyone ',
 						})
 					: null,

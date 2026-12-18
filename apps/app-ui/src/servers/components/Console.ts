@@ -30,7 +30,7 @@ const LEVEL_TONES = {
 	trace: 'text-secondary',
 } as const
 
-class SendServerCommand extends Command.Service<SendServerCommand>()('servers/SendCommand', {
+export class SendServerCommand extends Command.Service<SendServerCommand>()('servers/SendCommand', {
 	args: { coreId: Schema.String, serverId: Schema.String, command: Schema.String },
 	success: Message,
 }) {

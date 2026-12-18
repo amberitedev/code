@@ -64,7 +64,7 @@ const Message = UiSchema.TaggedEnum({
 	FailedCheckReach: { message: Schema.String },
 })
 
-class SetServerPower extends Command.Service<SetServerPower>()('servers/SetPower', {
+export class SetServerPower extends Command.Service<SetServerPower>()('servers/SetPower', {
 	args: {
 		coreId: Schema.String,
 		serverId: Schema.String,
@@ -114,7 +114,7 @@ class RenameServer extends Command.Service<RenameServer>()('servers/RenameServer
 }
 
 /** Stops an install and undoes what it did. */
-class CancelInstall extends Command.Service<CancelInstall>()('servers/CancelInstall', {
+export class CancelInstall extends Command.Service<CancelInstall>()('servers/CancelInstall', {
 	args: { coreId: Schema.String, executionId: Schema.String },
 	success: Message,
 }) {
@@ -136,7 +136,7 @@ class CancelInstall extends Command.Service<CancelInstall>()('servers/CancelInst
 }
 
 /** Asks the Core to test the server from the internet; the report arrives on the server's feed. */
-class CheckServerReach extends Command.Service<CheckServerReach>()('servers/CheckReach', {
+export class CheckServerReach extends Command.Service<CheckServerReach>()('servers/CheckReach', {
 	args: { coreId: Schema.String, serverId: Schema.String },
 	success: Message,
 }) {

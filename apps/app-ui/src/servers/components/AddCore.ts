@@ -51,7 +51,7 @@ const failed = Effect.catch((error: unknown) =>
 	Effect.succeed(Message.Failed({ message: refusal(error) })),
 )
 
-class LookUpCode extends Command.Service<LookUpCode>()('servers/LookUpCode', {
+export class LookUpCode extends Command.Service<LookUpCode>()('servers/LookUpCode', {
 	args: { code: Schema.String },
 	success: Message,
 }) {
@@ -68,7 +68,7 @@ class LookUpCode extends Command.Service<LookUpCode>()('servers/LookUpCode', {
 	)
 }
 
-class ApproveCode extends Command.Service<ApproveCode>()('servers/ApproveCode', {
+export class ApproveCode extends Command.Service<ApproveCode>()('servers/ApproveCode', {
 	args: { code: Schema.String },
 	success: Message,
 	// The account's Cores are listed again, with the new one.
@@ -157,8 +157,9 @@ export const AddCore = Html.component({
 												disabled: working,
 												inputClass:
 													'!h-20 !w-[20rem] text-center font-mono !text-4xl font-bold uppercase tracking-widest',
+												inputAttrs: { 'aria-label': 'Code' },
 												onInput: (value) => Message.UpdatedCode({ code: String(value ?? '') }),
-											}).attr('aria-label', 'Code'),
+											}),
 											error,
 										),
 										h.p
