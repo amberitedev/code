@@ -36,6 +36,9 @@ export const SandboxSettings = Schema.Struct({
 export type SandboxSettings = typeof SandboxSettings.Type
 
 /** What only the App has: its look, its behavior, and the game window. */
+/** The most recent instances the nav rail shows. */
+export const QUICK_INSTANCES_MAX = 20
+
 export const ClientSettings = Schema.Struct({
 	maxConcurrentDownloads: Num.u32,
 	maxConcurrentWrites: Num.u32,
@@ -55,6 +58,8 @@ export const ClientSettings = Schema.Struct({
 	showScreenshotsTabInInstances: Schema.Boolean,
 	showSkinSelectorInSidebar: Schema.Boolean,
 	showJumpIn: Schema.Boolean,
+	/** How many recent instances the nav rail shows, as many as fit at `QUICK_INSTANCES_MAX`. */
+	quickInstanceCount: Num.u32.check(Schema.isLessThanOrEqualTo(QUICK_INSTANCES_MAX)),
 	alwaysShowCopyDetails: Schema.Boolean,
 	hideInstalledModpacks: Schema.Boolean,
 	advancedFiltersCollapsed: Schema.Boolean,

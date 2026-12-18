@@ -48,6 +48,7 @@ const CLIENT_COLUMNS: &[(&str, &str)] = &[
     ("theme", "theme"),
     ("locale", "locale"),
     ("defaultPage", "default_page"),
+    ("quickInstanceCount", "quick_instance_count"),
     ("customDir", "custom_dir"),
     ("skippedUpdate", "skipped_update"),
     (

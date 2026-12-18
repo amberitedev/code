@@ -159,10 +159,6 @@ export const NavRail = <M, R>(
 					key: 'quick-instances',
 					props: { activeInstanceId: 'id' in route.params ? route.params.id : null },
 				}),
-				h.div
-					.class('flex shrink-0 items-center justify-center py-2')
-					.attrs({ role: 'separator', 'aria-orientation': 'horizontal' })
-					.children(h.div.class('h-px w-8 bg-surface-5')),
 				h.div.class('flex shrink-0 flex-col items-center').children(
 					NavButton(
 						h,
