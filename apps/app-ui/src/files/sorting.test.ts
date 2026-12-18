@@ -2,12 +2,7 @@ import { describe, expect, it } from 'vite-plus/test'
 
 import type { InstanceFileItem } from '@amberite/contracts/engine'
 
-import {
-	handleFileSort,
-	initialFileSortState,
-	setFileViewFilter,
-	sortFileItems,
-} from './sorting.ts'
+import { handleFileSort, initialFileSortState, sortFileItems } from './sorting.ts'
 
 const file = (name: string, modified: number, created: number, size: number) =>
 	({
@@ -40,7 +35,7 @@ const items: ReadonlyArray<InstanceFileItem> = [
 ]
 
 describe('file-sorting', () => {
-	it('keeps directories first in all view and sorts alphabetically by default', () => {
+	it('keeps directories first and sorts alphabetically by default', () => {
 		expect(sortFileItems(items, initialFileSortState).map((i) => i.name)).toEqual([
 			'config',
 			'mods',
@@ -51,7 +46,7 @@ describe('file-sorting', () => {
 
 	it('toggles direction when clicking the same field and resets when switching fields', () => {
 		const descName = handleFileSort(initialFileSortState, 'name')
-		expect(descName).toEqual({ sortField: 'name', sortDesc: true, viewFilter: 'all' })
+		expect(descName).toEqual({ sortField: 'name', sortDesc: true })
 		expect(sortFileItems(items, descName).map((i) => i.name)).toEqual([
 			'mods',
 			'config',
@@ -60,7 +55,7 @@ describe('file-sorting', () => {
 		])
 
 		const sizeAsc = handleFileSort(descName, 'size')
-		expect(sizeAsc).toEqual({ sortField: 'size', sortDesc: false, viewFilter: 'all' })
+		expect(sizeAsc).toEqual({ sortField: 'size', sortDesc: false })
 		// Default (sortDesc: false) sorts size descending (largest first), matching the original.
 		expect(sortFileItems(items, sizeAsc).map((i) => i.name)).toEqual([
 			'mods',
@@ -68,16 +63,5 @@ describe('file-sorting', () => {
 			'alpha.txt',
 			'zeta.txt',
 		])
-	})
-
-	it('filters to filesOnly and foldersOnly', () => {
-		expect(
-			sortFileItems(items, setFileViewFilter(initialFileSortState, 'filesOnly')).map((i) => i.name),
-		).toEqual(['alpha.txt', 'zeta.txt'])
-		expect(
-			sortFileItems(items, setFileViewFilter(initialFileSortState, 'foldersOnly')).map(
-				(i) => i.name,
-			),
-		).toEqual(['config', 'mods'])
 	})
 })
