@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { libraryGroups, UNGROUPED } from './library.ts'
+import { defaultLibraryDisplay, libraryGroups, UNGROUPED } from './library.ts'
 import { instance } from './testInstance.ts'
 
 const noGroups = { groups: [], memberships: {} }
@@ -21,7 +21,7 @@ describe('libraryGroups', () => {
 			instances,
 			new Set(['Hidden survival']),
 			' SURV ',
-			{ sortBy: 'name', groupBy: 'none' },
+			{ ...defaultLibraryDisplay, sortBy: 'name', groupBy: 'none' },
 			noGroups,
 		)
 		expect(names(groups)).toEqual([['', ['Survival', 'Survival 2']]])
@@ -32,7 +32,7 @@ describe('libraryGroups', () => {
 			[instance('Pack 10'), instance('Pack 9'), instance('pack 1')],
 			new Set(),
 			'',
-			{ sortBy: 'name', groupBy: 'none' },
+			{ ...defaultLibraryDisplay, sortBy: 'name', groupBy: 'none' },
 			noGroups,
 		)
 		expect(names(groups)).toEqual([['', ['pack 1', 'Pack 9', 'Pack 10']]])
@@ -46,7 +46,13 @@ describe('libraryGroups', () => {
 		]
 		expect(
 			names(
-				libraryGroups(instances, new Set(), '', { sortBy: 'name', groupBy: 'loader' }, noGroups),
+				libraryGroups(
+					instances,
+					new Set(),
+					'',
+					{ ...defaultLibraryDisplay, sortBy: 'name', groupBy: 'loader' },
+					noGroups,
+				),
 			),
 		).toEqual([
 			['Fabric', ['Fabric']],
@@ -59,7 +65,7 @@ describe('libraryGroups', () => {
 					instances,
 					new Set(),
 					'',
-					{ sortBy: 'name', groupBy: 'gameVersion' },
+					{ ...defaultLibraryDisplay, sortBy: 'name', groupBy: 'gameVersion' },
 					noGroups,
 				),
 			),
@@ -82,7 +88,7 @@ describe('libraryGroups', () => {
 					instances,
 					new Set(),
 					'',
-					{ sortBy: 'name', groupBy: 'instanceType' },
+					{ ...defaultLibraryDisplay, sortBy: 'name', groupBy: 'instanceType' },
 					noGroups,
 				),
 			),
@@ -97,7 +103,7 @@ describe('libraryGroups', () => {
 			[instance('Both'), instance('Faved'), instance('Loose')],
 			new Set(),
 			'',
-			{ sortBy: 'name', groupBy: 'group' },
+			{ ...defaultLibraryDisplay, sortBy: 'name', groupBy: 'group' },
 			{
 				groups: [
 					{ id: 'group:favorites', name: 'Favorites' },
@@ -119,12 +125,34 @@ describe('libraryGroups', () => {
 			[instance('Faved')],
 			new Set(),
 			'',
-			{ sortBy: 'name', groupBy: 'group' },
+			{ ...defaultLibraryDisplay, sortBy: 'name', groupBy: 'group' },
 			{
 				groups: [{ id: 'group:favorites', name: 'Favorites' }],
 				memberships: { Faved: ['group:favorites'] },
 			},
 		)
 		expect(groups.map((group) => group.id)).toEqual(['group:favorites'])
+	})
+	it('keeps the instances every filter picks, and drops the groups a filter empties', () => {
+		const groups = libraryGroups(
+			[
+				instance('Fabric 1.21', { gameVersion: '1.21.1' }),
+				instance('Fabric 1.20', { gameVersion: '1.20.1' }),
+				instance('Forge 1.21', { loader: 'forge', gameVersion: '1.21.1' }),
+			],
+			new Set(),
+			'',
+			{
+				...defaultLibraryDisplay,
+				sortBy: 'name',
+				groupBy: 'group',
+				filters: { ...defaultLibraryDisplay.filters, loader: ['fabric'], gameVersion: ['1.21.1'] },
+			},
+			{
+				groups: [{ id: 'empty', name: 'Empty' }],
+				memberships: {},
+			},
+		)
+		expect(names(groups)).toEqual([['', ['Fabric 1.21']]])
 	})
 })

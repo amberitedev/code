@@ -10,6 +10,7 @@ import type { Instance } from '@amberite/contracts/engine'
 import { FAVORITES_GROUP_ID } from '@amberite/contracts/playing'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/effect-ui/components/base/buttons/IconButton'
+import { DropdownFilterBar } from '@amberite/effect-ui/components/base/DropdownFilterBar'
 import { Input } from '@amberite/effect-ui/components/base/inputs/Input'
 import { Tooltip } from '@amberite/effect-ui/components/floating/Tooltip'
 import { ConfirmModal } from '@amberite/effect-ui/components/modal/ConfirmModal'
@@ -19,6 +20,7 @@ import { defineMessages, type VIntl } from '@amberite/effect-ui/composables/i18n
 import { I18n } from '@amberite/effect-ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
 import { commonMessages } from '@amberite/effect-ui/utils/common-messages'
+import { formatLoaderLabel } from '@amberite/effect-ui/utils/loaders'
 import ArrowUpDownIcon from '@modrinth/assets/icons/arrow-up-down.svg?view'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
@@ -60,7 +62,10 @@ import {
 import { isInstalling, isPlaying, loaderLabel } from '../instance.ts'
 import {
 	defaultLibraryDisplay,
+	filterValue,
+	isNarrowed,
 	LibraryDisplay,
+	LibraryFilter,
 	type LibraryGroup,
 	LibraryGroupBy,
 	libraryGroups,
@@ -76,6 +81,15 @@ const messages = defineMessages({
 		id: 'app.library.search.no-results.title',
 		defaultMessage: 'No instances match your search.',
 	},
+	filterBy: { id: 'app.library.filter.label', defaultMessage: 'Filter by' },
+	addFilter: { id: 'app.library.filter.add', defaultMessage: 'Add filter' },
+	clearFilters: { id: 'app.library.filter.clear', defaultMessage: 'Clear filters' },
+	sharing: { id: 'app.library.filter.sharing', defaultMessage: 'Sharing' },
+	shared: { id: 'app.library.filter.sharing.shared', defaultMessage: 'Shared' },
+	notShared: { id: 'app.library.filter.sharing.not-shared', defaultMessage: 'Not shared' },
+	owner: { id: 'app.library.filter.owner', defaultMessage: 'Owner' },
+	ownerMe: { id: 'app.library.filter.owner.me', defaultMessage: 'You' },
+	ownerOthers: { id: 'app.library.filter.owner.others', defaultMessage: 'Others' },
 	newInstance: { id: 'app.library.context-menu.create-instance', defaultMessage: 'New instance' },
 	sortBy: { id: 'app.library.sort.label', defaultMessage: 'Sort by' },
 	groupBy: { id: 'app.library.group-by.label', defaultMessage: 'Group by' },
@@ -181,6 +195,8 @@ const Message = UiSchema.TaggedEnum({
 	ChangedSearch: { search: Schema.String },
 	PickedSort: { sortBy: LibrarySort },
 	PickedGroupBy: { groupBy: LibraryGroupBy },
+	ChangedFilter: { filter: LibraryFilter, values: Schema.Array(Schema.String) },
+	ClearedFilters: {},
 	ToggledGroup: { id: Schema.String },
 	ReorderedGroups: { from: Schema.Number, to: Schema.Number },
 	ClickedHide: { instanceId: Schema.String },
@@ -321,6 +337,15 @@ export const LibraryNoDeps = Html.component({
 			const display = { ...shownDisplay($.model), groupBy }
 			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
 		},
+		ChangedFilter: ($, { filter, values }) => {
+			const shown = shownDisplay($.model)
+			const display = { ...shown, filters: { ...shown.filters, [filter]: values } }
+			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
+		},
+		ClearedFilters: ($) => {
+			const display = { ...shownDisplay($.model), filters: defaultLibraryDisplay.filters }
+			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
+		},
 		ToggledGroup: ($, { id }) => {
 			const { collapsed, ...rest } = shownDisplay($.model)
 			const display = {
@@ -411,6 +436,7 @@ export const LibraryNoDeps = Html.component({
 		const { instances, processes, hidden, settings, groups: userGroups } = h.queries
 		const display = model.display
 		const hiddenIds = new Set(AsyncResult.isSuccess(hidden) ? hidden.value : [])
+		const narrowed = isNarrowed(model.search, shownDisplay(model).filters)
 		const groups =
 			display !== null && AsyncResult.isSuccess(instances)
 				? libraryGroups(
@@ -429,21 +455,31 @@ export const LibraryNoDeps = Html.component({
 				h.h2
 					.class('m-0 text-2xl font-semibold text-contrast')
 					.children(intl.formatMessage(messages.library)),
-				toolbar(h, intl, model.search, shownDisplay(model)),
+				toolbar(
+					h,
+					intl,
+					model.search,
+					shownDisplay(model),
+					AsyncResult.isSuccess(instances)
+						? instances.value.filter(
+								(instance) => !instance.launchBlocked && !hiddenIds.has(instance.id),
+							)
+						: [],
+				),
 				groups === undefined || display === null
 					? undefined
 					: groups.length === 0
-						? model.search.trim() === ''
+						? !narrowed
 							? undefined
 							: h.p
 									.class('m-0 text-base text-primary')
 									.children(intl.formatMessage(messages.noSearchResults))
 						: groupList(h, intl, groups, {
 								// The user's own groups, all of them shown, move by dragging.
-								sortable: display.groupBy === 'group' && model.search.trim() === '',
+								sortable: display.groupBy === 'group' && !narrowed,
 								section: (group, handle) =>
 									groupSection(h, intl, group, {
-										collapsed: model.search.trim() === '' && display.collapsed.includes(group.id),
+										collapsed: !narrowed && display.collapsed.includes(group.id),
 										showHeader: display.groupBy !== 'none',
 										editable: display.groupBy === 'group' && isUserGroup(group.id),
 										handle,
@@ -535,7 +571,78 @@ export const LibraryNoDeps = Html.component({
 	},
 })
 
-const toolbar = (h: Html.H<Message>, intl: VIntl, search: string, display: LibraryDisplay) =>
+const isLibraryFilter = Schema.is(LibraryFilter)
+
+const numeric = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
+
+/** The filters the library offers, from the values its instances have. */
+const filterCategories = (
+	intl: VIntl,
+	instances: ReadonlyArray<Instance>,
+	filters: LibraryDisplay['filters'],
+) => {
+	const values = (filter: LibraryFilter) => [...new Set(instances.map(filterValue[filter]))]
+	const options = (pairs: ReadonlyArray<readonly [string, string]>) =>
+		pairs.map(([value, label]) => ({ value, label }))
+	const shared = instances.some((instance) => instance.sharedInstance !== null)
+	return [
+		{
+			key: 'instanceType',
+			label: intl.formatMessage(messages.instanceType),
+			options: options([
+				['modpack', intl.formatMessage(messages.modpack)],
+				['server', intl.formatMessage(messages.server)],
+				['custom', intl.formatMessage(messages.custom)],
+			]),
+		},
+		{
+			key: 'gameVersion',
+			label: intl.formatMessage(messages.gameVersion),
+			options: values('gameVersion')
+				.toSorted((a, b) => numeric(b, a))
+				.map((version) => ({ value: version, label: version })),
+		},
+		{
+			key: 'loader',
+			label: intl.formatMessage(messages.loader),
+			options: values('loader')
+				.map((loader) => ({ value: loader, label: formatLoaderLabel(loader) }))
+				.toSorted((a, b) => a.label.localeCompare(b.label)),
+		},
+		...(shared || filters.sharing.length > 0
+			? [
+					{
+						key: 'sharing',
+						label: intl.formatMessage(messages.sharing),
+						options: options([
+							['shared', intl.formatMessage(messages.shared)],
+							['notShared', intl.formatMessage(messages.notShared)],
+						]),
+					},
+				]
+			: []),
+		...(shared || filters.owner.length > 0
+			? [
+					{
+						key: 'owner',
+						label: intl.formatMessage(messages.owner),
+						options: options([
+							['me', intl.formatMessage(messages.ownerMe)],
+							['others', intl.formatMessage(messages.ownerOthers)],
+						]),
+					},
+				]
+			: []),
+	]
+}
+
+const toolbar = (
+	h: Html.H<Message>,
+	intl: VIntl,
+	search: string,
+	display: LibraryDisplay,
+	instances: ReadonlyArray<Instance>,
+) =>
 	h.div.class('flex flex-col gap-2').children(
 		h.div.class('flex flex-wrap gap-2').children(
 			Input(h, {
@@ -576,7 +683,21 @@ const toolbar = (h: Html.H<Message>, intl: VIntl, search: string, display: Libra
 				]),
 				onPick: (groupBy) => Message.PickedGroupBy({ groupBy }),
 			}),
-			// PORT: the filter menu (instance type, game version, loader, sharing) goes here.
+			DropdownFilterBar(h, {
+				key: 'filters',
+				props: {
+					label: intl.formatMessage(messages.filterBy),
+					addLabel: intl.formatMessage(messages.addFilter),
+					clearLabel: intl.formatMessage(messages.clearFilters),
+					categories: filterCategories(intl, instances, display.filters),
+					value: display.filters,
+				},
+				onEmit: {
+					Changed: ({ key, values }) =>
+						isLibraryFilter(key) ? Message.ChangedFilter({ filter: key, values }) : undefined,
+					ClearedAll: () => Message.ClearedFilters(),
+				},
+			}),
 		),
 	)
 
