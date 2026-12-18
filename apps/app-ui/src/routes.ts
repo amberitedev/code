@@ -3,6 +3,10 @@ import { Route } from 'effect/ui'
 
 const id = { params: { id: Schema.String } }
 
+/** The instance a page installs to, as the old `?i=` links named it; `core` when it is a server's. */
+const target = { i: Schema.optional(Schema.String), core: Schema.optional(Schema.String) }
+const project = { params: { id: Schema.String }, search: target }
+
 /** Projects the old `/:projectType/:id` links named, now under `/project/:id`. */
 const PROJECT_TYPES = new Set(['mod', 'plugin', 'datapack', 'resourcepack', 'shader', 'modpack'])
 
@@ -19,7 +23,10 @@ export const AppRoute = Route.union(
 		ServerManageBackups: Route.make('/hosting/manage/:id/backups', id),
 		ServerManageAccess: Route.make('/hosting/manage/:id/access', id),
 		ServerManageHistory: Route.make('/hosting/manage/:id/history', id),
-		Browse: Route.make('/browse/:projectType', { params: { projectType: Schema.String } }),
+		Browse: Route.make('/browse/:projectType', {
+			params: { projectType: Schema.String },
+			search: target,
+		}),
 		Skins: Route.make('/skins'),
 		Screenshots: Route.make('/screenshots'),
 		// `/user/:user/:projectType?`: an optional param is two routes.
@@ -27,12 +34,13 @@ export const AppRoute = Route.union(
 		UserProjects: Route.make('/user/:user/:projectType', {
 			params: { user: Schema.String, projectType: Schema.String },
 		}),
-		Description: Route.make('/project/:id', id),
-		Versions: Route.make('/project/:id/versions', id),
+		Description: Route.make('/project/:id', project),
+		Versions: Route.make('/project/:id/versions', project),
 		Version: Route.make('/project/:id/version/:version', {
 			params: { id: Schema.String, version: Schema.String },
+			search: target,
 		}),
-		Gallery: Route.make('/project/:id/gallery', id),
+		Gallery: Route.make('/project/:id/gallery', project),
 		InstanceContent: Route.make('/instance/:id', id),
 		InstanceWorlds: Route.make('/instance/:id/worlds', id),
 		InstanceShare: Route.make('/instance/:id/share', id),
@@ -48,30 +56,55 @@ export const AppRoute = Route.union(
 		NotFound: Route.make('/*'),
 	},
 	// The old site's project links: `/mod/:id/versions` is `/project/:id/versions`.
-	Route.redirect('/:projectType/:id', ({ projectType, id }) =>
-		project(projectType, `${projectType}/${id}`, { _tag: 'Description', params: { id } }),
+	Route.redirect('/:projectType/:id', ({ projectType, id }, search) =>
+		projectPage(
+			projectType,
+			`${projectType}/${id}`,
+			{ _tag: 'Description', params: { id } },
+			search,
+		),
 	),
-	Route.redirect('/:projectType/:id/versions', ({ projectType, id }) =>
-		project(projectType, `${projectType}/${id}/versions`, { _tag: 'Versions', params: { id } }),
+	Route.redirect('/:projectType/:id/versions', ({ projectType, id }, search) =>
+		projectPage(
+			projectType,
+			`${projectType}/${id}/versions`,
+			{ _tag: 'Versions', params: { id } },
+			search,
+		),
 	),
-	Route.redirect('/:projectType/:id/version/:version', ({ projectType, id, version }) =>
-		project(projectType, `${projectType}/${id}/version/${version}`, {
-			_tag: 'Version',
-			params: { id, version },
-		}),
+	Route.redirect('/:projectType/:id/version/:version', ({ projectType, id, version }, search) =>
+		projectPage(
+			projectType,
+			`${projectType}/${id}/version/${version}`,
+			{ _tag: 'Version', params: { id, version } },
+			search,
+		),
 	),
-	Route.redirect('/:projectType/:id/gallery', ({ projectType, id }) =>
-		project(projectType, `${projectType}/${id}/gallery`, { _tag: 'Gallery', params: { id } }),
+	Route.redirect('/:projectType/:id/gallery', ({ projectType, id }, search) =>
+		projectPage(
+			projectType,
+			`${projectType}/${id}/gallery`,
+			{ _tag: 'Gallery', params: { id } },
+			search,
+		),
 	),
 )
 
 /** Where an old project link goes: its page for a project type, else not found. */
-function project<const T extends { readonly _tag: string; readonly params: object }>(
+function projectPage<const T extends { readonly _tag: string; readonly params: object }>(
 	projectType: string,
 	path: string,
 	page: T,
+	search: Readonly<Record<string, string | ReadonlyArray<string>>>,
 ) {
+	const { i, core } = search
 	return PROJECT_TYPES.has(projectType)
-		? { ...page, search: {} }
+		? {
+				...page,
+				search: {
+					...(typeof i === 'string' ? { i } : {}),
+					...(typeof core === 'string' ? { core } : {}),
+				},
+			}
 		: { _tag: 'NotFound' as const, params: { '*': path }, search: {} }
 }

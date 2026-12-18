@@ -1,4 +1,11 @@
-import { ModrinthApi, Project, ProjectNotFound } from '@amberite/contracts/modrinth'
+import {
+	ModrinthApi,
+	Project,
+	ProjectNotFound,
+	type TeamMember,
+	type Version,
+	VersionNotFound,
+} from '@amberite/contracts/modrinth'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -21,6 +28,24 @@ interface GetProject extends Request.Request<
 }
 const GetProject = Request.tagged<GetProject>('GetProject')
 
+interface GetVersion extends Request.Request<
+	Version,
+	VersionNotFound | HttpClientError.HttpClientError | Schema.SchemaError
+> {
+	readonly _tag: 'GetVersion'
+	readonly id: string
+}
+const GetVersion = Request.tagged<GetVersion>('GetVersion')
+
+interface GetTeam extends Request.Request<
+	ReadonlyArray<TeamMember>,
+	HttpClientError.HttpClientError | Schema.SchemaError
+> {
+	readonly _tag: 'GetTeam'
+	readonly id: string
+}
+const GetTeam = Request.tagged<GetTeam>('GetTeam')
+
 /** What the cache keeps for a lookup: the project, or that there is none. */
 class CachedProject extends Persistable.Class<{ payload: { readonly id: string } }>()(
 	'GetProject',
@@ -34,14 +59,19 @@ class CachedProject extends Persistable.Class<{ payload: { readonly id: string }
 
 /**
  * Modrinth's API, called straight from the page on desktop and web. `api` is every call in the
- * contract. `getProject` batches: lookups made in the same moment become one `projects?ids=` call.
- * Found and not-found answers are kept for 5 minutes; network failures are not.
+ * contract. `getProject`, `getVersion` and `getTeam` batch: lookups made in the same moment become
+ * one `?ids=` call. Projects found and not found are kept for 5 minutes; network failures are not.
  */
 export class Modrinth extends Context.Service<
 	Modrinth,
 	{
 		readonly api: HttpApiClient.ForApi<typeof ModrinthApi>
 		readonly getProject: (id: string) => Effect.Effect<Project, Request.Error<GetProject>>
+		readonly getVersion: (id: string) => Effect.Effect<Version, Request.Error<GetVersion>>
+		/** A team's members, empty for a team Modrinth does not know. */
+		readonly getTeam: (
+			id: string,
+		) => Effect.Effect<ReadonlyArray<TeamMember>, Request.Error<GetTeam>>
 	}
 >()('@amberite/client-runtime/modrinth') {
 	/**
@@ -124,10 +154,44 @@ export class Modrinth extends Context.Service<
 					}),
 				)
 
+				const versions = RequestResolver.make<GetVersion>(
+					Effect.fn('Modrinth.getVersions')(function* (entries) {
+						const found = yield* api.versions.getVersions({
+							query: { ids: entries.map(({ request }) => request.id) },
+						})
+						for (const entry of entries) {
+							const version = found.find(({ id }) => id === entry.request.id)
+							entry.completeUnsafe(
+								version === undefined ? Exit.fail(new VersionNotFound()) : Exit.succeed(version),
+							)
+						}
+					}),
+				)
+
+				const teams = RequestResolver.make<GetTeam>(
+					Effect.fn('Modrinth.getTeams')(function* (entries) {
+						const found = yield* api.users.getTeams({
+							query: { ids: entries.map(({ request }) => request.id) },
+						})
+						for (const entry of entries)
+							entry.completeUnsafe(
+								Exit.succeed(
+									found.find((members) => members[0]?.teamId === entry.request.id) ?? [],
+								),
+							)
+					}),
+				)
+
 				return Modrinth.of({
 					api,
 					getProject: Effect.fn('Modrinth.getProject')((id: string) =>
 						Effect.request(GetProject({ id }), projects),
+					),
+					getVersion: Effect.fn('Modrinth.getVersion')((id: string) =>
+						Effect.request(GetVersion({ id }), versions),
+					),
+					getTeam: Effect.fn('Modrinth.getTeam')((id: string) =>
+						Effect.request(GetTeam({ id }), teams),
 					),
 				})
 			}),
