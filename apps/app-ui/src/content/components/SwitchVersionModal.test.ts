@@ -57,7 +57,12 @@ it.effect('switching a mod to another version replaces its file, then closes', (
 				.click(HtmlLocator.role('option', { name: '1.0.0' }))
 				.click(HtmlLocator.role('button', { name: 'Switch version' }))
 				.expectExact(
-					SwitchVersion.make({ ...at, projectPath: 'mods/sodium-2.jar', versionId: 'v1' }),
+					SwitchVersion.make({
+						...at,
+						projectPath: 'mods/sodium-2.jar',
+						versionId: 'v1',
+						title: 'Sodium',
+					}),
 				)
 				.resolve(SwitchVersion, { _tag: 'Switched' })
 				.emitted(SwitchVersionModalEvents.Closed()),

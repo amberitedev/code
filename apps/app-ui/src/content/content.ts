@@ -1,3 +1,4 @@
+import type { Where } from '@amberite/client-runtime/instances'
 import type { ContentRow } from '@amberite/contracts/engine'
 import type { Project, TeamMember, Version } from '@amberite/contracts/modrinth'
 import { normalizeProjectType } from '@amberite/effect-ui/utils/common-messages'
@@ -113,3 +114,9 @@ export const versionIds = (rows: ReadonlyArray<ContentRow>) => [
 		),
 	),
 ]
+
+/** What to do about a file a running server or game holds, as Windows holds their jars. */
+export const heldFile = (where: Where, title: string) =>
+	where._tag === 'Core'
+		? `Stop the server to change ${title}.`
+		: `Close Minecraft to change ${title}.`

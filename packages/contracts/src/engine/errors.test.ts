@@ -175,11 +175,17 @@ describe('the content calls', () => {
 			'InstallProjectWithDependencies',
 			[...fetching, 'NoCompatibleVersion', 'ProjectNotFound', 'VersionNotFound'],
 		],
-		['UpdateProject', [...fetching, ...ownPath, 'NoUpdate', 'ProjectFrozen', 'VersionNotFound']],
-		['SwitchProjectVersion', [...fetching, ...ownPath, 'ProjectFrozen', 'VersionNotFound']],
-		['ToggleProject', [...ownPath, 'ContentDamaged', 'ContentNotFound']],
+		[
+			'UpdateProject',
+			[...fetching, ...ownPath, 'FileBusy', 'NoUpdate', 'ProjectFrozen', 'VersionNotFound'],
+		],
+		[
+			'SwitchProjectVersion',
+			[...fetching, ...ownPath, 'FileBusy', 'ProjectFrozen', 'VersionNotFound'],
+		],
+		['ToggleProject', [...ownPath, 'ContentDamaged', 'ContentNotFound', 'FileBusy']],
 		['SetProjectLocked', [...ownPath, 'ContentNotFound']],
-		['RemoveProject', [...ownPath, 'ContentDamaged', 'ContentNotFound']],
+		['RemoveProject', [...ownPath, 'ContentDamaged', 'ContentNotFound', 'FileBusy']],
 	])('%s refuses locked content, and fails with its own errors', (tag, own) => {
 		expect(errors(tag)).toEqual([...change, ...own].toSorted())
 	})

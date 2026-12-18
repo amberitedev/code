@@ -3,6 +3,7 @@ import type { Project } from '@amberite/contracts/modrinth'
 import { FocusInputOnClick } from '@amberite/effect-ui/components/base/inputs/Input'
 import { ConfirmModal, ConfirmModalEvents } from '@amberite/effect-ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/effect-ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Locator } from 'effect/ui/testing'
@@ -97,6 +98,43 @@ it.effect(
 				.resolve(ChangeContent, { _tag: 'FinishedChange', paths: ['mods/a.jar', 'mods/b.jar'] }),
 		),
 )
+
+it.effect('a file the running server holds says to stop it, and the list stays', () => {
+	const server = {
+		where: { _tag: 'Core' as const, coreId: 'home', name: 'Home' },
+		instanceId: 'smp',
+	}
+	return Effect.map(HtmlScene.make(ContentList, server), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('instance', instance('installed'))
+			.loaded('runs', [])
+			.loaded('content', [file('mods/lithium.jar')])
+			.loaded('linked', null)
+			.expectMount(FocusInputOnClick({}))
+			.click(HtmlLocator.role('switch', { name: 'lithium.jar' }))
+			.expectExact(
+				ChangeContent.make({ ...server, paths: ['mods/lithium.jar'], change: 'disable' }),
+			)
+			.resolve(ChangeContent, {
+				_tag: 'FileInUse',
+				paths: ['mods/lithium.jar'],
+				path: 'mods/lithium.jar',
+			})
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: 'Could not change content',
+						text: 'Stop the server to change lithium.jar.',
+						type: 'error',
+					},
+				}),
+			)
+			.expect(HtmlLocator.role('switch', { name: 'lithium.jar' }))
+			.toBeDisabled(false),
+	)
+})
 
 it.effect('an instance still installing shows why its content cannot change', () =>
 	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
