@@ -1,12 +1,15 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
-import { InstanceUpdate } from '@amberite/contracts/engine'
+import { InstanceLink, InstanceUpdate } from '@amberite/contracts/engine'
 import { MinecraftAccountRequired, QuickPlay } from '@amberite/contracts/playing'
 import { Dialog, Opener } from '@rsfx/platform-tauri'
 import { SecureRandom } from 'effect/crypto'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Command } from 'effect/ui'
 
 /** Why an action on an instance did not happen, as the user reads it. */
@@ -37,6 +40,65 @@ export class PlayInstance extends Command.Service<PlayInstance>()('playing/PlayI
 							),
 						),
 		),
+	)
+}
+
+const playsServerProject = (link: InstanceLink | null, projectId: string) =>
+	link?._tag === 'ServerProject'
+		? link.projectId === projectId
+		: link?._tag === 'ServerProjectModpack' && link.serverProjectId === projectId
+
+/**
+ * Joins a server project's server from the installed instance that plays it. Answers that
+ * instance's id, or `null` when none is installed.
+ */
+export class JoinServerProject extends Command.Service<JoinServerProject>()(
+	'playing/JoinServerProject',
+	{
+		args: { projectId: Schema.String },
+		success: Schema.NullOr(Schema.String),
+		error: Schema.Union([MinecraftAccountRequired, ActionFailed]),
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const engine = yield* Engine
+			const desktop = yield* Desktop
+			return Effect.fn('JoinServerProject')(function* ({ projectId }) {
+				const instances = yield* engine
+					.WatchInstances()
+					.pipe(Stream.runHead, Effect.mapError(failed))
+				const instance = Option.flatMap(instances, (all) =>
+					Arr.findFirst(all, ({ link }) => playsServerProject(link, projectId)),
+				)
+				if (Option.isNone(instance)) return null
+				const instanceId = instance.value.id
+				const worlds = yield* engine
+					.WatchInstanceWorlds({ instanceId })
+					.pipe(Stream.runHead, Effect.mapError(failed))
+				const address = Option.flatMap(worlds, (all) =>
+					Arr.findFirst(all, ({ kind }) =>
+						kind._tag === 'Server' && kind.projectId === projectId
+							? Option.some(kind.address)
+							: Option.none(),
+					),
+				)
+				yield* desktop
+					.PlayInstance({
+						instanceId,
+						quickPlay: Option.match(address, {
+							onNone: () => ({ _tag: 'None' }) as const,
+							onSome: (address) => ({ _tag: 'Server', address }) as const,
+						}),
+					})
+					.pipe(
+						Effect.mapError((error) =>
+							error._tag === 'MinecraftAccountRequired' ? error : failed(error),
+						),
+					)
+				return instanceId
+			})
+		}),
 	)
 }
 

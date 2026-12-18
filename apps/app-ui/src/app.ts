@@ -36,6 +36,12 @@ import { SkinsPage } from './skins/SkinsPage.ts'
 import { ShareInvites } from './sharing/components/ShareInvites.ts'
 import { AppRoute } from './routes.ts'
 import { NavRail } from './shell/nav.ts'
+import {
+	ClosedNewInstance,
+	NewInstance,
+	OpenedNewInstance,
+	ProvideNewInstance,
+} from './shell/new-instance.ts'
 import { OpenedLinks } from './shell/opened-links.ts'
 import { Startup } from './shell/startup.ts'
 import { ApplyTheme, ColorTheme, ProvideTheme } from './shell/theme.ts'
@@ -64,27 +70,20 @@ const ShellView = Html.component({
 		userId: Schema.NullOr(Schema.String),
 		settingsOpen: Schema.Boolean,
 		settingsTab: SettingsTab,
-		/** The tab the new instance modal opened on, while it is open. */
-		newInstance: Schema.NullOr(NewInstanceTab),
-		/** Counts each opening, so the modal starts fresh each time and still animates out. */
-		newInstanceRun: Schema.Number,
 	}),
 	message: ShellMessage,
-	reads: { intl: I18n },
+	reads: { intl: I18n, newInstance: NewInstance },
 }).make({
 	init: () => ({
 		userId: null,
 		settingsOpen: false,
 		settingsTab: 'appearance' as const,
-		newInstance: null,
-		newInstanceRun: 0,
 	}),
 	update: {
 		ClickedBack: ($) => $.run(Router.Back.make({}).pipe(Command.asNoop)),
 		ClickedForward: ($) => $.run(Router.Forward.make({}).pipe(Command.asNoop)),
-		OpenedNewInstance: ($, { tab }) =>
-			$.evolve({ newInstance: tab, newInstanceRun: $.model.newInstanceRun + 1 }),
-		ClosedNewInstance: ($) => $.evolve({ newInstance: null }),
+		OpenedNewInstance: ($, { tab }) => $.send(NewInstance, OpenedNewInstance({ tab })),
+		ClosedNewInstance: ($) => $.send(NewInstance, ClosedNewInstance()),
 		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
 		OpenedSettings: ($, { tab }) => $.evolve({ settingsOpen: true, settingsTab: tab }),
 		ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
@@ -193,8 +192,11 @@ const ShellView = Html.component({
 				},
 			}),
 			NewInstanceModal(h, {
-				key: `new-instance:${model.newInstanceRun}`,
-				props: { open: model.newInstance !== null, tab: model.newInstance ?? 'custom' },
+				key: `new-instance:${h.reads.newInstance.run}`,
+				props: {
+					open: h.reads.newInstance.tab !== null,
+					tab: h.reads.newInstance.tab ?? 'custom',
+				},
 				onEmit: { Closed: () => ShellMessage.ClosedNewInstance() },
 			}),
 		)
@@ -353,16 +355,19 @@ export const App = Html.component({
 																Startup(h, {
 																	props: { windowControls },
 																	slots: {
-																		default: h.div.class('contents').children(
-																			Shell(h, {
-																				props: {
-																					route: model.route,
-																					windowControls,
-																				},
-																			}),
-																			OpenedLinks(h, {}),
-																			Warnings(h, {}),
-																		),
+																		default: ProvideNewInstance(h, {
+																			view: () =>
+																				h.div.class('contents').children(
+																					Shell(h, {
+																						props: {
+																							route: model.route,
+																							windowControls,
+																						},
+																					}),
+																					OpenedLinks(h, {}),
+																					Warnings(h, {}),
+																				),
+																		}),
 																	},
 																}),
 														}),
