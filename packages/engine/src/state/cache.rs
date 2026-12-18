@@ -2,10 +2,7 @@
 //! what a modpack version holds, and the launcher metadata an offline launch needs. Modrinth's
 //! own data lives in [`Modrinth`](crate::modrinth::Modrinth)'s store instead.
 use crate::ErrorKind;
-use crate::state::{
-    EmbeddedContentMetadata, ModLoader, ProjectType, Sessions,
-    SharedInstanceRole,
-};
+use crate::state::{EmbeddedContentMetadata, ProjectType, Sessions};
 use crate::util::fetch::{FetchSemaphore, fetch_json};
 use anyhow::{Context, bail};
 use chrono::Utc;
@@ -31,8 +28,6 @@ pub enum CacheValueType {
     FileHash,
     ModpackFiles,
     EmbeddedContentMetadata,
-    /// Shared instances the user can access, for showing uninstalled ones in the library
-    SharedInstanceLibrary,
 }
 
 impl CacheValueType {
@@ -46,7 +41,6 @@ impl CacheValueType {
             CacheValueType::EmbeddedContentMetadata => {
                 "embedded_content_metadata"
             }
-            CacheValueType::SharedInstanceLibrary => "shared_instance_library",
         }
     }
 
@@ -59,7 +53,6 @@ impl CacheValueType {
             "embedded_content_metadata" => {
                 CacheValueType::EmbeddedContentMetadata
             }
-            "shared_instance_library" => CacheValueType::SharedInstanceLibrary,
             _ => CacheValueType::File,
         }
     }
@@ -71,8 +64,7 @@ impl CacheValueType {
             CacheValueType::FileHash => 30 * 24 * 60 * 60, // 30 days
             // ModpackFiles never expire - version_id is immutable so hashes never change
             CacheValueType::ModpackFiles
-            | CacheValueType::EmbeddedContentMetadata
-            | CacheValueType::SharedInstanceLibrary => {
+            | CacheValueType::EmbeddedContentMetadata => {
                 100 * 365 * 24 * 60 * 60 // 100 years (effectively never)
             }
             _ => 30 * 60, // 30 minutes
@@ -109,24 +101,6 @@ pub struct CachedModpackFiles {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct CachedSharedInstanceLibrary {
-    pub user_id: String,
-    pub instances: Vec<CachedSharedInstanceSummary>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct CachedSharedInstanceSummary {
-    pub shared_instance_id: String,
-    pub role: SharedInstanceRole,
-    pub manager_id: Option<String>,
-    pub name: String,
-    pub icon_url: Option<String>,
-    pub game_version: String,
-    pub loader: ModLoader,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CachedEmbeddedContentMetadata {
     pub cache_key: String,
     pub hash: String,
@@ -156,7 +130,6 @@ pub enum CacheValue {
     FileHash(CachedFileHash),
     ModpackFiles(CachedModpackFiles),
     EmbeddedContentMetadata(CachedEmbeddedContentMetadata),
-    SharedInstanceLibrary(CachedSharedInstanceLibrary),
 }
 
 pub use contracts::ReleaseChannel;
@@ -255,9 +228,6 @@ impl CacheValue {
             CacheValue::EmbeddedContentMetadata(_) => {
                 CacheValueType::EmbeddedContentMetadata
             }
-            CacheValue::SharedInstanceLibrary(_) => {
-                CacheValueType::SharedInstanceLibrary
-            }
         }
     }
 
@@ -274,9 +244,6 @@ impl CacheValue {
             CacheValue::ModpackFiles(files) => files.version_id.clone(),
             CacheValue::EmbeddedContentMetadata(metadata) => {
                 metadata.cache_key.clone()
-            }
-            CacheValue::SharedInstanceLibrary(library) => {
-                library.user_id.clone()
             }
         }
     }
@@ -301,9 +268,6 @@ impl CacheValue {
             CacheValue::ModpackFiles(files) => serde_json::to_value(files),
             CacheValue::EmbeddedContentMetadata(metadata) => {
                 serde_json::to_value(metadata)
-            }
-            CacheValue::SharedInstanceLibrary(library) => {
-                serde_json::to_value(library)
             }
         }
         .context("failed to serialize cache value")?;
@@ -899,8 +863,7 @@ impl CachedEntry {
             }
             // Written where they are learned, never fetched.
             CacheValueType::ModpackFiles
-            | CacheValueType::EmbeddedContentMetadata
-            | CacheValueType::SharedInstanceLibrary => vec![],
+            | CacheValueType::EmbeddedContentMetadata => vec![],
         })
     }
 
@@ -941,13 +904,6 @@ impl CachedEntry {
                     data,
                     id,
                     "embedded_content_metadata",
-                )?)
-            }
-            CacheValueType::SharedInstanceLibrary => {
-                CacheValue::SharedInstanceLibrary(parse(
-                    data,
-                    id,
-                    "shared_instance_library",
                 )?)
             }
         };
@@ -1085,55 +1041,6 @@ impl CachedEntry {
         }
 
         Ok(None)
-    }
-
-    pub async fn cache_shared_instance_library(
-        user_id: &str,
-        instances: Vec<CachedSharedInstanceSummary>,
-        pool: &SqliteClient,
-    ) -> crate::Result<()> {
-        let entry = CachedEntry {
-            id: user_id.to_string(),
-            alias: None,
-            expires: Utc::now().timestamp()
-                + CacheValueType::SharedInstanceLibrary.expiry(),
-            type_: CacheValueType::SharedInstanceLibrary,
-            data: Some(CacheValue::SharedInstanceLibrary(
-                CachedSharedInstanceLibrary {
-                    user_id: user_id.to_string(),
-                    instances,
-                },
-            )),
-        };
-
-        Self::upsert_many(&[entry], pool).await
-    }
-
-    pub async fn get_shared_instance_library(
-        user_id: &str,
-        pool: &SqliteClient,
-        fetch_semaphore: &FetchSemaphore,
-        sessions: &Sessions,
-    ) -> crate::Result<Vec<CachedSharedInstanceSummary>> {
-        let entry = Self::get(
-            CacheValueType::SharedInstanceLibrary,
-            user_id,
-            None,
-            pool,
-            fetch_semaphore,
-            sessions,
-        )
-        .await?;
-
-        if let Some(CachedEntry {
-            data: Some(CacheValue::SharedInstanceLibrary(library)),
-            ..
-        }) = entry
-        {
-            return Ok(library.instances);
-        }
-
-        Ok(Vec::new())
     }
 }
 

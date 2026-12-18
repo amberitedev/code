@@ -144,15 +144,22 @@ pub async fn publish_shared_instance(
     server_core: Option<String>,
     on_progress: &(dyn Fn(u64, u64) + Send + Sync),
 ) -> crate::Result<SharedInstanceAttachment> {
-    publish_shared_instance_inner(
-        instance_id,
-        &file_paths,
-        &removed_paths,
-        server_core.as_deref(),
-        on_progress,
-        state,
-    )
-    .await?;
+    // Held until the owner's applied version is recorded: the backend knows the new version
+    // first, and the publish preview judges the owner only under this lock.
+    state
+        .instance_locks
+        .shared(
+            instance_id,
+            publish_shared_instance_inner(
+                instance_id,
+                &file_paths,
+                &removed_paths,
+                server_core.as_deref(),
+                on_progress,
+                state,
+            ),
+        )
+        .await?;
     crate::changes::instance(state, instance_id);
 
     shared_attachment(instance_id, state).await?.ok_or(
@@ -193,8 +200,6 @@ pub async fn get_shared_instance_publish_preview(
             return Err(shared_instance_unavailable_error(reason));
         }
     };
-    ensure_owner_up_to_date(instance_id, &attachment, version.version, state)
-        .await?;
     let diffs =
         shared_instance_publish_diffs(&metadata, &version, &snapshot, state)
             .await?;
@@ -205,19 +210,47 @@ pub async fn get_shared_instance_publish_preview(
     for file in &mut files {
         file.shared = shared.contains(file.path.as_str());
     }
-    // Only a change is news: a Core's panel refetches on this event, and that refetch reads this
-    // preview again, so emitting every time loops.
-    if set_shared_instance_publish_status(
-        instance_id,
-        &attachment,
-        version.version,
-        !diffs.is_empty(),
-        state,
-    )
-    .await?
-    {
-        crate::changes::instance(state, instance_id);
-    }
+    // The owner's state is read again under the lock a publish holds, after the backend answered:
+    // a publish of this instance has then either not reached the backend or recorded its version.
+    state
+        .instance_locks
+        .shared(instance_id, async {
+            let Some(attachment) = shared_attachment(instance_id, state)
+                .await?
+                .filter(|current| current.id == attachment.id)
+            else {
+                return Ok(());
+            };
+            // A publish that ended after the backend answered recorded a newer version.
+            if attachment
+                .latest_version
+                .is_some_and(|latest| latest > version.version)
+            {
+                return Ok(());
+            }
+            ensure_owner_up_to_date(
+                instance_id,
+                &attachment,
+                version.version,
+                state,
+            )
+            .await?;
+            // Only a change is news: a Core's panel refetches on this event, and that refetch
+            // reads this preview again, so emitting every time loops.
+            if set_shared_instance_publish_status(
+                instance_id,
+                &attachment,
+                version.version,
+                !diffs.is_empty(),
+                state,
+            )
+            .await?
+            {
+                crate::changes::instance(state, instance_id);
+            }
+            Ok::<_, crate::Error>(())
+        })
+        .await?;
 
     Ok(Some(SharedInstancePublishPreview {
         shared_instance_id: attachment.id,

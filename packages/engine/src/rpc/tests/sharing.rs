@@ -9,10 +9,11 @@ use rsfx::rpc::RpcClient;
 use super::super::EngineRpcs;
 use super::super::engine_rpcs::{
     DismissSharedInstanceRestoredNotice, EnsureSharedInstance,
-    GetSharedInstancePublishSupportDetails, GetSharedInstanceRelinkPreview,
-    GetSharedInstanceUsers, LeaveRemoteSharedInstance,
-    ListSharedInstanceInvites, RelinkSharedInstance, RemoveSharedInstanceUsers,
-    RevokeSharedInstanceInvite, UnlinkSharedInstance, UnpublishSharedInstance,
+    GetSharedInstancePublishPreview, GetSharedInstancePublishSupportDetails,
+    GetSharedInstanceRelinkPreview, GetSharedInstanceUsers,
+    LeaveRemoteSharedInstance, ListSharedInstanceInvites, RelinkSharedInstance,
+    RemoveSharedInstanceUsers, RevokeSharedInstanceInvite,
+    UnlinkSharedInstance, UnpublishSharedInstance,
 };
 use super::{Ended, client, config, failed, failure, serve};
 use crate::Engine;
@@ -27,7 +28,9 @@ rsfx::import!({
     BackendError, BackendRpcs, Forbidden as BackendForbidden, ForbiddenReason, NotFound as BackendNotFound,
     NotFoundResource
 } from "@amberite/contracts/backend");
-use backend_rpcs::{GetInvite, GetSharedInstance, ListInstanceUsers};
+use backend_rpcs::{
+    GetInvite, GetLatestVersion, GetSharedInstance, ListInstanceUsers,
+};
 rsfx::rpc::rpc_group!(struct Share { ListInstanceUsers, GetSharedInstance, GetInvite });
 
 /// The instance `mine`, attached to the share `share` as `role`.
@@ -348,4 +351,91 @@ async fn the_calls_that_only_read_the_engine_answer() {
         instance_id: "mine".into(),
     };
     client.call(dismiss).await.unwrap();
+}
+
+rsfx::rpc::rpc_group!(struct Latest { GetLatestVersion });
+
+/// The bug this guards: a publish's version reaches the backend before the engine records it as
+/// the owner's, and a preview in that gap marked the owner behind their own publish.
+#[tokio::test]
+async fn a_preview_during_a_publish_never_finds_the_owner_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let (asked, backend_asked) = tokio::sync::oneshot::channel::<()>();
+    let asked = std::sync::Mutex::new(Some(asked));
+    let fake = FakeBackend::default();
+    let server = fake
+        .server::<Latest>()
+        .handle(move |_: GetLatestVersion, _| {
+            if let Some(asked) = asked.lock().unwrap().take() {
+                asked.send(()).unwrap();
+            }
+            std::future::ready(Ok(serde_json::from_value(serde_json::json!({
+                "manifest": {
+                    "content": {
+                        "modrinthIds": [],
+                        "modpackId": null,
+                        "removedFiles": [],
+                        "gameVersion": "1.20.1",
+                        "loader": "vanilla",
+                        "loaderVersion": "",
+                    },
+                    "versionHash": "0".repeat(64),
+                    "externalFiles": [],
+                },
+                "version": 2,
+                "ready": true,
+            }))
+            .unwrap()))
+        })
+        .build()
+        .unwrap();
+    let url = FakeBackend::serve(server).await;
+    let (engine, client) = host(dir.path(), Some(&url), true).await;
+    std::fs::create_dir_all(super::mine(dir.path())).unwrap();
+    attach(&engine, SharedInstanceRole::Owner).await;
+
+    // The publish: version 2 is on the backend, and the engine records it once the preview has
+    // read it.
+    let (entered, publishing) = tokio::sync::oneshot::channel();
+    let publish = tokio::spawn({
+        let engine = Arc::clone(&engine);
+        async move {
+            engine
+                .instance_locks
+                .shared("mine", async {
+                    entered.send(()).unwrap();
+                    backend_asked.await.unwrap();
+                    crate::state::set_shared_instance_sync_status(
+                        "mine",
+                        ContentSetSyncStatus::UpToDate,
+                        Some(2),
+                        Some(2),
+                        &engine.pool,
+                    )
+                    .await
+                    .unwrap();
+                })
+                .await;
+        }
+    });
+    publishing.await.unwrap();
+
+    let preview = client
+        .call(GetSharedInstancePublishPreview {
+            instance_id: "mine".into(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    publish.await.unwrap();
+
+    assert_eq!(preview.latest_version, 2);
+    let attachment = crate::state::get_instance("mine", &engine.pool)
+        .await
+        .unwrap()
+        .unwrap()
+        .shared_instance
+        .unwrap();
+    assert_eq!(attachment.applied_version, Some(2));
+    assert_ne!(attachment.status, ContentSetSyncStatus::UpdateAvailable);
 }

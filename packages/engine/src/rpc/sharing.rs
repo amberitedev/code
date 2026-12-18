@@ -15,7 +15,8 @@ use super::engine_rpcs::{
     InviteSharedInstanceUsers, InviteSharedInstanceUsersError,
     LeaveRemoteSharedInstance, LeaveRemoteSharedInstanceError,
     ListSharedInstanceInvites, ListSharedInstanceInvitesError,
-    RelinkSharedInstance, RelinkSharedInstanceError, RemoveSharedInstanceUsers,
+    PublishSharedInstance, PublishSharedInstanceError, RelinkSharedInstance,
+    RelinkSharedInstanceError, RemoveSharedInstanceUsers,
     RemoveSharedInstanceUsersError, RevokeSharedInstanceInvite,
     RevokeSharedInstanceInviteError, UnlinkSharedInstance,
     UnlinkSharedInstanceError, UnpublishRemoteSharedInstance,
@@ -54,6 +55,7 @@ pub(super) fn register(
             get_shared_instance_publish_preview,
             get_shared_instance_publish_support_details,
             ensure_shared_instance,
+            publish_shared_instance,
             unpublish_shared_instance,
             unlink_shared_instance,
             get_shared_instance_relink_preview,
@@ -251,6 +253,69 @@ impl Handlers {
                     .or_else(|| publish_failure(&error))
                     .unwrap_or_else(|| remote_failure(&error))
             })
+    }
+
+    async fn publish_shared_instance(
+        &self,
+        PublishSharedInstance {
+            instance_id,
+            file_paths,
+            removed_paths,
+            server_core_id,
+        }: PublishSharedInstance,
+        call: RpcContext,
+    ) -> Result<SharedInstanceAttachment, Failure<PublishSharedInstanceError>>
+    {
+        self.on_existing_instance(&call, &instance_id).await?;
+        let engine = std::sync::Arc::clone(&self.engine);
+        let id = instance_id.clone();
+        // Detached, so a caller that goes does not stop it with the share half made.
+        tokio::spawn(async move {
+            let name = crate::state::get_instance(&id, &engine.pool)
+                .await?
+                .map(|metadata| metadata.instance.name)
+                .unwrap_or_default();
+            let bar = crate::feeds::init_loading(
+                &engine.feeds,
+                crate::feeds::LoadingBarType::SharedInstancePublish {
+                    instance_id: id.clone(),
+                    instance_name: name,
+                },
+                1.0,
+                "Publishing shared instance",
+            )
+            .await?;
+            let sent = std::sync::Mutex::new(0.0);
+            instance::publish_shared_instance(
+                &engine,
+                &id,
+                file_paths,
+                removed_paths,
+                server_core_id,
+                &|uploaded, total| {
+                    let done = if total == 0 {
+                        1.0
+                    } else {
+                        uploaded as f64 / total as f64
+                    };
+                    let mut sent = sent
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    let _ =
+                        crate::feeds::emit_loading(&bar, done - *sent, None);
+                    *sent = done;
+                },
+            )
+            .await
+        })
+        .await
+        .map_err(die)?
+        .map(shared_instance)
+        .map_err(|error| {
+            owner_failure(&error, &instance_id)
+                .or_else(|| publish_failure(&error))
+                .unwrap_or_else(|| remote_failure(&error))
+        })
     }
 
     async fn unpublish_shared_instance(

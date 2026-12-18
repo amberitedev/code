@@ -55,7 +55,6 @@ mod diff;
 mod history;
 mod install;
 mod invites;
-mod library;
 mod publish;
 mod relink;
 mod report;
@@ -89,9 +88,6 @@ pub use self::invites::{
     get_shared_instance_users, invite_shared_instance_users,
     remove_shared_instance_users, revoke_shared_instance_invite,
 };
-pub use self::library::{
-    cache_shared_instance_library, get_cached_shared_instance_library,
-};
 pub use self::publish::{
     get_shared_instance_publish_preview, leave_remote_shared_instance,
     publish_shared_instance, unlink_shared_instance,
@@ -117,9 +113,3 @@ pub use self::types::{
     SharedInstanceUpdateDiffType, SharedInstanceUpdatePreview,
     SharedInstanceUser, SharedInstanceUsers,
 };
-
-pub async fn can_active_user_use_shared_instances(
-    state: &Engine,
-) -> crate::Result<bool> {
-    Ok(state.sessions.backend().is_some())
-}

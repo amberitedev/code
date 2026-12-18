@@ -212,6 +212,7 @@ describe('the sharing calls', () => {
 		['RevokeSharedInstanceInvite', [...remote, 'NotShareOwner']],
 		['UnpublishSharedInstance', [...remote, 'NotShareOwner']],
 		['InviteSharedInstanceUsers', [...publishing, 'NotShareOwner']],
+		['PublishSharedInstance', [...publishing, 'NotShareOwner']],
 		['CreateSharedInstanceInviteLink', [...publishing, 'InvalidInviteSettings', 'NotShareOwner']],
 		['EnsureSharedInstance', [...publishing, 'NotShareable']],
 		[
