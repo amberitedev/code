@@ -65,6 +65,7 @@ const fields: ReadonlyArray<Field> = [
 	feature('showWorldsTabInInstances'),
 	feature('showScreenshotsTabInInstances'),
 	feature('showSkinSelectorInSidebar'),
+	behaviorField('syncFeaturesAcrossDevices', 'quickInstanceCount', 'quickInstanceCount'),
 	{
 		flag: null,
 		chosen: ({ localization }) =>

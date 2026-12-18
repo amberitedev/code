@@ -34,7 +34,6 @@ export const ButtonLink = <M>(
 		disabled = false,
 	}: ButtonLinkProps,
 ) =>
-	// PORT: RouterLink's `router-link-active` classes on an app path.
 	ButtonFrame(h.a, { type, color, size, interaction }).attrs({
 		href: disabled ? undefined : href,
 		target,

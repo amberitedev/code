@@ -58,7 +58,12 @@ export const NewModal = Html.component({
 		/** Classes and a label the old `$attrs` put on the dialog. */
 		bodyClass: Schema.optional(Schema.String),
 		ariaLabelledby: Schema.optional(Schema.String),
-		// PORT: animateResize, the mobile sheet's drag to dismiss, warnOnClose and initialFocus.
+		/**
+		 * Opening focuses the header, not the body's first control. A body element can take the
+		 * focus itself with `autofocus`, which the dialog looks for.
+		 */
+		focusHeader: Schema.optional(Schema.Boolean),
+		// PORT: animateResize and the mobile sheet's drag to dismiss.
 	}),
 	model: Schema.Null,
 	message: Message,
@@ -184,9 +189,15 @@ export const NewModal = Html.component({
 												.children(
 													dialog
 														.title(
-															h.h2.class(
-																'm-0 flex min-w-0 items-center gap-3 text-wrap break-words',
-															),
+															h.h2
+																.class(
+																	'm-0 flex min-w-0 items-center gap-3 text-wrap break-words focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-shadow',
+																)
+																.attrs(
+																	h.props.focusHeader === true
+																		? { tabindex: '-1', autofocus: '' }
+																		: {},
+																),
 														)
 														.children(
 															// PORT: the `title` slot's fallback; a modal fills the slot or gives `header`.

@@ -33,6 +33,7 @@ describe('preferencesUpdate', () => {
 				showWorldsTabInInstances: client.showWorldsTabInInstances,
 				showScreenshotsTabInInstances: client.showScreenshotsTabInInstances,
 				showSkinSelectorInSidebar: client.showSkinSelectorInSidebar,
+				quickInstanceCount: client.quickInstanceCount,
 			},
 		})
 	})

@@ -11,7 +11,6 @@ import { Button } from '../base/buttons/Button.ts'
 import { Input } from '../base/inputs/Input.ts'
 import { NewModal } from './NewModal.ts'
 
-// PORT: @modrinth/utils `renderString` also allowed sanitized raw HTML; this escapes it.
 const markdown = new MarkdownIt('default', { html: false, linkify: true, breaks: false })
 
 const IconSchema = Schema.declare((input: unknown): input is Icon => typeof input === 'function')

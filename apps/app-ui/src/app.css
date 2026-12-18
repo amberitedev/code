@@ -44,6 +44,10 @@
 	grid-template-columns: 1fr 300px;
 }
 
+.app-contents:not(.sidebar-enabled) {
+	--right-bar-width: 0px;
+}
+
 .loading-indicator-container {
 	border-top-left-radius: var(--radius-xl);
 	overflow: hidden;
