@@ -650,7 +650,9 @@ pub(super) async fn forget_players(
     Ok(())
 }
 
-/// Keeps `hold` until the server's installs end or fail, then says the server changed.
+/// Keeps `hold` until the server's installs end or fail, then refreshes its instance's watchers.
+/// Dropping the hold ends its `Installing` phase, from which the power follower in `events.rs`
+/// sends `ServerChanged`.
 pub(super) async fn finish_job(
     state: Arc<CoreState>,
     hold: crate::servers::Hold,

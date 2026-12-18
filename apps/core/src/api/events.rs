@@ -127,6 +127,7 @@ enum ConsoleEvent {
 fn log_event(server: String, line: String) -> ConsoleEvent {
     ConsoleEvent::Log(LogPayload {
         instance_id: server,
+        seq: 0,
         event: LogEvent::Legacy { message: line },
     })
 }

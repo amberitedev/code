@@ -406,15 +406,19 @@ pub(crate) fn watch_instance_events(
                         }
                     }
 
+                    // Changed paths invalidate their instance's files themselves.
+                    for instance_id in touched
+                        .iter()
+                        .filter(|id| !changed_files.contains_key(*id))
+                    {
+                        changes::files(&state, instance_id);
+                    }
                     for (instance_id, names) in changed_files {
                         changes::paths(
                             &state,
                             &instance_id,
                             names.into_iter().collect(),
                         );
-                    }
-                    for instance_id in touched {
-                        changes::files(&state, &instance_id);
                     }
                 }
                 Err(error) => tracing::warn!("Unable to watch file: {error:?}"),

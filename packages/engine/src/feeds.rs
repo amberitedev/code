@@ -1,6 +1,7 @@
-//! What an engine streams beside its lists: loading bars, a `SubscriptionRef` of the whole list,
-//! and warnings, game log lines and changed paths, each a `PubSub` of messages. The host makes the
-//! feeds before the engine starts, so the engine's startup is seen.
+//! What an engine streams beside its lists: its loading bars, as a `SubscriptionRef` of the bars
+//! now, and warnings, game log lines and changed paths, each a `PubSub` of messages. The host
+//! makes the feeds before the engine starts; a `PubSub` reader sees only what is published after
+//! it subscribes, so one that must see the engine's startup subscribes before it starts.
 use futures::prelude::*;
 use rsfx::{PubSub, SubscriptionRef};
 use serde::{Deserialize, Serialize};
@@ -189,6 +190,11 @@ mod log_types {
     #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
     pub struct LogPayload {
         pub instance_id: String,
+        /// The game's log buffer numbers its messages, so a reader that read the buffer skips the
+        /// ones it held. In-process only; 0 for a line no buffer holds.
+        #[serde(skip)]
+        #[cfg_attr(feature = "export-ts", ts(skip))]
+        pub seq: u64,
         #[serde(flatten)]
         #[cfg_attr(feature = "export-ts", ts(flatten))]
         pub event: LogEvent,

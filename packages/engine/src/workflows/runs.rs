@@ -145,7 +145,7 @@ impl Runs {
     }
 
     /// Matches the list to rsfx's runs: a finished run leaves, one a restart found joins from its
-    /// payload, and a listed run takes rsfx's status.
+    /// payload, and a listed run takes rsfx's status. Publishes only when the list moved.
     pub(super) async fn follow(
         &self,
         engine: &WorkflowEngine,
@@ -160,12 +160,17 @@ impl Runs {
                 found.insert(id.clone(), row);
             }
         }
-        self.rows.update(|rows| {
-            rows.retain(|id, _| live.contains_key(id));
-            rows.extend(found);
-            for (id, row) in rows.iter_mut() {
+        // The rows read now, not `listed`: a run may have begun or moved while payloads were read.
+        self.rows.update_some(|rows| {
+            let mut next = rows.clone();
+            next.retain(|id, _| live.contains_key(id));
+            for (id, row) in found {
+                next.entry(id).or_insert(row);
+            }
+            for (id, row) in &mut next {
                 row.status = status(&live[id].status, row.phase.clone());
             }
+            (next != *rows).then_some(next)
         });
     }
 

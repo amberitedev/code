@@ -21,8 +21,13 @@ enum WindowChange {
 }
 
 /// Connects presence, starts synced options and follows the running games, the instance list
-/// and the files that change in instances.
-pub fn start(engine: &Desktop, presence: Arc<Presence>, app: AppHandle) {
+/// and `paths`, the files that change in instances.
+pub fn start(
+    engine: &Desktop,
+    presence: Arc<Presence>,
+    app: AppHandle,
+    paths: impl Stream<Item = engine::ChangedPaths> + Send + 'static,
+) {
     tauri::async_runtime::spawn(start_presence(
         engine.clone(),
         Arc::clone(&presence),
@@ -38,7 +43,6 @@ pub fn start(engine: &Desktop, presence: Arc<Presence>, app: AppHandle) {
         engine.downgrade(),
         instance_lists(engine),
     ));
-    let paths = engine.feeds.paths().subscribe();
     let weak = engine.downgrade();
     tauri::async_runtime::spawn(paths.for_each(move |changed| {
         let engine = weak.upgrade();

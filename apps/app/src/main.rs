@@ -58,6 +58,8 @@ async fn start_engine(
     presence: Arc<presence::Presence>,
 ) -> anyhow::Result<Desktop> {
     tracing::info!("Initializing app state...");
+    // Before the engine opens, so the files its startup changes are caught up with too.
+    let paths = feeds.paths().subscribe();
     let started = async {
         let state = data_dir::open(
             data_dir::resolve(&app.config().identifier)?,
@@ -79,7 +81,7 @@ async fn start_engine(
             concat!("amberite-app@", env!("CARGO_PKG_VERSION")),
         );
         accounts::self_hosted::bind_origin(state.db(), &state.sessions).await?;
-        reactions::start(&state, Arc::clone(&presence), app.clone());
+        reactions::start(&state, Arc::clone(&presence), app.clone(), paths);
         #[cfg(debug_assertions)]
         dev::sign_in(&state, &presence).await;
         let prewarming = state.clone();

@@ -84,9 +84,9 @@ normal browser tab.
   again. A write that skips the `changes` functions reaches no watcher. Data only in memory, such
   as running games, loading bars and install runs, is a `SubscriptionRef`. Messages, such as game
   log lines and warnings, go through a sliding `PubSub`, which drops the oldest for a reader that
-  falls behind; a reader that needs what came before, such as a log screen, subscribes and then
-  reads the engine's buffer. A watch runs only while someone watches it, so leaving a screen stops
-  its work on a Core. Rust follows the same streams: the App's reactions watch the running games
+  falls behind; a reader that needs what came before, such as a log screen, subscribes, reads the
+  engine's buffer, then skips the messages the buffer held by their sequence number. A watch runs
+  only while someone watches it, so leaving a screen stops its work on a Core. Rust follows the same streams: the App's reactions watch the running games
   and the instance list, not events. There is no event bus. A row sent between machines carries
   Modrinth ids and state only; the screen names it from its Modrinth cache.
 - **Where data lives:** Does Rust need the data? Keep it in Rust. If not, does it need to

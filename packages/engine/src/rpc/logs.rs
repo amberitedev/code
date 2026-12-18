@@ -122,8 +122,8 @@ impl Handlers {
             .map_err(|error| die(format!("{error:#}")))
     }
 
-    /// Subscribes before reading the buffer, so a line written between the two may come twice but
-    /// none is lost.
+    /// Subscribes before reading the buffer, so no line is lost, and skips the streamed lines the
+    /// buffer already held.
     fn watch_live_log(
         &self,
         WatchLiveLog { instance_id }: WatchLiveLog,
@@ -131,33 +131,27 @@ impl Handlers {
     ) -> impl Stream<Item = Result<LiveLog, Failure<WatchLiveLogError>>> + Send + use<>
     {
         let rpc = self.clone();
-        let lines = {
-            let instance_id = instance_id.clone();
-            self.engine
-                .feeds
-                .logs()
-                .subscribe()
-                .filter_map(move |line| {
-                    ready(
-                        (line.instance_id == instance_id)
-                            .then(|| Ok(live_log(line.event))),
-                    )
-                })
-        };
-        let buffered = {
-            let (rpc, instance_id) = (rpc.clone(), instance_id.clone());
-            stream::once(async move { rpc.buffered(&instance_id).await })
-        };
-        let lines = buffered.chain(lines);
+        let subscribed = self.engine.feeds.logs().subscribe();
         stream::once(async move {
-            rpc.on_existing_instance(&call, &instance_id)
-                .await
-                .map(|_| lines)
+            let read = async {
+                rpc.on_existing_instance(&call, &instance_id).await?;
+                rpc.buffered(&instance_id).await
+            };
+            match read.await {
+                Ok((buffered, last)) => {
+                    let lines = subscribed.filter_map(move |line| {
+                        ready(
+                            (line.instance_id == instance_id
+                                && line.seq > last)
+                                .then(|| Ok(live_log(line.event))),
+                        )
+                    });
+                    stream::once(ready(Ok(buffered))).chain(lines).left_stream()
+                }
+                Err(error) => stream::iter([Err(error)]).right_stream(),
+            }
         })
-        .flat_map(|checked| match checked {
-            Ok(lines) => lines.left_stream(),
-            Err(error) => stream::iter([Err(error)]).right_stream(),
-        })
+        .flatten()
     }
 }
 
@@ -165,13 +159,15 @@ impl Handlers {
     async fn buffered<E>(
         &self,
         instance_id: &str,
-    ) -> Result<LiveLog, Failure<E>> {
-        let output = logs::get_live_log_buffer(&self.engine, instance_id)
-            .await
-            .map_err(|error| die(format!("{error:#}")))?;
-        Ok(LiveLog::Buffered {
+    ) -> Result<(LiveLog, u64), Failure<E>> {
+        let (output, last) =
+            logs::get_live_log_buffer(&self.engine, instance_id)
+                .await
+                .map_err(|error| die(format!("{error:#}")))?;
+        let output = LiveLog::Buffered {
             output: output.into_string(),
-        })
+        };
+        Ok((output, last))
     }
 }
 

@@ -503,12 +503,13 @@ pub async fn delete_logs_by_filename(
     Ok(())
 }
 
+/// A game's recent output, and the sequence number of the last message it holds.
 #[tracing::instrument(skip(state))]
 pub async fn get_live_log_buffer(
     state: &Engine,
     instance_id: &str,
-) -> crate::Result<CensoredString> {
-    let lines = state.process_manager.get_log_buffer(instance_id);
+) -> crate::Result<(CensoredString, u64)> {
+    let (lines, last) = state.process_manager.get_log_buffer(instance_id);
     let joined = lines.join("\n");
     let compacted = compact_duplicate_lines(&joined);
 
@@ -519,7 +520,7 @@ pub async fn get_live_log_buffer(
         compacted.stats,
     )
     .await;
-    Ok(CensoredString::censor(compacted.output, &credentials))
+    Ok((CensoredString::censor(compacted.output, &credentials), last))
 }
 
 pub async fn clear_live_log_buffer(

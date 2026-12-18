@@ -23,6 +23,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -38,12 +39,15 @@ const LAUNCH_FAILURE_OUTPUT_LINES: usize = 10;
 
 struct LogRingBuffer {
     lines: VecDeque<String>,
+    /// The sequence number of the last message pushed.
+    last: u64,
 }
 
 impl LogRingBuffer {
     fn new() -> Self {
         Self {
             lines: VecDeque::new(),
+            last: 0,
         }
     }
 
@@ -63,16 +67,40 @@ impl LogRingBuffer {
     }
 }
 
-type LogBuffers = DashMap<String, LogRingBuffer>;
-
-fn push_log_line(log_buffers: &LogBuffers, instance_id: &str, line: String) {
-    log_buffers
-        .entry(instance_id.to_string())
-        .or_insert_with(LogRingBuffer::new)
-        .push(line);
+/// Each game's recent lines. Every message pushed takes the next sequence number, under its
+/// buffer's lock, so a reader can tell which published messages its read of the buffer held.
+#[derive(Default)]
+struct LogBuffers {
+    buffers: DashMap<String, LogRingBuffer>,
+    seq: AtomicU64,
 }
 
-async fn save_playtime(state: &Engine, instance_id: &str, seconds: u64) {
+impl LogBuffers {
+    /// Pushes one message's lines and returns its sequence number.
+    fn push(
+        &self,
+        instance_id: &str,
+        lines: impl IntoIterator<Item = String>,
+    ) -> u64 {
+        let mut buffer = self
+            .buffers
+            .entry(instance_id.to_string())
+            .or_insert_with(LogRingBuffer::new);
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        for line in lines {
+            buffer.push(line);
+        }
+        buffer.last = seq;
+        seq
+    }
+}
+
+/// Adds to an instance's play time, answering whether it saved any.
+async fn save_playtime(
+    state: &Engine,
+    instance_id: &str,
+    seconds: u64,
+) -> bool {
     let pool = &state.pool;
     if let Err(e) =
         crate::state::instances::commands::add_instance_recent_playtime(
@@ -87,11 +115,9 @@ async fn save_playtime(state: &Engine, instance_id: &str, seconds: u64) {
             instance_id,
             e
         );
-        return;
+        return false;
     }
-    if seconds > 0 {
-        changes::play(state);
-    }
+    seconds > 0
 }
 
 /// Records that a game exited. Its last play time is saved before it leaves the running games, so
@@ -312,15 +338,17 @@ impl ProcessManager {
         .await;
     }
 
-    pub fn get_log_buffer(&self, instance_id: &str) -> Vec<String> {
+    /// A game's buffered lines, and the sequence number of the last message they hold.
+    pub fn get_log_buffer(&self, instance_id: &str) -> (Vec<String>, u64) {
         self.log_buffers
+            .buffers
             .get(instance_id)
-            .map(|buf| buf.get_all())
+            .map(|buf| (buf.get_all(), buf.last))
             .unwrap_or_default()
     }
 
     pub fn remove_log_buffer(&self, instance_id: &str) {
-        self.log_buffers.remove(instance_id);
+        self.log_buffers.buffers.remove(instance_id);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -353,7 +381,7 @@ impl ProcessManager {
         let relative_log_path = PathBuf::from_iter(LAUNCHER_LOG_PATH);
         let log_path = instance_dir.join(&relative_log_path);
 
-        if let Some(mut buf) = self.log_buffers.get_mut(instance_id) {
+        if let Some(mut buf) = self.log_buffers.buffers.get_mut(instance_id) {
             buf.clear();
         }
 
@@ -603,7 +631,7 @@ impl ProcessManager {
                 tracing::warn!("Failed to write exit status to log file: {e}");
             }
 
-            let output = self.get_log_buffer(instance_id);
+            let (output, _) = self.get_log_buffer(instance_id);
             let output_tail = output
                 .iter()
                 .skip(output.len().saturating_sub(LAUNCH_FAILURE_OUTPUT_LINES))
@@ -1050,23 +1078,22 @@ impl Process {
         instance_id: &str,
         event: &Log4jEvent,
     ) {
-        if let Some(formatted) = Self::format_log4j_entry(event) {
-            push_log_line(
-                log_buffers,
-                instance_id,
-                formatted.trim_end().to_string(),
-            );
-        }
-        if let Some(ref throwable) = event.throwable {
-            for line in throwable.lines().filter(|l| !l.is_empty()) {
-                push_log_line(log_buffers, instance_id, line.to_string());
-            }
-        }
+        let formatted = Self::format_log4j_entry(event)
+            .map(|formatted| formatted.trim_end().to_string());
+        let throwable = event
+            .throwable
+            .iter()
+            .flat_map(|throwable| throwable.lines())
+            .filter(|line| !line.is_empty())
+            .map(str::to_string);
+        let seq = log_buffers
+            .push(instance_id, formatted.into_iter().chain(throwable));
 
         feeds
             .logs()
             .publish(LogPayload {
                 instance_id: instance_id.to_string(),
+                seq,
                 event: LogEvent::Log4j(event.clone()),
             })
             .await;
@@ -1078,12 +1105,13 @@ impl Process {
         instance_id: &str,
         message: &str,
     ) {
-        push_log_line(log_buffers, instance_id, message.to_string());
+        let seq = log_buffers.push(instance_id, [message.to_string()]);
 
         feeds
             .logs()
             .publish(LogPayload {
                 instance_id: instance_id.to_string(),
+                seq,
                 event: LogEvent::Legacy {
                     message: message.to_string(),
                 },
@@ -1123,13 +1151,14 @@ impl Process {
                 None => break SandboxExitStatus::default(),
             }
 
-            // sleep for 10ms
             tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
 
             // Auto-update playtime every minute
             let elapsed = last_updated_playtime.elapsed().as_secs();
             if elapsed >= 60 {
-                save_playtime(&state, &instance_id, elapsed).await;
+                if save_playtime(&state, &instance_id, elapsed).await {
+                    changes::play(&state);
+                }
                 last_updated_playtime = Instant::now();
             }
         };
