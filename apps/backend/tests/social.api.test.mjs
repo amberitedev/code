@@ -153,3 +153,44 @@ NodeTest.test(
 		}
 	},
 )
+
+NodeTest.test(
+	'each friends change reaches the other side and every installation of the account that made it',
+	async () => {
+		const backend = await startBackend('friend-changes')
+		try {
+			for (const user of ['alice', 'bob']) await backend.account(user)
+			const as = (user) => ({ token: `mra_${user}` })
+			const { call } = backend
+			const alice = await connect(backend, 'alice')
+			const bob = await connect(backend, 'bob')
+			const from = (tag, user) => (message) => message._tag === tag && message.from === user
+			const changed = (message) => message._tag === 'FriendsChanged'
+
+			await call('AddFriend', { id: 'bob' }, as('alice'))
+			await Promise.all([alice.next(changed), bob.next(from('FriendRequest', 'alice'))])
+			// The App takes a request as incoming when the row's id is its own account.
+			const pending = { id: 'bob', friendId: 'alice', accepted: false }
+			for (const user of ['alice', 'bob']) {
+				const [row] = await call('ListFriends', undefined, as(user))
+				NodeAssert.partialDeepStrictEqual(row, pending)
+			}
+
+			await call('AddFriend', { id: 'alice' }, as('bob'))
+			await Promise.all([alice.next(from('FriendRequest', 'bob')), bob.next(changed)])
+			NodeAssert.equal((await call('ListFriends', undefined, as('bob')))[0].accepted, true)
+
+			await call('RemoveFriend', { id: 'bob' }, as('alice'))
+			await Promise.all([alice.next(changed), bob.next(from('FriendRequestRejected', 'alice'))])
+
+			await call('BlockUser', { id: 'bob' }, as('alice'))
+			await alice.next(changed)
+			await call('UnblockUser', { id: 'bob' }, as('alice'))
+			await alice.next(changed)
+			alice.socket.close()
+			bob.socket.close()
+		} finally {
+			await backend.dispose()
+		}
+	},
+)

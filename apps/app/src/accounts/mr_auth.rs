@@ -152,19 +152,7 @@ async fn reconnect_friends(
     state: &Desktop,
     presence: &Presence,
 ) -> engine::Result<()> {
-    if let Err(error) = presence.friends_socket.disconnect().await {
-        tracing::warn!("Failed to disconnect friends socket: {error}");
-    }
-    if let Err(error) = presence
-        .friends_socket
-        .connect(
-            state.db(),
-            &state.api_semaphore,
-            &state.sessions,
-            &state.process_manager,
-        )
-        .await
-    {
+    if let Err(error) = presence.friends_socket.reconnect(state).await {
         tracing::warn!("Failed to reconnect friends socket: {error}");
     }
 

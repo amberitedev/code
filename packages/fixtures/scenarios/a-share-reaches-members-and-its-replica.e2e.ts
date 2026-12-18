@@ -1,8 +1,10 @@
 import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
-import { localSharing } from '@amberite/contracts/app'
 import { core as coreApi } from '@amberite/contracts/core'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Stream from 'effect/Stream'
 import { expect } from 'e2e'
 
 import { finished } from '../kit/instance.ts'
@@ -46,24 +48,21 @@ test('a share reaches its members, takes updates, and its replica pulls it', asy
 	const preview = await engine(alice, (rpc) =>
 		rpc.GetSharedInstancePublishPreview({ instanceId: pack.id }),
 	)
-	await call(alice, localSharing.publishSharedInstance, null, {
-		op: NodeCrypto.randomUUID(),
-		instance_id: pack.id,
-		file_paths: (preview?.files ?? []).filter((file) => !file.blocked).map((file) => file.path),
-		removed_paths: [],
-		server_core_id: null,
-	})
-
-	// The publish runs in the background and reports nothing: the update reaching bob shows it ended.
-	const update = await until(
-		`bob is offered the update (alice's App log says why not)`,
-		async () => {
-			const offered = await engine(bob, (rpc) =>
-				rpc.GetSharedInstanceUpdatePreview({ instanceId: bobs.id }),
-			)
-			return offered?.updateAvailable ? offered : undefined
-		},
+	await engine(alice, (rpc) =>
+		rpc.PublishSharedInstance({
+			instanceId: pack.id,
+			filePaths: (preview?.files ?? []).filter((file) => !file.blocked).map((file) => file.path),
+			removedPaths: [],
+			serverCoreId: null,
+		}),
 	)
+
+	const update = await engine(bob, (rpc) =>
+		rpc
+			.WatchSharedInstanceUpdatePreview({ instanceId: bobs.id })
+			.pipe(Stream.runHead, Effect.map(Option.getOrNull)),
+	)
+	expect(update?.updateAvailable).toBe(true)
 	await amberite.open(bob, `/instance/${encodeURIComponent(bobs.id)}`)
 	await app.screenshot('member-sees-update')
 
@@ -101,5 +100,5 @@ test('a share reaches its members, takes updates, and its replica pulls it', asy
 		)
 		return row?.version
 	})
-	expect(pulled).toBe(update.latestVersion)
+	expect(pulled).toBe(update!.latestVersion)
 })

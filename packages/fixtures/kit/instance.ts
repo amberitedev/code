@@ -3,11 +3,9 @@ import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 import * as NodeUtil from 'node:util'
 import type { ModLoader, WorkflowRun } from '@amberite/contracts/engine'
-import { localSharing } from '@amberite/contracts/app'
 import * as Effect from 'effect/Effect'
 import * as Stream from 'effect/Stream'
 
-import { call } from '../src/call.ts'
 import { type App, type Core, FixtureError, state, step, until } from '../src/context.ts'
 import { engine } from '../src/engine.ts'
 import { sql } from '../src/rows.ts'
@@ -163,29 +161,16 @@ export async function instance(
 	if (files.length > 0) {
 		const preview = await engine(owner, (rpc) => rpc.GetSharedInstancePublishPreview(ref))
 		const paths = (preview?.files ?? []).filter((file) => !file.blocked).map((file) => file.path)
-		await step(`${owner.name} shares the files of "${spec.name}"`, async () => {
-			await call(owner, localSharing.publishSharedInstance, null, {
-				op: NodeCrypto.randomUUID(),
-				instance_id: made.id,
-				file_paths: paths,
-				removed_paths: [],
-				server_core_id: null,
-			})
-			// The publish runs in the background and reports nothing: the backend listing its version
-			// ready shows it ended. The owner's preview would fail mid-publish, as the owner looks behind.
-			await until(
-				`"${spec.name}" publishes a version with its files (the App's log says why not)`,
-				async () =>
-					(
-						await sql(
-							'backend',
-							'SELECT 1 FROM shared_instance_versions WHERE instance_id = ? AND version > ? AND ready = 1',
-							[share.id, preview?.latestVersion ?? 0],
-						)
-					).length > 0,
-				{ timeoutMs: 15 * 60_000, everyMs: 1000 },
-			)
-		})
+		await step(`${owner.name} shares the files of "${spec.name}"`, () =>
+			engine(owner, (rpc) =>
+				rpc.PublishSharedInstance({
+					...ref,
+					filePaths: paths,
+					removedPaths: [],
+					serverCoreId: null,
+				}),
+			),
+		)
 	}
 	for (const member of members) {
 		if (!invited.users.some((user) => user.id === member.account.id)) {

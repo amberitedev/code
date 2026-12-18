@@ -148,6 +148,11 @@ pub enum ErrorKind {
     )]
     PoolPushInFlight,
 
+    #[error(
+        "Nothing changed since the latest version, so there is nothing to push."
+    )]
+    PoolPushUnchanged,
+
     #[error("{0}")]
     PoolTooLarge(String),
 
@@ -346,6 +351,7 @@ impl ErrorKind {
             }
             Self::PoolNoStorage => "pool_no_storage",
             Self::PoolPushInFlight => "pool_push_in_flight",
+            Self::PoolPushUnchanged => "pool_push_unchanged",
             Self::PoolTooLarge(_) => "pool_too_large",
             Self::PoolDiskFull => "pool_disk_full",
             Self::PoolEgressSpent => "pool_egress_spent",
@@ -474,6 +480,7 @@ mod tests {
             ErrorKind::SharedInstanceFileNotAllowed(String::new()),
             ErrorKind::PoolNoStorage,
             ErrorKind::PoolPushInFlight,
+            ErrorKind::PoolPushUnchanged,
             ErrorKind::PoolTooLarge(String::new()),
             ErrorKind::PoolDiskFull,
             ErrorKind::PoolEgressSpent,

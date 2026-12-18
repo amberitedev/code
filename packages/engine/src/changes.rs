@@ -26,6 +26,15 @@ pub mod keys {
     pub fn worlds(id: &str) -> String {
         format!("worlds:{id}")
     }
+
+    /// Every instance's share, as the backend holds it.
+    pub const SHARES: &str = "shares";
+
+    /// What one instance's share holds on the backend: its members, invite links and versions.
+    /// These reads cost backend calls, so only a change to the share invalidates them.
+    pub fn share(id: &str) -> String {
+        format!("share:{id}")
+    }
 }
 
 /// An instance was made, edited or removed. Screenshots read again too: they show its name.
@@ -51,6 +60,38 @@ pub fn worlds(engine: &Engine, instance_id: &str) {
         .pool
         .reactivity()
         .invalidate([keys::worlds(instance_id)]);
+}
+
+/// An instance's share changed on the backend, through this engine or as the backend said.
+pub fn share(engine: &Engine, instance_id: &str) {
+    engine
+        .pool
+        .reactivity()
+        .invalidate([keys::share(instance_id)]);
+}
+
+/// The backend said share `shared_instance_id` changed: each instance here that follows it reads
+/// its share again.
+pub async fn shared(
+    engine: &Engine,
+    shared_instance_id: &str,
+) -> crate::Result<()> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT instance_id FROM instance_links WHERE shared_instance_id = ?",
+    )
+    .bind(shared_instance_id)
+    .fetch_all(&engine.pool)
+    .await?;
+    engine
+        .pool
+        .reactivity()
+        .invalidate(ids.iter().map(|id| keys::share(id)));
+    Ok(())
+}
+
+/// Any share may have changed while nobody was told, such as while the App was offline.
+pub fn shares(engine: &Engine) {
+    engine.pool.reactivity().invalidate([keys::SHARES]);
 }
 
 /// The App's screenshots changed.

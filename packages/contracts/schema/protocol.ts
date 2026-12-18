@@ -58,9 +58,6 @@ export const ErrorCode = Schema.Literals([
 	'storage_quota',
 	'too_many_files',
 	'version_not_found',
-	'already_friends',
-	'cannot_friend_self',
-	'own_friend_request',
 	'ticket_required',
 	'ticket_invalid',
 	'ticket_wrong_core',
@@ -82,6 +79,7 @@ export const ErrorCode = Schema.Literals([
 	'shared_instance_limit_reached',
 	'pool_no_storage',
 	'pool_push_in_flight',
+	'pool_push_unchanged',
 	'pool_too_large',
 	'pool_disk_full',
 	'pool_egress_spent',
@@ -137,8 +135,6 @@ export const ERROR_STATUS = {
 	duplicate_email: 400,
 	username_taken: 400,
 	weak_password: 400,
-	cannot_friend_self: 400,
-	own_friend_request: 400,
 	no_loader_version: 400,
 	path_error: 400,
 	parse_error: 400,
@@ -190,12 +186,12 @@ export const ERROR_STATUS = {
 	already_signed_in: 409,
 	current_version: 409,
 	push_in_flight: 409,
-	already_friends: 409,
 	not_managed: 409,
 	already_running: 409,
 	installing: 409,
 	install_paused: 409,
 	pool_push_in_flight: 409,
+	pool_push_unchanged: 409,
 	shared_instance_owner_behind: 409,
 	login_canceled: 409,
 	cancelled: 409,
@@ -296,21 +292,6 @@ export type StoreUsage = typeof StoreUsage.Type
 
 // Shapes the App's, the engine's and the Core's REST still use from the backend's old wire. The
 // backend's own contract is `src/backend.ts`.
-
-export const UserStatus = Schema.Struct({
-	user_id: Schema.String,
-	profile_name: Schema.NullOr(Schema.String),
-	last_update: Schema.String,
-})
-export type UserStatus = typeof UserStatus.Type
-
-export const UserFriend = Schema.Struct({
-	id: Schema.String,
-	friend_id: Schema.String,
-	accepted: Schema.Boolean,
-	created: Schema.String,
-})
-export type UserFriend = typeof UserFriend.Type
 
 export const Dialer = Schema.Struct({
 	/** SHA-256 of the certificate it will show, lowercase hex. */

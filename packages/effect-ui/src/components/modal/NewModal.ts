@@ -108,7 +108,7 @@ export const NewModal = Html.component({
 					? 'top-0 bg-linear-to-b from-bg-raised to-transparent group-data-[overflow-y-start]:opacity-100'
 					: 'bottom-0 bg-linear-to-t from-bg-raised to-transparent group-data-[overflow-y-end]:opacity-100',
 			)
-		const body = (content: ReturnType<typeof h.div>) =>
+		const body = (content: ReturnType<typeof h.div.class>) =>
 			content
 				.attr('data-modal-content', '')
 				.class(

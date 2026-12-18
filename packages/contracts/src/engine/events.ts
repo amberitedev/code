@@ -25,6 +25,7 @@ export const LoadingBarKind = Schema.TaggedUnion({
 	MinecraftDownload: { instanceId: Schema.String, instanceName: Schema.String },
 	ZipExtract: { instanceId: Schema.String, instanceName: Schema.String },
 	PackExport: { instanceId: Schema.String, instanceName: Schema.String },
+	SharedInstancePublish: { instanceId: Schema.String, instanceName: Schema.String },
 	ConfigChange: { newPath: Schema.String },
 	CopyInstance: { importLocation: Schema.String, instanceName: Schema.String },
 	LauncherUpdate: { version: Schema.String, currentVersion: Schema.String },

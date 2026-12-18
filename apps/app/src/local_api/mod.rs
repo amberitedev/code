@@ -34,7 +34,7 @@ use crate::{
     cores::{self, Cores},
     desktop::{self, AppSlot, updater::Updater},
     engine_handle::EngineHandle,
-    friends, import, launch, library, onboarding,
+    import, launch, library, onboarding,
     presence::Presence,
     screenshots, settings, skins,
     state::Desktop,
@@ -130,10 +130,8 @@ impl LocalServer {
             .merge(
                 library::routes::routes()
                     .merge(library::install::routes())
-                    .merge(library::sharing::routes())
                     .merge(synced_options::routes::routes())
                     .merge(screenshots::routes::routes())
-                    .merge(friends::routes::routes())
                     .merge(skins::routes::routes())
                     .merge(desktop::op_routes())
                     .merge(desktop::instance_paths::routes())

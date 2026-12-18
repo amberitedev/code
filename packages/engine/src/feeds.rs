@@ -155,6 +155,10 @@ pub enum LoadingBarType {
         instance_id: String,
         instance_name: String,
     },
+    SharedInstancePublish {
+        instance_id: String,
+        instance_name: String,
+    },
     ConfigChange {
         new_path: String,
     },

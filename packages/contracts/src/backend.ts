@@ -1579,6 +1579,8 @@ export const FriendsServerMessage = Schema.Union([
 	Schema.TaggedStruct('FriendStatuses', { statuses: Schema.Array(UserStatus) }),
 	Schema.TaggedStruct('FriendRequest', { from: UserId }),
 	Schema.TaggedStruct('FriendRequestRejected', { from: UserId }),
+	/** This account's friends or blocks changed, by any of its installations. */
+	Schema.TaggedStruct('FriendsChanged', {}),
 	Schema.TaggedStruct('FriendSocketListening', { user: UserId, socket: SocketId }),
 	Schema.TaggedStruct('FriendSocketStoppedListening', { user: UserId }),
 	Schema.TaggedStruct('SocketConnected', { toSocket: SocketId, newSocket: SocketId }),

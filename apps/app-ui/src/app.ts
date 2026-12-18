@@ -23,7 +23,10 @@ import { ToastProvider, Toaster, ToasterRelay, TooltipProvider } from 'effect/ui
 
 import { Clients } from './clients.ts'
 import { englishIntl } from './i18n.ts'
+import { InstanceHistoryPage, InstanceSharePage } from './pages/instance-sharing.ts'
 import { NotPorted } from './pages/not-ported.ts'
+import { ShareInvitePage } from './pages/share-invite.ts'
+import { ShareInvites } from './sharing/components/ShareInvites.ts'
 import { AppRoute } from './routes.ts'
 import { NavRail } from './shell/nav.ts'
 import { Startup } from './shell/startup.ts'
@@ -136,15 +139,21 @@ const ShellView = Html.component({
 					Gallery: (route) => notPorted(h, route),
 					InstanceContent: (route) => notPorted(h, route),
 					InstanceWorlds: (route) => notPorted(h, route),
-					InstanceShare: (route) => notPorted(h, route),
-					InstanceHistory: (route) => notPorted(h, route),
+					InstanceShare: (route) => InstanceSharePage(h, { instanceId: route.params.id }),
+					InstanceHistory: (route) => InstanceHistoryPage(h, { instanceId: route.params.id }),
 					InstanceContentFilter: (route) => notPorted(h, route),
 					InstanceFiles: (route) => notPorted(h, route),
 					InstanceScreenshots: (route) => notPorted(h, route),
 					InstanceLogs: (route) => notPorted(h, route),
+					ShareInvite: (route) =>
+						ShareInvitePage(h, {
+							key: AppRoute.printPath(route),
+							props: { inviteId: route.params.inviteId },
+						}),
 					NotFound: (route) => notPorted(h, route),
 				}),
 			),
+			ShareInvites(h, {}),
 			windowControls && WindowControls(h, {}),
 		)
 	},

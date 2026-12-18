@@ -1,3 +1,2 @@
-pub mod api;
-pub mod routes;
+pub mod rpc;
 pub mod state;

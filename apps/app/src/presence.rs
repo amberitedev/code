@@ -24,15 +24,7 @@ impl Presence {
 /// connected.
 pub async fn start_presence(engine: Desktop, presence: Arc<Presence>) {
     tokio::spawn(presence.discord_rpc.follow(&engine));
-    let _ = presence
-        .friends_socket
-        .connect(
-            engine.db(),
-            &engine.api_semaphore,
-            &engine.sessions,
-            &engine.process_manager,
-        )
-        .await;
+    let _ = presence.friends_socket.connect(&engine).await;
     let _ = FriendsSocket::socket_loop(engine, presence).await;
 }
 

@@ -16,7 +16,8 @@ use tauri::{Runtime, plugin::Plugin};
 use tokio::sync::OnceCell;
 
 use crate::{
-    cores::Cores, engine_handle::EngineHandle, settings, state::Desktop,
+    cores::Cores, engine_handle::EngineHandle, presence::Presence, settings,
+    state::Desktop,
 };
 
 rsfx::import!({ EngineError, EngineRpcs } from "@amberite/contracts/engine");
@@ -68,7 +69,11 @@ impl EngineRpc {
     }
 }
 
-pub fn plugin<R: Runtime>(rpc: EngineRpc, cores: Arc<Cores>) -> impl Plugin<R> {
+pub fn plugin<R: Runtime>(
+    rpc: EngineRpc,
+    cores: Arc<Cores>,
+    presence: Arc<Presence>,
+) -> impl Plugin<R> {
     let startup = rpc.engine.clone();
     let app_server = RpcServer::builder::<DesktopRpcs>()
         .handle_stream({
@@ -94,6 +99,9 @@ pub fn plugin<R: Runtime>(rpc: EngineRpc, cores: Arc<Cores>) -> impl Plugin<R> {
                 };
                 watch(ready, crate::screenshots::watch_screenshots)
             }
+        })
+        .include(|builder| {
+            crate::friends::rpc::handlers(builder, startup.clone(), presence)
         })
         .include(|builder| settings_handlers(builder, startup))
         .build()

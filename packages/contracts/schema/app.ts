@@ -2,10 +2,9 @@ import * as Schema from 'effect/Schema'
 import { Raw, Stream, endpoint } from './endpoint'
 import { ModLoader } from './protocol'
 import { IconConfig } from '@modrinth/content-management'
-import { Dialer, UserFriend, UserStatus } from './protocol'
+import { Dialer } from './protocol'
 import { CoreSession } from './core'
 import {
-	CachedSharedInstanceSummary,
 	DesyncServerMode,
 	ImportLauncherType,
 	InstanceLink,
@@ -1125,21 +1124,6 @@ export const GeneratedInstanceIcon = Schema.Struct({
 })
 export type GeneratedInstanceIcon = typeof GeneratedInstanceIcon.Type
 
-export const SharePublish = Schema.Struct({
-	op: Schema.String,
-	instance_id: Schema.String,
-	/** The instance's files this version sends, by their path in the instance. */
-	file_paths: Schema.Array(Schema.String),
-	/** Files the latest version shares that this one drops. */
-	removed_paths: Schema.Array(Schema.String),
-	/**
-	 * A Core the account owns that runs a server of this instance, which keeps the share's
-	 * home copy.
-	 */
-	server_core_id: Schema.NullOr(Schema.String),
-})
-export type SharePublish = typeof SharePublish.Type
-
 export const health = {
 	checkHealth: endpoint('GET', '/health', { auth: 'none' }),
 }
@@ -1507,19 +1491,6 @@ export const screenshots = {
 	}),
 }
 
-export const friends = {
-	listFriends: endpoint('GET', '/app/friends', {
-		auth: 'none',
-		response: Schema.Array(UserFriend),
-	}),
-	listFriendStatuses: endpoint('GET', '/app/friend-statuses', {
-		auth: 'none',
-		response: Schema.Array(UserStatus),
-	}),
-	addFriend: endpoint('POST', '/app/friends/{id}', { auth: 'none', params: IdParams }),
-	removeFriend: endpoint('DELETE', '/app/friends/{id}', { auth: 'none', params: IdParams }),
-}
-
 export const skins = {
 	listCapes: endpoint('GET', '/app/skins/capes', { auth: 'none', response: Schema.Array(Cape) }),
 	listSkins: endpoint('GET', '/app/skins', { auth: 'none', response: Schema.Array(Skin) }),
@@ -1742,24 +1713,5 @@ export const instancePaths = {
 		auth: 'none',
 		params: IdParams,
 		body: LocalIcon,
-	}),
-}
-
-export const localSharing = {
-	canUseSharedInstances: endpoint('GET', '/app/sharing/available', {
-		auth: 'none',
-		response: Schema.Boolean,
-	}),
-	getCachedSharedLibrary: endpoint('GET', '/app/sharing/library', {
-		auth: 'none',
-		response: Schema.Array(CachedSharedInstanceSummary),
-	}),
-	setCachedSharedLibrary: endpoint('PUT', '/app/sharing/library', {
-		auth: 'none',
-		body: Schema.Array(CachedSharedInstanceSummary),
-	}),
-	publishSharedInstance: endpoint('POST', '/app/ops/shared-instance-publish', {
-		auth: 'none',
-		body: SharePublish,
 	}),
 }

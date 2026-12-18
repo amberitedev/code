@@ -7,7 +7,6 @@ pub mod boot;
 pub mod cores;
 pub mod desktop;
 pub mod files;
-pub mod friends;
 pub mod game_options;
 pub mod groups;
 pub mod health;
@@ -20,7 +19,6 @@ pub mod onboarding;
 pub mod ops;
 pub mod screenshots;
 pub mod settings;
-pub mod sharing;
 pub mod skins;
 pub mod synced_options;
 pub mod synced_packs;
@@ -52,7 +50,6 @@ mod tests {
             OpenDialog, SaveDialog, WebviewLog, WebviewLogLevel,
         },
         files::{self, FileStat, LocalFileQuery, RemoteIcon, ThumbnailQuery},
-        friends,
         game_options::{self, GameSettingLabelsRequest},
         groups::{
             self, InstanceGroupRef, InstanceGroupUpdate, NewInstanceGroup,
@@ -76,7 +73,6 @@ mod tests {
             ScreenshotFile, ScreenshotGroupUpdate, ScreenshotMove,
         },
         settings,
-        sharing::{self, SharePublish},
         skins::{
             self, CustomSkinSave, NewCustomSkin, SkinEarsQuery, SkinFlushQuery,
             SkinPreviewRender,
@@ -275,7 +271,6 @@ mod tests {
             LocalIcon::decl(&cfg),
             GeneratedIcon::decl(&cfg),
             GeneratedInstanceIcon::decl(&cfg),
-            SharePublish::decl(&cfg),
         ]
         .map(|declaration| format!("\nexport {declaration}\n"))
         .concat();
@@ -291,7 +286,6 @@ mod tests {
             synced_options::ts_module(),
             synced_packs::ts_module(),
             screenshots::ts_module(),
-            friends::ts_module(),
             skins::ts_module(),
             ops::ts_module(),
             updates::ts_module(),
@@ -302,7 +296,6 @@ mod tests {
             import::ts_module(),
             install::ts_module(),
             instance_paths::ts_module(),
-            sharing::ts_module(),
         ]
         .map(|module| module.ts(true))
         .concat();

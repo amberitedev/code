@@ -246,6 +246,7 @@ fn main() {
     let mut builder = tauri::Builder::default().plugin(engine_rpc::plugin(
         engine_rpc::EngineRpc::new(engine.clone()),
         cores,
+        Arc::clone(&presence),
     ));
 
     #[cfg(target_os = "macos")]

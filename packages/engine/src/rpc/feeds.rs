@@ -133,6 +133,13 @@ fn loading_bar_kind(kind: LoadingBarType) -> LoadingBarKind {
             instance_id,
             instance_name,
         },
+        LoadingBarType::SharedInstancePublish {
+            instance_id,
+            instance_name,
+        } => LoadingBarKind::SharedInstancePublish {
+            instance_id,
+            instance_name,
+        },
         LoadingBarType::ConfigChange { new_path } => {
             LoadingBarKind::ConfigChange { new_path }
         }

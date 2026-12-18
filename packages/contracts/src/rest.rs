@@ -4,19 +4,7 @@
 
 use std::net::SocketAddr;
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-
-/// A friendship or a pending request. As in labrinth, `id` is the recipient and `friend_id` the
-/// sender.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct UserFriend {
-    pub id: String,
-    pub friend_id: String,
-    pub accepted: bool,
-    pub created: DateTime<Utc>,
-}
 
 /// A device that wants a direct connection to a Core.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,15 +26,6 @@ pub enum RemovedFile {
     Path { parent: String, filename: String },
 }
 
-/// A friend's presence: what they play.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct UserStatus {
-    pub user_id: String,
-    pub profile_name: Option<String>,
-    pub last_update: String,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct UserIds {
@@ -61,8 +40,6 @@ pub(crate) fn ts_types() -> Vec<String> {
     [
         <modrinth_content_management::icons::IconBackground as TS>::decl(&cfg),
         <modrinth_content_management::icons::IconConfig as TS>::decl(&cfg),
-        UserStatus::decl(&cfg),
-        UserFriend::decl(&cfg),
         Dialer::decl(&cfg),
         RemovedFile::decl(&cfg),
         UserIds::decl(&cfg),

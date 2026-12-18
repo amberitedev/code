@@ -59,16 +59,18 @@ const ownTarget = Effect.fn('social.ownTarget')(function* (id: string) {
 	return user
 })
 
+/** Tells each of the account's installations, the one that acted too, to read its friends again. */
+const friendsChanged = (userId: string) => notifyUser(userId, { _tag: 'FriendsChanged' })
+
 /**
- * `userId` ended a friendship or request with `targetId`. The target's App drops them from its
- * list and presence; this account's App already took the target off its list and only forgets
- * the target's presence.
+ * `userId` ended a friendship or request with `targetId`. Both sides drop the other from their
+ * list and presence.
  */
 const unfriended = (userId: string, targetId: string) =>
 	Effect.all(
 		[
 			notifyUser(targetId, { _tag: 'FriendRequestRejected', from: userId }),
-			notifyUser(userId, { _tag: 'UserOffline', id: targetId }),
+			notifyUser(userId, { _tag: 'UserOffline', id: targetId }, { _tag: 'FriendsChanged' }),
 		],
 		{ concurrency: 'unbounded', discard: true },
 	)
@@ -98,23 +100,22 @@ const addFriend = Effect.fn('social.addFriend')(function* (user: UserRow, target
 		if (existing.accepted) return yield* Conflict.of('alreadyFriends')
 		if (existing.friend_id !== user.id) return yield* Conflict.of('friendAcceptOwn')
 		yield* run`UPDATE friends SET accepted = 1 WHERE user_id = ${existing.user_id} AND friend_id = ${existing.friend_id}`
-		// Upstream sends each side only the other's presence. The request's sender is also told
-		// of the accept, which they would otherwise only see on their next friends list fetch.
+		// Upstream sends each side only the other's presence. Both sides are also told of the
+		// accept, which their Apps would otherwise only see on their next friends list fetch.
 		const env = yield* Bindings
 		const [mine, theirs] = yield* Effect.forEach(
 			[user.id, target.id],
 			(id) => Effect.promise(() => env.FRIENDS.getByName(id).status()),
 			{ concurrency: 'unbounded' },
 		)
-		const accepted: FriendsServerMessage[] = [{ _tag: 'FriendRequest', from: user.id }]
-		if (mine) accepted.push({ _tag: 'StatusUpdate', status: mine })
-		yield* Effect.all(
-			[
-				notifyUser(target.id, ...accepted),
-				theirs ? notifyUser(user.id, { _tag: 'StatusUpdate', status: theirs }) : Effect.void,
-			],
-			{ concurrency: 'unbounded', discard: true },
-		)
+		const toSender: FriendsServerMessage[] = [{ _tag: 'FriendRequest', from: user.id }]
+		if (mine) toSender.push({ _tag: 'StatusUpdate', status: mine })
+		const toAccepter: FriendsServerMessage[] = [{ _tag: 'FriendsChanged' }]
+		if (theirs) toAccepter.push({ _tag: 'StatusUpdate', status: theirs })
+		yield* Effect.all([notifyUser(target.id, ...toSender), notifyUser(user.id, ...toAccepter)], {
+			concurrency: 'unbounded',
+			discard: true,
+		})
 		return
 	}
 	const privacy = preferences(target).social.friendPrivacy
@@ -128,7 +129,10 @@ const addFriend = Effect.fn('social.addFriend')(function* (user: UserRow, target
 	const inserted =
 		yield* first`INSERT OR IGNORE INTO friends (user_id,friend_id,created) VALUES (${user.id},${target.id},${yield* nowIso}) RETURNING 1`
 	if (!inserted) return yield* Conflict.of('friendRequestExists')
-	yield* notifyUser(target.id, { _tag: 'FriendRequest', from: user.id })
+	yield* Effect.all(
+		[notifyUser(target.id, { _tag: 'FriendRequest', from: user.id }), friendsChanged(user.id)],
+		{ concurrency: 'unbounded', discard: true },
+	)
 })
 
 /** Where an avatar is kept in R2. Each upload gets a new revision, so its URL never changes. */
@@ -301,12 +305,13 @@ export const socialHandlers = {
 				sql`DELETE FROM friends WHERE (user_id = ${user.id} AND friend_id = ${target.id}) OR (user_id = ${target.id} AND friend_id = ${user.id}) RETURNING 1`,
 			]),
 		)
-		if (unfriend.length) yield* unfriended(user.id, target.id)
+		yield* unfriend.length ? unfriended(user.id, target.id) : friendsChanged(user.id)
 	}),
 	UnblockUser: Effect.fn('social.UnblockUser')(function* ({ id }) {
 		const user = yield* CurrentAccount
 		const target = yield* requireTarget(id)
 		yield* run`DELETE FROM blocks WHERE user_id = ${user.id} AND blocked_id = ${target.id}`
+		yield* friendsChanged(user.id)
 	}),
 	GetUser: Effect.fn('social.GetUser')(function* ({ id }, { headers }) {
 		const target = yield* requireTarget(id)

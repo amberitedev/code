@@ -14,9 +14,8 @@ pub mod worlds;
 
 pub mod data {
     pub use crate::state::{
-        AppliedContentSetPatch, CacheBehaviour, CachedEntry,
-        CachedSharedInstanceSummary, ContentFile, ContentItem,
-        ContentItemOwner, ContentItemProject, ContentItemVersion,
+        AppliedContentSetPatch, CacheBehaviour, CachedEntry, ContentFile,
+        ContentItem, ContentItemOwner, ContentItemProject, ContentItemVersion,
         CreateInstance, DirectoryInfo, EditInstance, Hooks, IconBackground,
         IconConfig, InstanceInstallCandidate, InstanceInstallTarget,
         InstanceLaunchOverridesPatch, InstanceLink, InstanceMetadata,
