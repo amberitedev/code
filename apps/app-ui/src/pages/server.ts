@@ -35,7 +35,7 @@ export const ServerPage = Html.component({
 							ServerManage(h, {
 								key: 'server',
 								props: {
-									cores: value.map(({ id, name }) => ({ id, name })),
+									cores: (value ?? []).map(({ id, name }) => ({ id, name })),
 									serverId: h.props.id,
 									tab: h.props.tab,
 								},

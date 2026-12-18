@@ -5,6 +5,7 @@ import { Input } from '@amberite/effect-ui/components/base/inputs/Input'
 import { detectLogLevel } from '@amberite/effect-ui/layouts/shared/console/composables/log-level'
 import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
 import TerminalIcon from '@modrinth/assets/icons/terminal-square.svg?view'
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -12,7 +13,7 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { failureMessage } from '../servers.ts'
+import { answer, failureMessage } from '../servers.ts'
 
 const Message = UiSchema.TaggedEnum({
 	UpdatedCommand: { command: Schema.String },
@@ -41,10 +42,10 @@ class SendServerCommand extends Command.Service<SendServerCommand>()('servers/Se
 					Effect.scoped(
 						Effect.flatMap(cores.client(coreId), (core) => core.SendCommand({ serverId, command })),
 					).pipe(
-						Effect.match({
-							onSuccess: () => Message.SentCommand(),
-							onFailure: (error) => Message.FailedCommand({ message: failureMessage(error) }),
-						}),
+						answer(
+							() => Message.SentCommand(),
+							(message) => Message.FailedCommand({ message }),
+						),
 					),
 		),
 	)
@@ -87,7 +88,7 @@ export const Console = Html.component({
 				),
 		},
 		view: (h, model) =>
-			h.div.class('flex min-h-[28rem] flex-1 flex-col gap-2').children(
+			h.div.class('flex h-[32rem] flex-col gap-2').children(
 				// Reversed, so the scroll stays at the newest line as lines arrive.
 				h.div
 					.class(
@@ -101,7 +102,9 @@ export const Console = Html.component({
 								onFailure: ({ cause }) =>
 									h.span
 										.class('text-secondary')
-										.children(`The console is not available: ${failureMessage(cause)}`),
+										.children(
+											`The console is not available: ${failureMessage(Cause.squash(cause))}`,
+										),
 								onSuccess: ({ value }) =>
 									value.length === 0
 										? h.span.class('text-secondary').children('Nothing logged yet.')

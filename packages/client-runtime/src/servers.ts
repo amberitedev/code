@@ -3,11 +3,13 @@ import { ActivityPage, BackupsQueue, Server } from '@amberite/contracts/core'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
+import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { Query } from 'effect/ui'
 
 import { Backend } from './backend.ts'
 import { Cores } from './core.ts'
 import { CoreOffline } from './instances.ts'
+import { Session } from './session.ts'
 
 /** The most console lines a screen keeps. The Core replays its last 200 on subscribe. */
 const CONSOLE_LINES = 1000
@@ -20,18 +22,27 @@ export class ServerFeedLost extends Schema.TaggedError<ServerFeedLost>()('Server
 	message: Schema.String,
 }) {}
 
-/** The account's Cores, as the backend lists them. */
-export class AccountCores extends Query.Service<AccountCores>()('servers/AccountCores', {
+/** The account's Cores, as the backend lists them, again on each sign-in; null when signed out. */
+export class AccountCores extends Query.StreamService<AccountCores>()('servers/AccountCores', {
 	args: {},
-	success: Schema.Array(ListedCore),
+	success: Schema.NullOr(Schema.Array(ListedCore)),
 	error: CoresUnlisted,
-	staleTime: '1 minute',
 }) {
 	static readonly layer = this.toLayer(
-		Effect.map(
-			Backend,
-			(backend) => () => backend.ListCores().pipe(Effect.mapError(() => new CoresUnlisted())),
-		),
+		Effect.gen(function* () {
+			const backend = yield* Backend
+			const { signedIn } = yield* Session
+			return () =>
+				SubscriptionRef.changes(signedIn).pipe(
+					Stream.switchMap((account) =>
+						account === null
+							? Stream.succeed(null)
+							: Stream.fromEffect(
+									backend.ListCores().pipe(Effect.mapError(() => new CoresUnlisted())),
+								),
+					),
+				)
+		}),
 	)
 }
 
@@ -106,12 +117,10 @@ export class ServerConsole extends Query.StreamService<ServerConsole>()('servers
 						Effect.map(cores.client(coreId), (core) => core.WatchConsole({ serverId })),
 					).pipe(
 						Stream.mapError(lost),
-						Stream.mapAccum(
+						// Starts empty, so a server with nothing logged yet shows an empty console.
+						Stream.scan(
 							(): ReadonlyArray<string> => [],
-							(lines, line) => {
-								const next = [...lines, line].slice(-CONSOLE_LINES)
-								return [next, [next]] as const
-							},
+							(lines, line) => [...lines, line].slice(-CONSOLE_LINES),
 						),
 					),
 		),

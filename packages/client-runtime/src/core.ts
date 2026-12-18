@@ -74,10 +74,6 @@ export const socketProtocol = <R>(open: Effect.Effect<Socket.Socket, never, R>) 
 		Layer.provide(RpcSerialization.layerNdjson),
 	)
 
-/** The RPC protocol to the Core `coreId`, over the host's `CoreSocket`. */
-export const coreProtocol = (coreId: string) =>
-	socketProtocol(Effect.flatMap(CoreSocket, (open) => open(coreId)))
-
 /** What a Core answers: the engine's RPCs and the Core's own, such as its settings. */
 export type CoreClient = RpcClient.FromGroup<typeof CoreRpcs, RpcClientError.RpcClientError>
 
@@ -89,9 +85,12 @@ export class Cores extends Context.Service<
 	static readonly layer = Layer.effect(
 		Cores,
 		Effect.gen(function* () {
+			// Taken here: `RcMap.get` runs the lookup with its caller's services, which may hold the
+			// host's own `CoreSocket` rather than the one given to this layer.
+			const open = yield* CoreSocket
 			const clients = yield* RcMap.make({
 				lookup: (coreId: string) =>
-					Effect.flatMap(Layer.build(coreProtocol(coreId)), (protocol) =>
+					Effect.flatMap(Layer.build(socketProtocol(open(coreId))), (protocol) =>
 						RpcClient.make(CoreRpcs).pipe(Effect.provide(protocol)),
 					),
 			})

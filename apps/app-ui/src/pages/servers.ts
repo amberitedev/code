@@ -46,19 +46,25 @@ export const ServersPage = Html.component({
 								description: 'Check your connection, then try again.',
 							}),
 						onSuccess: ({ value }) =>
-							value.length === 0
+							value === null
 								? EmptyState(h, {
 										type: 'no-documents',
-										heading: 'No Cores yet',
-										description: 'Install a Core on a computer and pair it to host servers here.',
+										heading: 'Sign in to see your servers',
+										description: 'Your servers live on the Cores paired to your account.',
 									})
-								: ServerGrid(h, {
-										key: 'servers',
-										props: {
-											cores: value.map(({ id, name }) => ({ id, name })),
-											search: model.search,
-										},
-									}),
+								: value.length === 0
+									? EmptyState(h, {
+											type: 'no-documents',
+											heading: 'No Cores yet',
+											description: 'Install a Core on a computer and pair it to host servers here.',
+										})
+									: ServerGrid(h, {
+											key: 'servers',
+											props: {
+												cores: value.map(({ id, name }) => ({ id, name })),
+												search: model.search,
+											},
+										}),
 					}),
 				),
 			}),

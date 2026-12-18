@@ -1,4 +1,6 @@
 import type { Server, ServerPower } from '@amberite/contracts/core'
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
 
 export type ServerOnCore = {
 	readonly coreId: string
@@ -66,6 +68,13 @@ export const failureMessage = (error: unknown): string =>
 	typeof error === 'object' && error !== null && 'message' in error && error.message
 		? String(error.message)
 		: 'Something went wrong. Try again.'
+
+/** A command's message: `done` when it worked, else `failed` with why, a defect included. */
+export const answer = <A, B>(done: () => A, failed: (message: string) => B) =>
+	Effect.matchCause({
+		onSuccess: done,
+		onFailure: (cause) => failed(failureMessage(Cause.squash(cause))),
+	})
 
 /** "ServerCrashed" as "server crashed". */
 export const actionWords = (tag: string): string =>

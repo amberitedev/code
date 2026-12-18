@@ -3,7 +3,7 @@ import { CoreAccessRpcs } from './core/access'
 import { CoreBackupRpcs } from './core/backups'
 import { CoreMachineRpcs } from './core/machine'
 import { CoreServerRpcs } from './core/servers'
-import { EngineRpcs } from './engine'
+import { EngineRpcs } from './engine/index'
 import { CoreSettingsRpcs } from './settings'
 
 export const CoreRpcs = EngineRpcs.merge(

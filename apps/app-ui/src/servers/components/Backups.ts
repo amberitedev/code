@@ -14,7 +14,7 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { failureMessage } from '../servers.ts'
+import { answer } from '../servers.ts'
 
 /** A step the person confirms before it runs: both lose what the server has now. */
 const Confirming = Schema.NullOr(
@@ -35,10 +35,10 @@ const Message = UiSchema.TaggedEnum({
 const target = { coreId: Schema.String, serverId: Schema.String }
 
 const match = (title: string) =>
-	Effect.match({
-		onSuccess: () => Message.Succeeded(),
-		onFailure: (error: unknown) => Message.Failed({ title, message: failureMessage(error) }),
-	})
+	answer(
+		() => Message.Succeeded(),
+		(message) => Message.Failed({ title, message }),
+	)
 
 class CreateServerBackup extends Command.Service<CreateServerBackup>()('servers/CreateBackup', {
 	args: { ...target, name: Schema.String },

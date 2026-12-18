@@ -19,7 +19,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
-import { failureMessage, isUp, joinAddress, powerLabel, powerTone, runs } from '../servers.ts'
+import { answer, isUp, joinAddress, powerLabel, powerTone, runs } from '../servers.ts'
 import { Activity } from './Activity.ts'
 import { Backups } from './Backups.ts'
 import { Console } from './Console.ts'
@@ -42,6 +42,9 @@ const Message = UiSchema.TaggedEnum({
 	},
 	ChangedPower: {},
 	FailedPower: { message: Schema.String },
+	ClickedCheckReach: { coreId: Schema.String },
+	CheckedReach: {},
+	FailedCheckReach: { message: Schema.String },
 })
 
 class SetServerPower extends Command.Service<SetServerPower>()('servers/SetPower', {
@@ -60,10 +63,32 @@ class SetServerPower extends Command.Service<SetServerPower>()('servers/SetPower
 					Effect.scoped(
 						Effect.flatMap(cores.client(coreId), (core) => core.SetPower({ serverId, action })),
 					).pipe(
-						Effect.match({
-							onSuccess: () => Message.ChangedPower(),
-							onFailure: (error) => Message.FailedPower({ message: failureMessage(error) }),
-						}),
+						answer(
+							() => Message.ChangedPower(),
+							(message) => Message.FailedPower({ message }),
+						),
+					),
+		),
+	)
+}
+
+/** Asks the Core to test the server from the internet; the report arrives on the server's feed. */
+class CheckServerReach extends Command.Service<CheckServerReach>()('servers/CheckReach', {
+	args: { coreId: Schema.String, serverId: Schema.String },
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Cores,
+			(cores) =>
+				({ coreId, serverId }) =>
+					Effect.scoped(
+						Effect.flatMap(cores.client(coreId), (core) => core.CheckReachability({ serverId })),
+					).pipe(
+						answer(
+							() => Message.CheckedReach(),
+							(message) => Message.FailedCheckReach({ message }),
+						),
 					),
 		),
 	)
@@ -88,40 +113,55 @@ const memory = (server: Server) =>
 		: `${(server.memoryUsedMb / 1024).toFixed(1)} / ${(server.memoryMb / 1024).toFixed(1)} GB`
 
 /** The Play tab: where players join, and who is on. */
-const play = <M>(h: Html.H<M>, server: Server) => {
+const play = (
+	h: Html.H<typeof Message.Type>,
+	coreId: string,
+	server: Server,
+	checking: boolean,
+) => {
 	const address = joinAddress(server)
-	return h.div
-		.class('flex flex-col gap-4')
-		.children(
-			h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Play'),
-			h.div
-				.class('flex flex-col gap-2 rounded-2xl bg-bg-raised p-4')
-				.children(
-					h.span.class('font-semibold text-contrast').children('Server address'),
-					address === null
-						? h.span
-								.class('text-secondary')
-								.children("Players on your network join at this computer's address.")
-						: CopyCode(h, { key: 'address', props: { text: address } }),
-					h.span
+	const report = server.reachability
+	return h.div.class('flex flex-col gap-4').children(
+		h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Play'),
+		h.div.class('flex flex-col gap-2 rounded-2xl bg-bg-raised p-4').children(
+			h.span.class('font-semibold text-contrast').children('Server address'),
+			address === null
+				? h.span
+						.class('text-secondary')
+						.children("Players on your network join at this computer's address.")
+				: CopyCode(h, { key: 'address', props: { text: address } }),
+			report !== null
+				? h.div
+						.class('flex flex-col gap-1 text-sm')
+						.children(
+							h.span.class('text-contrast').children(report.title),
+							report.nextStep !== null && h.span.class('text-secondary').children(report.nextStep),
+						)
+				: h.span
 						.class('text-sm text-secondary')
 						.children(
-							server.reachability === null
-								? 'Start the server to check whether players can join from the internet.'
-								: `Game port ${server.net.gamePort}.`,
+							isUp(server.power)
+								? 'Not checked from the internet yet.'
+								: 'Start the server to check whether players can join from the internet.',
 						),
+			isUp(server.power) &&
+				h.div.children(
+					Button(h, { disabled: checking })
+						.on('click', Message.ClickedCheckReach({ coreId }))
+						.children(checking ? 'Checking...' : report === null ? 'Check now' : 'Check again'),
 				),
-			h.div
-				.class('flex flex-col gap-2 rounded-2xl bg-bg-raised p-4')
-				.children(
-					h.span.class('font-semibold text-contrast').children('Online now'),
-					server.players === null || server.players.length === 0
-						? h.span.class('text-secondary').children('Nobody is playing.')
-						: h.ul
-								.class('m-0 flex list-none flex-col gap-1 p-0')
-								.children(server.players.map((player) => h.li.key(player).children(player))),
-				),
-		)
+		),
+		h.div
+			.class('flex flex-col gap-2 rounded-2xl bg-bg-raised p-4')
+			.children(
+				h.span.class('font-semibold text-contrast').children('Online now'),
+				server.players === null || server.players.length === 0
+					? h.span.class('text-secondary').children('Nobody is playing.')
+					: h.ul
+							.class('m-0 flex list-none flex-col gap-1 p-0')
+							.children(server.players.map((player) => h.li.key(player).children(player))),
+			),
+	)
 }
 
 /**
@@ -150,6 +190,16 @@ export const ServerManage = Html.component({
 			ClickedPower: ($, { coreId, action }) =>
 				$.run(SetServerPower.make({ coreId, serverId: $.props.serverId, action })),
 			ChangedPower: ($) => $.model,
+			ClickedCheckReach: ($, { coreId }) =>
+				$.run(CheckServerReach.make({ coreId, serverId: $.props.serverId })),
+			CheckedReach: ($) => $.model,
+			FailedCheckReach: ($, { message }) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({
+						notification: { title: 'Could not check the server', text: message, type: 'error' },
+					}),
+				),
 			FailedPower: ($, { message }) =>
 				$.send(
 					Notifications,
@@ -246,7 +296,7 @@ export const ServerManage = Html.component({
 							props: { coreId, serverId: server.serverId, running: server.power === 'running' },
 						}),
 					),
-				tab === 'play' && play(h, server),
+				tab === 'play' && play(h, coreId, server, h.isRunning(CheckServerReach)),
 				tab === 'backups' &&
 					Backups(h, {
 						key: `backups-${server.serverId}`,
@@ -267,4 +317,8 @@ export const ServerManage = Html.component({
 			)
 		},
 	})
-	.pipe(Component.provide(Layer.merge(CoreServers.layer, SetServerPower.layer)))
+	.pipe(
+		Component.provide(
+			Layer.mergeAll(CoreServers.layer, SetServerPower.layer, CheckServerReach.layer),
+		),
+	)
