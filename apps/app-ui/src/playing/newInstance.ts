@@ -1,4 +1,4 @@
-import type { ModLoader } from '@amberite/contracts/engine'
+import type { Manifest, ModLoader } from '@amberite/contracts/engine'
 import type { GameVersion } from '@amberite/contracts/modrinth'
 import { formatLoaderLabel } from '@amberite/effect-ui/utils/loaders'
 
@@ -30,3 +30,17 @@ export const offeredGameVersions = (
 /** What a new instance is called when the user names it nothing, as "Fabric 1.21.1". */
 export const defaultInstanceName = (loader: ModLoader, gameVersion: string) =>
 	loader === 'vanilla' ? gameVersion : `${formatLoaderLabel(loader)} ${gameVersion}`
+
+/** A manifest entry for every game version at once names it by this placeholder. */
+const ANY_GAME_VERSION = '${modrinth.gameVersion}'
+
+/** The loader's versions for the game version, as the engine reads its manifest. */
+export const loaderVersionsFor = (manifest: Manifest, gameVersion: string) => {
+	const entry = manifest.gameVersions.find(
+		(version) => version.id.replace(ANY_GAME_VERSION, gameVersion) === gameVersion,
+	)
+	if (entry === undefined) return []
+	return entry.versionGroup === undefined
+		? entry.loaders
+		: (manifest.versionGroups?.find((group) => group.id === entry.versionGroup)?.loaders ?? [])
+}

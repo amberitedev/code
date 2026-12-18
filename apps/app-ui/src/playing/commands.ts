@@ -277,6 +277,18 @@ export class ChangeInstanceIcon extends Command.Service<ChangeInstanceIcon>()(
 	)
 }
 
+/** A folder the user picks, or null when they pick none. */
+export class PickFolder extends Command.Service<PickFolder>()('playing/PickFolder', {
+	success: Schema.NullOr(Schema.String),
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Dialog.Dialog,
+			(dialog) => () => dialog.openDirectory().pipe(Effect.map((path) => path ?? null)),
+		),
+	)
+}
+
 /** The id a new local instance gets. The caller picks it, so a retried call joins the same run. */
 export const newInstanceId = () => `local:${SecureRandom.uuidV4Unsafe()}`
 
@@ -301,7 +313,7 @@ export class RepairInstance extends Command.Service<RepairInstance>()('playing/R
 	)
 }
 
-/** Saves changes to the instance's settings. */
+/** Saves changes to the instance's settings. A new game version or loader installs it again. */
 export class EditInstance extends Command.Service<EditInstance>()('playing/EditInstance', {
 	args: { instanceId: Schema.String, update: InstanceUpdate },
 	error: ActionFailed,
@@ -311,7 +323,22 @@ export class EditInstance extends Command.Service<EditInstance>()('playing/EditI
 			Engine,
 			(engine) =>
 				({ instanceId, update }) =>
-					engine.EditInstance({ id: instanceId, update }).pipe(Effect.mapError(failed)),
+					engine.EditInstance({ id: instanceId, update }).pipe(
+						Effect.andThen(() =>
+							update.gameVersion === undefined &&
+							update.loader === undefined &&
+							update.loaderVersion === undefined
+								? Effect.void
+								: engine
+										.InstallExistingInstanceDiscard({
+											runId: SecureRandom.uuidV4Unsafe(),
+											instanceId,
+											force: false,
+										})
+										.pipe(Effect.asVoid),
+						),
+						Effect.mapError(failed),
+					),
 		),
 	)
 }

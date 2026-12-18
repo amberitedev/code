@@ -1,4 +1,10 @@
-import { type Instance, type InstanceUpdate } from '@amberite/contracts/engine'
+import {
+	type Instance,
+	type InstanceUpdate,
+	ModLoader,
+	ReleaseChannel,
+	SandboxOverrides,
+} from '@amberite/contracts/engine'
 import * as Schema from 'effect/Schema'
 
 /**
@@ -7,6 +13,12 @@ import * as Schema from 'effect/Schema'
  */
 export const SettingsDraft = Schema.Struct({
 	name: Schema.String,
+	gameVersion: Schema.String,
+	loader: ModLoader,
+	/** A loader version's id, or `stable` or `latest` for the newest such one. */
+	loaderVersion: Schema.NullOr(Schema.String),
+	updateChannel: ReleaseChannel,
+	sandbox: SandboxOverrides,
 	javaPath: Schema.NullOr(Schema.String),
 	memory: Schema.NullOr(Schema.Number),
 	launchArgs: Schema.NullOr(Schema.String),
@@ -23,6 +35,11 @@ export const settingsDraft = (instance: Instance): SettingsDraft => {
 	const { preLaunch, wrapper, postExit } = instance.hooks
 	return {
 		name: instance.name,
+		gameVersion: instance.gameVersion,
+		loader: instance.loader,
+		loaderVersion: instance.loaderVersion,
+		updateChannel: instance.updateChannel,
+		sandbox: instance.sandbox,
 		javaPath: instance.javaPath,
 		memory: instance.memory?.maximum ?? null,
 		launchArgs: instance.extraLaunchArgs?.join('\n') ?? null,
@@ -45,9 +62,17 @@ const lines = (text: string) =>
 
 const orNull = (text: string) => (text.trim() === '' ? null : text.trim())
 
-/** What saving the draft changes. An empty name keeps the instance's. */
-export const instanceUpdate = (draft: SettingsDraft): InstanceUpdate => ({
+/**
+ * What saving the draft changes. An empty name keeps the instance's, and the installation fields
+ * go only when changed, since a new game version or loader installs the instance again.
+ */
+export const instanceUpdate = (draft: SettingsDraft, instance: Instance): InstanceUpdate => ({
 	...(draft.name.trim() === '' ? {} : { name: draft.name.trim() }),
+	...(draft.gameVersion === instance.gameVersion ? {} : { gameVersion: draft.gameVersion }),
+	...(draft.loader === instance.loader ? {} : { loader: draft.loader }),
+	...(draft.loaderVersion === instance.loaderVersion ? {} : { loaderVersion: draft.loaderVersion }),
+	...(draft.updateChannel === instance.updateChannel ? {} : { updateChannel: draft.updateChannel }),
+	sandbox: draft.sandbox,
 	javaPath: draft.javaPath === null ? null : orNull(draft.javaPath),
 	memory: draft.memory === null ? null : { maximum: Math.max(512, Math.round(draft.memory)) },
 	extraLaunchArgs: draft.launchArgs === null ? null : lines(draft.launchArgs),

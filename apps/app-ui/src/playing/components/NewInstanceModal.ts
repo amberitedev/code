@@ -1,6 +1,5 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
-import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { ImportLauncherType, ModLoader } from '@amberite/contracts/engine'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/effect-ui/components/base/Checkbox'
@@ -25,6 +24,7 @@ import { Html } from 'effect/ui/html'
 import { Picker } from '../../components/Picker.ts'
 import { ActionFailed, newInstanceId } from '../commands.ts'
 import { defaultInstanceName, newInstanceLoaders, offeredGameVersions } from '../newInstance.ts'
+import { GameVersions, LoaderGameVersions } from '../versions.ts'
 
 const messages = defineMessages({
 	header: { id: 'app.new-instance.header', defaultMessage: 'New instance' },
@@ -74,37 +74,6 @@ export const NewInstanceTab = Schema.Literals(['custom', 'file', 'launcher'])
 export type NewInstanceTab = typeof NewInstanceTab.Type
 
 const launchers = ImportLauncherType.literals.filter((launcher) => launcher !== 'Unknown')
-
-class GameVersions extends Query.Service<GameVersions>()('playing/GameVersions', {
-	success: Schema.Array(Schema.Struct({ version: Schema.String, versionType: Schema.String })),
-	staleTime: '1 hour',
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Modrinth,
-			(modrinth) => () => modrinth.api.tags.getGameVersions().pipe(Effect.orDie),
-		),
-	)
-}
-
-/** The game versions the loader has a version for. */
-class LoaderGameVersions extends Query.Service<LoaderGameVersions>()('playing/LoaderGameVersions', {
-	args: { loader: Schema.String },
-	success: Schema.Array(Schema.String),
-	staleTime: '1 hour',
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Engine,
-			(engine) =>
-				({ loader }) =>
-					engine.GetLoaderManifest({ loader }).pipe(
-						Effect.map((manifest) => manifest.gameVersions.map((version) => version.id)),
-						Effect.orDie,
-					),
-		),
-	)
-}
 
 class DefaultLauncherPath extends Query.Service<DefaultLauncherPath>()(
 	'playing/DefaultLauncherPath',
