@@ -11,6 +11,7 @@ import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import type { Html } from 'effect/ui/html'
 
+import { JavaInstallations } from '../java/JavaInstallations.ts'
 import { ContentStorage } from './ContentStorage.ts'
 import { type Draft, SettingsMessage } from './message.ts'
 import { fieldRow, section, toggleRow } from './rows.ts'
@@ -69,6 +70,10 @@ export const PrivacyTab = (h: Html.H<SettingsMessage>, { intl, client }: SystemC
 	)
 
 const javaMessages = defineMessages({
+	javaInstallations: {
+		id: 'app.settings.tabs.java-installations',
+		defaultMessage: 'Java installations',
+	},
 	memory: {
 		id: 'app.settings.default-instance-options.memory-allocation.title',
 		defaultMessage: 'Memory allocation',
@@ -147,50 +152,58 @@ export const JavaAndMemoryTab = (
 	h: Html.H<SettingsMessage>,
 	{ intl, shared, drafts }: SystemContext,
 ) =>
-	// PORT: the Java installations list, once the Java selector is ported with instance settings.
-	h.div.class('flex flex-col gap-6').children(
-		fieldRow(h, {
-			title: intl.formatMessage(javaMessages.memory),
-			description: intl.formatMessage(javaMessages.memoryDescription),
-			control: Input(h, {
-				id: 'max-memory',
-				type: 'number',
-				min: 512,
-				step: 256,
-				value: shared.memory.maximum,
-				suffix: ['MB'],
-				wrapperClass: 'w-48',
-				inputAttrs: { 'aria-label': intl.formatMessage(javaMessages.memory) },
-				onInput: (value) => {
-					const maximum = whole(value)
-					return maximum === undefined || maximum < 512
-						? SettingsMessage.Done()
-						: setShared(shared, { memory: { maximum } })
-				},
-			}),
+	h.div.class('flex flex-col').children(
+		section(h, {
+			first: true,
+			title: intl.formatMessage(javaMessages.javaInstallations),
+			children: [JavaInstallations(h, {})],
 		}),
-		fieldRow(h, {
-			title: intl.formatMessage(javaMessages.javaArguments),
-			description: intl.formatMessage(javaMessages.javaArgumentsDescription),
-			control: draftInput(h, {
-				field: 'jvmArgs',
-				id: 'java-args',
-				label: intl.formatMessage(javaMessages.javaArguments),
-				placeholder: intl.formatMessage(javaMessages.javaArgumentsPlaceholder),
-				text: drafts.jvmArgs ?? formatArgs(shared.jvmArgs),
-			}),
-		}),
-		fieldRow(h, {
-			title: intl.formatMessage(javaMessages.environmentVariables),
-			description: intl.formatMessage(javaMessages.environmentVariablesDescription),
-			control: draftInput(h, {
-				field: 'envVars',
-				id: 'env-vars',
-				label: intl.formatMessage(javaMessages.environmentVariables),
-				placeholder: intl.formatMessage(javaMessages.environmentVariablesPlaceholder),
-				text: drafts.envVars ?? formatEnvVars(shared.envVars),
-			}),
-		}),
+		h.div
+			.class('mt-6 flex flex-col gap-6 border-0 border-t border-solid border-surface-5 pt-6')
+			.children(
+				fieldRow(h, {
+					title: intl.formatMessage(javaMessages.memory),
+					description: intl.formatMessage(javaMessages.memoryDescription),
+					control: Input(h, {
+						id: 'max-memory',
+						type: 'number',
+						min: 512,
+						step: 256,
+						value: shared.memory.maximum,
+						suffix: ['MB'],
+						wrapperClass: 'w-48',
+						inputAttrs: { 'aria-label': intl.formatMessage(javaMessages.memory) },
+						onInput: (value) => {
+							const maximum = whole(value)
+							return maximum === undefined || maximum < 512
+								? SettingsMessage.Done()
+								: setShared(shared, { memory: { maximum } })
+						},
+					}),
+				}),
+				fieldRow(h, {
+					title: intl.formatMessage(javaMessages.javaArguments),
+					description: intl.formatMessage(javaMessages.javaArgumentsDescription),
+					control: draftInput(h, {
+						field: 'jvmArgs',
+						id: 'java-args',
+						label: intl.formatMessage(javaMessages.javaArguments),
+						placeholder: intl.formatMessage(javaMessages.javaArgumentsPlaceholder),
+						text: drafts.jvmArgs ?? formatArgs(shared.jvmArgs),
+					}),
+				}),
+				fieldRow(h, {
+					title: intl.formatMessage(javaMessages.environmentVariables),
+					description: intl.formatMessage(javaMessages.environmentVariablesDescription),
+					control: draftInput(h, {
+						field: 'envVars',
+						id: 'env-vars',
+						label: intl.formatMessage(javaMessages.environmentVariables),
+						placeholder: intl.formatMessage(javaMessages.environmentVariablesPlaceholder),
+						text: drafts.envVars ?? formatEnvVars(shared.envVars),
+					}),
+				}),
+			),
 	)
 
 const windowMessages = defineMessages({

@@ -11,7 +11,6 @@ import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/effect-ui/components/base/Checkbox'
 import { IconEditorModal } from '@amberite/effect-ui/components/base/icon-editor-modal/IconEditorModal'
 import { Chips } from '@amberite/effect-ui/components/base/Chips'
-import { IconButton } from '@amberite/effect-ui/components/base/buttons/IconButton'
 import { Input } from '@amberite/effect-ui/components/base/inputs/Input'
 import { Textarea } from '@amberite/effect-ui/components/base/inputs/Textarea'
 import { Toggle } from '@amberite/effect-ui/components/base/Toggle'
@@ -24,11 +23,9 @@ import { formatLoaderLabel } from '@amberite/effect-ui/utils/loaders'
 import CodeIcon from '@modrinth/assets/icons/code.svg?view'
 import CoffeeIcon from '@modrinth/assets/icons/coffee.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
-import FolderSearchIcon from '@modrinth/assets/icons/folder-search.svg?view'
 import MonitorIcon from '@modrinth/assets/icons/monitor.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import ShieldIcon from '@modrinth/assets/icons/shield.svg?view'
-import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
@@ -39,16 +36,17 @@ import {
 	type ActionFailed,
 	ChangeInstanceIcon,
 	EditInstance,
-	PickFolder,
 	RepairInstance,
 	SetInstanceGroups,
 } from '../commands.ts'
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
+import { JavaSelector } from '../../java/JavaSelector.ts'
 import { Picker } from '../../components/Picker.ts'
 import { loaderLabel } from '../instance.ts'
 import { instanceUpdate, SettingsDraft, settingsDraft } from '../instanceSettings.ts'
 import { newInstanceLoaders, offeredGameVersions } from '../newInstance.ts'
 import { RecentIcons, SaveEditedIcon } from '../icons.ts'
+import { SandboxSettingsForm } from './SandboxSettingsForm.ts'
 import { GameVersions, LoaderGameVersions, LoaderVersions } from '../versions.ts'
 
 const messages = defineMessages({
@@ -105,53 +103,6 @@ const messages = defineMessages({
 	beta: { id: 'app.instance.settings.update-channel.beta', defaultMessage: 'Beta' },
 	alpha: { id: 'app.instance.settings.update-channel.alpha', defaultMessage: 'Alpha' },
 	sandbox: { id: 'instance.settings.tabs.sandbox', defaultMessage: 'Sandbox' },
-	sandboxInfo: {
-		id: 'app.settings.sandbox.info.plain',
-		defaultMessage:
-			'The sandbox isolates Minecraft, limiting mods to your system files, .minecraft, and anything allowed below. Some mods may not work if the sandbox blocks access they need.',
-	},
-	sandboxInstance: {
-		id: 'app.settings.sandbox.instance.title',
-		defaultMessage: 'Sandbox instance',
-	},
-	sandboxInstanceDescription: {
-		id: 'app.settings.sandbox.instance.description',
-		defaultMessage: 'Launch this instance in a sandbox to restrict what mods can access.',
-	},
-	network: { id: 'app.settings.sandbox.network', defaultMessage: 'Access network' },
-	networkDescription: {
-		id: 'app.settings.sandbox.network.description',
-		defaultMessage: 'Allows connections to the internet, multiplayer servers, and online services.',
-	},
-	downloads: {
-		id: 'app.settings.sandbox.downloads',
-		defaultMessage: 'Read-only access to downloads folder',
-	},
-	downloadsDescription: {
-		id: 'app.settings.sandbox.downloads.description',
-		defaultMessage: 'Allows mods to read files in your Downloads folder.',
-	},
-	documents: {
-		id: 'app.settings.sandbox.documents',
-		defaultMessage: 'Read-only access to documents folder',
-	},
-	documentsDescription: {
-		id: 'app.settings.sandbox.documents.description',
-		defaultMessage: 'Allows mods to read files in your Documents folder.',
-	},
-	folders: { id: 'app.settings.sandbox.folders', defaultMessage: 'Access other folders' },
-	foldersDescription: {
-		id: 'app.settings.sandbox.folders.description',
-		defaultMessage:
-			"Allows mods to read or modify files you choose. Only add folders you're comfortable giving them access to.",
-	},
-	folderPlaceholder: {
-		id: 'app.settings.sandbox.folders.placeholder',
-		defaultMessage: 'Path to folder...',
-	},
-	browse: { id: 'app.settings.sandbox.folders.browse', defaultMessage: 'Browse for a folder' },
-	add: { id: 'app.settings.sandbox.folders.add', defaultMessage: 'Add' },
-	removeFolder: { id: 'app.settings.sandbox.folders.remove', defaultMessage: 'Remove {path}' },
 	repair: { id: 'instance.settings.tabs.installation.repair.button', defaultMessage: 'Repair' },
 	repairDescription: {
 		id: 'app.instance.settings.repair.description',
@@ -207,10 +158,6 @@ const Message = UiSchema.TaggedEnum({
 	PickedTab: { tab: SettingsTab },
 	Edited: { draft: SettingsDraft },
 	ToggledSnapshots: { snapshots: Schema.Boolean },
-	ChangedFolder: { folder: Schema.String },
-	ClickedBrowse: {},
-	PickedFolder: { folder: Schema.NullOr(Schema.String) },
-	ClickedAddFolder: {},
 	ToggledGroup: { groupId: Schema.String },
 	ChangedGroups: {},
 	ClickedRepair: {},
@@ -243,8 +190,6 @@ const InstanceSettingsModalNoDeps = Html.component({
 		tab: SettingsTab,
 		draft: SettingsDraft,
 		snapshots: Schema.Boolean,
-		/** The folder being typed for the sandbox to allow. */
-		folder: Schema.String,
 		iconEditor: Schema.Boolean,
 	}),
 	message: Message,
@@ -273,28 +218,12 @@ const InstanceSettingsModalNoDeps = Html.component({
 		tab: 'general',
 		draft: settingsDraft(props.instance),
 		snapshots: false,
-		folder: '',
 		iconEditor: false,
 	}),
 	update: {
 		PickedTab: ($, { tab }) => $.evolve({ tab }),
 		Edited: ($, { draft }) => $.evolve({ draft }),
 		ToggledSnapshots: ($, { snapshots }) => $.evolve({ snapshots }),
-		ChangedFolder: ($, { folder }) => $.evolve({ folder }),
-		ClickedBrowse: ($) =>
-			$.run(PickFolder.make().pipe(Command.map((folder) => Message.PickedFolder({ folder })))),
-		PickedFolder: ($, { folder }) => (folder === null ? $.model : $.evolve({ folder })),
-		ClickedAddFolder: ($) => {
-			const folder = $.model.folder.trim()
-			const sandbox = $.model.draft.sandbox
-			const paths = sandbox.extraPaths ?? []
-			return folder === '' || paths.includes(folder)
-				? $.model
-				: $.evolve({
-						folder: '',
-						draft: { ...$.model.draft, sandbox: { ...sandbox, extraPaths: [...paths, folder] } },
-					})
-		},
 		ToggledGroup: ($, { groupId }) => {
 			const current = AsyncResult.isSuccess($.queries.groups)
 				? ($.queries.groups.value.memberships[$.props.instance.id] ?? [])
@@ -385,7 +314,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 			),
 		RequestedHide: ($) => $.emit(InstanceSettingsModalEvents.Closed()),
 	},
-	view: (h, { tab, draft, snapshots, folder, iconEditor }) => {
+	view: (h, { tab, draft, snapshots, iconEditor }) => {
 		const intl = h.reads.intl
 		const instance = h.props.instance
 		const edit = (change: Partial<SettingsDraft>) =>
@@ -395,11 +324,11 @@ const InstanceSettingsModalNoDeps = Html.component({
 				.class('flex flex-col gap-2')
 				.children(h.span.class('font-semibold text-contrast').children(text), ...children)
 		/** A section that follows the App's settings until its switch is on. */
-		const custom = (
+		const custom = <R>(
 			key: string,
 			on: boolean,
 			onToggle: (on: boolean) => typeof Message.Type,
-			...children: ReadonlyArray<View.Content<typeof Message.Type>>
+			...children: ReadonlyArray<View.Content<typeof Message.Type, R>>
 		) =>
 			h.div.class('flex flex-col gap-4').children(
 				h.div.class('flex items-center justify-between gap-4').children(
@@ -517,125 +446,26 @@ const InstanceSettingsModalNoDeps = Html.component({
 				extraPaths: overrides.extraPaths ?? defaults?.extraPaths ?? [],
 			}
 			const setSandbox = (sandbox: SandboxOverrides) => edit({ sandbox })
-			const toggleRow = (
-				key: string,
-				title: string,
-				description: string,
-				value: boolean,
-				onInput: (value: boolean) => typeof Message.Type,
-			) =>
-				h.div
-					.class('flex items-center justify-between gap-4')
-					.children(
-						h.div
-							.class('flex min-w-0 flex-col gap-1')
-							.children(
-								h.span.class('font-semibold text-contrast').children(title),
-								h.span.class('text-sm text-secondary').children(description),
-							),
-						Toggle(h, { key, value, label: title, onInput }),
-					)
-			const sandboxed = effective.mode !== 'never'
-			return h.div.class('flex flex-col gap-6').children(
-				h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.sandboxInfo)),
-				custom(
-					'custom-sandbox',
-					customized,
-					(on) =>
-						setSandbox(
-							on
-								? effective
-								: {
-										mode: null,
-										allowNetwork: null,
-										allowDownloads: null,
-										allowDocuments: null,
-										extraPaths: null,
-									},
-						),
-					toggleRow(
-						'sandbox-mode',
-						intl.formatMessage(messages.sandboxInstance),
-						intl.formatMessage(messages.sandboxInstanceDescription),
-						sandboxed,
-						(on) => setSandbox({ ...overrides, mode: on ? 'always' : 'never' }),
+			return custom(
+				'custom-sandbox',
+				customized,
+				(on) =>
+					setSandbox(
+						on
+							? effective
+							: {
+									mode: null,
+									allowNetwork: null,
+									allowDownloads: null,
+									allowDocuments: null,
+									extraPaths: null,
+								},
 					),
-					h.div
-						.class(
-							'flex flex-col gap-4 border-0 border-t border-solid border-surface-5 pt-4 transition-opacity',
-							!sandboxed && 'opacity-60',
-						)
-						.attr('inert', sandboxed ? undefined : '')
-						.children(
-							toggleRow(
-								'sandbox-network',
-								intl.formatMessage(messages.network),
-								intl.formatMessage(messages.networkDescription),
-								effective.allowNetwork,
-								(allowNetwork) => setSandbox({ ...overrides, allowNetwork }),
-							),
-							toggleRow(
-								'sandbox-downloads',
-								intl.formatMessage(messages.downloads),
-								intl.formatMessage(messages.downloadsDescription),
-								effective.allowDownloads,
-								(allowDownloads) => setSandbox({ ...overrides, allowDownloads }),
-							),
-							toggleRow(
-								'sandbox-documents',
-								intl.formatMessage(messages.documents),
-								intl.formatMessage(messages.documentsDescription),
-								effective.allowDocuments,
-								(allowDocuments) => setSandbox({ ...overrides, allowDocuments }),
-							),
-							h.div.class('flex flex-col gap-2').children(
-								h.span
-									.class('font-semibold text-contrast')
-									.children(intl.formatMessage(messages.folders)),
-								h.span
-									.class('text-sm text-secondary')
-									.children(intl.formatMessage(messages.foldersDescription)),
-								effective.extraPaths.map((path) =>
-									h.div
-										.key(`folder:${path}`)
-										.class(
-											'flex items-center gap-2 rounded-xl border border-solid border-surface-5 bg-surface-2 px-3 py-1.5',
-										)
-										.children(
-											h.span.class('min-w-0 flex-1 truncate text-primary').children(path),
-											IconButton(h, {
-												label: intl.formatMessage(messages.removeFolder, { path }),
-												type: 'quiet',
-												size: 'sm',
-											})
-												.on(
-													'click',
-													setSandbox({
-														...overrides,
-														extraPaths: effective.extraPaths.filter((each) => each !== path),
-													}),
-												)
-												.children(TrashIcon(h)),
-										),
-								),
-								h.div.class('flex items-center gap-2').children(
-									Input(h, {
-										key: 'sandbox-folder',
-										value: folder,
-										placeholder: intl.formatMessage(messages.folderPlaceholder),
-										wrapperClass: 'min-w-0 flex-1',
-										onInput: (value) => Message.ChangedFolder({ folder: String(value ?? '') }),
-									}),
-									IconButton(h, { label: intl.formatMessage(messages.browse) })
-										.on('click', Message.ClickedBrowse())
-										.children(FolderSearchIcon(h)),
-									Button(h, { disabled: folder.trim() === '' })
-										.on('click', Message.ClickedAddFolder())
-										.children(intl.formatMessage(messages.add)),
-								),
-							),
-						),
-				),
+				SandboxSettingsForm(h, {
+					key: 'sandbox-form',
+					props: { settings: effective, instance: true },
+					onEmit: { Changed: ({ settings }) => setSandbox(settings) },
+				}),
 			)
 		}
 		const body =
@@ -726,13 +556,22 @@ const InstanceSettingsModalNoDeps = Html.component({
 						)
 					: tab === 'java'
 						? h.div.class('flex flex-col gap-6').children(
-								label(
-									intl.formatMessage(messages.javaPath),
+								h.div.class('flex flex-col gap-2').children(
+									h.span
+										.class('font-semibold text-contrast')
+										.children(intl.formatMessage(messages.javaPath)),
 									custom(
 										'custom-java',
 										draft.javaPath !== null,
 										(on) => edit({ javaPath: on ? '' : null }),
-										text('java-path', draft.javaPath ?? '', (javaPath) => edit({ javaPath })),
+										JavaSelector(h, {
+											key: 'java-path',
+											props: { path: draft.javaPath ?? '', version: null },
+											onEmit: {
+												Selected: ({ java }) => edit({ javaPath: java.path }),
+												Cleared: () => edit({ javaPath: '' }),
+											},
+										}),
 									),
 								),
 								label(
@@ -905,7 +744,6 @@ export const InstanceSettingsModal = InstanceSettingsModalNoDeps.pipe(
 			GameVersions.layer,
 			LoaderGameVersions.layer,
 			LoaderVersions.layer,
-			PickFolder.layer,
 			SetInstanceGroups.layer,
 			ChangeInstanceIcon.layer,
 			RecentIcons.layer,

@@ -1,0 +1,181 @@
+import { Desktop } from '@amberite/client-runtime/desktop'
+import { Engine } from '@amberite/client-runtime/engine'
+import { JavaVersion } from '@amberite/contracts/engine'
+import { Dialog } from '@rsfx/platform-tauri'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import { Command, Query } from 'effect/ui'
+
+/** The major versions Settings picks a Java for, newest first. */
+export const JAVA_MAJOR_VERSIONS = [25, 21, 17, 8] as const
+
+export type JavaStatus = 'empty' | 'valid' | 'invalid' | 'checking'
+
+/**
+ * Whether the selected path is a usable Java: `checked` is the Java found there, `null` when there
+ * is none, and `undefined` while it is checked. A `version` asks for that major version.
+ */
+export const javaStatus = (
+	path: string,
+	checked: JavaVersion | null | undefined,
+	version: number | null,
+): JavaStatus =>
+	path === ''
+		? 'empty'
+		: checked === undefined
+			? 'checking'
+			: checked !== null && (version === null || checked.parsedVersion === version)
+				? 'valid'
+				: 'invalid'
+
+/** Minecraft launches `javaw.exe` on Windows, so no console window opens beside it. */
+export const windowless = (path: string) => path.replace('java.exe', 'javaw.exe')
+
+/** Why a Java action did not happen, as the user reads it. */
+export class JavaFailed extends Schema.TaggedError<JavaFailed>()('JavaFailed', {
+	reason: Schema.String,
+}) {}
+
+const failed = (error: { readonly message: string }) => new JavaFailed({ reason: error.message })
+
+/** The Java at a path, read again by the host; one it cannot run still counts as chosen. */
+const javaAtPath = (path: string, version: number | null) =>
+	Effect.flatMap(Desktop, (desktop) =>
+		desktop.GetJavaAt({ path: windowless(path) }).pipe(
+			Effect.catchTags({
+				NotJava: () =>
+					Effect.succeed({
+						path: windowless(path),
+						version: version?.toString() ?? '',
+						parsedVersion: version ?? 0,
+						architecture: 'x86',
+					}),
+			}),
+			Effect.orDie,
+		),
+	)
+
+/** The Java at a path, or `null` when it is no Java that runs. */
+export class JavaAt extends Query.Service<JavaAt>()('java/JavaAt', {
+	args: { path: Schema.String },
+	success: Schema.NullOr(JavaVersion),
+	staleTime: 'Infinity',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) =>
+				({ path }) =>
+					desktop
+						.GetJavaAt({ path })
+						.pipe(Effect.catchTags({ NotJava: () => Effect.succeed(null) }), Effect.orDie),
+		),
+	)
+}
+
+/** The Java chosen for each major version. */
+export class JavaVersions extends Query.Service<JavaVersions>()('java/JavaVersions', {
+	success: Schema.Array(JavaVersion),
+	staleTime: 0,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(Engine, (engine) => () => engine.GetJavaVersions().pipe(Effect.orDie)),
+	)
+}
+
+/** The Java installs on this computer, of one major version when it is given. */
+export class FoundJavaInstalls extends Query.Service<FoundJavaInstalls>()(
+	'java/FoundJavaInstalls',
+	{
+		args: { version: Schema.NullOr(Schema.Number) },
+		success: Schema.Array(JavaVersion),
+		staleTime: 0,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Engine,
+			(engine) =>
+				({ version }) =>
+					engine.FindJavaInstalls(version === null ? {} : { version }).pipe(Effect.orDie),
+		),
+	)
+}
+
+/** Chooses the Java for its major version. */
+export class SetJavaVersion extends Command.Service<SetJavaVersion>()('java/SetJavaVersion', {
+	args: { java: JavaVersion },
+	error: JavaFailed,
+	invalidates: () => [JavaVersions.entry({})],
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Engine,
+			(engine) =>
+				({ java }) =>
+					engine.SetJavaVersion({ java }).pipe(Effect.mapError(failed)),
+		),
+	)
+}
+
+/** Downloads the Java of this major version, and answers it. */
+export class InstallJava extends Command.Service<InstallJava>()('java/InstallJava', {
+	args: { version: Schema.Number },
+	success: JavaVersion,
+	error: JavaFailed,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const engine = yield* Engine
+			const desktop = yield* Desktop
+			return ({ version }) =>
+				engine.InstallJava({ version }).pipe(
+					Effect.mapError(failed),
+					Effect.flatMap((path) => javaAtPath(path, version)),
+					Effect.provideService(Desktop, desktop),
+				)
+		}),
+	)
+}
+
+/** The Java at a path the user typed or picked. */
+export class ReadJava extends Command.Service<ReadJava>()('java/ReadJava', {
+	args: { path: Schema.String, version: Schema.NullOr(Schema.Number) },
+	success: JavaVersion,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) =>
+				({ path, version }) =>
+					javaAtPath(path, version).pipe(Effect.provideService(Desktop, desktop)),
+		),
+	)
+}
+
+/** A Java binary the user picks, or `null` when they pick none. */
+export class BrowseJava extends Command.Service<BrowseJava>()('java/BrowseJava', {
+	success: Schema.NullOr(Schema.String),
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Dialog.Dialog,
+			(dialog) => () => dialog.openFile().pipe(Effect.map((path) => path ?? null)),
+		),
+	)
+}
+
+/** Copies a path to the clipboard. */
+export class CopyJavaPath extends Command.Service<CopyJavaPath>()('java/CopyJavaPath', {
+	args: { path: Schema.String },
+	error: JavaFailed,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.succeed(({ path }) =>
+			Effect.tryPromise({
+				try: () => navigator.clipboard.writeText(path),
+				catch: () => new JavaFailed({ reason: 'The clipboard refused the path.' }),
+			}),
+		),
+	)
+}
