@@ -6,13 +6,15 @@ use std::sync::Arc;
 use rsfx::workflow::WorkflowInstance;
 
 use super::runs::{phase_details, phase_id};
-use super::{Kind, RunProgress, Steps, new_instance};
+use super::{Kind, RunProgress, Steps, link, new_instance};
 use crate::Engine;
 use crate::api::pack::install_from::{
     CreatePackLocation, get_local_pack_instance,
 };
 use crate::install::InstallPhaseId as Phase;
-use crate::install::runner::{install_pack, modpack_details, modpack_instance};
+use crate::install::runner::{
+    NewInstance, install_pack, modpack_details, modpack_instance,
+};
 use crate::util::fetch::DownloadReason;
 
 rsfx::import!({
@@ -61,12 +63,20 @@ impl Kind for CreateModpackInstance {
         steps: Steps,
     ) -> Result<(), InstallFailed> {
         let location = location(&self.location);
-        let instance = workflow
+        let pack = workflow
             .activity(
                 "pack",
                 steps.step(modpack_instance(&engine, location.clone(), None)),
             )
             .await?;
+        // The install keeps a server project's link, so setting it here is enough.
+        let instance = match self.link.clone() {
+            None => pack,
+            server => NewInstance {
+                link: link(server),
+                ..pack
+            },
+        };
         new_instance::make(
             &engine,
             &workflow,

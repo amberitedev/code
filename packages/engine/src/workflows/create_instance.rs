@@ -5,14 +5,13 @@ use std::sync::Arc;
 use rsfx::workflow::WorkflowInstance;
 
 use super::runs::{phase_details, phase_id};
-use super::{Kind, Steps, new_instance};
+use super::{Kind, Steps, link, new_instance};
 use crate::install::runner::NewInstance;
 use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
     InstallProgressReporter,
 };
 use crate::rpc::shared::{modrinth, to_engine_loader};
-use crate::state::InstanceLink;
 use crate::{Engine, ErrorKind};
 
 rsfx::import!({
@@ -58,7 +57,7 @@ impl Kind for CreateInstance {
             loader_version: self.loader_version.clone(),
             icon_path: self.icon_path.clone(),
             icon_config: self.icon_config.as_ref().map(modrinth),
-            link: InstanceLink::Unmanaged,
+            link: link(self.link.clone()),
         };
         new_instance::make(
             &engine,

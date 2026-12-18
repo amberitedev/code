@@ -2,6 +2,7 @@ import { Backend } from '@amberite/client-runtime/backend'
 import { Cores } from '@amberite/client-runtime/core'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
+import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { InstanceLink, InstanceUpdate } from '@amberite/contracts/engine'
 import { MinecraftAccountRequired, QuickPlay } from '@amberite/contracts/playing'
 import { Dialog, Opener } from '@rsfx/platform-tauri'
@@ -48,13 +49,15 @@ const play = (desktop: Desktop['Service'], args: { instanceId: string; quickPlay
 const joining = (address: string | null): QuickPlay =>
 	address === null ? { _tag: 'None' } : { _tag: 'Server', address }
 
-const playsServerProject = (link: InstanceLink | null, projectId: string) =>
+/** Whether an instance with `link` plays the server project `projectId`. */
+export const playsServerProject = (link: InstanceLink | null, projectId: string) =>
 	link?._tag === 'ServerProject'
 		? link.projectId === projectId
 		: link?._tag === 'ServerProjectModpack' && link.serverProjectId === projectId
 
 /**
- * Joins a server project's server from the installed instance that plays it. Answers that
+ * Joins a server project's server from the installed instance that plays it, first putting the
+ * server Modrinth lists in that instance's server list, as the old App did. Answers that
  * instance's id, or `null` when none is installed.
  */
 export class JoinServerProject extends Command.Service<JoinServerProject>()(
@@ -69,6 +72,7 @@ export class JoinServerProject extends Command.Service<JoinServerProject>()(
 		Effect.gen(function* () {
 			const engine = yield* Engine
 			const desktop = yield* Desktop
+			const modrinth = yield* Modrinth
 			return Effect.fn('JoinServerProject')(function* ({ projectId }) {
 				const instances = yield* engine
 					.WatchInstances()
@@ -78,17 +82,15 @@ export class JoinServerProject extends Command.Service<JoinServerProject>()(
 				)
 				if (Option.isNone(instance)) return null
 				const instanceId = instance.value.id
-				const worlds = yield* engine
-					.WatchInstanceWorlds({ instanceId })
-					.pipe(Stream.runHead, Effect.mapError(failed))
-				const address = Option.flatMap(worlds, (all) =>
-					Arr.findFirst(all, ({ kind }) =>
-						kind._tag === 'Server' && kind.projectId === projectId
-							? Option.some(kind.address)
-							: Option.none(),
-					),
-				)
-				yield* play(desktop, { instanceId, quickPlay: joining(Option.getOrNull(address)) })
+				const project = yield* modrinth.api.projectsV3
+					.getProject({ params: { id: projectId } })
+					.pipe(Effect.mapError(failed))
+				const address = project.minecraftJavaServer?.address ?? null
+				if (address !== null)
+					yield* engine
+						.EnsureManagedInstanceServer({ instanceId, name: project.name, address })
+						.pipe(Effect.mapError(failed))
+				yield* play(desktop, { instanceId, quickPlay: joining(address) })
 				return instanceId
 			})
 		}),

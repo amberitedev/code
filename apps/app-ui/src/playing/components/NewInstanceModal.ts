@@ -135,6 +135,7 @@ class CreateInstance extends Command.Service<CreateInstance>()('playing/CreateIn
 							loaderVersion: loader === 'vanilla' ? null : 'stable',
 							iconPath: null,
 							iconConfig: null,
+							link: null,
 						})
 						.pipe(Effect.asVoid, Effect.mapError(failed)),
 		),
@@ -160,6 +161,7 @@ class CreateFromFile extends Command.Service<CreateFromFile>()('playing/CreateFr
 						.CreateModpackInstanceDiscard({
 							instanceId: newInstanceId(),
 							location: { _tag: 'FromFile', path },
+							link: null,
 						})
 						.pipe(Effect.mapError(failed))
 					return true

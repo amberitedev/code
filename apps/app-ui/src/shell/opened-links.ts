@@ -1,5 +1,6 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
+import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { Session } from '@amberite/client-runtime/session'
 import { OpenRequest } from '@amberite/contracts/host'
 import { ConfirmModal } from '@amberite/effect-ui/components/modal/ConfirmModal'
@@ -19,7 +20,13 @@ import { Html } from 'effect/ui/html'
 import { SignInRequiredModal } from '../account/components/SignInRequiredModal.ts'
 import { InstallToInstanceModal } from '../browse/InstallToInstanceModal.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
-import { AlreadyInstalled, InstallModpack } from '../content/install.ts'
+import {
+	AlreadyInstalled,
+	InstallModpack,
+	InstallServerProject,
+	ServerInstall,
+	serverInstallOf,
+} from '../content/install.ts'
 import {
 	type ActionFailed,
 	JoinHostedServer,
@@ -60,6 +67,10 @@ const Message = UiSchema.TaggedEnum({
 	StartedInstall: {},
 	ClosedApprove: {},
 	JoinedServerProject: { projectId: Schema.String, instanceId: Schema.NullOr(Schema.String) },
+	FoundServerProject: { install: ServerInstall },
+	ConfirmedServerProject: {},
+	ClosedServerProject: {},
+	InstalledServerProject: { projectId: Schema.String },
 	JoinedHostedServer: { serverId: Schema.String, instanceId: Schema.NullOr(Schema.String) },
 	Played: {},
 	PlayNeedsMinecraftAccount: {},
@@ -159,6 +170,42 @@ export class PreviewModpackFile extends Command.Service<PreviewModpackFile>()(
 	)
 }
 
+/** Reads what a play link's server project installs, to offer when no instance plays it. */
+export class FindServerProject extends Command.Service<FindServerProject>()(
+	'shell/FindServerProject',
+	{
+		args: { projectId: Schema.String },
+		success: Message,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ projectId }) =>
+					modrinth.api.projectsV3.getProject({ params: { id: projectId } }).pipe(
+						Effect.map((project) => {
+							const install = serverInstallOf(project)
+							return install === null
+								? Message.FailedOpening({
+										title: 'Could not install the server',
+										detail: 'This project is not a Java server.',
+									})
+								: Message.FoundServerProject({ install })
+						}),
+						Effect.catch((error) =>
+							Effect.succeed(
+								Message.FailedOpening({
+									title: 'Could not install the server',
+									detail: error.message,
+								}),
+							),
+						),
+					),
+		),
+	)
+}
+
 const installModpack = (
 	{
 		projectId,
@@ -204,6 +251,14 @@ const failedPlay = (error: MinecraftAccountRequired | ActionFailed) =>
 		? Message.PlayNeedsMinecraftAccount()
 		: Message.FailedOpening({ title: 'Could not start the game', detail: error.reason })
 
+const joinServerProject = (projectId: string) =>
+	JoinServerProject.make({ projectId }).pipe(
+		Command.match({
+			onSuccess: (instanceId) => Message.JoinedServerProject({ projectId, instanceId }),
+			onFailure: failedPlay,
+		}),
+	)
+
 /**
  * Acts on the links and files the App is asked to open. It sits above the Shell, which starts
  * again when the account changes, so a link in flight then is not lost.
@@ -217,6 +272,8 @@ export const OpenedLinksView = Html.component({
 		unknownPack: Schema.NullOr(UnknownPack),
 		/** What an install link offers, while the user picks an instance or confirms. */
 		offer: Schema.NullOr(OpenedInstall),
+		/** A server project a play link names and no instance plays, while the user confirms. */
+		serverOffer: Schema.NullOr(ServerInstall),
 		/** A linked modpack this machine has already, asking whether to make another. */
 		duplicating: Schema.NullOr(AlreadyInstalled),
 		/** The code of an opened `amberite://approve` link, while its Core is being added. */
@@ -230,6 +287,7 @@ export const OpenedLinksView = Html.component({
 		signInFor: null,
 		unknownPack: null,
 		offer: null,
+		serverOffer: null,
 		duplicating: null,
 		approveCode: null,
 		minecraftRequired: false,
@@ -271,18 +329,36 @@ export const OpenedLinksView = Html.component({
 		ClosedUnknownPack: ($) => $.evolve({ unknownPack: null }),
 		StartedInstall: ($) => $.model,
 		ClosedApprove: ($) => $.evolve({ approveCode: null }),
-		// PORT: a server project no instance plays yet opens its page, which can't install it yet:
-		// that needs the server's v3 content in the Modrinth contract, a link on the create
-		// workflows, and Play and Install for server projects on the project page.
+		// With no instance, the project's page shows what the offer installs, under it.
 		JoinedServerProject: ($, { projectId, instanceId }) =>
-			$.run(
-				Router.push(
-					AppRoute,
-					instanceId === null
-						? { _tag: 'Description', params: { id: projectId }, search: {} }
-						: instanceRoute(instanceId),
-				).pipe(Command.asNoop),
-			),
+			instanceId === null
+				? $.run(
+						Router.push(AppRoute, {
+							_tag: 'Description',
+							params: { id: projectId },
+							search: {},
+						}).pipe(Command.asNoop),
+					).run(FindServerProject.make({ projectId }))
+				: $.run(Router.push(AppRoute, instanceRoute(instanceId)).pipe(Command.asNoop)),
+		FoundServerProject: ($, { install }) => $.evolve({ serverOffer: install }),
+		ClosedServerProject: ($) => $.evolve({ serverOffer: null }),
+		ConfirmedServerProject: ($) =>
+			$.model.serverOffer === null
+				? $.model
+				: $.evolve({ serverOffer: null }).run(
+						InstallServerProject.make($.model.serverOffer).pipe(
+							Command.map((outcome) =>
+								outcome._tag === 'Installed'
+									? Message.InstalledServerProject({ projectId: outcome.projectId })
+									: Message.FailedOpening({
+											title: 'Could not install the server',
+											detail: outcome.reason,
+										}),
+							),
+						),
+					),
+		// The link asked to play, so the finished install joins the server.
+		InstalledServerProject: ($, { projectId }) => $.run(joinServerProject(projectId)),
 		JoinedHostedServer: ($, { serverId, instanceId }) =>
 			$.run(
 				Router.push(
@@ -342,17 +418,8 @@ export const OpenedLinksView = Html.component({
 						),
 					)
 				}
-				case 'PlayServerProject': {
-					const { projectId } = request
-					return $.run(
-						JoinServerProject.make({ projectId }).pipe(
-							Command.match({
-								onSuccess: (instanceId) => Message.JoinedServerProject({ projectId, instanceId }),
-								onFailure: failedPlay,
-							}),
-						),
-					)
-				}
+				case 'PlayServerProject':
+					return $.run(joinServerProject(request.projectId))
 				case 'PlayHostingServer': {
 					const { serverId } = request
 					return $.run(
@@ -442,6 +509,23 @@ export const OpenedLinksView = Html.component({
 					AfterHide: () => undefined,
 				},
 			}),
+			ConfirmModal(h, {
+				key: 'install-server',
+				props: {
+					open: model.serverOffer !== null,
+					title: `Install ${model.serverOffer?.name ?? ''} to play?`,
+					description: 'This makes a new instance for the server, then joins it.',
+					proceedIcon: DownloadIcon,
+					proceedLabel: 'Install',
+					danger: false,
+					markdown: false,
+				},
+				onEmit: {
+					Proceed: () => Message.ConfirmedServerProject(),
+					Hide: () => Message.ClosedServerProject(),
+					AfterHide: () => undefined,
+				},
+			}),
 			ModpackAlreadyInstalledModal(h, {
 				key: 'duplicate',
 				props: { found: model.duplicating },
@@ -461,6 +545,8 @@ export const OpenedLinks = OpenedLinksView.pipe(
 			FindOpenedInstall.layer,
 			InstallModpackFile.layer,
 			InstallModpack.layer,
+			FindServerProject.layer,
+			InstallServerProject.layer,
 			PlayInstance.layer,
 			JoinServerProject.layer,
 			JoinHostedServer.layer,

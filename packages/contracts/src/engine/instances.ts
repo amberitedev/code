@@ -28,9 +28,7 @@ export const InstanceInstallStage = Schema.Literals([
 ])
 export type InstanceInstallStage = typeof InstanceInstallStage.Type
 
-/** Where the instance's content comes from, when it follows something. */
-export const InstanceLink = Schema.TaggedUnion({
-	ModrinthModpack: { projectId: Schema.String, versionId: Schema.String },
+const serverProjectLinks = {
 	ServerProject: { projectId: Schema.String },
 	/** A server project that points at a separate content project and version. */
 	ServerProjectModpack: {
@@ -38,6 +36,16 @@ export const InstanceLink = Schema.TaggedUnion({
 		contentProjectId: Schema.String,
 		contentVersionId: Schema.String,
 	},
+}
+
+/** The links of an instance that plays a Modrinth server project. */
+export const ServerProjectLink = Schema.TaggedUnion(serverProjectLinks)
+export type ServerProjectLink = typeof ServerProjectLink.Type
+
+/** Where the instance's content comes from, when it follows something. */
+export const InstanceLink = Schema.TaggedUnion({
+	ModrinthModpack: { projectId: Schema.String, versionId: Schema.String },
+	...serverProjectLinks,
 	ModrinthHosting: {
 		serverId: Schema.String,
 		instanceIds: Schema.Array(Schema.String),

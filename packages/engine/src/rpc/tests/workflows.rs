@@ -31,7 +31,7 @@ rsfx::import!({
     ApplyShare, BulkUpdateContent, ContentUpdate, CopyInstance, CreateInstance, CreateModpackInstance, CreateSharedInstance,
     EngineFailureKind, ImportInstance, ImportLauncherType,
     InstallExistingInstance, InstallFailed, InstallPackToExistingInstance,
-    InstallPhaseId, ModLoader, PackLocation, ShareVersion,
+    InstallPhaseId, ModLoader, PackLocation, ServerProjectLink, ShareVersion,
     WorkflowRun, WorkflowStatus
 } from "@amberite/contracts/engine");
 rsfx::import!({
@@ -49,6 +49,7 @@ fn create(instance_id: &str, icon_path: Option<&str>) -> CreateInstance {
         loader_version: None,
         icon_path: icon_path.map(Into::into),
         icon_config: None,
+        link: None,
     }
 }
 
@@ -472,6 +473,7 @@ fn pack(instance_id: &str, path: &std::path::Path) -> CreateModpackInstance {
         location: PackLocation::FromFile {
             path: path.to_string_lossy().into_owned(),
         },
+        link: None,
     }
 }
 
@@ -504,6 +506,56 @@ async fn a_modpack_from_a_file_is_named_after_it_and_a_cancel_deletes_it() {
     watch_until(&client, gone(&execution_id)).await;
     assert!(!exists(&engine, "local:pack").await);
     assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_server_projects_instance_is_linked_as_it_is_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:vanilla", [Install::Succeed]);
+    stub::installs("local:modded", [Install::Fail]);
+    let vanilla = client
+        .call(CreateInstanceDiscard(CreateInstance {
+            link: Some(ServerProjectLink::ServerProject {
+                project_id: "server".into(),
+            }),
+            ..create("local:vanilla", None)
+        }))
+        .await
+        .unwrap();
+    let modded = client
+        .call(CreateModpackInstanceDiscard(CreateModpackInstance {
+            link: Some(ServerProjectLink::ServerProjectModpack {
+                server_project_id: "server".into(),
+                content_project_id: "pack".into(),
+                content_version_id: "v1".into(),
+            }),
+            ..pack("local:modded", &dir.path().join("Server.mrpack"))
+        }))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| {
+        !rows.contains_key(&vanilla) && failed_with(rows, &modded).is_some()
+    })
+    .await;
+
+    let link = async |id| {
+        crate::state::get_instance(id, &engine.pool)
+            .await
+            .unwrap()
+            .unwrap()
+            .link
+    };
+    assert!(matches!(
+        link("local:vanilla").await,
+        crate::state::InstanceLink::ServerProject { project_id } if project_id == "server"
+    ));
+    assert!(matches!(
+        link("local:modded").await,
+        crate::state::InstanceLink::ServerProjectModpack { content_version_id, .. }
+            if content_version_id == "v1"
+    ));
 }
 
 /// A backend with the share `share`, whose latest version is vanilla 1.20.1 with no content.

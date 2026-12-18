@@ -244,6 +244,43 @@ export const VersionV3 = Schema.Struct({
 	}),
 )
 
+/** What a server project's server runs: a Modrinth modpack's version, or vanilla Minecraft. */
+export const ServerContent = Schema.Union([
+	Schema.Struct({
+		kind: Schema.Literal('modpack'),
+		/** The modpack's project, which may be the server project itself. */
+		projectId: Schema.String,
+		versionId: Schema.String,
+	}).pipe(Schema.encodeKeys({ projectId: 'project_id', versionId: 'version_id' })),
+	Schema.Struct({
+		kind: Schema.Literal('vanilla'),
+		supportedGameVersions: Schema.Array(Schema.String),
+		recommendedGameVersion: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	}).pipe(
+		Schema.encodeKeys({
+			supportedGameVersions: 'supported_game_versions',
+			recommendedGameVersion: 'recommended_game_version',
+		}),
+	),
+])
+export type ServerContent = typeof ServerContent.Type
+
+/** A project as v3 has it, trimmed to what a Java server project adds: v2 has no servers. */
+export const ProjectV3 = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	iconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	minecraftJavaServer: Schema.optionalKey(
+		Schema.NullOr(Schema.Struct({ address: Schema.String, content: ServerContent })),
+	),
+}).pipe(
+	Schema.encodeKeys({
+		iconUrl: 'icon_url',
+		minecraftJavaServer: 'minecraft_java_server',
+	}),
+)
+export type ProjectV3 = typeof ProjectV3.Type
+
 export const Organization = Schema.Struct({
 	id: Schema.String,
 	slug: Schema.String,
@@ -472,6 +509,14 @@ const Versions = HttpApiGroup.make('versions')
 		}),
 	)
 
+const ProjectsV3 = HttpApiGroup.make('projectsV3').add(
+	HttpApiEndpoint.get('getProject', '/v3/project/:id', {
+		params: { id: Schema.String },
+		success: ProjectV3,
+		error: projectNotFound,
+	}),
+)
+
 const VersionsV3 = HttpApiGroup.make('versionsV3').add(
 	HttpApiEndpoint.get('getVersions', '/v3/versions', {
 		query: { ids: JsonList },
@@ -531,6 +576,7 @@ const Tags = HttpApiGroup.make('tags')
 export class ModrinthApi extends HttpApi.make('modrinth')
 	.add(Projects)
 	.add(Versions)
+	.add(ProjectsV3)
 	.add(VersionsV3)
 	.add(Organizations)
 	.add(Users)
