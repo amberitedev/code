@@ -54,6 +54,8 @@ pub(crate) async fn refresh_content_updates(
         ),
         super::refresh_linked_modpack_update(instance_id, state),
     )?;
+    // The live content list reads the updates this stored, but nothing else tells it.
+    crate::changes::content(state, instance_id);
 
     Ok(())
 }
