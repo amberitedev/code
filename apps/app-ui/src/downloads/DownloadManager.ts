@@ -1,6 +1,7 @@
 import { type InstallPhaseId, WorkflowName, type WorkflowRun } from '@amberite/contracts/engine'
-import { Engine } from '@amberite/client-runtime/engine'
+import { Where } from '@amberite/client-runtime/instances'
 import { InstanceInfo } from '@amberite/client-runtime/queries/content/InstanceContent'
+import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { Workflows } from '@amberite/client-runtime/queries/workflows'
 import { Avatar } from '@amberite/effect-ui/components/base/Avatar'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
@@ -18,6 +19,8 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+
+import { engines, onEngine } from '../content/engineCall.ts'
 
 const messages = defineMessages({
 	show: { id: 'app.download-manager.show-tasks', defaultMessage: 'Show tasks' },
@@ -110,23 +113,23 @@ const phases = defineMessages({
 } satisfies Record<InstallPhaseId, unknown>)
 
 const Message = UiSchema.TaggedEnum({
-	ClickedCancel: { executionId: Schema.String },
-	ClickedRetry: { executionId: Schema.String, workflow: WorkflowName },
+	ClickedCancel: { where: Where, executionId: Schema.String },
+	ClickedRetry: { where: Where, executionId: Schema.String, workflow: WorkflowName },
 	Finished: {},
 	Failed: { reason: Schema.String },
 })
 
 /** Stops a run, even mid-download, and undoes what it did. */
 class CancelRun extends Command.Service<CancelRun>()('downloads/CancelRun', {
-	args: { executionId: Schema.String },
+	args: { where: Where, executionId: Schema.String },
 	success: Message,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Effect.context<Engine>(),
+			engines,
 			(context) =>
-				({ executionId }) =>
-					Effect.flatMap(Engine, (engine) => engine.CancelWorkflow({ executionId })).pipe(
+				({ where, executionId }) =>
+					onEngine(where, (engine) => engine.CancelWorkflow({ executionId })).pipe(
 						Effect.match({
 							onSuccess: () => Message.Finished(),
 							onFailure: (error) => Message.Failed({ reason: error.message }),
@@ -139,15 +142,15 @@ class CancelRun extends Command.Service<CancelRun>()('downloads/CancelRun', {
 
 /** Runs a failed run's failed step again. */
 class RetryRun extends Command.Service<RetryRun>()('downloads/RetryRun', {
-	args: { executionId: Schema.String, workflow: WorkflowName },
+	args: { where: Where, executionId: Schema.String, workflow: WorkflowName },
 	success: Message,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Effect.context<Engine>(),
+			engines,
 			(context) =>
-				({ executionId, workflow }) =>
-					Effect.flatMap(Engine, (engine) => engine[`${workflow}Resume`]({ executionId })).pipe(
+				({ where, executionId, workflow }) =>
+					onEngine(where, (engine) => engine[`${workflow}Resume`]({ executionId })).pipe(
 						Effect.match({
 							onSuccess: () => Message.Finished(),
 							onFailure: (error) => Message.Failed({ reason: error.message }),
@@ -158,9 +161,12 @@ class RetryRun extends Command.Service<RetryRun>()('downloads/RetryRun', {
 	)
 }
 
+/** A run and the engine it runs on. */
+type Located = { readonly where: Where; readonly run: WorkflowRun }
+
 /**
- * The title bar's tasks: every install still running or waiting on a failure, as the engine
- * reports them, with cancel and retry.
+ * The title bar's tasks: every install still running or waiting on a failure, on this machine and
+ * on the account's Cores, as each engine reports them, with cancel and retry.
  */
 export const DownloadManager = Html.component({
 	name: 'DownloadManager',
@@ -168,24 +174,31 @@ export const DownloadManager = Html.component({
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
-		runs: { query: Workflows, args: () => ({}) },
+		cores: { query: AccountCores, args: () => ({}) },
+		runs: {
+			queryMany: Workflows,
+			args: ({ queries }) => [
+				{ where: { _tag: 'Local' as const } },
+				...(AsyncResult.isSuccess(queries.cores) ? queries.cores.value : []).map((core) => ({
+					where: { _tag: 'Core' as const, coreId: core.id, name: core.name },
+				})),
+			],
+		},
 		instances: {
 			queryMany: InstanceInfo,
 			args: ({ queries }) =>
-				AsyncResult.isSuccess(queries.runs)
-					? queries.runs.value.flatMap((run) =>
-							run.title === '' && run.instanceId !== null
-								? [{ where: { _tag: 'Local' as const }, instanceId: run.instanceId }]
-								: [],
-						)
-					: [],
+				located(queries.runs).flatMap(({ where, run }) =>
+					run.title === '' && run.instanceId !== null
+						? [{ where, instanceId: run.instanceId }]
+						: [],
+				),
 		},
 	},
 })
 	.make({
 		init: () => ({}),
 		update: {
-			ClickedCancel: ($, { executionId }) => $.run(CancelRun.make({ executionId })),
+			ClickedCancel: ($, args) => $.run(CancelRun.make(args)),
 			ClickedRetry: ($, args) => $.run(RetryRun.make(args)),
 			Finished: ($) => $.model,
 			Failed: ($, { reason }) =>
@@ -196,19 +209,23 @@ export const DownloadManager = Html.component({
 		},
 		view: (h) => {
 			const intl = h.reads.intl
-			const runs = AsyncResult.isSuccess(h.queries.runs) ? h.queries.runs.value : []
-			if (runs.length === 0) return h.span.class('hidden')
+			const all = located(h.queries.runs)
+			if (all.length === 0) return h.span.class('hidden')
+			const runs = all.map(({ run }) => run)
 			const names = new Map(
 				h.queries.instances.flatMap(({ args, result }) =>
 					AsyncResult.isSuccess(result) ? [[args.instanceId, result.value.name] as const] : [],
 				),
 			)
-			const titleOf = (run: WorkflowRun) =>
-				run.title !== ''
-					? run.title
-					: run.instanceId === null
-						? intl.formatMessage(kinds[run.workflow], { count: run.progress?.total ?? 0 })
-						: (names.get(run.instanceId) ?? intl.formatMessage(messages.unknownInstance))
+			const titleOf = ({ where, run }: Located) => {
+				const title =
+					run.title !== ''
+						? run.title
+						: run.instanceId === null
+							? intl.formatMessage(kinds[run.workflow], { count: run.progress?.total ?? 0 })
+							: (names.get(run.instanceId) ?? intl.formatMessage(messages.unknownInstance))
+				return where._tag === 'Core' ? `${title} (${where.name})` : title
+			}
 			const running = runs.filter((run) => run.status._tag === 'Running')
 			const overall = progressOf(running)
 			return FloatingMenu(h, {
@@ -247,7 +264,7 @@ export const DownloadManager = Html.component({
 								),
 							h.div
 								.class('flex max-h-[60vh] flex-col gap-2 overflow-y-auto bg-surface-2 p-2')
-								.children(runs.map((run) => Run(h, intl, run, titleOf(run)))),
+								.children(all.map((located) => Run(h, intl, located, titleOf(located)))),
 						),
 				},
 			})
@@ -255,7 +272,13 @@ export const DownloadManager = Html.component({
 	})
 	.pipe(
 		Component.provide(
-			Layer.mergeAll(Workflows.layer, InstanceInfo.layer, CancelRun.layer, RetryRun.layer),
+			Layer.mergeAll(
+				AccountCores.layer,
+				Workflows.layer,
+				InstanceInfo.layer,
+				CancelRun.layer,
+				RetryRun.layer,
+			),
 		),
 	)
 
@@ -275,8 +298,19 @@ const progressOf = (runs: ReadonlyArray<WorkflowRun>) => {
 		: fractions.reduce((sum, fraction) => sum + fraction, 0) / fractions.length
 }
 
+/** Every run each engine answered with, with the engine it runs on. */
+const located = (
+	runs: ReadonlyArray<{
+		readonly args: { readonly where: Where }
+		readonly result: AsyncResult.AsyncResult<ReadonlyArray<WorkflowRun>, unknown>
+	}>,
+): ReadonlyArray<Located> =>
+	runs.flatMap(({ args: { where }, result }) =>
+		AsyncResult.isSuccess(result) ? result.value.map((run) => ({ where, run })) : [],
+	)
+
 /** One run, as the old download manager's job card drew a running or failed one. */
-const Run = (h: H, intl: VIntl, run: WorkflowRun, title: string) => {
+const Run = (h: H, intl: VIntl, { where, run }: Located, title: string) => {
 	const cancel = intl.formatMessage(messages.cancel)
 	const fraction = fractionOf(run)
 	const phase = intl.formatMessage(phases[run.phase])
@@ -315,12 +349,16 @@ const Run = (h: H, intl: VIntl, run: WorkflowRun, title: string) => {
 						Button(h, { size: 'xs' })
 							.on(
 								'click',
-								Message.ClickedRetry({ executionId: run.executionId, workflow: run.workflow }),
+								Message.ClickedRetry({
+									where,
+									executionId: run.executionId,
+									workflow: run.workflow,
+								}),
 							)
 							.children(intl.formatMessage(messages.retry)),
 					IconButton(h, { label: cancel, size: 'xs' })
 						.attr('title', cancel)
-						.on('click', Message.ClickedCancel({ executionId: run.executionId }))
+						.on('click', Message.ClickedCancel({ where, executionId: run.executionId }))
 						.children(XIcon(h)),
 				),
 			),
