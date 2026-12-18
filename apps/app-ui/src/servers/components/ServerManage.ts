@@ -1,0 +1,270 @@
+import type { Server } from '@amberite/contracts/core'
+import { Cores } from '@amberite/client-runtime/core'
+import { CoreServers } from '@amberite/client-runtime/servers'
+import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
+import { CopyCode } from '@amberite/effect-ui/components/base/CopyCode'
+import { EmptyState } from '@amberite/effect-ui/components/base/EmptyState'
+import { NavTabs } from '@amberite/effect-ui/components/base/NavTabs'
+import { ServerStatCard } from '@amberite/effect-ui/components/servers/ServerStatCard'
+import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
+import CpuIcon from '@modrinth/assets/icons/cpu.svg?view'
+import MemoryIcon from '@modrinth/assets/icons/memory-stick.svg?view'
+import UsersIcon from '@modrinth/assets/icons/users.svg?view'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import * as Schema from 'effect/Schema'
+import { Command, Component, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+
+import { AppRoute } from '../../routes.ts'
+import { failureMessage, isUp, joinAddress, powerLabel, powerTone, runs } from '../servers.ts'
+import { Activity } from './Activity.ts'
+import { Backups } from './Backups.ts'
+import { Console } from './Console.ts'
+
+export const ServerTab = Schema.Literals([
+	'overview',
+	'play',
+	'content',
+	'files',
+	'backups',
+	'access',
+	'history',
+])
+export type ServerTab = typeof ServerTab.Type
+
+const Message = UiSchema.TaggedEnum({
+	ClickedPower: {
+		coreId: Schema.String,
+		action: Schema.Literals(['start', 'stop', 'restart', 'kill']),
+	},
+	ChangedPower: {},
+	FailedPower: { message: Schema.String },
+})
+
+class SetServerPower extends Command.Service<SetServerPower>()('servers/SetPower', {
+	args: {
+		coreId: Schema.String,
+		serverId: Schema.String,
+		action: Schema.Literals(['start', 'stop', 'restart', 'kill']),
+	},
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Cores,
+			(cores) =>
+				({ coreId, serverId, action }) =>
+					Effect.scoped(
+						Effect.flatMap(cores.client(coreId), (core) => core.SetPower({ serverId, action })),
+					).pipe(
+						Effect.match({
+							onSuccess: () => Message.ChangedPower(),
+							onFailure: (error) => Message.FailedPower({ message: failureMessage(error) }),
+						}),
+					),
+		),
+	)
+}
+
+const tabs = (id: string) => {
+	const params = { params: { id } }
+	return [
+		{ label: 'Overview', href: AppRoute.ServerManageOverview.href(params) },
+		{ label: 'Play', href: AppRoute.ServerManagePlay.href(params) },
+		{ label: 'Content', href: AppRoute.ServerManageContent.href(params) },
+		{ label: 'Files', href: AppRoute.ServerManageFiles.href(params) },
+		{ label: 'Backups', href: AppRoute.ServerManageBackups.href(params) },
+		{ label: 'Access', href: AppRoute.ServerManageAccess.href(params) },
+		{ label: 'History', href: AppRoute.ServerManageHistory.href(params) },
+	]
+}
+
+const memory = (server: Server) =>
+	server.memoryUsedMb === null
+		? `${(server.memoryMb / 1024).toFixed(1)} GB`
+		: `${(server.memoryUsedMb / 1024).toFixed(1)} / ${(server.memoryMb / 1024).toFixed(1)} GB`
+
+/** The Play tab: where players join, and who is on. */
+const play = <M>(h: Html.H<M>, server: Server) => {
+	const address = joinAddress(server)
+	return h.div
+		.class('flex flex-col gap-4')
+		.children(
+			h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Play'),
+			h.div
+				.class('flex flex-col gap-2 rounded-2xl bg-bg-raised p-4')
+				.children(
+					h.span.class('font-semibold text-contrast').children('Server address'),
+					address === null
+						? h.span
+								.class('text-secondary')
+								.children("Players on your network join at this computer's address.")
+						: CopyCode(h, { key: 'address', props: { text: address } }),
+					h.span
+						.class('text-sm text-secondary')
+						.children(
+							server.reachability === null
+								? 'Start the server to check whether players can join from the internet.'
+								: `Game port ${server.net.gamePort}.`,
+						),
+				),
+			h.div
+				.class('flex flex-col gap-2 rounded-2xl bg-bg-raised p-4')
+				.children(
+					h.span.class('font-semibold text-contrast').children('Online now'),
+					server.players === null || server.players.length === 0
+						? h.span.class('text-secondary').children('Nobody is playing.')
+						: h.ul
+								.class('m-0 flex list-none flex-col gap-1 p-0')
+								.children(server.players.map((player) => h.li.key(player).children(player))),
+				),
+		)
+}
+
+/**
+ * A server's page under its header and tabs. It finds the server among the Cores' live lists, so
+ * a rename or a start shows at once, and passes its Core to each tab.
+ */
+export const ServerManage = Html.component({
+	name: 'ServerManage',
+	props: Schema.Struct({
+		cores: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+		serverId: Schema.String,
+		tab: ServerTab,
+	}),
+	model: Schema.Null,
+	message: Message,
+	queries: {
+		servers: {
+			queryMany: CoreServers,
+			args: ({ props }) => props.cores.map((core) => ({ coreId: core.id })),
+		},
+	},
+})
+	.make({
+		init: () => null,
+		update: {
+			ClickedPower: ($, { coreId, action }) =>
+				$.run(SetServerPower.make({ coreId, serverId: $.props.serverId, action })),
+			ChangedPower: ($) => $.model,
+			FailedPower: ($, { message }) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: "Could not change the server's power",
+							text: message,
+							type: 'error',
+						},
+					}),
+				),
+		},
+		view: (h) => {
+			let found: {
+				readonly coreId: string
+				readonly server: Server
+				readonly live: boolean
+			} | null = null
+			let waiting = false
+			for (const { args, result } of h.queries.servers) {
+				if (AsyncResult.isInitial(result)) waiting = true
+				const servers = AsyncResult.isSuccess(result)
+					? result.value
+					: AsyncResult.isFailure(result)
+						? (Option.getOrUndefined(result.previousSuccess)?.value ?? [])
+						: []
+				const server = servers.find((each) => each.serverId === h.props.serverId)
+				if (server) found = { coreId: args.coreId, server, live: AsyncResult.isSuccess(result) }
+			}
+			if (found === null)
+				return waiting
+					? h.div()
+					: EmptyState(h, {
+							type: 'no-search-result',
+							heading: 'Server not found',
+							description: 'It may have been deleted, or its Core is not one of yours.',
+						})
+			const { coreId, server, live } = found
+			const up = isUp(server.power)
+			const busy = h.isRunning(SetServerPower) || server.installing || !live
+			const tab = h.props.tab
+			return h.div.class('flex flex-col gap-4 p-6').children(
+				h.div.class('flex items-center gap-4').children(
+					h.div
+						.class('flex min-w-0 grow flex-col gap-1')
+						.children(
+							h.h1
+								.class('m-0 truncate text-2xl font-extrabold text-contrast')
+								.children(server.name),
+							h.span
+								.class('text-sm text-secondary')
+								.children(
+									h.span.class(`font-semibold ${powerTone(server)}`).children(powerLabel(server)),
+									runs(server) && ` · ${runs(server)}`,
+									!live && ' · Core not reachable',
+								),
+						),
+					up
+						? h.div.class('flex gap-2').children(
+								Button(h, { disabled: busy })
+									.on('click', Message.ClickedPower({ coreId, action: 'restart' }))
+									.children('Restart'),
+								Button(h, { type: 'colored', color: 'red', disabled: busy })
+									.on('click', Message.ClickedPower({ coreId, action: 'stop' }))
+									.children('Stop'),
+							)
+						: Button(h, {
+								type: 'colored',
+								color: 'brand',
+								disabled: busy || server.needsSetup,
+							})
+								.on('click', Message.ClickedPower({ coreId, action: 'start' }))
+								.children('Start'),
+				),
+				NavTabs(h, { key: 'tabs', props: { links: tabs(h.props.serverId) } }),
+				tab === 'overview' &&
+					h.div.class('flex flex-col gap-4').children(
+						h.div.class('grid grid-cols-1 gap-4 md:grid-cols-3').children(
+							ServerStatCard(h, {
+								title: 'CPU',
+								icon: CpuIcon,
+								value: server.cpuPercent === null ? '-' : `${server.cpuPercent.toFixed(0)}%`,
+							}),
+							ServerStatCard(h, { title: 'Memory', icon: MemoryIcon, value: memory(server) }),
+							ServerStatCard(h, {
+								title: 'Players',
+								icon: UsersIcon,
+								value: String(server.players?.length ?? 0),
+							}),
+						),
+						h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Console'),
+						Console(h, {
+							key: `console-${server.serverId}`,
+							props: { coreId, serverId: server.serverId, running: server.power === 'running' },
+						}),
+					),
+				tab === 'play' && play(h, server),
+				tab === 'backups' &&
+					Backups(h, {
+						key: `backups-${server.serverId}`,
+						props: { coreId, serverId: server.serverId, running: up },
+					}),
+				tab === 'access' &&
+					Activity(h, {
+						key: `activity-${server.serverId}`,
+						props: { coreId, serverId: server.serverId },
+					}),
+				// PORT: the Content tab is the Content feature's, and History the Sharing feature's.
+				(tab === 'content' || tab === 'files' || tab === 'history') &&
+					EmptyState(h, {
+						type: 'no-documents',
+						heading: 'Not ported yet',
+						description: 'This tab arrives with the instance page.',
+					}),
+			)
+		},
+	})
+	.pipe(Component.provide(Layer.merge(CoreServers.layer, SetServerPower.layer)))

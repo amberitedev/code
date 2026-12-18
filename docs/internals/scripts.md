@@ -186,10 +186,7 @@ dev build must not keep an absolute path to its checkout, as `env!("CARGO_MANIFE
 the copy runs it against the source's files. Tests use paths relative to their crate, where
 `cargo test` runs them.
 
-The App signs in to a Core with a ticket
-on its first request and keeps that session in the OS keychain; set `CORE_PROXY_LOG=1` before
-starting an App to log the head of every request its Core proxy sends, with the session token left
-out.
+The App signs in to a Core with a ticket and keeps that session in the OS keychain.
 
 The Worker runs through `wrangler dev --local`, with a config the runner writes from
 `apps/backend/src/bindings.ts`; D1, Durable Objects, and the R2 bucket that holds

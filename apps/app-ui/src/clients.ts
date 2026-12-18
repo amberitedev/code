@@ -1,5 +1,5 @@
 import { Backend } from '@amberite/client-runtime/backend'
-import { Cores } from '@amberite/client-runtime/core'
+import { connectingCoreSocket, Cores } from '@amberite/client-runtime/core'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
@@ -22,8 +22,7 @@ const signedIn = Stream.unwrap(
  */
 export const Clients = Layer.mergeAll(
 	Engine.layer,
-	Cores.layer,
-	Backend.layer(import.meta.env.VITE_ACCOUNT_API_URL ?? ''),
+	Cores.layer.pipe(Layer.provide(connectingCoreSocket)),
 	Layer.unwrap(
 		Effect.flatMap(Desktop, (desktop) => desktop.GetAppInfo()).pipe(
 			Effect.map(({ version }) => `amberite/app/${version}`),
@@ -32,4 +31,7 @@ export const Clients = Layer.mergeAll(
 			Effect.map((userAgent) => Modrinth.layer({ userAgent })),
 		),
 	),
-).pipe(Layer.provideMerge(Session.follow(signedIn)))
+).pipe(
+	Layer.provideMerge(Backend.layer(import.meta.env.VITE_ACCOUNT_API_URL ?? '')),
+	Layer.provideMerge(Session.follow(signedIn)),
+)

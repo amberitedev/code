@@ -30,7 +30,10 @@ import { UserPage } from './project/UserPage.ts'
 import { InstanceContentPage } from './pages/instance/content.ts'
 import { InstanceFilesPage } from './pages/instance/files.ts'
 import { NotPorted } from './pages/not-ported.ts'
+import { ServerPage } from './pages/server.ts'
+import { ServersPage } from './pages/servers.ts'
 import { ShareInvitePage } from './pages/share-invite.ts'
+import type { ServerTab } from './servers/components/ServerManage.ts'
 import { SettingsModal, SettingsTab } from './settings/SettingsModal.ts'
 import { SkinsPage } from './skins/SkinsPage.ts'
 import { ShareInvites } from './sharing/components/ShareInvites.ts'
@@ -131,14 +134,14 @@ const ShellView = Html.component({
 				// its path so a new path starts it fresh. Each page draws itself in a `PageLayout`.
 				AppRoute.match(route, {
 					Home: (route) => notPorted(h, route),
-					Servers: (route) => notPorted(h, route),
-					ServerManageOverview: (route) => notPorted(h, route),
-					ServerManagePlay: (route) => notPorted(h, route),
-					ServerManageContent: (route) => notPorted(h, route),
-					ServerManageFiles: (route) => notPorted(h, route),
-					ServerManageBackups: (route) => notPorted(h, route),
-					ServerManageAccess: (route) => notPorted(h, route),
-					ServerManageHistory: (route) => notPorted(h, route),
+					Servers: () => ServersPage(h, { key: 'servers', props: {} }),
+					ServerManageOverview: ({ params }) => server(h, params.id, 'overview'),
+					ServerManagePlay: ({ params }) => server(h, params.id, 'play'),
+					ServerManageContent: ({ params }) => server(h, params.id, 'content'),
+					ServerManageFiles: ({ params }) => server(h, params.id, 'files'),
+					ServerManageBackups: ({ params }) => server(h, params.id, 'backups'),
+					ServerManageAccess: ({ params }) => server(h, params.id, 'access'),
+					ServerManageHistory: ({ params }) => server(h, params.id, 'history'),
 					Browse: (route) =>
 						BrowsePage(h, {
 							key: AppRoute.print(route),
@@ -206,6 +209,10 @@ const Shell = Component.provide(ShellView, {
 	key: (_, model) => model.userId,
 	layer: (userId) => queryCache.layer(userId),
 })
+
+/** A server's page, keyed by the server so switching tabs keeps its state. */
+const server = <M>(h: Html.H<M>, id: string, tab: ServerTab) =>
+	ServerPage(h, { key: `server/${id}`, props: { id, tab } })
 
 const notPorted = <M>(h: Html.H<M>, route: typeof AppRoute.Type) =>
 	NotPorted(h, { key: AppRoute.printPath(route), props: { path: AppRoute.print(route) } })
