@@ -1,4 +1,6 @@
+import { Backend } from '@amberite/client-runtime/backend'
 import { Engine } from '@amberite/client-runtime/engine'
+import { CoreInstances, coreWithShare } from '@amberite/client-runtime/instances'
 import { PublishPreview } from '@amberite/client-runtime/queries/sharing'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/effect-ui/components/base/Checkbox'
@@ -9,9 +11,11 @@ import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { DiffList } from './DiffList.ts'
@@ -50,21 +54,28 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 	invalidates: ({ instanceId }) => [PublishPreview.entry({ instanceId })],
 }) {
 	static readonly layer = this.toLayer(
-		Effect.map(
-			Engine,
-			(engine) =>
-				({ instanceId, filePaths, removedPaths }) =>
-					engine
-						// PORT: `serverCoreId` for an owner's linked server, with the server pages.
-						.PublishSharedInstance({ instanceId, filePaths, removedPaths, serverCoreId: null })
-						.pipe(
-							Effect.catchTags({ RpcClientError: Effect.die }),
-							Effect.match({
-								onSuccess: () => Message.Pushed(),
-								onFailure: (error) => Message.FailedPush({ reason: error.message }),
-							}),
-						),
-		),
+		Effect.gen(function* () {
+			const engine = yield* Engine
+			const context = yield* Effect.context<Backend | CoreInstances | Query.Cache>()
+			return ({ instanceId, filePaths, removedPaths }) =>
+				Effect.gen(function* () {
+					const instances = yield* engine.WatchInstances().pipe(Stream.runHead, Effect.orDie)
+					const share = Option.getOrElse(instances, () => []).find(
+						(each) => each.id === instanceId,
+					)?.sharedInstance
+					const serverCoreId = share
+						? yield* coreWithShare(share.id).pipe(Effect.provideContext(context))
+						: null
+					return yield* engine
+						.PublishSharedInstance({ instanceId, filePaths, removedPaths, serverCoreId })
+						.pipe(Effect.catchTags({ RpcClientError: Effect.die }))
+				}).pipe(
+					Effect.match({
+						onSuccess: () => Message.Pushed(),
+						onFailure: (error) => Message.FailedPush({ reason: error.message }),
+					}),
+				)
+		}),
 	)
 }
 
@@ -168,5 +179,10 @@ export const PublishModalNoDeps = Html.component({
 })
 
 export const PublishModal = PublishModalNoDeps.pipe(
-	Component.provide(Layer.mergeAll(PublishPreview.layer, PublishShare.layer)),
+	Component.provide(
+		Layer.mergeAll(
+			PublishPreview.layer,
+			PublishShare.layer.pipe(Layer.provide(CoreInstances.layer)),
+		),
+	),
 )
