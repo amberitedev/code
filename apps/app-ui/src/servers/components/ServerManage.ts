@@ -11,6 +11,7 @@ import { ServerStatCard } from '@amberite/effect-ui/components/servers/ServerSta
 import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
 import CpuIcon from '@modrinth/assets/icons/cpu.svg?view'
 import MemoryIcon from '@modrinth/assets/icons/memory-stick.svg?view'
+import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import UsersIcon from '@modrinth/assets/icons/users.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -21,6 +22,8 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
+import { PublishModal } from '../../sharing/components/PublishModal.ts'
+import { ShareHistory } from '../../sharing/components/ShareHistory.ts'
 import { DownloadFromCore, InstallModpackOnCore, Transfer } from '../files.ts'
 import {
 	answer,
@@ -63,6 +66,8 @@ const Message = UiSchema.TaggedEnum({
 	ClickedCheckReach: { coreId: Schema.String },
 	CheckedReach: {},
 	FailedCheckReach: { message: Schema.String },
+	ClickedPush: {},
+	ClosedPush: {},
 })
 
 export class SetServerPower extends Command.Service<SetServerPower>()('servers/SetPower', {
@@ -242,7 +247,7 @@ export const ServerManage = Html.component({
 		serverId: Schema.String,
 		tab: ServerTab,
 	}),
-	model: Schema.Null,
+	model: Schema.Struct({ pushing: Schema.Boolean }),
 	message: Message,
 	queries: {
 		servers: {
@@ -262,8 +267,10 @@ export const ServerManage = Html.component({
 	},
 })
 	.make({
-		init: () => null,
+		init: () => ({ pushing: false }),
 		update: {
+			ClickedPush: ($) => $.evolve({ pushing: true }),
+			ClosedPush: ($) => $.evolve({ pushing: false }),
 			ClickedPower: ($, { coreId, action }) =>
 				$.run(SetServerPower.make({ coreId, serverId: $.props.serverId, action })),
 			ChangedPower: ($) => $.model,
@@ -336,7 +343,7 @@ export const ServerManage = Html.component({
 					}),
 				),
 		},
-		view: (h) => {
+		view: (h, model) => {
 			let found: {
 				readonly coreId: string
 				readonly server: Server
@@ -401,22 +408,28 @@ export const ServerManage = Html.component({
 								!live && ' · Core not reachable',
 							),
 					),
-					up
-						? h.div.class('flex gap-2').children(
-								Button(h, { disabled: busy })
-									.on('click', Message.ClickedPower({ coreId, action: 'restart' }))
-									.children('Restart'),
-								Button(h, { type: 'colored', color: 'red', disabled: busy })
-									.on('click', Message.ClickedPower({ coreId, action: 'stop' }))
-									.children('Stop'),
-							)
-						: Button(h, {
-								type: 'colored',
-								color: 'brand',
-								disabled: busy || server.needsSetup,
-							})
-								.on('click', Message.ClickedPower({ coreId, action: 'start' }))
-								.children('Start'),
+					h.div.class('flex shrink-0 gap-2').children(
+						server.linkedInstance !== null &&
+							Button(h, { disabled: !live })
+								.on('click', Message.ClickedPush())
+								.children(UploadIcon(h), 'Push update'),
+						up
+							? h.div.class('flex gap-2').children(
+									Button(h, { disabled: busy })
+										.on('click', Message.ClickedPower({ coreId, action: 'restart' }))
+										.children('Restart'),
+									Button(h, { type: 'colored', color: 'red', disabled: busy })
+										.on('click', Message.ClickedPower({ coreId, action: 'stop' }))
+										.children('Stop'),
+								)
+							: Button(h, {
+									type: 'colored',
+									color: 'brand',
+									disabled: busy || server.needsSetup,
+								})
+									.on('click', Message.ClickedPower({ coreId, action: 'start' }))
+									.children('Start'),
+					),
 				),
 				installs.map((run) =>
 					run.status._tag === 'Failed'
@@ -488,12 +501,31 @@ export const ServerManage = Html.component({
 						key: `activity-${server.serverId}`,
 						props: { coreId, serverId: server.serverId },
 					}),
-				// PORT: the Content tab is the Content feature's, and History the Sharing feature's.
-				(tab === 'content' || tab === 'files' || tab === 'history') &&
+				tab === 'history' &&
+					ShareHistory(h, {
+						key: `history-${server.serverId}`,
+						props: {
+							where: {
+								_tag: 'Core',
+								coreId,
+								name: h.props.cores.find((core) => core.id === coreId)?.name ?? '',
+							},
+							instanceId: server.serverId,
+						},
+					}),
+				// PORT: the Content and Files tabs are the Content feature's.
+				(tab === 'content' || tab === 'files') &&
 					EmptyState(h, {
 						type: 'no-documents',
 						heading: 'Not ported yet',
 						description: 'This tab arrives with the instance page.',
+					}),
+				model.pushing &&
+					server.linkedInstance !== null &&
+					PublishModal(h, {
+						key: 'push',
+						props: { instanceId: server.linkedInstance.id, serverCoreId: coreId },
+						onEmit: { Closed: () => Message.ClosedPush() },
 					}),
 			)
 		},

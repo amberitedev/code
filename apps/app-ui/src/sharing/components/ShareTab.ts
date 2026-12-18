@@ -187,7 +187,7 @@ export const ShareTabNoDeps = Html.component({
 			model.modal === 'publish' &&
 				PublishModal(h, {
 					key: 'publish',
-					props: { instanceId: instance.id },
+					props: { instanceId: instance.id, serverCoreId: null },
 					onEmit: { Closed: () => Message.ClosedModal() },
 				}),
 			model.modal === 'update' &&

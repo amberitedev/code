@@ -8,6 +8,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
+import { PublishModal } from '../../sharing/components/PublishModal.ts'
 import {
 	CancelInstall,
 	CheckServerReach,
@@ -94,6 +95,28 @@ it.effect('holds power changes while its Core is not reached', () =>
 			.loaded('reachable', core, true)
 			.expect(button('Start'))
 			.toBeDisabled(false),
+	),
+)
+
+it.effect('pushes an update of the instance a server follows', () =>
+	scene('overview', (s) =>
+		s
+			.loaded('servers', core, [
+				server({
+					linkedInstance: {
+						id: 'pack',
+						name: 'Pack',
+						state: 'upToDate',
+						error: null,
+						sharedInstanceId: 'share',
+						version: 1,
+					},
+				}),
+			])
+			.click(button('Push update'))
+			.childEmit(PublishModal, 'push', { _tag: 'Closed' })
+			.expect(button('Push update'))
+			.toExist(),
 	),
 )
 

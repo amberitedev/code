@@ -45,6 +45,7 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 		instanceId: Schema.String,
 		filePaths: Schema.Array(Schema.String),
 		removedPaths: Schema.Array(Schema.String),
+		serverCoreId: Schema.NullOr(Schema.String),
 	},
 	success: Message,
 	invalidates: ({ instanceId }) => [PublishPreview.entry({ instanceId })],
@@ -53,17 +54,14 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 		Effect.map(
 			Engine,
 			(engine) =>
-				({ instanceId, filePaths, removedPaths }) =>
-					engine
-						// PORT: `serverCoreId` for an owner's linked server, with the server pages.
-						.PublishSharedInstance({ instanceId, filePaths, removedPaths, serverCoreId: null })
-						.pipe(
-							Effect.catchTags({ RpcClientError: Effect.die }),
-							Effect.match({
-								onSuccess: () => Message.Pushed(),
-								onFailure: (error) => Message.FailedPush({ reason: error.message }),
-							}),
-						),
+				({ instanceId, filePaths, removedPaths, serverCoreId }) =>
+					engine.PublishSharedInstance({ instanceId, filePaths, removedPaths, serverCoreId }).pipe(
+						Effect.catchTags({ RpcClientError: Effect.die }),
+						Effect.match({
+							onSuccess: () => Message.Pushed(),
+							onFailure: (error) => Message.FailedPush({ reason: error.message }),
+						}),
+					),
 		),
 	)
 }
@@ -85,11 +83,12 @@ const unchanged = (
 
 /**
  * What a push would change for the share's members, and which of the instance's own files go with
- * it. The parent draws it while it is wanted and drops it on `Closed`.
+ * it. `serverCoreId` is the Core of a linked server the push comes from, which keeps the share's
+ * home copy. The parent draws it while it is wanted and drops it on `Closed`.
  */
 export const PublishModalNoDeps = Html.component({
 	name: 'PublishModal',
-	props: Schema.Struct({ instanceId: Schema.String }),
+	props: Schema.Struct({ instanceId: Schema.String, serverCoreId: Schema.NullOr(Schema.String) }),
 	model: Schema.Struct({
 		toggled: Schema.Array(Schema.String),
 		closing: Schema.Boolean,
@@ -117,6 +116,7 @@ export const PublishModalNoDeps = Html.component({
 			return $.evolve({ error: null }).run(
 				PublishShare.make({
 					instanceId: $.props.instanceId,
+					serverCoreId: $.props.serverCoreId,
 					filePaths: files
 						.filter((file) => !file.shared && isChecked(file, $.model.toggled))
 						.map((file) => file.path),
