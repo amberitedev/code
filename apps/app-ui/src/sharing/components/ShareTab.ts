@@ -60,6 +60,15 @@ const messages = defineMessages({
 	},
 	invited: { id: 'sharing.tab.invited', defaultMessage: 'Invited' },
 	remove: { id: 'sharing.tab.remove', defaultMessage: 'Remove {name}' },
+	removeTitle: {
+		id: 'app.instance.share.remove-user-modal.remove-button',
+		defaultMessage: 'Revoke access',
+	},
+	removeDescription: {
+		id: 'app.instance.share.remove-user-modal.warning-body',
+		defaultMessage:
+			"If you revoke {username}'s access to this shared instance, you'll need to invite them again before they can receive updates.",
+	},
 	pushUpdate: { id: 'sharing.tab.push-update', defaultMessage: 'Push update' },
 	stopSharing: { id: 'sharing.tab.stop-sharing', defaultMessage: 'Stop sharing' },
 	stopSharingDescription: {
@@ -83,12 +92,20 @@ const messages = defineMessages({
 
 const Modal = Schema.Literals(['invite', 'publish', 'update', 'stop', 'leave'])
 
+/** A member the owner asked to remove, until they confirm. */
+const Removing = Schema.Struct({
+	userId: Schema.String,
+	username: Schema.String,
+	othersPending: Schema.Boolean,
+})
+
 const Message = UiSchema.TaggedEnum({
 	Opened: { modal: Modal },
 	ClosedModal: {},
 	ConfirmedStop: {},
 	ConfirmedLeave: { sharedInstanceId: Schema.String },
-	ClickedRemove: { userId: Schema.String, othersPending: Schema.Boolean },
+	ClickedRemove: { member: Removing },
+	ConfirmedRemove: {},
 	ClickedSignIn: {},
 	Acted: {},
 	FailedAction: { reason: Schema.String },
@@ -101,7 +118,7 @@ const Message = UiSchema.TaggedEnum({
 export const ShareTabNoDeps = Html.component({
 	name: 'ShareTab',
 	props: Schema.Struct({ instanceId: Schema.String }),
-	model: Schema.Struct({ modal: Schema.NullOr(Modal) }),
+	model: Schema.Struct({ modal: Schema.NullOr(Modal), removing: Schema.NullOr(Removing) }),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
@@ -110,10 +127,10 @@ export const ShareTabNoDeps = Html.component({
 		members: { query: ShareMembers, args: ({ props }) => ({ instanceId: props.instanceId }) },
 	},
 }).make({
-	init: () => ({ modal: null }),
+	init: () => ({ modal: null, removing: null }),
 	update: {
 		Opened: ($, { modal }) => $.evolve({ modal }),
-		ClosedModal: ($) => $.evolve({ modal: null }),
+		ClosedModal: ($) => $.evolve({ modal: null, removing: null }),
 		ConfirmedStop: ($) =>
 			$.run(ShareAction.make({ instanceId: $.props.instanceId, change: { _tag: 'StopSharing' } })),
 		ConfirmedLeave: ($, { sharedInstanceId }) =>
@@ -123,13 +140,18 @@ export const ShareTabNoDeps = Html.component({
 					change: { _tag: 'Leave', sharedInstanceId },
 				}),
 			),
-		ClickedRemove: ($, { userId, othersPending }) =>
-			$.run(
+		ClickedRemove: ($, { member }) => $.evolve({ removing: member }),
+		ConfirmedRemove: ($) => {
+			const removing = $.model.removing
+			if (removing === null) return $.model
+			const { userId, othersPending } = removing
+			return $.evolve({ removing: null }).run(
 				ShareAction.make({
 					instanceId: $.props.instanceId,
 					change: { _tag: 'Remove', userId, othersPending },
 				}),
-			),
+			)
+		},
 		// PORT: the sign-in flow, which the account pages bring.
 		ClickedSignIn: ($) =>
 			$.send(
@@ -200,6 +222,24 @@ export const ShareTabNoDeps = Html.component({
 				},
 				onEmit: {
 					Proceed: () => Message.ConfirmedStop(),
+					Hide: () => Message.ClosedModal(),
+					AfterHide: () => undefined,
+				},
+			}),
+			ConfirmModal(h, {
+				key: 'remove',
+				props: {
+					open: model.removing !== null,
+					title: t(messages.removeTitle),
+					description: t(messages.removeDescription, {
+						username: model.removing?.username ?? '',
+					}),
+					proceedIcon: UserXIcon,
+					proceedLabel: t(messages.removeTitle),
+					markdown: false,
+				},
+				onEmit: {
+					Proceed: () => Message.ConfirmedRemove(),
 					Hide: () => Message.ClosedModal(),
 					AfterHide: () => undefined,
 				},
@@ -307,10 +347,13 @@ export const ShareTabNoDeps = Html.component({
 										.on(
 											'click',
 											Message.ClickedRemove({
-												userId: member.id,
-												othersPending: value.some(
-													(other) => other.id !== member.id && !other.joined,
-												),
+												member: {
+													userId: member.id,
+													username: member.username,
+													othersPending: value.some(
+														(other) => other.id !== member.id && !other.joined,
+													),
+												},
 											}),
 										)
 										.children(UserXIcon(h)),

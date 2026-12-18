@@ -155,19 +155,20 @@ NodeTest.test(
 )
 
 NodeTest.test(
-	'an accepted request reaches both sides, and the recipient is the row id on each side',
+	'each friends change reaches the other side and every installation of the account that made it',
 	async () => {
-		const backend = await startBackend('friend-accept')
+		const backend = await startBackend('friend-changes')
 		try {
 			for (const user of ['alice', 'bob']) await backend.account(user)
 			const as = (user) => ({ token: `mra_${user}` })
 			const { call } = backend
 			const alice = await connect(backend, 'alice')
 			const bob = await connect(backend, 'bob')
-			const from = (user) => (message) => message._tag === 'FriendRequest' && message.from === user
+			const from = (tag, user) => (message) => message._tag === tag && message.from === user
+			const changed = (message) => message._tag === 'FriendsChanged'
 
 			await call('AddFriend', { id: 'bob' }, as('alice'))
-			await bob.next(from('alice'))
+			await Promise.all([alice.next(changed), bob.next(from('FriendRequest', 'alice'))])
 			// The App takes a request as incoming when the row's id is its own account.
 			const pending = { id: 'bob', friendId: 'alice', accepted: false }
 			for (const user of ['alice', 'bob']) {
@@ -176,10 +177,16 @@ NodeTest.test(
 			}
 
 			await call('AddFriend', { id: 'alice' }, as('bob'))
-			// The sender learns of the accept, and so do the accepter's other installations.
-			await alice.next(from('bob'))
-			await bob.next(from('alice'))
+			await Promise.all([alice.next(from('FriendRequest', 'bob')), bob.next(changed)])
 			NodeAssert.equal((await call('ListFriends', undefined, as('bob')))[0].accepted, true)
+
+			await call('RemoveFriend', { id: 'bob' }, as('alice'))
+			await Promise.all([alice.next(changed), bob.next(from('FriendRequestRejected', 'alice'))])
+
+			await call('BlockUser', { id: 'bob' }, as('alice'))
+			await alice.next(changed)
+			await call('UnblockUser', { id: 'bob' }, as('alice'))
+			await alice.next(changed)
 			alice.socket.close()
 			bob.socket.close()
 		} finally {

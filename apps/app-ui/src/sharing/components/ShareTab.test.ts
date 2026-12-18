@@ -67,7 +67,9 @@ const instance = (role: SharedInstanceRole | null): Instance => ({
 const scene = (steps: (scene: HtmlScene.Steps<typeof ShareTabNoDeps>) => void) =>
 	Effect.map(HtmlScene.make(ShareTabNoDeps, { instanceId: 'mine' }), (scene) =>
 		steps(
-			scene.shared(I18n, englishIntl).loaded('friends', { userId: 'me', friends: [], blocked: [] }),
+			scene
+				.shared(I18n, englishIntl)
+				.loaded('friends', { userId: 'me', friends: [], blocked: [], connection: 'online' }),
 		),
 	)
 
@@ -84,20 +86,23 @@ it.effect('offers to invite friends to an instance with no share', () =>
 	),
 )
 
-it.effect('an owner removes a member, telling the backend someone invited is still pending', () =>
-	scene((s) =>
-		s
-			.loaded('instance', instance('owner'))
-			.loaded('members', [ana, bo])
-			.click(HtmlLocator.role('button', { name: 'Remove ana' }))
-			.expectExact(
-				ShareAction.make({
-					instanceId: 'mine',
-					change: { _tag: 'Remove', userId: 'ana', othersPending: true },
-				}),
-			)
-			.resolve(ShareAction, { _tag: 'Acted' }),
-	),
+it.effect(
+	'an owner removes a member once they confirm, telling the backend someone invited is still pending',
+	() =>
+		scene((s) =>
+			s
+				.loaded('instance', instance('owner'))
+				.loaded('members', [ana, bo])
+				.click(HtmlLocator.role('button', { name: 'Remove ana' }))
+				.childEmit(ConfirmModal, 'remove', { _tag: 'Proceed' })
+				.expectExact(
+					ShareAction.make({
+						instanceId: 'mine',
+						change: { _tag: 'Remove', userId: 'ana', othersPending: true },
+					}),
+				)
+				.resolve(ShareAction, { _tag: 'Acted' }),
+		),
 )
 
 it.effect('a member leaves once they confirm', () =>

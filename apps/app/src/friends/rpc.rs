@@ -19,8 +19,7 @@ rsfx::import!({ BackendRefused, NotSignedIn, SharingUnavailable } from "@amberit
 
 use desktop_rpcs::{
     AddFriend, BlockUser, DeclineShareInvite, ReadNotification, RemoveFriend,
-    UnblockUser, WatchFriends, WatchNotifications, WatchShareRevisions,
-    WatchShareRevisionsSuccess,
+    UnblockUser, WatchFriends, WatchNotifications,
 };
 
 pub fn handlers(
@@ -49,60 +48,55 @@ pub fn handlers(
                 social().notifications().changes().map(Ok)
             }
         })
-        .handle_stream({
-            let social = social.clone();
-            move |_: WatchShareRevisions, _| {
-                social()
-                    .shares()
-                    .changes()
-                    .map(|revision| Ok(WatchShareRevisionsSuccess(revision)))
-            }
-        })
         .handle({
-            let (sessions, social) = (sessions.clone(), social.clone());
+            let (sessions, presence) =
+                (sessions.clone(), Arc::clone(&presence));
             move |AddFriend { user }, _| {
-                let (sessions, social) = (sessions(), social());
+                let (sessions, presence) = (sessions(), Arc::clone(&presence));
                 async move {
                     let sessions = ready(sessions).await?;
                     call(&sessions, backend_rpcs::AddFriend { id: user })
                         .await?;
-                    refreshed(&social, &sessions).await
+                    changed(&presence, &sessions).await
                 }
             }
         })
         .handle({
-            let (sessions, social) = (sessions.clone(), social.clone());
+            let (sessions, presence) =
+                (sessions.clone(), Arc::clone(&presence));
             move |RemoveFriend { user_id }, _| {
-                let (sessions, social) = (sessions(), social());
+                let (sessions, presence) = (sessions(), Arc::clone(&presence));
                 async move {
                     let sessions = ready(sessions).await?;
                     call(&sessions, backend_rpcs::RemoveFriend { id: user_id })
                         .await?;
-                    refreshed(&social, &sessions).await
+                    changed(&presence, &sessions).await
                 }
             }
         })
         .handle({
-            let (sessions, social) = (sessions.clone(), social.clone());
+            let (sessions, presence) =
+                (sessions.clone(), Arc::clone(&presence));
             move |BlockUser { user_id }, _| {
-                let (sessions, social) = (sessions(), social());
+                let (sessions, presence) = (sessions(), Arc::clone(&presence));
                 async move {
                     let sessions = ready(sessions).await?;
                     call(&sessions, backend_rpcs::BlockUser { id: user_id })
                         .await?;
-                    refreshed(&social, &sessions).await
+                    changed(&presence, &sessions).await
                 }
             }
         })
         .handle({
-            let (sessions, social) = (sessions.clone(), social.clone());
+            let (sessions, presence) =
+                (sessions.clone(), Arc::clone(&presence));
             move |UnblockUser { user_id }, _| {
-                let (sessions, social) = (sessions(), social());
+                let (sessions, presence) = (sessions(), Arc::clone(&presence));
                 async move {
                     let sessions = ready(sessions).await?;
                     call(&sessions, backend_rpcs::UnblockUser { id: user_id })
                         .await?;
-                    refreshed(&social, &sessions).await
+                    changed(&presence, &sessions).await
                 }
             }
         })
@@ -191,11 +185,16 @@ where
         })
 }
 
-/// Reads the friends again after a change this App made, which the socket does not echo.
-async fn refreshed<E: SocialError>(
-    social: &super::state::Social,
+/// After a change this App made to its friends: the backend's `FriendsChanged` on the socket
+/// reads them again, so only a closed socket reads them here.
+async fn changed<E: SocialError>(
+    presence: &Presence,
     sessions: &Sessions,
 ) -> Result<(), Failure<E>> {
+    if presence.friends_socket.is_connected().await {
+        return Ok(());
+    }
+    let social = presence.friends_socket.social();
     social.refresh_friends(sessions).await.map_err(unavailable)
 }
 

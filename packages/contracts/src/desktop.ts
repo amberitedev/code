@@ -66,12 +66,20 @@ export const Friend = Schema.Struct({
 })
 export type Friend = typeof Friend.Type
 
-/** The signed-in account's friends and the accounts it blocked. Empty while signed out. */
+/** Whether the friends socket is open: presence and changes arrive only while it is. */
+export const FriendsConnection = Schema.Literals(['connecting', 'online', 'offline'])
+export type FriendsConnection = typeof FriendsConnection.Type
+
+/**
+ * The signed-in account's friends and the accounts it blocked, as last read. Empty while signed
+ * out.
+ */
 export const Friends = Schema.Struct({
 	/** The signed-in account, `null` while signed out. */
 	userId: Schema.NullOr(Schema.String),
 	friends: Schema.Array(Friend),
 	blocked: Schema.Array(Person),
+	connection: FriendsConnection,
 })
 export type Friends = typeof Friends.Type
 
@@ -93,11 +101,6 @@ const SocialRpcs = RpcGroup.make(
 	/** The account's unread notifications now, then again after each change. */
 	Rpc.make('WatchNotifications', { success: Schema.Array(Notification), stream: true }),
 	Rpc.make('ReadNotification', { payload: { id: Schema.String }, error: social }),
-	/**
-	 * How often the members or versions of a share the account is in changed since the App
-	 * started, now and after each change. A page showing a share reads it again when this moves.
-	 */
-	Rpc.make('WatchShareRevisions', { success: Num.u32, stream: true }),
 	/** Turns down the owner's invite to a share, which also reads its notification. */
 	Rpc.make('DeclineShareInvite', { payload: { sharedInstanceId: Schema.String }, error: social }),
 )

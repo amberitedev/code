@@ -58,6 +58,10 @@ const messages = defineMessages({
 		defaultMessage: 'Search for friends by name to see what they are playing and join them.',
 	},
 	signIn: { id: 'friends.action.sign-in', defaultMessage: 'Sign in' },
+	disconnected: {
+		id: 'friends.disconnected',
+		defaultMessage: 'Cannot reach friends right now. Amberite keeps trying.',
+	},
 	requestsHeader: { id: 'friends.requests.header', defaultMessage: 'View friend requests' },
 	noRequests: {
 		id: 'friends.requests.empty',
@@ -383,6 +387,9 @@ export const FriendsListNoDeps = Html.component({
 			onFailure: skeleton,
 			onSuccess: ({ value }) => {
 				const signedIn = value.userId !== null
+				const known = value.friends.length > 0 || value.blocked.length > 0
+				// The first read after signing in comes once the socket opens.
+				if (signedIn && value.connection === 'connecting' && !known) return skeleton()
 				const incoming = incomingRequests(value.friends)
 				const people = AsyncResult.isSuccess(h.queries.people) ? h.queries.people.value : []
 				const searching =
@@ -392,6 +399,12 @@ export const FriendsListNoDeps = Html.component({
 				const grouped = sections(value.friends)
 				const requestsLabel = t(messages.viewFriendRequests, { count: incoming.length })
 				return h.div.class('flex flex-col gap-3').children(
+					signedIn &&
+						value.connection === 'offline' &&
+						h.p
+							.attr('role', 'status')
+							.class('m-0 text-sm text-secondary')
+							.children(t(messages.disconnected)),
 					signedIn &&
 						h.div.class('flex items-center gap-2').children(
 							Input(h, {
@@ -448,7 +461,7 @@ export const FriendsListNoDeps = Html.component({
 										.class('m-0 py-2 text-sm text-secondary')
 										.children(t(searching ? messages.searching : messages.noMatches)),
 							)
-						: !signedIn || (value.friends.length === 0 && value.blocked.length === 0)
+						: !signedIn || !known
 							? empty(signedIn)
 							: h.div
 									.class('flex flex-col gap-3')

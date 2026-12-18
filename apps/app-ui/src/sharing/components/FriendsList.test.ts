@@ -15,9 +15,21 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof FriendsListNoDeps>) => void
 it.effect('asks a signed-out user to sign in', () =>
 	scene((s) =>
 		s
-			.loaded('friends', { userId: null, friends: [], blocked: [] })
+			.loaded('friends', { userId: null, friends: [], blocked: [], connection: 'offline' })
 			.expect(HtmlLocator.role('button', { name: 'Sign in' }))
 			.toExist(),
+	),
+)
+
+it.effect('keeps a signed-in user signed in while friends cannot be reached', () =>
+	scene((s) =>
+		s
+			.loaded('friends', { userId: 'me', friends: [], blocked: [], connection: 'offline' })
+			.expectMount(FocusInputOnClick({}))
+			.expect(HtmlLocator.role('status'))
+			.toHaveText('Cannot reach friends right now. Amberite keeps trying.')
+			.expect(HtmlLocator.role('button', { name: 'Sign in' }))
+			.toHaveCount(0),
 	),
 )
 
@@ -38,6 +50,7 @@ it.effect('accepts a friend request from the requests list', () =>
 					},
 				],
 				blocked: [],
+				connection: 'online',
 			})
 			.expectMount(FocusInputOnClick({}))
 			.click(HtmlLocator.role('button', { name: '1 friend request' }))

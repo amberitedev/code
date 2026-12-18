@@ -1,6 +1,7 @@
 import { ShareInviteLinks } from '@amberite/client-runtime/queries/sharing'
 import { IconButton } from '@amberite/effect-ui/components/base/buttons/IconButton'
 import { CopyCode } from '@amberite/effect-ui/components/base/CopyCode'
+import { ConfirmModal } from '@amberite/effect-ui/components/modal/ConfirmModal'
 import { useRelativeTime } from '@amberite/effect-ui/composables/how-ago'
 import { defineMessages } from '@amberite/effect-ui/composables/i18n'
 import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
@@ -25,6 +26,15 @@ const messages = defineMessages({
 	},
 	expires: { id: 'sharing.invite-links.expires', defaultMessage: 'Expires {when}' },
 	revoke: { id: 'app.instance.share.invite-links.revoke', defaultMessage: 'Revoke link' },
+	revokeTitle: {
+		id: 'instance.settings.sharing.revoke-invite.header',
+		defaultMessage: 'Revoke invite',
+	},
+	revokeDescription: {
+		id: 'sharing.invite-links.revoke-description',
+		defaultMessage:
+			'The invite link /{code} stops working immediately. People who already joined keep access.',
+	},
 	failed: {
 		id: 'sharing.invite-links.failed',
 		defaultMessage: 'Could not change the invite links',
@@ -35,28 +45,36 @@ const Message = UiSchema.TaggedEnum({
 	Acted: {},
 	FailedAction: { reason: Schema.String },
 	ClickedRevoke: { inviteId: Schema.String },
+	ConfirmedRevoke: {},
+	ClosedConfirm: {},
 })
 
 /** The owner's invite links that still work, to copy or revoke. Draws nothing while there are none. */
-const InviteLinksNoDeps = Html.component({
+export const InviteLinksNoDeps = Html.component({
 	name: 'InviteLinks',
 	props: Schema.Struct({ instanceId: Schema.String }),
-	model: Schema.Struct({}),
+	/** The link the owner asked to revoke, until they confirm. */
+	model: Schema.Struct({ revoking: Schema.NullOr(Schema.String) }),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
 		links: { query: ShareInviteLinks, args: ({ props }) => ({ instanceId: props.instanceId }) },
 	},
 }).make({
-	init: () => ({}),
+	init: () => ({ revoking: null }),
 	update: {
-		ClickedRevoke: ($, { inviteId }) =>
-			$.run(
+		ClickedRevoke: ($, { inviteId }) => $.evolve({ revoking: inviteId }),
+		ClosedConfirm: ($) => $.evolve({ revoking: null }),
+		ConfirmedRevoke: ($) => {
+			const inviteId = $.model.revoking
+			if (inviteId === null) return $.model
+			return $.evolve({ revoking: null }).run(
 				ShareAction.make({
 					instanceId: $.props.instanceId,
 					change: { _tag: 'RevokeLink', inviteId },
 				}),
-			),
+			)
+		},
 		Acted: ($) => $.model,
 		FailedAction: ($, { reason }) =>
 			$.send(
@@ -70,11 +88,27 @@ const InviteLinksNoDeps = Html.component({
 				}),
 			),
 	},
-	view: (h) => {
+	view: (h, model) => {
 		const t = h.reads.intl.formatMessage
 		const ago = useRelativeTime(h.reads.intl)
 		const links = AsyncResult.isSuccess(h.queries.links) ? h.queries.links.value : []
 		return h.section.class('flex flex-col gap-3').children(
+			ConfirmModal(h, {
+				key: 'revoke',
+				props: {
+					open: model.revoking !== null,
+					title: t(messages.revokeTitle),
+					description: t(messages.revokeDescription, { code: model.revoking ?? '' }),
+					proceedIcon: XIcon,
+					proceedLabel: t(messages.revokeTitle),
+					markdown: false,
+				},
+				onEmit: {
+					Proceed: () => Message.ConfirmedRevoke(),
+					Hide: () => Message.ClosedConfirm(),
+					AfterHide: () => undefined,
+				},
+			}),
 			links.length > 0 && [
 				h.h2.class('m-0 text-lg font-semibold text-contrast').children(t(messages.title)),
 				h.ul.class('m-0 flex list-none flex-col gap-2 p-0').children(

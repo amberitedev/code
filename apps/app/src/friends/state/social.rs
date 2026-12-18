@@ -1,6 +1,6 @@
 //! The friends list and unread notifications, kept whole for the windows to watch: fetched again
 //! from the backend when the friends socket says they changed there, with each friend's presence
-//! from the socket.
+//! from the socket. A read that a newer read or a change of account overtook is dropped.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -12,7 +12,7 @@ use rsfx::SubscriptionRef;
 use crate::accounts::self_hosted::{backend, client};
 
 rsfx::import!({ BackendRpcs, Notification, User, UserFriend, UserStatus } from "@amberite/contracts/backend");
-rsfx::import!({ Friend, FriendPresence, Friends, Person } from "@amberite/contracts/desktop");
+rsfx::import!({ Friend, FriendPresence, Friends, FriendsConnection, Person } from "@amberite/contracts/desktop");
 
 use backend_rpcs::{GetUsers, ListBlocks, ListFriends, ListUserNotifications};
 
@@ -23,36 +23,52 @@ pub struct Social {
     /// `None` until the backend has been asked once, so a window waits instead of showing nobody.
     friends: SubscriptionRef<Option<Friends>>,
     notifications: SubscriptionRef<Vec<Notification>>,
-    /// How often each share's members or versions changed, by share id.
-    shares: SubscriptionRef<u32>,
 }
 
 /// What the backend last said, and who is online now.
-#[derive(Default)]
 struct Known {
     user_id: Option<String>,
     friends: Vec<Friend>,
     blocked: Vec<Person>,
     /// Each online friend's game, by their id.
     online: HashMap<String, Option<String>>,
+    connection: FriendsConnection,
+    /// Counts the reads of the friends and of the notifications begun, and each change of
+    /// account. A read lands only if nothing was counted since it began.
+    friend_reads: u64,
+    notification_reads: u64,
+}
+
+impl Known {
+    /// Nothing known of `user_id` yet. The counts go on, so a read begun before is dropped.
+    fn reset(&mut self, user_id: Option<String>) {
+        *self = Self {
+            user_id,
+            friends: Vec::new(),
+            blocked: Vec::new(),
+            online: HashMap::new(),
+            connection: FriendsConnection::Offline,
+            friend_reads: self.friend_reads + 1,
+            notification_reads: self.notification_reads + 1,
+        };
+    }
 }
 
 impl Default for Social {
     fn default() -> Self {
         Self {
-            known: Arc::default(),
+            known: Arc::new(Mutex::new(Known {
+                user_id: None,
+                friends: Vec::new(),
+                blocked: Vec::new(),
+                online: HashMap::new(),
+                connection: FriendsConnection::Connecting,
+                friend_reads: 0,
+                notification_reads: 0,
+            })),
             friends: SubscriptionRef::new(None),
             notifications: SubscriptionRef::new(Vec::new()),
-            shares: SubscriptionRef::new(0),
         }
-    }
-}
-
-fn signed_out() -> Friends {
-    Friends {
-        user_id: None,
-        friends: Vec::new(),
-        blocked: Vec::new(),
     }
 }
 
@@ -73,6 +89,11 @@ impl Social {
         let Some(account) = account(sessions)? else {
             self.forget();
             return Ok(());
+        };
+        let read = {
+            let mut known = self.lock();
+            known.friend_reads += 1;
+            known.friend_reads
         };
         let (rows, blocked) = tokio::try_join!(
             account.backend.call(ListFriends),
@@ -116,6 +137,9 @@ impl Social {
             .filter_map(|id| users.get(id).map(person))
             .collect();
         let mut known = self.lock();
+        if known.friend_reads != read {
+            return Ok(());
+        }
         known.user_id = Some(account.user_id);
         known.friends = friends;
         known.blocked = blocked;
@@ -132,14 +156,23 @@ impl Social {
             self.notifications.set(Vec::new());
             return Ok(());
         };
+        let read = {
+            let mut known = self.lock();
+            known.notification_reads += 1;
+            known.notification_reads
+        };
         let all = account
             .backend
             .call(ListUserNotifications {
                 id: account.user_id,
             })
             .await?;
-        self.notifications
-            .set(all.into_iter().filter(|each| !each.read).collect());
+        // Held while setting, so a change of account cannot land between the check and the set.
+        let known = self.lock();
+        if known.notification_reads == read {
+            self.notifications
+                .set(all.into_iter().filter(|each| !each.read).collect());
+        }
         Ok(())
     }
 
@@ -172,15 +205,6 @@ impl Social {
         });
     }
 
-    pub fn shares(&self) -> &SubscriptionRef<u32> {
-        &self.shares
-    }
-
-    /// The backend said a share's members or versions changed.
-    pub fn share_changed(&self) {
-        self.shares.update(|revision| *revision += 1);
-    }
-
     pub fn read(&self, id: &str) {
         self.notifications
             .update(|unread| unread.retain(|each| each.id != id));
@@ -188,18 +212,33 @@ impl Social {
 
     /// Signed out: nothing to show.
     pub fn forget(&self) {
-        *self.lock() = Known::default();
-        self.friends.set(Some(signed_out()));
+        let mut known = self.lock();
+        known.reset(None);
         self.notifications.set(Vec::new());
+        self.publish(&known);
     }
 
-    /// The backend could not be read: show what is known rather than wait on it.
-    pub fn settle(&self, user_id: Option<String>) {
-        if self.friends.get().is_none() {
-            let mut known = self.lock();
-            known.user_id = user_id;
-            self.publish(&known);
+    /// The socket of `user_id` is opening. What is known of another account goes.
+    pub fn connecting(&self, user_id: &str) {
+        let mut known = self.lock();
+        if known.user_id.as_deref() != Some(user_id) {
+            known.reset(Some(user_id.to_owned()));
+            self.notifications.set(Vec::new());
         }
+        known.connection = FriendsConnection::Connecting;
+        self.publish(&known);
+    }
+
+    /// The socket opened, or closed or failed to open. The account and its lists stay as known.
+    pub fn connected(&self, open: bool) {
+        let mut known = self.lock();
+        known.connection = if open {
+            FriendsConnection::Online
+        } else {
+            known.online.clear();
+            FriendsConnection::Offline
+        };
+        self.publish(&known);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Known> {
@@ -224,6 +263,7 @@ impl Social {
                 })
                 .collect(),
             blocked: known.blocked.clone(),
+            connection: known.connection.clone(),
         }));
     }
 }
