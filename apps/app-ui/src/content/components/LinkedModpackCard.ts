@@ -29,6 +29,7 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { causeMessage } from '../../causeMessage.ts'
 import { AppRoute } from '../../routes.ts'
 import { engines, onEngine } from '../engineCall.ts'
 import { MenuItem } from './ContentRow.ts'
@@ -420,7 +421,8 @@ export const LinkedModpackCard = Html.component({
 								items !== undefined &&
 									AsyncResult.match(items, {
 										onInitial: () => h.p.class('m-0 text-secondary').children('...'),
-										onFailure: ({ cause }) => h.p.class('m-0 text-red').children(String(cause)),
+										onFailure: ({ cause }) =>
+											h.p.class('m-0 text-red').children(causeMessage(cause)),
 										onSuccess: ({ value }) =>
 											h.div.class('flex flex-col gap-2').children(
 												value.map((item) =>

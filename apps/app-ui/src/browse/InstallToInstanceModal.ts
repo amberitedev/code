@@ -14,6 +14,7 @@ import * as Schema from 'effect/Schema'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { causeMessage } from '../causeMessage.ts'
 import { InstallProject } from '../content/install.ts'
 
 const messages = defineMessages({
@@ -141,7 +142,7 @@ export const InstallToInstanceModal = Html.component({
 						candidates !== undefined &&
 							AsyncResult.match(candidates, {
 								onInitial: () => h.div.class('h-16'),
-								onFailure: ({ cause }) => h.p.class('m-0 text-red').children(String(cause)),
+								onFailure: ({ cause }) => h.p.class('m-0 text-red').children(causeMessage(cause)),
 								onSuccess: ({ value }) =>
 									value.length === 0
 										? h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.none))

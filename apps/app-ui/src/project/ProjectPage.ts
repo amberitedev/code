@@ -28,6 +28,7 @@ import * as Schema from 'effect/Schema'
 import { Component, Head, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { causeMessage } from '../causeMessage.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import { AlreadyInstalled, InstallModpack, InstallProject } from '../content/install.ts'
 import { InstallToInstanceModal } from '../browse/InstallToInstanceModal.ts'
@@ -295,7 +296,7 @@ export const ProjectPage = Html.component({
 							tab === 'versions' &&
 								AsyncResult.match(h.queries.versions, {
 									onInitial: () => h.div,
-									onFailure: ({ cause }) => h.p.class('text-red').children(String(cause)),
+									onFailure: ({ cause }) => h.p.class('text-red').children(causeMessage(cause)),
 									onSuccess: ({ value }) =>
 										value.length === 0
 											? EmptyState(h, {
@@ -307,7 +308,7 @@ export const ProjectPage = Html.component({
 							tab === 'version' &&
 								AsyncResult.match(h.queries.versions, {
 									onInitial: () => h.div,
-									onFailure: ({ cause }) => h.p.class('text-red').children(String(cause)),
+									onFailure: ({ cause }) => h.p.class('text-red').children(causeMessage(cause)),
 									onSuccess: ({ value }) => {
 										const version = value.find(
 											(candidate) =>

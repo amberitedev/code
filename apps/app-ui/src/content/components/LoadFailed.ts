@@ -5,6 +5,7 @@ import * as Cause from 'effect/Cause'
 import * as Option from 'effect/Option'
 import type { Html } from 'effect/ui/html'
 
+import { causeMessage } from '../../causeMessage.ts'
 import { AppRoute } from '../../routes.ts'
 
 const messages = defineMessages({
@@ -26,7 +27,7 @@ export const LoadFailed = <M>(
 	intl: VIntl,
 	where: Where,
 	title: string,
-	cause: Cause.Cause<{ readonly _tag: string; readonly message: string }>,
+	cause: Cause.Cause<{ readonly _tag: string }>,
 ) => {
 	const error = Cause.findErrorOption(cause)
 	if (Option.isSome(error) && error.value._tag === 'InstanceNotFound')
@@ -45,14 +46,5 @@ export const LoadFailed = <M>(
 					),
 			],
 		})
-	const squashed = Cause.squash(cause)
-	return EmptyState(h, {
-		type: 'error',
-		heading: title,
-		description: Option.isSome(error)
-			? error.value.message
-			: squashed instanceof Error
-				? squashed.message
-				: String(squashed),
-	})
+	return EmptyState(h, { type: 'error', heading: title, description: causeMessage(cause) })
 }

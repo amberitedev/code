@@ -32,6 +32,7 @@ import * as Schema from 'effect/Schema'
 import { Component, Head, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { causeMessage } from '../causeMessage.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import { AlreadyInstalled, InstallModpack, InstallProject, loadersOf } from '../content/install.ts'
 import { MenuItem } from '../content/components/ContentRow.ts'
@@ -298,7 +299,7 @@ export const BrowsePage = Html.component({
 					AsyncResult.match(h.queries.results, {
 						onInitial: () => h.div.class('h-40'),
 						onFailure: ({ cause }) =>
-							EmptyState(h, { type: 'no-documents', heading: String(cause) }),
+							EmptyState(h, { type: 'no-documents', heading: causeMessage(cause) }),
 						onSuccess: ({ value }) => {
 							const pages = Math.max(1, Math.ceil(value.totalHits / PAGE_SIZE))
 							return value.hits.length === 0
