@@ -445,7 +445,6 @@ export const InstanceFrameNoDeps = Html.component({
 				href: AppRoute.InstanceLogs.href({ params: { id } }),
 				icon: TerminalSquareIcon,
 			},
-			// PORT: Sharing decides when the share and history tabs show.
 			{
 				label: intl.formatMessage(messages.shareTab),
 				href: AppRoute.InstanceShare.href({ params: { id } }),
@@ -460,6 +459,7 @@ export const InstanceFrameNoDeps = Html.component({
 				label: intl.formatMessage(messages.historyTab),
 				href: AppRoute.InstanceHistory.href({ params: { id } }),
 				icon: HistoryIcon,
+				// PORT: Servers also shows it on the Play instance of a server the user owns.
 				shown: !instance.quarantined && instance.sharedInstance?.role === 'owner',
 			},
 		]
