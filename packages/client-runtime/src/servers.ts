@@ -1,6 +1,6 @@
 import { ListedCore } from '@amberite/contracts/backend'
 import { ActivityPage, BackupsQueue, Server, TICKET_HEADER } from '@amberite/contracts/core'
-import { SessionEnded } from '@amberite/contracts/engine'
+import { SessionEnded, WorkflowRun } from '@amberite/contracts/engine'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
@@ -129,6 +129,29 @@ export class ServerConsole extends Query.StreamService<ServerConsole>()('servers
 							(): ReadonlyArray<string> => [],
 							(lines, line) => [...lines, line].slice(-CONSOLE_LINES),
 						),
+					),
+		),
+	)
+}
+
+/** A server's installs that have not finished: running, or failed and waiting to be cancelled. */
+export class ServerInstalls extends Query.StreamService<ServerInstalls>()(
+	'servers/ServerInstalls',
+	{
+		args: { coreId: Schema.String, serverId: Schema.String },
+		success: Schema.Array(WorkflowRun),
+		error: ServerFeedLost,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Cores,
+			(cores) =>
+				({ coreId, serverId }: { readonly coreId: string; readonly serverId: string }) =>
+					// A server is an instance of the Core's engine, under the same id.
+					Stream.unwrap(Effect.map(cores.client(coreId), (core) => core.WatchWorkflows())).pipe(
+						Stream.map((runs) => runs.filter((run) => run.instanceId === serverId)),
+						Stream.mapError(lost),
 					),
 		),
 	)

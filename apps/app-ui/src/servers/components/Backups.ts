@@ -15,6 +15,7 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { DownloadFromCore, Transfer } from '../files.ts'
 import { answer } from '../servers.ts'
 
 /** A step the person confirms before it runs: both lose what the server has now. */
@@ -30,6 +31,8 @@ const Message = UiSchema.TaggedEnum({
 	ClickedCancel: {},
 	ClickedConfirm: {},
 	ClickedStep: { step: Schema.suspend(() => Step) },
+	ClickedDownload: { backupId: Schema.String, name: Schema.String },
+	Downloaded: { transfer: Transfer },
 	Succeeded: {},
 	Failed: { title: Schema.String, message: Schema.String },
 })
@@ -186,6 +189,28 @@ export const Backups = Html.component({
 						),
 			ClickedStep: ($, { step }) =>
 				$.run(StepServerBackup.make({ coreId: $.props.coreId, serverId: $.props.serverId, step })),
+			ClickedDownload: ($, { backupId, name }) =>
+				$.run(
+					DownloadFromCore.make({
+						coreId: $.props.coreId,
+						file: { _tag: 'Backup', serverId: $.props.serverId, backupId },
+						name,
+						extension: 'zip',
+					}).pipe(Command.map((transfer) => Message.Downloaded({ transfer }))),
+				),
+			Downloaded: ($, { transfer }) =>
+				transfer._tag === 'Failed'
+					? $.send(
+							Notifications,
+							NotificationChange.Added({
+								notification: {
+									title: 'Could not download the backup',
+									text: transfer.message,
+									type: 'error',
+								},
+							}),
+						)
+					: $.model,
 			Succeeded: ($) => $.model,
 			Failed: ($, { title, message }) =>
 				$.send(
@@ -298,6 +323,18 @@ export const Backups = Html.component({
 													),
 													confirming === null
 														? h.div.class('flex shrink-0 gap-2').children(
+																backup.status === 'done' &&
+																	Button(h, {
+																		loading: h.isRunning(DownloadFromCore),
+																	})
+																		.on(
+																			'click',
+																			Message.ClickedDownload({
+																				backupId: backup.id,
+																				name: backup.name,
+																			}),
+																		)
+																		.children('Download'),
 																backup.status === 'error' &&
 																	Button(h, {})
 																		.on(
@@ -352,6 +389,7 @@ export const Backups = Html.component({
 				CreateServerBackup.layer,
 				ChangeServerBackup.layer,
 				StepServerBackup.layer,
+				DownloadFromCore.layer,
 			),
 		),
 	)

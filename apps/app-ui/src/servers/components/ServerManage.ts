@@ -1,9 +1,11 @@
 import type { Server } from '@amberite/contracts/core'
 import { Cores } from '@amberite/client-runtime/core'
-import { CoreServers } from '@amberite/client-runtime/servers'
+import { CoreServers, ServerInstalls } from '@amberite/client-runtime/servers'
+import { Admonition } from '@amberite/effect-ui/components/base/Admonition'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { CopyCode } from '@amberite/effect-ui/components/base/CopyCode'
 import { EmptyState } from '@amberite/effect-ui/components/base/EmptyState'
+import { InlineEditableText } from '@amberite/effect-ui/components/base/InlineEditableText'
 import { NavTabs } from '@amberite/effect-ui/components/base/NavTabs'
 import { ServerStatCard } from '@amberite/effect-ui/components/servers/ServerStatCard'
 import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
@@ -19,7 +21,16 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
-import { answer, isUp, joinAddress, powerLabel, powerTone, runs } from '../servers.ts'
+import { DownloadFromCore, InstallModpackOnCore, Transfer } from '../files.ts'
+import {
+	answer,
+	failureMessage,
+	isUp,
+	joinAddress,
+	powerLabel,
+	powerTone,
+	runs,
+} from '../servers.ts'
 import { Activity } from './Activity.ts'
 import { Backups } from './Backups.ts'
 import { Console } from './Console.ts'
@@ -42,6 +53,12 @@ const Message = UiSchema.TaggedEnum({
 	},
 	ChangedPower: {},
 	FailedPower: { message: Schema.String },
+	Renamed: { coreId: Schema.String, name: Schema.String },
+	ClickedDownload: { coreId: Schema.String, file: Schema.Literals(['World', 'Modpack']) },
+	ClickedInstallModpack: { coreId: Schema.String },
+	Transferred: { title: Schema.String, transfer: Transfer },
+	ClickedCancelInstall: { coreId: Schema.String, executionId: Schema.String },
+	Failed: { title: Schema.String, message: Schema.String },
 	ClickedCheckReach: { coreId: Schema.String },
 	CheckedReach: {},
 	FailedCheckReach: { message: Schema.String },
@@ -66,6 +83,52 @@ class SetServerPower extends Command.Service<SetServerPower>()('servers/SetPower
 						answer(
 							() => Message.ChangedPower(),
 							(message) => Message.FailedPower({ message }),
+						),
+					),
+		),
+	)
+}
+
+/** Renames the server; the new name arrives on the Core's server list. */
+class RenameServer extends Command.Service<RenameServer>()('servers/RenameServer', {
+	args: { coreId: Schema.String, serverId: Schema.String, name: Schema.String },
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Cores,
+			(cores) =>
+				({ coreId, serverId, name }) =>
+					Effect.scoped(
+						Effect.flatMap(cores.client(coreId), (core) =>
+							core.EditServer({ serverId, name, updateChannel: null }),
+						),
+					).pipe(
+						answer(
+							() => Message.ChangedPower(),
+							(message) => Message.Failed({ title: 'Could not rename the server', message }),
+						),
+					),
+		),
+	)
+}
+
+/** Stops an install and undoes what it did. */
+class CancelInstall extends Command.Service<CancelInstall>()('servers/CancelInstall', {
+	args: { coreId: Schema.String, executionId: Schema.String },
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Cores,
+			(cores) =>
+				({ coreId, executionId }) =>
+					Effect.scoped(
+						Effect.flatMap(cores.client(coreId), (core) => core.CancelWorkflow({ executionId })),
+					).pipe(
+						answer(
+							() => Message.ChangedPower(),
+							(message) => Message.Failed({ title: 'Could not cancel the install', message }),
 						),
 					),
 		),
@@ -106,6 +169,9 @@ const tabs = (id: string) => {
 		{ label: 'History', href: AppRoute.ServerManageHistory.href(params) },
 	]
 }
+
+const fraction = ({ current, total }: { readonly current: number; readonly total: number }) =>
+	total === 0 ? 0 : current / total
 
 const memory = (server: Server) =>
 	server.memoryUsedMb === null
@@ -182,6 +248,11 @@ export const ServerManage = Html.component({
 			queryMany: CoreServers,
 			args: ({ props }) => props.cores.map((core) => ({ coreId: core.id })),
 		},
+		installs: {
+			queryMany: ServerInstalls,
+			args: ({ props }) =>
+				props.cores.map((core) => ({ coreId: core.id, serverId: props.serverId })),
+		},
 	},
 })
 	.make({
@@ -193,6 +264,53 @@ export const ServerManage = Html.component({
 			ClickedCheckReach: ($, { coreId }) =>
 				$.run(CheckServerReach.make({ coreId, serverId: $.props.serverId })),
 			CheckedReach: ($) => $.model,
+			Renamed: ($, { coreId, name }) =>
+				name.trim() === ''
+					? $.model
+					: $.run(RenameServer.make({ coreId, serverId: $.props.serverId, name: name.trim() })),
+			ClickedDownload: ($, { coreId, file }) =>
+				$.run(
+					DownloadFromCore.make({
+						coreId,
+						file: { _tag: file, serverId: $.props.serverId },
+						name: file === 'World' ? 'world' : 'modpack',
+						extension: file === 'World' ? 'zip' : 'mrpack',
+					}).pipe(
+						Command.map((transfer) =>
+							Message.Transferred({
+								title:
+									file === 'World'
+										? 'Could not download the world'
+										: 'Could not export the modpack',
+								transfer,
+							}),
+						),
+					),
+				),
+			ClickedInstallModpack: ($, { coreId }) =>
+				$.run(
+					InstallModpackOnCore.make({ coreId, serverId: $.props.serverId }).pipe(
+						Command.map((transfer) =>
+							Message.Transferred({ title: 'Could not install the modpack', transfer }),
+						),
+					),
+				),
+			Transferred: ($, { title, transfer }) =>
+				transfer._tag === 'Failed'
+					? $.send(
+							Notifications,
+							NotificationChange.Added({
+								notification: { title, text: transfer.message, type: 'error' },
+							}),
+						)
+					: $.model,
+			ClickedCancelInstall: ($, { coreId, executionId }) =>
+				$.run(CancelInstall.make({ coreId, executionId })),
+			Failed: ($, { title, message }) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({ notification: { title, text: message, type: 'error' } }),
+				),
 			FailedCheckReach: ($, { message }) =>
 				$.send(
 					Notifications,
@@ -238,25 +356,40 @@ export const ServerManage = Html.component({
 							description: 'It may have been deleted, or its Core is not one of yours.',
 						})
 			const { coreId, server, live } = found
+			const installs = h.queries.installs.flatMap(({ args, result }) =>
+				args.coreId === coreId && AsyncResult.isSuccess(result) ? result.value : [],
+			)
 			const up = isUp(server.power)
 			const busy = h.isRunning(SetServerPower) || server.installing || !live
 			const tab = h.props.tab
 			return h.div.class('flex flex-col gap-4 p-6').children(
 				h.div.class('flex items-center gap-4').children(
-					h.div
-						.class('flex min-w-0 grow flex-col gap-1')
-						.children(
-							h.h1
-								.class('m-0 truncate text-2xl font-extrabold text-contrast')
-								.children(server.name),
-							h.span
-								.class('text-sm text-secondary')
-								.children(
-									h.span.class(`font-semibold ${powerTone(server)}`).children(powerLabel(server)),
-									runs(server) && ` · ${runs(server)}`,
-									!live && ' · Core not reachable',
-								),
+					h.div.class('flex min-w-0 grow flex-col gap-1').children(
+						h.h1.class('m-0 min-w-0 text-2xl font-extrabold text-contrast').children(
+							InlineEditableText(h, {
+								key: `name-${server.serverId}`,
+								props: {
+									value: server.name,
+									maxLength: 64,
+									activationMode: 'icon',
+									editLabel: 'Rename',
+								},
+								onEmit: {
+									Input: () => undefined,
+									Change: ({ value }) => Message.Renamed({ coreId, name: value }),
+									Invalid: () => undefined,
+									Editing: () => undefined,
+								},
+							}),
 						),
+						h.span
+							.class('text-sm text-secondary')
+							.children(
+								h.span.class(`font-semibold ${powerTone(server)}`).children(powerLabel(server)),
+								runs(server) && ` · ${runs(server)}`,
+								!live && ' · Core not reachable',
+							),
+					),
 					up
 						? h.div.class('flex gap-2').children(
 								Button(h, { disabled: busy })
@@ -274,6 +407,28 @@ export const ServerManage = Html.component({
 								.on('click', Message.ClickedPower({ coreId, action: 'start' }))
 								.children('Start'),
 				),
+				installs.map((run) =>
+					run.status._tag === 'Failed'
+						? Admonition(h, {
+								type: 'critical',
+								header: 'The install failed',
+								body: failureMessage(run.status.error),
+								actions: [
+									Button(h, { loading: h.isRunning(CancelInstall) })
+										.on(
+											'click',
+											Message.ClickedCancelInstall({ coreId, executionId: run.executionId }),
+										)
+										.children('Cancel install'),
+								],
+							}).key(run.executionId)
+						: Admonition(h, {
+								type: 'info',
+								header: 'Installing',
+								body: run.progress === null ? '' : `${Math.round(fraction(run.progress) * 100)}%`,
+								progress: run.progress === null ? undefined : fraction(run.progress),
+							}).key(run.executionId),
+				),
 				NavTabs(h, { key: 'tabs', props: { links: tabs(h.props.serverId) } }),
 				tab === 'overview' &&
 					h.div.class('flex flex-col gap-4').children(
@@ -289,6 +444,21 @@ export const ServerManage = Html.component({
 								icon: UsersIcon,
 								value: String(server.players?.length ?? 0),
 							}),
+						),
+						h.div.class('flex flex-wrap gap-2').children(
+							Button(h, { loading: h.isRunning(DownloadFromCore) })
+								.on('click', Message.ClickedDownload({ coreId, file: 'World' }))
+								.children('Download world'),
+							Button(h, { disabled: server.needsSetup })
+								.on('click', Message.ClickedDownload({ coreId, file: 'Modpack' }))
+								.children('Export modpack'),
+							Button(h, {
+								disabled: up || server.installing,
+								loading: h.isRunning(InstallModpackOnCore),
+							})
+								.attr('title', up ? 'Stop the server to install a modpack' : undefined)
+								.on('click', Message.ClickedInstallModpack({ coreId }))
+								.children('Install modpack'),
 						),
 						h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Console'),
 						Console(h, {
@@ -319,6 +489,15 @@ export const ServerManage = Html.component({
 	})
 	.pipe(
 		Component.provide(
-			Layer.mergeAll(CoreServers.layer, SetServerPower.layer, CheckServerReach.layer),
+			Layer.mergeAll(
+				CoreServers.layer,
+				ServerInstalls.layer,
+				SetServerPower.layer,
+				CheckServerReach.layer,
+				RenameServer.layer,
+				CancelInstall.layer,
+				DownloadFromCore.layer,
+				InstallModpackOnCore.layer,
+			),
 		),
 	)
