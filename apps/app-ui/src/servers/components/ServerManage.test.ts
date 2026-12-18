@@ -125,7 +125,6 @@ const follow = (restart: boolean) =>
 			instanceId: 'pack',
 			instanceName: 'Pack',
 			sharedInstanceId: 'share',
-			players: restart ? 0 : 1,
 		},
 		restart,
 	})
@@ -142,16 +141,32 @@ it.effect('pushes the instance a server follows, then has the server apply it', 
 	),
 )
 
-it.effect('asks before restarting a server with players on', () =>
+it.effect('asks before pushing to a server with players on, then applies on its next stop', () =>
 	scene('overview', (s) =>
 		s
 			.loaded('servers', core, [linked(['alice'])])
 			.click(button('Push update'))
-			.childEmit(PublishModal, 'push', { _tag: 'Closed', pushed: 'share' })
 			.click(button('Apply on next stop'))
+			.childEmit(PublishModal, 'push', { _tag: 'Closed', pushed: 'share' })
 			.expectExact(follow(false))
 			.resolve(FollowServer, { _tag: 'Followed', restart: false })
 			.sent(Notifications, pushed('A running server takes it the next time it stops.')),
+	),
+)
+
+it.effect('sends nothing when the push is cancelled at either step', () =>
+	scene('overview', (s) =>
+		s
+			.loaded('servers', core, [linked(['alice'])])
+			.click(button('Push update'))
+			.click(button('Cancel'))
+			.expect(button('Restart now'))
+			.toBeAbsent()
+			.click(button('Push update'))
+			.click(button('Restart now'))
+			.childEmit(PublishModal, 'push', { _tag: 'Closed', pushed: null })
+			.expect(button('Push update'))
+			.toExist(),
 	),
 )
 

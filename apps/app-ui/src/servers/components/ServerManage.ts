@@ -57,7 +57,6 @@ const Follow = Schema.Struct({
 	instanceId: Schema.String,
 	instanceName: Schema.String,
 	sharedInstanceId: Schema.String,
-	players: Schema.Number,
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -76,7 +75,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedCheckReach: { coreId: Schema.String },
 	CheckedReach: {},
 	FailedCheckReach: { message: Schema.String },
-	ClickedPush: {},
+	ClickedPush: { players: Schema.Number },
 	ClosedPush: { follow: Schema.NullOr(Follow) },
 	AnsweredRestart: { restart: Schema.NullOr(Schema.Boolean) },
 	Followed: { restart: Schema.Boolean },
@@ -289,7 +288,12 @@ export const ServerManage = Html.component({
 		serverId: Schema.String,
 		tab: ServerTab,
 	}),
-	model: Schema.Struct({ pushing: Schema.Boolean, asking: Schema.NullOr(Follow) }),
+	model: Schema.Struct({
+		/** Players on the server while the restart question is open. */
+		asking: Schema.NullOr(Schema.Number),
+		/** Whether the server restarts to apply, while the push is open. */
+		pushing: Schema.NullOr(Schema.Struct({ restart: Schema.Boolean })),
+	}),
 	message: Message,
 	queries: {
 		servers: {
@@ -309,21 +313,17 @@ export const ServerManage = Html.component({
 	},
 })
 	.make({
-		init: () => ({ pushing: false, asking: null }),
+		init: () => ({ asking: null, pushing: null }),
 		update: {
-			ClickedPush: ($) => $.evolve({ pushing: true }),
+			ClickedPush: ($, { players }) =>
+				players > 0 ? $.evolve({ asking: players }) : $.evolve({ pushing: { restart: true } }),
+			AnsweredRestart: ($, { restart }) =>
+				$.evolve({ asking: null, pushing: restart === null ? null : { restart } }),
 			ClosedPush: ($, { follow }) => {
-				if (follow === null) return $.evolve({ pushing: false })
-				if (follow.players > 0) return $.evolve({ pushing: false, asking: follow })
-				return $.evolve({ pushing: false }).run(
-					FollowServer.make({ serverId: $.props.serverId, follow, restart: true }),
-				)
-			},
-			AnsweredRestart: ($, { restart }) => {
-				const follow = $.model.asking
-				if (follow === null || restart === null) return $.evolve({ asking: null })
-				return $.evolve({ asking: null }).run(
-					FollowServer.make({ serverId: $.props.serverId, follow, restart }),
+				const pushing = $.model.pushing
+				if (follow === null || pushing === null) return $.evolve({ pushing: null })
+				return $.evolve({ pushing: null }).run(
+					FollowServer.make({ serverId: $.props.serverId, follow, restart: pushing.restart }),
 				)
 			},
 			Followed: ($, { restart }) =>
@@ -479,7 +479,7 @@ export const ServerManage = Html.component({
 					h.div.class('flex shrink-0 gap-2').children(
 						server.linkedInstance !== null &&
 							Button(h, { disabled: !live })
-								.on('click', Message.ClickedPush())
+								.on('click', Message.ClickedPush({ players: server.players?.length ?? 0 }))
 								.children(UploadIcon(h), 'Push update'),
 						up
 							? h.div.class('flex gap-2').children(
@@ -588,7 +588,7 @@ export const ServerManage = Html.component({
 						heading: 'Not ported yet',
 						description: 'This tab arrives with the instance page.',
 					}),
-				model.pushing &&
+				model.pushing !== null &&
 					server.linkedInstance !== null &&
 					PublishModal(h, {
 						key: 'push',
@@ -604,7 +604,6 @@ export const ServerManage = Html.component({
 													instanceId: server.linkedInstance.id,
 													instanceName: server.linkedInstance.name,
 													sharedInstanceId: pushed,
-													players: server.players?.length ?? 0,
 												},
 								}),
 						},
@@ -622,7 +621,7 @@ export const ServerManage = Html.component({
 								h.p
 									.class('m-0')
 									.children(
-										`${model.asking.players === 1 ? '1 player is' : `${model.asking.players} players are`} on the server. Restarting now disconnects them.`,
+										`${model.asking === 1 ? '1 player is' : `${model.asking} players are`} on the server. Restarting now disconnects them.`,
 									),
 								h.div.class('flex flex-wrap justify-end gap-2').children(
 									Button(h, {})
