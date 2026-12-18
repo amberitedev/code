@@ -146,7 +146,7 @@ export const UpdateAllModal = Html.component({
 						},
 					}),
 				),
-			Hid: ($) => $.emit(UpdateAllModalEvents.Closed()),
+			Hid: ($) => $.evolve({ unselected: [] }).emit(UpdateAllModalEvents.Closed()),
 		},
 		view: (h, { unselected }) => {
 			const intl = h.reads.intl

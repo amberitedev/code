@@ -53,25 +53,34 @@ export class InstanceContent extends Query.StreamService<InstanceContent>()(
 	)
 }
 
-/** The tag of every read of the linked modpack, which unlinking or updating it invalidates. */
+/** The tag of the linked modpack's files, which unlinking or updating it invalidates. */
 export const LinkedModpackTag = Query.Tag('content/linked-modpack')
 
-/** The modpack an instance follows, `null` when it follows none. */
-export class LinkedModpack extends Query.Service<LinkedModpack>()('content/LinkedModpack', {
+/**
+ * The modpack an instance follows, `null` when it follows none, read again after each change to
+ * the instance's content: an update or unlink that lands, or a Refresh that found an update.
+ */
+export class LinkedModpack extends Query.StreamService<LinkedModpack>()('content/LinkedModpack', {
 	args: At,
 	success: Schema.NullOr(LinkedModpackInfo),
 	error: Schema.Union([...ContentReadError.members, ProjectNotFound, ModrinthUnavailable]),
-	staleTime: '1 minute',
-	tags: [LinkedModpackTag],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Effect.context<Engine | Cores>(),
 			(context) =>
 				({ where, instanceId }) =>
-					Effect.scoped(
-						Effect.flatMap(engineAt(where), (engine) => engine.GetLinkedModpack({ instanceId })),
-					).pipe(Effect.provideContext(context)),
+					Stream.unwrap(
+						Effect.map(engineAt(where), (engine) =>
+							engine
+								.WatchContent({ instanceId })
+								.pipe(
+									Stream.switchMap(() =>
+										Stream.fromEffect(engine.GetLinkedModpack({ instanceId })),
+									),
+								),
+						),
+					).pipe(Stream.provideContext(context)),
 		),
 	)
 }
@@ -101,21 +110,26 @@ export class LinkedModpackContent extends Query.Service<LinkedModpackContent>()(
 	)
 }
 
-/** One instance, for the pages that install to it. */
-export class InstanceInfo extends Query.Service<InstanceInfo>()('content/InstanceInfo', {
+/** One instance, again after each change; it fails once the instance is gone. */
+export class InstanceInfo extends Query.StreamService<InstanceInfo>()('content/InstanceInfo', {
 	args: At,
 	success: Instance,
 	error: ContentReadError,
-	staleTime: '1 minute',
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Effect.context<Engine | Cores>(),
 			(context) =>
 				({ where, instanceId }) =>
-					Effect.scoped(
-						Effect.flatMap(engineAt(where), (engine) => engine.GetInstance({ id: instanceId })),
-					).pipe(Effect.provideContext(context)),
+					Stream.unwrap(Effect.map(engineAt(where), (engine) => engine.WatchInstances())).pipe(
+						Stream.mapEffect((instances) => {
+							const instance = instances.find(({ id }) => id === instanceId)
+							return instance === undefined
+								? Effect.fail(new InstanceNotFound({ instanceId }))
+								: Effect.succeed(instance)
+						}),
+						Stream.provideContext(context),
+					),
 		),
 	)
 }

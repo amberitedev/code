@@ -8,6 +8,7 @@ import type { VIntl } from '@amberite/effect-ui/composables/i18n'
 import { defineMessages } from '@amberite/effect-ui/composables/i18n'
 import { commonMessages } from '@amberite/effect-ui/utils/common-messages'
 import { getProjectTypeIcon } from '@amberite/effect-ui/utils/auto-icons'
+import ArrowLeftRightIcon from '@modrinth/assets/icons/arrow-left-right.svg?view'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import LockIcon from '@modrinth/assets/icons/lock.svg?view'
@@ -35,8 +36,9 @@ export const CONTENT_COLUMNS =
 	'grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_11rem] items-center gap-x-4 px-3'
 
 /**
- * One file of the content list. A row whose instance cannot change (`readOnly`) shows no actions.
- * `projectHref` and `versionHref` link the names when Modrinth knows the file.
+ * One file of the content list. A row that cannot change (`readOnly`) shows no actions.
+ * `projectHref` and `versionHref` link the names when Modrinth knows the file, and
+ * `onSwitchVersion` is there when it can move to another version.
  */
 export const ContentRow = <M>(
 	h: Html.H<M>,
@@ -54,6 +56,7 @@ export const ContentRow = <M>(
 		onRemove,
 		onFreeze,
 		onCopyLink,
+		onSwitchVersion,
 	}: {
 		readonly entry: ContentEntry
 		readonly intl: VIntl
@@ -68,6 +71,7 @@ export const ContentRow = <M>(
 		readonly onRemove: M
 		readonly onFreeze: (locked: boolean) => M
 		readonly onCopyLink: M
+		readonly onSwitchVersion: M | undefined
 	},
 ) => {
 	const { row, title, project, version, owner } = entry
@@ -75,6 +79,7 @@ export const ContentRow = <M>(
 	const disabled = busy || readOnly
 	const hasUpdate = row.update_version_id !== null && !row.locked
 	const updateLabel = intl.formatMessage(commonMessages.updateAvailableLabel)
+	const switchLabel = intl.formatMessage(commonMessages.switchVersionButton)
 	const deleteLabel = intl.formatMessage(commonMessages.deleteLabel)
 	const TypeIcon = getProjectTypeIcon(entry.type === 'shader' ? 'shader' : (entry.type as 'mod'))
 	const name = h.span.class('min-w-0 truncate').children(title)
@@ -181,13 +186,21 @@ export const ContentRow = <M>(
 										.attr('aria-disabled', 'true')
 										.children(LockIcon(h).class('size-5')),
 								})
-							: hasUpdate &&
-									Tooltip(h, {
+							: hasUpdate
+								? Tooltip(h, {
 										key: `update:${key}`,
 										text: updateLabel,
 										trigger: IconButton(h, { label: updateLabel, type: 'quiet', disabled })
 											.on('click', onUpdate)
 											.children(DownloadIcon(h).class('size-5')),
+									})
+								: onSwitchVersion !== undefined &&
+									Tooltip(h, {
+										key: `switch:${key}`,
+										text: switchLabel,
+										trigger: IconButton(h, { label: switchLabel, type: 'quiet', disabled })
+											.on('click', onSwitchVersion)
+											.children(ArrowLeftRightIcon(h).class('size-5')),
 									}),
 					),
 					Toggle(h, {

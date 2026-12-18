@@ -1,9 +1,12 @@
 import {
 	InstanceContent,
+	InstanceInfo,
 	LinkedModpack,
 } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { GetProject, GetTeamMembers, GetVersion } from '@amberite/client-runtime/queries/modrinth'
+import { Workflows } from '@amberite/client-runtime/queries/workflows'
 import { Where } from '@amberite/client-runtime/instances'
+import { Admonition } from '@amberite/effect-ui/components/base/Admonition'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/effect-ui/components/base/Checkbox'
 import { EmptyState } from '@amberite/effect-ui/components/base/EmptyState'
@@ -54,6 +57,7 @@ import { engines, onEngine } from '../engineCall.ts'
 import { upload } from '../upload.ts'
 import { CONTENT_COLUMNS, ContentRow, MenuItem } from './ContentRow.ts'
 import { LinkedModpackCard } from './LinkedModpackCard.ts'
+import { SwitchTarget, SwitchVersionModal } from './SwitchVersionModal.ts'
 import { UpdateAllModal } from './UpdateAllModal.ts'
 
 const messages = defineMessages({
@@ -129,7 +133,28 @@ const messages = defineMessages({
 		id: 'content.page-layout.change-failed',
 		defaultMessage: 'Could not change content',
 	},
+	readOnly: { id: 'content.read-only.header', defaultMessage: 'Content cannot be changed' },
+	quarantined: {
+		id: 'content.read-only.quarantined',
+		defaultMessage: 'This instance is quarantined, so its content cannot be changed.',
+	},
+	installing: {
+		id: 'content.read-only.installing',
+		defaultMessage: 'Content cannot be changed while the instance is installing or updating.',
+	},
+	managed: {
+		id: 'content.read-only.managed',
+		defaultMessage:
+			'Content from the shared instance is managed by its owner. You can still add your own on top.',
+	},
 })
+
+/** Content a shared instance's member cannot change, as the engine refuses it. */
+const MANAGED_SOURCES: ReadonlyArray<string> = [
+	'shared_instance',
+	'modrinth_modpack',
+	'imported_modpack',
+]
 
 const SORT_LABELS = {
 	'alphabetical-asc': messages.sortAscending,
@@ -163,6 +188,8 @@ const ContentListMessage = UiSchema.TaggedEnum({
 	ClickedRefresh: {},
 	ClickedUpdateAll: {},
 	ClosedUpdateAll: {},
+	ClickedSwitchVersion: { target: SwitchTarget },
+	ClosedSwitchVersion: {},
 	ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
 	FinishedChange: { paths: Schema.Array(Schema.String) },
 	FailedChange: { paths: Schema.Array(Schema.String), reason: Schema.String },
@@ -290,6 +317,7 @@ const ContentListModel = Schema.Struct({
 	/** Files a change is running on. */
 	busy: Schema.Array(Schema.String),
 	updatingAll: Schema.Boolean,
+	switching: Schema.NullOr(SwitchTarget),
 })
 
 const without = (paths: ReadonlyArray<string>, gone: ReadonlyArray<string>) =>
@@ -306,13 +334,16 @@ const ContentListNoDeps = Html.component({
 	props: Schema.Struct({
 		...At,
 		projectType: Schema.optional(Schema.String),
-		/** The instance's content cannot change: quarantined, installing, or a member's share. */
-		readOnly: Schema.optional(Schema.Boolean),
 	}),
 	model: ContentListModel,
 	message: ContentListMessage,
 	reads: { intl: I18n },
 	queries: {
+		instance: {
+			query: InstanceInfo,
+			args: ({ props }) => ({ where: props.where, instanceId: props.instanceId }),
+		},
+		runs: { query: Workflows, args: ({ props }) => ({ where: props.where }) },
 		content: {
 			query: InstanceContent,
 			args: ({ props }) => ({ where: props.where, instanceId: props.instanceId }),
@@ -356,6 +387,7 @@ const ContentListNoDeps = Html.component({
 		removing: null,
 		busy: [],
 		updatingAll: false,
+		switching: null,
 	}),
 	update: {
 		UpdatedSearch: ($, { search }) => $.evolve({ search }),
@@ -395,6 +427,8 @@ const ContentListNoDeps = Html.component({
 			$.run(RefreshUpdates.make({ where: $.props.where, instanceId: $.props.instanceId })),
 		ClickedUpdateAll: ($) => $.evolve({ updatingAll: true }),
 		ClosedUpdateAll: ($) => $.evolve({ updatingAll: false }),
+		ClickedSwitchVersion: ($, { target }) => $.evolve({ switching: target }),
+		ClosedSwitchVersion: ($) => $.evolve({ switching: null }),
 		ChoseFiles: ($, { files }) =>
 			files.length === 0
 				? $.model
@@ -438,7 +472,40 @@ const ContentListNoDeps = Html.component({
 	},
 	view: (h, model) => {
 		const intl = h.reads.intl
-		const { where, instanceId, readOnly = false } = h.props
+		const { where, instanceId } = h.props
+		const instance = AsyncResult.isSuccess(h.queries.instance) ? h.queries.instance.value : null
+		const changing =
+			AsyncResult.isSuccess(h.queries.runs) &&
+			h.queries.runs.value.some(
+				(run) => run.instanceId === instanceId && run.status._tag === 'Running',
+			)
+		// What the engine refuses: a member's quarantined instance, or one an install is changing.
+		const lock = instance?.contentLocked
+			? messages.quarantined
+			: changing ||
+				  instance?.installStage === 'minecraftInstalling' ||
+				  instance?.installStage === 'packInstalling'
+				? messages.installing
+				: null
+		const readOnly = lock !== null
+		const member = instance?.sharedInstance?.role === 'member'
+		const managed = (entry: ContentEntry) =>
+			member && entry.row.source_kind !== null && MANAGED_SOURCES.includes(entry.row.source_kind)
+		const switchVersion = (entry: ContentEntry) =>
+			instance === null || entry.project === undefined || entry.row.version_id === null
+				? undefined
+				: ContentListMessage.ClickedSwitchVersion({
+						target: {
+							path: entry.row.path,
+							projectId: entry.project.id,
+							versionId: entry.row.version_id,
+							title: entry.title,
+							iconUrl: entry.project.iconUrl ?? null,
+							gameVersion: instance.gameVersion,
+							loader:
+								entry.type === 'mod' && instance.loader !== 'vanilla' ? instance.loader : null,
+						},
+					})
 		const names: Names = {
 			projects: new Map(
 				h.queries.projects.flatMap(({ args, result }) =>
@@ -497,6 +564,12 @@ const ContentListNoDeps = Html.component({
 		]
 
 		return h.div.class('flex flex-col gap-4 pb-6').children(
+			lock !== null &&
+				Admonition(h, {
+					type: 'info',
+					header: intl.formatMessage(messages.readOnly),
+					body: intl.formatMessage(lock),
+				}),
 			linked !== null &&
 				LinkedModpackCard(h, {
 					props: { where, instanceId, linked, readOnly },
@@ -542,13 +615,17 @@ const ContentListNoDeps = Html.component({
 					const updatable = entries.filter(
 						({ row }) => row.update_version_id !== null && !row.locked,
 					)
+					const selectable = shown.filter((entry) => !managed(entry))
 					const allShownSelected =
-						shown.length > 0 && shown.every(({ row }) => model.selected.includes(row.path))
+						selectable.length > 0 &&
+						selectable.every(({ row }) => model.selected.includes(row.path))
 					return h.div.class('flex flex-col gap-2').children(
 						linked !== null &&
 							h.span
 								.class('mb-2 text-xl font-semibold text-contrast')
 								.children(intl.formatMessage(messages.additionalContent)),
+						entries.some(managed) &&
+							Admonition(h, { type: 'info', body: intl.formatMessage(messages.managed) }),
 						h.div.class('flex flex-wrap items-center gap-2').children(
 							Input(h, {
 								key: 'search',
@@ -625,7 +702,7 @@ const ContentListNoDeps = Html.component({
 												description: intl.formatMessage(commonMessages.selectionActionsLabel),
 												onInput: (all) =>
 													ContentListMessage.SelectedAll({
-														paths: all ? shown.map(({ row }) => row.path) : [],
+														paths: all ? selectable.map(({ row }) => row.path) : [],
 													}),
 											}),
 											h.span
@@ -652,7 +729,7 @@ const ContentListNoDeps = Html.component({
 												ContentRow(h, {
 													entry,
 													intl,
-													readOnly,
+													readOnly: readOnly || managed(entry),
 													selected: model.selected.includes(entry.row.path),
 													busy: model.busy.includes(entry.row.path),
 													projectHref: projectHref(entry),
@@ -677,6 +754,7 @@ const ContentListNoDeps = Html.component({
 													onCopyLink: ContentListMessage.ClickedCopyLink({
 														url: `https://modrinth.com/${entry.project?.projectType ?? 'mod'}/${entry.project?.slug ?? entry.project?.id ?? ''}`,
 													}),
+													onSwitchVersion: switchVersion(entry),
 												}),
 											),
 										),
@@ -689,11 +767,9 @@ const ContentListNoDeps = Html.component({
 								instanceId,
 								items: (selected.length > 0 ? selected : entries).flatMap(
 									({ row, title, project, version }) => {
-										const next =
-											row.update_version_id === null || row.locked
-												? undefined
-												: names.versions.get(row.update_version_id)
-										return next === undefined
+										// The engine's update stands even when Modrinth's version lookup failed.
+										const next = row.locked ? null : row.update_version_id
+										return next === null
 											? []
 											: [
 													{
@@ -701,8 +777,8 @@ const ContentListNoDeps = Html.component({
 														title,
 														iconUrl: project?.iconUrl ?? null,
 														current: version?.versionNumber ?? row.file_name,
-														next: next.versionNumber,
-														versionId: next.id,
+														next: names.versions.get(next)?.versionNumber ?? next,
+														versionId: next,
 													},
 												]
 									},
@@ -712,6 +788,10 @@ const ContentListNoDeps = Html.component({
 						}),
 					)
 				},
+			}),
+			SwitchVersionModal(h, {
+				props: { where, instanceId, target: model.switching },
+				onEmit: { Closed: () => ContentListMessage.ClosedSwitchVersion() },
 			}),
 			ConfirmModal(h, {
 				key: 'remove',
@@ -817,6 +897,8 @@ const SelectionBar = (
 export const ContentList = ContentListNoDeps.pipe(
 	Component.provide(
 		Layer.mergeAll(
+			InstanceInfo.layer,
+			Workflows.layer,
 			InstanceContent.layer,
 			LinkedModpack.layer,
 			GetProject.layer,

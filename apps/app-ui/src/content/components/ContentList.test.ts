@@ -1,7 +1,8 @@
-import type { ContentRow } from '@amberite/contracts/engine'
+import type { ContentRow, Instance } from '@amberite/contracts/engine'
 import { FocusInputOnClick } from '@amberite/effect-ui/components/base/inputs/Input'
 import { ConfirmModal, ConfirmModalEvents } from '@amberite/effect-ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/effect-ui/providers/i18n'
+import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Locator } from 'effect/ui/testing'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
@@ -27,6 +28,46 @@ const file = (path: string): ContentRow => ({
 	embedded_metadata: null,
 })
 
+const instance = (installStage: Instance['installStage']): Instance => ({
+	id: 'local:survival',
+	kind: { _tag: 'Client' },
+	path: 'survival',
+	installStage,
+	name: 'Survival',
+	iconPath: null,
+	iconConfig: null,
+	gameVersion: '1.21.1',
+	protocolVersion: null,
+	loader: 'fabric',
+	loaderVersion: null,
+	link: null,
+	sharedInstance: null,
+	quarantined: false,
+	launchBlocked: false,
+	contentLocked: false,
+	updateChannel: 'release',
+	created: DateTime.makeUnsafe(0),
+	modified: DateTime.makeUnsafe(0),
+	lastPlayed: null,
+	submittedTimePlayed: 0,
+	recentTimePlayed: 0,
+	javaPath: null,
+	extraLaunchArgs: null,
+	customEnvVars: null,
+	memory: null,
+	forceFullscreen: null,
+	gameResolution: null,
+	hooks: { preLaunch: null, wrapper: null, postExit: null },
+	sandbox: {
+		mode: null,
+		allowNetwork: null,
+		allowDownloads: null,
+		allowDocuments: null,
+		extraPaths: null,
+	},
+	visibleTabs: { files: true, worlds: true, screenshots: true },
+})
+
 const at = { where: { _tag: 'Local' as const }, instanceId: 'local:survival' }
 const toolbar = HtmlLocator.role('toolbar')
 const deleteSelected = HtmlLocator.role('button', { name: 'Delete' }).pipe(Locator.inside(toolbar))
@@ -37,6 +78,8 @@ it.effect(
 		Effect.map(HtmlScene.make(ContentList, at), (scene) =>
 			scene
 				.shared(I18n, englishIntl)
+				.loaded('instance', instance('installed'))
+				.loaded('runs', [])
 				.loaded('content', [file('mods/a.jar'), file('mods/b.jar')])
 				.loaded('linked', null)
 				.expectMount(FocusInputOnClick({}))
@@ -52,4 +95,22 @@ it.effect(
 				.toBeAbsent()
 				.resolve(ChangeContent, { _tag: 'FinishedChange', paths: ['mods/a.jar', 'mods/b.jar'] }),
 		),
+)
+
+it.effect('an instance still installing shows why its content cannot change', () =>
+	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('instance', instance('packInstalling'))
+			.loaded('runs', [])
+			.loaded('content', [file('mods/a.jar')])
+			.loaded('linked', null)
+			.expectMount(FocusInputOnClick({}))
+			.expect(
+				Locator.text('Content cannot be changed while the instance is installing or updating.'),
+			)
+			.toExist()
+			.expect(HtmlLocator.role('button', { name: 'Delete' }))
+			.toBeAbsent(),
+	),
 )
