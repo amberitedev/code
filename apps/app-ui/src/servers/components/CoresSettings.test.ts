@@ -12,7 +12,8 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
-import { CoresSettings, RemoveCore, SaveCoreStorage, UpdateCore } from './CoresSettings.ts'
+import { RemoveCore } from '../removeCore.ts'
+import { CoresSettings, SaveCoreStorage, UpdateCore } from './CoresSettings.ts'
 
 const GiB = 1024 ** 3
 
@@ -51,7 +52,7 @@ it.effect('picks a Core, says whether it is reached, and removes it once confirm
 	Effect.map(HtmlScene.make(CoresSettings, {}), (s) => {
 		s.shared(I18n, englishIntl)
 			.loaded('cores', [core('home', 'Home'), core('attic', 'Attic')])
-			.loaded('reachable', true)
+			.loaded('reachable', 'online')
 			.loaded('health', health(PROTOCOL_VERSION))
 			.loaded('storage', storage)
 			.loaded('shared', { used: 0, allowance: 0, shares: [] })
@@ -60,7 +61,7 @@ it.effect('picks a Core, says whether it is reached, and removes it once confirm
 			.expect(Locator.text('Online'))
 			.toExist()
 			.childEmit(Menu, 'picker', { _tag: 'Picked', value: 'attic' })
-			.loaded('reachable', false)
+			.loaded('reachable', 'offline')
 			.expect(Locator.text('Offline'))
 			.toExist()
 			.click(HtmlLocator.role('button', { name: 'Remove Core' }))
@@ -71,11 +72,27 @@ it.effect('picks a Core, says whether it is reached, and removes it once confirm
 	}),
 )
 
+it.effect('a Core no longer on the account says so, with Remove as the way out', () =>
+	Effect.map(HtmlScene.make(CoresSettings, {}), (s) => {
+		s.shared(I18n, englishIntl)
+			.loaded('cores', [core('home', 'Home')])
+			.loaded('reachable', 'notOnAccount')
+			.expect(Locator.text('This Core is no longer on your account.'))
+			.toExist()
+			.expect(Locator.text('Not on your account'))
+			.toExist()
+			.click(HtmlLocator.role('button', { name: 'Remove' }))
+			.childEmit(ConfirmModal, 'remove', { _tag: 'Proceed' })
+			.expectExact(RemoveCore.make({ core: home }))
+			.resolve(RemoveCore, { _tag: 'Removed' })
+	}),
+)
+
 it.effect("changes the storage it lends the pool, on that Core's settings", () =>
 	Effect.map(HtmlScene.make(CoresSettings, {}), (s) => {
 		s.shared(I18n, englishIntl)
 			.loaded('cores', [core('home', 'Home')])
-			.loaded('reachable', true)
+			.loaded('reachable', 'online')
 			.loaded('health', health(PROTOCOL_VERSION))
 			.loaded('storage', storage)
 			.loaded('shared', { used: 0, allowance: 0, shares: [] })
@@ -103,7 +120,7 @@ it.effect('offers to update a Core that speaks an older protocol', () =>
 	Effect.map(HtmlScene.make(CoresSettings, {}), (s) => {
 		s.shared(I18n, englishIntl)
 			.loaded('cores', [core('home', 'Home')])
-			.loaded('reachable', true)
+			.loaded('reachable', 'online')
 			.loaded('health', health(PROTOCOL_VERSION - 1))
 			.loaded('storage', storage)
 			.loaded('shared', { used: 0, allowance: 0, shares: [] })

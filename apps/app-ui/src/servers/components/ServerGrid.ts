@@ -1,6 +1,10 @@
 import { CoreReachable, CoreServers } from '@amberite/client-runtime/servers'
+import { Admonition } from '@amberite/effect-ui/components/base/Admonition'
+import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/effect-ui/components/base/EmptyState'
+import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
+import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -9,9 +13,10 @@ import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
-import { listed, powerLabel, powerTone, reached, runs, type ServerOnCore } from '../servers.ts'
+import { CoreRef, CoreRemoval, RemoveCore } from '../removeCore.ts'
+import { listed, powerLabel, powerTone, reachOf, runs, type ServerOnCore } from '../servers.ts'
 
-const CoreRef = Schema.Struct({ id: Schema.String, name: Schema.String })
+const Message = UiSchema.TaggedEnum({ ...CoreRemoval, ClickedRemove: { core: CoreRef } })
 
 /** One row of the list: the server's icon, name, what it runs, its Core and its power. */
 const row = <M>(h: Html.H<M>, { coreName, server }: ServerOnCore) =>
@@ -46,7 +51,7 @@ export const ServerGrid = Html.component({
 	name: 'ServerGrid',
 	props: Schema.Struct({ cores: Schema.Array(CoreRef), search: Schema.String }),
 	model: Schema.Null,
-	message: UiSchema.TaggedEnum({}),
+	message: Message,
 	queries: {
 		servers: {
 			queryMany: CoreServers,
@@ -61,24 +66,48 @@ export const ServerGrid = Html.component({
 })
 	.make({
 		init: () => null,
-		update: ($) => $.model,
+		update: {
+			ClickedRemove: ($, { core }) => $.run(RemoveCore.make({ core })),
+			Removed: ($) => $.model,
+			Failed: ($, { title, message }) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({ notification: { title, text: message, type: 'error' } }),
+				),
+		},
 		view: (h) => {
 			const names = new Map(h.props.cores.map((core) => [core.id, core.name]))
 			const all: Array<ServerOnCore> = []
 			let offline = 0
+			const gone = h.props.cores.filter(
+				(core) => reachOf(h.queries.reachable, core.id) === 'notOnAccount',
+			)
 			for (const { args, result } of h.queries.servers) {
+				if (gone.some((core) => core.id === args.coreId)) continue
 				const servers = AsyncResult.isSuccess(result)
 					? result.value
 					: AsyncResult.isFailure(result)
 						? (Option.getOrUndefined(result.previousSuccess)?.value ?? [])
 						: []
-				if (AsyncResult.isFailure(result) || !reached(h.queries.reachable, args.coreId))
+				if (AsyncResult.isFailure(result) || reachOf(h.queries.reachable, args.coreId) !== 'online')
 					offline += 1
 				for (const server of servers)
 					all.push({ coreId: args.coreId, coreName: names.get(args.coreId) ?? '', server })
 			}
 			const shown = listed(all, h.props.search)
 			return h.div.class('flex flex-col gap-3').children(
+				gone.map((core) =>
+					Admonition(h, {
+						type: 'critical',
+						body: `${core.name} is no longer on your account.`,
+						actions: [
+							Button(h, { disabled: h.isRunning(RemoveCore) })
+								.attr('aria-label', `Remove ${core.name}`)
+								.on('click', Message.ClickedRemove({ core }))
+								.children(UnlinkIcon(h), 'Remove'),
+						],
+					}).key(`gone-${core.id}`),
+				),
 				offline > 0 &&
 					h.p
 						.class('m-0 text-sm text-secondary')
@@ -100,4 +129,4 @@ export const ServerGrid = Html.component({
 			)
 		},
 	})
-	.pipe(Component.provide(Layer.mergeAll(CoreServers.layer, CoreReachable.layer)))
+	.pipe(Component.provide(Layer.mergeAll(CoreServers.layer, CoreReachable.layer, RemoveCore.layer)))

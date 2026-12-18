@@ -1,3 +1,4 @@
+import type { Reach } from '@amberite/client-runtime/core'
 import type { Server, ServerPower } from '@amberite/contracts/core'
 import * as Effect from 'effect/Effect'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -19,16 +20,16 @@ const POWER_LABELS: Record<ServerPower, string> = {
 	killed: 'Offline',
 }
 
-/** False once `CoreReachable` says the Core's socket dropped; true until it knows. */
-export const reached = (
+/** How `CoreReachable` last said the Core `coreId` is reached; online until it knows. */
+export const reachOf = (
 	watched: ReadonlyArray<{
 		readonly args: { readonly coreId: string }
-		readonly result: AsyncResult.AsyncResult<boolean, unknown>
+		readonly result: AsyncResult.AsyncResult<Reach, unknown>
 	}>,
 	coreId: string,
-): boolean => {
+): Reach => {
 	const result = watched.find((each) => each.args.coreId === coreId)?.result
-	return result === undefined || !AsyncResult.isSuccess(result) || result.value
+	return result !== undefined && AsyncResult.isSuccess(result) ? result.value : 'online'
 }
 
 /** How the server's power reads in a badge. */

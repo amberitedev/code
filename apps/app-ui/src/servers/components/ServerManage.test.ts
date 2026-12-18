@@ -62,7 +62,7 @@ const scene = (tab: ServerTab, steps: (scene: HtmlScene.Steps<typeof ServerManag
 				scene
 					.shared(I18n, englishIntl)
 					.loaded('installs', target, [])
-					.loaded('reachable', core, true),
+					.loaded('reachable', core, 'online'),
 			),
 	)
 
@@ -89,12 +89,12 @@ it.effect('holds power changes while its Core is not reached', () =>
 	scene('overview', (s) =>
 		s
 			.loaded('servers', core, [server()])
-			.loaded('reachable', core, false)
+			.loaded('reachable', core, 'offline')
 			.expect(Locator.text('Core not reachable', { exact: false }))
 			.toExist()
 			.expect(button('Start'))
 			.toBeDisabled()
-			.loaded('reachable', core, true)
+			.loaded('reachable', core, 'online')
 			.expect(button('Start'))
 			.toBeDisabled(false),
 	),

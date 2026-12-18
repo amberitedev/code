@@ -114,6 +114,10 @@ export const connectingCoreSocket = Layer.effect(
 	}),
 )
 
+/** How a Core is reached: its socket is open, it is not, or it is not on the account. */
+export const Reach = Schema.Literals(['online', 'offline', 'notOnAccount'])
+export type Reach = typeof Reach.Type
+
 /** An open that failed because the Core is not on the account, which no retry fixes. */
 const hopeless = (error: Socket.SocketError) =>
 	error.reason._tag === 'SocketOpenError' &&
@@ -214,8 +218,8 @@ export class Cores extends Context.Service<
 	Cores,
 	{
 		readonly client: (coreId: string) => Effect.Effect<CoreClient, never, Scope.Scope>
-		/** Whether the Core's socket is open, now and on each change. False once a try fails. */
-		readonly reachable: (coreId: string) => Stream.Stream<boolean>
+		/** How the Core is reached, now and on each change. Offline once a try fails. */
+		readonly reachable: (coreId: string) => Stream.Stream<Reach>
 	}
 >()('@amberite/client-runtime/core/Cores') {
 	static readonly layer = Layer.effect(
@@ -226,19 +230,29 @@ export class Cores extends Context.Service<
 			const reactivity = yield* Reactivity.Reactivity
 			const clients = yield* RcMap.make({
 				lookup: Effect.fnUntraced(function* (coreId: string) {
-					const open = yield* SubscriptionRef.make(true)
+					const reach = yield* SubscriptionRef.make<Reach>('online')
 					// Every try that ends, failed to open or dropped, runs `onDisconnect`.
 					const hooks = Layer.succeed(RpcClient.ConnectionHooks)({
-						onConnect: Effect.flatMap(SubscriptionRef.getAndSet(open, true), (was) =>
-							was ? Effect.void : reactivity.invalidate(coreKeys(coreId)),
+						onConnect: Effect.flatMap(SubscriptionRef.getAndSet(reach, 'online'), (was) =>
+							was === 'online' ? Effect.void : reactivity.invalidate(coreKeys(coreId)),
 						),
-						onDisconnect: SubscriptionRef.set(open, false),
+						onDisconnect: SubscriptionRef.update(reach, (now) =>
+							now === 'notOnAccount' ? now : 'offline',
+						),
 					})
+					const open = Effect.map(socket.open(coreId), (opened) =>
+						Socket.make({
+							reader: Effect.tapError(opened.reader, (error) =>
+								hopeless(error) ? SubscriptionRef.set(reach, 'notOnAccount') : Effect.void,
+							),
+							writer: opened.writer,
+						}),
+					)
 					const protocol = yield* Layer.build(
-						socketProtocol(socket.open(coreId), { failFast: true }).pipe(Layer.provide(hooks)),
+						socketProtocol(open, { failFast: true }).pipe(Layer.provide(hooks)),
 					)
 					const core = yield* RpcClient.make(CoreRpcs).pipe(Effect.provide(protocol))
-					return { core, open }
+					return { core, reach }
 				}),
 				idleTimeToLive: '5 minutes',
 			})
@@ -265,8 +279,8 @@ export class Cores extends Context.Service<
 				}),
 				reachable: (coreId) =>
 					Stream.unwrap(
-						Effect.map(RcMap.get(clients, coreId), ({ open }) =>
-							SubscriptionRef.changes(open).pipe(Stream.changes),
+						Effect.map(RcMap.get(clients, coreId), ({ reach }) =>
+							SubscriptionRef.changes(reach).pipe(Stream.changes),
 						),
 					),
 			})

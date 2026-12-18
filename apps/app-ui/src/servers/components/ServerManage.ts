@@ -28,7 +28,7 @@ import { FileList } from '../../files/FileList.ts'
 import { PublishModal } from '../../sharing/components/PublishModal.ts'
 import { ShareHistory } from '../../sharing/components/ShareHistory.ts'
 import { DownloadFromCore, InstallModpackOnCore, Transfer } from '../files.ts'
-import { answer, isUp, joinAddress, powerLabel, powerTone, reached, runs } from '../servers.ts'
+import { answer, isUp, joinAddress, powerLabel, powerTone, reachOf, runs } from '../servers.ts'
 import { Activity } from './Activity.ts'
 import { Backups } from './Backups.ts'
 import { Console } from './Console.ts'
@@ -423,7 +423,9 @@ export const ServerManage = Html.component({
 					found = {
 						coreId: args.coreId,
 						server,
-						live: AsyncResult.isSuccess(result) && reached(h.queries.reachable, args.coreId),
+						live:
+							AsyncResult.isSuccess(result) &&
+							reachOf(h.queries.reachable, args.coreId) === 'online',
 					}
 			}
 			if (found === null)

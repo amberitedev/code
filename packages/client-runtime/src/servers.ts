@@ -16,7 +16,7 @@ import * as Stream from 'effect/Stream'
 import { Query } from 'effect/ui'
 
 import { Backend } from './backend.ts'
-import { coreKeys, Cores } from './core.ts'
+import { coreKeys, Cores, Reach } from './core.ts'
 import { CoreOffline } from './instances.ts'
 
 /** The console lines shown, and the `seq` of the last. */
@@ -66,11 +66,14 @@ export class CoreServers extends Query.StreamService<CoreServers>()('servers/Cor
 	)
 }
 
-/** Whether a Core is reached now. Watched, the Core goes on reconnecting until it is. */
+/**
+ * How a Core is reached now. Watched, the Core goes on reconnecting until it is, unless it is not
+ * on the account.
+ */
 export class CoreReachable extends Query.StreamService<CoreReachable>()('servers/CoreReachable', {
 	args: { coreId: Schema.String },
 	reactivityKeys: ({ coreId }) => coreKeys(coreId),
-	success: Schema.Boolean,
+	success: Reach,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(

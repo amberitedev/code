@@ -1,10 +1,8 @@
 import { Backend } from '@amberite/client-runtime/backend'
 import { Cores } from '@amberite/client-runtime/core'
-import { Desktop } from '@amberite/client-runtime/desktop'
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
 import { CoreHealth, CoreReachable, CoreStorage, dangerous } from '@amberite/client-runtime/servers'
-import { Session } from '@amberite/client-runtime/session'
 import type { StorageStatus } from '@amberite/contracts/core'
 import { PROTOCOL_VERSION } from '@amberite/contracts/protocol'
 import { Admonition } from '@amberite/effect-ui/components/base/Admonition'
@@ -27,19 +25,18 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../../causeMessage.ts'
-import { answer } from '../servers.ts'
+import { CoreRef as Core, CoreRemoval, RemoveCore } from '../removeCore.ts'
 import { AddCore } from './AddCore.ts'
+
+const REACH_LABELS = { online: 'Online', offline: 'Offline', notOnAccount: 'Not on your account' }
 
 const GiB = 1024 ** 3
 /** The daily transfer slider's top, unless the saved cap is higher. */
 const TRANSFER_TOP_GIB = 250
-
-const Core = Schema.Struct({ id: Schema.String, name: Schema.String })
 
 /** The storage settings one change sets, leaving the Core's other settings as they are. */
 const StorageChange = Schema.Struct({
@@ -49,13 +46,13 @@ const StorageChange = Schema.Struct({
 })
 
 const Message = UiSchema.TaggedEnum({
+	...CoreRemoval,
 	Picked: { coreId: Schema.String },
 	ToggledPicker: { open: Schema.Boolean },
 	ToggledAdd: { open: Schema.Boolean },
 	ClickedRemove: { core: Core },
 	ConfirmedRemove: {},
 	HidConfirm: {},
-	Removed: {},
 	ToggledPool: { core: Core, on: Schema.Boolean },
 	MovedCap: { gib: Schema.Number },
 	MovedTransfer: { gib: Schema.Number },
@@ -65,38 +62,7 @@ const Message = UiSchema.TaggedEnum({
 	SaveFailed: { core: Core },
 	ClickedUpdate: { core: Core },
 	Updating: { core: Core, version: Schema.String },
-	Failed: { title: Schema.String, message: Schema.String },
 })
-
-/**
- * Takes a Core off the account and forgets this device's session there. Its servers stay on it,
- * out of reach until it is added again.
- */
-export class RemoveCore extends Command.Service<RemoveCore>()('servers/RemoveCore', {
-	args: { core: Core },
-	success: Message,
-	invalidates: () => [AccountCores],
-}) {
-	static readonly layer = this.toLayer(
-		Effect.gen(function* () {
-			const backend = yield* Backend
-			const desktop = yield* Desktop
-			const { signedIn } = yield* Session
-			return ({ core }) =>
-				Effect.gen(function* () {
-					yield* backend.RemoveCore({ id: core.id })
-					const account = yield* SubscriptionRef.get(signedIn)
-					if (account !== null)
-						yield* desktop.SignOutOfCore({ coreId: core.id, account: account.userId })
-				}).pipe(
-					answer(
-						() => Message.Removed(),
-						(message) => Message.Failed({ title: `Could not remove ${core.name}`, message }),
-					),
-				)
-		}),
-	)
-}
 
 /** Changes what a Core lends the pool, on top of its settings as they are now. */
 export class SaveCoreStorage extends Command.Service<SaveCoreStorage>()('servers/SaveCoreStorage', {
@@ -202,7 +168,7 @@ export const CoresSettings = Html.component({
 			query: CoreHealth,
 			args: ({ model, queries }) => {
 				const core = pickedCore(queries.cores, model)
-				return core && AsyncResult.getOrElse(queries.reachable, () => false)
+				return core && AsyncResult.getOrElse(queries.reachable, () => 'offline') === 'online'
 					? { coreId: core.id }
 					: undefined
 			},
@@ -211,7 +177,7 @@ export const CoresSettings = Html.component({
 			query: CoreStorage,
 			args: ({ model, queries }) => {
 				const core = pickedCore(queries.cores, model)
-				return core && AsyncResult.getOrElse(queries.reachable, () => false)
+				return core && AsyncResult.getOrElse(queries.reachable, () => 'offline') === 'online'
 					? { coreId: core.id }
 					: undefined
 			},
@@ -310,7 +276,7 @@ export const CoresSettings = Html.component({
 				)
 
 			const picked = { id: core.id, name: core.name }
-			const online = AsyncResult.isSuccess(h.queries.reachable)
+			const reach = AsyncResult.isSuccess(h.queries.reachable)
 				? h.queries.reachable.value
 				: undefined
 			const health = h.queries.health
@@ -363,16 +329,30 @@ export const CoresSettings = Html.component({
 								),
 							),
 					}),
-					online !== undefined &&
+					reach !== undefined &&
 						h.span
-							.class(`flex items-center gap-2 ${online ? 'text-secondary' : 'text-red'}`)
+							.class(
+								`flex items-center gap-2 ${reach === 'online' ? 'text-secondary' : 'text-red'}`,
+							)
 							.children(
 								h.span
 									.attr('aria-hidden', 'true')
-									.class(`size-2 shrink-0 rounded-full ${online ? 'bg-green' : 'bg-red'}`),
-								online ? 'Online' : 'Offline',
+									.class(
+										`size-2 shrink-0 rounded-full ${reach === 'online' ? 'bg-green' : 'bg-red'}`,
+									),
+								REACH_LABELS[reach],
 							),
 				),
+				reach === 'notOnAccount' &&
+					Admonition(h, {
+						type: 'critical',
+						body: 'This Core is no longer on your account.',
+						actions: [
+							Button(h, { disabled: h.isRunning(RemoveCore) })
+								.on('click', Message.ClickedRemove({ core: picked }))
+								.children(UnlinkIcon(h), 'Remove'),
+						],
+					}),
 				protocol < PROTOCOL_VERSION &&
 					Admonition(h, {
 						type: 'warning',

@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Stream from 'effect/Stream'
 import * as TestClock from 'effect/testing/TestClock'
@@ -39,7 +40,7 @@ it.effect('a Core client opens the socket its layer was given, not its caller', 
 	}),
 )
 
-/** How many times a held Core client tries to open a socket that fails with `cause`, in an hour. */
+/** How often a held Core client tries a socket that fails with `cause` in an hour, and its reach. */
 const triesInAnHour = (cause: unknown) =>
 	Effect.gen(function* () {
 		let tries = 0
@@ -60,10 +61,12 @@ const triesInAnHour = (cause: unknown) =>
 				),
 			ended: () => Effect.void,
 		})
-		yield* Effect.scoped(
+		const reach = yield* Effect.scoped(
 			Effect.gen(function* () {
-				yield* Effect.flatMap(Cores, (cores) => cores.client('core-1'))
+				const cores = yield* Cores
+				yield* cores.client('core-1')
 				yield* TestClock.adjust('1 hour')
+				return yield* Stream.runHead(cores.reachable('core-1'))
 			}),
 		).pipe(
 			Effect.provide(
@@ -73,13 +76,16 @@ const triesInAnHour = (cause: unknown) =>
 				),
 			),
 		)
-		return tries
+		return { tries, reach: Option.getOrUndefined(reach) }
 	})
 
 it.effect('a Core not on the account is tried once, not forever', () =>
 	Effect.gen(function* () {
-		expect(yield* triesInAnHour(new CoreNotOnAccount({ coreId: 'core-1' }))).toBe(1)
-		expect(yield* triesInAnHour(new Error('offline'))).toBeGreaterThan(100)
+		const gone = yield* triesInAnHour(new CoreNotOnAccount({ coreId: 'core-1' }))
+		expect(gone).toEqual({ tries: 1, reach: 'notOnAccount' })
+		const offline = yield* triesInAnHour(new Error('offline'))
+		expect(offline.tries).toBeGreaterThan(100)
+		expect(offline.reach).toBe('offline')
 	}),
 )
 
