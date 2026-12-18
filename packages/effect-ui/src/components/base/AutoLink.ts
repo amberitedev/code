@@ -17,7 +17,6 @@ export const AutoLink = <M>(
 		readonly linkClass?: string
 	},
 ) =>
-	// PORT: RouterLink's `router-link-active` classes on an app path.
 	to !== undefined && (to.startsWith('/') || to.startsWith('http'))
 		? h.a.attr('href', to).class(linkClass)
 		: onClick !== undefined

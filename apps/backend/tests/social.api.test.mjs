@@ -194,3 +194,33 @@ NodeTest.test(
 		}
 	},
 )
+
+NodeTest.test('preferences keep only what the account chose', async () => {
+	const backend = await startBackend('social-preferences')
+	try {
+		await backend.account('alice')
+		const alice = { token: 'mra_alice' }
+		const { call } = backend
+		NodeAssert.deepEqual(await call('GetChosenPreferences', { id: 'alice' }, alice), {})
+
+		const full = await call(
+			'EditPreferences',
+			{ id: 'alice', behavior: { showJumpIn: false } },
+			alice,
+		)
+		NodeAssert.equal(full.behavior.showJumpIn, false)
+		NodeAssert.equal(full.localization.locale, 'en-US')
+		await call('EditPreferences', { id: 'alice', behavior: { showPlayTime: false } }, alice)
+
+		// A device can tell the language the account never chose from a chosen one.
+		NodeAssert.deepEqual(await call('GetChosenPreferences', { id: 'alice' }, alice), {
+			behavior: { showJumpIn: false, showPlayTime: false },
+		})
+		NodeAssert.equal(
+			(await call('GetPreferences', { id: 'alice' }, alice)).localization.locale,
+			'en-US',
+		)
+	} finally {
+		await backend.dispose()
+	}
+})

@@ -27,7 +27,13 @@ import { all, Bindings, first, Origin, run } from '../common/services'
 import type { UserRow } from '../common/types'
 import type { Handlers } from '../served'
 import { sweepFiles } from '../sharing'
-import { blockedEitherWay, patchPreferences, preferences } from './preferences'
+import {
+	blockedEitherWay,
+	chosenPreferences,
+	patchPreferences,
+	preferences,
+	withDefaults,
+} from './preferences'
 import { friendsStatuses, notifyUser } from './socket'
 import { nowIso } from '../common/time'
 
@@ -323,10 +329,12 @@ export const socialHandlers = {
 		Effect.flatMap(ownTarget(id), (target) => editUser(target, update)),
 	DeleteUser: ({ id }) => Effect.flatMap(ownTarget(id), deleteUser),
 	GetPreferences: ({ id }) => Effect.map(ownTarget(id), preferences),
+	GetChosenPreferences: ({ id }) => Effect.map(ownTarget(id), chosenPreferences),
 	EditPreferences: Effect.fn('social.EditPreferences')(function* ({ id, ...update }) {
 		const target = yield* ownTarget(id)
-		const next = patchPreferences(target, update)
-		yield* run`UPDATE users SET preferences = ${preferencesJson(next)}, allow_friend_requests = ${next.social.friendPrivacy === 'none' ? 0 : 1} WHERE id = ${target.id}`
+		const chosen = patchPreferences(target, update)
+		const next = withDefaults(chosen)
+		yield* run`UPDATE users SET preferences = ${preferencesJson(chosen)}, allow_friend_requests = ${next.social.friendPrivacy === 'none' ? 0 : 1} WHERE id = ${target.id}`
 		return next
 	}),
 	ChangeAvatar: Effect.fn('social.ChangeAvatar')(function* ({ id, ext, image }) {

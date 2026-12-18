@@ -162,6 +162,7 @@ export const UpdateAllModal = Html.component({
 					width: '900px',
 					maxWidth: '900px',
 					noPadding: true,
+					focusHeader: true,
 					disableClose: running,
 					bodyClass: '!rounded-xl !bg-surface-3',
 				},

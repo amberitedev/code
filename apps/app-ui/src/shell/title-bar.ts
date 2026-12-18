@@ -2,6 +2,7 @@ import { IconButton } from '@amberite/effect-ui/components/base/buttons/IconButt
 import { defineMessages, type VIntl } from '@amberite/effect-ui/composables/i18n'
 import ChevronLeftIcon from '@modrinth/assets/icons/chevron-left.svg?view'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
+import RightArrowIcon from '@modrinth/assets/icons/right-arrow.svg?view'
 import type { Html } from 'effect/ui/html'
 
 import { DownloadManager } from '../downloads/DownloadManager.ts'
@@ -14,6 +15,7 @@ import { WINDOW_CONTROLS_WIDTH } from './window-controls.ts'
 const messages = defineMessages({
 	goBack: { id: 'app.navigation.go-back', defaultMessage: 'Go back' },
 	goForward: { id: 'app.navigation.go-forward', defaultMessage: 'Go forward' },
+	toggleSidebar: { id: 'app.navigation.toggle-sidebar', defaultMessage: 'Toggle sidebar' },
 })
 
 const historyButton = 'h-7! w-7! min-w-7! p-0! opacity-100!'
@@ -27,6 +29,7 @@ export const TitleBar = <M>(
 		windowControls,
 		onBack,
 		onForward,
+		sidebarToggle,
 	}: {
 		readonly intl: VIntl
 		readonly route: typeof AppRoute.Type
@@ -34,6 +37,8 @@ export const TitleBar = <M>(
 		readonly windowControls: boolean
 		readonly onBack: M
 		readonly onForward: M
+		/** With "Hide right sidebar" on, a button shows or hides it. */
+		readonly sidebarToggle: { readonly open: boolean; readonly onToggle: M } | null
 	},
 ) =>
 	h.header
@@ -67,11 +72,19 @@ export const TitleBar = <M>(
 						),
 					Breadcrumbs(h, { props: { route } }),
 				),
-			// PORT: the sidebar toggle.
 			h.section
 				.class('ml-auto flex shrink-0 items-center gap-2 pr-2')
 				.attr('data-tauri-drag-region', '')
 				.children(
+					sidebarToggle !== null &&
+						IconButton(h, {
+							label: intl.formatMessage(messages.toggleSidebar),
+							type: sidebarToggle.open ? 'base' : 'quiet',
+						})
+							.class('mr-1 transition-transform', !sidebarToggle.open && 'rotate-180')
+							.attr('aria-pressed', sidebarToggle.open ? 'true' : 'false')
+							.on('click', sidebarToggle.onToggle)
+							.children(RightArrowIcon(h)),
 					UpdateButton(h, {}),
 					DownloadManager(h, { key: 'downloads' }),
 					InstanceTray(h, { key: 'tray' }),

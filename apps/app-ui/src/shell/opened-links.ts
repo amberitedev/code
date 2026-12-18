@@ -159,23 +159,6 @@ export class PreviewModpackFile extends Command.Service<PreviewModpackFile>()(
 	)
 }
 
-/** The page an opened link shows, or `undefined` while its flow is not ported. */
-const openedRoute = (request: OpenRequest): typeof AppRoute.Type | undefined => {
-	switch (request._tag) {
-		case 'AcceptInvite':
-			return { _tag: 'ShareInvite', params: { inviteId: request.inviteId }, search: {} }
-		// These are looked up and started before they would route.
-		case 'InstallProject':
-		case 'InstallVersion':
-		case 'InstallModpackFile':
-		case 'LaunchInstance':
-		case 'PlayServerProject':
-		case 'PlayHostingServer':
-		case 'ApproveCore':
-			return undefined
-	}
-}
-
 const installModpack = (
 	{
 		projectId,
@@ -288,7 +271,9 @@ export const OpenedLinksView = Html.component({
 		ClosedUnknownPack: ($) => $.evolve({ unknownPack: null }),
 		StartedInstall: ($) => $.model,
 		ClosedApprove: ($) => $.evolve({ approveCode: null }),
-		// PORT: Content installs a server project no instance plays yet, from its page.
+		// PORT: a server project no instance plays yet opens its page, which can't install it yet:
+		// that needs the server's v3 content in the Modrinth contract, a link on the create
+		// workflows, and Play and Install for server projects on the project page.
 		JoinedServerProject: ($, { projectId, instanceId }) =>
 			$.run(
 				Router.push(
@@ -316,71 +301,70 @@ export const OpenedLinksView = Html.component({
 				NotificationChange.Added({ notification: { title, text: detail, type: 'error' } }),
 			),
 		AllowedRequest: ($, { request }) => {
-			if (request._tag === 'InstallProject' || request._tag === 'InstallVersion') {
-				const projectId = request._tag === 'InstallProject' ? request.projectId : null
-				const versionId = request._tag === 'InstallVersion' ? request.versionId : null
-				return $.run(
-					FindOpenedInstall.make({ projectId, versionId }).pipe(
-						Command.match({
-							onSuccess: (install) => Message.FoundInstall({ install, linkedVersion: versionId }),
-							onFailure: (detail) =>
-								Message.FailedOpening({ title: 'Could not open this link', detail }),
-						}),
-					),
-				)
-			}
-			if (request._tag === 'InstallModpackFile')
-				return $.run(PreviewModpackFile.make({ path: request.path }))
-			if (request._tag === 'ApproveCore') return $.evolve({ approveCode: request.code })
-			if (request._tag === 'LaunchInstance') {
-				const { instanceId, server, singleplayerWorld } = request
-				const quickPlay =
-					server !== null
-						? ({ _tag: 'Server', address: server } as const)
-						: singleplayerWorld !== null
-							? ({ _tag: 'World', world: singleplayerWorld } as const)
-							: ({ _tag: 'None' } as const)
-				return $.run(Router.push(AppRoute, instanceRoute(instanceId)).pipe(Command.asNoop)).run(
-					PlayInstance.make({ instanceId, quickPlay }).pipe(
-						Command.match({ onSuccess: () => Message.Played(), onFailure: failedPlay }),
-					),
-				)
-			}
-			if (request._tag === 'PlayServerProject') {
-				const { projectId } = request
-				return $.run(
-					JoinServerProject.make({ projectId }).pipe(
-						Command.match({
-							onSuccess: (instanceId) => Message.JoinedServerProject({ projectId, instanceId }),
-							onFailure: failedPlay,
-						}),
-					),
-				)
-			}
-			if (request._tag === 'PlayHostingServer') {
-				const { serverId } = request
-				return $.run(
-					JoinHostedServer.make({ serverId }).pipe(
-						Command.match({
-							onSuccess: (instanceId) => Message.JoinedHostedServer({ serverId, instanceId }),
-							onFailure: failedPlay,
-						}),
-					),
-				)
-			}
-			const route = openedRoute(request)
-			return route === undefined
-				? $.send(
-						Notifications,
-						NotificationChange.Added({
-							notification: {
-								title: 'Opening this link is not ported yet',
-								type: 'info',
-								autoCloseMs: 5000,
-							},
-						}),
+			switch (request._tag) {
+				case 'InstallProject':
+				case 'InstallVersion': {
+					const projectId = request._tag === 'InstallProject' ? request.projectId : null
+					const versionId = request._tag === 'InstallVersion' ? request.versionId : null
+					return $.run(
+						FindOpenedInstall.make({ projectId, versionId }).pipe(
+							Command.match({
+								onSuccess: (install) => Message.FoundInstall({ install, linkedVersion: versionId }),
+								onFailure: (detail) =>
+									Message.FailedOpening({ title: 'Could not open this link', detail }),
+							}),
+						),
 					)
-				: $.run(Router.push(AppRoute, route).pipe(Command.asNoop))
+				}
+				case 'InstallModpackFile':
+					return $.run(PreviewModpackFile.make({ path: request.path }))
+				case 'ApproveCore':
+					return $.evolve({ approveCode: request.code })
+				case 'AcceptInvite':
+					return $.run(
+						Router.push(AppRoute, {
+							_tag: 'ShareInvite',
+							params: { inviteId: request.inviteId },
+							search: {},
+						}).pipe(Command.asNoop),
+					)
+				case 'LaunchInstance': {
+					const { instanceId, server, singleplayerWorld } = request
+					const quickPlay =
+						server !== null
+							? ({ _tag: 'Server', address: server } as const)
+							: singleplayerWorld !== null
+								? ({ _tag: 'World', world: singleplayerWorld } as const)
+								: ({ _tag: 'None' } as const)
+					return $.run(Router.push(AppRoute, instanceRoute(instanceId)).pipe(Command.asNoop)).run(
+						PlayInstance.make({ instanceId, quickPlay }).pipe(
+							Command.match({ onSuccess: () => Message.Played(), onFailure: failedPlay }),
+						),
+					)
+				}
+				case 'PlayServerProject': {
+					const { projectId } = request
+					return $.run(
+						JoinServerProject.make({ projectId }).pipe(
+							Command.match({
+								onSuccess: (instanceId) => Message.JoinedServerProject({ projectId, instanceId }),
+								onFailure: failedPlay,
+							}),
+						),
+					)
+				}
+				case 'PlayHostingServer': {
+					const { serverId } = request
+					return $.run(
+						JoinHostedServer.make({ serverId }).pipe(
+							Command.match({
+								onSuccess: (instanceId) => Message.JoinedHostedServer({ serverId, instanceId }),
+								onFailure: failedPlay,
+							}),
+						),
+					)
+				}
+			}
 		},
 	},
 	subscriptions: () => [

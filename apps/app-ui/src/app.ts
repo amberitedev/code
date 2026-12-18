@@ -4,9 +4,14 @@ import { Desktop } from '@amberite/client-runtime/desktop'
 import * as queryCache from '@amberite/client-runtime/queryCache'
 import { Session } from '@amberite/client-runtime/session'
 import { NotificationPanel } from '@amberite/effect-ui/components/nav/NotificationPanel'
+import { defineMessages } from '@amberite/effect-ui/composables/i18n'
 import { ProvideI18n, I18n, VIntlSchema } from '@amberite/effect-ui/providers/i18n'
 import { ProvideModalBehavior } from '@amberite/effect-ui/providers/modal-behavior'
-import { ProvideNotifications } from '@amberite/effect-ui/providers/notifications'
+import {
+	NotificationChange,
+	Notifications,
+	ProvideNotifications,
+} from '@amberite/effect-ui/providers/notifications'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
@@ -24,13 +29,14 @@ import { ProjectPage, type ProjectTab } from './project/ProjectPage.ts'
 import { UserPage } from './project/UserPage.ts'
 import { HomePage } from './pages/HomePage.ts'
 import { InstancePage } from './pages/instance/InstancePage.ts'
-import { NotPorted } from './pages/not-ported.ts'
+import { NotFoundPage } from './pages/not-found.ts'
 import { ScreenshotsPage } from './pages/ScreenshotsPage.ts'
 import { ServerPage } from './pages/server.ts'
 import { ServersPage } from './pages/servers.ts'
 import { ShareInvitePage } from './pages/share-invite.ts'
 import { NewInstanceModal, NewInstanceTab } from './playing/components/NewInstanceModal.ts'
 import type { ServerTab } from './servers/components/ServerManage.ts'
+import { syncPreferences } from './settings/preferences-sync.ts'
 import { SettingsModal, SettingsTab } from './settings/SettingsModal.ts'
 import { SkinsPage } from './skins/SkinsPage.ts'
 import { ShareInvites } from './sharing/components/ShareInvites.ts'
@@ -49,6 +55,17 @@ import { TitleBar } from './shell/title-bar.ts'
 import { Warnings } from './shell/warnings.ts'
 import { SetDecorations, WindowControls } from './shell/window-controls.ts'
 
+const messages = defineMessages({
+	syncFailedTitle: {
+		id: 'settings.preferences.update-failed.title',
+		defaultMessage: 'Failed to sync settings',
+	},
+	syncFailedText: {
+		id: 'settings.preferences.update-failed.description',
+		defaultMessage: 'Your settings could not be saved to your account. Please try again.',
+	},
+})
+
 const ShellMessage = UiSchema.TaggedEnum({
 	ClickedBack: {},
 	ClickedForward: {},
@@ -57,7 +74,22 @@ const ShellMessage = UiSchema.TaggedEnum({
 	ChangedAccount: { userId: Schema.NullOr(Schema.String) },
 	OpenedSettings: { tab: SettingsTab },
 	ClosedSettings: {},
+	FailedToSync: {},
+	ChangedHideSidebar: { hidden: Schema.Boolean },
+	ToggledSidebar: {},
 })
+
+/** Discover, project and user pages keep their sidebar, as in the old App. */
+const keepsSidebar: ReadonlySet<(typeof AppRoute.Type)['_tag']> = new Set([
+	'Browse',
+	'Description',
+	'Versions',
+	'Version',
+	'Gallery',
+	'User',
+	'UserProjects',
+])
+const sidebarAlwaysShown = (route: typeof AppRoute.Type) => keepsSidebar.has(route._tag)
 
 /**
  * The window around the page: the nav rail, the title bar, the page's viewport and the sidebar.
@@ -70,6 +102,9 @@ const ShellView = Html.component({
 		userId: Schema.NullOr(Schema.String),
 		settingsOpen: Schema.Boolean,
 		settingsTab: SettingsTab,
+		/** "Hide right sidebar": the sidebar starts closed, and the title bar can open it. */
+		hideSidebar: Schema.Boolean,
+		sidebarOpen: Schema.Boolean,
 	}),
 	message: ShellMessage,
 	reads: { intl: I18n, newInstance: NewInstance },
@@ -78,6 +113,8 @@ const ShellView = Html.component({
 		userId: null,
 		settingsOpen: false,
 		settingsTab: 'appearance' as const,
+		hideSidebar: false,
+		sidebarOpen: true,
 	}),
 	update: {
 		ClickedBack: ($) => $.run(Router.Back.make({}).pipe(Command.asNoop)),
@@ -87,8 +124,37 @@ const ShellView = Html.component({
 		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
 		OpenedSettings: ($, { tab }) => $.evolve({ settingsOpen: true, settingsTab: tab }),
 		ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
+		ChangedHideSidebar: ($, { hidden }) => $.evolve({ hideSidebar: hidden, sidebarOpen: !hidden }),
+		ToggledSidebar: ($) => $.evolve({ sidebarOpen: !$.model.sidebarOpen }),
+		FailedToSync: ($) =>
+			$.send(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: $.reads.intl.formatMessage(messages.syncFailedTitle),
+						text: $.reads.intl.formatMessage(messages.syncFailedText),
+						type: 'warning',
+					},
+				}),
+			),
 	},
-	subscriptions: ({ props }) => [
+	subscriptions: ({ props, model }) => [
+		Subscription.make('preferences', model.userId, () =>
+			model.userId === null
+				? Stream.empty
+				: Stream.map(syncPreferences(model.userId), () => ShellMessage.FailedToSync()),
+		),
+		Subscription.make('hide-sidebar', null, () =>
+			Stream.unwrap(
+				Effect.map(Desktop, (desktop) =>
+					desktop.WatchClientSettings().pipe(
+						Stream.map(({ toggleSidebar }) => toggleSidebar),
+						Stream.changes,
+						Stream.map((hidden) => ShellMessage.ChangedHideSidebar({ hidden })),
+					),
+				),
+			).pipe(Stream.catchCause(() => Stream.empty)),
+		),
 		// A link in settings, such as a share's history, leaves settings for its page.
 		Subscription.make('route', AppRoute.print(props.route), () =>
 			Stream.make(ShellMessage.ClosedSettings()),
@@ -106,6 +172,7 @@ const ShellView = Html.component({
 	view: (h, model) => {
 		const { route, windowControls } = h.props
 		const intl = h.reads.intl
+		const sidebarShown = model.sidebarOpen || sidebarAlwaysShown(route)
 		return h.div.class('contents').children(
 			h.div.class('app-grid-layout relative').children(
 				NavRail(h, {
@@ -125,11 +192,15 @@ const ShellView = Html.component({
 					windowControls,
 					onBack: ShellMessage.ClickedBack(),
 					onForward: ShellMessage.ClickedForward(),
+					sidebarToggle:
+						model.hideSidebar && !sidebarAlwaysShown(route)
+							? { open: model.sidebarOpen, onToggle: ShellMessage.ToggledSidebar() }
+							: null,
 				}),
 			),
-			h.div.class('app-contents sidebar-enabled').children(
-				// One case per page. Porting a page replaces its `NotPorted` with the page, keyed by
-				// its path so a new path starts it fresh. Each page draws itself in a `PageLayout`.
+			h.div.class('app-contents', sidebarShown && 'sidebar-enabled').children(
+				// One case per page, keyed by its path where a new path starts it fresh. Each page draws
+				// itself in a `PageLayout`.
 				AppRoute.match(route, {
 					Home: () =>
 						HomePage(h, {
@@ -179,7 +250,11 @@ const ShellView = Html.component({
 							key: AppRoute.printPath(route),
 							props: { inviteId: route.params.inviteId },
 						}),
-					NotFound: (route) => notPorted(h, route),
+					NotFound: (route) =>
+						NotFoundPage(h, {
+							key: AppRoute.printPath(route),
+							props: { path: AppRoute.print(route) },
+						}),
 				}),
 			),
 			ShareInvites(h, {}),
@@ -211,9 +286,6 @@ const Shell = Component.provide(ShellView, {
 /** A server's page, keyed by the server so switching tabs keeps its state. */
 const server = <M>(h: Html.H<M>, id: string, tab: ServerTab) =>
 	ServerPage(h, { key: `server/${id}`, props: { id, tab } })
-
-const notPorted = <M>(h: Html.H<M>, route: typeof AppRoute.Type) =>
-	NotPorted(h, { key: AppRoute.printPath(route), props: { path: AppRoute.print(route) } })
 
 // One page per project and target, so switching its tabs keeps what it loaded.
 const projectPage = <M>(
