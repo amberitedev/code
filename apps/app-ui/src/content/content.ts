@@ -105,6 +105,11 @@ export const pickFilters = (previous: ReadonlyArray<string>, next: ReadonlyArray
 export const projectIds = (rows: ReadonlyArray<ContentRow>) => [
 	...new Set(rows.flatMap(({ project_id }) => (project_id === null ? [] : [project_id]))),
 ]
+/** The installed versions and the ones they update to, which Update all shows. */
 export const versionIds = (rows: ReadonlyArray<ContentRow>) => [
-	...new Set(rows.flatMap(({ version_id }) => (version_id === null ? [] : [version_id]))),
+	...new Set(
+		rows.flatMap(({ version_id, update_version_id }) =>
+			[version_id, update_version_id].filter((id) => id !== null),
+		),
+	),
 ]
