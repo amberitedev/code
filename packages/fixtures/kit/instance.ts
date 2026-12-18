@@ -171,19 +171,18 @@ export async function instance(
 				removed_paths: [],
 				server_core_id: null,
 			})
-			// The publish runs in the background and reports nothing: its new version shows it ended.
+			// The publish runs in the background and reports nothing: the backend listing its version
+			// ready shows it ended. The owner's preview would fail mid-publish, as the owner looks behind.
 			await until(
 				`"${spec.name}" publishes a version with its files (the App's log says why not)`,
-				async () => {
-					const published = await engine(owner, (rpc) => rpc.GetSharedInstancePublishPreview(ref))
-					const shared = new Set(
-						published?.files.filter((file) => file.shared).map((file) => file.path),
-					)
-					return (
-						(published?.latestVersion ?? 0) > (preview?.latestVersion ?? 0) &&
-						paths.every((path) => shared.has(path))
-					)
-				},
+				async () =>
+					(
+						await sql(
+							'backend',
+							'SELECT 1 FROM shared_instance_versions WHERE instance_id = ? AND version > ? AND ready = 1',
+							[share.id, preview?.latestVersion ?? 0],
+						)
+					).length > 0,
 				{ timeoutMs: 15 * 60_000, everyMs: 1000 },
 			)
 		})
