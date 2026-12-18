@@ -81,6 +81,14 @@ async fn start_engine(
             concat!("amberite-app@", env!("CARGO_PKG_VERSION")),
         );
         accounts::self_hosted::bind_origin(state.db(), &state.sessions).await?;
+        // Refreshes an expired session, or signs out when it cannot be.
+        if let Err(error) =
+            accounts::mr_auth::get_credentials(&state, &presence).await
+        {
+            tracing::warn!(
+                "Could not refresh the signed-in account: {error:#}"
+            );
+        }
         reactions::start(&state, Arc::clone(&presence), app.clone(), paths);
         #[cfg(debug_assertions)]
         dev::sign_in(&state, &presence).await;
@@ -230,23 +238,27 @@ fn main() {
     );
     let desktop = desktop::AppSlot::default();
     let updater = Arc::new(desktop::updater::Updater::new(desktop.clone()));
-    let router = local.router(
-        local_api::endpoints::boot::Boot::current(
-            tauri_context.package_info().version.to_string(),
-        ),
-        feeds.clone(),
-        engine.clone(),
-        Arc::clone(&presence),
-        desktop.clone(),
-        Arc::clone(&updater),
-        tauri_context.config().identifier.clone(),
-    );
+    let open_requests = desktop::opening::OpenRequests::default();
+    let router =
+        local.router(feeds.clone(), engine.clone(), Arc::clone(&presence));
     runtime.spawn(local.serve(router));
 
     let mut builder = tauri::Builder::default().plugin(engine_rpc::plugin(
         engine_rpc::EngineRpc::new(engine.clone()),
         cores,
         Arc::clone(&presence),
+        accounts::rpc::AccountsHost {
+            engine: engine.clone(),
+            presence: Arc::clone(&presence),
+            app: desktop.clone(),
+        },
+        desktop::rpc::Host {
+            engine: engine.clone(),
+            updater: Arc::clone(&updater),
+            open_requests: open_requests.clone(),
+            identifier: tauri_context.config().identifier.as_str().into(),
+            version: tauri_context.package_info().version.to_string(),
+        },
     ));
 
     #[cfg(target_os = "macos")]
@@ -275,10 +287,7 @@ fn main() {
             |app, args, _cwd| {
                 if let Some(payload) = args.get(1) {
                     tracing::info!("Handling command-line deep link");
-                    let payload = payload.clone();
-                    tauri::async_runtime::spawn(
-                        desktop::opening::handle_command(app.clone(), payload),
-                    );
+                    desktop::opening::handle_command(app, payload);
                 }
 
                 if let Some(win) = app.get_window("main") {
@@ -292,7 +301,7 @@ fn main() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
-        // Links open through the local server's opener route.
+        // Links open through rsfx's `Opener`, which the page calls on a link's click.
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
@@ -382,54 +391,18 @@ fn main() {
                 )
             });
 
-            #[cfg(target_os = "macos")]
-            {
-                let payload = macos::deep_link::get_or_init_payload(app);
-
-                let mtx_copy = payload.payload;
-                let handle = app.handle().clone();
-                app.listen("deep-link://new-url", move |url| {
-                    let mtx_copy_copy = mtx_copy.clone();
-                    let handle = handle.clone();
-                    let request = url.payload().to_owned();
-
-                    let actual_request =
-                        serde_json::from_str::<Vec<String>>(&request)
-                            .ok()
-                            .map(|mut x| x.remove(0))
-                            .unwrap_or(request);
-
-                    tauri::async_runtime::spawn(async move {
-                        tracing::info!("Handling macOS deep link");
-
-                        let mut payload = mtx_copy_copy.lock().await;
-                        if payload.is_none() {
-                            *payload = Some(actual_request.clone());
-                        }
-
-                        let _ = desktop::opening::handle_command(
-                            handle,
-                            actual_request,
-                        )
-                        .await;
-                    });
-                });
-            };
-
-            #[cfg(not(target_os = "macos"))]
-            {
-                let handle = app.handle().clone();
-                app.listen("deep-link://new-url", move |url| {
-                    let payload = url.payload().to_owned();
-                    tracing::info!("Handling deep link");
-                    tauri::async_runtime::spawn(
-                        desktop::opening::handle_command(
-                            handle.clone(),
-                            payload,
-                        ),
-                    );
-                });
-            }
+            desktop::opening::handle_launch(app.handle());
+            let handle = app.handle().clone();
+            app.listen("deep-link://new-url", move |url| {
+                let payload = url.payload();
+                // The plugin sends a list of links; an older one sent the link alone.
+                let link = serde_json::from_str::<Vec<String>>(payload)
+                    .ok()
+                    .and_then(|links| links.into_iter().next())
+                    .unwrap_or_else(|| payload.to_owned());
+                tracing::info!("Handling deep link");
+                desktop::opening::handle_command(&handle, &link);
+            });
 
             #[cfg(not(target_os = "linux"))]
             if let Some(window) = app.get_window("main")
@@ -449,7 +422,7 @@ fn main() {
         });
 
     builder = builder
-        .plugin(desktop::webview_log::plugin())
+        .manage(open_requests)
         .manage(updater)
         .manage(engine)
         .on_page_load(|webview, payload| {
@@ -561,22 +534,10 @@ fn main() {
                         .find_map(|url| url.to_file_path().ok());
 
                     if let Some(file) = file {
-                        let payload =
-                            macos::deep_link::get_or_init_payload(app);
-
-                        let mtx_copy = payload.payload;
-                        let request = file.to_string_lossy().to_string();
-                        let handle = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            let mut payload = mtx_copy.lock().await;
-                            if payload.is_none() {
-                                *payload = Some(request.clone());
-                            }
-
-                            let _ =
-                                desktop::opening::handle_command(handle, request)
-                                    .await;
-                        });
+                        desktop::opening::handle_command(
+                            app,
+                            &file.to_string_lossy(),
+                        );
                     }
                 }
             });

@@ -4,7 +4,6 @@ import type { VIntl } from '@amberite/effect-ui/composables/i18n'
 import { defineMessages } from '@amberite/effect-ui/composables/i18n'
 import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
 import ImageIcon from '@modrinth/assets/icons/image.svg?view'
-import LogInIcon from '@modrinth/assets/icons/log-in.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import ServerStackIcon from '@modrinth/assets/icons/server-stack.svg?view'
@@ -21,7 +20,6 @@ const messages = defineMessages({
 	createNewInstance: { id: 'app.nav.create-new-instance', defaultMessage: 'Create new instance' },
 	skinSelector: { id: 'app.skins.title', defaultMessage: 'Skin selector' },
 	screenshots: { id: 'app.nav.screenshots', defaultMessage: 'Screenshots' },
-	signIn: { id: 'app.nav.sign-in-to-modrinth-account', defaultMessage: 'Sign into Modrinth' },
 })
 
 type Route = typeof AppRoute.Type
@@ -86,20 +84,20 @@ const NavButton = <M>(
 	})
 
 /** The rail on the window's left: the App's sections, a new instance, settings and the account. */
-export const NavRail = <M>(
+export const NavRail = <M, R>(
 	h: Html.H<M>,
 	{
 		route,
 		intl,
 		onCreateInstance,
 		onOpenSettings,
-		onSignIn,
+		account,
 	}: {
 		readonly route: Route
 		readonly intl: VIntl
 		readonly onCreateInstance: M
 		readonly onOpenSettings: M
-		readonly onSignIn: M
+		readonly account: View.Child<M, R>
 	},
 ) =>
 	h.nav
@@ -177,10 +175,5 @@ export const NavRail = <M>(
 				{ label: intl.formatMessage(commonMessages.settingsLabel), onClick: onOpenSettings },
 				SettingsIcon(h),
 			),
-			// PORT: a signed-in account shows its avatar and the account menu here.
-			NavButton(
-				h,
-				{ label: intl.formatMessage(messages.signIn), onClick: onSignIn },
-				LogInIcon(h).class('text-brand'),
-			),
+			account,
 		)

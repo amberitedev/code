@@ -14,7 +14,7 @@ use tokio::io::AsyncReadExt;
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 use url::Url;
 
-use crate::skins::minecraft_skins::UrlOrBlob;
+use crate::skins::minecraft_skins::{MinecraftSkinVariant, UrlOrBlob};
 use engine::{ErrorKind, INSECURE_REQWEST_CLIENT};
 
 pub async fn url_to_data_stream(
@@ -86,6 +86,33 @@ pub fn dimensions(png_data: &[u8]) -> engine::Result<(u32, u32)> {
     );
 
     Ok((width, height))
+}
+
+/// The arms a skin texture is drawn for: slim when the outer two columns of its right arm are
+/// transparent, which is how Minecraft's slim skins are laid out.
+pub fn arms_of(png_data: &[u8]) -> engine::Result<MinecraftSkinVariant> {
+    let mut decoder = png::Decoder::new(Cursor::new(png_data));
+    decoder.set_transformations(
+        png::Transformations::normalize_to_color8()
+            | png::Transformations::ALPHA,
+    );
+    let mut reader = decoder.read_info()?;
+    let mut pixels =
+        vec![0; reader.output_buffer_size().ok_or(ErrorKind::InvalidPng)?];
+    let frame = reader.next_frame(&mut pixels)?;
+    let channels = frame.color_type.samples();
+    let width = frame.width as usize;
+    if frame.width < 56 || frame.height < 32 {
+        bail!(ErrorKind::InvalidSkinTexture);
+    }
+    let slim = (20..32).all(|y| {
+        (54..56).all(|x| pixels[(y * width + x) * channels + channels - 1] == 0)
+    });
+    Ok(if slim {
+        MinecraftSkinVariant::Slim
+    } else {
+        MinecraftSkinVariant::Classic
+    })
 }
 
 /// Normalizes the texture of a Minecraft skin to the modern 64x64 format, handling legacy 64x32
@@ -292,6 +319,41 @@ async fn normalize_skin_texture_works() {
         assert_eq!(
             normalized_pixels, expected_pixels,
             "Pixel data doesn't match for {skin_name}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 64x64 skin, opaque but where `clear` says.
+    fn skin(clear: impl Fn(usize, usize) -> bool) -> Vec<u8> {
+        let mut pixels = vec![255u8; 64 * 64 * 4];
+        for y in 0..64 {
+            for x in 0..64 {
+                if clear(x, y) {
+                    pixels[(y * 64 + x) * 4 + 3] = 0;
+                }
+            }
+        }
+        let mut png = vec![];
+        let mut encoder = png::Encoder::new(&mut png, 64, 64);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&pixels).unwrap();
+        writer.finish().unwrap();
+        png
+    }
+
+    #[test]
+    fn a_skin_with_a_transparent_outer_arm_is_slim() {
+        let slim = skin(|x, y| (54..56).contains(&x) && (20..32).contains(&y));
+        assert_eq!(arms_of(&slim).unwrap(), MinecraftSkinVariant::Slim);
+        assert_eq!(
+            arms_of(&skin(|_, _| false)).unwrap(),
+            MinecraftSkinVariant::Classic
         );
     }
 }

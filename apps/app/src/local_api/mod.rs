@@ -2,7 +2,6 @@
 //! builds, so the native window and tabs know its address before the frontend loads. The Core
 //! proxy (`crate::cores::proxy`) binds beside it, on a port of its own, behind the same secret.
 
-mod boot;
 pub mod endpoints;
 pub mod guard;
 pub mod ops;
@@ -22,7 +21,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use contracts::{
-    ApiError, Empty, ErrorCode, Json,
+    ApiError, Empty, ErrorCode,
     server::{Mount, Req},
 };
 use engine::{Engine, Feeds};
@@ -30,21 +29,17 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::{
-    accounts,
     cores::{self, Cores},
-    desktop::{self, AppSlot, updater::Updater},
+    desktop,
     engine_handle::EngineHandle,
-    import, launch, library, onboarding,
+    import, launch, library,
     presence::Presence,
-    screenshots, settings, skins,
+    screenshots,
     state::Desktop,
     synced_options,
 };
 
-use endpoints::{
-    boot::{Boot, GetBoot},
-    health::CheckHealth,
-};
+use endpoints::health::CheckHealth;
 use guard::Guard;
 
 pub struct LocalServer {
@@ -94,17 +89,12 @@ impl LocalServer {
             .port()
     }
 
-    /// `/health` and `/app/boot` answer from bind; the routes over the engine wait for
-    /// it. `identifier` is Tauri's app identifier, which names the App's data folder.
+    /// `/health` answers from bind; the routes over the engine wait for it.
     pub fn router(
         &self,
-        boot: Boot,
         feeds: Feeds,
         engine: EngineHandle,
         presence: Arc<Presence>,
-        app: AppSlot,
-        updater: Arc<Updater>,
-        identifier: String,
     ) -> Router {
         let guard = Arc::new(Guard::new(
             self.secret.clone(),
@@ -116,14 +106,8 @@ impl LocalServer {
             engine: engine.clone(),
             presence,
             ops,
-            updater,
-            app: app.clone(),
             feeds,
         };
-        // Updates come without the engine, so a release that cannot start it can still be fixed.
-        let updates = ops::routes()
-            .merge(desktop::updater::routes())
-            .with_state(state.clone());
         // Every other router over AppState merges here: its engine exists only behind
         // wait_for_engine.
         let waiting = Router::new()
@@ -131,33 +115,24 @@ impl LocalServer {
                 library::routes::routes()
                     .merge(synced_options::routes::routes())
                     .merge(screenshots::routes::routes())
-                    .merge(skins::routes::routes())
                     .merge(desktop::op_routes())
                     .merge(desktop::instance_paths::routes())
-                    .merge(accounts::routes::routes())
                     .merge(launch::routes())
-                    .merge(settings::routes::routes())
-                    .merge(onboarding::routes::routes())
                     .merge(import::routes::routes())
+                    .merge(ops::routes())
                     .with_state(state),
             )
             .route_layer(middleware::from_fn_with_state(
-                engine.clone(),
+                engine,
                 wait_for_engine,
             ));
         let routes = Router::new()
             .endpoint::<CheckHealth, _, _>(|_: Req<CheckHealth>| async {
                 Empty
             })
-            .endpoint::<GetBoot, _, _>(move |_: Req<GetBoot>| {
-                let boot = boot.clone();
-                async move { Json(boot) }
-            })
             .merge(waiting)
-            .merge(updates)
             .merge(cores::routes(Arc::clone(&self.cores)))
-            .merge(settings::routes::startup_routes(identifier))
-            .merge(desktop::routes(engine, app, &self.secret));
+            .merge(desktop::routes());
         Router::new()
             .nest(&format!("/{}", self.secret), routes)
             .layer(middleware::from_fn_with_state(guard, guard::guard))
@@ -187,8 +162,6 @@ pub struct AppState {
     engine: EngineHandle,
     presence: Arc<Presence>,
     ops: Arc<ops::Ops>,
-    updater: Arc<Updater>,
-    app: AppSlot,
     feeds: Feeds,
 }
 
@@ -219,21 +192,9 @@ impl FromRef<AppState> for Arc<ops::Ops> {
     }
 }
 
-impl FromRef<AppState> for Arc<Updater> {
-    fn from_ref(state: &AppState) -> Self {
-        Arc::clone(&state.updater)
-    }
-}
-
 impl FromRef<AppState> for Feeds {
     fn from_ref(state: &AppState) -> Self {
         state.feeds.clone()
-    }
-}
-
-impl FromRef<AppState> for AppSlot {
-    fn from_ref(state: &AppState) -> Self {
-        Arc::clone(&state.app)
     }
 }
 

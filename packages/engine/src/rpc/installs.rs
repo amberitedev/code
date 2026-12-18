@@ -5,13 +5,15 @@ use super::engine_rpcs::{
     AcceptPendingSharedInstanceInvite, AcceptSharedInstanceInvite,
     DeleteSharedInstanceVersion, GetSharedHistorySettings,
     GetSharedInstanceInstallPreview, GetSharedInstanceInvitePreview,
-    SetSharedHistoryKept, WatchSharedInstanceHistory,
+    PreviewModpackFile, SetSharedHistoryKept, WatchSharedInstanceHistory,
     WatchSharedInstanceUpdatePreview,
 };
 use super::shared::to_wire;
 use super::sharing::watch_share;
 use super::{EngineError, EngineRpcs, Handlers, failed, streams, unary};
 use crate::instance;
+
+rsfx::import!({ ModpackFilePreview } from "@amberite/contracts/engine");
 
 pub(super) fn register(
     builder: RpcServerBuilder<EngineRpcs>,
@@ -34,6 +36,7 @@ pub(super) fn register(
             accept_shared_instance_invite,
             accept_pending_shared_instance_invite,
             get_shared_instance_invite_preview,
+            preview_modpack_file,
             get_shared_history_settings,
             set_shared_history_kept,
         ]
@@ -126,6 +129,27 @@ impl Handlers {
         .await
         .map_err(failed)?;
         to_wire(&preview)
+    }
+
+    async fn preview_modpack_file(
+        &self,
+        PreviewModpackFile { path }: PreviewModpackFile,
+        call: RpcContext,
+    ) -> Answer<PreviewModpackFile> {
+        self.host(&call).await?;
+        let pack = crate::pack::install_from::get_instance_from_pack(
+            &self.engine,
+            crate::pack::install_from::CreatePackLocation::FromFile {
+                path: path.into(),
+            },
+        )
+        .await
+        .map_err(failed)?;
+        Ok(ModpackFilePreview {
+            name: pack.name,
+            unknown_file: pack.unknown_file,
+            external_files: pack.external_files_in_modpack,
+        })
     }
 
     async fn accept_shared_instance_invite(

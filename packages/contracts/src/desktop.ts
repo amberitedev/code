@@ -2,10 +2,13 @@
 import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
+import { AccountRpcs } from './accounts'
 import { Notification } from './backend'
 import { hostPath, Num } from './engine/shared'
 import { BackendRefused, NotSignedIn, SharingUnavailable } from './engine/sharing'
+import { HostRpcs } from './host'
 import { AppSettingsRpcs } from './settings'
+import { SkinRpcs } from './skins'
 
 /** Why the engine could not start. The UI words each one; only an unknown cause carries a message. */
 export const StartupFailure = Schema.TaggedUnion({
@@ -115,4 +118,4 @@ export const DesktopRpcs = RpcGroup.make(
 		success: Schema.Array(Screenshot),
 		stream: true,
 	}),
-).merge(AppSettingsRpcs, SocialRpcs)
+).merge(AppSettingsRpcs, SocialRpcs, AccountRpcs, HostRpcs, SkinRpcs)

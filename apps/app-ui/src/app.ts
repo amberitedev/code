@@ -1,19 +1,18 @@
 import './app.css'
 
+import { Desktop } from '@amberite/client-runtime/desktop'
 import * as queryCache from '@amberite/client-runtime/queryCache'
 import { Session } from '@amberite/client-runtime/session'
 import { NotificationPanel } from '@amberite/effect-ui/components/nav/NotificationPanel'
-import { ProvideI18n, I18n } from '@amberite/effect-ui/providers/i18n'
+import { ProvideI18n, I18n, VIntlSchema } from '@amberite/effect-ui/providers/i18n'
 import { ProvideModalBehavior } from '@amberite/effect-ui/providers/modal-behavior'
 import {
 	NotificationChange,
 	Notifications,
 	ProvideNotifications,
 } from '@amberite/effect-ui/providers/notifications'
-import { AppEvents } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
-import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
@@ -21,8 +20,9 @@ import { Command, Component, Router, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { ToastProvider, Toaster, ToasterRelay, TooltipProvider } from 'effect/ui/kit'
 
+import { AccountButton } from './account/components/AccountButton.ts'
 import { Clients } from './clients.ts'
-import { englishIntl } from './i18n.ts'
+import { englishIntl, LoadLocale } from './i18n.ts'
 import { InstanceHistoryPage, InstanceSharePage } from './pages/instance-sharing.ts'
 import { BrowsePage } from './browse/BrowsePage.ts'
 import { ProjectPage, type ProjectTab } from './project/ProjectPage.ts'
@@ -31,27 +31,26 @@ import { InstanceContentPage } from './pages/instance/content.ts'
 import { InstanceFilesPage } from './pages/instance/files.ts'
 import { NotPorted } from './pages/not-ported.ts'
 import { ShareInvitePage } from './pages/share-invite.ts'
+import { SettingsModal, SettingsTab } from './settings/SettingsModal.ts'
+import { SkinsPage } from './skins/SkinsPage.ts'
 import { ShareInvites } from './sharing/components/ShareInvites.ts'
 import { AppRoute } from './routes.ts'
 import { NavRail } from './shell/nav.ts'
+import { OpenedLinks } from './shell/opened-links.ts'
 import { Startup } from './shell/startup.ts'
 import { ApplyTheme, ColorTheme, ProvideTheme } from './shell/theme.ts'
 import { TitleBar } from './shell/title-bar.ts'
-import { WindowControls } from './shell/window-controls.ts'
+import { Warnings } from './shell/warnings.ts'
+import { SetDecorations, WindowControls } from './shell/window-controls.ts'
 
 const ShellMessage = UiSchema.TaggedEnum({
 	ClickedBack: {},
 	ClickedForward: {},
 	ClickedNotPorted: { what: Schema.String },
-	OpenedDeepLink: { url: Schema.String },
 	ChangedAccount: { userId: Schema.NullOr(Schema.String) },
+	OpenedSettings: { tab: SettingsTab },
+	ClosedSettings: {},
 })
-
-/** `modrinth://mod/sodium` as the route of `/mod/sodium`, if the App has one. */
-const deepLinkRoute = (url: string) =>
-	AppRoute.resolve(`/${url.replace(/^modrinth:\/\//, '').replace(/^\/+/, '')}`).pipe(
-		Option.map(({ route }) => route),
-	)
 
 /**
  * The window around the page: the nav rail, the title bar, the page's viewport and the sidebar.
@@ -60,15 +59,23 @@ const deepLinkRoute = (url: string) =>
 const ShellView = Html.component({
 	name: 'Shell',
 	props: Schema.Struct({ route: AppRoute, windowControls: Schema.Boolean }),
-	model: Schema.Struct({ userId: Schema.NullOr(Schema.String) }),
+	model: Schema.Struct({
+		userId: Schema.NullOr(Schema.String),
+		settingsOpen: Schema.Boolean,
+		settingsTab: SettingsTab,
+	}),
 	message: ShellMessage,
 	reads: { intl: I18n },
 }).make({
-	init: () => ({ userId: null }),
+	init: () => ({
+		userId: null,
+		settingsOpen: false,
+		settingsTab: 'appearance' as const,
+	}),
 	update: {
 		ClickedBack: ($) => $.run(Router.Back.make({}).pipe(Command.asNoop)),
 		ClickedForward: ($) => $.run(Router.Forward.make({}).pipe(Command.asNoop)),
-		// PORT: the creation flow, the settings modal and sign-in open here.
+		// PORT: the creation flow opens here.
 		ClickedNotPorted: ($, { what }) =>
 			$.send(
 				Notifications,
@@ -77,11 +84,8 @@ const ShellView = Html.component({
 				}),
 			),
 		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
-		OpenedDeepLink: ($, { url }) =>
-			Option.match(deepLinkRoute(url), {
-				onNone: () => $.model,
-				onSome: (route) => $.run(Router.push(AppRoute, route).pipe(Command.asNoop)),
-			}),
+		OpenedSettings: ($, { tab }) => $.evolve({ settingsOpen: true, settingsTab: tab }),
+		ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
 	},
 	subscriptions: () => [
 		Subscription.make('account', null, () =>
@@ -93,15 +97,8 @@ const ShellView = Html.component({
 				),
 			),
 		),
-		Subscription.make('deep-links', null, () =>
-			Stream.unwrap(
-				Effect.map(AppEvents.AppEvents, (events) =>
-					Stream.map(events.deepLinks, (url) => ShellMessage.OpenedDeepLink({ url })),
-				),
-			),
-		),
 	],
-	view: (h) => {
+	view: (h, model) => {
 		const { route, windowControls } = h.props
 		const intl = h.reads.intl
 		return h.div.class('contents').children(
@@ -110,8 +107,12 @@ const ShellView = Html.component({
 					route,
 					intl,
 					onCreateInstance: ShellMessage.ClickedNotPorted({ what: 'Creating an instance' }),
-					onOpenSettings: ShellMessage.ClickedNotPorted({ what: 'Settings' }),
-					onSignIn: ShellMessage.ClickedNotPorted({ what: 'Signing in' }),
+					onOpenSettings: ShellMessage.OpenedSettings({ tab: 'appearance' }),
+					account: AccountButton(h, {
+						onEmit: {
+							OpenFeatureFlags: () => ShellMessage.OpenedSettings({ tab: 'featureFlags' }),
+						},
+					}),
 				}),
 				TitleBar(h, {
 					intl,
@@ -142,7 +143,7 @@ const ShellView = Html.component({
 								...(route.search.core === undefined ? {} : { coreId: route.search.core }),
 							},
 						}),
-					Skins: (route) => notPorted(h, route),
+					Skins: () => SkinsPage(h, {}),
 					Screenshots: (route) => notPorted(h, route),
 					User: (route) =>
 						UserPage(h, { key: `user:${route.params.user}`, props: { user: route.params.user } }),
@@ -185,13 +186,20 @@ const ShellView = Html.component({
 			),
 			ShareInvites(h, {}),
 			windowControls && WindowControls(h, {}),
+			SettingsModal(h, {
+				props: { open: model.settingsOpen, tab: model.settingsTab },
+				onEmit: {
+					Hide: () => ShellMessage.ClosedSettings(),
+					Selected: ({ tab }) => ShellMessage.OpenedSettings({ tab }),
+				},
+			}),
 		)
 	},
 })
 
 const Shell = Component.provide(ShellView, {
 	key: (_, model) => model.userId,
-	layer: queryCache.layer,
+	layer: (userId) => queryCache.layer(userId),
 })
 
 const notPorted = <M>(h: Html.H<M>, route: typeof AppRoute.Type) =>
@@ -218,7 +226,40 @@ const projectPage = <M>(
 		},
 	})
 
-const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: AppRoute } })
+const AppMessage = UiSchema.TaggedEnum({
+	ChangedRoute: { route: AppRoute },
+	ChangedSettings: {
+		locale: Schema.String,
+		advancedRendering: Schema.Boolean,
+		nativeDecorations: Schema.Boolean,
+	},
+	LoadedLocale: { intl: Schema.NullOr(VIntlSchema) },
+})
+
+/** What the App root follows of the settings, once per change. */
+const followedSettings = Stream.unwrap(
+	Effect.map(Desktop, (desktop) =>
+		desktop.WatchClientSettings().pipe(
+			Stream.map(({ locale, advancedRendering, nativeDecorations }) => ({
+				locale,
+				advancedRendering,
+				nativeDecorations,
+			})),
+			Stream.changesWith(
+				(a, b) =>
+					a.locale === b.locale &&
+					a.advancedRendering === b.advancedRendering &&
+					a.nativeDecorations === b.nativeDecorations,
+			),
+		),
+	),
+).pipe(
+	Stream.catchCause((cause) =>
+		Stream.fromEffect(Effect.logWarning('Stopped following the settings', cause)).pipe(
+			Stream.drain,
+		),
+	),
+)
 
 /**
  * The App's root: it follows the route and owns what every page shares (the clients, the theme,
@@ -229,25 +270,63 @@ export const App = Html.component({
 	props: Schema.Struct({
 		route: AppRoute,
 		theme: ColorTheme,
-		/** The window has no native title bar, so the App draws its controls. */
+		/**
+		 * The window can go without a native title bar, and then the App draws its controls. macOS
+		 * keeps its own.
+		 */
 		windowControls: Schema.Boolean,
 	}),
-	model: Schema.Struct({ route: AppRoute }),
+	model: Schema.Struct({
+		route: AppRoute,
+		intl: VIntlSchema,
+		noblur: Schema.Boolean,
+		nativeDecorations: Schema.Boolean,
+	}),
 	message: AppMessage,
 })
 	.make({
-		init: ($) => ({ route: $.props.route }),
-		update: (_, { route }) => ({ route }),
+		init: ($) => ({
+			route: $.props.route,
+			intl: englishIntl,
+			noblur: false,
+			nativeDecorations: false,
+		}),
+		update: {
+			ChangedRoute: ($, { route }) => $.evolve({ route }),
+			ChangedSettings: ($, { locale, advancedRendering, nativeDecorations }) => {
+				const evolved = $.evolve({ noblur: !advancedRendering, nativeDecorations })
+				// The window starts without its title bar (tauri.conf.json), so a change from there.
+				const next =
+					$.props.windowControls && nativeDecorations !== $.model.nativeDecorations
+						? evolved.run(SetDecorations.make({ decorations: nativeDecorations }))
+						: evolved
+				return locale === $.model.intl.locale
+					? next
+					: next.run(
+							LoadLocale.make({ locale }).pipe(
+								Command.map((intl) =>
+									AppMessage.LoadedLocale({
+										intl: intl === undefined || Component.isNoop(intl) ? null : intl,
+									}),
+								),
+							),
+						)
+			},
+			LoadedLocale: ($, { intl }) => (intl === null ? $.model : $.evolve({ intl })),
+		},
 		subscriptions: ({ model }) => [
 			Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+			Subscription.make('settings', null, () =>
+				Stream.map(followedSettings, (settings) => AppMessage.ChangedSettings(settings)),
+			),
 		],
-		view: (h, model) =>
-			ProvideTheme(h, {
+		view: (h, model) => {
+			const windowControls = h.props.windowControls && !model.nativeDecorations
+			return ProvideTheme(h, {
 				props: { initial: h.props.theme },
 				view: () =>
-					// PORT: the language setting picks the locale, through `LoadLocale` (`i18n.ts`).
 					ProvideI18n(h, {
-						props: { intl: englishIntl },
+						props: { intl: model.intl },
 						view: () =>
 							TooltipProvider(h, {
 								view: () =>
@@ -260,19 +339,22 @@ export const App = Html.component({
 												view: (notifications) =>
 													h.div.class('contents').children(
 														ToasterRelay(h, {}),
-														// PORT: `noblur` follows the advanced rendering setting.
 														ProvideModalBehavior(h, {
-															props: { noblur: false },
+															props: { noblur: model.noblur },
 															view: () =>
 																Startup(h, {
-																	props: { windowControls: h.props.windowControls },
+																	props: { windowControls },
 																	slots: {
-																		default: Shell(h, {
-																			props: {
-																				route: model.route,
-																				windowControls: h.props.windowControls,
-																			},
-																		}),
+																		default: h.div.class('contents').children(
+																			Shell(h, {
+																				props: {
+																					route: model.route,
+																					windowControls,
+																				},
+																			}),
+																			OpenedLinks(h, {}),
+																			Warnings(h, {}),
+																		),
 																	},
 																}),
 														}),
@@ -284,6 +366,17 @@ export const App = Html.component({
 									}),
 							}),
 					}),
-			}),
+			})
+		},
 	})
-	.pipe(Component.provide(Layer.mergeAll(ApplyTheme.layer, Toaster.layer, Clients)))
+	.pipe(
+		Component.provide(
+			Layer.mergeAll(
+				ApplyTheme.layer,
+				LoadLocale.layer,
+				SetDecorations.layer,
+				Toaster.layer,
+				Clients,
+			),
+		),
+	)

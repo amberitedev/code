@@ -23,6 +23,10 @@ const messages = defineMessages({
 		id: 'app.splash.directory-move-failed',
 		defaultMessage: 'Its data folder could not be moved.',
 	},
+	cancelMove: {
+		id: 'app.splash.cancel-directory-change',
+		defaultMessage: 'Cancel directory change',
+	},
 })
 
 const describe = (intl: VIntl, reason: StartupFailure) => {
@@ -40,7 +44,8 @@ const describe = (intl: VIntl, reason: StartupFailure) => {
 
 /**
  * What the window shows until the App has started: the wordmark over the cube, with a bar while it
- * starts, or why it failed and a way to try again.
+ * starts, or why it failed and a way to try again. A failed move of the data folder can also be
+ * called off, which starts the App on the old folder.
  */
 export const Splash = <M>(
 	h: Html.H<M>,
@@ -48,10 +53,12 @@ export const Splash = <M>(
 		intl,
 		startup,
 		onRetry,
+		onCancelMove,
 	}: {
 		readonly intl: VIntl
 		readonly startup: Exclude<Startup, { readonly _tag: 'Ready' }>
 		readonly onRetry: M
+		readonly onCancelMove: M
 	},
 ) =>
 	h.div.class('splash-screen fixed inset-0 z-[10000]').children(
@@ -73,9 +80,17 @@ export const Splash = <M>(
 							.children(
 								h.p.class('m-0 font-semibold').children(intl.formatMessage(messages.startFailed)),
 								h.p.class('m-0 text-secondary').children(describe(intl, startup.reason)),
-								Button(h, { type: 'colored', color: 'brand' })
-									.on('click', onRetry)
-									.children(intl.formatMessage(commonMessages.retryButton)),
+								h.div
+									.class('flex gap-2')
+									.children(
+										Button(h, { type: 'colored', color: 'brand' })
+											.on('click', onRetry)
+											.children(intl.formatMessage(commonMessages.retryButton)),
+										startup.reason._tag !== 'Unknown' &&
+											Button(h, { type: 'colored', color: 'red' })
+												.on('click', onCancelMove)
+												.children(intl.formatMessage(messages.cancelMove)),
+									),
 							),
 			),
 		h.div

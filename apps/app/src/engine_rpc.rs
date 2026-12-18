@@ -73,6 +73,8 @@ pub fn plugin<R: Runtime>(
     rpc: EngineRpc,
     cores: Arc<Cores>,
     presence: Arc<Presence>,
+    accounts: crate::accounts::rpc::AccountsHost,
+    host: crate::desktop::rpc::Host,
 ) -> impl Plugin<R> {
     let startup = rpc.engine.clone();
     let app_server = RpcServer::builder::<DesktopRpcs>()
@@ -104,6 +106,11 @@ pub fn plugin<R: Runtime>(
             crate::friends::rpc::handlers(builder, startup.clone(), presence)
         })
         .include(|builder| settings_handlers(builder, startup))
+        .include(|builder| crate::accounts::rpc::handlers(builder, accounts))
+        .include(|builder| {
+            crate::skins::rpc::handlers(builder, rpc.engine.clone())
+        })
+        .include(|builder| crate::desktop::rpc::handlers(builder, host))
         .build()
         .expect("a handler for each of DesktopRpcs");
     rsfx_platform_tauri::Builder::new(app_server)

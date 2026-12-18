@@ -21,6 +21,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { SignInRequiredModal } from '../../account/components/SignInRequiredModal.ts'
 import { InviteFriendsModal } from './InviteFriendsModal.ts'
 import { InviteLinks } from './InviteLinks.ts'
 import { PublishModal } from './PublishModal.ts'
@@ -84,13 +85,9 @@ const messages = defineMessages({
 			'You stop getting its updates. The instance and its files stay on this computer.',
 	},
 	failed: { id: 'sharing.tab.failed', defaultMessage: 'Could not change the shared instance' },
-	signInNotPorted: {
-		id: 'sharing.tab.sign-in-not-ported',
-		defaultMessage: 'Signing in is not ported yet',
-	},
 })
 
-const Modal = Schema.Literals(['invite', 'publish', 'update', 'stop', 'leave'])
+const Modal = Schema.Literals(['invite', 'publish', 'update', 'stop', 'leave', 'signIn'])
 
 /** A member the owner asked to remove, until they confirm. */
 const Removing = Schema.Struct({
@@ -152,18 +149,7 @@ export const ShareTabNoDeps = Html.component({
 				}),
 			)
 		},
-		// PORT: the sign-in flow, which the account pages bring.
-		ClickedSignIn: ($) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: $.reads.intl.formatMessage(messages.signInNotPorted),
-						type: 'info',
-						autoCloseMs: 5000,
-					},
-				}),
-			),
+		ClickedSignIn: ($) => $.evolve({ modal: 'signIn' }),
 		Acted: ($) => $.model,
 		FailedAction: ($, { reason }) =>
 			$.send(
@@ -210,6 +196,11 @@ export const ShareTabNoDeps = Html.component({
 					props: { instanceId: instance.id },
 					onEmit: { Closed: () => Message.ClosedModal() },
 				}),
+			SignInRequiredModal(h, {
+				key: 'signIn',
+				props: { open: model.modal === 'signIn' },
+				onEmit: { Hide: () => Message.ClosedModal(), SignedIn: () => Message.ClosedModal() },
+			}),
 			ConfirmModal(h, {
 				key: 'stop',
 				props: {
@@ -264,15 +255,18 @@ export const ShareTabNoDeps = Html.component({
 		]
 
 		if (signedOut)
-			return EmptyState(h, {
-				heading: t(messages.signedOutHeading),
-				description: t(messages.signedOutDescription),
-				actions: [
-					Button(h, { type: 'colored', color: 'brand', size: 'lg' })
-						.on('click', Message.ClickedSignIn())
-						.children(UserIcon(h), t(messages.signIn)),
-				],
-			})
+			return h.div.children(
+				EmptyState(h, {
+					heading: t(messages.signedOutHeading),
+					description: t(messages.signedOutDescription),
+					actions: [
+						Button(h, { type: 'colored', color: 'brand', size: 'lg' })
+							.on('click', Message.ClickedSignIn())
+							.children(UserIcon(h), t(messages.signIn)),
+					],
+				}),
+				...modals,
+			)
 
 		if (share === null)
 			return h.div.children(

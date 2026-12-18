@@ -106,22 +106,6 @@ impl MinecraftSkinOperation {
 
         Ok(profile)
     }
-
-    pub async fn unequip_any(credentials: &Credentials) -> engine::Result<()> {
-        update_profile_cache_from_response(
-			INSECURE_REQWEST_CLIENT
-				.delete("https://api.minecraftservices.com/minecraft/profile/skins/active")
-				.header("Accept", "application/json")
-				.header("User-Agent", MINECRAFT_SERVICES_USER_AGENT)
-				.bearer_auth(&credentials.access_token)
-				.send()
-				.await
-                .and_then(|response| response.error_for_status())?
-        )
-        .await;
-
-        Ok(())
-    }
 }
 
 async fn update_profile_cache_from_response(

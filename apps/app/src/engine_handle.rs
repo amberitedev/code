@@ -77,19 +77,6 @@ impl EngineHandle {
         });
     }
 
-    /// Never returns after a failed start; the page shows that failure from `WatchStartup` instead.
-    pub async fn get(&self) -> Desktop {
-        let mut startup = self.startup.subscribe();
-        let startup = startup
-            .wait_for(|startup| matches!(startup, State::Ready(_)))
-            .await
-            .expect("the handle owns its sender");
-        match &*startup {
-            State::Ready(engine) => engine.clone(),
-            _ => unreachable!("wait_for returns only a ready engine"),
-        }
-    }
-
     /// Waits for startup to end, and answers why it failed.
     pub async fn ready(&self) -> Result<Desktop, ApiError> {
         let mut startup = self.startup.subscribe();

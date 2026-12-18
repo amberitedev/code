@@ -1,3 +1,5 @@
+use futures::Stream;
+
 use crate::state::Desktop;
 
 use super::state::{
@@ -5,9 +7,18 @@ use super::state::{
     mark_onboarding_checklist_item,
 };
 
-#[tracing::instrument(skip(state))]
-pub async fn get(state: &Desktop) -> engine::Result<OnboardingChecklist> {
-    get_onboarding_checklist(state.db()).await
+/// The key each checked-off step invalidates.
+const KEY: &str = "onboarding";
+
+/// The checklist now, then after each step.
+pub fn watch(
+    state: &Desktop,
+) -> impl Stream<Item = engine::Result<OnboardingChecklist>> + Send + use<> {
+    let reader = state.clone();
+    state.pool().reactive([KEY], move || {
+        let state = reader.clone();
+        async move { get_onboarding_checklist(state.db()).await }
+    })
 }
 
 #[tracing::instrument(skip(state))]
@@ -27,5 +38,7 @@ async fn mark(
     state: &Desktop,
     item: OnboardingChecklistItem,
 ) -> engine::Result<()> {
-    mark_onboarding_checklist_item(item, state.db()).await
+    mark_onboarding_checklist_item(item, state.db()).await?;
+    state.pool().reactivity().invalidate([KEY]);
+    Ok(())
 }

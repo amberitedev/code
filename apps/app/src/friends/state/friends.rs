@@ -68,7 +68,7 @@ impl FriendsSocket {
         let sessions = &state.sessions;
 
         let credentials = ModrinthCredentials::get_and_refresh(
-            state.db(),
+            state.pool(),
             &state.api_semaphore,
             sessions,
         )

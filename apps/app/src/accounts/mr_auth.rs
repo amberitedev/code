@@ -2,28 +2,18 @@ use crate::accounts::state::ModrinthCredentials;
 use crate::presence::Presence;
 use crate::state::Desktop;
 use anyhow::bail;
-use serde::Deserialize;
 
 const LOCALHOST_LOGIN_URL: &str = "http://localhost:3000/auth/sign-in";
 const LOCALHOST_SIGNUP_URL: &str = "http://localhost:3000/auth/sign-up";
 
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[serde(rename_all = "kebab-case")]
-pub enum ModrinthAuthFlow {
-    SignIn,
-    SignUp,
-}
-
 #[tracing::instrument(skip(state))]
 pub async fn authenticate_begin_flow(
     state: &Desktop,
-    flow: ModrinthAuthFlow,
+    sign_up: bool,
 ) -> engine::Result<String> {
-    if let Some(url) = engine::self_hosted::accounts::login_url(
-        &state.sessions,
-        matches!(flow, ModrinthAuthFlow::SignUp),
-    ) {
+    if let Some(url) =
+        engine::self_hosted::accounts::login_url(&state.sessions, sign_up)
+    {
         return Ok(url);
     }
     let settings = crate::settings::client(state.engine().pool()).await?;
@@ -33,15 +23,11 @@ pub async fn authenticate_begin_flow(
         .copied()
         .unwrap_or(false);
 
-    Ok(match (use_localhost, flow) {
-        (true, ModrinthAuthFlow::SignIn) => LOCALHOST_LOGIN_URL,
-        (true, ModrinthAuthFlow::SignUp) => LOCALHOST_SIGNUP_URL,
-        (false, ModrinthAuthFlow::SignIn) => {
-            crate::accounts::state::get_login_url()
-        }
-        (false, ModrinthAuthFlow::SignUp) => {
-            crate::accounts::state::get_signup_url()
-        }
+    Ok(match (use_localhost, sign_up) {
+        (true, false) => LOCALHOST_LOGIN_URL,
+        (true, true) => LOCALHOST_SIGNUP_URL,
+        (false, false) => crate::accounts::state::get_login_url(),
+        (false, true) => crate::accounts::state::get_signup_url(),
     }
     .to_owned())
 }
@@ -59,10 +45,12 @@ pub async fn authenticate_finish_flow(
     )
     .await?;
 
-    creds.upsert(state.db()).await?;
+    creds.upsert(state.pool()).await?;
+    // The account lists read the origin too, so they hear of this write as well.
     sqlx::query("INSERT INTO self_hosted_account_origins (user_id,origin) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET origin=excluded.origin")
         .bind(&creds.user_id).bind(engine::self_hosted::accounts::origin(&state.sessions)).execute(state.db()).await?;
     crate::accounts::self_hosted::set_sessions(&state.sessions, Some(&creds));
+    crate::accounts::accounts_changed(state);
 
     if let Err(error) =
         crate::onboarding::mark_logged_into_modrinth(state).await
@@ -86,18 +74,11 @@ pub async fn logout(
 }
 
 async fn sign_out(state: &Desktop, presence: &Presence) -> engine::Result<()> {
-    ModrinthCredentials::deactivate_all(state.db()).await?;
+    ModrinthCredentials::deactivate_all(state.pool()).await?;
     crate::accounts::self_hosted::set_sessions(&state.sessions, None);
     presence.friends_socket.disconnect().await?;
 
     Ok(())
-}
-
-#[tracing::instrument(skip(state))]
-pub async fn get_all(
-    state: &Desktop,
-) -> engine::Result<Vec<ModrinthCredentials>> {
-    ModrinthCredentials::get_all(state.db(), &state.sessions).await
 }
 
 #[tracing::instrument(skip(state, presence))]
@@ -115,7 +96,7 @@ pub async fn set_active(
     };
 
     creds.active = true;
-    creds.upsert(state.db()).await?;
+    creds.upsert(state.pool()).await?;
     crate::accounts::self_hosted::set_sessions(&state.sessions, Some(&creds));
     reconnect_friends(state, presence).await?;
 
@@ -138,7 +119,7 @@ pub async fn remove_user(
     {
         tracing::warn!("Could not revoke account session: {error}");
     }
-    ModrinthCredentials::remove(user_id, state.db()).await?;
+    ModrinthCredentials::remove(user_id, state.pool()).await?;
 
     if ModrinthCredentials::get_active(state.db()).await?.is_none() {
         crate::accounts::self_hosted::set_sessions(&state.sessions, None);
@@ -165,7 +146,7 @@ pub async fn get_credentials(
     presence: &Presence,
 ) -> engine::Result<Option<ModrinthCredentials>> {
     let current = ModrinthCredentials::get_and_refresh(
-        state.db(),
+        state.pool(),
         &state.api_semaphore,
         &state.sessions,
     )
@@ -202,7 +183,7 @@ mod tests {
             user_id: "user".into(),
             active: true,
         };
-        credentials.upsert(state.db()).await.unwrap();
+        credentials.upsert(state.pool()).await.unwrap();
         crate::accounts::self_hosted::set_sessions(
             &state.sessions,
             Some(&credentials),

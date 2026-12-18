@@ -1,7 +1,7 @@
 pub mod minecraft_auth;
 pub mod mr_auth;
 pub mod oauth_utils;
-pub mod routes;
+pub mod rpc;
 pub mod self_hosted;
 pub mod state;
 
@@ -10,6 +10,21 @@ use serde::Deserialize;
 use serde::de::value::{Error, StrDeserializer};
 
 use state::MinecraftAuthenticationError;
+
+use crate::state::Desktop;
+
+/// The Reactivity keys the account lists read on.
+pub mod keys {
+    /// The saved Amberite accounts and who is signed in.
+    pub const ACCOUNTS: &str = "accounts";
+    /// The Minecraft accounts.
+    pub const MINECRAFT: &str = "accounts/minecraft";
+}
+
+/// The saved Amberite accounts or the signed-in one changed.
+pub fn accounts_changed(desktop: &Desktop) {
+    desktop.pool().reactivity().invalidate([keys::ACCOUNTS]);
+}
 
 /// The engine's code for `error`, or the Minecraft sign-in failure it carries.
 pub fn error_code(error: &engine::Error) -> &'static str {

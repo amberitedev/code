@@ -413,7 +413,7 @@ mod tests {
         let id = created.instance.id;
 
         let onboarding = async || {
-            crate::onboarding::get(&engine)
+            crate::onboarding::state::get_onboarding_checklist(engine.db())
                 .await
                 .unwrap()
                 .has_created_instance

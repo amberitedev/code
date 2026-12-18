@@ -10,17 +10,27 @@
 //! [RFC 6749]: https://datatracker.ietf.org/doc/html/rfc6749
 //! [RFC 8252]: https://datatracker.ietf.org/doc/html/rfc8252
 
-use std::{net::SocketAddr, sync::Mutex, time::Duration};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use anyhow::{Context, anyhow, bail};
 use engine::prelude::tcp_listen_any_loopback;
-use hyper::body::Incoming;
-use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper::header::{CONNECTION, HeaderValue};
+use rsfx::http::Handler as _;
+use rsfx::http_api::{
+    HttpApiBuilder, HttpApp, HttpServer, ServerRequest, Text,
+};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use url::Url;
 
+rsfx::import!({ SignInReplyApi } from "@amberite/contracts/accounts");
+
 const MAX_AUTH_PARAM_LEN: usize = 4096;
+const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct PendingAuth {
     nonce: String,
@@ -225,9 +235,10 @@ async fn listen(
         }
     };
 
-    let mut auth_code = Mutex::new(None);
+    let auth_code = Arc::new(Mutex::new(None));
+    let app = reply_app(Arc::clone(&auth_code), expected_nonce);
 
-    while auth_code.get_mut().unwrap().is_none() {
+    while auth_code.lock().unwrap().is_none() {
         let client_socket = tokio::select! {
             biased;
             _ = &mut cancel_rx => {
@@ -243,67 +254,59 @@ async fn listen(
                 }
             }
         };
-
-        if let Err(e) = hyper::server::conn::http1::Builder::new()
-            .keep_alive(false)
-            .header_read_timeout(Duration::from_secs(5))
-            .timer(TokioTimer::new())
-            .auto_date_header(false)
-            .serve_connection(
-                TokioIo::new(client_socket),
-                hyper::service::service_fn(|req| {
-                    handle_reply(req, &auth_code, &expected_nonce)
-                }),
-            )
-            .await
-        {
-            tracing::warn!("Failed to handle auth code reply: {e}");
+        // One connection at a time, so the browser has its page before the listener closes.
+        let app = app.clone();
+        let reply =
+            HttpServer::serve_connection(client_socket, move |request| {
+                let app = app.clone();
+                async move {
+                    let mut response = app.call(request).await;
+                    response
+                        .headers_mut()
+                        .insert(CONNECTION, HeaderValue::from_static("close"));
+                    response
+                }
+            });
+        if tokio::time::timeout(REPLY_TIMEOUT, reply).await.is_err() {
+            tracing::warn!("An auth code reply did not finish in time");
         }
     }
 
-    Ok(auth_code.into_inner().unwrap())
+    Ok(auth_code.lock().unwrap().take())
 }
 
-async fn handle_reply(
-    req: hyper::Request<Incoming>,
-    auth_code_out: &Mutex<Option<String>>,
-    expected_nonce: &str,
-) -> Result<hyper::Response<String>, hyper::http::Error> {
-    if req.method() != hyper::Method::GET {
-        return hyper::Response::builder()
-            .status(hyper::StatusCode::METHOD_NOT_ALLOWED)
-            .header("Allow", "GET")
-            .body("".into());
-    }
+/// Takes the code the browser brings back when its nonce is this sign-in's.
+fn reply_app(
+    auth_code: Arc<Mutex<Option<String>>>,
+    expected_nonce: String,
+) -> HttpApp {
+    HttpApiBuilder::new(SignInReplyApi::api())
+        .handle(sign_in_reply_api::Reply, move |request: ServerRequest<sign_in_reply_api::Reply>| {
+            let sign_in_reply_api::ReplyQuery { code, nonce } = request.query;
+            // RFC 6749 § 4.1.2 sends the code as `code`; protocol 2 adds the sign-in's nonce so a
+            // stale callback cannot finish a later attempt.
+            let accepted = code
+                .zip(nonce)
+                .filter(|(code, nonce)| {
+                    !code.is_empty()
+                        && code.len() <= MAX_AUTH_PARAM_LEN
+                        && *nonce == expected_nonce
+                })
+                .map(|(code, _)| code);
+            let page = if let Some(code) = accepted {
+                *auth_code.lock().unwrap() = Some(code);
+                reply_page("Success", "You have successfully signed in! You can close this page now.")
+            } else {
+                reply_page("Error", "Authorization code not found. Please try signing in again.")
+            };
+            async move { Ok(Text(page)) }
+        })
+        .build()
+        .expect("a handler for the reply")
+}
 
-    // The authorization code is guaranteed to be sent as a "code" query parameter
-    // in the request URI query string as per RFC 6749 § 4.1.2
-    // Protocol 2 also sends the sign-in nonce so a stale callback cannot finish a later attempt.
-    let callback = parse_callback_query(req.uri().query().unwrap_or(""));
-
-    let response = if let Some((auth_code, _)) =
-        callback.filter(|(_, nonce)| nonce == expected_nonce)
-    {
-        *auth_code_out.lock().unwrap() = Some(auth_code);
-
-        hyper::Response::builder()
-            .status(hyper::StatusCode::OK)
-            .header("Content-Type", "text/html;charset=utf-8")
-            .body(
-                include_str!("auth_code_reply/page.html")
-                    .replace("{{title}}", "Success")
-                    .replace("{{message}}", "You have successfully signed in! You can close this page now."),
-            )
-    } else {
-        hyper::Response::builder()
-            .status(hyper::StatusCode::BAD_REQUEST)
-            .header("Content-Type", "text/html;charset=utf-8")
-            .body(
-                include_str!("auth_code_reply/page.html")
-                    .replace("{{title}}", "Error")
-                    .replace("{{message}}", "Authorization code not found. Please try signing in again."),
-            )
-    }?;
-
-    Ok(response)
+fn reply_page(title: &str, message: &str) -> String {
+    include_str!("auth_code_reply/page.html")
+        .replace("{{title}}", title)
+        .replace("{{message}}", message)
 }

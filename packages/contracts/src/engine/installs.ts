@@ -5,7 +5,7 @@
 import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
-import { EngineError, ModLoader, Num, Remote } from './shared'
+import { EngineError, hostPath, ModLoader, Num, Remote } from './shared'
 import {
 	SharedHistorySettings,
 	SharedInstanceHistoryEntry,
@@ -83,6 +83,16 @@ export type InstallPhaseDetails = typeof InstallPhaseDetails.Type
 
 const Instance = { instanceId: Schema.String }
 
+/** What Modrinth doesn't know of an `.mrpack` file, read before installing it. */
+export const ModpackFilePreview = Schema.Struct({
+	name: Schema.String,
+	/** Modrinth has no version with this file. */
+	unknownFile: Schema.Boolean,
+	/** The files the pack downloads from outside Modrinth. */
+	externalFiles: Schema.Array(Schema.String),
+})
+export type ModpackFilePreview = typeof ModpackFilePreview.Type
+
 export const InstallRpcs = RpcGroup.make(
 	/** Again each time the share changes. `null` when the instance follows no share. */
 	Rpc.make('WatchSharedInstanceUpdatePreview', {
@@ -128,6 +138,11 @@ export const InstallRpcs = RpcGroup.make(
 	Rpc.make('GetSharedInstanceInvitePreview', {
 		payload: { inviteId: Schema.String },
 		success: SharedInstanceInviteInstallPreview,
+		error: EngineError,
+	}),
+	Rpc.make('PreviewModpackFile', {
+		payload: { path: hostPath() },
+		success: ModpackFilePreview,
 		error: EngineError,
 	}),
 	Rpc.make('GetSharedHistorySettings', { success: SharedHistorySettings, error: EngineError }),

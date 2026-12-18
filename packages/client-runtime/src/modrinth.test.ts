@@ -126,7 +126,9 @@ it.effect('a network failure is not cached', () =>
 )
 
 /** A Modrinth that answers with `answer` and keeps each request's `authorization` header. */
-function recording(answer: (request: HttpClientRequest.HttpClientRequest) => Effect.Effect<Response>) {
+function recording(
+	answer: (request: HttpClientRequest.HttpClientRequest) => Effect.Effect<Response>,
+) {
 	const sessions: Array<string | undefined> = []
 	const client = HttpClient.make((request) => {
 		sessions.push(request.headers['authorization'])

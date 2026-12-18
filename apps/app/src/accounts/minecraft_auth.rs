@@ -35,7 +35,7 @@ pub async fn finish_login(
     flow: MinecraftLoginFlow,
 ) -> engine::Result<Credentials> {
     let credentials =
-        crate::accounts::state::login_finish(code, flow, state.db()).await?;
+        crate::accounts::state::login_finish(code, flow, state.pool()).await?;
     mark_logged_into_minecraft(state).await;
     Ok(credentials)
 }
@@ -51,26 +51,17 @@ async fn mark_logged_into_minecraft(state: &Desktop) {
 }
 
 #[tracing::instrument(skip(state))]
-pub async fn get_default_user(
-    state: &Desktop,
-) -> engine::Result<Option<uuid::Uuid>> {
-    let user = Credentials::get_default_credential(state.db()).await?;
-    Ok(user.map(|user| user.offline_profile.id))
-}
-
-#[tracing::instrument(skip(state))]
 pub async fn set_default_user(
     state: &Desktop,
     user: uuid::Uuid,
 ) -> engine::Result<()> {
-    let users = Credentials::get_all(state.db()).await?;
+    let users = Credentials::get_all(state.pool()).await?;
     let (_, mut user) = users
         .remove(&user)
         .context(format!("tried to get nonexistent user with ID {user}"))?;
 
     user.active = true;
-    user.upsert(state.db()).await?;
-
+    user.upsert(state.pool()).await?;
     Ok(())
 }
 
@@ -80,16 +71,16 @@ pub async fn remove_user(
     state: &Desktop,
     uuid: uuid::Uuid,
 ) -> engine::Result<()> {
-    let users = Credentials::get_all(state.db()).await?;
+    let users = Credentials::get_all(state.pool()).await?;
 
     if let Some((uuid, user)) = users.remove(&uuid) {
-        Credentials::remove(uuid, state.db()).await?;
+        Credentials::remove(uuid, state.pool()).await?;
 
         if user.active
             && let Some((_, mut user)) = users.into_iter().next()
         {
             user.active = true;
-            user.upsert(state.db()).await?;
+            user.upsert(state.pool()).await?;
         }
     }
 
@@ -101,7 +92,7 @@ pub async fn remove_user(
 pub async fn users(
     state: &Desktop,
 ) -> engine::Result<Vec<MinecraftAccountSummary>> {
-    let users = Credentials::get_all(state.db()).await?;
+    let users = Credentials::get_all(state.pool()).await?;
     let mut summaries = Vec::with_capacity(users.len());
     for (_, credentials) in users {
         summaries.push(credentials.account_summary().await);
@@ -114,5 +105,5 @@ pub async fn users(
 pub async fn default_credential(
     state: &Desktop,
 ) -> engine::Result<Option<Credentials>> {
-    Credentials::get_default_credential(state.db()).await
+    Credentials::get_default_credential(state.pool()).await
 }
