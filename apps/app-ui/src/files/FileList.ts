@@ -41,6 +41,7 @@ import { FileDrop } from 'effect/ui/kit'
 
 import { MenuItem } from '../content/components/ContentRow.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
+import { LoadFailed } from '../content/components/LoadFailed.ts'
 import { upload } from '../content/upload.ts'
 import {
 	FileSortField,
@@ -122,9 +123,14 @@ const messages = defineMessages({
 		defaultMessage: 'Files will be overwritten',
 	},
 	conflictWarning: {
+		id: 'files.conflict-modal.overwrite-warning-instance',
+		defaultMessage:
+			'The following {count} files already exist in this instance, and will be overwritten if you proceed with extraction.',
+	},
+	conflictWarningServer: {
 		id: 'files.conflict-modal.overwrite-warning',
 		defaultMessage:
-			'The following {count} files already exist, and will be overwritten if you proceed with extraction.',
+			'The following {count} files already exist on your server, and will be overwritten if you proceed with extraction.',
 	},
 	overwrite: { id: 'files.conflict-modal.overwrite-button', defaultMessage: 'Overwrite' },
 	readOnlyFile: {
@@ -698,11 +704,13 @@ export const FileList = Html.component({
 										AsyncResult.match(h.queries.files, {
 											onInitial: () => h.div.class('h-24'),
 											onFailure: ({ cause }) =>
-												EmptyState(h, {
-													type: 'no-documents',
-													heading: intl.formatMessage(messages.errorTitle),
-													description: String(cause),
-												}),
+												LoadFailed(
+													h,
+													intl,
+													h.props.where,
+													intl.formatMessage(messages.errorTitle),
+													cause,
+												),
 											onSuccess: () =>
 												shown.length === 0
 													? EmptyState(h, {
@@ -746,7 +754,7 @@ export const FileList = Html.component({
 						AfterHide: () => undefined,
 					},
 				}),
-				Conflicts(h, intl, dialog._tag === 'Conflicts' ? dialog.files : null),
+				Conflicts(h, intl, h.props.where, dialog._tag === 'Conflicts' ? dialog.files : null),
 			)
 		},
 	})
@@ -914,7 +922,9 @@ const Row = (h: H, intl: VIntl, item: InstanceFileItem, selected: boolean) => {
 				.children(
 					item.type === 'directory'
 						? intl.formatMessage(messages.itemCount, { count: item.count ?? 0 })
-						: formatSize(item.size ?? 0),
+						: item.size === null
+							? ''
+							: formatSize(item.size),
 				),
 			h.span.class('truncate text-secondary tabular-nums').children(formatDate(item.created)),
 			h.span.class('truncate text-secondary tabular-nums').children(formatDate(item.modified)),
@@ -1087,7 +1097,7 @@ const SelectionBar = (h: H, intl: VIntl, selected: ReadonlyArray<InstanceFileIte
 		)
 
 /** The files extracting a zip would replace, for the user to agree to before it does. */
-const Conflicts = (h: H, intl: VIntl, files: ReadonlyArray<string> | null) =>
+const Conflicts = (h: H, intl: VIntl, where: Where, files: ReadonlyArray<string> | null) =>
 	NewModal(h, {
 		key: 'conflicts',
 		props: {
@@ -1102,7 +1112,10 @@ const Conflicts = (h: H, intl: VIntl, files: ReadonlyArray<string> | null) =>
 				Admonition(h, {
 					type: 'warning',
 					header: intl.formatMessage(messages.conflictWarningHeader),
-					body: intl.formatMessage(messages.conflictWarning, { count: files?.length ?? 0 }),
+					body: intl.formatMessage(
+						where._tag === 'Core' ? messages.conflictWarningServer : messages.conflictWarning,
+						{ count: files?.length ?? 0 },
+					),
 				}),
 				h.ul
 					.class('m-0 flex max-h-64 flex-col gap-1 overflow-y-auto p-0')
