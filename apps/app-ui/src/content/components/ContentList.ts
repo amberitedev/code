@@ -57,6 +57,7 @@ import {
 import { engines, onEngine } from '../engineCall.ts'
 import { upload } from '../upload.ts'
 import { CONTENT_COLUMNS, ContentRow, MenuItem } from './ContentRow.ts'
+import { LoadFailed } from './LoadFailed.ts'
 import { LinkedModpackCard } from './LinkedModpackCard.ts'
 import { SwitchTarget, SwitchVersionModal } from './SwitchVersionModal.ts'
 import { UpdateAllModal, UpdateItem } from './UpdateAllModal.ts'
@@ -604,18 +605,7 @@ const ContentListNoDeps = Html.component({
 			AsyncResult.match(h.queries.content, {
 				onInitial: () => h.p.class('text-secondary').children(intl.formatMessage(messages.loading)),
 				onFailure: ({ cause }) =>
-					h.div
-						.class('flex w-full flex-col items-center justify-center gap-4 p-4')
-						.children(
-							h.div
-								.class('universal-card flex flex-col items-center gap-4 p-6')
-								.children(
-									h.h2
-										.class('m-0 text-xl font-bold')
-										.children(intl.formatMessage(messages.failedToLoad)),
-									h.p.class('text-secondary').attr('role', 'alert').children(String(cause)),
-								),
-						),
+					LoadFailed(h, intl, where, intl.formatMessage(messages.failedToLoad), cause),
 				onSuccess: ({ value: rows }) => {
 					const entries = rows.map((row) => toEntry(row, names))
 					if (entries.length === 0)

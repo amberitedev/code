@@ -1,4 +1,4 @@
-import type { ContentRow, Instance } from '@amberite/contracts/engine'
+import { type ContentRow, type Instance, InstanceNotFound } from '@amberite/contracts/engine'
 import type { Project } from '@amberite/contracts/modrinth'
 import { FocusInputOnClick } from '@amberite/effect-ui/components/base/inputs/Input'
 import { ConfirmModal, ConfirmModalEvents } from '@amberite/effect-ui/components/modal/ConfirmModal'
@@ -157,5 +157,20 @@ it.effect('a modpack with nothing added on top can still look for its own update
 			.click(HtmlLocator.role('button', { name: 'Refresh' }))
 			.expectExact(RefreshUpdates.make(at))
 			.resolve(RefreshUpdates, { _tag: 'FinishedChange', paths: [] }),
+	),
+)
+
+it.effect('an instance that does not exist says so and links home', () =>
+	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loadFailed('instance', new InstanceNotFound({ instanceId: 'local:survival' }))
+			.loaded('runs', [])
+			.loadFailed('content', new InstanceNotFound({ instanceId: 'local:survival' }))
+			.loaded('linked', null)
+			.expect(Locator.text('This instance doesn’t exist'))
+			.toExist()
+			.expect(HtmlLocator.role('link', { name: 'Back to home' }))
+			.toHaveAttribute('href', '/'),
 	),
 )
