@@ -113,6 +113,8 @@ export const BrowsePage = Html.component({
 		sort: SearchIndex,
 		page: Schema.Number,
 		installing: Schema.Array(Schema.String),
+		/** The title of each project an install was asked for, to name it if the install fails. */
+		titles: Schema.Record(Schema.String, Schema.String),
 		picking: Schema.NullOr(Picking),
 		duplicating: Schema.NullOr(AlreadyInstalled),
 	}),
@@ -162,6 +164,7 @@ export const BrowsePage = Html.component({
 			sort: 'relevance',
 			page: 0,
 			installing: [],
+			titles: {},
 			picking: null,
 			duplicating: null,
 		}),
@@ -171,8 +174,9 @@ export const BrowsePage = Html.component({
 			Paged: ($, { page }) => $.evolve({ page }),
 			ClickedInstall: ($, hit) => {
 				const { instanceId, coreId } = $.props
+				const titled = $.evolve({ titles: (titles) => ({ ...titles, [hit.projectId]: hit.title }) })
 				if (hit.projectType === 'modpack' && instanceId === undefined)
-					return $.evolve({ installing: (ids) => [...ids, hit.projectId] }).run(
+					return titled.evolve({ installing: (ids) => [...ids, hit.projectId] }).run(
 						InstallModpack.make({
 							projectId: hit.projectId,
 							versionId: hit.latestVersion,
@@ -190,7 +194,7 @@ export const BrowsePage = Html.component({
 							targets: hit.targets,
 						},
 					})
-				return $.evolve({ installing: (ids) => [...ids, hit.projectId] }).run(
+				return titled.evolve({ installing: (ids) => [...ids, hit.projectId] }).run(
 					InstallProject.make({
 						where: whereOf(coreId),
 						instanceId,
@@ -222,7 +226,9 @@ export const BrowsePage = Html.component({
 					Notifications,
 					NotificationChange.Added({
 						notification: {
-							title: $.reads.intl.formatMessage(messages.installFailed, { project: projectId }),
+							title: $.reads.intl.formatMessage(messages.installFailed, {
+								project: $.model.titles[projectId] ?? projectId,
+							}),
 							text: reason,
 							type: 'error',
 						},

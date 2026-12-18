@@ -109,11 +109,16 @@ export const ProjectPage = Html.component({
 			query: GetProjectVersions,
 			args: ({ props, queries }) => {
 				const instance = queries.instance[0]?.result
+				// Only a mod runs on the instance's loader; packs and shaders name their own, as in Browse.
+				const mod =
+					AsyncResult.isSuccess(queries.project) && queries.project.value.projectType === 'mod'
 				return instance !== undefined && AsyncResult.isSuccess(instance)
 					? {
 							id: props.id,
 							gameVersions: [instance.value.gameVersion],
-							...(instance.value.loader === 'vanilla' ? {} : { loaders: [instance.value.loader] }),
+							...(instance.value.loader === 'vanilla' || !mod
+								? {}
+								: { loaders: [instance.value.loader] }),
 						}
 					: { id: props.id }
 			},
