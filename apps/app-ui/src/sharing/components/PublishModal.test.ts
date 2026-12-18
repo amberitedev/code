@@ -41,8 +41,8 @@ it.effect('pushes the files the owner ticked and drops the ones they unticked', 
 						serverCoreId: 'home',
 					}),
 				)
-				.resolve(PublishShare, { _tag: 'Pushed' })
-				.emitted({ _tag: 'Closed' }),
+				.resolve(PublishShare, { _tag: 'Pushed', sharedInstanceId: 'share' })
+				.emitted({ _tag: 'Closed', pushed: 'share' }),
 	),
 )
 

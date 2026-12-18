@@ -33,11 +33,12 @@ const Message = UiSchema.TaggedEnum({
 	ClickedPush: {},
 	ToggledFile: { path: Schema.String },
 	Hid: {},
-	Pushed: {},
+	Pushed: { sharedInstanceId: Schema.String },
 	FailedPush: { reason: Schema.String },
 })
 
-const PublishModalEvents = UiSchema.TaggedEnum({ Closed: {} })
+/** `pushed` is the share's id once a push went through. */
+const PublishModalEvents = UiSchema.TaggedEnum({ Closed: { pushed: Schema.NullOr(Schema.String) } })
 
 /** Pushes a new version of the instance's share, with the files chosen. */
 export class PublishShare extends Command.Service<PublishShare>()('sharing/PublishShare', {
@@ -58,7 +59,7 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 					engine.PublishSharedInstance({ instanceId, filePaths, removedPaths, serverCoreId }).pipe(
 						Effect.catchTags({ RpcClientError: Effect.die }),
 						Effect.match({
-							onSuccess: () => Message.Pushed(),
+							onSuccess: (share) => Message.Pushed({ sharedInstanceId: share.id }),
 							onFailure: (error) => Message.FailedPush({ reason: error.message }),
 						}),
 					),
@@ -126,8 +127,9 @@ export const PublishModalNoDeps = Html.component({
 				}),
 			)
 		},
-		Hid: ($) => $.evolve({ closing: true }).emit(PublishModalEvents.Closed()),
-		Pushed: ($) => $.evolve({ closing: true }).emit(PublishModalEvents.Closed()),
+		Hid: ($) => $.evolve({ closing: true }).emit(PublishModalEvents.Closed({ pushed: null })),
+		Pushed: ($, { sharedInstanceId }) =>
+			$.evolve({ closing: true }).emit(PublishModalEvents.Closed({ pushed: sharedInstanceId })),
 		FailedPush: ($, { reason }) => $.evolve({ error: reason }),
 	},
 	view: (h, model) => {

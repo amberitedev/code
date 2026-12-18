@@ -5,6 +5,7 @@ import { Admonition } from '@amberite/effect-ui/components/base/Admonition'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { CopyCode } from '@amberite/effect-ui/components/base/CopyCode'
 import { EmptyState } from '@amberite/effect-ui/components/base/EmptyState'
+import { NewModal } from '@amberite/effect-ui/components/modal/NewModal'
 import { InlineEditableText } from '@amberite/effect-ui/components/base/InlineEditableText'
 import { NavTabs } from '@amberite/effect-ui/components/base/NavTabs'
 import { ServerStatCard } from '@amberite/effect-ui/components/servers/ServerStatCard'
@@ -50,6 +51,15 @@ export const ServerTab = Schema.Literals([
 ])
 export type ServerTab = typeof ServerTab.Type
 
+/** What a server is told to apply after a push: the latest version of its instance's share. */
+const Follow = Schema.Struct({
+	coreId: Schema.String,
+	instanceId: Schema.String,
+	instanceName: Schema.String,
+	sharedInstanceId: Schema.String,
+	players: Schema.Number,
+})
+
 const Message = UiSchema.TaggedEnum({
 	ClickedPower: {
 		coreId: Schema.String,
@@ -67,8 +77,40 @@ const Message = UiSchema.TaggedEnum({
 	CheckedReach: {},
 	FailedCheckReach: { message: Schema.String },
 	ClickedPush: {},
-	ClosedPush: {},
+	ClosedPush: { follow: Schema.NullOr(Follow) },
+	AnsweredRestart: { restart: Schema.NullOr(Schema.Boolean) },
+	Followed: { restart: Schema.Boolean },
 })
+
+/** Has the server apply the share's latest version, now with a restart or when it next stops. */
+export class FollowServer extends Command.Service<FollowServer>()('servers/FollowServer', {
+	args: { serverId: Schema.String, follow: Follow, restart: Schema.Boolean },
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Cores,
+			(cores) =>
+				({ serverId, follow: { coreId, instanceId, instanceName, sharedInstanceId }, restart }) =>
+					Effect.scoped(
+						Effect.flatMap(cores.client(coreId), (core) =>
+							core.FollowInstance({
+								serverId,
+								instanceId,
+								instanceName,
+								sharedInstanceId,
+								restart,
+							}),
+						),
+					).pipe(
+						answer(
+							() => Message.Followed({ restart }),
+							(message) => Message.Failed({ title: 'Server not updated', message }),
+						),
+					),
+		),
+	)
+}
 
 export class SetServerPower extends Command.Service<SetServerPower>()('servers/SetPower', {
 	args: {
@@ -247,7 +289,7 @@ export const ServerManage = Html.component({
 		serverId: Schema.String,
 		tab: ServerTab,
 	}),
-	model: Schema.Struct({ pushing: Schema.Boolean }),
+	model: Schema.Struct({ pushing: Schema.Boolean, asking: Schema.NullOr(Follow) }),
 	message: Message,
 	queries: {
 		servers: {
@@ -267,10 +309,36 @@ export const ServerManage = Html.component({
 	},
 })
 	.make({
-		init: () => ({ pushing: false }),
+		init: () => ({ pushing: false, asking: null }),
 		update: {
 			ClickedPush: ($) => $.evolve({ pushing: true }),
-			ClosedPush: ($) => $.evolve({ pushing: false }),
+			ClosedPush: ($, { follow }) => {
+				if (follow === null) return $.evolve({ pushing: false })
+				if (follow.players > 0) return $.evolve({ pushing: false, asking: follow })
+				return $.evolve({ pushing: false }).run(
+					FollowServer.make({ serverId: $.props.serverId, follow, restart: true }),
+				)
+			},
+			AnsweredRestart: ($, { restart }) => {
+				const follow = $.model.asking
+				if (follow === null || restart === null) return $.evolve({ asking: null })
+				return $.evolve({ asking: null }).run(
+					FollowServer.make({ serverId: $.props.serverId, follow, restart }),
+				)
+			},
+			Followed: ($, { restart }) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: 'Update pushed',
+							text: restart
+								? 'A running server restarts to apply it.'
+								: 'A running server takes it the next time it stops.',
+							type: 'success',
+						},
+					}),
+				),
 			ClickedPower: ($, { coreId, action }) =>
 				$.run(SetServerPower.make({ coreId, serverId: $.props.serverId, action })),
 			ChangedPower: ($) => $.model,
@@ -525,7 +593,50 @@ export const ServerManage = Html.component({
 					PublishModal(h, {
 						key: 'push',
 						props: { instanceId: server.linkedInstance.id, serverCoreId: coreId },
-						onEmit: { Closed: () => Message.ClosedPush() },
+						onEmit: {
+							Closed: ({ pushed }) =>
+								Message.ClosedPush({
+									follow:
+										pushed === null || server.linkedInstance === null
+											? null
+											: {
+													coreId,
+													instanceId: server.linkedInstance.id,
+													instanceName: server.linkedInstance.name,
+													sharedInstanceId: pushed,
+													players: server.players?.length ?? 0,
+												},
+								}),
+						},
+					}),
+				model.asking !== null &&
+					NewModal(h, {
+						key: 'players',
+						props: { open: true, header: 'Players are online', maxWidth: '30rem' },
+						onEmit: {
+							Hide: () => Message.AnsweredRestart({ restart: null }),
+							AfterHide: () => undefined,
+						},
+						slots: {
+							body: h.div.class('flex flex-col gap-6').children(
+								h.p
+									.class('m-0')
+									.children(
+										`${model.asking.players === 1 ? '1 player is' : `${model.asking.players} players are`} on the server. Restarting now disconnects them.`,
+									),
+								h.div.class('flex flex-wrap justify-end gap-2').children(
+									Button(h, {})
+										.on('click', Message.AnsweredRestart({ restart: null }))
+										.children('Cancel'),
+									Button(h, {})
+										.on('click', Message.AnsweredRestart({ restart: false }))
+										.children('Apply on next stop'),
+									Button(h, { type: 'colored', color: 'brand' })
+										.on('click', Message.AnsweredRestart({ restart: true }))
+										.children('Restart now'),
+								),
+							),
+						},
 					}),
 			)
 		},
@@ -537,6 +648,7 @@ export const ServerManage = Html.component({
 				CoreReachable.layer,
 				ServerInstalls.layer,
 				SetServerPower.layer,
+				FollowServer.layer,
 				CheckServerReach.layer,
 				RenameServer.layer,
 				CancelInstall.layer,

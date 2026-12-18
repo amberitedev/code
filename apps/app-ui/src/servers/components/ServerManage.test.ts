@@ -1,6 +1,7 @@
 import type { Server } from '@amberite/contracts/core'
 import { InstallFailed, type WorkflowRun } from '@amberite/contracts/engine'
 import { I18n } from '@amberite/effect-ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
 import { it } from '@effect/vitest'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -12,6 +13,7 @@ import { PublishModal } from '../../sharing/components/PublishModal.ts'
 import {
 	CancelInstall,
 	CheckServerReach,
+	FollowServer,
 	type ServerTab,
 	ServerManage,
 	SetServerPower,
@@ -98,25 +100,58 @@ it.effect('holds power changes while its Core is not reached', () =>
 	),
 )
 
-it.effect('pushes an update of the instance a server follows', () =>
+const linked = (players: ReadonlyArray<string> | null) =>
+	server({
+		power: players === null ? 'stopped' : 'running',
+		players,
+		linkedInstance: {
+			id: 'pack',
+			name: 'Pack',
+			state: 'upToDate',
+			error: null,
+			sharedInstanceId: 'share',
+			version: 1,
+		},
+	})
+
+const pushed = (text: string) =>
+	NotificationChange.Added({ notification: { title: 'Update pushed', text, type: 'success' } })
+
+const follow = (restart: boolean) =>
+	FollowServer.make({
+		serverId: 'survival',
+		follow: {
+			coreId: 'core',
+			instanceId: 'pack',
+			instanceName: 'Pack',
+			sharedInstanceId: 'share',
+			players: restart ? 0 : 1,
+		},
+		restart,
+	})
+
+it.effect('pushes the instance a server follows, then has the server apply it', () =>
 	scene('overview', (s) =>
 		s
-			.loaded('servers', core, [
-				server({
-					linkedInstance: {
-						id: 'pack',
-						name: 'Pack',
-						state: 'upToDate',
-						error: null,
-						sharedInstanceId: 'share',
-						version: 1,
-					},
-				}),
-			])
+			.loaded('servers', core, [linked(null)])
 			.click(button('Push update'))
-			.childEmit(PublishModal, 'push', { _tag: 'Closed' })
-			.expect(button('Push update'))
-			.toExist(),
+			.childEmit(PublishModal, 'push', { _tag: 'Closed', pushed: 'share' })
+			.expectExact(follow(true))
+			.resolve(FollowServer, { _tag: 'Followed', restart: true })
+			.sent(Notifications, pushed('A running server restarts to apply it.')),
+	),
+)
+
+it.effect('asks before restarting a server with players on', () =>
+	scene('overview', (s) =>
+		s
+			.loaded('servers', core, [linked(['alice'])])
+			.click(button('Push update'))
+			.childEmit(PublishModal, 'push', { _tag: 'Closed', pushed: 'share' })
+			.click(button('Apply on next stop'))
+			.expectExact(follow(false))
+			.resolve(FollowServer, { _tag: 'Followed', restart: false })
+			.sent(Notifications, pushed('A running server takes it the next time it stops.')),
 	),
 )
 
