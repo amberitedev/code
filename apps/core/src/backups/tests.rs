@@ -47,7 +47,7 @@ async fn setup() -> Setup {
         paths.clone(),
         db.clone(),
         servers,
-        crate::api::events::sender(),
+        rsfx::reactivity::Reactivity::new(),
     )
     .await
     .unwrap();
@@ -81,26 +81,23 @@ fn entries(zip: &Path) -> Vec<String> {
 async fn a_backup_holds_the_world_and_settings_and_restores_them() {
     let setup = setup().await;
     let backups = &setup.backups;
-    let mut events = backups.events.subscribe();
+    let mut changed = Box::pin(backups.reactivity.stream(
+        [super::key(&setup.server)],
+        || std::future::ready(Ok::<_, rsfx::Never>(())),
+    ));
+    futures::StreamExt::next(&mut changed).await;
     let (id, operation) = backups
         .create(&setup.server, "First", Kind::Manual, None)
         .await
         .unwrap();
     backups.wait(operation).await.unwrap();
-    // Unix seconds, as Kyros sends them.
-    let (started, finished) = loop {
-        if let CoreEvent::BackupProgress {
-            id: progress,
-            state: BackupState::Done,
-            start_time: Some(started),
-            finish_time: Some(finished),
-            ..
-        } = events.recv().await.unwrap()
-        {
-            assert_eq!(progress, id);
-            break (started, finished);
-        }
-    };
+    futures::StreamExt::next(&mut changed).await;
+    assert_eq!(backups.progress(operation), None, "it ended");
+    let ran = records::operation(&setup.db, operation)
+        .await
+        .unwrap()
+        .unwrap();
+    let (started, finished) = (ran.started_at.unwrap(), ran.ended_at.unwrap());
     let now = crate::access::now();
     assert!((now - 60..=now).contains(&started), "{started}");
     assert!((started..=now).contains(&finished), "{finished}");

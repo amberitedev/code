@@ -15,7 +15,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use contracts::core::FailedTrial;
 use serde::{Deserialize, Serialize};
 
 use crate::{daemon::paths::Paths, util::if_present};
@@ -40,6 +39,28 @@ pub struct State {
 }
 
 /// What happened, for a person, after "Core <version>".
+/// How a version on trial failed, as the launcher saw it. Kept in the versions file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailedTrial {
+    /// The OS would not run its binary.
+    NotStarted,
+    /// It ran, and exited before it answered a request.
+    Exited,
+    /// It ran, and did not answer a request within a minute.
+    NoAnswer,
+}
+
+impl From<super::WireTrial> for FailedTrial {
+    fn from(trial: super::WireTrial) -> Self {
+        match trial {
+            super::WireTrial::NotStarted => Self::NotStarted,
+            super::WireTrial::Exited => Self::Exited,
+            super::WireTrial::NoAnswer => Self::NoAnswer,
+        }
+    }
+}
+
 pub fn describe_failure(trial: FailedTrial) -> &'static str {
     match trial {
         FailedTrial::NotStarted => {

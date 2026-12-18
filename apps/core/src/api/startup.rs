@@ -2,22 +2,22 @@
 //! Minecraft version needs, or, as an advanced override, a custom Java path. Both run as
 //! `copal-servers` like every server.
 
-use std::sync::Arc;
-
-use axum::extract::State;
-use contracts::{
-    ApiError, Empty, ErrorCode, Json,
-    core::{Action, ChangeStartup, GetStartup, RuntimeOptions, SetJava},
-    server::Req,
-};
-
+use contracts::{ApiError, ErrorCode};
 use engine::state::InstanceLaunchOverridesPatch;
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
-use super::{CoreState, internal};
+use super::{Core, CoreState, die, invalid, internal, not_found, unary};
 use crate::{
-    access::{Caller, CoreCaller, activity},
-    servers::{ServerError, launch, platform, server_rows},
+    CoreRpcs,
+    access::{Caller, activity},
+    core_rpcs::{
+        GetStartup, GetStartupError, SetJava, SetJavaError, SetStartup,
+        SetStartupError,
+    },
+    servers::{launch, platform, server_rows},
 };
+
+rsfx::import!({ Action, Startup } from "@amberite/contracts/core");
 
 /// Java majors Core installs.
 const MAJORS: [u32; 5] = [8, 11, 17, 21, 25];
@@ -37,10 +37,6 @@ async fn set_major(
             format!("Core installs Java {MAJORS:?}, not {major}."),
         ));
     }
-    server_rows::get(&state.db, &state.engine, id)
-        .await
-        .map_err(internal)?
-        .ok_or_else(|| ServerError::NotFound(id.into()))?;
     // The major the version needs is the default, not a choice: stored, it would pin the server
     // to it after a game version change.
     let platform = platform::platform(&state.engine, id)
@@ -58,96 +54,107 @@ async fn set_major(
     server_rows::set_java_version(&state.db, id, chosen.map(i64::from))
         .await
         .map_err(internal)?;
-    activity::log(&state.db, caller, Some(id), Action::SettingsChanged).await;
+    activity::log(&state.db, caller, Some(id), Action::SettingsChanged {})
+        .await;
     Ok(())
 }
 
-pub async fn get(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    Req { params, .. }: Req<GetStartup>,
-) -> Result<Json<RuntimeOptions>, ApiError> {
-    let id = params.id;
-    state.access.require(&caller, &id).await?;
-    let row = server_rows::get(&state.db, &state.engine, &id)
-        .await
-        .map_err(internal)?
-        .ok_or_else(|| ServerError::NotFound(id.clone()))?;
-    let Some(platform) = platform::platform(&state.engine, &id)
-        .await
-        .map_err(super::api_error)?
-    else {
-        return Ok(Json(RuntimeOptions {
-            java_version: None,
-            original_invocation: None,
-        }));
-    };
-    let java_version =
-        launch::java_major(&state.engine, &row, &platform.game_version)
+pub fn register(
+    builder: RpcServerBuilder<CoreRpcs>,
+    core: &Core,
+) -> RpcServerBuilder<CoreRpcs> {
+    unary!(builder, core, [get_startup, set_startup, set_java])
+}
+
+impl Core {
+    async fn get_startup(
+        &self,
+        GetStartup { server_id: id }: GetStartup,
+        call: RpcContext,
+    ) -> Result<Startup, Failure<GetStartupError>> {
+        self.on_server(&call, &id).await?;
+        let row = server_rows::get(&self.db, &self.engine, &id)
             .await
-            .ok();
-    let original_invocation =
-        engine::server::server_command(&state.engine, &id)
-            .await
-            .ok()
-            .map(|command| {
-                // Shown with the tuned flags, whatever the server's own.
-                let tuned = server_rows::ServerRow {
-                    jvm_flags: None,
-                    ..row.clone()
-                };
-                launch::invocation(&launch::args(
-                    state.servers.paths(),
-                    &tuned,
-                    command.args,
-                ))
+            .map_err(die)?
+            .ok_or_else(|| not_found(&id))?;
+        let Some(platform) =
+            platform::platform(&self.engine, &id).await.map_err(die)?
+        else {
+            return Ok(Startup {
+                java_version: None,
+                original_invocation: None,
             });
-    Ok(Json(RuntimeOptions {
-        java_version,
-        original_invocation,
-    }))
-}
-
-pub async fn change(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    Req { params, body, .. }: Req<ChangeStartup>,
-) -> Result<Empty, ApiError> {
-    state.access.require(&caller, &params.id).await?;
-    set_major(&state, &caller, &params.id, body.java_version).await?;
-    Ok(Empty)
-}
-
-/// A custom Java path, or null for Core's. It must be an absolute path to a file.
-pub async fn set_java_path(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    Req { params, body, .. }: Req<SetJava>,
-) -> Result<Empty, ApiError> {
-    let id = params.id;
-    state.access.require(&caller, &id).await?;
-    server_rows::get(&state.db, &state.engine, &id)
-        .await
-        .map_err(internal)?
-        .ok_or_else(|| ServerError::NotFound(id.clone()))?;
-    if let Some(path) = &body.path {
-        let path = std::path::Path::new(path);
-        if !path.is_absolute() || !path.is_file() {
-            return Err(ApiError::new(
-                ErrorCode::InvalidInput,
-                "A custom Java is an absolute path to its java binary on the Core's machine.",
-            ));
-        }
+        };
+        let java_version =
+            launch::java_major(&self.engine, &row, &platform.game_version)
+                .await
+                .ok();
+        let original_invocation =
+            engine::server::server_command(&self.engine, &id)
+                .await
+                .ok()
+                .map(|command| {
+                    // Shown with the tuned flags, whatever the server's own.
+                    let tuned = server_rows::ServerRow {
+                        jvm_flags: None,
+                        ..row.clone()
+                    };
+                    launch::invocation(&launch::args(
+                        self.servers.paths(),
+                        &tuned,
+                        command.args,
+                    ))
+                });
+        Ok(Startup {
+            java_version,
+            original_invocation,
+        })
     }
-    super::performance::edit_launch(
-        &state,
-        &id,
-        InstanceLaunchOverridesPatch {
-            java_path: Some(body.path),
-            ..Default::default()
-        },
-    )
-    .await?;
-    activity::log(&state.db, &caller, Some(&id), Action::SettingsChanged).await;
-    Ok(Empty)
+
+    async fn set_startup(
+        &self,
+        SetStartup {
+            server_id,
+            java_version,
+        }: SetStartup,
+        call: RpcContext,
+    ) -> Result<(), Failure<SetStartupError>> {
+        let caller = self.on_server(&call, &server_id).await?;
+        set_major(self, &caller, &server_id, java_version)
+            .await
+            .map_err(invalid)
+    }
+
+    async fn set_java(
+        &self,
+        SetJava {
+            server_id: id,
+            path,
+        }: SetJava,
+        call: RpcContext,
+    ) -> Result<(), Failure<SetJavaError>> {
+        let caller = self.on_server(&call, &id).await?;
+        if let Some(path) = &path {
+            let path = std::path::Path::new(path);
+            if !path.is_absolute() || !path.is_file() {
+                return Err(invalid(ApiError::new(
+                    ErrorCode::InvalidInput,
+                    "A custom Java is an absolute path to its java binary on the Core's machine.",
+                )));
+            }
+        }
+        super::performance::edit_launch(
+            self,
+            &id,
+            InstanceLaunchOverridesPatch {
+                java_path: Some(path),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(invalid)?;
+        activity::log(&self.db, &caller, Some(&id), Action::SettingsChanged {})
+            .await;
+        Ok(())
+    }
 }

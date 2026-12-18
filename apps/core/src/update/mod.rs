@@ -20,7 +20,9 @@ use std::{
     time::Duration,
 };
 
-use contracts::core::{Action, ActionUser, Channel, UpdateStatus};
+rsfx::import!({
+    Action, ActionUser, FailedTrial as WireTrial, UpdateStatus
+} from "@amberite/contracts/core");
 use futures::StreamExt;
 use rsfx::sql_sqlite::SqliteClient;
 use semver::Version;
@@ -30,7 +32,7 @@ use tokio::{io::AsyncWriteExt, sync::Notify};
 use tracing::{info, warn};
 
 use crate::{daemon::paths::Paths, servers::Servers, util::if_present};
-use release::{Manifest, ManifestError, Release};
+use release::{Channel, Manifest, ManifestError, Release};
 
 /// Where releases are listed when `update_url` is not set.
 pub const RELEASES: &str =
@@ -245,17 +247,23 @@ impl Updater {
         Ok(UpdateStatus {
             version: version.to_string(),
             target: release::TARGET.map(Into::into),
-            channel,
+            channel: channel.into(),
             auto_update,
             update_available: checked.latest.as_ref().is_some_and(|latest| {
                 latest > &version && !failed_before(latest, failed.as_deref())
             }),
             latest: checked.latest.map(|latest| latest.to_string()),
-            checked_at: checked.at.map(crate::access::at),
+            checked_at: checked.at.map(|at| crate::access::at(at).into()),
             check_error: checked.error,
             previous: state.as_ref().and_then(|state| state.previous.clone()),
             failed,
-            failed_reason: state.and_then(|state| state.failed_reason),
+            failed_reason: state
+                .and_then(|state| state.failed_reason)
+                .map(|trial| match trial {
+                    versions::FailedTrial::NotStarted => WireTrial::NotStarted,
+                    versions::FailedTrial::Exited => WireTrial::Exited,
+                    versions::FailedTrial::NoAnswer => WireTrial::NoAnswer,
+                }),
         })
     }
 
@@ -365,7 +373,7 @@ impl Updater {
                             Ok(version) => {
                                 crate::access::activity::log(
                                     &self.db,
-                                    ActionUser::Core,
+                                    ActionUser::Core {},
                                     None,
                                     Action::CoreUpdated {
                                         version: version.to_string(),

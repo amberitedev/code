@@ -237,8 +237,11 @@ export const CoreMachineRpcs = RpcGroup.make(
 		RpcGroup.make(
 			/** The running version, the newest release and the update settings. */
 			Rpc.make('GetUpdate', { success: UpdateStatus, error: Schema.Union(owner) }),
-			/** Looks up the newest release now. */
-			Rpc.make('CheckForUpdate', { success: UpdateStatus, error: Schema.Union(owner) }),
+			/** Looks up the newest release now. Nothing released on the channel is unavailable. */
+			Rpc.make('CheckForUpdate', {
+				success: UpdateStatus,
+				error: Schema.Union([...owner, UpdateUnavailable, UpdateFailed]),
+			}),
 			/**
 			 * The Core restarts into the newest release right after answering. Its shape never
 			 * changes, so an App can update a Core that speaks an older protocol.

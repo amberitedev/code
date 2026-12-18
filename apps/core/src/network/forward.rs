@@ -69,6 +69,8 @@ pub struct Network {
     on: bool,
     routing: tokio::sync::Mutex<Routing>,
     reports: std::sync::Mutex<HashMap<String, Report>>,
+    /// Tells `WatchServers` that a report changed.
+    reactivity: rsfx::reactivity::Reactivity,
     /// Where players join this Core's servers: its public address, or its own network's when it
     /// has none. Backend sync keeps it current (`access::sync`).
     join_ip: std::sync::Mutex<Option<IpAddr>>,
@@ -150,6 +152,7 @@ impl Network {
         api_port: u16,
         installed: bool,
         on: bool,
+        reactivity: rsfx::reactivity::Reactivity,
     ) -> Self {
         Self {
             db,
@@ -158,6 +161,7 @@ impl Network {
             on,
             routing: tokio::sync::Mutex::default(),
             reports: std::sync::Mutex::default(),
+            reactivity,
             join_ip: std::sync::Mutex::default(),
             connect_port: std::sync::Mutex::default(),
         }
@@ -166,7 +170,7 @@ impl Network {
     /// A Network that never forwards or checks anything.
     #[cfg(test)]
     pub fn off(db: SqlitePool) -> Self {
-        Self::new(db, 0, false, false)
+        Self::new(db, 0, false, false, rsfx::reactivity::Reactivity::new())
     }
 
     /// The Core's API port, which the store and Connect share.
@@ -472,6 +476,7 @@ impl Network {
                 at: now(),
             },
         );
+        self.reactivity.invalidate([crate::servers::LIST]);
     }
 
     /// Ask the router to forward `port` for `key`, renewing a mapping it already has, also one
@@ -552,7 +557,9 @@ impl Network {
     /// mapping only the router can remove stays, saved, until it can be asked: each reconcile
     /// tries again.
     async fn close(&self, key: &str) {
-        self.reports.lock().expect("not poisoned").remove(key);
+        if self.reports.lock().expect("not poisoned").remove(key).is_some() {
+            self.reactivity.invalidate([crate::servers::LIST]);
+        }
         let mut routing = self.routing.lock().await;
         routing.renew.remove(key);
         let Some(mapping) = routing.mappings.remove(key) else {

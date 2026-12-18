@@ -31,7 +31,7 @@ use std::{
 };
 
 use color_eyre::eyre::Result;
-use contracts::core::{Action, ActionUser};
+rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
 use engine::Engine;
 use sqlx::SqlitePool;
 use tokio::sync::{broadcast, watch as notify};
@@ -214,6 +214,9 @@ impl Drop for Copying {
 }
 
 /// How long a new shim may take to start Java.
+/// The Reactivity key `WatchServers` reads on, besides the engine's instance list.
+pub const LIST: &str = "core:servers";
+
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How many console lines a crash keeps.
@@ -252,6 +255,10 @@ impl Servers {
         servers.scan().await?;
         tokio::spawn(Arc::clone(&servers).watch());
         tokio::spawn(Self::sample_usage(Arc::downgrade(&servers)));
+        tokio::spawn(Self::forward_changes(
+            Arc::downgrade(&servers),
+            servers.changes(),
+        ));
         Ok(servers)
     }
 
@@ -302,6 +309,19 @@ impl Servers {
     /// restart or a hot backup's copy starts or ends.
     pub fn changes(&self) -> notify::Receiver<()> {
         self.changed.subscribe()
+    }
+
+    /// Something `WatchServers` shows changed beyond a phase, such as a player joining.
+    pub fn list_changed(&self) {
+        self.engine.pool().reactivity().invalidate([LIST]);
+    }
+
+    /// Tells `WatchServers` of every change of phase.
+    async fn forward_changes(me: Weak<Self>, mut changes: notify::Receiver<()>) {
+        while changes.changed().await.is_ok() {
+            let Some(servers) = me.upgrade() else { return };
+            servers.list_changed();
+        }
     }
 
     /// Wait until `done` holds, looking again on every change [`Servers::changes`] reports.
@@ -510,10 +530,10 @@ impl Servers {
                             .await
                             .ok()
                             .flatten()
-                            .map(|server| server.memory_mb);
+                            .and_then(|server| u32::try_from(server.memory_mb).ok());
                     self.recorder.note_at(
                         ended.at,
-                        ActionUser::Core,
+                        ActionUser::Core {},
                         Some(id),
                         Action::ServerCrashed {
                             exit_code,
@@ -599,9 +619,9 @@ impl Servers {
                 // The caller records an owner's start; a crash restart has no caller.
                 if crashed.is_some() {
                     self.recorder.note(
-                        ActionUser::CrashRestart,
+                        ActionUser::CrashRestart {},
                         Some(id),
-                        Action::ServerStarted,
+                        Action::ServerStarted {},
                     );
                 }
                 self.gave_up.lock().expect("not poisoned").remove(id);
@@ -1410,20 +1430,26 @@ mod tests {
         servers.recorder.flush().await;
         let events = crate::access::activity::events(
             &db,
-            &contracts::core::EventLogQuery::default(),
+            &crate::access::activity::EventLogQuery {
+                from: None,
+                to: None,
+                server_id: None,
+                problems_only: None,
+                limit: None,
+                order: None,
+                cursor: None,
+                after: None,
+            },
         )
         .await
         .unwrap()
-        .data;
+        .entries;
         assert!(
             matches!(
                 &events[..],
-                [contracts::core::ActionEntry {
-                    action: Action::ServerCrashed { exit_code: None, .. },
-                    actor: ActionUser::Core,
-                    server_id: Some(id),
-                    ..
-                }] if id == server
+                [entry] if matches!(entry.action, Action::ServerCrashed { exit_code: None, .. })
+                    && matches!(entry.actor, ActionUser::Core {})
+                    && entry.server_id.as_ref().is_some_and(|id| id == server)
             ),
             "only the crash is an event: {events:?}"
         );

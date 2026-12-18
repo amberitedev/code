@@ -19,11 +19,10 @@ use std::{
 };
 
 use color_eyre::eyre::{Result, WrapErr};
-use contracts::core::FailedTrial;
 use tokio::process::{Child, Command};
 use tracing::{error, info, warn};
 
-use super::versions;
+use super::versions::{self, FailedTrial};
 use crate::daemon::paths::Paths;
 
 /// The exit code with which Core asks to be started again, now as the active version.

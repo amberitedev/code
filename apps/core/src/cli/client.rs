@@ -1,32 +1,29 @@
-//! HTTP and the `/events` socket over Core's local socket, which only `copal` and the owner may
-//! open. A request that arrives this way is the owner's, with no token or ticket.
+//! Typed calls over Core's local socket, which only `copal` and the owner may open. A call that
+//! arrives this way is the owner's, with no token or ticket.
 
-use axum::http::{HeaderValue, Request, header};
-use bytes::Bytes;
-use color_eyre::eyre::{Result, WrapErr, bail};
-use contracts::{
-    ApiError, Empty,
-    core::{CheckHealth, CoreEvent},
-};
-use http_body_util::{BodyExt, Full};
+use axum::http::{Request, StatusCode, header};
+use color_eyre::eyre::{Result, bail};
 use hyper_util::rt::TokioIo;
-use tokio_tungstenite::WebSocketStream;
+use rsfx::{
+    rpc::{RpcClient, RpcSerialization},
+    socket::Socket,
+};
+use tokio::sync::OnceCell;
 
 use crate::{
-    access::local::{self, Stream},
+    CoreRpcs,
+    access::local,
+    core_rpcs::CheckHealth,
     daemon::{config, dev, install, paths::Paths, service},
 };
 
-/// Core answered with an error.
-#[derive(Debug, thiserror::Error)]
-#[error("{}", .0.description)]
-pub struct Refused(pub ApiError);
+pub use super::call::Refused;
 
 /// Core took the connection and closed it without answering, which is how it refuses a user
 /// other than the one who set it up, root included.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
-pub struct Closed(String);
+pub struct Closed(pub(super) String);
 
 /// Core could not be reached over the local socket.
 #[derive(Debug, thiserror::Error)]
@@ -98,7 +95,7 @@ const NOT_ANSWERING_DEV: &str =
 /// other than the owner's, root included, but a Core that stops mid-request looks the same, so
 /// the message says what Core does rather than claiming a refusal. Under `sudo` the way out is
 /// to run the command without it.
-fn refused_message() -> String {
+pub(super) fn refused_message() -> String {
     // The pipe itself keeps other users out on Windows: there, this is a Core that died.
     if cfg!(windows) {
         return "Amberite Core stopped answering".into();
@@ -114,9 +111,10 @@ fn refused_message() -> String {
     }
 }
 
-/// One connection per request.
+/// One connection, opened on the first call.
 pub struct Client {
     paths: Paths,
+    rpc: OnceCell<RpcClient<CoreRpcs>>,
 }
 
 impl Client {
@@ -127,109 +125,52 @@ impl Client {
 
     /// The Core on the data folder `paths`.
     pub fn at(paths: Paths) -> Self {
-        Self { paths }
+        Self {
+            paths,
+            rpc: OnceCell::new(),
+        }
     }
 
     /// Whether Core answers on its local socket.
     pub async fn is_up(&self) -> bool {
-        super::call::call::<CheckHealth>(self, &(), &(), Empty)
-            .await
-            .is_ok()
+        self.call(CheckHealth {}).await.is_ok()
     }
 
-    /// Send `request` and return the status, content type and body of a successful answer.
-    pub(super) async fn send(
-        &self,
-        request: Request<Bytes>,
-    ) -> Result<(u16, Option<String>, Bytes)> {
-        let mut sender = hyper::client::conn::http1::handshake(TokioIo::new(
-            self.connect().await?,
-        ))
-        .await
-        .map(|(sender, connection)| {
-            tokio::spawn(connection);
-            sender
-        })?;
-        let path = request.uri().path().to_owned();
-        let (mut parts, body) = request.into_parts();
-        parts
-            .headers
-            .insert(header::HOST, HeaderValue::from_static("copal"));
+    /// The RPC connection, opened by upgrading a request to `/rpc`.
+    pub(super) async fn rpc(&self) -> Result<&RpcClient<CoreRpcs>> {
+        self.rpc.get_or_try_init(|| self.open()).await
+    }
+
+    async fn open(&self) -> Result<RpcClient<CoreRpcs>> {
+        let stream = local::connect(&self.paths)
+            .await
+            .map_err(|_| Unreachable)?;
+        let (mut sender, connection) =
+            hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
+        tokio::spawn(connection.with_upgrades());
+        let request = Request::get("/rpc")
+            .header(header::HOST, "copal")
+            .header(header::UPGRADE, contracts::RPC_PROTOCOL)
+            .header(header::CONNECTION, "upgrade")
+            .body(http_body_util::Empty::<bytes::Bytes>::new())?;
         // Core drops a connection from an account other than `copal` and the owner without a
         // word, which reads here as a broken pipe or a closed connection.
-        let response = sender
-            .send_request(Request::from_parts(parts, Full::new(body)))
+        let mut response = sender
+            .send_request(request)
             .await
             .map_err(|_| Closed(refused_message()))?;
-        let status = response.status();
-        let content_type = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let body = response.into_body().collect().await?.to_bytes();
-        if status == axum::http::StatusCode::NOT_FOUND && body.is_empty() {
+        if response.status() != StatusCode::SWITCHING_PROTOCOLS {
             bail!(
-                "this Amberite Core does not know {path}; it may be older than this copal CLI"
+                "Amberite Core answered {} to its RPC socket; it may be older than this copal CLI",
+                response.status()
             );
         }
-        if !status.is_success() {
-            match serde_json::from_slice::<ApiError>(&body) {
-                Ok(error) => return Err(Refused(error).into()),
-                Err(_) => bail!(
-                    "Amberite Core answered {status}: {}",
-                    String::from_utf8_lossy(&body).trim()
-                ),
-            }
-        }
-        Ok((status.as_u16(), content_type, body))
-    }
-
-    /// The `/events` socket.
-    async fn events(&self) -> Result<WebSocketStream<Box<dyn Stream>>> {
-        let (socket, _) = tokio_tungstenite::client_async(
-            "ws://copal/events",
-            self.connect().await?,
-        )
-        .await
-        .wrap_err("Amberite Core refused the event socket")?;
-        Ok(socket)
-    }
-
-    /// Run a long op: `start` sends its route with the op id, and this waits for its `OpEnded`. The
-    /// socket opens first, so the end is never missed.
-    pub async fn op<F, Fut>(&self, start: F) -> Result<()>
-    where
-        F: FnOnce(String) -> Fut,
-        Fut: Future<Output = Result<()>>,
-    {
-        use futures::StreamExt;
-        use tokio_tungstenite::tungstenite::Message;
-
-        let op = uuid::Uuid::new_v4().to_string();
-        let mut socket = self.events().await?;
-        start(op.clone()).await?;
-        while let Some(message) = socket.next().await {
-            let Message::Text(text) = message? else {
-                continue;
-            };
-            // Console lines read as no `CoreEvent`, and are skipped.
-            if let Ok(CoreEvent::OpEnded { op: ended, error }) =
-                serde_json::from_str(&text)
-                && ended == op
-            {
-                return match error {
-                    Some(error) => Err(Refused(error).into()),
-                    None => Ok(()),
-                };
-            }
-        }
-        bail!("The event socket closed before the operation ended")
-    }
-
-    async fn connect(&self) -> Result<Box<dyn Stream>> {
-        local::connect(&self.paths)
+        let upgraded = hyper::upgrade::on(&mut response)
             .await
-            .map_err(|_| Unreachable.into())
+            .map_err(|_| Closed(refused_message()))?;
+        Ok(RpcClient::socket(
+            Socket::from_stream(TokioIo::new(upgraded)),
+            RpcSerialization::Ndjson,
+        ))
     }
 }

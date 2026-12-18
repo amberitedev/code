@@ -3,19 +3,18 @@
 use std::time::Duration;
 
 use color_eyre::eyre::Result;
-use contracts::{
-    Empty, ErrorCode, Json,
-    core::{
-        ApplyUpdate, ChangeUpdateSettings, Channel, CheckForUpdate,
-        CheckHealth, GetUpdate, InstallUpdate, RollBack, UpdateSettings,
-        UpdateStatus,
+use crate::{
+    core_rpcs::{
+        CheckForUpdate, CheckHealth, GetServerSettings, GetUpdate,
+        InstallUpdate, RollBack, SetServerSettings,
     },
+    update::release::Channel,
 };
+rsfx::import!({ UpdateStatus } from "@amberite/contracts/core");
 use serde::Serialize;
 
 use super::{
     Client, Done, Switch,
-    call::call,
     client::Refused,
     on_off,
     ui::{Mark, Ui},
@@ -65,7 +64,7 @@ pub async fn set_channel(
     let channel = match channel {
         Some(channel) => channel,
         None => {
-            let status = call::<GetUpdate>(client, &(), &(), Empty).await?;
+            let status = client.call(GetUpdate {}).await?;
             if !ui.terminal() {
                 ui.say(Mark::Info, self::channel(&status));
                 return Ok(Done::ok(&status));
@@ -85,7 +84,7 @@ pub async fn set_channel(
             ui.select_from(
                 "Which versions should it get?",
                 &items,
-                status.channel,
+                status.channel.into(),
             )?
         }
     };
@@ -102,7 +101,7 @@ pub async fn set_auto(
     let on = match switch {
         Some(switch) => bool::from(switch),
         None => {
-            let status = call::<GetUpdate>(client, &(), &(), Empty).await?;
+            let status = client.call(GetUpdate {}).await?;
             if !ui.terminal() {
                 ui.say(Mark::Info, on_off(status.auto_update));
                 return Ok(Done::ok(&status));
@@ -131,27 +130,34 @@ async fn change(
     channel: Option<Channel>,
     auto_update: Option<bool>,
 ) -> Result<Done> {
-    let change = UpdateSettings {
-        channel,
-        auto_update,
-    };
-    let status =
-        call::<ChangeUpdateSettings>(client, &(), &(), Json(change)).await?;
+    let status = save(client, channel, auto_update).await?;
     ui.outro(format!("Saved: {}", settings(&status)));
     Ok(Done::ok(&status))
+}
+
+/// Change the channel or auto-update, keeping the rest of the Core's settings.
+async fn save(
+    client: &Client,
+    channel: Option<Channel>,
+    auto_update: Option<bool>,
+) -> Result<UpdateStatus> {
+    let mut settings = client.call(GetServerSettings {}).await?;
+    if let Some(channel) = channel {
+        settings.update_channel = channel.into();
+    }
+    if let Some(auto_update) = auto_update {
+        settings.auto_update = auto_update;
+    }
+    client.call(SetServerSettings { settings }).await?;
+    client.call(GetUpdate {}).await
 }
 
 /// `copal update`.
 pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
     ui.begin();
     if args.channel.is_some() || args.auto.is_some() {
-        let change = UpdateSettings {
-            channel: args.channel,
-            auto_update: args.auto.map(bool::from),
-        };
         let status =
-            call::<ChangeUpdateSettings>(client, &(), &(), Json(change))
-                .await?;
+            save(client, args.channel, args.auto.map(bool::from)).await?;
         ui.outro(format!("Saved: {}", settings(&status)));
         return Ok(Done::ok(&status));
     }
@@ -160,15 +166,15 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
     }
 
     let spinner = ui.spinner("Checking for updates");
-    let status = match call::<CheckForUpdate>(client, &(), &(), Empty).await {
+    let status = match client.call(CheckForUpdate {}).await {
         Ok(status) => status,
         // Nothing released on the channel is nothing to do, not a failure.
         Err(error)
-            if error.downcast_ref::<Refused>().is_some_and(
-                |Refused(refused)| refused.error == ErrorCode::NotFound,
-            ) =>
+            if error
+                .downcast_ref::<Refused>()
+                .is_some_and(|refused| refused.tag == "UpdateUnavailable") =>
         {
-            let status = call::<GetUpdate>(client, &(), &(), Empty).await;
+            let status = client.call(GetUpdate {}).await;
             let status = match status {
                 Ok(status) => status,
                 Err(error) => {
@@ -244,13 +250,11 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
         return Ok(Done::ok(&status));
     }
     let spinner = ui.spinner(format!("Installing {latest}"));
-    let apply = ApplyUpdate {
-        allow_downgrade: args.allow_downgrade,
-        retry: args.retry,
+    let apply = InstallUpdate {
+        allow_downgrade: Some(args.allow_downgrade),
+        retry: Some(args.retry),
     };
-    let restarting = match call::<InstallUpdate>(client, &(), &(), Json(apply))
-        .await
-    {
+    let restarting = match client.call(apply).await {
         Ok(restarting) => restarting,
         Err(error) => {
             spinner.clear();
@@ -263,7 +267,7 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
 
 /// `copal update rollback`.
 async fn roll_back(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
-    let status = call::<GetUpdate>(client, &(), &(), Empty).await?;
+    let status = client.call(GetUpdate {}).await?;
     let Some(previous) = &status.previous else {
         ui.outro(format!(
             "No earlier version to go back to. Running {}",
@@ -288,7 +292,7 @@ async fn roll_back(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
         }
     }
     let spinner = ui.spinner(format!("Going back to {previous}"));
-    let restarting = match call::<RollBack>(client, &(), &(), Empty).await {
+    let restarting = match client.call(RollBack {}).await {
         Ok(restarting) => restarting,
         Err(error) => {
             spinner.clear();
@@ -341,7 +345,8 @@ pub fn news(status: &UpdateStatus) -> Option<(bool, String)> {
     }
     let how = status
         .failed_reason
-        .map_or("did not prove healthy", describe_failure);
+        .clone()
+        .map_or("did not prove healthy", |trial| describe_failure(trial.into()));
     Some((
         true,
         format!(
@@ -393,7 +398,7 @@ async fn restarted(
     let how = match outcome {
         RestartOutcome::WentBack => tokio::time::timeout(
             Duration::from_secs(5),
-            call::<GetUpdate>(client, &(), &(), Empty),
+            client.call(GetUpdate {}),
         )
         .await
         .ok()
@@ -402,7 +407,7 @@ async fn restarted(
         .and_then(|status| status.failed_reason),
         _ => None,
     }
-    .map_or("did not prove healthy", describe_failure);
+    .map_or("did not prove healthy", |trial| describe_failure(trial.into()));
     match (outcome, &running) {
         (RestartOutcome::Running, _) => {
             spinner.done(format!(
@@ -452,7 +457,7 @@ async fn wait_for(client: &Client, version: &str) -> Option<String> {
         // did not take over.
         seen = tokio::time::timeout(
             Duration::from_secs(5),
-            call::<CheckHealth>(client, &(), &(), Empty),
+            client.call(CheckHealth {}),
         )
         .await
         .ok()

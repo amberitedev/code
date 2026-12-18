@@ -188,10 +188,13 @@ export const PairingStatus = Schema.Struct({
 })
 export type PairingStatus = typeof PairingStatus.Type
 
+export const PairingUnavailableReason = Schema.Literals(['paired', 'tooSoon'])
+export type PairingUnavailableReason = typeof PairingUnavailableReason.Type
+
 /** Pairing changes only while the Core is unpaired, or by the owner removing it. */
 export class PairingUnavailable extends Schema.TaggedError<PairingUnavailable>()(
 	'PairingUnavailable',
-	{ reason: Schema.Literals(['paired', 'tooSoon']) },
+	{ reason: PairingUnavailableReason },
 ) {
 	override get message(): string {
 		return this.reason === 'paired'

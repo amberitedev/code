@@ -6,7 +6,7 @@ use std::{
 };
 
 use color_eyre::eyre::{Result, eyre};
-use contracts::core::CrashCause;
+rsfx::import!({ CrashCause } from "@amberite/contracts/core");
 use engine::{Engine, state::InstanceMetadata};
 use sqlx::SqlitePool;
 

@@ -1,50 +1,54 @@
-//! `GET /logs`: Core's own log, which only `copal` can read on disk. Owner only.
+//! `GetLogs`: Core's own log, which only `copal` can read on disk. Owner only.
 
 use std::{
     collections::VecDeque,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
-use axum::extract::State;
 use chrono::{DateTime, NaiveDate, Utc};
-use contracts::{
-    ApiError, Json,
-    core::{CoreLogs, GetLogs},
-    server::Req,
-};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
-use super::CoreState;
+use super::{Core, die, unary};
 use crate::{
-    access::{CoreCaller, require_owner},
+    CoreRpcs,
+    core_rpcs::{GetLogs, GetLogsError},
     servers::console,
 };
 
-pub async fn get(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    request: Req<GetLogs>,
-) -> Result<Json<CoreLogs>, ApiError> {
-    require_owner(&caller)?;
-    let query = request.query;
-    let count = query.lines.unwrap_or(100).clamp(1, 5000);
-    let dir = state.servers.paths().logs();
-    let (lines, more) = if query.from.is_none() && query.to.is_none() {
-        let mut lines = tail(dir, count + 1);
-        let more = lines.len() > count;
-        if more {
-            lines.remove(0);
-        }
-        (lines, more)
-    } else {
-        tokio::task::spawn_blocking(move || {
-            between(&dir, query.from, query.to, count)
-        })
-        .await
-        .map_err(super::internal)?
-    };
-    Ok(Json(CoreLogs { lines, more }))
+rsfx::import!({ CoreLogs } from "@amberite/contracts/core");
+
+pub fn register(
+    builder: RpcServerBuilder<CoreRpcs>,
+    core: &Core,
+) -> RpcServerBuilder<CoreRpcs> {
+    unary!(builder, core, [get_logs])
+}
+
+impl Core {
+    async fn get_logs(
+        &self,
+        GetLogs { lines, from, to }: GetLogs,
+        call: RpcContext,
+    ) -> Result<CoreLogs, Failure<GetLogsError>> {
+        self.owner(&call).await?;
+        let count = lines.unwrap_or(100).clamp(1, 5000) as usize;
+        let dir = self.servers.paths().logs();
+        let (from, to) = (from.map(Into::into), to.map(Into::into));
+        let (lines, more) = if from.is_none() && to.is_none() {
+            let mut lines = tail(dir, count + 1);
+            let more = lines.len() > count;
+            if more {
+                lines.remove(0);
+            }
+            (lines, more)
+        } else {
+            tokio::task::spawn_blocking(move || between(&dir, from, to, count))
+                .await
+                .map_err(die)?
+        };
+        Ok(CoreLogs { lines, more })
+    }
 }
 
 /// The last `count` lines of Core's newest log in `dir`, oldest first. Empty when there is no

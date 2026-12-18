@@ -1,112 +1,133 @@
-//! Sessions: one per device per Core, made from a ticket (see `contracts::core::SignIn`). The
-//! token goes in `Authorization: Bearer` on every other route. Core stores only its hash.
+//! Sessions: one per device per Core, made from a ticket the backend issues (`SignIn`). The token
+//! is the bearer of every other call. Core stores only its hash.
 
-use std::sync::Arc;
+use contracts::{ApiError, ErrorCode};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
-use axum::{Extension, extract::State};
-use contracts::{
-    ApiError, Empty, ErrorCode, Json,
-    core::{
-        Action, CoreSession, ListSessions, RevokeSession, SignIn, SignOut,
-        SignedIn,
-    },
-    server::Req,
+use super::{Core, die, died, fail, unary};
+use crate::{
+    CoreRpcs,
+    access::{Caller, Peer, activity, now, sessions},
+    core_rpcs::{ListSessions, RevokeSession, SignIn, SignOut},
 };
 
-use super::{CoreState, internal};
-use crate::access::{
-    Caller, CoreCaller, Dangerous, Peer, activity, now, require_owner, sessions,
-};
+rsfx::import!({ NotFound } from "@amberite/contracts/engine");
+rsfx::import!({
+    Action, CoreSession, SignInRefused, SignedIn, TicketProblem, TooManySignIns
+} from "@amberite/contracts/core");
 
-pub async fn sign_in(
-    State(state): State<Arc<CoreState>>,
-    peer: Option<Extension<Peer>>,
-    Req { body: request, .. }: Req<SignIn>,
-) -> Result<Json<SignedIn>, ApiError> {
-    if let Some(Extension(Peer(address))) = peer
-        && !state.access.allow_sign_in(address)
-    {
-        return Err(ApiError::new(
-            ErrorCode::RateLimited,
-            "Too many sign-ins from this address. Try again in a minute.",
-        ));
-    }
-    let signed = sessions::sign_in(
-        &state.db,
-        &state.access.keys,
-        &request.ticket,
-        &request.device_name,
-        now(),
-    )
-    .await?;
-    Ok(Json(signed))
+pub fn register(
+    builder: RpcServerBuilder<CoreRpcs>,
+    core: &Core,
+) -> RpcServerBuilder<CoreRpcs> {
+    unary!(builder, core, [sign_in, list_sessions, sign_out, revoke_session])
 }
 
-pub async fn list(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    _: Req<ListSessions>,
-) -> Result<Json<Vec<CoreSession>>, ApiError> {
-    require_owner(&caller)?;
-    let current = match &caller {
-        Caller::Session { id, .. } => Some(id.as_str()),
-        Caller::Local => None,
-    };
-    Ok(Json(
-        sessions::list(&state.db, current, now())
-            .await
-            .map_err(internal)?,
-    ))
-}
-
-pub async fn revoke(
-    Dangerous(caller): Dangerous,
-    State(state): State<Arc<CoreState>>,
-    request: Req<RevokeSession>,
-) -> Result<Empty, ApiError> {
-    let id = request.params.id;
-    sessions::get(&state.db, &id, None)
-        .await
-        .map_err(internal)?
-        .ok_or_else(|| {
-            ApiError::new(ErrorCode::NotFound, "There is no such session.")
-        })?;
-    end(&state, &caller, &id).await
-}
-
-pub async fn sign_out(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    _: Req<SignOut>,
-) -> Result<Empty, ApiError> {
-    require_owner(&caller)?;
-    match &caller {
-        Caller::Session { id, .. } => end(&state, &caller, id).await,
-        Caller::Local => Err(ApiError::new(
-            ErrorCode::InvalidInput,
-            "The local CLI has no session to sign out of.",
-        )),
-    }
-}
-
-async fn end(
-    state: &CoreState,
-    caller: &Caller,
-    id: &str,
-) -> Result<Empty, ApiError> {
-    if let Some(user) =
-        sessions::revoke(&state.db, id).await.map_err(internal)?
-    {
-        state.access.changed(&user);
-        activity::log(
-            &state.db,
-            caller,
-            None,
-            Action::SessionRevoked {
-                session_id: id.into(),
-            },
+impl Core {
+    async fn sign_in(
+        &self,
+        SignIn {
+            ticket,
+            device_name,
+        }: SignIn,
+        call: RpcContext,
+    ) -> Result<SignedIn, Failure<crate::core_rpcs::SignInError>> {
+        if let Some(Peer(address)) = call.client().get::<Peer>()
+            && !self.access.allow_sign_in(*address)
+        {
+            return Err(fail(TooManySignIns {}));
+        }
+        sessions::sign_in(
+            &self.db,
+            &self.access.keys,
+            &ticket,
+            &device_name,
+            now(),
         )
-        .await;
+        .await
+        .map_err(refused_ticket)
     }
-    Ok(Empty)
+
+    async fn list_sessions(
+        &self,
+        _: ListSessions,
+        call: RpcContext,
+    ) -> Result<Vec<CoreSession>, Failure<crate::core_rpcs::ListSessionsError>>
+    {
+        let caller = self.owner(&call).await?;
+        let current = match &caller {
+            Caller::Session { id, .. } => Some(id.as_str()),
+            Caller::Local => None,
+        };
+        sessions::list(&self.db, current, now()).await.map_err(die)
+    }
+
+    async fn sign_out(
+        &self,
+        _: SignOut,
+        call: RpcContext,
+    ) -> Result<(), Failure<crate::core_rpcs::SignOutError>> {
+        let caller = self.owner(&call).await?;
+        // The local CLI has no session to end.
+        if let Caller::Session { id, .. } = &caller {
+            self.end_session(&caller, id).await.map_err(died)?;
+        }
+        Ok(())
+    }
+
+    async fn revoke_session(
+        &self,
+        RevokeSession { session_id }: RevokeSession,
+        call: RpcContext,
+    ) -> Result<(), Failure<crate::core_rpcs::RevokeSessionError>> {
+        let caller = self.dangerous(&call).await?;
+        if sessions::get(&self.db, &session_id, None)
+            .await
+            .map_err(die)?
+            .is_none()
+        {
+            return Err(fail(NotFound {
+                message: "There is no such session.".into(),
+            }));
+        }
+        self.end_session(&caller, &session_id).await.map_err(died)
+    }
+
+    async fn end_session(
+        &self,
+        caller: &Caller,
+        id: &str,
+    ) -> Result<(), ApiError> {
+        if let Some(user) = sessions::revoke(&self.db, id)
+            .await
+            .map_err(super::internal)?
+        {
+            self.access.changed(&user);
+            activity::log(
+                &self.db,
+                caller,
+                None,
+                Action::SessionRevoked {
+                    session_id: id.into(),
+                },
+            )
+            .await;
+        }
+        Ok(())
+    }
+}
+
+/// Why `sessions::sign_in` would not take a ticket.
+fn refused_ticket<E: From<SignInRefused>>(error: ApiError) -> Failure<E> {
+    let problem = match error.error {
+        ErrorCode::TicketReused => TicketProblem::Reused,
+        ErrorCode::TicketWrongCore => TicketProblem::WrongCore,
+        ErrorCode::TicketExpired => TicketProblem::Expired,
+        ErrorCode::ClockWrong => TicketProblem::ClockWrong,
+        ErrorCode::TicketInvalid | ErrorCode::Forbidden => {
+            TicketProblem::Invalid
+        }
+        _ => return died(error),
+    };
+    fail(SignInRefused { problem })
 }

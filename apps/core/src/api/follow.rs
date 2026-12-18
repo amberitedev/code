@@ -5,92 +5,101 @@
 
 use std::sync::Arc;
 
-use axum::extract::State;
-use contracts::{
-    ApiError, Empty,
-    core::{
-        Action, CoreEvent, FollowInstance, LinkedInstance, LinkedPackState,
-    },
-    server::Req,
-};
+use contracts::ApiError;
 use engine::state::{SharedInstanceAttachment, SharedInstanceRole};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
 use super::{
-    CoreState, api_error, internal,
+    Core, CoreState, api_error, busy, die, died, fail, internal,
     servers::{finish_job, forget_players},
+    unary,
 };
 use crate::{
-    access::{CoreCaller, activity},
+    CoreRpcs,
+    access::activity,
+    core_rpcs::{FollowInstance, FollowInstanceError},
     servers::{Hold, Lifecycle, Phase, ServerError},
 };
 
-pub async fn follow(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    Req { params, body, .. }: Req<FollowInstance>,
-) -> Result<Empty, ApiError> {
-    let id = params.id;
-    state.access.require(&caller, &id).await?;
-    // Read now, so a version that cannot go fails the request. The update reads it again.
-    engine::instance::followed_shared_instance_version(
-        &state.engine,
-        &id,
-        &body.shared_instance_id,
-    )
-    .await
-    .map_err(api_error)?;
-    let hold = match state.servers.hold(&id) {
-        Ok(hold) => Some(hold),
-        Err(ServerError::AlreadyRunning) => None,
-        Err(error) => return Err(error.into()),
-    };
-    // A version still waiting from an earlier push is superseded.
-    sqlx::query(
-        "INSERT INTO follows (server_id, instance_id, instance_name, shared_instance_id, state, error, pending, start_after) \
-         VALUES (?, ?, ?, ?, ?, NULL, ?, ?) \
-         ON CONFLICT (server_id) DO UPDATE SET instance_id = excluded.instance_id, \
-         instance_name = excluded.instance_name, shared_instance_id = excluded.shared_instance_id, \
-         state = excluded.state, error = NULL, pending = excluded.pending, \
-         start_after = excluded.start_after",
-    )
-    .bind(&id)
-    .bind(&body.instance.id)
-    .bind(&body.instance.name)
-    .bind(&body.shared_instance_id)
-    .bind(if hold.is_some() { "applying" } else { "pending" })
-    .bind(hold.is_none())
-    .bind(body.restart && hold.is_none())
-    .execute(&state.db)
-    .await
-    .map_err(internal)?;
-    changed(&state, &id);
-    activity::log(&state.db, &caller, Some(&id), Action::ContentChanged).await;
-    match hold {
-        Some(hold) => {
-            if let Err(error) =
-                apply(&state, hold, body.shared_instance_id, false).await
-            {
-                failed(&state, &id, &error.description).await;
-                return Err(error);
+rsfx::import!({ Action, LinkedInstance, LinkedPackState } from "@amberite/contracts/core");
+
+pub fn register(
+    builder: RpcServerBuilder<CoreRpcs>,
+    core: &Core,
+) -> RpcServerBuilder<CoreRpcs> {
+    unary!(builder, core, [follow_instance])
+}
+
+impl Core {
+    async fn follow_instance(
+        &self,
+        FollowInstance {
+            server_id: id,
+            instance_id,
+            instance_name,
+            shared_instance_id,
+            restart,
+        }: FollowInstance,
+        call: RpcContext,
+    ) -> Result<(), Failure<FollowInstanceError>> {
+        let caller = self.on_server(&call, &id).await?;
+        // Read now, so a version that cannot go fails the call. The update reads it again.
+        engine::instance::followed_shared_instance_version(
+            &self.engine,
+            &id,
+            &shared_instance_id,
+        )
+        .await
+        .map_err(|error| fail(engine::rpc::failure(&error)))?;
+        let hold = match self.servers.hold(&id) {
+            Ok(hold) => Some(hold),
+            Err(ServerError::AlreadyRunning) => None,
+            Err(error) => return Err(busy(&id, error)),
+        };
+        // A version still waiting from an earlier push is superseded.
+        sqlx::query(
+            "INSERT INTO follows (server_id, instance_id, instance_name, shared_instance_id, state, error, pending, start_after)              VALUES (?, ?, ?, ?, ?, NULL, ?, ?)              ON CONFLICT (server_id) DO UPDATE SET instance_id = excluded.instance_id,              instance_name = excluded.instance_name, shared_instance_id = excluded.shared_instance_id,              state = excluded.state, error = NULL, pending = excluded.pending,              start_after = excluded.start_after",
+        )
+        .bind(&id)
+        .bind(&instance_id)
+        .bind(&instance_name)
+        .bind(&shared_instance_id)
+        .bind(if hold.is_some() { "applying" } else { "pending" })
+        .bind(hold.is_none())
+        .bind(restart && hold.is_none())
+        .execute(&self.db)
+        .await
+        .map_err(die)?;
+        self.servers.list_changed();
+        activity::log(&self.db, &caller, Some(&id), Action::ContentChanged {})
+            .await;
+        match hold {
+            Some(hold) => {
+                if let Err(error) =
+                    apply(&self.0, hold, shared_instance_id, false).await
+                {
+                    failed(self, &id, &error.description).await;
+                    return Err(died(error));
+                }
             }
-        }
-        None => {
-            if body.restart {
-                let (state, id) = (Arc::clone(&state), id.clone());
-                tokio::spawn(async move {
-                    match state.servers.stop(&id).await {
-                        Ok(()) | Err(ServerError::NotRunning) => {}
-                        Err(error) => {
-                            tracing::warn!(server = %id, %error, "could not stop the server for its update");
+            None => {
+                if restart {
+                    let (state, id) = (Arc::clone(&self.0), id.clone());
+                    tokio::spawn(async move {
+                        match state.servers.stop(&id).await {
+                            Ok(()) | Err(ServerError::NotRunning) => {}
+                            Err(error) => {
+                                tracing::warn!(server = %id, %error, "could not stop the server for its update");
+                            }
                         }
-                    }
-                });
+                    });
+                }
+                // It may have stopped while the version was read.
+                tokio::spawn(apply_pending(Arc::clone(&self.0), id));
             }
-            // It may have stopped while the version was read.
-            tokio::spawn(apply_pending(state, id));
         }
+        Ok(())
     }
-    Ok(Empty)
 }
 
 /// Apply each version waiting for its server once the server stops, starting with those pushed
@@ -152,7 +161,7 @@ async fn apply_pending(state: Arc<CoreState>, id: String) {
     let Some((share_id, start_after)) = taken else {
         return;
     };
-    changed(&state, &id);
+    state.servers.list_changed();
     if let Err(error) = apply(&state, hold, share_id, start_after).await {
         failed(&state, &id, &error.description).await;
     }
@@ -201,7 +210,7 @@ async fn apply(
                 .bind(&id)
                 .execute(&state.db)
                 .await;
-                changed(&state, &id);
+                state.servers.list_changed();
             }
             Err(error) => failed(&state, &id, &error).await,
         }
@@ -222,14 +231,7 @@ async fn failed(state: &CoreState, id: &str, error: &str) {
     .bind(id)
     .execute(&state.db)
     .await;
-    changed(state, id);
-}
-
-/// The server's `linked_instance` reads differently now.
-fn changed(state: &CoreState, id: &str) {
-    let _ = state.events.send(CoreEvent::ServerChanged {
-        server: id.to_owned(),
-    });
+    state.servers.list_changed();
 }
 
 /// The App instance server `id` follows, with `attachment`, its instance's share: shown while it

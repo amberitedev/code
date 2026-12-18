@@ -3,18 +3,12 @@
 //! what can be repaired here: the firewall. The router Core asks by itself, every few minutes.
 
 use color_eyre::eyre::Result;
-use contracts::{
-    Empty,
-    core::{
-        CheckState, DoctorCheck, GetDoctor, GetMachine, Reach,
-        ReachabilityReport,
-    },
-};
+use crate::core_rpcs::{GetDoctor, GetMachine};
+rsfx::import!({ CheckState, DoctorCheck, Reach, ReachabilityReport } from "@amberite/contracts/core");
 use serde::Serialize;
 
 use super::{
     Client, Done,
-    call::call,
     doctor, draw, servers,
     ui::{self, Mark, Ui},
 };
@@ -113,8 +107,8 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
     ui.begin();
     let spinner = ui.spinner("Asking the router and Amberite");
     let found = async {
-        let doctor = call::<GetDoctor>(client, &(), &(), Empty).await?;
-        let machine = call::<GetMachine>(client, &(), &(), Empty).await?;
+        let doctor = client.call(GetDoctor {}).await?;
+        let machine = client.call(GetMachine {}).await?;
         let servers = servers::all(client).await?;
         color_eyre::eyre::Ok((doctor, machine, servers))
     }
@@ -150,7 +144,7 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
         let name = super::safe(&server.name);
         let report = server.reachability.as_ref();
         let state =
-            report.map_or(State::Unknown, |report| State::of(report.state));
+            report.map_or(State::Unknown, |report| State::of(report.state.clone()));
         if state == State::Closed && problem.is_none() {
             problem = report.map(|report| {
                 from_report(
@@ -167,7 +161,7 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
         });
     }
     if let Some(report) = &machine.store_reachability {
-        let state = State::of(report.state);
+        let state = State::of(report.state.clone());
         if state == State::Closed && problem.is_none() {
             problem =
                 Some(from_report(report, "Friends can't download your shares"));
@@ -203,7 +197,7 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
         state: lan,
     });
     let backend = check("backend");
-    let amberite = match backend.map(|check| check.state) {
+    let amberite = match backend.map(|check| check.state.clone()) {
         Some(CheckState::Ok) => State::Open,
         Some(CheckState::Fail) => State::Closed,
         Some(CheckState::Warn) => State::Unverified,

@@ -9,7 +9,6 @@
 //! In development the store runs as the account running Core. Running it as an OS account of its
 //! own, with a folder Core cannot read, is the install-time follow-up the design asks for.
 
-use contracts::core::{StorageSettings, StorageStatus};
 use std::{
     collections::HashSet,
     net::IpAddr,
@@ -26,6 +25,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use contracts::{ApiError, ErrorCode};
+
+rsfx::import!({ StorageStatus } from "@amberite/contracts/core");
 use futures::StreamExt;
 use hyper_util::{
     client::legacy::{Client as HttpClient, connect::HttpConnector},
@@ -340,7 +341,7 @@ impl Storage {
             .ok()
     }
 
-    /// `GET /storage`.
+    /// What `GetStorage` answers.
     pub async fn status(&self) -> Result<StorageStatus, ApiError> {
         let settings = self.settings().await.map_err(internal)?;
         let running = self.store_status().await;
@@ -358,40 +359,10 @@ impl Storage {
                 .as_ref()
                 .map_or(0, |status| status.egress_today),
             service: self.service,
-            versions: running.as_ref().map_or(0, |status| {
-                u32::try_from(status.versions.len()).unwrap_or(u32::MAX)
-            }),
+            versions: running
+                .as_ref()
+                .map_or(0, |status| status.versions.len() as u64),
         })
-    }
-
-    /// `PATCH /storage`: keep the settings given. [`Self::follow`] passes them on.
-    pub async fn change(
-        &self,
-        sql: &SqliteClient,
-        change: StorageSettings,
-    ) -> Result<StorageStatus, ApiError> {
-        if change.cap.is_some_and(|cap| cap <= 0)
-            || change.egress_cap.is_some_and(|cap| cap < 0)
-        {
-            return Err(ApiError::new(
-                ErrorCode::InvalidInput,
-                "The caps are bytes: more than zero for storage, zero or more for egress.",
-            ));
-        }
-        crate::settings::change(sql, |settings| {
-            if let Some(enabled) = change.enabled {
-                settings.storage_enabled = enabled;
-            }
-            if let Some(cap) = change.cap {
-                settings.storage_cap = Some(cap.unsigned_abs());
-            }
-            if let Some(cap) = change.egress_cap {
-                settings.storage_egress_cap = cap.unsigned_abs();
-            }
-        })
-        .await
-        .map_err(internal)?;
-        self.status().await
     }
 
     /// After each change of the storage settings, pass the caps to the running store and tell

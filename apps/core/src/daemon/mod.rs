@@ -36,6 +36,8 @@ use config::Config;
 use install::InstallRecord;
 use paths::Paths;
 
+rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
+
 /// Every request the Core makes, to the backend and to Modrinth, names it with this.
 pub(crate) const USER_AGENT: &str =
     concat!("copal/", env!("CARGO_PKG_VERSION"));
@@ -138,9 +140,9 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     let core_id = db::core_id(&db).await?;
     access::activity::log(
         &db,
-        contracts::core::ActionUser::Core,
+        ActionUser::Core {},
         None,
-        contracts::core::Action::CoreStarted {
+        Action::CoreStarted {
             version: env!("CARGO_PKG_VERSION").into(),
         },
     )
@@ -173,12 +175,11 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         config.local_only(),
     )
     .await?;
-    let events = api::events::sender();
     let backups = crate::backups::Backups::open(
         paths.clone(),
         db.clone(),
         Arc::clone(&servers),
-        events.clone(),
+        engine.pool().reactivity().clone(),
     )
     .await?;
     let update = Arc::new(Updater::new(
@@ -195,6 +196,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         config.port,
         installed,
         config.forward_ports && config.local_only().is_none(),
+        engine.pool().reactivity().clone(),
     ));
     tokio::spawn(Arc::clone(&network).run(Arc::clone(&servers)));
     let state = Arc::new(api::CoreState {
@@ -203,17 +205,14 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         servers,
         access: Arc::clone(&access),
         backups,
-        events,
         update: Arc::clone(&update),
         network: Arc::clone(&network),
         storage: Arc::clone(&storage),
         consoles: Arc::default(),
-        ops: crate::api::ops::Ops::default(),
     });
-    tokio::spawn(api::events::watch_power(Arc::clone(&state)));
     tokio::spawn(api::follow::apply_on_stop(Arc::clone(&state)));
     let rpc = api::rpcs(&state)?;
-    let router = api::router(Arc::clone(&state), &rpc);
+    let router = api::router(Arc::clone(&state), &rpc)?;
     let address = SocketAddr::new(config.bind, config.port);
     let connect = Arc::new(crate::network::connect::Connect::open(
         address,

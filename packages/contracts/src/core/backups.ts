@@ -166,9 +166,10 @@ export const CoreBackupRpcs = RpcGroup.make(
 		success: BackupOptionsChange,
 		error: Schema.Union([...dangerous, ServerNotFound, InvalidBackupOptions]),
 	}),
+	/** A backup being made or restored is refused as `backingUp`. */
 	Rpc.make('DeleteBackups', {
 		payload: { serverId: Schema.String, backupIds: Schema.Array(Schema.String) },
-		error: Schema.Union([...dangerous, ServerNotFound, NotFound]),
+		error: Schema.Union([...dangerous, ServerNotFound, NotFound, ServerBusy]),
 	}),
 	Rpc.make('RenameBackup', {
 		payload: { ...backup, name: Schema.String },

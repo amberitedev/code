@@ -3,20 +3,13 @@
 use std::{path::PathBuf, time::Duration};
 
 use color_eyre::eyre::Result;
-use contracts::{
-    Empty,
-    core::{
-        CheckHealth, GetLogs, GetMachine, GetPairing, GetStorage, GetUpdate,
-        Health, LogsQuery, Machine, PairingStatus, Reach, ReachabilityReport,
-        Server, StorageStatus, UpdateStatus,
-    },
-};
+use crate::core_rpcs::{CheckHealth, GetLogs, GetMachine, GetPairing, GetStorage, GetUpdate};
+rsfx::import!({ Health, Machine, PairingStatus, Reach, ReachabilityReport, Server, StorageStatus, UpdateStatus } from "@amberite/contracts/core");
 use serde::Serialize;
 use shared::disk::label;
 
 use super::{
     Client, Done,
-    call::call,
     client::Unreachable,
     draw,
     home::Place,
@@ -40,11 +33,11 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
         servers: Vec<Server>,
     }
     ui.begin();
-    let health = call::<CheckHealth>(client, &(), &(), Empty).await?;
-    let update = call::<GetUpdate>(client, &(), &(), Empty).await?;
-    let machine = call::<GetMachine>(client, &(), &(), Empty).await?;
-    let pairing = call::<GetPairing>(client, &(), &(), Empty).await?;
-    let sharing = call::<GetStorage>(client, &(), &(), Empty).await.ok();
+    let health = client.call(CheckHealth {}).await?;
+    let update = client.call(GetUpdate {}).await?;
+    let machine = client.call(GetMachine {}).await?;
+    let pairing = client.call(GetPairing {}).await?;
+    let sharing = client.call(GetStorage {}).await.ok();
     let servers = servers::all(client).await?;
     let disk = crate::api::disk::space(&config::data_dir()).ok();
 
@@ -72,7 +65,7 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
         if let Some(total) = machine.memory_mb {
             lines.push(format!(
                 "Memory: {} GB allocated to servers, of {} GB",
-                gb(machine.assigned_mb.max(0) as u64),
+                gb(machine.assigned_mb),
                 gb(total)
             ));
         }
@@ -161,7 +154,7 @@ const METER: usize = 24;
 /// what is neither.
 fn memory_row(machine: &Machine) -> Option<Vec<String>> {
     let total = machine.memory_mb?;
-    let allocated = machine.assigned_mb.max(0) as u64;
+    let allocated = machine.assigned_mb;
     let used = machine.memory_used_mb;
     let free = total.saturating_sub(allocated.max(used.unwrap_or(0)));
     let mut figures: Vec<String> = used
@@ -185,7 +178,7 @@ fn memory_row(machine: &Machine) -> Option<Vec<String>> {
 
 /// CPU: what this computer uses now, of all its threads. Nothing is allocated.
 fn cpu_row(machine: &Machine) -> Option<Vec<String>> {
-    let used = f64::from(machine.cpu_percent?);
+    let used = machine.cpu_percent?;
     Some(vec![
         draw::ink("CPU", draw::LABEL),
         draw::meter(used, 0.0, 100.0, draw::ACCENT, METER),
@@ -244,7 +237,7 @@ fn network_row(
     let internet = servers
         .iter()
         .filter_map(|server| server.reachability.as_ref())
-        .map(|report| report.state);
+        .map(|report| report.state.clone());
     let internet = internet.reduce(|worst, state| {
         if state == Reach::Unreachable {
             state
@@ -259,7 +252,7 @@ fn network_row(
         machine
             .store_reachability
             .as_ref()
-            .map(|report| reach("Sharing", Some(report.state))),
+            .map(|report| reach("Sharing", Some(report.state.clone()))),
     );
     Some(vec![draw::ink("Network", draw::LABEL), marks.join("   ")])
 }
@@ -340,13 +333,13 @@ pub async fn logs(
     let count = count.unwrap_or(if since.is_some() { 1000 } else { 100 });
     let asked_at = chrono::Utc::now();
     let from = since.map(|since| asked_at - since);
-    let query = LogsQuery {
-        lines: Some(count),
-        from,
-        ..LogsQuery::default()
+    let query = GetLogs {
+        lines: Some(u32::try_from(count).unwrap_or(u32::MAX)),
+        from: from.map(Into::into),
+        to: None,
     };
     let (mut lines, from_core) =
-        match call::<GetLogs>(client, &(), &query, Empty).await {
+        match client.call(query).await {
             Ok(logs) => (logs.lines, true),
             // Core is down, or refuses this user (root, under sudo): the file itself, then. An
             // answer Core did give, whatever it was, is not replaced by an old log.
@@ -431,13 +424,15 @@ pub async fn logs(
         return Ok(Done::ok(&Logs { lines, folder }));
     }
     let read = || async {
-        let query = LogsQuery {
-            lines: Some(FOLLOW_WINDOW),
-            ..LogsQuery::default()
+        let query = GetLogs {
+            lines: Some(u32::try_from(FOLLOW_WINDOW).unwrap_or(u32::MAX)),
+            from: None,
+            to: None,
         };
         if from_core {
             // A Core that restarts does not answer for a moment.
-            call::<GetLogs>(client, &(), &query, Empty)
+            client
+                .call(query)
                 .await
                 .map(|logs| logs.lines)
                 .unwrap_or_default()

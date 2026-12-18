@@ -3,14 +3,11 @@
 use std::time::Duration;
 
 use color_eyre::eyre::Result;
-use contracts::{
-    Empty,
-    core::{GetPairing, PairingStatus, RequestPairingCode, Unpair},
-};
+use crate::core_rpcs::{GetPairing, RequestPairingCode, Unpair};
+rsfx::import!({ PairingStatus } from "@amberite/contracts/core");
 
 use super::{
     Client, Done,
-    call::call,
     draw,
     status::paired,
     ui::{self, Mark, Ui},
@@ -22,7 +19,7 @@ use crate::access::pairing::time_left;
 /// says when it is approved.
 pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
     ui.begin();
-    let mut status = call::<GetPairing>(client, &(), &(), Empty).await?;
+    let mut status = client.call(GetPairing {}).await?;
     if status.paired {
         ui.say(Mark::Done, paired(&status));
         ui.outro("To use another account, first: copal logout");
@@ -30,7 +27,7 @@ pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
     }
     if status.code.is_none() {
         let spinner = ui.spinner("Getting a code from Amberite");
-        match call::<RequestPairingCode>(client, &(), &(), Empty).await {
+        match client.call(RequestPairingCode {}).await {
             Ok(fresh) => {
                 spinner.clear();
                 status = fresh;
@@ -60,7 +57,11 @@ pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
         let mut spinner = ui.spinner(WAITING);
         let shown = status.code.clone();
         let approved =
-            approved_or_replaced(client, shown.clone(), status.expires_at);
+            approved_or_replaced(
+                client,
+                shown.clone(),
+                status.expires_at.map(|at| at.0),
+            );
         tokio::pin!(approved);
         // The browser opens on its own task, since an opener may not return until it closes.
         let mut opening: Option<(String, tokio::task::JoinHandle<bool>)> = None;
@@ -258,7 +259,7 @@ async fn approved_or_replaced(
     let gone = expires_at.map(|at| at + chrono::Duration::seconds(30));
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let status = call::<GetPairing>(client, &(), &(), Empty).await?;
+        let status = client.call(GetPairing {}).await?;
         if status.paired || (status.code.is_some() && status.code != shown) {
             return Ok(status);
         }
@@ -273,7 +274,7 @@ async fn approved_or_replaced(
 /// `copal logout`.
 pub async fn unpair(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
     ui.begin();
-    let status = call::<GetPairing>(client, &(), &(), Empty).await?;
+    let status = client.call(GetPairing {}).await?;
     if !status.paired {
         ui.outro("Not logged in. Log in with: copal login");
         return Ok(Done::ok(&status));
@@ -297,7 +298,7 @@ pub async fn unpair(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
         }
     }
     let spinner = ui.spinner("Logging out");
-    if let Err(error) = call::<Unpair>(client, &(), &(), Empty).await {
+    if let Err(error) = client.call(Unpair {}).await {
         spinner.clear();
         // Core said no, or said nothing: only the first is a Core that is still paired.
         return Err(if error.is::<super::client::Refused>() {
@@ -314,7 +315,7 @@ pub async fn unpair(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
     });
     ui.close();
     // It worked whatever Core says next, so what it says next cannot fail it.
-    let status = call::<GetPairing>(client, &(), &(), Empty).await.unwrap_or(
+    let status = client.call(GetPairing {}).await.unwrap_or(
         PairingStatus {
             paired: false,
             owner: None,

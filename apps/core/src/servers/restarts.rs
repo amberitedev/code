@@ -11,11 +11,24 @@ use std::{
 };
 
 use chrono::{DateTime, Datelike, Days, NaiveTime, TimeZone};
-use contracts::core::{Action, ActionUser, Restarts, Schedule, Weekday};
+use rsfx::schema::JsonCodec;
 use sqlx::SqlitePool;
 use tracing::{info, warn};
 
 use super::{Phase, Servers, insight::Insight};
+
+rsfx::import!({
+    Action, ActionUser, RestartSchedule as Schedule, Restarts, TimeOfDay, Weekday
+} from "@amberite/contracts/core");
+
+/// A server's settings without a row: back up after a crash, nothing else.
+pub fn defaults() -> Restarts {
+    Restarts {
+        crash: true,
+        schedule: None,
+        smart_after_hours: None,
+    }
+}
 use crate::access::now;
 
 /// How many seconds before a scheduled restart players are warned in the game.
@@ -37,11 +50,12 @@ pub async fn get(db: &SqlitePool, server_id: &str) -> sqlx::Result<Restarts> {
     .fetch_optional(db)
     .await?;
     Ok(
-        row.map_or_else(Restarts::default, |(crash, schedule, smart)| {
+        row.map_or_else(defaults, |(crash, schedule, smart)| {
             Restarts {
                 crash,
                 schedule: schedule
-                    .and_then(|json| serde_json::from_str(&json).ok()),
+                    .and_then(|json| serde_json::from_str(&json).ok())
+                    .and_then(|json| Schedule::from_json(json).ok()),
                 smart_after_hours: smart,
             }
         }),
@@ -55,7 +69,8 @@ pub async fn set(
 ) -> sqlx::Result<()> {
     let schedule = restarts
         .schedule
-        .map(|schedule| serde_json::to_string(&schedule).expect("serializes"));
+        .as_ref()
+        .map(|schedule| schedule.to_json().to_string());
     sqlx::query(
         "INSERT INTO restarts (server_id, crash, schedule, smart_after_hours) VALUES (?, ?, ?, ?) \
          ON CONFLICT (server_id) DO UPDATE SET crash = excluded.crash, \
@@ -70,7 +85,12 @@ pub async fn set(
     Ok(())
 }
 
-fn chrono_day(day: Weekday) -> chrono::Weekday {
+/// The contract checks `HH:MM`.
+fn time_of_day(TimeOfDay(at): &TimeOfDay) -> Option<NaiveTime> {
+    NaiveTime::parse_from_str(at, "%H:%M").ok()
+}
+
+fn chrono_day(day: &Weekday) -> chrono::Weekday {
     match day {
         Weekday::Monday => chrono::Weekday::Mon,
         Weekday::Tuesday => chrono::Weekday::Tue,
@@ -87,15 +107,14 @@ fn chrono_day(day: Weekday) -> chrono::Weekday {
 /// the next day for a daily restart, the next week for a weekly one. `None` when nothing comes
 /// within three weeks, which no real time zone does.
 pub fn next<Tz: TimeZone>(
-    schedule: Schedule,
+    schedule: &Schedule,
     after: &DateTime<Tz>,
 ) -> Option<DateTime<Tz>> {
     let (day, at) = match schedule {
         Schedule::Daily { at } => (None, at),
         Schedule::Weekly { on, at } => (Some(chrono_day(on)), at),
     };
-    let time = NaiveTime::from_hms_opt(at.hour.into(), at.minute.into(), 0)
-        .expect("a checked time of day");
+    let time = time_of_day(at)?;
     let zone = after.timezone();
     let today = after.date_naive();
     (0..=21)
@@ -159,6 +178,7 @@ pub async fn run(servers: Arc<Servers>) {
             let at = bound
                 .settings
                 .schedule
+                .as_ref()
                 .and_then(|schedule| next(schedule, &chrono::Local::now()))
                 .map(|at| at.timestamp());
             let smart = match bound.settings.smart_after_hours {
@@ -195,7 +215,7 @@ enum Why {
 }
 
 /// What a countdown belongs to: one run of the server, under the settings it started with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Bound {
     run: u64,
     settings: Restarts,
@@ -272,9 +292,9 @@ async fn countdown(
     info!(server = %id, ?why, "restarting");
     match servers.restart_run(id, bound.run).await {
         Ok(()) => servers.recorder.note(
-            ActionUser::Schedule,
+            ActionUser::Schedule {},
             Some(id),
-            Action::ServerRestarted,
+            Action::ServerRestarted {},
         ),
         Err(error) => warn!(server = %id, %error, ?why, "a restart failed"),
     }
@@ -292,19 +312,19 @@ mod tests {
     #[test]
     fn a_daily_restart_is_today_or_tomorrow() {
         let daily = Schedule::Daily {
-            at: "04:00".parse().unwrap(),
+            at: TimeOfDay("04:00".into()),
         };
         assert_eq!(
-            next(daily, &utc("2026-10-20T03:59:00Z")).unwrap(),
+            next(&daily, &utc("2026-10-20T03:59:00Z")).unwrap(),
             utc("2026-10-20T04:00:00Z")
         );
         assert_eq!(
-            next(daily, &utc("2026-10-20T04:00:00Z")).unwrap(),
+            next(&daily, &utc("2026-10-20T04:00:00Z")).unwrap(),
             utc("2026-10-21T04:00:00Z"),
             "the restart that just ran is not due again"
         );
         assert_eq!(
-            next(daily, &utc("2026-12-31T23:00:00Z")).unwrap(),
+            next(&daily, &utc("2026-12-31T23:00:00Z")).unwrap(),
             utc("2027-01-01T04:00:00Z")
         );
     }
@@ -314,29 +334,29 @@ mod tests {
         // 2026-10-20 is a Tuesday.
         let sunday = Schedule::Weekly {
             on: Weekday::Sunday,
-            at: "05:30".parse().unwrap(),
+            at: TimeOfDay("05:30".into()),
         };
         assert_eq!(
-            next(sunday, &utc("2026-10-20T12:00:00Z")).unwrap(),
+            next(&sunday, &utc("2026-10-20T12:00:00Z")).unwrap(),
             utc("2026-10-25T05:30:00Z")
         );
         let tuesday = Schedule::Weekly {
             on: Weekday::Tuesday,
-            at: "05:30".parse().unwrap(),
+            at: TimeOfDay("05:30".into()),
         };
         assert_eq!(
-            next(tuesday, &utc("2026-10-20T05:00:00Z")).unwrap(),
+            next(&tuesday, &utc("2026-10-20T05:00:00Z")).unwrap(),
             utc("2026-10-20T05:30:00Z")
         );
         assert_eq!(
-            next(tuesday, &utc("2026-10-20T06:00:00Z")).unwrap(),
+            next(&tuesday, &utc("2026-10-20T06:00:00Z")).unwrap(),
             utc("2026-10-27T05:30:00Z")
         );
         // In the machine's own zone, the wall-clock time holds.
         let zone = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
         let after = zone.with_ymd_and_hms(2026, 10, 20, 12, 0, 0).unwrap();
         assert_eq!(
-            next(sunday, &after).unwrap(),
+            next(&sunday, &after).unwrap(),
             zone.with_ymd_and_hms(2026, 10, 25, 5, 30, 0).unwrap()
         );
     }
@@ -412,26 +432,26 @@ mod tests {
         // On Friday, the only Sunday within the week is the one without 02:30.
         let sunday = Schedule::Weekly {
             on: Weekday::Sunday,
-            at: "02:30".parse().unwrap(),
+            at: TimeOfDay("02:30".into()),
         };
         assert_eq!(
-            next(sunday, &at("2026-03-27T12:00:00")),
+            next(&sunday, &at("2026-03-27T12:00:00")),
             Some(at("2026-04-05T02:30:00"))
         );
         let daily = Schedule::Daily {
-            at: "02:30".parse().unwrap(),
+            at: TimeOfDay("02:30".into()),
         };
         assert_eq!(
-            next(daily, &at("2026-03-28T12:00:00")),
+            next(&daily, &at("2026-03-28T12:00:00")),
             Some(at("2026-03-30T02:30:00"))
         );
         // A time outside the gap that day is untouched.
         let after_gap = Schedule::Weekly {
             on: Weekday::Sunday,
-            at: "04:00".parse().unwrap(),
+            at: TimeOfDay("04:00".into()),
         };
         assert_eq!(
-            next(after_gap, &at("2026-03-27T12:00:00")),
+            next(&after_gap, &at("2026-03-27T12:00:00")),
             Some(at("2026-03-29T04:00:00"))
         );
     }
@@ -456,13 +476,13 @@ mod tests {
         // The settings changed: a new countdown follows them, this one stops.
         let daily = Restarts {
             schedule: Some(Schedule::Daily {
-                at: "04:00".parse().unwrap(),
+                at: TimeOfDay("04:00".into()),
             }),
-            ..Restarts::default()
+            ..defaults()
         };
         set(&servers.db, &id, &daily).await.unwrap();
         assert!(!holds(&servers, &id, Why::Schedule, &bound).await);
-        set(&servers.db, &id, &Restarts::default()).await.unwrap();
+        set(&servers.db, &id, &defaults()).await.unwrap();
         assert!(holds(&servers, &id, Why::Schedule, &bound).await);
         // Another run of the same server is not the run it was for.
         drop(lock);
@@ -492,7 +512,7 @@ mod tests {
             &id,
             &Restarts {
                 crash: false,
-                ..Restarts::default()
+                ..defaults()
             },
         )
         .await
@@ -552,11 +572,11 @@ mod tests {
             .unwrap()
             .unwrap();
         let server = "a";
-        assert_eq!(get(&db, server).await.unwrap(), Restarts::default());
+        assert_eq!(get(&db, server).await.unwrap(), defaults());
         let changed = Restarts {
             crash: false,
             schedule: Some(Schedule::Daily {
-                at: "04:00".parse().unwrap(),
+                at: TimeOfDay("04:00".into()),
             }),
             smart_after_hours: Some(12),
         };

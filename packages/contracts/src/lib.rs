@@ -28,6 +28,13 @@ pub use side::Side;
 /// Bumped only when old and new sides can no longer talk to each other. Releases do not touch it.
 pub const PROTOCOL_VERSION: u32 = 2;
 
+/// The header a dangerous Core call's fresh ticket travels in.
+pub const TICKET_HEADER: &str = "x-amberite-ticket";
+
+/// What a Core's `GET /rpc` upgrades to: `CoreRpcs` as NDJSON, one client per connection, as the
+/// session its bearer names.
+pub const RPC_PROTOCOL: &str = "amberite-rpc";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "UPPERCASE")]

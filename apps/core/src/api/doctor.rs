@@ -2,22 +2,23 @@
 //! the disk, each checked when asked. The CLI adds the service and the firewall, which it reads
 //! on the machine itself.
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{path::Path, time::Duration};
 
-use axum::extract::State;
-use contracts::{
-    ApiError, Json,
-    core::{CheckDetail, CheckState, Doctor, DoctorCheck, GetDoctor},
-    server::Req,
-};
+use contracts::ApiError;
 use engine::sharing::backend::Backend;
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use shared::disk::label;
 
 rsfx::import!({ DISK_MARGIN_BYTES } from "@amberite/contracts/limits");
+rsfx::import!({
+    CheckDetail, CheckState, Doctor, DoctorCheck
+} from "@amberite/contracts/core");
 
-use super::{CoreState, internal};
+use super::{Core, CoreState, die, died, internal, unary};
 use crate::{
-    access::{CoreCaller, link::Link, pairing, require_owner},
+    CoreRpcs,
+    access::{link::Link, pairing},
+    core_rpcs::{GetDoctor, GetDoctorError},
     network::{
         diagnosis::{Case, RouterFacts, diagnose},
         forward::Checked,
@@ -31,32 +32,43 @@ const LOW_DISK: u64 = 5 * 1024 * 1024 * 1024;
 /// How long an unpaired Core waits for the backend to answer.
 const BACKEND_WAIT: Duration = Duration::from_secs(5);
 
-pub async fn get(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    _: Req<GetDoctor>,
-) -> Result<Json<Doctor>, ApiError> {
-    require_owner(&caller)?;
-    let paired = pairing::paired(&state.db).await.map_err(internal)?;
-    let owner = super::pairing::owner(&state.db).await?;
-    let backend_url = state.storage.backend_url();
-    let (backend, checked) = tokio::join!(
-        backend(&state, backend_url, paired),
-        state.network.check_now(&state.servers),
-    );
-    let router = router(checked.as_ref());
-    let ports = ports(checked.as_ref(), router.state);
-    Ok(Json(Doctor {
-        port: state.network.api_port(),
-        installed: state.network.installed(),
-        checks: vec![
-            pairing_check(backend_url.is_some(), paired, owner.as_deref()),
-            backend,
-            router,
-            ports,
-            java(&state).await?,
-        ],
-    }))
+pub fn register(
+    builder: RpcServerBuilder<CoreRpcs>,
+    core: &Core,
+) -> RpcServerBuilder<CoreRpcs> {
+    unary!(builder, core, [get_doctor])
+}
+
+impl Core {
+    /// Asks the router and the backend now, so it takes a few seconds.
+    async fn get_doctor(
+        &self,
+        _: GetDoctor,
+        call: RpcContext,
+    ) -> Result<Doctor, Failure<GetDoctorError>> {
+        self.owner(&call).await?;
+        let state: &CoreState = self;
+        let paired = pairing::paired(&state.db).await.map_err(die)?;
+        let owner = super::pairing::owner(&state.db).await.map_err(died)?;
+        let backend_url = state.storage.backend_url();
+        let (backend, checked) = tokio::join!(
+            backend(state, backend_url, paired),
+            state.network.check_now(&state.servers),
+        );
+        let router = router(checked.as_ref());
+        let ports = ports(checked.as_ref(), router.state.clone());
+        Ok(Doctor {
+            port: state.network.api_port(),
+            installed: state.network.installed(),
+            checks: vec![
+                pairing_check(backend_url.is_some(), paired, owner.as_deref()),
+                backend,
+                router,
+                ports,
+                java(state).await.map_err(died)?,
+            ],
+        })
+    }
 }
 
 fn check(
@@ -522,7 +534,7 @@ mod tests {
 
     fn both(checked: &Checked) -> (DoctorCheck, DoctorCheck) {
         let router = router(Some(checked));
-        let ports = ports(Some(checked), router.state);
+        let ports = ports(Some(checked), router.state.clone());
         (router, ports)
     }
 

@@ -6,18 +6,19 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
-use contracts::{
-    ApiError, ErrorCode,
-    core::{
-        Action, ActionEntry, ActionLogFilter, ActionLogResponse, ActionUser,
-        ActivityQuery, EventLevel, EventLogPage, EventLogQuery, SortOrder,
-        UserResp,
-    },
-};
+use rsfx::schema::JsonCodec;
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 use tokio::sync::mpsc;
 
 use super::{Caller, at, now};
+pub use crate::core_rpcs::{
+    ListActivity as ActivityQuery, ListEventLog as EventLogQuery,
+};
+
+rsfx::import!({
+    Action, ActionEntry, ActionUser, ActivityPage, ActivityUser, EventLevel, EventLogPage,
+    SortOrder
+} from "@amberite/contracts/core");
 
 /// How long entries are kept.
 pub const KEEP: Duration = Duration::from_secs(90 * 24 * 60 * 60);
@@ -33,7 +34,7 @@ impl Actor for &Caller {
             Some(user_id) => ActionUser::User {
                 user_id: user_id.into(),
             },
-            None => ActionUser::Cli,
+            None => ActionUser::Cli {},
         }
     }
 }
@@ -47,7 +48,7 @@ impl Actor for ActionUser {
 pub fn level(action: &Action) -> EventLevel {
     match action {
         Action::ServerCrashed { .. }
-        | Action::ServerFrozen
+        | Action::ServerFrozen {}
         | Action::BackupFailed { .. } => EventLevel::Problem,
         Action::ConnectionLost { .. } => EventLevel::Warning,
         _ => EventLevel::Info,
@@ -71,19 +72,20 @@ async fn insert(
     server: Option<&str>,
     action: &Action,
 ) -> sqlx::Result<()> {
-    let mut fields = serde_json::to_value(action).expect("actions serialize");
-    let fields = fields.as_object_mut().expect("actions are tagged");
+    let serde_json::Value::Object(mut fields) = action.to_json() else {
+        unreachable!("actions are tagged")
+    };
     let name = fields
-        .remove("action")
+        .remove("_tag")
         .and_then(|name| name.as_str().map(str::to_owned))
         .expect("actions are tagged");
-    let metadata = fields.remove("metadata").unwrap_or_default();
+    let metadata = serde_json::Value::Object(fields);
     let (kind, user_id) = match actor {
         ActionUser::User { user_id } => ("user", Some(user_id.as_str())),
-        ActionUser::Cli => ("cli", None),
-        ActionUser::Schedule => ("schedule", None),
-        ActionUser::CrashRestart => ("crash_restart", None),
-        ActionUser::Core => ("core", None),
+        ActionUser::Cli {} => ("cli", None),
+        ActionUser::Schedule {} => ("schedule", None),
+        ActionUser::CrashRestart {} => ("crash_restart", None),
+        ActionUser::Core {} => ("core", None),
     };
     let level = match level(action) {
         EventLevel::Info => "info",
@@ -264,16 +266,7 @@ type Row = (
 pub async fn page(
     db: &SqlitePool,
     query: &ActivityQuery,
-) -> Result<ActionLogResponse, ApiError> {
-    let filter: ActionLogFilter = match &query.filter {
-        Some(json) => serde_json::from_str(json).map_err(|error| {
-            ApiError::new(
-                ErrorCode::InvalidInput,
-                format!("The filter is not an action log filter: {error}"),
-            )
-        })?,
-        None => ActionLogFilter::default(),
-    };
+) -> sqlx::Result<ActivityPage> {
     let limit = query.limit.unwrap_or(50).clamp(1, 100);
     let offset = query.offset.unwrap_or(0);
     let mut sql: QueryBuilder<Sqlite> = QueryBuilder::new(SELECT);
@@ -281,14 +274,14 @@ pub async fn page(
     if let Some(server) = &query.server_id {
         sql.push(" AND a.server_id = ").push_bind(server.clone());
     }
-    if let Some(min) = query.min_datetime {
+    if let Some(min) = &query.from {
         sql.push(" AND a.at >= ").push_bind(min.timestamp());
     }
-    if let Some(max) = query.max_datetime {
+    if let Some(max) = &query.to {
         sql.push(" AND a.at <= ").push_bind(max.timestamp());
     }
     for (column, values) in
-        [("a.user_id", &filter.users), ("a.action", &filter.actions)]
+        [("a.user_id", &query.users), ("a.action", &query.actions)]
     {
         let Some(values) = values else { continue };
         sql.push(format!(" AND {column} IN ("));
@@ -308,15 +301,11 @@ pub async fn page(
         .push_bind(i64::from(limit) + 1)
         .push(" OFFSET ")
         .push_bind(i64::from(offset));
-    let rows: Vec<Row> = sql
-        .build_query_as()
-        .fetch_all(db)
-        .await
-        .map_err(crate::api::internal)?;
+    let rows: Vec<Row> = sql.build_query_as().fetch_all(db).await?;
     let next_offset = (rows.len() > limit as usize).then_some(offset + limit);
-    let (data, users) = entries(rows, limit);
-    Ok(ActionLogResponse {
-        data,
+    let (entries, users) = entries(rows, limit);
+    Ok(ActivityPage {
+        entries,
         next_offset,
         users,
     })
@@ -326,14 +315,14 @@ pub async fn page(
 pub async fn events(
     db: &SqlitePool,
     query: &EventLogQuery,
-) -> Result<EventLogPage, ApiError> {
+) -> sqlx::Result<EventLogPage> {
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
     let newest_first = query.order != Some(SortOrder::Asc);
     let mut sql: QueryBuilder<Sqlite> = QueryBuilder::new(SELECT);
-    if let Some(from) = query.from {
+    if let Some(from) = &query.from {
         sql.push(" AND a.at >= ").push_bind(from.timestamp());
     }
-    if let Some(to) = query.to {
+    if let Some(to) = &query.to {
         sql.push(" AND a.at < ").push_bind(to.timestamp());
     }
     if let Some(server) = &query.server_id {
@@ -362,15 +351,15 @@ pub async fn events(
         " ORDER BY a.at ASC, a.id ASC"
     });
     sql.push(" LIMIT ").push_bind(i64::from(limit) + 1);
-    let rows: Vec<Row> = sql
-        .build_query_as()
-        .fetch_all(db)
-        .await
-        .map_err(crate::api::internal)?;
+    let rows: Vec<Row> = sql.build_query_as().fetch_all(db).await?;
     let more = rows.len() > limit as usize;
     let next = more.then(|| rows[limit as usize - 1].0);
-    let (data, users) = entries(rows, limit);
-    Ok(EventLogPage { data, next, users })
+    let (entries, users) = entries(rows, limit);
+    Ok(EventLogPage {
+        entries,
+        next,
+        users,
+    })
 }
 
 /// The first `limit` rows as entries, and the users they name. An entry a newer Core wrote that
@@ -378,7 +367,7 @@ pub async fn events(
 fn entries(
     rows: Vec<Row>,
     limit: u32,
-) -> (Vec<ActionEntry>, BTreeMap<String, UserResp>) {
+) -> (Vec<ActionEntry>, BTreeMap<String, ActivityUser>) {
     let mut users = BTreeMap::new();
     let data = rows
         .into_iter()
@@ -396,17 +385,15 @@ fn entries(
                 level,
                 detail,
             )| {
-                let metadata: serde_json::Value =
-                    serde_json::from_str(&detail).unwrap_or_default();
-                let mut action = serde_json::Map::new();
-                action.insert("action".into(), name_of.into());
-                if !metadata.is_null() {
-                    action.insert("metadata".into(), metadata);
-                }
+                let mut action = match serde_json::from_str(&detail) {
+                    Ok(serde_json::Value::Object(fields)) => fields,
+                    _ => serde_json::Map::new(),
+                };
+                action.insert("_tag".into(), name_of.into());
                 let actor = match (actor.as_str(), user_id) {
                     ("user", Some(user_id)) => {
                         users.entry(user_id.clone()).or_insert_with(|| {
-                            UserResp {
+                            ActivityUser {
                                 username: name
                                     .unwrap_or_else(|| user_id.clone()),
                                 avatar_url,
@@ -414,19 +401,19 @@ fn entries(
                         });
                         ActionUser::User { user_id }
                     }
-                    ("cli", _) => ActionUser::Cli,
-                    ("schedule", _) => ActionUser::Schedule,
-                    ("crash_restart", _) => ActionUser::CrashRestart,
-                    ("core", _) => ActionUser::Core,
+                    ("cli", _) => ActionUser::Cli {},
+                    ("schedule", _) => ActionUser::Schedule {},
+                    ("crash_restart", _) => ActionUser::CrashRestart {},
+                    ("core", _) => ActionUser::Core {},
                     _ => return None,
                 };
                 Some(ActionEntry {
                     id,
                     actor,
-                    action: serde_json::from_value(action.into()).ok()?,
-                    level: serde_json::from_value(level.into()).ok()?,
+                    action: Action::from_json(action.into()).ok()?,
+                    level: EventLevel::from_json(level.into()).ok()?,
                     server_id,
-                    timestamp: at(seconds),
+                    at: at(seconds).into(),
                 })
             },
         )
@@ -439,6 +426,32 @@ mod tests {
     use super::*;
 
     use crate::db;
+
+    fn activity() -> ActivityQuery {
+        ActivityQuery {
+            server_id: None,
+            users: None,
+            actions: None,
+            limit: None,
+            offset: None,
+            order: None,
+            from: None,
+            to: None,
+        }
+    }
+
+    fn event_log() -> EventLogQuery {
+        EventLogQuery {
+            from: None,
+            to: None,
+            server_id: None,
+            problems_only: None,
+            limit: None,
+            order: None,
+            cursor: None,
+            after: None,
+        }
+    }
 
     async fn console_commands(
         db: &SqlitePool,
@@ -468,7 +481,7 @@ mod tests {
         action: Action,
     ) {
         let mut conn = db.acquire().await.unwrap();
-        insert(&mut conn, seconds, &ActionUser::Core, server, &action)
+        insert(&mut conn, seconds, &ActionUser::Core {}, server, &action)
             .await
             .unwrap();
     }
@@ -477,7 +490,7 @@ mod tests {
     async fn entries_page_newest_first_with_their_details() {
         let db = db::memory().await;
         let server = crate::util::new_id();
-        console_commands(&db, &server, ActionUser::Cli).await;
+        console_commands(&db, &server, ActionUser::Cli {}).await;
         let mut conn = db.acquire().await.unwrap();
         record(
             &mut conn,
@@ -485,7 +498,7 @@ mod tests {
                 user_id: "owner".into(),
             },
             None,
-            &Action::EulaAccepted,
+            &Action::EulaAccepted {},
         )
         .await
         .unwrap();
@@ -495,27 +508,27 @@ mod tests {
             server_id: Some(server.clone()),
             limit: Some(2),
             offset,
-            ..Default::default()
+            ..activity()
         };
         let first = page(&db, &query(None)).await.unwrap();
-        assert_eq!(first.data.len(), 2);
+        assert_eq!(first.entries.len(), 2);
         assert!(matches!(
-            &first.data[0],
+            &first.entries[0],
             ActionEntry {
-                actor: ActionUser::Cli,
+                actor: ActionUser::Cli {},
                 action: Action::ConsoleCommandExecuted { command },
                 level: EventLevel::Info,
                 ..
             } if command == "c"
         ));
         let rest = page(&db, &query(first.next_offset)).await.unwrap();
-        assert_eq!(rest.data.len(), 1);
+        assert_eq!(rest.entries.len(), 1);
         assert_eq!(rest.next_offset, None);
 
-        let all = page(&db, &ActivityQuery::default()).await.unwrap();
-        assert_eq!(all.data.len(), 4);
+        let all = page(&db, &activity()).await.unwrap();
+        assert_eq!(all.entries.len(), 4);
         assert_eq!(
-            all.data[0].actor,
+            all.entries[0].actor,
             ActionUser::User {
                 user_id: "owner".into()
             }
@@ -538,62 +551,51 @@ mod tests {
         let mut conn = db.acquire().await.unwrap();
         record(
             &mut conn,
-            ActionUser::Cli,
+            ActionUser::Cli {},
             Some(&server),
-            &Action::ServerStarted,
+            &Action::ServerStarted {},
         )
         .await
         .unwrap();
         // Written by a newer Core.
         sqlx::query(
             "INSERT INTO activity (at, actor, action, level, detail) \
-             VALUES (1, 'cli', 'from_the_future', 'info', 'null')",
+             VALUES (1, 'cli', 'FromTheFuture', 'info', '{}')",
         )
         .execute(&mut *conn)
         .await
         .unwrap();
         drop(conn);
 
-        let listed = |filter: ActionLogFilter, order| {
+        let listed = |users: Option<Vec<String>>, actions: Option<Vec<String>>, order| {
             let db = db.clone();
             async move {
                 page(
                     &db,
                     &ActivityQuery {
-                        filter: Some(serde_json::to_string(&filter).unwrap()),
+                        users,
+                        actions,
                         order,
-                        ..Default::default()
+                        ..activity()
                     },
                 )
                 .await
                 .unwrap()
-                .data
+                .entries
             }
         };
-        let started = listed(
-            ActionLogFilter {
-                actions: Some(vec!["server_started".into()]),
-                ..Default::default()
-            },
-            None,
-        )
-        .await;
+        let started =
+            listed(None, Some(vec!["ServerStarted".into()]), None).await;
         assert!(matches!(
             started[..],
             [ActionEntry {
-                action: Action::ServerStarted,
+                action: Action::ServerStarted {},
                 ..
             }]
         ));
 
-        let by_owner = listed(
-            ActionLogFilter {
-                users: Some(vec!["owner".into()]),
-                ..Default::default()
-            },
-            Some(SortOrder::Asc),
-        )
-        .await;
+        let by_owner =
+            listed(Some(vec!["owner".into()]), None, Some(SortOrder::Asc)).await;
         assert_eq!(by_owner.len(), 3);
         assert!(matches!(
             &by_owner[0].action,
@@ -603,23 +605,13 @@ mod tests {
         let since = page(
             &db,
             &ActivityQuery {
-                min_datetime: Some(at(2)),
-                ..Default::default()
+                from: Some(at(2).into()),
+                ..activity()
             },
         )
         .await
         .unwrap();
-        assert_eq!(since.data.len(), 4, "everything but the entry at 1");
-
-        let bad = page(
-            &db,
-            &ActivityQuery {
-                filter: Some("not json".into()),
-                ..Default::default()
-            },
-        )
-        .await;
-        assert_eq!(bad.unwrap_err().error, ErrorCode::InvalidInput);
+        assert_eq!(since.entries.len(), 4, "everything but the entry at 1");
     }
 
     #[tokio::test]
@@ -629,33 +621,33 @@ mod tests {
         let mut conn = db.acquire().await.unwrap();
         record(
             &mut conn,
-            ActionUser::Cli,
+            ActionUser::Cli {},
             Some(&server),
-            &Action::ServerStarted,
+            &Action::ServerStarted {},
         )
         .await
         .unwrap();
         record(
             &mut conn,
-            ActionUser::CrashRestart,
+            ActionUser::CrashRestart {},
             Some(&server),
-            &Action::ServerStarted,
+            &Action::ServerStarted {},
         )
         .await
         .unwrap();
         drop(conn);
 
-        let people = page(&db, &ActivityQuery::default()).await.unwrap().data;
+        let people = page(&db, &activity()).await.unwrap().entries;
         assert!(matches!(
             people[..],
             [ActionEntry {
-                actor: ActionUser::Cli,
+                actor: ActionUser::Cli {},
                 ..
             }]
         ));
-        let everything = events(&db, &EventLogQuery::default()).await.unwrap();
-        assert_eq!(everything.data.len(), 2);
-        assert_eq!(everything.data[0].actor, ActionUser::CrashRestart);
+        let everything = events(&db, &event_log()).await.unwrap();
+        assert_eq!(everything.entries.len(), 2);
+        assert_eq!(everything.entries[0].actor, ActionUser::CrashRestart {});
     }
 
     #[tokio::test]
@@ -665,14 +657,14 @@ mod tests {
         let server = crate::util::new_id();
         for n in 0..500 {
             recorder.note(
-                ActionUser::Core,
+                ActionUser::Core {},
                 Some(&server),
                 Action::PlayerJoined {
                     name: format!("Player{n}"),
                 },
             );
         }
-        recorder.note(ActionUser::Core, Some(&server), Action::ServerFrozen);
+        recorder.note(ActionUser::Core {}, Some(&server), Action::ServerFrozen {});
         recorder.flush().await;
 
         let page = events(
@@ -680,22 +672,22 @@ mod tests {
             &EventLogQuery {
                 order: Some(SortOrder::Asc),
                 limit: Some(1000),
-                ..Default::default()
+                ..event_log()
             },
         )
         .await
         .unwrap();
-        assert_eq!(page.data.len(), 501);
+        assert_eq!(page.entries.len(), 501);
         assert!(matches!(
-            &page.data[0].action,
+            &page.entries[0].action,
             Action::PlayerJoined { name } if name == "Player0"
         ));
         assert!(matches!(
-            page.data[500],
+            page.entries[500],
             ActionEntry {
-                action: Action::ServerFrozen,
+                action: Action::ServerFrozen {},
                 level: EventLevel::Problem,
-                actor: ActionUser::Core,
+                actor: ActionUser::Core {},
                 ..
             }
         ));
@@ -717,11 +709,11 @@ mod tests {
             )
             .await;
         }
-        at_time(&db, 400, None, Action::ConnectionRestored).await;
-        at_time(&db, 50, Some(&id), Action::ServerFrozen).await;
+        at_time(&db, 400, None, Action::ConnectionRestored {}).await;
+        at_time(&db, 50, Some(&id), Action::ServerFrozen {}).await;
 
         let names = |page: &EventLogPage| -> Vec<String> {
-            page.data
+            page.entries
                 .iter()
                 .map(|entry| match &entry.action {
                     Action::PlayerJoined { name } => name.clone(),
@@ -730,13 +722,13 @@ mod tests {
                 .collect()
         };
         let query = |order, cursor| EventLogQuery {
-            from: Some(at(100)),
-            to: Some(at(400)),
+            from: Some(at(100).into()),
+            to: Some(at(400).into()),
             server_id: Some(server.clone()),
             limit: Some(2),
             order,
             cursor,
-            ..Default::default()
+            ..event_log()
         };
         let first = events(&db, &query(None, None)).await.unwrap();
         assert_eq!(names(&first), ["c", "b2"]);
@@ -756,13 +748,13 @@ mod tests {
 
         // Followed: what was written after "a", in that order, with the freeze last though it
         // happened first.
-        let a = first.data[0].id;
+        let a = first.entries[0].id;
         let written = events(
             &db,
             &EventLogQuery {
                 after: Some(a),
                 server_id: Some(server.clone()),
-                ..Default::default()
+                ..event_log()
             },
         )
         .await
@@ -773,15 +765,15 @@ mod tests {
             &db,
             &EventLogQuery {
                 problems_only: Some(true),
-                ..Default::default()
+                ..event_log()
             },
         )
         .await
         .unwrap();
         assert!(matches!(
-            problems.data[..],
+            problems.entries[..],
             [ActionEntry {
-                action: Action::ServerFrozen,
+                action: Action::ServerFrozen {},
                 ..
             }]
         ));
@@ -791,14 +783,14 @@ mod tests {
     async fn entries_older_than_ninety_days_are_pruned() {
         let db = db::memory().await;
         let cutoff = now() - KEEP.as_secs() as i64;
-        at_time(&db, cutoff - 1, None, Action::ConnectionRestored).await;
-        at_time(&db, cutoff, None, Action::ServerFrozen).await;
+        at_time(&db, cutoff - 1, None, Action::ConnectionRestored {}).await;
+        at_time(&db, cutoff, None, Action::ServerFrozen {}).await;
         prune(&db, cutoff).await.unwrap();
-        let left = events(&db, &EventLogQuery::default()).await.unwrap().data;
+        let left = events(&db, &event_log()).await.unwrap().entries;
         assert!(matches!(
             left[..],
             [ActionEntry {
-                action: Action::ServerFrozen,
+                action: Action::ServerFrozen {},
                 ..
             }]
         ));
