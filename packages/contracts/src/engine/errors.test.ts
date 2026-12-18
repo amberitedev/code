@@ -34,7 +34,7 @@ describe('the Files calls', () => {
 	// Each call declares only what it can fail with. A change here is a change to what callers handle.
 	it.each([
 		['ListInstanceFiles', ['FileNotFound', 'InvalidPath']],
-		['ReadInstanceFile', ['FileBusy', 'FileNotFound', 'InvalidPath']],
+		['ReadInstanceFile', ['FileBusy', 'FileNotFound', 'InvalidPath', 'LinkRefused']],
 		[
 			'WriteInstanceFile',
 			['FileBusy', 'FileExists', 'InvalidPath', 'LinkRefused', 'ManagedByContent'],
