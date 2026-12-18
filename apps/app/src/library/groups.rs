@@ -14,6 +14,12 @@ use crate::state::Desktop;
 
 const MAX_GROUP_NAME_LENGTH: usize = 256;
 pub const FAVORITES_GROUP_ID: &str = "group:favorites";
+/// The key every change to the groups or their members invalidates.
+pub const GROUPS_KEY: &str = "library/groups";
+
+fn changed(state: &Desktop) {
+    state.pool().reactivity().invalidate([GROUPS_KEY]);
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
@@ -144,6 +150,7 @@ pub async fn create_group(
     .await?;
     tx.commit().await?;
 
+    changed(state);
     Ok(InstanceGroup {
         id,
         name: name.to_string(),
@@ -213,6 +220,7 @@ pub async fn set_group_order(
 
     tx.commit().await?;
 
+    changed(state);
     Ok(())
 }
 
@@ -289,6 +297,7 @@ pub async fn set_group_memberships(
         )
         .await?;
     }
+    changed(state);
     Ok(())
 }
 
@@ -317,6 +326,7 @@ pub async fn rename_group(
         )));
     }
 
+    changed(state);
     Ok(InstanceGroup {
         id,
         name: new_name.to_string(),
@@ -340,6 +350,7 @@ pub async fn delete_group(state: &Desktop, id: String) -> engine::Result<()> {
         )));
     }
 
+    changed(state);
     Ok(())
 }
 

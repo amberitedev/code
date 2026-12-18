@@ -25,8 +25,7 @@ rsfx::import!({ DesktopRpcs } from "@amberite/contracts/desktop");
 
 use desktop_rpcs::{
     GetClientSettings, GetSharedSettings, RetryStartup, SetClientSettings,
-    SetSharedSettings, WatchClientSettings, WatchScreenshots,
-    WatchSharedSettings, WatchStartup,
+    SetSharedSettings, WatchClientSettings, WatchSharedSettings, WatchStartup,
 };
 
 /// A window's NDJSON frames can carry a whole file chunk.
@@ -89,18 +88,13 @@ pub fn plugin<R: Runtime>(
                 async { Ok(()) }
             }
         })
-        .handle_stream({
+        .include({
             let startup = startup.clone();
-            move |_: WatchScreenshots, _| {
-                let startup = startup.clone();
-                let ready = async move {
-                    startup
-                        .ready()
-                        .await
-                        .map_err(|error| Failure::die(error.description))
-                };
-                watch(ready, crate::screenshots::watch_screenshots)
-            }
+            |builder| crate::screenshots::rpc::handlers(builder, startup)
+        })
+        .include({
+            let startup = startup.clone();
+            |builder| crate::library::rpc::handlers(builder, startup)
         })
         .include(|builder| {
             crate::friends::rpc::handlers(builder, startup.clone(), presence)

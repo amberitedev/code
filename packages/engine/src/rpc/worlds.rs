@@ -235,7 +235,9 @@ impl Handlers {
                 Some(WorldProblem::InUse) => named.in_use(),
                 _ => die(format!("{error:#}")),
             },
-        )
+        )?;
+        crate::changes::worlds(&self.engine, &instance_id);
+        Ok(())
     }
 
     async fn rename_world(
@@ -259,7 +261,9 @@ impl Handlers {
                 Some(WorldProblem::InUse) => named.in_use(),
                 Some(WorldProblem::Damaged) => named.damaged(&error),
                 _ => die(format!("{error:#}")),
-            })
+            })?;
+        crate::changes::worlds(&self.engine, &instance_id);
+        Ok(())
     }
 
     async fn reset_world_icon(
@@ -277,7 +281,9 @@ impl Handlers {
             .map_err(|error| match problem(&error) {
                 Some(WorldProblem::Missing) => named.missing(),
                 _ => die(format!("{error:#}")),
-            })
+            })?;
+        crate::changes::worlds(&self.engine, &instance_id);
+        Ok(())
     }
 
     async fn backup_world(
@@ -563,7 +569,8 @@ fn watch(
     )
 }
 
-fn instance_world(world: worlds::World) -> InstanceWorld {
+/// A world as the contract shows it.
+pub fn instance_world(world: worlds::World) -> InstanceWorld {
     let (key, kind) = match world.details {
         worlds::WorldDetails::Singleplayer {
             path,

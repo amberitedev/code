@@ -6,7 +6,7 @@ use crate::util::io::{IOError, OpenMode, open_no_follow};
 use crate::util::rpc::RpcServer;
 use anyhow::Context;
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
-use dashmap::DashMap;
+use dashmap::{DashMap, DashSet};
 use futures::Stream;
 use modrinth_sandbox::{
     SandboxChild, SandboxEnv, SandboxExitStatus, minecraft::MinecraftCommand,
@@ -301,6 +301,17 @@ pub struct ProcessManager {
     processes: DashMap<Uuid, Process>,
     running: SubscriptionRef<Vec<ProcessMetadata>>,
     log_buffers: Arc<LogBuffers>,
+    /// Games stopped on purpose, so their exit is no crash.
+    killed: DashSet<Uuid>,
+    crashes: SubscriptionRef<Vec<GameCrash>>,
+}
+
+/// A game that exited with an error, until it is dismissed or its instance launches again.
+#[derive(Debug, Clone)]
+pub struct GameCrash {
+    pub instance_id: String,
+    pub instance_name: String,
+    pub at: DateTime<Utc>,
 }
 
 impl Default for ProcessManager {
@@ -315,6 +326,8 @@ impl ProcessManager {
             processes: DashMap::new(),
             running: SubscriptionRef::new(Vec::new()),
             log_buffers: Arc::default(),
+            killed: DashSet::new(),
+            crashes: SubscriptionRef::new(Vec::new()),
         }
     }
 
@@ -482,6 +495,7 @@ impl ProcessManager {
             rpc_server,
         };
         let metadata = process.metadata.clone();
+        self.dismiss_crash(instance_id);
 
         let stdout_reader = {
             let log_file = log_file.clone();
@@ -713,6 +727,7 @@ impl ProcessManager {
 
     pub async fn kill(&self, id: Uuid) -> crate::Result<()> {
         if let Some(child) = self.child(id) {
+            self.killed.insert(id);
             child
                 .lock()
                 .await
@@ -733,7 +748,43 @@ impl ProcessManager {
     /// Forgets a process that exited.
     fn remove(&self, id: Uuid) {
         self.processes.remove(&id);
+        self.killed.remove(&id);
         self.publish();
+    }
+
+    /// Notes that a game exited with an error, unless it was stopped on purpose.
+    fn record_crash(&self, id: Uuid) {
+        if self.killed.contains(&id) {
+            return;
+        }
+        let Some(metadata) = self
+            .processes
+            .get(&id)
+            .map(|process| process.metadata.clone())
+        else {
+            return;
+        };
+        self.crashes.update(|crashes| {
+            crashes.retain(|crash| crash.instance_id != metadata.instance_id);
+            crashes.push(GameCrash {
+                instance_id: metadata.instance_id,
+                instance_name: metadata.instance_name,
+                at: Utc::now(),
+            });
+        });
+    }
+
+    pub fn dismiss_crash(&self, instance_id: &str) {
+        self.crashes.update(|crashes| {
+            crashes.retain(|crash| crash.instance_id != instance_id);
+        });
+    }
+
+    /// The crashes now, then after each change.
+    pub fn watch_crashes(
+        &self,
+    ) -> impl Stream<Item = Vec<GameCrash>> + Send + use<> {
+        self.crashes.changes()
     }
 }
 
@@ -1163,6 +1214,9 @@ impl Process {
             }
         };
 
+        if !mc_exit_status.success() {
+            state.process_manager.record_crash(uuid);
+        }
         record_exit(
             &state,
             &instance_id,

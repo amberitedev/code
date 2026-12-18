@@ -12,6 +12,7 @@ import ShirtIcon from '@modrinth/assets/icons/shirt.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { QuickInstances } from '../playing/components/QuickInstances.ts'
 import { AppRoute } from '../routes.ts'
 
 const messages = defineMessages({
@@ -153,8 +154,11 @@ export const NavRail = <M, R>(
 				},
 				ServerStackIcon(h),
 			),
-			// PORT: the quick instance switcher's recent instances go above this divider.
 			h.div.class('flex min-h-0 flex-1 flex-col gap-1').children(
+				QuickInstances(h, {
+					key: 'quick-instances',
+					props: { activeInstanceId: 'id' in route.params ? route.params.id : null },
+				}),
 				h.div
 					.class('flex shrink-0 items-center justify-center py-2')
 					.attrs({ role: 'separator', 'aria-orientation': 'horizontal' })

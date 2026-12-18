@@ -2,16 +2,9 @@
 //! `cargo test -p amberite-app` keeps fresh. Regenerate it with
 //! `WRITE_TS=1 node scripts/dev-runner.ts test amberite-app`.
 
-pub mod desktop;
 pub mod game_options;
-pub mod groups;
 pub mod health;
-pub mod import;
-pub mod instance_paths;
-pub mod launch;
-pub mod library;
 pub mod ops;
-pub mod screenshots;
 pub mod synced_options;
 pub mod synced_packs;
 
@@ -29,27 +22,9 @@ mod tests {
 
     use super::{
         IdParams,
-        desktop::{self, NewShortcut},
         game_options::{self, GameSettingLabelsRequest},
-        groups::{
-            self, InstanceGroupRef, InstanceGroupUpdate, NewInstanceGroup,
-        },
         health,
-        import::{self, ImportableInstance, Launcher, LauncherFolder},
-        instance_paths::{
-            self, ContentPathQuery, LocalContentFile, LocalIcon, LocalProject,
-            MrpackExport,
-        },
-        launch::{self, InstancePlay, ServerJoin, SingleplayerJoin},
-        library::{
-            self, GeneratedIcon, GeneratedInstanceIcon, InstanceVisibility,
-            RecentIconConfigs, RecentWorldsQuery,
-        },
         ops::{self, InstanceFileSave, LocalUpload},
-        screenshots::{
-            self, NewScreenshotGroup, ScreenshotEdit, ScreenshotExport,
-            ScreenshotFile, ScreenshotGroupUpdate, ScreenshotMove,
-        },
         synced_options::{
             self, CommandHistory, GlobalSyncedOptionUpdate,
             InstanceSyncedOptionUpdate, SyncedOptionQuery,
@@ -61,13 +36,6 @@ mod tests {
         },
     };
     use crate::accounts::state::ModrinthCredentials;
-    use crate::library::groups::{
-        InstanceGroup, InstanceGroupMembershipUpdate,
-    };
-    use crate::screenshots::{
-        ScreenshotEditSaveMode, ScreenshotGroup, ScreenshotGroupImport,
-        ScreenshotGroupMembershipUpdate, ScreenshotKey,
-    };
     use crate::synced_options::{
         EditableGameSetting, GameOptionCanonicalValue, GameOptionCompatibility,
         GameOptionCompatibilityBucket, GameOptionCompatibilityReason,
@@ -92,8 +60,6 @@ mod tests {
     fn file() -> String {
         let cfg = config();
         let declarations = [
-            NewShortcut::decl(&cfg),
-            RecentIconConfigs::decl(&cfg),
             IdParams::decl(&cfg),
             GameSettingsEditorState::decl(&cfg),
             GameSettingCategory::decl(&cfg),
@@ -142,56 +108,18 @@ mod tests {
             PackSyncPreview::decl(&cfg),
             PackSyncTarget::decl(&cfg),
             DesyncQuery::decl(&cfg),
-            ScreenshotFile::decl(&cfg),
-            ScreenshotKey::decl(&cfg),
-            ScreenshotEdit::decl(&cfg),
-            ScreenshotEditSaveMode::decl(&cfg),
-            ScreenshotExport::decl(&cfg),
-            ScreenshotMove::decl(&cfg),
-            ScreenshotGroup::decl(&cfg),
-            NewScreenshotGroup::decl(&cfg),
-            ScreenshotGroupUpdate::decl(&cfg),
-            ScreenshotGroupMembershipUpdate::decl(&cfg),
-            ScreenshotGroupImport::decl(&cfg),
             LocalUpload::decl(&cfg),
             InstanceFileSave::decl(&cfg),
             ModrinthCredentials::decl(&cfg),
-            ServerJoin::decl(&cfg),
-            SingleplayerJoin::decl(&cfg),
-            InstanceVisibility::decl(&cfg),
-            RecentWorldsQuery::decl(&cfg),
-            InstanceGroup::decl(&cfg),
-            InstanceGroupMembershipUpdate::decl(&cfg),
-            InstanceGroupRef::decl(&cfg),
-            NewInstanceGroup::decl(&cfg),
-            InstanceGroupUpdate::decl(&cfg),
-            Launcher::decl(&cfg),
-            LauncherFolder::decl(&cfg),
-            ImportableInstance::decl(&cfg),
-            InstancePlay::decl(&cfg),
-            ContentPathQuery::decl(&cfg),
-            LocalProject::decl(&cfg),
-            LocalContentFile::decl(&cfg),
-            MrpackExport::decl(&cfg),
-            LocalIcon::decl(&cfg),
-            GeneratedIcon::decl(&cfg),
-            GeneratedInstanceIcon::decl(&cfg),
         ]
         .map(|declaration| format!("\nexport {declaration}\n"))
         .concat();
         let modules: String = [
             health::ts_module(),
-            desktop::ts_module(),
-            library::ts_module(),
-            groups::ts_module(),
             game_options::ts_module(),
             synced_options::ts_module(),
             synced_packs::ts_module(),
-            screenshots::ts_module(),
             ops::ts_module(),
-            launch::ts_module(),
-            import::ts_module(),
-            instance_paths::ts_module(),
         ]
         .map(|module| module.ts(true))
         .concat();

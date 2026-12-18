@@ -112,7 +112,6 @@ export type EngineTypes = None<
 		LogEvent: [generatedEngine.LogEvent, typeof engine.LogEvent]
 		Log4jEvent: [generatedEngine.Log4jEvent, typeof engine.Log4jEvent]
 		LoadingBar: [generatedEngine.LoadingBar, typeof engine.LoadingBar]
-		GameInstance: [generatedEngine.GameInstance, typeof engine.GameInstance]
 		InstanceLink: [generatedEngine.InstanceLink, typeof engine.InstanceLink]
 		InstanceInstallStage: [generatedEngine.InstanceInstallStage, typeof engine.InstanceInstallStage]
 		SharedInstanceAttachment: [
@@ -136,7 +135,6 @@ export type EngineTypes = None<
 		SandboxSettings: [generatedEngine.SandboxSettings, typeof engine.SandboxSettings]
 		SandboxOverrides: [generatedEngine.SandboxOverrides, typeof engine.SandboxOverrides]
 		InstanceRef: [generatedEngine.InstanceRef, typeof engine.InstanceRef]
-		InstanceIds: [generatedEngine.InstanceIds, typeof engine.InstanceIds]
 		World: [generatedEngine.World, typeof engine.World]
 		WorldWithInstance: [generatedEngine.WorldWithInstance, typeof engine.WorldWithInstance]
 		WorldDetails: [generatedEngine.WorldDetails, typeof engine.WorldDetails]
@@ -151,21 +149,6 @@ export type EngineTypes = None<
 		ServerPlayers: [generatedEngine.ServerPlayers, typeof engine.ServerPlayers]
 		ServerGameProfile: [generatedEngine.ServerGameProfile, typeof engine.ServerGameProfile]
 		ServerVersion: [generatedEngine.ServerVersion, typeof engine.ServerVersion]
-		ServerStatusQuery: [generatedEngine.ServerStatusQuery, typeof engine.ServerStatusQuery]
-		WorldSaveRef: [generatedEngine.WorldSaveRef, typeof engine.WorldSaveRef]
-		InstanceServerRef: [generatedEngine.InstanceServerRef, typeof engine.InstanceServerRef]
-		WorldDisplayStatusUpdate: [
-			generatedEngine.WorldDisplayStatusUpdate,
-			typeof engine.WorldDisplayStatusUpdate,
-		]
-		WorldRename: [generatedEngine.WorldRename, typeof engine.WorldRename]
-		NewInstanceServer: [generatedEngine.NewInstanceServer, typeof engine.NewInstanceServer]
-		ManagedInstanceServer: [
-			generatedEngine.ManagedInstanceServer,
-			typeof engine.ManagedInstanceServer,
-		]
-		InstanceServerUpdate: [generatedEngine.InstanceServerUpdate, typeof engine.InstanceServerUpdate]
-		InstanceServerDesync: [generatedEngine.InstanceServerDesync, typeof engine.InstanceServerDesync]
 		CategoryTag: [generatedEngine.CategoryTag, typeof engine.CategoryTag]
 		LoaderTag: [generatedEngine.LoaderTag, typeof engine.LoaderTag]
 		GameVersionTag: [generatedEngine.GameVersionTag, typeof engine.GameVersionTag]
@@ -215,10 +198,7 @@ export type EngineTypes = None<
 		Logs: [generatedEngine.Logs, typeof engine.Logs]
 		LogType: [generatedEngine.LogType, typeof engine.LogType]
 		CensoredString: [generatedEngine.CensoredString, typeof engine.CensoredString]
-		LogListing: [generatedEngine.LogListing, typeof engine.LogListing]
-		LogFileRef: [generatedEngine.LogFileRef, typeof engine.LogFileRef]
 		ProcessMetadata: [generatedEngine.ProcessMetadata, typeof engine.ProcessMetadata]
-		ProcessRef: [generatedEngine.ProcessRef, typeof engine.ProcessRef]
 		JavaVersion: [generatedEngine.JavaVersion, typeof engine.JavaVersion]
 		JavaInstallsQuery: [generatedEngine.JavaInstallsQuery, typeof engine.JavaInstallsQuery]
 		InstanceFileItem: [generatedEngine.InstanceFileItem, typeof engine.InstanceFileItem]
@@ -313,8 +293,6 @@ export type EngineValues = None<WrongValues<typeof generatedEngine, typeof engin
 
 export type AppTypes = None<
 	WrongTypes<{
-		NewShortcut: [generatedApp.NewShortcut, typeof app.NewShortcut]
-		RecentIconConfigs: [generatedApp.RecentIconConfigs, typeof app.RecentIconConfigs]
 		IdParams: [generatedApp.IdParams, typeof app.IdParams]
 		GameSettingsEditorState: [
 			generatedApp.GameSettingsEditorState,
@@ -414,49 +392,9 @@ export type AppTypes = None<
 		PackSyncPreview: [generatedApp.PackSyncPreview, typeof app.PackSyncPreview]
 		PackSyncTarget: [generatedApp.PackSyncTarget, typeof app.PackSyncTarget]
 		DesyncQuery: [generatedApp.DesyncQuery, typeof app.DesyncQuery]
-		ScreenshotFile: [generatedApp.ScreenshotFile, typeof app.ScreenshotFile]
-		ScreenshotKey: [generatedApp.ScreenshotKey, typeof app.ScreenshotKey]
-		ScreenshotEdit: [generatedApp.ScreenshotEdit, typeof app.ScreenshotEdit]
-		ScreenshotEditSaveMode: [generatedApp.ScreenshotEditSaveMode, typeof app.ScreenshotEditSaveMode]
-		ScreenshotExport: [generatedApp.ScreenshotExport, typeof app.ScreenshotExport]
-		ScreenshotMove: [generatedApp.ScreenshotMove, typeof app.ScreenshotMove]
-		ScreenshotGroup: [generatedApp.ScreenshotGroup, typeof app.ScreenshotGroup]
-		NewScreenshotGroup: [generatedApp.NewScreenshotGroup, typeof app.NewScreenshotGroup]
-		ScreenshotGroupUpdate: [generatedApp.ScreenshotGroupUpdate, typeof app.ScreenshotGroupUpdate]
-		ScreenshotGroupMembershipUpdate: [
-			generatedApp.ScreenshotGroupMembershipUpdate,
-			typeof app.ScreenshotGroupMembershipUpdate,
-		]
-		ScreenshotGroupImport: [generatedApp.ScreenshotGroupImport, typeof app.ScreenshotGroupImport]
 		LocalUpload: [generatedApp.LocalUpload, typeof app.LocalUpload]
 		InstanceFileSave: [generatedApp.InstanceFileSave, typeof app.InstanceFileSave]
 		ModrinthCredentials: [generatedApp.ModrinthCredentials, typeof app.ModrinthCredentials]
-		ServerJoin: [generatedApp.ServerJoin, typeof app.ServerJoin]
-		SingleplayerJoin: [generatedApp.SingleplayerJoin, typeof app.SingleplayerJoin]
-		InstanceVisibility: [generatedApp.InstanceVisibility, typeof app.InstanceVisibility]
-		RecentWorldsQuery: [generatedApp.RecentWorldsQuery, typeof app.RecentWorldsQuery]
-		InstanceGroupDefinition: [
-			generatedApp.InstanceGroupDefinition,
-			typeof app.InstanceGroupDefinition,
-		]
-		InstanceGroupMembershipUpdate: [
-			generatedApp.InstanceGroupMembershipUpdate,
-			typeof app.InstanceGroupMembershipUpdate,
-		]
-		InstanceGroupRef: [generatedApp.InstanceGroupRef, typeof app.InstanceGroupRef]
-		NewInstanceGroup: [generatedApp.NewInstanceGroup, typeof app.NewInstanceGroup]
-		InstanceGroupUpdate: [generatedApp.InstanceGroupUpdate, typeof app.InstanceGroupUpdate]
-		Launcher: [generatedApp.Launcher, typeof app.Launcher]
-		LauncherFolder: [generatedApp.LauncherFolder, typeof app.LauncherFolder]
-		ImportableInstance: [generatedApp.ImportableInstance, typeof app.ImportableInstance]
-		InstancePlay: [generatedApp.InstancePlay, typeof app.InstancePlay]
-		ContentPathQuery: [generatedApp.ContentPathQuery, typeof app.ContentPathQuery]
-		LocalProject: [generatedApp.LocalProject, typeof app.LocalProject]
-		LocalContentFile: [generatedApp.LocalContentFile, typeof app.LocalContentFile]
-		MrpackExport: [generatedApp.MrpackExport, typeof app.MrpackExport]
-		LocalIcon: [generatedApp.LocalIcon, typeof app.LocalIcon]
-		GeneratedIcon: [generatedApp.GeneratedIcon, typeof app.GeneratedIcon]
-		GeneratedInstanceIcon: [generatedApp.GeneratedInstanceIcon, typeof app.GeneratedInstanceIcon]
 	}>
 >
 export type AppValues = None<WrongValues<typeof generatedApp, typeof app>>

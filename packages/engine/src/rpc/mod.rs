@@ -26,6 +26,7 @@ pub(crate) use self::files::Uploads;
 pub use self::shared::{
     loader, release_channel, to_engine_loader, to_engine_release_channel,
 };
+pub use self::worlds::instance_world;
 
 use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder, RpcServerOptions};

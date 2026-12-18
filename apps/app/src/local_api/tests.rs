@@ -207,7 +207,7 @@ async fn a_failed_start_answers_engine_unavailable() {
     let handle = EngineHandle::default();
     handle.set(Err(anyhow::anyhow!("the data folder is in use")));
     let local = local_with(handle);
-    for path in ["app/library/recent-icon-configs"] {
+    for path in ["app/ops"] {
         let request = Request::get(format!("/{}/{path}", local.secret))
             .header(HOST, &local.host)
             .header(ORIGIN, "tauri://localhost")
@@ -237,137 +237,10 @@ async fn a_failed_directory_move_keeps_its_code() {
     .context(engine::ErrorKind::DirectoryMoveFailed)));
     let local = local_with(handle);
     let response = local
-        .send(local.get("app/library/recent-icon-configs", &[]))
+        .send(local.get("app/ops", &[]))
         .await;
     assert_eq!(response.status(), StatusCode::INSUFFICIENT_STORAGE);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(body["error"], "directory_move_no_space");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_screenshot_edit_past_axums_default_body_limit_reaches_the_engine() {
-    engine::install_crypto_provider();
-    let dir = tempfile::tempdir().unwrap();
-    let handle = EngineHandle::default();
-    handle.set(Ok(crate::data_dir::tests::open(dir.path(), None)
-        .await
-        .unwrap()));
-    let local = local_with(handle);
-    let request = Request::post(format!(
-        "/{}/app/screenshots/edits?instance_id=missing&file_name=a.png&mode=create_copy",
-        local.secret
-    ))
-    .header(HOST, &local.host)
-    .header(ORIGIN, "tauri://localhost")
-    .header(CONTENT_TYPE, "image/png")
-    .body(Body::from(vec![0u8; 3 * 1024 * 1024]))
-    .unwrap();
-
-    let response = local.send(request).await;
-
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let body: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(body["description"], "invalid input: unknown instance");
-}
-
-/// Playing needs a Minecraft account, so with none the route answers before a game could start.
-#[tokio::test(flavor = "multi_thread")]
-async fn playing_without_a_minecraft_account_is_refused() {
-    engine::install_crypto_provider();
-    let dir = tempfile::tempdir().unwrap();
-    let handle = EngineHandle::default();
-    handle.set(Ok(crate::data_dir::tests::open(dir.path(), None)
-        .await
-        .unwrap()));
-    let local = local_with(handle);
-    let request =
-        Request::post(format!("/{}/app/launch/instance", local.secret))
-            .header(HOST, &local.host)
-            .header(ORIGIN, "tauri://localhost")
-            .header(CONTENT_TYPE, "application/json")
-            .body(Body::from(json!({ "instance_id": "local:a" }).to_string()))
-            .unwrap();
-
-    let response = local.send(request).await;
-
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let body: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(body["error"], "not_logged_in");
-}
-
-/// The Library's groups live in app.db; the frontend composes an instance's groups from the
-/// memberships route.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_library_groups_instances_in_the_helpers_shapes() {
-    let dir = tempfile::tempdir().unwrap();
-    let engine = crate::hooks::tests::offline_engine(dir.path()).await;
-    let id = crate::hooks::tests::create(&engine).await.instance.id;
-    let handle = EngineHandle::default();
-    handle.set(Ok(engine));
-    let local = local_with(handle);
-    let send = async |method: &str, path: &str, body: Value| {
-        let request = Request::builder()
-            .method(method)
-            .uri(format!("/{}/app/{path}", local.secret))
-            .header(HOST, &local.host)
-            .header(ORIGIN, "tauri://localhost")
-            .header(CONTENT_TYPE, "application/json")
-            .body(match body {
-                Value::Null => Body::empty(),
-                body => Body::from(body.to_string()),
-            })
-            .unwrap();
-        let response = local.send(request).await;
-        let status = response.status();
-        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
-    };
-
-    let (status, group) =
-        send("POST", "instance-groups", json!({ "name": "Modded" })).await;
-    assert_eq!(status, StatusCode::OK);
-    let group_id = group["id"].as_str().unwrap();
-    let (status, _) = send(
-        "PATCH",
-        &format!("instance-groups/{group_id}"),
-        json!({ "name": "Heavy" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = send(
-        "PUT",
-        "instance-groups/memberships",
-        json!([{ "instance_id": id, "group_ids": [group_id] }]),
-    )
-    .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-
-    let (_, groups) = send("GET", "instance-groups", Value::Null).await;
-    assert_eq!(
-        groups,
-        json!([
-            { "id": "group:favorites", "name": "Favorites" },
-            { "id": group_id, "name": "Heavy" },
-        ])
-    );
-    let (_, memberships) =
-        send("GET", "instance-groups/memberships", Value::Null).await;
-    let expected: serde_json::Map<_, _> =
-        [(id.clone(), json!([group_id]))].into_iter().collect();
-    assert_eq!(memberships, Value::Object(expected));
-
-    let (status, _) = send(
-        "PUT",
-        "instance-groups/memberships",
-        json!([
-            { "instance_id": id, "group_ids": [] },
-            { "instance_id": "local:missing", "group_ids": [group_id] },
-        ]),
-    )
-    .await;
-    assert!(!status.is_success());
-    let (_, unchanged) =
-        send("GET", "instance-groups/memberships", Value::Null).await;
-    assert_eq!(unchanged, memberships);
 }

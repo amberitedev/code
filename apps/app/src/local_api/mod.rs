@@ -28,8 +28,8 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::{
-    desktop, engine_handle::EngineHandle, import, launch, library,
-    presence::Presence, screenshots, state::Desktop, synced_options,
+    desktop, engine_handle::EngineHandle, presence::Presence, state::Desktop,
+    synced_options,
 };
 
 use endpoints::health::CheckHealth;
@@ -91,13 +91,8 @@ impl LocalServer {
         // wait_for_engine.
         let waiting = Router::new()
             .merge(
-                library::routes::routes()
-                    .merge(synced_options::routes::routes())
-                    .merge(screenshots::routes::routes())
+                synced_options::routes::routes()
                     .merge(desktop::op_routes())
-                    .merge(desktop::instance_paths::routes())
-                    .merge(launch::routes())
-                    .merge(import::routes::routes())
                     .merge(ops::routes())
                     .with_state(state),
             )
@@ -109,8 +104,7 @@ impl LocalServer {
             .endpoint::<CheckHealth, _, _>(|_: Req<CheckHealth>| async {
                 Empty
             })
-            .merge(waiting)
-            .merge(desktop::routes());
+            .merge(waiting);
         Router::new()
             .nest(&format!("/{}", self.secret), routes)
             .layer(middleware::from_fn_with_state(guard, guard::guard))
@@ -176,23 +170,6 @@ pub fn api_error(error: engine::Error) -> ApiError {
     >::new(code))
     .unwrap_or(ErrorCode::Unknown);
     ApiError::new(code, format!("{error:#}"))
-}
-
-/// [`api_error`], with a person's bad input as `InvalidInput` and a readable reason.
-pub fn input_error(error: engine::Error) -> ApiError {
-    if engine::error_kinds(&error)
-        .any(|kind| matches!(kind, engine::ErrorKind::InputError(_)))
-    {
-        // Upstream's "invalid input: " tells the person reading the reason nothing.
-        let reason = format!("{error:#}").replace("invalid input: ", "");
-        let mut chars = reason.chars();
-        let reason = chars
-            .next()
-            .map(|first| first.to_uppercase().chain(chars).collect())
-            .unwrap_or(reason);
-        return ApiError::new(ErrorCode::InvalidInput, reason);
-    }
-    api_error(error)
 }
 
 async fn wait_for_engine(

@@ -24,6 +24,7 @@ const FILE = 'config/greeting.txt'
 test('a share reaches its members, takes updates, and its replica pulls it', async ({
 	amberite,
 	app,
+	screen,
 }) => {
 	// Both Cores are bob's, so neither is the owner's and the share takes a home and a replica.
 	const { alice, bob, cores, pack } = await amberite.seed(async () => {
@@ -73,6 +74,9 @@ test('a share reaches its members, takes updates, and its replica pulls it', asy
 	)
 	expect(update?.updateAvailable).toBe(true)
 	await amberite.open(bob, `/instance/${encodeURIComponent(bobs.id)}`)
+	// Bob's copy has its own instance page, which he plays it from.
+	await expect(screen.getByRole('heading', { name: 'Shared Pack' })).toBeVisible()
+	await expect(screen.getByRole('button', { name: 'Play' })).toBeVisible()
 	await app.screenshot('member-sees-update')
 
 	await finished(
@@ -87,6 +91,7 @@ test('a share reaches its members, takes updates, and its replica pulls it', asy
 	)
 	expect(NodeFS.readFileSync(bobs.file, 'utf8')).toBe('hello v2')
 	await amberite.open(bob, `/instance/${encodeURIComponent(bobs.id)}`)
+	await expect(screen.getByRole('heading', { name: 'Shared Pack' })).toBeVisible()
 	await app.screenshot('member-updated')
 
 	const [placed] = await sql('backend', 'SELECT home, replica FROM shared_instances WHERE id = ?', [

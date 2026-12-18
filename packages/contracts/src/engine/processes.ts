@@ -14,6 +14,14 @@ export const Process = Schema.Struct({
 })
 export type Process = typeof Process.Type
 
+/** A game that exited with an error, until it is dismissed or its instance launches again. */
+export const GameCrash = Schema.Struct({
+	instanceId: Schema.String,
+	instanceName: Schema.String,
+	at: Schema.DateTimeUtc,
+})
+export type GameCrash = typeof GameCrash.Type
+
 /** The id is not the UUID a running game is named by. */
 export class InvalidProcessId extends Schema.TaggedError<InvalidProcessId>()('InvalidProcessId', {
 	processId: Schema.String,
@@ -42,6 +50,16 @@ export const ProcessRpcs = RpcGroup.make(
 		success: Schema.Array(Process),
 		error: Schema.Union([SessionEnded, Forbidden]),
 		stream: true,
+	}),
+	/** The crashes of every instance the caller may view, now and after each change. */
+	Rpc.make('WatchCrashes', {
+		success: Schema.Array(GameCrash),
+		error: Schema.Union([SessionEnded, Forbidden]),
+		stream: true,
+	}),
+	Rpc.make('DismissCrash', {
+		payload: { instanceId: Schema.String },
+		error: Schema.Union(access),
 	}),
 	/** A game that already exited is not an error. */
 	Rpc.make('KillProcess', {

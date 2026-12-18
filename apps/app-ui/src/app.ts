@@ -23,16 +23,17 @@ import { ToastProvider, Toaster, ToasterRelay, TooltipProvider } from 'effect/ui
 import { AccountButton } from './account/components/AccountButton.ts'
 import { Clients } from './clients.ts'
 import { englishIntl, LoadLocale } from './i18n.ts'
-import { InstanceHistoryPage, InstanceSharePage } from './pages/instance-sharing.ts'
 import { BrowsePage } from './browse/BrowsePage.ts'
 import { ProjectPage, type ProjectTab } from './project/ProjectPage.ts'
 import { UserPage } from './project/UserPage.ts'
-import { InstanceContentPage } from './pages/instance/content.ts'
-import { InstanceFilesPage } from './pages/instance/files.ts'
+import { HomePage } from './pages/HomePage.ts'
+import { InstancePage } from './pages/instance/InstancePage.ts'
 import { NotPorted } from './pages/not-ported.ts'
+import { ScreenshotsPage } from './pages/ScreenshotsPage.ts'
 import { ServerPage } from './pages/server.ts'
 import { ServersPage } from './pages/servers.ts'
 import { ShareInvitePage } from './pages/share-invite.ts'
+import { NewInstanceModal, NewInstanceTab } from './playing/components/NewInstanceModal.ts'
 import type { ServerTab } from './servers/components/ServerManage.ts'
 import { SettingsModal, SettingsTab } from './settings/SettingsModal.ts'
 import { SkinsPage } from './skins/SkinsPage.ts'
@@ -50,6 +51,9 @@ const ShellMessage = UiSchema.TaggedEnum({
 	ClickedBack: {},
 	ClickedForward: {},
 	ClickedNotPorted: { what: Schema.String },
+	OpenedNewInstance: { tab: NewInstanceTab },
+	ClosedNewInstance: {},
+	OpenedDeepLink: { url: Schema.String },
 	ChangedAccount: { userId: Schema.NullOr(Schema.String) },
 	OpenedSettings: { tab: SettingsTab },
 	ClosedSettings: {},
@@ -66,6 +70,10 @@ const ShellView = Html.component({
 		userId: Schema.NullOr(Schema.String),
 		settingsOpen: Schema.Boolean,
 		settingsTab: SettingsTab,
+		/** The tab the new instance modal opened on, while it is open. */
+		newInstance: Schema.NullOr(NewInstanceTab),
+		/** Counts each opening, so the modal starts fresh each time and still animates out. */
+		newInstanceRun: Schema.Number,
 	}),
 	message: ShellMessage,
 	reads: { intl: I18n },
@@ -74,11 +82,15 @@ const ShellView = Html.component({
 		userId: null,
 		settingsOpen: false,
 		settingsTab: 'appearance' as const,
+		newInstance: null,
+		newInstanceRun: 0,
 	}),
 	update: {
 		ClickedBack: ($) => $.run(Router.Back.make({}).pipe(Command.asNoop)),
 		ClickedForward: ($) => $.run(Router.Forward.make({}).pipe(Command.asNoop)),
-		// PORT: the creation flow opens here.
+		OpenedNewInstance: ($, { tab }) =>
+			$.evolve({ newInstance: tab, newInstanceRun: $.model.newInstanceRun + 1 }),
+		ClosedNewInstance: ($) => $.evolve({ newInstance: null }),
 		ClickedNotPorted: ($, { what }) =>
 			$.send(
 				Notifications,
@@ -113,7 +125,7 @@ const ShellView = Html.component({
 				NavRail(h, {
 					route,
 					intl,
-					onCreateInstance: ShellMessage.ClickedNotPorted({ what: 'Creating an instance' }),
+					onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'custom' }),
 					onOpenSettings: ShellMessage.OpenedSettings({ tab: 'appearance' }),
 					account: AccountButton(h, {
 						onEmit: {
@@ -133,7 +145,11 @@ const ShellView = Html.component({
 				// One case per page. Porting a page replaces its `NotPorted` with the page, keyed by
 				// its path so a new path starts it fresh. Each page draws itself in a `PageLayout`.
 				AppRoute.match(route, {
-					Home: (route) => notPorted(h, route),
+					Home: () =>
+						HomePage(h, {
+							onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'custom' }),
+							onImport: ShellMessage.OpenedNewInstance({ tab: 'launcher' }),
+						}),
 					Servers: () => ServersPage(h, { key: 'servers', props: {} }),
 					ServerManageOverview: ({ params }) => server(h, params.id, 'overview'),
 					ServerManagePlay: ({ params }) => server(h, params.id, 'play'),
@@ -152,7 +168,7 @@ const ShellView = Html.component({
 							},
 						}),
 					Skins: () => SkinsPage(h, {}),
-					Screenshots: (route) => notPorted(h, route),
+					Screenshots: () => ScreenshotsPage(h),
 					User: (route) =>
 						UserPage(h, { key: `user:${route.params.user}`, props: { user: route.params.user } }),
 					UserProjects: (route) =>
@@ -164,26 +180,14 @@ const ShellView = Html.component({
 					Versions: (route) => projectPage(h, 'versions', route),
 					Version: (route) => projectPage(h, 'version', route, route.params.version),
 					Gallery: (route) => projectPage(h, 'gallery', route),
-					InstanceContent: (route) =>
-						InstanceContentPage(h, {
-							key: AppRoute.printPath(route),
-							props: { instanceId: route.params.id },
-						}),
-					InstanceWorlds: (route) => notPorted(h, route),
-					InstanceShare: (route) => InstanceSharePage(h, { instanceId: route.params.id }),
-					InstanceHistory: (route) => InstanceHistoryPage(h, { instanceId: route.params.id }),
-					InstanceContentFilter: (route) =>
-						InstanceContentPage(h, {
-							key: AppRoute.printPath(route),
-							props: { instanceId: route.params.id, projectType: route.params.type },
-						}),
-					InstanceFiles: (route) =>
-						InstanceFilesPage(h, {
-							key: AppRoute.printPath(route),
-							props: { instanceId: route.params.id },
-						}),
-					InstanceScreenshots: (route) => notPorted(h, route),
-					InstanceLogs: (route) => notPorted(h, route),
+					InstanceContent: (route) => InstancePage(h, route),
+					InstanceWorlds: (route) => InstancePage(h, route),
+					InstanceShare: (route) => InstancePage(h, route),
+					InstanceHistory: (route) => InstancePage(h, route),
+					InstanceContentFilter: (route) => InstancePage(h, route),
+					InstanceFiles: (route) => InstancePage(h, route),
+					InstanceScreenshots: (route) => InstancePage(h, route),
+					InstanceLogs: (route) => InstancePage(h, route),
 					ShareInvite: (route) =>
 						ShareInvitePage(h, {
 							key: AppRoute.printPath(route),
@@ -200,6 +204,11 @@ const ShellView = Html.component({
 					Hide: () => ShellMessage.ClosedSettings(),
 					Selected: ({ tab }) => ShellMessage.OpenedSettings({ tab }),
 				},
+			}),
+			NewInstanceModal(h, {
+				key: `new-instance:${model.newInstanceRun}`,
+				props: { open: model.newInstance !== null, tab: model.newInstance ?? 'custom' },
+				onEmit: { Closed: () => ShellMessage.ClosedNewInstance() },
 			}),
 		)
 	},

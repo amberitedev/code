@@ -7,6 +7,7 @@ import {
 	AppEvents,
 	AppWindow,
 	Dialog,
+	FileUrls,
 	Opener,
 	TauriKeyValueStore,
 	TauriPersistence,
@@ -16,6 +17,7 @@ import {
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as FiberSet from 'effect/FiberSet'
+import * as FileSystem from 'effect/FileSystem'
 import * as Inspectable from 'effect/Inspectable'
 import * as Layer from 'effect/Layer'
 import * as Logger from 'effect/Logger'
@@ -92,6 +94,9 @@ const hostless = Layer.mergeAll(
 		confirm: Effect.fn('Dialog.confirm')(() => Effect.succeed(false)),
 		ask: Effect.fn('Dialog.ask')(() => Effect.succeed(false)),
 	}),
+	// No files to read or show.
+	FileSystem.layerNoop({}),
+	Layer.succeed(FileUrls.FileUrls)({ url: () => '' }),
 	// Links open in a new tab; there is no desktop for paths.
 	Layer.succeed(Opener.Opener)({
 		openUrl: Effect.fn('Opener.openUrl')((url: string | URL) =>
@@ -120,6 +125,11 @@ const hostless = Layer.mergeAll(
 				WatchMinecraftAccounts: () => Stream.make([]),
 				WatchAppUpdate: () => Stream.make({ _tag: 'UpToDate' } as const),
 				WatchOpenRequests: () => Stream.make([]),
+				WatchScreenshotGroups: () => Stream.make([]),
+				WatchHiddenInstances: () => Stream.make([]),
+				WatchInstanceGroups: () => Stream.make({ groups: [], memberships: {} }),
+				GetDefaultLauncherPath: () => Effect.succeed(null),
+				ListRecentWorlds: () => Effect.succeed([]),
 			}),
 		),
 	),

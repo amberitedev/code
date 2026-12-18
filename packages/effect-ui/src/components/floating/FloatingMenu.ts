@@ -9,7 +9,7 @@ import { Popover, PopoverAlign, PopoverSide } from 'effect/ui/kit'
 const Message = UiSchema.TaggedEnum({
 	RequestedOpen: {},
 	RequestedClose: {},
-	ClickedPanel: {},
+	PickedInPanel: {},
 	ChangedOpenProp: { open: Schema.Boolean },
 })
 
@@ -45,7 +45,7 @@ export const FloatingMenu = Html.component({
 	update: {
 		RequestedOpen: ($) => $.set(true).emit(FloatingMenuEvents.Opened()),
 		RequestedClose: ($) => ($.model ? $.set(false).emit(FloatingMenuEvents.Closed()) : $.model),
-		ClickedPanel: ($) =>
+		PickedInPanel: ($) =>
 			$.props.closeOnClick === true && $.model
 				? $.set(false).emit(FloatingMenuEvents.Closed())
 				: $.model,
@@ -94,10 +94,13 @@ export const FloatingMenu = Html.component({
 										h.props.panelClass,
 									),
 								)
-								// An event reaches only the innermost handler, so an item's `click` hides
-								// this one; items handle no `pointerup`, so it reaches the panel.
-								.on('pointerup', Message.ClickedPanel())
-								.on('click', Message.ClickedPanel())
+								// Effect UI gives a click only to the innermost handler, so an item's own click
+								// never reaches the panel. The release or key that picks it still does.
+								.on('pointerup', ({ button }) =>
+									button === 0 ? Message.PickedInPanel() : undefined,
+								)
+								.on('keydown', ({ key }) => (key === 'Enter' ? Message.PickedInPanel() : undefined))
+								.on('keyup', ({ key }) => (key === ' ' ? Message.PickedInPanel() : undefined))
 								.children(h.slots.popper),
 						),
 					),

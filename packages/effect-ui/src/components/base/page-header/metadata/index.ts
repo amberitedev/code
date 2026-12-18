@@ -22,7 +22,7 @@ const markRowStarts = (root: HTMLElement) => {
 }
 
 // Runs until the element goes, which interrupts it and disconnects the observers.
-const TrackRows = Mount.make('PageHeaderMetadataRows', {}, (root: HTMLElement) =>
+export const TrackRows = Mount.make('PageHeaderMetadataRows', {}, (root: HTMLElement) =>
 	Effect.suspend(() => {
 		const observed = new Set<Element>()
 		const resize = new ResizeObserver(() => schedule())

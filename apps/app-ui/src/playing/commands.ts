@@ -1,0 +1,317 @@
+import { Desktop } from '@amberite/client-runtime/desktop'
+import { Engine } from '@amberite/client-runtime/engine'
+import { InstanceUpdate } from '@amberite/contracts/engine'
+import { MinecraftAccountRequired, QuickPlay } from '@amberite/contracts/playing'
+import { Dialog, Opener } from '@rsfx/platform-tauri'
+import { SecureRandom } from 'effect/crypto'
+import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
+import * as Schema from 'effect/Schema'
+import { Command } from 'effect/ui'
+
+/** Why an action on an instance did not happen, as the user reads it. */
+export class ActionFailed extends Schema.TaggedError<ActionFailed>()('ActionFailed', {
+	reason: Schema.String,
+}) {}
+
+const failed = (error: { readonly message: string }) => new ActionFailed({ reason: error.message })
+
+/**
+ * Starts the instance's game. It fails with `MinecraftAccountRequired` when no Minecraft account
+ * is signed in. `Processes` follows the game once it runs.
+ */
+export class PlayInstance extends Command.Service<PlayInstance>()('playing/PlayInstance', {
+	args: { instanceId: Schema.String, quickPlay: QuickPlay },
+	error: Schema.Union([MinecraftAccountRequired, ActionFailed]),
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) =>
+				({ instanceId, quickPlay }) =>
+					desktop
+						.PlayInstance({ instanceId, quickPlay })
+						.pipe(
+							Effect.mapError((error) =>
+								error._tag === 'MinecraftAccountRequired' ? error : failed(error),
+							),
+						),
+		),
+	)
+}
+
+/** Stops the instance's running game. */
+export class StopInstance extends Command.Service<StopInstance>()('playing/StopInstance', {
+	args: { instanceId: Schema.String },
+	error: ActionFailed,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Engine,
+			(engine) =>
+				({ instanceId }) =>
+					engine.KillInstance({ id: instanceId }).pipe(Effect.mapError(failed)),
+		),
+	)
+}
+
+/** Opens the instance's folder in the system's file manager, or copies its path. */
+export class UseInstanceFolder extends Command.Service<UseInstanceFolder>()(
+	'playing/UseInstanceFolder',
+	{
+		args: { instanceId: Schema.String, use: Schema.Literals(['open', 'copy']) },
+		error: ActionFailed,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const desktop = yield* Desktop
+			const opener = yield* Opener.Opener
+			return ({ instanceId, use }) =>
+				desktop.GetInstancePath({ instanceId }).pipe(
+					Effect.flatMap((path) =>
+						use === 'open'
+							? opener.openPath(path)
+							: Effect.tryPromise({
+									try: () => navigator.clipboard.writeText(path),
+									catch: () => new Opener.OpenerError({ message: 'Could not copy the path.' }),
+								}),
+					),
+					Effect.mapError(failed),
+				)
+		}),
+	)
+}
+
+/** Hides the instance from the library, or shows it again. */
+export class SetInstanceHidden extends Command.Service<SetInstanceHidden>()(
+	'playing/SetInstanceHidden',
+	{ args: { instanceId: Schema.String, hidden: Schema.Boolean }, error: ActionFailed },
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) =>
+				({ instanceId, hidden }) =>
+					desktop.SetInstanceHidden({ instanceId, hidden }).pipe(Effect.mapError(failed)),
+		),
+	)
+}
+
+/** Replaces the instance's groups, Favorites among them. */
+export class SetInstanceGroups extends Command.Service<SetInstanceGroups>()(
+	'playing/SetInstanceGroups',
+	{
+		args: { instanceId: Schema.String, groupIds: Schema.Array(Schema.String) },
+		error: ActionFailed,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) =>
+				({ instanceId, groupIds }) =>
+					desktop
+						.SetInstanceGroupMemberships({ updates: [{ instanceId, groupIds }] })
+						.pipe(Effect.mapError(failed)),
+		),
+	)
+}
+
+/** A new library group, first after Favorites. */
+export class CreateInstanceGroup extends Command.Service<CreateInstanceGroup>()(
+	'playing/CreateInstanceGroup',
+	{ args: { name: Schema.String }, error: ActionFailed },
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) =>
+				({ name }) =>
+					desktop.CreateInstanceGroup({ name }).pipe(Effect.asVoid, Effect.mapError(failed)),
+		),
+	)
+}
+
+export class RenameInstanceGroup extends Command.Service<RenameInstanceGroup>()(
+	'playing/RenameInstanceGroup',
+	{ args: { id: Schema.String, name: Schema.String }, error: ActionFailed },
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) =>
+				({ id, name }) =>
+					desktop.RenameInstanceGroup({ id, name }).pipe(Effect.mapError(failed)),
+		),
+	)
+}
+
+/** Deletes the group. Its instances stay in the library. */
+export class DeleteInstanceGroup extends Command.Service<DeleteInstanceGroup>()(
+	'playing/DeleteInstanceGroup',
+	{ args: { id: Schema.String }, error: ActionFailed },
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) =>
+				({ id }) =>
+					desktop.DeleteInstanceGroup({ id }).pipe(Effect.mapError(failed)),
+		),
+	)
+}
+
+/** Deletes the instance and its folder. */
+export class RemoveInstance extends Command.Service<RemoveInstance>()('playing/RemoveInstance', {
+	args: { instanceId: Schema.String },
+	error: ActionFailed,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Engine,
+			(engine) =>
+				({ instanceId }) =>
+					engine.RemoveInstance({ id: instanceId }).pipe(Effect.mapError(failed)),
+		),
+	)
+}
+
+/** Copies the instance, its files included. The copy installs in the background. */
+export class DuplicateInstance extends Command.Service<DuplicateInstance>()(
+	'playing/DuplicateInstance',
+	{ args: { instanceId: Schema.String, name: Schema.String }, error: ActionFailed },
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Engine,
+			(engine) =>
+				({ instanceId, name }) =>
+					engine
+						.CopyInstanceDiscard({
+							instanceId: newInstanceId(),
+							sourceInstanceId: instanceId,
+							name,
+						})
+						.pipe(Effect.asVoid, Effect.mapError(failed)),
+		),
+	)
+}
+
+/**
+ * Asks where to put a desktop shortcut that starts the instance, then writes it. Answers where it
+ * went, or null when no place was picked.
+ */
+export class CreateShortcut extends Command.Service<CreateShortcut>()('playing/CreateShortcut', {
+	args: { instanceId: Schema.String, instanceName: Schema.String },
+	success: Schema.NullOr(Schema.String),
+	error: ActionFailed,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const desktop = yield* Desktop
+			const dialog = yield* Dialog.Dialog
+			return ({ instanceId, instanceName }) =>
+				Effect.gen(function* () {
+					const outputPath = yield* dialog.save({ defaultPath: instanceName })
+					if (outputPath === undefined) return null
+					return yield* desktop
+						.CreateShortcut({ instanceId, instanceName, outputPath })
+						.pipe(Effect.mapError(failed))
+				})
+		}),
+	)
+}
+
+/**
+ * Sets the instance's icon to an image the user picks, or removes it. Answers false when no image
+ * was picked.
+ */
+export class ChangeInstanceIcon extends Command.Service<ChangeInstanceIcon>()(
+	'playing/ChangeInstanceIcon',
+	{
+		args: { instanceId: Schema.String, change: Schema.Literals(['pick', 'remove']) },
+		success: Schema.Boolean,
+		error: ActionFailed,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const engine = yield* Engine
+			const dialog = yield* Dialog.Dialog
+			const fs = yield* FileSystem.FileSystem
+			return ({ instanceId, change }) =>
+				change === 'remove'
+					? engine
+							.RemoveInstanceIcon({ instanceId })
+							.pipe(
+								Effect.as(true),
+								Effect.catchTags({ NoIcon: () => Effect.succeed(true) }),
+								Effect.mapError(failed),
+							)
+					: Effect.gen(function* () {
+							const path = yield* dialog.openFile({
+								filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }],
+							})
+							if (path === undefined) return false
+							const image = yield* fs.readFile(path)
+							yield* engine.SetInstanceIcon({ instanceId, image })
+							return true
+						}).pipe(Effect.mapError(failed))
+		}),
+	)
+}
+
+/** The id a new local instance gets. The caller picks it, so a retried call joins the same run. */
+export const newInstanceId = () => `local:${SecureRandom.uuidV4Unsafe()}`
+
+/** Installs the instance's game again, over what is there. It runs in the background. */
+export class RepairInstance extends Command.Service<RepairInstance>()('playing/RepairInstance', {
+	args: { instanceId: Schema.String },
+	error: ActionFailed,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Engine,
+			(engine) =>
+				({ instanceId }) =>
+					engine
+						.InstallExistingInstanceDiscard({
+							runId: SecureRandom.uuidV4Unsafe(),
+							instanceId,
+							force: true,
+						})
+						.pipe(Effect.asVoid, Effect.mapError(failed)),
+		),
+	)
+}
+
+/** Saves changes to the instance's settings. */
+export class EditInstance extends Command.Service<EditInstance>()('playing/EditInstance', {
+	args: { instanceId: Schema.String, update: InstanceUpdate },
+	error: ActionFailed,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Engine,
+			(engine) =>
+				({ instanceId, update }) =>
+					engine.EditInstance({ id: instanceId, update }).pipe(Effect.mapError(failed)),
+		),
+	)
+}
+
+/** Hides the instance's crash notice. */
+export class DismissCrash extends Command.Service<DismissCrash>()('playing/DismissCrash', {
+	args: { instanceId: Schema.String },
+	error: ActionFailed,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Engine,
+			(engine) =>
+				({ instanceId }) =>
+					engine.DismissCrash({ instanceId }).pipe(Effect.mapError(failed)),
+		),
+	)
+}
