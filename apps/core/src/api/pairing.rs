@@ -14,7 +14,7 @@ use contracts::{
     core::{Action, GetPairing, PairingStatus, RequestPairingCode, Unpair},
     server::Req,
 };
-use sharing_client::backend::Backend;
+use engine::sharing::backend::Backend;
 use sqlx::SqlitePool;
 
 use super::{CoreState, internal};

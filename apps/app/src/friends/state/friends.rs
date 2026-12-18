@@ -13,13 +13,10 @@ use bytes::Bytes;
 use chrono::Utc;
 use contracts::rest::UserFriend;
 use dashmap::DashMap;
-use engine::LabrinthError;
-use engine::{
-    FetchSemaphore, ProcessManager, Sessions, fetch_advanced, fetch_json,
-};
+use engine::sharing::backend::Backend;
+use engine::{FetchSemaphore, ProcessManager, Sessions};
 
 use futures::{SinkExt, StreamExt};
-use reqwest::Method;
 use reqwest::header::HeaderValue;
 use rsfx::schema::Uint8Array;
 use std::net::SocketAddr;
@@ -83,11 +80,14 @@ impl FriendsSocket {
             ModrinthCredentials::get_and_refresh(exec, semaphore, sessions)
                 .await?;
 
-        if let Some(credentials) = credentials {
+        // Friends live only on our backend, so without one there is no socket.
+        if let Some(credentials) = credentials
+            && let Some(socket_base) =
+                engine::self_hosted::accounts::socket_base(sessions)
+        {
             let mut request = format!(
                 "{}{}?code={}",
-                engine::self_hosted::accounts::socket_base(sessions)
-                    .trim_end_matches('/'),
+                socket_base.trim_end_matches('/'),
                 Paths.friends,
                 credentials.session
             )
@@ -339,24 +339,14 @@ impl FriendsSocket {
 
     #[tracing::instrument(skip_all)]
     pub async fn friends(
-        semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> engine::Result<Vec<UserFriend>> {
-        if let Some(session) = backend(sessions)? {
-            let backend = client(&session.base_url, &session.bearer)?;
-            let friends = backend.call(backend_rpcs::ListFriends).await?;
-            return friends.into_iter().map(user_friend).collect();
-        }
-        fetch_json(
-            Method::GET,
-            concat!(env!("MODRINTH_API_URL_V3"), "friends"),
-            None,
-            None,
-            Some("/v3/friends"),
-            semaphore,
-            sessions,
-        )
-        .await
+        let Some(session) = backend(sessions)? else {
+            return Ok(Vec::new());
+        };
+        let backend = client(&session.base_url, &session.bearer)?;
+        let friends = backend.call(backend_rpcs::ListFriends).await?;
+        friends.into_iter().map(user_friend).collect()
     }
 
     #[tracing::instrument(skip(self))]
@@ -367,78 +357,35 @@ impl FriendsSocket {
             .collect()
     }
 
-    #[tracing::instrument(skip(semaphore, sessions))]
+    #[tracing::instrument(skip(sessions))]
     pub async fn add_friend(
         user_id: &str,
-        semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> engine::Result<()> {
-        if let Some(session) = backend(sessions)? {
-            let backend = client(&session.base_url, &session.bearer)?;
-            let id = user_id.to_owned();
-            return match backend.call(backend_rpcs::AddFriend { id }).await {
-                Err(error)
-                    if matches!(
-                        error.refused(),
-                        Some(BackendError::NotFound(_))
-                    ) =>
-                {
-                    bail!("no user found with username \"{user_id}\"")
-                }
-                result => Ok(result?),
-            };
+        let backend = signed_in(sessions)?;
+        let id = user_id.to_owned();
+        match backend.call(backend_rpcs::AddFriend { id }).await {
+            Err(error)
+                if matches!(
+                    error.refused(),
+                    Some(BackendError::NotFound(_))
+                ) =>
+            {
+                bail!("no user found with username \"{user_id}\"")
+            }
+            result => Ok(result?),
         }
-        let result = fetch_advanced(
-            Method::POST,
-            &format!("{}friend/{user_id}", env!("MODRINTH_API_URL_V3")),
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some("/v3/friend/:user_id"),
-            semaphore,
-            sessions,
-        )
-        .await;
-
-        if let Err(ref e) = result
-            && let Some(e) = e.downcast_ref::<LabrinthError>()
-            && e.error == "not_found"
-        {
-            bail!("no user found with username \"{user_id}\"");
-        }
-        result?;
-
-        Ok(())
     }
 
-    #[tracing::instrument(skip(semaphore, sessions))]
+    #[tracing::instrument(skip(sessions))]
     pub async fn remove_friend(
         user_id: &str,
-        semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> engine::Result<()> {
-        if let Some(session) = backend(sessions)? {
-            let backend = client(&session.base_url, &session.bearer)?;
-            let id = user_id.to_owned();
-            backend.call(backend_rpcs::RemoveFriend { id }).await?;
-            return Ok(());
-        }
-        fetch_advanced(
-            Method::DELETE,
-            &format!("{}friend/{user_id}", env!("MODRINTH_API_URL_V3")),
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some("/v3/friend/:user_id"),
-            semaphore,
-            sessions,
-        )
-        .await?;
-
+        let id = user_id.to_owned();
+        signed_in(sessions)?
+            .call(backend_rpcs::RemoveFriend { id })
+            .await?;
         Ok(())
     }
 
@@ -517,6 +464,14 @@ impl FriendsSocket {
 
         Ok(())
     }
+}
+
+/// Our backend as the signed-in account, which friends need.
+fn signed_in(sessions: &Sessions) -> engine::Result<Backend> {
+    let Some(session) = backend(sessions)? else {
+        bail!("friends need an Amberite account")
+    };
+    client(&session.base_url, &session.bearer)
 }
 
 /// A friendship as the App's REST route carries it.

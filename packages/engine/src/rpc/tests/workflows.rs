@@ -19,11 +19,11 @@ use super::super::engine_rpcs::{
 use super::{Ended, Host, config, failed, serve};
 use crate::Engine;
 use crate::self_hosted::accounts::AccountEndpoints;
+use crate::sharing::backend::fake::FakeBackend;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::tests::{add_instance, engine};
 use crate::state::{BackendSession, BackendSessionKind};
 use crate::workflows::stub::{self, Install};
-use sharing_client::backend::fake::FakeBackend;
 
 rsfx::import!({
     ApplyShare, BulkUpdateContent, ContentUpdate, CopyInstance, CreateInstance, CreateModpackInstance, CreateSharedInstance,

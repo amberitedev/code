@@ -1,8 +1,8 @@
 use super::*;
-pub use sharing_client::diff::{
+pub use crate::sharing::diff::{
     SharedInstanceUpdateDiff, SharedInstanceUpdateDiffType,
 };
-pub use sharing_client::history::SharedInstanceHistoryEntry;
+pub use crate::sharing::history::SharedInstanceHistoryEntry;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
@@ -110,7 +110,7 @@ pub struct SharedInstancePublishPreview {
 pub struct SharedInstancePublishFile {
     pub path: String,
     pub size: u64,
-    /// In the instance, but a share cannot carry it (see `sharing_client::rules`).
+    /// In the instance, but a share cannot carry it (see `crate::sharing::rules`).
     pub blocked: bool,
     /// The share's latest version carries it.
     pub shared: bool,

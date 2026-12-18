@@ -1,6 +1,6 @@
+use crate::sharing::backend::BackendCallError;
 use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
-use sharing_client::backend::BackendCallError;
 
 use super::engine_rpcs::{
     CreateSharedInstanceInviteLink, CreateSharedInstanceInviteLinkError,

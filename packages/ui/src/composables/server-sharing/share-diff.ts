@@ -4,7 +4,7 @@ import type { ContentDiffItem } from '#ui/layouts/shared/installation-settings/t
 
 /**
  * A share diff as the content diff list shows it: the App's updates, versions and pushes, and a
- * Core server's push, all give it in `sharing_client::diff`'s shape. File names are URL-encoded
+ * Core server's push, all give it in the engine's `sharing::diff` shape. File names are URL-encoded
  * because the diff list decodes them.
  */
 export function sharedDiffItems(diffs: readonly SharedInstanceUpdateDiff[]): ContentDiffItem[] {

@@ -1,12 +1,12 @@
 //! The App's share diffs: each reads both sides into a `ShareContent` and diffs them with
-//! sharing-client's `share_diff`, which Core's push preview uses too.
+//! `sharing::diff::share_diff`, which Core's push preview uses too.
 
 use super::client::*;
 use super::content::remote_shared_content;
 use super::publish::*;
 use super::types::*;
 use super::*;
-use sharing_client::diff::{
+use crate::sharing::diff::{
     DiffError, DiffOptions, Disabled, Names, ShareContent, VersionName,
     share_diff,
 };
@@ -239,7 +239,7 @@ pub(super) async fn shared_instance_publish_diffs(
     }
     // A push sends every config still shared as the instance has it, so one the owner edited or
     // deleted is a change to review, as on Core.
-    let shared = sharing_client::versions::configs(version)
+    let shared = crate::sharing::versions::configs(version)
         .cloned()
         .collect::<Vec<_>>();
     let current =
@@ -292,11 +292,11 @@ fn published_configuration(
 ) -> ContentSetConfiguration {
     let content = &version.manifest.content;
     ContentSetConfiguration {
-        modpack_version_id: sharing_client::versions::modpack_id(version)
+        modpack_version_id: crate::sharing::versions::modpack_id(version)
             .map(str::to_owned),
         game_version: content.game_version.clone(),
         loader: LoaderReference {
-            name: sharing_client::versions::loader_name(content),
+            name: crate::sharing::versions::loader_name(content),
             version: (!content.loader_version.is_empty())
                 .then(|| content.loader_version.clone()),
         },
@@ -309,7 +309,7 @@ pub(super) fn remote_configuration(
 ) -> ContentSetConfiguration {
     let (loader, loader_version) = instance_loader(version);
     ContentSetConfiguration {
-        modpack_version_id: sharing_client::versions::modpack_id(version)
+        modpack_version_id: crate::sharing::versions::modpack_id(version)
             .map(str::to_owned),
         game_version: version.manifest.content.game_version.clone(),
         loader: LoaderReference {
@@ -336,7 +336,7 @@ pub(super) fn shared_external_file_key(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use contracts::Hash;
+    use shared::Hash;
 
     fn vanilla() -> InstanceVersion {
         InstanceVersion {
@@ -346,11 +346,11 @@ mod tests {
                     modpack_id: None,
                     removed_files: Vec::new(),
                     game_version: "1.21.1".into(),
-                    loader: sharing_client::versions::loader("vanilla")
+                    loader: crate::sharing::versions::loader("vanilla")
                         .unwrap(),
                     loader_version: String::new(),
                 },
-                version_hash: Hash([0; 32]).to_string(),
+                version_hash: Hash([0; 32]).into(),
                 external_files: Vec::new(),
             },
             version: 1,

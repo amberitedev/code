@@ -253,13 +253,7 @@ mod tests {
             .await
             .unwrap();
         let signer = Signer::new("k1");
-        let keys = crate::access::keys::load(
-            db.clone(),
-            crate::network::http().build().unwrap(),
-            None,
-        )
-        .await
-        .unwrap();
+        let keys = crate::access::keys::load(db.clone(), None).await.unwrap();
         keys.set(&signer.public_keys()).await;
         (db, keys, signer, core_id)
     }

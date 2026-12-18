@@ -1,6 +1,6 @@
 import { SERVER_SHARE_FOLDER, SHAREABLE_CONFIG_EXTENSIONS } from '@amberite/contracts/protocol'
 
-// Mirrors `ShareScope::Server` in packages/sharing-client/src/rules/mod.rs, which decides what a
+// Mirrors `ShareScope::Server` in packages/engine/src/sharing/rules/mod.rs, which decides what a
 // server's share carries; the extension list is generated from it.
 const extensions = new Set(SHAREABLE_CONFIG_EXTENSIONS)
 

@@ -11,7 +11,7 @@ use contracts::{
     },
 };
 use serde::Serialize;
-use sharing_client::disk::label;
+use shared::disk::label;
 
 use crate::api::disk::OLD_BACKUP_DAYS;
 

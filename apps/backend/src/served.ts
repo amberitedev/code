@@ -1,7 +1,6 @@
 import {
 	BackendRpcs,
 	ExternalFile,
-	HeldVersion,
 	InstanceVersion,
 	Invite,
 	RemovedFile,
@@ -10,6 +9,7 @@ import {
 	VersionManifest,
 } from '@amberite/contracts/backend'
 import { MAX_VERSION_FILES, PUSH_BATCH_FILES } from '@amberite/contracts/limits'
+import { HeldVersion } from '@amberite/contracts/store'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import * as SchemaIssue from 'effect/SchemaIssue'

@@ -1,24 +1,22 @@
 //! Copying a version from another Core, as a pull ticket asks. The store reaches only the Core
-//! the backend named, at a public address, through `sharing_client`'s store client: TLS pinned
-//! to that Core's certificate, no proxy and no redirect, so it cannot be turned into a general
-//! downloader.
+//! the backend named, at a public address, through its [`StoreClient`](crate::client::StoreClient):
+//! TLS pinned to that Core's certificate, no proxy and no redirect, so it cannot be turned into a
+//! general downloader.
 
-use contracts::{ApiError, ErrorCode, Hash};
-use sharing_client::net::{CoreAddress, ip};
+use connect::{CoreAddress, ip};
+use shared::Hash;
+use tokio_util::io::StreamReader;
 use tracing::info;
 
-rsfx::import!({ PullSource, StoreHost } from "@amberite/contracts/tickets");
-
 use crate::{
-    Store,
+    PullFailed, PullSource, Refusal, Store, StoreHost, invalid,
     objects::{self, ListExt, WriteError},
 };
 
-fn failed(description: impl std::fmt::Display) -> ApiError {
-    ApiError::new(
-        ErrorCode::Conflict,
-        format!("Could not copy from the other Core: {description}"),
-    )
+fn failed(description: impl std::fmt::Display) -> Refusal {
+    Refusal::PullFailed(PullFailed {
+        message: format!("Could not copy from the other Core: {description}"),
+    })
 }
 
 /// Copy `root` from `source`. True when the version is now stored here whole.
@@ -26,7 +24,7 @@ pub(crate) async fn pull(
     store: &Store,
     root: &Hash,
     source: &PullSource,
-) -> Result<bool, ApiError> {
+) -> Result<bool, Refusal> {
     let ticket = &source.ticket;
     let host = &source.core;
     let core = StoreHost {
@@ -48,26 +46,31 @@ pub(crate) async fn pull(
     info!(%root, objects = missing.len(), "pulling a version");
     for hash in missing {
         let size = list.size_of(&hash).expect("missing objects are listed");
-        let reader = store
+        let body = store
             .client
-            .object_reader(&core, ticket, *root, hash)
+            .object(&core, ticket, *root, hash, 0)
             .await
             .map_err(failed)?;
-        objects::write_object(&store.layout, &hash, size, reader)
-            .await
-            .map_err(|error| match error {
-                WriteError::Mismatch(description) => failed(description),
-                WriteError::Io(error) => failed(error),
-            })?;
+        objects::write_object(
+            &store.layout,
+            &hash,
+            size,
+            StreamReader::new(body),
+        )
+        .await
+        .map_err(|error| match error {
+            WriteError::Mismatch(description) => failed(description),
+            WriteError::Io(error) => failed(error),
+        })?;
     }
     Ok(store.finish(root).await?.is_empty())
 }
 
 /// `https://ip:port`, refused unless the IP is public or `allow_private` is set.
-pub fn address(address: &str, allow_private: bool) -> Result<String, ApiError> {
-    let invalid = |description: &str| {
-        ApiError::new(ErrorCode::InvalidInput, description.to_owned())
-    };
+pub(crate) fn address(
+    address: &str,
+    allow_private: bool,
+) -> Result<String, Refusal> {
     let address = CoreAddress::parse(address).map_err(|_| {
         invalid("The source Core's address must be https://ip:port.")
     })?;
@@ -81,11 +84,9 @@ pub fn address(address: &str, allow_private: bool) -> Result<String, ApiError> {
 mod tests {
     use std::sync::Arc;
 
-    use axum::{body::Body, http::Method};
-    use hyper_util::{
-        rt::{TokioExecutor, TokioIo},
-        server::conn::auto::Builder,
-        service::TowerToHyperService,
+    use rsfx::{
+        http::{HttpServer, rustls},
+        http_api::ClientError,
     };
     use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
     use serde_json::json;
@@ -94,7 +95,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        routes::tests::{Fixture, fixture},
+        objects::{ObjectExt, list_of},
+        server::tests::{Fixture, bearer, done, fixture},
+        store_api::{PullVersionError, PullVersionHeaders, PullVersionParams},
         tickets::test_support::ticket,
     };
 
@@ -142,18 +145,13 @@ mod tests {
         let listener =
             tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("https://{}", listener.local_addr().unwrap());
-        let router = source.router.clone();
+        let app = source.app.clone();
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                let (acceptor, router) = (acceptor.clone(), router.clone());
+                let (acceptor, app) = (acceptor.clone(), app.clone());
                 tokio::spawn(async move {
                     if let Ok(stream) = acceptor.accept(stream).await {
-                        let _ = Builder::new(TokioExecutor::new())
-                            .serve_connection(
-                                TokioIo::new(stream),
-                                TowerToHyperService::new(router),
-                            )
-                            .await;
+                        HttpServer::serve_connection(stream, app).await;
                     }
                 });
             }
@@ -164,9 +162,11 @@ mod tests {
     #[tokio::test]
     async fn a_pull_copies_from_the_pinned_source_only() {
         let source = fixture("source", 1 << 30, 1 << 30).await;
-        let list = objects::list_of(&[b"one", b"two"]);
-        let (_, answer) = source.upload(&list, &[b"one", b"two"], 100).await;
-        assert_eq!(answer["complete"], true);
+        let list = list_of(&[b"one", b"two"]);
+        assert_eq!(
+            source.upload(&list, &[b"one", b"two"], 100).await.unwrap(),
+            done()
+        );
         let root = list.root();
         let (address, fingerprint) = serve(&source).await;
         let fetch = source.ticket("fetch", &root, json!({}));
@@ -174,34 +174,36 @@ mod tests {
         let replica = fixture("core", 1 << 30, 1 << 30).await;
         replica.store.keys.set(&source.signer.public_keys()).await;
         let pull = |fingerprint: &str| {
-            ticket(
+            let ticket = ticket(
                 &source.signer,
                 "pull",
                 json!("core"),
                 &root.to_string(),
                 crate::now(),
                 json!({ "source": {
-                    "core": { "id": "source", "address": address, "public_address": null, "cert_fingerprint": fingerprint },
+                    "core": { "id": "source", "address": address, "publicAddress": null, "certFingerprint": fingerprint },
                     "ticket": fetch,
                 } }),
+            );
+            replica.client.pull_version(
+                PullVersionParams { root: root.into() },
+                PullVersionHeaders {
+                    authorization: bearer(&ticket),
+                    x_forwarded_for: None,
+                },
             )
         };
-        let uri = format!("/store/versions/{root}/pull");
 
-        let (status, error) = replica
-            .json(Method::POST, &uri, &pull(&"0".repeat(64)), Body::empty())
-            .await;
-        assert_eq!(status, axum::http::StatusCode::CONFLICT, "{error}");
+        assert!(matches!(
+            pull(&"0".repeat(64)).await,
+            Err(ClientError::Failure(PullVersionError::PullFailed(_)))
+        ));
         assert!(!replica.store.is_stored(&root));
 
-        let (status, answer) = replica
-            .json(Method::POST, &uri, &pull(&fingerprint), Body::empty())
-            .await;
-        assert_eq!(status, axum::http::StatusCode::OK, "{answer}");
-        assert_eq!(answer, json!({ "complete": true }));
+        assert!(pull(&fingerprint).await.unwrap().complete);
         assert!(replica.store.is_stored(&root));
         for entry in &list.objects {
-            assert!(replica.store.layout.object(&entry.hash).exists());
+            assert!(replica.store.layout.object(&entry.parsed()).exists());
         }
     }
 }

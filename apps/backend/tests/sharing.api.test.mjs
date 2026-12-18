@@ -478,7 +478,7 @@ NodeTest.test('sharing API as the App and Cores use it, with files in the pool',
 		NodeAssert.equal(pull.claims.kind, 'pull')
 		NodeAssert.equal(pull.claims.aud, 'core')
 		NodeAssert.equal(pull.claims.source.core.id, 'core2')
-		NodeAssert.equal(pull.claims.source.core.cert_fingerprint, 'f'.repeat(64))
+		NodeAssert.equal(pull.claims.source.core.certFingerprint, 'f'.repeat(64))
 		const inner = decode(pull.claims.source.ticket)
 		NodeAssert.equal(inner.claims.kind, 'fetch')
 		NodeAssert.deepEqual(inner.claims.aud, ['core2'])

@@ -19,6 +19,7 @@
 		"./rules": "./src/rules.ts",
 		"./schema/*": "./schema/*.ts",
 		"./settings": "./src/settings.ts",
+		"./store": "./src/store.ts",
 		"./tickets": "./src/tickets.ts"
 	},
 	"scripts": {

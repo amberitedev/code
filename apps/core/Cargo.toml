@@ -47,15 +47,15 @@ rcgen = "0.14.7"
 reqwest = { workspace = true, features = ["json", "rustls-no-provider", "stream"] }
 # Already in the build through rustls: Ed25519 for tickets and random session tokens.
 ring = "0.17.14"
-rsfx = { workspace = true, features = ["http", "import", "socket", "sql-sqlite"] }
+rsfx = { workspace = true, features = ["http", "http-api", "import", "socket", "sql-sqlite"] }
 # The ring backend avoids aws-lc-sys's CMake build on Windows.
 rustls = { version = "0.23.32", default-features = false, features = ["ring", "std", "tls12"] }
 semver = { version = "1.0.28", features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-# Decrypts the share versions a server applies (`content::shared`).
-sharing-client = { workspace = true }
+# Free disk space, checked before backups and the store write.
+shared = { workspace = true }
 # The shared file pool's store, run as `copal store`, and the ticket keys it shares with Core.
 sharing-storage = { workspace = true }
 # Listening on IPv6 next to IPv4.
@@ -80,7 +80,8 @@ walkdir = "2.5"
 zip = { workspace = true }
 
 [dev-dependencies]
-sharing-client = { workspace = true, features = ["testing"] }
+engine = { workspace = true, features = ["testing"] }
+sharing-storage = { workspace = true, features = ["testing"] }
 tower = { version = "0.5.2", features = ["util"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

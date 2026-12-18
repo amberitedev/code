@@ -14,9 +14,9 @@ rsfx::import!({
 
 pub const MAX_ENTRIES: usize = MAX_ARCHIVE_ENTRIES as usize;
 use sha1::Digest;
-use sharing_client::disk::label;
+use shared::disk::label;
 /// What Core may still write on the disk at a path: its free space less the margin it keeps.
-pub use sharing_client::disk::room;
+pub use shared::disk::room;
 
 use super::sandbox::{self, Folder, PathError};
 

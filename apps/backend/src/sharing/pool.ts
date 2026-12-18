@@ -1,12 +1,8 @@
 import { Statement } from 'effect/sql'
 import { idList } from '../common/json'
 import { iso } from '../common/time'
-import type {
-	StoredShare,
-	StoreHost,
-	VersionDownload,
-	VersionUpload,
-} from '@amberite/contracts/backend'
+import type { StoredShare, VersionDownload, VersionUpload } from '@amberite/contracts/backend'
+import type { StoreHost } from '@amberite/contracts/tickets'
 import * as Clock from 'effect/Clock'
 import * as Digest from 'effect/crypto/Digest'
 import * as Effect from 'effect/Effect'

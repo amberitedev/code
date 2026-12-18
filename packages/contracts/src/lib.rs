@@ -12,19 +12,16 @@ pub mod client;
 mod content_store;
 pub mod core;
 pub mod error;
-mod hash;
 mod instance;
 pub mod rest;
 #[cfg(feature = "server")]
 pub mod server;
 mod side;
-pub mod store;
 #[cfg(feature = "export-ts")]
 pub mod ts;
 
 pub use content_store::StoreUsage;
 pub use error::{ApiError, ErrorCode};
-pub use hash::Hash;
 pub use instance::{ModLoader, ReleaseChannel};
 pub use side::Side;
 

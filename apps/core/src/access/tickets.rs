@@ -3,15 +3,16 @@
 //! (`access::fresh_ticket`), and is good for one use either way.
 
 use contracts::{ApiError, ErrorCode};
-use serde::Deserialize;
+use rsfx::import;
+use sharing_storage::keys::LEEWAY_S;
 use sqlx::SqliteConnection;
-
-use sharing_client::keys::{LEEWAY_S, Ticket};
-
-rsfx::import!({ SessionTicket, TICKET_ISSUER, TicketKind } from "@amberite/contracts/tickets");
 
 use super::keys::Keys;
 use crate::api::internal;
+
+import!({
+    SessionTicket, TICKET_ISSUER, TicketCommon, TicketKind
+} from "@amberite/contracts/tickets");
 
 fn invalid(description: &str) -> ApiError {
     ApiError::new(ErrorCode::TicketInvalid, description)
@@ -26,15 +27,15 @@ pub async fn verify(
     now: i64,
 ) -> Result<SessionTicket, ApiError> {
     let claims = keys.verify(ticket).await.map_err(invalid)?;
+    let unreadable = |_| invalid("The ticket's claims are unreadable.");
+    let common: TicketCommon =
+        rsfx::schema::decode(claims.clone()).map_err(unreadable)?;
     // Pool tickets (the store's) are signed with the same keys and must never sign in.
-    let kind = claims
-        .get("kind")
-        .and_then(|kind| TicketKind::deserialize(kind).ok());
-    if kind != Some(SessionTicket::KIND) {
+    if common.kind != TicketKind::Session {
         return Err(invalid("That ticket is not for signing in."));
     }
-    let claims: SessionTicket = serde_json::from_value(claims)
-        .map_err(|_| invalid("The ticket's claims are unreadable."))?;
+    let claims: SessionTicket =
+        rsfx::schema::decode(claims).map_err(unreadable)?;
 
     if claims.iss != TICKET_ISSUER {
         return Err(invalid("The ticket is from another issuer."));
@@ -93,7 +94,7 @@ pub async fn spend(
 /// Signing sign-in tickets the way the backend does, for tests.
 #[cfg(test)]
 pub mod test_support {
-    pub use sharing_client::keys::test_support::Signer;
+    pub use sharing_storage::keys::test_support::Signer;
 
     use super::*;
 
@@ -101,7 +102,6 @@ pub mod test_support {
     pub fn claims(user: &str, core: &str, iat: i64) -> SessionTicket {
         SessionTicket {
             iss: TICKET_ISSUER.into(),
-            kind: TicketKind::Session,
             sub: user.into(),
             name: format!("{user} name"),
             avatar_url: None,
@@ -123,13 +123,7 @@ mod tests {
     async fn keys(signer: &Signer) -> Keys {
         let db = db::memory().await;
         db::core_id(&db).await.unwrap();
-        let keys = crate::access::keys::load(
-            db,
-            crate::network::http().build().unwrap(),
-            None,
-        )
-        .await
-        .unwrap();
+        let keys = crate::access::keys::load(db, None).await.unwrap();
         keys.set(&signer.public_keys()).await;
         keys
     }
@@ -168,8 +162,8 @@ mod tests {
             error(&keys, &signer.sign(&other_issuer), NOW).await,
             ErrorCode::TicketInvalid
         );
-        let mut pool = claims("u1", "core", NOW);
-        pool.kind = TicketKind::Fetch;
+        let mut pool = serde_json::to_value(claims("u1", "core", NOW)).unwrap();
+        pool["kind"] = "fetch".into();
         assert_eq!(
             error(&keys, &signer.sign(&pool), NOW).await,
             ErrorCode::TicketInvalid,

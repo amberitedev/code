@@ -86,7 +86,6 @@ export type ProtocolTypes = None<
 		BodyKind: [generatedProtocol.BodyKind, typeof protocol.BodyKind]
 		ApiError: [generatedProtocol.ApiError, typeof protocol.ApiError]
 		ErrorCode: [generatedProtocol.ErrorCode, typeof protocol.ErrorCode]
-		Hash: [generatedProtocol.Hash, typeof protocol.Hash]
 		ModLoader: [generatedProtocol.ModLoader, typeof protocol.ModLoader]
 		ReleaseChannel: [generatedProtocol.ReleaseChannel, typeof protocol.ReleaseChannel]
 		StoreUsage: [generatedProtocol.StoreUsage, typeof protocol.StoreUsage]

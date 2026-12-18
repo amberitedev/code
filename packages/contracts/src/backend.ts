@@ -11,6 +11,8 @@ import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 import { IconConfig } from '@modrinth/content-management'
 
 import { MAX_VERSION_FILES, PUSH_BATCH_FILES } from './limits'
+import { HeldVersion, Sha256 } from './store'
+import { StoreHost } from './tickets'
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
@@ -311,8 +313,6 @@ const Port = Schema.Int.check(
 	Schema.isGreaterThanOrEqualTo(1),
 )
 
-/** A SHA-256, 64 lowercase hex characters. */
-const Sha256 = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
 const Sha1 = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/))
 
 /** Text a person typed or a name: not blank, at most `max` characters. */
@@ -324,18 +324,6 @@ const Nullable = <S extends Schema.Top>(schema: S) =>
 
 /** An uploaded image, at most 256 KiB. */
 const IconImage = Schema.Uint8Array.check(Schema.isMaxLength(256 * 1024))
-
-/** A Core as a caller reaches its store. */
-export const StoreHost = Schema.Struct({
-	id: Schema.String,
-	/** `https://ip:port` on its own network. */
-	address: Schema.String,
-	/** `https://ip:port` from the internet, once known. */
-	publicAddress: Schema.NullOr(Schema.String),
-	/** SHA-256 of its certificate, lowercase hex. The only certificate a caller accepts there. */
-	certFingerprint: Schema.String,
-})
-export type StoreHost = typeof StoreHost.Type
 
 export const Role = Schema.Literals(['developer', 'moderator', 'admin'])
 export type Role = typeof Role.Type
@@ -371,6 +359,25 @@ export const SearchUser = Schema.Struct({
 	avatarUrl: Nullable(Schema.String),
 })
 export type SearchUser = typeof SearchUser.Type
+
+/** A name an account can have. The backend decodes it and refuses with the check's message. */
+export const Username = Schema.String.check(
+	Schema.isPattern(/^[a-zA-Z0-9._-]{1,39}$/, {
+		message: 'Username must contain 1 to 39 letters, numbers, dots, underscores, or hyphens',
+	}),
+)
+
+/** An address an account can use. */
+export const Email = Schema.String.check(
+	Schema.isMaxLength(254, { message: 'Invalid email address!' }),
+	Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, { message: 'Invalid email address!' }),
+)
+
+/** A password of a length the backend takes. It also scores its strength. */
+export const Password = Schema.String.check(
+	Schema.isMinLength(8, { message: 'Password must be at least 8 characters' }),
+	Schema.isMaxLength(256, { message: 'Password must be at most 256 characters' }),
+)
 
 export const NewAccount = Schema.Struct({
 	username: Schema.String.check(Schema.isBetweenLength(1, 39)),
@@ -646,14 +653,6 @@ export const StateReport = Schema.Struct({
 	certFingerprint: Sha256,
 })
 export type StateReport = typeof StateReport.Type
-
-export const HeldVersion = Schema.Struct({
-	/** The version's hash. */
-	root: Sha256,
-	/** The bytes of its objects. */
-	bytes: Count,
-})
-export type HeldVersion = typeof HeldVersion.Type
 
 export const StorageReport = Schema.Struct({
 	/** This Core offers storage to other people's shares. Off, it holds only its owner's. */
@@ -1606,7 +1605,7 @@ export type FriendsClientMessage = typeof FriendsClientMessage.Type
 
 /**
  * What stays plain HTTP: sockets the Durable Objects hold (with hibernation, which keeps idle
- * sockets free), images an `<img>` loads, and the ticket keys served as a static file.
+ * sockets free) and images an `<img>` loads. The ticket keys' static file is `TicketKeysApi`.
  */
 export const Paths = {
 	rpc: '/rpc',
@@ -1616,5 +1615,4 @@ export const Paths = {
 	linkCore: '/core/link',
 	/** The App's friends socket, `?code=<session>`: `FriendsServerMessage`s in, `FriendsClientMessage`s out. */
 	friends: '/_internal/launcher_socket',
-	keys: '/core/keys.json',
 } as const

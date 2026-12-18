@@ -264,9 +264,8 @@ mod tests {
     use ts_rs::TS;
 
     use crate::{
-        ApiError, Auth, BodyKind, Empty, Endpoint, ErrorCode, Hash, Json,
-        Method, ModLoader, PROTOCOL_VERSION, ReleaseChannel, StoreUsage, core,
-        rest,
+        ApiError, Auth, BodyKind, Empty, Endpoint, ErrorCode, Json, Method,
+        ModLoader, PROTOCOL_VERSION, ReleaseChannel, StoreUsage, core, rest,
     };
 
     // Relative to the crate, where `cargo test` runs: a build copied from another checkout
@@ -297,7 +296,6 @@ export interface Endpoint<P = unknown, Q = unknown, B = unknown, R = unknown> {
             BodyKind::decl(&cfg),
             ApiError::decl(&cfg),
             ErrorCode::decl(&cfg),
-            Hash::decl(&cfg),
             ModLoader::decl(&cfg),
             ReleaseChannel::decl(&cfg),
             StoreUsage::decl(&cfg),

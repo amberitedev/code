@@ -77,12 +77,9 @@ pub enum ErrorCode {
     TicketRequired,
     TicketInvalid,
     TicketWrongCore,
-    TicketWrongKind,
     TicketExpired,
     TicketReused,
     ClockWrong,
-    DiskFull,
-    EgressSpent,
     EulaNotAccepted,
     NotManaged,
     AlreadyRunning,
@@ -171,7 +168,6 @@ impl ErrorCode {
             | Self::TicketRequired
             | Self::TicketInvalid
             | Self::TicketWrongCore
-            | Self::TicketWrongKind
             | Self::TicketExpired
             | Self::TicketReused
             | Self::ClockWrong
@@ -234,7 +230,6 @@ impl ErrorCode {
             | Self::SharedInstanceLimitReached => 413,
             Self::RateLimited
             | Self::TooManyAttempts
-            | Self::EgressSpent
             | Self::PoolEgressSpent
             | Self::MinecraftAuthRateLimited => 429,
             Self::Unsupported => 501,
@@ -256,9 +251,7 @@ impl ErrorCode {
             | Self::PoolNoStorage
             | Self::EngineUnavailable
             | Self::MinecraftAuthServiceUnavailable => 503,
-            Self::DiskFull
-            | Self::PoolDiskFull
-            | Self::DirectoryMoveNoSpace => 507,
+            Self::PoolDiskFull | Self::DirectoryMoveNoSpace => 507,
             Self::InternalError
             | Self::PoolFilesBroken
             | Self::HashError

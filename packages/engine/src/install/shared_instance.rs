@@ -12,6 +12,11 @@ use crate::api::instance::{
     shared_modpack_files,
 };
 use crate::api::pack::install_from::CreatePackLocation;
+use crate::sharing::history::restore::{Carried, Origin, replaced};
+use crate::sharing::install::{
+    ContentChanges, ContentProject, CurrentFile, DesiredFile, content_changes,
+};
+use crate::sharing::versions::RemovedFileRules;
 use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::{
     ContentSetSyncStatus, ContentSourceKind, Engine, InstanceLink, ProjectType,
@@ -23,11 +28,6 @@ use anyhow::{Context, bail};
 use futures::StreamExt;
 use path_util::SafeRelativeUtf8UnixPathBuf;
 use rsfx::sql_sqlite::SqliteClient;
-use sharing_client::history::restore::{Carried, Origin, replaced};
-use sharing_client::install::{
-    ContentChanges, ContentProject, CurrentFile, DesiredFile, content_changes,
-};
-use sharing_client::versions::RemovedFileRules;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -238,7 +238,7 @@ impl SharedInstanceApplyPlan {
             desired.projects.contains_key(version_id)
                 || !data.modrinth_ids.contains(version_id)
         });
-        // Which versions and files go, change and come is sharing-client's, as on a Core.
+        // Which versions and files go, change and come is `crate::sharing`'s, as on a Core.
         Ok(Self {
             changes: content_changes(
                 current_projects,
@@ -610,7 +610,7 @@ async fn shared_modpack_toggles(
     let mut changes = SharedModpackChanges::default();
     for inherited in inherited {
         let overridden = data.external_files.iter().any(|file| {
-            sharing_client::install::content_path(
+            crate::sharing::install::content_path(
                 &file.file_type,
                 &file.file_name,
             )
@@ -716,7 +716,7 @@ async fn ensure_shared_instance_additions_enabled(
     Ok(())
 }
 
-/// The owner's own content a restore may replace (`sharing_client::history::restore`): what the
+/// The owner's own content a restore may replace (`crate::sharing::history::restore`): what the
 /// share carried at its last push (the newest entry of the owner's history) or carries in the
 /// restored version.
 type OwnerSharedContent = Carried<SharedInstanceExternalFileKey>;
@@ -746,7 +746,7 @@ async fn owner_shared_content(
 }
 
 /// Whether a shared update replaces `entry`, whose file is `file_name`, by the rule in
-/// `sharing_client::history::restore`: a member keeps what they added themselves, and an owner
+/// `crate::sharing::history::restore`: a member keeps what they added themselves, and an owner
 /// restoring a version keeps what they added since their last push (`owner`).
 fn replaced_by_shared_update(
     entry: &crate::state::ContentEntry,

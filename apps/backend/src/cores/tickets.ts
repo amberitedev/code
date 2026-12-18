@@ -1,9 +1,10 @@
-import { type StoreHost, Unavailable } from '@amberite/contracts/backend'
+import { Unavailable } from '@amberite/contracts/backend'
 import { iso } from '../common/time'
 import {
 	FetchTicket,
 	PullTicket,
 	SessionTicket,
+	type StoreHost,
 	StoreTicket,
 	TICKET_ISSUER,
 } from '@amberite/contracts/tickets'
@@ -98,15 +99,7 @@ export const pullTicket = Effect.fn('cores.tickets.pullTicket')(function* (
 				kind: 'pull',
 				aud: coreId,
 				root,
-				source: {
-					core: {
-						id: source.id,
-						address: source.address,
-						public_address: source.publicAddress,
-						cert_fingerprint: source.certFingerprint,
-					},
-					ticket,
-				},
+				source: { core: source, ticket },
 			},
 			PULL_TTL_S,
 		),

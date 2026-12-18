@@ -19,12 +19,12 @@ use std::{
 };
 
 use contracts::core::{Action, ActionUser};
+use engine::sharing::backend::{Backend, BackendCallError};
+use engine::sharing::shares::{Caller, ShareBackend};
 use engine::{BackendSession, BackendSessionKind, Sessions};
 use rsfx::Never;
 use rsfx::rpc::{Member, Rpc, Unary};
 use rsfx::schedule::{Options, Schedule};
-use sharing_client::backend::{Backend, BackendCallError};
-use sharing_client::shares::{Caller, ShareBackend};
 use sqlx::{SqliteConnection, SqlitePool};
 use tokio::sync::watch;
 use tracing::{info, warn};
@@ -38,6 +38,7 @@ use crate::{
 };
 
 rsfx::import!({ BackendError, BackendRpcs, StateReport } from "@amberite/contracts/backend");
+rsfx::import!({ Sha256 } from "@amberite/contracts/store");
 
 /// How often Core looks for a new address.
 const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -345,7 +346,7 @@ impl Sync {
             version: env!("CARGO_PKG_VERSION").into(),
             address: addresses.local.clone(),
             public_address: addresses.public.clone(),
-            cert_fingerprint: self.cert_fingerprint.clone(),
+            cert_fingerprint: Sha256(self.cert_fingerprint.clone()),
         }
     }
 
@@ -444,7 +445,7 @@ impl Sync {
                     backend: self.backend(key).map_err(failure)?,
                     caller: Caller::Core,
                 };
-                sharing_client::shares::delete_share(&shares, share_id)
+                engine::sharing::shares::delete_share(&shares, share_id)
                     .await
                     .map_err(failure)
             }
@@ -540,8 +541,8 @@ impl Sync {
 
 #[cfg(test)]
 mod tests {
+    use engine::sharing::backend::fake::FakeBackend;
     use rsfx::rpc::rpc_group;
-    use sharing_client::backend::fake::FakeBackend;
 
     use super::*;
     use crate::db;
@@ -574,13 +575,7 @@ mod tests {
         .execute(&db)
         .await
         .unwrap();
-        let keys = crate::access::keys::load(
-            db.clone(),
-            crate::network::http().build().unwrap(),
-            None,
-        )
-        .await
-        .unwrap();
+        let keys = crate::access::keys::load(db.clone(), None).await.unwrap();
         let dir = tempfile::tempdir().unwrap();
         let access = Arc::new(CoreAccess::new(db.clone(), keys));
         let network = Arc::new(Network::off(db.clone()));

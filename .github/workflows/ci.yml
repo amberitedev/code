@@ -73,7 +73,6 @@ jobs:
               - packages/modrinth-content-management/**
               - packages/path-util/**
               - packages/shared/**
-              - packages/sharing-client/**
               - packages/sharing-storage/**
               - packages/toasty/**
               - .github/workflows/ci.yml
@@ -316,7 +315,7 @@ jobs:
           engine=$(cargo tree --locked -e normal -p engine --target all --prefix none -f '{p}')
           store=$(cargo tree --locked -e normal -p sharing-storage --prefix none -f '{p}')
           grep -q '^tauri v' <<< "$gui"
-          grep -q '^sharing-client v' <<< "$store"
+          grep -q '^shared v' <<< "$store"
           if grep '^tauri v' <<< "$copal"; then echo '::error::copal depends on tauri'; exit 1; fi
           if grep -E '^(tauri|discord-rich-presence|async-tungstenite|p256|zbus|cidre) v' <<< "$engine"; then echo '::error::engine depends on a desktop crate'; exit 1; fi
           if grep -E '^(engine|copal) v' <<< "$store"; then echo '::error::sharing-storage depends on the engine or copal'; exit 1; fi

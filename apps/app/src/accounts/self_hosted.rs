@@ -1,9 +1,9 @@
 use engine::self_hosted::accounts::{api, enabled, origin};
+use engine::sharing::backend::Backend;
 use engine::{
     BackendSession, BackendSessionKind, ErrorKind, ModrinthSession, Sessions,
 };
 use reqwest::Url;
-use sharing_client::backend::Backend;
 
 use crate::accounts::state::ModrinthCredentials;
 
@@ -110,7 +110,7 @@ mod tests {
     #[tokio::test]
     async fn account_calls_go_to_the_backend_with_the_session() {
         use backend_rpcs::ListFriends;
-        use sharing_client::backend::fake::FakeBackend;
+        use engine::sharing::backend::fake::FakeBackend;
         rsfx::rpc::rpc_group!(struct Friends { ListFriends });
 
         engine::install_crypto_provider();
@@ -131,12 +131,10 @@ mod tests {
         .unwrap();
         set_sessions(&engine.sessions, Some(&credentials()));
 
-        let friends = crate::friends::state::FriendsSocket::friends(
-            &engine.api_semaphore,
-            &engine.sessions,
-        )
-        .await
-        .unwrap();
+        let friends =
+            crate::friends::state::FriendsSocket::friends(&engine.sessions)
+                .await
+                .unwrap();
 
         assert!(friends.is_empty());
         let calls = fake.calls();

@@ -150,7 +150,7 @@ async fn serve(sync: &Sync, mut socket: WebSocketStream<reqwest::Upgraded>) {
                 let Some((introduction, id)) = serde_json::from_str::<Introduction>(&text)
                     .ok()
                     .and_then(|introduction| {
-                        let id = introduction.dialer.id.parse().ok()?;
+                        let id = introduction.dialer.id.0.parse().ok()?;
                         Some((introduction, id))
                     })
                 else {

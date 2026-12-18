@@ -22,7 +22,7 @@ on:
       - packages/minecraft-meta-manifest/**
       - packages/modrinth-content-management/**
       - packages/path-util/**
-      - packages/sharing-client/**
+      - packages/shared/**
       - packages/sharing-storage/**
       - scripts/dev-runner.ts
       - .github/workflows/dev-programs.yml

@@ -20,12 +20,14 @@
 //! The hosts carry the introduction: a Core holds a socket to the backend and an App asks the
 //! backend for one. This crate never talks to the backend.
 
+mod address;
 mod endpoint;
 pub mod ip;
 mod socket;
 pub mod stun;
 pub mod tls;
 
+pub use address::{AddressError, CoreAddress};
 pub use endpoint::{
     Connection, Endpoint, Incoming, MAX_CANDIDATES, NoPath, Stream,
     on_own_network,

@@ -69,11 +69,11 @@ pub struct SharedInstanceInstallData {
     #[serde(default)]
     pub applied_files: Vec<ExternalFile>,
     /// An owner's restore: what the share carried at the last push or carries in the restored
-    /// version, which the restore may replace (`sharing_client::history::restore`). `None` for a
+    /// version, which the restore may replace (`crate::sharing::history::restore`). `None` for a
     /// member's install or update.
     #[serde(default)]
     pub restore: Option<
-        sharing_client::history::restore::Carried<(
+        crate::sharing::history::restore::Carried<(
             crate::state::ProjectType,
             String,
         )>,
