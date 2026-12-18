@@ -224,6 +224,7 @@ fn router(checked: Option<&Checked>) -> DoctorCheck {
                     .to_owned(),
             )
         }
+        RouterFacts::Off(_) => (CheckState::Skip, FORWARDING_OFF.to_owned()),
         RouterFacts::NoProtocol { .. } => (
             CheckState::Fail,
             format!(

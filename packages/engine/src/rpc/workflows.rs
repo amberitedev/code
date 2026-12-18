@@ -17,7 +17,9 @@ use super::engine_rpcs::{
     WatchWorkflows,
 };
 use super::shared::{die, fail};
-use super::{EngineError, EngineRpcs, Forbidden, Handlers, streams, unary};
+use super::{
+    EngineError, EngineRpcs, Forbidden, Handlers, SessionEnded, streams, unary,
+};
 use crate::workflows::Kind;
 
 rsfx::import!({
@@ -428,7 +430,7 @@ impl Handlers {
         &self,
         _: WatchWorkflows,
         _: RpcContext,
-    ) -> impl Stream<Item = Result<Vec<WorkflowRun>, Failure<rsfx::Never>>>
+    ) -> impl Stream<Item = Result<Vec<WorkflowRun>, Failure<SessionEnded>>>
     + Send
     + use<> {
         // A run's icon is a path on this machine, which a Core's callers cannot open.

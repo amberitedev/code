@@ -37,7 +37,7 @@ use color_eyre::eyre::{Result, eyre};
 use contracts::{ApiError, ErrorCode, RPC_PROTOCOL, TICKET_HEADER};
 use engine::Engine;
 use engine::access::Access as _;
-use futures::{Stream, StreamExt, TryStreamExt, future::BoxFuture, stream};
+use futures::{Stream, TryStreamExt, future::BoxFuture, stream};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
     server::conn::auto::Builder,
@@ -310,32 +310,6 @@ where
     }
 }
 
-/// Ends `stream` once `ended` resolves, failing it with `SessionEnded` so the client signs in
-/// again.
-pub fn until_ended<T, E>(
-    stream: impl Stream<Item = Result<T, Failure<E>>> + Send + 'static,
-    ended: BoxFuture<'static, ()>,
-) -> impl Stream<Item = Result<T, Failure<E>>> + Send + 'static
-where
-    T: Send + 'static,
-    E: From<SessionEnded> + Send + 'static,
-{
-    let stream = Box::pin(stream.take_until(ended));
-    stream::unfold(Some(stream), |state| async move {
-        let mut stream = state?;
-        match stream.next().await {
-            Some(item) => Some((item, Some(stream))),
-            None if stream.is_stopped() => Some((
-                Err(fail(SessionEnded {
-                    message: "This session ended. Sign in again.".into(),
-                })),
-                None,
-            )),
-            None => None,
-        }
-    })
-}
-
 /// A stream that starts once `check` lets the caller in.
 pub fn checked<T, E, S>(
     check: impl Future<Output = Result<Caller, Failure<E>>> + Send + 'static,
@@ -377,7 +351,7 @@ macro_rules! streams {
                 let core = $core.clone();
                 move |payload, call: rsfx::rpc::RpcContext| {
                     let ended = core.ended(&call);
-                    $crate::api::until_ended(core.$method(payload, call), ended)
+                    engine::rpc::until_ended(core.$method(payload, call), ended)
                 }
             });
         )+
@@ -426,10 +400,12 @@ pub fn rpcs(state: &Arc<CoreState>) -> Result<RpcServer> {
 
 /// `rpc` as NDJSON POSTs, for the dev fixtures on this computer's HTTPS. A `GET` upgrades to a
 /// socket of RPCs instead ([`RPC_PROTOCOL`]), as the App opens over Connect and the CLI on the
-/// local socket. Every call authenticates itself, so a socket opens before signing in.
-fn rpc_route(rpc: &RpcServer) -> MethodRouter {
+/// local socket. Every call authenticates itself, so a socket opens before signing in, but one
+/// that brings a session that ended is refused with 401, so the App knows to sign in again.
+fn rpc_route(rpc: &RpcServer, state: &Arc<CoreState>) -> MethodRouter {
     let handler = rpc.http_handler(RpcSerialization::Ndjson);
     let socket = rpc.clone();
+    let state = Arc::clone(state);
     post(move |request: axum::extract::Request| {
         let handler = handler.clone();
         async move {
@@ -450,6 +426,7 @@ fn rpc_route(rpc: &RpcServer) -> MethodRouter {
     })
     .get(move |mut request: axum::extract::Request| {
         let rpc = socket.clone();
+        let state = Arc::clone(&state);
         async move {
             use axum::http::header::{AUTHORIZATION, CONNECTION, UPGRADE};
             let asked = request
@@ -475,6 +452,18 @@ fn rpc_route(rpc: &RpcServer) -> MethodRouter {
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.strip_prefix("Bearer "))
             {
+                let bearer = format!("Bearer {token}");
+                if let Err(error) =
+                    state.access.authenticate(Some(&bearer)).await
+                {
+                    return match error.error {
+                        ErrorCode::InvalidCredentials => {
+                            StatusCode::UNAUTHORIZED
+                        }
+                        _ => StatusCode::INTERNAL_SERVER_ERROR,
+                    }
+                    .into_response();
+                }
                 annotations.insert(SessionToken(token.to_owned()));
             }
             tokio::spawn(async move {
@@ -504,8 +493,8 @@ pub fn router(state: Arc<CoreState>, rpc: &RpcServer) -> Result<Router> {
     let store = Arc::clone(&state);
     Ok(Router::new()
         // Effect's HTTP protocol posts to `/rpc/`.
-        .route("/rpc", rpc_route(rpc))
-        .route("/rpc/", rpc_route(rpc))
+        .route("/rpc", rpc_route(rpc, &state))
+        .route("/rpc/", rpc_route(rpc, &state))
         .route(
             "/files/{*rest}",
             any(move |request: axum::extract::Request| {

@@ -378,9 +378,10 @@ export class WorkflowRunNotFound extends Schema.TaggedError<WorkflowRunNotFound>
 }
 
 export const WorkflowRpcs = RpcGroup.make(
-	/** Every run that has not finished, now and again after each change. */
+	/** Every run that has not finished, now and again after each change, until the session ends. */
 	Rpc.make('WatchWorkflows', {
 		success: Schema.Array(WorkflowRun),
+		error: SessionEnded,
 		stream: true,
 	}).annotate(Remote, true),
 	/** Stops the run, even mid-download, and undoes what it did. */

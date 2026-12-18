@@ -126,16 +126,16 @@ export const DesktopCoreRpcs = RpcGroup.make(
 	}),
 	/** Ends `account`'s session on the Core when it answers, and forgets it either way. */
 	Rpc.make('SignOutOfCore', { payload: target }),
-	/** Whether `account` holds a session for the Core. It may have ended there. */
+	/** Whether `account` holds a session for the Core. A session the Core refused is forgotten. */
 	Rpc.make('CheckCoreSession', { payload: target, success: Schema.Boolean }),
 	/** Saves a file of a Core's server at `path` on this computer. Answers once it is written. */
 	Rpc.make('DownloadCoreFile', {
-		payload: { coreId: Schema.String, file: CoreFile, path: hostPath() },
+		payload: { ...target, file: CoreFile, path: hostPath() },
 		error: Schema.Union([...reach, ServerNotFound, NotFound, RangeNotSatisfiable, FileFailed]),
 	}),
 	/** Installs the `.mrpack` at `path` on a Core's stopped server. Answers once its install started. */
 	Rpc.make('UploadModpackToCore', {
-		payload: { coreId: Schema.String, serverId: Schema.String, path: hostPath() },
+		payload: { ...target, serverId: Schema.String, path: hostPath() },
 		error: Schema.Union([
 			...reach,
 			ServerNotFound,

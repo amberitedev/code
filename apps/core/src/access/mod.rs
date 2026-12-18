@@ -55,8 +55,7 @@ pub fn at(seconds: i64) -> chrono::DateTime<chrono::Utc> {
 pub struct CoreAccess {
     db: SqlitePool,
     pub keys: keys::Keys,
-    /// Users whose sessions changed. `/events` sockets listen, and close once their session
-    /// ended.
+    /// Users whose sessions changed. Streams listen, and end once their session ended.
     pub changed: broadcast::Sender<Changed>,
     /// Wakes backend sync when a call is owed.
     pub owed: Arc<Notify>,

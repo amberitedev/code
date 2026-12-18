@@ -213,10 +213,10 @@ impl Drop for Copying {
     }
 }
 
-/// How long a new shim may take to start Java.
 /// The Reactivity key `WatchServers` reads on, besides the engine's instance list.
 pub const LIST: &str = "core:servers";
 
+/// How long a new shim may take to start Java.
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How many console lines a crash keeps.

@@ -198,10 +198,11 @@ impl Tunnel {
 
     /// A socket of `CoreRpcs`: an upgrade ([`RPC_PROTOCOL`]) on a stream of the connection the
     /// API holds, so it needs no introduction of its own. Each call on it is `token`'s, when given.
+    /// `None` when the Core refused `token` because its session ended.
     pub async fn rpc(
         &self,
         token: Option<&str>,
-    ) -> Result<TokioIo<Upgraded>, Unanswered> {
+    ) -> Result<Option<TokioIo<Upgraded>>, Unanswered> {
         let lost = |error: hyper::Error| Unanswered::Lost(error.to_string());
         let open = async {
             let mut sender = self.open().await?;
@@ -223,8 +224,9 @@ impl Tunnel {
                     let upgraded = hyper::upgrade::on(&mut response)
                         .await
                         .map_err(lost)?;
-                    Ok(TokioIo::new(upgraded))
+                    Ok(Some(TokioIo::new(upgraded)))
                 }
+                StatusCode::UNAUTHORIZED if token.is_some() => Ok(None),
                 status => {
                     Err(Unanswered::Lost(format!("the Core answered {status}")))
                 }
@@ -240,7 +242,9 @@ impl Tunnel {
         &self,
         token: Option<&str>,
     ) -> Result<RpcClient<CoreRpcs>, Unanswered> {
-        let socket = self.rpc(token).await?;
+        let socket = self.rpc(token).await?.ok_or_else(|| {
+            Unanswered::Lost("the Core ended this session".into())
+        })?;
         Ok(RpcClient::socket(
             Socket::from_stream(socket),
             RpcSerialization::Ndjson,

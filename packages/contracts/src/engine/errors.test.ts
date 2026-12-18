@@ -284,7 +284,7 @@ describe('the workflow calls', () => {
 		['BulkUpdateContent', ['InstallFailed', 'InstanceRunning']],
 		['BulkUpdateContentDiscard', ['InstanceRunning']],
 		['BulkUpdateContentResume', []],
-		['WatchWorkflows', []],
+		['WatchWorkflows', ['SessionEnded']],
 		['CancelWorkflow', ['WorkflowRunNotFound']],
 	])('%s fails with its own errors and the owner check', (tag, own) => {
 		expect(guarded(tag)).toEqual([...owner, ...own].toSorted())

@@ -1,6 +1,9 @@
 import { ListedCore } from '@amberite/contracts/backend'
-import { ActivityPage, BackupsQueue, Server } from '@amberite/contracts/core'
+import { ActivityPage, BackupsQueue, Server, TICKET_HEADER } from '@amberite/contracts/core'
+import { SessionEnded } from '@amberite/contracts/engine'
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
@@ -53,7 +56,7 @@ export class AccountCores extends Query.StreamService<AccountCores>()('servers/A
 export class CoreServers extends Query.StreamService<CoreServers>()('servers/CoreServers', {
 	args: { coreId: Schema.String },
 	success: Schema.Array(Server),
-	error: CoreOffline,
+	error: Schema.Union([CoreOffline, SessionEnded]),
 	persist: true,
 }) {
 	static readonly layer = this.toLayer(
@@ -63,14 +66,18 @@ export class CoreServers extends Query.StreamService<CoreServers>()('servers/Cor
 				({ coreId }: { readonly coreId: string }) =>
 					Stream.unwrap(Effect.map(cores.client(coreId), (core) => core.WatchServers())).pipe(
 						Stream.concat(Stream.fail(new CoreOffline({ coreId }))),
-						Stream.catchCause((cause) =>
-							Stream.fromEffect(
+						Stream.catchCause((cause): Stream.Stream<never, CoreOffline | SessionEnded> => {
+							const error = Cause.findError(cause)
+							// Signing in again was tried already, so the Core said no twice.
+							if (Result.isSuccess(error) && error.success._tag === 'SessionEnded')
+								return Stream.fail(error.success)
+							return Stream.fromEffect(
 								Effect.andThen(
 									Effect.logWarning(`Lost the servers of Core ${coreId}`, cause),
 									Effect.fail(new CoreOffline({ coreId })),
 								),
-							),
-						),
+							)
+						}),
 					),
 		),
 	)
@@ -164,5 +171,5 @@ export class ServerActivity extends Query.Service<ServerActivity>()('servers/Ser
 export const dangerous = Effect.fn('servers.dangerous')(function* (coreId: string) {
 	const backend = yield* Backend
 	const { ticket } = yield* backend.IssueTicket({ id: coreId })
-	return { headers: { 'x-amberite-ticket': ticket } }
+	return { headers: { [TICKET_HEADER]: ticket } }
 })

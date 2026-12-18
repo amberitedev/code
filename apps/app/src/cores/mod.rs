@@ -103,22 +103,11 @@ impl Cores {
             .collect()
     }
 
-    /// The first tunnel to `core_id` whose account holds a session there, with its token.
-    async fn signed_in(&self, core_id: &str) -> Option<(Arc<Tunnel>, String)> {
-        let tunnels: Vec<_> = self
-            .tunnels
-            .lock()
-            .expect("not poisoned")
-            .iter()
-            .filter(|tunnel| tunnel.key.core_id == core_id)
-            .cloned()
-            .collect();
-        for tunnel in tunnels {
-            if let Some(token) = self.sessions.token(&tunnel.key).await {
-                return Some((tunnel, token));
-            }
-        }
-        None
+    /// A tunnel of `key`'s, with its session at the Core.
+    async fn signed_in(&self, key: &Key) -> Option<(Arc<Tunnel>, String)> {
+        let token = self.sessions.token(key).await?;
+        let tunnel = self.tunnels_of(key).into_iter().next()?;
+        Some((tunnel, token))
     }
 
     /// Connect to the Core unless a connection is open: where the backend's introduction says
@@ -173,25 +162,35 @@ impl Cores {
         })
     }
 
-    /// A `CoreRpcs` socket on the Core `core_id`, as this device's session there, so the WebView
-    /// never holds it. A session that ended there fails each call with `SessionEnded`.
+    /// A `CoreRpcs` socket on a Core, as `path` (`<account>/<core id>`) names it, with this
+    /// device's session there, so the WebView never holds it. A session the Core refuses is
+    /// forgotten, so the next sign-in check finds none and signs in again.
     pub async fn open_rpc(
         &self,
-        core_id: &str,
+        path: &str,
     ) -> Result<impl AsyncRead + AsyncWrite + Unpin + Send + use<>, String>
     {
-        let Some((tunnel, token)) = self.signed_in(core_id).await else {
+        let Some((account, core_id)) = path.split_once('/') else {
+            return Err(format!("not a Core socket: {path}"));
+        };
+        let key = Key {
+            account: account.into(),
+            core_id: core_id.into(),
+        };
+        let Some((tunnel, token)) = self.signed_in(&key).await else {
             return Err("Sign in to this Core first.".into());
         };
-        tunnel
-            .rpc(Some(&token))
-            .await
-            .map_err(|unanswered| match unanswered {
-                Unanswered::Offline => {
-                    "This Core is not connected right now.".into()
-                }
-                Unanswered::Lost(problem) => problem,
-            })
+        match tunnel.rpc(Some(&token)).await {
+            Ok(Some(socket)) => Ok(socket),
+            Ok(None) => {
+                self.sessions.forget(&key).await;
+                Err("This session ended. Sign in again.".into())
+            }
+            Err(Unanswered::Offline) => {
+                Err("This Core is not connected right now.".into())
+            }
+            Err(Unanswered::Lost(problem)) => Err(problem),
+        }
     }
 
     /// Trades a ticket for a session and keeps it for the account that asked.
@@ -246,19 +245,32 @@ impl Cores {
         &self,
         request: DownloadCoreFile,
     ) -> Result<(), Failure<DownloadCoreFileError>> {
-        let core_id = request.core_id;
-        let (tunnel, token) =
-            self.signed_in(&core_id).await.ok_or_else(|| {
-                Failure::Fail(
-                    NotSignedInToCore {
-                        core_id: core_id.clone(),
-                    }
-                    .into(),
-                )
-            })?;
+        let key = Key {
+            account: request.account,
+            core_id: request.core_id,
+        };
+        let result = self.download_as(&key, request.file, request.path).await;
+        self.forget_ended(&key, result).await
+    }
+
+    async fn download_as(
+        &self,
+        key: &Key,
+        file: CoreFile,
+        path: String,
+    ) -> Result<(), Failure<DownloadCoreFileError>> {
+        let core_id = key.core_id.clone();
+        let (tunnel, token) = self.signed_in(key).await.ok_or_else(|| {
+            Failure::Fail(
+                NotSignedInToCore {
+                    core_id: core_id.clone(),
+                }
+                .into(),
+            )
+        })?;
         let files = tunnel.files();
         let authorization = Some(format!("Bearer {token}"));
-        let mut body = match request.file {
+        let mut body = match file {
             CoreFile::Backup {
                 server_id,
                 backup_id,
@@ -302,7 +314,7 @@ impl Cores {
                 .into(),
             )
         };
-        let mut file = tokio::fs::File::create(&request.path)
+        let mut file = tokio::fs::File::create(&path)
             .await
             .map_err(|error| Failure::die(format!("{error:#}")))?;
         while let Some(chunk) = body.chunk().await {
@@ -320,16 +332,28 @@ impl Cores {
         &self,
         request: UploadModpackToCore,
     ) -> Result<(), Failure<UploadModpackToCoreError>> {
+        let key = Key {
+            account: request.account.clone(),
+            core_id: request.core_id.clone(),
+        };
+        let result = self.upload_as(&key, request).await;
+        self.forget_ended(&key, result).await
+    }
+
+    async fn upload_as(
+        &self,
+        key: &Key,
+        request: UploadModpackToCore,
+    ) -> Result<(), Failure<UploadModpackToCoreError>> {
         let core_id = request.core_id;
-        let (tunnel, token) =
-            self.signed_in(&core_id).await.ok_or_else(|| {
-                Failure::Fail(
-                    NotSignedInToCore {
-                        core_id: core_id.clone(),
-                    }
-                    .into(),
-                )
-            })?;
+        let (tunnel, token) = self.signed_in(key).await.ok_or_else(|| {
+            Failure::Fail(
+                NotSignedInToCore {
+                    core_id: core_id.clone(),
+                }
+                .into(),
+            )
+        })?;
         let file = tokio::fs::File::open(&request.path)
             .await
             .map_err(|error| Failure::die(format!("{error:#}")))?;
@@ -347,6 +371,21 @@ impl Cores {
             )
             .await
             .map_err(|error| refused(&core_id, error))
+    }
+
+    /// `result`, after forgetting `key`'s session if the Core said it ended, so the next sign-in
+    /// check finds none and signs in again.
+    async fn forget_ended<T, E: JsonCodec>(
+        &self,
+        key: &Key,
+        result: Result<T, Failure<E>>,
+    ) -> Result<T, Failure<E>> {
+        if let Err(Failure::Fail(error)) = &result
+            && error.to_json()["_tag"] == "SessionEnded"
+        {
+            self.sessions.forget(key).await;
+        }
+        result
     }
 
     /// This device as the backend introduces it to a Core on another network.

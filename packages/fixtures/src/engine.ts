@@ -4,7 +4,7 @@
 
 import * as NodeFS from 'node:fs'
 import * as NodeSocket from '@effect/platform-node/NodeSocket'
-import { CoreFilesApi } from '@amberite/contracts/core'
+import { CoreFilesApi, TICKET_HEADER } from '@amberite/contracts/core'
 import { CoreRpcs } from '@amberite/contracts/core-rpcs'
 import { DesktopRpcs } from '@amberite/contracts/desktop'
 import { EngineRpcs } from '@amberite/contracts/engine'
@@ -155,7 +155,7 @@ async function coreProtocol(core: Core, dangerous: boolean) {
 		authorization: `Bearer ${await coreToken(core, account)}`,
 	}
 	// A dangerous action proves the account again with a ticket made for this one call.
-	if (dangerous) headers['x-amberite-ticket'] = await ticket(core, account)
+	if (dangerous) headers[TICKET_HEADER] = await ticket(core, account)
 	return protocolTo(core, headers, `Core ${core.index} as ${account.name}`)
 }
 

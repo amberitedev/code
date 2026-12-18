@@ -299,12 +299,17 @@ async fn servers_wait_for_the_eula_and_every_call_for_a_session() {
     assert!(matches!(page.entries[0].action, Action::ServerCreated {}));
     assert_eq!(servers(&owner).await.len(), 2);
 
-    for token in ["", "forged"] {
-        refused!(
-            core.client(token).await.call(activity()).await,
-            ListActivityError::SessionEnded
-        );
-    }
+    refused!(
+        core.client("").await.call(activity()).await,
+        ListActivityError::SessionEnded
+    );
+    // A socket that brings a session the Core does not know never opens.
+    assert_eq!(
+        rpc_socket::<CoreRpcs>(&core.router, Some("forged"))
+            .await
+            .err(),
+        Some(StatusCode::UNAUTHORIZED)
+    );
 }
 
 /// A rename reaches every screen that lists servers, through `WatchServers`.
@@ -1426,14 +1431,10 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
         ),
         "{machine:?}"
     );
-    // A socket opens before signing in; its calls say the session ended.
-    let unknown = socket("not-a-session").await.unwrap().call(logs()).await;
-    assert!(
-        matches!(
-            unknown,
-            Err(RpcError::Failure(ListInstanceLogsError::SessionEnded(_)))
-        ),
-        "{unknown:?}"
+    // A socket that brings a session the Core does not know is refused, so the App signs in again.
+    assert_eq!(
+        socket("not-a-session").await.err(),
+        Some(StatusCode::UNAUTHORIZED)
     );
 
     // A session that ends while its socket is open: the next call says so, not that it is

@@ -1,9 +1,14 @@
 import { CoreRpcs } from '@amberite/contracts/core-rpcs'
+import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Predicate from 'effect/Predicate'
 import * as RcMap from 'effect/RcMap'
+import * as Schedule from 'effect/Schedule'
 import type * as Scope from 'effect/Scope'
+import * as Semaphore from 'effect/Semaphore'
+import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { RpcClient, type RpcClientError, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
@@ -13,39 +18,50 @@ import { Desktop } from './desktop.ts'
 import { Session } from './session.ts'
 
 /**
- * Opens a byte socket to the Core `coreId`. Each host provides it, as `Socket.WebSocketConstructor`
- * is provided: the desktop through the `connect` tunnel its Rust opens, the website over a
- * websocket. Each open is a fresh stream, so the RPC client reconnects when one drops.
+ * Opens a byte socket to a Core as `account`'s session there. The desktop host provides it
+ * through the `connect` tunnel its Rust opens. Each read of the socket opens a fresh stream, so the
+ * RPC client reconnects when one drops.
+ */
+export class HostCoreSocket extends Context.Service<
+	HostCoreSocket,
+	(target: { readonly coreId: string; readonly account: string }) => Effect.Effect<Socket.Socket>
+>()('@amberite/client-runtime/core/HostCoreSocket') {}
+
+/**
+ * Opens a byte socket to the Core `coreId`, signed in. `ended` forgets this device's session at a
+ * Core that said it ended, so the next open signs in again.
  */
 export class CoreSocket extends Context.Service<
 	CoreSocket,
-	(coreId: string) => Effect.Effect<Socket.Socket>
+	{
+		readonly open: (coreId: string) => Effect.Effect<Socket.Socket>
+		readonly ended: (coreId: string) => Effect.Effect<void>
+	}
 >()('@amberite/client-runtime/core/CoreSocket') {}
 
+const openFailed = (cause: Cause.Cause<unknown>) =>
+	new Socket.SocketError({
+		reason: new Socket.SocketOpenError({ kind: 'Unknown', cause: Cause.squash(cause) }),
+	})
+
 /**
- * The desktop's `CoreSocket`, over the host's own: before a socket opens, the host's Rust connects
- * to the Core, and signs in with a ticket from the backend when this device holds no session
- * there. A Core on another network answers only devices the backend introduced, so a Core not
- * reached is introduced and dialed again.
+ * The desktop's `CoreSocket`: each time the socket opens, the host's Rust first connects to the
+ * Core, and signs in with a ticket from the backend when this device holds no session there. A
+ * Core on another network answers only devices the backend introduced, so a Core not reached is
+ * introduced and dialed again. A Core that dropped is reached again the same way.
  */
 export const connectingCoreSocket = Layer.effect(
 	CoreSocket,
 	Effect.gen(function* () {
-		const open = yield* CoreSocket
+		const host = yield* HostCoreSocket
 		const desktop = yield* Desktop
 		const backend = yield* Backend
 		const { signedIn } = yield* Session
-		const connect = Effect.fn('CoreSocket.connect')(function* (coreId: string) {
-			const account = yield* SubscriptionRef.get(signedIn)
-			if (account === null) return yield* Effect.die(new Error('Sign in to reach your Cores.'))
+		const connect = Effect.fn('CoreSocket.connect')(function* (coreId: string, account: string) {
 			const core = (yield* backend.ListCores()).find((each) => each.id === coreId)
 			if (!core?.certFingerprint)
 				return yield* Effect.die(new Error('That Core has not reported its certificate yet.'))
-			const target = {
-				coreId,
-				account: account.userId,
-				fingerprint: core.certFingerprint,
-			}
+			const target = { coreId, account, fingerprint: core.certFingerprint }
 			const route = yield* desktop.ConnectCore({
 				...target,
 				address: core.address,
@@ -55,20 +71,52 @@ export const connectingCoreSocket = Layer.effect(
 				const { candidates } = yield* backend.Introduce({ id: coreId, dialer: route.dialer })
 				yield* desktop.ConnectCore({ ...target, address: core.address, introduced: candidates })
 			}
-			if (!(yield* desktop.CheckCoreSession({ coreId, account: account.userId }))) {
+			if (!(yield* desktop.CheckCoreSession({ coreId, account }))) {
 				const { ticket } = yield* backend.IssueTicket({ id: coreId })
 				yield* desktop.SignInToCore({ ...target, ticket })
 			}
 		})
-		return CoreSocket.of((coreId) =>
-			connect(coreId).pipe(Effect.orDie, Effect.andThen(open(coreId))),
-		)
+		return CoreSocket.of({
+			open: Effect.fn('CoreSocket.open')(function* (coreId: string) {
+				const account = yield* SubscriptionRef.get(signedIn)
+				if (account === null) return yield* Effect.die(new Error('Sign in to reach your Cores.'))
+				const socket = yield* host({ coreId, account: account.userId })
+				return Socket.make({
+					reader: Effect.andThen(
+						connect(coreId, account.userId).pipe(
+							Effect.catchCause((cause) => Effect.fail(openFailed(cause))),
+						),
+						socket.reader,
+					),
+					writer: socket.writer,
+				})
+			}),
+			ended: Effect.fn('CoreSocket.ended')(function* (coreId: string) {
+				const account = yield* SubscriptionRef.get(signedIn)
+				if (account !== null)
+					yield* desktop.SignOutOfCore({ coreId, account: account.userId }).pipe(Effect.orDie)
+			}),
+		})
 	}),
 )
 
-/** The RPC protocol over the byte socket `open` gives, such as the host's `engine` socket. */
-export const socketProtocol = <R>(open: Effect.Effect<Socket.Socket, never, R>) =>
-	RpcClient.layerProtocolSocket({ retryTransientErrors: true }).pipe(
+/**
+ * The RPC protocol over the byte socket `open` gives, such as the host's `engine` socket. With
+ * `failFast`, calls fail while the socket cannot open instead of waiting for it; it still reopens.
+ */
+export const socketProtocol = <R>(
+	open: Effect.Effect<Socket.Socket, never, R>,
+	options?: { readonly failFast: boolean },
+) =>
+	RpcClient.layerProtocolSocket(
+		options?.failFast
+			? {
+					retryTransientErrors: false,
+					// Each try asks the backend where the Core is, so tries stay sparse.
+					retryPolicy: Schedule.min([Schedule.exponential(1000, 2), Schedule.spaced('30 seconds')]),
+				}
+			: { retryTransientErrors: true },
+	).pipe(
 		Layer.provide(Layer.effect(Socket.Socket)(open)),
 		// A byte stream has no messages of its own, so the serialization frames them.
 		Layer.provide(RpcSerialization.layerNdjson),
@@ -77,7 +125,56 @@ export const socketProtocol = <R>(open: Effect.Effect<Socket.Socket, never, R>) 
 /** What a Core answers: the engine's RPCs and the Core's own, such as its settings. */
 export type CoreClient = RpcClient.FromGroup<typeof CoreRpcs, RpcClientError.RpcClientError>
 
-/** One RPC client per Core, opened on first use and closed once no scope holds it. */
+const sessionEnded = (error: unknown) => Predicate.isTagged(error, 'SessionEnded')
+
+const isCall = (value: unknown): value is (...args: ReadonlyArray<unknown>) => unknown =>
+	typeof value === 'function'
+
+/**
+ * `client`, with each call that fails because this device's session at the Core ended made once
+ * more on the client `renewed` gives. A socket carries one session, so the retry needs a new one.
+ */
+export const renewing = <C extends object>(
+	client: C,
+	renewed: Effect.Effect<C, never, Scope.Scope>,
+): C =>
+	new Proxy(client, {
+		get: (target, key) => {
+			const method: unknown = Reflect.get(target, key)
+			if (!isCall(method)) return method
+			return (...args: ReadonlyArray<unknown>) => {
+				const result = method(...args)
+				const again = (core: C) => {
+					const call: unknown = Reflect.get(core, key)
+					return isCall(call) ? call(...args) : undefined
+				}
+				if (Stream.isStream(result))
+					return Stream.catchIf(result, sessionEnded, () =>
+						Stream.unwrap(
+							Effect.map(renewed, (core) => {
+								const next = again(core)
+								return Stream.isStream(next) ? next : result
+							}),
+						),
+					)
+				if (Effect.isEffect(result))
+					return Effect.catchIf(result, sessionEnded, () =>
+						Effect.scoped(
+							Effect.flatMap(renewed, (core) => {
+								const next = again(core)
+								return Effect.isEffect(next) ? next : result
+							}),
+						),
+					)
+				return result
+			}
+		},
+	})
+
+/**
+ * One RPC client per Core, opened on first use and closed once no scope holds it. A call refused
+ * because the session ended signs in again on a new socket and is made once more.
+ */
 export class Cores extends Context.Service<
 	Cores,
 	{ readonly client: (coreId: string) => Effect.Effect<CoreClient, never, Scope.Scope> }
@@ -85,17 +182,31 @@ export class Cores extends Context.Service<
 	static readonly layer = Layer.effect(
 		Cores,
 		Effect.gen(function* () {
-			// Taken here: `RcMap.get` runs the lookup with its caller's services, which may hold the
-			// host's own `CoreSocket` rather than the one given to this layer.
-			const open = yield* CoreSocket
+			// Taken here: `RcMap.get` runs the lookup with its caller's services, not this layer's.
+			const socket = yield* CoreSocket
 			const clients = yield* RcMap.make({
 				lookup: (coreId: string) =>
-					Effect.flatMap(Layer.build(socketProtocol(open(coreId))), (protocol) =>
-						RpcClient.make(CoreRpcs).pipe(Effect.provide(protocol)),
+					Effect.flatMap(
+						Layer.build(socketProtocol(socket.open(coreId), { failFast: true })),
+						(protocol) => RpcClient.make(CoreRpcs).pipe(Effect.provide(protocol)),
 					),
 			})
+			// Many calls on one socket fail at once when its session ends; the first renews it.
+			const renewal = yield* Semaphore.make(1)
+			const renewedFrom = new WeakSet<CoreClient>()
+			const renew = (coreId: string, failed: CoreClient) =>
+				renewal.withPermits(1)(
+					Effect.suspend(() => {
+						if (renewedFrom.has(failed)) return Effect.void
+						renewedFrom.add(failed)
+						return Effect.andThen(socket.ended(coreId), RcMap.invalidate(clients, coreId))
+					}),
+				)
 			return Cores.of({
-				client: Effect.fn('Cores.client')((coreId: string) => RcMap.get(clients, coreId)),
+				client: Effect.fn('Cores.client')(function* (coreId: string) {
+					const core = yield* RcMap.get(clients, coreId)
+					return renewing(core, Effect.andThen(renew(coreId, core), RcMap.get(clients, coreId)))
+				}),
 			})
 		}),
 	)

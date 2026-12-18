@@ -1,7 +1,8 @@
-import type { Backup } from '@amberite/contracts/core'
+import type { ActiveOperation, Backup, BackupOperation } from '@amberite/contracts/core'
 import { Backend } from '@amberite/client-runtime/backend'
 import { Cores } from '@amberite/client-runtime/core'
 import { dangerous, ServerBackups } from '@amberite/client-runtime/servers'
+import { Admonition } from '@amberite/effect-ui/components/base/Admonition'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/effect-ui/components/base/EmptyState'
 import { Input } from '@amberite/effect-ui/components/base/inputs/Input'
@@ -28,6 +29,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedDelete: { backupId: Schema.String },
 	ClickedCancel: {},
 	ClickedConfirm: {},
+	ClickedStep: { step: Schema.suspend(() => Step) },
 	Succeeded: {},
 	Failed: { title: Schema.String, message: Schema.String },
 })
@@ -83,6 +85,56 @@ class ChangeServerBackup extends Command.Service<ChangeServerBackup>()('servers/
 	)
 }
 
+/** Retry a failed backup, dismiss an operation that failed, or drop a queued one. */
+const Step = Schema.Union([
+	Schema.TaggedStruct('Retry', { backupId: Schema.String }),
+	Schema.TaggedStruct('Dismiss', { operationId: Schema.Int }),
+	Schema.TaggedStruct('Cancel', { operationId: Schema.Int }),
+])
+
+class StepServerBackup extends Command.Service<StepServerBackup>()('servers/StepBackup', {
+	args: { ...target, step: Step },
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Cores,
+			(cores) =>
+				({ coreId, serverId, step }) =>
+					Effect.scoped(
+						Effect.flatMap(cores.client(coreId), (core) =>
+							step._tag === 'Retry'
+								? core.RetryBackup({ serverId, backupId: step.backupId })
+								: step._tag === 'Dismiss'
+									? core.AckOperation({ serverId, operationId: step.operationId })
+									: core.CancelOperation({ serverId, operationId: step.operationId }),
+						),
+					).pipe(
+						match(
+							step._tag === 'Retry'
+								? 'Could not retry the backup'
+								: step._tag === 'Cancel'
+									? 'Could not cancel'
+									: 'Could not dismiss that',
+						),
+					),
+		),
+	)
+}
+
+const doing = (type: ActiveOperation['operationType']) =>
+	type === 'create' ? 'Backing up' : 'Restoring'
+
+/** What failed and nobody dismissed yet, newest first. */
+const failures = (backups: ReadonlyArray<Backup>) =>
+	backups.flatMap((backup) =>
+		backup.history
+			.filter(
+				(operation: BackupOperation) => operation.shouldPrompt && operation.state === 'failed',
+			)
+			.map((operation) => ({ backup, operation })),
+	)
+
 const STATUS: Record<Backup['status'], string> = {
 	pending: 'Queued',
 	inProgress: 'Backing up',
@@ -132,6 +184,8 @@ export const Backups = Html.component({
 								...$.model.confirming,
 							}),
 						),
+			ClickedStep: ($, { step }) =>
+				$.run(StepServerBackup.make({ coreId: $.props.coreId, serverId: $.props.serverId, step })),
 			Succeeded: ($) => $.model,
 			Failed: ($, { title, message }) =>
 				$.send(
@@ -170,77 +224,134 @@ export const Backups = Html.component({
 							heading: "Can't reach this server's backups",
 							description: 'Check that your Core is running, then try again.',
 						}),
-					onSuccess: ({ value }) =>
-						value.backups.length === 0
-							? EmptyState(h, {
-									type: 'no-documents',
-									heading: 'No backups yet',
-									description: 'A backup keeps a copy of the world you can go back to.',
-								})
-							: h.ul.class('m-0 flex list-none flex-col gap-2 p-0').children(
-									value.backups.map((backup) => {
-										const confirming =
-											model.confirming?.backupId === backup.id ? model.confirming.action : null
-										return h.li
-											.key(backup.id)
-											.class('flex items-center gap-4 rounded-2xl bg-bg-raised p-4')
-											.children(
-												h.div.class('flex min-w-0 grow flex-col gap-1').children(
-													h.span
-														.class('truncate font-semibold text-contrast')
-														.children(backup.name),
-													h.span.class('text-sm text-secondary').children(
-														[
-															DateTime.formatLocal(backup.createdAt, {
-																dateStyle: 'medium',
-																timeStyle: 'short',
-															}),
-															size(backup.size),
-															backup.automated ? 'Automatic' : '',
-															STATUS[backup.status],
-														]
-															.filter(Boolean)
-															.join(' · '),
-													),
-												),
-												confirming === null
-													? h.div.class('flex shrink-0 gap-2').children(
-															Button(h, {
-																disabled: h.props.running || backup.status !== 'done',
-															})
-																.attr(
-																	'title',
-																	h.props.running
-																		? 'Stop the server to restore a backup'
-																		: undefined,
-																)
-																.on('click', Message.ClickedRestore({ backupId: backup.id }))
-																.children('Restore'),
-															Button(h, { type: 'outlined', color: 'red' })
-																.on('click', Message.ClickedDelete({ backupId: backup.id }))
-																.children('Delete'),
-														)
-													: h.div.class('flex shrink-0 items-center gap-2').children(
-															h.span
-																.class('text-sm text-secondary')
-																.children(
-																	confirming === 'restore'
-																		? 'Replace the world with this backup?'
-																		: 'Delete this backup for good?',
-																),
-															Button(h, {}).on('click', Message.ClickedCancel()).children('Cancel'),
-															Button(h, { type: 'colored', color: 'red' })
-																.on('click', Message.ClickedConfirm())
-																.children(confirming === 'restore' ? 'Restore' : 'Delete'),
-														),
-											)
+					onSuccess: ({ value }) => {
+						const names = new Map(value.backups.map((backup) => [backup.id, backup.name]))
+						return h.div.class('flex flex-col gap-4').children(
+							value.activeOperations.map((operation) =>
+								Admonition(h, {
+									type: 'info',
+									header: `${doing(operation.operationType)} ${names.get(operation.backupId) ?? 'a backup'}`,
+									body:
+										operation.startedAt === null
+											? 'Queued'
+											: `${Math.round((operation.progress ?? 0) * 100)}%`,
+									progress: operation.progress ?? undefined,
+									...(operation.startedAt === null && {
+										actions: [
+											Button(h, {})
+												.on(
+													'click',
+													Message.ClickedStep({
+														step: { _tag: 'Cancel', operationId: operation.operationId },
+													}),
+												)
+												.children('Cancel'),
+										],
 									}),
-								),
+								}).key(`operation-${operation.operationId}`),
+							),
+							failures(value.backups).map(({ backup, operation }) =>
+								Admonition(h, {
+									type: 'critical',
+									header:
+										operation.operationType === 'create'
+											? `Backing up ${backup.name} failed`
+											: `Restoring ${backup.name} failed`,
+									body: operation.error ?? '',
+									dismissible: true,
+									onDismiss: Message.ClickedStep({
+										step: { _tag: 'Dismiss', operationId: operation.operationId },
+									}),
+								}).key(`failed-${operation.operationId}`),
+							),
+							value.backups.length === 0
+								? EmptyState(h, {
+										type: 'no-documents',
+										heading: 'No backups yet',
+										description: 'A backup keeps a copy of the world you can go back to.',
+									})
+								: h.ul.class('m-0 flex list-none flex-col gap-2 p-0').children(
+										value.backups.map((backup) => {
+											const confirming =
+												model.confirming?.backupId === backup.id ? model.confirming.action : null
+											return h.li
+												.key(backup.id)
+												.class('flex items-center gap-4 rounded-2xl bg-bg-raised p-4')
+												.children(
+													h.div.class('flex min-w-0 grow flex-col gap-1').children(
+														h.span
+															.class('truncate font-semibold text-contrast')
+															.children(backup.name),
+														h.span.class('text-sm text-secondary').children(
+															[
+																DateTime.formatLocal(backup.createdAt, {
+																	dateStyle: 'medium',
+																	timeStyle: 'short',
+																}),
+																size(backup.size),
+																backup.automated ? 'Automatic' : '',
+																STATUS[backup.status],
+															]
+																.filter(Boolean)
+																.join(' · '),
+														),
+													),
+													confirming === null
+														? h.div.class('flex shrink-0 gap-2').children(
+																backup.status === 'error' &&
+																	Button(h, {})
+																		.on(
+																			'click',
+																			Message.ClickedStep({
+																				step: { _tag: 'Retry', backupId: backup.id },
+																			}),
+																		)
+																		.children('Retry'),
+																Button(h, {
+																	disabled: h.props.running || backup.status !== 'done',
+																})
+																	.attr(
+																		'title',
+																		h.props.running
+																			? 'Stop the server to restore a backup'
+																			: undefined,
+																	)
+																	.on('click', Message.ClickedRestore({ backupId: backup.id }))
+																	.children('Restore'),
+																Button(h, { type: 'outlined', color: 'red' })
+																	.on('click', Message.ClickedDelete({ backupId: backup.id }))
+																	.children('Delete'),
+															)
+														: h.div.class('flex shrink-0 items-center gap-2').children(
+																h.span
+																	.class('text-sm text-secondary')
+																	.children(
+																		confirming === 'restore'
+																			? 'Replace the world with this backup?'
+																			: 'Delete this backup for good?',
+																	),
+																Button(h, {})
+																	.on('click', Message.ClickedCancel())
+																	.children('Cancel'),
+																Button(h, { type: 'colored', color: 'red' })
+																	.on('click', Message.ClickedConfirm())
+																	.children(confirming === 'restore' ? 'Restore' : 'Delete'),
+															),
+												)
+										}),
+									),
+						)
+					},
 				}),
 			),
 	})
 	.pipe(
 		Component.provide(
-			Layer.mergeAll(ServerBackups.layer, CreateServerBackup.layer, ChangeServerBackup.layer),
+			Layer.mergeAll(
+				ServerBackups.layer,
+				CreateServerBackup.layer,
+				ChangeServerBackup.layer,
+				StepServerBackup.layer,
+			),
 		),
 	)

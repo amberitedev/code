@@ -18,13 +18,16 @@ use tokio::{
 
 use super::*;
 
+/// The token of a session a stand-in Core ended.
+const ENDED: &str = "ended-session";
+
 /// What a stand-in Core saw of one request: its path and query, and its headers.
 type Seen = (String, HeaderMap);
 
 /// A Core on a random port that reports every request it gets, refusing every connection after
 /// the first `connections`, as a Core on another network does once the backend's introduction
-/// has run out. `/rpc` switches protocols and echoes what it is sent. Returns its address,
-/// fingerprint, and the reports.
+/// has run out. `/rpc` switches protocols and echoes what it is sent, unless it carries
+/// [`ENDED`], a session that ended. Returns its address, fingerprint, and the reports.
 async fn core_admitting(
     connections: usize,
 ) -> (String, String, mpsc::UnboundedReceiver<Seen>) {
@@ -65,6 +68,16 @@ async fn serve(stream: connect::Stream, seen: mpsc::UnboundedSender<Seen>) {
         async move {
             seen.send((request.uri().to_string(), request.headers().clone()))
                 .unwrap();
+            if request
+                .headers()
+                .get(AUTHORIZATION)
+                .is_some_and(|bearer| *bearer == format!("Bearer {ENDED}"))
+            {
+                return Ok(Response::builder()
+                    .status(StatusCode::UNAUTHORIZED)
+                    .body(Full::<Bytes>::default())
+                    .unwrap());
+            }
             let upgraded = hyper::upgrade::on(&mut request);
             tokio::spawn(async move {
                 let mut socket = TokioIo::new(upgraded.await.unwrap());
@@ -122,7 +135,8 @@ async fn an_rpc_socket_carries_the_session_on_the_held_connection() {
         connect_to(&cores, &address, &fingerprint, Some("core-session")).await;
     assert_eq!(route.reached, Some(Reached::Local));
 
-    let mut socket = cores.open_rpc(&address).await.unwrap();
+    let mut socket =
+        cores.open_rpc(&format!("account/{address}")).await.unwrap();
     let (path, headers) = reports.recv().await.unwrap();
     assert_eq!(path, "/rpc");
     assert_eq!(headers[AUTHORIZATION], "Bearer core-session");
@@ -138,8 +152,23 @@ async fn without_a_session_no_socket_opens() {
     let (address, fingerprint, mut reports) = core_admitting(1).await;
     let cores = Cores::new();
     connect_to(&cores, &address, &fingerprint, None).await;
-    assert!(cores.open_rpc(&address).await.is_err());
+    assert!(cores.open_rpc(&format!("account/{address}")).await.is_err());
     assert!(reports.try_recv().is_err());
+}
+
+/// A session the Core ended is forgotten, so the WebView's sign-in check finds none and signs in
+/// with a new ticket.
+#[tokio::test]
+async fn a_session_the_core_refuses_is_forgotten() {
+    let (address, fingerprint, _reports) = core_admitting(1).await;
+    let cores = Cores::new();
+    connect_to(&cores, &address, &fingerprint, Some(ENDED)).await;
+    let key = Key {
+        account: "account".into(),
+        core_id: address.clone(),
+    };
+    assert!(cores.open_rpc(&format!("account/{address}")).await.is_err());
+    assert_eq!(cores.sessions.token(&key).await, None);
 }
 
 #[tokio::test]

@@ -27,7 +27,7 @@ use tracing_subscriber::{
 
 use crate::{
     access, api, db,
-    network::{forward::Network, tls::Identity},
+    network::{diagnosis::Off, forward::Network, tls::Identity},
     servers::Servers,
     update::Updater,
 };
@@ -195,7 +195,13 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         db.clone(),
         config.port,
         installed,
-        config.forward_ports && config.local_only().is_none(),
+        if config.local_only().is_some() {
+            Some(Off::LocalOnly)
+        } else if !config.forward_ports {
+            Some(Off::Setting)
+        } else {
+            None
+        },
         engine.pool().reactivity().clone(),
     ));
     tokio::spawn(Arc::clone(&network).run(Arc::clone(&servers)));

@@ -1,4 +1,4 @@
-import { CoreSocket } from '@amberite/client-runtime/core'
+import { HostCoreSocket } from '@amberite/client-runtime/core'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { EngineSocket } from '@amberite/client-runtime/engine'
 import { DesktopRpcs } from '@amberite/contracts/desktop'
@@ -29,6 +29,7 @@ import { Socket } from 'effect/socket'
 const hosted = () => '__TAURI_INTERNALS__' in globalThis || globalThis.__RSFX_DEV__ !== undefined
 
 const noHost = new Error('A plain browser tab has no desktop host: run the desktop host.')
+const noCore = new Error('A plain browser tab cannot reach a Core: run the desktop host.')
 
 type DesktopHandlers = {
 	readonly [Current in RpcGroup.Rpcs<typeof DesktopRpcs> as Current['_tag']]: Rpc.ToHandlerFn<
@@ -126,7 +127,7 @@ const hostless = Layer.mergeAll(
 	Persistence.layerMemory,
 	// PORT: the page's localStorage, until the web App picks where it keeps saved queries.
 	KeyValueStore.layerStorage(() => globalThis.localStorage),
-	Layer.succeed(CoreSocket)(() => Effect.die(noCore)),
+	Layer.succeed(HostCoreSocket)(() => Effect.die(noCore)),
 	// The Engine client is built with the App: its reads fail from the start, and each call's write
 	// fails at once.
 	Layer.succeed(EngineSocket)(
@@ -231,7 +232,9 @@ export const Platform = Layer.unwrap(
 					),
 					TauriPersistence.layerMemory.pipe(Layer.orDie),
 					TauriKeyValueStore.layer.pipe(Layer.orDie),
-					Layer.succeed(CoreSocket)((coreId) => TauriSocket.make(`core/${coreId}`)),
+					Layer.succeed(HostCoreSocket)(({ coreId, account }) =>
+						TauriSocket.make(`core/${account}/${coreId}`),
+					),
 					Layer.succeed(EngineSocket)(TauriSocket.make('engine')),
 				)
 			: hostless,

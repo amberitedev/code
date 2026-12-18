@@ -278,7 +278,7 @@ macro_rules! streams {
                     let stream = futures::StreamExt::map(rpc.$method(payload, call), |item| {
                         item.map_err(Into::into)
                     });
-                    futures::StreamExt::take_until(stream, ended)
+                    $crate::rpc::until_ended(stream, ended)
                 }
             });
         )+
@@ -287,6 +287,33 @@ macro_rules! streams {
 }
 
 use {streams, unary};
+
+/// Ends `stream` once `ended` resolves, failing it with `SessionEnded` so the client signs in
+/// again.
+pub fn until_ended<T, E>(
+    stream: impl futures::Stream<Item = Result<T, Failure<E>>> + Send + 'static,
+    ended: futures::future::BoxFuture<'static, ()>,
+) -> impl futures::Stream<Item = Result<T, Failure<E>>> + Send + 'static
+where
+    T: Send + 'static,
+    E: From<SessionEnded> + Send + 'static,
+{
+    use futures::StreamExt as _;
+    let stream = Box::pin(stream.take_until(ended));
+    futures::stream::unfold(Some(stream), |state| async move {
+        let mut stream = state?;
+        match stream.next().await {
+            Some(item) => Some((item, Some(stream))),
+            None if stream.is_stopped() => Some((
+                Err(fail(SessionEnded {
+                    message: "This session ended. Sign in again.".into(),
+                })),
+                None,
+            )),
+            None => None,
+        }
+    })
+}
 
 /// The engine failed: its error as the contract's, classed as the UI shows it.
 fn failed(error: crate::Error) -> EngineError {

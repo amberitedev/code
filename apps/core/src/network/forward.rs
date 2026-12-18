@@ -23,7 +23,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tracing::{info, warn};
 
 use super::{
-    diagnosis::{Diagnosis, Facts, Outside, RouterFacts, diagnose},
+    diagnosis::{Diagnosis, Facts, Off, Outside, RouterFacts, diagnose},
     firewall::Firewall,
     is_private, public_ip,
     router::{self, Mapping, Router, Transport},
@@ -65,8 +65,8 @@ pub struct Network {
     api_port: u16,
     /// `copal setup` opened the firewall.
     installed: bool,
-    /// Off with `forward_ports` off, and in tests, which must not talk to the router.
-    on: bool,
+    /// Why Core does not talk to the router, also in tests, which must not. `None` while on.
+    off: Option<Off>,
     routing: tokio::sync::Mutex<Routing>,
     reports: std::sync::Mutex<HashMap<String, Report>>,
     /// Tells `WatchServers` that a report changed.
@@ -146,19 +146,18 @@ pub struct Mapped {
 }
 
 impl Network {
-    /// `on` is the `forward_ports` setting.
     pub fn new(
         db: SqlitePool,
         api_port: u16,
         installed: bool,
-        on: bool,
+        off: Option<Off>,
         reactivity: rsfx::reactivity::Reactivity,
     ) -> Self {
         Self {
             db,
             api_port,
             installed,
-            on,
+            off,
             routing: tokio::sync::Mutex::default(),
             reports: std::sync::Mutex::default(),
             reactivity,
@@ -167,10 +166,16 @@ impl Network {
         }
     }
 
-    /// A Network that never forwards or checks anything.
+    /// A Network that never talks to the router.
     #[cfg(test)]
     pub fn off(db: SqlitePool) -> Self {
-        Self::new(db, 0, false, false, rsfx::reactivity::Reactivity::new())
+        Self::new(
+            db,
+            0,
+            false,
+            Some(Off::Setting),
+            rsfx::reactivity::Reactivity::new(),
+        )
     }
 
     /// The Core's API port, which the store and Connect share.
@@ -229,7 +234,7 @@ impl Network {
     /// Ask the router for Core's ports and every running server's now, looking for it again
     /// when none answered before. `None` while forwarding is off.
     pub async fn check_now(&self, servers: &Servers) -> Option<Checked> {
-        if !self.on {
+        if self.off.is_some() {
             return None;
         }
         {
@@ -302,7 +307,7 @@ impl Network {
     /// Forward and check Core's API and every running server, then follow servers starting
     /// and stopping, reconcile, and renew the leases. Runs as long as Core does.
     pub async fn run(self: Arc<Self>, servers: Arc<Servers>) {
-        if !self.on {
+        if self.off.is_some() {
             return;
         }
         self.load().await;
@@ -378,15 +383,13 @@ impl Network {
         }
     }
 
-    /// Forward a running server's port if it is not yet, and check it again.
+    /// Forward a running server's port if it is not yet, and check it again. While forwarding
+    /// is off, only check whether it answers on this computer.
     pub async fn check(
         self: Arc<Self>,
         servers: Arc<Servers>,
         server_id: String,
     ) {
-        if !self.on {
-            return;
-        }
         let Some(run) = servers.run_of(&server_id) else {
             return;
         };
@@ -418,12 +421,17 @@ impl Network {
         current: Current<'_>,
     ) -> Option<(IpAddr, RouterFacts)> {
         let local = public_ip::local_ipv4();
-        let router = match local {
-            None => RouterFacts::NoProtocol {
+        let router = match (self.off, local) {
+            (Some(off), _) => RouterFacts::Off(off),
+            (None, None) => RouterFacts::NoProtocol {
                 gateway: router::default_gateway(),
             },
-            Some(ip) if !is_private(IpAddr::V4(ip)) => RouterFacts::NoNat,
-            Some(ip) => self.forward(key, ip, port, transport, current).await?,
+            (None, Some(ip)) if !is_private(IpAddr::V4(ip)) => {
+                RouterFacts::NoNat
+            }
+            (None, Some(ip)) => {
+                self.forward(key, ip, port, transport, current).await?
+            }
         };
         Some((
             local.map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), IpAddr::V4),
@@ -574,7 +582,7 @@ impl Network {
         };
         // After a restart Core may know the mapping before it found the router.
         if mapping.needs_router()
-            && self.on
+            && self.off.is_none()
             && let Some(local) = public_ip::local_ipv4()
         {
             routing.find(local).await;
