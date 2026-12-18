@@ -18,6 +18,8 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { causeMessage } from '../../causeMessage.ts'
+import { heldFile } from '../content.ts'
 import { engines, onEngine } from '../engineCall.ts'
 
 const messages = defineMessages({
@@ -70,6 +72,8 @@ export class SwitchVersion extends Command.Service<SwitchVersion>()('content/Swi
 		instanceId: Schema.String,
 		projectPath: Schema.String,
 		versionId: Schema.String,
+		/** The project's name, for saying why its file could not change. */
+		title: Schema.String,
 	},
 	success: Message,
 }) {
@@ -77,12 +81,15 @@ export class SwitchVersion extends Command.Service<SwitchVersion>()('content/Swi
 		Effect.map(
 			engines,
 			(context) =>
-				({ where, ...file }) =>
+				({ where, title, ...file }) =>
 					onEngine(where, (engine) => engine.SwitchProjectVersion(file)).pipe(
-						Effect.match({
-							onSuccess: () => Message.Switched(),
-							onFailure: (error) => Message.Failed({ reason: error.message }),
+						Effect.as(Message.Switched()),
+						Effect.catchTags({
+							FileBusy: () => Effect.succeed(Message.Failed({ reason: heldFile(where, title) })),
 						}),
+						Effect.catchCause((cause) =>
+							Effect.succeed(Message.Failed({ reason: causeMessage(cause) })),
+						),
 						Effect.provideContext(context),
 					),
 		),
@@ -135,6 +142,7 @@ export const SwitchVersionModal = Html.component({
 								instanceId,
 								projectPath: target.path,
 								versionId: $.model.picked,
+								title: target.title,
 							}),
 						)
 			},

@@ -11,20 +11,23 @@ use bytes::Bytes;
 use connect::{
     API, Connection, Endpoint, Identity, PeerId, Stream, ip::is_private,
 };
-use contracts::core::RPC_PROTOCOL;
-use http_body_util::{BodyExt, Full};
+use contracts::RPC_PROTOCOL;
+use http_body_util::Full;
 use hyper::{
     Request, StatusCode,
     body::Body,
     client::conn::http1::SendRequest,
-    header::{AUTHORIZATION, CONNECTION, HOST, UPGRADE},
+    header::{AUTHORIZATION, CONNECTION, HOST, HeaderValue, UPGRADE},
     upgrade::Upgraded,
 };
 use hyper_util::rt::TokioIo;
+use rsfx::http::HttpClient;
+use rsfx::http_api::HttpApiClient;
+use rsfx::rpc::{RpcClient, RpcSerialization};
+use rsfx::socket::Socket;
 use tokio::sync::OnceCell;
 
-use super::sessions::Key;
-use crate::local_api::endpoints::cores::Reached;
+use super::{CoreFilesApi, CoreRpcs, Reached, core_files_api, sessions::Key};
 
 /// How long a call the App makes itself, such as sign-in, may take in all.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -193,21 +196,25 @@ impl Tunnel {
         Ok(sender)
     }
 
-    /// A socket of the engine's RPCs as the session `token`: an upgrade ([`RPC_PROTOCOL`]) on a
-    /// stream of the connection the API holds, so it needs no introduction of its own. `None` when
-    /// the session ended.
+    /// A socket of `CoreRpcs`: an upgrade ([`RPC_PROTOCOL`]) on a stream of the connection the
+    /// API holds, so it needs no introduction of its own. Each call on it is `token`'s, when given.
+    /// `None` when the Core refused `token` because its session ended.
     pub async fn rpc(
         &self,
-        token: &str,
+        token: Option<&str>,
     ) -> Result<Option<TokioIo<Upgraded>>, Unanswered> {
         let lost = |error: hyper::Error| Unanswered::Lost(error.to_string());
         let open = async {
             let mut sender = self.open().await?;
-            let request = Request::get("/rpc")
+            let mut request = Request::get("/rpc")
                 .header(HOST, connect::tls::SERVER_NAME)
                 .header(UPGRADE, RPC_PROTOCOL)
-                .header(CONNECTION, "upgrade")
-                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .header(CONNECTION, "upgrade");
+            if let Some(token) = token {
+                request =
+                    request.header(AUTHORIZATION, format!("Bearer {token}"));
+            }
+            let request = request
                 .body(Full::<Bytes>::default())
                 .map_err(|error| Unanswered::Lost(error.to_string()))?;
             let mut response =
@@ -219,7 +226,7 @@ impl Tunnel {
                         .map_err(lost)?;
                     Ok(Some(TokioIo::new(upgraded)))
                 }
-                StatusCode::UNAUTHORIZED => Ok(None),
+                StatusCode::UNAUTHORIZED if token.is_some() => Ok(None),
                 status => {
                     Err(Unanswered::Lost(format!("the Core answered {status}")))
                 }
@@ -230,27 +237,54 @@ impl Tunnel {
             .map_err(|_| Unanswered::Lost("no answer in time".into()))?
     }
 
-    /// Send one request with a JSON body on its own stream and read the whole answer, giving up
-    /// after [`CALL_TIMEOUT`].
-    pub async fn call(
+    /// A client of `CoreRpcs` on a socket of its own, for the calls the App makes itself.
+    pub async fn client(
         &self,
-        request: Request<Full<Bytes>>,
-    ) -> Result<(StatusCode, Bytes), Unanswered> {
-        let lost = |error: hyper::Error| Unanswered::Lost(error.to_string());
-        let call = async {
-            let mut sender = self.open().await?;
-            let response = sender.send_request(request).await.map_err(lost)?;
-            let status = response.status();
-            let body = response
-                .into_body()
-                .collect()
-                .await
-                .map_err(lost)?
-                .to_bytes();
-            Ok((status, body))
-        };
-        tokio::time::timeout(CALL_TIMEOUT, call)
-            .await
-            .map_err(|_| Unanswered::Lost("no answer in time".into()))?
+        token: Option<&str>,
+    ) -> Result<RpcClient<CoreRpcs>, Unanswered> {
+        let socket = self.rpc(token).await?.ok_or_else(|| {
+            Unanswered::Lost("the Core ended this session".into())
+        })?;
+        Ok(RpcClient::socket(
+            Socket::from_stream(socket),
+            RpcSerialization::Ndjson,
+        ))
+    }
+
+    /// The Core's files, each request on a stream of its own.
+    pub fn files(self: &Arc<Self>) -> core_files_api::Client {
+        let tunnel = Arc::clone(self);
+        let http =
+            HttpClient::make(move |mut request: Request<rsfx::http::Body>| {
+                let tunnel = Arc::clone(&tunnel);
+                async move {
+                    // A connection of its own takes the path alone.
+                    let path = request
+                        .uri()
+                        .path_and_query()
+                        .map_or("/", |path| path.as_str())
+                        .to_owned();
+                    *request.uri_mut() = path.parse()?;
+                    request.headers_mut().insert(
+                        HOST,
+                        HeaderValue::from_static(connect::tls::SERVER_NAME),
+                    );
+                    let mut sender =
+                        tunnel.open().await.map_err(|unanswered| {
+                            match unanswered {
+                                Unanswered::Offline => {
+                                    "the Core is not connected".to_owned()
+                                }
+                                Unanswered::Lost(problem) => problem,
+                            }
+                        })?;
+                    let response = sender.send_request(request).await?;
+                    Ok(response.map(rsfx::http::Body::from))
+                }
+            });
+        CoreFilesApi::client(HttpApiClient::with_http_client(
+            format!("http://{}", connect::tls::SERVER_NAME),
+            http,
+        ))
     }
 }

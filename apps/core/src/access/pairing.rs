@@ -10,7 +10,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
-use contracts::core::{Action, ActionUser};
+rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
 use engine::sharing::backend::{Backend, BackendCallError};
 use futures::{SinkExt, StreamExt};
 use reqwest::{
@@ -285,7 +285,7 @@ async fn set_owner(
             user_id: owner.id.clone(),
         },
         None,
-        &Action::CorePaired,
+        &Action::CorePaired {},
     )
     .await?;
     tx.commit().await

@@ -29,13 +29,15 @@ pub mod records;
 pub mod space;
 
 use std::{
+    collections::HashMap,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use contracts::core::{Action, ActionUser};
+rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
+use rsfx::reactivity::Reactivity;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tokio::sync::{Notify, broadcast};
@@ -49,7 +51,6 @@ use engine::{
 
 use crate::{
     access::{activity, now},
-    api::events::{BackupState, BackupTask, CoreEvent},
     daemon::paths::Paths,
     servers::{Phase, ServerError, Servers, console},
     util::if_present,
@@ -108,8 +109,10 @@ pub struct Backups {
     paths: Paths,
     db: SqlitePool,
     servers: Arc<Servers>,
-    /// `CoreState::events`, for backup progress.
-    events: broadcast::Sender<CoreEvent>,
+    /// Invalidates [`key`] for `WatchBackups` on every change.
+    reactivity: Reactivity,
+    /// How far each running operation is, from 0 to 1.
+    progress: Arc<Mutex<HashMap<i64, f64>>>,
     wake: Notify,
     /// The ids of operations as they finish.
     finished: broadcast::Sender<i64>,
@@ -126,13 +129,14 @@ impl Backups {
         paths: Paths,
         db: SqlitePool,
         servers: Arc<Servers>,
-        events: broadcast::Sender<CoreEvent>,
+        reactivity: Reactivity,
     ) -> Result<Arc<Self>, Error> {
         let backups = Arc::new(Self {
             paths,
             db,
             servers,
-            events,
+            reactivity,
+            progress: Arc::default(),
             wake: Notify::new(),
             finished: broadcast::channel(64).0,
             copying: tokio::sync::Mutex::new(()),
@@ -150,6 +154,20 @@ impl Backups {
         tokio::spawn(Arc::clone(&backups).work());
         tokio::spawn(Arc::clone(&backups).schedule());
         Ok(backups)
+    }
+
+    /// A server's backups, their queue or their schedule changed.
+    pub fn changed(&self, server_id: &str) {
+        self.reactivity.invalidate([key(server_id)]);
+    }
+
+    /// How far a running operation is, from 0 to 1.
+    pub fn progress(&self, operation_id: i64) -> Option<f64> {
+        self.progress
+            .lock()
+            .expect("not poisoned")
+            .get(&operation_id)
+            .copied()
     }
 
     /// Where a backup's zip is.
@@ -266,6 +284,7 @@ impl Backups {
         let operation =
             records::queue_backup(&self.db, &backup, user_id).await?;
         self.wake.notify_one();
+        self.changed(server_id);
         Ok((backup.id, operation))
     }
 
@@ -298,6 +317,7 @@ impl Backups {
         )
         .await?;
         self.wake.notify_one();
+        self.changed(server_id);
         Ok(operation)
     }
 
@@ -325,6 +345,7 @@ impl Backups {
         )
         .await?;
         self.wake.notify_one();
+        self.changed(server_id);
         Ok(operation)
     }
 
@@ -382,6 +403,7 @@ impl Backups {
         }
         if_present(std::fs::remove_file(self.file(server_id, backup_id)))?;
         records::delete_backup(&self.db, backup_id).await?;
+        self.changed(server_id);
         Ok(())
     }
 
@@ -416,22 +438,9 @@ impl Backups {
                 return;
             }
         }
-        let task = match operation.kind {
-            OpKind::Create => BackupTask::Create,
-            OpKind::Restore => BackupTask::Restore,
-        };
-        let started = chrono::Utc::now().timestamp();
-        send_progress(
-            &self.events,
-            &operation,
-            task,
-            BackupState::Ongoing,
-            0.0,
-            started,
-            None,
-        );
+        report(&self.reactivity, &self.progress, &operation, Some(0.0));
         let result = match operation.kind {
-            OpKind::Create => self.run_create(&operation, task, started).await,
+            OpKind::Create => self.run_create(&operation).await,
             OpKind::Restore => self.run_restore(&operation).await.map(|()| 0),
         };
         let error = result.as_ref().err().map(|error| format!("{error:#}"));
@@ -451,7 +460,7 @@ impl Backups {
             );
             activity::log(
                 &self.db,
-                ActionUser::Core,
+                ActionUser::Core {},
                 Some(&operation.server_id),
                 Action::BackupFailed {
                     id: operation.backup_id.clone(),
@@ -469,32 +478,14 @@ impl Backups {
             self.apply_retention(&operation.server_id, &operation.backup_id)
                 .await;
         }
-        let state = if result.is_ok() {
-            BackupState::Done
-        } else {
-            BackupState::Failed
-        };
-        let ended = Some(chrono::Utc::now().timestamp());
-        send_progress(
-            &self.events,
-            &operation,
-            task,
-            state,
-            1.0,
-            started,
-            ended,
-        );
+        report(&self.reactivity, &self.progress, &operation, None);
         let _ = self.finished.send(operation.id);
     }
 
-    async fn run_create(
-        &self,
-        operation: &Operation,
-        task: BackupTask,
-        started: i64,
-    ) -> Result<u64, Error> {
+    async fn run_create(&self, operation: &Operation) -> Result<u64, Error> {
         let destination = self.file(&operation.server_id, &operation.backup_id);
-        let events = self.events.clone();
+        let (reactivity, progress) =
+            (self.reactivity.clone(), Arc::clone(&self.progress));
         let reported = operation.clone();
         let last = Mutex::new(0u32);
         self.snapshot(&operation.server_id, &destination, move |share| {
@@ -502,15 +493,7 @@ impl Backups {
             let mut last = last.lock().expect("not poisoned");
             if percent > *last {
                 *last = percent;
-                send_progress(
-                    &events,
-                    &reported,
-                    task,
-                    BackupState::Ongoing,
-                    share,
-                    started,
-                    None,
-                );
+                report(&reactivity, &progress, &reported, Some(share));
             }
         })
         .await
@@ -758,13 +741,14 @@ impl Backups {
                     .await?;
                 activity::log(
                     &self.db,
-                    ActionUser::Schedule,
+                    ActionUser::Schedule {},
                     Some(&server_id),
                     Action::BackupCreated { id },
                 )
                 .await;
             } else {
                 records::set_skipped(&self.db, &server_id, now).await?;
+                self.changed(&server_id);
             }
         }
         Ok(())
@@ -865,25 +849,26 @@ async fn saved(
     matches!(tokio::time::timeout(wait, reported).await, Ok(true))
 }
 
-/// Tell `/events` sockets how far an operation is.
-fn send_progress(
-    events: &broadcast::Sender<CoreEvent>,
+/// The key `WatchBackups` reads a server's backups again on.
+pub fn key(server_id: &str) -> String {
+    format!("backups:{server_id}")
+}
+
+/// Record how far an operation is, or that it ended (`None`), and tell `WatchBackups`.
+fn report(
+    reactivity: &Reactivity,
+    progress: &Mutex<HashMap<i64, f64>>,
     operation: &Operation,
-    task: BackupTask,
-    state: BackupState,
-    progress: f64,
-    started: i64,
-    finished: Option<i64>,
+    share: Option<f64>,
 ) {
-    let _ = events.send(CoreEvent::BackupProgress {
-        server: operation.server_id.clone(),
-        id: operation.backup_id.clone(),
-        task,
-        state,
-        progress,
-        start_time: Some(started),
-        finish_time: finished,
-    });
+    {
+        let mut progress = progress.lock().expect("not poisoned");
+        match share {
+            Some(share) => progress.insert(operation.id, share),
+            None => progress.remove(&operation.id),
+        };
+    }
+    reactivity.invalidate([key(&operation.server_id)]);
 }
 
 /// The world folders of a server folder, by name.

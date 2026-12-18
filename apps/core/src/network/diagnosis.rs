@@ -32,6 +32,8 @@ pub struct Facts {
 
 #[derive(Debug, Clone)]
 pub enum RouterFacts {
+    /// Core does not ask the router, for this reason.
+    Off(Off),
     /// This computer's own address is a public one. There is nothing to forward.
     NoNat,
     /// Nothing answered PCP, NAT-PMP or UPnP.
@@ -46,6 +48,15 @@ pub enum RouterFacts {
         /// How many different outside ports were tried.
         ports_tried: u8,
     },
+}
+
+/// Why Core does not forward ports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Off {
+    /// Core listens on a loopback address, so only this computer reaches it.
+    LocalOnly,
+    /// `forward_ports` is off in `config.toml`.
+    Setting,
 }
 
 /// The result of asking the backend to connect from the internet.
@@ -81,6 +92,8 @@ pub enum Case {
     DoubleNat,
     /// The internet provider shares one address between customers.
     SharedAddress,
+    /// Core does not forward ports, so nothing was asked of the router.
+    ForwardingOff,
     /// The router forwards, but connections from the internet do not arrive.
     ProviderBlocks,
     /// A public address with something in front of it that blocks the port.
@@ -193,6 +206,18 @@ pub fn diagnose(facts: &Facts) -> Diagnosis {
         "Or forward the port by hand in the router's settings: protocol {protocol}, outside port {port}, to address {local}, inside port {port}."
     );
     match &facts.router {
+        RouterFacts::Off(off) => check(
+            Mark::Skip,
+            format!(
+                "Ask the router to forward ports: not asked, {}",
+                match off {
+                    Off::LocalOnly =>
+                        "this Core only accepts connections from this computer",
+                    Off::Setting =>
+                        "forward_ports is off in the Core's settings",
+                }
+            ),
+        ),
         RouterFacts::NoNat => check(
             Mark::Pass,
             format!(
@@ -333,6 +358,30 @@ fn decide(facts: &Facts, manual_forward: &str) -> Verdict {
         _ => vec![],
     };
     match &facts.router {
+        RouterFacts::Off(off) => match off {
+        Off::LocalOnly => (
+            Case::ForwardingOff,
+            "This Core only accepts connections from this computer.".into(),
+            vec![
+                "Core listens on a loopback address, so it does not ask the router to forward ports.".into(),
+            ],
+            vec![
+                format!("Players on this computer join at localhost:{port}."),
+                "To let others join, set bind in the Core's config.toml to this computer's network address and restart Core.".into(),
+            ],
+        ),
+        Off::Setting => (
+            Case::ForwardingOff,
+            "Port forwarding is off on this Core.".into(),
+            vec![
+                "forward_ports is off in the Core's config.toml, so Core does not ask the router to forward ports.".into(),
+            ],
+            vec![
+                "Turn on forward_ports in the Core's config.toml and restart Core.".into(),
+                manual_forward.into(),
+            ],
+        ),
+        },
         RouterFacts::NoNat => match &facts.outside {
             Outside::Failed { how, .. } => (
                 Case::PublicBlocked,
@@ -507,6 +556,19 @@ mod tests {
 
     fn case(router: RouterFacts, outside: Outside) -> Case {
         diagnose(&facts(router, outside)).case
+    }
+
+    #[test]
+    fn a_core_that_does_not_forward_says_why_and_how_to_join() {
+        let diagnosis = diagnose(&facts(
+            RouterFacts::Off(Off::LocalOnly),
+            Outside::NotChecked("off".into()),
+        ));
+        assert_eq!(diagnosis.case, Case::ForwardingOff);
+        assert_eq!(
+            diagnosis.fix[0],
+            "Players on this computer join at localhost:25565."
+        );
     }
 
     #[test]

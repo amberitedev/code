@@ -1,27 +1,24 @@
 //! What takes up space on the Core's disk, measured when asked: each server's world, other files
 //! and backups, the engine's content store (game files and Java too), and the sharing store.
-//! Also the owner's two content store settings: clearing unused content and how much of it to keep.
+//! The content store's own settings are the engine's (`CleanStore`, `SetStoreCacheLimit`).
 
-use std::{collections::HashSet, io, path::Path, sync::Arc};
+use std::{collections::HashSet, io, path::Path};
 
-use axum::extract::State;
-use contracts::{
-    ApiError, Empty, Json, StoreUsage,
-    core::{
-        CleanContent, DiskUsage, GetDiskUsage, ServerUsage, SetContentKeepLimit,
-    },
-    server::Req,
-};
-
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use walkdir::WalkDir;
 
-use super::{CoreState, api_error, internal};
+use super::{Core, die, unary};
 use crate::{
-    access::{CoreCaller, at, require_owner},
+    CoreRpcs,
+    access::at,
     backups::records::{self, State as BackupState},
+    core_rpcs::{GetDiskUsage, GetDiskUsageError},
     daemon::paths::Paths,
     servers::server_rows,
 };
+
+rsfx::import!({ DiskUsage, ServerUsage } from "@amberite/contracts/core");
+rsfx::import!({ StoreUsage } from "@amberite/contracts/engine");
 
 /// Backups made longer ago than this are old.
 pub const OLD_BACKUP_DAYS: i64 = 30;
@@ -53,69 +50,66 @@ struct Server {
     backups: Vec<(String, i64)>,
 }
 
-pub async fn get(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    _: Req<GetDiskUsage>,
-) -> Result<Json<DiskUsage>, ApiError> {
-    require_owner(&caller)?;
-    let mut servers = Vec::new();
-    for server in server_rows::list(&state.db, &state.engine)
-        .await
-        .map_err(internal)?
-    {
-        let linked =
-            engine::instance::store_file_paths(&state.engine, &server.id)
-                .await
-                .map_err(api_error)?;
-        let backups = records::backups(&state.db, &server.id)
+pub fn register(
+    builder: RpcServerBuilder<CoreRpcs>,
+    core: &Core,
+) -> RpcServerBuilder<CoreRpcs> {
+    unary!(builder, core, [get_disk_usage])
+}
+
+impl Core {
+    /// Measures the data folder now, which takes a while on a big one.
+    async fn get_disk_usage(
+        &self,
+        _: GetDiskUsage,
+        call: RpcContext,
+    ) -> Result<DiskUsage, Failure<GetDiskUsageError>> {
+        self.owner(&call).await?;
+        let mut servers = Vec::new();
+        for server in server_rows::list(&self.db, &self.engine)
             .await
-            .map_err(internal)?
-            .into_iter()
-            .filter(|backup| backup.state == BackupState::Done)
-            .map(|backup| (backup.id, backup.created_at))
-            .collect();
-        servers.push(Server {
-            id: server.id,
-            name: server.name,
-            linked,
-            backups,
-        });
+            .map_err(die)?
+        {
+            let linked =
+                engine::instance::store_file_paths(&self.engine, &server.id)
+                    .await
+                    .map_err(die)?;
+            let backups = records::backups(&self.db, &server.id)
+                .await
+                .map_err(die)?
+                .into_iter()
+                .filter(|backup| backup.state == BackupState::Done)
+                .map(|backup| (backup.id, backup.created_at))
+                .collect();
+            servers.push(Server {
+                id: server.id,
+                name: server.name,
+                linked,
+                backups,
+            });
+        }
+        let store = engine::settings::store_usage(&self.engine)
+            .await
+            .map_err(die)?;
+        let content = StoreUsage {
+            unique_bytes: store.unique_bytes,
+            shared_bytes: store.shared_bytes,
+            unused_cache_bytes: store.unused_cache_bytes,
+            estimated_saved_bytes: store.estimated_saved_bytes,
+            private_copy_bytes: store.private_copy_bytes,
+            object_count: store.object_count as u64,
+            damaged_objects: store.damaged_objects as u64,
+            cache_limit_bytes: store.cache_limit_bytes,
+        };
+        let paths = self.servers.paths().clone();
+        let now = chrono::Utc::now().timestamp();
+        tokio::task::spawn_blocking(move || {
+            usage(&paths, servers, content, now)
+        })
+        .await
+        .map_err(die)?
+        .map_err(die)
     }
-    let content = engine::settings::store_usage(&state.engine)
-        .await
-        .map_err(api_error)?;
-    let paths = state.servers.paths().clone();
-    let now = chrono::Utc::now().timestamp();
-    tokio::task::spawn_blocking(move || usage(&paths, servers, content, now))
-        .await
-        .map_err(internal)?
-        .map(Json)
-        .map_err(internal)
-}
-
-pub async fn clean_content(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    _: Req<CleanContent>,
-) -> Result<Json<u64>, ApiError> {
-    require_owner(&caller)?;
-    engine::settings::store_cleanup(&state.engine)
-        .await
-        .map(Json)
-        .map_err(api_error)
-}
-
-pub async fn set_keep_limit(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    request: Req<SetContentKeepLimit>,
-) -> Result<Empty, ApiError> {
-    require_owner(&caller)?;
-    engine::settings::store_set_cache_limit(&state.engine, request.body)
-        .await
-        .map(|()| Empty)
-        .map_err(api_error)
 }
 
 /// The size of the disk that holds `path`, and its bytes this account may still write.
@@ -188,7 +182,7 @@ fn server_usage(
             .iter()
             .map(|(_, created_at)| *created_at)
             .min()
-            .map(at),
+            .map(|made| at(made).into()),
         old_backups: old_bytes,
         old_backup_ids,
         id: server.id,
@@ -196,8 +190,8 @@ fn server_usage(
     })
 }
 
-fn count(n: usize) -> u32 {
-    u32::try_from(n).unwrap_or(u32::MAX)
+fn count(n: usize) -> u64 {
+    n as u64
 }
 
 /// The bytes of every file under `path`, without following links.
@@ -336,7 +330,7 @@ mod tests {
                 other_files: 0,
                 backups: 55,
                 backup_count: 2,
-                oldest_backup: Some(at(now - 31 * DAY)),
+                oldest_backup: Some(at(now - 31 * DAY).into()),
                 old_backups: 30,
                 old_backup_ids: vec!["old".into()],
             }

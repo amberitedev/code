@@ -28,6 +28,7 @@ use super::shared::{
     to_wire,
 };
 use super::{EngineRpcs, Handlers, inside_instance, streams, unary};
+use crate::util::{io::IOError, sandbox};
 use crate::{
     Engine, instance,
     state::{self, ContentItem, ContentProblem, InstanceLink},
@@ -35,7 +36,7 @@ use crate::{
 
 import!({
     ContentDamaged, ContentLockReason, ContentLocked, ContentNotFound, ContentRow, ContentSide,
-    DownloadReason, InstanceNotFound,
+    DownloadReason, FileBusy, InstanceNotFound,
     FollowsNoPack, FollowsSharedInstance, InvalidPath, ManagedBySharedInstance,
     ModrinthUnavailable, NoCompatibleVersion, NoUpdate, NotAnAddon, ProjectFrozen,
     ResolveContentPlan,
@@ -111,6 +112,27 @@ fn wire<T: Serialize, U: rsfx::schema::JsonCodec, E>(
     value: &T,
 ) -> Result<U, Failure<E>> {
     to_wire(value).map_err(|error| die(format!("{error:?}")))
+}
+
+/// Another program holds the content file, as Windows does a running game's or server's jars.
+fn busy<E: From<FileBusy>>(
+    error: &crate::Error,
+    path: &str,
+) -> Option<Failure<E>> {
+    let held = error.chain().find_map(|source| {
+        source.downcast_ref::<std::io::Error>().or_else(|| {
+            match source.downcast_ref::<IOError>()? {
+                IOError::IOPathError { source, .. }
+                | IOError::IOError(source) => Some(source),
+            }
+        })
+    })?;
+    sandbox::is_held_elsewhere(held).then(|| {
+        fail(FileBusy {
+            path: path.to_owned(),
+            cause: cause(held),
+        })
+    })
 }
 
 fn path_in<E: From<InvalidPath>>(path: &str) -> Result<&str, Failure<E>> {
@@ -600,7 +622,8 @@ fn update_failure(
 ) -> Failure<UpdateProjectError> {
     let known = problem::<ContentProblem>(error);
     let path = path.to_owned();
-    locked(known)
+    busy(error, &path)
+        .or_else(|| locked(known))
         .or_else(|| match known? {
             ContentProblem::SharedManaged => {
                 Some(fail(ManagedBySharedInstance { path }))
@@ -620,7 +643,8 @@ fn switch_failure(
 ) -> Failure<SwitchProjectVersionError> {
     let known = problem::<ContentProblem>(error);
     let path = path.to_owned();
-    locked(known)
+    busy(error, &path)
+        .or_else(|| locked(known))
         .or_else(|| match known? {
             ContentProblem::SharedManaged => {
                 Some(fail(ManagedBySharedInstance { path }))
@@ -639,7 +663,8 @@ fn toggle_failure(
 ) -> Failure<ToggleProjectError> {
     let known = problem::<ContentProblem>(error);
     let path = path.to_owned();
-    locked(known)
+    busy(error, &path)
+        .or_else(|| locked(known))
         .or_else(|| match known? {
             ContentProblem::SharedManaged => {
                 Some(fail(ManagedBySharedInstance { path }))
@@ -674,7 +699,8 @@ fn remove_failure(
 ) -> Failure<RemoveProjectError> {
     let known = problem::<ContentProblem>(error);
     let path = path.to_owned();
-    locked(known)
+    busy(error, &path)
+        .or_else(|| locked(known))
         .or_else(|| match known? {
             ContentProblem::SharedManaged => {
                 Some(fail(ManagedBySharedInstance { path }))
@@ -855,6 +881,32 @@ mod tests {
                 assert_eq!(expected, answer, "{known:?}");
             }
         }
+    }
+
+    /// A running server's or game's jar, which Windows will not let anyone move.
+    #[test]
+    fn a_held_file_is_file_busy() {
+        let held = || {
+            let error = std::io::Error::from(std::io::ErrorKind::ResourceBusy);
+            crate::Error::from(crate::ErrorKind::from(IOError::with_path(
+                error,
+                "mods/a.jar",
+            )))
+            .context("toggling mods/a.jar")
+        };
+        let path = "mods/a.jar";
+        for answer in [
+            tagged(update_failure(&held(), path)),
+            tagged(switch_failure(&held(), path)),
+            tagged(toggle_failure(&held(), path)),
+            tagged(remove_failure(&held(), path)),
+        ] {
+            assert_eq!(answer.as_deref(), Some("FileBusy"));
+        }
+        let missing = crate::Error::from(std::io::Error::from(
+            std::io::ErrorKind::NotFound,
+        ));
+        assert_eq!(tagged(toggle_failure(&missing, path)), None);
     }
 
     #[test]

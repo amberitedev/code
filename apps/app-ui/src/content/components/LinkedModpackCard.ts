@@ -106,9 +106,9 @@ class UnlinkModpack extends Command.Service<UnlinkModpack>()('content/UnlinkModp
 			(context) =>
 				({ where, instanceId }) =>
 					onEngine(where, (engine) => engine.UnlinkModpack({ instanceId })).pipe(
-						Effect.match({
+						Effect.matchCause({
 							onSuccess: () => Message.Done(),
-							onFailure: (error) => Message.Failed({ reason: error.message }),
+							onFailure: (cause) => Message.Failed({ reason: causeMessage(cause) }),
 						}),
 						Effect.provideContext(context),
 					),
@@ -140,9 +140,9 @@ class UpdateModpack extends Command.Service<UpdateModpack>()('content/UpdateModp
 							location: { _tag: 'FromVersionId', projectId, versionId, title, iconUrl },
 						}),
 					).pipe(
-						Effect.match({
+						Effect.matchCause({
 							onSuccess: () => Message.Done(),
-							onFailure: (error) => Message.Failed({ reason: error.message }),
+							onFailure: (cause) => Message.Failed({ reason: causeMessage(cause) }),
 						}),
 						Effect.provideContext(context),
 					),

@@ -1,97 +1,68 @@
-//! The Core's settings over the connection. Owner only; choosing what Core installs next needs a
-//! fresh ticket, as `PATCH /update` does.
+//! The Core's settings. Owner only; choosing what Core installs next needs a fresh ticket.
 
-use std::sync::Arc;
-
-use contracts::{ErrorCode, core::TICKET_HEADER};
-use engine::access::Access;
-use futures::{StreamExt, stream};
+use futures::{Stream, StreamExt};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
-use super::CoreState;
+use super::{Core, checked, die, streams, unary};
 use crate::{
-    access::{Caller, fresh_ticket},
+    CoreRpcs,
+    core_rpcs::{
+        GetServerSettings, GetServerSettingsError, SetServerSettings,
+        SetServerSettingsError, WatchServerSettings, WatchServerSettingsError,
+    },
     settings,
 };
 
-rsfx::import!({ FreshTicketNeeded } from "@amberite/contracts/settings");
-rsfx::import!({ EngineError, Forbidden, SessionEnded } from "@amberite/contracts/engine");
+rsfx::import!({ ServerSettings } from "@amberite/contracts/settings");
 
-use crate::{
-    CoreRpcs,
-    core_rpcs::{GetServerSettings, SetServerSettings, WatchServerSettings},
-};
-
-pub fn handlers(
+pub fn register(
     builder: RpcServerBuilder<CoreRpcs>,
-    state: &Arc<CoreState>,
+    core: &Core,
 ) -> RpcServerBuilder<CoreRpcs> {
-    let (get, set, watch) = (state.clone(), state.clone(), state.clone());
-    builder
-        .handle(move |_: GetServerSettings, call| {
-            let state = get.clone();
-            async move {
-                owner(&state, &call).await?;
-                settings::get(state.engine.pool()).await.map_err(die)
-            }
-        })
-        .handle(move |SetServerSettings { settings }, call| {
-            let state = set.clone();
-            async move {
-                let caller = owner(&state, &call).await?;
-                let sql = state.engine.pool();
-                let current = settings::get(sql).await.map_err(die)?;
-                let dangerous = (settings.auto_update && !current.auto_update)
-                    || settings.update_channel != current.update_channel;
-                if dangerous {
-                    let ticket = call.headers().get(TICKET_HEADER);
-                    fresh_ticket(&state, &caller, ticket).await.map_err(
-                        |error| match error.error {
-                            ErrorCode::InternalError => die(error.description),
-                            _ => Failure::Fail(FreshTicketNeeded {}.into()),
-                        },
-                    )?;
-                }
-                settings::set(sql, &settings).await.map_err(die)
-            }
-        })
-        .handle_stream(move |_: WatchServerSettings, call| {
-            let state = watch.clone();
-            stream::once(async move {
-                owner(&state, &call).await?;
-                Ok(settings::watch(state.engine.pool())
-                    .map(|item| item.map_err(die)))
-            })
-            .flat_map(|watched| match watched {
-                Ok(watched) => watched.left_stream(),
-                Err(failure) => {
-                    stream::once(async { Err(failure) }).right_stream()
-                }
-            })
-        })
+    let builder =
+        unary!(builder, core, [get_server_settings, set_server_settings]);
+    streams!(builder, core, [watch_server_settings])
 }
 
-/// The caller, if it is the owner. A session that ended or someone else is refused.
-async fn owner<E>(
-    state: &CoreState,
-    call: &RpcContext,
-) -> Result<Caller, Failure<E>>
-where
-    E: From<SessionEnded> + From<Forbidden>,
-{
-    let refused = |error: EngineError| match error {
-        EngineError::SessionEnded(error) => Failure::Fail(error.into()),
-        EngineError::Forbidden(error) => Failure::Fail(error.into()),
-        error => die(format!("{error:?}")),
-    };
-    let caller = state.access.caller(call).await.map_err(refused)?;
-    Access::require(&*state.access, &caller, None)
-        .await
-        .map_err(refused)?;
-    Ok(caller)
-}
+impl Core {
+    async fn get_server_settings(
+        &self,
+        _: GetServerSettings,
+        call: RpcContext,
+    ) -> Result<ServerSettings, Failure<GetServerSettingsError>> {
+        self.owner(&call).await?;
+        settings::get(self.engine.pool()).await.map_err(die)
+    }
 
-/// Reading or writing core.db failed: a bug, not an answer.
-fn die<E>(error: impl std::fmt::Display) -> Failure<E> {
-    Failure::die(format!("{error:#}"))
+    async fn set_server_settings(
+        &self,
+        SetServerSettings { settings }: SetServerSettings,
+        call: RpcContext,
+    ) -> Result<(), Failure<SetServerSettingsError>> {
+        let sql = self.engine.pool();
+        let current = settings::get(sql).await.map_err(die)?;
+        let dangerous = (settings.auto_update && !current.auto_update)
+            || settings.update_channel != current.update_channel;
+        if dangerous {
+            self.dangerous(&call).await?;
+        } else {
+            self.owner(&call).await?;
+        }
+        settings::set(sql, &settings).await.map_err(die)
+    }
+
+    fn watch_server_settings(
+        &self,
+        _: WatchServerSettings,
+        call: RpcContext,
+    ) -> impl Stream<
+        Item = Result<ServerSettings, Failure<WatchServerSettingsError>>,
+    > + Send
+    + use<> {
+        let core = self.clone();
+        let sql = self.engine.pool().clone();
+        checked(async move { core.owner(&call).await }, move |_| {
+            settings::watch(&sql).map(|item| item.map_err(die))
+        })
+    }
 }

@@ -16,6 +16,9 @@ rsfx::import!({
 } from "@amberite/contracts/backend");
 rsfx::import!({ Sha256 } from "@amberite/contracts/store");
 rsfx::import!({ StoreHost } from "@amberite/contracts/tickets");
+// The App and the Core both speak the Core's contract, and the engine is the crate below both.
+rsfx::import!({ CoreRpcs } from "@amberite/contracts/core-rpcs");
+rsfx::import!({ CoreFilesApi } from "@amberite/contracts/core");
 
 #[macro_use]
 pub mod util;

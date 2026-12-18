@@ -1,53 +1,44 @@
-//! Storage for the shared file pool (see `crate::storage`). Its settings are the owner's;
-//! `/store/...`, every method, is forwarded to the store unchanged. Pool tickets, not sessions,
-//! decide who may use it, and the store checks them itself.
+//! Storage for the shared file pool (see `crate::storage`). Its settings are the Core's
+//! (`SetServerSettings`); `/store/...`, every method, is forwarded to the store unchanged. Pool
+//! tickets, not sessions, decide who may use it, and the store checks them itself.
 
-use std::{net::IpAddr, sync::Arc};
+use std::net::IpAddr;
 
-use axum::{
-    Extension,
-    extract::{Request, State},
-    response::Response,
+use axum::{extract::Request, response::Response};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
+
+use super::{Core, CoreState, died, unary};
+use crate::{
+    CoreRpcs,
+    access::Peer,
+    core_rpcs::{GetStorage, GetStorageError},
 };
-use contracts::{
-    ApiError, Json,
-    core::{ChangeStorage, GetStorage, StorageStatus},
-    server::Req,
-};
 
-use super::CoreState;
-use crate::access::{CoreCaller, Peer, require_owner};
+rsfx::import!({ StorageStatus } from "@amberite/contracts/core");
 
-pub async fn get(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    _: Req<GetStorage>,
-) -> Result<Json<StorageStatus>, ApiError> {
-    require_owner(&caller)?;
-    Ok(Json(state.storage.status().await?))
+pub fn register(
+    builder: RpcServerBuilder<CoreRpcs>,
+    core: &Core,
+) -> RpcServerBuilder<CoreRpcs> {
+    unary!(builder, core, [get_storage])
 }
 
-pub async fn settings(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    request: Req<ChangeStorage>,
-) -> Result<Json<StorageStatus>, ApiError> {
-    require_owner(&caller)?;
-    Ok(Json(
-        state
-            .storage
-            .change(state.engine.pool(), request.body)
-            .await?,
-    ))
+impl Core {
+    async fn get_storage(
+        &self,
+        _: GetStorage,
+        call: RpcContext,
+    ) -> Result<StorageStatus, Failure<GetStorageError>> {
+        self.owner(&call).await?;
+        self.storage.status().await.map_err(died)
+    }
 }
 
 /// `/store/...`. The local socket has no peer and counts as this machine.
-pub async fn forward(
-    State(state): State<Arc<CoreState>>,
-    peer: Option<Extension<Peer>>,
-    request: Request,
-) -> Response {
-    let caller =
-        peer.map_or(IpAddr::from([127, 0, 0, 1]), |Extension(Peer(ip))| ip);
+pub async fn forward(state: &CoreState, request: Request) -> Response {
+    let caller = request
+        .extensions()
+        .get::<Peer>()
+        .map_or(IpAddr::from([127, 0, 0, 1]), |Peer(ip)| *ip);
     state.storage.forward(request, caller).await
 }

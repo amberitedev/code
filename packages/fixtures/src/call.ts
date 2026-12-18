@@ -1,31 +1,17 @@
-// One typed endpoint, sent to whichever program the first argument names.
+// One typed endpoint on an App's local API, and the requests every program of the stack takes.
 
 import * as NodeHttp from 'node:http'
 import * as NodeHttps from 'node:https'
 import type { Endpoint } from '@amberite/contracts/protocol'
-import { core as coreApi } from '@amberite/contracts/core'
 
-import { rpc } from './backend.ts'
-import {
-	type Account,
-	type App,
-	type Core,
-	current,
-	FixtureError,
-	runtime,
-	state,
-} from './context.ts'
-
-/** Who a call goes to: an App's own API, or a Core as its owner. The backend is `rpc`'s. */
-export type Who = App | Core
+import { type App, current, FixtureError, runtime, state } from './context.ts'
 
 /**
- * Calls `endpoint` and returns what it answers. An App is reached on its local API, the way its
- * own frontend reaches it; a Core is called as its owner. An error answer throws with the
- * program's own message.
+ * Calls `endpoint` on an App's local API, the way its own frontend reaches it, and returns what
+ * it answers. An error answer throws with the App's own message.
  */
 export async function call<P, Q, B, R>(
-	who: Who,
+	who: App,
 	endpoint: Endpoint<P, Q, B, R>,
 	params?: NoInfer<P> | null,
 	body?: NoInfer<B>,
@@ -43,7 +29,8 @@ export async function call<P, Q, B, R>(
 	const search = query
 		? `?${new URLSearchParams(Object.entries(query).map(([key, value]): [string, string] => [key, String(value)]))}`
 		: ''
-	const target = await reach(who, endpoint)
+	await restartIfPatched(`app:${who.index}`)
+	const target = { base: appUrl(who), headers: {}, name: `${who.name}'s App` }
 	const answer = await send(`${target.base}${route}${search}`, {
 		method: endpoint.method,
 		headers: target.headers,
@@ -73,36 +60,6 @@ function describe(text: string): string {
 	return text.slice(0, 400) || 'no body'
 }
 
-export interface Target {
-	readonly base: string
-	readonly headers: Record<string, string>
-	readonly name: string
-}
-
-/** Where a call to `who` goes and how it is signed. Only a session route on a Core reads `endpoint`. */
-export async function reach(
-	who: Who,
-	endpoint: Pick<Endpoint, 'auth' | 'dangerous'>,
-): Promise<Target> {
-	if (who.kind === 'app') {
-		await restartIfPatched(`app:${who.index}`)
-		return { base: appUrl(who), headers: {}, name: `${who.name}'s App` }
-	}
-	const account = who.owner
-	await restartIfPatched(`core:${who.index}`)
-	const base = coreUrl(who.index)
-	const name = `Core ${who.index}${account ? ` as ${account.name}` : ''}`
-	if (endpoint.auth === 'none') return { base, headers: {}, name }
-	if (!account)
-		throw new FixtureError({ message: `Core ${who.index} has no owner, so it answers nobody.` })
-	const headers: Record<string, string> = {
-		authorization: `Bearer ${await coreToken(who, account)}`,
-	}
-	// A dangerous action proves the account again with a ticket made for this one call.
-	if (endpoint.dangerous) headers['x-amberite-ticket'] = await ticket(who, account)
-	return { base, headers, name }
-}
-
 /** The App's local API base, which its tab URL carries. */
 function appUrl(app: Pick<App, 'index' | 'name'>): string {
 	const tabUrl = runtime().apps.find((entry) => entry.index === app.index)?.tabUrl
@@ -112,26 +69,10 @@ function appUrl(app: Pick<App, 'index' | 'name'>): string {
 	return base
 }
 
-function coreUrl(index: number): string {
+export function coreUrl(index: number): string {
 	const url = runtime().cores.find((entry) => entry.index === index)?.url
 	if (!url) throw new FixtureError({ message: `Core ${index} is not part of the running stack.` })
 	return url
-}
-
-async function ticket(core: Core, account: Account): Promise<string> {
-	return (await rpc(account, 'IssueTicket', { id: core.id })).ticket
-}
-
-async function coreToken(core: Core, account: Account): Promise<string> {
-	const key = `${core.index}:${account.name}`
-	const known = state.coreTokens.get(key)
-	if (known) return known
-	const signedInAs = await call(core, coreApi.SignIn, null, {
-		ticket: await ticket(core, account),
-		device_name: 'fixture',
-	})
-	state.coreTokens.set(key, signedInAs.token)
-	return signedInAs.token
 }
 
 /**
@@ -169,15 +110,13 @@ export async function stop(label: string): Promise<void> {
 		throw new FixtureError({ message: `${label} is ${program}, not stopped.` })
 }
 
-/** Whether a program of the stack answers on its API. */
+/** Whether the backend or an App answers on its API. */
 export async function answers(label: string): Promise<boolean> {
 	const [kind, index] = label.split(':')
 	const url =
 		kind === 'backend'
 			? `${runtime().urls.backend}/`
-			: kind === 'core'
-				? `${coreUrl(Number(index))}${coreApi.CheckHealth.path}`
-				: `${appUrl({ index: Number(index), name: label })}/health`
+			: `${appUrl({ index: Number(index), name: label })}/health`
 	try {
 		const answer = await send(url, { method: 'GET', headers: {} })
 		return kind === 'backend' || answer.status < 400
@@ -194,6 +133,8 @@ export async function send(
 		readonly headers: Record<string, string>
 		/** JSON, or the bytes of a `stream` body. */
 		readonly body?: string | Buffer
+		/** How long the connection may sit idle. Two minutes when left out. */
+		readonly idleMs?: number
 	},
 ): Promise<{ readonly status: number; readonly text: string }> {
 	const response = await open(url, init)
@@ -217,7 +158,7 @@ export function open(
 						'content-type':
 							typeof init.body === 'string' ? 'application/json' : 'application/octet-stream',
 					}
-		const options = { method: init.method, headers, timeout: 120_000 }
+		const options = { method: init.method, headers, timeout: init.idleMs ?? 120_000 }
 		const request =
 			target.protocol === 'https:'
 				? NodeHttps.request(target, { ...options, rejectUnauthorized: false })

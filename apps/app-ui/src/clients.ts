@@ -1,11 +1,12 @@
 import { Backend } from '@amberite/client-runtime/backend'
-import { Cores } from '@amberite/client-runtime/core'
+import { connectingCoreSocket, Cores } from '@amberite/client-runtime/core'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { Session } from '@amberite/client-runtime/session'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Stream from 'effect/Stream'
 
 /** Who is signed in, as the desktop host keeps it across restarts. */
@@ -22,8 +23,7 @@ const signedIn = Stream.unwrap(
  */
 export const Clients = Layer.mergeAll(
 	Engine.layer,
-	Cores.layer,
-	Backend.layer(import.meta.env.VITE_ACCOUNT_API_URL ?? ''),
+	Cores.layer.pipe(Layer.provide(connectingCoreSocket)),
 	Layer.unwrap(
 		Effect.flatMap(Desktop, (desktop) => desktop.GetAppInfo()).pipe(
 			Effect.map(({ version }) => `amberite/app/${version}`),
@@ -32,4 +32,9 @@ export const Clients = Layer.mergeAll(
 			Effect.map((userAgent) => Modrinth.layer({ userAgent })),
 		),
 	),
-).pipe(Layer.provideMerge(Session.follow(signedIn)))
+).pipe(
+	// Feeds start again through it when a Core is reached again.
+	Layer.provideMerge(Reactivity.layer),
+	Layer.provideMerge(Backend.layer(import.meta.env.VITE_ACCOUNT_API_URL ?? '')),
+	Layer.provideMerge(Session.follow(signedIn)),
+)

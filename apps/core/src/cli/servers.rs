@@ -3,22 +3,19 @@
 
 use std::time::Duration;
 
-use color_eyre::eyre::{Result, bail};
-use contracts::{
-    Empty, Json,
-    core::{
-        AcceptEula, ChangePower, GetEula, GetServer, ListServers, PowerAction,
-        PowerChange, Server, ServerId, ServerPower,
-    },
-};
+use color_eyre::eyre::{Result, bail, eyre};
+use futures::StreamExt;
 use serde::Serialize;
 
 use super::{
     Client, Done,
-    call::call,
+    call::refused,
     draw,
     ui::{self, Mark, Tone, Ui},
 };
+use crate::core_rpcs::{AcceptEula, GetEula, SetPower, WatchServers};
+
+rsfx::import!({ PowerAction, Server, ServerPower } from "@amberite/contracts/core");
 
 /// `copal list`: every server, in three groups. With `online`, only the ones that are on.
 pub async fn list(ui: &Ui, client: &Client, online: bool) -> Result<Done> {
@@ -81,7 +78,7 @@ impl Group {
 }
 
 pub fn group(server: &Server) -> Group {
-    match server.power_state {
+    match server.power {
         ServerPower::Starting
         | ServerPower::Running
         | ServerPower::Stopping => Group::Online,
@@ -160,7 +157,7 @@ fn row(
         }
         Group::Problems => cells.push(problem(server)),
         Group::Offline => cells.push(draw::ink(
-            match server.power_state {
+            match server.power {
                 ServerPower::Killed => "Ended without saving",
                 _ => "Stopped",
             },
@@ -172,7 +169,7 @@ fn row(
 
 /// `3 online`, or how far along it is while it starts or stops.
 fn players(server: &Server) -> String {
-    match server.power_state {
+    match server.power {
         ServerPower::Starting => draw::ink("starting", draw::WARN),
         ServerPower::Stopping => draw::ink("stopping", draw::WARN),
         _ => {
@@ -239,7 +236,7 @@ pub fn table(servers: &[Server]) -> String {
         .map(|server| {
             [
                 super::safe(&server.name).replace(['\t', '\n'], " "),
-                state_name(server.power_state).to_owned(),
+                state_name(&server.power).to_owned(),
                 runs(server),
                 server.net.game_port.to_string(),
                 super::safe(
@@ -255,7 +252,7 @@ pub fn table(servers: &[Server]) -> String {
 
 /// What a server runs: `Fabric 1.21.1`.
 fn runs(server: &Server) -> String {
-    match (&server.loader, &server.mc_version) {
+    match (&server.loader, &server.game_version) {
         (Some(loader), Some(version)) => format!("{loader:?} {version}"),
         (None, Some(version)) => version.clone(),
         _ => "not set up".into(),
@@ -264,7 +261,7 @@ fn runs(server: &Server) -> String {
 
 /// What a server runs, its loader in the loader's colour.
 fn runs_drawn(server: &Server) -> String {
-    match (&server.loader, &server.mc_version) {
+    match (&server.loader, &server.game_version) {
         (Some(loader), Some(version)) => format!(
             "{} {}",
             draw::loader(&format!("{loader:?}")),
@@ -292,7 +289,7 @@ pub async fn start(
     let chosen = if names.is_empty() {
         let stopped: Vec<Server> = servers
             .into_iter()
-            .filter(|server| !is_up(server.power_state))
+            .filter(|server| !is_up(&server.power))
             .collect();
         if stopped.is_empty() {
             ui.outro("Every server is already on.");
@@ -379,16 +376,16 @@ async fn start_one(
         ok,
         interrupted: false,
     };
-    if server.power_state == ServerPower::Stopping {
+    if server.power == ServerPower::Stopping {
         bail!("{name} is still stopping. Start it once it has stopped");
     }
-    if server.power_state == ServerPower::Running {
+    if server.power == ServerPower::Running {
         let next = format!("{name} is already running. {}", join_at(&server));
         return Ok(ended(server, next, true));
     }
     let loading = format!("Loading {name}'s world");
     // One that is already starting is waited for like one this started.
-    let spinner = if server.power_state == ServerPower::Starting {
+    let spinner = if server.power == ServerPower::Starting {
         if no_wait {
             return Ok(ended(
                 server,
@@ -408,15 +405,13 @@ async fn start_one(
             return Err(error.wrap_err(format!("{name} did not start")));
         }
         if no_wait {
-            let server =
-                match call::<GetServer>(client, &id(&server), &(), Empty).await
-                {
-                    Ok(server) => server,
-                    Err(error) => {
-                        spinner.clear();
-                        return Err(error);
-                    }
-                };
+            let server = match get(client, &server).await {
+                Ok(server) => server,
+                Err(error) => {
+                    spinner.clear();
+                    return Err(error);
+                }
+            };
             spinner.done(format!("{name} is starting"));
             return Ok(Started {
                 server,
@@ -432,12 +427,12 @@ async fn start_one(
     };
     // No time limit: a modded world can take minutes to load.
     let waited = tokio::select! {
-        waited = wait_while(client, &server, |state| state == ServerPower::Starting) => waited,
+        waited = wait_while(client, &server, |state| *state == ServerPower::Starting) => waited,
         _ = tokio::signal::ctrl_c() => {
             spinner.clear();
-            let now = call::<GetServer>(client, &id(&server), &(), Empty).await;
+            let now = get(client, &server).await;
             // Said as it is now, which may no longer be starting; unread, it most likely is.
-            let state = match now.as_ref().map(|now| now.power_state) {
+            let state = match now.as_ref().map(|now| &now.power) {
                 Ok(ServerPower::Running) => "is running",
                 Ok(ServerPower::Crashed) => "crashed",
                 Ok(ServerPower::Starting) | Err(_) => "is still starting",
@@ -460,7 +455,7 @@ async fn start_one(
             return Err(error);
         }
     };
-    let next = match now.power_state {
+    let next = match now.power {
         ServerPower::Running => {
             spinner.done(format!("{name} is running"));
             let next = join_at(&now);
@@ -657,7 +652,7 @@ pub async fn address(
     } else {
         format!("In Minecraft: Multiplayer, Add Server, enter {best}.")
     };
-    let offline = if is_up(server.power_state) {
+    let offline = if is_up(&server.power) {
         String::new()
     } else {
         format!(
@@ -672,7 +667,7 @@ pub async fn address(
 /// No server starts before the owner accepts the Minecraft EULA, once for every server.
 async fn accept(ui: &Ui, client: &Client, flag: bool) -> Result<()> {
     if !flag {
-        let eula = call::<GetEula>(client, &(), &(), Empty).await?;
+        let eula = client.call(GetEula {}).await?;
         if !ui.terminal() {
             bail!(
                 "servers start once you accept the Minecraft EULA ({}). Pass --accept-eula to accept it, or accept it in Amberite",
@@ -693,7 +688,7 @@ async fn accept(ui: &Ui, client: &Client, flag: bool) -> Result<()> {
             );
         }
     }
-    call::<AcceptEula>(client, &(), &(), Empty).await?;
+    client.call(AcceptEula {}).await?;
     Ok(())
 }
 
@@ -712,7 +707,7 @@ pub async fn stop(
     let running = |servers: Vec<Server>| -> Vec<Server> {
         servers
             .into_iter()
-            .filter(|server| is_up(server.power_state))
+            .filter(|server| is_up(&server.power))
             .collect()
     };
     let many = every || names.len() > 1;
@@ -728,7 +723,7 @@ pub async fn stop(
             let (up, down): (Vec<Server>, Vec<Server>) =
                 picks(&servers, names)?
                     .into_iter()
-                    .partition(|server| is_up(server.power_state));
+                    .partition(|server| is_up(&server.power));
             let stopped = |server: &Server| {
                 format!("{} is already stopped.", super::safe(&server.name))
             };
@@ -806,8 +801,7 @@ pub async fn stop(
         // Nobody is thrown out that nobody was asked about: anyone who joined since the
         // question leaves the server running.
         if !yes {
-            let now =
-                call::<GetServer>(client, &id(server), &(), Empty).await?;
+            let now = get(client, server).await?;
             let asked = server.players.as_deref().unwrap_or_default();
             if now
                 .players
@@ -825,7 +819,7 @@ pub async fn stop(
             format!("Saving and stopping {name}")
         });
         let began = std::time::Instant::now();
-        if let Err(error) = power(client, server, action).await {
+        if let Err(error) = power(client, server, action.clone()).await {
             spinner.clear();
             return Err(error.wrap_err(format!("{name} did not stop")));
         }
@@ -978,7 +972,7 @@ pub async fn restart(
     let servers = all(client).await?;
     let on: Vec<Server> = servers
         .iter()
-        .filter(|server| server.power_state == ServerPower::Running)
+        .filter(|server| server.power == ServerPower::Running)
         .cloned()
         .collect();
     let chosen = match names {
@@ -1004,7 +998,7 @@ pub async fn restart(
         let server = if yes {
             server
         } else {
-            match call::<GetServer>(client, &id(&server), &(), Empty).await {
+            match get(client, &server).await {
                 Ok(server) => server,
                 Err(error) if one => return Err(error),
                 Err(error) => {
@@ -1014,7 +1008,7 @@ pub async fn restart(
                 }
             }
         };
-        if server.power_state != ServerPower::Running {
+        if server.power != ServerPower::Running {
             ui.say(
                 Mark::Info,
                 format!(
@@ -1059,7 +1053,7 @@ pub async fn restart(
                 return Err(error);
             }
         };
-        if server.power_state == ServerPower::Running {
+        if server.power == ServerPower::Running {
             spinner
                 .done(format!("Restarted {name} in {}", took(began.elapsed())));
         } else {
@@ -1072,7 +1066,7 @@ pub async fn restart(
         now.push(server);
     }
     match now.as_slice() {
-        [server] if server.power_state == ServerPower::Running => {
+        [server] if server.power == ServerPower::Running => {
             ui.outro(join_at(server))
         }
         _ => ui.close(),
@@ -1148,15 +1142,23 @@ fn choose(
         .expect("an index from the list"))
 }
 
-fn id(server: &Server) -> ServerId {
-    ServerId {
-        id: server.server_id.clone(),
-    }
-}
-
 /// Every server.
 pub async fn all(client: &Client) -> Result<Vec<Server>> {
-    call::<ListServers>(client, &(), &(), Empty).await
+    let mut servers = client.stream(WatchServers {}).await?;
+    servers
+        .next()
+        .await
+        .ok_or_else(|| eyre!("Amberite Core closed the connection"))?
+        .map_err(refused)
+}
+
+/// The server as it is now.
+async fn get(client: &Client, server: &Server) -> Result<Server> {
+    all(client)
+        .await?
+        .into_iter()
+        .find(|now| now.server_id == server.server_id)
+        .ok_or_else(|| eyre!("there is no server {}", server.server_id))
 }
 
 /// The servers `queries` name, each once, in the order named.
@@ -1207,7 +1209,7 @@ pub fn pick(servers: &[Server], query: &str) -> Result<Server> {
     }
 }
 
-pub fn state_name(state: ServerPower) -> &'static str {
+pub fn state_name(state: &ServerPower) -> &'static str {
     match state {
         ServerPower::Stopped => "stopped",
         ServerPower::Starting => "starting",
@@ -1218,7 +1220,7 @@ pub fn state_name(state: ServerPower) -> &'static str {
     }
 }
 
-pub fn is_up(state: ServerPower) -> bool {
+pub fn is_up(state: &ServerPower) -> bool {
     matches!(
         state,
         ServerPower::Starting | ServerPower::Running | ServerPower::Stopping
@@ -1230,15 +1232,10 @@ async fn power(
     server: &Server,
     action: PowerAction,
 ) -> Result<()> {
-    let target = id(server);
     client
-        .op(|op| {
-            call::<ChangePower>(
-                client,
-                &target,
-                &(),
-                Json(PowerChange { action, op }),
-            )
+        .call(SetPower {
+            server_id: server.server_id.clone(),
+            action,
         })
         .await
 }
@@ -1247,15 +1244,20 @@ async fn power(
 async fn wait_while(
     client: &Client,
     server: &Server,
-    still: fn(ServerPower) -> bool,
+    still: fn(&ServerPower) -> bool,
 ) -> Result<Server> {
-    loop {
-        let now = call::<GetServer>(client, &id(server), &(), Empty).await?;
-        if !still(now.power_state) {
+    let mut servers = client.stream(WatchServers {}).await?;
+    while let Some(list) = servers.next().await {
+        let now = list
+            .map_err(refused)?
+            .into_iter()
+            .find(|now| now.server_id == server.server_id)
+            .ok_or_else(|| eyre!("there is no server {}", server.server_id))?;
+        if !still(&now.power) {
             return Ok(now);
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
     }
+    bail!("Amberite Core closed the connection")
 }
 
 /// A server as the command line takes it: its name, quoted when it is more than one plain
@@ -1304,16 +1306,16 @@ pub mod tests {
     use super::*;
 
     pub fn server(id: &str, name: &str) -> Server {
-        serde_json::from_value(serde_json::json!({
-            "server_id": id, "name": name, "owner_id": null, "status": "available",
-            "loader": null, "loader_version": null, "mc_version": null, "upstream": null,
-            "flows": {"intro": true}, "icon": null,
-            "net": {"ip": null, "port": 25565, "outside": null, "game_port": 25565},
-            "power_state": "stopped", "linked_instance": null, "uploaded_modpack": null,
-            "shared_instance_id": null,
-            "reachability": null, "players": null, "memory_mb": 2048,
-            "created_at": "1970-01-01T00:00:00Z", "update_channel": "release",
-            "eula_accepted": false
+        rsfx::schema::JsonCodec::from_json(serde_json::json!({
+            "serverId": id, "name": name, "ownerId": null, "installing": false,
+            "needsSetup": true, "loader": null, "loaderVersion": null, "gameVersion": null,
+            "upstream": null, "icon": null,
+            "net": {"ip": null, "port": 25565, "outside": null, "gamePort": 25565},
+            "power": "stopped", "runningSince": null, "linkedInstance": null,
+            "uploadedModpack": null, "sharedInstanceId": null, "reachability": null,
+            "players": null, "memoryMb": 2048, "memoryUsedMb": null, "cpuPercent": null,
+            "createdAt": "1970-01-01T00:00:00Z", "updateChannel": "release",
+            "eulaAccepted": false
         }))
         .unwrap()
     }
@@ -1354,8 +1356,8 @@ pub mod tests {
     fn the_plain_table_names_each_server_by_the_start_of_its_id() {
         let mut running =
             server("a1b2c3d4-0000-4000-8000-000000000001", "Survival");
-        running.power_state = ServerPower::Running;
-        running.mc_version = Some("1.21.1".into());
+        running.power = ServerPower::Running;
+        running.game_version = Some("1.21.1".into());
         running.players = Some(vec!["Steve".into(), "Alex".into()]);
         let servers = [
             running,

@@ -179,9 +179,11 @@ export const DownloadManager = Html.component({
 			queryMany: Workflows,
 			args: ({ queries }) => [
 				{ where: { _tag: 'Local' as const } },
-				...(AsyncResult.isSuccess(queries.cores) ? queries.cores.value : []).map((core) => ({
-					where: { _tag: 'Core' as const, coreId: core.id, name: core.name },
-				})),
+				...(AsyncResult.isSuccess(queries.cores) ? (queries.cores.value ?? []) : []).map(
+					(core) => ({
+						where: { _tag: 'Core' as const, coreId: core.id, name: core.name },
+					}),
+				),
 			],
 		},
 		instances: {

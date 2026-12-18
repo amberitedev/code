@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-use contracts::core::{Action, ActionUser};
+rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
 use engine::sharing::backend::{Backend, BackendCallError};
 use engine::sharing::shares::{Caller, ShareBackend};
 use engine::{BackendSession, BackendSessionKind, Sessions};
@@ -192,7 +192,8 @@ impl Sync {
                 warn!(%problem, "lost the backend, reconnecting");
                 if first {
                     let lost = Action::ConnectionLost { problem };
-                    activity::log(&self.db, ActionUser::Core, None, lost).await;
+                    activity::log(&self.db, ActionUser::Core {}, None, lost)
+                        .await;
                 }
             }
         };
@@ -212,8 +213,9 @@ impl Sync {
             )
             .await?;
             if outage.swap(false, Ordering::Relaxed) {
-                let restored = Action::ConnectionRestored;
-                activity::log(&self.db, ActionUser::Core, None, restored).await;
+                let restored = Action::ConnectionRestored {};
+                activity::log(&self.db, ActionUser::Core {}, None, restored)
+                    .await;
             }
             info!("connected to the backend");
             match self.serve_owed(key, addresses).await {
@@ -515,9 +517,9 @@ impl Sync {
             if paired {
                 activity::record(
                     &mut tx,
-                    ActionUser::Core,
+                    ActionUser::Core {},
                     None,
-                    &Action::CoreRemoved,
+                    &Action::CoreRemoved {},
                 )
                 .await?;
             }

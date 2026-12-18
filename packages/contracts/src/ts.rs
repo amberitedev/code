@@ -265,7 +265,7 @@ mod tests {
 
     use crate::{
         ApiError, Auth, BodyKind, Empty, Endpoint, ErrorCode, Json, Method,
-        ModLoader, PROTOCOL_VERSION, ReleaseChannel, StoreUsage, core, rest,
+        ModLoader, PROTOCOL_VERSION, ReleaseChannel, StoreUsage, rest,
     };
 
     // Relative to the crate, where `cargo test` runs: a build copied from another checkout
@@ -312,12 +312,7 @@ export interface Endpoint<P = unknown, Q = unknown, B = unknown, R = unknown> {
 
     #[test]
     fn ts_is_up_to_date() {
-        let protocol = protocol();
-        let core =
-            super::file("contracts", &core::ts(), &[("protocol", &protocol)]);
-        for (name, file) in [("protocol", protocol), ("core", core)] {
-            super::check(&format!("{DIR}/{name}.ts"), &file);
-        }
+        super::check(&format!("{DIR}/protocol.ts"), &protocol());
     }
 
     struct ClearCache;

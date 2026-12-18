@@ -1,18 +1,17 @@
 //! The Minecraft EULA, accepted once by the owner for every server on this Core. No server
 //! starts before that. Owner only.
 
-use std::sync::Arc;
-
-use axum::extract::State;
-use contracts::{
-    ApiError, Json,
-    core::{AcceptEula, Action, Eula, GetEula},
-    server::Req,
-};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use sqlx::SqlitePool;
 
-use super::{CoreState, internal};
-use crate::access::{CoreCaller, activity, now, require_owner};
+use super::{Core, die, unary};
+use crate::{
+    CoreRpcs,
+    access::{activity, now},
+    core_rpcs::{AcceptEula, AcceptEulaError, GetEula, GetEulaError},
+};
+
+rsfx::import!({ Action, Eula } from "@amberite/contracts/core");
 
 /// Where the EULA is, to show before accepting it.
 pub const URL: &str = "https://aka.ms/MinecraftEULA";
@@ -39,37 +38,46 @@ pub async fn accept(db: &SqlitePool) -> sqlx::Result<()> {
     Ok(())
 }
 
-pub async fn get(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    _: Req<GetEula>,
-) -> Result<Json<Eula>, ApiError> {
-    require_owner(&caller)?;
-    Ok(Json(Eula {
-        url: URL.into(),
-        accepted_at: accepted_at(&state.db)
-            .await
-            .map_err(internal)?
-            .map(crate::access::at),
-    }))
+pub fn register(
+    builder: RpcServerBuilder<CoreRpcs>,
+    core: &Core,
+) -> RpcServerBuilder<CoreRpcs> {
+    unary!(builder, core, [get_eula, accept_eula])
 }
 
-pub async fn post(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    _: Req<AcceptEula>,
-) -> Result<Json<Eula>, ApiError> {
-    require_owner(&caller)?;
-    let before = accepted_at(&state.db).await.map_err(internal)?;
-    accept(&state.db).await.map_err(internal)?;
-    if before.is_none() {
-        activity::log(&state.db, &caller, None, Action::EulaAccepted).await;
+impl Core {
+    async fn get_eula(
+        &self,
+        _: GetEula,
+        call: RpcContext,
+    ) -> Result<Eula, Failure<GetEulaError>> {
+        self.owner(&call).await?;
+        self.eula().await
     }
-    Ok(Json(Eula {
-        url: URL.into(),
-        accepted_at: accepted_at(&state.db)
-            .await
-            .map_err(internal)?
-            .map(crate::access::at),
-    }))
+
+    async fn accept_eula(
+        &self,
+        _: AcceptEula,
+        call: RpcContext,
+    ) -> Result<Eula, Failure<AcceptEulaError>> {
+        let caller = self.owner(&call).await?;
+        let before = accepted_at(&self.db).await.map_err(die)?;
+        accept(&self.db).await.map_err(die)?;
+        if before.is_none() {
+            activity::log(&self.db, &caller, None, Action::EulaAccepted {})
+                .await;
+            self.servers.list_changed();
+        }
+        self.eula().await
+    }
+
+    async fn eula<E>(&self) -> Result<Eula, Failure<E>> {
+        Ok(Eula {
+            url: URL.into(),
+            accepted_at: accepted_at(&self.db)
+                .await
+                .map_err(die)?
+                .map(|at| crate::access::at(at).into()),
+        })
+    }
 }

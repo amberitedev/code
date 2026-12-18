@@ -8,7 +8,6 @@ import { expect } from 'vite-plus/test'
 
 import * as generated from '../ts/index'
 import * as app from './app'
-import * as core from './core'
 import * as engine from './engine'
 import * as protocol from './protocol'
 
@@ -16,7 +15,6 @@ import * as protocol from './protocol'
 
 const written = {
 	protocol: [protocol, generated.protocol],
-	core: [core, generated.core],
 	engine: [engine, generated.engine],
 	app: [app, generated.app],
 } as const

@@ -1,63 +1,385 @@
-//! Servers: listing, creating and deleting them, power, a loader install, the update channel and
-//! the setup a server runs with.
+//! Servers: watching the list, creating and deleting them, power, a loader install, sharing and
+//! the update channel.
 
 use std::{
     net::{IpAddr, SocketAddr},
     sync::Arc,
 };
 
-use axum::{extract::State, http::StatusCode};
-use contracts::{
-    ApiError, Empty, ErrorCode, Json,
-    core::{
-        Action, ChangePower, ChangeServer, CreateServer, DeleteServer, Flows,
-        GetServer, InstallLoader, InstallModpackFile, JoinAddress, ListServers,
-        Net, PowerAction, Server, ServerIcon, ServerId, ServerPower,
-        ShareServer, SharedServer, Status, UploadedModpack, Upstream,
-        UpstreamKind,
-    },
-    server::Req,
-};
+use contracts::ApiError;
 use engine::state::{InstanceLink, SharedInstanceRole};
-use futures::TryStreamExt;
-use tokio::io::AsyncWriteExt;
+use futures::{Stream, StreamExt, future};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
-use super::{CoreState, api_error, internal, ops};
+use super::{
+    Core, CoreState, api_error, busy, checked, die, died, fail, internal,
+    not_found, not_started, streams, unary,
+};
 use crate::{
-    access::{Caller, CoreCaller, Dangerous, activity, require_owner},
+    CoreRpcs,
+    access::{Caller, activity},
+    core_rpcs::{
+        CreateServer, CreateServerError, CreateServerSuccess, DeleteServer,
+        DeleteServerError, EditServer, EditServerError, InstallLoader,
+        InstallLoaderError, SetPower, SetPowerError, ShareServer,
+        ShareServerError, WatchServers, WatchServersError,
+    },
     servers::{
-        Phase, ServerError,
+        self, Phase, ServerError,
         platform::{self, Platform},
+        restarts::run_started_at,
         server_rows,
     },
 };
 
-impl From<ServerError> for ApiError {
-    fn from(error: ServerError) -> Self {
-        let code = match &error {
-            ServerError::NotFound(_) => ErrorCode::NotFound,
-            ServerError::AlreadyRunning => ErrorCode::AlreadyRunning,
-            ServerError::Installing => ErrorCode::Installing,
-            ServerError::Unmanaged => ErrorCode::NotManaged,
-            ServerError::NoPorts => ErrorCode::NoPorts,
-            ServerError::Eula => ErrorCode::EulaNotAccepted,
-            ServerError::NotRunning
-            | ServerError::Starting
-            | ServerError::BackingUp
-            | ServerError::NotReady(_)
-            | ServerError::Shim(_) => ErrorCode::Conflict,
-            ServerError::StartFailed(_) | ServerError::Other(_) => {
-                ErrorCode::InternalError
+rsfx::import!({
+    Action, InvalidName, JoinAddress, Net, NothingInstalled, PowerAction, Server, ServerIcon,
+    ServerPower, SharedServer, UploadedModpack, Upstream
+} from "@amberite/contracts/core");
+
+pub fn register(
+    builder: RpcServerBuilder<CoreRpcs>,
+    core: &Core,
+) -> RpcServerBuilder<CoreRpcs> {
+    let builder = unary!(
+        builder,
+        core,
+        [
+            create_server,
+            edit_server,
+            delete_server,
+            set_power,
+            install_loader,
+            share_server
+        ]
+    );
+    streams!(builder, core, [watch_servers])
+}
+
+impl Core {
+    /// Every server now, then again whenever anything it shows changes: its phase, players and
+    /// use, its install, reachability and the instance it follows, and its name.
+    fn watch_servers(
+        &self,
+        _: WatchServers,
+        call: RpcContext,
+    ) -> impl Stream<Item = Result<Vec<Server>, Failure<WatchServersError>>>
+    + Send
+    + use<> {
+        let core = self.clone();
+        checked(
+            {
+                let core = self.clone();
+                async move { core.owner(&call).await }
+            },
+            move |_| {
+                let sql = core.engine.pool().clone();
+                sql.reactive(
+                    [servers::LIST, engine::changes::keys::INSTANCES],
+                    move || {
+                        let core = core.clone();
+                        async move { core.server_list().await }
+                    },
+                )
+                .scan(None, |last: &mut Option<Vec<Server>>, read| {
+                    let item = match read {
+                        Ok(list) if last.as_ref() == Some(&list) => None,
+                        Ok(list) => {
+                            *last = Some(list.clone());
+                            Some(Ok(list))
+                        }
+                        Err(error) => Some(Err(died(error))),
+                    };
+                    future::ready(Some(item))
+                })
+                .filter_map(future::ready)
+            },
+        )
+    }
+
+    async fn server_list(&self) -> Result<Vec<Server>, ApiError> {
+        let mut servers = Vec::new();
+        for row in server_rows::list(&self.db, &self.engine)
+            .await
+            .map_err(internal)?
+        {
+            // A server deleted while the list was read is left out.
+            match server(self, row).await {
+                Ok(server) => servers.push(server),
+                Err(ServerRead::Gone) => {}
+                Err(ServerRead::Failed(error)) => return Err(error),
             }
+        }
+        Ok(servers)
+    }
+
+    async fn create_server(
+        &self,
+        CreateServer { name }: CreateServer,
+        call: RpcContext,
+    ) -> Result<CreateServerSuccess, Failure<CreateServerError>> {
+        let caller = self.owner(&call).await?;
+        if super::eula::accepted_at(&self.db)
+            .await
+            .map_err(die)?
+            .is_none()
+        {
+            return Err(fail(super::EulaNotAccepted {}));
+        }
+        let row = self
+            .servers
+            .create(server_name(&name)?)
+            .await
+            .map_err(die)?;
+        activity::log(
+            &self.db,
+            &caller,
+            Some(&row.id),
+            Action::ServerCreated {},
+        )
+        .await;
+        self.servers.list_changed();
+        Ok(CreateServerSuccess { server_id: row.id })
+    }
+
+    /// Renames the server or changes the channel its content updates from.
+    async fn edit_server(
+        &self,
+        EditServer {
+            server_id: id,
+            name,
+            update_channel,
+        }: EditServer,
+        call: RpcContext,
+    ) -> Result<(), Failure<EditServerError>> {
+        let caller = self.on_server(&call, &id).await?;
+        let edit = engine::state::EditInstance {
+            name: name
+                .as_deref()
+                .map(server_name)
+                .transpose()?
+                .map(str::to_owned),
+            update_channel: update_channel
+                .map(engine::rpc::to_engine_release_channel),
+            ..Default::default()
         };
-        Self::new(code, format!("{error:#}"))
+        engine::instance::edit(&self.engine, &id, edit)
+            .await
+            .map_err(die)?;
+        activity::log(&self.db, &caller, Some(&id), Action::SettingsChanged {})
+            .await;
+        Ok(())
+    }
+
+    async fn delete_server(
+        &self,
+        DeleteServer { server_id: id }: DeleteServer,
+        call: RpcContext,
+    ) -> Result<(), Failure<DeleteServerError>> {
+        let caller = self.dangerous_on_server(&call, &id).await?;
+        if self.servers.hold_for_deletion(&id).is_err() {
+            return Err(busy(&id, ServerError::AlreadyRunning));
+        }
+        if let Err(error) = remove_server(self, &caller, &id).await {
+            self.servers.release(&id);
+            return Err(died(error));
+        }
+        self.access.owed.notify_one();
+        self.servers.list_changed();
+        if let Err(error) = self.servers.delete_folders(&id).await {
+            tracing::warn!(server = %id, %error, "could not remove a deleted server's files");
+            return Err(die(
+                "The server was deleted, but some of its files could not be removed yet. Core removes them when it next starts.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Answers once the server started, stopped or restarted. It goes on if the caller leaves.
+    async fn set_power(
+        &self,
+        SetPower {
+            server_id: id,
+            action,
+        }: SetPower,
+        call: RpcContext,
+    ) -> Result<(), Failure<SetPowerError>> {
+        let caller = self.on_server(&call, &id).await?;
+        match action {
+            PowerAction::Start
+                if super::eula::accepted_at(&self.db)
+                    .await
+                    .map_err(die)?
+                    .is_none() =>
+            {
+                return Err(not_started(&id, ServerError::Eula));
+            }
+            PowerAction::Restart if self.servers.phase(&id).is_none() => {
+                return Err(busy(&id, ServerError::NotRunning));
+            }
+            _ => {}
+        }
+        let logged = match action {
+            PowerAction::Start => Action::ServerStarted {},
+            PowerAction::Stop => Action::ServerStopped {},
+            PowerAction::Kill => Action::ServerKilled {},
+            PowerAction::Restart => Action::ServerRestarted {},
+        };
+        let (state, server) = (Arc::clone(&self.0), id.clone());
+        tokio::spawn(async move {
+            match action {
+                PowerAction::Start => state.servers.start(&server).await,
+                PowerAction::Stop => state.servers.stop(&server).await,
+                PowerAction::Kill => state.servers.kill(&server).await,
+                PowerAction::Restart => state.servers.restart(&server).await,
+            }?;
+            activity::log(&state.db, &caller, Some(&server), logged).await;
+            Ok(())
+        })
+        .await
+        .map_err(die)?
+        .map_err(|error| not_started(&id, error))
+    }
+
+    /// Answers once the loader is installed. It goes on if the caller leaves; `WatchWorkflows`
+    /// shows it.
+    async fn install_loader(
+        &self,
+        InstallLoader {
+            server_id: id,
+            loader,
+            loader_version,
+            game_version,
+        }: InstallLoader,
+        call: RpcContext,
+    ) -> Result<(), Failure<InstallLoaderError>> {
+        let caller = self.on_server(&call, &id).await?;
+        if self.servers.engine_installing(&id) {
+            return Err(busy(&id, ServerError::Installing));
+        }
+        let hold = self.servers.hold(&id).map_err(|error| busy(&id, error))?;
+        let platform = Platform {
+            loader: engine::rpc::to_engine_loader(loader),
+            game_version,
+            loader_version,
+        };
+        let state = Arc::clone(&self.0);
+        tokio::spawn(async move {
+            if platform::platform(&state.engine, &id)
+                .await
+                .map_err(|error| fail(engine::rpc::failure(&error)))?
+                .is_some()
+            {
+                state.backups.pre_update(&id).await.map_err(die)?;
+            }
+            let installed =
+                platform::install(&state.engine, hold.id(), &platform).await;
+            drop(hold);
+            installed.map_err(|error| fail(engine::rpc::failure(&error)))?;
+            activity::log(
+                &state.db,
+                &caller,
+                Some(&id),
+                Action::ContentChanged {},
+            )
+            .await;
+            Ok(())
+        })
+        .await
+        .map_err(die)?
+    }
+
+    async fn share_server(
+        &self,
+        ShareServer {
+            server_id: id,
+            file_paths,
+            removed_paths,
+            restart,
+        }: ShareServer,
+        call: RpcContext,
+    ) -> Result<SharedServer, Failure<ShareServerError>> {
+        let caller = self.on_server(&call, &id).await?;
+        let failed = |error: engine::Error| fail(engine::rpc::failure(&error));
+        let instance = engine::instance::get(&self.engine, &id)
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| not_found(&id))?;
+        let shared = instance.shared_instance.is_some();
+        if self.servers.phase(&id) == Some(Phase::Installing) {
+            if shared {
+                return Err(busy(&id, ServerError::Installing));
+            }
+            // The share is made now, so it can be passed on, and its first version once the
+            // install let the server go, so it carries what was installed.
+            let attachment =
+                engine::instance::ensure_unpublished_shared_instance(
+                    &self.engine,
+                    &id,
+                )
+                .await
+                .map_err(failed)?;
+            activity::log(
+                &self.db,
+                &caller,
+                Some(&id),
+                Action::ContentChanged {},
+            )
+            .await;
+            tokio::spawn(publish_after_install(Arc::clone(&self.0), id));
+            return Ok(SharedServer {
+                shared_instance_id: attachment.id,
+                version: None,
+                restarted: false,
+            });
+        }
+        if instance.applied_content_set.game_version.is_empty() {
+            return Err(fail(NothingInstalled { server_id: id }));
+        }
+        let mut attachment =
+            engine::instance::ensure_shared_instance(&self.engine, &id)
+                .await
+                .map_err(failed)?;
+        if shared || !file_paths.is_empty() || !removed_paths.is_empty() {
+            let core_id = crate::db::core_id(&self.db).await.map_err(die)?;
+            attachment = engine::instance::publish_shared_instance(
+                &self.engine,
+                &id,
+                file_paths,
+                removed_paths,
+                Some(core_id),
+                &|_, _| {},
+            )
+            .await
+            .map_err(failed)?;
+        }
+        activity::log(&self.db, &caller, Some(&id), Action::ContentChanged {})
+            .await;
+        let restarted = restart && self.servers.phase(&id).is_some();
+        if restarted {
+            let (state, id) = (Arc::clone(&self.0), id.clone());
+            tokio::spawn(async move {
+                if let Err(error) = state.servers.restart(&id).await {
+                    tracing::warn!(server = %id, %error, "restart after a push failed");
+                }
+            });
+        }
+        Ok(SharedServer {
+            shared_instance_id: attachment.id,
+            version: attachment.latest_version.map(i64::from),
+            restarted,
+        })
     }
 }
 
-// Every route below checks that its caller owns the Core.
+fn server_name<E: From<InvalidName>>(name: &str) -> Result<&str, Failure<E>> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 64 {
+        return Err(fail(InvalidName {}));
+    }
+    Ok(name)
+}
 
-/// Where players join a server from the internet: the router's grant when it gave a different
-/// outside port than the game port, otherwise the Core's join IP and the game port.
 fn join_address(
     join_ip: Option<IpAddr>,
     game_port: u16,
@@ -90,8 +412,7 @@ fn net(state: &CoreState, row: &server_rows::ServerRow) -> Net {
     }
 }
 
-/// Where `id` is in its run, from its `phase`, or how its last run ended when it has none.
-pub(super) async fn power_state(
+async fn power_of(
     state: &CoreState,
     id: &str,
     phase: Option<Phase>,
@@ -109,13 +430,30 @@ pub(super) async fn power_state(
     })
 }
 
+enum ServerRead {
+    Gone,
+    Failed(ApiError),
+}
+
+impl From<ApiError> for ServerRead {
+    fn from(error: ApiError) -> Self {
+        Self::Failed(error)
+    }
+}
+
 async fn server(
     state: &CoreState,
     row: server_rows::ServerRow,
-) -> Result<Server, ApiError> {
+) -> Result<Server, ServerRead> {
     let phase = state.servers.phase(&row.id);
     let used = state.servers.server_use(&row.id);
-    let power = power_state(state, &row.id, phase).await.map_err(internal)?;
+    let power = power_of(state, &row.id, phase).await.map_err(internal)?;
+    let running_since = match power {
+        ServerPower::Running => run_started_at(&state.db, &row.id)
+            .await
+            .map(|started| crate::access::at(started).into()),
+        _ => None,
+    };
     let owner_id: Option<String> =
         sqlx::query_scalar("SELECT owner_user_id FROM core WHERE id = 1")
             .fetch_optional(&state.db)
@@ -129,7 +467,7 @@ async fn server(
     let instance = engine::instance::get(&state.engine, &row.id)
         .await
         .map_err(api_error)?
-        .ok_or_else(|| ServerError::NotFound(row.id.clone()))?;
+        .ok_or(ServerRead::Gone)?;
     let linked_instance = super::follow::linked(
         state,
         &row.id,
@@ -154,7 +492,6 @@ async fn server(
             project_id,
             version_id,
         } => Some(Upstream {
-            kind: UpstreamKind::Modpack,
             project_id,
             version_id,
         }),
@@ -170,19 +507,12 @@ async fn server(
     });
     Ok(Server {
         net: net(state, &row),
-        status: if phase == Some(Phase::Installing) {
-            Status::Installing
-        } else {
-            Status::Available
-        },
-        flows: Flows { intro: !installed },
+        installing: phase == Some(Phase::Installing),
+        needs_setup: !installed,
         linked_instance,
         uploaded_modpack,
         shared_instance_id: instance.shared_instance.map(|share| share.id),
-        reachability: state
-            .network
-            .report(&row.id)
-            .map(contracts::core::ReachabilityReport::from),
+        reachability: state.network.report(&row.id).map(Into::into),
         players: state
             .servers
             .insight(&row.id)
@@ -190,337 +520,25 @@ async fn server(
         memory_mb: u32::try_from(row.memory_mb).unwrap_or_default(),
         memory_used_mb: used
             .map(|used| u32::try_from(used.memory_mb).unwrap_or(u32::MAX)),
-        cpu_percent: used.and_then(|used| used.cpu_percent),
-        update_channel: instance.instance.update_channel,
+        cpu_percent: used.and_then(|used| used.cpu_percent).map(f64::from),
+        update_channel: engine::rpc::release_channel(
+            instance.instance.update_channel,
+        ),
         server_id: row.id,
         name: row.name,
         owner_id,
-        loader: installed.then(|| set.loader.into()),
+        loader: installed.then(|| engine::rpc::loader(set.loader)),
         loader_version: set.loader_version.filter(|_| installed),
-        mc_version: installed.then_some(set.game_version),
+        game_version: installed.then_some(set.game_version),
         upstream,
         icon,
-        power_state: power,
-        created_at: crate::access::at(row.created_at),
+        power,
+        running_since,
+        created_at: crate::access::at(row.created_at).into(),
         eula_accepted,
     })
 }
 
-pub async fn list(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    _: Req<ListServers>,
-) -> Result<Json<Vec<Server>>, ApiError> {
-    require_owner(&caller)?;
-    let mut servers = Vec::new();
-    for row in server_rows::list(&state.db, &state.engine)
-        .await
-        .map_err(internal)?
-    {
-        servers.push(server(&state, row).await?);
-    }
-    Ok(Json(servers))
-}
-
-pub async fn get(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    Req { params, .. }: Req<GetServer>,
-) -> Result<Json<Server>, ApiError> {
-    let id = params.id;
-    state.access.require(&caller, &id).await?;
-    let row = server_rows::get(&state.db, &state.engine, &id)
-        .await
-        .map_err(internal)?
-        .ok_or(ServerError::NotFound(id))?;
-    Ok(Json(server(&state, row).await?))
-}
-
-pub async fn create(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    Req { body, .. }: Req<CreateServer>,
-) -> Result<Json<ServerId>, ApiError> {
-    require_owner(&caller)?;
-    if super::eula::accepted_at(&state.db)
-        .await
-        .map_err(internal)?
-        .is_none()
-    {
-        return Err(ServerError::Eula.into());
-    }
-    let row = state.servers.create(server_name(&body.name)?).await?;
-    activity::log(&state.db, &caller, Some(&row.id), Action::ServerCreated)
-        .await;
-    Ok(Json(ServerId { id: row.id }))
-}
-
-fn server_name(name: &str) -> Result<&str, ApiError> {
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > 64 {
-        return Err(ApiError::new(
-            ErrorCode::InvalidInput,
-            "A server name has 1 to 64 characters.",
-        ));
-    }
-    Ok(name)
-}
-
-pub async fn change(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    Req { params, body, .. }: Req<ChangeServer>,
-) -> Result<Empty, ApiError> {
-    let id = params.id;
-    state.access.require(&caller, &id).await?;
-    server_rows::get(&state.db, &state.engine, &id)
-        .await
-        .map_err(internal)?
-        .ok_or_else(|| ServerError::NotFound(id.clone()))?;
-    if let Some(name) = &body.name {
-        engine::instance::edit(
-            &state.engine,
-            &id,
-            engine::state::EditInstance {
-                name: Some(server_name(name)?.to_owned()),
-                ..Default::default()
-            },
-        )
-        .await
-        .map_err(api_error)?;
-        activity::log(&state.db, &caller, Some(&id), Action::SettingsChanged)
-            .await;
-    }
-    if let Some(channel) = body.update_channel {
-        engine::instance::edit(
-            &state.engine,
-            &id,
-            engine::state::EditInstance {
-                update_channel: Some(channel),
-                ..Default::default()
-            },
-        )
-        .await
-        .map_err(api_error)?;
-        activity::log(&state.db, &caller, Some(&id), Action::SettingsChanged)
-            .await;
-    }
-    Ok(Empty)
-}
-
-/// A long op. What it cannot do at all, such as starting before the EULA is accepted or
-/// restarting a stopped server, is refused before it starts.
-pub async fn power(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    Req { params, body, .. }: Req<ChangePower>,
-) -> Result<StatusCode, ApiError> {
-    let id = params.id;
-    state.access.require(&caller, &id).await?;
-    server_rows::get(&state.db, &state.engine, &id)
-        .await
-        .map_err(internal)?
-        .ok_or_else(|| ServerError::NotFound(id.clone()))?;
-    let action = match body.action {
-        PowerAction::Start => Action::ServerStarted,
-        PowerAction::Stop => Action::ServerStopped,
-        PowerAction::Kill => Action::ServerKilled,
-        PowerAction::Restart => Action::ServerRestarted,
-    };
-    match body.action {
-        PowerAction::Start
-            if super::eula::accepted_at(&state.db)
-                .await
-                .map_err(internal)?
-                .is_none() =>
-        {
-            return Err(ServerError::Eula.into());
-        }
-        PowerAction::Restart if state.servers.phase(&id).is_none() => {
-            return Err(ServerError::NotRunning.into());
-        }
-        _ => {}
-    }
-    let work_state = Arc::clone(&state);
-    ops::start(&state, body.op, async move {
-        let state = work_state;
-        match body.action {
-            PowerAction::Start => state.servers.start(&id).await?,
-            PowerAction::Stop => state.servers.stop(&id).await?,
-            PowerAction::Kill => state.servers.kill(&id).await?,
-            PowerAction::Restart => state.servers.restart(&id).await?,
-        }
-        activity::log(&state.db, &caller, Some(&id), action).await;
-        Ok(())
-    })
-}
-
-/// A long op: install a loader on a stopped server through an engine install run, held until the
-/// run is done.
-pub async fn install(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    Req { params, body, .. }: Req<InstallLoader>,
-) -> Result<StatusCode, ApiError> {
-    let id = params.id;
-    state.access.require(&caller, &id).await?;
-    let loader = body.loader.into();
-    if state.servers.engine_installing(&id) {
-        return Err(ServerError::Installing.into());
-    }
-    let hold = state.servers.hold(&id)?;
-    server_rows::get(&state.db, &state.engine, &id)
-        .await
-        .map_err(internal)?
-        .ok_or_else(|| ServerError::NotFound(id.clone()))?;
-    let platform = Platform {
-        loader,
-        game_version: body.game_version,
-        loader_version: body.loader_version,
-    };
-    let work_state = Arc::clone(&state);
-    ops::start(&state, body.op, async move {
-        let state = work_state;
-        if platform::platform(&state.engine, &id)
-            .await
-            .map_err(api_error)?
-            .is_some()
-        {
-            state.backups.pre_update(&id).await?;
-        }
-        let installed =
-            platform::install(&state.engine, hold.id(), &platform).await;
-        drop(hold);
-        installed.map_err(api_error)?;
-        activity::log(&state.db, &caller, Some(&id), Action::ContentChanged)
-            .await;
-        Ok(())
-    })
-}
-
-/// Install the `.mrpack` in the body over the stopped server, in the background. It is staged in
-/// the server's run folder, which the server cannot write, with the disk's free space as its cap.
-pub async fn install_modpack_file(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    Req { params, body, .. }: Req<InstallModpackFile>,
-) -> Result<Empty, ApiError> {
-    let id = params.id;
-    state.access.require(&caller, &id).await?;
-    if state.servers.engine_installing(&id) {
-        return Err(ServerError::Installing.into());
-    }
-    let hold = state.servers.hold(&id)?;
-    let dir = state.servers.paths().run(&id);
-    tokio::fs::create_dir_all(&dir).await.map_err(internal)?;
-    let pack = dir.join("upload.mrpack");
-    let mut room = engine::archive::room(&dir).map_err(internal)?;
-    let mut file = tokio::fs::File::create(&pack).await.map_err(internal)?;
-    let mut chunks = body.into_data_stream();
-    while let Some(chunk) = chunks.try_next().await.map_err(|error| {
-        ApiError::new(ErrorCode::InvalidInput, error.to_string())
-    })? {
-        room = room.checked_sub(chunk.len() as u64).ok_or_else(|| {
-            ApiError::new(
-                ErrorCode::InvalidInput,
-                "The pack does not fit on the Core's disk.",
-            )
-        })?;
-        file.write_all(&chunk).await.map_err(internal)?;
-    }
-    file.flush().await.map_err(internal)?;
-    drop(file);
-    if platform::platform(&state.engine, &id)
-        .await
-        .map_err(api_error)?
-        .is_some()
-    {
-        state.backups.pre_update(&id).await?;
-    }
-    engine::install::install_pack_file(&state.engine, &id, pack)
-        .await
-        .map_err(api_error)?;
-    activity::log(&state.db, &caller, Some(&id), Action::ContentChanged).await;
-    tokio::spawn(finish_job(Arc::clone(&state), hold));
-    Ok(Empty)
-}
-
-/// Push a version of the server's own share. The first push makes the share with a version of
-/// its own; the files it picks go out in a second.
-pub async fn share(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    Req { params, body, .. }: Req<ShareServer>,
-) -> Result<Json<SharedServer>, ApiError> {
-    let id = params.id;
-    state.access.require(&caller, &id).await?;
-    let instance = engine::instance::get(&state.engine, &id)
-        .await
-        .map_err(api_error)?
-        .ok_or_else(|| ServerError::NotFound(id.clone()))?;
-    let shared = instance.shared_instance.is_some();
-    if state.servers.phase(&id) == Some(Phase::Installing) {
-        if shared {
-            return Err(ServerError::Installing.into());
-        }
-        // The share is made now, so it can be passed on, and its first version once the install
-        // let the server go, so it carries what was installed.
-        let attachment = engine::instance::ensure_unpublished_shared_instance(
-            &state.engine,
-            &id,
-        )
-        .await
-        .map_err(api_error)?;
-        activity::log(&state.db, &caller, Some(&id), Action::ContentChanged)
-            .await;
-        tokio::spawn(publish_after_install(Arc::clone(&state), id));
-        return Ok(Json(SharedServer {
-            shared_instance_id: attachment.id,
-            version: None,
-            restarted: false,
-        }));
-    }
-    if instance.applied_content_set.game_version.is_empty() {
-        return Err(ApiError::new(
-            ErrorCode::Conflict,
-            "Install Minecraft on this server before sharing it.",
-        ));
-    }
-    let mut attachment =
-        engine::instance::ensure_shared_instance(&state.engine, &id)
-            .await
-            .map_err(api_error)?;
-    if shared || !body.file_paths.is_empty() || !body.removed_paths.is_empty() {
-        let core_id = crate::db::core_id(&state.db).await.map_err(internal)?;
-        attachment = engine::instance::publish_shared_instance(
-            &state.engine,
-            &id,
-            body.file_paths,
-            body.removed_paths,
-            Some(core_id),
-            &|_, _| {},
-        )
-        .await
-        .map_err(api_error)?;
-    }
-    activity::log(&state.db, &caller, Some(&id), Action::ContentChanged).await;
-    let restarted = body.restart && state.servers.phase(&id).is_some();
-    if restarted {
-        let (state, id) = (Arc::clone(&state), id.clone());
-        tokio::spawn(async move {
-            if let Err(error) = state.servers.restart(&id).await {
-                tracing::warn!(server = %id, %error, "restart after a push failed");
-            }
-        });
-    }
-    Ok(Json(SharedServer {
-        shared_instance_id: attachment.id,
-        version: attachment.latest_version,
-        restarted,
-    }))
-}
-
-/// Publish the first version of a share made while the server installed, once it is let go.
 async fn publish_after_install(state: Arc<CoreState>, id: String) {
     state
         .servers
@@ -545,40 +563,6 @@ async fn publish_after_install(state: Arc<CoreState>, id: String) {
     }
 }
 
-/// Its activity history stays.
-pub async fn delete(
-    Dangerous(caller): Dangerous,
-    State(state): State<Arc<CoreState>>,
-    Req { params, .. }: Req<DeleteServer>,
-) -> Result<Empty, ApiError> {
-    let id = params.id;
-    server_rows::get(&state.db, &state.engine, &id)
-        .await
-        .map_err(internal)?
-        .ok_or_else(|| ServerError::NotFound(id.clone()))?;
-    if state.servers.hold_for_deletion(&id).is_err() {
-        return Err(ApiError::new(
-            ErrorCode::Conflict,
-            "Stop the server before deleting it.",
-        ));
-    }
-    if let Err(error) = remove_server(&state, &caller, &id).await {
-        state.servers.release(&id);
-        return Err(error);
-    }
-    state.access.owed.notify_one();
-    if let Err(error) = state.servers.delete_folders(&id).await {
-        tracing::warn!(server = %id, %error, "could not remove a deleted server's files");
-        return Err(ApiError::new(
-            ErrorCode::InternalError,
-            "The server was deleted, but some of its files could not be removed yet. Core removes them when it next starts.",
-        ));
-    }
-    Ok(Empty)
-}
-
-/// Delete a held server's row and its own share's history, owing the backend the share's deletion
-/// and dropping its players.
 async fn remove_server(
     state: &CoreState,
     caller: &Caller,
@@ -616,7 +600,7 @@ async fn remove_server(
     )
     .await
     .map_err(internal)?;
-    activity::record(&mut tx, caller, Some(id), &Action::ServerDeleted)
+    activity::record(&mut tx, caller, Some(id), &Action::ServerDeleted {})
         .await
         .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
@@ -630,7 +614,6 @@ async fn remove_server(
     Ok(())
 }
 
-/// Owes the backend word that the share's players lose this server.
 pub(super) async fn forget_players(
     state: &CoreState,
     id: &str,
@@ -650,9 +633,7 @@ pub(super) async fn forget_players(
     Ok(())
 }
 
-/// Keeps `hold` until the server's installs end or fail, then refreshes its instance's watchers.
-/// Dropping the hold ends its `Installing` phase, from which the power follower in `events.rs`
-/// sends `ServerChanged`.
+/// Lets go of the server once the engine's install on it settled.
 pub(super) async fn finish_job(
     state: Arc<CoreState>,
     hold: crate::servers::Hold,

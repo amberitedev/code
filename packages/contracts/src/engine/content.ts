@@ -12,7 +12,7 @@ import {
 	ResolveContentPlan,
 } from '@modrinth/content-management'
 import * as Modrinth from '../modrinth'
-import { InvalidPath } from './files'
+import { FileBusy, InvalidPath } from './files'
 import {
 	Forbidden,
 	hostPath,
@@ -416,6 +416,7 @@ export const ContentRpcs = RpcGroup.make(
 			ProjectFrozen,
 			NoUpdate,
 			Modrinth.VersionNotFound,
+			FileBusy,
 		]),
 	}).annotate(Remote, true),
 	/** Answers the new file's path. */
@@ -429,6 +430,7 @@ export const ContentRpcs = RpcGroup.make(
 			ManagedBySharedInstance,
 			ProjectFrozen,
 			Modrinth.VersionNotFound,
+			FileBusy,
 		]),
 	}).annotate(Remote, true),
 	/** Answers the file's path, which disabling renames. */
@@ -445,6 +447,7 @@ export const ContentRpcs = RpcGroup.make(
 			ManagedBySharedInstance,
 			ContentNotFound,
 			ContentDamaged,
+			FileBusy,
 		]),
 	}).annotate(Remote, true),
 	Rpc.make('SetProjectLocked', {
@@ -459,6 +462,7 @@ export const ContentRpcs = RpcGroup.make(
 			ManagedBySharedInstance,
 			ContentNotFound,
 			ContentDamaged,
+			FileBusy,
 		]),
 	}).annotate(Remote, true),
 	/** Stops following the modpack. Its files stay. */

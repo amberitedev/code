@@ -229,7 +229,7 @@ fn main() {
         tauri_context.config().build.dev_url.clone(),
     )
     .expect("failed to bind the App's local server");
-    let cores = local.cores();
+    let cores = Arc::new(cores::Cores::new());
     let feeds = engine::Feeds::new();
     let engine = engine_handle::EngineHandle::default();
     let presence = Arc::new(

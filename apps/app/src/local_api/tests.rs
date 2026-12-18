@@ -25,8 +25,6 @@ struct Local {
     router: Router,
     secret: String,
     host: String,
-    /// The Core proxy's.
-    proxy_origin: String,
 }
 
 fn local() -> Local {
@@ -43,10 +41,6 @@ fn local_with(engine: EngineHandle) -> Local {
         ),
         secret: server.secret.clone(),
         host: format!("127.0.0.1:{}", server.port()),
-        proxy_origin: format!(
-            "http://127.0.0.1:{}",
-            server.proxy.local_addr().unwrap().port()
-        ),
     }
 }
 
@@ -119,37 +113,9 @@ async fn a_foreign_origin_is_refused() {
 async fn another_loopback_port_is_refused() {
     let local = local();
     let response = local
-        .health(&[(ORIGIN.as_str(), &local.proxy_origin)])
+        .health(&[(ORIGIN.as_str(), "http://127.0.0.1:1")])
         .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
-}
-
-/// Core content must never share the local server's origin.
-#[tokio::test]
-async fn cores_are_reached_on_the_proxy_port() {
-    let local = local();
-    let target = serde_json::json!({
-        "core_id": "core",
-        "account": "account",
-        "address": "https://127.0.0.1:1",
-        "fingerprint": "0".repeat(64),
-        // An introduction with nowhere to dial, so the answer comes at once.
-        "introduced": [],
-    });
-    let request = Request::post(format!("/{}/app/cores/connect", local.secret))
-        .header(HOST, &local.host)
-        .header(ORIGIN, "tauri://localhost")
-        .header(CONTENT_TYPE, "application/json")
-        .body(Body::from(target.to_string()))
-        .unwrap();
-    let response = local.send(request).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let route: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(
-        route["base"],
-        format!("{}/{}/core/0", local.proxy_origin, local.secret)
-    );
 }
 
 #[tokio::test]

@@ -2,25 +2,25 @@
 
 use std::sync::Arc;
 
-use axum::extract::State;
-use contracts::{
-    ApiError, Json,
-    core::{
-        CheckReachability, Crash, GetInsight, GetMachine, Machine, Reach,
-        ReachabilityCheck, ReachabilityReport, ServerInsight,
-    },
-    server::Req,
-};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
-use super::{CoreState, internal};
+use super::{Core, busy, die, unary};
 use crate::{
-    access::{CoreCaller, require_owner},
+    CoreRpcs,
+    core_rpcs::{
+        CheckReachability, CheckReachabilityError, GetInsight, GetInsightError,
+        GetMachine, GetMachineError,
+    },
     network::{
         diagnosis::{Case, Mark},
         forward::{self, Report},
     },
     servers::{ServerError, memory, server_rows},
 };
+
+rsfx::import!({
+    Crash, Machine, Reach, ReachabilityCheck, ReachabilityReport, ServerInsight
+} from "@amberite/contracts/core");
 
 impl From<Report> for ReachabilityReport {
     fn from(report: Report) -> Self {
@@ -47,96 +47,116 @@ impl From<Report> for ReachabilityReport {
                 .collect(),
             found: diagnosis.found,
             fix: diagnosis.fix,
-            checked_at: crate::access::at(report.at),
+            checked_at: crate::access::at(report.at).into(),
         }
     }
 }
 
-async fn insight(
-    state: &CoreState,
-    id: &str,
-) -> Result<ServerInsight, ApiError> {
-    let last_crash: Option<(i64, Option<i32>, Option<String>)> = sqlx::query_as(
-        "SELECT ended_at, exit_code, last_lines FROM runs \
-         WHERE server_id = ? AND outcome = 'crashed' ORDER BY ended_at DESC LIMIT 1",
+pub fn register(
+    builder: RpcServerBuilder<CoreRpcs>,
+    core: &Core,
+) -> RpcServerBuilder<CoreRpcs> {
+    unary!(
+        builder,
+        core,
+        [get_insight, check_reachability, get_machine]
     )
-    .bind(id)
-    .fetch_optional(&state.db)
-    .await.map_err(internal)?;
-    let live = state.servers.insight(id).unwrap_or_default();
-    Ok(ServerInsight {
-        players: live.players.into_iter().collect(),
-        players_checked: live.players_checked,
-        frozen: live.frozen,
-        answered_at: live.answered_at.map(crate::access::at),
-        crash_restart_stopped: state.servers.gave_up(id),
-        last_crash: last_crash.map(|(at, exit_code, last_lines)| Crash {
-            at: crate::access::at(at),
-            exit_code,
-            last_lines: last_lines.unwrap_or_default(),
-        }),
-        reachability: state.network.report(id).map(Into::into),
-    })
 }
 
-pub async fn get(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    request: Req<GetInsight>,
-) -> Result<Json<ServerInsight>, ApiError> {
-    let id = request.params.id;
-    state.access.require(&caller, &id).await?;
-    Ok(Json(insight(&state, &id).await?))
-}
-
-/// A long op; `GetInsight` has what it found.
-pub async fn check(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    Req { params, body, .. }: Req<CheckReachability>,
-) -> Result<axum::http::StatusCode, ApiError> {
-    let id = params.id;
-    state.access.require(&caller, &id).await?;
-    if state.servers.phase(&id).is_none() {
-        return Err(ServerError::NotRunning.into());
-    }
-    let (network, servers) =
-        (Arc::clone(&state.network), Arc::clone(&state.servers));
-    super::ops::start(&state, body.op, async move {
-        network.check(servers, id).await;
-        Ok(())
-    })
-}
-
-pub async fn machine(
-    CoreCaller(caller): CoreCaller,
-    State(state): State<Arc<CoreState>>,
-    _: Req<GetMachine>,
-) -> Result<Json<Machine>, ApiError> {
-    require_owner(&caller)?;
-    let memory_mb = memory::machine_mb().await;
-    let assigned_mb = server_rows::list(&state.db, &state.engine)
-        .await
-        .map_err(internal)?
-        .iter()
-        .map(|server| server.memory_mb)
-        .sum::<i64>();
-    let warning = memory_mb
-        .filter(|&machine| assigned_mb > machine as i64)
-        .map(|machine| {
-            format!(
-                "The servers may use {assigned_mb} MB together, more than this machine's {machine} MB. Running them all at once can slow the machine down or stop servers."
+impl Core {
+    async fn get_insight(
+        &self,
+        GetInsight { server_id }: GetInsight,
+        call: RpcContext,
+    ) -> Result<ServerInsight, Failure<GetInsightError>> {
+        self.on_server(&call, &server_id).await?;
+        let last_crash: Option<(i64, Option<i32>, Option<String>)> =
+            sqlx::query_as(
+                "SELECT ended_at, exit_code, last_lines FROM runs \
+                 WHERE server_id = ? AND outcome = 'crashed' ORDER BY ended_at DESC LIMIT 1",
             )
-        });
-    let used = state.servers.machine_use();
-    Ok(Json(Machine {
-        memory_mb,
-        memory_used_mb: used.memory_used_mb,
-        cpu_percent: used.cpu_percent,
-        cpus: std::thread::available_parallelism()
-            .map_or(1, |cpus| u32::try_from(cpus.get()).unwrap_or(u32::MAX)),
-        assigned_mb,
-        warning,
-        store_reachability: state.network.report(forward::CORE).map(Into::into),
-    }))
+            .bind(&server_id)
+            .fetch_optional(&self.db)
+            .await
+            .map_err(die)?;
+        let live = self.servers.insight(&server_id).unwrap_or_default();
+        Ok(ServerInsight {
+            players: live.players.into_iter().collect(),
+            players_checked: live.players_checked,
+            frozen: live.frozen,
+            answered_at: live
+                .answered_at
+                .map(|at| crate::access::at(at).into()),
+            crash_restart_stopped: self.servers.gave_up(&server_id),
+            last_crash: last_crash.map(|(at, exit_code, last_lines)| Crash {
+                at: crate::access::at(at).into(),
+                exit_code,
+                last_lines: last_lines.unwrap_or_default(),
+            }),
+            reachability: self.network.report(&server_id).map(Into::into),
+        })
+    }
+
+    /// Asks from outside whether players can reach the running server, and answers what it found.
+    async fn check_reachability(
+        &self,
+        CheckReachability { server_id }: CheckReachability,
+        call: RpcContext,
+    ) -> Result<ReachabilityReport, Failure<CheckReachabilityError>> {
+        self.on_server(&call, &server_id).await?;
+        if self.servers.phase(&server_id).is_none() {
+            return Err(busy(&server_id, ServerError::NotRunning));
+        }
+        let (network, servers, id) = (
+            Arc::clone(&self.network),
+            Arc::clone(&self.servers),
+            server_id.clone(),
+        );
+        // Run to the end even if the caller leaves, so the next look finds the report.
+        tokio::spawn(async move { network.check(servers, id).await })
+            .await
+            .map_err(die)?;
+        self.servers.list_changed();
+        self.network
+            .report(&server_id)
+            .map(Into::into)
+            .ok_or_else(|| die("The check found nothing."))
+    }
+
+    async fn get_machine(
+        &self,
+        _: GetMachine,
+        call: RpcContext,
+    ) -> Result<Machine, Failure<GetMachineError>> {
+        self.owner(&call).await?;
+        let memory_mb = memory::machine_mb().await;
+        let assigned_mb = server_rows::list(&self.db, &self.engine)
+            .await
+            .map_err(die)?
+            .iter()
+            .map(|server| u64::try_from(server.memory_mb).unwrap_or_default())
+            .sum::<u64>();
+        let warning = memory_mb
+            .filter(|&machine| assigned_mb > machine)
+            .map(|machine| {
+                format!(
+                    "The servers may use {assigned_mb} MB together, more than this machine's {machine} MB. Running them all at once can slow the machine down or stop servers."
+                )
+            });
+        let used = self.servers.machine_use();
+        Ok(Machine {
+            memory_mb,
+            memory_used_mb: used.memory_used_mb,
+            cpu_percent: used.cpu_percent.map(f64::from),
+            cpus: std::thread::available_parallelism().map_or(1, |cpus| {
+                u32::try_from(cpus.get()).unwrap_or(u32::MAX)
+            }),
+            assigned_mb,
+            warning,
+            store_reachability: self
+                .network
+                .report(forward::CORE)
+                .map(Into::into),
+        })
+    }
 }

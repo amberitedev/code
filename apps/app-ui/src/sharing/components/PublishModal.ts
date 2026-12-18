@@ -33,11 +33,12 @@ const Message = UiSchema.TaggedEnum({
 	ClickedPush: {},
 	ToggledFile: { path: Schema.String },
 	Hid: {},
-	Pushed: {},
+	Pushed: { sharedInstanceId: Schema.String },
 	FailedPush: { reason: Schema.String },
 })
 
-const PublishModalEvents = UiSchema.TaggedEnum({ Closed: {} })
+/** `pushed` is the share's id once a push went through. */
+const PublishModalEvents = UiSchema.TaggedEnum({ Closed: { pushed: Schema.NullOr(Schema.String) } })
 
 /** Pushes a new version of the instance's share, with the files chosen. */
 export class PublishShare extends Command.Service<PublishShare>()('sharing/PublishShare', {
@@ -45,6 +46,7 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 		instanceId: Schema.String,
 		filePaths: Schema.Array(Schema.String),
 		removedPaths: Schema.Array(Schema.String),
+		serverCoreId: Schema.NullOr(Schema.String),
 	},
 	success: Message,
 	invalidates: ({ instanceId }) => [PublishPreview.entry({ instanceId })],
@@ -53,17 +55,14 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 		Effect.map(
 			Engine,
 			(engine) =>
-				({ instanceId, filePaths, removedPaths }) =>
-					engine
-						// PORT: `serverCoreId` for an owner's linked server, with the server pages.
-						.PublishSharedInstance({ instanceId, filePaths, removedPaths, serverCoreId: null })
-						.pipe(
-							Effect.catchTags({ RpcClientError: Effect.die }),
-							Effect.match({
-								onSuccess: () => Message.Pushed(),
-								onFailure: (error) => Message.FailedPush({ reason: error.message }),
-							}),
-						),
+				({ instanceId, filePaths, removedPaths, serverCoreId }) =>
+					engine.PublishSharedInstance({ instanceId, filePaths, removedPaths, serverCoreId }).pipe(
+						Effect.catchTags({ RpcClientError: Effect.die }),
+						Effect.match({
+							onSuccess: (share) => Message.Pushed({ sharedInstanceId: share.id }),
+							onFailure: (error) => Message.FailedPush({ reason: error.message }),
+						}),
+					),
 		),
 	)
 }
@@ -85,11 +84,12 @@ const unchanged = (
 
 /**
  * What a push would change for the share's members, and which of the instance's own files go with
- * it. The parent draws it while it is wanted and drops it on `Closed`.
+ * it. `serverCoreId` is the Core of a linked server the push comes from, which keeps the share's
+ * home copy. The parent draws it while it is wanted and drops it on `Closed`.
  */
 export const PublishModalNoDeps = Html.component({
 	name: 'PublishModal',
-	props: Schema.Struct({ instanceId: Schema.String }),
+	props: Schema.Struct({ instanceId: Schema.String, serverCoreId: Schema.NullOr(Schema.String) }),
 	model: Schema.Struct({
 		toggled: Schema.Array(Schema.String),
 		closing: Schema.Boolean,
@@ -117,6 +117,7 @@ export const PublishModalNoDeps = Html.component({
 			return $.evolve({ error: null }).run(
 				PublishShare.make({
 					instanceId: $.props.instanceId,
+					serverCoreId: $.props.serverCoreId,
 					filePaths: files
 						.filter((file) => !file.shared && isChecked(file, $.model.toggled))
 						.map((file) => file.path),
@@ -126,8 +127,9 @@ export const PublishModalNoDeps = Html.component({
 				}),
 			)
 		},
-		Hid: ($) => $.evolve({ closing: true }).emit(PublishModalEvents.Closed()),
-		Pushed: ($) => $.evolve({ closing: true }).emit(PublishModalEvents.Closed()),
+		Hid: ($) => $.evolve({ closing: true }).emit(PublishModalEvents.Closed({ pushed: null })),
+		Pushed: ($, { sharedInstanceId }) =>
+			$.evolve({ closing: true }).emit(PublishModalEvents.Closed({ pushed: sharedInstanceId })),
 		FailedPush: ($, { reason }) => $.evolve({ error: reason }),
 	},
 	view: (h, model) => {

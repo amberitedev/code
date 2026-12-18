@@ -108,8 +108,10 @@ export const NewModal = Html.component({
 					? 'top-0 bg-linear-to-b from-bg-raised to-transparent group-data-[overflow-y-start]:opacity-100'
 					: 'bottom-0 bg-linear-to-t from-bg-raised to-transparent group-data-[overflow-y-end]:opacity-100',
 			)
-		const body = (content: ReturnType<typeof h.div.class>) =>
-			content
+		// Classes, not an element: `ReturnType<typeof h.div>` widens the modal's requirements to `unknown`.
+		const body = (...classes: ReadonlyArray<string | false>) =>
+			h.div
+				.class(...classes)
 				.attr('data-modal-content', '')
 				.class(
 					hasActions && !actionsDivider && !noPadding && '!pb-1',
@@ -218,7 +220,7 @@ export const NewModal = Html.component({
 																		.class('scroll-area-viewport min-h-0 flex-1')
 																		.style({ maxHeight: h.props.maxContentHeight ?? '70vh' }),
 																)
-																.children(area.content(body(h.div.class(!noPadding && 'p-6')))),
+																.children(area.content(body(!noPadding && 'p-6'))),
 															edgeFade('bottom'),
 															area.scrollbar({
 																element: h.div.class('scroll-area-scrollbar'),
@@ -226,11 +228,7 @@ export const NewModal = Html.component({
 															}),
 														),
 												})
-											: body(
-													h.div
-														.key('content')
-														.class('min-h-0', !noPadding && 'overflow-y-auto p-6'),
-												),
+											: body('min-h-0', !noPadding && 'overflow-y-auto p-6').key('content'),
 										hasActions &&
 											h.div
 												.class(

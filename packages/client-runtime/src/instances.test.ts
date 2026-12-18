@@ -154,6 +154,7 @@ const setup = Effect.fn(function* (user = 'u1') {
 			Effect.succeed({
 				WatchInstances: feeds.get(coreId)!.watch,
 			} as unknown as CoreClient),
+		reachable: () => Stream.make('online' as const),
 	})
 	const backendClient = Layer.succeed(Backend)({
 		ListCores: () => Effect.succeed(backend.cores),

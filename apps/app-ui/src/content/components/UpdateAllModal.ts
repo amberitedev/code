@@ -17,6 +17,7 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { causeMessage } from '../../causeMessage.ts'
 import { engines, onEngine } from '../engineCall.ts'
 
 const messages = defineMessages({
@@ -88,9 +89,9 @@ class BulkUpdate extends Command.Service<BulkUpdate>()('content/BulkUpdate', {
 					onEngine(where, (engine) =>
 						engine.BulkUpdateContentDiscard({ runId: uuidV4Unsafe(), instanceId, updates }),
 					).pipe(
-						Effect.match({
+						Effect.matchCause({
 							onSuccess: () => Message.Started(),
-							onFailure: (error) => Message.Failed({ reason: error.message }),
+							onFailure: (cause) => Message.Failed({ reason: causeMessage(cause) }),
 						}),
 						Effect.provideContext(context),
 					),

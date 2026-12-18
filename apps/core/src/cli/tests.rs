@@ -3,12 +3,10 @@
 use std::sync::Arc;
 
 use clap::{CommandFactory, Parser};
-use contracts::{
-    ApiError, ErrorCode,
-    core::{Channel, CheckState},
-};
 
 use super::{Cli, Client, Command, Done, ui::Ui, update::UpdateArgs};
+
+rsfx::import!({ CheckState } from "@amberite/contracts/core");
 use crate::{
     access::CoreAccess,
     api::{self, CoreState},
@@ -16,6 +14,7 @@ use crate::{
     db,
     servers::Servers,
     update::Updater,
+    update::release::Channel,
 };
 
 fn parse(args: &str) -> Result<Cli, clap::Error> {
@@ -220,10 +219,10 @@ fn console_text_cannot_drive_the_terminal() {
 
 #[test]
 fn errors_print_as_json_in_cores_shape() {
-    let error: color_eyre::Report = super::client::Refused(ApiError::new(
-        ErrorCode::Conflict,
-        "the server is not running",
-    ))
+    let error: color_eyre::Report = super::client::Refused {
+        tag: "ServerBusy".into(),
+        description: "the server is not running".into(),
+    }
     .into();
     let json = super::json_for(&error);
     assert_eq!(json["error"], "conflict");
@@ -269,12 +268,11 @@ async fn core() -> (tempfile::TempDir, Arc<CoreState>, Client) {
     )
     .await
     .unwrap();
-    let events = crate::api::events::sender();
     let backups = crate::backups::Backups::open(
         paths.clone(),
         db.clone(),
         Arc::clone(&servers),
-        events.clone(),
+        engine.pool().reactivity().clone(),
     )
     .await
     .unwrap();
@@ -283,7 +281,6 @@ async fn core() -> (tempfile::TempDir, Arc<CoreState>, Client) {
         engine,
         access: Arc::new(CoreAccess::new(db.clone(), keys)),
         backups,
-        events,
         update: Arc::new(Updater::new(
             paths.clone(),
             db.clone(),
@@ -300,10 +297,10 @@ async fn core() -> (tempfile::TempDir, Arc<CoreState>, Client) {
             Arc::new(tokio::sync::Notify::new()),
         )),
         consoles: Arc::default(),
-        ops: crate::api::ops::Ops::default(),
         db,
     });
-    let router = api::router(Arc::clone(&state), &api::rpcs(&state).unwrap());
+    let router =
+        api::router(Arc::clone(&state), &api::rpcs(&state).unwrap()).unwrap();
     let owner = accounts::current_id().unwrap();
     let socket = paths.clone();
     let mut serving = Box::pin(async move {
@@ -465,7 +462,7 @@ async fn servers_are_listed_started_and_stopped_by_name() {
     assert!(error.to_string().contains("--accept-eula"), "{error}");
     // Refusing the start left it stopped.
     let list = super::servers::list(&ui, &client, false).await.unwrap();
-    assert_eq!(json(&list)[0]["power_state"], "stopped");
+    assert_eq!(json(&list)[0]["power"], "stopped");
     let running = super::servers::list(&ui, &client, true).await.unwrap();
     assert_eq!(*json(&running), serde_json::json!([]));
     let stopped = super::servers::stop(
@@ -478,7 +475,7 @@ async fn servers_are_listed_started_and_stopped_by_name() {
     )
     .await
     .unwrap();
-    assert_eq!(json(&stopped)["power_state"], "stopped");
+    assert_eq!(json(&stopped)["power"], "stopped");
     // Several named are answered with a list: of the ones stopped, none here.
     state.servers.create("Creative").await.unwrap();
     let both = super::servers::stop(

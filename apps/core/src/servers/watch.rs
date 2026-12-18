@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use contracts::core::{Action, ActionUser};
+rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
@@ -260,7 +260,8 @@ impl Servers {
                         _ => None,
                     };
                     if let Some(action) = action {
-                        self.recorder.note(ActionUser::Core, Some(&id), action);
+                        self.recorder.note(ActionUser::Core {}, Some(&id), action);
+                        self.list_changed();
                     }
                     !was_ready && this.insight.ready
                 }
@@ -273,7 +274,7 @@ impl Servers {
                     this.insight.check_frozen(now());
                     if this.insight.frozen && !was_frozen {
                         warn!(server = %id, "stopped answering; marked frozen");
-                        self.recorder.note(ActionUser::Core, Some(&id), Action::ServerFrozen);
+                        self.recorder.note(ActionUser::Core {}, Some(&id), Action::ServerFrozen {});
                     }
                     this.insight.ready
                 }
@@ -312,7 +313,9 @@ impl Servers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use contracts::core::Restarts;
+    use crate::servers::restarts::defaults;
+
+    rsfx::import!({ Restarts } from "@amberite/contracts/core");
 
     use crate::{daemon::paths::Paths, db};
 
@@ -378,7 +381,7 @@ mod tests {
             &other,
             &Restarts {
                 crash: false,
-                ..Restarts::default()
+                ..defaults()
             },
         )
         .await
@@ -511,7 +514,7 @@ mod tests {
             &server,
             &Restarts {
                 crash: false,
-                ..Restarts::default()
+                ..defaults()
             },
         )
         .await
@@ -520,9 +523,7 @@ mod tests {
         assert!(!servers.unsettled());
 
         // One that still stands starts the server. Here the EULA stops it, so it tried.
-        restarts::set(&db, &server, &Restarts::default())
-            .await
-            .unwrap();
+        restarts::set(&db, &server, &defaults()).await.unwrap();
         servers
             .after_crash(&server, &run, servers.generation(&server))
             .await;

@@ -1,30 +1,52 @@
-//! Routes as the App calls them: dangerous actions, sessions, servers, and their files, against
-//! a real router and an in-memory database.
+//! Calls as the App and the CLI make them: dangerous actions, sessions, servers, their streams
+//! and their files, against a real router and an in-memory database.
 
 use std::sync::Arc;
 
 use axum::{
     Router,
     body::Body,
-    http::{Method, Request, StatusCode},
+    http::{Request, StatusCode},
 };
+use futures::StreamExt;
 use http_body_util::BodyExt;
-use serde_json::{Value, json};
+use rsfx::rpc::{CallOptions, RpcClient, RpcError};
+use serde_json::json;
 use tower::ServiceExt;
 
 use super::{CoreState, router};
 use crate::{
+    CoreRpcs,
     access::{
         self, CoreAccess,
         local::Local,
         now, sessions,
         tickets::test_support::{Signer, claims},
     },
+    core_rpcs::*,
     daemon::{folders, paths::Paths},
     db,
     servers::Servers,
     update::Updater,
 };
+
+rsfx::import!({
+    Action, BackupStatus, OperationState, OperationType, PowerAction, ServerState
+} from "@amberite/contracts/core");
+rsfx::import!({ ReleaseChannel } from "@amberite/contracts/engine");
+
+type Client = RpcClient<CoreRpcs>;
+
+/// Whether `result` failed with `variant` of its RPC's error.
+macro_rules! refused {
+    ($result:expr, $error:ident :: $variant:ident) => {{
+        let result = $result;
+        assert!(
+            matches!(result, Err(RpcError::Failure($error::$variant(_)))),
+            "{result:?}"
+        );
+    }};
+}
 
 struct Core {
     _dir: tempfile::TempDir,
@@ -76,12 +98,11 @@ async fn core_with_backend(backend: Option<&str>) -> Core {
     let signer = Signer::new("k1");
     let keys = access::keys::load(db.clone(), None).await.unwrap();
     keys.set(&signer.public_keys()).await;
-    let events = super::events::sender();
     let backups = crate::backups::Backups::open(
         servers.paths().clone(),
         db.clone(),
         Arc::clone(&servers),
-        events.clone(),
+        engine.pool().reactivity().clone(),
     )
     .await
     .unwrap();
@@ -106,15 +127,14 @@ async fn core_with_backend(backend: Option<&str>) -> Core {
         network: Arc::new(crate::network::forward::Network::off(db.clone())),
         db,
         backups,
-        events,
         update,
         storage,
         consoles: Arc::default(),
-        ops: super::ops::Ops::default(),
     });
     Core {
         _dir: dir,
-        router: router(Arc::clone(&state), &super::rpcs(&state).unwrap()),
+        router: router(Arc::clone(&state), &super::rpcs(&state).unwrap())
+            .unwrap(),
         state,
         signer,
         core_id,
@@ -140,58 +160,49 @@ impl Core {
         .token
     }
 
-    /// Call a route with a session token, a ticket, and a body, and read the answer.
-    async fn call(
+    /// A socket of RPCs as the session `token`, as the App opens over Connect.
+    async fn client(&self, token: &str) -> Client {
+        rpc_socket(&self.router, Some(token)).await.unwrap()
+    }
+
+    /// A socket of RPCs as the CLI on the local socket opens it.
+    async fn local(&self) -> Client {
+        let local = self.router.clone().layer(axum::Extension(Local));
+        rpc_socket(&local, None).await.unwrap()
+    }
+
+    /// The owner's fresh ticket, as a dangerous call carries it.
+    fn ticketed(&self) -> CallOptions {
+        CallOptions::default()
+            .header(contracts::TICKET_HEADER, self.ticket("owner"))
+    }
+
+    /// A `/files` route with a session token and a `Range`, unread.
+    async fn file(
         &self,
-        method: Method,
+        method: &str,
         uri: &str,
         token: Option<&str>,
-        ticket: Option<&str>,
-        body: Option<Value>,
-    ) -> (StatusCode, Value) {
+        range: Option<&str>,
+        body: Body,
+    ) -> axum::response::Response {
         let mut request = Request::builder().method(method).uri(uri);
         if let Some(token) = token {
             request =
                 request.header("authorization", format!("Bearer {token}"));
         }
-        if let Some(ticket) = ticket {
-            request = request.header(contracts::core::TICKET_HEADER, ticket);
+        if let Some(range) = range {
+            request = request.header("range", range);
         }
-        let request = match body {
-            Some(body) => request
-                .header("content-type", "application/json")
-                .body(Body::from(body.to_string())),
-            None => request.body(Body::empty()),
-        };
-        self.send(request.unwrap()).await
-    }
-
-    /// A download of `uri` with a session token, unread.
-    async fn download(
-        &self,
-        uri: &str,
-        token: Option<&str>,
-    ) -> axum::response::Response {
-        let mut request = Request::builder().uri(uri);
-        if let Some(token) = token {
+        if method == "POST" {
             request =
-                request.header("authorization", format!("Bearer {token}"));
+                request.header("content-type", "application/octet-stream");
         }
         self.router
             .clone()
-            .oneshot(request.body(Body::empty()).unwrap())
+            .oneshot(request.body(body).unwrap())
             .await
             .unwrap()
-    }
-
-    async fn send(&self, request: Request<Body>) -> (StatusCode, Value) {
-        let response = self.router.clone().oneshot(request).await.unwrap();
-        let status = response.status();
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        (
-            status,
-            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        )
     }
 
     async fn count(&self, sql: &str) -> i64 {
@@ -200,250 +211,257 @@ impl Core {
             .await
             .unwrap()
     }
+
+    /// A session of `user`'s that is not the owner, made here since sign-in refuses them.
+    async fn stranger(&self) -> Client {
+        use sha2::{Digest, Sha256};
+
+        sqlx::query(
+            "INSERT INTO sessions (id, token_hash, user_id, device_name, created_at, \
+             last_used_at, expires_at) VALUES ('theirs', ?1, 'stranger', 'Phone', ?2, ?2, ?2 + 3600)",
+        )
+        .bind(Sha256::digest(b"stranger").to_vec())
+        .bind(now())
+        .execute(&self.state.db)
+        .await
+        .unwrap();
+        self.client("stranger").await
+    }
+}
+
+/// Every server now, as `WatchServers` first answers.
+async fn servers(client: &Client) -> Vec<Server> {
+    client
+        .stream(WatchServers {})
+        .next()
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// The server's backups now, as `WatchBackups` first answers.
+async fn backups(client: &Client, server: &str) -> BackupsQueue {
+    client
+        .stream(WatchBackups {
+            server_id: server.into(),
+        })
+        .next()
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+rsfx::import!({ BackupsQueue, Server } from "@amberite/contracts/core");
+
+fn activity() -> ListActivity {
+    ListActivity {
+        server_id: None,
+        users: None,
+        actions: None,
+        limit: None,
+        offset: None,
+        order: None,
+        from: None,
+        to: None,
+    }
+}
+
+async fn body(response: axum::response::Response) -> bytes::Bytes {
+    response.into_body().collect().await.unwrap().to_bytes()
 }
 
 #[tokio::test]
-async fn servers_wait_for_the_eula_and_every_route_for_a_session() {
+async fn servers_wait_for_the_eula_and_every_call_for_a_session() {
     let core = core().await;
     let server = core.server.clone();
-    let owner = core.sign_in("owner").await;
+    let owner = core.client(&core.sign_in("owner").await).await;
 
-    let get = format!("/servers/{server}");
-    let (status, detail) =
-        core.call(Method::GET, &get, Some(&owner), None, None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(detail["eula_accepted"], false);
-    let (_, error) = core
-        .call(
-            Method::POST,
-            &format!("/servers/{server}/power"),
-            Some(&owner),
-            None,
-            Some(json!({ "action": "Start", "op": "start" })),
-        )
-        .await;
-    assert_eq!(error["error"], "eula_not_accepted");
-    let create = Some(json!({ "name": "B" }));
-    let (_, error) = core
-        .call(Method::POST, "/servers", Some(&owner), None, create.clone())
-        .await;
-    assert_eq!(
-        error["error"], "eula_not_accepted",
-        "no new server before it"
+    assert!(!servers(&owner).await[0].eula_accepted);
+    refused!(
+        owner
+            .call(SetPower {
+                server_id: server.clone(),
+                action: PowerAction::Start,
+            })
+            .await,
+        SetPowerError::EulaNotAccepted
     );
-    core.call(Method::POST, "/eula", Some(&owner), None, None)
-        .await;
-    let (_, detail) =
-        core.call(Method::GET, &get, Some(&owner), None, None).await;
-    assert_eq!(detail["eula_accepted"], true);
-
-    let (status, _) = core
-        .call(Method::POST, "/servers", Some(&owner), None, create)
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, page) = core
-        .call(Method::GET, "/activity", Some(&owner), None, None)
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(page["data"][0]["action"]["action"], "server_created");
-    let (_, list) = core
-        .call(Method::GET, "/servers", Some(&owner), None, None)
-        .await;
-    assert_eq!(list.as_array().unwrap().len(), 2);
-
-    assert_eq!(
-        core.call(Method::GET, "/activity", None, None, None)
-            .await
-            .0,
-        StatusCode::UNAUTHORIZED
+    let create = || CreateServer { name: "B".into() };
+    refused!(
+        owner.call(create()).await,
+        CreateServerError::EulaNotAccepted
     );
+    owner.call(AcceptEula {}).await.unwrap();
+    assert!(servers(&owner).await[0].eula_accepted);
+
+    owner.call(create()).await.unwrap();
+    let page = owner.call(activity()).await.unwrap();
+    assert!(matches!(page.entries[0].action, Action::ServerCreated {}));
+    assert_eq!(servers(&owner).await.len(), 2);
+
+    refused!(
+        core.client("").await.call(activity()).await,
+        ListActivityError::SessionEnded
+    );
+    // A socket that brings a session the Core does not know never opens.
     assert_eq!(
-        core.call(Method::GET, "/activity", Some("forged"), None, None)
+        rpc_socket::<CoreRpcs>(&core.router, Some("forged"))
             .await
-            .0,
-        StatusCode::UNAUTHORIZED
+            .err(),
+        Some(StatusCode::UNAUTHORIZED)
+    );
+}
+
+/// A rename reaches every screen that lists servers, through `WatchServers`.
+#[tokio::test]
+async fn watching_servers_sees_a_rename() {
+    let core = core().await;
+    let owner = core.client(&core.sign_in("owner").await).await;
+    let mut watch = owner.stream(WatchServers {});
+    assert_eq!(watch.next().await.unwrap().unwrap()[0].name, "A");
+    owner
+        .call(EditServer {
+            server_id: core.server.clone(),
+            name: Some("Survival".into()),
+            update_channel: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(watch.next().await.unwrap().unwrap()[0].name, "Survival");
+}
+
+#[tokio::test]
+async fn ending_the_session_ends_its_streams() {
+    let core = core().await;
+    let owner = core.client(&core.sign_in("owner").await).await;
+    let mut watch = owner.stream(WatchServers {});
+    watch.next().await.unwrap().unwrap();
+    owner.call(SignOut {}).await.unwrap();
+    let ended = watch.next().await.unwrap();
+    assert!(
+        matches!(
+            ended,
+            Err(RpcError::Failure(WatchServersError::SessionEnded(_)))
+        ),
+        "{ended:?}"
     );
 }
 
 #[tokio::test]
-async fn dangerous_actions_need_a_fresh_ticket_of_the_owner() {
+async fn dangerous_calls_need_a_fresh_ticket_of_the_owner() {
     let core = core().await;
-    let owner = core.sign_in("owner").await;
+    let owner = core.client(&core.sign_in("owner").await).await;
+    let server = || core.server.clone();
 
-    let dangerous = || {
-        contracts::core::ROUTES
-            .iter()
-            .filter(|route| route.dangerous)
+    refused!(owner.call(Unpair {}).await, UnpairError::FreshTicketNeeded);
+    refused!(
+        owner
+            .call(RevokeSession {
+                session_id: "other".into(),
+            })
+            .await,
+        RevokeSessionError::FreshTicketNeeded
+    );
+    refused!(
+        owner
+            .call(InstallUpdate {
+                allow_downgrade: None,
+                retry: None,
+            })
+            .await,
+        InstallUpdateError::FreshTicketNeeded
+    );
+    refused!(
+        owner.call(RollBack {}).await,
+        RollBackError::FreshTicketNeeded
+    );
+    refused!(
+        owner
+            .call(DeleteBackups {
+                server_id: server(),
+                backup_ids: vec!["backup".into()],
+            })
+            .await,
+        DeleteBackupsError::FreshTicketNeeded
+    );
+    refused!(
+        owner
+            .call(RestoreBackup {
+                server_id: server(),
+                backup_id: "backup".into(),
+            })
+            .await,
+        RestoreBackupError::FreshTicketNeeded
+    );
+
+    let delete = || DeleteServer {
+        server_id: server(),
     };
-    assert_eq!(
-        dangerous().map(|route| route.name).collect::<Vec<_>>(),
-        [
-            "RevokeSession",
-            "Unpair",
-            "ChangeUpdateSettings",
-            "InstallUpdate",
-            "RollBack",
-            "DeleteServer",
-            "DeleteBackups",
-            "DeleteBackup",
-            "RestoreBackup",
-        ],
+    refused!(
+        owner.call(delete()).await,
+        DeleteServerError::FreshTicketNeeded
     );
-    for route in dangerous() {
-        let path = route
-            .path
-            .replace("{id}", &core.server)
-            .replace("{backup_id}", "backup");
-        let method = serde_json::to_value(route.method).unwrap();
-        let method =
-            Method::from_bytes(method.as_str().unwrap().as_bytes()).unwrap();
-        // Turning auto-update on is the dangerous change of the update settings.
-        let body = (route.name == "ChangeUpdateSettings")
-            .then(|| json!({ "auto_update": true }));
-        let (status, error) =
-            core.call(method, &path, Some(&owner), None, body).await;
-        assert_eq!(
-            (status, error["error"].as_str()),
-            (StatusCode::UNAUTHORIZED, Some("ticket_required")),
-            "{}",
-            route.name
-        );
-    }
-
-    let delete = format!("/servers/{}", core.server);
-
-    let (status, error) = core
-        .call(Method::DELETE, &delete, Some(&owner), None, None)
-        .await;
-    assert_eq!(
-        (status, error["error"].as_str()),
-        (StatusCode::UNAUTHORIZED, Some("ticket_required"))
+    let stranger = CallOptions::default()
+        .header(contracts::TICKET_HEADER, core.ticket("stranger"));
+    refused!(
+        owner.call_with(delete(), stranger).await,
+        DeleteServerError::FreshTicketNeeded
     );
-    let (_, error) = core
-        .call(
-            Method::DELETE,
-            &delete,
-            Some(&owner),
-            Some(&core.ticket("stranger")),
-            None,
-        )
-        .await;
-    assert_eq!(
-        error["error"], "ticket_invalid",
-        "a ticket for someone else"
-    );
-
     let ticket = core.ticket("owner");
-    let (status, _) = core
-        .call(Method::DELETE, &delete, Some(&owner), Some(&ticket), None)
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    let options =
+        || CallOptions::default().header(contracts::TICKET_HEADER, &ticket);
+    owner.call_with(delete(), options()).await.unwrap();
     assert!(!core.state.servers.paths().server(&core.server).exists());
-    let (_, error) = core
-        .call(Method::DELETE, &delete, Some(&owner), Some(&ticket), None)
-        .await;
-    assert_eq!(error["error"], "ticket_reused");
+    refused!(
+        owner.call_with(delete(), options()).await,
+        DeleteServerError::FreshTicketNeeded
+    );
 }
 
 #[tokio::test]
 async fn sessions_are_revoked_and_signed_out() {
-    use sha2::{Digest, Sha256};
-
     let core = core().await;
-    let owner = core.sign_in("owner").await;
-    // Sign-in refuses anyone but the owner, so their session is made here.
-    sqlx::query(
-        "INSERT INTO sessions (id, token_hash, user_id, device_name, created_at, \
-         last_used_at, expires_at) VALUES ('theirs', ?1, 'stranger', 'Phone', ?2, ?2, ?2 + 3600)",
-    )
-    .bind(Sha256::digest(b"stranger").to_vec())
-    .bind(now())
-    .execute(&core.state.db)
-    .await
-    .unwrap();
+    let owner = core.client(&core.sign_in("owner").await).await;
+    let stranger = core.stranger().await;
 
-    let (status, _) = core
-        .call(
-            Method::GET,
-            &format!("/servers/{}", core.server),
-            Some("stranger"),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "no owner reads as no server");
-    let (_, all) = core
-        .call(Method::GET, "/sessions", Some(&owner), None, None)
-        .await;
-    assert_eq!(all.as_array().unwrap().len(), 2);
-
-    assert_eq!(
-        core.call(Method::GET, "/sessions", Some("stranger"), None, None)
-            .await
-            .0,
-        StatusCode::FORBIDDEN
+    refused!(
+        stranger.call(ListSessions {}).await,
+        ListSessionsError::Forbidden
     );
+    assert_eq!(owner.call(ListSessions {}).await.unwrap().len(), 2);
 
     // Ending another device's session needs a fresh ticket, even one of the owner's own.
-    let phone = core.sign_in("owner").await;
-    let (_, seen) = core
-        .call(Method::GET, "/sessions", Some(&phone), None, None)
-        .await;
-    let phone_id = seen
-        .as_array()
+    let phone = core.client(&core.sign_in("owner").await).await;
+    let phone_id = phone
+        .call(ListSessions {})
+        .await
         .unwrap()
-        .iter()
-        .find(|session| session["current"] == true)
-        .unwrap()["id"]
-        .as_str()
+        .into_iter()
+        .find(|session| session.current)
         .unwrap()
-        .to_owned();
-    let revoke_phone = format!("/sessions/{phone_id}");
-    assert_eq!(
-        core.call(Method::DELETE, &revoke_phone, Some(&owner), None, None)
-            .await
-            .0,
-        StatusCode::UNAUTHORIZED
+        .id;
+    let revoke = || RevokeSession {
+        session_id: phone_id.clone(),
+    };
+    refused!(
+        owner.call(revoke()).await,
+        RevokeSessionError::FreshTicketNeeded
     );
-    let (status, _) = core
-        .call(
-            Method::DELETE,
-            &revoke_phone,
-            Some(&owner),
-            Some(&core.ticket("owner")),
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(
-        core.call(Method::GET, "/sessions", Some(&phone), None, None)
-            .await
-            .0,
-        StatusCode::UNAUTHORIZED
+    owner.call_with(revoke(), core.ticketed()).await.unwrap();
+    refused!(
+        phone.call(ListSessions {}).await,
+        ListSessionsError::SessionEnded
     );
 
     // One's own session needs no ticket.
-    assert_eq!(
-        core.call(
-            Method::DELETE,
-            "/sessions/current",
-            Some(&owner),
-            None,
-            None
-        )
-        .await
-        .0,
-        StatusCode::NO_CONTENT
-    );
-    assert_eq!(
-        core.call(Method::GET, "/sessions", Some(&owner), None, None)
-            .await
-            .0,
-        StatusCode::UNAUTHORIZED
+    owner.call(SignOut {}).await.unwrap();
+    refused!(
+        owner.call(ListSessions {}).await,
+        ListSessionsError::SessionEnded
     );
     assert_eq!(
         core.count(
-            "SELECT COUNT(*) FROM activity WHERE action = 'session_revoked'"
+            "SELECT COUNT(*) FROM activity WHERE action = 'SessionRevoked'"
         )
         .await,
         2
@@ -453,25 +471,29 @@ async fn sessions_are_revoked_and_signed_out() {
 #[tokio::test]
 async fn sign_in_answers_with_a_session() {
     let core = core().await;
-    let body =
-        json!({ "ticket": core.ticket("owner"), "device_name": "Phone" });
-    let (status, signed) = core
-        .call(Method::POST, "/sessions", None, None, Some(body))
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let token = signed["token"].as_str().unwrap();
-    let (_, sessions) = core
-        .call(Method::GET, "/sessions", Some(token), None, None)
-        .await;
-    assert_eq!(sessions[0]["user"]["name"], "owner name");
-    let stranger =
-        json!({ "ticket": core.ticket("stranger"), "device_name": "Phone" });
-    let (status, error) = core
-        .call(Method::POST, "/sessions", None, None, Some(stranger))
-        .await;
-    assert_eq!(
-        (status, error["error"].as_str()),
-        (StatusCode::FORBIDDEN, Some("forbidden"))
+    let anyone = core.client("").await;
+    let signed = anyone
+        .call(SignIn {
+            ticket: core.ticket("owner"),
+            device_name: "Phone".into(),
+        })
+        .await
+        .unwrap();
+    let sessions = core
+        .client(&signed.token)
+        .await
+        .call(ListSessions {})
+        .await
+        .unwrap();
+    assert_eq!(sessions[0].user.name, "owner name");
+    refused!(
+        anyone
+            .call(SignIn {
+                ticket: core.ticket("stranger"),
+                device_name: "Phone".into(),
+            })
+            .await,
+        SignInError::SignInRefused
     );
 }
 
@@ -490,83 +512,56 @@ async fn sign_ins_are_limited_per_address() {
     );
 }
 
-/// A request with a session and a raw body, answered as raw bytes.
-async fn raw(
-    core: &Core,
-    method: Method,
-    uri: &str,
-    token: &str,
-    body: &'static str,
-) -> (StatusCode, bytes::Bytes) {
-    let request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("authorization", format!("Bearer {token}"))
-        .body(Body::from(body))
-        .unwrap();
-    let response = core.router.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    (
-        status,
-        response.into_body().collect().await.unwrap().to_bytes(),
-    )
-}
-
-/// Server ids that name a folder outside the Core's, as a percent-encoded path segment: one that
-/// climbs out, and an absolute one. Each would land in `outside` under the test's folder.
+/// Server ids that name a folder outside the Core's: one that climbs out, and an absolute one.
+/// Each would land in `outside` under the test's folder.
 fn escaping_ids(core: &Core) -> Vec<String> {
     let absolute = core._dir.path().join("outside").display().to_string();
-    let encode = |id: &str| {
-        id.replace('%', "%25")
-            .replace('/', "%2F")
-            .replace('\\', "%5C")
-            .replace(':', "%3A")
-    };
-    vec![encode("../outside"), encode(&absolute)]
+    vec!["../outside".into(), absolute]
 }
 
 #[tokio::test]
 async fn a_server_id_that_names_no_server_is_not_found() {
     let core = core().await;
-    let owner = core.sign_in("owner").await;
+    let token = core.sign_in("owner").await;
+    let owner = core.client(&token).await;
     for id in escaping_ids(&core) {
-        let (status, error) = core
-            .call(
-                Method::PATCH,
-                &format!("/servers/{id}/properties"),
-                Some(&owner),
+        refused!(
+            owner
+                .call(GetProperties {
+                    server_id: id.clone(),
+                })
+                .await,
+            GetPropertiesError::ServerNotFound
+        );
+        let first = owner
+            .stream(WatchConsole {
+                server_id: id.clone(),
+            })
+            .next()
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                first,
+                Err(RpcError::Failure(WatchConsoleError::ServerNotFound(_)))
+            ),
+            "{first:?}"
+        );
+        let encoded = id
+            .replace('%', "%25")
+            .replace('/', "%2F")
+            .replace('\\', "%5C")
+            .replace(':', "%3A");
+        let response = core
+            .file(
+                "POST",
+                &format!("/files/servers/{encoded}/modpack"),
+                Some(&token),
                 None,
-                Some(json!({ "known": { "motd": "Hi" } })),
+                Body::from("not a pack"),
             )
             .await;
-        assert_eq!(
-            (status, &error["error"]),
-            (StatusCode::NOT_FOUND, &json!("not_found")),
-            "{id}"
-        );
-        let (status, error) = core
-            .call(
-                Method::GET,
-                &format!("/servers/{id}/properties"),
-                Some(&owner),
-                None,
-                None,
-            )
-            .await;
-        assert_eq!(
-            (status, &error["error"]),
-            (StatusCode::NOT_FOUND, &json!("not_found")),
-            "{id}"
-        );
-        let (status, _) = raw(
-            &core,
-            Method::POST,
-            &format!("/servers/{id}/modpack-file"),
-            &owner,
-            "not a pack",
-        )
-        .await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{id}");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{id}");
     }
     assert!(
         !core._dir.path().join("outside").exists(),
@@ -575,68 +570,100 @@ async fn a_server_id_that_names_no_server_is_not_found() {
 }
 
 #[tokio::test]
-async fn restores_need_the_owners_fresh_ticket_and_downloads_the_session() {
+async fn console_lines_stream_from_the_last_ones() {
+    let core = core().await;
+    let owner = core.client(&core.sign_in("owner").await).await;
+    let log = core.state.servers.paths().console_log(&core.server);
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(&log, "[Server thread/INFO]: Done\n").unwrap();
+    let mut console = owner.stream(WatchConsole {
+        server_id: core.server.clone(),
+    });
+    let done = console.next().await.unwrap().unwrap();
+    assert_eq!(done.text, "[Server thread/INFO]: Done");
+    // A line read again, as after the App signs in again, keeps its number, so the App skips it.
+    let mut again = owner.stream(WatchConsole {
+        server_id: core.server.clone(),
+    });
+    assert_eq!(again.next().await.unwrap().unwrap(), done);
+    refused!(
+        owner
+            .call(SendCommand {
+                server_id: core.server.clone(),
+                command: "say hi\nop me".into(),
+            })
+            .await,
+        SendCommandError::InvalidInput
+    );
+}
+
+#[tokio::test]
+async fn restores_need_the_owners_fresh_ticket_and_files_the_session() {
     let core = core().await;
     let server = core.server.clone();
-    let owner = core.sign_in("owner").await;
-    let queue = format!("/servers/{server}/backups");
+    let token = core.sign_in("owner").await;
+    let owner = core.client(&token).await;
 
-    let name = Some(json!({ "name": "First" }));
-    let (status, created) = core
-        .call(Method::POST, &queue, Some(&owner), None, name)
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let backup = created["id"].as_str().unwrap().to_owned();
+    let backup = owner
+        .call(CreateBackup {
+            server_id: server.clone(),
+            name: "First".into(),
+        })
+        .await
+        .unwrap()
+        .backup_id;
     let operation =
         crate::backups::records::operations(&core.state.db, &server)
             .await
             .unwrap()[0]
             .id;
     core.state.backups.wait(operation).await.unwrap();
-    let (_, list) = core
-        .call(Method::GET, &queue, Some(&owner), None, None)
-        .await;
-    assert_eq!(list["backups"][0]["status"], "done");
-    assert_eq!(list["backups"][0]["history"][0]["state"], "completed");
+    let listed = backups(&owner, &server).await;
+    assert_eq!(listed.backups[0].status, BackupStatus::Done);
+    assert_eq!(
+        listed.backups[0].history[0].state,
+        OperationState::Completed
+    );
 
     // The whole server downloads as it is, copied as a backup is.
     let world = core
-        .download(&format!("/servers/{server}/download"), Some(&owner))
+        .file(
+            "GET",
+            &format!("/files/servers/{server}/world"),
+            Some(&token),
+            None,
+            Body::empty(),
+        )
         .await;
     assert_eq!(world.status(), StatusCode::OK);
 
-    let restore = format!("{queue}/{backup}/restore");
-    let (status, error) = core
-        .call(Method::POST, &restore, Some(&owner), None, None)
-        .await;
-    assert_eq!(
-        (status, error["error"].as_str()),
-        (StatusCode::UNAUTHORIZED, Some("ticket_required"))
+    let restore = || RestoreBackup {
+        server_id: server.clone(),
+        backup_id: backup.clone(),
+    };
+    refused!(
+        owner.call(restore()).await,
+        RestoreBackupError::FreshTicketNeeded
     );
-    let (status, _) = core
-        .call(
-            Method::POST,
-            &restore,
-            Some(&owner),
-            Some(&core.ticket("owner")),
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::ACCEPTED);
+    owner.call_with(restore(), core.ticketed()).await.unwrap();
 
-    // Downloads take the session, as every route does.
-    let download = format!("/servers/{server}/backups/{backup}/download");
+    // Files take the session, as every call does, and a `Range`.
+    let download = format!("/files/servers/{server}/backups/{backup}");
+    let get =
+        |token, range| core.file("GET", &download, token, range, Body::empty());
+    assert_eq!(get(None, None).await.status(), StatusCode::UNAUTHORIZED);
+    let whole = get(Some(&token), None).await;
+    assert_eq!(whole.status(), StatusCode::PARTIAL_CONTENT);
+    let size = body(whole).await.len();
+    let part = get(Some(&token), Some("bytes=0-1")).await;
     assert_eq!(
-        core.download(&download, None).await.status(),
-        StatusCode::UNAUTHORIZED
+        part.headers()["content-range"],
+        format!("bytes 0-1/{size}").as_str()
     );
-    let response = core.download(&download, Some(&owner)).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    assert!(bytes.starts_with(b"PK"), "a zip");
+    assert_eq!(&body(part).await[..], b"PK", "a zip");
+    let past = get(Some(&token), Some(&format!("bytes={size}-"))).await;
+    assert_eq!(past.status(), StatusCode::RANGE_NOT_SATISFIABLE);
 
-    // Deleting a backup takes a ticket too.
-    let delete = format!("{queue}/{backup}");
     core.state
         .backups
         .wait(
@@ -652,119 +679,55 @@ async fn restores_need_the_owners_fresh_ticket_and_downloads_the_session() {
         .await
         .unwrap();
     // A backup's history reads newest first, so the restore shows over its creation.
-    let (_, list) = core
-        .call(Method::GET, &queue, Some(&owner), None, None)
-        .await;
-    let restored = list["backups"]
-        .as_array()
-        .unwrap()
+    let listed = backups(&owner, &server).await;
+    let restored = listed
+        .backups
         .iter()
-        .find(|listed| listed["id"] == backup.as_str())
+        .find(|listed| listed.id == backup)
         .unwrap();
-    assert_eq!(restored["history"][0]["operation_type"], "restore");
-    assert_eq!(restored["history"][1]["operation_type"], "create");
-    let (status, _) = core
-        .call(Method::DELETE, &delete, Some(&owner), None, None)
-        .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _) = core
-        .call(
-            Method::DELETE,
-            &delete,
-            Some(&owner),
-            Some(&core.ticket("owner")),
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(restored.history[0].operation_type, OperationType::Restore);
+    assert_eq!(restored.history[1].operation_type, OperationType::Create);
+    let delete = || DeleteBackups {
+        server_id: server.clone(),
+        backup_ids: vec![backup.clone()],
+    };
+    refused!(
+        owner.call(delete()).await,
+        DeleteBackupsError::FreshTicketNeeded
+    );
+    owner.call_with(delete(), core.ticketed()).await.unwrap();
 }
 
 #[tokio::test]
 async fn updating_core_is_the_owners_dangerous_action() {
     let core = core().await;
-    let owner = core.sign_in("owner").await;
-
-    // Turning auto-update off is plain; a new channel or turning it on takes a ticket.
-    let patch = |body| {
-        core.call(Method::PATCH, "/update", Some(&owner), None, Some(body))
+    let owner = core.client(&core.sign_in("owner").await).await;
+    let install = |allow_downgrade| InstallUpdate {
+        allow_downgrade: Some(allow_downgrade),
+        retry: None,
     };
-    let (status, update) = patch(json!({ "auto_update": false })).await;
-    assert_eq!(
-        (status, &update["auto_update"]),
-        (StatusCode::OK, &json!(false))
+    refused!(
+        owner.call(install(false)).await,
+        InstallUpdateError::FreshTicketNeeded
     );
-    for risky in [
-        json!({ "channel": "alpha" }),
-        json!({ "auto_update": true }),
-    ] {
-        let (status, error) = patch(risky).await;
-        assert_eq!(
-            (status, error["error"].as_str()),
-            (StatusCode::UNAUTHORIZED, Some("ticket_required"))
-        );
-    }
-    let (status, update) = core
-        .call(
-            Method::PATCH,
-            "/update",
-            Some(&owner),
-            Some(&core.ticket("owner")),
-            Some(json!({ "channel": "beta" })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(update["channel"], "beta");
-    assert_eq!(update["auto_update"], false);
-
-    let (status, error) = core
-        .call(
-            Method::POST,
-            "/update/apply",
-            Some(&owner),
-            None,
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(
-        (status, error["error"].as_str()),
-        (StatusCode::UNAUTHORIZED, Some("ticket_required"))
+    refused!(
+        owner.call_with(install(true), core.ticketed()).await,
+        InstallUpdateError::UpdateUnavailable
     );
-    let (status, _) = core
-        .call(
-            Method::POST,
-            "/update/apply",
-            Some(&owner),
-            Some(&core.ticket("owner")),
-            Some(json!({ "allow_downgrade": true })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "only the CLI downgrades");
-
-    let mut request = Request::builder()
-        .method(Method::POST)
-        .uri("/update/rollback")
-        .body(Body::empty())
-        .unwrap();
-    request.extensions_mut().insert(Local);
-    let (status, _) = core.send(request).await;
-    assert_eq!(status, StatusCode::CONFLICT, "nothing to roll back to");
+    refused!(
+        core.local().await.call(RollBack {}).await,
+        RollBackError::UpdateUnavailable
+    );
 }
 
 #[tokio::test]
 async fn removing_the_core_from_its_account_ends_every_session() {
     let core = core().await;
-    let owner = core.sign_in("owner").await;
-    let remove = |token, ticket| {
-        core.call(Method::DELETE, "/pairing", Some(token), ticket, None)
-    };
-    assert_eq!(remove(&owner, None).await.0, StatusCode::UNAUTHORIZED);
+    let owner = core.client(&core.sign_in("owner").await).await;
+    refused!(owner.call(Unpair {}).await, UnpairError::FreshTicketNeeded);
 
     let mut changes = core.state.access.changed.subscribe();
-    let ticket = core.ticket("owner");
-    assert_eq!(
-        remove(&owner, Some(&ticket)).await.0,
-        StatusCode::NO_CONTENT
-    );
+    owner.call_with(Unpair {}, core.ticketed()).await.unwrap();
     assert_eq!(changes.recv().await.unwrap(), access::Changed::Everyone);
     for (what, sql) in [
         (
@@ -777,15 +740,15 @@ async fn removing_the_core_from_its_account_ends_every_session() {
     }
     assert_eq!(
         core.count(
-            "SELECT COUNT(*) FROM activity WHERE action = 'core_removed'"
+            "SELECT COUNT(*) FROM activity WHERE action = 'CoreRemoved'"
         )
         .await,
         1
     );
-    let (status, _) = core
-        .call(Method::GET, "/sessions", Some(&owner), None, None)
-        .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    refused!(
+        owner.call(ListSessions {}).await,
+        ListSessionsError::SessionEnded
+    );
 }
 
 #[tokio::test]
@@ -824,39 +787,24 @@ async fn the_cli_leaves_the_account_before_it_unpairs() {
     .execute(&core.state.db)
     .await
     .unwrap();
-    let pairing = |method| {
-        let mut request = Request::builder()
-            .method(method)
-            .uri("/pairing")
-            .body(Body::empty())
-            .unwrap();
-        request.extensions_mut().insert(Local);
-        core.send(request)
-    };
-    let (_, status) = pairing(Method::GET).await;
-    assert_eq!(status["owner"], "Ilai");
+    let cli = core.local().await;
+    let status = cli.call(GetPairing {}).await.unwrap();
+    assert_eq!(status.owner.as_deref(), Some("Ilai"));
 
-    let (status, error) = pairing(Method::DELETE).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let left = cli.call(Unpair {}).await;
     assert!(
-        error["description"]
-            .as_str()
-            .unwrap()
-            .contains("could not reach Amberite")
+        matches!(&left, Err(RpcError::Defect(defect)) if defect.to_string().contains("could not reach Amberite")),
+        "{left:?}"
     );
-    assert_eq!(
-        pairing(Method::GET).await.1["paired"],
-        true,
+    assert!(
+        cli.call(GetPairing {}).await.unwrap().paired,
         "nothing changed"
     );
 
     // Already gone from the backend: unpair here too.
-    assert_eq!(pairing(Method::DELETE).await.0, StatusCode::NO_CONTENT);
-    let (_, status) = pairing(Method::GET).await;
-    assert_eq!(
-        (status["paired"].clone(), status["owner"].clone()),
-        (json!(false), Value::Null)
-    );
+    cli.call(Unpair {}).await.unwrap();
+    let status = cli.call(GetPairing {}).await.unwrap();
+    assert_eq!((status.paired, status.owner), (false, None));
 }
 
 #[tokio::test]
@@ -866,37 +814,28 @@ async fn slot_options_rotate_scheduled_backups_as_the_owners_dangerous_action()
 
     let core = core().await;
     let server = core.server.clone();
-    let owner = core.sign_in("owner").await;
-    let backups = format!("/servers/{server}/backups");
-    let options = format!("{backups}/options");
-    let get = || core.call(Method::GET, &backups, Some(&owner), None, None);
-    let patch = |token, ticket: Option<String>, body, rotate: bool| {
-        let core = &core;
-        let uri = if rotate {
-            format!("{options}?ar=true")
-        } else {
-            options.clone()
+    let owner = core.client(&core.sign_in("owner").await).await;
+    let options =
+        |automatic, manual, interval, delete_excess| SetBackupOptions {
+            server_id: server.clone(),
+            split_automatic: automatic,
+            split_manual: manual,
+            interval,
+            delete_excess,
         };
-        async move {
-            core.call(
-                Method::PATCH,
-                &uri,
-                Some(token),
-                ticket.as_deref(),
-                Some(body),
-            )
-            .await
-        }
-    };
 
     // Defaults: daily, 7 of the 15 slots for scheduled backups, due as soon as it can be.
-    let (status, body) = get().await;
-    assert_eq!(status, StatusCode::OK);
+    let listed = backups(&owner, &server).await;
     assert_eq!(
-        body["options"],
-        json!({ "split_automatic": 7, "split_manual": 8, "limit": 15, "interval": 24 })
+        (
+            listed.options.split_automatic,
+            listed.options.split_manual,
+            listed.options.limit,
+            listed.options.interval
+        ),
+        (7, 8, 15, 24)
     );
-    assert!(!body["next_auto_backup_at"].is_null());
+    assert!(listed.next_auto_backup_at.is_some());
 
     // Two scheduled backups, as the schedule makes them, each holding a slot.
     for _ in 0..2 {
@@ -908,121 +847,96 @@ async fn slot_options_rotate_scheduled_backups_as_the_owners_dangerous_action()
             .unwrap();
         core.state.backups.wait(operation).await.unwrap();
     }
-    let (_, body) = get().await;
-    let scheduled: Vec<&Value> = body["backups"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|backup| backup["automated"] == true)
-        .collect();
-    assert_eq!(scheduled.len(), 2);
-    assert_eq!(body["auto_count"], 2);
+    let listed = backups(&owner, &server).await;
+    assert_eq!(listed.auto_count, 2);
     assert!(
-        scheduled
+        listed
+            .backups
             .iter()
-            .all(|backup| !backup["rotates_at"].is_null())
+            .filter(|backup| backup.automated)
+            .all(|backup| backup.rotates_at.is_some())
     );
 
     // A new interval and more slots for scheduled backups need no ticket.
-    let (status, body) = patch(
-        &owner,
-        None,
-        json!({ "split_automatic": 10, "interval": 12 }),
-        false,
-    )
-    .await;
-    assert_eq!((status, &body["applied"]), (StatusCode::OK, &json!(true)));
-    let (status, _) =
-        patch(&owner, None, json!({ "split_automatic": 16 }), false).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "there are 15 slots");
-    let (status, _) = patch(
-        &owner,
-        None,
-        json!({ "split_automatic": 10, "split_manual": 4 }),
-        false,
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "the splits add up to 15");
+    let changed = owner
+        .call(options(Some(10), None, Some(12), false))
+        .await
+        .unwrap();
+    assert!(changed.applied);
+    refused!(
+        owner.call(options(Some(16), None, None, false)).await,
+        SetBackupOptionsError::InvalidBackupOptions
+    );
+    refused!(
+        owner.call(options(Some(10), Some(4), None, false)).await,
+        SetBackupOptionsError::InvalidBackupOptions
+    );
 
     // Fewer scheduled slots than backups: named first, then deleted with a ticket.
-    let fewer = || json!({ "split_manual": 14 });
-    let (status, body) = patch(&owner, None, fewer(), false).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["applied"], false);
-    assert_eq!(body["backup_ids"].as_array().unwrap().len(), 1);
-    let oldest = body["backup_ids"][0].clone();
-    let (status, error) = patch(&owner, None, fewer(), true).await;
-    assert_eq!(
-        (status, error["error"].as_str()),
-        (StatusCode::UNAUTHORIZED, Some("ticket_required"))
+    let named = owner
+        .call(options(None, Some(14), None, false))
+        .await
+        .unwrap();
+    assert!(!named.applied);
+    assert_eq!(named.backup_ids.len(), 1);
+    refused!(
+        owner.call(options(None, Some(14), None, true)).await,
+        SetBackupOptionsError::FreshTicketNeeded
     );
-    let (_, body) = get().await;
     assert_eq!(
-        body["options"]["split_automatic"], 10,
+        backups(&owner, &server).await.options.split_automatic,
+        10,
         "unchanged until then"
     );
-    let (status, body) =
-        patch(&owner, Some(core.ticket("owner")), fewer(), true).await;
-    assert_eq!((status, &body["applied"]), (StatusCode::OK, &json!(true)));
-    let (_, body) = get().await;
-    assert_eq!(body["options"]["split_automatic"], 1);
-    let listed = body["backups"].as_array().unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_ne!(listed[0]["id"], oldest, "the oldest went");
+    let applied = owner
+        .call_with(options(None, Some(14), None, true), core.ticketed())
+        .await
+        .unwrap();
+    assert!(applied.applied);
+    let listed = backups(&owner, &server).await;
+    assert_eq!(listed.options.split_automatic, 1);
+    assert_eq!(listed.backups.len(), 1);
+    assert_ne!(listed.backups[0].id, named.backup_ids[0], "the oldest went");
 
     // Off: nothing is due, every slot is manual, and the last scheduled backup went too.
-    let (status, body) = patch(
-        &owner,
-        Some(core.ticket("owner")),
-        json!({ "split_automatic": 0 }),
-        true,
-    )
-    .await;
-    assert_eq!((status, &body["applied"]), (StatusCode::OK, &json!(true)));
-    let (_, body) = get().await;
-    assert!(body["next_auto_backup_at"].is_null());
-    assert_eq!(body["options"]["split_automatic"], 0);
-    assert!(body["backups"].as_array().unwrap().is_empty());
+    owner
+        .call_with(options(Some(0), None, None, true), core.ticketed())
+        .await
+        .unwrap();
+    let listed = backups(&owner, &server).await;
+    assert!(listed.next_auto_backup_at.is_none());
+    assert!(listed.backups.is_empty());
 
     // A manual backup takes a manual slot, and is renamed.
-    let (status, _) =
-        patch(&owner, None, json!({ "split_automatic": 14 }), false).await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, created) = core
-        .call(
-            Method::POST,
-            &backups,
-            Some(&owner),
-            None,
-            Some(json!({ "name": "One" })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = core
-        .call(
-            Method::POST,
-            &backups,
-            Some(&owner),
-            None,
-            Some(json!({ "name": "Two" })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CONFLICT, "the one manual slot is taken");
-    let rename = format!("{backups}/{}", created["id"].as_str().unwrap());
-    let renamed = Some(json!({ "name": "Renamed" }));
-    let (status, _) = core
-        .call(Method::PATCH, &rename, Some(&owner), None, renamed)
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let (_, body) = get().await;
-    assert_eq!(body["backups"][0]["name"], "Renamed");
+    owner
+        .call(options(Some(14), None, None, false))
+        .await
+        .unwrap();
+    let create = |name: &str| CreateBackup {
+        server_id: server.clone(),
+        name: name.into(),
+    };
+    let one = owner.call(create("One")).await.unwrap().backup_id;
+    refused!(
+        owner.call(create("Two")).await,
+        CreateBackupError::BackupSlotsFull
+    );
+    owner
+        .call(RenameBackup {
+            server_id: server.clone(),
+            backup_id: one,
+            name: "Renamed".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(backups(&owner, &server).await.backups[0].name, "Renamed");
 }
 
 #[tokio::test]
 async fn deleting_a_shared_server_owes_its_shares_deletion_and_forgets_its_history()
  {
     let core = core().await;
-    let owner = core.sign_in("owner").await;
+    let owner = core.client(&core.sign_in("owner").await).await;
     let engine_db = core.state.db.clone();
     sqlx::query(
         "INSERT INTO instance_links (instance_id, link_kind, shared_instance_id, shared_instance_role) \
@@ -1048,45 +962,43 @@ async fn deleting_a_shared_server_owes_its_shares_deletion_and_forgets_its_histo
         .unwrap();
 
     // No backend answers: the deletion is owed, and sync sends it once one does.
-    let (status, _) = core
-        .call(
-            Method::DELETE,
-            &format!("/servers/{}", core.server),
-            Some(&owner),
-            Some(&core.ticket("owner")),
-            None,
+    owner
+        .call_with(
+            DeleteServer {
+                server_id: core.server.clone(),
+            },
+            core.ticketed(),
         )
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+        .await
+        .unwrap();
     assert_eq!(
         core.count("SELECT COUNT(*) FROM backend_owed WHERE call LIKE '%\"delete_share\"%' AND call LIKE '%share-1%'").await,
         1
     );
-    let history: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM share_history WHERE share_id = 'share-1'",
-    )
-    .fetch_one(&engine_db)
-    .await
-    .unwrap();
-    assert_eq!(history, 0);
+    assert_eq!(
+        core.count(
+            "SELECT COUNT(*) FROM share_history WHERE share_id = 'share-1'"
+        )
+        .await,
+        0
+    );
 }
 
 #[tokio::test]
 async fn a_server_with_nothing_installed_is_not_shared() {
     let core = core().await;
-    let owner = core.sign_in("owner").await;
-    let push =
-        json!({ "file_paths": [], "removed_paths": [], "restart": false });
-    let (status, error) = core
-        .call(
-            Method::POST,
-            &format!("/servers/{}/share", core.server),
-            Some(&owner),
-            None,
-            Some(push),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    let owner = core.client(&core.sign_in("owner").await).await;
+    refused!(
+        owner
+            .call(ShareServer {
+                server_id: core.server.clone(),
+                file_paths: Vec::new(),
+                removed_paths: Vec::new(),
+                restart: false,
+            })
+            .await,
+        ShareServerError::NothingInstalled
+    );
     assert!(
         engine::instance::get(&core.state.engine, &core.server)
             .await
@@ -1098,46 +1010,26 @@ async fn a_server_with_nothing_installed_is_not_shared() {
 }
 
 #[tokio::test]
-async fn the_owner_changes_storage_and_the_store_is_forwarded_to() {
+async fn storage_answers_without_the_store_and_the_store_is_forwarded_to() {
     let core = core().await;
-    let owner = core.sign_in("owner").await;
-    // The store is not running here, and the settings answer anyway, without waiting for it.
-    let (status, storage) = tokio::time::timeout(
+    let owner = core.client(&core.sign_in("owner").await).await;
+    // The store is not running here, and the status answers anyway, without waiting for it.
+    let storage = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        core.call(Method::GET, "/storage", Some(&owner), None, None),
+        owner.call(GetStorage {}),
     )
     .await
-    .expect("GET /storage waited for a store that is not running");
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(storage["enabled"], true);
-    assert_eq!(storage["egress_cap"], 50u64 << 30);
-    assert!(storage["cap"].as_u64().unwrap() >= 10 << 30);
-
-    let change = json!({ "enabled": false, "cap": 5u64 << 30 });
-    let (status, storage) = core
-        .call(Method::PATCH, "/storage", Some(&owner), None, Some(change))
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(storage["enabled"], false);
-    assert_eq!(storage["cap"], 5u64 << 30);
-    assert_eq!(storage["egress_cap"], 50u64 << 30, "absent settings stay");
-    let (status, _) = core
-        .call(
-            Method::PATCH,
-            "/storage",
-            Some(&owner),
-            None,
-            Some(json!({ "cap": -1 })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    .expect("GetStorage waited for a store that is not running")
+    .unwrap();
+    assert!(storage.enabled);
+    assert_eq!(storage.egress_cap, 50u64 << 30);
+    assert!(storage.cap >= 10 << 30);
 
     // Anyone may reach the store, which checks its own tickets, but only while it runs.
-    let (status, error) = core
-        .call(Method::GET, "/store/versions/x", None, None, None)
+    let response = core
+        .file("GET", "/store/versions/x", None, None, Body::empty())
         .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(error["error"], "conflict");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[tokio::test]
@@ -1145,57 +1037,55 @@ async fn the_owner_sets_the_servers_name_channel_and_launch_settings_on_its_inst
  {
     let core = core().await;
     let server = core.server.clone();
-    let owner = core.sign_in("owner").await;
-    let detail = format!("/servers/{server}");
-    let channel = |detail: &Value| detail["update_channel"].clone();
+    let owner = core.client(&core.sign_in("owner").await).await;
+    let edit = |name: Option<&str>, update_channel| EditServer {
+        server_id: server.clone(),
+        name: name.map(Into::into),
+        update_channel,
+    };
 
-    let (_, before) = core
-        .call(Method::GET, &detail, Some(&owner), None, None)
-        .await;
-    assert_eq!(channel(&before), "release");
+    assert_eq!(
+        servers(&owner).await[0].update_channel,
+        ReleaseChannel::Release
+    );
+    owner
+        .call(edit(None, Some(ReleaseChannel::Beta)))
+        .await
+        .unwrap();
+    assert_eq!(
+        servers(&owner).await[0].update_channel,
+        ReleaseChannel::Beta
+    );
 
-    let beta = Some(json!({ "update_channel": "beta" }));
-    let (status, _) = core
-        .call(Method::PATCH, &detail, Some(&owner), None, beta)
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    refused!(
+        owner.call(edit(Some("  "), None)).await,
+        EditServerError::InvalidName
+    );
+    owner.call(edit(Some(" Survival "), None)).await.unwrap();
+    let after = &servers(&owner).await[0];
+    assert_eq!(after.name, "Survival");
+    assert_eq!(
+        after.update_channel,
+        ReleaseChannel::Beta,
+        "a rename keeps the channel"
+    );
 
-    let (_, after) = core
-        .call(Method::GET, &detail, Some(&owner), None, None)
-        .await;
-    assert_eq!(channel(&after), "beta");
-
-    let blank = Some(json!({ "name": "  " }));
-    let (_, error) = core
-        .call(Method::PATCH, &detail, Some(&owner), None, blank)
-        .await;
-    assert_eq!(error["error"], "invalid_input");
-    let renamed = Some(json!({ "name": " Survival " }));
-    let (status, _) = core
-        .call(Method::PATCH, &detail, Some(&owner), None, renamed)
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let (_, after) = core
-        .call(Method::GET, &detail, Some(&owner), None, None)
-        .await;
-    assert_eq!(after["name"], "Survival");
-    assert_eq!(channel(&after), "beta", "a rename keeps the channel");
-
-    for (path, body) in [
-        ("memory", json!({ "memory_mb": 3072 })),
-        ("flags", json!({ "flags": ["-XX:+UseZGC"] })),
-    ] {
-        let (status, _) = core
-            .call(
-                Method::PUT,
-                &format!("{detail}/{path}"),
-                Some(&owner),
-                None,
-                Some(body),
-            )
-            .await;
-        assert!(status.is_success(), "{path}");
-    }
+    owner
+        .call(SetMemory {
+            server_id: server.clone(),
+            memory_mb: 3072,
+        })
+        .await
+        .unwrap();
+    let performance = owner
+        .call(SetFlags {
+            server_id: server.clone(),
+            flags: Some(vec!["-XX:+UseZGC".into()]),
+        })
+        .await
+        .unwrap();
+    assert_eq!(performance.memory_mb, 3072);
+    assert!(performance.custom_flags);
     let instance = engine::instance::get(&core.state.engine, &server)
         .await
         .unwrap()
@@ -1214,7 +1104,7 @@ async fn a_server_exports_as_a_pack() {
 
     let core = core().await;
     let server = core.server.clone();
-    let owner = core.sign_in("owner").await;
+    let token = core.sign_in("owner").await;
     crate::servers::platform::set(
         &core.state.engine,
         &server,
@@ -1229,15 +1119,22 @@ async fn a_server_exports_as_a_pack() {
     let config = core.state.servers.paths().server(&server).join("config");
     std::fs::create_dir_all(config.join("sub")).unwrap();
     std::fs::write(config.join("sub/a.toml"), "a = 1").unwrap();
-    let path = format!("/servers/{server}/export.mrpack");
 
-    let response = core.download(&path, Some(&owner)).await;
+    let response = core
+        .file(
+            "GET",
+            &format!("/files/servers/{server}/modpack"),
+            Some(&token),
+            None,
+            Body::empty(),
+        )
+        .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.headers()["content-disposition"],
         "attachment; filename=\"A.mrpack\""
     );
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let bytes = body(response).await;
     let mut pack = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let index: PackFormat =
         serde_json::from_reader(pack.by_name("modrinth.index.json").unwrap())
@@ -1273,213 +1170,6 @@ async fn engine_wide_access_is_the_owners() {
     }
 }
 
-type EventSocket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
-
-impl Core {
-    /// The `/events` socket of `token`'s session, over loopback.
-    async fn events(&self, token: &str) -> EventSocket {
-        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-
-        let listener =
-            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let router = self.router.clone();
-        tokio::spawn(async move { axum::serve(listener, router).await });
-        let mut request = format!("ws://{address}/events")
-            .into_client_request()
-            .unwrap();
-        request.headers_mut().insert(
-            "authorization",
-            format!("Bearer {token}").parse().unwrap(),
-        );
-        let stream = tokio::net::TcpStream::connect(address).await.unwrap();
-        tokio_tungstenite::client_async(request, stream)
-            .await
-            .unwrap()
-            .0
-    }
-}
-
-async fn subscribe(socket: &mut EventSocket, topic: Value) {
-    use futures::SinkExt;
-
-    let message = json!({ "type": "subscribe", "topic": topic });
-    socket
-        .send(tokio_tungstenite::tungstenite::Message::text(
-            message.to_string(),
-        ))
-        .await
-        .unwrap();
-}
-
-/// The next event, or `None` once the socket closes.
-async fn next(socket: &mut EventSocket) -> Option<Value> {
-    use futures::StreamExt;
-    use tokio_tungstenite::tungstenite::Message;
-
-    let wait = std::time::Duration::from_secs(10);
-    loop {
-        match tokio::time::timeout(wait, socket.next()).await.unwrap() {
-            Some(Ok(Message::Text(text))) => {
-                return Some(serde_json::from_str(&text).unwrap());
-            }
-            Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
-            Some(Ok(_)) => {}
-        }
-    }
-}
-
-#[tokio::test]
-async fn console_lines_are_log_events_and_a_missing_server_is_not_found() {
-    let core = core().await;
-    let owner = core.sign_in("owner").await;
-    let log = core.state.servers.paths().console_log(&core.server);
-    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
-    std::fs::write(
-        &log,
-        "[Server thread/INFO]: Done
-",
-    )
-    .unwrap();
-    let mut socket = core.events(&owner).await;
-    subscribe(&mut socket, json!({ "type": "console", "id": core.server }))
-        .await;
-    assert_eq!(
-        next(&mut socket).await.unwrap(),
-        json!({
-            "type": "log",
-            "payload": {
-                "instance_id": core.server,
-                "type": "legacy",
-                "message": "[Server thread/INFO]: Done",
-            },
-        })
-    );
-
-    let escaping = [
-        "../outside".to_owned(),
-        core._dir.path().join("outside").display().to_string(),
-    ];
-    for id in ["missing", &escaping[0], &escaping[1]] {
-        for kind in ["server", "console", "backups"] {
-            let topic = json!({ "type": kind, "id": id });
-            subscribe(&mut socket, topic.clone()).await;
-            let refused = next(&mut socket).await.unwrap();
-            assert_eq!(refused["type"], "subscribe_failed", "{topic}");
-            assert_eq!(refused["payload"]["topic"], topic);
-            assert_eq!(refused["payload"]["error"]["error"], "not_found");
-        }
-    }
-    assert!(!core._dir.path().join("outside").exists());
-    subscribe(&mut socket, json!({ "type": "server", "id": core.server }))
-        .await;
-    let power = next(&mut socket).await.unwrap();
-    assert_eq!(power["type"], "power_state");
-    assert_eq!(power["payload"]["server"], core.server.as_str());
-}
-
-/// The next event of `kind`, skipping others.
-async fn next_of(socket: &mut EventSocket, kind: &str) -> Value {
-    loop {
-        let event = next(socket).await.unwrap();
-        if event["type"] == kind {
-            return event;
-        }
-    }
-}
-
-#[tokio::test]
-async fn a_long_op_answers_at_once_and_ends_on_the_socket() {
-    let core = core().await;
-    let owner = core.sign_in("owner").await;
-    core.call(Method::POST, "/eula", Some(&owner), None, None)
-        .await;
-    let mut socket = core.events(&owner).await;
-
-    // Nothing is installed, so the start fails after it was accepted.
-    let start = json!({ "action": "Start", "op": "first" });
-    let (status, _) = core
-        .call(
-            Method::POST,
-            &format!("/servers/{}/power", core.server),
-            Some(&owner),
-            None,
-            Some(start),
-        )
-        .await;
-    assert_eq!(status, StatusCode::ACCEPTED);
-    let ended = next_of(&mut socket, "op_ended").await;
-    assert_eq!(ended["payload"]["op"], "first");
-    assert!(ended["payload"]["error"]["error"].is_string(), "{ended}");
-    let (_, running) = core
-        .call(Method::GET, "/ops", Some(&owner), None, None)
-        .await;
-    assert_eq!(running, json!([]));
-}
-
-#[tokio::test]
-async fn a_failed_op_names_paths_from_the_cores_folder_on() {
-    let core = core().await;
-    let mut events = core.state.events.subscribe();
-    let meta = core.state.servers.paths().meta();
-    let resolved = std::fs::canonicalize(&meta).unwrap();
-    let failed = super::internal(format!(
-        "denied, path: {}, then {}",
-        meta.join("versions/1.json").display(),
-        resolved.join("2.json").display(),
-    ));
-    super::ops::start(&core.state, "op".into(), async move { Err(failed) })
-        .unwrap();
-
-    let super::events::CoreEvent::OpEnded {
-        error: Some(error), ..
-    } = events.recv().await.unwrap()
-    else {
-        panic!("the op failed");
-    };
-    let meta = std::path::Path::new("meta");
-    assert_eq!(
-        error.description,
-        format!(
-            "denied, path: {}, then {}",
-            meta.join("versions/1.json").display(),
-            meta.join("2.json").display(),
-        )
-    );
-}
-
-#[tokio::test]
-async fn the_servers_topic_has_every_servers_power() {
-    let core = core().await;
-    let owner = core.sign_in("owner").await;
-    let mut socket = core.events(&owner).await;
-    subscribe(&mut socket, json!({ "type": "servers" })).await;
-    let power = next_of(&mut socket, "power_state").await;
-    assert_eq!(power["payload"]["server"], core.server.as_str());
-}
-
-#[tokio::test]
-async fn ending_the_session_closes_the_socket() {
-    let core = core().await;
-    let owner = core.sign_in("owner").await;
-    let mut socket = core.events(&owner).await;
-    subscribe(&mut socket, json!({ "type": "server", "id": core.server }))
-        .await;
-    next(&mut socket).await.unwrap();
-
-    let (status, _) = core
-        .call(
-            Method::DELETE,
-            "/sessions/current",
-            Some(&owner),
-            None,
-            None,
-        )
-        .await;
-    assert!(status.is_success());
-    assert_eq!(next(&mut socket).await, None);
-}
-
 #[tokio::test]
 async fn the_content_is_announced_once_an_install_lets_the_server_go() {
     let core = core().await;
@@ -1497,22 +1187,6 @@ async fn the_content_is_announced_once_an_install_lets_the_server_go() {
 
     futures::StreamExt::next(&mut server).await;
     assert_eq!(core.state.servers.phase(&core.server), None);
-}
-
-#[tokio::test]
-async fn a_lagged_subscriber_gets_resync_and_the_servers_state_again() {
-    let core = core().await;
-    let owner = core.sign_in("owner").await;
-    let mut socket = core.events(&owner).await;
-    subscribe(&mut socket, json!({ "type": "server", "id": core.server }))
-        .await;
-    next(&mut socket).await.unwrap();
-
-    for _ in 0..300 {
-        let _ = core.state.events.send(super::events::CoreEvent::Resync);
-    }
-    assert_eq!(next(&mut socket).await.unwrap()["type"], "resync");
-    assert_eq!(next(&mut socket).await.unwrap()["type"], "power_state");
 }
 
 /// A backend whose Core's owner reads share `share` alone: its latest version is `version`, read
@@ -1563,69 +1237,49 @@ async fn share_versions(version: Arc<std::sync::atomic::AtomicI32>) -> String {
     engine::sharing::backend::fake::FakeBackend::serve(server).await
 }
 
-/// The App's body.
-fn follow_instance(share: &str) -> Value {
-    json!({
-        "instance": { "id": "app-instance", "name": "Our pack" },
-        "shared_instance_id": share,
-        "restart": false,
-    })
+/// The App's call.
+fn follow_instance(core: &Core, share: &str) -> FollowInstance {
+    FollowInstance {
+        server_id: core.server.clone(),
+        instance_id: "app-instance".into(),
+        instance_name: "Our pack".into(),
+        shared_instance_id: share.into(),
+        restart: false,
+    }
 }
 
 #[tokio::test]
 async fn a_stopped_server_follows_an_instance_at_once() {
+    rsfx::import!({ LinkedPackState } from "@amberite/contracts/core");
+
     let version = Arc::new(std::sync::atomic::AtomicI32::new(2));
     let core = core_with_backend(Some(&share_versions(version).await)).await;
-    let owner = core.sign_in("owner").await;
-    let follow = format!("/servers/{}/follow", core.server);
+    let owner = core.client(&core.sign_in("owner").await).await;
 
-    let (status, _) = core
-        .call(
-            Method::POST,
-            &follow,
-            Some(&owner),
-            None,
-            Some(follow_instance("another")),
-        )
-        .await;
-    assert!(!status.is_success(), "only a share the owner reads");
-    let (status, error) = core
-        .call(
-            Method::POST,
-            &follow,
-            Some(&owner),
-            None,
-            Some(follow_instance("share")),
-        )
-        .await;
-    assert!(status.is_success(), "{error}");
+    assert!(
+        owner.call(follow_instance(&core, "another")).await.is_err(),
+        "only a share the owner reads"
+    );
+    owner.call(follow_instance(&core, "share")).await.unwrap();
     assert!(
         engine::install::installing(&core.state.engine, &core.server),
         "the version installs now"
     );
-    let (_, server) = core
-        .call(
-            Method::GET,
-            &format!("/servers/{}", core.server),
-            Some(&owner),
-            None,
-            None,
-        )
-        .await;
-    let linked = &server["linked_instance"];
-    assert_eq!(linked["id"], "app-instance");
-    assert_eq!(linked["shared_instance_id"], "share");
-    assert_ne!(linked["state"], "pending");
+    let linked = servers(&owner).await[0].linked_instance.clone().unwrap();
+    assert_eq!(linked.id, "app-instance");
+    assert_eq!(linked.shared_instance_id.as_deref(), Some("share"));
+    assert_ne!(linked.state, LinkedPackState::Pending);
 }
 
 #[tokio::test]
 async fn a_running_server_takes_the_newest_pushed_version_once_it_stops() {
+    rsfx::import!({ LinkedPackState } from "@amberite/contracts/core");
+
     let version = Arc::new(std::sync::atomic::AtomicI32::new(2));
     let core =
         core_with_backend(Some(&share_versions(Arc::clone(&version)).await))
             .await;
-    let owner = core.sign_in("owner").await;
-    let follow = format!("/servers/{}/follow", core.server);
+    let owner = core.client(&core.sign_in("owner").await).await;
     let pending = || core.count("SELECT pending FROM follows");
     tokio::spawn(super::follow::apply_on_stop(Arc::clone(&core.state)));
 
@@ -1635,54 +1289,28 @@ async fn a_running_server_takes_the_newest_pushed_version_once_it_stops() {
     )
     .unwrap()
     .unwrap();
-    let (status, error) = core
-        .call(
-            Method::POST,
-            &follow,
-            Some(&owner),
-            None,
-            Some(follow_instance("share")),
-        )
-        .await;
-    assert!(status.is_success(), "{error}");
+    owner.call(follow_instance(&core, "share")).await.unwrap();
     assert_eq!(pending().await, 1);
-    let (_, server) = core
-        .call(
-            Method::GET,
-            &format!("/servers/{}", core.server),
-            Some(&owner),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(server["linked_instance"]["state"], "pending");
-    assert_eq!(server["linked_instance"]["version"], Value::Null);
+    let linked = servers(&owner).await[0].linked_instance.clone().unwrap();
+    assert_eq!(linked.state, LinkedPackState::Pending);
+    assert_eq!(linked.version, None);
 
     // A newer push still waits, and the update reads the newest version once it runs.
     version.store(3, std::sync::atomic::Ordering::SeqCst);
-    core.call(
-        Method::POST,
-        &follow,
-        Some(&owner),
-        None,
-        Some(follow_instance("share")),
-    )
-    .await;
+    owner.call(follow_instance(&core, "share")).await.unwrap();
     assert_eq!(pending().await, 1);
 
+    let mut watch = owner.stream(WatchServers {});
+    watch.next().await.unwrap().unwrap();
     drop(shim);
-    let mut changes = core.state.events.subscribe();
     let _ = core
         .state
         .servers
         .events
         .send(crate::servers::Lifecycle::Ended(core.server.clone()));
-    // The version leaves the queue before the server says it changed.
+    // The version leaves the queue before the server's list says it changed.
     while pending().await != 0 {
-        while !matches!(
-            changes.recv().await.unwrap(),
-            contracts::core::CoreEvent::ServerChanged { server } if server == core.server
-        ) {}
+        watch.next().await.unwrap().unwrap();
     }
     assert_eq!(
         core.count("SELECT COUNT(*) FROM follows WHERE state = 'pending'")
@@ -1693,44 +1321,72 @@ async fn a_running_server_takes_the_newest_pushed_version_once_it_stops() {
 
 #[tokio::test]
 async fn the_doctor_and_disk_usage_are_the_owners() {
+    rsfx::import!({ CheckState } from "@amberite/contracts/core");
+
     let core = core().await;
-    let owner = core.sign_in("owner").await;
+    let owner = core.client(&core.sign_in("owner").await).await;
 
-    let (status, doctor) = core
-        .call(Method::GET, "/doctor", Some(&owner), None, None)
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let checks = doctor["checks"].as_array().unwrap();
-    let named = |name: &str| {
-        checks.iter().find(|check| check["name"] == name).unwrap()["state"]
-            .clone()
-    };
-    assert_eq!(
-        checks
-            .iter()
-            .map(|check| &check["name"])
-            .collect::<Vec<_>>(),
-        ["pairing", "backend", "router", "ports", "java"]
-    );
+    let doctor = owner.call(GetDoctor {}).await.unwrap();
+    let names: Vec<&str> = doctor
+        .checks
+        .iter()
+        .map(|check| check.name.as_str())
+        .collect();
+    assert_eq!(names, ["pairing", "backend", "router", "ports", "java"]);
     // No backend is set and the network is off in tests.
-    for skipped in ["pairing", "backend", "router", "ports"] {
-        assert_eq!(named(skipped), "skip", "{skipped}");
+    for check in &doctor.checks {
+        let expected = if check.name == "java" {
+            CheckState::Ok
+        } else {
+            CheckState::Skip
+        };
+        assert_eq!(check.state, expected, "{}", check.name);
     }
-    assert_eq!(named("java"), "ok");
-    assert_eq!(doctor["installed"], false);
+    assert!(!doctor.installed);
+    let disk = owner.call(GetDiskUsage {}).await.unwrap();
+    assert_eq!(disk.servers[0].name, "A");
 
-    let (status, disk) = core
-        .call(Method::GET, "/disk", Some(&owner), None, None)
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(disk["servers"][0]["name"], "A");
+    let stranger = core.stranger().await;
+    refused!(stranger.call(GetDoctor {}).await, GetDoctorError::Forbidden);
+    refused!(
+        stranger.call(GetDiskUsage {}).await,
+        GetDiskUsageError::Forbidden
+    );
+}
 
-    for path in ["/doctor", "/disk"] {
-        assert_eq!(
-            core.call(Method::GET, path, None, None, None).await.0,
-            StatusCode::UNAUTHORIZED
-        );
+/// A socket of RPCs on `router` as the session `token`, as the App opens over Connect.
+async fn rpc_socket<G: rsfx::rpc::RpcGroup>(
+    router: &Router,
+    token: Option<&str>,
+) -> Result<RpcClient<G>, StatusCode> {
+    use axum::http::header::{AUTHORIZATION, CONNECTION, UPGRADE};
+    use hyper_util::rt::TokioIo;
+
+    let (app, ours) = tokio::io::duplex(1 << 16);
+    tokio::spawn(super::serve_connection(ours, router.clone()));
+    let (mut sender, connection) =
+        hyper::client::conn::http1::handshake(TokioIo::new(app))
+            .await
+            .unwrap();
+    tokio::spawn(connection.with_upgrades());
+    let mut request = Request::get("/rpc")
+        .header(UPGRADE, contracts::RPC_PROTOCOL)
+        .header(CONNECTION, "upgrade");
+    if let Some(token) = token.filter(|token| !token.is_empty()) {
+        request = request.header(AUTHORIZATION, format!("Bearer {token}"));
     }
+    let request = request
+        .body(http_body_util::Empty::<bytes::Bytes>::new())
+        .unwrap();
+    let mut response = sender.send_request(request).await.unwrap();
+    if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+        return Err(response.status());
+    }
+    let upgraded = hyper::upgrade::on(&mut response).await.unwrap();
+    Ok(RpcClient::socket(
+        rsfx::socket::Socket::from_stream(TokioIo::new(upgraded)),
+        rsfx::rpc::RpcSerialization::Ndjson,
+    ))
 }
 
 /// The engine's RPCs reach a Core at `/rpc` on its router: as POSTs, where the local socket's caller
@@ -1765,8 +1421,9 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
         RpcClient::<EngineRpcs>::http(&url, RpcSerialization::Ndjson).unwrap();
     assert_eq!(cli.call(get()).await.unwrap()[0].id, core.server);
 
-    let socket =
-        async |token: &str| rpc_socket::<EngineRpcs>(&core, token).await;
+    let socket = async |token: &str| {
+        rpc_socket::<EngineRpcs>(&core.router, Some(token)).await
+    };
     let owner = socket(&core.sign_in("owner").await).await.unwrap();
     owner.call(logs()).await.unwrap();
     let machine = owner.call(get()).await;
@@ -1777,6 +1434,7 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
         ),
         "{machine:?}"
     );
+    // A socket that brings a session the Core does not know is refused, so the App signs in again.
     assert_eq!(
         socket("not-a-session").await.err(),
         Some(StatusCode::UNAUTHORIZED)
@@ -1798,60 +1456,14 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
     );
 }
 
-/// An RPC socket on `core`'s router as the session `token`, as the App opens over Connect.
-async fn rpc_socket<G: rsfx::rpc::RpcGroup>(
-    core: &Core,
-    token: &str,
-) -> Result<rsfx::rpc::RpcClient<G>, StatusCode> {
-    use axum::http::header::{AUTHORIZATION, CONNECTION, UPGRADE};
-    use hyper_util::rt::TokioIo;
-
-    let (app, ours) = tokio::io::duplex(1 << 16);
-    tokio::spawn(super::serve_connection(ours, core.router.clone()));
-    let (mut sender, connection) =
-        hyper::client::conn::http1::handshake(TokioIo::new(app))
-            .await
-            .unwrap();
-    tokio::spawn(connection.with_upgrades());
-    let request = axum::http::Request::get("/rpc")
-        .header(UPGRADE, contracts::core::RPC_PROTOCOL)
-        .header(CONNECTION, "upgrade")
-        .header(AUTHORIZATION, format!("Bearer {token}"))
-        .body(http_body_util::Empty::<bytes::Bytes>::new())
-        .unwrap();
-    let mut response = sender.send_request(request).await.unwrap();
-    if response.status() != StatusCode::SWITCHING_PROTOCOLS {
-        return Err(response.status());
-    }
-    let upgraded = hyper::upgrade::on(&mut response).await.unwrap();
-    Ok(rsfx::rpc::RpcClient::socket(
-        rsfx::socket::Socket::from_stream(TokioIo::new(upgraded)),
-        rsfx::rpc::RpcSerialization::Ndjson,
-    ))
-}
-
 /// The settings answer the owner over the connection, and a watch sends each write. Choosing
 /// what Core installs next needs a fresh ticket; a stranger and an ended session are refused.
 #[tokio::test]
 async fn server_settings_answer_the_owner_and_follow_each_write() {
-    use futures::StreamExt;
-    use rsfx::rpc::{CallOptions, RpcError};
-    use sha2::{Digest, Sha256};
-
-    use crate::{
-        CoreRpcs,
-        core_rpcs::{
-            GetServerSettings, GetServerSettingsError, SetServerSettings,
-            SetServerSettingsError, WatchServerSettings,
-        },
-    };
-
     rsfx::import!({ UpdateChannel } from "@amberite/contracts/settings");
 
     let core = core().await;
-    let owner = rpc_socket::<CoreRpcs>(&core, &core.sign_in("owner").await)
-        .await
-        .unwrap();
+    let owner = core.client(&core.sign_in("owner").await).await;
     let mut watch = owner.stream(WatchServerSettings {});
     let mut settings = watch.next().await.unwrap().unwrap();
     assert_eq!(owner.call(GetServerSettings {}).await.unwrap(), settings);
@@ -1887,21 +1499,13 @@ async fn server_settings_answer_the_owner_and_follow_each_write() {
                 settings: settings.clone(),
             },
             CallOptions::default()
-                .header(contracts::core::TICKET_HEADER, core.ticket("owner")),
+                .header(contracts::TICKET_HEADER, core.ticket("owner")),
         )
         .await
         .unwrap();
     assert_eq!(watch.next().await.unwrap().unwrap(), settings);
 
-    sqlx::query(
-        "INSERT INTO sessions (id, token_hash, user_id, device_name, created_at,          last_used_at, expires_at) VALUES ('theirs', ?1, 'stranger', 'Phone', ?2, ?2, ?2 + 3600)",
-    )
-    .bind(Sha256::digest(b"stranger").to_vec())
-    .bind(now())
-    .execute(&core.state.db)
-    .await
-    .unwrap();
-    let stranger = rpc_socket::<CoreRpcs>(&core, "stranger").await.unwrap();
+    let stranger = core.stranger().await;
     let refused = stranger.call(GetServerSettings {}).await;
     assert!(
         matches!(

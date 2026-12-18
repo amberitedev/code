@@ -1,5 +1,5 @@
 //! This device's Core sessions, in the OS keychain: one entry per account and Core. Only the
-//! proxy reads them; no command returns a token, so the WebView never sees one.
+//! App's Rust reads them; no command returns a token, so the WebView never sees one.
 //!
 //! Entries are per account as well as per Core because the App can switch accounts, and because
 //! the dev stack's Apps share one OS keychain.

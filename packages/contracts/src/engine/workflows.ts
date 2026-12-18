@@ -277,6 +277,23 @@ const refusedWhileRunning = <
 		}).annotateMerge(workflow.annotations),
 	] as const
 
+/**
+ * A workflow's `Resume`, as `WorkflowProxy` makes it, marked `Remote`: a Core's owner on another
+ * device retries a failed install on a server. The workflow's own call stays local, since a pack
+ * can come from a path.
+ */
+const remoteResume = <
+	Tag extends string,
+	Payload extends Workflow.AnyStructSchema,
+	Success extends Schema.Top,
+	Error extends Schema.Top,
+>(
+	workflow: Workflow.Workflow<Tag, Payload, Success, Error>,
+) =>
+	Rpc.make(`${workflow._tag}Resume`, { payload: { executionId: Schema.String } })
+		.annotateMerge(workflow.annotations)
+		.annotate(Remote, true)
+
 /** Each install's call, its `Discard` and its `Resume`. */
 export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 	CreateInstance,
@@ -298,12 +315,20 @@ export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 		'ApplyShareDiscard',
 		'BulkUpdateContent',
 		'BulkUpdateContentDiscard',
+		'InstallExistingInstanceResume',
+		'InstallPackToExistingInstanceResume',
+		'ApplyShareResume',
+		'BulkUpdateContentResume',
 	)
 	.add(
 		...refusedWhileRunning(InstallExistingInstance),
 		...refusedWhileRunning(InstallPackToExistingInstance),
 		...refusedWhileRunning(ApplyShare),
 		...refusedWhileRunning(BulkUpdateContent),
+		remoteResume(InstallExistingInstance),
+		remoteResume(InstallPackToExistingInstance),
+		remoteResume(ApplyShare),
+		remoteResume(BulkUpdateContent),
 	)
 	.middleware(HostAccess)
 
@@ -353,9 +378,10 @@ export class WorkflowRunNotFound extends Schema.TaggedError<WorkflowRunNotFound>
 }
 
 export const WorkflowRpcs = RpcGroup.make(
-	/** Every run that has not finished, now and again after each change. */
+	/** Every run that has not finished, now and again after each change, until the session ends. */
 	Rpc.make('WatchWorkflows', {
 		success: Schema.Array(WorkflowRun),
+		error: SessionEnded,
 		stream: true,
 	}).annotate(Remote, true),
 	/** Stops the run, even mid-download, and undoes what it did. */

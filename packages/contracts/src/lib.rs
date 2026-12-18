@@ -1,6 +1,5 @@
 //! The protocol between the App, Cores and their stores. A shape is written once here and generated
-//! to TypeScript in `ts/protocol.ts` and `ts/core.ts`, which
-//! `cargo test -p contracts` keeps fresh. Regenerate them with `WRITE_TS=1 node scripts/dev-runner.ts test contracts`.
+//! to TypeScript in `ts/protocol.ts`, which `cargo test -p contracts` keeps fresh. Regenerate them with `WRITE_TS=1 node scripts/dev-runner.ts test contracts`.
 
 use std::marker::PhantomData;
 
@@ -10,7 +9,6 @@ use serde::{Serialize, de::DeserializeOwned};
 #[cfg(feature = "client")]
 pub mod client;
 mod content_store;
-pub mod core;
 pub mod error;
 mod instance;
 pub mod rest;
@@ -27,6 +25,13 @@ pub use side::Side;
 
 /// Bumped only when old and new sides can no longer talk to each other. Releases do not touch it.
 pub const PROTOCOL_VERSION: u32 = 2;
+
+/// The header a dangerous Core call's fresh ticket travels in.
+pub const TICKET_HEADER: &str = "x-amberite-ticket";
+
+/// What a Core's `GET /rpc` upgrades to: `CoreRpcs` as NDJSON, one client per connection, as the
+/// session its bearer names.
+pub const RPC_PROTOCOL: &str = "amberite-rpc";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
@@ -153,11 +158,11 @@ impl<S, R> ResponseBody for Upgrade<S, R> {
 /// ```ignore
 /// contracts::endpoints! {
 ///     /// The TypeScript object's doc.
-///     group core;
+///     group library;
 ///
 ///     /// A route's doc.
-///     GetServer: Get "/servers/{id}", Session, ServerId, (), Empty => Json<CoreServer>;
-///     DeleteServer: Delete "/servers/{id}", Session, ServerId, (), Empty => Empty, dangerous;
+///     GetInstance: Get "/instances/{id}", Session, InstanceId, (), Empty => Json<Instance>;
+///     DeleteInstance: Delete "/instances/{id}", Session, InstanceId, (), Empty => Empty, dangerous;
 /// }
 /// ```
 ///

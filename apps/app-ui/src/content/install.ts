@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Command, UiSchema } from 'effect/ui'
 
+import { causeMessage } from '../causeMessage.ts'
 import { engines, onEngine } from './engineCall.ts'
 
 /** What starting an install ends with: the project's id, and why it failed. */
@@ -54,10 +55,10 @@ export class InstallProject extends Command.Service<InstallProject>()('content/I
 							contentType: contentType(projectType),
 						}),
 					).pipe(
-						Effect.match({
+						Effect.matchCause({
 							onSuccess: () => InstallOutcome.Installed({ projectId }),
-							onFailure: (error) =>
-								InstallOutcome.InstallFailed({ projectId, reason: error.message }),
+							onFailure: (cause) =>
+								InstallOutcome.InstallFailed({ projectId, reason: causeMessage(cause) }),
 						}),
 						Effect.provideContext(context),
 					),
@@ -121,9 +122,12 @@ export class InstallModpack extends Command.Service<InstallModpack>()('content/I
 							return ModpackOutcome.Installed({ projectId: pack.projectId })
 						}),
 					).pipe(
-						Effect.catch((error) =>
+						Effect.catchCause((cause) =>
 							Effect.succeed(
-								ModpackOutcome.InstallFailed({ projectId: pack.projectId, reason: error.message }),
+								ModpackOutcome.InstallFailed({
+									projectId: pack.projectId,
+									reason: causeMessage(cause),
+								}),
 							),
 						),
 						Effect.provideContext(context),

@@ -39,17 +39,6 @@ pub async fn set(sql: &SqliteClient, settings: &ServerSettings) -> Result<()> {
     Ok(())
 }
 
-/// Changes some settings and keeps the rest.
-pub async fn change(
-    sql: &SqliteClient,
-    change: impl FnOnce(&mut ServerSettings),
-) -> Result<ServerSettings> {
-    let mut settings = get(sql).await?;
-    change(&mut settings);
-    set(sql, &settings).await?;
-    Ok(settings)
-}
-
 /// The settings now, then after each write.
 pub fn watch(
     sql: &SqliteClient,

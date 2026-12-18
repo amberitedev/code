@@ -15,48 +15,53 @@ const file = (path: string, shared: boolean, blocked = false) => ({
 })
 
 it.effect('pushes the files the owner ticked and drops the ones they unticked', () =>
-	Effect.map(HtmlScene.make(PublishModalNoDeps, { instanceId: 'mine' }), (scene) =>
-		scene
-			.shared(I18n, englishIntl)
-			.loaded('preview', {
-				sharedInstanceId: 'share',
-				latestVersion: 2,
-				diffs: [],
-				files: [
-					file('options.txt', true),
-					file('servers.dat', false),
-					file('saves/world', false, true),
-				],
-			})
-			.childEmit(Checkbox, 'servers.dat', { _tag: 'Toggled', checked: true })
-			.childEmit(Checkbox, 'options.txt', { _tag: 'Toggled', checked: false })
-			.click(HtmlLocator.role('button', { name: 'Push update' }))
-			.expectExact(
-				PublishShare.make({
-					instanceId: 'mine',
-					filePaths: ['servers.dat'],
-					removedPaths: ['options.txt'],
-				}),
-			)
-			.resolve(PublishShare, { _tag: 'Pushed' })
-			.emitted({ _tag: 'Closed' }),
+	Effect.map(
+		HtmlScene.make(PublishModalNoDeps, { instanceId: 'mine', serverCoreId: 'home' }),
+		(scene) =>
+			scene
+				.shared(I18n, englishIntl)
+				.loaded('preview', {
+					sharedInstanceId: 'share',
+					latestVersion: 2,
+					diffs: [],
+					files: [
+						file('options.txt', true),
+						file('servers.dat', false),
+						file('saves/world', false, true),
+					],
+				})
+				.childEmit(Checkbox, 'servers.dat', { _tag: 'Toggled', checked: true })
+				.childEmit(Checkbox, 'options.txt', { _tag: 'Toggled', checked: false })
+				.click(HtmlLocator.role('button', { name: 'Push update' }))
+				.expectExact(
+					PublishShare.make({
+						instanceId: 'mine',
+						filePaths: ['servers.dat'],
+						removedPaths: ['options.txt'],
+						serverCoreId: 'home',
+					}),
+				)
+				.resolve(PublishShare, { _tag: 'Pushed', sharedInstanceId: 'share' })
+				.emitted({ _tag: 'Closed', pushed: 'share' }),
 	),
 )
 
 it.effect('cannot push when nothing changed until a file is toggled', () =>
-	Effect.map(HtmlScene.make(PublishModalNoDeps, { instanceId: 'mine' }), (scene) =>
-		scene
-			.shared(I18n, englishIntl)
-			.loaded('preview', {
-				sharedInstanceId: 'share',
-				latestVersion: 2,
-				diffs: [],
-				files: [file('options.txt', true), file('saves/world', false, true)],
-			})
-			.expect(HtmlLocator.role('button', { name: 'Push update' }))
-			.toBeDisabled()
-			.childEmit(Checkbox, 'options.txt', { _tag: 'Toggled', checked: false })
-			.expect(HtmlLocator.role('button', { name: 'Push update' }))
-			.toBeDisabled(false),
+	Effect.map(
+		HtmlScene.make(PublishModalNoDeps, { instanceId: 'mine', serverCoreId: null }),
+		(scene) =>
+			scene
+				.shared(I18n, englishIntl)
+				.loaded('preview', {
+					sharedInstanceId: 'share',
+					latestVersion: 2,
+					diffs: [],
+					files: [file('options.txt', true), file('saves/world', false, true)],
+				})
+				.expect(HtmlLocator.role('button', { name: 'Push update' }))
+				.toBeDisabled()
+				.childEmit(Checkbox, 'options.txt', { _tag: 'Toggled', checked: false })
+				.expect(HtmlLocator.role('button', { name: 'Push update' }))
+				.toBeDisabled(false),
 	),
 )

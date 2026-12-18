@@ -7,14 +7,14 @@ import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 import * as NodeSqlite from 'node:sqlite'
-import { core as coreApi } from '@amberite/contracts/core'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Stream from 'effect/Stream'
 
 import { writeLocalWranglerConfig } from '../../../scripts/wrangler-config.ts'
 import { backendSession, rpc } from './backend.ts'
-import { answers, call } from './call.ts'
+import { answers } from './call.ts'
+import { onCore } from './engine.ts'
 import {
 	type Account,
 	type App,
@@ -307,6 +307,6 @@ async function pair(index: number, dir: string, owner: Account | null): Promise<
 		() => coreValue(dir, 'SELECT owner_user_id FROM core WHERE id = 1'),
 		{ timeoutMs: 60_000 },
 	)
-	await call(core, coreApi.AcceptEula)
+	await onCore(core, (rpc) => rpc.AcceptEula())
 	return core
 }

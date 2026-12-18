@@ -1,8 +1,6 @@
 import * as Schema from 'effect/Schema'
 import { Raw, endpoint } from './endpoint'
 import { IconConfig } from '@modrinth/content-management'
-import { Dialer } from './protocol'
-import { CoreSession } from './core'
 import {
 	DesyncServerMode,
 	ImportLauncherType,
@@ -13,46 +11,6 @@ import {
 	WorldWithInstance,
 } from './engine'
 
-export const CoreTarget = Schema.Struct({
-	core_id: Schema.String,
-	account: Schema.String,
-	/** The SHA-256 of the Core's certificate. */
-	fingerprint: Schema.String,
-	/** Where the Core is on its own network, `https://ip:port`. */
-	address: Schema.String,
-	/** Where the backend's introduction says the Core is. */
-	introduced: Schema.NullOr(Schema.Array(Schema.String)),
-})
-export type CoreTarget = typeof CoreTarget.Type
-
-export const Reached = Schema.Literals(['local', 'internet'])
-export type Reached = typeof Reached.Type
-
-export const CoreRoute = Schema.Struct({
-	/** Requests to the Core go here. They are answered `core_offline` while it is not reached. */
-	base: Schema.String,
-	reached: Schema.NullOr(Reached),
-	/**
-	 * This device, for the backend to introduce to the Core. Set when the Core was not reached
-	 * and no introduction was given.
-	 */
-	dialer: Schema.NullOr(Dialer),
-})
-export type CoreRoute = typeof CoreRoute.Type
-
-export const NewCoreSession = Schema.Struct({
-	core_id: Schema.String,
-	account: Schema.String,
-	fingerprint: Schema.String,
-	ticket: Schema.String,
-})
-export type NewCoreSession = typeof NewCoreSession.Type
-
-export const CoreSessionKey = Schema.Struct({
-	core_id: Schema.String,
-	account: Schema.String,
-})
-export type CoreSessionKey = typeof CoreSessionKey.Type
 
 export const NewShortcut = Schema.Struct({
 	instance_name: Schema.String,
@@ -688,25 +646,6 @@ export type GeneratedInstanceIcon = typeof GeneratedInstanceIcon.Type
 
 export const health = {
 	checkHealth: endpoint('GET', '/health', { auth: 'none' }),
-}
-
-export const pairedCores = {
-	connectCore: endpoint('POST', '/app/cores/connect', {
-		auth: 'none',
-		body: CoreTarget,
-		response: CoreRoute,
-	}),
-	signInToCore: endpoint('POST', '/app/cores/sessions', {
-		auth: 'none',
-		body: NewCoreSession,
-		response: CoreSession,
-	}),
-	signOutOfCore: endpoint('DELETE', '/app/cores/sessions', { auth: 'none', query: CoreSessionKey }),
-	checkCoreSession: endpoint('GET', '/app/cores/sessions', {
-		auth: 'none',
-		query: CoreSessionKey,
-		response: Schema.Boolean,
-	}),
 }
 
 export const desktop = {

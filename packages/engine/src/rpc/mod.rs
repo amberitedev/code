@@ -23,6 +23,9 @@ mod worlds;
 use std::sync::Arc;
 
 pub(crate) use self::files::Uploads;
+pub use self::shared::{
+    loader, release_channel, to_engine_loader, to_engine_release_channel,
+};
 
 use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder, RpcServerOptions};
@@ -262,17 +265,20 @@ macro_rules! unary {
 }
 
 /// Adds stream handlers that are methods of [`Handlers`]: `fn(&self, Payload, RpcContext) ->
-/// impl Stream<Item = Result<Success, E>> + Send + 'static`, `E` as for [`unary`].
+/// impl Stream<Item = Result<Success, E>> + Send + 'static`, `E` as for [`unary`]. A stream ends
+/// with the caller's session.
 macro_rules! streams {
     ($builder:expr, $rpc:expr, [$($method:ident),+ $(,)?]) => {{
         let builder = $builder;
         $(
             let builder = builder.handle_stream({
                 let rpc = $rpc.clone();
-                move |payload, call| {
-                    futures::StreamExt::map(rpc.$method(payload, call), |item| {
+                move |payload, call: rsfx::rpc::RpcContext| {
+                    let ended = rpc.access.clone().ended(&call);
+                    let stream = futures::StreamExt::map(rpc.$method(payload, call), |item| {
                         item.map_err(Into::into)
-                    })
+                    });
+                    $crate::rpc::until_ended(stream, ended)
                 }
             });
         )+
@@ -281,6 +287,40 @@ macro_rules! streams {
 }
 
 use {streams, unary};
+
+/// Ends `stream` once `ended` resolves, failing it with `SessionEnded` so the client signs in
+/// again.
+pub fn until_ended<T, E>(
+    stream: impl futures::Stream<Item = Result<T, Failure<E>>> + Send + 'static,
+    ended: futures::future::BoxFuture<'static, ()>,
+) -> impl futures::Stream<Item = Result<T, Failure<E>>> + Send + 'static
+where
+    T: Send + 'static,
+    E: From<SessionEnded> + Send + 'static,
+{
+    use futures::StreamExt as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    // `TakeUntil::is_stopped` is also true once the stream ends by itself.
+    let stopped = std::sync::Arc::new(AtomicBool::new(false));
+    let stop = {
+        let stopped = stopped.clone();
+        async move {
+            ended.await;
+            stopped.store(true, Ordering::Relaxed);
+        }
+    };
+    stream
+        .map(Some)
+        .take_until(stop)
+        .chain(futures::stream::once(async move {
+            stopped.load(Ordering::Relaxed).then(|| {
+                Err(fail(SessionEnded {
+                    message: "This session ended. Sign in again.".into(),
+                }))
+            })
+        }))
+        .filter_map(futures::future::ready)
+}
 
 /// The engine failed: its error as the contract's, classed as the UI shows it.
 fn failed(error: crate::Error) -> EngineError {
@@ -306,6 +346,15 @@ fn failed(error: crate::Error) -> EngineError {
         _ => failure_kind(&error),
     };
     EngineFailure { kind, message }.into()
+}
+
+/// The engine failed in a host's own call: its error as the contract's.
+pub fn failure(error: &crate::Error) -> EngineFailure {
+    tracing::warn!("{error:?}");
+    EngineFailure {
+        kind: failure_kind(error),
+        message: format!("{error:#}"),
+    }
 }
 
 /// What went wrong, as the UI tells failures apart.

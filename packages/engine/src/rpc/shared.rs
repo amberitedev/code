@@ -12,7 +12,7 @@ use crate::state;
 
 import!({ ModLoader, ProjectType, ReleaseChannel } from "@amberite/contracts/engine");
 
-pub(crate) fn loader(loader: state::ModLoader) -> ModLoader {
+pub fn loader(loader: state::ModLoader) -> ModLoader {
     use state::ModLoader as Loader;
     match loader {
         Loader::Vanilla => ModLoader::Vanilla,
@@ -24,7 +24,7 @@ pub(crate) fn loader(loader: state::ModLoader) -> ModLoader {
     }
 }
 
-pub(crate) fn to_engine_loader(loader: ModLoader) -> state::ModLoader {
+pub fn to_engine_loader(loader: ModLoader) -> state::ModLoader {
     use state::ModLoader as Loader;
     match loader {
         ModLoader::Vanilla => Loader::Vanilla,
@@ -36,9 +36,7 @@ pub(crate) fn to_engine_loader(loader: ModLoader) -> state::ModLoader {
     }
 }
 
-pub(super) fn release_channel(
-    channel: state::ReleaseChannel,
-) -> ReleaseChannel {
+pub fn release_channel(channel: state::ReleaseChannel) -> ReleaseChannel {
     use state::ReleaseChannel as Channel;
     match channel {
         Channel::Release => ReleaseChannel::Release,
@@ -47,7 +45,7 @@ pub(super) fn release_channel(
     }
 }
 
-pub(super) fn to_engine_release_channel(
+pub fn to_engine_release_channel(
     channel: ReleaseChannel,
 ) -> state::ReleaseChannel {
     use state::ReleaseChannel as Channel;

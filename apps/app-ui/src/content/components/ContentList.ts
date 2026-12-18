@@ -1,4 +1,5 @@
 import type { Instance, WorkflowRun } from '@amberite/contracts/engine'
+import type { Project, TeamMember, Version } from '@amberite/contracts/modrinth'
 import {
 	InstanceContent,
 	InstanceInfo,
@@ -41,12 +42,14 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { FileDrop } from 'effect/ui/kit'
 
+import { causeMessage } from '../../causeMessage.ts'
 import { AppRoute } from '../../routes.ts'
 import {
 	applyFilters,
 	ContentSort,
 	type ContentEntry,
 	filterOptions,
+	heldFile,
 	type Names,
 	pickFilters,
 	projectIds,
@@ -195,6 +198,7 @@ const ContentListMessage = UiSchema.TaggedEnum({
 	ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
 	FinishedChange: { paths: Schema.Array(Schema.String) },
 	FailedChange: { paths: Schema.Array(Schema.String), reason: Schema.String },
+	FileInUse: { paths: Schema.Array(Schema.String), path: Schema.String },
 	FinishedUpload: { count: Schema.Number },
 	FailedUpload: { reason: Schema.String },
 	Ignored: {},
@@ -202,6 +206,29 @@ const ContentListMessage = UiSchema.TaggedEnum({
 type ContentListMessage = typeof ContentListMessage.Type
 
 const At = { where: Where, instanceId: Schema.String }
+
+type Lookups<A> = ReadonlyArray<{
+	readonly args: { readonly id: string }
+	readonly result: AsyncResult.AsyncResult<A, unknown>
+}>
+
+const loaded = <A>(lookups: Lookups<A>) =>
+	new Map(
+		lookups.flatMap(({ args, result }) =>
+			AsyncResult.isSuccess(result) ? [[args.id, result.value] as const] : [],
+		),
+	)
+
+/** The Modrinth lookups the list has finished. */
+const namesOf = (queries: {
+	readonly projects: Lookups<Project>
+	readonly versions: Lookups<Version>
+	readonly teams: Lookups<ReadonlyArray<TeamMember>>
+}): Names => ({
+	projects: loaded(queries.projects),
+	versions: loaded(queries.versions),
+	teams: loaded(queries.teams),
+})
 
 /** Changes files of the list, one after another; the list's watch shows each as it lands. */
 export class ChangeContent extends Command.Service<ChangeContent>()('content/ChangeContent', {
@@ -241,11 +268,15 @@ export class ChangeContent extends Command.Service<ChangeContent>()('content/Cha
 							{ discard: true },
 						),
 					).pipe(
-						Effect.match({
-							onSuccess: () => ContentListMessage.FinishedChange({ paths }),
-							onFailure: (error) =>
-								ContentListMessage.FailedChange({ paths, reason: error.message }),
+						Effect.as(ContentListMessage.FinishedChange({ paths })),
+						Effect.catchTags({
+							FileBusy: ({ path }) => Effect.succeed(ContentListMessage.FileInUse({ paths, path })),
 						}),
+						Effect.catchCause((cause) =>
+							Effect.succeed(
+								ContentListMessage.FailedChange({ paths, reason: causeMessage(cause) }),
+							),
+						),
 						Effect.provideContext(context),
 					),
 		),
@@ -263,10 +294,10 @@ export class RefreshUpdates extends Command.Service<RefreshUpdates>()('content/R
 			(context) =>
 				({ where, instanceId }) =>
 					onEngine(where, (engine) => engine.RefreshContentUpdates({ instanceId })).pipe(
-						Effect.match({
+						Effect.matchCause({
 							onSuccess: () => ContentListMessage.FinishedChange({ paths: [] }),
-							onFailure: (error) =>
-								ContentListMessage.FailedChange({ paths: [], reason: error.message }),
+							onFailure: (cause) =>
+								ContentListMessage.FailedChange({ paths: [], reason: causeMessage(cause) }),
 						}),
 						Effect.provideContext(context),
 					),
@@ -292,9 +323,10 @@ class UploadContent extends Command.Service<UploadContent>()('content/UploadCont
 							files.map((file) => ({ path: file.name, file })),
 						),
 					).pipe(
-						Effect.match({
+						Effect.matchCause({
 							onSuccess: () => ContentListMessage.FinishedUpload({ count: files.length }),
-							onFailure: (error) => ContentListMessage.FailedUpload({ reason: error.message }),
+							onFailure: (cause) =>
+								ContentListMessage.FailedUpload({ reason: causeMessage(cause) }),
 						}),
 						Effect.provideContext(context),
 					),
@@ -486,6 +518,22 @@ const ContentListNoDeps = Html.component({
 					},
 				}),
 			),
+		FileInUse: ($, { paths, path }) => {
+			const row = AsyncResult.getOrElse($.queries.content, () => []).find(
+				(each) => each.path === path,
+			)
+			const title = row === undefined ? path : toEntry(row, namesOf($.queries)).title
+			return $.evolve({ busy: (busy) => without(busy, paths) }).send(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: $.reads.intl.formatMessage(messages.changeFailed),
+						text: heldFile($.props.where, title),
+						type: 'error',
+					},
+				}),
+			)
+		},
 		FinishedUpload: ($, { count }) =>
 			$.send(
 				Notifications,
@@ -537,23 +585,7 @@ const ContentListNoDeps = Html.component({
 								entry.type === 'mod' && instance.loader !== 'vanilla' ? instance.loader : null,
 						},
 					})
-		const names: Names = {
-			projects: new Map(
-				h.queries.projects.flatMap(({ args, result }) =>
-					AsyncResult.isSuccess(result) ? [[args.id, result.value] as const] : [],
-				),
-			),
-			versions: new Map(
-				h.queries.versions.flatMap(({ args, result }) =>
-					AsyncResult.isSuccess(result) ? [[args.id, result.value] as const] : [],
-				),
-			),
-			teams: new Map(
-				h.queries.teams.flatMap(({ args, result }) =>
-					AsyncResult.isSuccess(result) ? [[args.id, result.value] as const] : [],
-				),
-			),
-		}
+		const names = namesOf(h.queries)
 		const linked = AsyncResult.isSuccess(h.queries.linked) ? h.queries.linked.value : null
 		const instanceSearch =
 			where._tag === 'Core' ? { i: instanceId, core: where.coreId } : { i: instanceId }

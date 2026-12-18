@@ -3,16 +3,17 @@
 //! and never on the token.
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use contracts::{
-    ApiError, ErrorCode,
-    core::{Action, ActionUser, CoreSession, CoreUser, SignedIn},
-};
+use contracts::{ApiError, ErrorCode};
 use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
 use super::{Caller, activity, keys::Keys, tickets};
 use crate::{api::internal, db};
+
+rsfx::import!({
+    Action, ActionUser, CoreSession, CoreUser, SignedIn
+} from "@amberite/contracts/core");
 
 /// A session ends this long after it was last used.
 pub const IDLE_S: i64 = 30 * 86_400;
@@ -193,9 +194,9 @@ fn session(row: Row, current: Option<&str>) -> CoreSession {
             avatar_url,
         },
         device_name,
-        created_at: super::at(created_at),
-        last_used_at: super::at(last_used_at),
-        expires_at: super::at(expires_at.min(last_used_at + IDLE_S)),
+        created_at: super::at(created_at).into(),
+        last_used_at: super::at(last_used_at).into(),
+        expires_at: super::at(expires_at.min(last_used_at + IDLE_S)).into(),
     }
 }
 
