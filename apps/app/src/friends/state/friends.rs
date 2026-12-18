@@ -1,19 +1,16 @@
 use super::TunnelSocket;
+use super::social::Social;
 use super::tunnel::InternalTunnelSocket;
-use crate::accounts::self_hosted::{backend, client};
 use crate::accounts::state::ModrinthCredentials;
 use crate::presence::Presence;
 use crate::state::Desktop;
-use anyhow::bail;
 use async_tungstenite::WebSocketSender;
 use async_tungstenite::tokio::{ConnectStream, connect_async};
 use async_tungstenite::tungstenite::Message;
 use async_tungstenite::tungstenite::client::IntoClientRequest;
 use bytes::Bytes;
 use chrono::Utc;
-use contracts::rest::UserFriend;
 use dashmap::DashMap;
-use engine::sharing::backend::Backend;
 use engine::{FetchSemaphore, ProcessManager, Sessions};
 
 use futures::{SinkExt, StreamExt};
@@ -30,8 +27,7 @@ use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 rsfx::import!({
-    BackendError, BackendRpcs, FriendsClientMessage, FriendsServerMessage, Paths,
-    UserFriend as BackendUserFriend, UserStatus
+    FriendsClientMessage, FriendsServerMessage, Paths
 } from "@amberite/contracts/backend");
 
 pub(super) type WriteSocket =
@@ -42,7 +38,7 @@ pub struct FriendsSocket {
     write: WriteSocket,
     connection_lock: Mutex<()>,
     connection_generation: Arc<AtomicU64>,
-    user_statuses: Arc<DashMap<String, UserStatus>>,
+    social: Social,
     tunnel_sockets: TunnelSockets,
 }
 
@@ -58,7 +54,7 @@ impl FriendsSocket {
             write: Arc::new(RwLock::new(None)),
             connection_lock: Mutex::new(()),
             connection_generation: Arc::new(AtomicU64::new(0)),
-            user_statuses: Arc::new(DashMap::new()),
+            social: Social::default(),
             tunnel_sockets: Arc::new(DashMap::new()),
         }
     }
@@ -123,8 +119,16 @@ impl FriendsSocket {
                     let write_handle = self.write.clone();
                     let connection_generation_handle =
                         self.connection_generation.clone();
-                    let statuses = self.user_statuses.clone();
+                    let social = self.social.clone();
+                    let sessions = sessions.clone();
                     let sockets = self.tunnel_sockets.clone();
+                    tokio::spawn({
+                        let (social, sessions) =
+                            (social.clone(), sessions.clone());
+                        async move {
+                            refresh(&social, &sessions).await;
+                        }
+                    });
 
                     tokio::spawn(async move {
                         let mut read_stream = read;
@@ -175,20 +179,27 @@ impl FriendsSocket {
 
                                     match server_message {
                                         FriendsServerMessage::StatusUpdate { status } => {
-                                            statuses.insert(status.user_id.clone(), status);
+                                            social.set_status(status);
                                         },
                                         FriendsServerMessage::UserOffline { id } => {
-                                            statuses.remove(&id);
+                                            social.set_offline(&id);
                                         }
-                                        FriendsServerMessage::FriendStatuses { statuses: new_statuses } => {
-                                            statuses.clear();
-                                            new_statuses.into_iter().for_each(|status| {
-                                                statuses.insert(status.user_id.clone(), status);
+                                        FriendsServerMessage::FriendStatuses { statuses } => {
+                                            social.set_online(statuses);
+                                        }
+                                        // A request arrived, or one was accepted, declined or ended.
+                                        FriendsServerMessage::FriendRequest { .. }
+                                        | FriendsServerMessage::FriendRequestRejected { .. } => {
+                                            let (social, sessions) = (social.clone(), sessions.clone());
+                                            tokio::spawn(async move {
+                                                if let Err(error) = social.refresh_friends(&sessions).await {
+                                                    tracing::warn!("Could not read the friends again: {error:#}");
+                                                }
                                             });
-                                        }
-                                        FriendsServerMessage::FriendRequestRejected { from } => {
-                                            statuses.remove(&from);
                                         },
+                                        FriendsServerMessage::Notified { notification } => {
+                                            social.notified(notification);
+                                        }
 
                                         FriendsServerMessage::FriendSocketListening { .. } => {}, // TODO
                                         FriendsServerMessage::FriendSocketStoppedListening { .. } => {}, // TODO
@@ -219,9 +230,9 @@ impl FriendsSocket {
                                                     let _ = stream.lock().await.write_all(&data.0).await;
                                                 }
                                         },
-                                        FriendsServerMessage::FriendRequest { .. }
-                                        | FriendsServerMessage::Notified { .. }
-                                        | FriendsServerMessage::SharedInstanceChanged { .. } => {}
+                                        FriendsServerMessage::SharedInstanceChanged { .. } => {
+                                            social.share_changed();
+                                        }
                                     }
                                 }
                                 Err(e) => {
@@ -250,10 +261,18 @@ impl FriendsSocket {
                     tracing::error!(
                         "Error connecting to friends socket: {e:?}"
                     );
+                    self.social.settle(
+                        super::account(sessions)
+                            .ok()
+                            .flatten()
+                            .map(|account| account.user_id),
+                    );
 
                     return Err(engine::Error::from(e));
                 }
             }
+        } else {
+            self.social.forget();
         }
 
         Ok(())
@@ -313,7 +332,7 @@ impl FriendsSocket {
         let write_half = write_lock.take();
         drop(write_lock);
 
-        self.user_statuses.clear();
+        self.social.forget();
         self.tunnel_sockets.clear();
 
         if let Some(mut write_half) = write_half {
@@ -337,56 +356,9 @@ impl FriendsSocket {
         .await
     }
 
-    #[tracing::instrument(skip_all)]
-    pub async fn friends(
-        sessions: &Sessions,
-    ) -> engine::Result<Vec<UserFriend>> {
-        let Some(session) = backend(sessions)? else {
-            return Ok(Vec::new());
-        };
-        let backend = client(&session.base_url, &session.bearer)?;
-        let friends = backend.call(backend_rpcs::ListFriends).await?;
-        friends.into_iter().map(user_friend).collect()
-    }
-
-    #[tracing::instrument(skip(self))]
-    pub fn friend_statuses(&self) -> Vec<UserStatus> {
-        self.user_statuses
-            .iter()
-            .map(|x| x.value().clone())
-            .collect()
-    }
-
-    #[tracing::instrument(skip(sessions))]
-    pub async fn add_friend(
-        user_id: &str,
-        sessions: &Sessions,
-    ) -> engine::Result<()> {
-        let backend = signed_in(sessions)?;
-        let id = user_id.to_owned();
-        match backend.call(backend_rpcs::AddFriend { id }).await {
-            Err(error)
-                if matches!(
-                    error.refused(),
-                    Some(BackendError::NotFound(_))
-                ) =>
-            {
-                bail!("no user found with username \"{user_id}\"")
-            }
-            result => Ok(result?),
-        }
-    }
-
-    #[tracing::instrument(skip(sessions))]
-    pub async fn remove_friend(
-        user_id: &str,
-        sessions: &Sessions,
-    ) -> engine::Result<()> {
-        let id = user_id.to_owned();
-        signed_in(sessions)?
-            .call(backend_rpcs::RemoveFriend { id })
-            .await?;
-        Ok(())
+    /// The friends list and unread notifications, live.
+    pub fn social(&self) -> &Social {
+        &self.social
     }
 
     #[tracing::instrument(skip(self))]
@@ -466,21 +438,18 @@ impl FriendsSocket {
     }
 }
 
-/// Our backend as the signed-in account, which friends need.
-fn signed_in(sessions: &Sessions) -> engine::Result<Backend> {
-    let Some(session) = backend(sessions)? else {
-        bail!("friends need an Amberite account")
-    };
-    client(&session.base_url, &session.bearer)
-}
-
-/// A friendship as the App's REST route carries it.
-fn user_friend(friend: BackendUserFriend) -> engine::Result<UserFriend> {
-    Ok(UserFriend {
-        id: friend.id,
-        friend_id: friend.friend_id,
-        accepted: friend.accepted,
-        created: chrono::DateTime::parse_from_rfc3339(&friend.created)?
-            .with_timezone(&Utc),
-    })
+/// Reads the friends and the unread notifications again, as on connecting.
+async fn refresh(social: &Social, sessions: &Sessions) {
+    if let Err(error) = social.refresh_friends(sessions).await {
+        tracing::warn!("Could not read the friends: {error:#}");
+        social.settle(
+            super::account(sessions)
+                .ok()
+                .flatten()
+                .map(|account| account.user_id),
+        );
+    }
+    if let Err(error) = social.refresh_notifications(sessions).await {
+        tracing::warn!("Could not read the notifications: {error:#}");
+    }
 }

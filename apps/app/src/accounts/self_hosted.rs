@@ -109,16 +109,18 @@ mod tests {
 
     #[tokio::test]
     async fn account_calls_go_to_the_backend_with_the_session() {
-        use backend_rpcs::ListFriends;
+        use backend_rpcs::{ListBlocks, ListFriends};
         use engine::sharing::backend::fake::FakeBackend;
-        rsfx::rpc::rpc_group!(struct Friends { ListFriends });
+        rsfx::rpc::rpc_group!(struct Friends { ListFriends, ListBlocks });
 
         engine::install_crypto_provider();
         let fake = FakeBackend::default();
-        fake.succeed::<ListFriends>(serde_json::json!([]));
+        fake.succeed::<ListFriends>(serde_json::json!([]))
+            .succeed::<ListBlocks>(serde_json::json!([]));
         let server = fake
             .server::<Friends>()
             .handle(fake.handler::<ListFriends>())
+            .handle(fake.handler::<ListBlocks>())
             .build()
             .unwrap();
         let api = FakeBackend::serve(server).await;
@@ -131,18 +133,17 @@ mod tests {
         .unwrap();
         set_sessions(&engine.sessions, Some(&credentials()));
 
-        let friends =
-            crate::friends::state::FriendsSocket::friends(&engine.sessions)
-                .await
-                .unwrap();
+        let social = crate::friends::state::Social::default();
+        social.refresh_friends(&engine.sessions).await.unwrap();
 
-        assert!(friends.is_empty());
-        let calls = fake.calls();
-        assert_eq!(fake.tags(), ["ListFriends"]);
-        assert_eq!(
-            calls[0].authorization.as_deref(),
-            Some("Bearer imported-session")
-        );
+        let friends = social.friends().get().unwrap();
+        assert!(friends.user_id.is_some() && friends.friends.is_empty());
+        let mut tags = fake.tags();
+        tags.sort();
+        assert_eq!(tags, ["ListBlocks", "ListFriends"]);
+        assert!(fake.calls().iter().all(|call| {
+            call.authorization.as_deref() == Some("Bearer imported-session")
+        }));
         assert_eq!(
             engine
                 .sessions

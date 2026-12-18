@@ -688,7 +688,6 @@ export const CacheValueType = Schema.Literals([
 	'modpack_files',
 	'embedded_content_metadata',
 	'project_versions',
-	'shared_instance_library',
 ])
 export type CacheValueType = typeof CacheValueType.Type
 
@@ -1664,17 +1663,6 @@ export const SharedInstanceRelink = Schema.Struct({
 	shared_instance_id: Schema.String,
 })
 export type SharedInstanceRelink = typeof SharedInstanceRelink.Type
-
-export const CachedSharedInstanceSummary = Schema.Struct({
-	shared_instance_id: Schema.String,
-	role: SharedInstanceRole,
-	manager_id: Schema.NullOr(Schema.String),
-	name: Schema.String,
-	icon_url: Schema.NullOr(Schema.String),
-	game_version: Schema.String,
-	loader: ModLoader,
-})
-export type CachedSharedInstanceSummary = typeof CachedSharedInstanceSummary.Type
 
 export const instances = {
 	ListInstances: endpoint('GET', '/instances', {

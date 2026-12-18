@@ -98,23 +98,23 @@ const addFriend = Effect.fn('social.addFriend')(function* (user: UserRow, target
 		if (existing.accepted) return yield* Conflict.of('alreadyFriends')
 		if (existing.friend_id !== user.id) return yield* Conflict.of('friendAcceptOwn')
 		yield* run`UPDATE friends SET accepted = 1 WHERE user_id = ${existing.user_id} AND friend_id = ${existing.friend_id}`
-		// Upstream sends each side only the other's presence. The request's sender is also told
-		// of the accept, which they would otherwise only see on their next friends list fetch.
+		// Upstream sends each side only the other's presence. Both sides are also told of the
+		// accept, which their Apps would otherwise only see on their next friends list fetch: the
+		// sender's, and the accepter's other installations.
 		const env = yield* Bindings
 		const [mine, theirs] = yield* Effect.forEach(
 			[user.id, target.id],
 			(id) => Effect.promise(() => env.FRIENDS.getByName(id).status()),
 			{ concurrency: 'unbounded' },
 		)
-		const accepted: FriendsServerMessage[] = [{ _tag: 'FriendRequest', from: user.id }]
-		if (mine) accepted.push({ _tag: 'StatusUpdate', status: mine })
-		yield* Effect.all(
-			[
-				notifyUser(target.id, ...accepted),
-				theirs ? notifyUser(user.id, { _tag: 'StatusUpdate', status: theirs }) : Effect.void,
-			],
-			{ concurrency: 'unbounded', discard: true },
-		)
+		const toSender: FriendsServerMessage[] = [{ _tag: 'FriendRequest', from: user.id }]
+		if (mine) toSender.push({ _tag: 'StatusUpdate', status: mine })
+		const toAccepter: FriendsServerMessage[] = [{ _tag: 'FriendRequest', from: target.id }]
+		if (theirs) toAccepter.push({ _tag: 'StatusUpdate', status: theirs })
+		yield* Effect.all([notifyUser(target.id, ...toSender), notifyUser(user.id, ...toAccepter)], {
+			concurrency: 'unbounded',
+			discard: true,
+		})
 		return
 	}
 	const privacy = preferences(target).social.friendPrivacy

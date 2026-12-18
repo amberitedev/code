@@ -91,8 +91,6 @@ export type ProtocolTypes = None<
 		StoreUsage: [generatedProtocol.StoreUsage, typeof protocol.StoreUsage]
 		IconBackground: [generatedProtocol.IconBackground, typeof protocol.IconBackground]
 		IconConfig: [generatedProtocol.IconConfig, typeof protocol.IconConfig]
-		UserStatus: [generatedProtocol.UserStatus, typeof protocol.UserStatus]
-		UserFriend: [generatedProtocol.UserFriend, typeof protocol.UserFriend]
 		Dialer: [generatedProtocol.Dialer, typeof protocol.Dialer]
 		RemovedFile: [generatedProtocol.RemovedFile, typeof protocol.RemovedFile]
 		UserIds: [generatedProtocol.UserIds, typeof protocol.UserIds]
@@ -504,10 +502,6 @@ export type EngineTypes = None<
 			typeof engine.SharedInstanceRelinkQuery,
 		]
 		SharedInstanceRelink: [generatedEngine.SharedInstanceRelink, typeof engine.SharedInstanceRelink]
-		CachedSharedInstanceSummary: [
-			generatedEngine.CachedSharedInstanceSummary,
-			typeof engine.CachedSharedInstanceSummary,
-		]
 	}>
 >
 export type EngineValues = None<WrongValues<typeof generatedEngine, typeof engine>>
@@ -717,7 +711,6 @@ export type AppTypes = None<
 		LocalIcon: [generatedApp.LocalIcon, typeof app.LocalIcon]
 		GeneratedIcon: [generatedApp.GeneratedIcon, typeof app.GeneratedIcon]
 		GeneratedInstanceIcon: [generatedApp.GeneratedInstanceIcon, typeof app.GeneratedInstanceIcon]
-		SharePublish: [generatedApp.SharePublish, typeof app.SharePublish]
 	}>
 >
 export type AppValues = None<WrongValues<typeof generatedApp, typeof app>>

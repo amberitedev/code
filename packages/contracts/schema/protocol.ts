@@ -297,21 +297,6 @@ export type StoreUsage = typeof StoreUsage.Type
 // Shapes the App's, the engine's and the Core's REST still use from the backend's old wire. The
 // backend's own contract is `src/backend.ts`.
 
-export const UserStatus = Schema.Struct({
-	user_id: Schema.String,
-	profile_name: Schema.NullOr(Schema.String),
-	last_update: Schema.String,
-})
-export type UserStatus = typeof UserStatus.Type
-
-export const UserFriend = Schema.Struct({
-	id: Schema.String,
-	friend_id: Schema.String,
-	accepted: Schema.Boolean,
-	created: Schema.String,
-})
-export type UserFriend = typeof UserFriend.Type
-
 export const Dialer = Schema.Struct({
 	/** SHA-256 of the certificate it will show, lowercase hex. */
 	id: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),

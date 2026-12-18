@@ -51,10 +51,6 @@ export type IconBackground = { "type": "color", value: string, } | { "type": "li
 
 export type IconConfig = { background: IconBackground, symbol: string, };
 
-export type UserStatus = { user_id: string, profile_name: string | null, last_update: string, };
-
-export type UserFriend = { id: string, friend_id: string, accepted: boolean, created: string, };
-
 export type Dialer = { 
 /**
  * SHA-256 of the certificate it will show, lowercase hex.
