@@ -12,15 +12,21 @@ use super::super::engine_rpcs::RemoveInstance;
 use super::super::engine_rpcs::{
     AddProjectFromVersion, GetLinkedModpack, InstallProjectWithDependencies,
     ListInstallCandidates, ListInstanceProjects, ListPackExportCandidates,
-    RemoveProject, RepairContent, SetProjectLocked, SetSide, SetSidesUnlocked,
-    SwitchProjectVersion, SyncContentFiles, ToggleProject, UpdateProject,
-    WatchContent,
+    RefreshContentUpdates, RemoveProject, RepairContent, SetProjectLocked,
+    SetSide, SetSidesUnlocked, SwitchProjectVersion, SyncContentFiles,
+    ToggleProject, UpdateProject, WatchContent,
 };
 use super::super::shared::modrinth;
-use super::{Ended, client, config, failed, failure, list_until, mine, serve};
+use super::{
+    Ended, FakeModrinth, client, config, failed, failure, list_until, mine,
+    serve,
+};
 use crate::Engine;
 use crate::state::tests::{add_instance, engine};
-use crate::state::{EditInstance, InstanceInstallStage, InstanceLink};
+use crate::state::{
+    CacheValue, CachedEntry, CachedFile, EditInstance, InstanceInstallStage,
+    InstanceLink,
+};
 
 rsfx::import!({
     ContentRow, ContentSide, DownloadReason, ProjectType
@@ -383,6 +389,71 @@ async fn the_content_list_follows_each_change() {
         list_until(&mut rows, |rows| row(rows, "mods/a.jar").is_none()).await;
     let paths: Vec<_> = last.iter().map(|row| row.path.as_str()).collect();
     assert_eq!(paths, ["mods/b.jar"]);
+}
+
+#[tokio::test]
+async fn refresh_shows_the_updates_it_finds_in_the_content_list() {
+    use sha1::Digest;
+
+    let dir = tempfile::tempdir().unwrap();
+    let jar = b"version 1";
+    let hash = hex::encode(sha1::Sha1::digest(jar));
+    let newer = json!({
+        "id": "v2", "project_id": "p", "author_id": "a", "name": "Newer",
+        "version_number": "2.0.0", "version_type": "release", "status": "listed",
+        "featured": false, "date_published": "2026-01-01T00:00:00Z", "downloads": 0,
+        "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
+        "files": [{
+            "url": "https://cdn.modrinth.com/data/p/versions/v2/a.jar",
+            "filename": "a.jar", "primary": true, "size": 9,
+            "hashes": {"sha1": "0".repeat(40)},
+        }],
+    });
+    let modrinth = FakeModrinth::default();
+    modrinth.answer(
+        "/v2/version_files/update_many",
+        200,
+        json!({ hash.clone(): [newer] }),
+    );
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.modrinth_api = Some(modrinth.serve().await);
+    let engine = Engine::new(config).await.unwrap();
+    add_instance(&engine, "mine", "mine").await;
+    let mods = mine(dir.path()).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("a.jar"), jar).unwrap();
+    // Modrinth already said the file is version v1 of project p.
+    let known = CacheValue::File(CachedFile {
+        hash,
+        project_id: "p".into(),
+        version_id: "v1".into(),
+    });
+    CachedEntry::upsert_many(&[known.get_entry()], &engine.pool)
+        .await
+        .unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(super::Host));
+    client
+        .call(SyncContentFiles {
+            instance_id: "mine".into(),
+        })
+        .await
+        .unwrap();
+
+    let mut rows = client.stream(watch("mine"));
+    let first = list_until(&mut rows, |rows| !rows.is_empty()).await;
+    assert_eq!(row(&first, "mods/a.jar").unwrap().update_version_id, None);
+
+    client
+        .call(RefreshContentUpdates {
+            instance_id: "mine".into(),
+        })
+        .await
+        .unwrap();
+    list_until(&mut rows, |rows| {
+        row(rows, "mods/a.jar")
+            .is_some_and(|row| row.update_version_id.as_deref() == Some("v2"))
+    })
+    .await;
 }
 
 #[tokio::test]

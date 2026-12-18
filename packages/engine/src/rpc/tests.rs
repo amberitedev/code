@@ -7,6 +7,7 @@ mod sharing;
 mod workflows;
 mod worlds;
 
+use std::collections::HashMap;
 use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,6 +33,82 @@ use crate::state::tests::{add_instance, config, engine};
 rsfx::import!({
     Forbidden, SessionEnded, SharedInstanceUsers, UploadScope
 } from "@amberite/contracts/engine");
+
+/// Modrinth's API and CDN on a free local port. A path answers what [`answer`](Self::answer) last
+/// set for it, and any other path an empty list.
+#[derive(Clone, Default)]
+struct FakeModrinth(Arc<std::sync::Mutex<HashMap<String, (u16, Vec<u8>)>>>);
+
+impl FakeModrinth {
+    fn answer(&self, path: &str, status: u16, body: impl ToString) {
+        self.answer_bytes(path, status, body.to_string().into_bytes());
+    }
+
+    fn answer_bytes(&self, path: &str, status: u16, body: Vec<u8>) {
+        self.0
+            .lock()
+            .unwrap()
+            .insert(path.to_owned(), (status, body));
+    }
+
+    /// Starts answering, and returns the API's URL for `EngineConfig::modrinth_api`.
+    async fn serve(&self) -> String {
+        use tokio::io::{
+            AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader,
+        };
+
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v2/", listener.local_addr().unwrap());
+        let fake = self.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let fake = fake.clone();
+                tokio::spawn(async move {
+                    let mut stream = BufReader::new(stream);
+                    let mut request = String::new();
+                    stream.read_line(&mut request).await.unwrap();
+                    let mut length = 0;
+                    loop {
+                        let mut header = String::new();
+                        stream.read_line(&mut header).await.unwrap();
+                        if header.trim().is_empty() {
+                            break;
+                        }
+                        if let Some((name, value)) = header.split_once(':')
+                            && name.eq_ignore_ascii_case("content-length")
+                        {
+                            length = value.trim().parse().unwrap();
+                        }
+                    }
+                    stream.read_exact(&mut vec![0; length]).await.unwrap();
+                    let target = request.split(' ').nth(1).unwrap_or_default();
+                    let path = target.split('?').next().unwrap_or_default();
+                    let (status, body) = fake
+                        .0
+                        .lock()
+                        .unwrap()
+                        .get(path)
+                        .cloned()
+                        .unwrap_or((200, b"[]".to_vec()));
+                    let head = format!(
+                        "HTTP/1.1 {status} X
+content-type: application/json
+content-length: {}
+connection: close
+
+",
+                        body.len()
+                    );
+                    let stream = stream.get_mut();
+                    stream.write_all(head.as_bytes()).await.unwrap();
+                    stream.write_all(&body).await.unwrap();
+                });
+            }
+        });
+        url
+    }
+}
 
 /// Lets in its one user, on the instance `allowed` only.
 struct OneInstance {

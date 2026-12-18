@@ -9,20 +9,22 @@ use rsfx::rpc::RpcClient;
 use rsfx::workflow::WorkflowRun as LiveRun;
 
 use super::super::engine_rpcs::{
-    ApplyShareDiscard, BulkUpdateContentDiscard, CancelWorkflow,
-    CopyInstanceDiscard, CreateInstanceDiscard, CreateInstanceResume,
-    CreateModpackInstanceDiscard, CreateSharedInstanceDiscard,
-    ImportInstanceDiscard, InstallExistingInstanceDiscard,
-    InstallPackToExistingInstanceDiscard, InstallPackToExistingInstanceResume,
-    WatchWorkflows,
+    ApplyShareDiscard, BulkUpdateContentDiscard, BulkUpdateContentResume,
+    CancelWorkflow, CopyInstanceDiscard, CreateInstanceDiscard,
+    CreateInstanceResume, CreateModpackInstanceDiscard,
+    CreateSharedInstanceDiscard, ImportInstanceDiscard,
+    InstallExistingInstanceDiscard, InstallPackToExistingInstanceDiscard,
+    InstallPackToExistingInstanceResume, SyncContentFiles, WatchWorkflows,
 };
-use super::{Ended, Host, config, failed, serve};
+use super::{Ended, FakeModrinth, Host, config, failed, serve};
 use crate::Engine;
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::sharing::backend::fake::FakeBackend;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::tests::{add_instance, engine};
-use crate::state::{BackendSession, BackendSessionKind};
+use crate::state::{
+    BackendSession, BackendSessionKind, CacheValue, CachedEntry, CachedFile,
+};
 use crate::workflows::stub::{self, Install};
 
 rsfx::import!({
@@ -1115,4 +1117,100 @@ async fn a_cancelled_bulk_update_restores_only_the_content_folders() {
     assert_eq!(read("mods/new.jar"), None);
     assert_eq!(read("config/a.txt").as_deref(), Some("theirs"));
     assert!(!backup.exists());
+}
+
+#[tokio::test]
+async fn an_update_whose_download_failed_installs_on_retry() {
+    use sha1::Digest;
+
+    let dir = tempfile::tempdir().unwrap();
+    let modrinth = FakeModrinth::default();
+    let api = modrinth.serve().await;
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.modrinth_api = Some(api.clone());
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:retry";
+    add_instance(&engine, id, "retry").await;
+    let mods = engine.directories.instances_dir().join("retry/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("a-1.jar"), "version 1").unwrap();
+    // Modrinth already said the file is version v1 of project p.
+    let known = CacheValue::File(CachedFile {
+        hash: hex::encode(sha1::Sha1::digest("version 1")),
+        project_id: "p".into(),
+        version_id: "v1".into(),
+    });
+    CachedEntry::upsert_many(&[known.get_entry()], &engine.pool)
+        .await
+        .unwrap();
+    client
+        .call(SyncContentFiles {
+            instance_id: id.into(),
+        })
+        .await
+        .unwrap();
+
+    let version = |id: &str, body: &str, published: &str| {
+        serde_json::json!({
+            "id": id, "project_id": "p", "author_id": "a", "name": id,
+            "version_number": id, "version_type": "release", "status": "listed",
+            "featured": false, "date_published": published, "downloads": 0,
+            "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
+            "files": [{
+                "url": format!("{api}files/{id}.jar"), "filename": format!("a-{id}.jar"),
+                "primary": true, "size": body.len(),
+                "hashes": {
+                    "sha1": hex::encode(sha1::Sha1::digest(body)),
+                    "sha512": hex::encode(sha2::Sha512::digest(body)),
+                },
+            }],
+        })
+    };
+    modrinth.answer(
+        "/v2/versions",
+        200,
+        serde_json::json!([
+            version("v1", "version 1", "2026-01-01T00:00:00Z"),
+            version("v2", "version 2", "2026-02-01T00:00:00Z"),
+        ]),
+    );
+    modrinth.answer("/v2/version_files/update_many", 200, "{}");
+    modrinth.answer("/v2/files/v2.jar", 500, "down");
+
+    let update = BulkUpdateContent {
+        run_id: "retry".into(),
+        instance_id: id.into(),
+        updates: vec![ContentUpdate {
+            project_path: "mods/a-1.jar".into(),
+            version_id: "v2".into(),
+        }],
+    };
+    let execution_id =
+        client.call(BulkUpdateContentDiscard(update)).await.unwrap();
+    let rows =
+        watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+            .await;
+    let error = failed_with(&rows, &execution_id).unwrap();
+    assert_eq!(error.phase, InstallPhaseId::DownloadingContent);
+    assert!(
+        error.cause.0.to_string().contains("500"),
+        "{:?}",
+        error.cause
+    );
+    assert_eq!(file_names(&mods), ["a-1.jar"]);
+
+    modrinth.answer("/v2/files/v2.jar", 200, "version 2");
+    client
+        .call(BulkUpdateContentResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert_eq!(file_names(&mods), ["a-v2.jar"]);
+    assert_eq!(
+        std::fs::read_to_string(mods.join("a-v2.jar")).unwrap(),
+        "version 2"
+    );
 }

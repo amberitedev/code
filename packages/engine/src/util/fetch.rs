@@ -355,9 +355,10 @@ pub static INSECURE_REQWEST_CLIENT: LazyLock<reqwest::Client> =
             .expect("client configuration should be valid")
     });
 
+// The engine's own tests serve downloads from a plain local server; every build ships https only.
 pub static REQWEST_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest_client_builder_with_timeout()
-        .https_only(true)
+        .https_only(!cfg!(test))
         .build()
         .expect("client configuration should be valid")
 });
@@ -372,7 +373,7 @@ pub static INSECURE_NO_TIMEOUT_REQWEST_CLIENT: LazyLock<reqwest::Client> =
 pub static NO_TIMEOUT_REQWEST_CLIENT: LazyLock<reqwest::Client> =
     LazyLock::new(|| {
         reqwest_client_builder()
-            .https_only(true)
+            .https_only(!cfg!(test))
             .build()
             .expect("client configuration should be valid")
     });
