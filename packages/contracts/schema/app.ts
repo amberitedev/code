@@ -3,7 +3,6 @@ import { endpoint } from './endpoint'
 import { DesyncServerMode, InstanceSyncedOptions } from './engine'
 
 
-
 export const IdParams = Schema.Struct({
 	id: Schema.String,
 })
@@ -402,7 +401,6 @@ export const DesyncQuery = Schema.Struct({
 })
 export type DesyncQuery = typeof DesyncQuery.Type
 
-
 export const LocalUpload = Schema.Struct({
 	op: Schema.String,
 	url: Schema.String,
@@ -432,13 +430,8 @@ export const ModrinthCredentials = Schema.Struct({
 })
 export type ModrinthCredentials = typeof ModrinthCredentials.Type
 
-
 export const health = {
 	checkHealth: endpoint('GET', '/health', { auth: 'none' }),
-}
-
-export const desktop = {
-	}),
 }
 
 export const gameOptions = {
@@ -575,8 +568,6 @@ export const syncedPacks = {
 		query: DesyncQuery,
 	}),
 }
-	}),
-}
 
 export const ops = {
 	listOps: endpoint('GET', '/app/ops', { auth: 'none', response: Schema.Array(Schema.String) }),
@@ -585,12 +576,5 @@ export const ops = {
 	saveInstanceFileAs: endpoint('POST', '/app/ops/instance-file-save', {
 		auth: 'none',
 		body: InstanceFileSave,
-	}),
-}
-
-		response: Schema.NullOr(Schema.String),
-	}),
-}
-
 	}),
 }

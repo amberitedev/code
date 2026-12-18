@@ -144,9 +144,18 @@ export const ScreenshotRpcs = RpcGroup.make(
 		payload: { keys: Schema.Array(ScreenshotKey) },
 		error: ScreenshotActionFailed,
 	}),
-	/** Copies the screenshots into a folder on this computer. */
+	/** Writes the screenshots into one ZIP file at `exportPath`, a folder in it per instance. */
 	Rpc.make('ExportScreenshots', {
 		payload: { keys: Schema.Array(ScreenshotKey), exportPath: hostPath() },
+		error: ScreenshotActionFailed,
+	}),
+	/**
+	 * Saves an edited screenshot, a PNG no larger than the original, over it or as a copy beside
+	 * it in the same group. Gives the saved screenshot's id.
+	 */
+	Rpc.make('SaveEditedScreenshot', {
+		payload: { key: ScreenshotKey, image: Schema.Uint8Array, replace: Schema.Boolean },
+		success: Schema.String,
 		error: ScreenshotActionFailed,
 	}),
 	/** Moves the screenshots into another instance's folder. */

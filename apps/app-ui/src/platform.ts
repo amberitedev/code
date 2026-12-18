@@ -4,6 +4,7 @@ import { EngineSocket } from '@amberite/client-runtime/engine'
 import { DesktopRpcs } from '@amberite/contracts/desktop'
 import { NotSignedIn } from '@amberite/contracts/engine'
 import {
+	AppEvents,
 	AppWindow,
 	Dialog,
 	FileUrls,

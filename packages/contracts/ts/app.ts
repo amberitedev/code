@@ -4,6 +4,9 @@
 import type { Endpoint } from './protocol'
 import type { InstanceSyncedOptions, DesyncServerMode } from './engine'
 
+export type NewShortcut = { instance_name: string, instance_id: string, output_path: string, server: string | null, singleplayer_world: string | null, };
+
+export type RecentIconConfigs = Array<IconConfig>;
 
 export type IdParams = { id: string, };
 
@@ -101,6 +104,27 @@ export type PackSyncTarget = { instance_id: string, name: string, game_version: 
 
 export type DesyncQuery = { mode: DesyncServerMode, };
 
+export type ScreenshotFile = { id: string, instance_id: string, instance_name: string, file_name: string, created_at: string, modified_at: number, group_id: string | null, path: string, };
+
+export type ScreenshotKey = { instance_id: string, file_name: string, };
+
+export type ScreenshotEdit = { instance_id: string, file_name: string, mode: ScreenshotEditSaveMode, };
+
+export type ScreenshotEditSaveMode = "create_copy" | "replace_edit";
+
+export type ScreenshotExport = { keys: Array<ScreenshotKey>, export_path: string, };
+
+export type ScreenshotMove = { keys: Array<ScreenshotKey>, target_instance_id: string, };
+
+export type ScreenshotGroup = { id: string, name: string, };
+
+export type NewScreenshotGroup = { name: string, screenshot_ids: Array<string>, };
+
+export type ScreenshotGroupUpdate = { name: string, };
+
+export type ScreenshotGroupMembershipUpdate = { screenshot_id: string, group_id?: string | null, };
+
+export type ScreenshotGroupImport = { id: string, name: string, screenshot_ids: Array<string>, };
 
 export type LocalUpload = { op: string, url: string, headers: { [key in string]: string }, path: string, 
 /**
@@ -120,12 +144,89 @@ path: string, destination: string, };
 
 export type ModrinthCredentials = { session: string, expires: string, user_id: string, active: boolean, };
 
+export type ServerJoin = { instance_id: string, address: string, };
+
+export type SingleplayerJoin = { instance_id: string, 
+/**
+ * The world's folder in `saves`.
+ */
+world: string, };
+
+export type InstanceVisibility = { instance_id: string, hidden: boolean, };
+
+export type RecentWorldsQuery = { limit: number, 
+/**
+ * A JSON array of statuses; every status when absent.
+ */
+display_statuses: string | null, };
+
+export type InstanceGroupDefinition = { id: string, name: string, };
+
+export type InstanceGroupMembershipUpdate = { instance_id: string, group_ids: Array<string>, };
+
+export type InstanceGroupRef = { id: string, };
+
+export type NewInstanceGroup = { name: string, };
+
+export type InstanceGroupUpdate = { name: string, };
+
+export type Launcher = { launcher_type: ImportLauncherType, };
+
+export type LauncherFolder = { launcher_type: ImportLauncherType, base_path: string, };
+
+export type ImportableInstance = { launcher_type: ImportLauncherType, instance_folder: string, };
+
+export type InstancePlay = { instance_id: string, server_address?: string | null, };
+
+export type ContentPathQuery = { project_path: string, };
+
+export type LocalProject = { path: string, project_type?: ProjectType | null, };
+
+export type LocalContentFile = { path: string, };
+
+export type MrpackExport = { location: string, included_overrides: Array<string>, excluded_overrides: Array<string>, version_id?: string | null, description?: string | null, name?: string | null, };
+
+export type LocalIcon = { path: string | null, };
+
+export type GeneratedIcon = { config: IconConfig, 
+/**
+ * The symbol, a PNG.
+ */
+symbol_bytes: Array<number>, add_to_recents: boolean, };
+
+export type GeneratedInstanceIcon = { config: IconConfig, 
+/**
+ * The symbol, a PNG.
+ */
+symbol_bytes: Array<number>, only_if_empty: boolean, };
 
 export const health = {
 	checkHealth: { method: "GET", path: "/health", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<null, null, void, void>,
 }
 
 export const desktop = {
+	createShortcut: { method: "POST", path: "/app/shortcuts", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, NewShortcut, string>,
+}
+
+export const library = {
+	listRecentIconConfigs: { method: "GET", path: "/app/library/recent-icon-configs", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, RecentIconConfigs>,
+	listHiddenInstances: { method: "GET", path: "/app/library/hidden-instances", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Array<string>>,
+	setInstanceHidden: { method: "PUT", path: "/app/library/hidden-instances", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, InstanceVisibility, void>,
+	cacheIcon: { method: "POST", path: "/app/library/icons", auth: "none", dangerous: false, untimed: false, body: "raw", response: "json" } as Endpoint<null, null, Blob, string>,
+	cacheGeneratedIcon: { method: "POST", path: "/app/library/icons/generated", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, GeneratedIcon, string>,
+	setGeneratedInstanceIcon: { method: "PUT", path: "/app/instances/{id}/icon/generated", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<IdParams, null, GeneratedInstanceIcon, string | null>,
+	listRecentWorlds: { method: "GET", path: "/app/worlds/recent", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, RecentWorldsQuery, void, Array<WorldWithInstance>>,
+	listInstanceWorlds: { method: "GET", path: "/app/instances/{id}/worlds", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<IdParams, null, void, Array<World>>,
+}
+
+export const instanceGroups = {
+	listInstanceGroups: { method: "GET", path: "/app/instance-groups", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Array<InstanceGroupDefinition>>,
+	listInstanceGroupMemberships: { method: "GET", path: "/app/instance-groups/memberships", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, { [key in string]: Array<string> }>,
+	createInstanceGroup: { method: "POST", path: "/app/instance-groups", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, NewInstanceGroup, InstanceGroupDefinition>,
+	renameInstanceGroup: { method: "PATCH", path: "/app/instance-groups/{id}", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<InstanceGroupRef, null, InstanceGroupUpdate, InstanceGroupDefinition>,
+	deleteInstanceGroup: { method: "DELETE", path: "/app/instance-groups/{id}", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<InstanceGroupRef, null, void, void>,
+	setInstanceGroupOrder: { method: "PUT", path: "/app/instance-groups/order", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, Array<string>, void>,
+	setInstanceGroupMemberships: { method: "PUT", path: "/app/instance-groups/memberships", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, Array<InstanceGroupMembershipUpdate>, void>,
 }
 
 export const gameOptions = {
@@ -165,6 +266,20 @@ export const syncedPacks = {
 	desyncPack: { method: "DELETE", path: "/app/instances/{id}/synced-packs/{pack_id}", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<InstancePackParams, DesyncQuery, void, void>,
 }
 
+export const screenshots = {
+	listInstanceScreenshots: { method: "GET", path: "/app/instances/{id}/screenshots", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<IdParams, null, void, Array<ScreenshotFile>>,
+	listScreenshots: { method: "GET", path: "/app/screenshots", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Array<ScreenshotFile>>,
+	listSyncedScreenshots: { method: "GET", path: "/app/screenshots/synced", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Array<ScreenshotFile>>,
+	saveEditedScreenshot: { method: "POST", path: "/app/screenshots/edits", auth: "none", dangerous: false, untimed: false, body: "raw", response: "json" } as Endpoint<null, ScreenshotEdit, Blob, ScreenshotFile>,
+	deleteScreenshots: { method: "DELETE", path: "/app/screenshots", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, Array<ScreenshotKey>, void>,
+	exportScreenshots: { method: "POST", path: "/app/screenshots/export", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, ScreenshotExport, void>,
+	moveScreenshots: { method: "POST", path: "/app/screenshots/move", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, ScreenshotMove, Array<ScreenshotKey>>,
+	listScreenshotGroups: { method: "GET", path: "/app/screenshot-groups", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Array<ScreenshotGroup>>,
+	createScreenshotGroup: { method: "POST", path: "/app/screenshot-groups", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, NewScreenshotGroup, ScreenshotGroup>,
+	renameScreenshotGroup: { method: "PATCH", path: "/app/screenshot-groups/{id}", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<IdParams, null, ScreenshotGroupUpdate, ScreenshotGroup>,
+	deleteScreenshotGroup: { method: "DELETE", path: "/app/screenshot-groups/{id}", auth: "none", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<IdParams, null, void, void>,
+	setScreenshotGroupMemberships: { method: "PUT", path: "/app/screenshot-groups/memberships", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, Array<ScreenshotGroupMembershipUpdate>, void>,
+	importScreenshotGroups: { method: "POST", path: "/app/screenshot-groups/import", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, Array<ScreenshotGroupImport>, void>,
 }
 
 export const ops = {
@@ -174,4 +289,23 @@ export const ops = {
 	saveInstanceFileAs: { method: "POST", path: "/app/ops/instance-file-save", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, InstanceFileSave, void>,
 }
 
+export const launch = {
+	playInstance: { method: "POST", path: "/app/launch/instance", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, InstancePlay, ProcessMetadata>,
+	joinServer: { method: "POST", path: "/app/launch/server", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, ServerJoin, void>,
+	joinSingleplayerWorld: { method: "POST", path: "/app/launch/singleplayer", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, SingleplayerJoin, void>,
+}
+
+export const launcherImport = {
+	listImportableInstances: { method: "GET", path: "/app/import/instances", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, LauncherFolder, void, Array<string>>,
+	checkImportableInstance: { method: "GET", path: "/app/import/instance", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, ImportableInstance, void, boolean>,
+	getDefaultLauncherPath: { method: "GET", path: "/app/import/default-path", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, Launcher, void, string | null>,
+}
+
+export const instancePaths = {
+	getInstancePath: { method: "GET", path: "/app/instances/{id}/path", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<IdParams, null, void, string>,
+	getInstanceContentPath: { method: "GET", path: "/app/instances/{id}/content-path", auth: "none", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<IdParams, ContentPathQuery, void, string>,
+	addProjectFromPath: { method: "POST", path: "/app/instances/{id}/projects/from-path", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<IdParams, null, LocalProject, string>,
+	checkFileOnModrinth: { method: "POST", path: "/app/content/on-modrinth", auth: "none", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<null, null, LocalContentFile, boolean>,
+	exportMrpack: { method: "POST", path: "/app/instances/{id}/export-mrpack", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<IdParams, null, MrpackExport, void>,
+	setInstanceIconFromPath: { method: "PUT", path: "/app/instances/{id}/icon", auth: "none", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<IdParams, null, LocalIcon, void>,
 }

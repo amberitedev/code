@@ -3,10 +3,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{
         Request, StatusCode,
-        header::{
-            ACCESS_CONTROL_ALLOW_ORIGIN, CONTENT_TYPE, HOST, ORIGIN, UPGRADE,
-            VARY,
-        },
+        header::{ACCESS_CONTROL_ALLOW_ORIGIN, HOST, ORIGIN, UPGRADE, VARY},
     },
     response::Response,
 };
@@ -236,9 +233,7 @@ async fn a_failed_directory_move_keeps_its_code() {
     })
     .context(engine::ErrorKind::DirectoryMoveFailed)));
     let local = local_with(handle);
-    let response = local
-        .send(local.get("app/ops", &[]))
-        .await;
+    let response = local.send(local.get("app/ops", &[])).await;
     assert_eq!(response.status(), StatusCode::INSUFFICIENT_STORAGE);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap();
