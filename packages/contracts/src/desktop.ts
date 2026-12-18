@@ -4,6 +4,7 @@ import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { AccountRpcs } from './accounts'
 import { Notification } from './backend'
+import { DesktopCoreRpcs } from './desktop-cores'
 import { hostPath, Num } from './engine/shared'
 import { BackendRefused, NotSignedIn, SharingUnavailable } from './engine/sharing'
 import { HostRpcs } from './host'
@@ -118,4 +119,4 @@ export const DesktopRpcs = RpcGroup.make(
 		success: Schema.Array(Screenshot),
 		stream: true,
 	}),
-).merge(AppSettingsRpcs, SocialRpcs, AccountRpcs, HostRpcs, SkinRpcs)
+).merge(AppSettingsRpcs, SocialRpcs, AccountRpcs, HostRpcs, SkinRpcs, DesktopCoreRpcs)
