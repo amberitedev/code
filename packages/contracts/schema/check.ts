@@ -358,50 +358,6 @@ export type EngineTypes = None<
 			generatedEngine.ContentUpdateSelection,
 			typeof engine.ContentUpdateSelection,
 		]
-		SharedVersionRef: [generatedEngine.SharedVersionRef, typeof engine.SharedVersionRef]
-		SharedInstanceRef: [generatedEngine.SharedInstanceRef, typeof engine.SharedInstanceRef]
-		SharedInstanceInviteRef: [
-			generatedEngine.SharedInstanceInviteRef,
-			typeof engine.SharedInstanceInviteRef,
-		]
-		SharedInstanceName: [generatedEngine.SharedInstanceName, typeof engine.SharedInstanceName]
-		SharedHistoryKept: [generatedEngine.SharedHistoryKept, typeof engine.SharedHistoryKept]
-		SharedInstanceUpdatePreview: [
-			generatedEngine.SharedInstanceUpdatePreview,
-			typeof engine.SharedInstanceUpdatePreview,
-		]
-		SharedInstanceUpdateDiff: [
-			generatedEngine.SharedInstanceUpdateDiff,
-			typeof engine.SharedInstanceUpdateDiff,
-		]
-		SharedInstanceUpdateDiffType: [
-			generatedEngine.SharedInstanceUpdateDiffType,
-			typeof engine.SharedInstanceUpdateDiffType,
-		]
-		SharedInstanceHistoryEntry: [
-			generatedEngine.SharedInstanceHistoryEntry,
-			typeof engine.SharedInstanceHistoryEntry,
-		]
-		SharedInstanceInstallPreview: [
-			generatedEngine.SharedInstanceInstallPreview,
-			typeof engine.SharedInstanceInstallPreview,
-		]
-		SharedInstanceExternalFilePreview: [
-			generatedEngine.SharedInstanceExternalFilePreview,
-			typeof engine.SharedInstanceExternalFilePreview,
-		]
-		SharedInstanceInviteInstallPreview: [
-			generatedEngine.SharedInstanceInviteInstallPreview,
-			typeof engine.SharedInstanceInviteInstallPreview,
-		]
-		SharedInstanceInviteCreator: [
-			generatedEngine.SharedInstanceInviteCreator,
-			typeof engine.SharedInstanceInviteCreator,
-		]
-		SharedHistorySettings: [
-			generatedEngine.SharedHistorySettings,
-			typeof engine.SharedHistorySettings,
-		]
 		InstanceUpdate: [generatedEngine.InstanceUpdate, typeof engine.InstanceUpdate]
 		ContentFile: [generatedEngine.ContentFile, typeof engine.ContentFile]
 		FileMetadata: [generatedEngine.FileMetadata, typeof engine.FileMetadata]
@@ -468,40 +424,6 @@ export type EngineTypes = None<
 		ContentSide: [generatedEngine.ContentSide, typeof engine.ContentSide]
 		SideChange: [generatedEngine.SideChange, typeof engine.SideChange]
 		SidesUnlocked: [generatedEngine.SidesUnlocked, typeof engine.SidesUnlocked]
-		SharedInstanceUsers: [generatedEngine.SharedInstanceUsers, typeof engine.SharedInstanceUsers]
-		SharedInstanceUser: [generatedEngine.SharedInstanceUser, typeof engine.SharedInstanceUser]
-		SharedInstanceJoinType: [
-			generatedEngine.SharedInstanceJoinType,
-			typeof engine.SharedInstanceJoinType,
-		]
-		SharedUsersRemoval: [generatedEngine.SharedUsersRemoval, typeof engine.SharedUsersRemoval]
-		SharedInstanceInvite: [generatedEngine.SharedInstanceInvite, typeof engine.SharedInstanceInvite]
-		SharedInstanceInviteLink: [
-			generatedEngine.SharedInstanceInviteLink,
-			typeof engine.SharedInstanceInviteLink,
-		]
-		NewSharedInviteLink: [generatedEngine.NewSharedInviteLink, typeof engine.NewSharedInviteLink]
-		SharedInstancePublishPreview: [
-			generatedEngine.SharedInstancePublishPreview,
-			typeof engine.SharedInstancePublishPreview,
-		]
-		SharedInstancePublishFile: [
-			generatedEngine.SharedInstancePublishFile,
-			typeof engine.SharedInstancePublishFile,
-		]
-		SharedInstanceRelinkPreview: [
-			generatedEngine.SharedInstanceRelinkPreview,
-			typeof engine.SharedInstanceRelinkPreview,
-		]
-		SharedInstanceRelinkBlocker: [
-			generatedEngine.SharedInstanceRelinkBlocker,
-			typeof engine.SharedInstanceRelinkBlocker,
-		]
-		SharedInstanceRelinkQuery: [
-			generatedEngine.SharedInstanceRelinkQuery,
-			typeof engine.SharedInstanceRelinkQuery,
-		]
-		SharedInstanceRelink: [generatedEngine.SharedInstanceRelink, typeof engine.SharedInstanceRelink]
 	}>
 >
 export type EngineValues = None<WrongValues<typeof generatedEngine, typeof engine>>

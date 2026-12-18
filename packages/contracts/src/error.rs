@@ -70,9 +70,6 @@ pub enum ErrorCode {
     StorageQuota,
     TooManyFiles,
     VersionNotFound,
-    AlreadyFriends,
-    CannotFriendSelf,
-    OwnFriendRequest,
 
     TicketRequired,
     TicketInvalid,
@@ -158,8 +155,6 @@ impl ErrorCode {
             | Self::DuplicateEmail
             | Self::UsernameTaken
             | Self::WeakPassword
-            | Self::CannotFriendSelf
-            | Self::OwnFriendRequest
             | Self::NoLoaderVersion
             | Self::PathError
             | Self::ParseError => 400,
@@ -211,7 +206,6 @@ impl ErrorCode {
             | Self::AlreadySignedIn
             | Self::CurrentVersion
             | Self::PushInFlight
-            | Self::AlreadyFriends
             | Self::NotManaged
             | Self::AlreadyRunning
             | Self::Installing

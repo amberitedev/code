@@ -153,3 +153,37 @@ NodeTest.test(
 		}
 	},
 )
+
+NodeTest.test(
+	'an accepted request reaches both sides, and the recipient is the row id on each side',
+	async () => {
+		const backend = await startBackend('friend-accept')
+		try {
+			for (const user of ['alice', 'bob']) await backend.account(user)
+			const as = (user) => ({ token: `mra_${user}` })
+			const { call } = backend
+			const alice = await connect(backend, 'alice')
+			const bob = await connect(backend, 'bob')
+			const from = (user) => (message) => message._tag === 'FriendRequest' && message.from === user
+
+			await call('AddFriend', { id: 'bob' }, as('alice'))
+			await bob.next(from('alice'))
+			// The App takes a request as incoming when the row's id is its own account.
+			const pending = { id: 'bob', friendId: 'alice', accepted: false }
+			for (const user of ['alice', 'bob']) {
+				const [row] = await call('ListFriends', undefined, as(user))
+				NodeAssert.partialDeepStrictEqual(row, pending)
+			}
+
+			await call('AddFriend', { id: 'alice' }, as('bob'))
+			// The sender learns of the accept, and so do the accepter's other installations.
+			await alice.next(from('bob'))
+			await bob.next(from('alice'))
+			NodeAssert.equal((await call('ListFriends', undefined, as('bob')))[0].accepted, true)
+			alice.socket.close()
+			bob.socket.close()
+		} finally {
+			await backend.dispose()
+		}
+	},
+)
