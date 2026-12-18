@@ -1,0 +1,465 @@
+import { JavaVersion } from '@amberite/contracts/engine'
+import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
+import { ButtonGroup } from '@amberite/effect-ui/components/base/buttons/ButtonGroup'
+import { IconButton } from '@amberite/effect-ui/components/base/buttons/IconButton'
+import { Input } from '@amberite/effect-ui/components/base/inputs/Input'
+import { Table } from '@amberite/effect-ui/components/base/Table'
+import { ActionMenu } from '@amberite/effect-ui/components/floating/ActionMenu'
+import { Tooltip } from '@amberite/effect-ui/components/floating/Tooltip'
+import { NewModal } from '@amberite/effect-ui/components/modal/NewModal'
+import { defineMessages } from '@amberite/effect-ui/composables/i18n'
+import { I18n } from '@amberite/effect-ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
+import { commonMessages } from '@amberite/effect-ui/utils/common-messages'
+import CheckCircleIcon from '@modrinth/assets/icons/check-circle.svg?view'
+import CheckIcon from '@modrinth/assets/icons/check.svg?view'
+import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
+import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
+import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
+import EditIcon from '@modrinth/assets/icons/edit.svg?view'
+import FolderSearchIcon from '@modrinth/assets/icons/folder-search.svg?view'
+import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
+import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import XCircleIcon from '@modrinth/assets/icons/x-circle.svg?view'
+import XIcon from '@modrinth/assets/icons/x.svg?view'
+import * as Layer from 'effect/Layer'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import * as Schema from 'effect/Schema'
+import { Command, Component, UiSchema } from 'effect/ui'
+import { Html, HtmlCommand } from 'effect/ui/html'
+
+import {
+	BrowseJava,
+	CopyJavaPath,
+	FoundJavaInstalls,
+	InstallJava,
+	JavaAt,
+	javaStatus,
+	ReadJava,
+} from './java.ts'
+
+const messages = defineMessages({
+	pathPlaceholder: { id: 'app.java-selector.path.placeholder', defaultMessage: '/path/to/java' },
+	notSet: { id: 'app.java-selector.not-set', defaultMessage: 'No Java selected' },
+	copyPath: { id: 'app.java-selector.copy-path', defaultMessage: 'Copy path' },
+	pathCopiedTitle: { id: 'app.java-selector.path-copied-title', defaultMessage: 'Path copied' },
+	pathCopiedText: {
+		id: 'app.java-selector.path-copied-text',
+		defaultMessage: 'The Java path has been copied to your clipboard.',
+	},
+	copyFailedTitle: {
+		id: 'app.java-selector.copy-failed-title',
+		defaultMessage: 'Failed to copy path',
+	},
+	installFailedTitle: {
+		id: 'app.java-selector.install-failed-title',
+		defaultMessage: 'Could not install Java',
+	},
+	valid: { id: 'app.java-selector.valid', defaultMessage: 'Valid' },
+	invalid: { id: 'app.java-selector.invalid', defaultMessage: 'Invalid' },
+	installJava: { id: 'app.java-selector.install-java', defaultMessage: 'Install Java {version}' },
+	installing: { id: 'app.java-selector.installing', defaultMessage: 'Installing...' },
+	browse: { id: 'app.java-selector.browse', defaultMessage: 'Browse' },
+	moreOptions: { id: 'app.java-selector.more-options', defaultMessage: 'More Java options' },
+	detect: { id: 'app.java-selector.detect', defaultMessage: 'Detect' },
+	editPath: { id: 'app.java-selector.edit-path', defaultMessage: 'Edit path' },
+	detectTitle: { id: 'app.java-detection.title', defaultMessage: 'Select Java installation' },
+	versionColumn: { id: 'app.java-detection.columns.version', defaultMessage: 'Version' },
+	pathColumn: { id: 'app.java-detection.columns.path', defaultMessage: 'Path' },
+	actionsColumn: { id: 'app.java-detection.columns.actions', defaultMessage: 'Actions' },
+	selected: { id: 'app.java-detection.selected', defaultMessage: 'Selected' },
+	select: { id: 'app.java-detection.select', defaultMessage: 'Select' },
+	noInstallationsFound: {
+		id: 'app.java-detection.no-installations-found',
+		defaultMessage: 'No Java installations found.',
+	},
+	cancel: { id: 'app.java-detection.cancel', defaultMessage: 'Cancel' },
+})
+
+const DetectionEvents = UiSchema.TaggedEnum({ Picked: { java: JavaVersion }, Hide: {} })
+
+const DetectionMessage = UiSchema.TaggedEnum({
+	ClickedSelect: { java: JavaVersion },
+	RequestedHide: {},
+})
+
+/** The Java installs found on this computer, to pick one from. */
+const JavaDetectionModal = Html.component({
+	name: 'JavaDetectionModal',
+	props: Schema.Struct({
+		open: Schema.Boolean,
+		version: Schema.NullOr(Schema.Number),
+		currentPath: Schema.String,
+	}),
+	model: Schema.Null,
+	message: DetectionMessage,
+	events: DetectionEvents,
+	reads: { intl: I18n },
+	queries: {
+		installs: {
+			query: FoundJavaInstalls,
+			args: ({ props }) => (props.open ? { version: props.version } : undefined),
+		},
+	},
+}).make({
+	init: () => null,
+	update: {
+		ClickedSelect: ($, { java }) => $.emit(DetectionEvents.Picked({ java })),
+		RequestedHide: ($) => $.emit(DetectionEvents.Hide()),
+	},
+	view: (h) => {
+		const intl = h.reads.intl
+		const { installs } = h.queries
+		const rows = AsyncResult.isSuccess(installs) ? installs.value : []
+		return NewModal(h, {
+			props: {
+				open: h.props.open,
+				header: intl.formatMessage(messages.detectTitle),
+				hasActions: true,
+			},
+			onEmit: { Hide: () => DetectionMessage.RequestedHide(), AfterHide: () => undefined },
+			slots: {
+				body: Table(h, {
+					columns: [
+						{ key: 'version', label: intl.formatMessage(messages.versionColumn), width: '9rem' },
+						{ key: 'path', label: intl.formatMessage(messages.pathColumn) },
+						{
+							key: 'actions',
+							label: intl.formatMessage(messages.actionsColumn),
+							align: 'right',
+							width: '10rem',
+						},
+					],
+					data: rows,
+					rowKey: 'path',
+					cells: {
+						version: ({ row }) => [
+							h.span.class('font-semibold text-primary').children(row.version),
+						],
+						path: ({ row }) => [
+							h.span
+								.class('block truncate font-mono text-xs')
+								.attr('title', row.path)
+								.children(row.path),
+						],
+						actions: ({ row }) => [
+							h.div.class('flex items-center justify-end').children(
+								row.path === h.props.currentPath
+									? Button(h, { disabled: true }).children(
+											CheckIcon(h),
+											intl.formatMessage(messages.selected),
+										)
+									: Button(h)
+											.on('click', DetectionMessage.ClickedSelect({ java: row }))
+											.children(PlusIcon(h), intl.formatMessage(messages.select)),
+							),
+						],
+					},
+					emptyState: [
+						h.div
+							.class('p-4 text-secondary')
+							.children(
+								AsyncResult.isSuccess(installs)
+									? intl.formatMessage(messages.noInstallationsFound)
+									: intl.formatMessage(commonMessages.loadingLabel),
+							),
+					],
+				}),
+				actions: h.div
+					.class('flex justify-end')
+					.children(
+						Button(h, { type: 'outlined' })
+							.on('click', DetectionMessage.RequestedHide())
+							.children(XIcon(h), intl.formatMessage(messages.cancel)),
+					),
+			},
+		})
+	},
+})
+
+const JavaSelectorEvents = UiSchema.TaggedEnum({
+	/** The user chose this Java. */
+	Selected: { java: JavaVersion },
+	/** The user emptied the path. */
+	Cleared: {},
+})
+
+const Message = UiSchema.TaggedEnum({
+	ClickedCopy: {},
+	Copied: {},
+	ClickedInstall: {},
+	ClickedDetect: {},
+	ClosedDetect: {},
+	ToggledMenu: { open: Schema.Boolean },
+	ClickedBrowse: {},
+	Browsed: { path: Schema.NullOr(Schema.String) },
+	ClickedEdit: {},
+	Typed: { value: Schema.String },
+	CommittedPath: {},
+	CancelledEdit: {},
+	Chose: { java: JavaVersion },
+	Failed: { title: Schema.String, reason: Schema.String },
+	Focused: {},
+})
+
+const PathInput = Html.ref('JavaSelectorPath', 'input')
+const focusPath = HtmlCommand.focus(PathInput, () => Message.Focused())
+const selectPath = HtmlCommand.select(PathInput, () => Message.Focused())
+
+/**
+ * A Java path with its checks: copy it, install the Java of `version`, detect the ones on this
+ * computer, browse for one or type it. The owner keeps `path` and saves on `Selected`.
+ */
+const JavaSelectorView = Html.component({
+	name: 'JavaSelector',
+	props: Schema.Struct({
+		path: Schema.String,
+		/** The major version this path is for; any Java counts when `null`. */
+		version: Schema.NullOr(Schema.Number),
+		disabled: Schema.optional(Schema.Boolean),
+		placeholder: Schema.optional(Schema.String),
+	}),
+	model: Schema.Struct({
+		editing: Schema.Boolean,
+		draft: Schema.String,
+		menuOpen: Schema.Boolean,
+		detecting: Schema.Boolean,
+	}),
+	message: Message,
+	events: JavaSelectorEvents,
+	reads: { intl: I18n },
+	queries: {
+		java: {
+			query: JavaAt,
+			args: ({ props }) => (props.path === '' ? undefined : { path: props.path }),
+		},
+	},
+}).make({
+	init: () => ({ editing: false, draft: '', menuOpen: false, detecting: false }),
+	update: {
+		ClickedCopy: ($) =>
+			$.run(
+				CopyJavaPath.make({ path: $.props.path }).pipe(
+					Command.match({
+						onSuccess: () => Message.Copied(),
+						onFailure: ({ reason }) =>
+							Message.Failed({
+								title: $.reads.intl.formatMessage(messages.copyFailedTitle),
+								reason,
+							}),
+					}),
+				),
+			),
+		Copied: ($) =>
+			$.send(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						type: 'success',
+						title: $.reads.intl.formatMessage(messages.pathCopiedTitle),
+						text: $.reads.intl.formatMessage(messages.pathCopiedText),
+					},
+				}),
+			),
+		ClickedInstall: ($) =>
+			$.props.version === null
+				? $.model
+				: $.evolve({ menuOpen: false }).run(
+						InstallJava.make({ version: $.props.version }).pipe(
+							Command.match({
+								onSuccess: (java) => Message.Chose({ java }),
+								onFailure: ({ reason }) =>
+									Message.Failed({
+										title: $.reads.intl.formatMessage(messages.installFailedTitle),
+										reason,
+									}),
+							}),
+						),
+					),
+		ClickedDetect: ($) => $.evolve({ detecting: true }),
+		ClosedDetect: ($) => $.evolve({ detecting: false }),
+		ToggledMenu: ($, { open }) => $.evolve({ menuOpen: open }),
+		ClickedBrowse: ($) =>
+			$.evolve({ menuOpen: false }).run(
+				BrowseJava.make().pipe(Command.map((path) => Message.Browsed({ path }))),
+			),
+		Browsed: ($, { path }) =>
+			path === null
+				? $.model
+				: $.run(
+						ReadJava.make({ path, version: $.props.version }).pipe(
+							Command.map((java) => Message.Chose({ java })),
+						),
+					),
+		ClickedEdit: ($) =>
+			$.evolve({ menuOpen: false, editing: true, draft: $.props.path }).run(focusPath, selectPath),
+		Typed: ($, { value }) => $.evolve({ draft: value }),
+		CommittedPath: ($) => {
+			if (!$.model.editing) return $.model
+			const path = $.model.draft.trim()
+			const done = $.evolve({ editing: false })
+			if (path === $.props.path) return done
+			if (path === '') return done.emit(JavaSelectorEvents.Cleared())
+			return done.run(
+				ReadJava.make({ path, version: $.props.version }).pipe(
+					Command.map((java) => Message.Chose({ java })),
+				),
+			)
+		},
+		CancelledEdit: ($) => $.evolve({ editing: false }),
+		Chose: ($, { java }) =>
+			$.evolve({ detecting: false }).emit(JavaSelectorEvents.Selected({ java })),
+		Failed: ($, { title, reason }) =>
+			$.send(
+				Notifications,
+				NotificationChange.Added({ notification: { type: 'error', title, text: reason } }),
+			),
+		Focused: ($) => $.model,
+	},
+	view: (h, model) => {
+		const intl = h.reads.intl
+		const { path, version } = h.props
+		const disabled = h.props.disabled === true
+		const { java } = h.queries
+		const status = javaStatus(path, AsyncResult.isSuccess(java) ? java.value : undefined, version)
+		const installing = h.isRunning(InstallJava)
+		const checked = status === 'valid' || status === 'invalid'
+		const installLabel = intl.formatMessage(
+			installing ? messages.installing : messages.installJava,
+			{ version: version ?? 0 },
+		)
+		return h.div
+			.class(
+				'flex flex-col gap-3 rounded-2xl border border-solid border-surface-5 bg-surface-3 p-4',
+			)
+			.children(
+				model.editing
+					? Input(h, {
+							key: 'java-path',
+							value: model.draft,
+							autocomplete: 'off',
+							placeholder: h.props.placeholder ?? intl.formatMessage(messages.pathPlaceholder),
+							wrapperClass: 'w-full',
+							onInput: (value) => Message.Typed({ value: String(value ?? '') }),
+							input: (input) =>
+								input
+									.ref(PathInput)
+									.on('keydown', ({ key }) =>
+										key === 'Enter'
+											? Message.CommittedPath()
+											: key === 'Escape'
+												? Message.CancelledEdit()
+												: undefined,
+									)
+									.on('blur', Message.CommittedPath()),
+						})
+					: Tooltip(h, {
+							text: path === '' ? null : intl.formatMessage(messages.copyPath),
+							trigger: Button(h, { size: 'lg', disabled: path === '' })
+								.class('w-full !justify-between text-left')
+								.on('click', Message.ClickedCopy())
+								.children(
+									h.span
+										.class(
+											'min-w-0 truncate text-base font-semibold',
+											path === '' ? 'text-secondary' : 'text-primary',
+										)
+										.children(path === '' ? intl.formatMessage(messages.notSet) : path),
+									ClipboardCopyIcon(h).class('size-5 shrink-0 text-secondary'),
+								),
+						}),
+				h.div
+					.class('flex flex-wrap items-center gap-2', checked ? 'justify-between' : 'justify-end')
+					.children(
+						checked &&
+							h.span
+								.class(
+									'flex items-center gap-1.5 font-medium',
+									status === 'valid' ? 'text-green' : 'text-red',
+								)
+								.children(
+									(status === 'valid' ? CheckCircleIcon : XCircleIcon)(h).class('size-4'),
+									intl.formatMessage(status === 'valid' ? messages.valid : messages.invalid),
+								),
+						h.div.class('flex flex-wrap items-center gap-2').children(
+							version !== null &&
+								(status === 'empty' || status === 'invalid') &&
+								Button(h, {
+									type: 'colored',
+									color: 'brand',
+									disabled,
+									loading: installing,
+								})
+									.on('click', Message.ClickedInstall())
+									.children(DownloadIcon(h), installLabel),
+							ActionMenu(h, {
+								key: 'java-options',
+								label: intl.formatMessage(messages.moreOptions),
+								open: model.menuOpen,
+								onOpenChange: (open) => Message.ToggledMenu({ open }),
+								options: [
+									...(version !== null && status === 'valid' && !installing
+										? [
+												{
+													id: 'install',
+													label: installLabel,
+													icon: DownloadIcon,
+													onPick: Message.ClickedInstall(),
+												},
+											]
+										: []),
+									{
+										id: 'browse',
+										label: intl.formatMessage(messages.browse),
+										icon: FolderSearchIcon,
+										onPick: Message.ClickedBrowse(),
+									},
+									{
+										id: 'edit-path',
+										label: intl.formatMessage(messages.editPath),
+										icon: EditIcon,
+										onPick: Message.ClickedEdit(),
+									},
+								],
+								view: (triggers) =>
+									ButtonGroup(h).children(
+										Button(h, { disabled })
+											.on('click', Message.ClickedDetect())
+											.children(SearchIcon(h), intl.formatMessage(messages.detect)),
+										triggers
+											.button(
+												IconButton(h, {
+													label: intl.formatMessage(messages.moreOptions),
+													circular: false,
+													disabled,
+												}),
+											)
+											.children(DropdownIcon(h)),
+									),
+							}),
+						),
+					),
+				JavaDetectionModal(h, {
+					key: 'detect',
+					props: { open: model.detecting, version, currentPath: path },
+					onEmit: {
+						Picked: ({ java }) => Message.Chose({ java }),
+						Hide: () => Message.ClosedDetect(),
+					},
+				}),
+			)
+	},
+})
+
+export const JavaSelector = JavaSelectorView.pipe(
+	Component.provide(
+		Layer.mergeAll(
+			JavaAt.layer,
+			FoundJavaInstalls.layer,
+			InstallJava.layer,
+			ReadJava.layer,
+			BrowseJava.layer,
+			CopyJavaPath.layer,
+		),
+	),
+)

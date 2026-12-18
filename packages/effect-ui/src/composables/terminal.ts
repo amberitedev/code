@@ -80,10 +80,162 @@ export const TerminalEvent = UiSchema.TaggedEnum({
 export type TerminalEvent = typeof TerminalEvent.Type
 
 /**
- * `useTerminal`: opens a read-only xterm.js terminal in the element, fitted to it and themed from
- * the App's CSS variables. `attach` runs once it is open, for as long as the element lives, and
- * writes the output. Changing `scrollToBottom` (a counter) scrolls to the end. `options` and
- * `attach` compare by identity, so pass module-level values.
+ * Opens a read-only xterm.js terminal in `container`, fitted to it and themed from the App's CSS
+ * variables, for as long as the Scope lives. `report` hears what the terminal does. For a mount
+ * that does more than show a terminal, since an element takes one mount.
+ */
+export const openTerminal = Effect.fn('Terminal.open')(function* (
+	container: HTMLElement,
+	report: (event: TerminalEvent) => void,
+	options: {
+		readonly scrollback?: number | undefined
+		readonly options?: ITerminalOptions | undefined
+	} = {},
+) {
+	const [{ Terminal }, { FitAddon }, { SearchAddon }] = yield* Effect.promise(() =>
+		Promise.all([
+			import('@xterm/xterm'),
+			import('@xterm/addon-fit'),
+			import('@xterm/addon-search'),
+			import('@xterm/xterm/css/xterm.css'),
+		]),
+	)
+	const fit = new FitAddon()
+	const search = new SearchAddon()
+	const term = yield* Effect.acquireRelease(
+		Effect.sync(() => {
+			const term = new Terminal({
+				disableStdin: true,
+				scrollback: options.scrollback ?? Infinity,
+				convertEol: true,
+				smoothScrollDuration: 125,
+				fontFamily: 'monospace',
+				fontSize: 14,
+				lineHeight: 1.5,
+				allowProposedApi: true,
+				theme: buildTerminalTheme(),
+				...options.options,
+			})
+			term.loadAddon(fit)
+			term.loadAddon(search)
+			term.open(container)
+			return term
+		}),
+		(term) => Effect.sync(() => term.dispose()),
+	)
+	// Vue's `nextTick` before the first fit.
+	yield* Effect.promise(() => Promise.resolve())
+	const fitToContainer = () => {
+		const dims = fit.proposeDimensions()
+		if (dims) term.resize(dims.cols, dims.rows)
+	}
+	fitToContainer()
+
+	term.options.disableStdin = true
+	term.write('\x1b[?25l')
+
+	term.attachCustomKeyEventHandler((e) => {
+		if (e.type !== 'keydown') return true
+		const mod = e.ctrlKey || e.metaKey
+		if (!mod) return true
+		const key = e.key.toLowerCase()
+		if (key === 'a') {
+			e.preventDefault()
+			term.selectAll()
+			return false
+		}
+		if (key === 'c' || key === 'insert') {
+			return false
+		}
+		return true
+	})
+
+	let atBottom = true
+	const setAtBottom = (next: boolean) => {
+		if (next === atBottom) return
+		atBottom = next
+		report(TerminalEvent.ChangedAtBottom({ atBottom }))
+	}
+	term.onScroll(() => {
+		const buffer = term.buffer.active
+		setAtBottom(buffer.baseY - buffer.viewportY <= 2)
+	})
+	term.onWriteParsed(() => {
+		if (atBottom) term.scrollToBottom()
+	})
+
+	let hasWritten = false
+	const runRepeats = yield* FiberHandle.makeRuntime<never>()
+	const scrollToBottom = () => {
+		term.scrollToBottom()
+		setAtBottom(true)
+		// scrollToBottom is unreliable, so it is repeated until it sticks.
+		runRepeats(
+			Effect.sync(() => term.scrollToBottom()).pipe(
+				Effect.delay('25 millis'),
+				Effect.repeat({ schedule: Schedule.spaced('25 millis'), times: 9 }),
+			),
+		)
+	}
+	const handle: TerminalHandle = {
+		terminal: term,
+		fitAddon: fit,
+		searchAddon: search,
+		write: (data) => {
+			term.write(data)
+			hasWritten = true
+		},
+		writeln: (data) => {
+			term.write(hasWritten ? '\r\n' + data : data)
+			hasWritten = true
+		},
+		clear: () => {
+			term.clear()
+			hasWritten = false
+		},
+		reset: () => {
+			term.reset()
+			hasWritten = false
+		},
+		fit: fitToContainer,
+		scrollToBottom,
+	}
+
+	const preventWheel = (e: WheelEvent) => e.preventDefault()
+	yield* Effect.acquireRelease(
+		Effect.sync(() => {
+			container.addEventListener('wheel', preventWheel, { passive: false })
+			const resizes = new ResizeObserver(() => {
+				fitToContainer()
+				report(TerminalEvent.Resized())
+			})
+			resizes.observe(container)
+			const themes = new MutationObserver(() => {
+				term.options.theme = buildTerminalTheme()
+			})
+			themes.observe(document.documentElement, {
+				attributes: true,
+				attributeFilter: ['data-theme', 'class'],
+			})
+			return { resizes, themes }
+		}),
+		({ resizes, themes }) =>
+			Effect.sync(() => {
+				container.removeEventListener('wheel', preventWheel)
+				resizes.disconnect()
+				themes.disconnect()
+			}),
+	)
+
+	report(TerminalEvent.Ready())
+	return handle
+})
+
+/**
+ * `useTerminal`: opens a terminal in the element, as `openTerminal`. `attach` runs once it is
+ * open, for as long as the element lives, and writes the output. Changing `scrollToBottom` (a
+ * counter) scrolls to the end. `options` and `attach` compare by identity, so pass module-level
+ * values.
  */
 export const TerminalMount = Mount.makeStream(
 	'Terminal',
@@ -105,147 +257,16 @@ export const TerminalMount = Mount.makeStream(
 	(container: HTMLElement, args, changes) =>
 		Stream.callback<TerminalEvent>((queue) =>
 			Effect.gen(function* () {
-				const [{ Terminal }, { FitAddon }, { SearchAddon }] = yield* Effect.promise(() =>
-					Promise.all([
-						import('@xterm/xterm'),
-						import('@xterm/addon-fit'),
-						import('@xterm/addon-search'),
-						import('@xterm/xterm/css/xterm.css'),
-					]),
+				const handle = yield* openTerminal(
+					container,
+					(event) => Queue.offerUnsafe(queue, event),
+					args,
 				)
-				const fit = new FitAddon()
-				const search = new SearchAddon()
-				const term = yield* Effect.acquireRelease(
-					Effect.sync(() => {
-						const term = new Terminal({
-							disableStdin: true,
-							scrollback: args.scrollback ?? Infinity,
-							convertEol: true,
-							smoothScrollDuration: 125,
-							fontFamily: 'monospace',
-							fontSize: 14,
-							lineHeight: 1.5,
-							allowProposedApi: true,
-							theme: buildTerminalTheme(),
-							...args.options,
-						})
-						term.loadAddon(fit)
-						term.loadAddon(search)
-						term.open(container)
-						return term
-					}),
-					(term) => Effect.sync(() => term.dispose()),
-				)
-				// Vue's `nextTick` before the first fit.
-				yield* Effect.promise(() => Promise.resolve())
-				const fitToContainer = () => {
-					const dims = fit.proposeDimensions()
-					if (dims) term.resize(dims.cols, dims.rows)
-				}
-				fitToContainer()
-
-				term.options.disableStdin = true
-				term.write('\x1b[?25l')
-
-				term.attachCustomKeyEventHandler((e) => {
-					if (e.type !== 'keydown') return true
-					const mod = e.ctrlKey || e.metaKey
-					if (!mod) return true
-					const key = e.key.toLowerCase()
-					if (key === 'a') {
-						e.preventDefault()
-						term.selectAll()
-						return false
-					}
-					if (key === 'c' || key === 'insert') {
-						return false
-					}
-					return true
-				})
-
-				let atBottom = true
-				const setAtBottom = (next: boolean) => {
-					if (next === atBottom) return
-					atBottom = next
-					Queue.offerUnsafe(queue, TerminalEvent.ChangedAtBottom({ atBottom }))
-				}
-				term.onScroll(() => {
-					const buffer = term.buffer.active
-					setAtBottom(buffer.baseY - buffer.viewportY <= 2)
-				})
-				term.onWriteParsed(() => {
-					if (atBottom) term.scrollToBottom()
-				})
-
-				let hasWritten = false
-				const runRepeats = yield* FiberHandle.makeRuntime<never>()
-				const scrollToBottom = () => {
-					term.scrollToBottom()
-					setAtBottom(true)
-					// scrollToBottom is unreliable, so it is repeated until it sticks.
-					runRepeats(
-						Effect.sync(() => term.scrollToBottom()).pipe(
-							Effect.delay('25 millis'),
-							Effect.repeat({ schedule: Schedule.spaced('25 millis'), times: 9 }),
-						),
-					)
-				}
-				const handle: TerminalHandle = {
-					terminal: term,
-					fitAddon: fit,
-					searchAddon: search,
-					write: (data) => {
-						term.write(data)
-						hasWritten = true
-					},
-					writeln: (data) => {
-						term.write(hasWritten ? '\r\n' + data : data)
-						hasWritten = true
-					},
-					clear: () => {
-						term.clear()
-						hasWritten = false
-					},
-					reset: () => {
-						term.reset()
-						hasWritten = false
-					},
-					fit: fitToContainer,
-					scrollToBottom,
-				}
-
-				const preventWheel = (e: WheelEvent) => e.preventDefault()
-				yield* Effect.acquireRelease(
-					Effect.sync(() => {
-						container.addEventListener('wheel', preventWheel, { passive: false })
-						const resizes = new ResizeObserver(() => {
-							fitToContainer()
-							Queue.offerUnsafe(queue, TerminalEvent.Resized())
-						})
-						resizes.observe(container)
-						const themes = new MutationObserver(() => {
-							term.options.theme = buildTerminalTheme()
-						})
-						themes.observe(document.documentElement, {
-							attributes: true,
-							attributeFilter: ['data-theme', 'class'],
-						})
-						return { resizes, themes }
-					}),
-					({ resizes, themes }) =>
-						Effect.sync(() => {
-							container.removeEventListener('wheel', preventWheel)
-							resizes.disconnect()
-							themes.disconnect()
-						}),
-				)
-
-				Queue.offerUnsafe(queue, TerminalEvent.Ready())
 				if (args.attach) yield* Effect.forkScoped(args.attach(handle))
 				let bottomRequests = args.scrollToBottom
 				yield* Stream.runForEach(changes, (next) =>
 					Effect.sync(() => {
-						if (next.scrollToBottom !== bottomRequests) scrollToBottom()
+						if (next.scrollToBottom !== bottomRequests) handle.scrollToBottom()
 						bottomRequests = next.scrollToBottom
 					}),
 				).pipe(Effect.forkScoped)

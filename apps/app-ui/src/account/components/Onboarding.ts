@@ -18,6 +18,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { NewInstance, OpenedNewInstance } from '../../shell/new-instance.ts'
 import { signInFailedNotification } from '../sign-in-failure.ts'
 import { SignIn } from './AccountButton.ts'
 import {
@@ -138,18 +139,7 @@ export const OnboardingSidebarNoDeps = Html.component({
 }).make({
 	init: () => ({ failure: null }),
 	update: {
-		// PORT: opens the creation flow once it is ported.
-		ClickedCreateInstance: ($) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: 'Creating an instance is not ported yet',
-						type: 'info',
-						autoCloseMs: 5000,
-					},
-				}),
-			),
+		ClickedCreateInstance: ($) => $.send(NewInstance, OpenedNewInstance({ tab: 'custom' })),
 		ClickedSignInToMinecraft: ($) =>
 			$.run(
 				SignInToMinecraft.make().pipe(

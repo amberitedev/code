@@ -935,6 +935,7 @@ pub async fn add_server_to_instance(
         }
     }
 
+    crate::changes::worlds(state, &instance_id);
     Ok(insert_index)
 }
 
@@ -953,7 +954,9 @@ pub async fn ensure_managed_server_in_instance(
     state
         .hooks()
         .ensure_managed_server(state, &metadata, data)
-        .await
+        .await?;
+    crate::changes::worlds(state, &instance_id);
+    Ok(())
 }
 
 pub async fn edit_server_in_instance(
@@ -979,7 +982,9 @@ pub async fn edit_server_in_instance(
             address,
             pack_status.into(),
         )
-        .await
+        .await?;
+    crate::changes::worlds(state, &instance_id);
+    Ok(())
 }
 
 pub async fn remove_server_from_instance(
@@ -992,7 +997,9 @@ pub async fn remove_server_from_instance(
     let metadata = crate::state::get_instance(&instance_id, &state.pool)
         .await?
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    state.hooks().remove_server(state, &metadata, index).await
+    state.hooks().remove_server(state, &metadata, index).await?;
+    crate::changes::worlds(state, &instance_id);
+    Ok(())
 }
 
 pub async fn get_instance_protocol_version(

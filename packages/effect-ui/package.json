@@ -24,6 +24,7 @@
 		"@xterm/xterm": "^6.0.0",
 		"ace-builds": "^1.45.2",
 		"effect": "4.2.0",
+		"fabric": "^7.4.0",
 		"intl-messageformat": "^12.2.1",
 		"lru-cache": "^11.5.3",
 		"markdown-it": "^14.1.0",

@@ -1,7 +1,6 @@
 use crate::state::Desktop;
 use chrono::{DateTime, Utc};
 use futures::stream::{self, StreamExt, TryStreamExt};
-use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::path::{Component, Path, PathBuf};
@@ -26,14 +25,13 @@ use engine::util::io::{self, IOError};
 const SCREENSHOTS_DIRECTORY: &str = "screenshots";
 const SCREENSHOT_SCAN_CONCURRENCY: usize = 8;
 
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct ScreenshotKey {
     pub instance_id: String,
     pub file_name: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct InstanceScreenshot {
     pub id: String,
     pub instance_id: String,
@@ -42,43 +40,7 @@ pub struct InstanceScreenshot {
     pub created_at: DateTime<Utc>,
     pub modified_at: i64,
     pub group_id: Option<String>,
-    #[serde(skip)]
     pub path: PathBuf,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum ScreenshotEditSaveMode {
-    CreateCopy,
-    ReplaceEdit,
-}
-
-pub async fn list_screenshots(
-    state: &Desktop,
-    instance_id: &str,
-) -> engine::Result<Vec<InstanceScreenshot>> {
-    let source = instance_rows::get_instance_screenshot_source(
-        instance_id,
-        state.pool(),
-    )
-    .await?
-    .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-
-    list_source_screenshots(state, source).await
-}
-
-pub async fn list_synced_screenshots(
-    state: &Desktop,
-) -> engine::Result<Vec<InstanceScreenshot>> {
-    if !crate::synced_options::get_global_synced_options(state)
-        .await?
-        .screenshots
-    {
-        return Ok(Vec::new());
-    }
-    let sources = instance_rows::list_screenshot_sources(state.pool()).await?;
-    list_source_screenshot_sets(state, sources).await
 }
 
 pub async fn list_all_screenshots(
@@ -327,8 +289,8 @@ pub async fn save_edited_screenshot(
     state: &Desktop,
     key: ScreenshotKey,
     png_bytes: Vec<u8>,
-    mode: ScreenshotEditSaveMode,
-) -> engine::Result<InstanceScreenshot> {
+    replace: bool,
+) -> engine::Result<String> {
     validate_file_name(&key.file_name)?;
 
     let source = instance_rows::get_instance_screenshot_source(
@@ -385,16 +347,12 @@ pub async fn save_edited_screenshot(
 
     let screenshots_dir =
         source_screenshots_dir(&state.directories, &source).await?;
-    let (target_path, copy_group) = match mode {
-        ScreenshotEditSaveMode::CreateCopy => (
-            available_target_path(&screenshots_dir, &source_row.file_name)
-                .await?,
-            true,
-        ),
-        ScreenshotEditSaveMode::ReplaceEdit => {
-            (source_screenshot.path.clone(), false)
-        }
+    let target_path = if replace {
+        source_screenshot.path.clone()
+    } else {
+        available_target_path(&screenshots_dir, &source_row.file_name).await?
     };
+    let copy_group = !replace;
     let target_file_name = target_path
         .file_name()
         .and_then(|file_name| file_name.to_str())
@@ -420,7 +378,7 @@ pub async fn save_edited_screenshot(
     let scanned = scan_source_screenshots(&state.directories, &source).await?;
     let reconciled =
         reconcile_source_screenshots(state, &source, scanned).await?;
-    let mut saved = reconciled
+    let saved = reconciled
         .into_iter()
         .find(|screenshot| screenshot.file_name == target_file_name)
         .ok_or(ErrorKind::InputError(
@@ -452,35 +410,27 @@ pub async fn save_edited_screenshot(
         }
     }
 
-    let mut saved_row = screenshot_rows::get_screenshot_by_key(
-        &saved.instance_id,
-        &saved.file_name,
-        state.db(),
-    )
-    .await?
-    .ok_or(ErrorKind::InputError(
-        "could not load edited screenshot".to_string(),
-    ))?;
     if !copy_group {
-        let mut tx = state.db().begin_with("BEGIN IMMEDIATE").await?;
+        let mut saved_row = screenshot_rows::get_screenshot_by_key(
+            &saved.instance_id,
+            &saved.file_name,
+            state.db(),
+        )
+        .await?
+        .ok_or(ErrorKind::InputError(
+            "could not load edited screenshot".to_string(),
+        ))?;
         if saved_row.created_at != source_row.created_at {
             saved_row.created_at = source_row.created_at;
+            let mut tx = state.db().begin_with("BEGIN IMMEDIATE").await?;
             screenshot_rows::update_screenshot(&saved_row, &mut tx).await?;
-            saved.created_at = DateTime::from_timestamp_millis(
-                source_row.created_at,
-            )
-            .ok_or(ErrorKind::InputError(
-                "screenshot creation time is out of range".to_string(),
-            ))?;
+            tx.commit().await?;
         }
-        tx.commit().await?;
     }
-    saved.modified_at = saved_row.modified_at;
-    saved.group_id = saved_row.group_id;
 
     engine::changes::screenshots(state);
 
-    Ok(saved)
+    Ok(saved.id)
 }
 
 pub(super) async fn source_screenshots_dir(

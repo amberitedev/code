@@ -53,6 +53,7 @@ CREATE TABLE settings (
     warn_on_unknown_modpacks INTEGER NOT NULL DEFAULT TRUE CHECK (warn_on_unknown_modpacks IN (0, 1)),
     skip_non_essential_warnings INTEGER NOT NULL DEFAULT FALSE CHECK (skip_non_essential_warnings IN (0, 1)),
     show_jump_in INTEGER NOT NULL DEFAULT TRUE CHECK (show_jump_in IN (0, 1)),
+    quick_instance_count INTEGER NOT NULL DEFAULT 20 CHECK (quick_instance_count BETWEEN 0 AND 20),
     always_show_copy_details INTEGER NOT NULL DEFAULT FALSE CHECK (always_show_copy_details IN (0, 1)),
     hide_installed_modpacks INTEGER NOT NULL DEFAULT FALSE CHECK (hide_installed_modpacks IN (0, 1)),
     advanced_filters_collapsed INTEGER NOT NULL DEFAULT TRUE CHECK (advanced_filters_collapsed IN (0, 1)),
@@ -138,14 +139,6 @@ CREATE TABLE onboarding_checklist (
 	),
 	show_checklist INTEGER NOT NULL DEFAULT TRUE CHECK (show_checklist IN (FALSE, TRUE)),
 	PRIMARY KEY (id)
-);
-
-CREATE TABLE recent_instance_icon_configs (
-	background TEXT NOT NULL,
-	symbol TEXT NOT NULL,
-	used_at INTEGER NOT NULL,
-
-	PRIMARY KEY (background, symbol)
 );
 
 CREATE TABLE sync_feature_settings (
@@ -348,9 +341,6 @@ CREATE UNIQUE INDEX custom_minecraft_skins_one_per_texture
 
 CREATE INDEX custom_minecraft_skins_user_display_order
 	ON custom_minecraft_skins (minecraft_user_uuid, display_order);
-
-CREATE INDEX recent_instance_icon_configs_used_at
-	ON recent_instance_icon_configs(used_at DESC);
 
 CREATE INDEX instance_sync_preferences_feature_enabled ON instance_sync_preferences (
 	feature,

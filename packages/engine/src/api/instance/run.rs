@@ -65,6 +65,18 @@ async fn ensure_launch_allowed(
     Ok(())
 }
 
+/// Ends the instance's launch when the launch returns, however it ends.
+struct Launching<'a> {
+    state: &'a Engine,
+    instance_id: &'a str,
+}
+
+impl Drop for Launching<'_> {
+    fn drop(&mut self) {
+        self.state.process_manager.end_launch(self.instance_id);
+    }
+}
+
 /// Launches the instance. `before_spawn` runs where the host may still change the instance's
 /// files: after every check, the pre-launch hook and any repair install, before the game starts.
 #[tracing::instrument(skip(state, request, before_spawn))]
@@ -74,6 +86,12 @@ pub async fn launch(
     request: LaunchRequest,
     before_spawn: impl AsyncFnOnce() -> crate::Result<()>,
 ) -> crate::Result<ProcessMetadata> {
+    if !state.process_manager.begin_launch(instance_id) {
+        bail!(ErrorKind::InputError(
+            "this instance is already starting".to_string(),
+        ));
+    }
+    let _launching = Launching { state, instance_id };
     let LaunchRequest {
         credentials,
         defaults,

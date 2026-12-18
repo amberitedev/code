@@ -6,11 +6,7 @@ import { Session } from '@amberite/client-runtime/session'
 import { NotificationPanel } from '@amberite/effect-ui/components/nav/NotificationPanel'
 import { ProvideI18n, I18n, VIntlSchema } from '@amberite/effect-ui/providers/i18n'
 import { ProvideModalBehavior } from '@amberite/effect-ui/providers/modal-behavior'
-import {
-	NotificationChange,
-	Notifications,
-	ProvideNotifications,
-} from '@amberite/effect-ui/providers/notifications'
+import { ProvideNotifications } from '@amberite/effect-ui/providers/notifications'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
@@ -23,22 +19,29 @@ import { ToastProvider, Toaster, ToasterRelay, TooltipProvider } from 'effect/ui
 import { AccountButton } from './account/components/AccountButton.ts'
 import { Clients } from './clients.ts'
 import { englishIntl, LoadLocale } from './i18n.ts'
-import { InstanceHistoryPage, InstanceSharePage } from './pages/instance-sharing.ts'
 import { BrowsePage } from './browse/BrowsePage.ts'
 import { ProjectPage, type ProjectTab } from './project/ProjectPage.ts'
 import { UserPage } from './project/UserPage.ts'
-import { InstanceContentPage } from './pages/instance/content.ts'
-import { InstanceFilesPage } from './pages/instance/files.ts'
+import { HomePage } from './pages/HomePage.ts'
+import { InstancePage } from './pages/instance/InstancePage.ts'
 import { NotPorted } from './pages/not-ported.ts'
+import { ScreenshotsPage } from './pages/ScreenshotsPage.ts'
 import { ServerPage } from './pages/server.ts'
 import { ServersPage } from './pages/servers.ts'
 import { ShareInvitePage } from './pages/share-invite.ts'
+import { NewInstanceModal, NewInstanceTab } from './playing/components/NewInstanceModal.ts'
 import type { ServerTab } from './servers/components/ServerManage.ts'
 import { SettingsModal, SettingsTab } from './settings/SettingsModal.ts'
 import { SkinsPage } from './skins/SkinsPage.ts'
 import { ShareInvites } from './sharing/components/ShareInvites.ts'
 import { AppRoute } from './routes.ts'
 import { NavRail } from './shell/nav.ts'
+import {
+	ClosedNewInstance,
+	NewInstance,
+	OpenedNewInstance,
+	ProvideNewInstance,
+} from './shell/new-instance.ts'
 import { OpenedLinks } from './shell/opened-links.ts'
 import { Startup } from './shell/startup.ts'
 import { ApplyTheme, ColorTheme, ProvideTheme } from './shell/theme.ts'
@@ -49,7 +52,8 @@ import { SetDecorations, WindowControls } from './shell/window-controls.ts'
 const ShellMessage = UiSchema.TaggedEnum({
 	ClickedBack: {},
 	ClickedForward: {},
-	ClickedNotPorted: { what: Schema.String },
+	OpenedNewInstance: { tab: NewInstanceTab },
+	ClosedNewInstance: {},
 	ChangedAccount: { userId: Schema.NullOr(Schema.String) },
 	OpenedSettings: { tab: SettingsTab },
 	ClosedSettings: {},
@@ -68,7 +72,7 @@ const ShellView = Html.component({
 		settingsTab: SettingsTab,
 	}),
 	message: ShellMessage,
-	reads: { intl: I18n },
+	reads: { intl: I18n, newInstance: NewInstance },
 }).make({
 	init: () => ({
 		userId: null,
@@ -78,14 +82,8 @@ const ShellView = Html.component({
 	update: {
 		ClickedBack: ($) => $.run(Router.Back.make({}).pipe(Command.asNoop)),
 		ClickedForward: ($) => $.run(Router.Forward.make({}).pipe(Command.asNoop)),
-		// PORT: the creation flow opens here.
-		ClickedNotPorted: ($, { what }) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: { title: `${what} is not ported yet`, type: 'info', autoCloseMs: 5000 },
-				}),
-			),
+		OpenedNewInstance: ($, { tab }) => $.send(NewInstance, OpenedNewInstance({ tab })),
+		ClosedNewInstance: ($) => $.send(NewInstance, ClosedNewInstance()),
 		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
 		OpenedSettings: ($, { tab }) => $.evolve({ settingsOpen: true, settingsTab: tab }),
 		ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
@@ -113,7 +111,7 @@ const ShellView = Html.component({
 				NavRail(h, {
 					route,
 					intl,
-					onCreateInstance: ShellMessage.ClickedNotPorted({ what: 'Creating an instance' }),
+					onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'custom' }),
 					onOpenSettings: ShellMessage.OpenedSettings({ tab: 'appearance' }),
 					account: AccountButton(h, {
 						onEmit: {
@@ -133,7 +131,11 @@ const ShellView = Html.component({
 				// One case per page. Porting a page replaces its `NotPorted` with the page, keyed by
 				// its path so a new path starts it fresh. Each page draws itself in a `PageLayout`.
 				AppRoute.match(route, {
-					Home: (route) => notPorted(h, route),
+					Home: () =>
+						HomePage(h, {
+							onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'custom' }),
+							onImport: ShellMessage.OpenedNewInstance({ tab: 'launcher' }),
+						}),
 					Servers: () => ServersPage(h, { key: 'servers', props: {} }),
 					ServerManageOverview: ({ params }) => server(h, params.id, 'overview'),
 					ServerManagePlay: ({ params }) => server(h, params.id, 'play'),
@@ -152,7 +154,7 @@ const ShellView = Html.component({
 							},
 						}),
 					Skins: () => SkinsPage(h, {}),
-					Screenshots: (route) => notPorted(h, route),
+					Screenshots: () => ScreenshotsPage(h),
 					User: (route) =>
 						UserPage(h, { key: `user:${route.params.user}`, props: { user: route.params.user } }),
 					UserProjects: (route) =>
@@ -164,26 +166,14 @@ const ShellView = Html.component({
 					Versions: (route) => projectPage(h, 'versions', route),
 					Version: (route) => projectPage(h, 'version', route, route.params.version),
 					Gallery: (route) => projectPage(h, 'gallery', route),
-					InstanceContent: (route) =>
-						InstanceContentPage(h, {
-							key: AppRoute.printPath(route),
-							props: { instanceId: route.params.id },
-						}),
-					InstanceWorlds: (route) => notPorted(h, route),
-					InstanceShare: (route) => InstanceSharePage(h, { instanceId: route.params.id }),
-					InstanceHistory: (route) => InstanceHistoryPage(h, { instanceId: route.params.id }),
-					InstanceContentFilter: (route) =>
-						InstanceContentPage(h, {
-							key: AppRoute.printPath(route),
-							props: { instanceId: route.params.id, projectType: route.params.type },
-						}),
-					InstanceFiles: (route) =>
-						InstanceFilesPage(h, {
-							key: AppRoute.printPath(route),
-							props: { instanceId: route.params.id },
-						}),
-					InstanceScreenshots: (route) => notPorted(h, route),
-					InstanceLogs: (route) => notPorted(h, route),
+					InstanceContent: (route) => InstancePage(h, route),
+					InstanceWorlds: (route) => InstancePage(h, route),
+					InstanceShare: (route) => InstancePage(h, route),
+					InstanceHistory: (route) => InstancePage(h, route),
+					InstanceContentFilter: (route) => InstancePage(h, route),
+					InstanceFiles: (route) => InstancePage(h, route),
+					InstanceScreenshots: (route) => InstancePage(h, route),
+					InstanceLogs: (route) => InstancePage(h, route),
 					ShareInvite: (route) =>
 						ShareInvitePage(h, {
 							key: AppRoute.printPath(route),
@@ -200,6 +190,14 @@ const ShellView = Html.component({
 					Hide: () => ShellMessage.ClosedSettings(),
 					Selected: ({ tab }) => ShellMessage.OpenedSettings({ tab }),
 				},
+			}),
+			NewInstanceModal(h, {
+				key: `new-instance:${h.reads.newInstance.run}`,
+				props: {
+					open: h.reads.newInstance.tab !== null,
+					tab: h.reads.newInstance.tab ?? 'custom',
+				},
+				onEmit: { Closed: () => ShellMessage.ClosedNewInstance() },
 			}),
 		)
 	},
@@ -357,16 +355,19 @@ export const App = Html.component({
 																Startup(h, {
 																	props: { windowControls },
 																	slots: {
-																		default: h.div.class('contents').children(
-																			Shell(h, {
-																				props: {
-																					route: model.route,
-																					windowControls,
-																				},
-																			}),
-																			OpenedLinks(h, {}),
-																			Warnings(h, {}),
-																		),
+																		default: ProvideNewInstance(h, {
+																			view: () =>
+																				h.div.class('contents').children(
+																					Shell(h, {
+																						props: {
+																							route: model.route,
+																							windowControls,
+																						},
+																					}),
+																					OpenedLinks(h, {}),
+																					Warnings(h, {}),
+																				),
+																		}),
 																	},
 																}),
 														}),

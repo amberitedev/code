@@ -1,4 +1,8 @@
-import type { AppTheme, ClientSettings } from '@amberite/contracts/settings'
+import {
+	type AppTheme,
+	type ClientSettings,
+	QUICK_INSTANCES_MAX,
+} from '@amberite/contracts/settings'
 import { Admonition } from '@amberite/effect-ui/components/base/Admonition'
 import { IntlFormatted } from '@amberite/effect-ui/components/base/IntlFormatted'
 import { Toggle } from '@amberite/effect-ui/components/base/Toggle'
@@ -14,8 +18,9 @@ import RadioButtonIcon from '@modrinth/assets/icons/radio-button.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import type { Html } from 'effect/ui/html'
 
+import { HiddenInstancesSettings } from '../playing/components/HiddenInstances.ts'
 import { SettingsMessage } from './message.ts'
-import { section, toggleRow } from './rows.ts'
+import { fieldRow, section, toggleRow } from './rows.ts'
 
 export interface DisplayContext {
 	readonly intl: VIntl
@@ -251,6 +256,15 @@ const featuresMessages = defineMessages({
 		id: 'app.features-settings.show-getting-started.description',
 		defaultMessage: 'Show the remaining setup steps at the top of the left sidebar.',
 	},
+	quickInstances: {
+		id: 'app.features-settings.quick-instances.title',
+		defaultMessage: 'Quick instances in sidebar',
+	},
+	quickInstancesDescription: {
+		id: 'app.features-settings.quick-instances.description',
+		defaultMessage:
+			'Choose the maximum number of recent instances shown in the left sidebar. You can also adjust this by dragging the divider.',
+	},
 	playPage: { id: 'app.features-settings.play-page.title', defaultMessage: 'Play page' },
 	showJumpIn: {
 		id: 'app.features-settings.show-jump-in.title',
@@ -304,6 +318,33 @@ export const FeaturesTab = (
 					description: intl.formatMessage(featuresMessages.showGettingStartedDescription),
 					value: checklistShown,
 					onInput: (shown) => SettingsMessage.ToggledChecklist({ shown }),
+				}),
+				fieldRow(h, {
+					title: intl.formatMessage(featuresMessages.quickInstances),
+					description: intl.formatMessage(featuresMessages.quickInstancesDescription),
+					control: h.div.class('flex items-center gap-4 text-secondary tabular-nums').children(
+						h.span.children('0'),
+						// Saves when released, as dragging the rail's divider does.
+						h.input
+							.attrs({
+								type: 'range',
+								min: '0',
+								max: String(QUICK_INSTANCES_MAX),
+								step: '1',
+								'aria-label': intl.formatMessage(featuresMessages.quickInstances),
+							})
+							.prop('value', String(context.client.quickInstanceCount))
+							.class(
+								'h-5! min-h-0! min-w-0 flex-1 cursor-pointer appearance-auto! bg-transparent! p-0! shadow-none! accent-brand',
+							)
+							.on('change', ({ value }) =>
+								set(context.client, { quickInstanceCount: Number(value) }),
+							),
+						h.span.children(String(QUICK_INSTANCES_MAX)),
+						h.span
+							.class('w-6 text-right font-semibold text-contrast')
+							.children(String(context.client.quickInstanceCount)),
+					),
 				}),
 			],
 		}),
@@ -461,6 +502,7 @@ export const BehaviorTab = (h: Html.H<SettingsMessage>, context: DisplayContext)
 				flagRow(h, context, 'skipNonEssentialWarnings', m.skipWarnings, m.skipWarningsDescription),
 			],
 		}),
+		HiddenInstancesSettings(h, { onEmit: { Opened: () => SettingsMessage.Hid() } }),
 	)
 }
 

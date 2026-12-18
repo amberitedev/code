@@ -11,6 +11,8 @@ pub mod keys {
     pub const INSTANCES: &str = "instances";
     /// Every instance's screenshots, as the App lists them.
     pub const SCREENSHOTS: &str = "screenshots";
+    /// The worlds and servers played lately, across every instance.
+    pub const RECENT_WORLDS: &str = "recent-worlds";
 
     /// One instance's row.
     pub fn instance(id: &str) -> String {
@@ -56,10 +58,10 @@ pub fn content(engine: &Engine, instance_id: &str) {
 
 /// An instance's worlds or servers changed, or a game in it joined a server.
 pub fn worlds(engine: &Engine, instance_id: &str) {
-    engine
-        .pool
-        .reactivity()
-        .invalidate([keys::worlds(instance_id)]);
+    engine.pool.reactivity().invalidate([
+        keys::worlds(instance_id),
+        keys::RECENT_WORLDS.to_owned(),
+    ]);
 }
 
 /// An instance's share changed on the backend, through this engine or as the backend said.
@@ -99,9 +101,13 @@ pub fn screenshots(engine: &Engine) {
     engine.pool.reactivity().invalidate([keys::SCREENSHOTS]);
 }
 
-/// A game started or exited, or its play time was saved: the instance list shows both.
+/// A game started or exited, or its play time was saved: the instance list and the recent
+/// worlds show both.
 pub fn play(engine: &Engine) {
-    engine.pool.reactivity().invalidate([keys::INSTANCES]);
+    engine
+        .pool
+        .reactivity()
+        .invalidate([keys::INSTANCES, keys::RECENT_WORLDS]);
 }
 
 /// Something in an instance's folder changed on disk.

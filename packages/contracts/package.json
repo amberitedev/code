@@ -18,6 +18,7 @@
 		"./host": "./src/host.ts",
 		"./limits": "./src/limits.ts",
 		"./modrinth": "./src/modrinth.ts",
+		"./playing": "./src/playing.ts",
 		"./protocol": "./ts/protocol.ts",
 		"./rules": "./src/rules.ts",
 		"./schema/*": "./schema/*.ts",

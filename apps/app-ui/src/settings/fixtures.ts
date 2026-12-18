@@ -20,6 +20,7 @@ export const clientSettings: ClientSettings = {
 	showScreenshotsTabInInstances: true,
 	showSkinSelectorInSidebar: true,
 	showJumpIn: true,
+	quickInstanceCount: 20,
 	alwaysShowCopyDetails: false,
 	hideInstalledModpacks: false,
 	advancedFiltersCollapsed: false,

@@ -2,34 +2,22 @@ use super::rows as screenshot_rows;
 use crate::state::Desktop;
 use anyhow::bail;
 use engine::ErrorKind;
-use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, Transaction};
 use std::collections::HashSet;
 use uuid::Uuid;
 
 const MAX_GROUP_NAME_LENGTH: usize = 256;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+#[derive(Clone, Debug)]
 pub struct ScreenshotGroup {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+#[derive(Clone, Debug)]
 pub struct ScreenshotGroupMembershipUpdate {
     pub screenshot_id: String,
-    #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
     pub group_id: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct ScreenshotGroupImport {
-    pub id: String,
-    pub name: String,
-    pub screenshot_ids: Vec<String>,
 }
 
 fn validate_group_name(name: &str) -> engine::Result<&str> {
@@ -112,6 +100,7 @@ pub async fn rename_screenshot_group(
         )));
     }
 
+    engine::changes::screenshots(state);
     Ok(ScreenshotGroup {
         id,
         name: new_name.to_string(),
@@ -170,55 +159,6 @@ pub async fn set_screenshot_group_memberships(
             .execute(&mut *tx)
             .await?;
         }
-    }
-    tx.commit().await?;
-    engine::changes::screenshots(state);
-    Ok(())
-}
-
-pub async fn import_screenshot_groups(
-    state: &Desktop,
-    groups: Vec<ScreenshotGroupImport>,
-) -> engine::Result<()> {
-    if groups.is_empty() {
-        return Ok(());
-    }
-
-    let mut tx = state.db().begin_with("BEGIN IMMEDIATE").await?;
-    let base_order = sqlx::query_scalar!(
-        "SELECT COALESCE(MAX(display_order) + 1, 0) AS 'display_order!: i64' FROM screenshot_groups",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    let mut group_ids = HashSet::new();
-
-    for (index, group) in groups.into_iter().enumerate() {
-        if group.id.trim().is_empty() || !group_ids.insert(group.id.clone()) {
-            bail!(ErrorKind::InputError(
-                "screenshot group import contains an invalid group ID"
-                    .to_string(),
-            ));
-        }
-        let name = validate_group_name(&group.name)?;
-        let display_order = base_order + index as i64;
-        sqlx::query!(
-            "
-			INSERT INTO screenshot_groups (id, name, display_order)
-			VALUES (?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET name = excluded.name
-			",
-            group.id,
-            name,
-            display_order,
-        )
-        .execute(&mut *tx)
-        .await?;
-        set_group_members(
-            &group.id,
-            normalize_screenshot_ids(group.screenshot_ids)?,
-            &mut tx,
-        )
-        .await?;
     }
     tx.commit().await?;
     engine::changes::screenshots(state);

@@ -6,7 +6,6 @@ use std::collections::{HashMap, HashSet};
 use anyhow::bail;
 use engine::ErrorKind;
 use engine::data::EditInstance;
-use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
@@ -14,17 +13,20 @@ use crate::state::Desktop;
 
 const MAX_GROUP_NAME_LENGTH: usize = 256;
 pub const FAVORITES_GROUP_ID: &str = "group:favorites";
+/// The key every change to the groups or their members invalidates.
+pub const GROUPS_KEY: &str = "library/groups";
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "InstanceGroupDefinition"))]
+fn changed(state: &Desktop) {
+    state.pool().reactivity().invalidate([GROUPS_KEY]);
+}
+
+#[derive(Debug, Clone)]
 pub struct InstanceGroup {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone)]
 pub struct InstanceGroupMembershipUpdate {
     pub instance_id: String,
     pub group_ids: Vec<String>,
@@ -144,6 +146,7 @@ pub async fn create_group(
     .await?;
     tx.commit().await?;
 
+    changed(state);
     Ok(InstanceGroup {
         id,
         name: name.to_string(),
@@ -213,6 +216,7 @@ pub async fn set_group_order(
 
     tx.commit().await?;
 
+    changed(state);
     Ok(())
 }
 
@@ -289,6 +293,7 @@ pub async fn set_group_memberships(
         )
         .await?;
     }
+    changed(state);
     Ok(())
 }
 
@@ -317,6 +322,7 @@ pub async fn rename_group(
         )));
     }
 
+    changed(state);
     Ok(InstanceGroup {
         id,
         name: new_name.to_string(),
@@ -340,6 +346,7 @@ pub async fn delete_group(state: &Desktop, id: String) -> engine::Result<()> {
         )));
     }
 
+    changed(state);
     Ok(())
 }
 

@@ -3,6 +3,7 @@ import { Engine } from '@amberite/client-runtime/engine'
 import { Session } from '@amberite/client-runtime/session'
 import { OpenRequest } from '@amberite/contracts/host'
 import { ConfirmModal } from '@amberite/effect-ui/components/modal/ConfirmModal'
+import type { MinecraftAccountRequired } from '@amberite/contracts/playing'
 import { UnknownFileWarningModal } from '@amberite/effect-ui/components/modal/UnknownFileWarningModal'
 import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
@@ -19,6 +20,13 @@ import { SignInRequiredModal } from '../account/components/SignInRequiredModal.t
 import { InstallToInstanceModal } from '../browse/InstallToInstanceModal.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import { AlreadyInstalled, InstallModpack } from '../content/install.ts'
+import {
+	type ActionFailed,
+	JoinHostedServer,
+	JoinServerProject,
+	PlayInstance,
+} from '../playing/commands.ts'
+import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
 import { AppRoute } from '../routes.ts'
 import { AddCore } from '../servers/components/AddCore.ts'
 import { takeOpenRequests } from './open-requests.ts'
@@ -29,6 +37,8 @@ const UnknownPack = Schema.Struct({
 	path: Schema.String,
 	fileName: Schema.String,
 	externalFiles: Schema.Array(Schema.String),
+	/** The App's sandbox is off, so the warning offers to install with it on. */
+	offerSandbox: Schema.Boolean,
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -45,10 +55,15 @@ const Message = UiSchema.TaggedEnum({
 	ClickedDuplicate: {},
 	ClosedDuplicate: {},
 	FoundUnknownPack: { pack: UnknownPack },
-	InstallPack: { path: Schema.String },
+	InstallPack: { path: Schema.String, sandbox: Schema.Boolean },
 	ClosedUnknownPack: {},
 	StartedInstall: {},
 	ClosedApprove: {},
+	JoinedServerProject: { projectId: Schema.String, instanceId: Schema.NullOr(Schema.String) },
+	JoinedHostedServer: { serverId: Schema.String, instanceId: Schema.NullOr(Schema.String) },
+	Played: {},
+	PlayNeedsMinecraftAccount: {},
+	ClosedMinecraftRequired: {},
 	FailedOpening: { title: Schema.String, detail: Schema.String },
 })
 
@@ -118,12 +133,17 @@ export class PreviewModpackFile extends Command.Service<PreviewModpackFile>()(
 				({ path }) =>
 					Effect.gen(function* () {
 						const preview = yield* engine.PreviewModpackFile({ path })
-						const { warnOnUnknownModpacks } = yield* desktop.GetClientSettings()
+						const settings = yield* desktop.GetClientSettings()
 						const unknown = preview.unknownFile || preview.externalFiles.length > 0
-						if (!unknown || !warnOnUnknownModpacks) return Message.InstallPack({ path })
+						if (!unknown || !settings.warnOnUnknownModpacks)
+							return Message.InstallPack({ path, sandbox: false })
 						const fileName = path.split(/[\\/]/).at(-1) ?? path
+						const offerSandbox =
+							settings.featureFlags['sandbox_install_ctas'] === true &&
+							settings.sandbox.mode === 'never' &&
+							(yield* desktop.GetSandboxUnavailableReason()) === null
 						return Message.FoundUnknownPack({
-							pack: { path, fileName, externalFiles: preview.externalFiles },
+							pack: { path, fileName, externalFiles: preview.externalFiles, offerSandbox },
 						})
 					}).pipe(
 						Effect.catch((error) =>
@@ -142,21 +162,15 @@ export class PreviewModpackFile extends Command.Service<PreviewModpackFile>()(
 /** The page an opened link shows, or `undefined` while its flow is not ported. */
 const openedRoute = (request: OpenRequest): typeof AppRoute.Type | undefined => {
 	switch (request._tag) {
-		// PORT: Playing joins the server on this page.
-		case 'PlayServerProject':
-			return { _tag: 'Description', params: { id: request.projectId }, search: {} }
-		// PORT: Playing launches it, into its server or world.
-		case 'LaunchInstance':
-			return { _tag: 'InstanceContent', params: { id: request.instanceId }, search: {} }
-		// PORT: Playing joins the world, once launching is on RPC.
-		case 'PlayHostingServer':
-			return { _tag: 'ServerManagePlay', params: { id: request.serverId }, search: {} }
 		case 'AcceptInvite':
 			return { _tag: 'ShareInvite', params: { inviteId: request.inviteId }, search: {} }
 		// These are looked up and started before they would route.
 		case 'InstallProject':
 		case 'InstallVersion':
 		case 'InstallModpackFile':
+		case 'LaunchInstance':
+		case 'PlayServerProject':
+		case 'PlayHostingServer':
 		case 'ApproveCore':
 			return undefined
 	}
@@ -187,14 +201,25 @@ const installModpack = (
 		}),
 	)
 
-const installPack = (path: string) =>
-	InstallModpackFile.make({ path }).pipe(
+export const installPack = (path: string, sandbox: boolean) =>
+	InstallModpackFile.make({ path, sandbox }).pipe(
 		Command.match({
 			onSuccess: () => Message.StartedInstall(),
 			onFailure: (detail) =>
 				Message.FailedOpening({ title: 'Could not install the modpack', detail }),
 		}),
 	)
+
+const instanceRoute = (instanceId: string): typeof AppRoute.Type => ({
+	_tag: 'InstanceContent',
+	params: { id: instanceId },
+	search: {},
+})
+
+const failedPlay = (error: MinecraftAccountRequired | ActionFailed) =>
+	error._tag === 'MinecraftAccountRequired'
+		? Message.PlayNeedsMinecraftAccount()
+		: Message.FailedOpening({ title: 'Could not start the game', detail: error.reason })
 
 /**
  * Acts on the links and files the App is asked to open. It sits above the Shell, which starts
@@ -213,6 +238,8 @@ export const OpenedLinksView = Html.component({
 		duplicating: Schema.NullOr(AlreadyInstalled),
 		/** The code of an opened `amberite://approve` link, while its Core is being added. */
 		approveCode: Schema.NullOr(Schema.String),
+		/** An opened link started a game, which needs a Minecraft account first. */
+		minecraftRequired: Schema.Boolean,
 	}),
 	message: Message,
 }).make({
@@ -222,6 +249,7 @@ export const OpenedLinksView = Html.component({
 		offer: null,
 		duplicating: null,
 		approveCode: null,
+		minecraftRequired: false,
 	}),
 	update: {
 		OpenedRequest: ($, { request }) => $.run(AllowRequest.make({ request })),
@@ -256,10 +284,32 @@ export const OpenedLinksView = Html.component({
 			$.model.duplicating === null ? $.model : $.run(installModpack($.model.duplicating, true)),
 		ClosedDuplicate: ($) => $.evolve({ duplicating: null }),
 		FoundUnknownPack: ($, { pack }) => $.evolve({ unknownPack: pack }),
-		InstallPack: ($, { path }) => $.run(installPack(path)),
+		InstallPack: ($, { path, sandbox }) => $.run(installPack(path, sandbox)),
 		ClosedUnknownPack: ($) => $.evolve({ unknownPack: null }),
 		StartedInstall: ($) => $.model,
 		ClosedApprove: ($) => $.evolve({ approveCode: null }),
+		// PORT: Content installs a server project no instance plays yet, from its page.
+		JoinedServerProject: ($, { projectId, instanceId }) =>
+			$.run(
+				Router.push(
+					AppRoute,
+					instanceId === null
+						? { _tag: 'Description', params: { id: projectId }, search: {} }
+						: instanceRoute(instanceId),
+				).pipe(Command.asNoop),
+			),
+		JoinedHostedServer: ($, { serverId, instanceId }) =>
+			$.run(
+				Router.push(
+					AppRoute,
+					instanceId === null
+						? { _tag: 'ServerManagePlay', params: { id: serverId }, search: {} }
+						: instanceRoute(instanceId),
+				).pipe(Command.asNoop),
+			),
+		Played: ($) => $.model,
+		PlayNeedsMinecraftAccount: ($) => $.evolve({ minecraftRequired: true }),
+		ClosedMinecraftRequired: ($) => $.evolve({ minecraftRequired: false }),
 		FailedOpening: ($, { title, detail }) =>
 			$.send(
 				Notifications,
@@ -282,6 +332,42 @@ export const OpenedLinksView = Html.component({
 			if (request._tag === 'InstallModpackFile')
 				return $.run(PreviewModpackFile.make({ path: request.path }))
 			if (request._tag === 'ApproveCore') return $.evolve({ approveCode: request.code })
+			if (request._tag === 'LaunchInstance') {
+				const { instanceId, server, singleplayerWorld } = request
+				const quickPlay =
+					server !== null
+						? ({ _tag: 'Server', address: server } as const)
+						: singleplayerWorld !== null
+							? ({ _tag: 'World', world: singleplayerWorld } as const)
+							: ({ _tag: 'None' } as const)
+				return $.run(Router.push(AppRoute, instanceRoute(instanceId)).pipe(Command.asNoop)).run(
+					PlayInstance.make({ instanceId, quickPlay }).pipe(
+						Command.match({ onSuccess: () => Message.Played(), onFailure: failedPlay }),
+					),
+				)
+			}
+			if (request._tag === 'PlayServerProject') {
+				const { projectId } = request
+				return $.run(
+					JoinServerProject.make({ projectId }).pipe(
+						Command.match({
+							onSuccess: (instanceId) => Message.JoinedServerProject({ projectId, instanceId }),
+							onFailure: failedPlay,
+						}),
+					),
+				)
+			}
+			if (request._tag === 'PlayHostingServer') {
+				const { serverId } = request
+				return $.run(
+					JoinHostedServer.make({ serverId }).pipe(
+						Command.match({
+							onSuccess: (instanceId) => Message.JoinedHostedServer({ serverId, instanceId }),
+							onFailure: failedPlay,
+						}),
+					),
+				)
+			}
 			const route = openedRoute(request)
 			return route === undefined
 				? $.send(
@@ -326,18 +412,27 @@ export const OpenedLinksView = Html.component({
 					props: { open: true, code: model.approveCode },
 					onEmit: { Hide: () => Message.ClosedApprove() },
 				}),
+			MinecraftRequiredModal(h, {
+				props: { open: model.minecraftRequired },
+				onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
+			}),
 			UnknownFileWarningModal(h, {
 				props: {
 					open: model.unknownPack !== null,
 					mode: 'modpack',
 					fileName: model.unknownPack?.fileName ?? '',
 					externalFiles: model.unknownPack?.externalFiles ?? [],
+					offerSandbox: model.unknownPack?.offerSandbox ?? false,
 				},
 				onEmit: {
 					Continue: () =>
 						model.unknownPack === null
 							? undefined
-							: Message.InstallPack({ path: model.unknownPack.path }),
+							: Message.InstallPack({ path: model.unknownPack.path, sandbox: false }),
+					Sandbox: () =>
+						model.unknownPack === null
+							? undefined
+							: Message.InstallPack({ path: model.unknownPack.path, sandbox: true }),
 					Hide: () => Message.ClosedUnknownPack(),
 				},
 			}),
@@ -382,6 +477,9 @@ export const OpenedLinks = OpenedLinksView.pipe(
 			FindOpenedInstall.layer,
 			InstallModpackFile.layer,
 			InstallModpack.layer,
+			PlayInstance.layer,
+			JoinServerProject.layer,
+			JoinHostedServer.layer,
 		),
 	),
 )

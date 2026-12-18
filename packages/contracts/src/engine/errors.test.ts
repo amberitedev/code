@@ -134,6 +134,7 @@ describe('the logs, Java and process calls', () => {
 		['InstallJava', ['JavaDownloadFailed', 'JavaNotAvailable']],
 		['GetSystemMemory', []],
 		['WatchProcesses', []],
+		['WatchLaunching', []],
 	])('%s belongs to no instance', (tag, own) => {
 		expect(errors(tag)).toEqual([...owner, ...own].toSorted())
 	})

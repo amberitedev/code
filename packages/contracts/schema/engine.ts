@@ -304,41 +304,6 @@ export const InstanceTabVisibility = Schema.Struct({
 })
 export type InstanceTabVisibility = typeof InstanceTabVisibility.Type
 
-export const GameInstance = Schema.Struct({
-	id: Schema.String,
-	path: Schema.String,
-	install_stage: InstanceInstallStage,
-	launcher_feature_version: Schema.String,
-	name: Schema.String,
-	icon_path: Schema.NullOr(Schema.String),
-	icon_config: Schema.NullOr(IconConfig),
-	game_version: Schema.String,
-	protocol_version: Schema.NullOr(Schema.Number),
-	loader: ModLoader,
-	loader_version: Schema.NullOr(Schema.String),
-	link: Schema.NullOr(InstanceLink),
-	shared_instance: Schema.NullOr(SharedInstanceAttachment),
-	quarantined: Schema.Boolean,
-	launch_blocked: Schema.Boolean,
-	content_locked: Schema.Boolean,
-	update_channel: ReleaseChannel,
-	created: Schema.String,
-	modified: Schema.String,
-	last_played: Schema.NullOr(Schema.String),
-	submitted_time_played: Schema.Number,
-	recent_time_played: Schema.Number,
-	java_path: Schema.NullOr(Schema.String),
-	extra_launch_args: Schema.NullOr(Schema.Array(Schema.String)),
-	custom_env_vars: Schema.NullOr(Schema.Array(Schema.Tuple([Schema.String, Schema.String]))),
-	memory: Schema.NullOr(MemorySettings),
-	force_fullscreen: Schema.NullOr(Schema.Boolean),
-	game_resolution: Schema.NullOr(WindowSize),
-	hooks: Hooks,
-	sandbox: SandboxOverrides,
-	visible_tabs: InstanceTabVisibility,
-})
-export type GameInstance = typeof GameInstance.Type
-
 export const InstanceSyncedOptions = Schema.Struct({
 	game_options: Schema.Boolean,
 	command_history: Schema.Boolean,
@@ -363,12 +328,6 @@ export const InstanceRef = Schema.Struct({
 	id: Schema.String,
 })
 export type InstanceRef = typeof InstanceRef.Type
-
-export const InstanceIds = Schema.Struct({
-	/** A JSON array of ids. */
-	ids: Schema.String,
-})
-export type InstanceIds = typeof InstanceIds.Type
 
 export const DisplayStatus = Schema.Literals(['normal', 'hidden', 'favorite'])
 export type DisplayStatus = typeof DisplayStatus.Type
@@ -517,67 +476,6 @@ export const ServerStatus = Schema.Struct({
 	ping: Schema.optionalKey(Schema.Number),
 })
 export type ServerStatus = typeof ServerStatus.Type
-
-export const ServerStatusQuery = Schema.Struct({
-	address: Schema.String,
-	protocol_version: Schema.NullOr(Schema.Number),
-	legacy: Schema.Boolean,
-})
-export type ServerStatusQuery = typeof ServerStatusQuery.Type
-
-export const WorldSaveRef = Schema.Struct({
-	id: Schema.String,
-	/** The world's folder in `saves`. */
-	world: Schema.String,
-})
-export type WorldSaveRef = typeof WorldSaveRef.Type
-
-export const InstanceServerRef = Schema.Struct({
-	id: Schema.String,
-	index: Schema.Number,
-})
-export type InstanceServerRef = typeof InstanceServerRef.Type
-
-export const WorldDisplayStatusUpdate = Schema.Struct({
-	world_type: WorldType,
-	/** A singleplayer world's folder or a server's address. */
-	world_id: Schema.String,
-	display_status: DisplayStatus,
-})
-export type WorldDisplayStatusUpdate = typeof WorldDisplayStatusUpdate.Type
-
-export const WorldRename = Schema.Struct({
-	name: Schema.String,
-})
-export type WorldRename = typeof WorldRename.Type
-
-export const NewInstanceServer = Schema.Struct({
-	name: Schema.String,
-	address: Schema.String,
-	pack_status: ServerPackStatus,
-	project_id: Schema.NullOr(Schema.String),
-	content_kind: Schema.NullOr(Schema.String),
-})
-export type NewInstanceServer = typeof NewInstanceServer.Type
-
-export const ManagedInstanceServer = Schema.Struct({
-	name: Schema.String,
-	address: Schema.String,
-})
-export type ManagedInstanceServer = typeof ManagedInstanceServer.Type
-
-export const InstanceServerUpdate = Schema.Struct({
-	name: Schema.String,
-	address: Schema.String,
-	pack_status: ServerPackStatus,
-})
-export type InstanceServerUpdate = typeof InstanceServerUpdate.Type
-
-export const InstanceServerDesync = Schema.Struct({
-	server_id: Schema.String,
-	mode: DesyncServerMode,
-})
-export type InstanceServerDesync = typeof InstanceServerDesync.Type
 
 export const CategoryTag = Schema.Struct({
 	name: Schema.String,
@@ -937,19 +835,6 @@ export const Logs = Schema.Struct({
 })
 export type Logs = typeof Logs.Type
 
-export const LogListing = Schema.Struct({
-	/** Leaves out each log's output. */
-	clearContents: Schema.optionalKey(Schema.Boolean),
-})
-export type LogListing = typeof LogListing.Type
-
-export const LogFileRef = Schema.Struct({
-	id: Schema.String,
-	log_type: LogType,
-	filename: Schema.String,
-})
-export type LogFileRef = typeof LogFileRef.Type
-
 export const ProcessMetadata = Schema.Struct({
 	uuid: Schema.String,
 	instance_id: Schema.String,
@@ -958,11 +843,6 @@ export const ProcessMetadata = Schema.Struct({
 	start_time: Schema.String,
 })
 export type ProcessMetadata = typeof ProcessMetadata.Type
-
-export const ProcessRef = Schema.Struct({
-	uuid: Schema.String,
-})
-export type ProcessRef = typeof ProcessRef.Type
 
 export const JavaVersion = Schema.Struct({
 	parsed_version: Schema.Number,
@@ -1430,105 +1310,10 @@ export const SidesUnlocked = Schema.Struct({
 })
 export type SidesUnlocked = typeof SidesUnlocked.Type
 
-export const instances = {
-	ListInstances: endpoint('GET', '/instances', {
-		auth: 'session',
-		response: Schema.Array(GameInstance),
-	}),
-	GetInstances: endpoint('GET', '/instances/many', {
-		auth: 'session',
-		query: InstanceIds,
-		response: Schema.Array(GameInstance),
-	}),
-	GetInstance: endpoint('GET', '/instances/{id}', {
-		auth: 'session',
-		params: InstanceRef,
-		response: Schema.NullOr(GameInstance),
-	}),
-	RemoveInstance: endpoint('DELETE', '/instances/{id}', { auth: 'session', params: InstanceRef }),
-	EditInstance: endpoint('PATCH', '/instances/{id}', {
-		auth: 'session',
-		params: InstanceRef,
-		body: InstanceUpdate,
-	}),
-	KillInstance: endpoint('POST', '/instances/{id}/kill', { auth: 'session', params: InstanceRef }),
-	GetRecommendedJavaVersion: endpoint('GET', '/instances/{id}/java', {
-		auth: 'session',
-		params: InstanceRef,
-		response: Schema.Number,
-	}),
-}
-
 export const loadingBars = {
 	ListLoadingBars: endpoint('GET', '/loading-bars', {
 		auth: 'session',
 		response: Schema.Record(Schema.String, LoadingBar),
-	}),
-}
-
-export const worlds = {
-	GetServerStatus: endpoint('GET', '/server-status', {
-		auth: 'session',
-		query: ServerStatusQuery,
-		response: ServerStatus,
-	}),
-	SetWorldDisplayStatus: endpoint('PUT', '/instances/{id}/worlds/display-status', {
-		auth: 'session',
-		params: InstanceRef,
-		body: WorldDisplayStatusUpdate,
-	}),
-	GetInstanceProtocolVersion: endpoint('GET', '/instances/{id}/protocol-version', {
-		auth: 'session',
-		params: InstanceRef,
-		response: Schema.NullOr(ProtocolVersion),
-	}),
-	GetSingleplayerWorld: endpoint('GET', '/instances/{id}/saves/{world}', {
-		auth: 'session',
-		params: WorldSaveRef,
-		response: World,
-	}),
-	DeleteWorld: endpoint('DELETE', '/instances/{id}/saves/{world}', {
-		auth: 'session',
-		params: WorldSaveRef,
-	}),
-	RenameWorld: endpoint('PUT', '/instances/{id}/saves/{world}/name', {
-		auth: 'session',
-		params: WorldSaveRef,
-		body: WorldRename,
-	}),
-	ResetWorldIcon: endpoint('DELETE', '/instances/{id}/saves/{world}/icon', {
-		auth: 'session',
-		params: WorldSaveRef,
-	}),
-	BackupWorld: endpoint('POST', '/instances/{id}/saves/{world}/backups', {
-		auth: 'session',
-		params: WorldSaveRef,
-		response: Schema.Number,
-	}),
-	AddInstanceServer: endpoint('POST', '/instances/{id}/servers', {
-		auth: 'session',
-		params: InstanceRef,
-		body: NewInstanceServer,
-		response: Schema.Number,
-	}),
-	EnsureManagedInstanceServer: endpoint('PUT', '/instances/{id}/servers/managed', {
-		auth: 'session',
-		params: InstanceRef,
-		body: ManagedInstanceServer,
-	}),
-	DesyncInstanceServer: endpoint('POST', '/instances/{id}/servers/desync', {
-		auth: 'session',
-		params: InstanceRef,
-		body: InstanceServerDesync,
-	}),
-	EditInstanceServer: endpoint('PUT', '/instances/{id}/servers/{index}', {
-		auth: 'session',
-		params: InstanceServerRef,
-		body: InstanceServerUpdate,
-	}),
-	RemoveInstanceServer: endpoint('DELETE', '/instances/{id}/servers/{index}', {
-		auth: 'session',
-		params: InstanceServerRef,
 	}),
 }
 
@@ -1644,48 +1429,6 @@ export const cache = {
 		auth: 'session',
 		body: Schema.Array(CacheValueType),
 	}),
-}
-
-export const logs = {
-	ListInstanceLogs: endpoint('GET', '/instances/{id}/logs', {
-		auth: 'session',
-		params: InstanceRef,
-		query: LogListing,
-		response: Schema.Array(Logs),
-		untimed: true,
-	}),
-	GetInstanceLogOutput: endpoint('GET', '/instances/{id}/logs/{log_type}/{filename}', {
-		auth: 'session',
-		params: LogFileRef,
-		response: CensoredString,
-		untimed: true,
-	}),
-	DeleteInstanceLog: endpoint('DELETE', '/instances/{id}/logs/{log_type}/{filename}', {
-		auth: 'session',
-		params: LogFileRef,
-	}),
-	GetLiveLog: endpoint('GET', '/instances/{id}/live-log', {
-		auth: 'session',
-		params: InstanceRef,
-		response: CensoredString,
-	}),
-	ClearLiveLog: endpoint('DELETE', '/instances/{id}/live-log', {
-		auth: 'session',
-		params: InstanceRef,
-	}),
-}
-
-export const processes = {
-	ListProcesses: endpoint('GET', '/processes', {
-		auth: 'session',
-		response: Schema.Array(ProcessMetadata),
-	}),
-	ListInstanceProcesses: endpoint('GET', '/instances/{id}/processes', {
-		auth: 'session',
-		params: InstanceRef,
-		response: Schema.Array(ProcessMetadata),
-	}),
-	KillProcess: endpoint('POST', '/processes/{uuid}/kill', { auth: 'session', params: ProcessRef }),
 }
 
 export const java = {

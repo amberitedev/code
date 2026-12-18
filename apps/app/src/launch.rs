@@ -1,71 +1,12 @@
 use crate::state::Desktop;
 
-use axum::{Router, extract::State};
-use contracts::{
-    ApiError, Empty, Json,
-    server::{Mount, Req},
-};
 use engine::data::ProcessMetadata;
 use engine::instance::{
     LaunchCredentials, LaunchDefaults, LaunchRequest, QuickPlayType,
 };
-use engine::server_address::ServerAddress;
 use engine::state::{
     Hooks, MemorySettings, SandboxMode, SandboxSettings, WindowSize,
 };
-
-use crate::local_api::{
-    AppState,
-    endpoints::launch::{JoinServer, JoinSingleplayerWorld, PlayInstance},
-};
-
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .endpoint::<PlayInstance, _, _>(play_instance)
-        .endpoint::<JoinServer, _, _>(join_server)
-        .endpoint::<JoinSingleplayerWorld, _, _>(join_singleplayer_world)
-}
-
-async fn play_instance(
-    State(engine): State<Desktop>,
-    request: Req<PlayInstance>,
-) -> Result<Json<ProcessMetadata>, ApiError> {
-    let play = request.body;
-    let quick_play = match play.server_address {
-        Some(address) => {
-            QuickPlayType::Server(ServerAddress::Unresolved(address))
-        }
-        None => QuickPlayType::None,
-    };
-    launch(&engine, &play.instance_id, quick_play)
-        .await
-        .map(Json)
-        .map_err(crate::accounts::api_error)
-}
-
-async fn join_server(
-    State(engine): State<Desktop>,
-    request: Req<JoinServer>,
-) -> Result<Empty, ApiError> {
-    let join = request.body;
-    let address = ServerAddress::Unresolved(join.address);
-    launch(&engine, &join.instance_id, QuickPlayType::Server(address))
-        .await
-        .map(|_| Empty)
-        .map_err(crate::accounts::api_error)
-}
-
-async fn join_singleplayer_world(
-    State(engine): State<Desktop>,
-    request: Req<JoinSingleplayerWorld>,
-) -> Result<Empty, ApiError> {
-    let join = request.body;
-    let world = QuickPlayType::Singleplayer(join.world);
-    launch(&engine, &join.instance_id, world)
-        .await
-        .map(|_| Empty)
-        .map_err(crate::accounts::api_error)
-}
 
 /// Launches an instance as the active Minecraft account, after applying this desktop's pending
 /// skin, synced packs, game options and launch settings.

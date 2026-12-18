@@ -5,10 +5,6 @@ import type { ModLoader, ReleaseChannel, StoreUsage, IconConfig, Endpoint } from
 
 export type LoadingBarType = { "type": "legacy_data_migration" } | { "type": "directory_move", old: string, new: string, } | { "type": "java_download", version: number, } | { "type": "pack_file_download", instance_id: string, pack_name: string, icon: string | null, pack_version: string, } | { "type": "pack_download", instance_id: string, pack_name: string, icon: string | null, pack_id: string | null, pack_version: string | null, } | { "type": "pack_import", pack_name: string, } | { "type": "minecraft_download", instance_id: string, instance_name: string, } | { "type": "zip_extract", instance_id: string, instance_name: string, } | { "type": "pack_export", instance_id: string, instance_name: string, } | { "type": "config_change", new_path: string, } | { "type": "copy_instance", import_location: string, instance_name: string, } | { "type": "launcher_update", version: string, current_version: string, };
 
-
-
-
-
 export type InstallPhaseId = "preparing_instance" | "resolving_pack" | "downloading_pack_file" | "reading_pack_manifest" | "downloading_content" | "extracting_overrides" | "resolving_minecraft" | "resolving_loader" | "preparing_java" | "downloading_minecraft" | "running_loader_processors" | "finalizing" | "rolling_back";
 
 export type InstallProgress = { current: number, total: number, secondary?: InstallProgressSecondary, };
@@ -19,10 +15,6 @@ export type InstallPhaseDetails = { "type": "empty" } | { "type": "instance", na
 
 export type InstallJavaStep = "resolving" | "fetching_metadata" | "downloading" | "extracting" | "validating";
 
-
-
-
-
 export type ImportLauncherType = "MultiMC" | "PrismLauncher" | "ATLauncher" | "GDLauncher" | "Curseforge" | "Unknown";
 
 export type LogPayload = { instance_id: string, } & ({ "type": "log4j" } & Log4jEvent | { "type": "legacy", message: string, });
@@ -32,8 +24,6 @@ export type LogEvent = { "type": "log4j" } & Log4jEvent | { "type": "legacy", me
 export type Log4jEvent = { timestamp_millis: number | null, logger_name: string | null, level: string | null, thread_name: string | null, message: string | null, throwable: string | null, };
 
 export type LoadingBar = { loading_bar_uuid: string, message: string, total: number, current: number, bar_type: LoadingBarType, };
-
-export type GameInstance = { id: string, path: string, install_stage: InstanceInstallStage, launcher_feature_version: string, name: string, icon_path: string | null, icon_config: IconConfig | null, game_version: string, protocol_version: number | null, loader: ModLoader, loader_version: string | null, link: InstanceLink | null, shared_instance: SharedInstanceAttachment | null, quarantined: boolean, launch_blocked: boolean, content_locked: boolean, update_channel: ReleaseChannel, created: string, modified: string, last_played: string | null, submitted_time_played: number, recent_time_played: number, java_path: string | null, extra_launch_args: Array<string> | null, custom_env_vars: Array<[string, string]> | null, memory: MemorySettings | null, force_fullscreen: boolean | null, game_resolution: WindowSize | null, hooks: Hooks, sandbox: SandboxOverrides, visible_tabs: InstanceTabVisibility, };
 
 export type InstanceLink = { "type": "modrinth_modpack", project_id: string, version_id: string, } | { "type": "server_project", project_id: string, } | { "type": "server_project_modpack", server_project_id: string, content_project_id: string | null, content_version_id: string, project_id: string | null, version_id: string | null, } | { "type": "imported_modpack", project_id: string | null, version_id: string | null, name: string | null, version_number: string | null, filename: string | null, } | { "type": "modrinth_hosting", server_id: string, instance_ids: Array<string>, active_instance_id: string | null, } | { "type": "shared_instance", modpack_project_id: string | null, modpack_version_id: string | null, };
 
@@ -63,12 +53,6 @@ export type SandboxOverrides = { mode: SandboxMode | null, allow_network: boolea
 
 export type InstanceRef = { id: string, };
 
-export type InstanceIds = { 
-/**
- * A JSON array of ids.
- */
-ids: string, };
-
 export type World = { name: string, last_played?: string, icon?: string, display_status: DisplayStatus, } & ({ "type": "singleplayer", path: string, game_mode: SingleplayerGameMode, hardcore: boolean, locked: boolean, } | { "type": "server", index: number, server_id: string, source: ServerSource, address: string, pack_status: ServerPackStatus, project_id?: string, content_kind?: string, });
 
 export type WorldWithInstance = { instance_id: string, name: string, last_played?: string, icon?: string, display_status: DisplayStatus, } & ({ "type": "singleplayer", path: string, game_mode: SingleplayerGameMode, hardcore: boolean, locked: boolean, } | { "type": "server", index: number, server_id: string, source: ServerSource, address: string, pack_status: ServerPackStatus, project_id?: string, content_kind?: string, });
@@ -96,32 +80,6 @@ export type ServerPlayers = { max: number, online: number, sample: Array<ServerG
 export type ServerGameProfile = { id: string, name: string, };
 
 export type ServerVersion = { name: string, protocol: number, legacy: boolean, };
-
-export type ServerStatusQuery = { address: string, protocol_version: number | null, legacy: boolean, };
-
-export type WorldSaveRef = { id: string, 
-/**
- * The world's folder in `saves`.
- */
-world: string, };
-
-export type InstanceServerRef = { id: string, index: number, };
-
-export type WorldDisplayStatusUpdate = { world_type: WorldType, 
-/**
- * A singleplayer world's folder or a server's address.
- */
-world_id: string, display_status: DisplayStatus, };
-
-export type WorldRename = { name: string, };
-
-export type NewInstanceServer = { name: string, address: string, pack_status: ServerPackStatus, project_id: string | null, content_kind: string | null, };
-
-export type ManagedInstanceServer = { name: string, address: string, };
-
-export type InstanceServerUpdate = { name: string, address: string, pack_status: ServerPackStatus, };
-
-export type InstanceServerDesync = { server_id: string, mode: DesyncServerMode, };
 
 export type CategoryTag = { name: string, project_type: string, header: string, icon: string, };
 
@@ -197,17 +155,7 @@ export type LogType = "InfoLog" | "CrashReport";
 
 export type CensoredString = string;
 
-export type LogListing = { 
-/**
- * Leaves out each log's output.
- */
-clearContents?: boolean, };
-
-export type LogFileRef = { id: string, log_type: LogType, filename: string, };
-
 export type ProcessMetadata = { uuid: string, instance_id: string, instance_path: string, instance_name: string, start_time: string, };
-
-export type ProcessRef = { uuid: string, };
 
 export type JavaVersion = { parsed_version: number, version: string, architecture: string, path: string, };
 
@@ -260,7 +208,6 @@ export type EditedInstanceIcon = { config: IconConfig,
  * The icon the editor drew, as an image.
  */
 image: Array<number>, };
-
 
 export type ContentUpdateSelection = { project_path: string, version_id: string, };
 
@@ -336,8 +283,6 @@ desired_enabled?: boolean | null, };
 
 export type ProjectLock = { project_path: string, locked: boolean, };
 
-
-
 export type ExportCandidatesQuery = { parent?: string, };
 
 export type PackExportCandidate = { path: string, type: PackExportCandidateType, size?: number, modified?: number, count?: number, disabled: boolean, defaultSelected: boolean, };
@@ -372,34 +317,9 @@ export type SideChange = { project_path: string, side: ContentSide, enabled: boo
 
 export type SidesUnlocked = { project_path: string, unlocked: boolean, };
 
-export const instances = {
-	ListInstances: { method: "GET", path: "/instances", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Array<GameInstance>>,
-	GetInstances: { method: "GET", path: "/instances/many", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, InstanceIds, void, Array<GameInstance>>,
-	GetInstance: { method: "GET", path: "/instances/{id}", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, null, void, GameInstance | null>,
-	RemoveInstance: { method: "DELETE", path: "/instances/{id}", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<InstanceRef, null, void, void>,
-	EditInstance: { method: "PATCH", path: "/instances/{id}", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<InstanceRef, null, InstanceUpdate, void>,
-	KillInstance: { method: "POST", path: "/instances/{id}/kill", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<InstanceRef, null, void, void>,
-	GetRecommendedJavaVersion: { method: "GET", path: "/instances/{id}/java", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, null, void, number>,
-}
 
 export const loadingBars = {
 	ListLoadingBars: { method: "GET", path: "/loading-bars", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, { [key in string]: LoadingBar }>,
-}
-
-export const worlds = {
-	GetServerStatus: { method: "GET", path: "/server-status", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, ServerStatusQuery, void, ServerStatus>,
-	SetWorldDisplayStatus: { method: "PUT", path: "/instances/{id}/worlds/display-status", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<InstanceRef, null, WorldDisplayStatusUpdate, void>,
-	GetInstanceProtocolVersion: { method: "GET", path: "/instances/{id}/protocol-version", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, null, void, ProtocolVersion | null>,
-	GetSingleplayerWorld: { method: "GET", path: "/instances/{id}/saves/{world}", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<WorldSaveRef, null, void, World>,
-	DeleteWorld: { method: "DELETE", path: "/instances/{id}/saves/{world}", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<WorldSaveRef, null, void, void>,
-	RenameWorld: { method: "PUT", path: "/instances/{id}/saves/{world}/name", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<WorldSaveRef, null, WorldRename, void>,
-	ResetWorldIcon: { method: "DELETE", path: "/instances/{id}/saves/{world}/icon", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<WorldSaveRef, null, void, void>,
-	BackupWorld: { method: "POST", path: "/instances/{id}/saves/{world}/backups", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<WorldSaveRef, null, void, number>,
-	AddInstanceServer: { method: "POST", path: "/instances/{id}/servers", auth: "session", dangerous: false, untimed: false, body: "json", response: "json" } as Endpoint<InstanceRef, null, NewInstanceServer, number>,
-	EnsureManagedInstanceServer: { method: "PUT", path: "/instances/{id}/servers/managed", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<InstanceRef, null, ManagedInstanceServer, void>,
-	DesyncInstanceServer: { method: "POST", path: "/instances/{id}/servers/desync", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<InstanceRef, null, InstanceServerDesync, void>,
-	EditInstanceServer: { method: "PUT", path: "/instances/{id}/servers/{index}", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<InstanceServerRef, null, InstanceServerUpdate, void>,
-	RemoveInstanceServer: { method: "DELETE", path: "/instances/{id}/servers/{index}", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<InstanceServerRef, null, void, void>,
 }
 
 export const contentStore = {
@@ -433,20 +353,6 @@ export const cache = {
 	GetCachedSearchResults: { method: "GET", path: "/cache/search", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, CacheSearch, void, ModrinthSearchResults | null>,
 	GetCachedSearchResultsV3: { method: "GET", path: "/cache/v3/search", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, CacheSearch, void, ModrinthSearchResultsV3 | null>,
 	PurgeCache: { method: "POST", path: "/cache/purge", auth: "session", dangerous: false, untimed: false, body: "json", response: "empty" } as Endpoint<null, null, Array<CacheValueType>, void>,
-}
-
-export const logs = {
-	ListInstanceLogs: { method: "GET", path: "/instances/{id}/logs", auth: "session", dangerous: false, untimed: true, body: "empty", response: "json" } as Endpoint<InstanceRef, LogListing, void, Array<Logs>>,
-	GetInstanceLogOutput: { method: "GET", path: "/instances/{id}/logs/{log_type}/{filename}", auth: "session", dangerous: false, untimed: true, body: "empty", response: "json" } as Endpoint<LogFileRef, null, void, CensoredString>,
-	DeleteInstanceLog: { method: "DELETE", path: "/instances/{id}/logs/{log_type}/{filename}", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<LogFileRef, null, void, void>,
-	GetLiveLog: { method: "GET", path: "/instances/{id}/live-log", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, null, void, CensoredString>,
-	ClearLiveLog: { method: "DELETE", path: "/instances/{id}/live-log", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<InstanceRef, null, void, void>,
-}
-
-export const processes = {
-	ListProcesses: { method: "GET", path: "/processes", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<null, null, void, Array<ProcessMetadata>>,
-	ListInstanceProcesses: { method: "GET", path: "/instances/{id}/processes", auth: "session", dangerous: false, untimed: false, body: "empty", response: "json" } as Endpoint<InstanceRef, null, void, Array<ProcessMetadata>>,
-	KillProcess: { method: "POST", path: "/processes/{uuid}/kill", auth: "session", dangerous: false, untimed: false, body: "empty", response: "empty" } as Endpoint<ProcessRef, null, void, void>,
 }
 
 export const java = {

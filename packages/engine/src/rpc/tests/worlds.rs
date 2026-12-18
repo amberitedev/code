@@ -471,3 +471,24 @@ async fn the_worlds_list_shows_a_join_and_ends_with_its_instance() {
     let ended = worlds.next().await.unwrap();
     assert_eq!(failed(ended), "InstanceNotFound");
 }
+
+#[tokio::test]
+async fn the_worlds_list_follows_the_calls_that_change_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client) = host(dir.path(), Side::Client).await;
+    make_world(dir.path());
+    let mut worlds = client.stream(WatchInstanceWorlds {
+        instance_id: "mine".into(),
+    });
+    list_until(&mut worlds, |rows| {
+        rows.len() == 1 && rows[0].key == "singleplayer:W"
+    })
+    .await;
+
+    client.call(add_server()).await.unwrap();
+    list_until(&mut worlds, |rows| rows.len() == 2).await;
+    client.call(remove_server(0)).await.unwrap();
+    list_until(&mut worlds, |rows| rows.len() == 1).await;
+    client.call(delete("W")).await.unwrap();
+    list_until(&mut worlds, <[_]>::is_empty).await;
+}

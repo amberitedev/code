@@ -6,7 +6,7 @@ use crate::util::io::{IOError, OpenMode, open_no_follow};
 use crate::util::rpc::RpcServer;
 use anyhow::Context;
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
-use dashmap::DashMap;
+use dashmap::{DashMap, DashSet};
 use futures::Stream;
 use modrinth_sandbox::{
     SandboxChild, SandboxEnv, SandboxExitStatus, minecraft::MinecraftCommand,
@@ -301,6 +301,19 @@ pub struct ProcessManager {
     processes: DashMap<Uuid, Process>,
     running: SubscriptionRef<Vec<ProcessMetadata>>,
     log_buffers: Arc<LogBuffers>,
+    /// Games stopped on purpose, so their exit is no crash.
+    killed: DashSet<Uuid>,
+    crashes: SubscriptionRef<Vec<GameCrash>>,
+    /// Instances whose launch has begun and whose game has not started yet.
+    launching: SubscriptionRef<Vec<String>>,
+}
+
+/// A game that exited with an error, until it is dismissed or its instance launches again.
+#[derive(Debug, Clone)]
+pub struct GameCrash {
+    pub instance_id: String,
+    pub instance_name: String,
+    pub at: DateTime<Utc>,
 }
 
 impl Default for ProcessManager {
@@ -315,6 +328,9 @@ impl ProcessManager {
             processes: DashMap::new(),
             running: SubscriptionRef::new(Vec::new()),
             log_buffers: Arc::default(),
+            killed: DashSet::new(),
+            crashes: SubscriptionRef::new(Vec::new()),
+            launching: SubscriptionRef::new(Vec::new()),
         }
     }
 
@@ -482,6 +498,7 @@ impl ProcessManager {
             rpc_server,
         };
         let metadata = process.metadata.clone();
+        self.dismiss_crash(instance_id);
 
         let stdout_reader = {
             let log_file = log_file.clone();
@@ -713,6 +730,7 @@ impl ProcessManager {
 
     pub async fn kill(&self, id: Uuid) -> crate::Result<()> {
         if let Some(child) = self.child(id) {
+            self.killed.insert(id);
             child
                 .lock()
                 .await
@@ -733,7 +751,72 @@ impl ProcessManager {
     /// Forgets a process that exited.
     fn remove(&self, id: Uuid) {
         self.processes.remove(&id);
+        self.killed.remove(&id);
         self.publish();
+    }
+
+    /// Notes that a game exited with an error, unless it was stopped on purpose.
+    fn record_crash(&self, id: Uuid) {
+        let Some(metadata) = self
+            .processes
+            .get(&id)
+            .map(|process| process.metadata.clone())
+        else {
+            return;
+        };
+        self.note_crash(id, metadata);
+    }
+
+    fn note_crash(&self, id: Uuid, metadata: ProcessMetadata) {
+        if self.killed.contains(&id) {
+            return;
+        }
+        self.crashes.update(|crashes| {
+            crashes.retain(|crash| crash.instance_id != metadata.instance_id);
+            crashes.push(GameCrash {
+                instance_id: metadata.instance_id,
+                instance_name: metadata.instance_name,
+                at: Utc::now(),
+            });
+        });
+    }
+
+    pub fn dismiss_crash(&self, instance_id: &str) {
+        self.crashes.update(|crashes| {
+            crashes.retain(|crash| crash.instance_id != instance_id);
+        });
+    }
+
+    /// The crashes now, then after each change.
+    pub fn watch_crashes(
+        &self,
+    ) -> impl Stream<Item = Vec<GameCrash>> + Send + use<> {
+        self.crashes.changes()
+    }
+
+    /// Marks the instance as launching. False while another launch of it is under way.
+    pub fn begin_launch(&self, instance_id: &str) -> bool {
+        let mut began = false;
+        self.launching.update(|launching| {
+            if !launching.iter().any(|id| id == instance_id) {
+                launching.push(instance_id.to_string());
+                began = true;
+            }
+        });
+        began
+    }
+
+    pub fn end_launch(&self, instance_id: &str) {
+        self.launching.update(|launching| {
+            launching.retain(|id| id != instance_id);
+        });
+    }
+
+    /// The instances launching now, then after each change.
+    pub fn watch_launching(
+        &self,
+    ) -> impl Stream<Item = Vec<String>> + Send + use<> {
+        self.launching.changes()
     }
 }
 
@@ -1163,6 +1246,9 @@ impl Process {
             }
         };
 
+        if !mc_exit_status.success() {
+            state.process_manager.record_crash(uuid);
+        }
         record_exit(
             &state,
             &instance_id,
@@ -1227,7 +1313,64 @@ impl Process {
 
 #[cfg(test)]
 mod tests {
-    use super::running_process_start_times;
+    use super::{ProcessManager, ProcessMetadata, running_process_start_times};
+    use futures::StreamExt;
+    use uuid::Uuid;
+
+    fn game(instance_id: &str) -> (Uuid, ProcessMetadata) {
+        let uuid = Uuid::new_v4();
+        let metadata = ProcessMetadata {
+            uuid,
+            instance_id: instance_id.to_string(),
+            instance_path: instance_id.to_string(),
+            instance_name: instance_id.to_string(),
+            start_time: chrono::Utc::now(),
+        };
+        (uuid, metadata)
+    }
+
+    async fn crashed_instances(manager: &ProcessManager) -> Vec<String> {
+        let crashes = manager.watch_crashes().next().await.unwrap();
+        crashes.into_iter().map(|crash| crash.instance_id).collect()
+    }
+
+    #[tokio::test]
+    async fn a_killed_game_is_no_crash() {
+        let manager = ProcessManager::new();
+        let (killed, metadata) = game("survival");
+        manager.killed.insert(killed);
+        manager.note_crash(killed, metadata);
+        assert!(crashed_instances(&manager).await.is_empty());
+
+        let (crashed, metadata) = game("survival");
+        manager.note_crash(crashed, metadata);
+        assert_eq!(crashed_instances(&manager).await, ["survival"]);
+    }
+
+    #[tokio::test]
+    async fn an_instance_keeps_its_latest_crash_until_dismissed() {
+        let manager = ProcessManager::new();
+        for instance in ["survival", "creative", "survival"] {
+            let (id, metadata) = game(instance);
+            manager.note_crash(id, metadata);
+        }
+        assert_eq!(crashed_instances(&manager).await, ["creative", "survival"]);
+
+        manager.dismiss_crash("survival");
+        assert_eq!(crashed_instances(&manager).await, ["creative"]);
+    }
+
+    #[tokio::test]
+    async fn an_instance_launches_once_at_a_time() {
+        let manager = ProcessManager::new();
+        assert!(manager.begin_launch("survival"));
+        assert!(!manager.begin_launch("survival"));
+        assert!(manager.begin_launch("creative"));
+        manager.end_launch("survival");
+        let launching = manager.watch_launching().next().await.unwrap();
+        assert_eq!(launching, ["creative"]);
+        assert!(manager.begin_launch("survival"));
+    }
 
     #[test]
     fn a_connecting_line_is_a_join() {

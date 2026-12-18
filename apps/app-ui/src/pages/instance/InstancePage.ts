@@ -1,0 +1,83 @@
+import type { View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { ContentList } from '../../content/components/ContentList.ts'
+import { FileList } from '../../files/FileList.ts'
+import { InstanceFrame, type InstanceTab } from '../../playing/components/InstanceFrame.ts'
+import { InstanceLogs } from '../../playing/components/InstanceLogs.ts'
+import { InstanceWorlds } from '../../playing/components/InstanceWorlds.ts'
+import { Screenshots } from '../../playing/components/Screenshots.ts'
+import { AppRoute } from '../../routes.ts'
+import { ShareHistory } from '../../sharing/components/ShareHistory.ts'
+import { ShareTab } from '../../sharing/components/ShareTab.ts'
+import { PageLayout } from '../../shell/page-layout.ts'
+
+type InstanceRoute = Extract<
+	typeof AppRoute.Type,
+	{
+		readonly _tag:
+			| 'InstanceContent'
+			| 'InstanceContentFilter'
+			| 'InstanceFiles'
+			| 'InstanceScreenshots'
+			| 'InstanceWorlds'
+			| 'InstanceLogs'
+			| 'InstanceShare'
+			| 'InstanceHistory'
+	}
+>
+
+/**
+ * `/instance/:id` and its tabs: the instance frame, keyed by the instance so switching tabs keeps
+ * it, around the tab the route names. Each tab's body is its owner's piece.
+ */
+export const InstancePage = <M>(h: Html.H<M>, route: InstanceRoute) => {
+	const id = route.params.id
+	const tab = <R>(tab: InstanceTab, body: View.Content<M, R>) =>
+		PageLayout(h, {
+			main: InstanceFrame(h, {
+				key: `instance:${id}`,
+				props: { instanceId: id, tab, path: AppRoute.print(route) },
+				slots: { default: body },
+			}),
+		})
+	switch (route._tag) {
+		case 'InstanceContent':
+		case 'InstanceContentFilter':
+			return tab(
+				'content',
+				ContentList(h, {
+					key: `content:${id}`,
+					props: {
+						where: { _tag: 'Local' },
+						instanceId: id,
+						...(route._tag === 'InstanceContentFilter' ? { projectType: route.params.type } : {}),
+					},
+				}),
+			)
+		case 'InstanceFiles':
+			return tab(
+				'files',
+				FileList(h, { key: `files:${id}`, props: { where: { _tag: 'Local' }, instanceId: id } }),
+			)
+		case 'InstanceShare':
+			return tab('share', ShareTab(h, { key: `share:${id}`, props: { instanceId: id } }))
+		case 'InstanceHistory':
+			return tab(
+				'history',
+				ShareHistory(h, {
+					key: `history:${id}`,
+					props: { where: { _tag: 'Local' }, instanceId: id },
+				}),
+			)
+		case 'InstanceScreenshots':
+			return tab(
+				'screenshots',
+				Screenshots(h, { key: `screenshots:${id}`, props: { instanceId: id } }),
+			)
+		case 'InstanceWorlds':
+			return tab('worlds', InstanceWorlds(h, { key: `worlds:${id}`, props: { instanceId: id } }))
+		case 'InstanceLogs':
+			return tab('logs', InstanceLogs(h, { key: `logs:${id}`, props: { instanceId: id } }))
+	}
+}
