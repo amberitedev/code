@@ -8,6 +8,7 @@ import * as RcMap from 'effect/RcMap'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Schedule from 'effect/Schedule'
 import type * as Scope from 'effect/Scope'
+import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
@@ -40,6 +41,15 @@ export class CoreSocket extends Context.Service<
 	}
 >()('@amberite/client-runtime/core/CoreSocket') {}
 
+/** The Core is not on the signed-in account, so opening it can never succeed until it is added. */
+export class CoreNotOnAccount extends Schema.TaggedError<CoreNotOnAccount>()('CoreNotOnAccount', {
+	coreId: Schema.String,
+}) {
+	override get message() {
+		return 'This Core is not on your account.'
+	}
+}
+
 const openFailed = (cause: Cause.Cause<unknown>) =>
 	new Socket.SocketError({
 		reason: new Socket.SocketOpenError({ kind: 'Unknown', cause: Cause.squash(cause) }),
@@ -60,7 +70,8 @@ export const connectingCoreSocket = Layer.effect(
 		const { signedIn } = yield* Session
 		const connect = Effect.fn('CoreSocket.connect')(function* (coreId: string, account: string) {
 			const core = (yield* backend.ListCores()).find((each) => each.id === coreId)
-			if (!core?.certFingerprint)
+			if (core === undefined) return yield* new CoreNotOnAccount({ coreId })
+			if (!core.certFingerprint)
 				return yield* Effect.die(new Error('That Core has not reported its certificate yet.'))
 			const target = { coreId, account, fingerprint: core.certFingerprint }
 			const route = yield* desktop.ConnectCore({
@@ -73,7 +84,9 @@ export const connectingCoreSocket = Layer.effect(
 				yield* desktop.ConnectCore({ ...target, address: core.address, introduced: candidates })
 			}
 			if (!(yield* desktop.CheckCoreSession({ coreId, account }))) {
-				const { ticket } = yield* backend.IssueTicket({ id: coreId })
+				const { ticket } = yield* backend
+					.IssueTicket({ id: coreId })
+					.pipe(Effect.catchTags({ NotFound: () => Effect.fail(new CoreNotOnAccount({ coreId })) }))
 				yield* desktop.SignInToCore({ ...target, ticket })
 			}
 		})
@@ -101,9 +114,15 @@ export const connectingCoreSocket = Layer.effect(
 	}),
 )
 
+/** An open that failed because the Core is not on the account, which no retry fixes. */
+const hopeless = (error: Socket.SocketError) =>
+	error.reason._tag === 'SocketOpenError' &&
+	Predicate.isTagged(error.reason.cause, 'CoreNotOnAccount')
+
 /**
  * The RPC protocol over the byte socket `open` gives, such as the host's `engine` socket. With
- * `failFast`, calls fail while the socket cannot open instead of waiting for it; it still reopens.
+ * `failFast`, calls fail while the socket cannot open instead of waiting for it; it still reopens,
+ * unless the Core is not on the account.
  */
 export const socketProtocol = <R>(
 	open: Effect.Effect<Socket.Socket, never, R>,
@@ -114,7 +133,12 @@ export const socketProtocol = <R>(
 			? {
 					retryTransientErrors: false,
 					// Each try asks the backend where the Core is, so tries stay sparse.
-					retryPolicy: Schedule.min([Schedule.exponential(1000, 2), Schedule.spaced('30 seconds')]),
+					retryPolicy: Schedule.min([
+						Schedule.exponential(1000, 2),
+						Schedule.spaced('30 seconds'),
+					]).pipe(
+						Schedule.while(({ input }: { readonly input: Socket.SocketError }) => !hopeless(input)),
+					),
 				}
 			: { retryTransientErrors: true },
 	).pipe(

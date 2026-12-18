@@ -2,11 +2,12 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Stream from 'effect/Stream'
+import * as TestClock from 'effect/testing/TestClock'
 import { Socket } from 'effect/socket'
 import { it } from '@effect/vitest'
 import { expect } from 'vite-plus/test'
 
-import { CoreSocket, Cores, renewing } from './core.ts'
+import { CoreNotOnAccount, CoreSocket, Cores, renewing } from './core.ts'
 
 /** A `CoreSocket` that records each open under `name` and carries nothing. */
 const recording = (name: string, opened: Array<string>) =>
@@ -35,6 +36,50 @@ it.effect('a Core client opens the socket its layer was given, not its caller', 
 			Effect.provideService(CoreSocket, recording('caller', opened)),
 		)
 		expect(opened).toEqual(['given core-1'])
+	}),
+)
+
+/** How many times a held Core client tries to open a socket that fails with `cause`, in an hour. */
+const triesInAnHour = (cause: unknown) =>
+	Effect.gen(function* () {
+		let tries = 0
+		const failing = CoreSocket.of({
+			open: () =>
+				Effect.succeed(
+					Socket.make({
+						reader: Effect.suspend(() => {
+							tries += 1
+							return Effect.fail(
+								new Socket.SocketError({
+									reason: new Socket.SocketOpenError({ kind: 'Unknown', cause }),
+								}),
+							)
+						}),
+						writer: Effect.succeed({ write: () => Effect.void, writeAll: () => Effect.void }),
+					}),
+				),
+			ended: () => Effect.void,
+		})
+		yield* Effect.scoped(
+			Effect.gen(function* () {
+				yield* Effect.flatMap(Cores, (cores) => cores.client('core-1'))
+				yield* TestClock.adjust('1 hour')
+			}),
+		).pipe(
+			Effect.provide(
+				Cores.layer.pipe(
+					Layer.provide(Reactivity.layer),
+					Layer.provide(Layer.succeed(CoreSocket)(failing)),
+				),
+			),
+		)
+		return tries
+	})
+
+it.effect('a Core not on the account is tried once, not forever', () =>
+	Effect.gen(function* () {
+		expect(yield* triesInAnHour(new CoreNotOnAccount({ coreId: 'core-1' }))).toBe(1)
+		expect(yield* triesInAnHour(new Error('offline'))).toBeGreaterThan(100)
 	}),
 )
 
