@@ -68,7 +68,7 @@ const messages = defineMessages({
 		defaultMessage: 'e.g. my-folder',
 	},
 	renameHeader: { id: 'files.rename-modal.header', defaultMessage: 'Rename {name}' },
-	moveHeader: { id: 'files.move-modal.header', defaultMessage: 'Move {name}' },
+	moveHeader: { id: 'files.move-modal.header', defaultMessage: 'Move {type}' },
 	moveLabel: { id: 'files.move-modal.destination', defaultMessage: 'Folder to move it to' },
 	deleteHeader: { id: 'files.delete-modal.deleting-name', defaultMessage: 'Deleting "{name}"' },
 	deleteFile: {
@@ -658,8 +658,31 @@ const SortHeader = (h: H, label: string, field: FileSortField, sort: FileSortSta
 		.on('click', Message.Sorted({ field }))
 		.children(label)
 
-const Row = (h: H, intl: VIntl, item: InstanceFileItem) =>
-	h.div
+const Row = (h: H, intl: VIntl, item: InstanceFileItem) => {
+	const actions = [
+		item.name.toLowerCase().endsWith('.zip') &&
+			MenuItem(h)
+				.on('click', Message.ClickedExtract({ item }))
+				.children(intl.formatMessage(commonMessages.extractButton)),
+		!item.readOnly &&
+			MenuItem(h)
+				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Rename', item } }))
+				.children(intl.formatMessage(commonMessages.renameButton)),
+		!item.readOnly &&
+			MenuItem(h)
+				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Move', item } }))
+				.children(intl.formatMessage(commonMessages.moveButton)),
+		item.type === 'file' &&
+			MenuItem(h)
+				.on('click', Message.ClickedDownload({ item }))
+				.children(intl.formatMessage(commonMessages.downloadButton)),
+		!item.readOnly &&
+			MenuItem(h)
+				.class('!text-red')
+				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Delete', item } }))
+				.children(intl.formatMessage(commonMessages.deleteLabel)),
+	].filter((action) => action !== false)
+	return h.div
 		.key(item.path)
 		.class(COLUMNS, 'h-12 hover:bg-surface-3')
 		.children(
@@ -684,55 +707,39 @@ const Row = (h: H, intl: VIntl, item: InstanceFileItem) =>
 				),
 			h.span.class('truncate text-secondary tabular-nums').children(formatDate(item.created)),
 			h.span.class('truncate text-secondary tabular-nums').children(formatDate(item.modified)),
-			FloatingMenu(h, {
-				key: `more:${item.path}`,
-				props: {
-					label: intl.formatMessage(commonMessages.moreOptionsButton),
-					align: 'end',
-					closeOnClick: true,
-					class:
-						'inline-flex size-9 items-center justify-center rounded-full border-0 bg-transparent text-primary hover:bg-button-bg',
-				},
-				slots: {
-					default: MoreVerticalIcon(h).class('size-5'),
-					popper: h.div.class('flex flex-col gap-1 p-1').children(
-						item.name.toLowerCase().endsWith('.zip') &&
-							MenuItem(h)
-								.on('click', Message.ClickedExtract({ item }))
-								.children(intl.formatMessage(commonMessages.extractButton)),
-						!item.readOnly &&
-							MenuItem(h)
-								.on('click', Message.OpenedDialog({ dialog: { _tag: 'Rename', item } }))
-								.children(intl.formatMessage(commonMessages.renameButton)),
-						!item.readOnly &&
-							MenuItem(h)
-								.on('click', Message.OpenedDialog({ dialog: { _tag: 'Move', item } }))
-								.children(intl.formatMessage(commonMessages.moveButton)),
-						item.type === 'file' &&
-							MenuItem(h)
-								.on('click', Message.ClickedDownload({ item }))
-								.children(intl.formatMessage(commonMessages.downloadButton)),
-						!item.readOnly &&
-							MenuItem(h)
-								.class('!text-red')
-								.on('click', Message.OpenedDialog({ dialog: { _tag: 'Delete', item } }))
-								.children(intl.formatMessage(commonMessages.deleteLabel)),
-					),
-				},
-			}),
+			actions.length > 0 &&
+				FloatingMenu(h, {
+					key: `more:${item.path}`,
+					props: {
+						label: intl.formatMessage(commonMessages.moreOptionsButton),
+						align: 'end',
+						closeOnClick: true,
+						class:
+							'inline-flex size-9 items-center justify-center rounded-full border-0 bg-transparent text-primary hover:bg-button-bg',
+					},
+					slots: {
+						default: MoreVerticalIcon(h).class('size-5'),
+						popper: h.div.class('flex flex-col gap-1 p-1').children(actions),
+					},
+				}),
 		)
+}
 
 /** One modal for naming a new file or folder, renaming, and picking where to move. */
 const CreateOrRename = (h: H, intl: VIntl, dialog: Dialog, name: string) => {
 	const open = dialog._tag === 'Create' || dialog._tag === 'Rename' || dialog._tag === 'Move'
-	const type = intl.formatMessage(
-		dialog._tag === 'Create' && dialog.kind === 'directory' ? messages.folder : messages.file,
-	)
+	const kind =
+		dialog._tag === 'Create'
+			? dialog.kind
+			: dialog._tag === 'Rename' || dialog._tag === 'Move'
+				? dialog.item.type
+				: 'file'
+	const type = intl.formatMessage(kind === 'directory' ? messages.folder : messages.file)
 	const header =
 		dialog._tag === 'Rename'
 			? intl.formatMessage(messages.renameHeader, { name: dialog.item.name })
 			: dialog._tag === 'Move'
-				? intl.formatMessage(messages.moveHeader, { name: dialog.item.name })
+				? intl.formatMessage(messages.moveHeader, { type })
 				: intl.formatMessage(messages.createHeader, { type })
 	const submit =
 		dialog._tag === 'Create'
