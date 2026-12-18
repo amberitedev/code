@@ -6,95 +6,113 @@ import * as Effect from 'effect/Effect'
 import * as Stream from 'effect/Stream'
 
 type Behavior = UserPreferences['behavior']
-
-/** Each synced behavior preference, and the client setting it follows on this device. */
-const behaviorFields = {
-	minimizeApp: 'hideOnProcessStart',
-	refocusOnGameClose: 'refocusOnGameClose',
-	hideRightSidebar: 'toggleSidebar',
-	compactInstanceCards: 'compactInstanceCards',
-	showPlayTime: 'showPlayTime',
-	hideNametag: 'hideNametagSkinsPage',
-	warnOnUnknownModpacks: 'warnOnUnknownModpacks',
-	skipNonEssentialWarnings: 'skipNonEssentialWarnings',
-} as const satisfies Partial<Record<keyof Behavior, keyof ClientSettings>>
-
-const featureFields = {
-	showJumpIn: 'showJumpIn',
-	showFilesTabInInstances: 'showFilesTabInInstances',
-	showWorldsTabInInstances: 'showWorldsTabInInstances',
-	showScreenshotsTabInInstances: 'showScreenshotsTabInInstances',
-	showSkinSelectorInSidebar: 'showSkinSelectorInSidebar',
-} as const satisfies Partial<Record<keyof Behavior, keyof ClientSettings>>
-
-type Fields = typeof behaviorFields | typeof featureFields
-
 type SyncFlag = 'syncThemeAcrossDevices' | 'syncBehaviorAcrossDevices' | 'syncFeaturesAcrossDevices'
+type SettingOf<Value> = {
+	[Key in keyof ClientSettings]: ClientSettings[Key] extends Value ? Key : never
+}[keyof ClientSettings]
 
-const appearanceOf = (theme: ClientSettings['theme']) =>
-	theme === 'system' ? { auto: true } : { auto: false, theme }
+/** One synced setting: the toggle that syncs it (none: it always syncs), and how the account keeps it. */
+interface Field {
+	readonly flag: SyncFlag | null
+	/** The account's choice, as this device's settings. Null: the account never chose. */
+	readonly chosen: (chosen: PreferencesUpdate) => Partial<ClientSettings> | null
+	readonly stored: (client: ClientSettings) => PreferencesUpdate
+	readonly differs: (a: ClientSettings, b: ClientSettings) => boolean
+}
 
-/** Of `fields`, the preferences whose setting differs between `prev` and `next`, or all of them. */
-const changedBehavior = (
-	fields: Fields,
-	next: ClientSettings,
-	prev: ClientSettings | null,
-): Partial<Behavior> =>
-	Object.fromEntries(
-		Object.entries(fields)
-			.filter(([, setting]) => prev === null || prev[setting] !== next[setting])
-			.map(([preference, setting]) => [preference, next[setting]]),
+const behaviorField = <Preference extends keyof Behavior>(
+	flag: SyncFlag,
+	preference: Preference,
+	setting: SettingOf<Behavior[Preference]>,
+): Field => ({
+	flag,
+	chosen: ({ behavior }) =>
+		behavior?.[preference] === undefined ? null : { [setting]: behavior[preference] },
+	stored: (client) => ({ behavior: { [preference]: client[setting] } }),
+	differs: (a, b) => a[setting] !== b[setting],
+})
+
+const behavior = (preference: keyof Behavior & SettingOf<boolean>) =>
+	behaviorField('syncBehaviorAcrossDevices', preference, preference)
+const feature = (preference: keyof Behavior & SettingOf<boolean>) =>
+	behaviorField('syncFeaturesAcrossDevices', preference, preference)
+
+/** What the old App synced. The language always syncs; the rest follow their group's toggle. */
+const fields: ReadonlyArray<Field> = [
+	{
+		flag: 'syncThemeAcrossDevices',
+		chosen: ({ appearance }) =>
+			appearance?.auto
+				? { theme: 'system' }
+				: appearance?.theme === undefined
+					? null
+					: { theme: appearance.theme },
+		stored: ({ theme }) => ({
+			appearance: theme === 'system' ? { auto: true } : { auto: false, theme },
+		}),
+		differs: (a, b) => a.theme !== b.theme,
+	},
+	behaviorField('syncBehaviorAcrossDevices', 'minimizeApp', 'hideOnProcessStart'),
+	behavior('refocusOnGameClose'),
+	behaviorField('syncBehaviorAcrossDevices', 'hideRightSidebar', 'toggleSidebar'),
+	behavior('compactInstanceCards'),
+	behavior('showPlayTime'),
+	behaviorField('syncBehaviorAcrossDevices', 'hideNametag', 'hideNametagSkinsPage'),
+	behavior('warnOnUnknownModpacks'),
+	behavior('skipNonEssentialWarnings'),
+	feature('showJumpIn'),
+	feature('showFilesTabInInstances'),
+	feature('showWorldsTabInInstances'),
+	feature('showScreenshotsTabInInstances'),
+	feature('showSkinSelectorInSidebar'),
+	{
+		flag: null,
+		chosen: ({ localization }) =>
+			localization?.locale === undefined ? null : { locale: localization.locale },
+		stored: ({ locale }) => ({ localization: { locale } }),
+		differs: (a, b) => a.locale !== b.locale,
+	},
+]
+
+const syncs = (client: ClientSettings, field: Field) => field.flag === null || client[field.flag]
+
+/** One write of every piece, or null when there is nothing to write. */
+const combine = (pieces: ReadonlyArray<PreferencesUpdate>): PreferencesUpdate | null =>
+	pieces.length === 0
+		? null
+		: pieces.reduce((all, piece) => ({
+				...all,
+				...(piece.appearance && { appearance: { ...all.appearance, ...piece.appearance } }),
+				...(piece.behavior && { behavior: { ...all.behavior, ...piece.behavior } }),
+				...(piece.localization && {
+					localization: { ...all.localization, ...piece.localization },
+				}),
+			}))
+
+/**
+ * What to write to the account when this device's settings go from `prev` to `next`: each synced
+ * setting that changed, and all of a group when its toggle turns on.
+ */
+export const preferencesUpdate = (prev: ClientSettings, next: ClientSettings) =>
+	combine(
+		fields
+			.filter((field) => syncs(next, field) && (!syncs(prev, field) || field.differs(prev, next)))
+			.map((field) => field.stored(next)),
 	)
 
 /**
- * What to write to the account when this device's settings go from `prev` to `next`: each change
- * in a group this device syncs, and a whole group when its sync turns on. The language always
- * syncs, as it did in the old App.
+ * At sign-in: this device takes each synced setting the account chose, and the account saves this
+ * device's value for each it never chose.
  */
-export const preferencesUpdate = (
-	prev: ClientSettings,
-	next: ClientSettings,
-): PreferencesUpdate | null => {
-	const since = (flag: SyncFlag) => (prev[flag] ? prev : null)
-	const behavior = {
-		...(next.syncBehaviorAcrossDevices
-			? changedBehavior(behaviorFields, next, since('syncBehaviorAcrossDevices'))
-			: {}),
-		...(next.syncFeaturesAcrossDevices
-			? changedBehavior(featureFields, next, since('syncFeaturesAcrossDevices'))
-			: {}),
+export const fromAccount = (local: ClientSettings, chosen: PreferencesUpdate) => {
+	const synced = fields.filter((field) => syncs(local, field))
+	return {
+		settings: synced.reduce((settings, field) => ({ ...settings, ...field.chosen(chosen) }), local),
+		unchosen: combine(
+			synced.filter((field) => field.chosen(chosen) === null).map((field) => field.stored(local)),
+		),
 	}
-	const update: PreferencesUpdate = {
-		...(next.syncThemeAcrossDevices && (!prev.syncThemeAcrossDevices || prev.theme !== next.theme)
-			? { appearance: appearanceOf(next.theme) }
-			: {}),
-		...(Object.keys(behavior).length > 0 ? { behavior } : {}),
-		...(prev.locale === next.locale ? {} : { localization: { locale: next.locale } }),
-	}
-	return Object.keys(update).length > 0 ? update : null
 }
-
-const fromBehavior = (fields: Fields, behavior: Behavior): Partial<ClientSettings> =>
-	Object.fromEntries(
-		Object.entries(fields).map(([preference, setting]) => [
-			setting,
-			behavior[preference as keyof Behavior],
-		]),
-	)
-
-/** This device's settings after taking the account's preferences for each group it syncs. */
-export const withPreferences = (
-	client: ClientSettings,
-	preferences: UserPreferences,
-): ClientSettings => ({
-	...client,
-	...(client.syncThemeAcrossDevices
-		? { theme: preferences.appearance.auto ? 'system' : preferences.appearance.theme }
-		: {}),
-	...(client.syncBehaviorAcrossDevices ? fromBehavior(behaviorFields, preferences.behavior) : {}),
-	...(client.syncFeaturesAcrossDevices ? fromBehavior(featureFields, preferences.behavior) : {}),
-	locale: preferences.localization.locale,
-})
 
 const changed = (a: ClientSettings, b: ClientSettings) =>
 	(Object.keys(a) as ReadonlyArray<keyof ClientSettings>).some((key) => a[key] !== b[key])
@@ -108,29 +126,34 @@ export const syncPreferences = (userId: string) =>
 		Effect.gen(function* () {
 			const desktop = yield* Desktop
 			const backend = yield* Backend
+			const write = (update: PreferencesUpdate) =>
+				backend.EditPreferences({ id: userId, ...update }).pipe(
+					Effect.as(false),
+					Effect.tapError((error) => Effect.logWarning('Could not sync settings', error)),
+					Effect.orElseSucceed(() => true),
+				)
 			const local = yield* desktop.GetClientSettings()
-			const synced = yield* backend.GetPreferences({ id: userId }).pipe(
-				Effect.map((preferences) => withPreferences(local, preferences)),
+			const account = yield* backend.GetChosenPreferences({ id: userId }).pipe(
+				Effect.map((chosen) => fromAccount(local, chosen)),
 				Effect.tapError((error) => Effect.logWarning('Could not read synced settings', error)),
-				Effect.orElseSucceed(() => local),
+				Effect.orElseSucceed(() => ({ settings: local, unchosen: null })),
 			)
-			if (changed(local, synced)) yield* desktop.SetClientSettings({ settings: synced })
-			return desktop.WatchClientSettings().pipe(
-				Stream.mapAccum(
-					() => synced,
-					(prev, next) => {
-						const update = preferencesUpdate(prev, next)
-						return [next, update === null ? [] : [update]] as const
-					},
-				),
-				Stream.mapEffect((update) =>
-					backend.EditPreferences({ id: userId, ...update }).pipe(
-						Effect.as(false),
-						Effect.tapError((error) => Effect.logWarning('Could not sync settings', error)),
-						Effect.orElseSucceed(() => true),
+			const failed = account.unchosen === null ? false : yield* write(account.unchosen)
+			if (changed(local, account.settings))
+				yield* desktop.SetClientSettings({ settings: account.settings })
+			return Stream.concat(
+				failed ? Stream.make(true) : Stream.empty,
+				desktop.WatchClientSettings().pipe(
+					Stream.mapAccum(
+						() => account.settings,
+						(prev, next) => {
+							const update = preferencesUpdate(prev, next)
+							return [next, update === null ? [] : [update]] as const
+						},
 					),
+					Stream.mapEffect(write),
+					Stream.filter((failed) => failed),
 				),
-				Stream.filter((failed) => failed),
 			)
 		}),
 	).pipe(

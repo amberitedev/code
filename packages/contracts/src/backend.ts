@@ -1406,6 +1406,12 @@ export const AccountRpcs = RpcGroup.make(
 		success: UserPreferences,
 		error: Forbidden,
 	}),
+	/** Only what the account chose, without the defaults `GetPreferences` fills in. */
+	Rpc.make('GetChosenPreferences', {
+		payload: { id: Schema.String },
+		success: PreferencesUpdate,
+		error: Forbidden,
+	}),
 	Rpc.make('EditPreferences', {
 		payload: { id: Schema.String, ...PreferencesUpdate.fields },
 		success: UserPreferences,

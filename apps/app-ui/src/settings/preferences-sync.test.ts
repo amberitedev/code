@@ -1,8 +1,7 @@
-import type { UserPreferences } from '@amberite/contracts/backend'
 import { describe, expect, it } from 'vitest'
 
 import { clientSettings as client } from './fixtures.ts'
-import { preferencesUpdate, withPreferences } from './preferences-sync.ts'
+import { fromAccount, preferencesUpdate } from './preferences-sync.ts'
 
 const synced = {
 	...client,
@@ -45,51 +44,32 @@ describe('preferencesUpdate', () => {
 	})
 })
 
-describe('withPreferences', () => {
-	const preferences: UserPreferences = {
-		appearance: { auto: false, theme: 'oled' },
-		behavior: {
-			minimizeApp: true,
-			refocusOnGameClose: false,
-			hideRightSidebar: false,
-			showJumpIn: false,
-			compactInstanceCards: false,
-			showPlayTime: true,
-			hideNametag: false,
-			showAllScreenshots: true,
-			showFilesTabInInstances: true,
-			showWorldsTabInInstances: true,
-			showScreenshotsTabInInstances: false,
-			showSkinSelectorInSidebar: true,
-			quickInstanceCount: 20,
-			warnOnUnknownModpacks: true,
-			skipNonEssentialWarnings: false,
-		},
-		localization: { locale: 'fr-FR' },
-		layouts: {
-			mods: 'grid',
-			plugins: 'grid',
-			datapacks: 'grid',
-			shaders: 'grid',
-			resourcepacks: 'grid',
-			modpacks: 'grid',
-			servers: 'grid',
-			users: 'grid',
-		},
-		sidebars: { rightAlignedSearch: false, leftAlignedContent: false },
-		social: { friendPrivacy: 'everyone', sharedInstancesPrivacy: 'friends' },
-	}
-
-	it('takes each synced group from the account', () => {
-		const next = withPreferences({ ...client, syncBehaviorAcrossDevices: true }, preferences)
-		expect(next.hideOnProcessStart).toBe(true)
-		expect(next.showJumpIn).toBe(client.showJumpIn)
-		expect(next.theme).toBe(client.theme)
-		expect(next.locale).toBe('fr-FR')
+describe('fromAccount', () => {
+	it('takes what the account chose for each synced group', () => {
+		const { settings } = fromAccount(
+			{ ...client, syncBehaviorAcrossDevices: true },
+			{
+				appearance: { auto: false, theme: 'oled' },
+				behavior: { minimizeApp: true, showJumpIn: false },
+				localization: { locale: 'fr-FR' },
+			},
+		)
+		expect(settings.hideOnProcessStart).toBe(true)
+		expect(settings.showJumpIn).toBe(client.showJumpIn)
+		expect(settings.theme).toBe(client.theme)
+		expect(settings.locale).toBe('fr-FR')
 	})
 
-	it('reads an automatic theme as the system theme', () => {
-		const auto = { ...preferences, appearance: { auto: true, theme: 'oled' } } as const
-		expect(withPreferences({ ...client, syncThemeAcrossDevices: true }, auto).theme).toBe('system')
+	it("keeps and saves this device's value for what the account never chose", () => {
+		const local = { ...client, locale: 'de-DE', syncThemeAcrossDevices: true }
+		const { settings, unchosen } = fromAccount(local, { appearance: { auto: false } })
+		expect(settings).toEqual(local)
+		expect(unchosen).toEqual({
+			appearance: { auto: false, theme: client.theme },
+			localization: { locale: 'de-DE' },
+		})
+		expect(
+			fromAccount(local, { localization: { locale: 'de-DE' }, appearance: { auto: true } }),
+		).toEqual({ settings: { ...local, theme: 'system' }, unchosen: null })
 	})
 })

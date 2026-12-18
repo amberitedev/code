@@ -54,14 +54,32 @@ function merged(base: UserPreferences, update: PreferencesUpdate): UserPreferenc
 	}
 }
 
-export function preferences(user: UserRow): UserPreferences {
+/** What the account chose. It keeps no defaults, so a device can tell a choice from none. */
+export function chosenPreferences(user: UserRow): PreferencesUpdate {
 	// Only `EditPreferences` writes it, with values the contract checked.
-	const stored: PreferencesUpdate = JSON.parse(user.preferences)
-	return merged(defaultPreferences, stored)
+	return JSON.parse(user.preferences)
 }
 
-export function patchPreferences(user: UserRow, update: PreferencesUpdate): UserPreferences {
-	return merged(preferences(user), update)
+export const withDefaults = (chosen: PreferencesUpdate): UserPreferences =>
+	merged(defaultPreferences, chosen)
+
+export const preferences = (user: UserRow) => withDefaults(chosenPreferences(user))
+
+/** `update` over what `user` chose, section by section, still without defaults. */
+export function patchPreferences(user: UserRow, update: PreferencesUpdate): PreferencesUpdate {
+	const chosen = chosenPreferences(user)
+	const section = <Key extends keyof PreferencesUpdate>(key: Key) =>
+		chosen[key] === undefined && update[key] === undefined
+			? {}
+			: { [key]: { ...chosen[key], ...update[key] } }
+	return {
+		...section('appearance'),
+		...section('behavior'),
+		...section('localization'),
+		...section('layouts'),
+		...section('sidebars'),
+		...section('social'),
+	}
 }
 
 export const blockedEitherWay = (userId: string, otherId: string) =>
