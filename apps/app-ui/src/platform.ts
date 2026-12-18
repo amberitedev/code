@@ -126,9 +126,7 @@ const hostless = Layer.mergeAll(
 	Persistence.layerMemory,
 	// PORT: the page's localStorage, until the web App picks where it keeps saved queries.
 	KeyValueStore.layerStorage(() => globalThis.localStorage),
-	Layer.succeed(CoreSocket)(() =>
-		Effect.die(new Error('A plain browser tab cannot reach a Core: run the desktop host.')),
-	),
+	Layer.succeed(CoreSocket)(() => Effect.die(noCore)),
 	// The Engine client is built with the App: its reads fail from the start, and each call's write
 	// fails at once.
 	Layer.succeed(EngineSocket)(

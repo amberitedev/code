@@ -2,7 +2,6 @@
 //! `cargo test -p amberite-app` keeps fresh. Regenerate it with
 //! `WRITE_TS=1 node scripts/dev-runner.ts test amberite-app`.
 
-pub mod cores;
 pub mod desktop;
 pub mod game_options;
 pub mod groups;
@@ -30,10 +29,6 @@ mod tests {
 
     use super::{
         IdParams,
-        cores::{
-            self, CoreRoute, CoreSessionKey, CoreTarget, NewCoreSession,
-            Reached,
-        },
         desktop::{self, NewShortcut},
         game_options::{self, GameSettingLabelsRequest},
         groups::{
@@ -97,11 +92,6 @@ mod tests {
     fn file() -> String {
         let cfg = config();
         let declarations = [
-            CoreTarget::decl(&cfg),
-            CoreRoute::decl(&cfg),
-            Reached::decl(&cfg),
-            NewCoreSession::decl(&cfg),
-            CoreSessionKey::decl(&cfg),
             NewShortcut::decl(&cfg),
             RecentIconConfigs::decl(&cfg),
             IdParams::decl(&cfg),
@@ -191,7 +181,6 @@ mod tests {
         .concat();
         let modules: String = [
             health::ts_module(),
-            cores::ts_module(),
             desktop::ts_module(),
             library::ts_module(),
             groups::ts_module(),

@@ -1,14 +1,23 @@
 import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
-import { core as coreApi } from '@amberite/contracts/core'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Stream from 'effect/Stream'
 import { expect } from 'e2e'
 
 import { finished } from '../kit/instance.ts'
-import { call, engine, friends, instance, patch, sql, stack, test, until } from './amberite.ts'
+import {
+	engine,
+	friends,
+	instance,
+	onCore,
+	patch,
+	sql,
+	stack,
+	test,
+	until,
+} from './amberite.ts'
 
 const FILE = 'config/greeting.txt'
 
@@ -89,7 +98,7 @@ test('a share reaches its members, takes updates, and its replica pulls it', asy
 	// A Core reports its storage hourly and after uploads; a restart makes the replica report now,
 	// and the backend answers with what it should pull.
 	await patch(replica!, 'core', { id: 1 }, { storage_egress_cap: 1024 ** 4 })
-	await call(replica!, coreApi.CheckHealth, null)
+	await onCore(replica!, (rpc) => rpc.CheckHealth())
 	const pulled = await until('the replica holds a version', async () => {
 		const [row] = await sql(
 			'backend',

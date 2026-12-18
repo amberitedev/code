@@ -111,6 +111,7 @@ pub fn plugin<R: Runtime>(
             crate::skins::rpc::handlers(builder, rpc.engine.clone())
         })
         .include(|builder| crate::desktop::rpc::handlers(builder, host))
+        .include(|builder| crate::cores::handlers(builder, Arc::clone(&cores)))
         .build()
         .expect("a handler for each of DesktopRpcs");
     rsfx_platform_tauri::Builder::new(app_server)

@@ -1,11 +1,13 @@
 import * as NodeFS from 'node:fs'
-import { core as coreApi, type Loader } from '@amberite/contracts/core'
+import type { Server as CoreServer } from '@amberite/contracts/core'
+import type { ModLoader } from '@amberite/contracts/engine'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Stream from 'effect/Stream'
 
 import { rpc } from '../src/backend.ts'
-import { call } from '../src/call.ts'
-import { type App, type Core, FixtureError, step, until } from '../src/context.ts'
-import { engine } from '../src/engine.ts'
-import { sql } from '../src/rows.ts'
+import { type App, type Core, FixtureError, step } from '../src/context.ts'
+import { engine, onCore, onCoreFiles } from '../src/engine.ts'
 import { ICON, expectIcon, finished } from './instance.ts'
 
 export interface Server {
@@ -28,8 +30,7 @@ export async function server(
 	spec: {
 		readonly name: string
 		readonly gameVersion: string
-		/** As the Core names it, such as `Vanilla`, `Fabric` or `Paper`. */
-		readonly loader?: Loader
+		readonly loader?: ModLoader
 		/** The newest when left out. */
 		readonly loaderVersion?: string
 		readonly players?: ReadonlyArray<App>
@@ -37,67 +38,74 @@ export async function server(
 		readonly pack?: string | URL
 	},
 ): Promise<Server> {
-	const { id } = await step(`the Core installs "${spec.name}"`, async () => {
-		const made = await call(core, coreApi.CreateServer, null, { name: spec.name })
-		await call(
-			core,
-			coreApi.InstallLoader,
-			{ id: made.id },
-			{
-				loader: spec.loader ?? 'Vanilla',
-				loader_version: spec.loaderVersion ?? null,
-				game_version: spec.gameVersion,
-				// A long op: the Core answers at once, and the wait below sees it end.
-				op: crypto.randomUUID(),
-			},
-		)
-		await until(
-			`"${spec.name}" installs`,
-			async () => {
-				const now = await call(core, coreApi.GetServer, { id: made.id })
-				return now.status !== 'installing' && now.loader !== null
-			},
-			// A first install downloads Minecraft, the loader and Java.
-			{ timeoutMs: 15 * 60_000, everyMs: 500 },
-		)
-		return made
-	})
+	// A first install downloads Minecraft, the loader and Java; the call answers once it is done.
+	const id = await step(`the Core installs "${spec.name}"`, () =>
+		onCore(core, (rpc) =>
+			Effect.gen(function* () {
+				const { serverId } = yield* rpc.CreateServer({ name: spec.name })
+				yield* rpc.InstallLoader({
+					serverId,
+					loader: spec.loader ?? 'vanilla',
+					loaderVersion: spec.loaderVersion ?? null,
+					gameVersion: spec.gameVersion,
+				})
+				return serverId
+			}),
+		),
+	)
 	const players = spec.players ?? []
 	const share = players.length > 0 ? await invite(core, id, spec.name, players) : null
 	if (spec.pack) {
-		const pack = new Blob([NodeFS.readFileSync(spec.pack)])
+		const pack = NodeFS.readFileSync(spec.pack)
 		await step(`a pack is uploaded over "${spec.name}"`, async () => {
-			await call(core, coreApi.InstallModpackFile, { id }, pack)
-			await until(
-				`the pack installs on "${spec.name}"`,
-				async () => (await call(core, coreApi.GetServer, { id })).status !== 'installing',
-				{ timeoutMs: 15 * 60_000, everyMs: 500 },
+			await onCoreFiles(core, (files) =>
+				files.installModpack({
+					params: { serverId: id },
+					headers: {},
+					payload: Stream.make(new Uint8Array(pack)),
+				}),
 			)
-			// The server is let go however the install ended, and no call a Core takes from another
-			// machine lists its runs, so its database says how the latest pack run ended.
-			const [run] = await sql(
-				core,
-				`SELECT result, json_extract(result, '$.exit._tag') AS exit FROM workflow_executions
-					WHERE workflow_name = 'InstallPackToExistingInstance'
-					AND json_extract(payload, '$.instanceId') = ? ORDER BY rowid DESC LIMIT 1`,
-				[id],
+			await watchServer(core, id, (now) => !now.installing)
+			// The install lets the server go however it ended; a failed run waits to be resumed.
+			const failed = await onCore(core, (rpc) =>
+				rpc.WatchWorkflows().pipe(
+					Stream.runHead,
+					Effect.map((runs) =>
+						Option.getOrElse(runs, () => []).find(
+							(run) => run.instanceId === id && run.status._tag === 'Failed',
+						),
+					),
+				),
 			)
-			if (run?.exit !== 'Success')
+			if (failed?.status._tag === 'Failed')
 				throw new FixtureError({
-					message: `The pack did not install on "${spec.name}": ${run?.result ?? `its run has not ended. Core ${core.index}'s log says why.`}`,
+					message: `The pack did not install on "${spec.name}": ${failed.status.error.message}`,
 				})
 		})
 	}
 	if (spec.running) {
 		await step(`"${spec.name}" starts`, async () => {
-			await call(core, coreApi.ChangePower, { id }, { action: 'Start', op: crypto.randomUUID() })
-			await until(`"${spec.name}" is running`, async () => {
-				const { power_state } = await call(core, coreApi.GetServer, { id })
-				return power_state === 'running'
-			})
+			await onCore(core, (rpc) => rpc.SetPower({ serverId: id, action: 'start' }))
+			await watchServer(core, id, (now) => now.power === 'running')
 		})
 	}
 	return { kind: 'server', id, name: spec.name, core, share }
+}
+
+/** The server `id` once `done` holds for it, as the Core's server list shows it. */
+export function watchServer(
+	core: Core,
+	id: string,
+	done: (server: CoreServer) => boolean,
+): Promise<CoreServer> {
+	return onCore(core, (rpc) =>
+		rpc.WatchServers().pipe(
+			Stream.map((servers) => servers.find((each) => each.serverId === id)),
+			Stream.filter((server): server is CoreServer => server !== undefined && done(server)),
+			Stream.runHead,
+			Effect.flatMap(Effect.fromOption),
+		),
+	)
 }
 
 /** Shares the server and has each of `players` join it from an invite. Returns the share. */
@@ -105,22 +113,19 @@ async function invite(core: Core, id: string, name: string, players: ReadonlyArr
 	if (!core.owner)
 		throw new FixtureError({ message: 'Players need a Core with an owner to invite them.' })
 	const owner = core.owner
-	const { shared_instance_id: share } = await call(
-		core,
-		coreApi.ShareServer,
-		{ id },
-		{ file_paths: [], removed_paths: [], restart: false },
+	const { sharedInstanceId: share } = await onCore(core, (rpc) =>
+		rpc.ShareServer({ serverId: id, filePaths: [], removedPaths: [], restart: false }),
 	)
 	await engine(core, (rpc) => rpc.SetEditedInstanceIcon({ instanceId: id, ...ICON }))
 	await expectIcon(share, name)
-	const { net } = await call(core, coreApi.GetServer, { id })
+	const { net } = await watchServer(core, id, () => true)
 	const invited = await rpc(owner, 'InvitePlayers', {
 		coreId: core.id,
 		serverId: id,
 		userIds: players.map((player) => player.account.id),
 		instanceId: share,
 		name,
-		port: net.game_port,
+		port: net.gamePort,
 		outside: null,
 	})
 	if (invited.failed.length > 0)

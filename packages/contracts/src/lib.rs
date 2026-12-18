@@ -1,6 +1,5 @@
 //! The protocol between the App, Cores and their stores. A shape is written once here and generated
-//! to TypeScript in `ts/protocol.ts` and `ts/core.ts`, which
-//! `cargo test -p contracts` keeps fresh. Regenerate them with `WRITE_TS=1 node scripts/dev-runner.ts test contracts`.
+//! to TypeScript in `ts/protocol.ts`, which `cargo test -p contracts` keeps fresh. Regenerate them with `WRITE_TS=1 node scripts/dev-runner.ts test contracts`.
 
 use std::marker::PhantomData;
 
@@ -10,7 +9,6 @@ use serde::{Serialize, de::DeserializeOwned};
 #[cfg(feature = "client")]
 pub mod client;
 mod content_store;
-pub mod core;
 pub mod error;
 mod instance;
 pub mod rest;
@@ -160,11 +158,11 @@ impl<S, R> ResponseBody for Upgrade<S, R> {
 /// ```ignore
 /// contracts::endpoints! {
 ///     /// The TypeScript object's doc.
-///     group core;
+///     group library;
 ///
 ///     /// A route's doc.
-///     GetServer: Get "/servers/{id}", Session, ServerId, (), Empty => Json<CoreServer>;
-///     DeleteServer: Delete "/servers/{id}", Session, ServerId, (), Empty => Empty, dangerous;
+///     GetInstance: Get "/instances/{id}", Session, InstanceId, (), Empty => Json<Instance>;
+///     DeleteInstance: Delete "/instances/{id}", Session, InstanceId, (), Empty => Empty, dangerous;
 /// }
 /// ```
 ///

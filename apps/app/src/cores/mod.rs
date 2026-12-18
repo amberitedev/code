@@ -2,20 +2,19 @@
 //!
 //! The WebView cannot talk to a Core itself. The App reaches each over Connect (see `tunnel` and
 //! the `connect` crate): QUIC to the program that holds the certificate the App learned at
-//! pairing, with no port forwarded. The App's Core proxy (see `proxy`) carries every request over
-//! it and signs it with this device's session there. Requests, uploads, and console sockets all
-//! go through it.
+//! pairing, with no port forwarded. A window's `core/<id>` socket is a `CoreRpcs` socket over it,
+//! opened with this device's session there, and the Core's big files go through
+//! `DownloadCoreFile` and `UploadModpackToCore`, so the WebView never holds a session token.
 //!
 //! A Core on this computer or its network is dialed at its own address. Any other answers only
 //! devices the backend introduced, and the account session never leaves the WebView, so the
-//! WebView carries the introduction: [`ConnectCore`] answers with what to introduce, and is
-//! called again with where the backend says the Core is.
+//! WebView carries the introduction: `ConnectCore` answers with what to introduce, and is called
+//! again with where the backend says the Core is.
 //!
-//! A session comes from a ticket: the WebView gets one from the backend and hands it to the
-//! sign-in route, which trades it with the Core for a session token and keeps the token in the OS
-//! keychain (see `sessions`). No route returns a token.
+//! A session comes from a ticket: the WebView gets one from the backend and hands it to
+//! `SignInToCore`, which trades it with the Core for a session token and keeps the token in the
+//! OS keychain (see `sessions`).
 
-pub mod proxy;
 mod sessions;
 mod tunnel;
 
@@ -24,27 +23,35 @@ use std::{
     time::Duration,
 };
 
-use axum::{Router, extract::State};
-use connect::CoreAddress;
-use connect::{PeerId, on_own_network};
-use contracts::{
-    ApiError, Empty, Endpoint, ErrorCode, Json,
-    client::{CallError, Encode, Reply, request, response},
-    core::{CoreSession, NewSession, SignIn, SignOut},
-    rest::Dialer,
-    server::{Mount, Req},
-};
-use http_body_util::Full;
-use hyper::header::{HOST, HeaderValue};
-use tokio::io::{AsyncRead, AsyncWrite};
+use connect::{CoreAddress, PeerId, on_own_network};
+use rsfx::schema::JsonCodec;
+use rsfx::http_api::{Body, ClientError};
+use rsfx::rpc::{CallOptions, Failure, RpcError, RpcServerBuilder};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 
 use self::{
     sessions::{Key, Sessions},
     tunnel::{Dialers, Tunnel, Unanswered},
 };
-use crate::local_api::endpoints::cores::{
-    CheckCoreSession, ConnectCore, CoreRoute, CoreTarget, SignInToCore,
-    SignOutOfCore,
+
+rsfx::import!({ CoreRpcs } from "@amberite/contracts/core-rpcs");
+rsfx::import!({ CoreFilesApi, CoreSession } from "@amberite/contracts/core");
+rsfx::import!({
+    AccountChanged, CoreDialer, CoreFile, CoreOffline, CoreRoute, CoreUnanswered,
+    NotSignedInToCore, Reached
+} from "@amberite/contracts/desktop-cores");
+rsfx::import!({ DesktopRpcs } from "@amberite/contracts/desktop");
+
+use core_files_api::{
+    DownloadBackupHeaders, DownloadBackupParams, DownloadWorldHeaders,
+    DownloadWorldParams, ExportModpackHeaders, ExportModpackParams,
+    InstallModpackHeaders, InstallModpackParams,
+};
+use core_rpcs::{SignIn, SignOut};
+use desktop_rpcs::{
+    CheckCoreSession, ConnectCore, DownloadCoreFile, DownloadCoreFileError,
+    SignInToCore, SignInToCoreError, SignOutOfCore, UploadModpackToCore,
+    UploadModpackToCoreError,
 };
 
 /// Core's own limit on a device name.
@@ -57,42 +64,32 @@ const INTRODUCED_ANSWER: Duration = Duration::from_secs(10);
 
 pub struct Cores {
     sessions: Sessions,
-    /// `/core/<n>` on the proxy reaches `tunnels[n]`. Never shrinks, so a URL stays valid.
     tunnels: Mutex<Vec<Arc<Tunnel>>>,
     dialers: Arc<Dialers>,
-    /// `http://127.0.0.1:<proxy port>/<secret>`.
-    base: String,
 }
 
 impl Cores {
-    pub fn new(base: String) -> Self {
+    pub fn new() -> Self {
         Self {
             sessions: Sessions::default(),
             tunnels: Mutex::default(),
             dialers: Arc::new(Dialers::new()),
-            base,
         }
     }
 
-    /// The tunnel to the Core `core` as `key`'s account, made on first use, and its number.
-    fn tunnel_to(&self, key: Key, core: PeerId) -> (usize, Arc<Tunnel>) {
+    /// The tunnel to the Core `core` as `key`'s account, made on first use.
+    fn tunnel_to(&self, key: Key, core: PeerId) -> Arc<Tunnel> {
         let mut tunnels = self.tunnels.lock().expect("not poisoned");
-        let n = tunnels
+        if let Some(tunnel) = tunnels
             .iter()
-            .position(|tunnel| tunnel.key == key && tunnel.core == core)
-            .unwrap_or_else(|| {
-                tunnels.push(Arc::new(Tunnel::new(
-                    key,
-                    core,
-                    Arc::clone(&self.dialers),
-                )));
-                tunnels.len() - 1
-            });
-        (n, Arc::clone(&tunnels[n]))
-    }
-
-    fn tunnel(&self, n: usize) -> Option<Arc<Tunnel>> {
-        self.tunnels.lock().expect("not poisoned").get(n).cloned()
+            .find(|tunnel| tunnel.key == key && tunnel.core == core)
+        {
+            return Arc::clone(tunnel);
+        }
+        let tunnel =
+            Arc::new(Tunnel::new(key, core, Arc::clone(&self.dialers)));
+        tunnels.push(Arc::clone(&tunnel));
+        tunnel
     }
 
     /// The account's tunnels to a Core, whichever certificate each was made for.
@@ -106,23 +103,51 @@ impl Cores {
             .collect()
     }
 
+    /// The first tunnel to `core_id` whose account holds a session there, with its token.
+    async fn signed_in(
+        &self,
+        core_id: &str,
+    ) -> Option<(Arc<Tunnel>, String)> {
+        let tunnels: Vec<_> = self
+            .tunnels
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .filter(|tunnel| tunnel.key.core_id == core_id)
+            .cloned()
+            .collect();
+        for tunnel in tunnels {
+            if let Some(token) = self.sessions.token(&tunnel.key).await {
+                return Some((tunnel, token));
+            }
+        }
+        None
+    }
+
     /// Connect to the Core unless a connection is open: where the backend's introduction says
     /// it is, or with none, at its own address when this computer is on that network. A Core
     /// not reached with no introduction is answered with what to introduce.
-    async fn connect(&self, target: CoreTarget) -> Result<CoreRoute, ApiError> {
-        let core = target.fingerprint.parse().map_err(|problem| {
-            ApiError::new(ErrorCode::InvalidInput, problem)
-        })?;
-        let key = Key {
-            account: target.account,
-            core_id: target.core_id,
-        };
-        let (n, tunnel) = self.tunnel_to(key, core);
-        let base = format!("{}/core/{n}", self.base);
+    async fn connect(
+        &self,
+        target: ConnectCore,
+    ) -> Result<CoreRoute, Failure<CoreUnanswered>> {
+        let core = fingerprint(&target.fingerprint)?;
+        let core_id = target.core_id.clone();
+        let tunnel = self.tunnel_to(
+            Key {
+                account: target.account,
+                core_id: target.core_id,
+            },
+            core,
+        );
         let mut dialer = None;
         if tunnel.reached().is_none() {
             match target.introduced {
                 Some(candidates) => {
+                    let candidates: Vec<_> = candidates
+                        .iter()
+                        .filter_map(|candidate| candidate.parse().ok())
+                        .collect();
                     tunnel.dial(&candidates, INTRODUCED_ANSWER).await;
                 }
                 None => {
@@ -140,205 +165,348 @@ impl Cores {
                     // there is nobody to be introduced to.
                     let here = own.is_some_and(|own| own.ip().is_loopback());
                     if !answered && !here {
-                        dialer = Some(self.dialer().await?);
+                        dialer = Some(self.dialer(&core_id).await?);
                     }
                 }
             }
         }
         Ok(CoreRoute {
-            base,
             reached: tunnel.reached(),
             dialer,
         })
     }
 
-    /// A socket of the engine's RPCs on the Core `core_id`, as this device's session there, so
-    /// the WebView never holds it. A session that ended is forgotten, so the WebView signs in
-    /// again before its next call.
+    /// A `CoreRpcs` socket on the Core `core_id`, as this device's session there, so the WebView
+    /// never holds it. A session that ended there fails each call with `SessionEnded`.
     pub async fn open_rpc(
         &self,
         core_id: &str,
     ) -> Result<impl AsyncRead + AsyncWrite + Unpin + Send + use<>, String>
     {
-        let tunnels: Vec<_> = self
-            .tunnels
-            .lock()
-            .expect("not poisoned")
-            .iter()
-            .filter(|tunnel| tunnel.key.core_id == core_id)
-            .cloned()
-            .collect();
-        for tunnel in tunnels {
-            let Some(token) = self.sessions.token(&tunnel.key).await else {
-                continue;
-            };
-            return match tunnel.rpc(&token).await {
-                Ok(Some(socket)) => Ok(socket),
-                Ok(None) => {
-                    self.sessions.forget(&tunnel.key).await;
-                    Err("This device's session on that Core ended. Sign in to it again.".into())
+        let Some((tunnel, token)) = self.signed_in(core_id).await else {
+            return Err("Sign in to this Core first.".into());
+        };
+        tunnel
+            .rpc(Some(&token))
+            .await
+            .map_err(|unanswered| match unanswered {
+                Unanswered::Offline => {
+                    "This Core is not connected right now.".into()
                 }
-                Err(Unanswered::Offline) => Err(offline().description),
-                Err(Unanswered::Lost(problem)) => Err(problem),
-            };
+                Unanswered::Lost(problem) => problem,
+            })
+    }
+
+    /// Trades a ticket for a session and keeps it for the account that asked.
+    async fn sign_in(
+        &self,
+        request: SignInToCore,
+    ) -> Result<CoreSession, Failure<SignInToCoreError>> {
+        let core = fingerprint(&request.fingerprint)?;
+        let key = Key {
+            account: request.account.clone(),
+            core_id: request.core_id.clone(),
+        };
+        let tunnel = self.tunnel_to(key.clone(), core);
+        let client = tunnel
+            .client(None)
+            .await
+            .map_err(|unanswered| reach(&key.core_id, unanswered))?;
+        let signed = client
+            .call(SignIn {
+                ticket: request.ticket,
+                device_name: device_name(),
+            })
+            .await
+            .map_err(|error| match error {
+                RpcError::Failure(refused) => Failure::Fail(relay(refused)),
+                other => Failure::Fail(unanswered(&key.core_id, other).into()),
+            })?;
+        // The ticket was fetched for whoever was signed in then. A session for anyone but the
+        // account that asked, as after an account switch mid sign-in, is ended and never kept.
+        if signed.session.user.id != request.account {
+            end_session(&tunnel, &signed.token).await;
+            return Err(Failure::Fail(AccountChanged {}.into()));
         }
-        Err("This device is not signed in to that Core.".into())
+        self.sessions.store(&key, signed.token).await;
+        Ok(signed.session)
+    }
+
+    /// Ends the session there through the first of the account's tunnels to the Core that
+    /// answers, and forgets it either way.
+    async fn sign_out(&self, key: Key) {
+        if let Some(token) = self.sessions.token(&key).await {
+            for tunnel in self.tunnels_of(&key) {
+                if end_session(&tunnel, &token).await {
+                    break;
+                }
+            }
+        }
+        self.sessions.forget(&key).await;
+    }
+
+    async fn download(
+        &self,
+        request: DownloadCoreFile,
+    ) -> Result<(), Failure<DownloadCoreFileError>> {
+        let core_id = request.core_id;
+        let (tunnel, token) = self.signed_in(&core_id).await.ok_or_else(|| {
+            Failure::Fail(NotSignedInToCore {
+                core_id: core_id.clone(),
+            }
+            .into())
+        })?;
+        let files = tunnel.files();
+        let authorization = Some(format!("Bearer {token}"));
+        let mut body = match request.file {
+            CoreFile::Backup {
+                server_id,
+                backup_id,
+            } => files
+                .download_backup(
+                    DownloadBackupParams {
+                        server_id,
+                        backup_id,
+                    },
+                    DownloadBackupHeaders {
+                        authorization,
+                        range: None,
+                    },
+                )
+                .await
+                .map(|file| file.body)
+                .map_err(|error| refused(&core_id, error))?,
+            CoreFile::World { server_id } => files
+                .download_world(
+                    DownloadWorldParams { server_id },
+                    DownloadWorldHeaders { authorization },
+                )
+                .await
+                .map(|file| file.body)
+                .map_err(|error| refused(&core_id, error))?,
+            CoreFile::Modpack { server_id } => files
+                .export_modpack(
+                    ExportModpackParams { server_id },
+                    ExportModpackHeaders { authorization },
+                )
+                .await
+                .map(|file| file.body)
+                .map_err(|error| refused(&core_id, error))?,
+        };
+        let lost = |problem: String| {
+            Failure::Fail(
+                CoreUnanswered {
+                    core_id: core_id.clone(),
+                    detail: problem,
+                }
+                .into(),
+            )
+        };
+        let mut file = tokio::fs::File::create(&request.path)
+            .await
+            .map_err(|error| Failure::die(format!("{error:#}")))?;
+        while let Some(chunk) = body.chunk().await {
+            let chunk = chunk.map_err(|error| lost(error.to_string()))?;
+            file.write_all(&chunk)
+                .await
+                .map_err(|error| Failure::die(format!("{error:#}")))?;
+        }
+        file.flush()
+            .await
+            .map_err(|error| Failure::die(format!("{error:#}")))
+    }
+
+    async fn upload(
+        &self,
+        request: UploadModpackToCore,
+    ) -> Result<(), Failure<UploadModpackToCoreError>> {
+        let core_id = request.core_id;
+        let (tunnel, token) = self.signed_in(&core_id).await.ok_or_else(|| {
+            Failure::Fail(NotSignedInToCore {
+                core_id: core_id.clone(),
+            }
+            .into())
+        })?;
+        let file = tokio::fs::File::open(&request.path)
+            .await
+            .map_err(|error| Failure::die(format!("{error:#}")))?;
+        let pack = Body::stream(tokio_util::io::ReaderStream::new(file));
+        tunnel
+            .files()
+            .install_modpack(
+                InstallModpackParams {
+                    server_id: request.server_id,
+                },
+                InstallModpackHeaders {
+                    authorization: Some(format!("Bearer {token}")),
+                },
+                pack,
+            )
+            .await
+            .map_err(|error| refused(&core_id, error))
     }
 
     /// This device as the backend introduces it to a Core on another network.
-    async fn dialer(&self) -> Result<Dialer, ApiError> {
+    async fn dialer(
+        &self,
+        core_id: &str,
+    ) -> Result<CoreDialer, Failure<CoreUnanswered>> {
         let endpoint = self.dialers.toward(false).await.map_err(|error| {
-            ApiError::new(
-                ErrorCode::NetworkError,
-                format!("This computer could not open a connection: {error}"),
-            )
+            Failure::Fail(CoreUnanswered {
+                core_id: core_id.into(),
+                detail: format!(
+                    "this computer could not open a connection: {error}"
+                ),
+            })
         })?;
-        Ok(Dialer {
+        Ok(CoreDialer {
             id: endpoint.id().to_string(),
-            candidates: endpoint.candidates(&[]).await,
+            candidates: endpoint
+                .candidates(&[])
+                .await
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
         })
     }
 }
 
-/// The `/app/cores` routes on the local server.
-pub fn routes(cores: Arc<Cores>) -> Router {
-    Router::new()
-        .endpoint::<ConnectCore, _, _>(connect)
-        .endpoint::<SignInToCore, _, _>(sign_in)
-        .endpoint::<SignOutOfCore, _, _>(sign_out)
-        .endpoint::<CheckCoreSession, _, _>(session_exists)
-        .with_state(cores)
-}
-
-async fn connect(
-    State(cores): State<Arc<Cores>>,
-    Req { body, .. }: Req<ConnectCore>,
-) -> Result<Json<CoreRoute>, ApiError> {
-    cores.connect(body).await.map(Json)
-}
-
-async fn sign_in(
-    State(cores): State<Arc<Cores>>,
-    Req { body, .. }: Req<SignInToCore>,
-) -> Result<Json<CoreSession>, ApiError> {
-    let core = body
-        .fingerprint
-        .parse()
-        .map_err(|problem| ApiError::new(ErrorCode::InvalidInput, problem))?;
-    let key = Key {
-        account: body.account.clone(),
-        core_id: body.core_id,
-    };
-    let (_, tunnel) = cores.tunnel_to(key.clone(), core);
-    let new_session = NewSession {
-        ticket: body.ticket,
-        device_name: device_name(),
-    };
-    let signed = call::<SignIn>(&tunnel, Json(new_session), None)
-        .await
-        .map_err(|error| match error {
-            CallError::Api { error, .. } => error,
-            other => unreachable(other),
-        })?;
-    // The ticket was fetched for whoever was signed in then. A session for anyone but `account`,
-    // as after an account switch mid sign-in, is ended and never kept.
-    if signed.session.user.id != body.account {
-        end_session(&tunnel, &signed.token).await;
-        return Err(ApiError::new(
-            ErrorCode::InvalidInput,
-            "The account changed while signing in. Try again.",
-        ));
-    }
-    cores.sessions.store(&key, signed.token).await;
-    Ok(Json(signed.session))
-}
-
-/// Ends the session there through the first of the account's tunnels to the Core that answers.
-async fn sign_out(
-    State(cores): State<Arc<Cores>>,
-    Req { query, .. }: Req<SignOutOfCore>,
-) -> Empty {
-    let key = Key {
-        account: query.account,
-        core_id: query.core_id,
-    };
-    if let Some(token) = cores.sessions.token(&key).await {
-        for tunnel in cores.tunnels_of(&key) {
-            if end_session(&tunnel, &token).await {
-                break;
+/// `DesktopCoreRpcs`, beside the rest of `DesktopRpcs`.
+pub fn handlers(
+    builder: RpcServerBuilder<DesktopRpcs>,
+    cores: Arc<Cores>,
+) -> RpcServerBuilder<DesktopRpcs> {
+    let with = move || Arc::clone(&cores);
+    builder
+        .handle({
+            let cores = with();
+            move |request: ConnectCore, _| {
+                let cores = Arc::clone(&cores);
+                async move { cores.connect(request).await }
             }
+        })
+        .handle({
+            let cores = with();
+            move |request: SignInToCore, _| {
+                let cores = Arc::clone(&cores);
+                async move { cores.sign_in(request).await }
+            }
+        })
+        .handle({
+            let cores = with();
+            move |SignOutOfCore { core_id, account }, _| {
+                let cores = Arc::clone(&cores);
+                async move {
+                    cores.sign_out(Key { account, core_id }).await;
+                    Ok(())
+                }
+            }
+        })
+        .handle({
+            let cores = with();
+            move |CheckCoreSession { core_id, account }, _| {
+                let cores = Arc::clone(&cores);
+                async move {
+                    let key = Key { account, core_id };
+                    Ok(cores.sessions.token(&key).await.is_some())
+                }
+            }
+        })
+        .handle({
+            let cores = with();
+            move |request: DownloadCoreFile, _| {
+                let cores = Arc::clone(&cores);
+                async move { cores.download(request).await }
+            }
+        })
+        .handle({
+            let cores = with();
+            move |request: UploadModpackToCore, _| {
+                let cores = Arc::clone(&cores);
+                async move { cores.upload(request).await }
+            }
+        })
+}
+
+/// A certificate's SHA-256 as the WebView sent it. Only a bug sends another.
+fn fingerprint<E>(fingerprint: &str) -> Result<PeerId, Failure<E>> {
+    fingerprint.parse().map_err(|problem| {
+        Failure::die(format!("not a Core fingerprint: {problem}"))
+    })
+}
+
+/// One of a Core's own errors, as the desktop call that relayed it declares it: the call's union
+/// holds every tag the Core's can be.
+fn relay<From: JsonCodec, To: JsonCodec>(error: From) -> To {
+    To::from_json(error.to_json())
+        .expect("the desktop call declares every error the Core's call can")
+}
+
+/// A Core that was not reached, or did not answer.
+fn reach<E: std::convert::From<CoreOffline> + std::convert::From<CoreUnanswered>>(
+    core_id: &str,
+    unanswered: Unanswered,
+) -> Failure<E> {
+    Failure::Fail(match unanswered {
+        Unanswered::Offline => CoreOffline {
+            core_id: core_id.into(),
         }
-    }
-    cores.sessions.forget(&key).await;
-    Empty
+        .into(),
+        Unanswered::Lost(detail) => CoreUnanswered {
+            core_id: core_id.into(),
+            detail,
+        }
+        .into(),
+    })
 }
 
-async fn session_exists(
-    State(cores): State<Arc<Cores>>,
-    Req { query, .. }: Req<CheckCoreSession>,
-) -> Json<bool> {
-    let key = Key {
-        account: query.account,
-        core_id: query.core_id,
+fn unanswered<E: std::fmt::Debug>(
+    core_id: &str,
+    error: RpcError<E>,
+) -> CoreUnanswered {
+    let detail = match error {
+        RpcError::Defect(defect) => defect.to_string(),
+        other => format!("{other:?}"),
     };
-    Json(cores.sessions.token(&key).await.is_some())
+    CoreUnanswered {
+        core_id: core_id.into(),
+        detail,
+    }
 }
 
-/// The answer for a Core this App has no connection to. Nothing was sent.
-fn offline() -> ApiError {
-    ApiError::new(
-        ErrorCode::CoreOffline,
-        "This Core is not connected right now.",
-    )
-}
-
-fn unreachable(problem: impl std::fmt::Display) -> ApiError {
-    ApiError::new(
-        ErrorCode::NetworkError,
-        format!("The Core did not answer: {problem}"),
-    )
+/// A file call's failure, as the desktop call declares it.
+fn refused<From, To>(core_id: &str, error: ClientError<From>) -> Failure<To>
+where
+    From: JsonCodec + std::fmt::Debug,
+    To: JsonCodec + std::convert::From<CoreUnanswered>,
+{
+    match error {
+        ClientError::Failure(refused) => Failure::Fail(relay(refused)),
+        ClientError::Transport(problem) => Failure::Fail(
+            CoreUnanswered {
+                core_id: core_id.into(),
+                detail: problem.to_string(),
+            }
+            .into(),
+        ),
+        other => Failure::die(other.to_string()),
+    }
 }
 
 /// End the session `token` on the Core. False when the Core did not answer.
 async fn end_session(tunnel: &Tunnel, token: &str) -> bool {
-    match call::<SignOut>(tunnel, Empty, Some(token)).await {
-        Err(CallError::Transport(problem)) => {
-            tracing::debug!(%problem, "could not end a Core session there");
+    let Ok(client) = tunnel.client(None).await else {
+        return false;
+    };
+    let options =
+        CallOptions::default().header("authorization", format!("Bearer {token}"));
+    match client.call_with(SignOut, options).await {
+        Ok(()) | Err(RpcError::Failure(_)) => true,
+        Err(problem) => {
+            tracing::debug!(?problem, "could not end a Core session there");
             false
         }
-        Err(CallError::Api { error, .. }) => {
-            error.error != ErrorCode::CoreOffline
-        }
-        _ => true,
     }
-}
-
-/// One call to a Core's own route over its tunnel.
-async fn call<E: Endpoint<Params = (), Query = ()>>(
-    tunnel: &Tunnel,
-    body: <E::Body as Encode>::Input,
-    bearer: Option<&str>,
-) -> Result<<E::Response as Reply>::Output, CallError>
-where
-    E::Body: Encode,
-    E::Response: Reply,
-{
-    let mut request = request::<E>("", &(), &(), body, bearer)?;
-    request
-        .headers_mut()
-        .insert(HOST, HeaderValue::from_static(connect::tls::SERVER_NAME));
-    let (status, answer) =
-        tunnel
-            .call(request.map(Full::new))
-            .await
-            .map_err(|unanswered| match unanswered {
-                Unanswered::Offline => CallError::Api {
-                    status: 503,
-                    error: offline(),
-                },
-                Unanswered::Lost(problem) => CallError::Transport(problem),
-            })?;
-    response::<E>(status.as_u16(), None, answer)
 }
 
 /// This computer's name, as Core lists the session.

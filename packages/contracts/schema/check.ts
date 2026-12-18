@@ -3,11 +3,9 @@
 // below complete and compares the values types cannot carry.
 
 import type * as generatedProtocol from '../ts/protocol'
-import type * as generatedCore from '../ts/core'
 import type * as generatedEngine from '../ts/engine'
 import type * as generatedApp from '../ts/app'
 import type * as protocol from './protocol'
-import type * as core from './core'
 import type * as engine from './engine'
 import type * as app from './app'
 
@@ -97,121 +95,6 @@ export type ProtocolTypes = None<
 	}>
 >
 export type ProtocolValues = None<WrongValues<typeof generatedProtocol, typeof protocol>>
-
-export type CoreTypes = None<
-	WrongTypes<{
-		Health: [generatedCore.Health, typeof core.Health]
-		ServerId: [generatedCore.ServerId, typeof core.ServerId]
-		SessionId: [generatedCore.SessionId, typeof core.SessionId]
-		OpStart: [generatedCore.OpStart, typeof core.OpStart]
-		CoreUser: [generatedCore.CoreUser, typeof core.CoreUser]
-		NewSession: [generatedCore.NewSession, typeof core.NewSession]
-		SignedIn: [generatedCore.SignedIn, typeof core.SignedIn]
-		CoreSession: [generatedCore.CoreSession, typeof core.CoreSession]
-		ActivityQuery: [generatedCore.ActivityQuery, typeof core.ActivityQuery]
-		ActionLogFilter: [generatedCore.ActionLogFilter, typeof core.ActionLogFilter]
-		SortOrder: [generatedCore.SortOrder, typeof core.SortOrder]
-		ActionLogResponse: [generatedCore.ActionLogResponse, typeof core.ActionLogResponse]
-		UserResp: [generatedCore.UserResp, typeof core.UserResp]
-		ActionEntry: [generatedCore.ActionEntry, typeof core.ActionEntry]
-		ActionUser: [generatedCore.ActionUser, typeof core.ActionUser]
-		EventLevel: [generatedCore.EventLevel, typeof core.EventLevel]
-		EventLogQuery: [generatedCore.EventLogQuery, typeof core.EventLogQuery]
-		EventLogPage: [generatedCore.EventLogPage, typeof core.EventLogPage]
-		Action: [generatedCore.Action, typeof core.Action]
-		CrashCause: [generatedCore.CrashCause, typeof core.CrashCause]
-		PairingStatus: [generatedCore.PairingStatus, typeof core.PairingStatus]
-		Topic: [generatedCore.Topic, typeof core.Topic]
-		ClientMessage: [generatedCore.ClientMessage, typeof core.ClientMessage]
-		CoreEvent: [generatedCore.CoreEvent, typeof core.CoreEvent]
-		PowerState: [generatedCore.PowerState, typeof core.PowerState]
-		BackupTask: [generatedCore.BackupTask, typeof core.BackupTask]
-		BackupTaskState: [generatedCore.BackupTaskState, typeof core.BackupTaskState]
-		Server: [generatedCore.Server, typeof core.Server]
-		Net: [generatedCore.Net, typeof core.Net]
-		JoinAddress: [generatedCore.JoinAddress, typeof core.JoinAddress]
-		Status: [generatedCore.Status, typeof core.Status]
-		Loader: [generatedCore.Loader, typeof core.Loader]
-		Upstream: [generatedCore.Upstream, typeof core.Upstream]
-		UpstreamKind: [generatedCore.UpstreamKind, typeof core.UpstreamKind]
-		Flows: [generatedCore.Flows, typeof core.Flows]
-		ServerIcon: [generatedCore.ServerIcon, typeof core.ServerIcon]
-		ServerPower: [generatedCore.ServerPower, typeof core.ServerPower]
-		UploadedModpack: [generatedCore.UploadedModpack, typeof core.UploadedModpack]
-		LinkedInstance: [generatedCore.LinkedInstance, typeof core.LinkedInstance]
-		LinkedPackState: [generatedCore.LinkedPackState, typeof core.LinkedPackState]
-		NewServer: [generatedCore.NewServer, typeof core.NewServer]
-		ServerUpdate: [generatedCore.ServerUpdate, typeof core.ServerUpdate]
-		PowerAction: [generatedCore.PowerAction, typeof core.PowerAction]
-		PowerChange: [generatedCore.PowerChange, typeof core.PowerChange]
-		LoaderInstall: [generatedCore.LoaderInstall, typeof core.LoaderInstall]
-		SharePush: [generatedCore.SharePush, typeof core.SharePush]
-		SharedServer: [generatedCore.SharedServer, typeof core.SharedServer]
-		InstanceFollow: [generatedCore.InstanceFollow, typeof core.InstanceFollow]
-		FollowedInstance: [generatedCore.FollowedInstance, typeof core.FollowedInstance]
-		RuntimeOptions: [generatedCore.RuntimeOptions, typeof core.RuntimeOptions]
-		PatchRuntimeOptions: [generatedCore.PatchRuntimeOptions, typeof core.PatchRuntimeOptions]
-		PropertiesFields: [generatedCore.PropertiesFields, typeof core.PropertiesFields]
-		PatchPropertiesFields: [generatedCore.PatchPropertiesFields, typeof core.PatchPropertiesFields]
-		KnownPropertiesFields: [generatedCore.KnownPropertiesFields, typeof core.KnownPropertiesFields]
-		BackupRef: [generatedCore.BackupRef, typeof core.BackupRef]
-		OperationRef: [generatedCore.OperationRef, typeof core.OperationRef]
-		BackupsQueue: [generatedCore.BackupsQueue, typeof core.BackupsQueue]
-		ActiveOperation: [generatedCore.ActiveOperation, typeof core.ActiveOperation]
-		Backup: [generatedCore.Backup, typeof core.Backup]
-		BackupStatus: [generatedCore.BackupStatus, typeof core.BackupStatus]
-		BackupOperation: [generatedCore.BackupOperation, typeof core.BackupOperation]
-		OperationType: [generatedCore.OperationType, typeof core.OperationType]
-		OperationState: [generatedCore.OperationState, typeof core.OperationState]
-		UserInfo: [generatedCore.UserInfo, typeof core.UserInfo]
-		BackupOptions: [generatedCore.BackupOptions, typeof core.BackupOptions]
-		PatchBackupOptions: [generatedCore.PatchBackupOptions, typeof core.PatchBackupOptions]
-		RotationAck: [generatedCore.RotationAck, typeof core.RotationAck]
-		PatchBackupOptionsResponse: [
-			generatedCore.PatchBackupOptionsResponse,
-			typeof core.PatchBackupOptionsResponse,
-		]
-		BackupRequest: [generatedCore.BackupRequest, typeof core.BackupRequest]
-		PostBackupResponse: [generatedCore.PostBackupResponse, typeof core.PostBackupResponse]
-		PatchBackup: [generatedCore.PatchBackup, typeof core.PatchBackup]
-		DeleteManyBackupRequest: [
-			generatedCore.DeleteManyBackupRequest,
-			typeof core.DeleteManyBackupRequest,
-		]
-		UpdateStatus: [generatedCore.UpdateStatus, typeof core.UpdateStatus]
-		Channel: [generatedCore.Channel, typeof core.Channel]
-		FailedTrial: [generatedCore.FailedTrial, typeof core.FailedTrial]
-		UpdateSettings: [generatedCore.UpdateSettings, typeof core.UpdateSettings]
-		ApplyUpdate: [generatedCore.ApplyUpdate, typeof core.ApplyUpdate]
-		Restarting: [generatedCore.Restarting, typeof core.Restarting]
-		StorageSettings: [generatedCore.StorageSettings, typeof core.StorageSettings]
-		StorageStatus: [generatedCore.StorageStatus, typeof core.StorageStatus]
-		Eula: [generatedCore.Eula, typeof core.Eula]
-		LogsQuery: [generatedCore.LogsQuery, typeof core.LogsQuery]
-		CoreLogs: [generatedCore.CoreLogs, typeof core.CoreLogs]
-		Machine: [generatedCore.Machine, typeof core.Machine]
-		ReachabilityReport: [generatedCore.ReachabilityReport, typeof core.ReachabilityReport]
-		Reach: [generatedCore.Reach, typeof core.Reach]
-		ReachabilityCheck: [generatedCore.ReachabilityCheck, typeof core.ReachabilityCheck]
-		Doctor: [generatedCore.Doctor, typeof core.Doctor]
-		DoctorCheck: [generatedCore.DoctorCheck, typeof core.DoctorCheck]
-		CheckState: [generatedCore.CheckState, typeof core.CheckState]
-		CheckDetail: [generatedCore.CheckDetail, typeof core.CheckDetail]
-		DiskUsage: [generatedCore.DiskUsage, typeof core.DiskUsage]
-		ServerUsage: [generatedCore.ServerUsage, typeof core.ServerUsage]
-		Performance: [generatedCore.Performance, typeof core.Performance]
-		Memory: [generatedCore.Memory, typeof core.Memory]
-		JvmFlags: [generatedCore.JvmFlags, typeof core.JvmFlags]
-		Restarts: [generatedCore.Restarts, typeof core.Restarts]
-		Schedule: [generatedCore.Schedule, typeof core.Schedule]
-		Weekday: [generatedCore.Weekday, typeof core.Weekday]
-		ConsoleCommand: [generatedCore.ConsoleCommand, typeof core.ConsoleCommand]
-		JavaPath: [generatedCore.JavaPath, typeof core.JavaPath]
-		ServerInsight: [generatedCore.ServerInsight, typeof core.ServerInsight]
-		Crash: [generatedCore.Crash, typeof core.Crash]
-	}>
->
-export type CoreValues = None<WrongValues<typeof generatedCore, typeof core>>
 
 export type EngineTypes = None<
 	WrongTypes<{
@@ -430,11 +313,6 @@ export type EngineValues = None<WrongValues<typeof generatedEngine, typeof engin
 
 export type AppTypes = None<
 	WrongTypes<{
-		CoreTarget: [generatedApp.CoreTarget, typeof app.CoreTarget]
-		CoreRoute: [generatedApp.CoreRoute, typeof app.CoreRoute]
-		Reached: [generatedApp.Reached, typeof app.Reached]
-		NewCoreSession: [generatedApp.NewCoreSession, typeof app.NewCoreSession]
-		CoreSessionKey: [generatedApp.CoreSessionKey, typeof app.CoreSessionKey]
 		NewShortcut: [generatedApp.NewShortcut, typeof app.NewShortcut]
 		RecentIconConfigs: [generatedApp.RecentIconConfigs, typeof app.RecentIconConfigs]
 		IdParams: [generatedApp.IdParams, typeof app.IdParams]

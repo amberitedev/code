@@ -1,4 +1,4 @@
-import type { Backup, UserResp } from '@amberite/contracts/core'
+import type { ActivityUser, Backup } from '@amberite/contracts/core'
 
 import type { Icon } from '../../../../icons/Icon.ts'
 
@@ -77,7 +77,7 @@ export interface AuditVersion {
 
 export interface AuditEventLookups {
 	serverId: string
-	users: Record<string, UserResp>
+	users: Record<string, ActivityUser>
 	addons: Record<string, AuditAddon>
 	versions: Record<string, AuditVersion>
 	backupById: Map<string, Backup>
