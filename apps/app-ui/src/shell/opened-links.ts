@@ -20,7 +20,12 @@ import { SignInRequiredModal } from '../account/components/SignInRequiredModal.t
 import { InstallToInstanceModal } from '../browse/InstallToInstanceModal.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import { AlreadyInstalled, InstallModpack } from '../content/install.ts'
-import { type ActionFailed, JoinServerProject, PlayInstance } from '../playing/commands.ts'
+import {
+	type ActionFailed,
+	JoinHostedServer,
+	JoinServerProject,
+	PlayInstance,
+} from '../playing/commands.ts'
 import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
 import { AppRoute } from '../routes.ts'
 import { AddCore } from '../servers/components/AddCore.ts'
@@ -55,6 +60,7 @@ const Message = UiSchema.TaggedEnum({
 	StartedInstall: {},
 	ClosedApprove: {},
 	JoinedServerProject: { projectId: Schema.String, instanceId: Schema.NullOr(Schema.String) },
+	JoinedHostedServer: { serverId: Schema.String, instanceId: Schema.NullOr(Schema.String) },
 	Played: {},
 	PlayNeedsMinecraftAccount: {},
 	ClosedMinecraftRequired: {},
@@ -156,9 +162,6 @@ export class PreviewModpackFile extends Command.Service<PreviewModpackFile>()(
 /** The page an opened link shows, or `undefined` while its flow is not ported. */
 const openedRoute = (request: OpenRequest): typeof AppRoute.Type | undefined => {
 	switch (request._tag) {
-		// PORT: Playing joins the world, once launching is on RPC.
-		case 'PlayHostingServer':
-			return { _tag: 'ServerManagePlay', params: { id: request.serverId }, search: {} }
 		case 'AcceptInvite':
 			return { _tag: 'ShareInvite', params: { inviteId: request.inviteId }, search: {} }
 		// These are looked up and started before they would route.
@@ -167,6 +170,7 @@ const openedRoute = (request: OpenRequest): typeof AppRoute.Type | undefined => 
 		case 'InstallModpackFile':
 		case 'LaunchInstance':
 		case 'PlayServerProject':
+		case 'PlayHostingServer':
 		case 'ApproveCore':
 			return undefined
 	}
@@ -294,6 +298,15 @@ export const OpenedLinksView = Html.component({
 						: instanceRoute(instanceId),
 				).pipe(Command.asNoop),
 			),
+		JoinedHostedServer: ($, { serverId, instanceId }) =>
+			$.run(
+				Router.push(
+					AppRoute,
+					instanceId === null
+						? { _tag: 'ServerManagePlay', params: { id: serverId }, search: {} }
+						: instanceRoute(instanceId),
+				).pipe(Command.asNoop),
+			),
 		Played: ($) => $.model,
 		PlayNeedsMinecraftAccount: ($) => $.evolve({ minecraftRequired: true }),
 		ClosedMinecraftRequired: ($) => $.evolve({ minecraftRequired: false }),
@@ -339,6 +352,17 @@ export const OpenedLinksView = Html.component({
 					JoinServerProject.make({ projectId }).pipe(
 						Command.match({
 							onSuccess: (instanceId) => Message.JoinedServerProject({ projectId, instanceId }),
+							onFailure: failedPlay,
+						}),
+					),
+				)
+			}
+			if (request._tag === 'PlayHostingServer') {
+				const { serverId } = request
+				return $.run(
+					JoinHostedServer.make({ serverId }).pipe(
+						Command.match({
+							onSuccess: (instanceId) => Message.JoinedHostedServer({ serverId, instanceId }),
 							onFailure: failedPlay,
 						}),
 					),
@@ -455,6 +479,7 @@ export const OpenedLinks = OpenedLinksView.pipe(
 			InstallModpack.layer,
 			PlayInstance.layer,
 			JoinServerProject.layer,
+			JoinHostedServer.layer,
 		),
 	),
 )

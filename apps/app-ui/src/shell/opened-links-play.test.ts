@@ -5,7 +5,7 @@ import { Router } from 'effect/ui'
 import { HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
-import { JoinServerProject, PlayInstance } from '../playing/commands.ts'
+import { JoinHostedServer, JoinServerProject, PlayInstance } from '../playing/commands.ts'
 import { AllowRequest, OpenedLinksView } from './opened-links.ts'
 
 type Request = Parameters<typeof AllowRequest.make>[0]['request']
@@ -50,6 +50,16 @@ it.effect('a server project link shows its page when no instance plays it', () =
 		scene
 			.expectExact(JoinServerProject)
 			.resolve(JoinServerProject, null)
+			.expectExact(Router.Push)
+			.resolve(Router.Push, 'navigated'),
+	),
+)
+
+it.effect('a hosting link joins the server from the instance that follows it', () =>
+	Effect.map(allowed({ _tag: 'PlayHostingServer', serverId: 'smp', worldId: 'world' }), (scene) =>
+		scene
+			.expectExact(JoinHostedServer)
+			.resolve(JoinHostedServer, 'smp-instance')
 			.expectExact(Router.Push)
 			.resolve(Router.Push, 'navigated'),
 	),

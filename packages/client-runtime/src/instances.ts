@@ -41,10 +41,7 @@ export const engineAt = Effect.fn('engineAt')(function* (
 /** One card of the instance list: an instance somewhere, or a share to install. */
 export const InstanceListRow = Schema.TaggedUnion({
 	Instance: { where: Where, instance: Instance },
-	/**
-	 * An instance of a Core that is off or not yet answering, as the App last saw it.
-	 * PORT: the mod count and last status, once the Core streams them with the server pages.
-	 */
+	/** An instance of a Core that is off or not yet answering, as the App last saw it. */
 	LastSeen: { where: Where.cases.Core, instance: Instance },
 	/** A share the account can install and nothing listed follows yet. */
 	Install: { share: SharedInstanceSummary },
