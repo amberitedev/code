@@ -1,3 +1,4 @@
+import { ShareStorage } from '@amberite/contracts/backend'
 import {
 	BackendRefused,
 	EngineError,
@@ -152,6 +153,16 @@ export class WatchInstance extends Query.StreamService<WatchInstance>()('sharing
 						Stream.orDie,
 					),
 		),
+	)
+}
+
+/** The account's share storage: its allowance, and the shares it owns with the Cores holding each. */
+export class AccountShareStorage extends Query.Service<AccountShareStorage>()(
+	'sharing/AccountShareStorage',
+	{ success: ShareStorage, staleTime: '30 seconds' },
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(Backend, (backend) => () => backend.GetShareStorage().pipe(Effect.orDie)),
 	)
 }
 

@@ -1,4 +1,4 @@
-import { AccountCores } from '@amberite/client-runtime/servers'
+import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/effect-ui/components/base/EmptyState'
 import { Input } from '@amberite/effect-ui/components/base/inputs/Input'

@@ -1,5 +1,5 @@
 import { Backend } from '@amberite/client-runtime/backend'
-import { AccountCores } from '@amberite/client-runtime/servers'
+import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { Input } from '@amberite/effect-ui/components/base/inputs/Input'
 import { NewModal } from '@amberite/effect-ui/components/modal/NewModal'

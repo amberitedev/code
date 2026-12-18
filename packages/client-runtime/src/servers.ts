@@ -1,5 +1,11 @@
-import { ListedCore } from '@amberite/contracts/backend'
-import { ActivityPage, BackupsQueue, Server, TICKET_HEADER } from '@amberite/contracts/core'
+import {
+	ActivityPage,
+	BackupsQueue,
+	Health,
+	Server,
+	StorageStatus,
+	TICKET_HEADER,
+} from '@amberite/contracts/core'
 import { SessionEnded, WorkflowRun } from '@amberite/contracts/engine'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
@@ -7,13 +13,11 @@ import * as Option from 'effect/Option'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { Query } from 'effect/ui'
 
 import { Backend } from './backend.ts'
 import { coreKeys, Cores } from './core.ts'
 import { CoreOffline } from './instances.ts'
-import { Session } from './session.ts'
 
 /** The console lines shown, and the `seq` of the last. */
 type Shown = { readonly lines: ReadonlyArray<string>; readonly last: number }
@@ -22,36 +26,10 @@ type Shown = { readonly lines: ReadonlyArray<string>; readonly last: number }
 const CONSOLE_LINES = 1000
 
 /** The backend did not answer with the account's Cores. */
-export class CoresUnlisted extends Schema.TaggedError<CoresUnlisted>()('CoresUnlisted', {}) {}
-
 /** A server's feed ended or was refused, such as for a server deleted elsewhere. */
 export class ServerFeedLost extends Schema.TaggedError<ServerFeedLost>()('ServerFeedLost', {
 	message: Schema.String,
 }) {}
-
-/** The account's Cores, as the backend lists them, again on each sign-in; null when signed out. */
-export class AccountCores extends Query.StreamService<AccountCores>()('servers/AccountCores', {
-	args: {},
-	success: Schema.NullOr(Schema.Array(ListedCore)),
-	error: CoresUnlisted,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.gen(function* () {
-			const backend = yield* Backend
-			const { signedIn } = yield* Session
-			return () =>
-				SubscriptionRef.changes(signedIn).pipe(
-					Stream.switchMap((account) =>
-						account === null
-							? Stream.succeed(null)
-							: Stream.fromEffect(
-									backend.ListCores().pipe(Effect.mapError(() => new CoresUnlisted())),
-								),
-					),
-				)
-		}),
-	)
-}
 
 /**
  * A Core's servers, whole, after each change: power, players, renames and installs. Saved, so a
@@ -227,6 +205,46 @@ export class ServerActivity extends Query.InfiniteService<ServerActivity>()(
 						}),
 					),
 				).pipe(Effect.mapError(lost)),
+		),
+	)
+}
+
+/** What a Core says of itself to anyone: its version and the protocol it speaks. */
+export class CoreHealth extends Query.Service<CoreHealth>()('servers/CoreHealth', {
+	args: { coreId: Schema.String },
+	reactivityKeys: ({ coreId }) => coreKeys(coreId),
+	success: Health,
+	error: ServerFeedLost,
+	staleTime: '30 seconds',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Cores,
+			(cores) =>
+				({ coreId }: { readonly coreId: string }) =>
+					Effect.scoped(Effect.flatMap(cores.client(coreId), (core) => core.CheckHealth())).pipe(
+						Effect.mapError(lost),
+					),
+		),
+	)
+}
+
+/** What a Core lends the pool's shares and what it holds now. */
+export class CoreStorage extends Query.Service<CoreStorage>()('servers/CoreStorage', {
+	args: { coreId: Schema.String },
+	reactivityKeys: ({ coreId }) => coreKeys(coreId),
+	success: StorageStatus,
+	error: ServerFeedLost,
+	staleTime: '30 seconds',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Cores,
+			(cores) =>
+				({ coreId }: { readonly coreId: string }) =>
+					Effect.scoped(Effect.flatMap(cores.client(coreId), (core) => core.GetStorage())).pipe(
+						Effect.mapError(lost),
+					),
 		),
 	)
 }

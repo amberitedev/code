@@ -1,4 +1,4 @@
-import { AccountCores } from '@amberite/client-runtime/servers'
+import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { EmptyState } from '@amberite/effect-ui/components/base/EmptyState'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
