@@ -49,7 +49,7 @@ const Message = UiSchema.TaggedEnum({
  * Shown when a launch finds no Minecraft account: why it needs one, where to get one, and the
  * sign-in. Signing in closes it.
  */
-export const MinecraftRequiredModalNoDeps = Html.component({
+const MinecraftRequiredModalNoDeps = Html.component({
 	name: 'MinecraftRequiredModal',
 	props: Schema.Struct({ open: Schema.Boolean }),
 	model: Schema.Struct({ failure: Schema.NullOr(MinecraftSignInFailed) }),

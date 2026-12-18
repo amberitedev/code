@@ -146,7 +146,7 @@ const risks = [
 const Permission = Schema.Literals(['allowNetwork', 'allowDownloads', 'allowDocuments'])
 
 /** Why this machine can't sandbox a game, or `null` when it can. */
-export class SandboxUnavailableReason extends Query.Service<SandboxUnavailableReason>()(
+class SandboxUnavailableReason extends Query.Service<SandboxUnavailableReason>()(
 	'playing/SandboxUnavailableReason',
 	{ success: Schema.NullOr(Schema.String), staleTime: 'Infinity' },
 ) {
@@ -160,12 +160,18 @@ export class SandboxUnavailableReason extends Query.Service<SandboxUnavailableRe
 }
 
 /** Copies a sandbox folder's path. */
-export class CopyFolder extends Command.Service<CopyFolder>()('playing/CopyFolder', {
+class CopyFolder extends Command.Service<CopyFolder>()('playing/CopyFolder', {
 	args: { folder: Schema.String },
 }) {
 	static readonly layer = this.toLayer(
 		Effect.succeed(({ folder }) =>
-			Effect.tryPromise(() => navigator.clipboard.writeText(folder)).pipe(Effect.ignore),
+			Effect.tryPromise({
+				try: () => navigator.clipboard.writeText(folder),
+				catch: (cause) => String(cause),
+			}).pipe(
+				Effect.tapError((reason) => Effect.logWarning('Could not copy the folder', reason)),
+				Effect.ignore,
+			),
 		),
 	)
 }

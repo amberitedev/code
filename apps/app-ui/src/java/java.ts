@@ -32,7 +32,7 @@ export const javaStatus = (
 export const windowless = (path: string) => path.replace('java.exe', 'javaw.exe')
 
 /** Why a Java action did not happen, as the user reads it. */
-export class JavaFailed extends Schema.TaggedError<JavaFailed>()('JavaFailed', {
+class JavaFailed extends Schema.TaggedError<JavaFailed>()('JavaFailed', {
 	reason: Schema.String,
 }) {}
 

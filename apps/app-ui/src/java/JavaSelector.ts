@@ -177,7 +177,7 @@ const JavaDetectionModal = Html.component({
 	},
 })
 
-export const JavaSelectorEvents = UiSchema.TaggedEnum({
+const JavaSelectorEvents = UiSchema.TaggedEnum({
 	/** The user chose this Java. */
 	Selected: { java: JavaVersion },
 	/** The user emptied the path. */

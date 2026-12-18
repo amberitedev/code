@@ -47,7 +47,7 @@ const Message = UiSchema.TaggedEnum({
 	FailedShow: { reason: Schema.String },
 })
 
-export const HiddenInstancesSettingsEvents = UiSchema.TaggedEnum({ Opened: {} })
+const HiddenInstancesSettingsEvents = UiSchema.TaggedEnum({ Opened: {} })
 
 /** Settings' list of the instances hidden from the library, the way to bring one back. */
 export const HiddenInstancesSettingsNoDeps = Html.component({
