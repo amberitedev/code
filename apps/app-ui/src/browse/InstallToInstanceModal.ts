@@ -41,7 +41,7 @@ const Message = UiSchema.TaggedEnum({
 	Hid: {},
 })
 
-export const InstallToInstanceModalEvents = UiSchema.TaggedEnum({ Closed: {} })
+const InstallToInstanceModalEvents = UiSchema.TaggedEnum({ Closed: {} })
 
 const engineType = (projectType: string): ProjectType =>
 	projectType === 'shader'

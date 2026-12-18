@@ -22,7 +22,7 @@ export interface Names {
 }
 
 /** The member who owns a team: its `Owner`, else its first member. */
-export const ownerOf = (members: ReadonlyArray<TeamMember> | undefined) =>
+const ownerOf = (members: ReadonlyArray<TeamMember> | undefined) =>
 	members?.find((member) => member.role === 'Owner') ?? members?.[0]
 
 export const toEntry = (row: ContentRow, names: Names): ContentEntry => {
@@ -108,6 +108,3 @@ export const projectIds = (rows: ReadonlyArray<ContentRow>) => [
 export const versionIds = (rows: ReadonlyArray<ContentRow>) => [
 	...new Set(rows.flatMap(({ version_id }) => (version_id === null ? [] : [version_id]))),
 ]
-
-/** Whether a row can be changed: a frozen file keeps its version, a shared one is its owner's. */
-export const isManaged = (row: ContentRow) => row.source_kind === 'shared_instance'

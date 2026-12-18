@@ -47,7 +47,7 @@ const messages = defineMessages({
 })
 
 /** A file with an update, as the modal lists it. */
-export const UpdateItem = Schema.Struct({
+const UpdateItem = Schema.Struct({
 	path: Schema.String,
 	title: Schema.String,
 	iconUrl: Schema.NullOr(Schema.String),
@@ -55,7 +55,7 @@ export const UpdateItem = Schema.Struct({
 	next: Schema.String,
 	versionId: Schema.String,
 })
-export type UpdateItem = typeof UpdateItem.Type
+type UpdateItem = typeof UpdateItem.Type
 
 const Message = UiSchema.TaggedEnum({
 	Selected: { path: Schema.String, selected: Schema.Boolean },
@@ -66,13 +66,13 @@ const Message = UiSchema.TaggedEnum({
 	Hid: {},
 })
 
-export const UpdateAllModalEvents = UiSchema.TaggedEnum({ Closed: {} })
+const UpdateAllModalEvents = UiSchema.TaggedEnum({ Closed: {} })
 
 /**
  * Starts one update of many files as a workflow, which the download manager follows and can cancel.
  * Cancelling it puts the content folders back.
  */
-export class BulkUpdate extends Command.Service<BulkUpdate>()('content/BulkUpdate', {
+class BulkUpdate extends Command.Service<BulkUpdate>()('content/BulkUpdate', {
 	args: {
 		where: Where,
 		instanceId: Schema.String,

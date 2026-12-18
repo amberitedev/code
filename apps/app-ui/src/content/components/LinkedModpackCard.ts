@@ -62,7 +62,7 @@ const Message = UiSchema.TaggedEnum({
 const At = { where: Where, instanceId: Schema.String }
 
 /** Stops following the modpack; its files stay as the instance's own. */
-export class UnlinkModpack extends Command.Service<UnlinkModpack>()('content/UnlinkModpack', {
+class UnlinkModpack extends Command.Service<UnlinkModpack>()('content/UnlinkModpack', {
 	args: At,
 	success: Message,
 	invalidates: () => [LinkedModpackTag],
@@ -84,7 +84,7 @@ export class UnlinkModpack extends Command.Service<UnlinkModpack>()('content/Unl
 }
 
 /** Starts installing another version of the modpack, which the download manager follows. */
-export class UpdateModpack extends Command.Service<UpdateModpack>()('content/UpdateModpack', {
+class UpdateModpack extends Command.Service<UpdateModpack>()('content/UpdateModpack', {
 	args: {
 		...At,
 		projectId: Schema.String,

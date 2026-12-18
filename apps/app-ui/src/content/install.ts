@@ -8,7 +8,7 @@ import { Command, UiSchema } from 'effect/ui'
 import { engines, onEngine } from './engineCall.ts'
 
 /** What starting an install ends with: the project's id, and why it failed. */
-export const InstallOutcome = UiSchema.TaggedEnum({
+const InstallOutcome = UiSchema.TaggedEnum({
 	Installed: { projectId: Schema.String },
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
 })
@@ -16,7 +16,7 @@ export const InstallOutcome = UiSchema.TaggedEnum({
 const LOADERS = new Set(['fabric', 'forge', 'neoforge', 'quilt'])
 
 /** Maps a Modrinth project type to the engine's: Modrinth says `shader` and so does the engine. */
-export const contentType = (projectType: string): ContentType =>
+const contentType = (projectType: string): ContentType =>
 	(['mod', 'plugin', 'datapack', 'resourcepack', 'shader', 'modpack'] as const).find(
 		(type) => type === projectType,
 	) ?? 'mod'

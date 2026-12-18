@@ -139,7 +139,7 @@ const SORT_LABELS = {
 } as const
 
 /** A change the list makes to some of its files. */
-export const ContentChange = Schema.Literals([
+const ContentChange = Schema.Literals([
 	'enable',
 	'disable',
 	'remove',
@@ -148,7 +148,7 @@ export const ContentChange = Schema.Literals([
 	'unfreeze',
 ])
 
-export const ContentListMessage = UiSchema.TaggedEnum({
+const ContentListMessage = UiSchema.TaggedEnum({
 	UpdatedSearch: { search: Schema.String },
 	ChangedFilters: { filters: Schema.Array(Schema.String) },
 	PickedSort: { sort: Schema.Literals(ContentSort) },
@@ -175,7 +175,7 @@ type ContentListMessage = typeof ContentListMessage.Type
 const At = { where: Where, instanceId: Schema.String }
 
 /** Changes files of the list, one after another; the list's watch shows each as it lands. */
-export class ChangeContent extends Command.Service<ChangeContent>()('content/ChangeContent', {
+class ChangeContent extends Command.Service<ChangeContent>()('content/ChangeContent', {
 	args: { ...At, paths: Schema.Array(Schema.String), change: ContentChange },
 	success: ContentListMessage,
 }) {
@@ -224,7 +224,7 @@ export class ChangeContent extends Command.Service<ChangeContent>()('content/Cha
 }
 
 /** Asks Modrinth for newer versions of every file, which the list's watch then shows. */
-export class RefreshUpdates extends Command.Service<RefreshUpdates>()('content/RefreshUpdates', {
+class RefreshUpdates extends Command.Service<RefreshUpdates>()('content/RefreshUpdates', {
 	args: At,
 	success: ContentListMessage,
 }) {
@@ -246,7 +246,7 @@ export class RefreshUpdates extends Command.Service<RefreshUpdates>()('content/R
 }
 
 /** Adds files the user picked or dropped, as content of the instance. */
-export class UploadContent extends Command.Service<UploadContent>()('content/UploadContent', {
+class UploadContent extends Command.Service<UploadContent>()('content/UploadContent', {
 	args: { ...At, files: Schema.Array(Schema.instanceOf(File)) },
 	success: ContentListMessage,
 }) {
@@ -301,7 +301,7 @@ const without = (paths: ReadonlyArray<string>, gone: ReadonlyArray<string>) =>
  * and a server's page both draw it. `projectType` limits it to one kind, as the old
  * `/projects/:type` links did.
  */
-export const ContentListNoDeps = Html.component({
+const ContentListNoDeps = Html.component({
 	name: 'ContentList',
 	props: Schema.Struct({
 		...At,

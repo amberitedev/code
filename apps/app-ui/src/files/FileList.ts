@@ -95,7 +95,7 @@ const messages = defineMessages({
 })
 
 /** A change to an instance's files. */
-export const FileAction = Schema.TaggedUnion({
+const FileAction = Schema.TaggedUnion({
 	CreateFile: { path: Schema.String },
 	CreateFolder: { path: Schema.String },
 	Move: { source: Schema.String, destination: Schema.String },
@@ -104,7 +104,7 @@ export const FileAction = Schema.TaggedUnion({
 	Write: { path: Schema.String, text: Schema.String },
 	Upload: { folder: Schema.String, files: Schema.Array(Schema.instanceOf(File)) },
 })
-export type FileAction = typeof FileAction.Type
+type FileAction = typeof FileAction.Type
 
 const Dialog = Schema.TaggedUnion({
 	None: {},
@@ -204,7 +204,7 @@ const run = Effect.fn('files.run')(function* (
 })
 
 /** Changes an instance's files, then lists its folders again. */
-export class ChangeFiles extends Command.Service<ChangeFiles>()('files/ChangeFiles', {
+class ChangeFiles extends Command.Service<ChangeFiles>()('files/ChangeFiles', {
 	args: { ...At, action: FileAction },
 	success: Message,
 	invalidates: () => [InstanceFilesTag],
@@ -226,7 +226,7 @@ export class ChangeFiles extends Command.Service<ChangeFiles>()('files/ChangeFil
 }
 
 /** Reads a file as text, for the editor. */
-export class ReadTextFile extends Command.Service<ReadTextFile>()('files/ReadTextFile', {
+class ReadTextFile extends Command.Service<ReadTextFile>()('files/ReadTextFile', {
 	args: { ...At, path: Schema.String, name: Schema.String },
 	success: Message,
 }) {
@@ -248,7 +248,7 @@ export class ReadTextFile extends Command.Service<ReadTextFile>()('files/ReadTex
 }
 
 /** Saves a file of the instance through the page's own download. */
-export class DownloadFile extends Command.Service<DownloadFile>()('files/DownloadFile', {
+class DownloadFile extends Command.Service<DownloadFile>()('files/DownloadFile', {
 	args: { ...At, path: Schema.String, name: Schema.String },
 	success: Message,
 }) {
@@ -764,19 +764,17 @@ const CreateOrRename = (h: H, intl: VIntl, dialog: Dialog, name: string) => {
 								: undefined,
 						onInput: (value) => Message.TypedName({ name: String(value ?? '') }),
 					}),
-					h.div
-						.class('flex justify-end gap-2')
-						.children(
-							Button(h, { type: 'outlined' })
-								.on('click', Message.ClosedDialog())
-								.children(intl.formatMessage(commonMessages.cancelButton)),
-							Button(h, {
-								type: 'colored',
-								color: 'brand',
-								nativeType: 'submit',
-								disabled: name.trim() === '',
-							}).children(submit),
-						),
+					h.div.class('flex justify-end gap-2').children(
+						Button(h, { type: 'outlined' })
+							.on('click', Message.ClosedDialog())
+							.children(intl.formatMessage(commonMessages.cancelButton)),
+						Button(h, {
+							type: 'colored',
+							color: 'brand',
+							nativeType: 'submit',
+							disabled: name.trim() === '',
+						}).children(submit),
+					),
 				),
 		},
 	})
