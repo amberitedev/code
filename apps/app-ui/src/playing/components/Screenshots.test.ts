@@ -1,4 +1,8 @@
 import { FocusInputOnClick } from '@amberite/effect-ui/components/base/inputs/Input'
+import {
+	ImageViewerEditor,
+	ImageViewerEditorEvents,
+} from '@amberite/effect-ui/components/image-viewer-editor/ImageViewerEditor'
 import { I18n } from '@amberite/effect-ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/effect-ui/providers/notifications'
 import * as DateTime from 'effect/DateTime'
@@ -10,7 +14,12 @@ import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
 import { instance } from '../testInstance.ts'
-import { ChangeScreenshots, ExportScreenshots, ScreenshotsNoDeps } from './Screenshots.ts'
+import {
+	ChangeScreenshots,
+	ExportScreenshots,
+	SaveEditedScreenshot,
+	ScreenshotsNoDeps,
+} from './Screenshots.ts'
 
 const shot = (fileName: string, groupId: string | null = null) => ({
 	id: fileName,
@@ -34,6 +43,23 @@ const openModal = (title: string) =>
 		return nodes(root).filter(
 			(node) =>
 				node.tag === undefined && node.props?.['open'] === true && node.props['title'] === title,
+		)
+	})
+
+/** The viewer, showing `id`, or closed when `id` is null. */
+const viewer = (id: string | null, editing = false) =>
+	Locator.make(`the viewer on ${id}`, (root) => {
+		const nodes = (node: typeof root): ReadonlyArray<typeof root> => [
+			node,
+			...(node.children ?? []).flatMap((child) => nodes(child as typeof root)),
+		]
+		return nodes(root).filter(
+			(node) =>
+				node.tag === undefined &&
+				node.props !== undefined &&
+				'activeId' in node.props &&
+				node.props['activeId'] === id &&
+				node.props['editing'] === editing,
 		)
 	})
 
@@ -91,6 +117,36 @@ it.effect('takes the selection out of its group, and confirms before deleting it
 				),
 			)
 			.expect(openModal('Delete screenshot'))
+			.toExist(),
+	),
+)
+
+it.effect('opens a screenshot in the viewer and saves an edited copy of it', () =>
+	scene((s) =>
+		s
+			.expect(viewer(null))
+			.toExist()
+			.click(HtmlLocator.role('button', { name: 'Open a.png' }))
+			.expect(viewer('a.png'))
+			.toExist()
+			.childEmit(ImageViewerEditor, 'viewer', ImageViewerEditorEvents.RequestedEdit())
+			.expect(viewer('a.png', true))
+			.toExist()
+			.childEmit(
+				ImageViewerEditor,
+				'viewer',
+				ImageViewerEditorEvents.Save({
+					id: 'a.png',
+					png: new Uint8Array([1]),
+					mode: 'create_copy',
+				}),
+			)
+			.expectExact(SaveEditedScreenshot)
+			.resolve(SaveEditedScreenshot, 'a (edited).png')
+			.expect(viewer('a.png'))
+			.toExist()
+			.childEmit(ImageViewerEditor, 'viewer', ImageViewerEditorEvents.Hide())
+			.expect(viewer(null))
 			.toExist(),
 	),
 )

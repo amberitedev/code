@@ -11,6 +11,10 @@ import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/effect-ui/components/base/buttons/IconButton'
 import { Input } from '@amberite/effect-ui/components/base/inputs/Input'
 import { FloatingMenu } from '@amberite/effect-ui/components/floating/FloatingMenu'
+import {
+	ImageViewerEditor,
+	type ImageViewerItem,
+} from '@amberite/effect-ui/components/image-viewer-editor/ImageViewerEditor'
 import { Tooltip } from '@amberite/effect-ui/components/floating/Tooltip'
 import { ConfirmModal } from '@amberite/effect-ui/components/modal/ConfirmModal'
 import { NewModal } from '@amberite/effect-ui/components/modal/NewModal'
@@ -21,6 +25,7 @@ import { NotificationChange, Notifications } from '@amberite/effect-ui/providers
 import { commonMessages } from '@amberite/effect-ui/utils/common-messages'
 import ArrowUpDownIcon from '@modrinth/assets/icons/arrow-up-down.svg?view'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
+import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import FileArchiveIcon from '@modrinth/assets/icons/file-archive.svg?view'
@@ -35,6 +40,7 @@ import XIcon from '@modrinth/assets/icons/x.svg?view'
 import { Dialog, FileUrls, Opener } from '@rsfx/platform-tauri'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schedule from 'effect/Schedule'
@@ -83,6 +89,12 @@ const messages = defineMessages({
 	thisMonth: { id: 'app.screenshots.group.this-month', defaultMessage: 'This month' },
 	all: { id: 'app.screenshots.group.all', defaultMessage: 'All screenshots' },
 	showInFolder: { id: 'app.screenshots.show-in-folder', defaultMessage: 'Show in folder' },
+	copy: { id: 'app.screenshots.copy', defaultMessage: 'Copy image' },
+	copied: { id: 'app.screenshots.copied', defaultMessage: 'Copied' },
+	instanceAndDate: {
+		id: 'app.screenshots.preview.instance-and-date',
+		defaultMessage: '{instance} · {date}',
+	},
 	goToInstance: { id: 'app.screenshots.go-to-instance', defaultMessage: 'Go to instance' },
 	deleteTitle: { id: 'app.screenshots.delete-title', defaultMessage: 'Delete screenshot' },
 	deleteDescription: {
@@ -186,19 +198,72 @@ class ScreenshotGroups extends Query.StreamService<ScreenshotGroups>()('playing/
 const failed = (error: { readonly message: string }) =>
 	new ScreenshotActionFailed({ reason: error.message })
 
-/** Opens the screenshot in the system's image viewer, or shows it in its folder. */
-class UseScreenshot extends Command.Service<UseScreenshot>()('playing/UseScreenshot', {
-	args: { path: Schema.String, use: Schema.Literals(['open', 'reveal']) },
+/** Shows the screenshot in its folder. */
+class RevealScreenshot extends Command.Service<RevealScreenshot>()('playing/RevealScreenshot', {
+	args: { path: Schema.String },
 	error: ScreenshotActionFailed,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Opener.Opener,
 			(opener) =>
-				({ path, use }) =>
-					(use === 'open' ? opener.openPath(path) : opener.revealItemInDir(path)).pipe(
+				({ path }) =>
+					opener.revealItemInDir(path).pipe(Effect.mapError(failed)),
+		),
+	)
+}
+
+/** Puts the screenshot's image on the clipboard. */
+class CopyScreenshot extends Command.Service<CopyScreenshot>()('playing/CopyScreenshot', {
+	args: { path: Schema.String },
+	error: ScreenshotActionFailed,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			FileSystem.FileSystem,
+			(fs) =>
+				({ path }) =>
+					fs.readFile(path).pipe(
 						Effect.mapError(failed),
+						Effect.flatMap((bytes) =>
+							Effect.tryPromise({
+								try: () =>
+									navigator.clipboard.write([
+										new ClipboardItem({
+											'image/png': new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
+										}),
+									]),
+								catch: () => new ScreenshotActionFailed({ reason: 'Could not copy the image.' }),
+							}),
+						),
 					),
+		),
+	)
+}
+
+/** Waits a moment, so a "Copied" check shows for a while. */
+class ForgetCopied extends Command.Service<ForgetCopied>()('playing/ForgetCopied', {
+	args: { id: Schema.String },
+	success: Schema.String,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.succeed(({ id }) => Effect.sleep('2 seconds').pipe(Effect.as(id))),
+	)
+}
+
+/** Saves an edited screenshot as a copy beside it, or over it. Gives the saved screenshot's id. */
+export class SaveEditedScreenshot extends Command.Service<SaveEditedScreenshot>()(
+	'playing/SaveEditedScreenshot',
+	{
+		args: { key: ScreenshotKey, image: Schema.Uint8Array, replace: Schema.Boolean },
+		success: Schema.String,
+		error: ScreenshotActionFailed,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) => (args) => desktop.SaveEditedScreenshot(args).pipe(Effect.mapError(failed)),
 		),
 	)
 }
@@ -282,7 +347,15 @@ const Message = UiSchema.TaggedEnum({
 	ChangedSearch: { search: Schema.String },
 	PickedSort: { sortBy: ScreenshotSort },
 	PickedGroupBy: { groupBy: ScreenshotGroupBy },
-	ClickedOpen: { path: Schema.String },
+	ClickedOpen: { id: Schema.String },
+	ClosedViewer: {},
+	ClickedEdit: {},
+	FinishedEditing: {},
+	SavedEdit: { id: Schema.String, png: Schema.Uint8Array, replace: Schema.Boolean },
+	SavedScreenshot: { id: Schema.String },
+	ClickedCopy: { id: Schema.String, path: Schema.String },
+	Copied: { id: Schema.String },
+	ForgotCopied: { id: Schema.String },
 	ClickedReveal: { path: Schema.String },
 	ClickedDelete: { key: ScreenshotKey },
 	ConfirmedDelete: {},
@@ -319,8 +392,8 @@ const keyOf = ({ instanceId, fileName }: ScreenshotKey) => ({ instanceId, fileNa
 
 /**
  * The screenshots of one instance (its Screenshots tab) or of every instance (the Screenshots
- * page), searched, sorted and grouped. A screenshot opens in the system's viewer; selected ones are
- * exported, moved, grouped or deleted together.
+ * page), searched, sorted and grouped. A screenshot opens in the viewer, which edits it; selected
+ * ones are exported, moved, grouped or deleted together.
  */
 export const ScreenshotsNoDeps = Html.component({
 	name: 'Screenshots',
@@ -335,6 +408,11 @@ export const ScreenshotsNoDeps = Html.component({
 		/** The group being named: a new one for the selection when `id` is null. */
 		naming: Schema.NullOr(Schema.Struct({ id: Schema.NullOr(Schema.String), name: Schema.String })),
 		deletingGroup: Schema.NullOr(ScreenshotGroup),
+		/** The screenshot the viewer shows, and whether it is being edited. */
+		viewing: Schema.NullOr(Schema.String),
+		editing: Schema.Boolean,
+		/** The screenshot just copied, which shows a check for a moment. */
+		copied: Schema.NullOr(Schema.String),
 	}),
 	message: Message,
 	reads: { intl: I18n },
@@ -352,19 +430,66 @@ export const ScreenshotsNoDeps = Html.component({
 		deleting: null,
 		naming: null,
 		deletingGroup: null,
+		viewing: null,
+		editing: false,
+		copied: null,
 	}),
 	update: {
 		ChangedSearch: ($, { search }) => $.evolve({ search }),
 		PickedSort: ($, { sortBy }) => $.evolve({ sortBy }),
 		PickedGroupBy: ($, { groupBy }) => $.evolve({ groupBy }),
-		ClickedOpen: ($, { path }) => $.run(UseScreenshot.make({ path, use: 'open' }).pipe(finished)),
-		ClickedReveal: ($, { path }) =>
-			$.run(UseScreenshot.make({ path, use: 'reveal' }).pipe(finished)),
+		ClickedOpen: ($, { id }) => $.evolve({ viewing: id, editing: false }),
+		ClosedViewer: ($) => $.evolve({ viewing: null, editing: false }),
+		ClickedEdit: ($) => $.evolve({ editing: true }),
+		FinishedEditing: ($) => $.evolve({ editing: false }),
+		SavedEdit: ($, { id, png, replace }) => {
+			const shot = AsyncResult.isSuccess($.queries.screenshots)
+				? $.queries.screenshots.value.find((each) => each.id === id)
+				: undefined
+			return shot === undefined
+				? $.model
+				: $.run(
+						SaveEditedScreenshot.make({ key: keyOf(shot), image: png, replace }).pipe(
+							Command.match({
+								onSuccess: (savedId) => Message.SavedScreenshot({ id: savedId }),
+								onFailure: (error) => Message.FailedAction({ reason: error.reason }),
+							}),
+						),
+					)
+		},
+		// A copy shows once the screenshots list has it; until then the viewer stays on the original.
+		SavedScreenshot: ($, { id }) =>
+			$.evolve({
+				editing: false,
+				viewing:
+					AsyncResult.isSuccess($.queries.screenshots) &&
+					$.queries.screenshots.value.some((shot) => shot.id === id)
+						? id
+						: $.model.viewing,
+			}),
+		ClickedCopy: ($, { id, path }) =>
+			$.run(
+				CopyScreenshot.make({ path }).pipe(
+					Command.match({
+						onSuccess: () => Message.Copied({ id }),
+						onFailure: (error) => Message.FailedAction({ reason: error.reason }),
+					}),
+				),
+			),
+		Copied: ($, { id }) =>
+			$.evolve({ copied: id }).run(
+				ForgetCopied.make({ id }).pipe(
+					Command.map((forgotten) => Message.ForgotCopied({ id: forgotten })),
+				),
+			),
+		ForgotCopied: ($, { id }) => ($.model.copied === id ? $.evolve({ copied: null }) : $.model),
+		ClickedReveal: ($, { path }) => $.run(RevealScreenshot.make({ path }).pipe(finished)),
 		ClickedDelete: ($, { key }) => $.evolve({ deleting: [key] }),
 		CancelledDelete: ($) => $.evolve({ deleting: null }),
 		ConfirmedDelete: ($) => {
 			const keys = $.model.deleting
-			const closed = $.evolve({ deleting: null, selected: [] })
+			// The viewer covers the page, so a delete while it is open is of the screenshot it shows.
+			const closed = $.evolve({ deleting: null, selected: [], viewing: null, editing: false })
 			return keys === null ? closed : closed.run(change({ _tag: 'Delete', keys }))
 		},
 		ToggledSelected: ($, { screenshot }) =>
@@ -478,6 +603,8 @@ export const ScreenshotsNoDeps = Html.component({
 		const anyAtAll =
 			all !== null && all.some((shot) => everyInstance || shot.instanceId === h.props.instanceId)
 		const selectedIds = new Set(model.selected.map((shot) => shot.id))
+		const shown = sections.flatMap((section) => section.screenshots)
+		const viewed = shown.find((shot) => shot.id === model.viewing)
 		const exportName =
 			(everyInstance
 				? undefined
@@ -518,6 +645,27 @@ export const ScreenshotsNoDeps = Html.component({
 					instances,
 					exportName: intl.formatMessage(messages.exportFilename, { name: exportName }),
 				}),
+			ImageViewerEditor(h, {
+				key: 'viewer',
+				props: {
+					items: shown.map((shot) => viewerItem(intl, shot, everyInstance)),
+					activeId: model.viewing,
+					editing: model.editing,
+					saving: h.isRunning(SaveEditedScreenshot),
+				},
+				onEmit: {
+					Show: ({ id }) => Message.ClickedOpen({ id }),
+					Hide: () => Message.ClosedViewer(),
+					RequestedEdit: () => Message.ClickedEdit(),
+					FinishedEditing: () => Message.FinishedEditing(),
+					Save: ({ id, png, mode }) =>
+						Message.SavedEdit({ id, png, replace: mode === 'replace_edit' }),
+					Failed: ({ reason }) => Message.FailedAction({ reason }),
+				},
+				slots: {
+					actions: viewed === undefined ? [] : viewerActions(h, intl, viewed, model.copied),
+				},
+			}),
 			ConfirmModal(h, {
 				key: 'delete',
 				props: {
@@ -597,6 +745,69 @@ export const ScreenshotsNoDeps = Html.component({
 		)
 	},
 })
+
+const viewerItem = (
+	intl: VIntl,
+	shot: ShownScreenshot,
+	everyInstance: boolean,
+): ImageViewerItem => {
+	const date = formatDateTime(intl, DateTime.toEpochMillis(shot.createdAt), {
+		dateStyle: 'long',
+		timeStyle: 'short',
+	})
+	return {
+		id: shot.id,
+		src: shot.url,
+		alt: shot.fileName,
+		title: shot.fileName,
+		description: everyInstance
+			? intl.formatMessage(messages.instanceAndDate, { instance: shot.instanceName, date })
+			: date,
+		path: shot.path,
+	}
+}
+
+/** The viewer's buttons for the screenshot it shows: copy, show in folder and delete. */
+const viewerActions = (
+	h: Html.H<Message>,
+	intl: VIntl,
+	shot: ShownScreenshot,
+	copied: string | null,
+) => {
+	const isCopied = copied === shot.id
+	const action = (key: string, label: string, icon: typeof TrashIcon, message: Message) =>
+		Tooltip(h, {
+			key,
+			text: label,
+			trigger: IconButton(h, { label, type: 'quiet' })
+				.class(
+					key === 'delete' &&
+						'hover:!bg-red focus-visible:!bg-red hover:!text-[var(--color-accent-contrast)] focus-visible:!text-[var(--color-accent-contrast)]',
+				)
+				.on('click', message)
+				.children(icon(h).class(isCopied && key === 'copy' && 'text-brand')),
+		})
+	return [
+		action(
+			'copy',
+			intl.formatMessage(isCopied ? messages.copied : messages.copy),
+			isCopied ? CheckIcon : ClipboardCopyIcon,
+			Message.ClickedCopy({ id: shot.id, path: shot.path }),
+		),
+		action(
+			'reveal',
+			intl.formatMessage(messages.showInFolder),
+			FolderOpenIcon,
+			Message.ClickedReveal({ path: shot.path }),
+		),
+		action(
+			'delete',
+			intl.formatMessage(commonMessages.deleteLabel),
+			TrashIcon,
+			Message.ClickedDelete({ key: keyOf(shot) }),
+		),
+	]
+}
 
 const empty = (h: Html.H<Message>, heading: string, description: string) =>
 	h.div
@@ -781,7 +992,7 @@ const card = (
 					'aria-label': intl.formatMessage(messages.open, { name: shot.fileName }),
 				})
 				.class('absolute inset-0 cursor-pointer border-0 bg-transparent p-0')
-				.on('click', selecting ? toggle : Message.ClickedOpen({ path: shot.path }))
+				.on('click', selecting ? toggle : Message.ClickedOpen({ id: shot.id }))
 				.children(
 					h.img
 						.attrs({
@@ -978,7 +1189,10 @@ export const Screenshots = ScreenshotsNoDeps.pipe(
 			ShownScreenshots.layer,
 			ScreenshotGroups.layer,
 			LocalInstances.layer,
-			UseScreenshot.layer,
+			RevealScreenshot.layer,
+			CopyScreenshot.layer,
+			ForgetCopied.layer,
+			SaveEditedScreenshot.layer,
 			ChangeScreenshots.layer,
 			ExportScreenshots.layer,
 		),
