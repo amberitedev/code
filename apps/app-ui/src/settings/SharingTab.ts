@@ -61,7 +61,7 @@ const SHARE_COLORS = ['bg-brand', 'bg-blue', 'bg-purple', 'bg-red', 'bg-gray']
  * The shares that use the allowance, largest first, each with the color it has in the storage
  * bar. The rest are only on the owner's own Cores.
  */
-export const countedShares = (storage: ShareStorage) =>
+const countedShares = (storage: ShareStorage) =>
 	storage.shares
 		.filter((share) => share.counted)
 		.toSorted((a, b) => b.used - a.used)
@@ -71,7 +71,7 @@ export const countedShares = (storage: ShareStorage) =>
 		}))
 
 /** How many versions keeping only the last `kept` of each share's history would delete. */
-export const droppedBy = (history: SharedHistorySettings, kept: number) =>
+const droppedBy = (history: SharedHistorySettings, kept: number) =>
 	Object.values(history.entries).reduce((total, count) => total + Math.max(count - kept, 0), 0)
 
 const StorageTag = Query.Tag('settings/share-storage')
@@ -392,7 +392,9 @@ export const SharingTabNoDeps = Html.component({
 						})
 						.prop('value', String(kept))
 						.prop('disabled', model.saving || !AsyncResult.isSuccess(history))
-						.class('w-full cursor-pointer accent-brand disabled:cursor-not-allowed')
+						.class(
+							'h-5! min-h-0! w-full cursor-pointer appearance-auto! bg-transparent! p-0! shadow-none! accent-brand disabled:cursor-not-allowed',
+						)
 						.on('input', ({ value }) => Message.Slid({ value: Number(value) }))
 						.on('change', ({ value }) => Message.Released({ value: Number(value) })),
 				),

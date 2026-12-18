@@ -84,7 +84,7 @@ class GetStoreUsage extends Query.Service<GetStoreUsage>()('settings/GetStoreUsa
 }
 
 /** Deletes cached files no instance uses, and answers the bytes freed. */
-export class CleanStore extends Command.Service<CleanStore>()('settings/CleanStore', {
+class CleanStore extends Command.Service<CleanStore>()('settings/CleanStore', {
 	args: {},
 	success: Schema.Number,
 	error: Schema.String,
@@ -98,7 +98,7 @@ export class CleanStore extends Command.Service<CleanStore>()('settings/CleanSto
 	)
 }
 
-export class SetStoreCacheLimit extends Command.Service<SetStoreCacheLimit>()(
+class SetStoreCacheLimit extends Command.Service<SetStoreCacheLimit>()(
 	'settings/SetStoreCacheLimit',
 	{
 		args: { bytes: Schema.Number },
@@ -175,7 +175,8 @@ export const ContentStorage = Html.component({
 					),
 				)
 			},
-			SavedLimit: ($) => $.evolve({ limit: () => null }),
+			// The usage takes seconds to read again, so the saved draft shows until it does.
+			SavedLimit: ($) => $.model,
 			Failed: ($, { detail }) =>
 				$.evolve({ clearing: () => false, limit: () => null }).send(
 					Notifications,
@@ -219,7 +220,7 @@ export const ContentStorage = Html.component({
 								color: 'bg-gray',
 							},
 						].map((segment) => ({ ...segment, display: formatBytes(segment.value, 1) }))
-			const limit = model.limit ?? String((value?.cacheLimitBytes ?? 5 * GIBIBYTE) / GIBIBYTE)
+			const limit = model.limit ?? (value === null ? '' : String(value.cacheLimitBytes / GIBIBYTE))
 			return h.section
 				.class('@container flex flex-col gap-4')
 				.attr('aria-labelledby', 'content-storage-title')

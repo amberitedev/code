@@ -100,7 +100,7 @@ export class SaveProfile extends Command.Service<SaveProfile>()('settings/SavePr
 	)
 }
 
-export class ChangeAvatar extends Command.Service<ChangeAvatar>()('settings/ChangeAvatar', {
+class ChangeAvatar extends Command.Service<ChangeAvatar>()('settings/ChangeAvatar', {
 	args: { userId: Schema.String, file: Schema.instanceOf(File) },
 	success: Message,
 	invalidates: () => [UsersTag],
@@ -125,7 +125,7 @@ export class ChangeAvatar extends Command.Service<ChangeAvatar>()('settings/Chan
 	)
 }
 
-export class RemoveAvatar extends Command.Service<RemoveAvatar>()('settings/RemoveAvatar', {
+class RemoveAvatar extends Command.Service<RemoveAvatar>()('settings/RemoveAvatar', {
 	args: { userId: Schema.String },
 	success: Message,
 	invalidates: () => [UsersTag],
