@@ -14,6 +14,7 @@ import RadioButtonIcon from '@modrinth/assets/icons/radio-button.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import type { Html } from 'effect/ui/html'
 
+import { HiddenInstancesSettings } from '../playing/components/HiddenInstances.ts'
 import { SettingsMessage } from './message.ts'
 import { section, toggleRow } from './rows.ts'
 
@@ -461,6 +462,7 @@ export const BehaviorTab = (h: Html.H<SettingsMessage>, context: DisplayContext)
 				flagRow(h, context, 'skipNonEssentialWarnings', m.skipWarnings, m.skipWarningsDescription),
 			],
 		}),
+		HiddenInstancesSettings(h, { onEmit: { Opened: () => SettingsMessage.Hid() } }),
 	)
 }
 

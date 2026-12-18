@@ -67,22 +67,6 @@ it.effect('welcomes a user with no instances and asks to create one', () =>
 	),
 )
 
-it.effect('lists the hidden instances on their own, to bring them back', () =>
-	scene((s) =>
-		listed(s, [instance('Survival'), instance('Hidden')])
-			.click(HtmlLocator.role('button', { name: 'Hidden (1)' }))
-			.expect(card('Hidden'))
-			.toExist()
-			.expect(card('Survival'))
-			.toBeAbsent()
-			.click(HtmlLocator.role('button', { name: 'Hidden (1)' }))
-			.expect(card('Survival'))
-			.toExist()
-			.expect(card('Hidden'))
-			.toBeAbsent(),
-	),
-)
-
 it.effect('moves a group of the user', () =>
 	scene(
 		(s) =>

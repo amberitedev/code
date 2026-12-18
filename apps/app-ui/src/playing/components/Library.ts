@@ -22,7 +22,6 @@ import { commonMessages } from '@amberite/effect-ui/utils/common-messages'
 import ArrowUpDownIcon from '@modrinth/assets/icons/arrow-up-down.svg?view'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
-import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
 import FolderPlusIcon from '@modrinth/assets/icons/folder.svg?view'
 import GripVerticalIcon from '@modrinth/assets/icons/grip-vertical.svg?view'
@@ -105,8 +104,6 @@ const messages = defineMessages({
 		defaultMessage: '{name}, position {position} of {count}.',
 	},
 	moreActions: { id: 'app.library.instance.more', defaultMessage: 'More actions for {name}' },
-	hiddenInstances: { id: 'app.library.hidden', defaultMessage: 'Hidden ({count})' },
-	showInLibrary: { id: 'app.library.instance.show-in-library', defaultMessage: 'Show in library' },
 	hideFromLibrary: {
 		id: 'app.library.instance.hide-from-library',
 		defaultMessage: 'Hide from library',
@@ -186,8 +183,7 @@ const Message = UiSchema.TaggedEnum({
 	PickedGroupBy: { groupBy: LibraryGroupBy },
 	ToggledGroup: { id: Schema.String },
 	ReorderedGroups: { from: Schema.Number, to: Schema.Number },
-	ToggledHiddenView: {},
-	ClickedSetHidden: { instanceId: Schema.String, hidden: Schema.Boolean },
+	ClickedHide: { instanceId: Schema.String },
 	ClickedPlay: { instanceId: Schema.String },
 	ClickedStop: { instanceId: Schema.String },
 	ClickedNewInstance: {},
@@ -264,8 +260,6 @@ const shownDisplay = (model: { readonly display: LibraryDisplay | null }) =>
 
 const Model = Schema.Struct({
 	search: Schema.String,
-	/** Shows the hidden instances in place of the others, so the user can bring them back. */
-	showHidden: Schema.Boolean,
 	/** Null until the kept layout is read, so the first frame already has it. */
 	display: Schema.NullOr(LibraryDisplay),
 	minecraftRequired: Schema.Boolean,
@@ -297,7 +291,6 @@ export const LibraryNoDeps = Html.component({
 	init: ($) =>
 		$.set({
 			search: '',
-			showHidden: false,
 			display: null,
 			minecraftRequired: false,
 			naming: null,
@@ -318,9 +311,8 @@ export const LibraryNoDeps = Html.component({
 			ids.splice(to, 0, ...ids.splice(from, 1))
 			return $.run(SetInstanceGroupOrder.make({ ids }).pipe(finished))
 		},
-		ToggledHiddenView: ($) => $.evolve({ showHidden: !$.model.showHidden }),
-		ClickedSetHidden: ($, { instanceId, hidden }) =>
-			$.run(SetInstanceHidden.make({ instanceId, hidden }).pipe(finished)),
+		ClickedHide: ($, { instanceId }) =>
+			$.run(SetInstanceHidden.make({ instanceId, hidden: true }).pipe(finished)),
 		PickedSort: ($, { sortBy }) => {
 			const display = { ...shownDisplay($.model), sortBy }
 			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
@@ -419,10 +411,6 @@ export const LibraryNoDeps = Html.component({
 		const { instances, processes, hidden, settings, groups: userGroups } = h.queries
 		const display = model.display
 		const hiddenIds = new Set(AsyncResult.isSuccess(hidden) ? hidden.value : [])
-		const hiddenCount = AsyncResult.isSuccess(instances)
-			? instances.value.filter((instance) => hiddenIds.has(instance.id)).length
-			: 0
-		const showHidden = model.showHidden && hiddenCount > 0
 		const groups =
 			display !== null && AsyncResult.isSuccess(instances)
 				? libraryGroups(
@@ -431,7 +419,6 @@ export const LibraryNoDeps = Html.component({
 						model.search,
 						display,
 						AsyncResult.isSuccess(userGroups) ? userGroups.value : { groups: [], memberships: {} },
-						showHidden,
 					)
 				: undefined
 		const running = AsyncResult.isSuccess(processes) ? processes.value : []
@@ -442,7 +429,7 @@ export const LibraryNoDeps = Html.component({
 				h.h2
 					.class('m-0 text-2xl font-semibold text-contrast')
 					.children(intl.formatMessage(messages.library)),
-				toolbar(h, intl, model.search, shownDisplay(model), { hiddenCount, showHidden }),
+				toolbar(h, intl, model.search, shownDisplay(model)),
 				groups === undefined || display === null
 					? undefined
 					: groups.length === 0
@@ -453,7 +440,7 @@ export const LibraryNoDeps = Html.component({
 									.children(intl.formatMessage(messages.noSearchResults))
 						: groupList(h, intl, groups, {
 								// The user's own groups, all of them shown, move by dragging.
-								sortable: display.groupBy === 'group' && model.search.trim() === '' && !showHidden,
+								sortable: display.groupBy === 'group' && model.search.trim() === '',
 								section: (group, handle) =>
 									groupSection(h, intl, group, {
 										collapsed: model.search.trim() === '' && display.collapsed.includes(group.id),
@@ -462,7 +449,6 @@ export const LibraryNoDeps = Html.component({
 										handle,
 										running,
 										compact,
-										hidden: showHidden,
 										starting: AsyncResult.isSuccess(h.queries.launching)
 											? h.queries.launching.value
 											: [],
@@ -549,13 +535,7 @@ export const LibraryNoDeps = Html.component({
 	},
 })
 
-const toolbar = (
-	h: Html.H<Message>,
-	intl: VIntl,
-	search: string,
-	display: LibraryDisplay,
-	{ hiddenCount, showHidden }: { readonly hiddenCount: number; readonly showHidden: boolean },
-) =>
+const toolbar = (h: Html.H<Message>, intl: VIntl, search: string, display: LibraryDisplay) =>
 	h.div.class('flex flex-col gap-2').children(
 		h.div.class('flex flex-wrap gap-2').children(
 			Input(h, {
@@ -597,14 +577,6 @@ const toolbar = (
 				onPick: (groupBy) => Message.PickedGroupBy({ groupBy }),
 			}),
 			// PORT: the filter menu (instance type, game version, loader, sharing) goes here.
-			hiddenCount > 0 &&
-				Button(h, showHidden ? { type: 'outlined', color: 'brand' } : {})
-					.attr('aria-pressed', showHidden ? 'true' : 'false')
-					.on('click', Message.ToggledHiddenView())
-					.children(
-						EyeOffIcon(h),
-						intl.formatMessage(messages.hiddenInstances, { count: hiddenCount }),
-					),
 		),
 	)
 
@@ -694,8 +666,6 @@ const groupSection = (
 		readonly handle?: Handle | undefined
 		readonly running: Parameters<typeof isPlaying>[0]
 		readonly compact: boolean
-		/** The cards are of hidden instances. */
-		readonly hidden: boolean
 		/** The ids of the instances starting. */
 		readonly starting: ReadonlyArray<string>
 	},
@@ -778,7 +748,6 @@ const groupSection = (
 							card(h, intl, instance, {
 								playing: isPlaying(options.running, instance.id),
 								compact: options.compact,
-								hidden: options.hidden,
 								starting: options.starting.includes(instance.id),
 							}),
 						),
@@ -794,12 +763,10 @@ const card = (
 	{
 		playing,
 		compact,
-		hidden,
 		starting,
 	}: {
 		readonly playing: boolean
 		readonly compact: boolean
-		readonly hidden: boolean
 		readonly starting: boolean
 	},
 ) => {
@@ -875,15 +842,10 @@ const card = (
 										.class(
 											'flex w-full cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent px-3 py-2 text-left text-primary hover:bg-surface-5 hover:text-contrast',
 										)
-										.on(
-											'click',
-											Message.ClickedSetHidden({ instanceId: instance.id, hidden: !hidden }),
-										)
+										.on('click', Message.ClickedHide({ instanceId: instance.id }))
 										.children(
-											(hidden ? EyeIcon : EyeOffIcon)(h).class('size-5'),
-											intl.formatMessage(
-												hidden ? messages.showInLibrary : messages.hideFromLibrary,
-											),
+											EyeOffIcon(h).class('size-5'),
+											intl.formatMessage(messages.hideFromLibrary),
 										),
 									h.button
 										.attrs({ type: 'button', role: 'menuitem' })
