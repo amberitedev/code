@@ -23,7 +23,7 @@ use rsfx::socket::Socket;
 
 use super::engine_rpcs::{
     AddInstanceUploadChunk, FinalizeInstanceUpload, GetInstance,
-    OpenInstanceUpload, ReadInstanceFile, WatchInstances,
+    OpenInstanceUpload, ReadInstanceFile, WatchInstances, WriteInstanceFile,
 };
 use super::{EngineError, EngineRpcs};
 use crate::Engine;
@@ -381,6 +381,84 @@ async fn an_upload_arrives_in_chunks_and_reads_back() {
         .collect()
         .await;
     assert_eq!(read, b"hello world");
+}
+
+#[tokio::test]
+async fn an_empty_file_reads_back_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = client(dir.path(), &["mine"]).await;
+    for path in ["servers.dat", "config/empty.txt"] {
+        client
+            .call(WriteInstanceFile {
+                instance_id: "mine".into(),
+                path: path.into(),
+                create_only: true,
+                bytes: Uint8Array(Vec::new()),
+            })
+            .await
+            .unwrap();
+        let read: Vec<_> = client
+            .stream(ReadInstanceFile {
+                instance_id: "mine".into(),
+                path: path.into(),
+            })
+            .collect()
+            .await;
+        assert!(read.iter().all(Result::is_ok), "{path}: {read:?}");
+    }
+}
+
+/// Link `link` to the file `target`, as an App links its synced game settings.
+fn link_file(target: &std::path::Path, link: &std::path::Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(target, link).unwrap();
+}
+
+#[tokio::test]
+async fn a_played_instance_reads_its_synced_settings_and_no_other_link() {
+    let dir = tempfile::tempdir().unwrap();
+    for side in [Side::Client, Side::Server] {
+        let dir = dir.path().join(format!("{side:?}"));
+        let (engine, client) = host(&dir, side).await;
+        let synced = engine.directories.synced_options_dir();
+        std::fs::create_dir_all(&synced).unwrap();
+        std::fs::create_dir_all(mine(&dir)).unwrap();
+        std::fs::write(synced.join("options.txt"), b"fov:1").unwrap();
+        std::fs::write(synced.join("command_history.txt"), b"").unwrap();
+        std::fs::write(dir.join("elsewhere.txt"), b"secret").unwrap();
+        for name in ["options.txt", "command_history.txt"] {
+            link_file(&synced.join(name), &mine(&dir).join(name));
+        }
+        link_file(
+            &dir.join("elsewhere.txt"),
+            &mine(&dir).join("elsewhere.txt"),
+        );
+
+        let read = async |path: &str| {
+            let chunks: Vec<_> = client
+                .stream(ReadInstanceFile {
+                    instance_id: "mine".into(),
+                    path: path.into(),
+                })
+                .collect()
+                .await;
+            chunks
+                .into_iter()
+                .map(|chunk| chunk.map(|bytes| bytes.0))
+                .collect::<Result<Vec<_>, _>>()
+                .map(|chunks| chunks.concat())
+        };
+        let refused = |result| failed::<Vec<u8>, _>(result) == "LinkRefused";
+        if side == Side::Client {
+            assert_eq!(read("options.txt").await.unwrap(), b"fov:1");
+            assert_eq!(read("command_history.txt").await.unwrap(), b"");
+        } else {
+            assert!(refused(read("options.txt").await));
+        }
+        assert!(refused(read("elsewhere.txt").await), "{side:?}");
+    }
 }
 
 #[test]

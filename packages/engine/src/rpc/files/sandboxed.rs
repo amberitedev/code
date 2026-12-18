@@ -300,16 +300,33 @@ pub(super) async fn open_file(
     id: &str,
     path: &str,
 ) -> Result<std::fs::File, Failure<ReadInstanceFileError>> {
-    let path = inner_path(kind(engine, id), path)?;
-    let files = open(engine, id).await?;
+    let kind = kind(engine, id);
+    let path = inner_path(kind, path)?;
+    let root = root(engine, id).await?;
+    let files = open_at(engine, id, &root).await?;
+    // A played instance links its game settings to the ones its instances share.
+    let synced = kind
+        .is_played()
+        .then(|| engine.directories.synced_options_dir());
     blocking(move || {
-        // A link or something other than a file reads as missing; another program holding it
-        // says so, and anything else is a defect.
+        // Another program holding it says so, and anything else is a defect.
         match files.folder.open_file(&path) {
             Ok(Some(file)) => Ok(file.into_std()),
             Ok(None) => Err(not_found(&path)),
             Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
-                Err(not_found(&path))
+                if files
+                    .folder
+                    .metadata(&path)
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+                {
+                    synced
+                        .and_then(|synced| {
+                            synced_file(&root.join(&path), &synced)
+                        })
+                        .ok_or_else(|| fail(LinkRefused { path: path.clone() }))
+                } else {
+                    Err(not_found(&path))
+                }
             }
             Err(error) if sandbox::is_held_elsewhere(&error) => {
                 Err(fail(FileBusy {
@@ -321,6 +338,13 @@ pub(super) async fn open_file(
         }
     })
     .await
+}
+
+/// The file the link at `link` names, when it is one inside `synced`, the engine's own.
+fn synced_file(link: &Path, synced: &Path) -> Option<std::fs::File> {
+    let target = std::fs::canonicalize(link).ok()?;
+    let inside = target.starts_with(std::fs::canonicalize(synced).ok()?);
+    inside.then(|| std::fs::File::open(&target).ok()).flatten()
 }
 
 pub(super) async fn write(
