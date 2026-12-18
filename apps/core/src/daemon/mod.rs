@@ -321,6 +321,7 @@ pub async fn start_engine(
         hooks: None,
         user_agent: USER_AGENT.to_owned(),
         persistence: rsfx::persistence::BackingPersistence::memory(),
+        modrinth_api: None,
     })
     .await
     .map_err(|error| eyre!("the engine did not start: {error:#}"))

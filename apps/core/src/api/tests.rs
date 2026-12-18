@@ -1742,7 +1742,8 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
     rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
 
     use engine_rpcs::{
-        GetInstances, GetInstancesError, ListInstanceLogs, ListInstanceLogsError,
+        GetInstances, GetInstancesError, ListInstanceLogs,
+        ListInstanceLogsError,
     };
 
     let core = core().await;
