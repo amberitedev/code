@@ -45,6 +45,8 @@ it.effect('a modpack this machine has asks before it becomes a second instance',
 			.shared(I18n, englishIntl)
 			.expectMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden' } }, self: true }))
 			.expectMount(FocusInputOnClick({}))
+			.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
+			.loaded('instances', [])
 			.loaded('results', { hits: [pack], offset: 0, limit: 20, totalHits: 1 })
 			.click(install)
 			.expectExact(InstallModpack.make({ ...args, duplicate: false }))

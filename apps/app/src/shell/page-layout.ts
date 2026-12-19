@@ -11,7 +11,7 @@ import { Sidebar } from './sidebar.ts'
  * App's default. Every page draws itself through this, so all of it stays in the page's own tree.
  * `loading` runs the bar across the page's top while what the page shows first is on its way.
  */
-export const PageLayout = <M, R = never>(
+export const PageLayout = <M, R = never, RS = never>(
 	h: Html.H<M>,
 	{
 		main,
@@ -22,7 +22,7 @@ export const PageLayout = <M, R = never>(
 		readonly main: View.Content<M, R>
 		readonly loading?: boolean
 		readonly background?: View.Content<M, R>
-		readonly sidebar?: View.Content<M, R>
+		readonly sidebar?: View.Content<M, RS>
 	},
 ) =>
 	h.div.class('contents').children(
