@@ -84,8 +84,8 @@ impl Engine {
     /// engine holding both stores it with the instance.
     pub(crate) fn kind_of(&self, _id: &str) -> InstanceKind {
         match self.side {
-            contracts::Side::Client => InstanceKind::Client {},
-            contracts::Side::Server => InstanceKind::Server {},
+            shared::Side::Client => InstanceKind::Client {},
+            shared::Side::Server => InstanceKind::Server {},
         }
     }
 }

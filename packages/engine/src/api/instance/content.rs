@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use contracts::Side;
 use dashmap::DashMap;
 use futures::Stream;
 use serde::{Deserialize, Serialize};
+use shared::Side;
 
 use crate::api::pack::sandboxed_install::{
     instance_dir, instance_metadata, open_folder, pack_kind, place_turned_on,
@@ -178,7 +178,6 @@ pub async fn get_linked_modpack_info(
 
 /// A side an addon can be turned off for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ContentSide {
     Server,

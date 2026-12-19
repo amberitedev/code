@@ -1,61 +1,50 @@
-import { type ComputedRef, type Ref, ref } from 'vue'
+import * as Schema from 'effect/Schema'
 
-type MaybeReadonlyRef<T> = Ref<T> | ComputedRef<T>
+/**
+ * Drag-to-rotate on the skin preview's canvas, as Model state. The canvas sends `pointerdown` with
+ * `{ capturePointer: true }`, `pointermove`, `pointerup` and `pointerleave`; its parent's `click`
+ * asks `clickedCanvas` whether the press was a click. A control inside the parent gets its own
+ * no-op `click` handler, as the old `ignoreControlClick` did.
+ */
+export const SkinPreviewControls = Schema.Struct({
+	rotation: Schema.Number,
+	dragging: Schema.Boolean,
+	previousX: Schema.Number,
+	hasDragged: Schema.Boolean,
+})
+export type SkinPreviewControls = typeof SkinPreviewControls.Type
 
-export function useSkinPreviewControls({
-	initialRotation,
-	onClickWithoutDrag,
-}: {
-	initialRotation: MaybeReadonlyRef<number | undefined>
-	onClickWithoutDrag: () => void
-}) {
-	const modelRotation = ref((initialRotation.value ?? 15.75) + Math.PI)
-	const isDragging = ref(false)
-	const previousX = ref(0)
-	const hasDragged = ref(false)
+export const initialSkinPreviewControls = (initialRotation?: number): SkinPreviewControls => ({
+	rotation: (initialRotation ?? 15.75) + Math.PI,
+	dragging: false,
+	previousX: 0,
+	hasDragged: false,
+})
 
-	function onPointerDown(event: PointerEvent) {
-		;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
-		isDragging.value = true
-		previousX.value = event.clientX
-		hasDragged.value = false
-	}
+export const pressedPointer = (controls: SkinPreviewControls, x: number): SkinPreviewControls => ({
+	...controls,
+	dragging: true,
+	previousX: x,
+	hasDragged: false,
+})
 
-	function onPointerMove(event: PointerEvent) {
-		if (!isDragging.value) return
-		const deltaX = event.clientX - previousX.value
-		modelRotation.value += deltaX * 0.01
-		previousX.value = event.clientX
-		hasDragged.value = true
-	}
+export const movedPointer = (controls: SkinPreviewControls, x: number): SkinPreviewControls =>
+	controls.dragging
+		? {
+				...controls,
+				rotation: controls.rotation + (x - controls.previousX) * 0.01,
+				previousX: x,
+				hasDragged: true,
+			}
+		: controls
 
-	function onPointerUp(event: PointerEvent) {
-		isDragging.value = false
+export const releasedPointer = (controls: SkinPreviewControls): SkinPreviewControls => ({
+	...controls,
+	dragging: false,
+})
 
-		const target = event.currentTarget as HTMLElement
-		if (target.hasPointerCapture(event.pointerId)) {
-			target.releasePointerCapture(event.pointerId)
-		}
-	}
-
-	function onCanvasClick() {
-		if (!hasDragged.value) {
-			onClickWithoutDrag()
-		}
-
-		hasDragged.value = false
-	}
-
-	function ignoreControlClick(event: MouseEvent) {
-		event.stopPropagation()
-	}
-
-	return {
-		ignoreControlClick,
-		modelRotation,
-		onCanvasClick,
-		onPointerDown,
-		onPointerMove,
-		onPointerUp,
-	}
-}
+/** A click ends a press: `clicked` is whether it was a click and not the end of a drag. */
+export const clickedCanvas = (controls: SkinPreviewControls) => ({
+	controls: { ...controls, hasDragged: false },
+	clicked: !controls.hasDragged,
+})

@@ -9,7 +9,6 @@ pub mod process;
 pub mod server_address;
 pub mod server_list;
 pub mod settings;
-pub mod upload;
 pub mod worlds;
 
 pub mod data {

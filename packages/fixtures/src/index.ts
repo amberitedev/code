@@ -1,7 +1,6 @@
-// What a fixture imports. The tool is `stack`, `call`, `engine`, `onCore`, `patch` and `sql`; the kit on top of it
+// What a fixture imports. The tool is `stack`, `engine`, `onCore`, `patch` and `sql`; the kit on top of it
 // holds one helper per thing a fixture builds.
 
-export { call } from './call.ts'
 export { type Account, type App, type Core, FixtureError, until } from './context.ts'
 export {
 	type CoreClient,

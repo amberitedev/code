@@ -1,4 +1,4 @@
-import { defineMessages } from '#ui/composables/i18n'
+import { defineMessages } from '../../composables/i18n.ts'
 
 export const imageViewerEditorMessages = defineMessages({
 	close: { id: 'image-viewer.close', defaultMessage: 'Close' },

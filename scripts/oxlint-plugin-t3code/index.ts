@@ -7,7 +7,6 @@ import namespaceEffectImports from './rules/namespace-effect-imports.ts'
 import namespaceNodeImports from './rules/namespace-node-imports.ts'
 import noDomTestEnvironment from './rules/no-dom-test-environment.ts'
 import noEmDashCopy from './rules/no-em-dash-copy.ts'
-import noFrameWaitsInBrowserTests from './rules/no-frame-waits-in-browser-tests.ts'
 import noInlineSchemaCompile from './rules/no-inline-schema-compile.ts'
 import noLowValueComments from './rules/no-low-value-comments.ts'
 import noManualEffectRuntimeInTests from './rules/no-manual-effect-runtime-in-tests.ts'
@@ -28,7 +27,6 @@ export default definePlugin({
 		'namespace-node-imports': namespaceNodeImports,
 		'no-dom-test-environment': noDomTestEnvironment,
 		'no-em-dash-copy': noEmDashCopy,
-		'no-frame-waits-in-browser-tests': noFrameWaitsInBrowserTests,
 		'no-inline-schema-compile': noInlineSchemaCompile,
 		'no-low-value-comments': noLowValueComments,
 		'no-manual-effect-runtime-in-tests': noManualEffectRuntimeInTests,

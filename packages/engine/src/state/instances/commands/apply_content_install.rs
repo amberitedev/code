@@ -640,7 +640,7 @@ async fn content_folder(
     instance_id: &str,
     project_type: ProjectType,
 ) -> crate::Result<String> {
-    if state.side == contracts::Side::Client
+    if state.side == shared::Side::Client
         || project_type != ProjectType::DataPack
     {
         return Ok(project_type.get_folder().to_owned());

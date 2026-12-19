@@ -1,25 +1,24 @@
-import IntlMessageFormat from 'intl-messageformat'
-import type { Ref } from 'vue'
-import type { CompileError, MessageCompiler, MessageContext } from 'vue-i18n'
+// The App's translations: the same message ids, Crowdin files and ICU formatting as Modrinth's
+// `useVIntl()`, without vue-i18n. Views read the current
+// formatter through the `I18n` shared key (`providers/i18n.ts`).
 
-import { injectI18n } from '../providers/i18n'
-import { injectI18nDebug } from './i18n-debug'
+import IntlMessageFormat, { type FormatXMLElementFn, type PrimitiveType } from 'intl-messageformat'
 
 export interface MessageDescriptor {
-	id: string
-	defaultMessage?: string
-	description?: string
+	readonly id: string
+	readonly defaultMessage?: string
+	readonly description?: string
 }
 
 export type MessageDescriptorMap<K extends string> = Record<K, MessageDescriptor>
 
 export type CrowdinMessages = Record<string, { message?: string; defaultMessage?: string } | string>
 
-export function defineMessage<T extends MessageDescriptor>(descriptor: T): T {
+export function defineMessage<const T extends MessageDescriptor>(descriptor: T): T {
 	return descriptor
 }
 
-export function defineMessages<K extends string, T extends MessageDescriptorMap<K>>(
+export function defineMessages<K extends string, const T extends MessageDescriptorMap<K>>(
 	descriptors: T,
 ): T {
 	return descriptors
@@ -36,13 +35,6 @@ export interface LocaleDefinition {
 }
 
 export const LOCALES: LocaleDefinition[] = [
-	// Commented out as it's RTL - will enable when we have better RTL support
-	// {
-	// 	code: 'ar-SA',
-	// 	name: 'العربية (السعودية)',
-	// 	translatedName: defineMessage({ id: 'locale.ar-SA', defaultMessage: 'Arabic' }),
-	// 	dir: 'rtl',
-	// },
 	{
 		code: 'cs-CZ',
 		name: 'Čeština',
@@ -219,126 +211,129 @@ export const LOCALES: LocaleDefinition[] = [
 export function transformCrowdinMessages(messages: CrowdinMessages): Record<string, string> {
 	const result: Record<string, string> = {}
 	for (const [key, value] of Object.entries(messages)) {
-		if (typeof value === 'string') {
-			result[key] = value
-		} else if (typeof value === 'object' && value !== null) {
-			const msg = value.message ?? value.defaultMessage
-			if (msg) {
-				result[key] = msg
-			}
-		}
+		const message = typeof value === 'string' ? value : (value.message ?? value.defaultMessage)
+		if (message) result[key] = message
 	}
 	return result
 }
 
-const LOCALE_CODES = new Set(LOCALES.map((l) => l.code))
+const LOCALE_CODES = new Set(LOCALES.map((locale) => locale.code))
 
 /**
- * Builds locale messages from glob-imported modules.
- * Only includes locales that are defined in the LOCALES array.
- * Usage: buildLocaleMessages(import.meta.glob('./locales/* /index.json', { eager: true }))
+ * Each listed locale's messages from Crowdin files keyed by a path ending in
+ * `/<locale>/index.json` or `/<locale>/meta.json`, later files winning.
+ * Usage: `buildLocaleMessages(import.meta.glob('./locales/* /index.json', { eager: true }))`.
  */
 export function buildLocaleMessages(
-	...allModules: Record<string, { default: CrowdinMessages }>[]
+	...allModules: ReadonlyArray<Record<string, { default: CrowdinMessages }>>
 ): Record<string, Record<string, string>> {
 	const messages: Record<string, Record<string, string>> = {}
 	for (const modules of allModules) {
 		for (const [path, module] of Object.entries(modules)) {
-			// Extract locale code from path like './locales/en-US/index.json', './src/locales/en-US/index.json' or './locales/en-US/meta.json'
-			const match = path.match(/\/([^/]+)\/(index|meta)\.json$/)
-			if (match) {
-				const locale = match[1]
-				// Only include locales that are in our LOCALES list
-				if (LOCALE_CODES.has(locale)) {
-					const mergedMessages = messages[locale] ?? {}
-					messages[locale] = Object.assign(mergedMessages, transformCrowdinMessages(module.default))
-				}
-			}
+			const locale = path.match(/\/([^/]+)\/(index|meta)\.json$/)?.[1]
+			if (locale === undefined || !LOCALE_CODES.has(locale)) continue
+			messages[locale] = Object.assign(
+				messages[locale] ?? {},
+				transformCrowdinMessages(module.default),
+			)
 		}
 	}
 	return messages
 }
 
-/**
- * Creates a vue-i18n message compiler that uses IntlMessageFormat for ICU syntax support.
- * This enables pluralization, select, and other ICU message features.
- */
-export function createMessageCompiler(): MessageCompiler {
-	return (msg, { locale, key, onError }) => {
-		let messageString: string
+/** The locale a message missing from the current one is read from. */
+export const FALLBACK_LOCALE = 'en-US'
 
-		if (typeof msg === 'string') {
-			messageString = msg
-		} else if (typeof msg === 'object' && msg !== null && 'message' in msg) {
-			messageString = (msg as { message: string }).message
-		} else {
-			onError?.(new Error('Invalid message format') as CompileError)
-			return () => key
-		}
+export type MessageValues = Readonly<Record<string, PrimitiveType>>
 
-		try {
-			const formatter = new IntlMessageFormat(messageString, locale)
-			return (ctx: MessageContext) => {
-				try {
-					return formatter.format(ctx.values as Record<string, unknown>) as string
-				} catch {
-					return messageString
-				}
-			}
-		} catch (e) {
-			onError?.(e as CompileError)
-			return () => key
-		}
-	}
-}
+/** Values for a message with tags: each tag's value renders its chunks. */
+export type RichValues<T> = Readonly<Record<string, PrimitiveType | T | FormatXMLElementFn<T>>>
+
+/** Each loaded locale's messages, by message id. */
+export type LocaleMessages = Readonly<Record<string, Readonly<Record<string, string>>>>
+
+/** Formats messages in one locale. What `useVIntl()` returned; views get it from `I18n`. */
 export interface VIntlFormatters {
-	formatMessage(descriptor: MessageDescriptor, values?: Record<string, unknown>): string
+	/**
+	 * The message in the current locale, else in `FALLBACK_LOCALE`, else its `defaultMessage`
+	 * formatted in the current locale. A message that cannot be formatted shows as written.
+	 */
+	readonly formatMessage: (descriptor: MessageDescriptor, values?: MessageValues) => string
+}
+
+export interface VIntl extends VIntlFormatters {
+	readonly locale: string
+	/**
+	 * What the old App's vue-i18n `t(id, values)` returned: the loaded message formatted in the
+	 * locale it was found in, as written when formatting fails, or `id` when no locale has it.
+	 */
+	readonly translate: (id: string, values?: MessageValues) => string
+	/** The loaded message for `id` as written, and the locale it was found in. */
+	readonly raw: (id: string) => { readonly source: string; readonly locale: string } | undefined
+	/** `source` formatted in `target` (the current locale by default), or `undefined` when it can't be. */
+	readonly formatRich: <T>(
+		source: string,
+		values: RichValues<T>,
+		target?: string,
+	) => ReadonlyArray<string | T> | undefined
 }
 
 /**
- * Composable that provides formatMessage() with the same API as @vintl/vintl.
- * Uses the injected I18nContext from the provider.
+ * The formatter for `locale` over `messages`, which holds the current locale and
+ * `FALLBACK_LOCALE` once they are loaded.
  */
-export function useVIntl(): VIntlFormatters & { locale: Ref<string> } {
-	const { t, locale } = injectI18n()
-	const debugContext = injectI18nDebug()
-
-	function formatMessage(descriptor: MessageDescriptor, values?: Record<string, unknown>): string {
-		// Read locale.value to ensure Vue tracks this as a reactive dependency
-		// when formatMessage is called during component render
-		void locale.value
-
-		const key = descriptor.id
-		const translation = t(key, values ?? {})
-
-		let result: string
-		if (translation && translation !== key) {
-			result = translation as string
-		} else {
-			// Fallback to defaultMessage if key not found
-			const defaultMsg = descriptor.defaultMessage ?? key
+export function makeVIntl(locale: string, messages: LocaleMessages): VIntl {
+	// vue-i18n compiled each message once per locale. One that does not parse is shown as written.
+	const compiled = new Map<string, IntlMessageFormat | undefined>()
+	const compile = (source: string, target: string) => {
+		const key = `${target}\u0000${source}`
+		if (!compiled.has(key)) {
+			let formatter: IntlMessageFormat | undefined
 			try {
-				const formatter = new IntlMessageFormat(defaultMsg, locale.value)
-				result = formatter.format(values ?? {}) as string
+				formatter = new IntlMessageFormat(source, target)
 			} catch {
-				result = defaultMsg
+				formatter = undefined
 			}
+			compiled.set(key, formatter)
 		}
-
-		if (debugContext?.enabled.value) {
-			debugContext.registry.set(key, {
-				key,
-				value: result,
-				defaultMessage: descriptor.defaultMessage,
-				timestamp: Date.now(),
-			})
-			if (debugContext.keyReveal.value) {
-				return `\u300C${key}\u300D`
-			}
-		}
-
-		return result
+		return compiled.get(key)
 	}
-
-	return { formatMessage, locale }
+	const format = <T>(source: string, target: string, values: RichValues<T>) => {
+		try {
+			const formatted = compile(source, target)?.format<T>(values)
+			return formatted === undefined
+				? undefined
+				: Array.isArray(formatted)
+					? formatted
+					: [formatted]
+		} catch {
+			return undefined
+		}
+	}
+	/** A message formatted with plain values, or as written when it cannot be. */
+	const plain = (source: string, target: string, values: MessageValues) =>
+		format<never>(source, target, values)?.join('') ?? source
+	const raw: VIntl['raw'] = (id) => {
+		for (const target of [locale, FALLBACK_LOCALE]) {
+			const source = Object.hasOwn(messages, target) ? messages[target]?.[id] : undefined
+			if (typeof source === 'string') return { source, locale: target }
+		}
+		return undefined
+	}
+	const translate: VIntl['translate'] = (id, values = {}) => {
+		const found = raw(id)
+		return found ? plain(found.source, found.locale, values) : id
+	}
+	return {
+		locale,
+		translate,
+		formatMessage: (descriptor, values = {}) => {
+			const translation = translate(descriptor.id, values)
+			return translation && translation !== descriptor.id
+				? translation
+				: plain(descriptor.defaultMessage ?? descriptor.id, locale, values)
+		},
+		raw,
+		formatRich: (source, values, target = locale) => format(source, target, values),
+	}
 }

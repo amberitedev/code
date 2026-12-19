@@ -608,7 +608,7 @@ fn answer_share(fake: &FakeBackend) {
 /// An App engine signed in to the backend at `url`.
 async fn signed_in(dir: &std::path::Path, url: &str) -> Arc<Engine> {
     let mut config = config(dir.to_path_buf()).await;
-    config.side = contracts::Side::Client;
+    config.side = shared::Side::Client;
     config.accounts = Some(AccountEndpoints::new(url, None).unwrap());
     let engine = Engine::new(config).await.unwrap();
     engine.sessions.set_backend_session(Some(BackendSession {

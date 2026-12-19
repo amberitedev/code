@@ -4,7 +4,7 @@
 //! The socket answers nobody the backend did not introduce (`access::link`), except this
 //! computer and its own networks, so the owner reaches a Core at home with the internet down. A
 //! connection carries the same API as the local socket, one HTTP connection per stream, and the
-//! engine's RPCs as an upgrade on one (`contracts::RPC_PROTOCOL`). Every route and RPC still
+//! engine's RPCs as an upgrade on one (`shared::RPC_PROTOCOL`). Every route and RPC still
 //! checks its caller. Core also asks the router to forward this port (`forward`): a forwarded port
 //! is reached from any network, while a path opened by both sides sending at once needs the
 //! dialer's router to cooperate.

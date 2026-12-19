@@ -57,13 +57,10 @@ Thumbs.db
 
 # frontend generated files
 apps/frontend/src/generated
-/packages/ui/src/layouts/wrapped/settings/language-settings/language-settings-coverage.generated.ts
 
 .turbo
 target
 generated
-# Written by Rust crates' tests, which compare it to the committed copy.
-!packages/contracts/src/generated/
 .env
 .env.local
 !apps/core/.env.local
@@ -90,8 +87,6 @@ CLAUDE.md
 
 # labrinth demo fixtures
 apps/labrinth/fixtures/demo
-
-storybook-static
 
 .wrangler/
 .alchemy/

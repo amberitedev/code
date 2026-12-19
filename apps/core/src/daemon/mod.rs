@@ -318,7 +318,7 @@ pub async fn start_engine(
         instances_dir: paths.servers(),
         logs_dir: None,
         metadata_dir: Some(paths.meta()),
-        side: contracts::Side::Server,
+        side: shared::Side::Server,
         max_concurrent_downloads: 10,
         max_concurrent_writes: 10,
         feeds: engine::Feeds::new(),

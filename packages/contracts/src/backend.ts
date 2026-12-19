@@ -1573,9 +1573,6 @@ export const BackendRpcs = PublicRpcs.merge(AccountRpcs, CoreRpcs, DevRpcs)
 export const UserId = Schema.String
 export type UserId = typeof UserId.Type
 
-/** A relay socket between two friends' Apps, named by the App that opens it. */
-const SocketId = Schema.String
-
 /** What the backend sends the App. */
 export const FriendsServerMessage = Schema.Union([
 	/** A friend's presence changed. */
@@ -1587,11 +1584,6 @@ export const FriendsServerMessage = Schema.Union([
 	Schema.TaggedStruct('FriendRequestRejected', { from: UserId }),
 	/** This account's friends or blocks changed, by any of its installations. */
 	Schema.TaggedStruct('FriendsChanged', {}),
-	Schema.TaggedStruct('FriendSocketListening', { user: UserId, socket: SocketId }),
-	Schema.TaggedStruct('FriendSocketStoppedListening', { user: UserId }),
-	Schema.TaggedStruct('SocketConnected', { toSocket: SocketId, newSocket: SocketId }),
-	Schema.TaggedStruct('SocketClosed', { socket: SocketId }),
-	Schema.TaggedStruct('SocketData', { socket: SocketId, data: Schema.Uint8Array }),
 	Schema.TaggedStruct('Notified', { notification: Notification }),
 	/** A list of a share the account is in changed: a page showing it fetches it again. */
 	Schema.TaggedStruct('SharedInstanceChanged', {
@@ -1605,9 +1597,6 @@ export type FriendsServerMessage = typeof FriendsServerMessage.Type
 export const FriendsClientMessage = Schema.Union([
 	/** What the account plays now, or null. */
 	Schema.TaggedStruct('StatusUpdate', { profileName: Schema.NullOr(Schema.String) }),
-	Schema.TaggedStruct('SocketListen', { socket: SocketId }),
-	Schema.TaggedStruct('SocketClose', { socket: SocketId }),
-	Schema.TaggedStruct('SocketSend', { socket: SocketId, data: Schema.Uint8Array }),
 ])
 export type FriendsClientMessage = typeof FriendsClientMessage.Type
 

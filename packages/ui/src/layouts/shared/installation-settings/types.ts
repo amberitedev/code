@@ -1,5 +1,3 @@
-import type { RouteLocationRaw } from 'vue-router'
-
 export interface InstallationInfoRow {
 	label: string
 	value: string | null
@@ -15,7 +13,8 @@ export interface InstallationModpackOwner {
 export interface InstallationModpackData {
 	iconUrl?: string | null
 	title: string
-	link?: string | RouteLocationRaw
+	/** An href. */
+	link?: string
 	versionNumber?: string | null
 	filename?: string
 	owner?: InstallationModpackOwner

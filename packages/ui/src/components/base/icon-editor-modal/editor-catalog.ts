@@ -48,7 +48,7 @@ import wrench from '@modrinth/assets/illustrations/instance-icons/wrench.png'
 import wrenchRinth from '@modrinth/assets/illustrations/instance-icons/wrench-rinth.png'
 import zombie from '@modrinth/assets/illustrations/instance-icons/zombie.png'
 
-import { defineMessages, type MessageDescriptor } from '#ui/composables/i18n'
+import { defineMessages, type MessageDescriptor } from '../../../composables/i18n.ts'
 
 const names = defineMessages({
 	yellow: {
@@ -62,10 +62,6 @@ const names = defineMessages({
 	lime: {
 		id: 'instance.icon-editor.background.lime',
 		defaultMessage: 'Lime',
-	},
-	darkGreen: {
-		id: 'instance.icon-editor.background.dark-green',
-		defaultMessage: 'Dark green',
 	},
 	purple: {
 		id: 'instance.icon-editor.background.purple',
@@ -90,10 +86,6 @@ const names = defineMessages({
 	pink: {
 		id: 'instance.icon-editor.background.pink',
 		defaultMessage: 'Pink',
-	},
-	indigo: {
-		id: 'instance.icon-editor.background.indigo',
-		defaultMessage: 'Indigo',
 	},
 	lavender: {
 		id: 'instance.icon-editor.background.lavender',
@@ -261,24 +253,7 @@ export const backgroundOptions = [
 		},
 		name: names.green,
 	},
-	// {
-	// 	id: 'dark_green',
-	// 	background: {
-	// 		type: 'linear-top-down-gradient',
-	// 		top_color: '#084C13',
-	// 		bottom_color: '#327735',
-	// 	},
-	// 	name: names.darkGreen,
-	// },
-	// {
-	// 	id: 'indigo',
-	// 	background: {
-	// 		type: 'linear-top-down-gradient',
-	// 		top_color: '#3F00D3',
-	// 		bottom_color: '#2659FE',
-	// 	},
-	// 	name: names.indigo,
-	// },
+
 	{
 		id: 'purple',
 		background: {
@@ -316,15 +291,6 @@ export const backgroundOptions = [
 		name: names.pink,
 	},
 
-	// {
-	// 	id: 'red',
-	// 	background: {
-	// 		type: 'linear-top-down-gradient',
-	// 		top_color: '#F6111C',
-	// 		bottom_color: '#F94548',
-	// 	},
-	// 	name: names.red,
-	// },
 	{
 		id: 'light_gray',
 		background: {
@@ -355,10 +321,6 @@ export const backgroundOptions = [
 ] as const
 
 export const symbolOptions = [
-	/////////////////////////
-	// loaders
-	/////////////////////////
-
 	{
 		id: 'fabric',
 		name: names.fabric,
@@ -442,10 +404,6 @@ export const symbolOptions = [
 	// Miscellaneous: Modrinth Wrench, Mr Pack
 	{ id: 'wrenth_rinth', name: names.wrenchRinth, asset: wrenchRinth, category: 'modded' },
 	{ id: 'mr_pack', name: names.mrPack, asset: mrPack, category: 'modded' },
-
-	/////////////////////////
-	// vanilla ones
-	/////////////////////////
 
 	{ id: 'grass_block', name: names.grassBlock, asset: grassBlock, category: 'vanilla' },
 

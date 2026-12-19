@@ -5,9 +5,9 @@
 
 use std::time::{Duration, Instant};
 
-use contracts::{ApiError, ErrorCode};
 use engine::sharing::backend::Backend;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
+use shared::{ApiError, ErrorCode};
 use sqlx::SqlitePool;
 
 use super::{Core, CoreState, die, died, fail, internal, unary};

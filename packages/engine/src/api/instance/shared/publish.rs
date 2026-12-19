@@ -338,7 +338,7 @@ pub(super) async fn current_shared_content(
         if !include_entry
             || !entry.enabled
             || !crate::sharing::rules::shares_content(entry.project_type.into())
-            || (state.side == contracts::Side::Server
+            || (state.side == shared::Side::Server
                 && entry.client_requirement
                     == crate::state::ContentRequirement::Unsupported)
         {
@@ -1032,12 +1032,12 @@ const MAX_SERVER_LISTED: usize = 2000;
 /// The files the owner can pick for a push (`rules::list_shareable`), none marked shared yet.
 pub(super) async fn collect_shareable_files(
     instance_path: &std::path::Path,
-    side: contracts::Side,
+    side: shared::Side,
 ) -> crate::Result<Vec<SharedInstancePublishFile>> {
     let instance_path = instance_path.to_path_buf();
     let limit = match side {
-        contracts::Side::Client => usize::MAX,
-        contracts::Side::Server => MAX_SERVER_LISTED,
+        shared::Side::Client => usize::MAX,
+        shared::Side::Server => MAX_SERVER_LISTED,
     };
     let listed = tokio::task::spawn_blocking(move || {
         crate::sharing::rules::list_shareable(
@@ -1355,7 +1355,7 @@ pub(super) fn file_type(project_type: ProjectType) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use contracts::Side;
+    use shared::Side;
 
     fn version_with(file_name: &str) -> push::VersionInput {
         push::VersionInput {

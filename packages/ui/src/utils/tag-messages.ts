@@ -1,6 +1,11 @@
-import { capitalizeString } from '@modrinth/utils'
+import {
+	defineMessages,
+	type MessageDescriptor,
+	type VIntlFormatters,
+} from '../composables/i18n.ts'
 
-import { defineMessages, type MessageDescriptor, type VIntlFormatters } from '../composables/i18n'
+const capitalizeString = (name: string): string =>
+	name ? name.charAt(0).toUpperCase() + name.slice(1) : name
 
 export const loaderMessages: Record<string, MessageDescriptor> = defineMessages({
 	babric: {
@@ -582,7 +587,7 @@ const DEFAULT_LOADER_NAMES = new Set([...DEFAULT_MOD_LOADERS, ...DEFAULT_SHADER_
 // 1. categories, alphabetically
 // 2. default loaders, alphabetically
 // 3. other loaders, alphabetically
-export function sortTagsForDisplay(tags: string[]): string[] {
+export function sortTagsForDisplay(tags: readonly string[]): string[] {
 	const isLoader = (tag: string) => getTagMessage(tag, 'loader') !== undefined
 	const loaders = tags.filter(isLoader)
 	const categories = tags.filter((tag) => !isLoader(tag))
@@ -631,16 +636,21 @@ export const categoryHeaderMessages: Record<string, MessageDescriptor> = defineM
 	},
 })
 
+const lookup = (
+	map: Record<string, MessageDescriptor>,
+	key: string,
+): MessageDescriptor | undefined => (Object.hasOwn(map, key) ? map[key] : undefined)
+
 export function getTagMessage(
 	tag: string,
 	enforceType?: 'loader' | 'category',
 ): MessageDescriptor | undefined {
 	if (enforceType === 'loader') {
-		return loaderMessages[tag]
+		return lookup(loaderMessages, tag)
 	} else if (enforceType === 'category') {
-		return categoryMessages[tag]
+		return lookup(categoryMessages, tag)
 	} else {
-		return loaderMessages[tag] ?? categoryMessages[tag]
+		return lookup(loaderMessages, tag) ?? lookup(categoryMessages, tag)
 	}
 }
 
@@ -653,7 +663,7 @@ export function getCategoryMessage(category: string) {
 }
 
 export function getCategoryHeaderMessage(header: string): MessageDescriptor | undefined {
-	return categoryHeaderMessages[header]
+	return lookup(categoryHeaderMessages, header)
 }
 
 export function formatTag(

@@ -3,9 +3,9 @@
 //! and never on the token.
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use contracts::{ApiError, ErrorCode};
 use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
+use shared::{ApiError, ErrorCode};
 use sqlx::SqlitePool;
 
 use super::{Caller, activity, keys::Keys, tickets};

@@ -13,15 +13,9 @@
 			// service that tsconfig.effect.json names.
 			"ignoreDependencies": ["@rsfx/codegen", "@effect/language-service"],
 		},
-		"apps/app": {
+		"apps/desktop": {
 			// Tauri's `beforeBuildCommand` builds it.
-			"ignoreDependencies": ["@modrinth/app-frontend"],
-		},
-		"apps/app-frontend": {
-			// The root vite.config.ts runs its tests.
-			"entry": ["src/**/*.test.ts"],
-			// The root's `scripts` command.
-			"ignoreBinaries": ["i18n-icu-contract"],
+			"ignoreDependencies": ["@amberite/app"],
 		},
 		"apps/backend": {
 			// `accounts.mjs` is run by hand against a running backend; `alchemy deploy` runs `alchemy.run.ts`.
@@ -44,13 +38,6 @@
 			],
 		},
 		"packages/ui": {
-			// Vite loads it by name.
-			"entry": ["postcss.config.js"],
-			// `require` inside `ace.define` is ace's module loader, not a package import.
-			"ignoreDependencies": ["ace"],
-			"ignoreBinaries": ["i18n-icu-contract"],
-		},
-		"packages/effect-ui": {
 			// `require` inside `ace.define` is ace's module loader, not a package import.
 			"ignoreDependencies": ["ace"],
 		},

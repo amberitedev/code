@@ -36,10 +36,10 @@ pub(crate) const INSTANCE_SCOPE: ShareScope = ShareScope::Instance {
 
 /// Where a share pushed from `side` takes its picked files: an App instance's export, or a Core
 /// server's config files.
-pub(crate) fn share_scope(side: contracts::Side) -> ShareScope {
+pub(crate) fn share_scope(side: shared::Side) -> ShareScope {
     match side {
-        contracts::Side::Client => INSTANCE_SCOPE,
-        contracts::Side::Server => ShareScope::Server,
+        shared::Side::Client => INSTANCE_SCOPE,
+        shared::Side::Server => ShareScope::Server,
     }
 }
 

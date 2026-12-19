@@ -45,7 +45,6 @@ impl HistoryEntry {
 /// holds, and what it changed over the version before it. The App returns it for an instance's
 /// share and Core for a server's, so both pages read one shape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SharedInstanceHistoryEntry {
     pub version: i32,

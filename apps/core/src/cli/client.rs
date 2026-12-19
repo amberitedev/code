@@ -149,7 +149,7 @@ impl Client {
         tokio::spawn(connection.with_upgrades());
         let request = Request::get("/rpc")
             .header(header::HOST, "copal")
-            .header(header::UPGRADE, contracts::RPC_PROTOCOL)
+            .header(header::UPGRADE, shared::RPC_PROTOCOL)
             .header(header::CONNECTION, "upgrade")
             .body(http_body_util::Empty::<bytes::Bytes>::new())?;
         // Core drops a connection from an account other than `copal` and the owner without a

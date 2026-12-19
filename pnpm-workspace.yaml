@@ -9,8 +9,6 @@ packages:
   - 'packages/effect-rs/packages/platform/tauri'
 overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
-  # vue-tsc 2 fails the App typecheck on newer vue, and vue-tsc 3 needs fixes across upstream components.
-  vue: 3.5.27
 minimumReleaseAge: 1440 # 1 day
 # Every checkout links its packages from one shared copy in the store instead of copying them, so
 # installing in a new worktree takes about a minute instead of eight.
@@ -33,5 +31,4 @@ allowBuilds:
   protobufjs: true
   sharp: true
   unrs-resolver: true
-  vue-demi: true
   workerd: true

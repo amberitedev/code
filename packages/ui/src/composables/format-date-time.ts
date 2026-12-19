@@ -1,23 +1,8 @@
 import { LRUCache } from 'lru-cache'
 
-import { injectI18n } from '../providers/i18n'
+import type { VIntl } from './i18n.ts'
 
 const formatterCache = new LRUCache<string, Intl.DateTimeFormat>({ max: 40 })
-
-export function useFormatDateTime(options?: Intl.DateTimeFormatOptions) {
-	const { locale } = injectI18n()
-
-	function format(date?: Date | number | string): string {
-		if (typeof date === 'number' || typeof date === 'string') {
-			date = new Date(date)
-		}
-
-		const formatter = getFormatter(locale.value, options)
-		return formatter!.format(date)
-	}
-
-	return format
-}
 
 function getFormatter(locale: string, options?: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
 	let cacheKey = locale
@@ -25,7 +10,7 @@ function getFormatter(locale: string, options?: Intl.DateTimeFormatOptions): Int
 		const entries = Object.entries(options)
 			.filter(([, value]) => value !== undefined)
 			.sort()
-			.map(([key, value]) => `${key}=${value}`)
+			.map(([key, value]) => `${key}=${String(value)}`)
 		cacheKey = [locale, ...entries].join(':')
 	}
 
@@ -35,4 +20,22 @@ function getFormatter(locale: string, options?: Intl.DateTimeFormatOptions): Int
 		formatterCache.set(cacheKey, formatter)
 	}
 	return formatter
+}
+
+export function formatDateTime(
+	locale: string | Pick<VIntl, 'locale'>,
+	date?: Date | number | string,
+	options?: Intl.DateTimeFormatOptions,
+): string {
+	const resolvedLocale = typeof locale === 'string' ? locale : locale.locale
+	const resolvedDate = typeof date === 'number' || typeof date === 'string' ? new Date(date) : date
+	return getFormatter(resolvedLocale, options).format(resolvedDate)
+}
+
+export function useFormatDateTime(
+	locale: string | Pick<VIntl, 'locale'>,
+	options?: Intl.DateTimeFormatOptions,
+): (date?: Date | number | string) => string {
+	const resolvedLocale = typeof locale === 'string' ? locale : locale.locale
+	return (date?: Date | number | string) => formatDateTime(resolvedLocale, date, options)
 }

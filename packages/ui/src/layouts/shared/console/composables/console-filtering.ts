@@ -1,9 +1,47 @@
 import type { IDecoration, Terminal } from '@xterm/xterm'
-import { ref } from 'vue'
+import * as Schema from 'effect/Schema'
 
-import type { LogLevel, LogLine } from '../types'
+import type { LogLevel, LogLine } from '../types.ts'
 
 export type FilterPredicate = (line: LogLine) => boolean
+
+export type ConditionalLevel = 'debug' | 'trace'
+
+export const ConsoleFilterLevel = Schema.Literals([
+	'all',
+	'error',
+	'warn',
+	'info',
+	'debug',
+	'trace',
+])
+export type ConsoleFilterLevel = typeof ConsoleFilterLevel.Type
+
+export const initialConsoleFilters: ReadonlyArray<ConsoleFilterLevel> = ['all']
+
+export function toggleConsoleFilter(
+	activeFilters: ReadonlyArray<ConsoleFilterLevel>,
+	level: ConsoleFilterLevel,
+): ReadonlyArray<ConsoleFilterLevel> {
+	if (level === 'all') return ['all']
+	const next = new Set(activeFilters)
+	next.delete('all')
+	if (next.has(level)) {
+		next.delete(level)
+	} else {
+		next.add(level)
+	}
+	if (next.size === 0) return ['all']
+	return Array.from(next)
+}
+
+export function buildConsoleFilterPredicate(
+	activeFilters: ReadonlyArray<ConsoleFilterLevel>,
+): FilterPredicate | null {
+	if (activeFilters.includes('all')) return null
+	const allowed = new Set<LogLevel | 'all'>(activeFilters)
+	return (line: LogLine) => allowed.has(line.level ?? 'info')
+}
 
 export function colorize(line: LogLine, _searchQuery?: string): string {
 	switch (line.level) {
@@ -157,44 +195,9 @@ export function highlightAppendedRange(terminal: Terminal, fromRow: number, vers
 	scanRange(terminal, query, scanFrom, endRow, list)
 }
 
-export type ConditionalLevel = 'debug' | 'trace'
-
-export function useConsoleFilters() {
-	const activeFilters = ref<Set<LogLevel | 'all'>>(new Set(['all']))
-
-	function toggleFilter(level: LogLevel | 'all') {
-		const next = new Set(activeFilters.value)
-		if (level === 'all') {
-			next.clear()
-			next.add('all')
-		} else {
-			next.delete('all')
-			if (next.has(level)) {
-				next.delete(level)
-			} else {
-				next.add(level)
-			}
-			if (next.size === 0) {
-				next.add('all')
-			}
-		}
-		activeFilters.value = next
-	}
-
-	function buildFilterPredicate(): FilterPredicate | null {
-		if (activeFilters.value.has('all')) return null
-		const allowed = activeFilters.value
-		return (line: LogLine) => {
-			return allowed.has(line.level ?? 'info')
-		}
-	}
-
-	return { activeFilters, toggleFilter, buildFilterPredicate }
-}
-
 export function rewriteTerminal(
 	terminal: Terminal,
-	allLines: LogLine[],
+	allLines: ReadonlyArray<LogLine>,
 	predicate: FilterPredicate | null,
 	searchQuery?: string,
 	callback?: () => void,

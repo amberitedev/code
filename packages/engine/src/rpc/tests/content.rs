@@ -1,10 +1,10 @@
 //! The content calls each fail with their own errors.
 
-use contracts::Side;
 use futures::StreamExt;
 use rsfx::persistence::BackingPersistence;
 use rsfx::rpc::RpcClient;
 use serde_json::json;
+use shared::Side;
 use std::sync::Arc;
 
 use super::super::EngineRpcs;

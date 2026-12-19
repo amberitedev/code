@@ -401,7 +401,7 @@ pub(crate) async fn count_linked_modpack_content(
     let files = files
         .into_iter()
         .filter(|file| {
-            (!file.missing || state.side == contracts::Side::Server)
+            (!file.missing || state.side == shared::Side::Server)
                 && project_type_for_file(file).is_some()
                 && !excluded_before_lookup(
                     filter,
@@ -797,7 +797,7 @@ async fn content_projects_for_scope_inner(
     .await?;
     // On a server, a missing file is a client-only file of the pack, listed as not installed.
     files.retain(|file| {
-        (!file.missing || state.side == contracts::Side::Server)
+        (!file.missing || state.side == shared::Side::Server)
             && project_type_for_file(file).is_some()
             && !excluded_before_lookup(
                 filter,
@@ -1137,7 +1137,7 @@ pub(super) async fn server_sides(
     instance_id: &str,
     state: &Engine,
 ) -> crate::Result<Option<Sides>> {
-    if state.side != contracts::Side::Server {
+    if state.side != shared::Side::Server {
         return Ok(None);
     }
     let recorded =

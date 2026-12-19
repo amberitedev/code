@@ -163,7 +163,6 @@ pub fn nbt_from_bytes(bytes: Vec<u8>) -> crate::Result<NbtCompound> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ServerSource {
     UserSynced,
@@ -194,7 +193,6 @@ impl ServerSource {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DesyncServerMode {
     KeepInOtherInstances,

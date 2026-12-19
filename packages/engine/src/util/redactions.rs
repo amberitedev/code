@@ -7,7 +7,6 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 #[derive(Serialize, Debug, Default)] // Not deserialize
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(transparent)]
 pub struct CensoredString(String);
 impl CensoredString {

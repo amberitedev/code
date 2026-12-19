@@ -2,9 +2,9 @@
 //! Minecraft version needs, or, as an advanced override, a custom Java path. Both run as
 //! `copal-servers` like every server.
 
-use contracts::{ApiError, ErrorCode};
 use engine::state::InstanceLaunchOverridesPatch;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
+use shared::{ApiError, ErrorCode};
 
 use super::{Core, CoreState, die, internal, invalid, not_found, unary};
 use crate::{

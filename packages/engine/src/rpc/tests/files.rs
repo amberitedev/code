@@ -3,10 +3,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use contracts::Side;
 use futures::StreamExt;
 use rsfx::rpc::RpcError;
 use rsfx::schema::Uint8Array;
+use shared::Side;
 
 use super::super::engine_rpcs::{
     CreateInstanceDirectory, DeleteInstanceFile, ExtractInstanceZip,

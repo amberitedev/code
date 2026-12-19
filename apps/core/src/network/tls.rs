@@ -11,12 +11,14 @@ use std::{net::IpAddr, path::Path, sync::Arc, time::Duration};
 use axum::{
     Extension, Router,
     extract::Request,
-    http::header::{HOST, ORIGIN},
+    http::{
+        StatusCode,
+        header::{HOST, ORIGIN},
+    },
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
 use color_eyre::eyre::{Result, WrapErr, eyre};
-use contracts::{ApiError, ErrorCode};
 use rustls::{
     ServerConfig,
     pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
@@ -156,15 +158,10 @@ async fn guard(request: Request, next: Next) -> Response {
         .get::<Peer>()
         .is_none_or(|Peer(ip)| ip.to_canonical().is_loopback());
     if !here && !request.uri().path().starts_with("/store/") {
-        return ApiError::new(ErrorCode::NotFound, "Not found.")
-            .into_response();
+        return refuse(StatusCode::NOT_FOUND, "Not found.");
     }
     if request.headers().contains_key(ORIGIN) {
-        return ApiError::new(
-            ErrorCode::Forbidden,
-            "Browsers cannot call a Core.",
-        )
-        .into_response();
+        return refuse(StatusCode::FORBIDDEN, "Browsers cannot call a Core.");
     }
     let host = request
         .headers()
@@ -172,13 +169,16 @@ async fn guard(request: Request, next: Next) -> Response {
         .and_then(|host| host.to_str().ok())
         .or_else(|| request.uri().host());
     if !host.is_some_and(host_allowed) {
-        return ApiError::new(
-            ErrorCode::InvalidInput,
+        return refuse(
+            StatusCode::BAD_REQUEST,
             "Reach this Core by its IP address.",
-        )
-        .into_response();
+        );
     }
     next.run(request).await
+}
+
+fn refuse(status: StatusCode, reason: &'static str) -> Response {
+    (status, reason).into_response()
 }
 
 /// An IP address or `localhost`, with or without a port.

@@ -1,7 +1,7 @@
 export function formatCodeBlock(code: string, language = '') {
 	const lines = code.replace(/\r\n?/g, '\n').split('\n')
-	while (lines.length && !lines[0].trim()) lines.shift()
-	while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
+	while (lines.length && !lines[0]?.trim()) lines.shift()
+	while (lines.length && !lines.at(-1)?.trim()) lines.pop()
 	const nonEmptyLines = lines.filter((line) => line.trim())
 	let indentation = nonEmptyLines[0]?.match(/^[\t ]*/)?.[0] ?? ''
 	for (const line of nonEmptyLines) {

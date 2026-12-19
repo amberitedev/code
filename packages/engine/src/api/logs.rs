@@ -6,12 +6,11 @@ use anyhow::bail;
 use serde::{Deserialize, Serialize};
 
 use crate::{Engine, ErrorKind, sandbox::Folder, util::io::IOError};
-use contracts::Side;
+use shared::Side;
 
 pub use crate::util::redactions::CensoredString;
 
 #[derive(Serialize, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct Logs {
     pub log_type: LogType,
     pub filename: String,
@@ -20,7 +19,6 @@ pub struct Logs {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Eq, PartialEq)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub enum LogType {
     InfoLog,
     CrashReport,

@@ -1,4 +1,4 @@
-import type { IconConfig } from './types'
+import type { IconConfig } from './types.ts'
 
 export async function renderIcon(config: IconConfig, symbolAsset: string): Promise<File> {
 	const size = 512

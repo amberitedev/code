@@ -103,8 +103,8 @@ pub async fn create_shared_instance_invite_link(
             .await?;
 
     // Amberite: the replaced link goes only once its replacement exists, and a failed delete takes
-    // the new one back, so a failure leaves the old link working. The Play tab replaces server
-    // links the same way (packages/ui use-server-players.ts).
+    // the new one back, so a failure leaves the old link working, as Modrinth's server player
+    // links do.
     if let Some(replaced) = replace_invite_id
         && let Err(error) =
             delete_remote_invite(&attachment.id, &replaced, state).await

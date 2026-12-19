@@ -1,0 +1,264 @@
+use serde::{Deserialize, Serialize};
+
+/// A failure inside the Rust programs, coded so a caller can tell the cases apart. Each RPC turns
+/// it into that call's typed error at its edge; it never crosses the wire itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiError {
+    pub error: ErrorCode,
+    /// Ready to show.
+    pub description: String,
+}
+
+impl ApiError {
+    pub fn new(error: ErrorCode, description: impl Into<String>) -> Self {
+        Self {
+            error,
+            description: description.into(),
+        }
+    }
+}
+
+/// Every error code of the Cores, stores, the engine and the App. The engine's keep the exact
+/// strings `engine::error::error_code` returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    InvalidInput,
+    InvalidCredentials,
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    MethodNotAllowed,
+    Conflict,
+    RateLimited,
+    InternalError,
+    Unsupported,
+
+    AccountLocked,
+    AlreadySignedIn,
+    CodeExpired,
+    ConfigurationError,
+    CoreRemoved,
+    /// The Core cannot be reached: it holds no link to the backend, or the App has no
+    /// connection to it. Nothing was sent, so sending again once it is reached is safe.
+    CoreOffline,
+    DuplicateEmail,
+    InvalidAddress,
+    MailError,
+    NoStorage,
+    TicketsUnavailable,
+    TooManyAttempts,
+    UsernameTaken,
+    WeakPassword,
+    WrongCode,
+    Blacklisted,
+    CoreNotFound,
+    CurrentVersion,
+    IconNotFound,
+    InstanceNotFound,
+    InviteInvalid,
+    InviteNotFound,
+    MembersOnly,
+    NotMember,
+    NotModerator,
+    NotOwnList,
+    NotOwner,
+    PushInFlight,
+    Quarantined,
+    ShareTooLarge,
+    StorageQuota,
+    TooManyFiles,
+    VersionNotFound,
+
+    TicketRequired,
+    TicketInvalid,
+    TicketWrongCore,
+    TicketExpired,
+    TicketReused,
+    ClockWrong,
+    EulaNotAccepted,
+    NotManaged,
+    AlreadyRunning,
+    Installing,
+    /// An install on the instance failed and waits for a resume or a cancel.
+    InstallPaused,
+    NoPorts,
+
+    SharedInstanceDeleted,
+    SharedInstanceAccessRevoked,
+    SharedInstanceQuarantined,
+    SharedInstancesApiError,
+    SharedInstanceFileNotAllowed,
+    SharedInstanceOwnerBehind,
+    SharedInstanceLimitReached,
+    PoolNoStorage,
+    PoolPushInFlight,
+    PoolPushUnchanged,
+    PoolTooLarge,
+    PoolDiskFull,
+    PoolEgressSpent,
+    PoolPushUnconfirmed,
+    PoolFilesBroken,
+    PoolFilesUnavailable,
+    HashError,
+    LoginCanceled,
+    NotLoggedIn,
+    NoLoaderVersion,
+    LauncherError,
+    JavaError,
+    MetadataError,
+    NetworkError,
+    ArchiveError,
+    PathError,
+    FilesystemError,
+    ParseError,
+    DatabaseError,
+    DirectoryMoveNoSpace,
+    DirectoryMovePermissionDenied,
+    DirectoryMoveFailed,
+    PermissionDenied,
+    /// Modrinth's API failed.
+    #[serde(rename = "api_error")]
+    ModrinthApi,
+    MinecraftAuthNoProfile,
+    MinecraftAuthTokenExpired,
+    MinecraftAuthClockOutOfSync,
+    MinecraftAuthRateLimited,
+    MinecraftAuthServiceUnavailable,
+    MinecraftAuthConnectionRefused,
+    MinecraftAuthNetwork,
+    MinecraftAuthAgeVerification,
+    MinecraftAuthBanned,
+    MinecraftAuthRestricted,
+    MinecraftAuthNoXboxProfile,
+    MinecraftAuthTermsNotAccepted,
+    MinecraftAuthRegionUnavailable,
+    MinecraftAuthAdultVerification,
+    MinecraftAuthUnderage,
+    MinecraftAuthXstsRejected,
+    MinecraftAuthError,
+
+    EngineUnavailable,
+    ExternalSaveFailed,
+    Cancelled,
+
+    #[serde(other)]
+    Unknown,
+}
+
+impl ErrorCode {
+    /// The HTTP status a Rust server answers with. The backend sets its statuses itself.
+    pub fn status(self) -> u16 {
+        match self {
+            Self::InvalidInput
+            | Self::InvalidAddress
+            | Self::DuplicateEmail
+            | Self::UsernameTaken
+            | Self::WeakPassword
+            | Self::NoLoaderVersion
+            | Self::PathError
+            | Self::ParseError => 400,
+            Self::InvalidCredentials
+            | Self::Unauthorized
+            | Self::TicketRequired
+            | Self::TicketInvalid
+            | Self::TicketWrongCore
+            | Self::TicketExpired
+            | Self::TicketReused
+            | Self::ClockWrong
+            | Self::NotLoggedIn
+            | Self::MinecraftAuthTokenExpired => 401,
+            Self::Forbidden
+            | Self::AccountLocked
+            | Self::Blacklisted
+            | Self::MembersOnly
+            | Self::NotMember
+            | Self::NotModerator
+            | Self::NotOwnList
+            | Self::NotOwner
+            | Self::Quarantined
+            | Self::EulaNotAccepted
+            | Self::SharedInstanceAccessRevoked
+            | Self::SharedInstanceQuarantined
+            | Self::SharedInstanceFileNotAllowed
+            | Self::PermissionDenied
+            | Self::DirectoryMovePermissionDenied
+            | Self::MinecraftAuthAgeVerification
+            | Self::MinecraftAuthBanned
+            | Self::MinecraftAuthRestricted
+            | Self::MinecraftAuthNoXboxProfile
+            | Self::MinecraftAuthNoProfile
+            | Self::MinecraftAuthTermsNotAccepted
+            | Self::MinecraftAuthRegionUnavailable
+            | Self::MinecraftAuthAdultVerification
+            | Self::MinecraftAuthUnderage
+            | Self::MinecraftAuthXstsRejected => 403,
+            Self::NotFound
+            | Self::WrongCode
+            | Self::CoreNotFound
+            | Self::IconNotFound
+            | Self::InstanceNotFound
+            | Self::InviteInvalid
+            | Self::InviteNotFound
+            | Self::VersionNotFound => 404,
+            Self::MethodNotAllowed => 405,
+            Self::Conflict
+            | Self::AlreadySignedIn
+            | Self::CurrentVersion
+            | Self::PushInFlight
+            | Self::NotManaged
+            | Self::AlreadyRunning
+            | Self::Installing
+            | Self::InstallPaused
+            | Self::PoolPushInFlight
+            | Self::PoolPushUnchanged
+            | Self::SharedInstanceOwnerBehind
+            | Self::LoginCanceled
+            | Self::Cancelled => 409,
+            Self::CodeExpired
+            | Self::CoreRemoved
+            | Self::SharedInstanceDeleted => 410,
+            Self::ShareTooLarge
+            | Self::StorageQuota
+            | Self::TooManyFiles
+            | Self::PoolTooLarge
+            | Self::SharedInstanceLimitReached => 413,
+            Self::RateLimited
+            | Self::TooManyAttempts
+            | Self::PoolEgressSpent
+            | Self::MinecraftAuthRateLimited => 429,
+            Self::Unsupported => 501,
+            Self::NetworkError
+            | Self::ModrinthApi
+            | Self::SharedInstancesApiError
+            | Self::PoolFilesUnavailable
+            | Self::PoolPushUnconfirmed
+            | Self::MinecraftAuthClockOutOfSync
+            | Self::MinecraftAuthConnectionRefused
+            | Self::MinecraftAuthNetwork
+            | Self::MinecraftAuthError => 502,
+            Self::ConfigurationError
+            | Self::CoreOffline
+            | Self::MailError
+            | Self::NoStorage
+            | Self::TicketsUnavailable
+            | Self::NoPorts
+            | Self::PoolNoStorage
+            | Self::EngineUnavailable
+            | Self::MinecraftAuthServiceUnavailable => 503,
+            Self::PoolDiskFull | Self::DirectoryMoveNoSpace => 507,
+            Self::InternalError
+            | Self::PoolFilesBroken
+            | Self::HashError
+            | Self::LauncherError
+            | Self::JavaError
+            | Self::MetadataError
+            | Self::ArchiveError
+            | Self::FilesystemError
+            | Self::DatabaseError
+            | Self::DirectoryMoveFailed
+            | Self::ExternalSaveFailed
+            | Self::Unknown => 500,
+        }
+    }
+}

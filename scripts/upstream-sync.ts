@@ -12,9 +12,10 @@ import { type Merged, matches, mergeUpstream, ourPath } from './upstream-merge.t
 
 const MODRINTH = 'https://github.com/modrinth/code.git'
 
-// The folder we renamed. Its files are rewritten and hash-named, so git cannot pair them by
-// similarity; a file we moved on its own still looks like Modrinth's, and git pairs it.
-const MOVED = { 'packages/app-lib': 'packages/engine' }
+// Folders we renamed. The engine's files are rewritten and hash-named, so git cannot pair them by
+// similarity; Modrinth's Tauri host is our `apps/desktop`, and our `apps/app` is another program.
+// A file we moved on its own still looks like Modrinth's, and git pairs it.
+const MOVED = { 'packages/app-lib': 'packages/engine', 'apps/app': 'apps/desktop' }
 
 // Files nobody merges by hand. When both sides changed one, this side wins.
 const SIDES = [

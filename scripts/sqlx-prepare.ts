@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// `vp run sqlx:prepare`: writes packages/engine/.sqlx and apps/app/.sqlx again, after a query or a
+// `vp run sqlx:prepare`: writes packages/engine/.sqlx and apps/desktop/.sqlx again, after a query or a
 // migration changed. Each crate's queries are checked against a database made from its own
 // migrations. Uses this checkout's `target`, so run no other Cargo command here meanwhile.
 
@@ -16,19 +16,13 @@ type Crate = {
 	readonly dir: string
 	/** Touched so the query macros run again. */
 	readonly entry: string
-	readonly features: ReadonlyArray<string>
 }
-const engine: Crate = {
-	name: 'engine',
-	dir: 'packages/engine',
-	entry: 'src/lib.rs',
-	features: ['export-ts'],
-}
-const app: Crate = { name: 'amberite-app', dir: 'apps/app', entry: 'src/main.rs', features: [] }
+const engine: Crate = { name: 'engine', dir: 'packages/engine', entry: 'src/lib.rs' }
+const app: Crate = { name: 'amberite-app', dir: 'apps/desktop', entry: 'src/main.rs' }
 const databases = NodePath.join(root, 'target', 'sqlx')
 NodeFS.mkdirSync(databases, { recursive: true })
 // The App's build only checks that the frontend's build folder exists.
-NodeFS.mkdirSync(NodePath.join(root, 'apps', 'app-ui', 'dist'), { recursive: true })
+NodeFS.mkdirSync(NodePath.join(root, 'apps', 'app', 'dist'), { recursive: true })
 
 /** `cargo check` of one crate. `database` is where its queries are checked, none for offline. */
 function check(crate: Crate, database?: string): boolean {
@@ -37,16 +31,11 @@ function check(crate: Crate, database?: string): boolean {
 		SQLX_OFFLINE: 'false',
 		SQLX_OFFLINE_DIR: NodePath.join(root, crate.dir, '.sqlx'),
 	}
-	const features = crate.features.flatMap((feature) => ['--features', feature])
-	const run = NodeChildProcess.spawnSync(
-		'cargo',
-		['check', '-p', crate.name, '--all-targets', ...features],
-		{
-			cwd: root,
-			env: { ...process.env, ...(online || { SQLX_OFFLINE: 'true' }) },
-			stdio: 'inherit',
-		},
-	)
+	const run = NodeChildProcess.spawnSync('cargo', ['check', '-p', crate.name, '--all-targets'], {
+		cwd: root,
+		env: { ...process.env, ...(online || { SQLX_OFFLINE: 'true' }) },
+		stdio: 'inherit',
+	})
 	return run.status === 0
 }
 

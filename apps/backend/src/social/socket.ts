@@ -123,8 +123,6 @@ export class FriendsHub extends DurableObject<Env> {
 			socket.close(1007, 'Invalid message')
 			return
 		}
-		// The App's other messages tunnel sockets between friends, which this backend does not do.
-		if (message.value._tag !== 'StatusUpdate') return
 		const { profileName } = message.value
 		if (profileName !== null && profileName.length > 256) return
 		connection.presence = {

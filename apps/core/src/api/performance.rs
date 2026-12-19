@@ -1,10 +1,10 @@
 //! A server's memory, JVM flags, and restarts, which the App shows under performance.
 
-use contracts::ApiError;
 use engine::state::{
     EditInstance, InstanceLaunchOverridesPatch, MemorySettings,
 };
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
+use shared::ApiError;
 
 use super::{Core, CoreState, api_error, die, fail, not_found, unary};
 use crate::{

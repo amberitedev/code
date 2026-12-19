@@ -1,4 +1,4 @@
-use contracts::Side;
+use shared::Side;
 
 use crate::sharing::rules::CONFIG_FILE_TYPE;
 use rsfx::import;

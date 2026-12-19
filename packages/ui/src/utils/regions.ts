@@ -1,4 +1,4 @@
-import { defineMessage, type MessageDescriptor } from '../composables/i18n'
+import { defineMessage, type MessageDescriptor } from '../composables/i18n.ts'
 
 export const regionOverrides = {
 	'us-sjc': {

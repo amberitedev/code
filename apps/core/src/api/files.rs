@@ -26,7 +26,7 @@ use crate::{
     backups::records::{self, State as RowState},
     servers::{ServerError, platform, server_rows},
 };
-use contracts::ErrorCode;
+use shared::ErrorCode;
 
 rsfx::import!({ Forbidden, NotFound, SessionEnded } from "@amberite/contracts/engine");
 rsfx::import!({

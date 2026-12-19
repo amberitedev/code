@@ -185,7 +185,7 @@ impl<'a> InstanceContent<'a> {
         self.content_scope()?;
         let relative_path = canonical_content_path(request.requested_path);
         // A server's plugins and world datapacks are addons too.
-        let server_addon = self.state.side == contracts::Side::Server
+        let server_addon = self.state.side == shared::Side::Server
             && crate::state::instances::adapters::filesystem::server_addon_type(
                 relative_path,
             )

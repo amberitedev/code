@@ -1,14 +1,38 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { aceDefine } from './ace-define'
+import { aceDefine } from './ace-define.ts'
+
+interface AceHighlightRule {
+	token: string
+	regex: string
+}
+
+interface AceHighlightRulesThis {
+	$rules: Record<string, AceHighlightRule[]>
+	normalizeRules(): void
+}
+
+interface AceModeThis {
+	HighlightRules: unknown
+}
+
+interface AceOop {
+	inherits(ctor: unknown, superCtor: unknown): void
+}
+
+interface AceRequire {
+	(id: 'ace/lib/oop'): AceOop
+	(id: 'ace/mode/text_highlight_rules'): { TextHighlightRules: unknown }
+	(id: 'ace/mode/text'): { Mode: unknown }
+	(id: 'ace/mode/mclog_highlight_rules'): { MclogHighlightRules: unknown }
+}
 
 aceDefine(
 	'ace/mode/mclog_highlight_rules',
 	['require', 'exports', 'ace/lib/oop', 'ace/mode/text_highlight_rules'],
-	function (require: any, exports: any) {
+	function (require: AceRequire, exports: Record<string, unknown>) {
 		const oop = require('ace/lib/oop')
 		const TextHighlightRules = require('ace/mode/text_highlight_rules').TextHighlightRules
 
-		const MclogHighlightRules = function (this: any) {
+		const MclogHighlightRules = function (this: AceHighlightRulesThis) {
 			this.$rules = {
 				start: [
 					{
@@ -56,12 +80,12 @@ aceDefine(
 aceDefine(
 	'ace/mode/mclog',
 	['require', 'exports', 'ace/lib/oop', 'ace/mode/text', 'ace/mode/mclog_highlight_rules'],
-	function (require: any, exports: any) {
+	function (require: AceRequire, exports: Record<string, unknown>) {
 		const oop = require('ace/lib/oop')
 		const TextMode = require('ace/mode/text').Mode
 		const MclogHighlightRules = require('ace/mode/mclog_highlight_rules').MclogHighlightRules
 
-		const Mode = function (this: any) {
+		const Mode = function (this: AceModeThis) {
 			this.HighlightRules = MclogHighlightRules
 		}
 

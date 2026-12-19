@@ -22,10 +22,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use contracts::{ApiError, ErrorCode};
 pub use engine::access::Caller;
 use engine::access::{Access, BoxFuture};
 use rsfx::rpc::{RpcContext, RpcMiddleware};
+use shared::{ApiError, ErrorCode};
 use sqlx::SqlitePool;
 use tokio::sync::{Notify, broadcast, broadcast::error::RecvError};
 
@@ -178,7 +178,7 @@ impl CoreAccess {
     }
 }
 
-/// The session an RPC socket opened with (`contracts::RPC_PROTOCOL`).
+/// The session an RPC socket opened with (`shared::RPC_PROTOCOL`).
 #[derive(Debug, Clone)]
 pub struct SessionToken(pub String);
 
@@ -296,7 +296,7 @@ fn engine_error(error: ApiError) -> EngineError {
     }
 }
 
-/// Check and use up the ticket in `contracts::TICKET_HEADER`: under five minutes old, never used, and for
+/// Check and use up the ticket in `shared::TICKET_HEADER`: under five minutes old, never used, and for
 /// the session's own user. A stolen session alone cannot pass this. The local CLI always does.
 pub async fn fresh_ticket(
     state: &CoreState,

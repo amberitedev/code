@@ -24,7 +24,7 @@ a Core, and logic written into one handler is missing from the others. Testing i
 transport. Plain functions for pure work (a slug, a formatter) sit next to the service; the
 capability itself is the method.
 
-[`LoadLocale`](../../apps/app-ui/src/i18n.ts) is the shape in small: a `Command.Service` whose layer
+[`LoadLocale`](../../apps/app/src/i18n.ts) is the shape in small: a `Command.Service` whose layer
 takes the `HttpClient`, calls `loadLocale`, and turns a failure into `undefined`.
 
 ## Shape of a service
@@ -72,7 +72,7 @@ The backend runs on Workers, where spans cost CPU. We accept that for now.
 ## Runtime boundaries
 
 `ManagedRuntime.make`, `runPromise` and `runPromiseExit` belong at the edges: the Worker's fetch
-entry, the App's [`main.ts`](../../apps/app-ui/src/main.ts), a script's entry. Never in a service,
+entry, the App's [`main.ts`](../../apps/app/src/main.ts), a script's entry. Never in a service,
 a repository or a constructor. Tests use `@effect/vitest` (`it.effect`, `it.live`, `it.layer`), not a
 runtime of their own; `t3code/no-manual-effect-runtime-in-tests` enforces it.
 

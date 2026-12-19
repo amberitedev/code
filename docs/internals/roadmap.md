@@ -44,7 +44,7 @@ milestones: the **alpha** is the first build other people install, and it goes t
 - **Platforms.** Windows and Linux, unsigned, so Windows shows a warning on install.
 - **Cost.** The backend stays at $0. Shared files and game traffic never pass through it.
 - **Code.** Built on upstream. A screen that exists for both an instance and a server has one
-  implementation. Every endpoint is declared in contracts.
+  implementation. Every call is declared in contracts.
 
 ## To build
 

@@ -3,9 +3,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use contracts::Side;
 use futures::StreamExt;
 use rsfx::rpc::RpcContext;
+use shared::Side;
 
 use super::super::EngineError;
 use super::super::engine_rpcs::{

@@ -1,4 +1,4 @@
-import type { ScreenshotEditorSourceRect } from './image-viewer-editor-types'
+import type { ScreenshotEditorSourceRect } from './image-viewer-editor-types.ts'
 
 export function renderCensorRegion(sourceRect: ScreenshotEditorSourceRect, solidColor: string) {
 	const width = Math.max(1, Math.round(sourceRect.width))

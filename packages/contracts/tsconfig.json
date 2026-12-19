@@ -4,14 +4,8 @@
 		"target": "ES2023",
 		"module": "Preserve",
 		"moduleResolution": "Bundler",
-		"lib": [
-			"ES2024",
-			"DOM",
-			"DOM.Iterable"
-		],
-		"types": [
-			"node"
-		],
+		"lib": ["ES2024", "DOM", "DOM.Iterable"],
+		"types": ["node"],
 		"strict": true,
 		"exactOptionalPropertyTypes": true,
 		"noUncheckedIndexedAccess": true,
@@ -24,9 +18,5 @@
 		"skipLibCheck": true,
 		"noEmit": true
 	},
-	"include": [
-		"schema",
-		"src",
-		"ts"
-	]
+	"include": ["src"]
 }

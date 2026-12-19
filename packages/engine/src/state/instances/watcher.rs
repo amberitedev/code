@@ -6,7 +6,6 @@ use crate::state::{
     DirectoryInfo, InstanceInstallStage, ProjectType, attached_world_data,
 };
 use crate::worlds::WorldType;
-use contracts::Side;
 use dashmap::{DashMap, mapref::entry::Entry};
 use notify::event::{AccessKind, AccessMode};
 use notify::{
@@ -17,6 +16,7 @@ use notify_debouncer_full::{
     DebounceEventResult, Debouncer, RecommendedCache, new_debouncer_opt,
 };
 use rsfx::sql_sqlite::SqliteClient;
+use shared::Side;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Weak;

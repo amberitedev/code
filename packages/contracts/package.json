@@ -4,11 +4,8 @@
 	"private": true,
 	"license": "AGPL-3.0-only",
 	"type": "module",
-	"types": "./ts/index.ts",
 	"exports": {
-		".": "./ts/index.ts",
 		"./accounts": "./src/accounts.ts",
-		"./app": "./ts/app.ts",
 		"./backend": "./src/backend.ts",
 		"./core": "./src/core/index.ts",
 		"./core-rpcs": "./src/core-rpcs.ts",
@@ -19,9 +16,7 @@
 		"./limits": "./src/limits.ts",
 		"./modrinth": "./src/modrinth.ts",
 		"./playing": "./src/playing.ts",
-		"./protocol": "./ts/protocol.ts",
 		"./rules": "./src/rules.ts",
-		"./schema/*": "./schema/*.ts",
 		"./settings": "./src/settings.ts",
 		"./skins": "./src/skins.ts",
 		"./store": "./src/store.ts",
@@ -36,7 +31,6 @@
 		"effect": "4.2.0"
 	},
 	"devDependencies": {
-		"@effect/platform-node": "4.2.0",
 		"@effect/vitest": "4.2.0",
 		"@rsfx/codegen": "workspace:*",
 		"@types/node": "^24",

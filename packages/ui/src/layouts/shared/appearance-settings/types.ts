@@ -1,12 +1,11 @@
-import type { Labrinth } from '@modrinth/api-client'
-import type { ComputedRef, Ref } from 'vue'
-
-export type AppearanceTheme = Labrinth.Users.v3.Theme
+// Upstream's `Labrinth.Users.v3` appearance types.
+export type AppearanceTheme = 'light' | 'dark' | 'oled' | 'cocoa' | 'retro'
 export type AppearanceThemeSelection = AppearanceTheme | 'system'
-export type ProjectLayout = Labrinth.Users.v3.LayoutOption
-export type SidebarPreferences = Labrinth.Users.v3.SidebarPreferences
-export type AppearanceRef<T> = Ref<T> | ComputedRef<T>
-export type AppearanceSetter<T> = (value: T) => void | Promise<void>
+export type ProjectLayout = 'grid' | 'rows'
+export type SidebarPreferences = {
+	right_aligned_search: boolean
+	left_aligned_content: boolean
+}
 
 export const projectDisplayLocations = [
 	'mod',
@@ -28,9 +27,4 @@ export function isProjectDisplayLocation(value: string): value is ProjectDisplay
 export interface ProjectLayoutSetting {
 	type: ProjectDisplayLocation
 	layout: ProjectLayout
-}
-
-export interface WritableAppearanceSetting<T> {
-	value: AppearanceRef<T>
-	set: AppearanceSetter<T>
 }

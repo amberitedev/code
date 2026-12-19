@@ -1,10 +1,35 @@
 {
-	"extends": "@modrinth/tooling-config/typescript/vue.json",
+	"extends": "../../tsconfig.effect.json",
 	"compilerOptions": {
-		"paths": {
-			"#ui/*": ["./src/*"],
-			"@modrinth/api-client": ["../api-client/src/index.ts"]
-		},
-		"lib": ["ESNext", "DOM", "DOM.Iterable"]
-	}
+		"target": "ES2023",
+		"module": "Preserve",
+		"moduleResolution": "Bundler",
+		"lib": ["ES2024", "DOM", "DOM.Iterable"],
+		"types": ["vite/client"],
+		"strict": true,
+		"exactOptionalPropertyTypes": true,
+		"noUncheckedIndexedAccess": true,
+		"noImplicitOverride": true,
+		"verbatimModuleSyntax": true,
+		"erasableSyntaxOnly": true,
+		"isolatedModules": true,
+		"moduleDetection": "force",
+		"allowImportingTsExtensions": true,
+		"skipLibCheck": true,
+		"noEmit": true,
+		"plugins": [
+			{
+				"name": "@effect/language-service",
+				// Only the diagnostics for web-specific overrides, deep-merged with tsconfig.effect.json: the UI is plain browser code.
+				"diagnosticSeverity": {
+					"globalDate": "off",
+					"globalConsole": "off",
+					"globalRandom": "off",
+					"globalTimers": "off",
+					"globalFetch": "off"
+				}
+			}
+		]
+	},
+	"include": ["src"]
 }

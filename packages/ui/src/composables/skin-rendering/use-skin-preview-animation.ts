@@ -1,8 +1,7 @@
 import * as THREE from 'three'
-import { computed, type ComputedRef, type Ref, ref, watch } from 'vue'
 
-import { useDebugLogger } from '../debug-logger'
-import type { SkinPreviewAnimationConfig } from './types'
+import { useDebugLogger } from '../debug-logger.ts'
+import type { SkinPreviewAnimationConfig } from './types.ts'
 
 const debug = useDebugLogger('SkinPreviewAnimation')
 
@@ -31,153 +30,111 @@ const DAMAGE_FLASH_DURATION_SECONDS = 0.2
 const DAMAGE_FLASH_REPEAT_DELAY_SECONDS = 0.5
 const DAMAGE_FLASH_MAX_INTENSITY = 0.7
 
-type MaybeReadonlyRef<T> = Ref<T> | ComputedRef<T>
+export interface SkinPreviewAnimationState {
+	readonly currentAnimation: string
+	readonly clickImpulseOffsetX: number
+	readonly clickImpulseRotationZ: number
+	readonly clickImpulseScaleX: number
+	readonly clickImpulseScaleY: number
+	readonly damageFlashIntensity: number
+}
 
-export function useSkinPreviewAnimation(
-	animationConfig: MaybeReadonlyRef<SkinPreviewAnimationConfig | undefined>,
-) {
-	const mixer = ref<THREE.AnimationMixer | null>(null)
-	const actions = ref<Record<string, THREE.AnimationAction>>({})
+export interface SkinPreviewAnimationController {
+	readonly getState: () => SkinPreviewAnimationState
+	readonly setConfig: (nextConfig: SkinPreviewAnimationConfig | undefined) => void
+	readonly initializeAnimations: (loadedScene: THREE.Object3D, clips: THREE.AnimationClip[]) => void
+	readonly playAnimation: (name: string, immediate?: boolean) => boolean
+	readonly playClickInteraction: () => void
+	readonly stopAnimations: () => void
+	readonly getAvailableAnimations: () => string[]
+	readonly cleanupAnimationState: (root: THREE.Object3D | null) => void
+	readonly updateAnimations: (deltaSeconds?: number) => void
+}
+
+/**
+ * Imperative Three.js animation controller for the 3D skin preview (`useSkinPreviewAnimation`).
+ * Owns the `THREE.AnimationMixer`, random idle loop, click-impulse shake/squash, and damage flash.
+ * Lives behind the skin preview's Mount rather than Vue refs.
+ */
+export function createSkinPreviewAnimation(
+	initialConfig?: SkinPreviewAnimationConfig,
+): SkinPreviewAnimationController {
+	let animationConfig: SkinPreviewAnimationConfig | undefined = initialConfig
+	let mixer: THREE.AnimationMixer | null = null
+	let actions: Record<string, THREE.AnimationAction> = {}
 	const clock = new THREE.Clock()
-	const currentAnimation = ref<string>('')
-	const randomAnimationTimer = ref<number | null>(null)
-	const lastRandomAnimation = ref<string>('')
+	let currentAnimation = ''
+	let randomAnimationTimer: ReturnType<typeof setTimeout> | null = null
+	let lastRandomAnimation = ''
 	const animationFinishedListeners: AnimationFinishedListener[] = []
 
-	const clickImpulseEnergy = ref(0)
-	const clickImpulsePhase = ref(0)
-	const clickImpulseOffsetX = ref(0)
-	const clickImpulseRotationZ = ref(0)
-	const clickImpulseScaleX = ref(1)
-	const clickImpulseScaleY = ref(1)
-	const damageFlashIntensity = ref(0)
+	let clickImpulseEnergy = 0
+	let clickImpulsePhase = 0
+	let clickImpulseOffsetX = 0
+	let clickImpulseRotationZ = 0
+	let clickImpulseScaleX = 1
+	let clickImpulseScaleY = 1
+	let damageFlashIntensity = 0
 
 	let damageFlashRemainingSeconds = 0
 	let damageFlashCooldownSeconds = 0
 
-	const baseAnimation = computed(() => animationConfig.value?.baseAnimation ?? '')
-	const randomAnimations = computed(() => animationConfig.value?.randomAnimations ?? [])
-	const transitionDuration = computed(() => animationConfig.value?.transitionDuration || 0.3)
+	const getBaseAnimation = () => animationConfig?.baseAnimation ?? ''
+	const getRandomAnimations = () => animationConfig?.randomAnimations ?? []
+	const getTransitionDuration = () => animationConfig?.transitionDuration || 0.3
 
-	function initializeAnimations(loadedScene: THREE.Object3D, clips: THREE.AnimationClip[]) {
-		if (!clips || clips.length === 0) {
-			console.warn('No animation clips found in the model')
-			return
-		}
-
-		mixer.value = new THREE.AnimationMixer(loadedScene)
-		clock.start()
-		actions.value = {}
-
-		clips.forEach((clip) => {
-			if (clip.name === INTERACT_ANIMATION_NAME) {
-				clip.duration = INTERACT_VISIBLE_DURATION_SECONDS
-			}
-
-			const action = mixer.value!.clipAction(clip)
-
-			action.setLoop(THREE.LoopOnce, 1)
-			action.clampWhenFinished = true
-			actions.value[clip.name] = action
-		})
-
-		if (baseAnimation.value && actions.value[baseAnimation.value]) {
-			actions.value[baseAnimation.value].setLoop(THREE.LoopRepeat, Infinity)
-			playAnimation(baseAnimation.value, true)
-			setupRandomAnimationLoop()
-		} else {
-			console.warn(`Base animation "${baseAnimation.value}" not found`)
-
-			const firstAnimationName = Object.keys(actions.value)[0]
-			if (firstAnimationName) {
-				actions.value[firstAnimationName].setLoop(THREE.LoopRepeat, Infinity)
-				playAnimation(firstAnimationName, true)
-			}
+	function clearRandomAnimationTimer() {
+		if (randomAnimationTimer !== null) {
+			clearTimeout(randomAnimationTimer)
+			randomAnimationTimer = null
 		}
 	}
 
-	function playAnimation(name: string, immediate = false) {
-		if (!mixer.value || !actions.value[name]) {
-			console.warn(`Animation "${name}" not found!`)
-			return false
+	function addAnimationFinishedListener(listener: AnimationFinishedListener) {
+		mixer?.addEventListener('finished', listener)
+		animationFinishedListeners.push(listener)
+	}
+
+	function removeAnimationFinishedListener(
+		listener: AnimationFinishedListener,
+		targetMixer = mixer,
+	) {
+		targetMixer?.removeEventListener('finished', listener)
+
+		const index = animationFinishedListeners.indexOf(listener)
+		if (index !== -1) {
+			animationFinishedListeners.splice(index, 1)
 		}
+	}
 
-		const action = actions.value[name]
-
-		if (currentAnimation.value === name && action.isRunning() && name !== baseAnimation.value) {
-			debug(`Animation "${name}" is already running, ignoring request`)
-			return false
-		}
-
-		Object.entries(actions.value).forEach(([actionName, actionInstance]) => {
-			if (actionName !== name && actionInstance.isRunning()) {
-				actionInstance.fadeOut(transitionDuration.value)
-			}
+	function clearAnimationFinishedListeners(targetMixer = mixer) {
+		animationFinishedListeners.forEach((listener) => {
+			targetMixer?.removeEventListener('finished', listener)
 		})
-
-		action.reset()
-
-		if (name === baseAnimation.value) {
-			action.setLoop(THREE.LoopRepeat, Infinity)
-		} else {
-			action.setLoop(THREE.LoopOnce, 1)
-			action.clampWhenFinished = true
-
-			const onFinished: AnimationFinishedListener = (event) => {
-				if (event.action === action) {
-					removeAnimationFinishedListener(onFinished)
-					if (currentAnimation.value === name && baseAnimation.value) {
-						action.fadeOut(transitionDuration.value)
-						const baseAction = actions.value[baseAnimation.value]
-						if (baseAction) {
-							baseAction.reset()
-							baseAction.fadeIn(transitionDuration.value)
-							baseAction.play()
-							currentAnimation.value = baseAnimation.value
-						}
-					}
-				}
-			}
-
-			addAnimationFinishedListener(onFinished)
-		}
-
-		if (immediate) {
-			action.setEffectiveWeight(1)
-		} else {
-			action.fadeIn(transitionDuration.value)
-		}
-		action.play()
-
-		if (immediate) {
-			mixer.value.update(0)
-		}
-
-		currentAnimation.value = name
-		return true
+		animationFinishedListeners.length = 0
 	}
 
 	function setupRandomAnimationLoop() {
-		const interval = animationConfig.value?.randomAnimationInterval || 10000
+		const interval = animationConfig?.randomAnimationInterval || 10000
 
 		function scheduleNextAnimation() {
-			if (randomAnimationTimer.value) {
-				clearTimeout(randomAnimationTimer.value)
-			}
+			clearRandomAnimationTimer()
 
-			randomAnimationTimer.value = window.setTimeout(() => {
-				if (randomAnimations.value.length > 0 && currentAnimation.value === baseAnimation.value) {
-					const availableAnimations = randomAnimations.value.filter(
-						(anim) => anim !== lastRandomAnimation.value,
+			randomAnimationTimer = setTimeout(() => {
+				const randomAnimations = getRandomAnimations()
+				const baseAnimation = getBaseAnimation()
+				if (randomAnimations.length > 0 && currentAnimation === baseAnimation) {
+					const availableAnimations = randomAnimations.filter(
+						(anim) => anim !== lastRandomAnimation,
 					)
 					const animationsToChooseFrom =
-						availableAnimations.length > 0 ? availableAnimations : randomAnimations.value
+						availableAnimations.length > 0 ? availableAnimations : randomAnimations
 
 					const randomIndex = Math.floor(Math.random() * animationsToChooseFrom.length)
 					const randomAnimationName = animationsToChooseFrom[randomIndex]
 
-					if (actions.value[randomAnimationName]) {
-						lastRandomAnimation.value = randomAnimationName
+					if (randomAnimationName && actions[randomAnimationName]) {
+						lastRandomAnimation = randomAnimationName
 						playRandomAnimation(randomAnimationName)
 					}
 				} else {
@@ -190,44 +147,47 @@ export function useSkinPreviewAnimation(
 	}
 
 	function playRandomAnimation(name: string) {
-		if (!mixer.value || !actions.value[name]) {
+		const action = actions[name]
+		if (!mixer || !action) {
 			console.warn(`Animation "${name}" not found!`)
 			return
 		}
 
-		const action = actions.value[name]
-
-		if (currentAnimation.value === name && action.isRunning()) {
+		if (currentAnimation === name && action.isRunning()) {
 			debug(`Animation "${name}" is already running, ignoring request`)
 			return
 		}
 
-		const baseAction = baseAnimation.value ? actions.value[baseAnimation.value] : undefined
+		const baseAnimation = getBaseAnimation()
+		const transitionDuration = getTransitionDuration()
+		const baseAction = baseAnimation ? actions[baseAnimation] : undefined
 		if (baseAction?.isRunning()) {
-			baseAction.fadeOut(transitionDuration.value)
+			baseAction.fadeOut(transitionDuration)
 		}
 
 		action.reset()
 		action.setLoop(THREE.LoopOnce, 1)
 		action.clampWhenFinished = true
 		action.setEffectiveTimeScale(1)
-		action.fadeIn(transitionDuration.value)
+		action.fadeIn(transitionDuration)
 		action.play()
 
-		currentAnimation.value = name
+		currentAnimation = name
 
 		const onFinished: AnimationFinishedListener = (event) => {
 			if (event.action === action) {
 				removeAnimationFinishedListener(onFinished)
-				if (currentAnimation.value === name && baseAnimation.value) {
-					action.fadeOut(transitionDuration.value)
-					const nextBaseAction = actions.value[baseAnimation.value]
+				const currentBase = getBaseAnimation()
+				const fade = getTransitionDuration()
+				if (currentAnimation === name && currentBase) {
+					action.fadeOut(fade)
+					const nextBaseAction = actions[currentBase]
 					if (nextBaseAction) {
 						nextBaseAction.reset()
 						nextBaseAction.setEffectiveTimeScale(1)
-						nextBaseAction.fadeIn(transitionDuration.value)
+						nextBaseAction.fadeIn(fade)
 						nextBaseAction.play()
-						currentAnimation.value = baseAnimation.value
+						currentAnimation = currentBase
 
 						setupRandomAnimationLoop()
 					}
@@ -238,8 +198,165 @@ export function useSkinPreviewAnimation(
 		addAnimationFinishedListener(onFinished)
 	}
 
+	function playAnimation(name: string, immediate = false) {
+		const action = actions[name]
+		if (!mixer || !action) {
+			console.warn(`Animation "${name}" not found!`)
+			return false
+		}
+
+		const baseAnimation = getBaseAnimation()
+		const transitionDuration = getTransitionDuration()
+
+		if (currentAnimation === name && action.isRunning() && name !== baseAnimation) {
+			debug(`Animation "${name}" is already running, ignoring request`)
+			return false
+		}
+
+		Object.entries(actions).forEach(([actionName, actionInstance]) => {
+			if (actionName !== name && actionInstance.isRunning()) {
+				actionInstance.fadeOut(transitionDuration)
+			}
+		})
+
+		action.reset()
+
+		if (name === baseAnimation) {
+			action.setLoop(THREE.LoopRepeat, Infinity)
+		} else {
+			action.setLoop(THREE.LoopOnce, 1)
+			action.clampWhenFinished = true
+
+			const onFinished: AnimationFinishedListener = (event) => {
+				if (event.action === action) {
+					removeAnimationFinishedListener(onFinished)
+					const currentBase = getBaseAnimation()
+					const fade = getTransitionDuration()
+					if (currentAnimation === name && currentBase) {
+						action.fadeOut(fade)
+						const baseAction = actions[currentBase]
+						if (baseAction) {
+							baseAction.reset()
+							baseAction.fadeIn(fade)
+							baseAction.play()
+							currentAnimation = currentBase
+						}
+					}
+				}
+			}
+
+			addAnimationFinishedListener(onFinished)
+		}
+
+		if (immediate) {
+			action.setEffectiveWeight(1)
+		} else {
+			action.fadeIn(transitionDuration)
+		}
+		action.play()
+
+		if (immediate) {
+			mixer.update(0)
+		}
+
+		currentAnimation = name
+		return true
+	}
+
+	function initializeAnimations(loadedScene: THREE.Object3D, clips: THREE.AnimationClip[]) {
+		if (!clips || clips.length === 0) {
+			console.warn('No animation clips found in the model')
+			return
+		}
+
+		mixer = new THREE.AnimationMixer(loadedScene)
+		clock.start()
+		actions = {}
+
+		clips.forEach((clip) => {
+			if (clip.name === INTERACT_ANIMATION_NAME) {
+				clip.duration = INTERACT_VISIBLE_DURATION_SECONDS
+			}
+
+			const action = mixer!.clipAction(clip)
+
+			action.setLoop(THREE.LoopOnce, 1)
+			action.clampWhenFinished = true
+			actions[clip.name] = action
+		})
+
+		const baseAnimation = getBaseAnimation()
+		if (baseAnimation && actions[baseAnimation]) {
+			actions[baseAnimation].setLoop(THREE.LoopRepeat, Infinity)
+			playAnimation(baseAnimation, true)
+			setupRandomAnimationLoop()
+		} else {
+			console.warn(`Base animation "${baseAnimation}" not found`)
+
+			const firstAnimationName = Object.keys(actions)[0]
+			if (firstAnimationName && actions[firstAnimationName]) {
+				actions[firstAnimationName].setLoop(THREE.LoopRepeat, Infinity)
+				playAnimation(firstAnimationName, true)
+			}
+		}
+	}
+
+	function triggerDamageFlash() {
+		damageFlashRemainingSeconds = DAMAGE_FLASH_DURATION_SECONDS
+		damageFlashCooldownSeconds = DAMAGE_FLASH_DURATION_SECONDS + DAMAGE_FLASH_REPEAT_DELAY_SECONDS
+		damageFlashIntensity = DAMAGE_FLASH_MAX_INTENSITY
+	}
+
+	function addClickImpulse() {
+		clickImpulseEnergy = Math.min(
+			CLICK_IMPULSE_MAX_ENERGY,
+			clickImpulseEnergy + CLICK_IMPULSE_ENERGY_PER_CLICK,
+		)
+
+		if (clickImpulseEnergy >= CLICK_IMPULSE_MAX_ENERGY && damageFlashCooldownSeconds <= 0) {
+			triggerDamageFlash()
+		}
+	}
+
+	function updateClickImpulse(delta: number) {
+		const energy = Math.max(0, clickImpulseEnergy - CLICK_IMPULSE_DECAY_PER_SECOND * delta)
+		clickImpulseEnergy = energy
+
+		if (energy <= 0) {
+			clickImpulseOffsetX = 0
+			clickImpulseRotationZ = 0
+			clickImpulseScaleX = 1
+			clickImpulseScaleY = 1
+			return
+		}
+
+		const intensity = energy / CLICK_IMPULSE_MAX_ENERGY
+		clickImpulsePhase += delta * (CLICK_IMPULSE_BASE_SPEED + energy * CLICK_IMPULSE_SPEED_BOOST)
+
+		const shake = Math.sin(clickImpulsePhase) * intensity
+		const squash = Math.abs(Math.sin(clickImpulsePhase * 1.7)) * intensity
+
+		clickImpulseOffsetX = shake * CLICK_IMPULSE_OFFSET_X
+		clickImpulseRotationZ = shake * CLICK_IMPULSE_ROTATION_Z
+		clickImpulseScaleX = 1 + squash * CLICK_IMPULSE_SCALE_X
+		clickImpulseScaleY = 1 - squash * CLICK_IMPULSE_SCALE_Y
+	}
+
+	function updateDamageFlash(delta: number) {
+		damageFlashCooldownSeconds = Math.max(0, damageFlashCooldownSeconds - delta)
+
+		if (damageFlashRemainingSeconds <= 0) {
+			damageFlashIntensity = 0
+			return
+		}
+
+		damageFlashRemainingSeconds = Math.max(0, damageFlashRemainingSeconds - delta)
+		damageFlashIntensity =
+			DAMAGE_FLASH_MAX_INTENSITY * (damageFlashRemainingSeconds / DAMAGE_FLASH_DURATION_SECONDS)
+	}
+
 	function playInteractAnimation() {
-		if (actions.value[INTERACT_ANIMATION_NAME]) {
+		if (actions[INTERACT_ANIMATION_NAME]) {
 			playRandomAnimation(INTERACT_ANIMATION_NAME)
 		}
 	}
@@ -249,107 +366,21 @@ export function useSkinPreviewAnimation(
 		playInteractAnimation()
 	}
 
-	function addClickImpulse() {
-		clickImpulseEnergy.value = Math.min(
-			CLICK_IMPULSE_MAX_ENERGY,
-			clickImpulseEnergy.value + CLICK_IMPULSE_ENERGY_PER_CLICK,
-		)
-
-		if (clickImpulseEnergy.value >= CLICK_IMPULSE_MAX_ENERGY && damageFlashCooldownSeconds <= 0) {
-			triggerDamageFlash()
-		}
-	}
-
-	function updateClickImpulse(delta: number) {
-		const energy = Math.max(0, clickImpulseEnergy.value - CLICK_IMPULSE_DECAY_PER_SECOND * delta)
-		clickImpulseEnergy.value = energy
-
-		if (energy <= 0) {
-			clickImpulseOffsetX.value = 0
-			clickImpulseRotationZ.value = 0
-			clickImpulseScaleX.value = 1
-			clickImpulseScaleY.value = 1
-			return
-		}
-
-		const intensity = energy / CLICK_IMPULSE_MAX_ENERGY
-		clickImpulsePhase.value +=
-			delta * (CLICK_IMPULSE_BASE_SPEED + energy * CLICK_IMPULSE_SPEED_BOOST)
-
-		const shake = Math.sin(clickImpulsePhase.value) * intensity
-		const squash = Math.abs(Math.sin(clickImpulsePhase.value * 1.7)) * intensity
-
-		clickImpulseOffsetX.value = shake * CLICK_IMPULSE_OFFSET_X
-		clickImpulseRotationZ.value = shake * CLICK_IMPULSE_ROTATION_Z
-		clickImpulseScaleX.value = 1 + squash * CLICK_IMPULSE_SCALE_X
-		clickImpulseScaleY.value = 1 - squash * CLICK_IMPULSE_SCALE_Y
-	}
-
-	function triggerDamageFlash() {
-		damageFlashRemainingSeconds = DAMAGE_FLASH_DURATION_SECONDS
-		damageFlashCooldownSeconds = DAMAGE_FLASH_DURATION_SECONDS + DAMAGE_FLASH_REPEAT_DELAY_SECONDS
-		damageFlashIntensity.value = DAMAGE_FLASH_MAX_INTENSITY
-	}
-
-	function updateDamageFlash(delta: number) {
-		damageFlashCooldownSeconds = Math.max(0, damageFlashCooldownSeconds - delta)
-
-		if (damageFlashRemainingSeconds <= 0) {
-			damageFlashIntensity.value = 0
-			return
-		}
-
-		damageFlashRemainingSeconds = Math.max(0, damageFlashRemainingSeconds - delta)
-		damageFlashIntensity.value =
-			DAMAGE_FLASH_MAX_INTENSITY * (damageFlashRemainingSeconds / DAMAGE_FLASH_DURATION_SECONDS)
-	}
-
 	function stopAnimations() {
-		if (mixer.value) {
-			mixer.value.stopAllAction()
+		if (mixer) {
+			mixer.stopAllAction()
 		}
-		currentAnimation.value = ''
+		currentAnimation = ''
 	}
 
 	function getAvailableAnimations(): string[] {
-		return Object.keys(actions.value)
-	}
-
-	function clearRandomAnimationTimer() {
-		if (randomAnimationTimer.value) {
-			clearTimeout(randomAnimationTimer.value)
-			randomAnimationTimer.value = null
-		}
-	}
-
-	function addAnimationFinishedListener(listener: AnimationFinishedListener) {
-		mixer.value?.addEventListener('finished', listener)
-		animationFinishedListeners.push(listener)
-	}
-
-	function removeAnimationFinishedListener(
-		listener: AnimationFinishedListener,
-		targetMixer = mixer.value,
-	) {
-		targetMixer?.removeEventListener('finished', listener)
-
-		const index = animationFinishedListeners.indexOf(listener)
-		if (index !== -1) {
-			animationFinishedListeners.splice(index, 1)
-		}
-	}
-
-	function clearAnimationFinishedListeners(targetMixer = mixer.value) {
-		animationFinishedListeners.forEach((listener) => {
-			targetMixer?.removeEventListener('finished', listener)
-		})
-		animationFinishedListeners.length = 0
+		return Object.keys(actions)
 	}
 
 	function cleanupAnimationState(root: THREE.Object3D | null) {
 		clearRandomAnimationTimer()
 
-		const currentMixer = mixer.value
+		const currentMixer = mixer
 		if (currentMixer) {
 			clearAnimationFinishedListeners(currentMixer)
 			currentMixer.stopAllAction()
@@ -359,52 +390,56 @@ export function useSkinPreviewAnimation(
 			}
 		}
 
-		mixer.value = null
-		actions.value = {}
-		currentAnimation.value = ''
-		lastRandomAnimation.value = ''
+		mixer = null
+		actions = {}
+		currentAnimation = ''
+		lastRandomAnimation = ''
 		damageFlashRemainingSeconds = 0
 		damageFlashCooldownSeconds = 0
-		damageFlashIntensity.value = 0
+		damageFlashIntensity = 0
 	}
 
-	watch(
-		() => animationConfig.value,
-		(newConfig) => {
-			clearRandomAnimationTimer()
+	function setConfig(nextConfig: SkinPreviewAnimationConfig | undefined) {
+		animationConfig = nextConfig
+		clearRandomAnimationTimer()
 
-			if (mixer.value && newConfig?.baseAnimation && actions.value[newConfig.baseAnimation]) {
-				playAnimation(newConfig.baseAnimation)
-				setupRandomAnimationLoop()
-			}
-		},
-		{ deep: true },
-	)
+		if (mixer && nextConfig?.baseAnimation && actions[nextConfig.baseAnimation]) {
+			playAnimation(nextConfig.baseAnimation)
+			setupRandomAnimationLoop()
+		}
+	}
 
-	function updateAnimations() {
-		const delta = clock.getDelta()
+	function updateAnimations(deltaSeconds?: number) {
+		const delta = deltaSeconds ?? clock.getDelta()
 
-		if (mixer.value) {
-			mixer.value.update(delta)
+		if (mixer) {
+			mixer.update(delta)
 		}
 
 		updateClickImpulse(delta)
 		updateDamageFlash(delta)
 	}
 
+	function getState(): SkinPreviewAnimationState {
+		return {
+			currentAnimation,
+			clickImpulseOffsetX,
+			clickImpulseRotationZ,
+			clickImpulseScaleX,
+			clickImpulseScaleY,
+			damageFlashIntensity,
+		}
+	}
+
 	return {
-		clickImpulseOffsetX,
-		clickImpulseRotationZ,
-		clickImpulseScaleX,
-		clickImpulseScaleY,
-		cleanupAnimationState,
-		currentAnimation,
-		damageFlashIntensity,
-		getAvailableAnimations,
+		getState,
+		setConfig,
 		initializeAnimations,
 		playAnimation,
 		playClickInteraction,
 		stopAnimations,
+		getAvailableAnimations,
+		cleanupAnimationState,
 		updateAnimations,
 	}
 }

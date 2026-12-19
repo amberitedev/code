@@ -2,8 +2,8 @@
 //! makes a session (`sessions::sign_in`) or authorizes one dangerous action
 //! (`access::fresh_ticket`), and is good for one use either way.
 
-use contracts::{ApiError, ErrorCode};
 use rsfx::import;
+use shared::{ApiError, ErrorCode};
 use sharing_storage::keys::LEEWAY_S;
 use sqlx::SqliteConnection;
 

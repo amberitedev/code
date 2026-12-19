@@ -37,7 +37,7 @@ pub(crate) async fn sync_instance_content_files(
     instance: &Instance,
     state: &Engine,
 ) -> crate::Result<Vec<InstanceFile>> {
-    if state.side == contracts::Side::Server {
+    if state.side == shared::Side::Server {
         return sync_server_content_files(instance, state).await;
     }
     let scanned = InstanceContent::with(

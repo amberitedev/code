@@ -4,8 +4,7 @@
 	"private": true,
 	"description": "Unified tooling configuration for Modrinth monorepo",
 	"files": [
-		"typescript/",
-		"tailwind/"
+		"typescript/"
 	],
 	"type": "module",
 	"exports": {
@@ -14,7 +13,6 @@
 		"./frontend.prettier.config.cjs": "./frontend.prettier.config.cjs",
 		"./app-lib.prettier.config.cjs": "./app-lib.prettier.config.cjs",
 		"./labrinth.prettier.config.cjs": "./labrinth.prettier.config.cjs",
-		"./tailwind/*": "./tailwind/*",
 		"./script-utils/*": "./script-utils/*"
 	},
 	"scripts": {
@@ -27,8 +25,7 @@
 		"prettier-plugin-toml": "^4.1.0"
 	},
 	"devDependencies": {
-		"@vue/tsconfig": "^0.9.1",
-		"tailwindcss": "^3.4.4"
+		"@vue/tsconfig": "^0.9.1"
 	},
 	"peerDependencies": {
 		"prettier": "^3.6.2",

@@ -33,7 +33,7 @@ pub(crate) async fn list_content_rows(
     let sides =
         list_content::server_sides(&resolved.instance.id, state).await?;
     // A Core's own paths mean nothing to the App that reads its list.
-    let local = state.side != contracts::Side::Server;
+    let local = state.side != shared::Side::Server;
     let mut rows = files
         .into_iter()
         .zip(modified)

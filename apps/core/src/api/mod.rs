@@ -34,7 +34,6 @@ use axum::{
     routing::{MethodRouter, any, post},
 };
 use color_eyre::eyre::{Result, eyre};
-use contracts::{ApiError, ErrorCode, RPC_PROTOCOL, TICKET_HEADER};
 use engine::Engine;
 use engine::access::Access as _;
 use futures::{Stream, TryStreamExt, future::BoxFuture, stream};
@@ -49,6 +48,7 @@ use rsfx::rpc::{
     serve_socket_annotated,
 };
 use rsfx::socket::Socket;
+use shared::{ApiError, ErrorCode, RPC_PROTOCOL, TICKET_HEADER};
 use sqlx::SqlitePool;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tower_http::trace::TraceLayer;

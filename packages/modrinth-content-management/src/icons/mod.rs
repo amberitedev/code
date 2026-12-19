@@ -10,7 +10,6 @@ pub const MAX_ICON_SYMBOL_LENGTH: usize = 64;
 #[derive(Clone, Debug, Eq, PartialEq, Schema, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum IconBackground {
     /// A solid `#RRGGBB` color.
     Color {
@@ -32,7 +31,6 @@ pub enum IconBackground {
 /// Symbol IDs are defined by the frontend's symbol catalog, so only their format is validated.
 #[derive(Clone, Debug, Eq, PartialEq, Schema, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct IconConfig {
     pub background: IconBackground,
     #[schema(check(is_pattern("^[a-z0-9_]{1,64}$")))]

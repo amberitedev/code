@@ -7,8 +7,8 @@ Rules for writing tests, and for asking for them in review.
 - Test behavior that can break, such as two things happening at once, an operation that fails halfway, sharing and sync between the App, a Core and the backend, sign-in and permission checks, files and archives from other people, external formats (modpacks, Modrinth's API), and the logic a bug fix changed. Leave out tests for what types already guarantee, trivial logic, copy text, smoke runs, mock-call mirrors, callback wiring, and props rendered to static markup.
 - Extend before you add. When an existing test or table covers the behavior, add a row or an assertion there. Write a new test only when no case fits.
 - Test at one layer: the lowest one that fails on `main`. Do not repeat the case in a wrapper test, at each call site, or in App and Core copies of the same logic.
-- Write a browser test only for behavior that needs a real browser: layout and scrolling, focus and pointer input, or a component wired to its composables. Logic a component calls gets a unit test beside it (`*.test.ts`). A browser test spends seconds loading the App's modules and styles before its first test runs; a unit test takes milliseconds.
-- In review, ask for a missing test only when it would catch a real regression. Do not ask for one assertion per constant, label, or `match` arm. Flag a new test that breaks the rules above, and name the fix: fold it into the existing case or table, delete it, keep one layer, or move a browser test whose assertions would pass without rendering into a unit test.
+- Logic a component calls gets a unit test beside it (`*.test.ts`). Behavior that needs a real browser gets a [scenario](#scenarios).
+- In review, ask for a missing test only when it would catch a real regression. Do not ask for one assertion per constant, label, or `match` arm. Flag a new test that breaks the rules above, and name the fix: fold it into the existing case or table, delete it, keep one layer.
 - Core and backend behavior changes ship with focused tests for that behavior.
 - Proof for a bug fix depends on the bug. Logic, data, state, and protocol bugs get a failing test first (the fewest that fail on `main` for that reason, or before the fix for a bug this branch introduced, in an existing case of the module's tests where one fits), then the fix. Purely visual bugs (spacing, colour, alignment, a layout shift) get before/after captures as their proof and no test: do not add UI tests for nitpicks, and do not ask for one in review when a capture already shows it. A Core- or backend-only fix with no visible surface ships the test plus a short runtime transcript.
 - Proof goes in a comment on the pull request, not in its description. Its headline is what now works, in the words of someone using it. One sentence says what was tried on `main` and on the branch, and what `main` did wrong. Then before and after, side by side: two captures, or the few lines of output that differ. No run ids, test names or file paths. An agent posts it from the developer's account, so its last line is `<sub>🤖 <model> on behalf of <developer></sub>`.
@@ -19,12 +19,6 @@ Rules for writing tests, and for asking for them in review.
   - No per-test timeout argument or retry. The project timeout is the ceiling, and flaky tests are fixed, not retried. Enforced by `t3code/no-test-timeout-or-unreasoned-skip`.
   - No `Instant::now()`, `performance.now()` or `Date.now()` deltas. Assert on events and counts, not elapsed time. Enforced by `t3code/no-wall-clock-in-tests`, and in Rust by `scripts/check-rust-tests.ts`.
   - `#[ignore]`, `it.skip` and friends need a tracking issue on the line above: `// quarantine: #1234 <why>`. `.only` is never committed. Enforced by `t3code/no-test-timeout-or-unreasoned-skip` and `scripts/check-rust-tests.ts`.
-
-## App browser tests
-
-- Browser tests are `*.browser.test.ts` files in `apps/app-frontend/src`, beside the component. They render it in Chromium with `render` from `vitest-browser-vue`, with the App's styles loaded, so sizes and overflow are real. `vp test run <file>` runs one. A machine needs Chromium once: `pnpm exec playwright install chromium`.
-- A component that reads a provider gets it from a small wrapper component in the test, and one that links gets a memory router. See [`breadcrumbs.browser.test.ts`](../../apps/app-frontend/src/app/shell/title-bar/breadcrumbs.browser.test.ts).
-- Assert through `expect.element` or `expect.poll`, never `requestAnimationFrame` or a timer.
 
 ## Scenarios
 

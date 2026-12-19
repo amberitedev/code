@@ -1067,7 +1067,7 @@ mod server_pack_tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use contracts::Side;
+    use shared::Side;
 
     use crate::Engine;
     use crate::api::instance::{
