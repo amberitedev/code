@@ -247,7 +247,7 @@ describe('dev runner stack', () => {
 		// Core compiles this crate from outside its own folder.
 		expect(cores[0]!.program?.build.inputs).toEqual(
 			expect.arrayContaining([
-				'apps/app',
+				'apps/desktop',
 				'apps/core',
 				'Cargo.lock',
 				'packages/engine',

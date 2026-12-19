@@ -1,11 +1,11 @@
 ---
 name: options-syncing-update
-description: Update the game options sync catalog in apps/app for a new Minecraft version, for example `/options-syncing-update <version>`. Use when a Minecraft release, release candidate, or pre-release needs catalog support, or to re-check a catalog row that came from a pre-release.
+description: Update the game options sync catalog in apps/desktop for a new Minecraft version, for example `/options-syncing-update <version>`. Use when a Minecraft release, release candidate, or pre-release needs catalog support, or to re-check a catalog row that came from a pre-release.
 ---
 
 # Update the Options Sync Catalog
 
-The argument is the target Minecraft version, for example `<major>.<minor>`. The catalog is in `apps/app/src/synced_options/options/game_options/catalog/`.
+The argument is the target Minecraft version, for example `<major>.<minor>`. The catalog is in `apps/desktop/src/synced_options/options/game_options/catalog/`.
 
 Before you start, read these files:
 

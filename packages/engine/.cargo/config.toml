@@ -1,4 +1,4 @@
 [env]
-# packages/engine/.sqlx and apps/app/.sqlx are generated against each crate's own migrations; never
+# packages/engine/.sqlx and apps/desktop/.sqlx are generated against each crate's own migrations; never
 # edit them. After changing a query or a migration, run `vp run sqlx:prepare`.
 SQLX_OFFLINE = "true"

@@ -114,11 +114,11 @@ normal browser tab.
 
 ## A feature in the App
 
-`apps/app-ui` follows Effect UI's project layout
+`apps/app` follows Effect UI's project layout
 (`node_modules/effect/ai-docs/src/90_ui/02_composition/70_project-structure.ts`):
 
 ```
-apps/app-ui/src/
+apps/app/src/
   main.ts      platform Layers only
   app.ts       the root: provides the shared clients and picks one page per route
   shell/       the window around the page
@@ -139,10 +139,10 @@ apps/app-ui/src/
   `$.send(Notifications, NotificationChange.Added(...))` from a component, or a plain toast from a
   service's `Toaster`.
 - **Layers:** the root provides who is signed in, the account's query cache, and the Engine,
-  Cores, Backend and Modrinth clients ([`clients.ts`](../../apps/app-ui/src/clients.ts)). The
+  Cores, Backend and Modrinth clients ([`clients.ts`](../../apps/app/src/clients.ts)). The
   Shell keys the query cache on the signed-in account, so signing in or out remounts the page with
   a fresh cache. A page or component provides only its own Queries and Commands.
-- **Looks** come from `packages/effect-ui`. Its popups, menus, tooltips, dialogs, toasts, tabs
+- **Looks** come from `packages/ui`. Its popups, menus, tooltips, dialogs, toasts, tabs
   and toggles are `effect/ui/kit` parts with Modrinth's styles. A missing one is another styled
   kit part there, never built by hand. A kit part is a child component, so one drawn more than
   once by the same component (a list row's tooltip or checkbox) needs a `key`, even when each
@@ -160,7 +160,7 @@ under `/instance/:id` and `/hosting/manage/:id` only import the owner's pieces.
 | Servers             | the console                             |
 | Account and App     | settings and sign-in                    |
 
-Feature logic still in `effect-ui` (`layouts/`, skin rendering, the update-all modal) moves to
+Feature logic still in `ui` (`layouts/`, skin rendering, the update-all modal) moves to
 its feature's folder when that feature first needs it.
 
 ## rsfx

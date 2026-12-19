@@ -13,9 +13,9 @@ on:
       - Cargo.lock
       - rust-toolchain.toml
       - .cargo/**
-      - apps/app/**
+      - apps/desktop/**
       - apps/core/**
-      - apps/app-ui/package.json
+      - apps/app/package.json
       - packages/async-minecraft-ping/**
       - packages/contracts/**
       - packages/engine/**

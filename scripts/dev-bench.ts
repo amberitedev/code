@@ -14,10 +14,10 @@ import * as NodeReadline from 'node:readline'
 /** One-line edits, each made unique per run so no build cache already has them. */
 const EDITS = {
 	ui: (nonce: string) => [
-		append('apps/app-ui/src/app.ts', `// bench ${nonce}\n`),
+		append('apps/app/src/app.ts', `// bench ${nonce}\n`),
 		append('apps/backend/src/index.ts', `// bench ${nonce}\n`),
 	],
-	app: (nonce: string) => [rustFn('apps/app/src/main.rs', nonce)],
+	app: (nonce: string) => [rustFn('apps/desktop/src/main.rs', nonce)],
 	core: (nonce: string) => [rustFn('apps/core/src/main.rs', nonce)],
 	/** Only for warming the fixtures typecheck, which a contracts edit also runs. */
 	fixtures: (nonce: string) => [
@@ -178,7 +178,7 @@ class Bench {
 		console.log('[bench] building, testing and typechecking the snapshot (not timed)')
 		await this.exec('prime', 'build', this.primary, ['scripts/dev-runner.ts', 'build'])
 		// As check:changed does: Tauri only checks that the frontend's build folder exists.
-		NodeFS.mkdirSync(NodePath.join(this.primary, 'apps', 'app-ui', 'dist'), {
+		NodeFS.mkdirSync(NodePath.join(this.primary, 'apps', 'app', 'dist'), {
 			recursive: true,
 		})
 		await this.exec('prime', 'test', this.primary, [

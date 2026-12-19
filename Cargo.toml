@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
-  "apps/app",
   "apps/core",
+  "apps/desktop",
   "apps/server-meta",
   "packages/connect",
   "packages/engine",

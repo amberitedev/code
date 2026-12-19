@@ -1048,7 +1048,7 @@ async function clippyCrates(paths: WorktreePaths, args: ReadonlyArray<string>): 
 		throw new DevRunnerError(`No workspace crate is named ${unknown.join(', ')}.`)
 	}
 	// Tauri only checks that the frontend build folder exists.
-	NodeFS.mkdirSync(NodePath.join(paths.worktree, 'apps', 'app-ui', 'dist'), {
+	NodeFS.mkdirSync(NodePath.join(paths.worktree, 'apps', 'app', 'dist'), {
 		recursive: true,
 	})
 	const spec = { env: { ...process.env, SQLX_OFFLINE: 'true' }, label: 'clippy' }
@@ -1216,7 +1216,7 @@ export function createSharedSpecs(input: {
 		},
 		{
 			args: ['dev', '--port', String(input.ports.app), '--strictPort'],
-			cwd: NodePath.join(input.paths.worktree, 'apps', 'app-ui'),
+			cwd: NodePath.join(input.paths.worktree, 'apps', 'app'),
 			env: input.env,
 			label: 'app-frontend',
 		},
@@ -1283,7 +1283,7 @@ export function createStackSpecs(input: {
 				return ['--amberite-dev-config', JSON.stringify(config)]
 			},
 			program: program('amberite-app'),
-			cwd: NodePath.join(input.paths.worktree, 'apps', 'app'),
+			cwd: NodePath.join(input.paths.worktree, 'apps', 'desktop'),
 			env: {
 				...input.env,
 				RUST_LOG: 'engine=warn,amberite_app=warn,webview=off',
@@ -1305,7 +1305,7 @@ const DEV_FEATURES = ['--no-default-features']
  * own and compiles about 250 crates twice, the engine among them.
  */
 function programsBuild(paths: WorktreePaths, env: NodeJS.ProcessEnv): ProgramBuild {
-	const appDir = NodePath.join(paths.worktree, 'apps', 'app')
+	const appDir = NodePath.join(paths.worktree, 'apps', 'desktop')
 	const engine = engineBuildSettings(paths, env)
 	return {
 		// What `tauri dev` ran. Without `custom-protocol` the App loads its frontend from devUrl.
@@ -1360,7 +1360,7 @@ function programInputs(
 ): ReadonlyArray<string> {
 	const inputs = workspaceInputs(paths, packageName)
 	// The App's version comes from the frontend.
-	return packageName === 'amberite-app' ? [...inputs, 'apps/app-ui/package.json'] : inputs
+	return packageName === 'amberite-app' ? [...inputs, 'apps/app/package.json'] : inputs
 }
 
 /**

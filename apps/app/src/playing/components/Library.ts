@@ -1,0 +1,1096 @@
+import './Library.css'
+
+import { HiddenInstances } from '@amberite/client-runtime/queries/playing/HiddenInstances'
+import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
+import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
+import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
+import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
+import { ClientSettings } from '@amberite/client-runtime/queries/settings/ClientSettings'
+import type { Instance } from '@amberite/contracts/engine'
+import { FAVORITES_GROUP_ID } from '@amberite/contracts/playing'
+import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
+import { DropdownFilterBar } from '@amberite/ui/components/base/DropdownFilterBar'
+import { Input } from '@amberite/ui/components/base/inputs/Input'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
+import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
+import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
+import { NewModal } from '@amberite/ui/components/modal/NewModal'
+import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
+import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
+import ArrowUpDownIcon from '@modrinth/assets/icons/arrow-up-down.svg?view'
+import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
+import EditIcon from '@modrinth/assets/icons/edit.svg?view'
+import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
+import FolderPlusIcon from '@modrinth/assets/icons/folder.svg?view'
+import GripVerticalIcon from '@modrinth/assets/icons/grip-vertical.svg?view'
+import ImportIcon from '@modrinth/assets/icons/import.svg?view'
+import LayoutGridIcon from '@modrinth/assets/icons/layout-grid.svg?view'
+import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
+import PlayIcon from '@modrinth/assets/icons/play.svg?view'
+import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
+import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
+import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
+import { KeyValueStore } from 'effect/persistence'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import * as Schema from 'effect/Schema'
+import { Command, Component, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+import { SortableList } from 'effect/ui/kit'
+
+import { InstanceIcon } from '../../components/InstanceIcon.ts'
+import { Picker } from '../../components/Picker.ts'
+import { AppRoute } from '../../routes.ts'
+import {
+	type ActionFailed,
+	CreateInstanceGroup,
+	DeleteInstanceGroup,
+	PlayInstance,
+	RemoveInstance,
+	RenameInstanceGroup,
+	SetInstanceGroupOrder,
+	SetInstanceHidden,
+	StopInstance,
+} from '../commands.ts'
+import { isInstalling, isPlaying, loaderLabel } from '../instance.ts'
+import {
+	defaultLibraryDisplay,
+	filterValue,
+	isNarrowed,
+	LibraryDisplay,
+	LibraryFilter,
+	type LibraryGroup,
+	LibraryGroupBy,
+	libraryGroups,
+	LibrarySort,
+	UNGROUPED,
+} from '../library.ts'
+import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
+
+const messages = defineMessages({
+	library: { id: 'app.library.title', defaultMessage: 'Library' },
+	search: { id: 'app.library.search.placeholder', defaultMessage: 'Search' },
+	noSearchResults: {
+		id: 'app.library.search.no-results.title',
+		defaultMessage: 'No instances match your search.',
+	},
+	filterBy: { id: 'app.library.filter.label', defaultMessage: 'Filter by' },
+	addFilter: { id: 'app.library.filter.add', defaultMessage: 'Add filter' },
+	clearFilters: { id: 'app.library.filter.clear', defaultMessage: 'Clear filters' },
+	sharing: { id: 'app.library.filter.sharing', defaultMessage: 'Sharing' },
+	shared: { id: 'app.library.filter.sharing.shared', defaultMessage: 'Shared' },
+	notShared: { id: 'app.library.filter.sharing.not-shared', defaultMessage: 'Not shared' },
+	owner: { id: 'app.library.filter.owner', defaultMessage: 'Owner' },
+	ownerMe: { id: 'app.library.filter.owner.me', defaultMessage: 'You' },
+	ownerOthers: { id: 'app.library.filter.owner.others', defaultMessage: 'Others' },
+	newInstance: { id: 'app.library.context-menu.create-instance', defaultMessage: 'New instance' },
+	sortBy: { id: 'app.library.sort.label', defaultMessage: 'Sort by' },
+	groupBy: { id: 'app.library.group-by.label', defaultMessage: 'Group by' },
+	name: { id: 'app.library.sort.name', defaultMessage: 'Name' },
+	lastPlayed: { id: 'app.library.sort.last-played', defaultMessage: 'Last played' },
+	hoursPlayed: { id: 'app.library.sort.hours-played', defaultMessage: 'Hours played' },
+	created: { id: 'app.library.sort.date-created', defaultMessage: 'Date created' },
+	modified: { id: 'app.library.sort.date-modified', defaultMessage: 'Date modified' },
+	loader: { id: 'app.library.sort.loader', defaultMessage: 'Loader' },
+	gameVersion: { id: 'app.library.sort.game-version', defaultMessage: 'Game version' },
+	instanceType: { id: 'app.library.group-by.instance-type', defaultMessage: 'Instance type' },
+	noGrouping: { id: 'app.library.group-by.none', defaultMessage: 'No grouping' },
+	customGroup: { id: 'app.library.group-by.group', defaultMessage: 'Custom group' },
+	ungrouped: { id: 'app.library.group.none', defaultMessage: 'None' },
+	newGroup: { id: 'app.library.group.new', defaultMessage: 'New group' },
+	renameGroup: { id: 'app.library.group.rename', defaultMessage: 'Rename group' },
+	deleteGroup: { id: 'app.library.group.delete', defaultMessage: 'Delete group' },
+	moveGroup: { id: 'app.library.group.move', defaultMessage: 'Move {name}' },
+	groupPickedUp: {
+		id: 'app.library.group.picked-up',
+		defaultMessage:
+			'{name} picked up, position {position} of {count}. Use the arrow keys to move it, then press Enter to drop it.',
+	},
+	groupMoved: {
+		id: 'app.library.group.moved',
+		defaultMessage: '{name}, position {position} of {count}.',
+	},
+	moreActions: { id: 'app.library.instance.more', defaultMessage: 'More actions for {name}' },
+	hideFromLibrary: {
+		id: 'app.library.instance.hide-from-library',
+		defaultMessage: 'Hide from library',
+	},
+	deleteInstance: {
+		id: 'instance.settings.tabs.general.delete',
+		defaultMessage: 'Delete instance',
+	},
+	deleteInstanceDescription: {
+		id: 'app.instance.delete.description',
+		defaultMessage:
+			'This permanently deletes {name} from your device, including its worlds, configs and content. It cannot be undone.',
+	},
+	deleteGroupDescription: {
+		id: 'app.library.group.delete.description',
+		defaultMessage: 'The instances in {name} stay in your library.',
+	},
+	groupName: { id: 'app.library.group.name', defaultMessage: 'Group name' },
+	save: { id: 'app.library.group.save', defaultMessage: 'Save' },
+	custom: { id: 'app.library.filter.instance-type.custom', defaultMessage: 'Custom' },
+	modpack: { id: 'app.library.filter.instance-type.modpack', defaultMessage: 'Modpack' },
+	server: { id: 'app.library.filter.instance-type.server', defaultMessage: 'Server' },
+	collapseGroup: { id: 'app.library.group.collapse', defaultMessage: 'Collapse group' },
+	expandGroup: { id: 'app.library.group.expand', defaultMessage: 'Expand group' },
+	play: { id: 'app.library.instance.play', defaultMessage: 'Play' },
+	stop: { id: 'app.library.instance.stop', defaultMessage: 'Stop' },
+	installing: { id: 'app.library.instance.installing', defaultMessage: 'Installing...' },
+	openWithName: { id: 'app.library.instance.open-with-name', defaultMessage: 'Open {name}' },
+	couldNotStart: { id: 'app.instance.launch.failed', defaultMessage: 'Could not start the game' },
+	welcomeTitle: { id: 'app.welcome-screen.title', defaultMessage: 'Welcome to Amberite' },
+	welcomeDescription: {
+		id: 'app.welcome-screen.description',
+		defaultMessage: 'Ready to start playing?',
+	},
+	createInstance: {
+		id: 'app.welcome-screen.create-instance',
+		defaultMessage: 'Create an instance',
+	},
+	importPrompt: {
+		id: 'app.welcome-screen.import-prompt',
+		defaultMessage: 'Escaping another launcher?',
+	},
+	importFromLauncher: {
+		id: 'app.welcome-screen.import-from-launcher',
+		defaultMessage: 'Import from launcher',
+	},
+})
+
+const sortLabels = {
+	name: messages.name,
+	lastPlayed: messages.lastPlayed,
+	hoursPlayed: messages.hoursPlayed,
+	created: messages.created,
+	modified: messages.modified,
+	loader: messages.loader,
+	gameVersion: messages.gameVersion,
+} satisfies Record<LibrarySort, unknown>
+
+const groupByLabels = {
+	group: messages.customGroup,
+	instanceType: messages.instanceType,
+	loader: messages.loader,
+	gameVersion: messages.gameVersion,
+	none: messages.noGrouping,
+} satisfies Record<LibraryGroupBy, unknown>
+
+const instanceTypeLabels: Record<string, (typeof messages)[keyof typeof messages]> = {
+	custom: messages.custom,
+	modpack: messages.modpack,
+	server: messages.server,
+}
+
+const Message = UiSchema.TaggedEnum({
+	LoadedDisplay: { display: LibraryDisplay },
+	ChangedSearch: { search: Schema.String },
+	PickedSort: { sortBy: LibrarySort },
+	PickedGroupBy: { groupBy: LibraryGroupBy },
+	ChangedFilter: { filter: LibraryFilter, values: Schema.Array(Schema.String) },
+	ClearedFilters: {},
+	ToggledGroup: { id: Schema.String },
+	ReorderedGroups: { from: Schema.Number, to: Schema.Number },
+	ClickedHide: { instanceId: Schema.String },
+	ClickedPlay: { instanceId: Schema.String },
+	ClickedStop: { instanceId: Schema.String },
+	ClickedNewInstance: {},
+	ClickedImport: {},
+	ClickedNewGroup: {},
+	ClickedRenameGroup: { id: Schema.String, name: Schema.String },
+	ChangedGroupName: { name: Schema.String },
+	ConfirmedGroupName: {},
+	CancelledGroupName: {},
+	ClickedDeleteGroup: { id: Schema.String, name: Schema.String },
+	ClickedDeleteInstance: { id: Schema.String, name: Schema.String },
+	ConfirmedDeleteInstance: {},
+	CancelledDeleteInstance: {},
+	ConfirmedDeleteGroup: {},
+	CancelledDeleteGroup: {},
+	NeededMinecraftAccount: {},
+	ClosedMinecraftRequired: {},
+	FailedPlay: { reason: Schema.String },
+	FailedAction: { reason: Schema.String },
+	FinishedAction: {},
+})
+type Message = typeof Message.Type
+
+export const LibraryEvents = UiSchema.TaggedEnum({ RequestedNewInstance: {}, RequestedImport: {} })
+
+const DISPLAY_KEY = 'library/display'
+
+const displayStore = Effect.map(KeyValueStore.KeyValueStore, (store) =>
+	KeyValueStore.toSchemaStore(store, LibraryDisplay),
+)
+
+/** How the library was last laid out, else the default. */
+export class LoadLibraryDisplay extends Command.Service<LoadLibraryDisplay>()(
+	'playing/LoadLibraryDisplay',
+	{ success: LibraryDisplay },
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			displayStore,
+			(store) => () =>
+				store.get(DISPLAY_KEY).pipe(
+					Effect.map(Option.getOrElse(() => defaultLibraryDisplay)),
+					Effect.orElseSucceed(() => defaultLibraryDisplay),
+				),
+		),
+	)
+}
+
+/** Keeps the library's layout for the next visit. */
+export class SaveLibraryDisplay extends Command.Service<SaveLibraryDisplay>()(
+	'playing/SaveLibraryDisplay',
+	{ args: { display: LibraryDisplay }, mode: 'switch' },
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			displayStore,
+			(store) =>
+				({ display }) =>
+					store.set(DISPLAY_KEY, display).pipe(
+						Effect.tapError((cause) => Effect.logError('Could not keep the library layout', cause)),
+						Effect.ignore,
+					),
+		),
+	)
+}
+
+const finished = Command.match({
+	onSuccess: () => Message.FinishedAction(),
+	onFailure: (error: ActionFailed) => Message.FailedAction({ reason: error.reason }),
+})
+
+const shownDisplay = (model: { readonly display: LibraryDisplay | null }) =>
+	model.display ?? defaultLibraryDisplay
+
+const Model = Schema.Struct({
+	search: Schema.String,
+	/** Null until the kept layout is read, so the first frame already has it. */
+	display: Schema.NullOr(LibraryDisplay),
+	minecraftRequired: Schema.Boolean,
+	/** The group being named: a new one when `id` is null. */
+	naming: Schema.NullOr(Schema.Struct({ id: Schema.NullOr(Schema.String), name: Schema.String })),
+	deleting: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
+	removing: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
+})
+
+/**
+ * The instances on this computer as cards, searched, sorted and grouped. A card opens its
+ * instance, and its button plays or stops it.
+ */
+export const LibraryNoDeps = Html.component({
+	name: 'Library',
+	model: Model,
+	message: Message,
+	events: LibraryEvents,
+	reads: { intl: I18n },
+	queries: {
+		instances: { query: LocalInstances, args: () => ({}) },
+		processes: { query: Processes, args: () => ({}) },
+		launching: { query: Launching, args: () => ({}) },
+		hidden: { query: HiddenInstances, args: () => ({}) },
+		settings: { query: ClientSettings, args: () => ({}) },
+		groups: { query: InstanceGroups, args: () => ({}) },
+	},
+}).make({
+	init: ($) =>
+		$.set({
+			search: '',
+			display: null,
+			minecraftRequired: false,
+			naming: null,
+			deleting: null,
+			removing: null,
+		}).run(
+			LoadLibraryDisplay.make().pipe(Command.map((display) => Message.LoadedDisplay({ display }))),
+		),
+	update: {
+		LoadedDisplay: ($, { display }) => $.evolve({ display }),
+		ChangedSearch: ($, { search }) => $.evolve({ search }),
+		ReorderedGroups: ($, { from, to }) => {
+			const ids = AsyncResult.isSuccess($.queries.groups)
+				? $.queries.groups.value.groups
+						.map(({ id }) => id)
+						.filter((id) => id !== FAVORITES_GROUP_ID)
+				: []
+			ids.splice(to, 0, ...ids.splice(from, 1))
+			return $.run(SetInstanceGroupOrder.make({ ids }).pipe(finished))
+		},
+		ClickedHide: ($, { instanceId }) =>
+			$.run(SetInstanceHidden.make({ instanceId, hidden: true }).pipe(finished)),
+		PickedSort: ($, { sortBy }) => {
+			const display = { ...shownDisplay($.model), sortBy }
+			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
+		},
+		PickedGroupBy: ($, { groupBy }) => {
+			const display = { ...shownDisplay($.model), groupBy }
+			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
+		},
+		ChangedFilter: ($, { filter, values }) => {
+			const shown = shownDisplay($.model)
+			const display = { ...shown, filters: { ...shown.filters, [filter]: values } }
+			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
+		},
+		ClearedFilters: ($) => {
+			const display = { ...shownDisplay($.model), filters: defaultLibraryDisplay.filters }
+			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
+		},
+		ToggledGroup: ($, { id }) => {
+			const { collapsed, ...rest } = shownDisplay($.model)
+			const display = {
+				...rest,
+				collapsed: collapsed.includes(id)
+					? collapsed.filter((other) => other !== id)
+					: [...collapsed, id],
+			}
+			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
+		},
+		ClickedPlay: ($, { instanceId }) =>
+			$.run(
+				PlayInstance.make({ instanceId, quickPlay: { _tag: 'None' } }).pipe(
+					Command.match({
+						onSuccess: () => Message.FinishedAction(),
+						onFailure: (error) =>
+							error._tag === 'MinecraftAccountRequired'
+								? Message.NeededMinecraftAccount()
+								: Message.FailedPlay({ reason: error.reason }),
+					}),
+				),
+			),
+		ClickedStop: ($, { instanceId }) => $.run(StopInstance.make({ instanceId }).pipe(finished)),
+		ClickedNewInstance: ($) => $.emit(LibraryEvents.RequestedNewInstance()),
+		ClickedImport: ($) => $.emit(LibraryEvents.RequestedImport()),
+		ClickedNewGroup: ($) => $.evolve({ naming: { id: null, name: '' } }),
+		ClickedRenameGroup: ($, { id, name }) => $.evolve({ naming: { id, name } }),
+		ChangedGroupName: ($, { name }) =>
+			$.model.naming === null ? $.model : $.evolve({ naming: { ...$.model.naming, name } }),
+		ConfirmedGroupName: ($) => {
+			const naming = $.model.naming
+			if (naming === null || naming.name.trim() === '') return $.model
+			if (naming.id !== null)
+				return $.evolve({ naming: null }).run(
+					RenameInstanceGroup.make({ id: naming.id, name: naming.name }).pipe(finished),
+				)
+			// A new group shows once the library groups by them.
+			const display = { ...shownDisplay($.model), groupBy: 'group' as const }
+			return $.evolve({ naming: null, display })
+				.run(SaveLibraryDisplay.make({ display }))
+				.run(CreateInstanceGroup.make({ name: naming.name }).pipe(finished))
+		},
+		CancelledGroupName: ($) => $.evolve({ naming: null }),
+		ClickedDeleteGroup: ($, { id, name }) => $.evolve({ deleting: { id, name } }),
+		ConfirmedDeleteGroup: ($) =>
+			$.model.deleting === null
+				? $.model
+				: $.evolve({ deleting: null }).run(
+						DeleteInstanceGroup.make({ id: $.model.deleting.id }).pipe(finished),
+					),
+		CancelledDeleteGroup: ($) => $.evolve({ deleting: null }),
+		ClickedDeleteInstance: ($, removing) => $.evolve({ removing }),
+		CancelledDeleteInstance: ($) => $.evolve({ removing: null }),
+		ConfirmedDeleteInstance: ($) =>
+			$.model.removing === null
+				? $.model
+				: $.evolve({ removing: null }).run(
+						RemoveInstance.make({ instanceId: $.model.removing.id }).pipe(finished),
+					),
+		NeededMinecraftAccount: ($) => $.evolve({ minecraftRequired: true }),
+		ClosedMinecraftRequired: ($) => $.evolve({ minecraftRequired: false }),
+		FailedPlay: ($, { reason }) =>
+			$.send(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: $.reads.intl.formatMessage(messages.couldNotStart),
+						text: reason,
+						type: 'error',
+					},
+				}),
+			),
+		FailedAction: ($, { reason }) =>
+			$.send(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
+						text: reason,
+						type: 'error',
+					},
+				}),
+			),
+		FinishedAction: ($) => $.model,
+	},
+	view: (h, model) => {
+		const intl = h.reads.intl
+		const { instances, processes, hidden, settings, groups: userGroups } = h.queries
+		const display = model.display
+		const hiddenIds = new Set(AsyncResult.isSuccess(hidden) ? hidden.value : [])
+		const narrowed = isNarrowed(model.search, shownDisplay(model).filters)
+		const groups =
+			display !== null && AsyncResult.isSuccess(instances)
+				? libraryGroups(
+						instances.value,
+						hiddenIds,
+						model.search,
+						display,
+						AsyncResult.isSuccess(userGroups) ? userGroups.value : { groups: [], memberships: {} },
+					)
+				: undefined
+		const running = AsyncResult.isSuccess(processes) ? processes.value : []
+		const compact = AsyncResult.isSuccess(settings) && settings.value.compactInstanceCards
+		if (AsyncResult.isSuccess(instances) && instances.value.length === 0) return welcome(h, intl)
+		return h.div.class('p-6').children(
+			h.section.class('flex min-h-[500px] flex-col gap-3 pb-16').children(
+				h.h2
+					.class('m-0 text-2xl font-semibold text-contrast')
+					.children(intl.formatMessage(messages.library)),
+				toolbar(
+					h,
+					intl,
+					model.search,
+					shownDisplay(model),
+					AsyncResult.isSuccess(instances)
+						? instances.value.filter(
+								(instance) => !instance.launchBlocked && !hiddenIds.has(instance.id),
+							)
+						: [],
+				),
+				groups === undefined || display === null
+					? undefined
+					: groups.length === 0
+						? !narrowed
+							? undefined
+							: h.p
+									.class('m-0 text-base text-primary')
+									.children(intl.formatMessage(messages.noSearchResults))
+						: groupList(h, intl, groups, {
+								// The user's own groups, all of them shown, move by dragging.
+								sortable: display.groupBy === 'group' && !narrowed,
+								section: (group, handle) =>
+									groupSection(h, intl, group, {
+										collapsed: !narrowed && display.collapsed.includes(group.id),
+										showHeader: display.groupBy !== 'none',
+										editable: display.groupBy === 'group' && isUserGroup(group.id),
+										handle,
+										running,
+										compact,
+										starting: AsyncResult.isSuccess(h.queries.launching)
+											? h.queries.launching.value
+											: [],
+									}),
+							}),
+			),
+			MinecraftRequiredModal(h, {
+				key: 'minecraft-required',
+				props: { open: model.minecraftRequired },
+				onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
+			}),
+			NewModal(h, {
+				key: 'group-name',
+				props: {
+					open: model.naming !== null,
+					header: intl.formatMessage(
+						model.naming?.id === null ? messages.newGroup : messages.renameGroup,
+					),
+					width: '420px',
+					hasActions: true,
+				},
+				onEmit: { Hide: () => Message.CancelledGroupName(), AfterHide: () => undefined },
+				slots: {
+					body: h.form
+						.on('submit', Message.ConfirmedGroupName(), { preventDefault: true })
+						.children(
+							model.naming !== null &&
+								Input(h, {
+									key: 'group-name-input',
+									value: model.naming?.name ?? '',
+									placeholder: intl.formatMessage(messages.groupName),
+									onInput: (value) => Message.ChangedGroupName({ name: String(value ?? '') }),
+								}),
+						),
+					actions: h.div.class('flex justify-end gap-2').children(
+						Button(h, {})
+							.on('click', Message.CancelledGroupName())
+							.children(intl.formatMessage(commonMessages.cancelButton)),
+						Button(h, {
+							type: 'colored',
+							color: 'brand',
+							disabled: (model.naming?.name.trim() ?? '') === '',
+						})
+							.on('click', Message.ConfirmedGroupName())
+							.children(intl.formatMessage(messages.save)),
+					),
+				},
+			}),
+			ConfirmModal(h, {
+				key: 'delete-instance',
+				props: {
+					open: model.removing !== null,
+					title: intl.formatMessage(messages.deleteInstance),
+					description: intl.formatMessage(messages.deleteInstanceDescription, {
+						name: model.removing?.name ?? '',
+					}),
+					proceedLabel: intl.formatMessage(messages.deleteInstance),
+					danger: true,
+				},
+				onEmit: {
+					Proceed: () => Message.ConfirmedDeleteInstance(),
+					Hide: () => Message.CancelledDeleteInstance(),
+					AfterHide: () => undefined,
+				},
+			}),
+			ConfirmModal(h, {
+				key: 'delete-group',
+				props: {
+					open: model.deleting !== null,
+					title: intl.formatMessage(messages.deleteGroup),
+					description: intl.formatMessage(messages.deleteGroupDescription, {
+						name: model.deleting?.name ?? '',
+					}),
+					proceedLabel: intl.formatMessage(commonMessages.deleteLabel),
+					danger: true,
+				},
+				onEmit: {
+					Proceed: () => Message.ConfirmedDeleteGroup(),
+					Hide: () => Message.CancelledDeleteGroup(),
+					AfterHide: () => undefined,
+				},
+			}),
+		)
+	},
+})
+
+const isLibraryFilter = Schema.is(LibraryFilter)
+
+const numeric = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
+
+/** The filters the library offers, from the values its instances have. */
+const filterCategories = (
+	intl: VIntl,
+	instances: ReadonlyArray<Instance>,
+	filters: LibraryDisplay['filters'],
+) => {
+	const values = (filter: LibraryFilter) => [...new Set(instances.map(filterValue[filter]))]
+	const options = (pairs: ReadonlyArray<readonly [string, string]>) =>
+		pairs.map(([value, label]) => ({ value, label }))
+	const shared = instances.some((instance) => instance.sharedInstance !== null)
+	return [
+		{
+			key: 'instanceType',
+			label: intl.formatMessage(messages.instanceType),
+			options: options([
+				['modpack', intl.formatMessage(messages.modpack)],
+				['server', intl.formatMessage(messages.server)],
+				['custom', intl.formatMessage(messages.custom)],
+			]),
+		},
+		{
+			key: 'gameVersion',
+			label: intl.formatMessage(messages.gameVersion),
+			options: values('gameVersion')
+				.toSorted((a, b) => numeric(b, a))
+				.map((version) => ({ value: version, label: version })),
+		},
+		{
+			key: 'loader',
+			label: intl.formatMessage(messages.loader),
+			options: values('loader')
+				.map((loader) => ({ value: loader, label: formatLoaderLabel(loader) }))
+				.toSorted((a, b) => a.label.localeCompare(b.label)),
+		},
+		...(shared || filters.sharing.length > 0
+			? [
+					{
+						key: 'sharing',
+						label: intl.formatMessage(messages.sharing),
+						options: options([
+							['shared', intl.formatMessage(messages.shared)],
+							['notShared', intl.formatMessage(messages.notShared)],
+						]),
+					},
+				]
+			: []),
+		...(shared || filters.owner.length > 0
+			? [
+					{
+						key: 'owner',
+						label: intl.formatMessage(messages.owner),
+						options: options([
+							['me', intl.formatMessage(messages.ownerMe)],
+							['others', intl.formatMessage(messages.ownerOthers)],
+						]),
+					},
+				]
+			: []),
+	]
+}
+
+const toolbar = (
+	h: Html.H<Message>,
+	intl: VIntl,
+	search: string,
+	display: LibraryDisplay,
+	instances: ReadonlyArray<Instance>,
+) =>
+	h.div.class('flex flex-col gap-2').children(
+		h.div.class('flex flex-wrap gap-2').children(
+			Input(h, {
+				key: 'search',
+				value: search,
+				icon: SearchIcon,
+				type: 'text',
+				placeholder: intl.formatMessage(messages.search),
+				clearable: true,
+				wrapperClass: 'min-w-[16rem] flex-1',
+				onInput: (value) => Message.ChangedSearch({ search: String(value ?? '') }),
+				onClear: Message.ChangedSearch({ search: '' }),
+			}),
+			Button(h, {})
+				.on('click', Message.ClickedNewGroup())
+				.children(FolderPlusIcon(h), intl.formatMessage(messages.newGroup)),
+			Button(h, {})
+				.on('click', Message.ClickedNewInstance())
+				.children(PlusIcon(h), intl.formatMessage(messages.newInstance)),
+		),
+		h.div.class('flex flex-wrap items-center gap-2').children(
+			Picker(h, {
+				key: 'sort',
+				icon: ArrowUpDownIcon,
+				label: intl.formatMessage(messages.sortBy),
+				value: display.sortBy,
+				options: LibrarySort.literals.map((sort) => [sort, intl.formatMessage(sortLabels[sort])]),
+				onPick: (sortBy) => Message.PickedSort({ sortBy }),
+			}),
+			Picker(h, {
+				key: 'group-by',
+				icon: LayoutGridIcon,
+				label: intl.formatMessage(messages.groupBy),
+				value: display.groupBy,
+				options: LibraryGroupBy.literals.map((groupBy) => [
+					groupBy,
+					intl.formatMessage(groupByLabels[groupBy]),
+				]),
+				onPick: (groupBy) => Message.PickedGroupBy({ groupBy }),
+			}),
+			DropdownFilterBar(h, {
+				key: 'filters',
+				props: {
+					label: intl.formatMessage(messages.filterBy),
+					addLabel: intl.formatMessage(messages.addFilter),
+					clearLabel: intl.formatMessage(messages.clearFilters),
+					categories: filterCategories(intl, instances, display.filters),
+					value: display.filters,
+				},
+				onEmit: {
+					Changed: ({ key, values }) =>
+						isLibraryFilter(key) ? Message.ChangedFilter({ filter: key, values }) : undefined,
+					ClearedAll: () => Message.ClearedFilters(),
+				},
+			}),
+		),
+	)
+
+const isUserGroup = (id: string) => id !== UNGROUPED && id !== FAVORITES_GROUP_ID
+
+type Handle = ReturnType<typeof IconButton<Message>>
+
+/** The library's groups, the user's own between Favorites and the ungrouped instances. */
+const groupList = (
+	h: Html.H<Message>,
+	intl: VIntl,
+	groups: ReadonlyArray<LibraryGroup>,
+	{
+		sortable,
+		section,
+	}: {
+		readonly sortable: boolean
+		readonly section: (group: LibraryGroup, handle?: Handle) => ReturnType<typeof groupSection>
+	},
+) => {
+	const movable = groups.filter((group) => isUserGroup(group.id))
+	if (!sortable || movable.length < 2)
+		return h.div.class('flex flex-col').children(groups.map((group) => section(group)))
+	const nameOf = (id: string) => movable.find((group) => group.id === id)?.name ?? ''
+	return h.div.class('flex flex-col').children(
+		groups.filter((group) => group.id === FAVORITES_GROUP_ID).map((group) => section(group)),
+		SortableList(h, {
+			props: { items: movable.map(({ id }) => id) },
+			onEmit: ({ from, to }) => Message.ReorderedGroups({ from, to }),
+			view: (list) =>
+				h.div.class('contents').children(
+					list.list(h.div.class('flex flex-col')).children(
+						movable.map((group) =>
+							list
+								.item({ element: h.div, id: group.id })
+								.class(
+									'rounded-xl data-[moving]:opacity-40 data-[drop-position=after]:shadow-[0_2px_0_0_var(--color-brand)] data-[drop-position=before]:shadow-[0_-2px_0_0_var(--color-brand)]',
+								)
+								.children(
+									section(
+										group,
+										list
+											.handle({
+												element: IconButton(h, {
+													label: intl.formatMessage(messages.moveGroup, { name: group.name }),
+													type: 'quiet',
+													size: 'sm',
+												}),
+												id: group.id,
+											})
+											.class('cursor-grab')
+											.children(GripVerticalIcon(h)),
+									),
+								),
+						),
+					),
+					list.status(h.div.class('sr-only')).children(
+						list.announcement === undefined
+							? ''
+							: intl.formatMessage(
+									list.announcement._tag === 'PickedUp'
+										? messages.groupPickedUp
+										: messages.groupMoved,
+									{
+										name: nameOf(list.announcement.id),
+										position: list.announcement.position,
+										count: list.announcement.count,
+									},
+								),
+					),
+				),
+		}),
+		groups.filter((group) => group.id === UNGROUPED).map((group) => section(group)),
+	)
+}
+
+const groupSection = (
+	h: Html.H<Message>,
+	intl: VIntl,
+	group: LibraryGroup,
+	options: {
+		readonly collapsed: boolean
+		readonly showHeader: boolean
+		/** A group the user made, which they can rename and delete. */
+		readonly editable: boolean
+		/** Moves the group, when the user can reorder their groups. */
+		readonly handle?: Handle | undefined
+		readonly running: Parameters<typeof isPlaying>[0]
+		readonly compact: boolean
+		/** The ids of the instances starting. */
+		readonly starting: ReadonlyArray<string>
+	},
+) => {
+	const typeLabel = instanceTypeLabels[group.name]
+	const name =
+		group.id === UNGROUPED
+			? intl.formatMessage(messages.ungrouped)
+			: typeLabel === undefined
+				? group.name
+				: intl.formatMessage(typeLabel)
+	return h.div
+		.key(group.id)
+		.class('min-w-0 pb-3')
+		.children(
+			options.showHeader &&
+				h.button
+					.attrs({
+						type: 'button',
+						'aria-expanded': options.collapsed ? 'false' : 'true',
+						'aria-label': intl.formatMessage(
+							options.collapsed ? messages.expandGroup : messages.collapseGroup,
+						),
+					})
+					.class(
+						'group/header flex h-10 w-full cursor-pointer items-center gap-2 border-0 border-b border-solid border-b-surface-5 bg-transparent p-0 text-left',
+					)
+					.on('click', Message.ToggledGroup({ id: group.id }))
+					.children(
+						DropdownIcon(h).class(
+							'size-5 shrink-0 text-secondary transition-transform group-hover/header:text-primary',
+							!options.collapsed && 'rotate-180',
+						),
+						h.span
+							.class('text-base font-semibold text-primary group-hover/header:text-contrast')
+							.children(name),
+						h.span
+							.class(
+								'rounded-full border border-solid border-surface-3 bg-surface-2 px-2 text-sm font-medium text-primary',
+							)
+							.children(String(group.instances.length)),
+					),
+			options.showHeader &&
+				options.editable &&
+				h.div.class('-mt-10 mb-0 flex h-10 justify-end gap-1').children(
+					options.handle,
+					Tooltip(h, {
+						key: `rename:${group.id}`,
+						text: intl.formatMessage(messages.renameGroup),
+						trigger: IconButton(h, {
+							label: intl.formatMessage(messages.renameGroup),
+							type: 'quiet',
+							size: 'sm',
+						})
+							.on('click', Message.ClickedRenameGroup({ id: group.id, name: group.name }))
+							.children(EditIcon(h)),
+					}),
+					Tooltip(h, {
+						key: `delete:${group.id}`,
+						text: intl.formatMessage(messages.deleteGroup),
+						trigger: IconButton(h, {
+							label: intl.formatMessage(messages.deleteGroup),
+							type: 'quiet',
+							size: 'sm',
+						})
+							.on('click', Message.ClickedDeleteGroup({ id: group.id, name: group.name }))
+							.children(TrashIcon(h)),
+					}),
+				),
+			!options.collapsed &&
+				h.div
+					.class(
+						'mt-2.5 grid gap-3',
+						options.compact
+							? 'grid-cols-[repeat(auto-fill,minmax(15rem,1fr))]'
+							: 'grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] xl:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]',
+					)
+					.children(
+						group.instances.map((instance) =>
+							card(h, intl, instance, {
+								playing: isPlaying(options.running, instance.id),
+								compact: options.compact,
+								starting: options.starting.includes(instance.id),
+							}),
+						),
+					),
+		)
+}
+
+/** An instance's card. The whole card links to the instance; the button above it plays or stops. */
+const card = (
+	h: Html.H<Message>,
+	intl: VIntl,
+	instance: Instance,
+	{
+		playing,
+		compact,
+		starting,
+	}: {
+		readonly playing: boolean
+		readonly compact: boolean
+		readonly starting: boolean
+	},
+) => {
+	const installing = isInstalling(instance)
+	const action = playing
+		? Tooltip(h, {
+				key: `stop:${instance.id}`,
+				text: intl.formatMessage(messages.stop),
+				trigger: IconButton(h, {
+					label: intl.formatMessage(messages.stop),
+					type: 'colored',
+					color: 'red',
+					size: compact ? 'md' : 'lg',
+				})
+					.on('click', Message.ClickedStop({ instanceId: instance.id }))
+					.children(StopCircleIcon(h)),
+			})
+		: installing || instance.installStage !== 'installed'
+			? undefined
+			: Tooltip(h, {
+					key: `play:${instance.id}`,
+					text: intl.formatMessage(messages.play),
+					trigger: IconButton(h, {
+						label: intl.formatMessage(messages.play),
+						type: 'colored',
+						color: 'brand',
+						size: compact ? 'md' : 'lg',
+						disabled: starting,
+					})
+						.class(
+							'origin-bottom scale-75 opacity-0 transition-opacity group-hover/card:scale-100 group-hover/card:opacity-100 group-focus-within/card:scale-100 group-focus-within/card:opacity-100',
+						)
+						.on('click', Message.ClickedPlay({ instanceId: instance.id }))
+						.children(PlayIcon(h).class('translate-x-px')),
+				})
+	return h.div
+		.key(instance.id)
+		.class(
+			'group/card card-shadow relative flex w-full min-w-0 select-none overflow-clip border border-solid border-divider bg-surface-3 text-left transition-[filter] hover:brightness-110',
+			compact
+				? 'flex-row items-center gap-2.5 rounded-xl p-2.5'
+				: 'flex-col items-start justify-end gap-3 rounded-xl p-3',
+		)
+		.children(
+			h.a
+				.attrs({
+					href: AppRoute.InstanceContent.href({ params: { id: instance.id } }),
+					'aria-label': intl.formatMessage(messages.openWithName, { name: instance.name }),
+				})
+				.class('absolute inset-0 z-[1] rounded-xl -outline-offset-2'),
+			h.div
+				.class(
+					'absolute right-1.5 top-1.5 z-[2] opacity-0 transition-opacity group-hover/card:opacity-100 group-focus-within/card:opacity-100',
+				)
+				.children(
+					FloatingMenu(h, {
+						key: `more:${instance.id}`,
+						props: {
+							label: intl.formatMessage(messages.moreActions, { name: instance.name }),
+							align: 'end',
+							closeOnClick: true,
+							class:
+								'flex size-8 cursor-pointer items-center justify-center rounded-full border-none bg-surface-4 text-primary hover:text-contrast',
+						},
+						slots: {
+							default: MoreVerticalIcon(h).class('size-5'),
+							popper: h.div
+								.attr('role', 'menu')
+								.class('flex min-w-44 flex-col p-1')
+								.children(
+									h.button
+										.attrs({ type: 'button', role: 'menuitem' })
+										.class(
+											'flex w-full cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent px-3 py-2 text-left text-primary hover:bg-surface-5 hover:text-contrast',
+										)
+										.on('click', Message.ClickedHide({ instanceId: instance.id }))
+										.children(
+											EyeOffIcon(h).class('size-5'),
+											intl.formatMessage(messages.hideFromLibrary),
+										),
+									h.button
+										.attrs({ type: 'button', role: 'menuitem' })
+										.class(
+											'flex w-full cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent px-3 py-2 text-left text-red hover:bg-highlight-red',
+										)
+										.on(
+											'click',
+											Message.ClickedDeleteInstance({ id: instance.id, name: instance.name }),
+										)
+										.children(
+											TrashIcon(h).class('size-5'),
+											intl.formatMessage(messages.deleteInstance),
+										),
+								),
+						},
+					}),
+				),
+			h.div
+				.class(
+					'relative flex max-w-full shrink-0 items-center overflow-clip',
+					compact ? 'size-10 rounded-lg' : 'aspect-square min-w-full rounded-2xl',
+				)
+				.children(
+					InstanceIcon(h, {
+						key: `icon:${instance.id}`,
+						props: {
+							instanceId: instance.id,
+							name: '',
+							iconPath: instance.iconPath,
+							size: '100%',
+							class: compact ? '!rounded-lg' : '!rounded-2xl',
+						},
+					}),
+					installing &&
+						h.div
+							.class('pointer-events-none absolute inset-0 flex items-center justify-center')
+							.attr('title', intl.formatMessage(messages.installing))
+							.children(h.div.class('absolute inset-0 bg-surface-1 opacity-30')),
+					action !== undefined &&
+						h.div
+							.class(
+								'absolute z-[2] flex items-center justify-center',
+								compact ? 'inset-0' : 'bottom-1.5 right-1.5 size-12',
+							)
+							.children(action),
+				),
+			h.div
+				.class('flex w-full min-w-0 flex-col items-start justify-center gap-1 px-0.5')
+				.children(
+					h.p
+						.class('m-0 w-full truncate text-base font-semibold leading-5 text-contrast')
+						.attr('title', instance.name)
+						.children(instance.name),
+					h.p
+						.class('m-0 w-full truncate text-sm font-medium leading-[18px] text-primary')
+						.children(loaderLabel(instance)),
+				),
+		)
+}
+
+/** Before the first instance: make one, or bring them over from another launcher. */
+const welcome = (h: Html.H<Message>, intl: VIntl) =>
+	h.div
+		.class('flex min-h-full flex-col px-6 pt-16 pb-6')
+		.children(
+			h.div
+				.class('relative flex grow items-center justify-center')
+				.children(
+					h.div
+						.class('relative isolate flex flex-col items-center gap-6')
+						.children(
+							h.div
+								.class(
+									'welcome-dots pointer-events-none absolute -top-52 left-1/2 -z-10 h-[29.875rem] w-[min(25.9375rem,80vw)] -translate-x-1/2 rounded-2xl',
+								)
+								.attr('aria-hidden', 'true'),
+							h.div
+								.class('flex flex-col items-center gap-2')
+								.children(
+									h.h1
+										.class('m-0 text-2xl leading-8 font-semibold text-contrast')
+										.children(intl.formatMessage(messages.welcomeTitle)),
+									h.p
+										.class('m-0 text-center text-base leading-6 text-primary')
+										.children(intl.formatMessage(messages.welcomeDescription)),
+								),
+							Button(h, { type: 'colored', color: 'brand', size: 'lg' })
+								.on('click', Message.ClickedNewInstance())
+								.children(PlusIcon(h), intl.formatMessage(messages.createInstance)),
+						),
+				),
+			h.div
+				.class(
+					'flex h-max flex-col items-center justify-end gap-4 text-sm leading-5 text-secondary',
+				)
+				.children(
+					h.span.class('whitespace-nowrap').children(intl.formatMessage(messages.importPrompt)),
+					Button(h, { size: 'lg' })
+						.on('click', Message.ClickedImport())
+						.class('!font-medium')
+						.children(ImportIcon(h), intl.formatMessage(messages.importFromLauncher)),
+				),
+		)
+
+export const Library = LibraryNoDeps.pipe(
+	Component.provide(
+		Layer.mergeAll(
+			LocalInstances.layer,
+			Processes.layer,
+			Launching.layer,
+			HiddenInstances.layer,
+			SetInstanceHidden.layer,
+			SetInstanceGroupOrder.layer,
+			ClientSettings.layer,
+			InstanceGroups.layer,
+			CreateInstanceGroup.layer,
+			RenameInstanceGroup.layer,
+			DeleteInstanceGroup.layer,
+			RemoveInstance.layer,
+			PlayInstance.layer,
+			StopInstance.layer,
+			LoadLibraryDisplay.layer,
+			SaveLibraryDisplay.layer,
+		),
+	),
+)

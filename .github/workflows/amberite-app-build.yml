@@ -6,8 +6,8 @@ on:
       - 'v*'
     paths:
       - .github/workflows/amberite-app-build.yml
+      - 'apps/desktop/**'
       - 'apps/app/**'
-      - 'apps/app-ui/**'
       - 'packages/engine/**'
       - 'packages/app-macros/**'
       - 'packages/assets/**'
@@ -107,7 +107,7 @@ jobs:
         shell: bash
         run: |
           GIT_HASH=$(git rev-parse --short HEAD)
-          cat > apps/app/tauri-dev.conf.json <<EOF
+          cat > apps/desktop/tauri-dev.conf.json <<EOF
           {
             "productName": "Amberite (dev-${GIT_HASH})",
             "mainBinaryName": "Amberite (dev-${GIT_HASH})",
@@ -144,9 +144,9 @@ jobs:
           BUILD_ENVIRONMENT="${{ inputs.environment || 'prod' }}"
           echo "Setting application version to $APP_VERSION"
           echo "Using environment $BUILD_ENVIRONMENT"
-          dasel put -f apps/app/Cargo.toml -t string -v "${APP_VERSION#v}" 'package.version'
+          dasel put -f apps/desktop/Cargo.toml -t string -v "${APP_VERSION#v}" 'package.version'
           dasel put -f packages/engine/Cargo.toml -t string -v "${APP_VERSION#v}" 'package.version'
-          dasel put -f apps/app-ui/package.json -t string -v "${APP_VERSION#v}" 'version'
+          dasel put -f apps/app/package.json -t string -v "${APP_VERSION#v}" 'version'
 
           cp "packages/engine/.env.${BUILD_ENVIRONMENT}" packages/engine/.env
 
@@ -163,11 +163,11 @@ jobs:
           if [ '${{ startsWith(github.ref, 'refs/tags/v') || inputs.sign-windows-binaries }}' = 'true' ]; then
             choco install jsign --ignore-dependencies # GitHub runners come with a global Java installation already
           else
-            dasel delete -f apps/app/tauri-release.conf.json 'bundle.windows.signCommand'
+            dasel delete -f apps/desktop/tauri-release.conf.json 'bundle.windows.signCommand'
           fi
 
       - name: Build signed macOS app
-        run: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || inputs.app-version-override != '') && 'pnpm --filter=@modrinth/app run tauri build --target universal-apple-darwin --config tauri-release.conf.json' || 'pnpm --filter=@modrinth/app run tauri build --target universal-apple-darwin --config tauri-dev.conf.json' }}
+        run: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || inputs.app-version-override != '') && 'pnpm --filter=@amberite/desktop run tauri build --target universal-apple-darwin --config tauri-release.conf.json' || 'pnpm --filter=@amberite/desktop run tauri build --target universal-apple-darwin --config tauri-dev.conf.json' }}
         if: contains(matrix.artifact-target-name, 'darwin') && (github.event_name != 'workflow_dispatch' || inputs.sign-macos-binaries)
         env:
           TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
@@ -180,13 +180,13 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
 
       - name: Build unsigned macOS app
-        run: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || inputs.app-version-override != '') && 'pnpm --filter=@modrinth/app run tauri build --target universal-apple-darwin --config tauri-release.conf.json' || 'pnpm --filter=@modrinth/app run tauri build --target universal-apple-darwin --config tauri-dev.conf.json' }}
+        run: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || inputs.app-version-override != '') && 'pnpm --filter=@amberite/desktop run tauri build --target universal-apple-darwin --config tauri-release.conf.json' || 'pnpm --filter=@amberite/desktop run tauri build --target universal-apple-darwin --config tauri-dev.conf.json' }}
         if: contains(matrix.artifact-target-name, 'darwin') && github.event_name == 'workflow_dispatch' && !inputs.sign-macos-binaries
         env:
           TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
 
       - name: Build Linux app
-        run: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || inputs.app-version-override != '') && 'pnpm --filter=@modrinth/app run tauri build --config tauri-release.conf.json' || 'pnpm --filter=@modrinth/app run tauri build --config tauri-dev.conf.json' }}
+        run: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || inputs.app-version-override != '') && 'pnpm --filter=@amberite/desktop run tauri build --config tauri-release.conf.json' || 'pnpm --filter=@amberite/desktop run tauri build --config tauri-dev.conf.json' }}
         if: contains(matrix.platform, 'ubuntu')
 
       - name: Build Windows app
@@ -194,7 +194,7 @@ jobs:
           [System.Convert]::FromBase64String("$env:DIGICERT_ONE_SIGNER_CLIENT_CERTIFICATE_BASE64") | Set-Content -Path signer-client-cert.p12 -AsByteStream
           $env:DIGICERT_ONE_SIGNER_CREDENTIALS = "$env:DIGICERT_ONE_SIGNER_API_KEY|$PWD\signer-client-cert.p12|$env:DIGICERT_ONE_SIGNER_CLIENT_CERTIFICATE_PASSWORD"
           $env:JAVA_HOME = "$env:JAVA_HOME_17_X64"
-          ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || inputs.app-version-override != '') && 'pnpm --filter=@modrinth/app run tauri build --config tauri-release.conf.json --verbose --bundles nsis' || 'pnpm --filter=@modrinth/app run tauri build --config tauri-dev.conf.json --verbose --bundles nsis' }}
+          ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || inputs.app-version-override != '') && 'pnpm --filter=@amberite/desktop run tauri build --config tauri-release.conf.json --verbose --bundles nsis' || 'pnpm --filter=@amberite/desktop run tauri build --config tauri-dev.conf.json --verbose --bundles nsis' }}
           Remove-Item -Path signer-client-cert.p12 -ErrorAction SilentlyContinue
         if: contains(matrix.platform, 'windows')
         env:

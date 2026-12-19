@@ -88,23 +88,23 @@ Most code changes do not need an internal documentation change. Agents can read 
 
 ## How it works
 
-The App and a Core do the same things to an instance with one engine and one protocol. Rust imports go one way: `shared`, `connect` <- `sharing-storage` <- `engine` <- `apps/app`, `apps/core`. [Effect port](docs/internals/effect-port.md) has the TypeScript side. Merging upstream: `node scripts/upstream-sync.ts`.
+The App and a Core do the same things to an instance with one engine and one protocol. Rust imports go one way: `shared`, `connect` <- `sharing-storage` <- `engine` <- `apps/desktop`, `apps/core`. [Effect port](docs/internals/effect-port.md) has the TypeScript side. Merging upstream: `node scripts/upstream-sync.ts`.
 
 `.repos/modrinth` is a plain checkout of Modrinth's latest `main`, gitignored, for reading and grepping upstream. `SYNCED.json` names its commit. Never edit or import from `.repos/`. If it is missing or stale, run `vp run sync:repos`. Merges and ports use the `modrinth/main` ref, not this copy. Its `AGENTS.md` files are Modrinth's rules, not ours.
 
 ## Where code lives
 
 - `packages/engine` - Rust. What the App and a Core both do to an instance. Never imports a host.
-- `apps/app` - Rust and Tauri. Desktop-only features, in `apps/app/src/<domain>`.
+- `apps/desktop` - Rust and Tauri. Desktop-only features, in `apps/desktop/src/<domain>`.
 - `apps/core` - Rust. The Core, shipped as Copal.
 - `apps/backend` - TypeScript on Cloudflare Workers. Accounts, friends and share details.
 - `packages/contracts` - TypeScript. Effect schemas and RPC groups for every program. No logic.
 - `packages/shared` - Rust and TypeScript. Rules and constants more than one program needs.
 - `packages/connect` - Rust. Direct connections between Apps and Cores with no port forwarded. Imports none of our crates.
 - `packages/effect-rs` - rsfx, the bridge between Rust and TypeScript Effect, as a git submodule. To use rsfx, read `packages/effect-rs/LLMS.md`. Fix an rsfx bug in rsfx, never around it: the submodule checks out with no branch, so switch to one, commit, push it to effect-rs and open a pull request there, then commit the moved submodule in Amberite. Push rsfx first, or Amberite points at a commit nobody else can fetch.
-- `apps/app-ui` - Effect UI. The App's UI.
+- `apps/app` - Effect UI. The App's UI.
 - `packages/client-runtime` - TypeScript. The Effect services the App calls: the backend, the desktop host, Cores and Modrinth.
-- `packages/effect-ui` - Effect UI components with Modrinth's styles. Looks only. Reuse before adding.
+- `packages/ui` - Effect UI components with Modrinth's styles. Looks only. Reuse before adding.
 - `packages/api-client` - Modrinth's TypeScript client, wrapped in Effect.
 
 ## Taste

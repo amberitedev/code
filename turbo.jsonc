@@ -95,7 +95,7 @@
 		},
 		"fix": {},
 		"modrinth-rust#lint": {
-			"dependsOn": ["@amberite/app-ui#build"],
+			"dependsOn": ["@amberite/app#build"],
 			"command": ["cargo", "clippy", "--all-targets", "--locked"],
 			"env": [
 				"DATABASE_URL",
@@ -114,7 +114,7 @@
 			],
 		},
 		"modrinth-rust#test": {
-			"dependsOn": ["@amberite/app-ui#build"],
+			"dependsOn": ["@amberite/app#build"],
 			"command": ["cargo", "nextest", "run", "--all-targets", "--no-fail-fast", "--locked"],
 			"env": [
 				"SQLX_OFFLINE",
@@ -134,7 +134,7 @@
 			],
 		},
 		"modrinth-rust#fix": {
-			"dependsOn": ["@modrinth/app#fix"],
+			"dependsOn": ["@amberite/desktop#fix"],
 			"command": [
 				"cargo",
 				"clippy",

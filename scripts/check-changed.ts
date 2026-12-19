@@ -68,10 +68,10 @@ const PACKAGES = [
 		reachedBy: ['packages/fixtures', 'packages/contracts'],
 	},
 	{
-		name: '@amberite/effect-ui',
-		folder: 'packages/effect-ui',
+		name: '@amberite/ui',
+		folder: 'packages/ui',
 		test: false,
-		reachedBy: ['packages/effect-ui', 'packages/assets', 'packages/contracts'],
+		reachedBy: ['packages/ui', 'packages/assets', 'packages/contracts'],
 	},
 	{
 		name: '@amberite/client-runtime',
@@ -80,10 +80,10 @@ const PACKAGES = [
 		reachedBy: ['packages/client-runtime', 'packages/api-client', 'packages/contracts'],
 	},
 	{
-		name: '@amberite/app-ui',
-		folder: 'apps/app-ui',
+		name: '@amberite/app',
+		folder: 'apps/app',
 		test: false,
-		reachedBy: ['apps/app-ui', 'packages/effect-ui', 'packages/assets', 'packages/contracts'],
+		reachedBy: ['apps/app', 'packages/ui', 'packages/assets', 'packages/contracts'],
 	},
 ] as const
 
@@ -148,13 +148,13 @@ const sharedTests = NodeFS.readdirSync(NodePath.join(root, 'packages/shared/src'
 	.filter((file) => file.endsWith('.test.ts'))
 	.map((file) => `packages/shared/src/${file}`)
 // The root test run (vite.config.ts) covers scripts/ and the unit tests of api-client, contracts, fixtures,
-// shared, effect-ui, client-runtime and app-ui. A test sits beside the file it covers.
+// shared, ui, client-runtime and the App. A test sits beside the file it covers.
 const unitTests = changed.flatMap((file) => {
 	// A contract test checks every RPC, such as the host-path guard, so any contract change runs them all.
 	if (/^packages\/contracts\/src\/.+\.ts$/.test(file)) return contractTests
 	if (file.startsWith('packages/shared/cases/')) return sharedTests
 	if (
-		!/^(?:scripts|apps\/app-ui\/src|packages\/(?:api-client|client-runtime|effect-ui|fixtures|shared)\/src)\/.+\.ts$/.test(
+		!/^(?:scripts|apps\/app\/src|packages\/(?:api-client|client-runtime|fixtures|shared|ui)\/src)\/.+\.ts$/.test(
 			file,
 		)
 	)
@@ -183,7 +183,7 @@ else {
 	changedCrates.push(...crates.filter((crate) => under(crate.folder)).map((crate) => crate.name))
 	if (changedCrates.includes('amberite-app')) {
 		// Tauri only checks that the frontend build folder exists, as in CI.
-		NodeFS.mkdirSync(NodePath.join(root, 'apps', 'app-ui', 'dist'), { recursive: true })
+		NodeFS.mkdirSync(NodePath.join(root, 'apps', 'app', 'dist'), { recursive: true })
 	}
 }
 // Rust also compiles rsfx, a submodule that shows as one path, and the TypeScript packages it

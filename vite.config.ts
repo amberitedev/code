@@ -2,7 +2,7 @@ import 'vite-plus/test/config'
 
 import { defaultServerConditions, defineConfig } from 'vite-plus'
 
-import { svgViews } from './packages/effect-ui/src/icons/vite.ts'
+import { svgViews } from './packages/ui/src/icons/vite.ts'
 
 // T3 Code's lint rules (scripts/oxlint-plugin-t3code). The test rules check the file name themselves.
 const T3CODE_RULES = [
@@ -43,11 +43,11 @@ export default defineConfig({
 					environment: 'node',
 					include: [
 						'scripts/**/*.test.ts',
-						'apps/app-ui/src/**/*.test.ts',
+						'apps/app/src/**/*.test.ts',
 						'packages/api-client/src/**/*.test.ts',
 						'packages/contracts/src/**/*.test.ts',
 						'packages/client-runtime/src/**/*.test.ts',
-						'packages/effect-ui/src/**/*.test.ts',
+						'packages/ui/src/**/*.test.ts',
 						'packages/fixtures/src/**/*.test.ts',
 						'packages/shared/src/**/*.test.ts',
 					],

@@ -13,9 +13,9 @@
 			// service that tsconfig.effect.json names.
 			"ignoreDependencies": ["@rsfx/codegen", "@effect/language-service"],
 		},
-		"apps/app": {
+		"apps/desktop": {
 			// Tauri's `beforeBuildCommand` builds it.
-			"ignoreDependencies": ["@amberite/app-ui"],
+			"ignoreDependencies": ["@amberite/app"],
 		},
 		"apps/backend": {
 			// `accounts.mjs` is run by hand against a running backend; `alchemy deploy` runs `alchemy.run.ts`.
@@ -37,7 +37,7 @@
 				"src/run.ts",
 			],
 		},
-		"packages/effect-ui": {
+		"packages/ui": {
 			// `require` inside `ace.define` is ace's module loader, not a package import.
 			"ignoreDependencies": ["ace"],
 		},
