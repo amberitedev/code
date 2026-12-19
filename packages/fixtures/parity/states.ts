@@ -39,6 +39,9 @@ export const areaOf = (state: State) => ({
 const openSurvival: Step = { clickFirst: 'a[href^="/instance/"]' }
 
 export const STATES: ReadonlyArray<State> = [
+	{ id: 'home', at: '/', steps: [] },
+	{ id: 'project/description', at: '/project/sodium', panel: true, steps: [] },
+	{ id: 'project/versions', at: '/project/sodium/versions', panel: true, steps: [] },
 	{ id: 'browse/modpacks', at: '/browse/modpack', panel: true, steps: [] },
 	{ id: 'browse/mods', at: '/browse/mod', panel: true, steps: [] },
 	{ id: 'browse/resource-packs', at: '/browse/resourcepack', panel: true, steps: [] },
