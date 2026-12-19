@@ -10,7 +10,6 @@ members = [
   "packages/modrinth-content-management",
   "packages/modrinth-sandbox",
   "packages/modrinth-skin-rendering",
-  "packages/path-util",
   "packages/shared",
   "packages/sharing-storage",
 ]
@@ -96,7 +95,6 @@ open = "5.4.4"
 p256 = "0.14.0"
 parking_lot = "0.12.5"
 paste = "1.0.15"
-path-util = { path = "packages/path-util" }
 pathdiff = "0.2.3"
 phf = { version = "0.14.0", features = ["macros"] }
 png = "0.18.1"

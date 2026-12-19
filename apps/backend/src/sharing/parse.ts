@@ -23,14 +23,14 @@ const safePath = (name: string) =>
 	!/[\\\u0000-\u001f]/.test(name) &&
 	name.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
 
-/** Windows device names, as `is_reserved_windows_device_name` in `packages/path-util`. */
+/** Windows device names, as `is_reserved_windows_device_name` in `shared::safe_path`. */
 const RESERVED_DEVICE_NAMES = [
 	...['CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$'],
 	...['COM', 'LPT'].flatMap((name) => [...'123456789¹²³'].map((digit) => name + digit)),
 ]
 
 /**
- * Whether `name` is one plain file name, as `path_util::is_safe_file_name` decides: no
+ * Whether `name` is one plain file name, as `shared::safe_path::is_safe_file_name` decides: no
  * separator of either kind, no drive prefix, not `.` or `..`, and no Windows device name
  * (`CON`, `con.jar`, `NUL:x`).
  */

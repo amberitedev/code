@@ -23,7 +23,7 @@ use crate::util::fetch::{
 use crate::util::io;
 use anyhow::{Context, anyhow, bail};
 use futures::StreamExt;
-use path_util::SafeRelativeUtf8UnixPathBuf;
+use shared::safe_path::SafeRelativeUtf8UnixPathBuf;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;

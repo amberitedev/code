@@ -44,7 +44,6 @@ export default defineConfig({
 					include: [
 						'scripts/**/*.test.ts',
 						'apps/app/src/**/*.test.ts',
-						'packages/api-client/src/**/*.test.ts',
 						'packages/contracts/src/**/*.test.ts',
 						'packages/client-runtime/src/**/*.test.ts',
 						'packages/ui/src/**/*.test.ts',
@@ -193,11 +192,6 @@ export default defineConfig({
 				},
 			},
 			{
-				// Modrinth's API client, kept close to upstream.
-				files: ['packages/api-client/**'],
-				rules: Object.fromEntries(T3CODE_RULES.map((rule) => [`t3code/${rule}`, 'off'] as const)),
-			},
-			{
 				files: ['packages/fixtures/scenarios/*.e2e.ts'],
 				rules: {
 					'eslint/no-restricted-properties': [
@@ -207,17 +201,6 @@ export default defineConfig({
 							property,
 							message: 'A scenario runs with no model; assert with expect on what the page shows.',
 						})),
-					],
-				},
-			},
-			{
-				files: ['packages/api-client/src/**'],
-				rules: {
-					'eslint/no-restricted-imports': [
-						'error',
-						{
-							patterns: [{ group: ['@stripe/*'], message: 'Amberite takes no payments.' }],
-						},
 					],
 				},
 			},

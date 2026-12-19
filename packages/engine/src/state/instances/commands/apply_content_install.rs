@@ -500,7 +500,7 @@ pub(crate) async fn add_downloaded_project_version_with_enabled(
     replace_path: Option<&str>,
     state: &Engine,
 ) -> crate::Result<String> {
-    if !path_util::is_safe_file_name(&downloaded.file_name) {
+    if !shared::safe_path::is_safe_file_name(&downloaded.file_name) {
         bail!(ErrorKind::InputError(
             "invalid project filename".to_string()
         ));
@@ -539,7 +539,7 @@ pub(crate) async fn add_project_from_path(
     let file_name = path.file_name().and_then(|name| name.to_str()).ok_or(
         ErrorKind::InputError("invalid project filename".to_string()),
     )?;
-    if !path_util::is_safe_file_name(file_name) {
+    if !shared::safe_path::is_safe_file_name(file_name) {
         bail!(ErrorKind::InputError(
             "invalid project filename".to_string()
         ));
@@ -583,7 +583,7 @@ pub(crate) async fn add_project_bytes(
     version_id: Option<&str>,
     state: &Engine,
 ) -> crate::Result<String> {
-    if !path_util::is_safe_file_name(file_name) {
+    if !shared::safe_path::is_safe_file_name(file_name) {
         bail!(ErrorKind::InputError(
             "invalid project filename".to_string()
         ));

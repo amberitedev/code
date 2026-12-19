@@ -5,7 +5,7 @@ import type Token from 'markdown-it/lib/token.mjs'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-// The old `renderBasicInlineMarkdown` (@modrinth/utils): inline markdown with links and line breaks,
+// `renderBasicInlineMarkdown` (@amberite/shared/markdown): inline markdown with links and line breaks,
 // no images or strikethrough.
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true })
 markdown.disable(['image', 'strikethrough'])

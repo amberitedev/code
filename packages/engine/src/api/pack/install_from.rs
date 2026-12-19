@@ -15,8 +15,8 @@ use crate::util::fetch::{
 };
 use crate::{Engine, ErrorKind};
 use anyhow::bail;
-use path_util::SafeRelativeUtf8UnixPathBuf;
 use serde::{Deserialize, Serialize};
+use shared::safe_path::SafeRelativeUtf8UnixPathBuf;
 use std::collections::HashMap;
 use std::future::Future;
 

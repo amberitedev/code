@@ -41,9 +41,5 @@
 			// `require` inside `ace.define` is ace's module loader, not a package import.
 			"ignoreDependencies": ["ace"],
 		},
-		"packages/utils": {
-			// It has no typescript of its own, which knip needs before it reads the tsconfig it extends.
-			"typescript": true,
-		},
 	},
 }

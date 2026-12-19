@@ -12,9 +12,9 @@
 	"dependencies": {
 		"@amberite/client-runtime": "workspace:*",
 		"@amberite/contracts": "workspace:*",
+		"@amberite/shared": "workspace:*",
 		"@amberite/ui": "workspace:*",
 		"@modrinth/assets": "workspace:*",
-		"@modrinth/utils": "workspace:*",
 		"@rsfx/platform-tauri": "workspace:*",
 		"@tauri-apps/api": "~2.11.1",
 		"effect": "4.2.0",

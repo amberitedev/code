@@ -45,25 +45,3 @@ function transformSource(source: string): string {
 export function compareImportSources(a: string, b: string): number {
 	return compare(transformSource(a), transformSource(b))
 }
-
-/**
- * Sorts an array of import source paths using the same algorithm as simple-import-sort.
- *
- * @example
- * const sorted = sortImportSources(['./z', './a', './m']);
- * // Returns: ['./a', './m', './z']
- */
-export function sortImportSources<T extends string>(sources: T[]): T[] {
-	return sources.slice().sort(compareImportSources)
-}
-
-/**
- * Sorts an array of items by their import source path.
- *
- * @example
- * const items = [{ path: './z' }, { path: './a' }];
- * const sorted = sortByImportSource(items, item => item.path);
- */
-export function sortByImportSource<T>(items: T[], getSource: (item: T) => string): T[] {
-	return items.slice().sort((a, b) => compareImportSources(getSource(a), getSource(b)))
-}

@@ -1,5 +1,5 @@
 /*
- * Tailwind 4 for the App, with the old App's theme (`tooling-config/tailwind/tailwind-preset.ts`).
+ * Tailwind 4 for the App, with the old App's theme (Modrinth's `tailwind-preset.ts`).
  * No preflight: `omorphia/normalize.css` is the reset, as it was. Utilities are not in a cascade
  * layer, so they keep the old order: they beat element rules, and omorphia's classes, which load
  * after them, still win a tie.

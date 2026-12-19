@@ -1,8 +1,8 @@
 use futures::{Stream, StreamExt, TryStreamExt, stream};
-use path_util::SafeRelativeUtf8UnixPathBuf;
 use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use serde::Serialize;
+use shared::safe_path::SafeRelativeUtf8UnixPathBuf;
 
 use super::engine_rpcs::{
     AddProjectFromVersion, AddProjectFromVersionError, CheckProjectInstalled,

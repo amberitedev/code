@@ -12,7 +12,7 @@ on:
       - 'packages/app-macros/**'
       - 'packages/assets/**'
       - 'packages/ui/**'
-      - 'packages/utils/**'
+      - 'packages/shared/**'
   workflow_dispatch:
     inputs:
       sign-macos-binaries:

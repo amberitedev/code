@@ -3,13 +3,17 @@ name = "shared"
 edition.workspace = true
 
 # What the engine and the leaf crates both need: the Rust half of the rules both languages run,
-# the hashes that name shared files, free disk space, and the Rust programs' error codes. Each
+# the hashes that name shared files, safe relative paths, free disk space, and the Rust programs'
+# error codes. Each
 # rule's cases are in `cases/`, which this crate's tests and the TypeScript tests in `src/` both
 # read.
 [dependencies]
+derive_more = { workspace = true, features = ["deref", "display"] }
+itertools = { workspace = true }
 rsfx = { workspace = true, features = ["import"] }
 serde = { workspace = true, features = ["derive"] }
 sha2 = { workspace = true }
+typed-path = { workspace = true }
 
 [dev-dependencies]
 serde = { workspace = true, features = ["derive"] }

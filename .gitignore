@@ -97,7 +97,6 @@ apps/frontend/src/public/robots.txt
 # Oh My Code
 .omc/
 
-packages/tooling-config/script-utils/import-sort.js
 
 # Worktree-local Core state
 /apps/core/.copal/
