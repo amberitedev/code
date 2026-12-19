@@ -1,12 +1,12 @@
-// The page's pieces, element by element: what each one says, where it sits and its colors. Both
-// Apps' pieces are paired by what they say, so a difference reads as "missing", "moved" or
-// "recolored" instead of as a count of red pixels.
+// The page's pieces: each button, box, heading, run of text and icon, with what it says, where it
+// sits and how it is styled. Both Apps' pieces are paired by what they say, so a difference reads
+// as "missing", "moved" or "restyled" instead of as a count of red pixels.
 
 import type { Box } from './compare.ts'
 
 export interface Piece {
 	/** Only for the report: pieces pair whatever their kind, since a link and a tab look alike. */
-	readonly kind: 'control' | 'field' | 'heading' | 'text'
+	readonly kind: 'control' | 'field' | 'heading' | 'text' | 'image' | 'shape'
 	readonly name: string
 	readonly x: number
 	readonly y: number
@@ -14,6 +14,8 @@ export interface Piece {
 	readonly height: number
 	readonly color: string
 	readonly background: string
+	/** Weight and size, such as `600 14px`. */
+	readonly font: string
 }
 
 export type Area = Omit<Box, 'pixels'>
@@ -24,30 +26,106 @@ export type Area = Omit<Box, 'pixels'>
  */
 export const collect = (area: Area) => `(() => {
 	const area = ${JSON.stringify(area)}
-	const controls = 'button,a[href],[role=button],[role=link],[role=tab],[role=checkbox],[role=switch],[role=menuitem],[role=option],[role=radio]'
+	const controls = 'button,a[href],[role=button],[role=link],[role=tab],[role=checkbox],[role=switch],[role=menuitem],[role=option],[role=radio],input[type=checkbox],input[type=radio]'
 	const fields = 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]),textarea,select'
 	const headings = 'h1,h2,h3,h4,h5,h6,[role=heading]'
+	const images = 'img,svg:not(svg svg),canvas,video'
 	const clean = (text) => (text || '').replace(/\\s+/g, ' ').trim().slice(0, 80)
-	const opaque = (color) => color && color !== 'transparent' && !/rgba\\(.*,\\s*0\\)$/.test(color)
-	const background = (element) => {
+	const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+	// Any CSS color as [r, g, b, a], whatever format the browser reports it in.
+	const rgbOf = (color) => {
+		canvas.clearRect(0, 0, 1, 1)
+		canvas.fillStyle = 'rgba(0, 0, 0, 0)'
+		canvas.fillStyle = color
+		canvas.fillRect(0, 0, 1, 1)
+		const [r, g, b, a] = canvas.getImageData(0, 0, 1, 1).data
+		return [r, g, b, a / 255]
+	}
+	const opaque = (color) => !!color && rgbOf(color)[3] > 0
+	const over = (top, bottom) => top.slice(0, 3).map((value, index) => value * top[3] + bottom[index] * (1 - top[3]))
+	const css = (rgb) => 'rgb(' + rgb.map(Math.round).join(', ') + ')'
+	// The color behind an element: its own and its parents' backgrounds, stacked.
+	const behind = (element) => {
+		const layers = []
 		for (let at = element; at; at = at.parentElement) {
-			const color = getComputedStyle(at).backgroundColor
-			if (opaque(color)) return color
+			const layer = rgbOf(getComputedStyle(at).backgroundColor)
+			if (layer[3] > 0) layers.push(layer)
+			if (layer[3] >= 1) break
 		}
-		return 'rgb(0, 0, 0)'
+		return layers.reduceRight((bottom, top) => over(top, bottom), [0, 0, 0])
+	}
+	const background = (element) => css(behind(element))
+	const painted = (style) =>
+		opaque(style.backgroundColor) ||
+		style.backgroundImage !== 'none' ||
+		style.boxShadow !== 'none' ||
+		['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(style['border' + side + 'Width']) > 0 && opaque(style['border' + side + 'Color']))
+	const intersect = (a, b) => {
+		const left = Math.max(a.left, b.left)
+		const top = Math.max(a.top, b.top)
+		const right = Math.min(a.left + a.width, b.left + b.width)
+		const bottom = Math.min(a.top + a.height, b.top + b.height)
+		return { left, top, width: right - left, height: bottom - top }
+	}
+	// What a person sees of a piece: its box if it paints one, or else only its text, so a
+	// see-through button or table cell can grow without counting. Text cut off by an ellipsis or
+	// a clipping parent shows only inside that.
+	const ink = (element, style, nodes) => {
+		let box = element.getBoundingClientRect()
+		if (!painted(style) && nodes.length > 0) {
+			let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
+			for (const node of nodes) {
+				const range = document.createRange()
+				range.selectNodeContents(node)
+				const rect = range.getBoundingClientRect()
+				if (rect.width < 1) continue
+				left = Math.min(left, rect.left)
+				top = Math.min(top, rect.top)
+				right = Math.max(right, rect.right)
+				bottom = Math.max(bottom, rect.bottom)
+			}
+			if (left !== Infinity) box = intersect({ left, top, width: right - left, height: bottom - top }, box)
+		}
+		for (let at = element, depth = 0; at && depth < 4; at = at.parentElement, depth++) {
+			if (getComputedStyle(at).overflowX !== 'visible') box = intersect(box, at.getBoundingClientRect())
+		}
+		return box
+	}
+	// Hidden when something that paints, such as a modal's backdrop, lies on top. A see-through
+	// layer, such as a link stretched over a whole card, hides nothing.
+	const covered = (element, x, y) => {
+		const stack = document.elementsFromPoint(x, y)
+		const index = stack.findIndex((at) => at === element || element.contains(at) || at.contains(element))
+		if (index < 0) return true
+		return stack.slice(0, index).some((above) => {
+			const style = getComputedStyle(above)
+			return painted(style) || style.backdropFilter !== 'none'
+		})
 	}
 	const pieces = []
-	const add = (element, kind, name) => {
-		const box = element.getBoundingClientRect()
-		if (box.width < 1 || box.height < 1) return
+	// Opacity multiplies down the tree, so a parent at 0 hides its children.
+	const faded = (element) => {
+		for (let at = element; at; at = at.parentElement) if (Number(getComputedStyle(at).opacity) < 0.05) return true
+		return false
+	}
+	// The color a person sees: a faded parent blends the text into what is behind it.
+	const blended = (element, color) => {
+		const [r, g, b, a] = rgbOf(color)
+		let alpha = a
+		for (let at = element; at; at = at.parentElement) alpha *= Number(getComputedStyle(at).opacity)
+		return css(over([r, g, b, alpha], behind(element)))
+	}
+	const add = (element, kind, name, nodes) => {
+		const style = getComputedStyle(element)
+		if (style.visibility !== 'visible' || faded(element)) return
+		// The text's own element paints it, which may be styled apart from a wrapping button.
+		const text = nodes.length > 0 ? getComputedStyle(nodes[0].parentElement) : style
+		const box = ink(element, style, nodes)
+		if (box.width < 2 || box.height < 2) return
 		const x = box.left + box.width / 2
 		const y = box.top + box.height / 2
 		if (x < area.x || x > area.x + area.width || y < area.y || y > area.y + area.height) return
-		const style = getComputedStyle(element)
-		if (style.visibility !== 'visible' || Number(style.opacity) === 0) return
-		// Hidden behind a modal's backdrop, or another layer.
-		const hit = document.elementFromPoint(x, y)
-		if (!hit || !(hit === element || element.contains(hit) || hit.contains(element))) return
+		if (covered(element, x, y)) return
 		pieces.push({
 			kind,
 			name,
@@ -55,8 +133,9 @@ export const collect = (area: Area) => `(() => {
 			y: Math.round(box.top),
 			width: Math.round(box.width),
 			height: Math.round(box.height),
-			color: style.color,
+			color: blended(nodes.length > 0 ? nodes[0].parentElement : element, text.color),
 			background: background(element),
+			font: text.fontWeight + ' ' + text.fontSize,
 		})
 	}
 	// Text a person can see: screen-reader-only text sits in a 1px box.
@@ -71,7 +150,8 @@ export const collect = (area: Area) => `(() => {
 		return found
 	}
 	// A button whose text sits on one line is named by it. A bigger one, such as a whole row, is
-	// unnamed, and its text is listed piece by piece.
+	// unnamed, and its text is listed piece by piece. An icon button is unnamed too, whatever its
+	// aria-label says.
 	const label = (element) => {
 		const nodes = texts(element)
 		const lines = new Set(nodes.map((node) => Math.round(node.parentElement.getBoundingClientRect().top / 8)))
@@ -80,35 +160,44 @@ export const collect = (area: Area) => `(() => {
 	}
 	const named = new Set()
 	for (const element of document.querySelectorAll(controls)) {
-		// An icon button is unnamed, whatever its aria-label says.
 		const name = label(element)
 		if (name) named.add(element)
-		add(element, 'control', name)
+		add(element, 'control', name, name ? texts(element) : [])
 	}
 	for (const element of document.querySelectorAll(fields)) {
-		add(element, 'field', clean(element.getAttribute('placeholder')) || clean(element.getAttribute('aria-label')) || clean(element.value))
+		add(element, 'field', clean(element.getAttribute('placeholder')) || clean(element.getAttribute('aria-label')) || clean(element.value), [])
 	}
-	for (const element of document.querySelectorAll(headings)) add(element, 'heading', clean(texts(element).map((node) => node.textContent).join(' ')))
-	const seen = new Set()
+	for (const element of document.querySelectorAll(images)) add(element, 'image', '', [])
+	// A drawn shape counts when it stands out from what is behind it.
+	const standsOut = (element, style) =>
+		style.backgroundImage !== 'none' ||
+		style.boxShadow !== 'none' ||
+		['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(style['border' + side + 'Width']) > 0 && opaque(style['border' + side + 'Color'])) ||
+		(!!element.parentElement && Math.hypot(...behind(element).map((value, index) => value - behind(element.parentElement)[index])) > 6)
+	// Cards, tables, pills and other drawn shapes, so a box that grows or shrinks counts.
+	for (const element of document.querySelectorAll('body *')) {
+		if (element.matches(controls + ',' + fields + ',' + images)) continue
+		const box = element.getBoundingClientRect()
+		if (box.width >= 6 && box.height >= 6 && standsOut(element, getComputedStyle(element))) add(element, 'shape', '', [])
+	}
 	for (const node of texts(document.body)) {
 		const element = node.parentElement
-		if (seen.has(element)) continue
-		seen.add(element)
 		const control = element.closest(controls)
-		if ((control && named.has(control)) || element.closest(fields + ',' + headings + ',script,style')) continue
-		const own = [...element.childNodes].filter((child) => child.nodeType === 3).map((child) => child.textContent).join(' ')
-		add(element, 'text', clean(own))
+		if ((control && named.has(control)) || element.closest(fields + ',script,style')) continue
+		add(element, element.closest(headings) ? 'heading' : 'text', clean(node.textContent), [node])
 	}
 	// Text one App splits across elements on a line, such as a highlighted file name, is one piece.
 	const merged = []
 	for (const piece of pieces) {
 		const last = merged[merged.length - 1]
 		const gap = last ? piece.x - (last.x + last.width) : -1
-		if (last && last.kind === 'text' && piece.kind === 'text' && Math.abs(last.y - piece.y) <= 3 && gap >= -2 && gap <= 6) {
+		if (last && ['text', 'heading'].includes(last.kind) && last.kind === piece.kind && Math.abs(last.y - piece.y) <= 3 && gap >= -2 && gap <= 6) {
 			merged[merged.length - 1] = { ...last, name: last.name + (gap >= 2 ? ' ' : '') + piece.name, width: piece.x + piece.width - last.x, height: Math.max(last.height, piece.height) }
 		} else merged.push(piece)
 	}
-	return merged
+	// A box drawn around a single icon or a text pill is that piece already.
+	const same = (a, b) => Math.abs(a.x - b.x) <= 2 && Math.abs(a.y - b.y) <= 2 && Math.abs(a.width - b.width) <= 2 && Math.abs(a.height - b.height) <= 2
+	return merged.filter((piece) => piece.kind !== 'shape' || !merged.some((other) => other.kind !== 'shape' && same(piece, other)))
 })()`
 
 /** How far a piece may move or grow, in pixels, before it counts. */
@@ -118,9 +207,11 @@ const COLOR = 40
 
 const LABEL: Record<Piece['kind'], string> = {
 	control: 'button or link',
-	field: 'box',
+	field: 'text box',
 	heading: 'heading',
 	text: 'text',
+	image: 'icon or image',
+	shape: 'box',
 }
 
 const said = (piece: Piece) =>
@@ -150,15 +241,35 @@ export interface PieceDiff {
 		readonly extra: number
 		readonly reworded: number
 		readonly moved: number
-		readonly recolored: number
+		readonly restyled: number
 	}
 	/** The differences in words, worst first. */
 	readonly lines: ReadonlyArray<string>
 }
 
+/** How far apart an unnamed piece and its partner may sit, in pixels between their middles. */
+const NEAR = 32
+
+/** Pairs what `fits`, nearest pairs first across the whole page, so one piece can't take another's partner. */
+function pairUp(
+	olds: ReadonlyArray<Piece>,
+	nows: ReadonlySet<Piece>,
+	fits: (old: Piece, now: Piece) => boolean,
+): Array<readonly [Piece, Piece]> {
+	const candidates = olds
+		.flatMap((old) => [...nows].filter((now) => fits(old, now)).map((now) => [old, now] as const))
+		.sort(([a, b], [c, d]) => distance(a, b) - distance(c, d))
+	const taken = new Set<Piece>()
+	return candidates.filter(([old, now]) => {
+		if (taken.has(old) || taken.has(now)) return false
+		taken.add(old).add(now)
+		return true
+	})
+}
+
 /**
- * Pairs the old App's pieces with the new one's: first by what they say, nearest first, then
- * what is left by where it sits, as reworded (two icons there are the same piece). Whatever has no
+ * Pairs the old App's pieces with the new one's: first by what they say, then what is left by
+ * where it sits, as reworded (two unnamed pieces there are the same piece). Whatever has no
  * partner is missing or extra.
  */
 export function comparePieces(
@@ -166,44 +277,25 @@ export function comparePieces(
 	after: ReadonlyArray<Piece>,
 ): PieceDiff {
 	const free = new Set(after)
-	const pairs: Array<readonly [Piece, Piece]> = []
-	const unpaired: Array<Piece> = []
-	for (const old of before) {
-		let best: Piece | undefined
-		for (const now of free) {
-			if (
-				old.name !== '' &&
-				key(now) === key(old) &&
-				(!best || distance(old, now) < distance(old, best))
-			)
-				best = now
-		}
-		if (best) {
-			free.delete(best)
-			pairs.push([old, best])
-		} else unpaired.push(old)
-	}
+	const pairs = pairUp(before, free, (old, now) => old.name !== '' && key(old) === key(now))
+	for (const [, now] of pairs) free.delete(now)
+	const paired = new Set(pairs.map(([old]) => old))
+	const unpaired = before.filter((old) => !paired.has(old))
 	const reworded: Array<string> = []
-	const missing: Array<string> = []
-	for (const old of unpaired) {
-		let best: Piece | undefined
-		for (const now of free) {
-			if (distance(old, now) <= 24 && (!best || distance(old, now) < distance(old, best)))
-				best = now
-		}
-		if (best && best.name === '' && old.name === '') {
-			free.delete(best)
-			pairs.push([old, best])
-		} else if (best) {
-			free.delete(best)
-			reworded.push(`reworded: ${said(old)} reads "${best.name}" ${at(best)}`)
-		} else missing.push(`missing: ${said(old)} ${at(old)}`)
+	for (const [old, now] of pairUp(unpaired, free, (old, now) => distance(old, now) <= NEAR)) {
+		free.delete(now)
+		paired.add(old)
+		if (old.name === '' && now.name === '') pairs.push([old, now])
+		else reworded.push(`reworded: ${said(old)} reads "${now.name}" ${at(now)}`)
 	}
+	const missing = unpaired
+		.filter((old) => !paired.has(old))
+		.map((old) => `missing: ${said(old)} ${at(old)}`)
 	const extra = [...free].map((now) => `extra: ${said(now)} ${at(now)}`)
 
 	// One change above a block moves all of it, so moves that share a shift are one line.
 	const shifts = new Map<string, Array<Piece>>()
-	const recolored: Array<string> = []
+	const restyled: Array<string> = []
 	for (const [old, now] of pairs) {
 		const [dx, dy, dw, dh] = [
 			now.x - old.x,
@@ -211,7 +303,10 @@ export function comparePieces(
 			now.width - old.width,
 			now.height - old.height,
 		]
-		if ([dx, dy, dw, dh].some((delta) => Math.abs(delta) > MOVE)) {
+		// A relative time's width is the fixture's, so it only has to keep one edge in place.
+		const anchored = / ago\b/i.test(old.name) && Math.min(Math.abs(dx), Math.abs(dx + dw)) <= MOVE
+		const deltas = anchored ? [dy, dh] : [dx, dy, dw, dh]
+		if (deltas.some((delta) => Math.abs(delta) > MOVE)) {
 			const shift = [
 				dx === 0 ? '' : `${Math.abs(dx)}px ${dx > 0 ? 'right' : 'left'}`,
 				dy === 0 ? '' : `${Math.abs(dy)}px ${dy > 0 ? 'lower' : 'higher'}`,
@@ -222,19 +317,22 @@ export function comparePieces(
 				.join(', ')
 			shifts.set(shift, [...(shifts.get(shift) ?? []), now])
 		}
-		const text = colorApart(old.color, now.color) > COLOR
-		const fill = colorApart(old.background, now.background) > COLOR
-		if (text || fill) {
-			recolored.push(
-				`recolored: ${said(now)} ${at(now)}: ` +
-					[
-						text ? `text ${old.color} → ${now.color}` : '',
-						fill ? `background ${old.background} → ${now.background}` : '',
-					]
-						.filter(Boolean)
-						.join(', '),
-			)
-		}
+		const [oldWeight = 0, oldSize = 0] = old.font.split(' ').map(parseFloat)
+		const [weight = 0, size = 0] = now.font.split(' ').map(parseFloat)
+		const changes = [
+			// An icon's color is only its currentColor, which it may not use.
+			old.name !== '' && colorApart(old.color, now.color) > COLOR
+				? `text ${old.color} → ${now.color}`
+				: '',
+			colorApart(old.background, now.background) > COLOR
+				? `background ${old.background} → ${now.background}`
+				: '',
+			// Only text shows its font.
+			old.name === '' || oldWeight === weight ? '' : `weight ${oldWeight} → ${weight}`,
+			old.name === '' || Math.abs(oldSize - size) <= 0.5 ? '' : `size ${oldSize}px → ${size}px`,
+		].filter(Boolean)
+		if (changes.length > 0)
+			restyled.push(`restyled: ${said(now)} ${at(now)}: ${changes.join(', ')}`)
 	}
 	const moved = [...shifts].map(([shift, pieces]) =>
 		pieces.length === 1
@@ -250,11 +348,11 @@ export function comparePieces(
 		extra: extra.length,
 		reworded: reworded.length,
 		moved: movedCount,
-		recolored: recolored.length,
+		restyled: restyled.length,
 	}
 	return {
 		pass: Object.values(counts).every((count) => count === 0),
 		counts,
-		lines: [...missing, ...extra, ...reworded, ...moved, ...recolored],
+		lines: [...missing, ...extra, ...reworded, ...moved, ...restyled],
 	}
 }

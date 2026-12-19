@@ -14,7 +14,7 @@ import { areaOf, STATES, type State } from './states.ts'
 const HELP = `vp run parity check [area or state ...]
   Opens the new App on its fixture, walks each state, and compares it with the old App's. With
   no names it checks every state. A state passes when no piece (button, link, box, heading or
-  text) is missing, extra, reworded, moved or recolored, at most a sliver of pixels differ
+  text) is missing, extra, reworded, moved or restyled, at most a sliver of pixels differ
   outside the pieces, and the steps land the same. Prints each difference and the picture paths.
 
 vp run parity capture --old <url> [area or state ...]
@@ -155,6 +155,11 @@ async function check(names: ReadonlyArray<string>) {
 				}
 				NodeFS.writeFileSync(files.new, now.png)
 				NodeFS.writeFileSync(files.diff, picture.diff)
+				// The old App's pieces are in recorded.json.
+				NodeFS.writeFileSync(
+					file(NEW, state, '.pieces.json'),
+					JSON.stringify(now.pieces, null, '\t'),
+				)
 				picture.crops.forEach((crop, index) => NodeFS.writeFileSync(files.crops[index]!, crop))
 				const margin = state.margin ?? MARGIN
 				const steps = [

@@ -203,6 +203,10 @@ export async function show(
 		// Off every control and out of focus, so no hover or tooltip shows.
 		await page.mouse.move(1279, 799)
 		await page.evaluate('document.activeElement?.blur()')
+		// A tooltip from the last click can outlive the mouse; no state is meant to show one.
+		await page.addStyleTag({
+			content: '[role=tooltip], .v-popper__popper { display: none !important; }',
+		})
 		await page.waitForTimeout(150)
 		return {
 			png: await page.screenshot({ animations: 'disabled', caret: 'hide' }),
