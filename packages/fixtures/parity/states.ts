@@ -1,9 +1,12 @@
 // The screens both Apps must match: where each one starts and the steps that reach it. Both Apps
 // get the same steps, so a step names what a person sees, not how either App builds it.
 
-/** One thing a person does. `click` finds a tab, link, button, menu item or checkbox by its name. */
+/**
+ * One thing a person does. `click` finds a tab, link, button, menu item or checkbox by its name,
+ * the first on the page unless `last` is set.
+ */
 export type Step =
-	| { readonly click: string }
+	| { readonly click: string; readonly last?: true }
 	| { readonly clickFirst: string }
 	| { readonly type: string; readonly into: string }
 
@@ -13,33 +16,53 @@ export interface State {
 	/** The route the App opens before the steps. */
 	readonly at: string
 	readonly steps: ReadonlyArray<Step>
+	/** The page fills the right panel too, as Browse does with its filters. */
+	readonly panel?: boolean
 	/** Share of pixels allowed to differ, from 0 to 1, when the default does not suit. */
 	readonly margin?: number
 	/** Why the margin differs. */
 	readonly why?: string
 }
 
+/**
+ * The part of the screen a state's page owns: all but the title bar and left rail, and the right
+ * panel only when the page fills it. The shell's own states check the rest.
+ */
+export const areaOf = (state: State) => ({
+	x: 64,
+	y: 48,
+	width: (state.panel ? 1280 : 980) - 64,
+	height: 800 - 48,
+})
+
 /** The App's own links to the one instance the fixture has. */
 const openSurvival: Step = { clickFirst: 'a[href^="/instance/"]' }
 
 export const STATES: ReadonlyArray<State> = [
-	{ id: 'browse/modpacks', at: '/browse/modpack', steps: [] },
-	{ id: 'browse/mods', at: '/browse/mod', steps: [] },
-	{ id: 'browse/resource-packs', at: '/browse/resourcepack', steps: [] },
-	{ id: 'browse/data-packs', at: '/browse/datapack', steps: [] },
-	{ id: 'browse/shaders', at: '/browse/shader', steps: [] },
-	{ id: 'browse/servers', at: '/browse/server', steps: [] },
-	{ id: 'browse/tab-mods', at: '/browse/modpack', steps: [{ click: 'Mods' }] },
-	{ id: 'browse/page-2', at: '/browse/mod', steps: [{ click: '2' }] },
-	{ id: 'browse/search', at: '/browse/mod', steps: [{ type: 'sodium', into: 'Search' }] },
+	{ id: 'browse/modpacks', at: '/browse/modpack', panel: true, steps: [] },
+	{ id: 'browse/mods', at: '/browse/mod', panel: true, steps: [] },
+	{ id: 'browse/resource-packs', at: '/browse/resourcepack', panel: true, steps: [] },
+	{ id: 'browse/data-packs', at: '/browse/datapack', panel: true, steps: [] },
+	{ id: 'browse/shaders', at: '/browse/shader', panel: true, steps: [] },
+	{ id: 'browse/servers', at: '/browse/server', panel: true, steps: [] },
+	{ id: 'browse/tab-mods', at: '/browse/modpack', panel: true, steps: [{ click: 'Mods' }] },
+	{ id: 'browse/page-2', at: '/browse/mod', panel: true, steps: [{ click: '2' }] },
+	{
+		id: 'browse/search',
+		at: '/browse/mod',
+		panel: true,
+		steps: [{ type: 'sodium', into: 'Search' }],
+	},
 	{
 		id: 'browse/no-results',
 		at: '/browse/mod',
+		panel: true,
 		steps: [{ type: 'qzxwvplmkj', into: 'Search' }],
 	},
 	{
 		id: 'browse/from-instance',
 		at: '/',
+		panel: true,
 		steps: [openSurvival, { click: 'Browse content' }],
 	},
 
@@ -56,6 +79,7 @@ export const STATES: ReadonlyArray<State> = [
 	{
 		id: 'instance/history-open',
 		at: '/',
-		steps: [openSurvival, { click: 'History' }, { click: 'Shared' }],
+		// The header's badge also says Shared, so the row is the last one.
+		steps: [openSurvival, { click: 'History' }, { click: 'Shared', last: true }],
 	},
 ]

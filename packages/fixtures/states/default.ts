@@ -149,7 +149,7 @@ export const defaultState = (now: DateTime.Utc): FixtureState => {
 						allowDocuments: null,
 						extraPaths: null,
 					},
-					visibleTabs: { files: true, worlds: true, screenshots: true },
+					visibleTabs: { files: true, worlds: true, screenshots: false },
 				},
 				content: [
 					{
@@ -162,7 +162,8 @@ export const defaultState = (now: DateTime.Utc): FixtureState => {
 						project_type: 'mod',
 						project_id: 'uXXizFIs',
 						version_id: 'zQSo4nxk',
-						update_version_id: null,
+						// FerriteCore 7.0.3, which the real engine finds on Modrinth.
+						update_version_id: 'sOzRw3CG',
 						modified: iso(3),
 						source_kind: null,
 						embedded_metadata: null,

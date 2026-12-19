@@ -1,4 +1,4 @@
-// The three checks: the picture, the pieces (accessibility roles and names) and where the steps land.
+// The picture check, and where the steps land. `elements.ts` has the pieces check.
 
 import pixelmatch from 'pixelmatch'
 import { PNG } from 'pngjs'
@@ -18,8 +18,10 @@ export interface Box {
 }
 
 export interface PictureDiff {
-	/** Share of pixels that differ, from 0 to 1. */
+	/** Share of the page's pixels that differ, from 0 to 1. */
 	readonly ratio: number
+	/** Share that differs outside every piece: what the pieces check cannot explain. */
+	readonly leftover: number
 	/** The old picture faded, with the different pixels in red. */
 	readonly diff: Buffer
 	/** Where the differences cluster, biggest first. */
@@ -31,31 +33,58 @@ export interface PictureDiff {
 const CELL = 16
 const PAD = 24
 
-/** The title bar and left rail, which the shell's own states check. */
-export const SHELL = [
-	{ x: 0, y: 0, width: 1280, height: 48 },
-	{ x: 0, y: 0, width: 64, height: 800 },
-]
+const red = (data: Buffer, at: number) =>
+	data[at] === 255 && data[at + 1] === 0 && data[at + 2] === 0
 
-/** Compares the pictures, counting nothing inside `ignore`. */
+/** Compares the pictures inside `area` only. `pieces` are the boxes the pieces check covers. */
 export function comparePictures(
 	oldPng: Buffer,
 	newPng: Buffer,
-	ignore: ReadonlyArray<Omit<Box, 'pixels'>> = [],
+	area: Omit<Box, 'pixels'>,
+	pieces: ReadonlyArray<Omit<Box, 'pixels'>>,
 ): PictureDiff {
 	const before = PNG.sync.read(oldPng)
 	const after = PNG.sync.read(newPng)
 	const { width, height } = before
-	for (const box of ignore)
-		PNG.bitblt(before, after, box.x, box.y, box.width, box.height, box.x, box.y)
+	const inside = (x: number, y: number, box: Omit<Box, 'pixels'>) =>
+		x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height
+	// Outside the area, the new picture takes the old one's pixels, so nothing there counts.
+	for (let y = 0; y < height; y++) {
+		for (let x = 0; x < width; x++) {
+			if (inside(x, y, area)) continue
+			const at = (y * width + x) * 4
+			before.data.copy(after.data, at, at, at + 4)
+		}
+	}
 	const diff = new PNG({ width, height })
 	const count = pixelmatch(before.data, after.data, diff.data, width, height, {
 		threshold: COLOR_THRESHOLD,
 		alpha: 0.25,
 	})
+	const covered = new Uint8Array(width * height)
+	for (const box of pieces) {
+		for (let y = Math.max(0, box.y); y < Math.min(height, box.y + box.height); y++) {
+			covered.fill(
+				1,
+				y * width + Math.max(0, box.x),
+				y * width + Math.min(width, box.x + box.width),
+			)
+		}
+	}
+	let left = 0
+	for (let index = 0; index < width * height; index++) {
+		if (!covered[index] && red(diff.data, index * 4)) left++
+	}
+	const pixels = area.width * area.height
 	const regions = clusters(diff, width, height)
 	const crops = regions.slice(0, 3).map((box) => sideBySide([before, after, diff], box))
-	return { ratio: count / (width * height), diff: PNG.sync.write(diff), regions, crops }
+	return {
+		ratio: count / pixels,
+		leftover: left / pixels,
+		diff: PNG.sync.write(diff),
+		regions,
+		crops,
+	}
 }
 
 /** Groups different pixels by touching 16px cells, so one changed control is one region. */
@@ -67,7 +96,7 @@ function clusters(diff: PNG, width: number, height: number): Array<Box> {
 		for (let x = 0; x < width; x++) {
 			const at = (y * width + x) * 4
 			// pixelmatch paints differences pure red.
-			if (diff.data[at] === 255 && diff.data[at + 1] === 0 && diff.data[at + 2] === 0) {
+			if (red(diff.data, at)) {
 				cells[Math.floor(y / CELL) * columns + Math.floor(x / CELL)]!++
 			}
 		}
@@ -127,72 +156,6 @@ function sideBySide(pictures: ReadonlyArray<PNG>, box: Box): Buffer {
 	return PNG.sync.write(out)
 }
 
-interface Piece {
-	readonly role: string
-	readonly name: string
-}
-
-/**
- * The roles and names in a Playwright aria snapshot, one per element. Roles that read the same
- * to a person count as one: the old App marks its tabs as links and its search fields as text
- * boxes.
- */
-function pieces(aria: string): Array<Piece> {
-	const alike: Record<string, string> = { tab: 'tab', link: 'tab', searchbox: 'textbox' }
-	return aria.split('\n').flatMap((line) => {
-		const match = /^\s*- (\w+)(?: "((?:[^"\\]|\\.)*)")?/.exec(line)
-		if (!match?.[1] || !COUNTED.includes(match[1])) return []
-		return [{ role: alike[match[1]] ?? match[1], name: (match[2] ?? '').trim() }]
-	})
-}
-
-const COUNTED = ['tab', 'link', 'button', 'heading', 'textbox', 'searchbox', 'checkbox', 'list']
-
-export interface PieceDiff {
-	readonly pass: boolean
-	/** Role counts that differ, as "button 214 → 26". */
-	readonly counts: ReadonlyArray<string>
-	/** Named pieces the old App has and the new one lacks, and the other way. */
-	readonly missing: ReadonlyArray<string>
-	readonly extra: ReadonlyArray<string>
-}
-
-/** At most `slack` named pieces missing, and at most `slack` added. */
-export function comparePieces(oldAria: string, newAria: string, slack = 2): PieceDiff {
-	const before = pieces(oldAria)
-	const after = pieces(newAria)
-	const roles = [...new Set([...before, ...after].map((piece) => piece.role))].sort()
-	const tally = (list: ReadonlyArray<Piece>, role: string) =>
-		list.filter((piece) => piece.role === role).length
-	const counts = roles.flatMap((role) => {
-		const [was, now] = [tally(before, role), tally(after, role)]
-		return was === now ? [] : [`${role === 'tab' ? 'tab or link' : role} ${was} → ${now}`]
-	})
-	// Spacing inside a name is layout, not wording.
-	const key = (piece: Piece) => `${piece.role} ${piece.name.replace(/\s+/g, '').toLowerCase()}`
-	const label = (piece: Piece) =>
-		`${piece.role === 'tab' ? 'tab or link' : piece.role} "${piece.name}"`
-	const lacking = (from: ReadonlyArray<Piece>, to: ReadonlyArray<Piece>) => {
-		const left = to.filter((piece) => piece.name !== '').map(key)
-		return [
-			...new Set(
-				from
-					.filter((piece) => piece.name !== '')
-					.filter((piece) => {
-						const at = left.indexOf(key(piece))
-						if (at === -1) return true
-						left.splice(at, 1)
-						return false
-					})
-					.map(label),
-			),
-		]
-	}
-	const missing = lacking(before, after)
-	const extra = lacking(after, before)
-	return { pass: missing.length <= slack && extra.length <= slack, counts, missing, extra }
-}
-
 /** Where each step should have landed and did not, said for a person. */
 export function compareSteps(
 	before: ReadonlyArray<Landed>,
@@ -204,6 +167,12 @@ export function compareSteps(
 		const problems: Array<string> = []
 		if (was.path !== now.path) problems.push(`went to ${now.path}, the old App to ${was.path}`)
 		const lacking = was.current.filter((name) => !now.current.includes(name))
+		if (was.dialog !== now.dialog)
+			problems.push(
+				was.dialog
+					? 'no dialog opened, the old App opened one'
+					: 'a dialog opened, the old App opened none',
+			)
 		if (lacking.length > 0) problems.push(`"${lacking.join('", "')}" should read as current`)
 		return problems.length === 0 ? [] : [`after step ${index + 1}: ${problems.join('; ')}`]
 	})

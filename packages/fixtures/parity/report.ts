@@ -4,14 +4,14 @@ import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 import * as NodeURL from 'node:url'
 
-import type { PieceDiff } from './compare.ts'
+import type { PieceDiff } from './elements.ts'
 import type { State } from './states.ts'
 
 export interface Result {
 	readonly state: State
+	readonly pass: boolean
 	readonly margin: number
-	readonly ratio: number
-	readonly looks: boolean
+	readonly leftover: number
 	readonly pieces: PieceDiff
 	readonly acts: boolean
 	readonly steps: ReadonlyArray<string>
@@ -26,24 +26,19 @@ const escape = (text: string) =>
 
 /** Writes `report.html` in `dir` and answers its path. */
 export function writeReport(dir: string, results: ReadonlyArray<Result>): string {
-	const passes = (result: Result) => result.looks && result.pieces.pass && result.acts
+	const passes = (result: Result) => result.pass
 	const sorted = [...results].sort(
-		(a, b) => Number(passes(a)) - Number(passes(b)) || b.ratio - a.ratio,
+		(a, b) =>
+			Number(passes(a)) - Number(passes(b)) || b.pieces.lines.length - a.pieces.lines.length,
 	)
 	const image = (path: string, label: string) =>
 		`<figure><img loading="lazy" src="${NodeURL.pathToFileURL(path).href}?${Date.now()}"><figcaption>${label}</figcaption></figure>`
 	const cards = sorted
 		.map((result) => {
-			const notes = [
-				...result.steps,
-				...result.pieces.counts.map((count) => `count: ${count}`),
-				...(result.pieces.missing.length > 0
-					? [`old has, new lacks: ${result.pieces.missing.slice(0, 10).join(', ')}`]
-					: []),
-			]
+			const notes = [...result.steps, ...result.pieces.lines]
 			return `<section class="${passes(result) ? 'pass' : 'fail'}">
 <h2>${escape(result.state.id)} <span>${passes(result) ? 'pass' : 'fail'}</span></h2>
-<p class="checks">Looks ${(result.ratio * 100).toFixed(1)}% different (margin ${(result.margin * 100).toFixed(0)}%) · Pieces ${result.pieces.pass ? 'same' : 'differ'} · Acts ${result.acts ? 'same' : 'differ'}</p>
+<p class="checks">Pieces ${result.pieces.pass ? 'same' : 'differ'} · Leftover pixels ${(result.leftover * 100).toFixed(1)}% (margin ${(result.margin * 100).toFixed(1)}%) · Acts ${result.acts ? 'same' : 'differ'}</p>
 ${notes.length > 0 ? `<ul>${notes.map((note) => `<li>${escape(note)}</li>`).join('')}</ul>` : ''}
 <div class="pictures">${image(result.files.old, 'Old')}${image(result.files.new, 'New')}${image(result.files.diff, 'Difference in red')}</div>
 </section>`

@@ -6,20 +6,26 @@ import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 
 import { openBrowser, pool, show, type Shown, WebCache } from './browser.ts'
-import { comparePictures, comparePieces, compareSteps, SHELL } from './compare.ts'
+import { comparePictures, compareSteps } from './compare.ts'
+import { comparePieces } from './elements.ts'
 import { writeReport } from './report.ts'
-import { STATES, type State } from './states.ts'
+import { areaOf, STATES, type State } from './states.ts'
 
 const HELP = `vp run parity check [area or state ...]
-  Opens the new App on its fixture, walks each state, and compares it with the old App's
-  pictures. With no names it checks every state. Prints what differs, and where the pictures are.
+  Opens the new App on its fixture, walks each state, and compares it with the old App's. With
+  no names it checks every state. A state passes when no piece (button, link, box, heading or
+  text) is missing, extra, reworded, moved or recolored, at most a sliver of pixels differ
+  outside the pieces, and the steps land the same. Prints each difference and the picture paths.
 
 vp run parity capture --old <url> [area or state ...]
   Records the old App's states from its running stack at <url>. Only the harness owner runs this.
 
 Pictures live in ${NodePath.join('~', '.amberite', 'parity')}, never in git.`
 
-/** A state passes when at most this share of its pixels differ, unless it sets its own. */
+/**
+ * A state passes when its pieces match and at most this share of its pixels differ outside
+ * them, unless it sets its own.
+ */
 const MARGIN = 0.005
 const ROOT =
 	process.env.AMBERITE_PARITY_DIR ?? NodePath.join(NodeOS.homedir(), '.amberite', 'parity')
@@ -32,7 +38,7 @@ const file = (dir: string, state: State, suffix: string) =>
 
 interface Recorded {
 	readonly time: number
-	readonly states: Record<string, Pick<Shown, 'aria' | 'landed' | 'failedStep'>>
+	readonly states: Record<string, Pick<Shown, 'pieces' | 'landed' | 'failedStep'>>
 }
 
 const recordedFile = NodePath.join(OLD, 'recorded.json')
@@ -68,19 +74,11 @@ async function capture(oldUrl: string, names: ReadonlyArray<string>) {
 			NodeFS.writeFileSync(file(OLD, state, '.png'), result.png)
 			console.log(`${result.failedStep ? 'step failed' : 'captured'}  ${state.id}`)
 			if (result.failedStep) console.log(`  ${result.failedStep}`)
-			return [
-				state.id,
-				{ aria: result.aria, landed: result.landed, failedStep: result.failedStep },
-			] as const
+			const kept = { pieces: result.pieces, landed: result.landed, failedStep: result.failedStep }
+			return [state.id, kept] as const
 		})
-		NodeFS.writeFileSync(
-			recordedFile,
-			JSON.stringify(
-				{ time, states: { ...recorded.states, ...Object.fromEntries(shown) } },
-				null,
-				'\t',
-			),
-		)
+		const states = { ...recorded.states, ...Object.fromEntries(shown) }
+		NodeFS.writeFileSync(recordedFile, JSON.stringify({ time, states }, null, '\t'))
 	} finally {
 		cache.save()
 		await browser.close()
@@ -99,23 +97,14 @@ async function withNewApp<T>(work: (url: string) => Promise<T>): Promise<T> {
 		let output = ''
 		const read = (chunk: Buffer) => {
 			// Without its colors: the server prints the port in bold.
-			output += chunk.toString().replace(/\[[0-9;]*m/g, '')
+			output += chunk.toString().replace(/\x1b\[[0-9;]*m/g, '')
 			if (output.includes(`:${port}/`)) resolve()
 		}
 		server.stdout.on('data', read)
 		server.stderr.on('data', read)
-		server.on('exit', () =>
-			reject(
-				new Error(`The new App's dev server stopped:
-${output}`),
-			),
-		)
+		server.on('exit', () => reject(new Error(`The new App's dev server stopped:\n${output}`)))
 		setTimeout(
-			() =>
-				reject(
-					new Error(`The new App's dev server did not start in 90s:
-${output}`),
-				),
+			() => reject(new Error(`The new App's dev server did not start in 90s:\n${output}`)),
 			90_000,
 		).unref()
 	})
@@ -151,10 +140,12 @@ async function check(names: ReadonlyArray<string>) {
 					(route) => `${origin}/parity.html?at=${encodeURIComponent(route)}`,
 					state,
 				)
+				const pieces = comparePieces(old.pieces, now.pieces)
 				const picture = comparePictures(
 					NodeFS.readFileSync(file(OLD, state, '.png')),
 					now.png,
-					SHELL,
+					areaOf(state),
+					[...old.pieces, ...now.pieces],
 				)
 				const files = {
 					old: file(OLD, state, '.png'),
@@ -166,20 +157,22 @@ async function check(names: ReadonlyArray<string>) {
 				NodeFS.writeFileSync(files.diff, picture.diff)
 				picture.crops.forEach((crop, index) => NodeFS.writeFileSync(files.crops[index]!, crop))
 				const margin = state.margin ?? MARGIN
-				const pieces = comparePieces(old.aria, now.aria)
 				const steps = [
 					...(now.failedStep ? [now.failedStep] : []),
 					...compareSteps(old.landed, now.landed),
 				]
+				const acts = steps.length === 0
+				const looks = picture.leftover <= margin
 				return {
 					state,
+					pass: pieces.pass && looks && acts,
 					margin,
-					looks: picture.ratio <= margin,
-					ratio: picture.ratio,
+					looks,
+					leftover: picture.leftover,
 					regions: picture.regions.slice(0, 3),
 					pieces,
 					steps,
-					acts: steps.length === 0,
+					acts,
 					unanswered: now.unanswered,
 					errors: now.errors,
 					files,
@@ -193,21 +186,23 @@ async function check(names: ReadonlyArray<string>) {
 
 	const percent = (ratio: number) => `${(ratio * 100).toFixed(1)}%`
 	for (const result of results) {
-		const pass = result.looks && result.pieces.pass && result.acts
+		const counts = Object.entries(result.pieces.counts)
+			.filter(([, count]) => count > 0)
+			.map(([kind, count]) => `${count} ${kind}`)
 		console.log(
-			`${pass ? 'PASS' : 'FAIL'}  ${result.state.id}  looks ${percent(result.ratio)} of ${percent(result.margin)}` +
-				`${result.looks ? '' : ' (over)'}  pieces ${result.pieces.pass ? 'same' : 'differ'}  acts ${result.acts ? 'same' : 'differ'}`,
+			`${result.pass ? 'PASS' : 'FAIL'}  ${result.state.id}  ` +
+				`pieces ${counts.length === 0 ? 'same' : counts.join(', ')}  ` +
+				`leftover ${percent(result.leftover)} of ${percent(result.margin)}${result.looks ? '' : ' (over)'}  ` +
+				`acts ${result.acts ? 'same' : 'differ'}`,
 		)
-		if (pass) continue
+		if (result.pass) continue
 		for (const step of result.steps) console.log(`  steps: ${step}`)
-		if (result.pieces.counts.length > 0) console.log(`  counts: ${result.pieces.counts.join(', ')}`)
-		if (result.pieces.missing.length > 0)
-			console.log(`  old has, new lacks: ${result.pieces.missing.slice(0, 15).join(', ')}`)
-		if (result.pieces.extra.length > 0)
-			console.log(`  new has, old lacks: ${result.pieces.extra.slice(0, 15).join(', ')}`)
+		for (const line of result.pieces.lines.slice(0, 25)) console.log(`  ${line}`)
+		if (result.pieces.lines.length > 25)
+			console.log(`  and ${result.pieces.lines.length - 25} more differences`)
 		for (const [index, box] of result.regions.entries())
 			console.log(
-				`  differs most at x ${box.x}-${box.x + box.width}, y ${box.y}-${box.y + box.height}` +
+				`  pixels differ most at x ${box.x}-${box.x + box.width}, y ${box.y}-${box.y + box.height}` +
 					(result.files.crops[index] ? `: ${result.files.crops[index]}` : ''),
 			)
 		if (result.unanswered.length > 0)
@@ -217,7 +212,7 @@ async function check(names: ReadonlyArray<string>) {
 		for (const error of result.errors.slice(0, 3)) console.log(`  page error: ${error}`)
 		console.log(`  old ${result.files.old}\n  new ${result.files.new}\n  diff ${result.files.diff}`)
 	}
-	const passed = results.filter((result) => result.looks && result.pieces.pass && result.acts)
+	const passed = results.filter((result) => result.pass)
 	const report = writeReport(NEW, results)
 	console.log(`\n${passed.length} of ${results.length} states pass. Report: ${report}`)
 	if (cache.fetched > 0)

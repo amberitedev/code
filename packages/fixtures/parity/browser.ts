@@ -4,18 +4,21 @@ import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 import { type BrowserContext, chromium, type Page } from 'playwright-core'
 
-import type { State, Step } from './states.ts'
+import { collect, type Piece } from './elements.ts'
+import { areaOf, type State, type Step } from './states.ts'
 
 /** What the App showed after each step: the route, and which tabs or links read as current. */
 export interface Landed {
 	readonly path: string
 	readonly current: ReadonlyArray<string>
+	/** Whether a dialog, such as a modal, is open. */
+	readonly dialog: boolean
 }
 
 export interface Shown {
 	readonly png: Buffer
-	/** The accessibility tree of the page's own area, without the title bar, rail or side panel. */
-	readonly aria: string
+	/** The pieces in the page's own area. */
+	readonly pieces: ReadonlyArray<Piece>
 	readonly landed: ReadonlyArray<Landed>
 	/** The step that could not be done, said for a person. */
 	readonly failedStep: string | null
@@ -133,7 +136,7 @@ async function perform(page: Page, step: Step): Promise<void> {
 	await named
 		.or(page.getByText(step.click, { exact: true }))
 		.filter({ visible: true })
-		.first()
+		.nth(step.last ? -1 : 0)
 		.click({ timeout: 8000 })
 		.catch(() => {
 			throw new Error(`nothing named "${step.click}" to click`)
@@ -156,28 +159,12 @@ async function landed(page: Page): Promise<Landed> {
 	return {
 		path: new URL(page.url()).pathname.replace(/\/instance\/[^/]+/, '/instance/:id'),
 		current: [...new Set(current)].sort(),
+		dialog: await page
+			.locator('[role=dialog], [role=alertdialog], dialog[open]')
+			.filter({ visible: true })
+			.count()
+			.then((count) => count > 0),
 	}
-}
-
-/**
- * The accessibility tree of the biggest element around the middle of the page that stays clear
- * of the title bar, the left rail and the right panel, which every page shares. Both Apps lay
- * those out the same, so this finds each one's page without knowing how either builds it.
- */
-async function pageArea(page: Page): Promise<string> {
-	// Text, since it runs in the page, where this package has no types.
-	await page.evaluate(`{
-		let element = document.elementFromPoint(520, 420)
-		let area = element
-		while (element?.parentElement) {
-			element = element.parentElement
-			const box = element.getBoundingClientRect()
-			if (box.left < 60 || box.top < 44 || box.right > 990) break
-			area = element
-		}
-		area?.setAttribute('data-parity-area', '')
-	}`)
-	return page.locator('[data-parity-area]').first().ariaSnapshot()
 }
 
 /**
@@ -219,7 +206,7 @@ export async function show(
 		await page.waitForTimeout(150)
 		return {
 			png: await page.screenshot({ animations: 'disabled', caret: 'hide' }),
-			aria: await pageArea(page),
+			pieces: (await page.evaluate(collect(areaOf(state)))) as ReadonlyArray<Piece>,
 			landed: steps,
 			failedStep,
 			unanswered: [...unanswered].sort(),
