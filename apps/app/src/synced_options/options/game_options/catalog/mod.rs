@@ -13,9 +13,7 @@ mod sound;
 mod version_changes;
 mod video;
 
-use super::api_types::{
-    GameOptionEditorChoice, GameOptionEditorDefinition, GameOptionMappingKind,
-};
+use super::api_types::GameOptionMappingKind;
 
 pub(super) use data_versions::LEGACY_DATA_VERSIONS;
 use known_vanilla_keys::{KNOWN_VANILLA_KEYS, NEVER_SYNC_KEYS};
@@ -36,6 +34,7 @@ pub(super) enum SettingEditor {
         min: f64,
         max: f64,
         step: f64,
+        #[allow(dead_code)] // Syncing's settings UI shows it (#348).
         unit: Option<&'static str>,
     },
     Enum(&'static [&'static str]),
@@ -70,6 +69,7 @@ pub(super) struct SupportedSetting {
     /// this key. Versioned settings carry the same ranges on each physical key.
     pub(super) since: &'static str,
     pub(super) until: &'static str,
+    #[allow(dead_code)] // Syncing's settings UI groups by it (#348).
     pub(super) category: &'static str,
     pub(super) default_on: bool,
     pub(super) editor: SettingEditor,
@@ -384,69 +384,4 @@ pub(super) fn is_never_sync_key(key: &str) -> bool {
         || key.starts_with("skip")
         || key.starts_with("hideBundleTutorial")
         || key.starts_with("key_") && !key.starts_with("key_key.")
-}
-
-pub(super) fn editor_for(
-    setting: &SupportedSetting,
-) -> GameOptionEditorDefinition {
-    let mut editor = GameOptionEditorDefinition {
-        type_: String::new(),
-        min: None,
-        max: None,
-        step: None,
-        unit: None,
-        choices: Vec::new(),
-    };
-    match setting.editor {
-        SettingEditor::Boolean => editor.type_ = "bool".to_string(),
-        SettingEditor::UnboundedInteger => {
-            editor.type_ = "integer".to_string();
-            editor.step = Some(1.0);
-        }
-        SettingEditor::Integer { min, max, step } => {
-            editor.type_ = "integer".to_string();
-            editor.min = Some(min as f64);
-            editor.max = Some(max as f64);
-            editor.step = Some(step as f64);
-        }
-        SettingEditor::UnboundedDecimal => {
-            editor.type_ = "decimal".to_string();
-            editor.step = Some(0.01);
-        }
-        SettingEditor::Decimal {
-            min,
-            max,
-            step,
-            unit,
-        } => {
-            editor.type_ = "decimal".to_string();
-            editor.min = Some(min);
-            editor.max = Some(max);
-            editor.step = Some(step);
-            editor.unit = unit.map(str::to_string);
-        }
-        SettingEditor::Enum(choices) => {
-            editor.type_ = "enum".to_string();
-            editor.choices = choices
-                .iter()
-                .map(|value| GameOptionEditorChoice {
-                    value: (*value).to_string(),
-                })
-                .collect();
-        }
-        SettingEditor::Language => editor.type_ = "text".to_string(),
-        SettingEditor::KeyBinding => editor.type_ = "key_binding".to_string(),
-    }
-    editor
-}
-
-pub(super) fn custom_setting_editor() -> GameOptionEditorDefinition {
-    GameOptionEditorDefinition {
-        type_: "external_raw".to_string(),
-        min: None,
-        max: None,
-        step: None,
-        unit: None,
-        choices: Vec::new(),
-    }
 }

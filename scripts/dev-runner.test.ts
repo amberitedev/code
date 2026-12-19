@@ -1,12 +1,10 @@
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
-import * as NodeNet from 'node:net'
 import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 
 import {
-	appLocalAddresses,
 	appTabUrl,
 	createRuntimeEnvironment,
 	createSharedSpecs,
@@ -150,10 +148,10 @@ describe('dev runner stack', () => {
 	}
 
 	it('tests several crates in one Cargo run', () => {
-		const { cargoArgs } = testBuild(paths, {}, ['engine', 'contracts'])
+		const { cargoArgs } = testBuild(paths, {}, ['engine', 'shared'])
 		expect(cargoArgs.filter((arg) => arg === '--lib')).toHaveLength(1)
 		expect(cargoArgs).toEqual(
-			expect.arrayContaining(['--package', 'engine', '--package', 'contracts']),
+			expect.arrayContaining(['--package', 'engine', '--package', 'shared']),
 		)
 	})
 
@@ -161,7 +159,7 @@ describe('dev runner stack', () => {
 		const features = (args: ReadonlyArray<string>) =>
 			args.flatMap((arg, index) => (args[index - 1] === '--features' ? [arg] : []))
 		const { cargoArgs } = testBuild(paths, {}, ['engine', 'copal'])
-		expect(features(cargoArgs)).toEqual(['amberite-app/export-ts'])
+		expect(features(cargoArgs)).toEqual([])
 	})
 
 	it('reads the mode, fixture and options of dev', () => {
@@ -200,39 +198,6 @@ describe('dev runner stack', () => {
 		)
 	})
 
-	it('keeps each App at its local address across starts, by name', async () => {
-		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'dev-runner-'))
-		const file = NodePath.join(scratch, 'local-api.json')
-		const taken = NodeNet.createServer()
-		try {
-			const [alice, bob] = await appLocalAddresses(scratch, ['alice', 'bob'])
-			expect(alice!.port).not.toBe(bob!.port)
-			// Another stack, with the Apps in another order and one more, keeps each name's address.
-			const [carol, bob2, alice2] = await appLocalAddresses(scratch, ['carol', 'bob', 'alice'])
-			expect([bob2, alice2]).toEqual([bob, alice])
-			expect([alice!.port, bob!.port]).not.toContain(carol!.port)
-			// Unusable entries are replaced: a bad port, two Apps on one port, an empty secret.
-			const kept = JSON.parse(NodeFS.readFileSync(file, 'utf8'))
-			kept.alice = { port: 0, secret: alice!.secret }
-			kept.bob = { port: carol!.port, secret: '' }
-			NodeFS.writeFileSync(file, JSON.stringify(kept))
-			const fixed = await appLocalAddresses(scratch, ['carol', 'bob', 'alice'])
-			expect(fixed[0]).toEqual(carol)
-			expect(fixed[1]!.port).not.toBe(carol!.port)
-			expect(fixed[1]!.secret).toMatch(/^[0-9a-f]{64}$/)
-			expect(fixed[2]!.port).toBeGreaterThan(0)
-			expect(fixed[2]!.secret).toBe(alice!.secret)
-			// A kept port something else holds is replaced; the secret stays.
-			await new Promise<void>((resolve) => taken.listen(fixed[0]!.port, '127.0.0.1', resolve))
-			const [moved] = await appLocalAddresses(scratch, ['carol'])
-			expect(moved!.port).not.toBe(fixed[0]!.port)
-			expect(moved!.secret).toBe(carol!.secret)
-		} finally {
-			taken.close()
-			NodeFS.rmSync(scratch, { force: true, recursive: true })
-		}
-	})
-
 	it('reads the stack a fixture wrote', () => {
 		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'dev-runner-'))
 		const file = NodePath.join(scratch, 'stack.json')
@@ -250,10 +215,6 @@ describe('dev runner stack', () => {
 
 	it('gives each App and Core isolated persistent state', () => {
 		const specs = createStackSpecs({
-			appAddresses: [
-				{ port: 50001, secret: 'one' },
-				{ port: 50002, secret: 'two' },
-			],
 			branch: 'feature',
 			corePorts: [16662, 50010],
 			env: { MODRINTH_API_URL: 'https://api.example/v2/' },
@@ -310,11 +271,6 @@ describe('dev runner stack', () => {
 		expect(apps.map((spec) => JSON.parse(spec.args.at(-1)!).username)).toEqual(['alice', 'bob'])
 		// Only the App the person asked for shows its window.
 		expect(apps.map((spec) => JSON.parse(spec.args.at(-1)!).hideWindow)).toEqual([false, true])
-		// `rs` restarts an App from this spec, so it keeps its local address.
-		expect(apps.map((spec) => JSON.parse(spec.args.at(-1)!))).toMatchObject([
-			{ localPort: 50001, localSecret: 'one' },
-			{ localPort: 50002, localSecret: 'two' },
-		])
 	})
 
 	it('runs the backend and the frontend beside the stack', () => {
@@ -522,13 +478,9 @@ describe('dev runner program cache', () => {
 })
 
 describe('dev runner tab URL', () => {
-	it("names the tab after the App's account and carries its local API base", () => {
-		expect(appTabUrl('alice', 1420, { port: 50001, secret: 'ab12' })).toBe(
-			'http://alice.localhost:1420/#local=http%3A%2F%2F127.0.0.1%3A50001%2Fab12',
-		)
+	it("names the tab after the App's account", () => {
+		expect(appTabUrl('alice', 1420)).toBe('http://alice.localhost:1420/')
 		// A host name cannot hold an underscore.
-		expect(new URL(appTabUrl('big_bob', 1420, { port: 1, secret: 'a' })).hostname).toBe(
-			'big-bob.localhost',
-		)
+		expect(new URL(appTabUrl('big_bob', 1420)).hostname).toBe('big-bob.localhost')
 	})
 })

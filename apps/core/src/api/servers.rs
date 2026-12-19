@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use contracts::ApiError;
+use shared::ApiError;
 use engine::state::{InstanceLink, SharedInstanceRole};
 use futures::{Stream, StreamExt, future};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};

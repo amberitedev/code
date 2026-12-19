@@ -4,7 +4,7 @@
 
 use std::{path::Path, time::Duration};
 
-use contracts::ApiError;
+use shared::ApiError;
 use engine::sharing::backend::Backend;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use shared::disk::label;

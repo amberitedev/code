@@ -5,7 +5,6 @@ pub use crate::sharing::diff::{
 pub use crate::sharing::history::SharedInstanceHistoryEntry;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SharedInstanceUsers {
     pub user_ids: Vec<String>,
     #[serde(default)]
@@ -39,7 +38,6 @@ impl SharedInstanceUsers {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SharedInstanceUser {
     pub id: String,
     pub joined_at: Option<DateTime<Utc>>,
@@ -49,7 +47,6 @@ pub struct SharedInstanceUser {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub enum SharedInstanceJoinType {
     Owner,
     Invite,
@@ -58,7 +55,6 @@ pub enum SharedInstanceJoinType {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SharedInstanceInstallPreview {
     pub shared_instance_id: String,
     pub version: i32,
@@ -72,12 +68,11 @@ pub struct SharedInstanceInstallPreview {
     pub content_version_ids: Vec<String>,
     pub external_files: Vec<SharedInstanceExternalFilePreview>,
     #[serde(default)]
-    pub removed_files: Vec<contracts::rest::RemovedFile>,
+    pub removed_files: Vec<RemovedFile>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SharedInstanceExternalFilePreview {
     pub file_name: String,
     pub file_type: String,
@@ -85,7 +80,6 @@ pub struct SharedInstanceExternalFilePreview {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SharedInstanceUpdatePreview {
     pub shared_instance_id: String,
     pub current_version: Option<i32>,
@@ -96,7 +90,6 @@ pub struct SharedInstanceUpdatePreview {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SharedInstancePublishPreview {
     pub shared_instance_id: String,
     pub latest_version: i32,
@@ -106,7 +99,6 @@ pub struct SharedInstancePublishPreview {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SharedInstancePublishFile {
     pub path: String,
     pub size: u64,
@@ -118,7 +110,6 @@ pub struct SharedInstancePublishFile {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SharedInstanceInviteLink {
     pub invite_id: String,
     pub expires_at: DateTime<Utc>,
@@ -127,7 +118,6 @@ pub struct SharedInstanceInviteLink {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SharedInstanceInvite {
     pub id: String,
     pub expiration: DateTime<Utc>,
@@ -137,7 +127,6 @@ pub struct SharedInstanceInvite {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SharedInstanceInviteInstallPreview {
     pub shared_instance_id: String,
     pub inviter: Option<SharedInstanceInviteCreator>,
@@ -150,7 +139,6 @@ pub struct SharedInstanceInviteInstallPreview {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SharedInstanceInviteCreator {
     pub id: String,
     pub name: String,
@@ -160,7 +148,6 @@ pub struct SharedInstanceInviteCreator {
 /// How many versions each share's local history keeps (`None` for all), and how many each
 /// share has now, by share id.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SharedHistorySettings {
     pub kept: Option<usize>,
     pub entries: HashMap<String, usize>,
@@ -169,7 +156,6 @@ pub struct SharedHistorySettings {
 /// What relinking a local instance would link it to, shown before confirming.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SharedInstanceRelinkPreview {
     pub shared_instance_id: String,
     pub name: String,
@@ -189,7 +175,6 @@ pub struct SharedInstanceRelinkPreview {
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub enum SharedInstanceRelinkBlocker {
     /// Only the owner's instance can be relinked.
     NotOwner,

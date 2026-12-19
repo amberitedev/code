@@ -1,9 +1,9 @@
 use crate::state::{Desktop, DesktopState};
 use anyhow::Context;
-use contracts::Side;
 use engine::{AccountEndpoints, Engine, EngineConfig, Feeds};
 use futures::Stream;
 use rsfx::sql_sqlite::SqliteClient;
+use shared::Side;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

@@ -1,6 +1,7 @@
-use contracts::{ApiError, ErrorCode};
 use engine::access::BoxFuture;
 use futures::{Stream, stream};
+use serde::Deserialize;
+use shared::{ApiError, ErrorCode};
 use std::sync::{Arc, OnceLock};
 use tokio::sync::watch;
 
@@ -121,12 +122,17 @@ impl EngineHandle {
 
 /// A failed directory move keeps its code, so the page can offer to retry or cancel it.
 fn startup_error(error: anyhow::Error) -> ApiError {
-    let error = crate::local_api::api_error(error);
-    match error.error {
+    tracing::warn!("{error:?}");
+    let code = ErrorCode::deserialize(serde::de::value::StrDeserializer::<
+        serde::de::value::Error,
+    >::new(engine::error_code(&error)))
+    .unwrap_or(ErrorCode::Unknown);
+    let description = format!("{error:#}");
+    match code {
         ErrorCode::DirectoryMoveNoSpace
         | ErrorCode::DirectoryMovePermissionDenied
-        | ErrorCode::DirectoryMoveFailed => error,
-        _ => ApiError::new(ErrorCode::EngineUnavailable, error.description),
+        | ErrorCode::DirectoryMoveFailed => ApiError::new(code, description),
+        _ => ApiError::new(ErrorCode::EngineUnavailable, description),
     }
 }
 

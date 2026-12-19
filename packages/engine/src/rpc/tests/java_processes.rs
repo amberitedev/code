@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use contracts::Side;
 use futures::StreamExt;
+use shared::Side;
 
 use super::super::engine_rpcs::{
     GetJavaVersions, GetSystemMemory, KillProcess, ListInstanceProcesses,

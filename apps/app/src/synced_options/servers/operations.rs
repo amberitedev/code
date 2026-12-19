@@ -23,7 +23,7 @@ use super::storage::{
 };
 use super::types::{
     CanonicalServer, DesyncServerMode, LocalServer, ProjectionEntry,
-    ProjectionOwner, ServerRecord, ServerSource, SyncedServer,
+    ProjectionOwner, ServerRecord, ServerSource,
 };
 use engine::server_list::{
     ServerListProblem, add_local, list_local, read_servers, remove_local,
@@ -796,66 +796,6 @@ pub async fn desync_server(
         compose_instance(&metadata, state).await?;
     }
     Ok(())
-}
-
-pub async fn list_synced_servers(
-    state: &Desktop,
-) -> engine::Result<Vec<SyncedServer>> {
-    let _guard = state.synced_options().lock().await;
-    Ok(read_canonical(state)
-        .await?
-        .into_iter()
-        .map(|server| {
-            let CanonicalServer { id, data } = server;
-            SyncedServer {
-                id,
-                name: data
-                    .get::<_, &str>("name")
-                    .unwrap_or_default()
-                    .to_string(),
-                address: server_address(&data),
-                accept_textures: data
-                    .get::<_, i8>("acceptTextures")
-                    .ok()
-                    .map(|value| value != 0),
-            }
-        })
-        .collect())
-}
-
-pub async fn update_synced_server(
-    state: &Desktop,
-    server: SyncedServer,
-) -> engine::Result<()> {
-    let _guard = state.synced_options().lock().await;
-    let mut canonical = read_canonical(state).await?;
-    let target = canonical
-        .iter_mut()
-        .find(|candidate| candidate.id == server.id)
-        .ok_or(ErrorKind::InputError("unknown synced server".to_string()))?;
-    update_server_data(
-        &mut target.data,
-        server.name,
-        server.address,
-        server.accept_textures,
-    );
-    commit_server_state(Some(&canonical), None, state).await?;
-    regenerate_servers(state).await
-}
-
-pub async fn remove_synced_server(
-    state: &Desktop,
-    server_id: &str,
-) -> engine::Result<()> {
-    let _guard = state.synced_options().lock().await;
-    let mut canonical = read_canonical(state).await?;
-    let previous_len = canonical.len();
-    canonical.retain(|server| server.id != server_id);
-    if canonical.len() == previous_len {
-        bail!(ErrorKind::InputError("unknown synced server".to_string()));
-    }
-    commit_server_state(Some(&canonical), None, state).await?;
-    regenerate_servers(state).await
 }
 
 pub(super) async fn compose_instance(

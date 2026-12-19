@@ -31,10 +31,10 @@
 		// Running Clippy and tests on a Tauri application requires
 		// the frontend to be built at least once first
 		"fix": {
-			"dependsOn": ["@modrinth/app-frontend#build"],
+			"dependsOn": ["@amberite/app-ui#build"],
 		},
 		"lint": {
-			"dependsOn": ["@modrinth/app-frontend#build"],
+			"dependsOn": ["@amberite/app-ui#build"],
 			"inputs": [
 				"$TURBO_DEFAULT$",
 				"$TURBO_ROOT$/Cargo.toml",
@@ -56,7 +56,7 @@
 			],
 		},
 		"test": {
-			"dependsOn": ["@modrinth/app-frontend#build"],
+			"dependsOn": ["@amberite/app-ui#build"],
 		},
 	},
 }

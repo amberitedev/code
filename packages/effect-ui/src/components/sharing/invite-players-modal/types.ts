@@ -28,7 +28,3 @@ export interface InviteLinkSettings {
 export function normalizeInviteKey(value: string) {
 	return value.trim().toLowerCase()
 }
-
-// PORT: packages/ui/src/components/sharing/invite-players-modal/invite-players-content.vue declares
-// its props (`InvitePlayersContentProps`, `InvitePlayersUserProfileLink`): the old ones held
-// callbacks and router locations, which a port's Schema props replace with events and hrefs.

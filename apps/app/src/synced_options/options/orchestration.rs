@@ -33,7 +33,6 @@ use super::pending::{self, PendingAction, PendingChange};
 use super::{COMMAND_HISTORY_FILE, HOTBAR_FILE};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SyncedOptionJoinAction {
     SeedShared,
@@ -42,14 +41,7 @@ pub enum SyncedOptionJoinAction {
     RequiresResolution,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct SyncedOptionJoinPreview {
-    pub action: SyncedOptionJoinAction,
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SyncedOptionJoinResolution {
     UseSynced,
@@ -57,7 +49,6 @@ pub enum SyncedOptionJoinResolution {
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct GlobalSyncedOptions {
     pub game_options: bool,
     pub command_history: bool,
@@ -103,18 +94,10 @@ impl GlobalSyncedOptions {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SyncedOptionCapability {
     pub option: SyncedOption,
     pub supported: bool,
     pub disabled_reason: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct SyncedOptionsOverview {
-    pub global_options: GlobalSyncedOptions,
-    pub capabilities: Vec<SyncedOptionCapability>,
 }
 
 enum CapabilityStatus {
@@ -127,19 +110,6 @@ pub async fn get_global_options(
     state: &Desktop,
 ) -> engine::Result<GlobalSyncedOptions> {
     get_global_options_with_state(state).await
-}
-
-pub async fn get_initialized_options(
-    state: &Desktop,
-) -> engine::Result<GlobalSyncedOptions> {
-    let _guard = state.synced_options().lock().await;
-    let mut options = GlobalSyncedOptions::default();
-
-    for option in SyncedOption::ALL {
-        options.set(option, canonical_exists(option, state).await?);
-    }
-
-    Ok(options)
 }
 
 pub async fn get_synced_options_folder(
@@ -169,30 +139,6 @@ async fn get_global_options_with_state(
     }
 
     Ok(options)
-}
-
-pub async fn get_overview(
-    state: &Desktop,
-    instance_id: &str,
-) -> engine::Result<SyncedOptionsOverview> {
-    let global_options = get_global_options_with_state(state).await?;
-    let metadata =
-        crate::synced_options::state::get_instance(state, instance_id)
-            .await?
-            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    let mut capabilities = Vec::with_capacity(SyncedOption::ALL.len());
-
-    for option in SyncedOption::ALL {
-        capabilities.push(
-            capability(&metadata, option, global_options.get(option), state)
-                .await,
-        );
-    }
-
-    Ok(SyncedOptionsOverview {
-        global_options,
-        capabilities,
-    })
 }
 
 async fn capability(
@@ -344,6 +290,7 @@ async fn version_capability(
 	)
 }
 
+#[cfg(test)]
 pub async fn set_global_option(
     state: &Desktop,
     option: SyncedOption,
@@ -671,156 +618,6 @@ async fn defer_option(
         .await?;
     }
     Ok(())
-}
-
-pub async fn set_instance_option(
-    state: &Desktop,
-    instance_id: &str,
-    option: SyncedOption,
-    enabled: bool,
-    resolution: Option<SyncedOptionJoinResolution>,
-) -> engine::Result<SyncedInstance> {
-    if !option.is_available() {
-        bail!(ErrorKind::InputError(
-            "data pack syncing is currently disabled".to_string(),
-        ));
-    }
-    let _guard = state.synced_options().lock().await;
-    let metadata =
-        crate::synced_options::state::get_instance(state, instance_id)
-            .await?
-            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    let previous_enabled = instance_option_enabled(&metadata, option);
-    if previous_enabled == enabled {
-        return Ok(metadata);
-    }
-    let global = get_global_options_with_state(state).await?;
-    let can_reconcile = !sync_files_are_protected(&metadata)
-        && (option_can_apply_while_running(option)
-            || !instance_is_running(&metadata, state).await?);
-    if enabled {
-        let eligibility =
-            capability(&metadata, option, global.get(option), state).await;
-        if !eligibility.supported {
-            bail!(ErrorKind::InputError(
-                eligibility.disabled_reason.unwrap_or_default(),
-            ));
-        }
-        let action =
-            instance_option_join_action(&metadata, option, state).await?;
-        if action == SyncedOptionJoinAction::RequiresResolution
-            && resolution.is_none()
-        {
-            bail!(ErrorKind::InputError(
-                "choose whether to use the synced hotbars or this instance's hotbars"
-                    .to_string(),
-            ));
-        }
-        if can_reconcile {
-            pending::cancel(option, Some(instance_id), state).await?;
-            prepare_instance_join(&metadata, option, resolution, state).await?;
-        } else {
-            pending::save(
-                PendingChange {
-                    instance_id: instance_id.to_string(),
-                    option,
-                    action: PendingAction::Join { resolution },
-                },
-                state,
-            )
-            .await?;
-        }
-    } else {
-        pending::cancel(option, Some(instance_id), state).await?;
-    }
-
-    crate::synced_options::state::set_instance_sync_preference(
-        instance_id,
-        option,
-        enabled,
-        state.db(),
-    )
-    .await?;
-    if can_reconcile {
-        let result = if enabled {
-            ensure_option(&metadata, option, state).await
-        } else {
-            detach_option(&metadata, option, state).await
-        };
-        if let Err(error) = result {
-            if option == SyncedOption::GameOptions
-                && let Err(rollback_error) =
-                    crate::synced_options::state::set_instance_sync_preference(
-                        instance_id,
-                        option,
-                        previous_enabled,
-                        state.db(),
-                    )
-                    .await
-            {
-                tracing::error!(
-                    "Failed to roll back the game-settings sync preference for {instance_id}: {rollback_error}"
-                );
-            }
-            return Err(error);
-        }
-    } else if !enabled
-        && matches!(
-            option,
-            SyncedOption::ResourcePacks | SyncedOption::DataPacks
-        )
-    {
-        detach_option(&metadata, option, state).await?;
-    }
-
-    crate::synced_options::state::get_instance(state, instance_id)
-        .await?
-        .ok_or(ErrorKind::InputError("unknown instance".to_string()).into())
-}
-
-pub async fn set_synced_option(
-    state: &Desktop,
-    instance_id: &str,
-    option: SyncedOption,
-    enabled: bool,
-    resolution: Option<SyncedOptionJoinResolution>,
-) -> engine::Result<SyncedInstance> {
-    let instance =
-        set_instance_option(state, instance_id, option, enabled, resolution)
-            .await?;
-
-    engine::changes::instance(state, &instance.instance.id);
-    if let Err(error) = reconcile_instance(state, instance_id).await {
-        tracing::warn!(
-            "Synced options could not catch up with {instance_id}: {error}"
-        );
-    }
-
-    Ok(instance)
-}
-
-pub async fn get_instance_option_join_preview(
-    state: &Desktop,
-    instance_id: &str,
-    option: SyncedOption,
-) -> engine::Result<SyncedOptionJoinPreview> {
-    let _guard = state.synced_options().lock().await;
-    let metadata =
-        crate::synced_options::state::get_instance(state, instance_id)
-            .await?
-            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    let global = get_global_options_with_state(state).await?;
-    let eligibility =
-        capability(&metadata, option, global.get(option), state).await;
-    if !eligibility.supported {
-        bail!(ErrorKind::InputError(
-            eligibility.disabled_reason.unwrap_or_default(),
-        ));
-    }
-
-    Ok(SyncedOptionJoinPreview {
-        action: instance_option_join_action(&metadata, option, state).await?,
-    })
 }
 
 async fn instance_option_join_action(

@@ -80,7 +80,6 @@ pub struct ChangedPaths {
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct LoadingBar {
     pub loading_bar_uuid: Uuid,
     pub message: String,
@@ -114,10 +113,8 @@ impl Drop for LoadingBarId {
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(tag = "type")]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "export-ts", ts(tag = "type", rename_all = "snake_case"))]
 pub enum LoadingBarType {
     LegacyDataMigration,
     DirectoryMove {
@@ -179,28 +176,20 @@ mod log_types {
     use serde::{Deserialize, Serialize};
 
     #[derive(Clone, Serialize, Deserialize)]
-    #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
     #[serde(tag = "type", rename_all = "snake_case")]
-    #[cfg_attr(
-        feature = "export-ts",
-        ts(tag = "type", rename_all = "snake_case")
-    )]
     pub enum LogEvent {
         Log4j(Log4jEvent),
         Legacy { message: String },
     }
 
     #[derive(Clone, Serialize, Deserialize)]
-    #[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
     pub struct LogPayload {
         pub instance_id: String,
         /// The game's log buffer numbers its messages, so a reader that read the buffer skips the
         /// ones it held. In-process only; 0 for a line no buffer holds.
         #[serde(skip)]
-        #[cfg_attr(feature = "export-ts", ts(skip))]
         pub seq: u64,
         #[serde(flatten)]
-        #[cfg_attr(feature = "export-ts", ts(flatten))]
         pub event: LogEvent,
     }
 }

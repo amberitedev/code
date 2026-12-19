@@ -8,7 +8,6 @@ pub(in crate::synced_options) mod pending;
 const COMMAND_HISTORY_FILE: &str = "command_history.txt";
 const HOTBAR_FILE: &str = "hotbar.nbt";
 
-pub use self::command_history::{get_command_history, set_command_history};
 pub(super) use self::files::{
     CheckpointStatus, begin_checkpoint, checkpoint, detach_link, ensure_link,
     finish_checkpoint, finish_plain_checkpoint, instance_dir,
@@ -17,14 +16,11 @@ pub(super) use self::files::{
     sync_files_are_protected,
 };
 pub(super) use self::orchestration::instance_option_supported;
+#[cfg(test)]
+pub use self::orchestration::set_global_option;
 pub use self::orchestration::{
-    GlobalSyncedOptions, SyncedOptionJoinPreview, SyncedOptionJoinResolution,
-    SyncedOptionsOverview, get_global_options, get_initialized_options,
-    get_instance_option_join_preview, get_overview, get_synced_options_folder,
-    prepare_instance_update, reconcile_all, reconcile_changed_file,
-    reconcile_instance, reconcile_instance_after_pack_update,
-    remove_generated_instance_files, set_global_option, set_synced_option,
+    GlobalSyncedOptions, get_global_options, get_synced_options_folder,
+    prepare_instance_update, reconcile_changed_file, reconcile_instance,
+    reconcile_instance_after_pack_update, remove_generated_instance_files,
     start, synced_options_path,
 };
-#[cfg(all(test, feature = "export-ts"))]
-pub use self::orchestration::{SyncedOptionCapability, SyncedOptionJoinAction};

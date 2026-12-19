@@ -6,7 +6,7 @@ use engine::ErrorKind;
 use engine::state::{CachedEntry, InstanceMetadata};
 use engine::util::{fetch, io};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 rsfx::import!({ Project } from "@amberite/contracts/modrinth");
@@ -22,39 +22,6 @@ pub(super) struct Snapshot {
     pub instance_id: String,
     pub game_version: String,
     pub mods: Vec<ArchiveSource>,
-}
-
-pub(super) async fn mod_projects(
-    state: &Desktop,
-    hashes: &[&str],
-) -> engine::Result<HashMap<String, Project>> {
-    let files = CachedEntry::get_file_many(
-        hashes,
-        None,
-        state.pool(),
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
-    let project_ids: std::collections::HashSet<_> =
-        files.iter().map(|file| file.project_id.as_str()).collect();
-    let projects = state
-        .modrinth
-        .projects(&project_ids.into_iter().collect::<Vec<_>>())
-        .await?;
-    let projects: HashMap<_, _> = projects
-        .into_iter()
-        .map(|project| (project.id.clone(), project))
-        .collect();
-    Ok(files
-        .into_iter()
-        .filter_map(|file| {
-            projects
-                .get(&file.project_id)
-                .cloned()
-                .map(|project| (file.hash, project))
-        })
-        .collect())
 }
 
 pub(super) fn root(state: &Desktop) -> PathBuf {

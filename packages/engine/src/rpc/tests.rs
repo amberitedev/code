@@ -12,7 +12,7 @@ use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::Duration;
 
-use contracts::Side;
+use shared::Side;
 
 use futures::StreamExt;
 use rsfx::rpc::{

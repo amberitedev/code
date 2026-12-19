@@ -692,7 +692,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
         .ok_or(crate::ErrorKind::InputError(format!(
             "unknown instance {instance_id}"
         )))?;
-    if state.side == contracts::Side::Server {
+    if state.side == shared::Side::Server {
         return super::sandboxed_install::install_pack(
             state,
             instance_id,

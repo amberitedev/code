@@ -12,10 +12,6 @@ pub(crate) use storage::reconcile_retention;
 
 pub(super) use operations::seed_from_instance;
 pub(crate) use operations::sync_new_pack;
-pub use operations::{
-    desync_pack, get_pack_sync_preview, list_synced_packs, remove_synced_pack,
-    set_synced_pack_enabled, sync_pack, upload_synced_pack,
-};
 pub(crate) use reconciliation::decorate_content;
 pub use reconciliation::reconcile_after_content_change;
 pub(super) use reconciliation::{
@@ -73,24 +69,6 @@ struct PackPlacement {
     /// The pack path used by the last reconciled resourcePacks selection.
     #[serde(default)]
     resource_pack_selection_path: Option<String>,
-}
-
-#[derive(Clone, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct PackSyncTarget {
-    pub instance_id: String,
-    pub name: String,
-    pub game_version: String,
-    pub compatible: bool,
-    pub participating: bool,
-}
-
-#[derive(Clone, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct PackSyncPreview {
-    #[cfg_attr(feature = "export-ts", ts(type = "unknown"))]
-    pub pack: ContentItem,
-    pub instances: Vec<PackSyncTarget>,
 }
 
 fn pack_option(project_type: ProjectType) -> engine::Result<SyncedOption> {

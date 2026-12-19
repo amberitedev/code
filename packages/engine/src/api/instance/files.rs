@@ -1,7 +1,5 @@
 use crate::state::content_store;
-use crate::state::content_store::{
-    ReadableContent, content_file_path, validate_relative,
-};
+use crate::state::content_store::{content_file_path, validate_relative};
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
 use crate::{Engine, ErrorKind};
 use anyhow::bail;
@@ -11,46 +9,6 @@ use tokio::fs;
 
 fn normalized(path: &str) -> &str {
     path.trim_start_matches('/')
-}
-
-async fn resolve(
-    state: &Engine,
-    instance_id: &str,
-    path: &str,
-    writing: bool,
-) -> crate::Result<ReadableContent> {
-    let path = normalized(path);
-    let instance = instance_rows::get_instance_by_id(instance_id, &state.pool)
-        .await?
-        .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    let base = state
-        .content_store
-        .instance_path(&instance.path, "")
-        .await?;
-    if path.is_empty() {
-        if writing {
-            bail!(ErrorKind::InputError(
-                "the instance directory cannot be changed in the Files tab"
-                    .to_string(),
-            ));
-        }
-        if fs::symlink_metadata(&base).await?.file_type().is_symlink() {
-            bail!(ErrorKind::InputError(
-                "the instance directory must not be a symbolic link"
-                    .to_string(),
-            ));
-        }
-        return Ok(ReadableContent::Local(base));
-    }
-    validate_relative(path)?;
-    if writing {
-        ManagedPaths::load(state, instance_id)
-            .await?
-            .ensure_writable(path)?;
-    }
-    Ok(ReadableContent::Local(
-        local_destination(state, &instance.path, path).await?,
-    ))
 }
 
 async fn local_destination(
@@ -250,23 +208,6 @@ impl InstanceFileWriter {
             })
             .await
     }
-}
-
-pub async fn save_instance_file_as(
-    state: &Engine,
-    instance_id: &str,
-    source: &str,
-    destination: &Path,
-) -> crate::Result<()> {
-    state
-        .content_store
-        .with_files(async {
-            check_save_destination(state, destination).await?;
-            let content = resolve(state, instance_id, source, false).await?;
-            fs::copy(content.path(), destination).await?;
-            Ok(())
-        })
-        .await
 }
 
 /// Refuses a save into the App's own store or instance directories, or over a symbolic link.

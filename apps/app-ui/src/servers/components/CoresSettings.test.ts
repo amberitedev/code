@@ -1,6 +1,5 @@
 import type { ListedCore } from '@amberite/contracts/backend'
-import type { StorageStatus } from '@amberite/contracts/core'
-import { PROTOCOL_VERSION } from '@amberite/contracts/protocol'
+import { PROTOCOL_VERSION, type StorageStatus } from '@amberite/contracts/core'
 import { FocusInputOnClick } from '@amberite/effect-ui/components/base/inputs/Input'
 import { ConfirmModal } from '@amberite/effect-ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/effect-ui/providers/i18n'

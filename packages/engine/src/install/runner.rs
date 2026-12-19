@@ -228,7 +228,7 @@ pub(crate) async fn remove_existing_pack_content(
     instance_id: &str,
 ) -> crate::Result<HashSet<String>> {
     // A server's pack install plans the update over the files it tracks.
-    if state.side == contracts::Side::Server {
+    if state.side == shared::Side::Server {
         return Ok(HashSet::new());
     }
     let metadata = crate::state::instances::commands::get_instance_metadata(

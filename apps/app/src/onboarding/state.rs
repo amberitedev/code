@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Executor, Sqlite};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct OnboardingChecklist {
     pub has_created_instance: bool,
     pub has_logged_into_minecraft: bool,

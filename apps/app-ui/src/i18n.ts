@@ -1,5 +1,5 @@
-import englishApp from '../../app-frontend/src/locales/en-US/index.json'
-import englishUi from '../../../packages/ui/src/locales/en-US/index.json'
+import englishApp from './locales/en-US/index.json'
+import englishUi from '../../../packages/effect-ui/src/locales/en-US/index.json'
 import {
 	buildLocaleMessages,
 	type CrowdinMessages,
@@ -12,17 +12,20 @@ import * as Schema from 'effect/Schema'
 import { HttpClient } from 'effect/http'
 import { Command } from 'effect/ui'
 
-// The catalogs stay where Crowdin syncs them until the Vue App is gone.
-const localeUrls = import.meta.glob<string>('../../app-frontend/src/locales/*/index.json', {
+// Crowdin syncs these folders (`crowdin.yml`).
+const localeUrls = import.meta.glob<string>('./locales/*/index.json', {
 	eager: true,
 	query: '?url',
 	import: 'default',
 })
-const uiLocaleUrls = import.meta.glob<string>('../../../packages/ui/src/locales/*/index.json', {
-	eager: true,
-	query: '?url',
-	import: 'default',
-})
+const uiLocaleUrls = import.meta.glob<string>(
+	'../../../packages/effect-ui/src/locales/*/index.json',
+	{
+		eager: true,
+		query: '?url',
+		import: 'default',
+	},
+)
 
 const english = buildLocaleMessages({
 	'./app/en-US/index.json': { default: englishApp },
@@ -50,8 +53,8 @@ const loadLocale = Effect.fn('LoadLocale')(function* (requested: string) {
 	const locale = LOCALES.some(({ code }) => code === requested) ? requested : FALLBACK_LOCALE
 	if (locale === FALLBACK_LOCALE) return englishIntl
 	const [app, ui] = yield* Effect.all([
-		fetchMessages(localeUrls[`../../app-frontend/src/locales/${locale}/index.json`]),
-		fetchMessages(uiLocaleUrls[`../../../packages/ui/src/locales/${locale}/index.json`]),
+		fetchMessages(localeUrls[`./locales/${locale}/index.json`]),
+		fetchMessages(uiLocaleUrls[`../../../packages/effect-ui/src/locales/${locale}/index.json`]),
 	])
 	return makeVIntl(locale, {
 		...english,

@@ -28,7 +28,3 @@ export interface ProjectLayoutSetting {
 	type: ProjectDisplayLocation
 	layout: ProjectLayout
 }
-
-// PORT: packages/ui/src/layouts/shared/appearance-settings/providers/appearance-settings.ts decides
-// how a setting is read and written. The old `AppearanceRef`, `AppearanceSetter` and
-// `WritableAppearanceSetting` were Vue refs and setter callbacks.

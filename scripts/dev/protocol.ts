@@ -10,7 +10,7 @@ import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 /**
- * `starting` until it answers (its port opens, or an App's local API is healthy). `stopped` was
+ * `starting` until it answers (its port opens, or an App's rsfx dev server does). `stopped` was
  * asked for and stays that way until `rs <name>`. `failed` kept exiting or did not build, and
  * also waits for `rs <name>`.
  */

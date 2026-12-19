@@ -18,7 +18,6 @@ use crate::{
     util::{fetch::*, io},
 };
 use anyhow::{Context, bail};
-use contracts::Side;
 use futures::prelude::*;
 use minecraft_meta_manifest::minecraft::{LoggingConfiguration, LoggingSide};
 use minecraft_meta_manifest::{
@@ -27,6 +26,7 @@ use minecraft_meta_manifest::{
     minecraft::{Asset, AssetsIndex, Library, Version as GameVersion},
 };
 use reqwest::Method;
+use shared::Side;
 use std::{
     future::Future,
     pin::Pin,

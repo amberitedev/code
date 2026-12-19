@@ -11,7 +11,7 @@
 		"fix:ancillary": "prettier --write ."
 	},
 	"dependencies": {
-		"@modrinth/app-frontend": "workspace:*"
+		"@amberite/app-ui": "workspace:*"
 	},
 	"devDependencies": {
 		"@tauri-apps/cli": "2.12.6"

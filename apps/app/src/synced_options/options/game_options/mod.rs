@@ -24,48 +24,19 @@ use crate::state::Desktop;
 mod api_types;
 mod catalog;
 mod fullscreen;
-mod instance_support;
 mod launch_overrides;
-mod local_settings_editor;
 mod locales;
 mod options_file;
 mod pack_updates;
 mod read_instance_changes;
 mod resource_pack_options;
-mod settings_editor;
 mod source_selection;
 mod write_shared_settings;
 
-#[cfg(all(test, feature = "export-ts"))]
-pub use crate::synced_options::state::{CanonicalValue, GameOptionKind};
-#[cfg(all(test, feature = "export-ts"))]
-pub use api_types::{
-    EditableGameSetting, GameOptionCompatibility,
-    GameOptionCompatibilityBucket, GameOptionCompatibilityReason,
-    GameOptionCompatibilityStatus, GameOptionEditorChoice,
-    GameOptionEditorDefinition, GameOptionMappingKind,
-    GameOptionValidationIssue, GameOptionValueState, GameOptionsSourceIssue,
-    GameSettingCategory, GameSettingChange,
-};
-pub use api_types::{
-    GameOptionsSourceCandidate, GameSettingsEditorState,
-    SaveGameSettingsResult, UpdateGameSettingsRequest,
-};
 pub use launch_overrides::{apply_launcher_overrides, sync_before_launch};
-pub use local_settings_editor::{
-    get_config as get_local_config, preview_changes as preview_local_changes,
-    save_changes as save_local_changes,
-};
 pub use locales::queue_game_locale_index;
 pub(crate) use locales::{GameLocaleIndexer, start_game_locale_indexer};
-#[cfg(all(test, feature = "export-ts"))]
-pub use locales::{
-    GameSettingLocaleLabel, GameSettingSource, GameSettingSourceProject,
-};
-pub use locales::{GameSettingLocaleLabels, get_game_setting_locale_labels};
 pub use pack_updates::capture_pack_base;
-pub use settings_editor::{get_config, preview_changes, save_changes};
-pub use source_selection::list_sync_sources;
 
 pub(crate) use fullscreen::{
     shared_fullscreen_value, update_shared_fullscreen_from_app,

@@ -45,9 +45,7 @@ const models = () => {
 						: out.push(m.getValue())
 					done = true
 				}
-				Object.values(f.memoizedProps ?? {}).forEach(
-					(v) => !done && (check(v), check(v?.current)),
-				)
+				Object.values(f.memoizedProps ?? {}).forEach((v) => !done && (check(v), check(v?.current)))
 				for (let st = f.memoizedState, k = 0; st && k < 30 && !done; st = st.next, k++) {
 					check(st.memoizedState)
 					check(st.memoizedState?.current)
@@ -120,14 +118,7 @@ The repository does not contain the script that generated the README. Edit the f
   - For a renamed key, change only the supported range.
   - Put new rows in plain ASCII sort order. Pad each cell to the width of its column.
 
-## 5. Add the Frontend Labels
-
-1. Open `apps/app-frontend/src/features/settings/syncing/game-settings-modal/messages.ts`.
-2. Add each new setting to `catalogSettingMessages` or `catalogKeyMessages`. Then add the setting to the map from setting ID to label.
-3. Run `vp run --filter @modrinth/app-frontend intl:extract`.
-   - If the dependencies are not installed, add the entries manually to `src/locales/en-US/index.json`. Keep the keys in sorted order.
-
-## 6. Verify and Report
+## 5. Verify and Report
 
 1. Run `vp run check:changed`.
 2. Report your results to the user.

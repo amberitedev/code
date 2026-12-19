@@ -5,8 +5,8 @@ use std::sync::Arc;
 use futures::StreamExt;
 
 use crate::sharing::backend::fake::FakeBackend;
-use contracts::Side;
 use rsfx::rpc::RpcClient;
+use shared::Side;
 
 use super::super::EngineRpcs;
 use super::super::engine_rpcs::{

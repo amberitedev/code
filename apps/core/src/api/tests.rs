@@ -174,7 +174,7 @@ impl Core {
     /// The owner's fresh ticket, as a dangerous call carries it.
     fn ticketed(&self) -> CallOptions {
         CallOptions::default()
-            .header(contracts::TICKET_HEADER, self.ticket("owner"))
+            .header(shared::TICKET_HEADER, self.ticket("owner"))
     }
 
     /// A `/files` route with a session token and a `Range`, unread.
@@ -402,14 +402,14 @@ async fn dangerous_calls_need_a_fresh_ticket_of_the_owner() {
         DeleteServerError::FreshTicketNeeded
     );
     let stranger = CallOptions::default()
-        .header(contracts::TICKET_HEADER, core.ticket("stranger"));
+        .header(shared::TICKET_HEADER, core.ticket("stranger"));
     refused!(
         owner.call_with(delete(), stranger).await,
         DeleteServerError::FreshTicketNeeded
     );
     let ticket = core.ticket("owner");
     let options =
-        || CallOptions::default().header(contracts::TICKET_HEADER, &ticket);
+        || CallOptions::default().header(shared::TICKET_HEADER, &ticket);
     owner.call_with(delete(), options()).await.unwrap();
     assert!(!core.state.servers.paths().server(&core.server).exists());
     refused!(
@@ -1370,7 +1370,7 @@ async fn rpc_socket<G: rsfx::rpc::RpcGroup>(
             .unwrap();
     tokio::spawn(connection.with_upgrades());
     let mut request = Request::get("/rpc")
-        .header(UPGRADE, contracts::RPC_PROTOCOL)
+        .header(UPGRADE, shared::RPC_PROTOCOL)
         .header(CONNECTION, "upgrade");
     if let Some(token) = token.filter(|token| !token.is_empty()) {
         request = request.header(AUTHORIZATION, format!("Bearer {token}"));
@@ -1499,7 +1499,7 @@ async fn server_settings_answer_the_owner_and_follow_each_write() {
                 settings: settings.clone(),
             },
             CallOptions::default()
-                .header(contracts::TICKET_HEADER, core.ticket("owner")),
+                .header(shared::TICKET_HEADER, core.ticket("owner")),
         )
         .await
         .unwrap();

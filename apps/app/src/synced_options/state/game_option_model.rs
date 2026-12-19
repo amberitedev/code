@@ -5,8 +5,6 @@ use serde::{Deserialize, Serialize};
 /// Minecraft versions sometimes store the same setting in different ways. We
 /// convert those formats into one of these values before syncing them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "export-ts", ts(rename = "GameOptionCanonicalValue"))]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum CanonicalValue {
     Bool(bool),
@@ -36,7 +34,6 @@ impl CanonicalValue {
 
 /// Whether a setting comes from Minecraft itself or was added by a mod.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum GameOptionKind {
     Vanilla,
@@ -46,7 +43,6 @@ pub enum GameOptionKind {
 /// A shared game setting loaded from the database.
 #[derive(Clone)]
 pub(crate) struct StoredOption {
-    pub(crate) option_id: String,
     pub(crate) kind: GameOptionKind,
     pub(crate) raw_key: Option<String>,
     pub(crate) value: Option<CanonicalValue>,

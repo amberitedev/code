@@ -1,5 +1,5 @@
-// The App's translations: the same message ids, Crowdin files and ICU formatting as the old
-// `useVIntl()` (`packages/ui/src/composables/i18n.ts`), without vue-i18n. Views read the current
+// The App's translations: the same message ids, Crowdin files and ICU formatting as Modrinth's
+// `useVIntl()`, without vue-i18n. Views read the current
 // formatter through the `I18n` shared key (`providers/i18n.ts`).
 
 import IntlMessageFormat, { type FormatXMLElementFn, type PrimitiveType } from 'intl-messageformat'

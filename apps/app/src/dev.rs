@@ -20,9 +20,6 @@ pub struct DevAppConfig {
     /// Keeps the native window off the desktop; the App is used from a browser tab.
     #[serde(default)]
     pub hide_window: bool,
-    /// The local server's address, which the runner prints in tab URLs.
-    pub local_port: Option<u16>,
-    pub local_secret: Option<String>,
 }
 
 static CONFIG: OnceLock<Option<DevAppConfig>> = OnceLock::new();

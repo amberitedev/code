@@ -7,7 +7,7 @@ import { type Config, optimize } from 'svgo'
 import type { XastChild, XastElement, XastRoot } from 'svgo/lib/types'
 import type { Plugin } from 'vite'
 
-/** The old App's SVGO setup (apps/app-frontend/vite.config.ts), so an icon's markup matches. */
+/** Modrinth's App's SVGO setup, so an icon's markup matches upstream's. */
 const SVGO: Config = {
 	plugins: [
 		{

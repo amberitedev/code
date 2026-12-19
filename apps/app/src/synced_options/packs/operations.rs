@@ -2,28 +2,20 @@ use super::super::options::{
     get_global_options, instance_is_running, instance_option_enabled,
     option_can_apply_while_running, sync_files_are_protected,
 };
-use super::reconciliation::{
-    apply_all, apply_removal, participating, synced_instance_ids,
-};
+use super::reconciliation::{apply_all, participating};
 use super::storage::{cache_bytes, read_library, write_library};
-use super::{
-    PackLibrary, PackPlacement, PackSyncPreview, PackSyncTarget, SyncedPack,
-    pack_option, version_compatible,
-};
+use super::{PackLibrary, PackPlacement, SyncedPack, pack_option};
 use crate::state::Desktop;
 use crate::synced_options::state::SyncedInstance;
 use anyhow::{Context, bail};
 use bytes::Bytes;
-use engine::server_list::DesyncServerMode;
 use engine::state::instances::commands;
 use engine::state::{
-    ContentItem, ContentSourceKind, InstanceMetadata, ProjectType,
-    SyncedOption, SyncedPackInfo,
+    ContentItem, ContentSourceKind, InstanceMetadata, ProjectType, SyncedOption,
 };
 use engine::util::io;
 use engine::{ErrorKind, InvalidPack};
 use std::io::{Cursor, Read};
-use std::path::Path;
 use uuid::Uuid;
 
 async fn source(
@@ -191,68 +183,6 @@ fn existing_pack<'a>(
                         .is_some_and(|existing| existing.id == project.id)
                 }))
     })
-}
-
-pub async fn get_pack_sync_preview(
-    state: &Desktop,
-    instance_id: &str,
-    project_path: &str,
-) -> engine::Result<PackSyncPreview> {
-    let (metadata, item) = source(instance_id, project_path, state).await?;
-    let candidate = pack_from_item(item, &metadata, state).await?;
-    let library = read_library(state).await?;
-    let existing = existing_pack(&library, &candidate);
-    let pack = existing.map_or(&candidate, |(_, pack)| pack);
-    let versions = if let Some(project) = &pack.item.project {
-        Some(state.modrinth.project_versions(&project.id).await?)
-    } else {
-        None
-    };
-    let global = get_global_options(state).await?;
-    let instances = crate::synced_options::state::list_instances(state)
-        .await?
-        .iter()
-        .map(|instance| {
-            let excluded = existing.is_some_and(|(id, _)| {
-                library
-                    .instances
-                    .get(&instance.instance.id)
-                    .and_then(|items| items.get(id))
-                    .is_some_and(|placement| placement.excluded)
-            });
-            PackSyncTarget {
-                instance_id: instance.instance.id.clone(),
-                name: instance.instance.name.clone(),
-                game_version: instance.applied_content_set.game_version.clone(),
-                compatible: versions.as_ref().map_or_else(
-                    || {
-                        pack.game_versions.contains(
-                            &instance.applied_content_set.game_version,
-                        )
-                    },
-                    |versions| {
-                        versions.iter().any(|version| {
-                            version_compatible(pack, version, instance)
-                        })
-                    },
-                ),
-                participating: participating(instance, pack, global)
-                    && (instance.instance.id == instance_id || !excluded),
-            }
-        })
-        .collect();
-    Ok(PackSyncPreview {
-        pack: pack.item.clone(),
-        instances,
-    })
-}
-
-pub async fn sync_pack(
-    state: &Desktop,
-    instance_id: &str,
-    project_path: &str,
-) -> engine::Result<()> {
-    sync_pack_inner(state, instance_id, project_path, false).await
 }
 
 pub(in crate::synced_options) async fn seed_from_instance(
@@ -490,195 +420,6 @@ async fn sync_pack_once(
         );
     }
     apply_all(&mut library, state).await?;
-    engine::changes::content(state, instance_id);
-    Ok(())
-}
-
-pub async fn list_synced_packs(
-    state: &Desktop,
-    project_type: ProjectType,
-) -> engine::Result<Vec<ContentItem>> {
-    pack_option(project_type)?;
-    let library = read_library(state).await?;
-    let global = get_global_options(state).await?;
-    let instances = crate::synced_options::state::list_instances(state).await?;
-    Ok(library
-        .packs
-        .iter()
-        .filter(|(_, pack)| pack.item.project_type == project_type)
-        .map(|(id, pack)| {
-            let mut item = pack.item.clone();
-            item.synced_pack = Some(SyncedPackInfo {
-                id: id.clone(),
-                instance_ids: synced_instance_ids(
-                    id, &library, &instances, global,
-                ),
-                update_pending: library
-                    .instances
-                    .values()
-                    .filter_map(|placements| placements.get(id))
-                    .any(|placement| {
-                        !placement.excluded
-                            && !placement.suspended
-                            && (placement.pending
-                                || placement.error.is_some()
-                                || placement.enabled != pack.item.enabled)
-                    }),
-            });
-            item
-        })
-        .collect())
-}
-
-pub async fn upload_synced_pack(
-    state: &Desktop,
-    path: &Path,
-    project_type: ProjectType,
-    game_versions: Vec<String>,
-) -> engine::Result<()> {
-    let option = pack_option(project_type)?;
-    if game_versions.is_empty() {
-        bail!(ErrorKind::InputError(
-            "select the Minecraft versions this pack supports".to_string(),
-        ));
-    }
-    if !get_global_options(state).await?.get(option) {
-        bail!(ErrorKind::InputError(
-            "enable pack syncing before adding packs".to_string(),
-        ));
-    }
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| path_util::is_safe_file_name(name))
-        .ok_or(ErrorKind::InputError("invalid pack filename".to_string()))?
-        .to_string();
-    let bytes = Bytes::from(io::read(path).await?);
-    let validation_bytes = bytes.clone();
-    tokio::task::spawn_blocking(move || {
-        validate_pack(&validation_bytes, project_type)
-    })
-    .await??;
-    let size = bytes.len() as u64;
-    let sha1 = engine::util::fetch::sha1_async(bytes.clone()).await?;
-    let sha512 = cache_bytes(bytes, state).await?;
-    let _guard = state.synced_options().lock().await;
-    if !get_global_options(state).await?.get(option) {
-        bail!(ErrorKind::InputError(
-            "pack syncing was disabled while preparing the upload".to_owned(),
-        ));
-    }
-    let mut library = read_library(state).await?;
-    if library
-        .packs
-        .values()
-        .any(|pack| pack.sha1 == sha1 && pack.item.project_type == project_type)
-    {
-        return Ok(());
-    }
-    let id = Uuid::new_v4().to_string();
-    library.packs.insert(
-        id.clone(),
-        SyncedPack {
-            blob_sha512: sha512,
-            sha1,
-            game_versions,
-            selected: (project_type == ProjectType::ResourcePack)
-                .then_some(false),
-            item: ContentItem {
-                server: None,
-                id,
-                file_name,
-                file_path: String::new(),
-                size,
-                enabled: true,
-                locked: false,
-                project_type,
-                project: None,
-                version: None,
-                environment: None,
-                owner: None,
-                has_update: false,
-                update_version_id: None,
-                date_added: Some(chrono::Utc::now().to_rfc3339()),
-                source_kind: Some(ContentSourceKind::Local),
-                embedded_metadata: None,
-                synced_pack: None,
-            },
-        },
-    );
-    apply_all(&mut library, state).await
-}
-
-pub async fn set_synced_pack_enabled(
-    state: &Desktop,
-    pack_id: &str,
-    enabled: bool,
-) -> engine::Result<()> {
-    let _guard = state.synced_options().lock().await;
-    let mut library = read_library(state).await?;
-    let pack = library
-        .packs
-        .get_mut(pack_id)
-        .ok_or(ErrorKind::InputError("unknown synced pack".to_string()))?;
-    pack_option(pack.item.project_type)?;
-    pack.item.enabled = enabled;
-    apply_all(&mut library, state).await
-}
-
-pub async fn remove_synced_pack(
-    state: &Desktop,
-    pack_id: &str,
-) -> engine::Result<()> {
-    let _guard = state.synced_options().lock().await;
-    let mut library = read_library(state).await?;
-    let pack = library
-        .packs
-        .get(pack_id)
-        .ok_or(ErrorKind::InputError("unknown synced pack".to_string()))?;
-    pack_option(pack.item.project_type)?;
-    library.packs.remove(pack_id);
-    apply_removal(pack_id, &mut library, state).await
-}
-
-pub async fn desync_pack(
-    state: &Desktop,
-    instance_id: &str,
-    pack_id: &str,
-    mode: DesyncServerMode,
-) -> engine::Result<()> {
-    let _guard = state.synced_options().lock().await;
-    let metadata =
-        crate::synced_options::state::get_instance(state, instance_id)
-            .await?
-            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    engine::instance::ensure_metadata_content_unlocked(&metadata)?;
-    if sync_files_are_protected(&metadata) {
-        bail!(ErrorKind::InputError(
-            "wait for the instance to finish installing before changing pack syncing"
-                .to_string(),
-        ));
-    }
-    let mut library = read_library(state).await?;
-    let pack = library
-        .packs
-        .get(pack_id)
-        .ok_or(ErrorKind::InputError("unknown synced pack".to_string()))?;
-    pack_option(pack.item.project_type)?;
-    let placement = library
-        .instances
-        .get_mut(instance_id)
-        .and_then(|items| items.get_mut(pack_id))
-        .ok_or(ErrorKind::InputError(
-            "this pack is not synced in this instance".to_string(),
-        ))?;
-    placement.excluded = true;
-    if mode == DesyncServerMode::RemoveFromOtherInstances {
-        library.packs.remove(pack_id);
-        apply_removal(pack_id, &mut library, state).await?;
-    } else {
-        write_library(&library, state).await?;
-    }
     engine::changes::content(state, instance_id);
     Ok(())
 }

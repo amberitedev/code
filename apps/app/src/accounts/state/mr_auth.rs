@@ -11,7 +11,6 @@ rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
 rsfx::import!({ User } from "@amberite/contracts/modrinth");
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct ModrinthCredentials {
     pub session: String,
     pub expires: DateTime<Utc>,

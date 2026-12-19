@@ -16,15 +16,9 @@ type Crate = {
 	readonly dir: string
 	/** Touched so the query macros run again. */
 	readonly entry: string
-	readonly features: ReadonlyArray<string>
 }
-const engine: Crate = {
-	name: 'engine',
-	dir: 'packages/engine',
-	entry: 'src/lib.rs',
-	features: ['export-ts'],
-}
-const app: Crate = { name: 'amberite-app', dir: 'apps/app', entry: 'src/main.rs', features: [] }
+const engine: Crate = { name: 'engine', dir: 'packages/engine', entry: 'src/lib.rs' }
+const app: Crate = { name: 'amberite-app', dir: 'apps/app', entry: 'src/main.rs' }
 const databases = NodePath.join(root, 'target', 'sqlx')
 NodeFS.mkdirSync(databases, { recursive: true })
 // The App's build only checks that the frontend's build folder exists.
@@ -37,16 +31,11 @@ function check(crate: Crate, database?: string): boolean {
 		SQLX_OFFLINE: 'false',
 		SQLX_OFFLINE_DIR: NodePath.join(root, crate.dir, '.sqlx'),
 	}
-	const features = crate.features.flatMap((feature) => ['--features', feature])
-	const run = NodeChildProcess.spawnSync(
-		'cargo',
-		['check', '-p', crate.name, '--all-targets', ...features],
-		{
-			cwd: root,
-			env: { ...process.env, ...(online || { SQLX_OFFLINE: 'true' }) },
-			stdio: 'inherit',
-		},
-	)
+	const run = NodeChildProcess.spawnSync('cargo', ['check', '-p', crate.name, '--all-targets'], {
+		cwd: root,
+		env: { ...process.env, ...(online || { SQLX_OFFLINE: 'true' }) },
+		stdio: 'inherit',
+	})
 	return run.status === 0
 }
 

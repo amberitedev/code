@@ -8,17 +8,11 @@ mod storage;
 use super::catalog::{is_never_sync_key, setting_by_file_key};
 use super::options_file::{GameOptionsDocument, options_path, read_document};
 use crate::state::Desktop;
-use anyhow::bail;
-use archive::{ArchiveIndex, Translations};
-use engine::ErrorKind;
 use engine::state::InstanceMetadata;
 use serde::{Deserialize, Serialize};
 use sources::{ArchiveSource, Snapshot};
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
 
 #[derive(Default)]
@@ -37,44 +31,10 @@ struct Observation {
 struct Origin {
     instance_id: String,
     game_version: String,
-    /// Rejects origins that older versions resolved from Minecraft instead of a mod.
-    #[serde(default, rename = "game_jar_hash", skip_serializing)]
-    legacy_game_jar_hash: Option<String>,
     archive: ArchiveSource,
     nested_path: String,
     translation_key: String,
     choices: BTreeMap<String, String>,
-}
-
-#[derive(Default, Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct GameSettingLocaleLabels {
-    pub settings: BTreeMap<String, GameSettingLocaleLabel>,
-}
-
-#[derive(Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct GameSettingLocaleLabel {
-    pub label: String,
-    pub choices: BTreeMap<String, String>,
-    pub source: Option<GameSettingSource>,
-}
-
-#[derive(Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct GameSettingSource {
-    pub instance_id: String,
-    pub file_name: String,
-    pub file_path: String,
-    pub project: Option<GameSettingSourceProject>,
-}
-
-#[derive(Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct GameSettingSourceProject {
-    pub id: String,
-    pub title: String,
-    pub icon_url: Option<String>,
 }
 
 struct Candidate {
@@ -182,22 +142,6 @@ pub(super) async fn record_observations(
             tracing::warn!(%error, "Could not record game-setting translation provenance");
         }
     }
-}
-
-async fn cached_archive(
-    state: &Desktop,
-    source: &ArchiveSource,
-    cache: &mut HashMap<String, Arc<ArchiveIndex>>,
-) -> engine::Result<Arc<ArchiveIndex>> {
-    if let Some(index) = cache.get(&source.hash) {
-        return Ok(index.clone());
-    }
-    let index = Arc::new(sources::archive_index(state, source).await?);
-    if cache.len() >= 8 {
-        cache.clear();
-    }
-    cache.insert(source.hash.clone(), index.clone());
-    Ok(index)
 }
 
 #[tracing::instrument(skip_all, err)]
@@ -335,189 +279,4 @@ async fn index_installed_sources(state: &Desktop) -> engine::Result<()> {
 
 fn is_plain_label(value: &str) -> bool {
     !value.trim().is_empty() && !value.contains('%') && !value.contains('§')
-}
-
-fn plain_label(value: &str) -> Option<String> {
-    is_plain_label(value).then(|| value.to_owned())
-}
-
-fn minecraft_locale(locale: &str) -> String {
-    match locale {
-        "es-419" => "es_mx".to_owned(),
-        "fil-PH" => "tl_ph".to_owned(),
-        "ms-MY" => "ms_my".to_owned(),
-        "zh-Hans" => "zh_cn".to_owned(),
-        "zh-Hant" => "zh_tw".to_owned(),
-        _ => locale.replace('-', "_").to_ascii_lowercase(),
-    }
-}
-
-/// Loads translations for the settings shown in the modal.
-#[tracing::instrument(skip_all, fields(instance_id, locale, requested = option_ids.len(), refresh_sources), err)]
-pub async fn get_game_setting_locale_labels(
-    state: &Desktop,
-    instance_id: Option<&str>,
-    locale: &str,
-    option_ids: Vec<String>,
-    refresh_sources: bool,
-) -> engine::Result<GameSettingLocaleLabels> {
-    if option_ids.len() > 16_384 {
-        bail!(ErrorKind::InputError(
-            "too many requested game-setting labels".to_string()
-        ));
-    }
-    let requested: std::collections::HashSet<_> = option_ids
-        .into_iter()
-        .filter(|id| {
-            id.strip_prefix("external:")
-                .and_then(mod_translation_key)
-                .is_some()
-        })
-        .collect();
-    if requested.is_empty() {
-        return Ok(GameSettingLocaleLabels::default());
-    }
-    let locale = minecraft_locale(locale);
-    if !archive::valid_locale(&locale) {
-        bail!(ErrorKind::InputError(
-            "invalid Minecraft locale".to_string()
-        ));
-    }
-    if refresh_sources {
-        state.synced_options().locales.queue();
-    }
-    let scope = instance_id.unwrap_or("");
-    let mut rows = storage::load(state.db(), Some(scope)).await?;
-    if scope.is_empty() {
-        let mut sourced: std::collections::HashSet<_> =
-            rows.iter().map(|row| row.option_id.clone()).collect();
-        // Unsaved global options have no provenance row; use an indexed local label until saved.
-        for row in storage::load(state.db(), None).await? {
-            if !row.scope.is_empty()
-                && requested.contains(&row.option_id)
-                && row.origin.is_some()
-                && sourced.insert(row.option_id.clone())
-            {
-                rows.push(row);
-            }
-        }
-    }
-    let hashes: std::collections::HashSet<_> = rows
-        .iter()
-        .filter(|row| requested.contains(&row.option_id))
-        .filter_map(|row| row.origin.as_ref())
-        .filter(|origin| {
-            origin.legacy_game_jar_hash.as_deref()
-                != Some(origin.archive.hash.as_str())
-        })
-        .map(|origin| origin.archive.hash.as_str())
-        .collect();
-    let projects = sources::mod_projects(state, &hashes.into_iter().collect::<Vec<_>>()).await
-		.unwrap_or_else(|error| {
-			tracing::warn!(%error, "Game setting locales: mod project metadata unavailable");
-			HashMap::new()
-		});
-    let mut result = GameSettingLocaleLabels::default();
-    let mut archives = HashMap::new();
-    let mut dictionaries: HashMap<String, Translations> = HashMap::new();
-    for row in rows {
-        if !requested.contains(&row.option_id) {
-            continue;
-        }
-        let Some(origin) = row.origin else {
-            continue;
-        };
-        if origin.legacy_game_jar_hash.as_deref()
-            == Some(origin.archive.hash.as_str())
-        {
-            continue;
-        }
-        let dictionary_id =
-            format!("{}:{}", origin.archive.hash, origin.nested_path);
-        if !dictionaries.contains_key(&dictionary_id) {
-            let index = match cached_archive(
-                state,
-                &origin.archive,
-                &mut archives,
-            )
-            .await
-            {
-                Ok(index) => index,
-                Err(error) => {
-                    tracing::warn!(%error, option_id = row.option_id, hash = origin.archive.hash,
-						"Game setting locales: label archive unavailable");
-                    continue;
-                }
-            };
-            let Some(bundle) = index
-                .bundles
-                .iter()
-                .find(|b| b.nested_path == origin.nested_path)
-            else {
-                tracing::warn!(
-                    option_id = row.option_id,
-                    nested_path = origin.nested_path,
-                    "Game setting locales: source bundle missing"
-                );
-                continue;
-            };
-            let mut translations =
-                bundle.locales.get("en_us").cloned().unwrap_or_default();
-            if let Some(selected) = bundle.locales.get(&locale) {
-                translations.extend(selected.clone());
-            }
-            bundle.deprecated.apply(&mut translations);
-            dictionaries.insert(dictionary_id.clone(), translations);
-        }
-        let translations = &dictionaries[&dictionary_id];
-        let label = translations
-            .get(&origin.translation_key)
-            .and_then(|s| plain_label(s));
-        if let Some(label) = label {
-            let choices = origin
-                .choices
-                .iter()
-                .filter_map(|(value, key)| {
-                    translations
-                        .get(key)
-                        .and_then(|s| plain_label(s))
-                        .map(|label| (value.clone(), label))
-                })
-                .collect();
-            let source = origin
-                .archive
-                .path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .map(|file_name| GameSettingSource {
-                    instance_id: origin.instance_id.clone(),
-                    file_name: file_name.to_owned(),
-                    file_path: format!("mods/{file_name}"),
-                    project: projects.get(&origin.archive.hash).map(
-                        |project| GameSettingSourceProject {
-                            id: project.id.clone(),
-                            title: project.title.clone(),
-                            icon_url: project.icon_url.clone().flatten(),
-                        },
-                    ),
-                });
-            result.settings.insert(
-                row.option_id,
-                GameSettingLocaleLabel {
-                    label,
-                    choices,
-                    source,
-                },
-            );
-        } else {
-            tracing::warn!(
-                option_id = row.option_id,
-                key = origin.translation_key,
-                key_present =
-                    translations.contains_key(&origin.translation_key),
-                "Game setting locales: translation missing or rejected as a label"
-            );
-        }
-    }
-    Ok(result)
 }

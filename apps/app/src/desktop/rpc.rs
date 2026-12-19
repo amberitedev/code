@@ -438,7 +438,7 @@ fn die_io<E>(error: impl std::fmt::Display) -> Failure<E> {
 
 #[cfg(test)]
 mod tests {
-    use axum::{Router, http::StatusCode, routing::get};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
 
@@ -461,11 +461,21 @@ mod tests {
         let listener =
             tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let server = Router::new().route(
-            "/backup.zip",
-            get(|| async { (StatusCode::UNAUTHORIZED, "expired") }),
-        );
-        tokio::spawn(async move { axum::serve(listener, server).await });
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await;
+            stream
+                .write_all(
+                    b"HTTP/1.1 401 Unauthorized
+content-length: 7
+connection: close
+
+expired",
+                )
+                .await
+                .unwrap();
+        });
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("backup.zip");
 

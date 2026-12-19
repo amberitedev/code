@@ -74,6 +74,7 @@ pub(super) async fn remove(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) async fn cancel(
     option: SyncedOption,
     instance_id: Option<&str>,

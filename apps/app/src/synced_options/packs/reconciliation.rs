@@ -947,15 +947,6 @@ async fn apply_instance_inner(
     Ok(())
 }
 
-pub(super) async fn apply_removal(
-    pack_id: &str,
-    library: &mut PackLibrary,
-    state: &Desktop,
-) -> engine::Result<()> {
-    library.resource_pack_order.retain(|id| id != pack_id);
-    apply_all(library, state).await
-}
-
 pub(super) async fn apply_all(
     library: &mut PackLibrary,
     state: &Desktop,

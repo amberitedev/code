@@ -14,7 +14,7 @@ import * as NodeReadline from 'node:readline'
 /** One-line edits, each made unique per run so no build cache already has them. */
 const EDITS = {
 	ui: (nonce: string) => [
-		append('apps/app-frontend/src/App.vue', `<!-- bench ${nonce} -->\n`),
+		append('apps/app-ui/src/app.ts', `// bench ${nonce}\n`),
 		append('apps/backend/src/index.ts', `// bench ${nonce}\n`),
 	],
 	app: (nonce: string) => [rustFn('apps/app/src/main.rs', nonce)],
@@ -29,8 +29,8 @@ const EDITS = {
 	],
 	contracts: (nonce: string) => [
 		append(
-			'packages/contracts/src/lib.rs',
-			`\n/// Benchmark edit.\npub const BENCH_EDIT: u32 = ${nonce};\n`,
+			'packages/contracts/src/engine/shared.ts',
+			`\n/** Benchmark edit. */\nexport const BENCH_EDIT = ${nonce}\n`,
 		),
 	],
 } as const

@@ -459,11 +459,11 @@ pub type Result<T> = core::result::Result<T, Error>;
 
 #[cfg(test)]
 mod tests {
-    use contracts::ErrorCode;
+    use shared::ErrorCode;
 
     use super::*;
 
-    /// The UI reads these as `contracts::ErrorCode`, where a string it does not know is `Unknown`.
+    /// The hosts read these as `shared::ErrorCode`, where a string it does not know is `Unknown`.
     #[test]
     fn every_error_kind_has_a_real_error_code() {
         let kinds = [

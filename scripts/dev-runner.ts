@@ -20,6 +20,7 @@ import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
 import * as Schedule from 'effect/Schedule'
 import * as Stream from 'effect/Stream'
+import { handoffFile } from '@rsfx/platform-tauri/vite'
 
 import { writeLocalWranglerConfig } from './wrangler-config.ts'
 import {
@@ -164,11 +165,6 @@ export type ProcessSpec = {
 	readonly env: NodeJS.ProcessEnv
 	readonly label: string
 }
-/** Where a dev App serves its local API. See [`appLocalAddresses`]. */
-export type LocalAddress = {
-	readonly port: number
-	readonly secret: string
-}
 type RunningProcess = {
 	readonly child: NodeChildProcess.ChildProcess
 	readonly done: Promise<number>
@@ -298,76 +294,12 @@ async function pickFreePorts(count: number): Promise<ReadonlyArray<number>> {
 	return servers.map(({ port }) => port)
 }
 
-/**
- * Each App's local address, kept in `.data/local-api.json` by the App's name, which its tab URL
- * carries, so the URL stays the same across restarts and fixtures. A kept port that is taken or
- * unusable is replaced, and so is an unusable secret.
- */
-export async function appLocalAddresses(
-	data: string,
-	names: ReadonlyArray<string>,
-): Promise<ReadonlyArray<LocalAddress>> {
-	const file = NodePath.join(data, 'local-api.json')
-	let kept: Record<string, unknown> = {}
-	try {
-		const value: unknown = JSON.parse(NodeFS.readFileSync(file, 'utf8'))
-		if (isRecord(value)) kept = value
-	} catch {
-		// None kept yet.
-	}
-	const keptFor = (name: string) => {
-		const entry = kept[name]
-		if (!isRecord(entry)) return {}
-		const { port, secret } = entry
-		return {
-			port:
-				typeof port === 'number' &&
-				Number.isInteger(port) &&
-				port > 0 &&
-				port <= MAX_PORT &&
-				isBrowserAllowedPort(port)
-					? port
-					: undefined,
-			secret: typeof secret === 'string' && /^[0-9a-f]{64}$/.test(secret) ? secret : undefined,
-		}
-	}
-	const ports = await Promise.all(
-		names.map(async (name, index) => {
-			const { port } = keptFor(name)
-			// Two Apps kept with one port: the later one gets a new port.
-			const twice = names.slice(0, index).some((other) => keptFor(other).port === port)
-			return port !== undefined && !twice && (await canListen(port, '127.0.0.1')) ? port : undefined
-		}),
-	)
-	const missing = ports.filter((port) => port === undefined).length
-	const taken = new Set(Object.keys(kept).map((name) => keptFor(name).port))
-	const fresh =
-		missing === 0
-			? []
-			: (await pickFreePorts(missing + taken.size)).filter((port) => !taken.has(port))
-	const addresses = names.map((name, index) => ({
-		port: ports[index] ?? fresh.pop()!,
-		secret: keptFor(name).secret ?? NodeCrypto.randomBytes(32).toString('hex'),
-	}))
-	NodeFS.mkdirSync(data, { recursive: true })
-	const updated = { ...kept, ...Object.fromEntries(names.map((name, i) => [name, addresses[i]])) }
-	NodeFS.writeFileSync(file, JSON.stringify(updated), { mode: 0o600 })
-	return addresses
-}
-
 /** An App's own origin, named after its account: its window's and its tab's dev URL. */
 const appOrigin = (name: string, vitePort: number) =>
 	`http://${name.replaceAll('_', '-')}.localhost:${vitePort}`
 
-/**
- * An App's tab, with the App's local API base in the `#local=` fragment, where the frontend
- * reads it.
- */
-export function appTabUrl(name: string, vitePort: number, address: LocalAddress): string {
-	const url = new URL(appOrigin(name, vitePort))
-	url.hash = `local=${encodeURIComponent(`http://127.0.0.1:${address.port}/${address.secret}`)}`
-	return url.href
-}
+/** An App's tab: its origin, where rsfx's dev server hands the page to that App. */
+export const appTabUrl = (name: string, vitePort: number) => new URL(appOrigin(name, vitePort)).href
 
 /** The stack file, or `undefined` before any fixture was applied. */
 export function readStackShape(path: string): StackShape | undefined {
@@ -433,11 +365,10 @@ async function main(): Promise<void> {
 	if (command === 'build') return buildPrograms(paths, commandArgs)
 	if (command === 'test') return testCrates(paths, commandArgs)
 	if (command === 'clippy') return clippyCrates(paths, commandArgs)
-	if (command === 'gen-ts') return generateTypeScript(paths, commandArgs)
 	if (command === 'open') return openTerminal(paths, commandArgs)
 	if (command !== 'dev') {
 		throw new DevRunnerError(
-			`Unknown command ${command ?? ''}. Expected dev, open, fixture, reset, status, app, stop, rs, rebuild, tab, approve, shell, logs, down, build, test, clippy or gen-ts.`,
+			`Unknown command ${command ?? ''}. Expected dev, open, fixture, reset, status, app, stop, rs, rebuild, tab, approve, shell, logs, down, build, test or clippy.`,
 		)
 	}
 	return dev(paths, parseInput(commandArgs))
@@ -637,14 +568,9 @@ function launcherLayer(setup: {
 				layout: (shape, hidden) =>
 					Effect.tryPromise({
 						try: async () => {
-							const appAddresses = await appLocalAddresses(
-								paths.data,
-								shape.apps.map(({ name }) => name),
-							)
 							const corePorts =
 								shape.cores === 0 ? [] : [ports.core, ...(await pickFreePorts(shape.cores - 1))]
 							const specs = createStackSpecs({
-								appAddresses,
 								branch,
 								corePorts,
 								env,
@@ -657,7 +583,7 @@ function launcherLayer(setup: {
 								dataDir: appDataPath(paths, index + 1),
 								index: index + 1,
 								name,
-								tabUrl: appTabUrl(name, ports.app, appAddresses[index]!),
+								tabUrl: appTabUrl(name, ports.app),
 							}))
 							const cores = corePorts.map((port, index) => ({
 								dataDir: coreDataPath(paths, index + 1),
@@ -685,11 +611,7 @@ function launcherLayer(setup: {
 								NEW_ACCOUNTS.find((name) => !taken.has(name)) ?? `user${shape.apps.length + 1}`
 							const next: StackShape = { ...shape, apps: [...shape.apps, { name }] }
 							const index = next.apps.length
-							// Only the new App's: checking a running App's port finds it taken and moves its tab.
-							const [address] = await appLocalAddresses(paths.data, [name])
 							const spec = createStackSpecs({
-								// Only the new App's spec is kept, so the others' addresses do not matter.
-								appAddresses: next.apps.map(() => address!),
 								branch,
 								corePorts: status.cores.map((core) => Number(new URL(core.url).port)),
 								env,
@@ -709,7 +631,7 @@ function launcherLayer(setup: {
 							NodeFS.writeFileSync(paths.stack, `${JSON.stringify(next, null, '\t')}\n`)
 							return {
 								spec,
-								app: { dataDir, index, name, tabUrl: appTabUrl(name, ports.app, address!) },
+								app: { dataDir, index, name, tabUrl: appTabUrl(name, ports.app) },
 							}
 						},
 						catch: failure,
@@ -846,7 +768,6 @@ function openTabs(runtime: Status, name?: string): void {
 	if (apps.length === 0) runnerLog('warning', `No running App is named ${name ?? 'anything'}.`)
 	for (const { tabUrl } of apps) {
 		if (!tabUrl) continue
-		// Quoted for cmd: the `#local=` fragment holds `=` and percent escapes.
 		const [command, args] =
 			process.platform === 'win32'
 				? ['cmd', ['/d', '/s', '/c', `start "" "${tabUrl}"`]]
@@ -1080,8 +1001,6 @@ async function buildPrograms(paths: WorktreePaths, args: ReadonlyArray<string>):
 async function buildProgramsOnce(paths: WorktreePaths, nameOnly = false): Promise<void> {
 	const ports = portsForOffset(0)
 	const specs = createStackSpecs({
-		// Only the builds are used, so no App ever gets this address.
-		appAddresses: [{ port: 0, secret: '' }],
 		branch: currentBranch(paths.worktree),
 		corePorts: [ports.core],
 		env: createRuntimeEnvironment({ baseEnv: readSharedEnv(paths), ports }),
@@ -1138,28 +1057,6 @@ async function clippyCrates(paths: WorktreePaths, args: ReadonlyArray<string>): 
 	const build = programsBuild(paths, readSharedEnv(paths))
 	if (!(await runCargo(spec, build, new Set(), lint))) process.exitCode = 1
 	if (tests.length > 0) await testCrates(paths, tests)
-}
-
-/**
- * `gen-ts [--check]`: writes the TypeScript the Rust crates generate, by running only their
- * `ts_is_up_to_date` tests, so it does not wait on the rest passing. Later crates import the
- * earlier ones' files, hence the order. `--check` only compares.
- */
-async function generateTypeScript(
-	paths: WorktreePaths,
-	args: ReadonlyArray<string>,
-): Promise<void> {
-	if (args.some((arg) => arg !== '--check')) throw new DevRunnerError('gen-ts takes only --check.')
-	const check = args.includes('--check')
-	const { WRITE_TS: _, ...shell } = process.env
-	const env = { ...shell, SQLX_OFFLINE: 'true', ...(check ? {} : { WRITE_TS: '1' }) }
-	for (const crate of ['contracts', 'engine', 'amberite-app']) {
-		const build = testBuild(paths, readSharedEnv(paths), [crate])
-		if (!(await runTests(paths, env, [crate], build, ['ts_is_up_to_date']))) {
-			process.exitCode = 1
-			if (!check) return
-		}
-	}
 }
 
 export function testBuild(
@@ -1335,8 +1232,6 @@ export function createSharedSpecs(input: {
 
 /** One program per Core and per App of `shape`, the Cores first. */
 export function createStackSpecs(input: {
-	/** One per App, in the stack's order. */
-	readonly appAddresses: ReadonlyArray<LocalAddress>
 	readonly branch: string
 	/** One per Core, in the stack's order. */
 	readonly corePorts: ReadonlyArray<number>
@@ -1368,7 +1263,6 @@ export function createStackSpecs(input: {
 	}))
 	const apps = input.shape.apps.map(({ name }, index) => {
 		const dataDir = appDataPath(input.paths, index + 1)
-		const address = input.appAddresses[index]!
 		// Everything that differs between runs reaches the App here, so one build serves them all.
 		const appDevConfig = {
 			backendUrl: `http://127.0.0.1:${input.ports.backend}`,
@@ -1378,8 +1272,6 @@ export function createStackSpecs(input: {
 			dataDir,
 			// Each App hands its dev secret to the tabs on its own host.
 			devUrl: appOrigin(name, input.ports.app),
-			localPort: address.port,
-			localSecret: address.secret,
 			title: `Modrinth ${name} - ${input.branch}`,
 			username: name,
 		}
@@ -1405,15 +1297,12 @@ export function createStackSpecs(input: {
 }
 
 const PROGRAM_PACKAGES = ['--package', 'amberite-app', '--package', 'copal']
-/**
- * Every dev build generates TypeScript, as the tests need, so the engine and contracts compile
- * once for the programs and their tests. With it off in one, Cargo compiles a second copy.
- */
-const DEV_FEATURES = ['--no-default-features', '--features', 'amberite-app/export-ts']
+/** The programs and their tests build with the same features, so nothing compiles twice. */
+const DEV_FEATURES = ['--no-default-features']
 
 /**
  * The App and Core, in one Cargo run. Built apart, Cargo picks dependency features for each on its
- * own and compiles about 250 crates twice, the engine and contracts among them.
+ * own and compiles about 250 crates twice, the engine among them.
  */
 function programsBuild(paths: WorktreePaths, env: NodeJS.ProcessEnv): ProgramBuild {
 	const appDir = NodePath.join(paths.worktree, 'apps', 'app')
@@ -2934,7 +2823,7 @@ function processStarted(pid: number): string | undefined {
 	return (result.status === 0 && result.stdout.trim()) || undefined
 }
 
-/** Whether a program answers: its port is open, or an App's local API is healthy. */
+/** Whether a program answers: its port is open, or an App's rsfx dev server is. */
 async function programAnswers(label: string, status: Status): Promise<boolean> {
 	if (label === 'backend') return portIsOpen(status.ports.backend)
 	if (label === 'app-frontend') return portIsOpen(status.ports.app)
@@ -2944,13 +2833,17 @@ async function programAnswers(label: string, status: Status): Promise<boolean> {
 	return app ? appAnswers(app.tabUrl) : true
 }
 
-/** Whether an App answers on the local API base its tab URL carries. */
+/**
+ * Whether an App answers: the dev server rsfx runs beside it, which its tabs connect to, is open
+ * on the port its handoff file names.
+ */
 async function appAnswers(tabUrl: string): Promise<boolean> {
-	const base = new URLSearchParams(new URL(tabUrl).hash.slice(1)).get('local')
-	if (!base) return false
+	const page = new URL(tabUrl)
 	try {
-		const response = await fetch(`${base}/health`, { signal: AbortSignal.timeout(2_000) })
-		return response.ok
+		const handoff: unknown = JSON.parse(
+			NodeFS.readFileSync(handoffFile(page.hostname, Number(page.port)), 'utf8'),
+		)
+		return isRecord(handoff) && typeof handoff.port === 'number' && portIsOpen(handoff.port)
 	} catch {
 		return false
 	}

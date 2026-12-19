@@ -1,4 +1,4 @@
-/* The old App's global.scss (apps/app-frontend/src/assets/stylesheets), up to its omorphia import.
+/* Modrinth's App's global.scss, up to its omorphia import.
    The rest is global-inputs.css, which loads after omorphia. */
 
 @font-face {

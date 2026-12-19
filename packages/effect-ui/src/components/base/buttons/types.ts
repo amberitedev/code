@@ -1,5 +1,5 @@
-// The look types of `packages/ui/src/components/base/buttons/types.ts`. The menu and link types
-// arrive with the components that use them.
+// The look types of Modrinth's Vue buttons. The menu and link types live with the components that
+// use them.
 
 export type ButtonType = 'base' | 'colored' | 'colored-text' | 'outlined' | 'quiet'
 

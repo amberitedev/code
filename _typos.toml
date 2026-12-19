@@ -4,10 +4,8 @@ extend-exclude = [
   "apps/frontend/",
   "patches/",
   "packages/utils/",
-  "packages/ui/",
   # contains payment card IDs like `IY1VMST1MOXS` which are flagged
   "apps/labrinth/src/queue/payouts/mod.rs",
-  "apps/app-frontend/src/features/settings/syncing/game-settings-modal/languages.ts",
   # Obfuscated Minecraft class and method mappings
   "packages/modrinth-sandbox/agent/src/main/resources/com/modrinth/sandboxagent/*.csv",
   # rsfx, a submodule with its own rules

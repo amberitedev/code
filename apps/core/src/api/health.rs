@@ -3,7 +3,7 @@
 //! asks it of itself on start: the first answer writes the health marker that ends an update's
 //! trial (see `update::launcher`).
 
-use contracts::PROTOCOL_VERSION;
+use shared::PROTOCOL_VERSION;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
 use super::{Core, die, unary};

@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
 use anyhow::bail;
-use contracts::Side;
 use itertools::Itertools;
 use minecraft_meta_manifest::profile::{
     Processor, SERVER_CLASSPATH_SEPARATOR, SERVER_JAR, SERVER_LIBRARY_DIRECTORY,
 };
+use shared::Side;
 
 use super::args::get_class_paths;
 use super::profile::ResolvedVersion;

@@ -34,7 +34,6 @@ pub struct ContentItem {
 pub type SyncedPackInfo = SyncedPack;
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct EmbeddedContentMetadata {
     pub name: Option<String>,
     pub version: Option<String>,
@@ -61,7 +60,6 @@ pub struct ContentItemProject {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct ContentItemVersion {
     pub id: String,
     pub version_number: String,
@@ -70,7 +68,6 @@ pub struct ContentItemVersion {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct ContentItemOwner {
     pub id: String,
     pub name: String,
@@ -80,7 +77,6 @@ pub struct ContentItemOwner {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum OwnerType {
     User,

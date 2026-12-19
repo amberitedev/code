@@ -11,7 +11,6 @@ license = "GPL-3.0-only"
 aes-gcm = { workspace = true }
 anyhow = { workspace = true }
 async-tungstenite = { workspace = true, features = ["tokio-runtime", "tokio-rustls-webpki-roots"] }
-axum = { version = "0.8.4", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 
 base64 = { workspace = true }
 bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
@@ -20,7 +19,6 @@ chardetng = { workspace = true }
 chrono = { workspace = true }
 # Reaching a paired Core with no port forwarded (`cores`).
 connect = { workspace = true }
-contracts = { workspace = true, features = ["client", "server"] }
 dashmap = { workspace = true }
 data-url = { workspace = true }
 dirs = { workspace = true }
@@ -56,13 +54,12 @@ rsfx-platform-tauri = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-serde_with = { workspace = true }
 sha1_smol = { workspace = true }
 sha2 = { workspace = true }
+shared = { workspace = true }
 sqlx = { workspace = true, features = ["macros", "runtime-tokio", "sqlite"] }
 tauri-plugin-deep-link = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
-tauri-plugin-http = { workspace = true }
 tauri-plugin-opener = { workspace = true }
 tauri-plugin-single-instance = { workspace = true }
 tauri-plugin-updater = { workspace = true }
@@ -74,7 +71,6 @@ tokio-util = { workspace = true, features = ["compat", "io", "rt"] }
 tracing = { workspace = true }
 tracing-error = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["chrono", "env-filter"] }
-ts-rs = { workspace = true, optional = true }
 url = { workspace = true }
 urlencoding = { workspace = true }
 uuid = { workspace = true, features = ["serde", "v4"] }
@@ -88,7 +84,6 @@ features = ["devtools", "macos-private-api", "unstable"]
 [dev-dependencies]
 engine = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-tower = { version = "0.5.2", features = ["util"] }
 
 [build-dependencies]
 dotenvy = { workspace = true }
@@ -120,9 +115,6 @@ default = ["custom-protocol"]
 # this feature is used for production builds where `devPath` points to the filesystem
 # DO NOT remove this
 custom-protocol = ["tauri/custom-protocol"]
-# The TypeScript of the App's routes, written by its tests: `cargo test --features export-ts`.
-# App routes over engine types write those types' TypeScript too.
-export-ts = ["contracts/export-ts", "dep:ts-rs", "engine/export-ts"]
 updater = []
 
 [lints]

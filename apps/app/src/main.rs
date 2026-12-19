@@ -24,7 +24,6 @@ mod hooks;
 mod key_value_store;
 mod launch;
 mod library;
-mod local_api;
 mod logger;
 mod onboarding;
 mod presence;
@@ -222,12 +221,6 @@ fn main() {
 
     tracing::info!("Initialized tracing subscriber. Loading Modrinth App!");
 
-    let local = local_api::LocalServer::bind(
-        dev::config().and_then(|config| config.local_port),
-        dev::config().and_then(|config| config.local_secret.clone()),
-        tauri_context.config().build.dev_url.clone(),
-    )
-    .expect("failed to bind the App's local server");
     let cores = Arc::new(cores::Cores::new());
     let feeds = engine::Feeds::new();
     let engine = engine_handle::EngineHandle::default();
@@ -238,9 +231,6 @@ fn main() {
     let desktop = desktop::AppSlot::default();
     let updater = Arc::new(desktop::updater::Updater::new(desktop.clone()));
     let open_requests = desktop::opening::OpenRequests::default();
-    let router =
-        local.router(feeds.clone(), engine.clone(), Arc::clone(&presence));
-    runtime.spawn(local.serve(router));
 
     let mut builder = tauri::Builder::default().plugin(engine_rpc::plugin(
         engine_rpc::EngineRpc::new(engine.clone()),
@@ -269,7 +259,7 @@ fn main() {
 
     #[cfg(feature = "updater")]
     {
-        use tauri_plugin_http::reqwest::header::{HeaderValue, USER_AGENT};
+        use reqwest::header::{HeaderValue, USER_AGENT};
         builder = builder.plugin(
             tauri_plugin_updater::Builder::new()
                 .header(
@@ -297,7 +287,6 @@ fn main() {
     }
 
     builder = builder
-        .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
         // Links open through rsfx's `Opener`, which the page calls on a link's click.

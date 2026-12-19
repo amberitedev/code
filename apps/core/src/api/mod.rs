@@ -34,7 +34,7 @@ use axum::{
     routing::{MethodRouter, any, post},
 };
 use color_eyre::eyre::{Result, eyre};
-use contracts::{ApiError, ErrorCode, RPC_PROTOCOL, TICKET_HEADER};
+use shared::{ApiError, ErrorCode, RPC_PROTOCOL, TICKET_HEADER};
 use engine::Engine;
 use engine::access::Access as _;
 use futures::{Stream, TryStreamExt, future::BoxFuture, stream};

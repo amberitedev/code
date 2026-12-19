@@ -50,10 +50,7 @@ export const test = base.extend<{ amberite: Amberite }>({
 				open: async (who, path = '/') => {
 					const tab = runtime().apps.find((entry) => entry.index === who.index)?.tabUrl
 					if (!tab) throw new Error(`${who.name}'s App is not part of the running stack.`)
-					// The tab URL carries the App's local API in its fragment, which a route keeps.
-					const url = new URL(path, tab)
-					url.hash = new URL(tab).hash
-					await app.open(url.href)
+					await app.open(new URL(path, tab).href)
 					await browser.evaluate(APP_DRAWN)
 				},
 				stop: (program) => stop(`${program.kind}:${program.index}`),

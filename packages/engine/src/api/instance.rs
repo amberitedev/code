@@ -4,9 +4,7 @@ mod content;
 mod export_mrpack;
 mod files;
 pub(crate) use files::{InstanceFileWriter, ManagedPaths};
-pub use files::{
-    check_save_destination, save_instance_file_as, store_file_paths,
-};
+pub use files::{check_save_destination, store_file_paths};
 mod get;
 mod icon;
 mod install;

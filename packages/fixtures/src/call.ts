@@ -1,73 +1,11 @@
-// One typed endpoint on an App's local API, and the requests every program of the stack takes.
+// The requests every program of the stack takes, and restarting or stopping one.
 
+import * as NodeFS from 'node:fs'
 import * as NodeHttp from 'node:http'
 import * as NodeHttps from 'node:https'
-import type { Endpoint } from '@amberite/contracts/protocol'
+import { handoffFile } from '@rsfx/platform-tauri/vite'
 
-import { type App, current, FixtureError, runtime, state } from './context.ts'
-
-/**
- * Calls `endpoint` on an App's local API, the way its own frontend reaches it, and returns what
- * it answers. An error answer throws with the App's own message.
- */
-export async function call<P, Q, B, R>(
-	who: App,
-	endpoint: Endpoint<P, Q, B, R>,
-	params?: NoInfer<P> | null,
-	body?: NoInfer<B>,
-	query?: NoInfer<Q> | null,
-): Promise<R> {
-	const route = endpoint.path.replace(/\{(\w+)\}/g, (_, key: string) => {
-		const value = (params as Record<string, unknown> | null | undefined)?.[key]
-		if (value === undefined || value === null) {
-			throw new FixtureError({
-				message: `${endpoint.method} ${endpoint.path} needs \`${key}\` in its params.`,
-			})
-		}
-		return encodeURIComponent(String(value))
-	})
-	const search = query
-		? `?${new URLSearchParams(Object.entries(query).map(([key, value]): [string, string] => [key, String(value)]))}`
-		: ''
-	await restartIfPatched(`app:${who.index}`)
-	const target = { base: appUrl(who), headers: {}, name: `${who.name}'s App` }
-	const answer = await send(`${target.base}${route}${search}`, {
-		method: endpoint.method,
-		headers: target.headers,
-		body:
-			endpoint.body === 'json'
-				? JSON.stringify(body ?? null)
-				: body instanceof Blob
-					? Buffer.from(await body.arrayBuffer())
-					: undefined,
-	})
-	if (answer.status >= 400) {
-		throw new FixtureError({
-			message: `${endpoint.method} ${route} on ${target.name} answered ${answer.status}: ${describe(answer.text)}`,
-		})
-	}
-	return (endpoint.response === 'json' && answer.text ? JSON.parse(answer.text) : undefined) as R
-}
-
-/** The program's `error` code and description, or its raw answer when it sent neither. */
-function describe(text: string): string {
-	try {
-		const { error, description } = JSON.parse(text) as { error?: string; description?: string }
-		if (error) return description ? `${error} (${description})` : error
-	} catch {
-		// Not JSON.
-	}
-	return text.slice(0, 400) || 'no body'
-}
-
-/** The App's local API base, which its tab URL carries. */
-function appUrl(app: Pick<App, 'index' | 'name'>): string {
-	const tabUrl = runtime().apps.find((entry) => entry.index === app.index)?.tabUrl
-	const base = tabUrl && new URLSearchParams(new URL(tabUrl).hash.slice(1)).get('local')
-	if (!base)
-		throw new FixtureError({ message: `${app.name}'s App is not part of the running stack.` })
-	return base
-}
+import { current, FixtureError, runtime, state } from './context.ts'
 
 export function coreUrl(index: number): string {
 	const url = runtime().cores.find((entry) => entry.index === index)?.url
@@ -110,19 +48,27 @@ export async function stop(label: string): Promise<void> {
 		throw new FixtureError({ message: `${label} is ${program}, not stopped.` })
 }
 
-/** Whether the backend or an App answers on its API. */
+/** Whether the backend answers on its API, or an App on the dev server rsfx runs beside it. */
 export async function answers(label: string): Promise<boolean> {
 	const [kind, index] = label.split(':')
-	const url =
-		kind === 'backend'
-			? `${runtime().urls.backend}/`
-			: `${appUrl({ index: Number(index), name: label })}/health`
 	try {
-		const answer = await send(url, { method: 'GET', headers: {} })
-		return kind === 'backend' || answer.status < 400
+		const url = kind === 'backend' ? `${runtime().urls.backend}/` : appDevServer(Number(index))
+		await send(url, { method: 'GET', headers: {} })
+		return true
 	} catch {
 		return false
 	}
+}
+
+/** The dev server an App handed its tabs, by the handoff file its tab URL names. */
+function appDevServer(index: number): string {
+	const tabUrl = runtime().apps.find((entry) => entry.index === index)?.tabUrl
+	if (!tabUrl) throw new FixtureError({ message: `App ${index} is not part of the running stack.` })
+	const page = new URL(tabUrl)
+	const handoff: { readonly port: number } = JSON.parse(
+		NodeFS.readFileSync(handoffFile(page.hostname, Number(page.port)), 'utf8'),
+	)
+	return `http://127.0.0.1:${handoff.port}/`
 }
 
 /** One request. A Core serves its own certificate, which only the App pins, so it is not checked. */

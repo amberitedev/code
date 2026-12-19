@@ -24,7 +24,7 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
-use contracts::{ApiError, ErrorCode};
+use shared::{ApiError, ErrorCode};
 
 rsfx::import!({ StorageStatus } from "@amberite/contracts/core");
 use futures::StreamExt;

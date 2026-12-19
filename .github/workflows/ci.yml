@@ -146,18 +146,7 @@ jobs:
           restore-keys: pnpm-${{ runner.arch }}-
       # Also writes the packages the contracts import the Modrinth crates as, with cargo.
       - run: pnpm install --frozen-lockfile
-      # The App's browser tests render in Playwright's Chromium. The runner image has its libraries.
-      - id: playwright
-        run: echo "version=$(pnpm exec playwright --version)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      - run: pnpm exec playwright install chromium
       - run: pnpm lint
-      - name: Custom UI in App views does not grow
-        if: github.event_name == 'pull_request'
-        run: node scripts/check-custom-ui.ts HEAD^1
       - run: pnpm knip
       # tsc compares file contents, so the last saved results let it check only what changed.
       - id: typecheck-cache
@@ -173,7 +162,6 @@ jobs:
             name=$1; shift
             if "$@" > "$RUNNER_TEMP/$name.log" 2>&1; then echo 0; else echo $?; fi > "$RUNNER_TEMP/$name.status"
           }
-          # The retired Vue App and its UI kit (see RETIRED in scripts/check-changed.ts) are not typechecked.
           lane typecheck sh -c "pnpm --filter @amberite/backend --filter @amberite/contracts --filter @amberite/shared --filter @amberite/fixtures --filter @modrinth/api-client --filter @amberite/effect-ui --filter @amberite/client-runtime --filter @amberite/app-ui typecheck && pnpm --filter @amberite/backend test" &
           lane unit pnpm test:unit &
           wait
@@ -302,7 +290,7 @@ jobs:
       - run: cargo shear
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # No doc tests: rustdoc rebuilds them every run, and their one example is a README's.
-      - run: cargo test --workspace --lib --bins --tests --locked --no-fail-fast --features amberite-app/export-ts
+      - run: cargo test --workspace --lib --bins --tests --locked --no-fail-fast
       - run: sh -n apps/core/scripts/install.sh
       # Built with the App, Copal gets the App's `os-sandbox`. Alone it gets what a release does.
       - run: cargo check -p copal --locked

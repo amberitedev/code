@@ -7,7 +7,6 @@ use std::path::PathBuf;
 pub type InstallModpackPreview = CreatePackInstance;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct ContentUpdateSelection {
     pub project_path: String,
     pub version_id: String,
@@ -117,7 +116,6 @@ pub struct SharedInstanceInstallModpack {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum InstallPhaseId {
     PreparingInstance,
@@ -136,24 +134,20 @@ pub enum InstallPhaseId {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct InstallProgress {
     pub current: u64,
     pub total: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "export-ts", ts(optional))]
     pub secondary: Option<InstallProgressSecondary>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct InstallProgressSecondary {
     pub current: u64,
     pub total: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum InstallJavaStep {
     Resolving,
@@ -164,9 +158,7 @@ pub enum InstallJavaStep {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
-#[cfg_attr(feature = "export-ts", ts(tag = "type", rename_all = "snake_case"))]
 pub enum InstallPhaseDetails {
     Empty,
     Instance {

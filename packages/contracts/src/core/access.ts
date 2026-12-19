@@ -8,6 +8,12 @@ import { Rpc, RpcGroup } from 'effect/rpc'
 import { NotFound, Nullable, Num, Remote } from '../engine/shared'
 import { dangerous, owner } from './shared'
 
+/**
+ * Bumped only when old and new sides can no longer talk to each other. Releases do not touch it.
+ * `shared::PROTOCOL_VERSION` is the Rust copy, which its test holds to this one.
+ */
+export const PROTOCOL_VERSION = 2
+
 /** Whether the Core is up, which Core it is, and the protocol it speaks. Anyone may ask. */
 export const Health = Schema.Struct({
 	/** The `PROTOCOL_VERSION` the Core speaks. */

@@ -11,7 +11,6 @@ use bytes::Bytes;
 use connect::{
     API, Connection, Endpoint, Identity, PeerId, Stream, ip::is_private,
 };
-use contracts::RPC_PROTOCOL;
 use http_body_util::Full;
 use hyper::{
     Request, StatusCode,
@@ -25,6 +24,7 @@ use rsfx::http::HttpClient;
 use rsfx::http_api::HttpApiClient;
 use rsfx::rpc::{RpcClient, RpcSerialization};
 use rsfx::socket::Socket;
+use shared::RPC_PROTOCOL;
 use tokio::sync::OnceCell;
 
 use super::{CoreFilesApi, CoreRpcs, Reached, core_files_api, sessions::Key};

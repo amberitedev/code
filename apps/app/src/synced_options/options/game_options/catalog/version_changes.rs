@@ -806,13 +806,6 @@ fn validate_value(
     Ok(())
 }
 
-pub(in crate::synced_options) fn validate_canonical_value(
-    definition: Option<&SupportedSetting>,
-    value: &CanonicalValue,
-) -> engine::Result<()> {
-    validate_value(definition, value, true)
-}
-
 pub(in crate::synced_options) fn validate_file_value(
     definition: Option<&SupportedSetting>,
     value: &CanonicalValue,

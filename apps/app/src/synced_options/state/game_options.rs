@@ -90,9 +90,8 @@ pub(crate) async fn load_shared_game_options(
             .map(serde_json::from_str)
             .transpose()?;
         values.insert(
-            row.option_id.clone(),
+            row.option_id,
             StoredOption {
-                option_id: row.option_id,
                 kind: if row.kind == "external" {
                     GameOptionKind::External
                 } else {

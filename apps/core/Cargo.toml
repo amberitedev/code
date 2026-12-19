@@ -25,7 +25,6 @@ color-eyre = { workspace = true }
 connect = { workspace = true }
 # Colours for what cliclack does not draw itself. The version cliclack uses.
 console = "0.16.6"
-contracts = { workspace = true, features = ["clap", "client", "server", "sqlx"] }
 crab_nat = "0.8.1"
 dunce = { workspace = true }
 # The engine runs this Core's instances, as it runs the App's.

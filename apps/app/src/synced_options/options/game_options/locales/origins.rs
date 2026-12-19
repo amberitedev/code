@@ -88,7 +88,6 @@ impl OriginResolver {
             .map(|(source_index, nested_path)| Origin {
                 instance_id: index.snapshot.instance_id.clone(),
                 game_version: index.snapshot.game_version.clone(),
-                legacy_game_jar_hash: None,
                 archive: index.snapshot.mods[*source_index].clone(),
                 nested_path: nested_path.to_string(),
                 translation_key: key.to_owned(),

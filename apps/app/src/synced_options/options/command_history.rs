@@ -14,27 +14,6 @@ use std::path::PathBuf;
 
 const COMMAND_HISTORY_LIMIT: usize = 50;
 
-pub async fn get_command_history(state: &Desktop) -> engine::Result<String> {
-    let _guard = state.synced_options().lock().await;
-    let path = command_history_path(state);
-    if !path.exists() {
-        return Ok(String::new());
-    }
-    Ok(String::from_utf8_lossy(&io::read(path).await?).into_owned())
-}
-
-pub async fn set_command_history(
-    state: &Desktop,
-    contents: &str,
-) -> engine::Result<String> {
-    let _guard = state.synced_options().lock().await;
-    create_synced_directories(state).await?;
-    let normalized = normalize_command_history(contents);
-    io::write(command_history_path(state), normalized.as_bytes()).await?;
-    refresh_command_history_links(state).await?;
-    Ok(normalized)
-}
-
 pub(super) async fn ensure_command_history(
     metadata: &InstanceMetadata,
     state: &Desktop,

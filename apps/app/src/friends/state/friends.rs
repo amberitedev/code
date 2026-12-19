@@ -1,6 +1,4 @@
-use super::TunnelSocket;
 use super::social::Social;
-use super::tunnel::InternalTunnelSocket;
 use crate::accounts::state::ModrinthCredentials;
 use crate::presence::Presence;
 use crate::state::Desktop;
@@ -10,21 +8,13 @@ use async_tungstenite::tungstenite::Message;
 use async_tungstenite::tungstenite::client::IntoClientRequest;
 use bytes::Bytes;
 use chrono::Utc;
-use dashmap::DashMap;
 use engine::Sessions;
 
 use futures::{SinkExt, StreamExt};
 use reqwest::header::HeaderValue;
-use rsfx::schema::Uint8Array;
-use std::net::SocketAddr;
-use std::ops::Deref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
-use tokio::net::tcp::OwnedReadHalf;
 use tokio::sync::{Mutex, RwLock};
-use uuid::Uuid;
 
 rsfx::import!({
     FriendsClientMessage, FriendsServerMessage, Paths
@@ -32,14 +22,12 @@ rsfx::import!({
 
 pub(super) type WriteSocket =
     Arc<RwLock<Option<WebSocketSender<ConnectStream>>>>;
-pub(super) type TunnelSockets = Arc<DashMap<Uuid, Arc<InternalTunnelSocket>>>;
 
 pub struct FriendsSocket {
     write: WriteSocket,
     connection_lock: Mutex<()>,
     connection_generation: Arc<AtomicU64>,
     social: Social,
-    tunnel_sockets: TunnelSockets,
 }
 
 impl Default for FriendsSocket {
@@ -55,7 +43,6 @@ impl FriendsSocket {
             connection_lock: Mutex::new(()),
             connection_generation: Arc::new(AtomicU64::new(0)),
             social: Social::default(),
-            tunnel_sockets: Arc::new(DashMap::new()),
         }
     }
 
@@ -127,7 +114,6 @@ impl FriendsSocket {
                     let social = self.social.clone();
                     let sessions = sessions.clone();
                     let engine = std::sync::Arc::clone(state.engine());
-                    let sockets = self.tunnel_sockets.clone();
                     tokio::spawn({
                         let (social, sessions) =
                             (social.clone(), sessions.clone());
@@ -209,35 +195,6 @@ impl FriendsSocket {
                                             social.notified(notification);
                                         }
 
-                                        FriendsServerMessage::FriendSocketListening { .. } => {}, // TODO
-                                        FriendsServerMessage::FriendSocketStoppedListening { .. } => {}, // TODO
-
-                                        FriendsServerMessage::SocketConnected { to_socket, new_socket } => {
-                                            let (Ok(to_socket), Ok(new_socket)) = (Uuid::parse_str(&to_socket), Uuid::parse_str(&new_socket)) else {
-                                                continue;
-                                            };
-                                            if let Some(connected_to) = sockets.get(&to_socket)
-                                                && let InternalTunnelSocket::Listening(local_addr) = *connected_to.value().clone()
-                                                    && let Ok(new_stream) = TcpStream::connect(local_addr).await {
-                                                        let (read, write) = new_stream.into_split();
-                                                        sockets.insert(new_socket, Arc::new(InternalTunnelSocket::Connected(Mutex::new(write))));
-                                                        Self::socket_read_loop(write_handle.clone(), read, new_socket);
-                                                        continue;
-                                                    }
-                                            let _ = Self::send_message(&write_handle, FriendsClientMessage::SocketClose { socket: new_socket.to_string() }).await;
-                                        },
-                                        FriendsServerMessage::SocketClosed { socket } => {
-                                            if let Ok(socket) = Uuid::parse_str(&socket) {
-                                                sockets.remove_if(&socket, |_, x| matches!(*x.clone(), InternalTunnelSocket::Connected(_)));
-                                            }
-                                        },
-                                        FriendsServerMessage::SocketData { socket, data } => {
-                                            if let Ok(socket) = Uuid::parse_str(&socket)
-                                                && let Some(mut socket) = sockets.get_mut(&socket)
-                                                && let InternalTunnelSocket::Connected(ref stream) = *socket.value_mut().clone() {
-                                                    let _ = stream.lock().await.write_all(&data.0).await;
-                                                }
-                                        },
                                         FriendsServerMessage::SharedInstanceChanged { shared_instance_id, .. } => {
                                             let engine = std::sync::Arc::clone(&engine);
                                             tokio::spawn(async move {
@@ -348,7 +305,6 @@ impl FriendsSocket {
         drop(write_lock);
 
         self.social.connected(false);
-        self.tunnel_sockets.clear();
 
         if let Some(mut write_half) = write_half {
             SinkExt::close(&mut write_half).await?;
@@ -376,65 +332,8 @@ impl FriendsSocket {
         &self.social
     }
 
-    #[tracing::instrument(skip(self))]
-    pub async fn open_port(&self, port: u16) -> engine::Result<TunnelSocket> {
-        let socket_id = Uuid::new_v4();
-        let socket = self.tunnel_sockets.entry(socket_id).insert(Arc::new(
-            InternalTunnelSocket::Listening(SocketAddr::new(
-                "127.0.0.1".parse().unwrap(),
-                port,
-            )),
-        ));
-        Self::send_message(
-            &self.write,
-            FriendsClientMessage::SocketListen {
-                socket: socket_id.to_string(),
-            },
-        )
-        .await?;
-        self.create_tunnel_socket(socket_id, socket)
-    }
-
     pub async fn is_connected(&self) -> bool {
         self.write.read().await.is_some()
-    }
-
-    fn create_tunnel_socket(
-        &self,
-        socket_id: Uuid,
-        socket: impl Deref<Target = Arc<InternalTunnelSocket>>,
-    ) -> engine::Result<TunnelSocket> {
-        Ok(TunnelSocket {
-            socket_id,
-            write: self.write.clone(),
-            sockets: self.tunnel_sockets.clone(),
-            internal: socket.clone(),
-        })
-    }
-
-    fn socket_read_loop(
-        write: WriteSocket,
-        mut read_half: OwnedReadHalf,
-        socket_id: Uuid,
-    ) {
-        tokio::spawn(async move {
-            let mut read_buffer = [0u8; 8192];
-            loop {
-                match read_half.read(&mut read_buffer).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        let _ = Self::send_message(
-                            &write,
-                            FriendsClientMessage::SocketSend {
-                                socket: socket_id.to_string(),
-                                data: Uint8Array(read_buffer[..n].to_vec()),
-                            },
-                        )
-                        .await;
-                    }
-                };
-            }
-        });
     }
 
     #[tracing::instrument(skip(write))]

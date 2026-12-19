@@ -1,4 +1,4 @@
-/* @modrinth/ui's src/styles/tailwind-utilities.css, which the old App's global.scss imported. */
+/* Modrinth's Vue UI kit's tailwind-utilities.css, which its App's global.scss imported. */
 
 :root {
 	--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);

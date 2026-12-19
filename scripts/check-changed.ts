@@ -68,31 +68,6 @@ const PACKAGES = [
 		reachedBy: ['packages/fixtures', 'packages/contracts'],
 	},
 	{
-		name: '@modrinth/ui',
-		folder: 'packages/ui',
-		test: false,
-		reachedBy: [
-			'packages/ui',
-			'packages/api-client',
-			'packages/assets',
-			'packages/contracts',
-			'packages/utils',
-		],
-	},
-	{
-		name: '@modrinth/app-frontend',
-		folder: 'apps/app-frontend',
-		test: false,
-		reachedBy: [
-			'apps/app-frontend',
-			'packages/ui',
-			'packages/api-client',
-			'packages/assets',
-			'packages/contracts',
-			'packages/utils',
-		],
-	},
-	{
 		name: '@amberite/effect-ui',
 		folder: 'packages/effect-ui',
 		test: false,
@@ -108,20 +83,9 @@ const PACKAGES = [
 		name: '@amberite/app-ui',
 		folder: 'apps/app-ui',
 		test: false,
-		// It reads the old App's and `packages/ui`'s translations.
-		reachedBy: [
-			'apps/app-ui',
-			'packages/effect-ui',
-			'packages/assets',
-			'packages/contracts',
-			'apps/app-frontend/src/locales',
-			'packages/ui/src/locales',
-		],
+		reachedBy: ['apps/app-ui', 'packages/effect-ui', 'packages/assets', 'packages/contracts'],
 	},
 ] as const
-
-// The old Vue App and its UI kit fail typecheck against the new engine contract; deleted when the port finishes.
-const RETIRED = new Set(['@modrinth/ui', '@modrinth/app-frontend'])
 
 type Step = {
 	readonly name: string
@@ -136,23 +100,12 @@ const steps: Step[] = []
 const skipped: string[] = []
 const failed: string[] = []
 
-const scripts = matching(/\.(?:[cm]?[jt]s|vue)$/)
+const scripts = matching(/\.[cm]?[jt]s$/)
 if (scripts.length > 0) {
 	steps.push({ name: 'lint', command: 'vp', args: ['lint', '--deny-warnings'], files: scripts })
 }
-const appViews = matching(/^apps\/app-frontend\/src\/.*\.vue$/)
-if (appViews.length > 0) {
-	steps.push({
-		name: 'custom ui',
-		command: 'node',
-		args: ['scripts/check-custom-ui.ts', base],
-		files: appViews,
-	})
-}
 // Any code or manifest change can leave a file, export or dependency unused, so knip reads it all.
-if (
-	touched.some((file) => /\.(?:[cm]?[jt]s|vue)$|(?:^|\/)package\.json$|^knip\.jsonc$/.test(file))
-) {
+if (touched.some((file) => /\.[cm]?[jt]s$|(?:^|\/)package\.json$|^knip\.jsonc$/.test(file))) {
 	steps.push({ name: 'knip', command: 'vp', args: ['run', 'knip'] })
 }
 // Excluded files stay excluded when named, as in CI's run over the whole repo.
@@ -168,7 +121,6 @@ if (toml.length > 0) {
 }
 for (const pack of PACKAGES) {
 	if (!under(...pack.reachedBy)) continue
-	if (RETIRED.has(pack.name)) continue
 	steps.push({
 		name: `typecheck ${pack.name}`,
 		command: 'vp',
@@ -195,22 +147,20 @@ const contractTests = NodeFS.readdirSync(NodePath.join(root, 'packages/contracts
 const sharedTests = NodeFS.readdirSync(NodePath.join(root, 'packages/shared/src'))
 	.filter((file) => file.endsWith('.test.ts'))
 	.map((file) => `packages/shared/src/${file}`)
-// The root test run (vite.config.ts) covers scripts/, the unit tests of api-client, contracts, fixtures, shared,
-// ui, effect-ui, client-runtime and app-ui, and the App frontend's unit and browser tests. A test sits beside the file it covers.
+// The root test run (vite.config.ts) covers scripts/ and the unit tests of api-client, contracts, fixtures,
+// shared, effect-ui, client-runtime and app-ui. A test sits beside the file it covers.
 const unitTests = changed.flatMap((file) => {
 	// A contract test checks every RPC, such as the host-path guard, so any contract change runs them all.
 	if (/^packages\/contracts\/src\/.+\.ts$/.test(file)) return contractTests
 	if (file.startsWith('packages/shared/cases/')) return sharedTests
 	if (
-		!/^(?:scripts|apps\/app-(?:frontend|ui)\/src|packages\/(?:api-client|client-runtime|effect-ui|fixtures|shared|ui)\/src)\/.+\.(?:ts|vue)$/.test(
+		!/^(?:scripts|apps\/app-ui\/src|packages\/(?:api-client|client-runtime|effect-ui|fixtures|shared)\/src)\/.+\.ts$/.test(
 			file,
 		)
 	)
 		return []
-	const stem = file.replace(/(?:\.browser)?(?:\.test)?\.(?:ts|vue)$/, '')
-	return [`${stem}.test.ts`, `${stem}.browser.test.ts`].filter((test) =>
-		NodeFS.existsSync(NodePath.join(root, test)),
-	)
+	const test = `${file.replace(/(?:\.test)?\.ts$/, '')}.test.ts`
+	return NodeFS.existsSync(NodePath.join(root, test)) ? [test] : []
 })
 if (unitTests.length > 0) {
 	steps.push({ name: 'unit tests', command: 'vp', args: ['test', 'run', ...new Set(unitTests)] })

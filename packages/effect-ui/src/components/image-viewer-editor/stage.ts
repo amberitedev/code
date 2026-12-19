@@ -133,7 +133,7 @@ const isTypingTarget = (target: EventTarget | null) =>
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
 /**
- * The canvas, panning, zoom and keys of the viewer, as `editor.vue` drew them. `root` holds the
+ * The canvas, panning, zoom and keys of the viewer, as Modrinth's Vue editor drew them. `root` holds the
  * `[data-viewport]`, the empty `[data-editor-canvas]` it fills and the `[data-fit-bounds]` box.
  */
 const openStage = (root: HTMLElement, emit: (event: StageEvent) => void) => {

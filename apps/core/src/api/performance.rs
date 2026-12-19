@@ -1,6 +1,6 @@
 //! A server's memory, JVM flags, and restarts, which the App shows under performance.
 
-use contracts::ApiError;
+use shared::ApiError;
 use engine::state::{
     EditInstance, InstanceLaunchOverridesPatch, MemorySettings,
 };

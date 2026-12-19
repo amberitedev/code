@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use contracts::Side;
 use futures::StreamExt;
 use rsfx::schema::Uint8Array;
+use shared::Side;
 
 use super::super::engine_rpcs::{
     AddInstanceUploadChunk, CancelInstanceUpload, CleanStore, EditInstance,

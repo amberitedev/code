@@ -1,7 +1,7 @@
 //! Sessions: one per device per Core, made from a ticket the backend issues (`SignIn`). The token
 //! is the bearer of every other call. Core stores only its hash.
 
-use contracts::{ApiError, ErrorCode};
+use shared::{ApiError, ErrorCode};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
 use super::{Core, die, died, fail, unary};

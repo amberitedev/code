@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use contracts::ApiError;
+use shared::ApiError;
 use engine::state::{SharedInstanceAttachment, SharedInstanceRole};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 

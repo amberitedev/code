@@ -262,20 +262,7 @@ pub(super) async fn shared_instance_install_preview_from_version(
         modpack_version_id,
         content_version_ids,
         external_files,
-        removed_files: version
-            .manifest
-            .content
-            .removed_files
-            .into_iter()
-            .map(|file| match file {
-                RemovedFile::Version { version_id } => {
-                    contracts::rest::RemovedFile::Version { version_id }
-                }
-                RemovedFile::Path { parent, filename } => {
-                    contracts::rest::RemovedFile::Path { parent, filename }
-                }
-            })
-            .collect(),
+        removed_files: version.manifest.content.removed_files,
     })
 }
 
@@ -763,7 +750,7 @@ pub(super) async fn shared_instance_install_data(
     }
 
     // A Core's key reads a share's versions but not its record, which holds nothing for a server.
-    let remote = if state.side == contracts::Side::Server {
+    let remote = if state.side == shared::Side::Server {
         SharedInstance {
             name: String::new(),
             icon: None,

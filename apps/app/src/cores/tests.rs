@@ -89,7 +89,7 @@ async fn serve(stream: connect::Stream, seen: mpsc::UnboundedSender<Seen>) {
                 Response::builder()
                     .status(StatusCode::SWITCHING_PROTOCOLS)
                     .header(CONNECTION, "upgrade")
-                    .header(UPGRADE, contracts::RPC_PROTOCOL)
+                    .header(UPGRADE, shared::RPC_PROTOCOL)
                     .body(Full::<Bytes>::default())
                     .unwrap(),
             )
@@ -140,7 +140,7 @@ async fn an_rpc_socket_carries_the_session_on_the_held_connection() {
     let (path, headers) = reports.recv().await.unwrap();
     assert_eq!(path, "/rpc");
     assert_eq!(headers[AUTHORIZATION], "Bearer core-session");
-    assert_eq!(headers[UPGRADE], contracts::RPC_PROTOCOL);
+    assert_eq!(headers[UPGRADE], shared::RPC_PROTOCOL);
     socket.write_all(b"ping").await.unwrap();
     let mut echoed = [0; 4];
     socket.read_exact(&mut echoed).await.unwrap();
