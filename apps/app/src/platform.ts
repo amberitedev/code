@@ -110,6 +110,15 @@ const hostless = Layer.mergeAll(
 			DesktopRpcs.toLayer({
 				...withoutHost,
 				WatchStartup: () => Stream.make({ _tag: 'Ready' } as const),
+				// The App's clients ask for this while they build, so dying here leaves the tab blank.
+				GetAppInfo: () =>
+					Effect.succeed({
+						version: '0.0.0',
+						platform: 'windows' as const,
+						osVersion: '',
+						dev: true,
+						updatesEnabled: false,
+					}),
 				RetryStartup: () => Effect.void,
 				WatchScreenshots: () => Stream.make([]),
 				WatchFriends: () =>
