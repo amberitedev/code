@@ -39,8 +39,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ steps.filter.outcome == 'skipped' || steps.filter.outputs.rust == 'true' }}
-      rust-cache: ${{ steps.rust-build.outputs.cache }}
-      rust-runner: ${{ steps.rust-build.outputs.runner }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -75,38 +73,11 @@ jobs:
               - packages/shared/**
               - packages/sharing-storage/**
               - .github/workflows/ci.yml
-      # Builds are cached per architecture and toolchain, and only main saves one. With a saved build,
-      # the Rust job recompiles what changed on the cheapest runner; without one, it compiles
-      # everything on a larger runner. Only Blacksmith's API can see its cache from here, so this is
-      # the one step that needs the token. Without it, as on a fork, it assumes a saved build.
-      - id: rust-build
-        if: steps.filter.outcome == 'skipped' || steps.filter.outputs.rust == 'true'
-        # If Blacksmith's API is down, the Rust job still runs, on the cheapest runner.
-        continue-on-error: true
-        env:
-          BLACKSMITH_API_TOKEN: ${{ secrets.BLACKSMITH_API_TOKEN }}
-          BLACKSMITH_DISABLE_AUTO_UPDATE: 1
-          CACHE: rust-x64-${{ hashFiles('rust-toolchain.toml') }}-
-        run: |
-          echo "cache=$CACHE" >> "$GITHUB_OUTPUT"
-          runner=blacksmith-2vcpu-ubuntu-2604
-          if [ -n "$BLACKSMITH_API_TOKEN" ]; then
-            cli=https://clireleases.blacksmith.sh/cli/latest/linux/amd64/blacksmith
-            curl -fsSL "$cli" -o "$RUNNER_TEMP/blacksmith"
-            echo "$(curl -fsSL "$cli.sha256" | cut -d' ' -f1)  $RUNNER_TEMP/blacksmith" | sha256sum -c -
-            chmod +x "$RUNNER_TEMP/blacksmith"
-            echo "$BLACKSMITH_API_TOKEN" | "$RUNNER_TEMP/blacksmith" auth login --api-token - --non-interactive --organization ${{ github.repository_owner }}
-            saved=$("$RUNNER_TEMP/blacksmith" cache list --repo ${{ github.repository }} --search "$CACHE" |
-              jq --arg cache "$CACHE" '[.entries[] | select((.key | startswith($cache)) and .scope == "main")] | length')
-            if [ "$saved" = 0 ]; then runner=blacksmith-8vcpu-ubuntu-2604; fi
-          fi
-          echo "runner=$runner" >> "$GITHUB_OUTPUT"
-          echo "Rust runs on $runner"
 
   checks:
     name: Lint, typecheck, and test
-    # Blacksmith's cheapest runner. Its cache keeps installs and typecheck results between runs.
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    # GitHub's cache keeps installs and typecheck results between runs.
+    runs-on: ubuntu-latest
     env:
       TYPECHECK_CACHE: |
         apps/backend/node_modules/.cache/typecheck.tsbuildinfo
@@ -155,7 +126,7 @@ jobs:
           path: ${{ env.TYPECHECK_CACHE }}
           key: typecheck-${{ github.sha }}
           restore-keys: typecheck-
-      # Two lanes of about equal length keep both vCPUs busy.
+      # Two lanes of about equal length run side by side.
       - name: Typecheck and test
         run: |
           lane() {
@@ -188,7 +159,7 @@ jobs:
   # do, so it is its own job. To run it only on a schedule: `if: github.event_name == 'schedule'`.
   live:
     name: Modrinth spec
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -211,9 +182,7 @@ jobs:
     name: Rust
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    # Blacksmith: its free Actions cache is fast enough to restore the whole target folder. "Detect
-    # changes" picks the size. ARM bills 37.5% less but ran this job 2.5 times slower.
-    runs-on: ${{ needs.changes.outputs.rust-runner || 'blacksmith-2vcpu-ubuntu-2604' }}
+    runs-on: ubuntu-latest
     # Tests await events, so one that never gets its event hangs; this is their ceiling.
     timeout-minutes: 30
     env:
@@ -254,8 +223,8 @@ jobs:
             touch "$RUNNER_TEMP/setup.ok"
           ' > "$RUNNER_TEMP/setup.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/setup.pid"
-      # The target folder and Cargo's downloads as the newest saved build left them. A new toolchain
-      # starts from nothing.
+      # The target folder and Cargo's downloads as the newest saved build left them, from GitHub's
+      # cache. Builds are cached per architecture and toolchain, so a new toolchain starts from nothing.
       - id: rust-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -263,8 +232,8 @@ jobs:
             target
             ~/.cargo/registry
             ~/.cargo/git
-          key: ${{ needs.changes.outputs.rust-cache }}${{ github.sha }}
-          restore-keys: ${{ needs.changes.outputs.rust-cache }}
+          key: rust-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: rust-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - run: node scripts/ci-restore-mtimes.ts target/ci-mtimes.json
       - name: Wait for the toolchain and Tauri dependencies
         run: |
@@ -319,11 +288,11 @@ jobs:
       - if: github.event_name == 'push' && steps.rust-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         env:
-          # The fastest zstd level: compressing 10 GB on 2 vCPUs is most of the save.
+          # The fastest zstd level: compressing the target folder is most of the save.
           ZSTD_CLEVEL: 1
         with:
           path: |
             target
             ~/.cargo/registry
             ~/.cargo/git
-          key: ${{ needs.changes.outputs.rust-cache }}${{ github.sha }}
+          key: rust-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
