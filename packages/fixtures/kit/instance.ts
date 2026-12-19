@@ -99,6 +99,7 @@ export async function instance(
 					loaderVersion: spec.loaderVersion ?? null,
 					iconPath: null,
 					iconConfig: null,
+					link: null,
 				}),
 			),
 		),

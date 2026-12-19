@@ -1,4 +1,5 @@
 import { MinecraftAccountRequired } from '@amberite/contracts/playing'
+import { ConfirmModal, ConfirmModalEvents } from '@amberite/effect-ui/components/modal/ConfirmModal'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { Router } from 'effect/ui'
@@ -6,7 +7,8 @@ import { HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { JoinHostedServer, JoinServerProject, PlayInstance } from '../playing/commands.ts'
-import { AllowRequest, OpenedLinksView } from './opened-links.ts'
+import { InstallServerProject } from '../content/install.ts'
+import { AllowRequest, FindServerProject, OpenedLinksView } from './opened-links.ts'
 
 type Request = Parameters<typeof AllowRequest.make>[0]['request']
 
@@ -45,15 +47,32 @@ it.effect('a launch link shows the instance and joins its server', () =>
 	),
 )
 
-it.effect('a server project link shows its page when no instance plays it', () =>
-	Effect.map(allowed({ _tag: 'PlayServerProject', projectId: 'hypixel' }), (scene) =>
+it.effect('a server project no instance plays is offered, then installed and joined', () => {
+	const install = {
+		projectId: 'smp',
+		name: 'Friendly SMP',
+		iconUrl: null,
+		address: 'play.example.net',
+		content: { kind: 'vanilla' as const, supportedGameVersions: ['1.21.1'] },
+	}
+	return Effect.map(allowed({ _tag: 'PlayServerProject', projectId: 'smp' }), (scene) =>
 		scene
 			.expectExact(JoinServerProject)
 			.resolve(JoinServerProject, null)
+			.expectExact(Router.Push, FindServerProject.make({ projectId: 'smp' }))
+			.resolve(Router.Push, 'navigated')
+			.resolve(FindServerProject, { _tag: 'FoundServerProject', install })
+			.expect(openModal)
+			.toExist()
+			.childEmit(ConfirmModal, 'install-server', ConfirmModalEvents.Proceed())
+			.expectExact(InstallServerProject.make(install))
+			.resolve(InstallServerProject, { _tag: 'Installed', projectId: 'smp' })
+			.expectExact(JoinServerProject)
+			.resolve(JoinServerProject, 'smp-instance')
 			.expectExact(Router.Push)
 			.resolve(Router.Push, 'navigated'),
-	),
-)
+	)
+})
 
 it.effect('a hosting link joins the server from the instance that follows it', () =>
 	Effect.map(allowed({ _tag: 'PlayHostingServer', serverId: 'smp', worldId: 'world' }), (scene) =>

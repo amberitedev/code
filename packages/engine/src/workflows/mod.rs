@@ -42,8 +42,28 @@ use crate::install::control::CURRENT_INSTALL;
 rsfx::import!({
     ApplyShare, BulkUpdateContent, CreateInstance, CreateModpackInstance, CreateSharedInstance,
     CopyInstance, ImportInstance, InstallExistingInstance, InstallFailed,
-    InstallPackToExistingInstance, WorkflowName, WorkflowRun
+    InstallPackToExistingInstance, ServerProjectLink, WorkflowName, WorkflowRun
 } from "@amberite/contracts/engine");
+
+/// The link a new instance starts with: the server project it plays, or none.
+fn link(link: Option<ServerProjectLink>) -> crate::state::InstanceLink {
+    use crate::state::InstanceLink;
+    match link {
+        None => InstanceLink::Unmanaged,
+        Some(ServerProjectLink::ServerProject { project_id }) => {
+            InstanceLink::ServerProject { project_id }
+        }
+        Some(ServerProjectLink::ServerProjectModpack {
+            server_project_id,
+            content_project_id,
+            content_version_id,
+        }) => InstanceLink::ServerProjectModpack {
+            server_project_id,
+            content_project_id,
+            content_version_id,
+        },
+    }
+}
 
 pub(crate) struct Workflows {
     pub(crate) engine: WorkflowEngine,

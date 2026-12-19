@@ -5,9 +5,11 @@ import {
 } from '@amberite/client-runtime/queries/content/InstanceContent'
 import {
 	GetProject,
+	GetProjectV3,
 	GetProjectVersions,
 	GetTeamMembers,
 } from '@amberite/client-runtime/queries/modrinth'
+import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Avatar } from '@amberite/effect-ui/components/base/Avatar'
 import { Button } from '@amberite/effect-ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/effect-ui/components/base/EmptyState'
@@ -20,17 +22,26 @@ import { commonMessages } from '@amberite/effect-ui/utils/common-messages'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import HeartIcon from '@modrinth/assets/icons/heart.svg?view'
+import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import { renderString } from '@modrinth/utils/parse.ts'
 import * as DateTime from 'effect/DateTime'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Component, Head, UiSchema } from 'effect/ui'
+import { Command, Component, Head, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../causeMessage.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
-import { AlreadyInstalled, InstallModpack, InstallProject } from '../content/install.ts'
+import {
+	AlreadyInstalled,
+	InstallModpack,
+	InstallProject,
+	InstallServerProject,
+	serverInstallOf,
+} from '../content/install.ts'
+import { JoinServerProject, playsServerProject } from '../playing/commands.ts'
+import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
 import { InstallToInstanceModal, Picking, pickingOf } from '../browse/InstallToInstanceModal.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
@@ -48,6 +59,7 @@ const messages = defineMessages({
 	installed: { id: 'project.installed', defaultMessage: 'Installed {project}' },
 	notFound: { id: 'project.not-found', defaultMessage: 'Project not found' },
 	creators: { id: 'project.creators', defaultMessage: 'Creators' },
+	couldNotStart: { id: 'app.instance.launch.failed', defaultMessage: 'Could not start the game' },
 })
 
 export const ProjectTab = Schema.Literals(['description', 'versions', 'version', 'gallery'])
@@ -61,11 +73,17 @@ const Message = UiSchema.TaggedEnum({
 	AlreadyInstalled: AlreadyInstalled.fields,
 	ClickedDuplicate: {},
 	ClosedDuplicate: {},
+	ClickedPlay: {},
+	Played: {},
+	NeededMinecraftAccount: {},
+	ClosedMinecraftRequired: {},
+	FailedPlay: { reason: Schema.String },
 })
 
 /**
  * A Modrinth project, `/project/:id` and its versions, a version and gallery. With an instance
- * (`i`, and `core` for a server's), its versions fit that instance and install into it.
+ * (`i`, and `core` for a server's), its versions fit that instance and install into it. A server
+ * project installs as an instance of its own and plays from here.
  */
 export const ProjectPage = Html.component({
 	name: 'ProjectPage',
@@ -80,11 +98,14 @@ export const ProjectPage = Html.component({
 		installing: Schema.Boolean,
 		picking: Schema.NullOr(Picking),
 		duplicating: Schema.NullOr(AlreadyInstalled),
+		minecraftRequired: Schema.Boolean,
 	}),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
 		project: { query: GetProject, args: ({ props }) => ({ id: props.id }) },
+		projectV3: { query: GetProjectV3, args: ({ props }) => ({ id: props.id }) },
+		instances: { query: LocalInstances, args: () => ({}) },
 		instance: {
 			queryMany: InstanceInfo,
 			args: ({ props }) =>
@@ -125,7 +146,12 @@ export const ProjectPage = Html.component({
 	},
 })
 	.make({
-		init: () => ({ installing: false, picking: null, duplicating: null }),
+		init: () => ({
+			installing: false,
+			picking: null,
+			duplicating: null,
+			minecraftRequired: false,
+		}),
 		update: {
 			ClickedInstall: ($, { versionId }) => {
 				const project = $.queries.project
@@ -142,6 +168,11 @@ export const ProjectPage = Html.component({
 							projectType,
 						}),
 					)
+				const server = AsyncResult.isSuccess($.queries.projectV3)
+					? serverInstallOf($.queries.projectV3.value)
+					: null
+				if (server !== null)
+					return $.evolve({ installing: true }).run(InstallServerProject.make(server))
 				if (projectType === 'modpack') {
 					const versions = $.queries.versions
 					const latest =
@@ -171,6 +202,32 @@ export const ProjectPage = Html.component({
 				)
 			},
 			ClosedDuplicate: ($) => $.evolve({ duplicating: null }),
+			ClickedPlay: ($) =>
+				$.run(
+					JoinServerProject.make({ projectId: $.props.id }).pipe(
+						Command.match({
+							onSuccess: () => Message.Played(),
+							onFailure: (error) =>
+								error._tag === 'MinecraftAccountRequired'
+									? Message.NeededMinecraftAccount()
+									: Message.FailedPlay({ reason: error.reason }),
+						}),
+					),
+				),
+			Played: ($) => $.model,
+			NeededMinecraftAccount: ($) => $.evolve({ minecraftRequired: true }),
+			ClosedMinecraftRequired: ($) => $.evolve({ minecraftRequired: false }),
+			FailedPlay: ($, { reason }) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(messages.couldNotStart),
+							text: reason,
+							type: 'error',
+						},
+					}),
+				),
 			Installed: ($) => {
 				const project = $.queries.project
 				return $.evolve({ installing: false }).send(
@@ -227,6 +284,17 @@ export const ProjectPage = Html.component({
 						AsyncResult.isSuccess(content) &&
 						content.value.some((row) => row.project_id === project.id)
 					const team = h.queries.team[0]?.result
+					const server =
+						instanceId === undefined &&
+						AsyncResult.isSuccess(h.queries.projectV3) &&
+						serverInstallOf(h.queries.projectV3.value) !== null
+					const serverInstance = !server
+						? undefined
+						: AsyncResult.isSuccess(h.queries.instances)
+							? h.queries.instances.value.find(({ link }) => playsServerProject(link, project.id))
+							: undefined
+					// An instance made but still installing plays nothing yet, and needs no second install.
+					const playable = serverInstance?.installStage === 'installed'
 					return PageLayout(h, {
 						...(project.color === undefined || project.color === null
 							? {}
@@ -238,7 +306,8 @@ export const ProjectPage = Html.component({
 						main: h.div.class('flex flex-col gap-4 p-6').children(
 							Header(h, intl, project, {
 								installed,
-								installing: model.installing,
+								installing: model.installing || (serverInstance !== undefined && !playable),
+								playable,
 							}),
 							h.nav.class('flex gap-1').children(
 								(
@@ -359,6 +428,11 @@ export const ProjectPage = Html.component({
 									Closed: () => Message.ClosedDuplicate(),
 								},
 							}),
+							MinecraftRequiredModal(h, {
+								key: 'minecraft-required',
+								props: { open: model.minecraftRequired },
+								onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
+							}),
 						),
 						...(team === undefined || !AsyncResult.isSuccess(team)
 							? {}
@@ -404,12 +478,16 @@ export const ProjectPage = Html.component({
 		Component.provide(
 			Layer.mergeAll(
 				GetProject.layer,
+				GetProjectV3.layer,
+				LocalInstances.layer,
 				GetProjectVersions.layer,
 				GetTeamMembers.layer,
 				InstanceInfo.layer,
 				InstanceContent.layer,
 				InstallProject.layer,
 				InstallModpack.layer,
+				InstallServerProject.layer,
+				JoinServerProject.layer,
 			),
 		),
 	)
@@ -431,7 +509,11 @@ const Header = (
 	h: H,
 	intl: VIntl,
 	project: Project,
-	{ installed, installing }: { readonly installed: boolean; readonly installing: boolean },
+	{
+		installed,
+		installing,
+		playable,
+	}: { readonly installed: boolean; readonly installing: boolean; readonly playable: boolean },
 ) =>
 	h.div.class('flex flex-wrap items-center gap-4').children(
 		Avatar(h, {
@@ -456,14 +538,23 @@ const Header = (
 				),
 			),
 		),
-		installed
-			? Button(h, { type: 'outlined', size: 'lg', disabled: true }).children(
-					CheckIcon(h),
-					intl.formatMessage(commonMessages.installedLabel),
-				)
-			: Button(h, { type: 'colored', color: 'brand', size: 'lg', disabled: installing })
-					.on('click', Message.ClickedInstall({ versionId: null }))
-					.children(DownloadIcon(h), intl.formatMessage(commonMessages.installButton)),
+		playable
+			? Button(h, { type: 'colored', color: 'brand', size: 'lg' })
+					.on('click', Message.ClickedPlay())
+					.children(PlayIcon(h), intl.formatMessage(commonMessages.playButton))
+			: installed
+				? Button(h, { type: 'outlined', size: 'lg', disabled: true }).children(
+						CheckIcon(h),
+						intl.formatMessage(commonMessages.installedLabel),
+					)
+				: Button(h, { type: 'colored', color: 'brand', size: 'lg', disabled: installing })
+						.on('click', Message.ClickedInstall({ versionId: null }))
+						.children(
+							DownloadIcon(h),
+							intl.formatMessage(
+								installing ? commonMessages.installingLabel : commonMessages.installButton,
+							),
+						),
 	)
 
 const Versions = (

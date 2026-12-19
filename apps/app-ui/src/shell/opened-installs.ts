@@ -87,6 +87,7 @@ export class InstallModpackFile extends Command.Service<InstallModpackFile>()(
 				const started = engine.CreateModpackInstanceDiscard({
 					instanceId,
 					location: { _tag: 'FromFile', path },
+					link: null,
 				})
 				return (sandbox ? Effect.andThen(started, enableSandbox(instanceId)) : started).pipe(
 					Effect.mapError((error) => error.message),

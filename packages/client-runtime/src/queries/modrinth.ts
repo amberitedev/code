@@ -4,6 +4,7 @@ import {
 	Loader,
 	Project,
 	ProjectNotFound,
+	ProjectV3,
 	SearchIndex,
 	SearchResults,
 	TeamMember,
@@ -38,6 +39,23 @@ export class GetProject extends Query.Service<GetProject>()('modrinth/GetProject
 			(modrinth) =>
 				({ id }) =>
 					modrinth.getProject(id),
+		),
+	)
+}
+
+/** A project as v3 has it, for what v2 lacks: whether it is a server project, and its server. */
+export class GetProjectV3 extends Query.Service<GetProjectV3>()('modrinth/GetProjectV3', {
+	args: { id: Schema.String },
+	success: ProjectV3,
+	error: Schema.Union([ProjectNotFound, ...Unreachable]),
+	staleTime: '5 minutes',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ id }) =>
+					modrinth.api.projectsV3.getProject({ params: { id } }),
 		),
 	)
 }

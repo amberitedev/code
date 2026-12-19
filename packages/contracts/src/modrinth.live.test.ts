@@ -33,14 +33,17 @@ interface Operation {
 	>
 }
 
-// Two edits so the generator reaches real answers: a `pattern` makes `date-time` strings RFC 3339
-// (Effect's import keeps them plain), and dropping `propertyNames` lets it make keys for the
-// hash-keyed maps, which accept any key.
+// Three edits so the generator reaches real answers: a `pattern` makes `date-time` strings RFC 3339
+// (Effect's import keeps them plain), dropping `propertyNames` lets it make keys for the
+// hash-keyed maps, which accept any key, and dropping v3's typed `additionalProperties` beside
+// named ones (a project's loader fields, which Effect can't import) keeps the named ones.
 const RFC_3339 =
 	'^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|1[0-9]|2[0-8])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?(Z|[+-]0[0-9]:00)$'
 const generable = (schema: JsonSchema.JsonSchema): JsonSchema.JsonSchema => {
 	const edited = { ...schema }
 	delete edited.propertyNames
+	if (edited.properties !== undefined && typeof edited.additionalProperties === 'object')
+		delete edited.additionalProperties
 	if (edited.format === 'date-time') edited.pattern = RFC_3339
 	return edited
 }
@@ -65,7 +68,8 @@ class LiveSpec extends Context.Service<
 			const specs = yield* Effect.forEach(SPEC_URLS, (url) =>
 				Effect.gen(function* () {
 					const response = yield* HttpClient.get(url)
-					if (response.status !== 200) return yield* Effect.die(`${url} answered ${response.status}`)
+					if (response.status !== 200)
+						return yield* Effect.die(`${url} answered ${response.status}`)
 					// The spec is large and Modrinth owns it; only the parts the test reads are typed.
 					return (yield* response.json) as unknown as Spec
 				}),
@@ -86,8 +90,7 @@ class LiveSpec extends Context.Service<
 
 /** The schema Modrinth's spec gives for an operation's 200 answer. */
 const specSuccess = (spec: Spec, operation: Operation, key: string) => {
-	const root =
-		operation.responses['200']?.content?.['application/json']?.schema ?? UNDECLARED[key]
+	const root = operation.responses['200']?.content?.['application/json']?.schema ?? UNDECLARED[key]
 	if (root === undefined) throw new Error('the spec gives no JSON body for 200')
 	const document = JsonSchema.fromSchemaOpenApi3_1({ ...root, $defs: spec.components.schemas })
 	return SchemaRepresentation.fromJsonSchemaDocument(document, {

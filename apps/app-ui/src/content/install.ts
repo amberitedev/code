@@ -1,4 +1,5 @@
 import type { ContentType } from '@amberite/contracts/engine'
+import { type ProjectV3, ServerContent } from '@amberite/contracts/modrinth'
 import { Where } from '@amberite/client-runtime/instances'
 import { uuidV4Unsafe } from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
@@ -118,6 +119,7 @@ export class InstallModpack extends Command.Service<InstallModpack>()('content/I
 							yield* engine.CreateModpackInstanceDiscard({
 								instanceId: `local:${uuidV4Unsafe()}`,
 								location: { _tag: 'FromVersionId', ...pack },
+								link: null,
 							})
 							return ModpackOutcome.Installed({ projectId: pack.projectId })
 						}),
@@ -128,6 +130,100 @@ export class InstallModpack extends Command.Service<InstallModpack>()('content/I
 									projectId: pack.projectId,
 									reason: causeMessage(cause),
 								}),
+							),
+						),
+						Effect.provideContext(context),
+					),
+		),
+	)
+}
+
+/** What installing a Java server project needs. */
+export const ServerInstall = Schema.Struct({
+	projectId: Schema.String,
+	name: Schema.String,
+	iconUrl: Schema.NullOr(Schema.String),
+	address: Schema.String,
+	content: ServerContent,
+})
+export type ServerInstall = typeof ServerInstall.Type
+
+/** The install of a Java server project, `null` for any other project. */
+export const serverInstallOf = (project: ProjectV3): ServerInstall | null => {
+	const server = project.minecraftJavaServer
+	return server === undefined || server === null
+		? null
+		: {
+				projectId: project.id,
+				name: project.name,
+				iconUrl: project.iconUrl ?? null,
+				address: server.address,
+				content: server.content,
+			}
+}
+
+/**
+ * Installs a server project as the old App did: a new instance of its modpack, or of the Minecraft
+ * it recommends, linked to it, with the server in its list once the install finishes.
+ */
+export class InstallServerProject extends Command.Service<InstallServerProject>()(
+	'content/InstallServerProject',
+	{
+		args: ServerInstall.fields,
+		success: InstallOutcome,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			engines,
+			(context) =>
+				({ projectId, name, iconUrl, address, content }) =>
+					onEngine({ _tag: 'Local' }, (engine) =>
+						Effect.gen(function* () {
+							const instanceId = `local:${uuidV4Unsafe()}`
+							if (content.kind === 'modpack') {
+								yield* engine.CreateModpackInstance({
+									instanceId,
+									location: {
+										_tag: 'FromVersionId',
+										projectId: content.projectId,
+										versionId: content.versionId,
+										title: name,
+										iconUrl,
+									},
+									link: {
+										_tag: 'ServerProjectModpack',
+										serverProjectId: projectId,
+										contentProjectId: content.projectId,
+										contentVersionId: content.versionId,
+									},
+								})
+							} else {
+								const gameVersion =
+									content.recommendedGameVersion ?? content.supportedGameVersions[0]
+								if (gameVersion === undefined)
+									return InstallOutcome.InstallFailed({
+										projectId,
+										reason: 'The server names no Minecraft version to play it on.',
+									})
+								yield* engine.CreateInstance({
+									instanceId,
+									name,
+									gameVersion,
+									loader: 'vanilla',
+									loaderVersion: null,
+									iconPath: iconUrl,
+									iconConfig: null,
+									link: { _tag: 'ServerProject', projectId },
+								})
+							}
+							yield* engine.EnsureManagedInstanceServer({ instanceId, name, address })
+							return InstallOutcome.Installed({ projectId })
+						}),
+					).pipe(
+						Effect.catchCause((cause) =>
+							Effect.succeed(
+								InstallOutcome.InstallFailed({ projectId, reason: causeMessage(cause) }),
 							),
 						),
 						Effect.provideContext(context),

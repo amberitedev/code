@@ -16,6 +16,7 @@ import {
 	InstallPhaseId,
 	InstallProgress,
 } from './installs'
+import { ServerProjectLink } from './instances'
 import {
 	EngineFailureKind,
 	Forbidden,
@@ -80,6 +81,8 @@ export const CreateInstance = install(
 			loaderVersion: Schema.NullOr(Schema.String),
 			iconPath: Schema.NullOr(hostPath()),
 			iconConfig: Schema.NullOr(IconConfig),
+			/** The server project it plays, set as it is made so the install keeps it. */
+			link: Schema.NullOr(ServerProjectLink),
 		},
 		error: InstallFailed,
 		idempotencyKey: ({ instanceId }) => instanceId,
@@ -105,6 +108,8 @@ export const CreateModpackInstance = install(
 			/** As `CreateInstance`'s. */
 			instanceId: Schema.String,
 			location: PackLocation,
+			/** As `CreateInstance`'s. */
+			link: Schema.NullOr(ServerProjectLink),
 		},
 		error: InstallFailed,
 		idempotencyKey: ({ instanceId }) => instanceId,
