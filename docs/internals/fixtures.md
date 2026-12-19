@@ -13,8 +13,8 @@ and runs the file from the top against the current code. Ready-made ones are in
 
 - `stack({ apps, users, cores })` is the setup: who has an App, which accounts exist without one,
   and the Cores with their owners. It returns a handle for each.
-- `call(who, endpoint, params, body)` sends one endpoint to an App, to the backend as an account,
-  or to a Core. Endpoints are in `packages/contracts/ts`. The program that owns a state makes it.
+- `engine(who, use)` runs `use` with an RPC client of an App's or a Core's engine, and `onCore`
+  reaches a Core's own calls. The program that owns a state makes it.
 - `patch(store, table, where, values)` changes rows a program already wrote, for a state no
   endpoint reaches, such as an expired link. It shows how the App handles a state, never that a
   program gets there.

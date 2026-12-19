@@ -2,12 +2,8 @@
 
 > For maintainers and agents.
 
-Everything in Amberite moves onto Effect, built the way Effect apps are built. This is a rebuild,
-not a copy: today's code shows what Amberite does, not how the result should look. The App stays
-recognizable to a user; its code does not need to resemble the old one.
-
-The port lands on `refactor/effect`. It is done when one pull request into `main` holds all of it:
-no Vue, no REST, the final names, and every check passing.
+Amberite is built on Effect, the way Effect apps are built. This page holds the decisions that
+shape it and how a feature fits in.
 
 ## Layout
 
@@ -23,9 +19,9 @@ packages/client-runtime   TypeScript. The Effect services the App and the websit
 packages/ui               Effect UI components. Looks only
 packages/api-client       Modrinth's client, as upstream, plus one file that wraps it in Effect
 apps/backend              Effect on Cloudflare Workers
-apps/desktop              Rust and Tauri host (today apps/app)
+apps/desktop              Rust and Tauri host
 apps/core                 the Core
-apps/app                  the Effect UI App (today apps/app-frontend)
+apps/app                  the Effect UI App
 apps/web                  later: website with server control
 ```
 
@@ -65,10 +61,8 @@ normal browser tab.
 ## Decided
 
 - **The UI** is Effect UI with Tailwind 4. Page state is Effect UI models and messages; data comes
-  through `client-runtime`. No Effect Atom. `packages/ui` gets much smaller and simpler.
-- **The App should look the same, not identical.** No redesign, but cleanups that move pixels are
-  right, such as snapping a near-duplicate color to a theme color. Message ids for translations
-  stay.
+  through `client-runtime`. No Effect Atom.
+- **Message ids for translations stay Modrinth's,** so Crowdin's translations keep matching.
 - **The backend** uses Effect's Cloudflare support and stays inside the free Workers limits.
 - **Databases:** one per program, holding the engine's tables plus that program's own. The App's
   and the Core's both live in the settings folder. Rust reaches them through `rsfx::sql`.
@@ -91,15 +85,16 @@ normal browser tab.
 - **Where data lives:** Does Rust need the data? Keep it in Rust. If not, does it need to
   outlive the window (minimised, closed or restarted)? Keep it in Rust. Otherwise, keep it in the
   webview.
-- **Removed:** Vue, REST, axum, `tauri-plugin-http`, the loopback proxy, `ts-rs`, the hand-written
-  Rust contracts and the checker that compared them.
+- **No Vue, no REST.** axum stays only as the Core's HTTP router for `/rpc`, `/files` and
+  `/store`. There is no `tauri-plugin-http`, loopback proxy or `ts-rs`, and no Rust copy of the
+  contracts: Rust imports them.
 - **Modrinth's packages stay where they are, our additions included,** so their changes keep
   arriving. Nothing has to match upstream exactly. `assets` is wrapped for Effect UI the way
   `api-client` is wrapped in Effect, so Modrinth's icon changes still reach us.
-- **Everything that crosses the wire is in `contracts`,** including Modrinth's Rust types, such
-  as `modrinth-content-management`'s `IconConfig`. Their crates get `#[derive(Schema)]` where they
-  have `ts-rs` tags today, and `contracts` imports and re-exports them, so a Modrinth change
-  reaches TypeScript on its own. Friends' `UserStatus` is our own, in `contracts/src/backend.ts`.
+- **Everything that crosses the wire is in `contracts`,** the shapes of Modrinth's data
+  included. Friends' `UserStatus` is our own, in `contracts/src/backend.ts`. rsfx cannot import a
+  constant, so a constant both languages need, such as the Core's `PROTOCOL_VERSION`, is written
+  in `shared` too, with a Rust test that reads the TypeScript copy.
 - **Installs are Effect workflows** (`contracts/src/engine/workflows.ts`), which rsfx runs and
   stores in the program's database. A run the program's end stopped continues when it starts
   again, a failed one waits for a resume or a cancel, and only a cancel undoes it. Effect has no
@@ -114,9 +109,6 @@ normal browser tab.
   One that changes its files first backs up what it can change (`install/recovery.rs`, never
   worlds), which a cancel or a retry restores. The instance does not launch while its run waits.
 - **`effect` stays on 4.2.0**, the version rsfx supports. Upgrades are deliberate.
-- **The old Vue App stays only as a reference** while the port runs. How to check the new one
-  against it is up to whoever does the work.
-- **Renames happen last**, in the final pull request.
 - **AGENTS.md's "Built on Modrinth" section does not apply during the port.** It will be
   rewritten.
 
@@ -213,10 +205,7 @@ Before calling an area done:
 3. The UI's `catchTag`s name the new classes, and nothing matches on a message.
 4. One real call on a fixture, over the Core's socket.
 
-## Not in the port
-
-Rust that already works stays as it is unless the port changes what crosses between programs.
-`rsfx::sql` is the one exception. Also later:
+## Later
 
 - the website, and reaching a Core from it (WebRTC);
 - syncing a Core's data while it is offline;

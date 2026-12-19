@@ -46,7 +46,7 @@ We need to be on the same page with terminology. When communicating, use this la
 The most common defect in this repo is a change that works on the path you tested and is missing everywhere else. Before calling frontend work done, walk this list and say which entries applied:
 
 - **Way in, way out.** If you added a way in, add the way out and the way to see it. Share needs unshare, invite needs revoke. A one-way door is an unfinished feature.
-- **Contracts.** Anything crossing the wire goes through `packages/contracts`. Change the Rust type and the App, the Cores and the backend all follow.
+- **Contracts.** Anything crossing the wire goes through `packages/contracts`. Rust imports it with `rsfx::import!`, so a contract change fails every Rust line that relies on it until it follows.
 - **Docs.** Check whether the change makes existing guidance inaccurate. Apply the [documentation rules](#documentation) before adding anything.
 
 ## Dev servers
@@ -66,7 +66,7 @@ Every command, the log, and ports: [scripts](docs/internals/scripts.md).
 
 - Before you push, run `vp run check:changed`. It runs CI's fast checks for changed files: lint, typos, TOML, knip, typecheck and tests of the affected packages, and for Rust `rustfmt`, the test rules, a build, and Clippy and the tests of changed crates. **Do not run repo-wide checks** (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked. CI owns the full suite.
 - Iterate with only the tests that cover what you changed: `vp test run <files>`, and for Rust `node scripts/dev-runner.ts test <crate>`. A plain `cargo test` rebuilds everything in a separate folder.
-- After changing a Rust wire type, `vp run gen:ts` writes the TypeScript the crates generate. After changing a query or a migration, `vp run sqlx:prepare` writes the `.sqlx` files.
+- After changing a query or a migration, `vp run sqlx:prepare` writes the `.sqlx` files.
 - Follow [testing](docs/internals/testing.md) for what to test, bug-fix proof, waiting for work (no sleeps or polling), and real-app [Scenarios](docs/internals/testing.md#scenarios) (`vp run scenarios:prove`).
 - Give user-visible App changes one integrated pass in the real App, on a [fixture](docs/internals/fixtures.md) that describes the state the change needs: [test-app](.agents/skills/test-app/SKILL.md) (primary agent only, once after integrating; subagents do not start dev stacks). Inspect the rendered result and walk the flow as a user would, checking layout, visual hierarchy and ergonomics, and fix anything rough before handing back.
 
@@ -88,7 +88,7 @@ Most code changes do not need an internal documentation change. Agents can read 
 
 ## How it works
 
-The App and a Core do the same things to an instance with one engine and one protocol. Rust imports go one way: `contracts`, `shared`, `connect` <- `sharing-storage` <- `engine` <- `apps/app`, `apps/core`. Merging upstream: `node scripts/upstream-sync.ts`.
+The App and a Core do the same things to an instance with one engine and one protocol. Rust imports go one way: `shared`, `connect` <- `sharing-storage` <- `engine` <- `apps/app`, `apps/core`. [Effect port](docs/internals/effect-port.md) has the TypeScript side. Merging upstream: `node scripts/upstream-sync.ts`.
 
 `.repos/modrinth` is a plain checkout of Modrinth's latest `main`, gitignored, for reading and grepping upstream. `SYNCED.json` names its commit. Never edit or import from `.repos/`. If it is missing or stale, run `vp run sync:repos`. Merges and ports use the `modrinth/main` ref, not this copy. Its `AGENTS.md` files are Modrinth's rules, not ours.
 
@@ -98,12 +98,14 @@ The App and a Core do the same things to an instance with one engine and one pro
 - `apps/app` - Rust and Tauri. Desktop-only features, in `apps/app/src/<domain>`.
 - `apps/core` - Rust. The Core, shipped as Copal.
 - `apps/backend` - TypeScript on Cloudflare Workers. Accounts, friends and share details.
-- `packages/contracts` - Wire types and `Endpoint` declarations. No logic.
+- `packages/contracts` - TypeScript. Effect schemas and RPC groups for every program. No logic.
+- `packages/shared` - Rust and TypeScript. Rules and constants more than one program needs.
 - `packages/connect` - Rust. Direct connections between Apps and Cores with no port forwarded. Imports none of our crates.
 - `packages/effect-rs` - rsfx, the bridge between Rust and TypeScript Effect, as a git submodule. To use rsfx, read `packages/effect-rs/LLMS.md`. Fix an rsfx bug in rsfx, never around it: the submodule checks out with no branch, so switch to one, commit, push it to effect-rs and open a pull request there, then commit the moved submodule in Amberite. Push rsfx first, or Amberite points at a commit nobody else can fetch.
-- `apps/app-frontend` - Vue. The App's UI.
-- `packages/ui` - Modrinth's shared Vue components. Reuse before adding.
-- `packages/api-client` - The one TypeScript client.
+- `apps/app-ui` - Effect UI. The App's UI.
+- `packages/client-runtime` - TypeScript. The Effect services the App calls: the backend, the desktop host, Cores and Modrinth.
+- `packages/effect-ui` - Effect UI components with Modrinth's styles. Looks only. Reuse before adding.
+- `packages/api-client` - Modrinth's TypeScript client, wrapped in Effect.
 
 ## Taste
 
