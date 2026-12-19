@@ -38,8 +38,11 @@ mod tests {
     #[test]
     fn the_page_speaks_the_same_protocol() {
         let access = include_str!("../../contracts/src/core/access.ts");
-        let page = format!("export const PROTOCOL_VERSION = {}
-", super::PROTOCOL_VERSION);
+        let page = format!(
+            "export const PROTOCOL_VERSION = {}
+",
+            super::PROTOCOL_VERSION
+        );
         assert!(access.contains(&page), "access.ts has no `{}`", page.trim());
     }
 }

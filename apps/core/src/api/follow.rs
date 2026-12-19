@@ -5,9 +5,9 @@
 
 use std::sync::Arc;
 
-use shared::ApiError;
 use engine::state::{SharedInstanceAttachment, SharedInstanceRole};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
+use shared::ApiError;
 
 use super::{
     Core, CoreState, api_error, busy, die, died, fail, internal,

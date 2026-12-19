@@ -6,10 +6,10 @@ use std::{
     sync::Arc,
 };
 
-use shared::ApiError;
 use engine::state::{InstanceLink, SharedInstanceRole};
 use futures::{Stream, StreamExt, future};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
+use shared::ApiError;
 
 use super::{
     Core, CoreState, api_error, busy, checked, die, died, fail, internal,
