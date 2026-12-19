@@ -114,7 +114,11 @@ const hostless = Layer.mergeAll(
 				GetAppInfo: () =>
 					Effect.succeed({
 						version: '0.0.0',
-						platform: 'windows' as const,
+						platform: navigator.userAgent.includes('Mac')
+							? ('macos' as const)
+							: navigator.userAgent.includes('Linux')
+								? ('linux' as const)
+								: ('windows' as const),
 						osVersion: '',
 						dev: true,
 						updatesEnabled: false,
