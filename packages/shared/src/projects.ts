@@ -1,6 +1,3 @@
-import type { Labrinth } from '@modrinth/api-client'
-
-import { compareByIndex } from './utils'
 // noinspection JSUnusedGlobalSymbols
 
 export const isApproved = (project: { status: string } | null | undefined) => {
@@ -164,11 +161,12 @@ export function getVersionGroupsForDisplay(
 		allReleasesGrouped,
 	} = getGameVersionLookup(allGameVersions)
 
-	inputVersions.sort((a, b) => indices[a] - indices[b])
+	inputVersions.sort((a, b) => (indices[a] ?? NaN) - (indices[b] ?? NaN))
 
 	const releaseVersions = inputVersions.filter((projVer) => releaseDates.has(projVer))
 
-	const dateString = releaseDates.get(releaseVersions[0])
+	const latestRelease = releaseVersions[0]
+	const dateString = latestRelease === undefined ? undefined : releaseDates.get(latestRelease)
 
 	const latestReleaseVersionDate = dateString ? Date.parse(dateString) : 0
 	const latestSnapshot = inputVersions.find((projVer) => {
@@ -184,9 +182,11 @@ export function getVersionGroupsForDisplay(
 	const releaseVersionsAsRanges: VersionDisplayGroup[] = projectVersionsGrouped.map(
 		({ major, minor }) => {
 			const versions = minor.map((minorVersion) => formatMinecraftMinorVersion(major, minorVersion))
+			// groupVersions never makes an empty range.
+			const first = formatMinecraftMinorVersion(major, minor[0] ?? 0)
 
 			if (minor.length === 1) {
-				return { label: versions[0], versions }
+				return { label: first, versions }
 			}
 
 			const range = allReleasesGrouped.find((x) => x.major === major)
@@ -196,7 +196,7 @@ export function getVersionGroupsForDisplay(
 			}
 
 			return {
-				label: `${formatMinecraftMinorVersion(major, minor[0])}–${formatMinecraftMinorVersion(major, minor[minor.length - 1])}`,
+				label: `${first}–${formatMinecraftMinorVersion(major, minor.at(-1) ?? 0)}`,
 				versions,
 			}
 		},
@@ -238,12 +238,10 @@ function groupVersions(versions: string[], consecutive = false) {
 	return versions
 		.slice()
 		.reverse()
-		.reduce((ranges: VersionRange[], version: string) => {
-			const matchesVersion = version.match(mcVersionRegex)
+		.reduce<VersionRange[]>((ranges, version) => {
+			const [, majorVersion, minorVersion] = version.match(mcVersionRegex) ?? []
 
-			if (matchesVersion) {
-				const majorVersion = matchesVersion[1]
-				const minorVersion = matchesVersion[2]
+			if (majorVersion !== undefined) {
 				const minorNumeric = minorVersion ? parseInt(minorVersion.replace('.', '')) : 0
 
 				const prevInRange = ranges.find(
@@ -270,23 +268,20 @@ function groupConsecutiveIndices(
 		return []
 	}
 
-	const referenceMap = new Map()
+	const referenceMap = new Map<string, number>()
 	referenceList.forEach((item, index) => {
 		referenceMap.set(item.version, index)
 	})
+	const indexOf = (version: string | undefined) =>
+		version === undefined ? NaN : (referenceMap.get(version) ?? NaN)
 
-	const sortedList: string[] = versions
-		.slice()
-		.sort((a, b) => referenceMap.get(a) - referenceMap.get(b))
+	const sortedList = versions.slice().sort((a, b) => indexOf(a) - indexOf(b))
 
 	const ranges: VersionDisplayGroup[] = []
 	let rangeStartIndex = 0
 
 	for (let i = 1; i <= sortedList.length; i++) {
-		if (
-			i === sortedList.length ||
-			referenceMap.get(sortedList[i]) !== referenceMap.get(sortedList[i - 1]) + 1
-		) {
+		if (i === sortedList.length || indexOf(sortedList[i]) !== indexOf(sortedList[i - 1]) + 1) {
 			const members = sortedList.slice(rangeStartIndex, i)
 			ranges.push({
 				label: validateRange(`${members[members.length - 1]}–${members[0]}`),
@@ -312,39 +307,13 @@ function validateRange(range: string): string {
 		case 'rd-132211–inf20100618':
 			return 'All pre-alpha versions'
 	}
-	const splitRange = range.split('–')
-	if (splitRange && splitRange[0] === splitRange[1]) {
-		return splitRange[0]
+	const [start, end] = range.split('–')
+	if (start !== undefined && start === end) {
+		return start
 	}
 	return range
 }
 
 function formatMinecraftMinorVersion(major: string, minor: number): string {
 	return minor === 0 ? major : `${major}.${minor}`
-}
-
-export const PROJECT_TYPE_PRECEDENCE = [
-	'server',
-	'modpack',
-	'datapack',
-	'plugin',
-	'shader',
-	'resourcepack',
-	'mod',
-	'project',
-] as const
-
-export function getPrimaryProjectType(project: Labrinth.Projects.v3.Project): DisplayProjectType {
-	if (project.minecraft_server != null) {
-		return 'server'
-	} else {
-		const sorted = project.project_types
-			.slice()
-			.sort((a, b) => compareByIndex(PROJECT_TYPE_PRECEDENCE, a, b))
-		if (sorted.length > 0) {
-			return sorted[0]
-		} else {
-			return 'project'
-		}
-	}
 }

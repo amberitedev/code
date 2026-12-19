@@ -17,8 +17,8 @@ import xml from 'highlight.js/lib/languages/xml'
 import yaml from 'highlight.js/lib/languages/yaml'
 import mcfunction from 'highlightjs-mcfunction'
 
-import { configuredXss, md } from '../parse'
-import skript from './skript'
+import { configuredXss, md } from './markdown.ts'
+import skript from './highlight-skript.ts'
 
 /* REGISTRATION */
 // Scripting

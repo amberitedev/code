@@ -5,10 +5,8 @@
 		"build": "tauri build",
 		"dev": "tauri dev",
 		"lint": "cargo clippy --all-targets --features updater",
-		"lint:ancillary": "prettier --check .",
 		"test": "cargo nextest run --all-targets --no-fail-fast --locked --features updater",
-		"fix": "cargo clippy --all-targets --features updater --fix --allow-dirty",
-		"fix:ancillary": "prettier --write ."
+		"fix": "cargo clippy --all-targets --features updater --fix --allow-dirty"
 	},
 	"dependencies": {
 		"@amberite/app": "workspace:*"

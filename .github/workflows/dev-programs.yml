@@ -21,7 +21,6 @@ on:
       - packages/engine/**
       - packages/minecraft-meta-manifest/**
       - packages/modrinth-content-management/**
-      - packages/path-util/**
       - packages/shared/**
       - packages/sharing-storage/**
       - scripts/dev-runner.ts

@@ -289,7 +289,7 @@ async fn prepare_pack(
     });
     let file_name = file
         .map_or(pack.item.file_name.as_str(), |file| file.filename.as_str());
-    if !path_util::is_safe_file_name(file_name) {
+    if !shared::safe_path::is_safe_file_name(file_name) {
         bail!(ErrorKind::InputError("invalid pack filename".to_owned()));
     }
     if local_conflict(items, pack, previous, &pack_path(pack, file_name)) {
@@ -506,7 +506,7 @@ async fn apply_pack(
     });
     let file_name = file
         .map_or(pack.item.file_name.as_str(), |file| file.filename.as_str());
-    if !path_util::is_safe_file_name(file_name) {
+    if !shared::safe_path::is_safe_file_name(file_name) {
         bail!(ErrorKind::InputError("invalid pack filename".to_string()));
     }
     let target_path = pack_path(pack, file_name);

@@ -42,7 +42,6 @@ native-dialog = { workspace = true }
 os_info = { version = "3.15.0", default-features = false }
 p256 = { workspace = true, features = ["ecdh", "ecdsa"] }
 parking_lot = { workspace = true }
-path-util = { workspace = true }
 phf = { workspace = true }
 png = { workspace = true }
 quartz_nbt = { workspace = true, features = ["serde"] }

@@ -15,9 +15,6 @@ minimumReleaseAge: 1440 # 1 day
 enableGlobalVirtualStore: true
 strictPeerDependencies: false
 autoInstallPeers: true
-publicHoistPattern:
-  - 'prettier-plugin-*'
-  - '@prettier/plugin-*'
 peerDependencyRules:
   allowedVersions:
     vite: '8'

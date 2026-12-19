@@ -63,7 +63,7 @@ pub(super) async fn pack_from_item(
     state: &Desktop,
 ) -> engine::Result<SyncedPack> {
     pack_option(item.project_type)?;
-    if !path_util::is_safe_file_name(&item.file_name)
+    if !shared::safe_path::is_safe_file_name(&item.file_name)
         || item.file_path
             != format!("{}/{}", item.project_type.get_folder(), item.file_name)
     {

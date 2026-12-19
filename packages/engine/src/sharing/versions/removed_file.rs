@@ -49,7 +49,7 @@ impl RemovedFileRules for RemovedFile {
             return Ok(());
         };
         let valid = REMOVED_FILE_FOLDERS.contains(&parent.as_str())
-            && path_util::is_safe_file_name(filename)
+            && shared::safe_path::is_safe_file_name(filename)
             && !filename.contains(char::is_control)
             && REMOVED_FILE_SUFFIXES
                 .iter()

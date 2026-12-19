@@ -54,12 +54,6 @@ const PACKAGES = [
 		test: false,
 		reachedBy: ['packages/contracts'],
 	},
-	{
-		name: '@modrinth/api-client',
-		folder: 'packages/api-client',
-		test: false,
-		reachedBy: ['packages/api-client'],
-	},
 	// A fixture helper calls the generated endpoints, so a changed contract shows up here.
 	{
 		name: '@amberite/fixtures',
@@ -77,13 +71,19 @@ const PACKAGES = [
 		name: '@amberite/client-runtime',
 		folder: 'packages/client-runtime',
 		test: false,
-		reachedBy: ['packages/client-runtime', 'packages/api-client', 'packages/contracts'],
+		reachedBy: ['packages/client-runtime', 'packages/contracts'],
 	},
 	{
 		name: '@amberite/app',
 		folder: 'apps/app',
 		test: false,
-		reachedBy: ['apps/app', 'packages/ui', 'packages/assets', 'packages/contracts'],
+		reachedBy: [
+			'apps/app',
+			'packages/ui',
+			'packages/assets',
+			'packages/contracts',
+			'packages/shared',
+		],
 	},
 ] as const
 
@@ -147,14 +147,14 @@ const contractTests = NodeFS.readdirSync(NodePath.join(root, 'packages/contracts
 const sharedTests = NodeFS.readdirSync(NodePath.join(root, 'packages/shared/src'))
 	.filter((file) => file.endsWith('.test.ts'))
 	.map((file) => `packages/shared/src/${file}`)
-// The root test run (vite.config.ts) covers scripts/ and the unit tests of api-client, contracts, fixtures,
-// shared, ui, client-runtime and the App. A test sits beside the file it covers.
+// The root test run (vite.config.ts) covers scripts/ and the unit tests of contracts, fixtures, shared,
+// ui, client-runtime and the App. A test sits beside the file it covers.
 const unitTests = changed.flatMap((file) => {
 	// A contract test checks every RPC, such as the host-path guard, so any contract change runs them all.
 	if (/^packages\/contracts\/src\/.+\.ts$/.test(file)) return contractTests
 	if (file.startsWith('packages/shared/cases/')) return sharedTests
 	if (
-		!/^(?:scripts|apps\/app\/src|packages\/(?:api-client|client-runtime|fixtures|shared|ui)\/src)\/.+\.ts$/.test(
+		!/^(?:scripts|apps\/app\/src|packages\/(?:client-runtime|fixtures|shared|ui)\/src)\/.+\.ts$/.test(
 			file,
 		)
 	)

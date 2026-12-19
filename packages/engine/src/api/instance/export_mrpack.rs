@@ -22,8 +22,8 @@ use crate::state::{
 use crate::util::io::{self, IOError};
 use anyhow::{Context, anyhow, bail};
 use futures::{StreamExt, stream};
-use path_util::SafeRelativeUtf8UnixPathBuf;
 use serde::Serialize;
+use shared::safe_path::SafeRelativeUtf8UnixPathBuf;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};

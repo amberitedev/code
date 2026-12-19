@@ -17,7 +17,6 @@ packages/sharing-storage  Rust leaf. A Core's storage for shares
 packages/(Modrinth's)     Rust leaves such as modrinth-content-management
 packages/client-runtime   TypeScript. The Effect services the App and the website call
 packages/ui               Effect UI components. Looks only
-packages/api-client       Modrinth's client, as upstream, plus one file that wraps it in Effect
 apps/backend              Effect on Cloudflare Workers
 apps/desktop              Rust and Tauri host
 apps/core                 the Core
@@ -89,8 +88,8 @@ normal browser tab.
   `/store`. There is no `tauri-plugin-http`, loopback proxy or `ts-rs`, and no Rust copy of the
   contracts: Rust imports them.
 - **Modrinth's packages stay where they are, our additions included,** so their changes keep
-  arriving. Nothing has to match upstream exactly. `assets` is wrapped for Effect UI the way
-  `api-client` is wrapped in Effect, so Modrinth's icon changes still reach us.
+  arriving. Nothing has to match upstream exactly. `assets` is wrapped for Effect UI, so
+  Modrinth's icon changes still reach us.
 - **Everything that crosses the wire is in `contracts`,** the shapes of Modrinth's data
   included. Friends' `UserStatus` is our own, in `contracts/src/backend.ts`. rsfx cannot import a
   constant, so a constant both languages need, such as the Core's `PROTOCOL_VERSION`, is written
