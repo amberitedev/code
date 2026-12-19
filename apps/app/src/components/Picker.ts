@@ -37,7 +37,7 @@ export const Picker = <M, K extends string>(
 			align: 'start',
 			closeOnClick: true,
 			class: [
-				'btn-wrapper flex h-10 cursor-pointer items-center gap-2 rounded-xl border-none bg-button-bg px-3 text-base font-medium text-primary hover:brightness-110',
+				'btn-wrapper flex h-9 cursor-pointer items-center gap-2 rounded-xl border-none bg-button-bg px-2.5 text-base font-medium text-primary hover:brightness-110',
 				className,
 			]
 				.filter(Boolean)
@@ -49,7 +49,7 @@ export const Picker = <M, K extends string>(
 				h.span
 					.class('min-w-0 flex-1 truncate text-left text-contrast')
 					.children(options.find(([option]) => option === value)?.[1]),
-				DropdownIcon(h).class('size-5 shrink-0 text-secondary'),
+				DropdownIcon(h).class('-ml-0.5 size-5 shrink-0 text-contrast'),
 			],
 			popper: h.div
 				.attr('role', 'menu')

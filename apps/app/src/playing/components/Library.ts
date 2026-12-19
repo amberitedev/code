@@ -25,7 +25,6 @@ import ArrowUpDownIcon from '@modrinth/assets/icons/arrow-up-down.svg?view'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
-import FolderPlusIcon from '@modrinth/assets/icons/folder.svg?view'
 import GripVerticalIcon from '@modrinth/assets/icons/grip-vertical.svg?view'
 import ImportIcon from '@modrinth/assets/icons/import.svg?view'
 import LayoutGridIcon from '@modrinth/assets/icons/layout-grid.svg?view'
@@ -33,8 +32,10 @@ import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import SquarePlusIcon from '@modrinth/assets/icons/square-plus.svg?view'
 import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
+import UsersIcon from '@modrinth/assets/icons/users.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
@@ -117,6 +118,8 @@ const messages = defineMessages({
 		id: 'app.library.group.moved',
 		defaultMessage: '{name}, position {position} of {count}.',
 	},
+	sharedByYou: { id: 'app.library.instance.shared-by-you', defaultMessage: 'Shared by you' },
+	sharedBy: { id: 'app.library.instance.shared-by', defaultMessage: 'Shared by {name}' },
 	moreActions: { id: 'app.library.instance.more', defaultMessage: 'More actions for {name}' },
 	hideFromLibrary: {
 		id: 'app.library.instance.hide-from-library',
@@ -480,7 +483,10 @@ export const LibraryNoDeps = Html.component({
 								section: (group, handle) =>
 									groupSection(h, intl, group, {
 										collapsed: !narrowed && display.collapsed.includes(group.id),
-										showHeader: display.groupBy !== 'none',
+										// A lone ungrouped section needs no header.
+										showHeader:
+											display.groupBy !== 'none' &&
+											!(groups.length === 1 && group.id === UNGROUPED),
 										editable: display.groupBy === 'group' && isUserGroup(group.id),
 										handle,
 										running,
@@ -658,31 +664,34 @@ const toolbar = (
 			}),
 			Button(h, {})
 				.on('click', Message.ClickedNewGroup())
-				.children(FolderPlusIcon(h), intl.formatMessage(messages.newGroup)),
+				.children(SquarePlusIcon(h), intl.formatMessage(messages.newGroup)),
 			Button(h, {})
 				.on('click', Message.ClickedNewInstance())
 				.children(PlusIcon(h), intl.formatMessage(messages.newInstance)),
 		),
 		h.div.class('flex flex-wrap items-center gap-2').children(
-			Picker(h, {
-				key: 'sort',
-				icon: ArrowUpDownIcon,
-				label: intl.formatMessage(messages.sortBy),
-				value: display.sortBy,
-				options: LibrarySort.literals.map((sort) => [sort, intl.formatMessage(sortLabels[sort])]),
-				onPick: (sortBy) => Message.PickedSort({ sortBy }),
-			}),
-			Picker(h, {
-				key: 'group-by',
-				icon: LayoutGridIcon,
-				label: intl.formatMessage(messages.groupBy),
-				value: display.groupBy,
-				options: LibraryGroupBy.literals.map((groupBy) => [
-					groupBy,
-					intl.formatMessage(groupByLabels[groupBy]),
-				]),
-				onPick: (groupBy) => Message.PickedGroupBy({ groupBy }),
-			}),
+			h.div.class('contents').children(
+				Picker(h, {
+					key: 'sort',
+					icon: ArrowUpDownIcon,
+					label: intl.formatMessage(messages.sortBy),
+					value: display.sortBy,
+					options: LibrarySort.literals.map((sort) => [sort, intl.formatMessage(sortLabels[sort])]),
+					onPick: (sortBy) => Message.PickedSort({ sortBy }),
+				}),
+				Picker(h, {
+					key: 'group-by',
+					icon: LayoutGridIcon,
+					label: intl.formatMessage(messages.groupBy),
+					value: display.groupBy,
+					options: LibraryGroupBy.literals.map((groupBy) => [
+						groupBy,
+						intl.formatMessage(groupByLabels[groupBy]),
+					]),
+					onPick: (groupBy) => Message.PickedGroupBy({ groupBy }),
+				}),
+			),
+			h.div.class('mx-2 h-6 w-px bg-surface-5'),
 			DropdownFilterBar(h, {
 				key: 'filters',
 				props: {
@@ -859,7 +868,8 @@ const groupSection = (
 			!options.collapsed &&
 				h.div
 					.class(
-						'mt-2.5 grid gap-3',
+						'grid gap-3',
+						options.showHeader ? 'mt-2.5' : 'mt-3.5',
 						options.compact
 							? 'grid-cols-[repeat(auto-fill,minmax(15rem,1fr))]'
 							: 'grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] xl:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]',
@@ -1001,6 +1011,23 @@ const card = (
 							class: compact ? '!rounded-lg' : '!rounded-2xl',
 						},
 					}),
+					instance.sharedInstance !== null &&
+						h.span
+							.attrs({
+								role: 'img',
+								'aria-label':
+									instance.sharedInstance.role !== 'owner' &&
+									instance.sharedInstance.serverManagerName !== null
+										? intl.formatMessage(messages.sharedBy, {
+												name: instance.sharedInstance.serverManagerName,
+											})
+										: intl.formatMessage(messages.sharedByYou),
+							})
+							.class(
+								'absolute z-[2] flex items-center justify-center rounded-full bg-white/70 text-surface-1',
+								compact ? 'left-0 top-0 size-4' : 'left-1.5 top-1.5 size-6',
+							)
+							.children(UsersIcon(h).class(compact ? 'size-2.5' : 'size-4', '[stroke-width:2.5]')),
 					installing &&
 						h.div
 							.class('pointer-events-none absolute inset-0 flex items-center justify-center')
