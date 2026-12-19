@@ -1,13 +1,11 @@
-import type { Archon } from '@modrinth/api-client'
-import {
-	DatabaseBackupIcon,
-	ListIcon,
-	SettingsIcon,
-	TextQuoteIcon,
-	UsersIcon,
-	WrenchIcon,
-} from '@modrinth/assets'
-import type { Component } from 'vue'
+import DatabaseBackupIcon from '@modrinth/assets/icons/database-backup.svg?view'
+import ListIcon from '@modrinth/assets/icons/list.svg?view'
+import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
+import TextQuoteIcon from '@modrinth/assets/icons/text-quote.svg?view'
+import UsersIcon from '@modrinth/assets/icons/users.svg?view'
+import WrenchIcon from '@modrinth/assets/icons/wrench.svg?view'
+
+import type { Icon } from '../../../icons/Icon.ts'
 
 export type ServerSettingsTabId =
 	| 'general'
@@ -18,14 +16,15 @@ export type ServerSettingsTabId =
 	| 'advanced'
 
 export interface ServerSettingsTabContext {
-	serverStatus?: Archon.Servers.v0.Status | null
+	/** `Archon.Servers.v0.Status`. */
+	serverStatus?: 'installing' | 'broken' | 'available' | 'suspended' | null
 	isShared: boolean
 }
 
 export interface ServerSettingsTabDefinition {
 	id: ServerSettingsTabId
 	label: string
-	icon: Component
+	icon: Icon
 	shown?: (ctx: ServerSettingsTabContext) => boolean
 }
 

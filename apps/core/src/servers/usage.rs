@@ -154,7 +154,15 @@ impl Servers {
                     return;
                 }
             };
-            *servers.usage() = usage;
+            let changed = {
+                let mut was = servers.usage();
+                let changed = was.servers != usage.servers;
+                *was = usage;
+                changed
+            };
+            if changed {
+                servers.list_changed();
+            }
         }
     }
 

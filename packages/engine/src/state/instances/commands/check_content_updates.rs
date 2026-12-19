@@ -1,10 +1,10 @@
+use crate::modrinth::{FileUpdates, release_channel};
 use crate::state::instances::{
     ContentEntry, InstanceFile,
     adapters::sqlite::{content_rows, instance_rows},
 };
 use crate::state::{
-    CacheBehaviour, CachedEntry, CachedFileUpdate, Engine, ProjectType,
-    ReleaseChannel,
+    CacheBehaviour, CachedEntry, Engine, ProjectType, ReleaseChannel,
 };
 use std::collections::HashMap;
 
@@ -54,6 +54,8 @@ pub(crate) async fn refresh_content_updates(
         ),
         super::refresh_linked_modpack_update(instance_id, state),
     )?;
+    // The live content list reads the updates this stored, but nothing else tells it.
+    crate::changes::content(state, instance_id);
 
     Ok(())
 }
@@ -123,11 +125,11 @@ async fn check_content_updates_with_cache_behaviours(
 
     let installed_channels =
         installed_update_channels(&candidates, cache_behaviour, state).await?;
-    let update_keys = candidates
+    let files = candidates
         .iter()
         .map(|candidate| {
-            update_cache_key(
-                &candidate.file,
+            file_updates(
+                &candidate.file.sha1,
                 candidate.project_type,
                 effective_update_channel(
                     instance.update_channel,
@@ -138,20 +140,11 @@ async fn check_content_updates_with_cache_behaviours(
             )
         })
         .collect::<Vec<_>>();
-    let update_key_refs = update_keys
-        .iter()
-        .map(|key| key.as_str())
-        .collect::<Vec<_>>();
-    let updates = CachedEntry::get_file_update_many(
-        &update_key_refs,
-        update_cache_behaviour,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
-    let mut updates_by_hash =
-        resolve_update_versions(updates, update_cache_behaviour, state).await?;
+    let mut updates_by_hash = state
+        .modrinth
+        .fresh_if(update_cache_behaviour == Some(CacheBehaviour::Bypass))
+        .updates(&files)
+        .await?;
 
     let mut output = Vec::new();
     for candidate in candidates {
@@ -206,22 +199,14 @@ async fn installed_update_channels(
         .iter()
         .map(|candidate| candidate.current_version_id.as_str())
         .collect::<Vec<_>>();
-    let versions = CachedEntry::get_version_many(
-        &version_ids,
-        cache_behaviour,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let versions = state
+        .modrinth
+        .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass))
+        .versions(&version_ids)
+        .await?;
     let channels_by_version_id = versions
         .into_iter()
-        .map(|version| {
-            (
-                version.id,
-                ReleaseChannel::from_version_type(&version.version_type),
-            )
-        })
+        .map(|version| (version.id, release_channel(&version.version_type)))
         .collect::<HashMap<_, _>>();
 
     Ok(candidates
@@ -242,56 +227,27 @@ fn effective_update_channel(
     installed.map_or(preferred, |channel| preferred.least_stable(channel))
 }
 
-fn update_cache_key(
-    file: &InstanceFile,
+/// Which updates to look for: a mod's are its instance's loader's, other content's are those its
+/// type installs on.
+pub(super) fn file_updates(
+    hash: &str,
     project_type: ProjectType,
     channel: ReleaseChannel,
     game_version: &str,
     loader: &str,
-) -> String {
-    format!(
-        "{}-{}-{}-{}",
-        file.sha1,
-        if project_type == ProjectType::Mod {
-            loader.to_string()
+) -> FileUpdates {
+    FileUpdates {
+        hash: hash.to_owned(),
+        loaders: if project_type == ProjectType::Mod {
+            vec![loader]
         } else {
-            project_type.get_loaders().join("+")
-        },
-        channel.key(),
-        game_version
-    )
-}
-
-pub(super) async fn resolve_update_versions(
-    updates: Vec<CachedFileUpdate>,
-    cache_behaviour: Option<CacheBehaviour>,
-    state: &Engine,
-) -> crate::Result<HashMap<String, Vec<crate::state::Version>>> {
-    if updates.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let version_ids = updates
-        .iter()
-        .map(|update| update.update_version_id.as_str())
-        .collect::<Vec<_>>();
-    let versions = CachedEntry::get_version_many(
-        &version_ids,
-        cache_behaviour,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
-    let versions_by_id = versions
-        .into_iter()
-        .map(|version| (version.id.clone(), version))
-        .collect::<HashMap<_, _>>();
-    let mut output: HashMap<String, Vec<crate::state::Version>> =
-        HashMap::new();
-    for update in updates {
-        if let Some(version) = versions_by_id.get(&update.update_version_id) {
-            output.entry(update.hash).or_default().push(version.clone());
+            project_type.get_loaders().to_vec()
         }
+        .into_iter()
+        .filter(|loader| !loader.is_empty())
+        .map(str::to_owned)
+        .collect(),
+        channel,
+        game_version: game_version.to_owned(),
     }
-    Ok(output)
 }

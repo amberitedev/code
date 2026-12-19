@@ -36,7 +36,6 @@ async fn resolve_launch_version_info(
         loader_version.as_ref(),
         None,
         None,
-        None,
     )
     .await?;
 

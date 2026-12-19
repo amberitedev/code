@@ -1,50 +1,35 @@
-import { sharing } from '@amberite/contracts/backend'
+import { CurrentAccount, Forbidden } from '@amberite/contracts/backend'
+import { idList } from '../common/json'
+import * as Effect from 'effect/Effect'
 
-import { requireUser } from '../common/auth'
-import { ApiError } from '../common/http'
-import { noBody, route } from '../common/router'
-import type { Env } from '../common/types'
-import { parseUserIds } from './parse'
+import { first, run } from '../common/services'
+import type { Handlers } from '../served'
 
 // Staff tools: accounts barred from sharing (`sharing_blacklist`, checked with each caller's
 // session in `sharer`) and quarantined shares, whose files nobody can read.
 
-async function requireModerator(request: Request, env: Env) {
-	const user = await requireUser(request, env)
-	if (user.role !== 'admin' && user.role !== 'moderator')
-		throw new ApiError(403, 'not_moderator', 'Moderator access is required')
-}
+const requireModerator = Effect.gen(function* () {
+	const user = yield* CurrentAccount
+	if (user.role !== 'admin' && user.role !== 'moderator') return yield* Forbidden.of('notModerator')
+})
 
-export const moderationRoutes = [
-	route(sharing.GetBlacklistStatus, noBody, async ({ request, env, params }) => {
-		await requireUser(request, env)
+export const moderationHandlers = {
+	GetBlacklistStatus: Effect.fn('sharing.moderation.GetBlacklistStatus')(function* ({ userId }) {
 		return {
-			blacklisted: !!(await env.DB.prepare('SELECT 1 FROM sharing_blacklist WHERE user_id = ?')
-				.bind(params.user_id)
-				.first()),
+			blacklisted: !!(yield* first`SELECT 1 FROM sharing_blacklist WHERE user_id = ${userId}`),
 		}
 	}),
-	route(sharing.BlacklistUsers, parseUserIds, async ({ request, env, body }) => {
-		await requireModerator(request, env)
-		await env.DB.prepare(
-			'INSERT OR IGNORE INTO sharing_blacklist (user_id) SELECT value FROM json_each(?)',
-		)
-			.bind(JSON.stringify((await body()).user_ids))
-			.run()
+	BlacklistUsers: Effect.fn('sharing.moderation.BlacklistUsers')(function* ({ userIds }) {
+		yield* requireModerator
+		yield* run`INSERT OR IGNORE INTO sharing_blacklist (user_id) SELECT value FROM json_each(${idList(userIds)})`
 	}),
-	route(sharing.UnblacklistUsers, parseUserIds, async ({ request, env, body }) => {
-		await requireModerator(request, env)
-		await env.DB.prepare(
-			'DELETE FROM sharing_blacklist WHERE user_id IN (SELECT value FROM json_each(?))',
-		)
-			.bind(JSON.stringify((await body()).user_ids))
-			.run()
+	UnblacklistUsers: Effect.fn('sharing.moderation.UnblacklistUsers')(function* ({ userIds }) {
+		yield* requireModerator
+		yield* run`DELETE FROM sharing_blacklist WHERE user_id IN (SELECT value FROM json_each(${idList(userIds)}))`
 	}),
-	route(sharing.DeleteModeratedFile, noBody, async ({ request, env, params }) => {
-		await requireModerator(request, env)
+	DeleteModeratedFile: Effect.fn('sharing.moderation.DeleteModeratedFile')(function* ({ id }) {
+		yield* requireModerator
 		// Files are opaque to the backend, so quarantining the instance is what it can do.
-		await env.DB.prepare('UPDATE shared_instances SET quarantine = 1 WHERE id = ?')
-			.bind(params.id)
-			.run()
+		yield* run`UPDATE shared_instances SET quarantine = 1 WHERE id = ${id}`
 	}),
-]
+} satisfies Handlers

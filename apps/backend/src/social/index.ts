@@ -1,182 +1,145 @@
 // Port of Labrinth routes/v3/{users,friends,blocked_users,notifications}.rs (AGPL-3.0-only).
+import { D1Client } from '@effect/sql-d1/D1Client'
+import { idList, preferencesJson } from '../common/json'
 import {
-	type FriendsSocketMessage,
-	type Notification,
-	type User,
+	Conflict,
+	CurrentAccount,
+	Forbidden,
+	type FriendsServerMessage,
+	InvalidInput,
+	NotFound,
+	SearchUser,
 	type UserFriend,
+	type UserLock,
+	UsernameTaken,
 	type UserUpdate,
-	social,
 } from '@amberite/contracts/backend'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import { SqlSchema } from 'effect/sql'
+import type { Headers } from 'effect/http'
 
-import { accountLock, findUser, publicUser, requireUser } from '../common/auth'
+import { accountFor, accountLock, findUser, publicUser, tokenOf } from '../common/auth'
 import { randomId } from '../common/crypto'
-import { ApiError, invalid, objectBody } from '../common/http'
 import { IMAGE_HEADERS, imageType } from '../common/images'
-import { notificationResponse, type NotificationRow } from '../common/notifications'
-import { type Route, noBody, rawBody, route } from '../common/router'
-import type { Env, UserRow } from '../common/types'
+import { type NotificationRow, notificationResponse } from '../common/notifications'
+import { all, Bindings, first, Origin, run } from '../common/services'
+import type { UserRow } from '../common/types'
+import type { Handlers } from '../served'
 import { sweepFiles } from '../sharing'
 import {
 	blockedEitherWay,
-	parsePreferencesUpdate,
+	chosenPreferences,
 	patchPreferences,
 	preferences,
+	withDefaults,
 } from './preferences'
-import { friendsSocket, friendsStatuses, notifyUser } from './socket'
-
-/** The largest avatar a user may upload. */
-export const USER_ICON_BYTES = 512 * 1024
+import { friendsStatuses, notifyUser } from './socket'
+import { nowIso } from '../common/time'
 
 type FriendRow = { user_id: string; friend_id: string; accepted: number; created: string }
-const notFound = () => new ApiError(404, 'not_found', 'Not found')
 
-function idsQuery(request: Request): string[] {
-	let ids: unknown
-	try {
-		ids = JSON.parse(new URL(request.url).searchParams.get('ids') ?? '[]')
-	} catch {
-		invalid('Invalid IDs')
-	}
-	if (!Array.isArray(ids) || ids.length > 100) invalid('Invalid IDs')
-	const list: unknown[] = ids
-	if (!list.every((id): id is string => typeof id === 'string' && id.length <= 64))
-		invalid('Invalid IDs')
-	return list
-}
+const invalid = (message: string) => new InvalidInput({ message })
+
 function friendResponse(row: FriendRow): UserFriend {
-	// Labrinth deliberately returns the recipient as id and the sender as friend_id.
+	// Labrinth deliberately returns the recipient as id and the sender as friendId.
 	return {
 		id: row.friend_id,
-		friend_id: row.user_id,
+		friendId: row.user_id,
 		accepted: Boolean(row.accepted),
 		created: row.created,
 	}
 }
-async function requireTarget(env: Env, id: string) {
-	const target = await findUser(env, id)
-	if (!target) throw notFound()
+
+const requireTarget = Effect.fn('social.requireTarget')(function* (id: string) {
+	const target = yield* findUser(id)
+	if (!target) return yield* NotFound.of('item')
 	return target
-}
-async function requireOwner(request: Request, env: Env, target: UserRow) {
-	const user = await requireUser(request, env)
-	if (user.id !== target.id)
-		throw new ApiError(401, 'invalid_credentials', 'You do not have permission to edit this user!')
+})
+
+/** The caller, for a call only an account makes about itself, by its id or username. */
+const ownTarget = Effect.fn('social.ownTarget')(function* (id: string) {
+	const user = yield* CurrentAccount
+	if (user.id !== id && user.username.toLowerCase() !== id.toLowerCase())
+		return yield* Forbidden.of('editOtherUser')
 	return user
-}
-/** The target of a route only its owner may call, once the caller is checked to be them. */
-async function ownTarget(request: Request, env: Env, id: string) {
-	const target = await requireTarget(env, id)
-	await requireOwner(request, env, target)
-	return target
-}
-async function notify(env: Env, userId: string, ...messages: FriendsSocketMessage[]) {
-	// Persisted social state remains authoritative if a live connection disappears.
-	await notifyUser(env, userId, ...messages).catch((error: unknown) =>
-		console.error('Social notification failed', error),
-	)
-}
+})
+
+/** Tells each of the account's installations, the one that acted too, to read its friends again. */
+const friendsChanged = (userId: string) => notifyUser(userId, { _tag: 'FriendsChanged' })
 
 /**
- * `userId` ended a friendship or request with `targetId`. The target's App drops them from its
- * list and presence; this account's App already took the target off its list and only forgets
- * the target's presence.
+ * `userId` ended a friendship or request with `targetId`. Both sides drop the other from their
+ * list and presence.
  */
-async function unfriended(env: Env, userId: string, targetId: string) {
-	await Promise.all([
-		notify(env, targetId, { type: 'friend_request_rejected', from: userId }),
-		notify(env, userId, { type: 'user_offline', id: targetId }),
-	])
-}
+const unfriended = (userId: string, targetId: string) =>
+	Effect.all(
+		[
+			notifyUser(targetId, { _tag: 'FriendRequestRejected', from: userId }),
+			notifyUser(userId, { _tag: 'UserOffline', id: targetId }, { _tag: 'FriendsChanged' }),
+		],
+		{ concurrency: 'unbounded', discard: true },
+	)
 
-/** The signed-in account looking at a profile, or null for a visitor. */
-async function viewerOf(request: Request, env: Env) {
-	return requireUser(request, env).catch((error: unknown) => {
-		if (error instanceof ApiError && [401, 403].includes(error.status)) return null
-		throw error
-	})
-}
+/** The signed-in caller, or null for a visitor or a locked account. */
+const viewerOf = (headers: Headers.Headers) =>
+	accountFor(tokenOf(headers)).pipe(Effect.orElseSucceed(() => null))
 
-async function visibleUser(env: Env, viewer: UserRow | null, target: UserRow): Promise<User> {
-	const staff = viewer?.role === 'admin' || viewer?.role === 'moderator'
-	const lock = staff ? await accountLock(env, target.id) : null
-	return { ...publicUser(target, viewer?.role === 'admin'), ...(lock ? { lock } : {}) }
-}
+const isStaff = (viewer: UserRow | null) => viewer?.role === 'admin' || viewer?.role === 'moderator'
+
+/** `target` as `viewer` sees them. `lock` is shown to staff only. */
+const visibleUser = (viewer: UserRow | null, target: UserRow, lock: UserLock | null) => ({
+	...publicUser(target, viewer?.role === 'admin'),
+	...(lock && isStaff(viewer) ? { lock } : {}),
+})
 
 /**
  * Sends a friend request, or accepts the one `target` sent. The refusals keep labrinth's text
  * byte for byte: upstream's access page matches it.
  */
-async function addFriend(env: Env, user: UserRow, target: UserRow) {
-	if (user.id === target.id)
-		throw new ApiError(400, 'cannot_friend_self', 'You cannot add yourself as a friend!')
-	if (await blockedEitherWay(env, user.id, target.id))
-		invalid("You've blocked the other user or have been blocked by them!")
-	const existing = await env.DB.prepare(
-		'SELECT * FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)',
-	)
-		.bind(user.id, target.id, target.id, user.id)
-		.first<FriendRow>()
+const addFriend = Effect.fn('social.addFriend')(function* (user: UserRow, target: UserRow) {
+	if (user.id === target.id) return yield* Forbidden.of('friendSelf')
+	if (yield* blockedEitherWay(user.id, target.id)) return yield* Forbidden.of('friendBlocked')
+	const existing =
+		yield* first<FriendRow>`SELECT * FROM friends WHERE (user_id = ${user.id} AND friend_id = ${target.id}) OR (user_id = ${target.id} AND friend_id = ${user.id})`
 	if (existing) {
-		if (existing.accepted)
-			throw new ApiError(400, 'already_friends', 'You are already friends with this user!')
-		if (existing.friend_id !== user.id)
-			throw new ApiError(400, 'own_friend_request', 'You cannot accept your own friend request!')
-		await env.DB.prepare('UPDATE friends SET accepted = 1 WHERE user_id = ? AND friend_id = ?')
-			.bind(existing.user_id, existing.friend_id)
-			.run()
-		// Upstream sends each side only the other's presence. The request's sender is also told
-		// of the accept, which they would otherwise only see on their next friends list fetch.
-		const [mine, theirs] = await Promise.all(
-			[user.id, target.id].map((id) => env.FRIENDS.getByName(id).status()),
+		if (existing.accepted) return yield* Conflict.of('alreadyFriends')
+		if (existing.friend_id !== user.id) return yield* Conflict.of('friendAcceptOwn')
+		yield* run`UPDATE friends SET accepted = 1 WHERE user_id = ${existing.user_id} AND friend_id = ${existing.friend_id}`
+		// Upstream sends each side only the other's presence. Both sides are also told of the
+		// accept, which their Apps would otherwise only see on their next friends list fetch.
+		const env = yield* Bindings
+		const [mine, theirs] = yield* Effect.forEach(
+			[user.id, target.id],
+			(id) => Effect.promise(() => env.FRIENDS.getByName(id).status()),
+			{ concurrency: 'unbounded' },
 		)
-		const accepted: FriendsSocketMessage[] = [{ type: 'friend_request', from: user.id }]
-		if (mine) accepted.push({ type: 'status_update', status: mine })
-		await Promise.all([
-			notify(env, target.id, ...accepted),
-			theirs && notify(env, user.id, { type: 'status_update', status: theirs }),
-		])
+		const toSender: FriendsServerMessage[] = [{ _tag: 'FriendRequest', from: user.id }]
+		if (mine) toSender.push({ _tag: 'StatusUpdate', status: mine })
+		const toAccepter: FriendsServerMessage[] = [{ _tag: 'FriendsChanged' }]
+		if (theirs) toAccepter.push({ _tag: 'StatusUpdate', status: theirs })
+		yield* Effect.all([notifyUser(target.id, ...toSender), notifyUser(user.id, ...toAccepter)], {
+			concurrency: 'unbounded',
+			discard: true,
+		})
 		return
 	}
-	const privacy = preferences(target).social.friend_privacy
+	const privacy = preferences(target).social.friendPrivacy
 	if (!target.allow_friend_requests || privacy === 'none')
-		invalid('Friend requests are disabled for this user!')
+		return yield* Forbidden.of('friendRequestsOff')
 	if (privacy === 'mutual') {
-		const mutual = await env.DB.prepare(
-			'SELECT 1 FROM friends a JOIN friends b ON (CASE WHEN a.user_id = ? THEN a.friend_id ELSE a.user_id END) = (CASE WHEN b.user_id = ? THEN b.friend_id ELSE b.user_id END) WHERE a.accepted = 1 AND b.accepted = 1 AND (a.user_id = ? OR a.friend_id = ?) AND (b.user_id = ? OR b.friend_id = ?) LIMIT 1',
-		)
-			.bind(user.id, target.id, user.id, user.id, target.id, target.id)
-			.first()
-		if (!mutual) invalid('This user only accepts requests from mutual friends!')
+		const mutual =
+			yield* first`SELECT 1 FROM friends a JOIN friends b ON (CASE WHEN a.user_id = ${user.id} THEN a.friend_id ELSE a.user_id END) = (CASE WHEN b.user_id = ${target.id} THEN b.friend_id ELSE b.user_id END) WHERE a.accepted = 1 AND b.accepted = 1 AND (a.user_id = ${user.id} OR a.friend_id = ${user.id}) AND (b.user_id = ${target.id} OR b.friend_id = ${target.id}) LIMIT 1`
+		if (!mutual) return yield* Forbidden.of('friendRequestsMutualOnly')
 	}
-	const result = await env.DB.prepare(
-		'INSERT OR IGNORE INTO friends (user_id,friend_id,created) VALUES (?,?,?)',
+	const inserted =
+		yield* first`INSERT OR IGNORE INTO friends (user_id,friend_id,created) VALUES (${user.id},${target.id},${yield* nowIso}) RETURNING 1`
+	if (!inserted) return yield* Conflict.of('friendRequestExists')
+	yield* Effect.all(
+		[notifyUser(target.id, { _tag: 'FriendRequest', from: user.id }), friendsChanged(user.id)],
+		{ concurrency: 'unbounded', discard: true },
 	)
-		.bind(user.id, target.id, new Date().toISOString())
-		.run()
-	if (result.meta.changes !== 1) invalid('A friend request already exists. Please try again.')
-	await notify(env, target.id, { type: 'friend_request', from: user.id })
-}
-
-async function blockUser(env: Env, user: UserRow, target: UserRow) {
-	const [, unfriend] = await env.DB.batch([
-		env.DB.prepare('INSERT OR IGNORE INTO blocks (user_id,blocked_id) VALUES (?,?)').bind(
-			user.id,
-			target.id,
-		),
-		env.DB.prepare(
-			'DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)',
-		).bind(user.id, target.id, target.id, user.id),
-	])
-	if (unfriend?.meta.changes) await unfriended(env, user.id, target.id)
-}
-
-/** The account a block or unblock is about, which cannot be the caller. */
-async function blockTarget(request: Request, env: Env, id: string) {
-	const user = await requireUser(request, env)
-	const target = await requireTarget(env, id)
-	if (target.id === user.id) invalid('You cannot block yourself')
-	return { user, target }
-}
+})
 
 /** Where an avatar is kept in R2. Each upload gets a new revision, so its URL never changes. */
 const avatarKey = (userId: string, revision: string) => `avatars/${userId}/${revision}`
@@ -187,16 +150,24 @@ const storedAvatar = (user: UserRow) => {
 	return revision ? avatarKey(user.id, revision) : null
 }
 
-async function avatar(env: Env, userId: string, revision: string) {
-	const object = await env.FILES.get(avatarKey(userId, revision))
-	if (!object) throw notFound()
+/** An avatar's image, for `<img>` to load. */
+export const getAvatar = Effect.fn('social.getAvatar')(function* ({
+	userId,
+	revision,
+}: {
+	userId: string
+	revision: string
+}) {
+	const env = yield* Bindings
+	const object = yield* Effect.promise(() => env.FILES.get(avatarKey(userId, revision)))
+	if (!object) return yield* NotFound.of('item')
 	return new Response(object.body, {
 		headers: {
 			'Content-Type': object.httpMetadata?.contentType ?? 'application/octet-stream',
 			...IMAGE_HEADERS,
 		},
 	})
-}
+})
 
 const ICON_TYPES: Record<string, string> = {
 	png: 'image/png',
@@ -206,271 +177,198 @@ const ICON_TYPES: Record<string, string> = {
 	webp: 'image/webp',
 }
 
-async function changeAvatar(request: Request, env: Env, target: UserRow, image: Blob) {
-	const bytes = new Uint8Array(await image.arrayBuffer())
-	if (!bytes.length || bytes.length > USER_ICON_BYTES) invalid('Icons must be smaller than 512KiB')
-	const url = new URL(request.url)
-	const ext = url.searchParams.get('ext')?.toLowerCase()
-	if (!ext || !ICON_TYPES[ext]) invalid('Unsupported image format')
-	if (imageType(bytes) !== ICON_TYPES[ext]) invalid('Invalid image')
-	const revision = randomId()
-	await env.FILES.put(avatarKey(target.id, revision), bytes, {
-		httpMetadata: { contentType: ICON_TYPES[ext] },
-	})
-	await setAvatar(env, target, `${url.origin}/avatars/${target.id}/${revision}`)
-}
-
 /** Points the account at `avatarUrl` and drops the image it had. */
-async function setAvatar(env: Env, target: UserRow, avatarUrl: string | null) {
-	await env.DB.prepare('UPDATE users SET avatar_url = ? WHERE id = ?')
-		.bind(avatarUrl, target.id)
-		.run()
+const setAvatar = Effect.fn('social.setAvatar')(function* (
+	target: UserRow,
+	avatarUrl: string | null,
+) {
+	yield* run`UPDATE users SET avatar_url = ${avatarUrl} WHERE id = ${target.id}`
 	const previous = storedAvatar(target)
-	if (previous) await env.FILES.delete(previous)
-}
+	const env = yield* Bindings
+	if (previous) yield* Effect.promise(() => env.FILES.delete(previous))
+})
 
-/** `raw` as the body of `EditUser`. Role and badges are not the account's to change. */
-function parseUserUpdate(raw: unknown): UserUpdate {
-	const body = objectBody(raw)
-	if (body.role !== undefined || body.badges !== undefined)
-		throw new ApiError(403, 'forbidden', 'You cannot change account privileges')
-	const { bio, allow_friend_requests: allowFriendRequests } = body
-	const username = body.username ?? undefined
-	if (
-		username !== undefined &&
-		(typeof username !== 'string' || !/^[a-zA-Z0-9._-]{1,39}$/.test(username))
-	)
-		invalid('Invalid username')
-	if (bio !== undefined && bio !== null && (typeof bio !== 'string' || bio.length > 160))
-		invalid('Bio must be 160 characters or less')
-	if (allowFriendRequests !== undefined && typeof allowFriendRequests !== 'boolean')
-		invalid('Invalid friend request setting')
-	return { username, bio, allow_friend_requests: allowFriendRequests }
-}
-
-async function editUser(env: Env, target: UserRow, update: UserUpdate) {
+const editUser = Effect.fn('social.editUser')(function* (target: UserRow, update: UserUpdate) {
 	const username = update.username ?? target.username
-	const existing = await findUser(env, username)
+	const existing = yield* findUser(username)
 	if (existing && existing.id !== target.id)
-		throw new ApiError(400, 'username_taken', 'Username is already taken on Modrinth.')
-	await env.DB.prepare(
-		'UPDATE users SET username = ?, bio = ?, allow_friend_requests = ? WHERE id = ?',
-	)
-		.bind(
-			username,
-			update.bio === undefined ? target.bio : update.bio,
-			update.allow_friend_requests === undefined
-				? target.allow_friend_requests
-				: Number(update.allow_friend_requests),
-			target.id,
-		)
-		.run()
-}
+		return yield* new UsernameTaken({ message: 'Username is already taken on Modrinth.' })
+	yield* run`UPDATE users SET username = ${username}, bio = ${update.bio === undefined ? target.bio : update.bio}, allow_friend_requests = ${
+		update.allowFriendRequests === undefined
+			? target.allow_friend_requests
+			: Number(update.allowFriendRequests)
+	} WHERE id = ${target.id}`
+})
 
 /**
  * The owner deletes the account. D1 cascades to its shared instances, Cores and their rows; their
  * manifests and icons, and the avatar, are R2 objects deleted here.
  */
-async function deleteUser(env: Env, target: UserRow) {
-	const instances = (
-		await env.DB.prepare('SELECT id FROM shared_instances WHERE owner_id = ?')
-			.bind(target.id)
-			.all<{ id: string }>()
-	).results
-	await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(target.id).run()
-	await env.FRIENDS.getByName(target.id).revalidateSessions()
+const deleteUser = Effect.fn('social.deleteUser')(function* (target: UserRow) {
+	const env = yield* Bindings
+	const instances = yield* all<{
+		id: string
+	}>`SELECT id FROM shared_instances WHERE owner_id = ${target.id}`
+	yield* run`DELETE FROM users WHERE id = ${target.id}`
+	yield* Effect.promise(() => env.FRIENDS.getByName(target.id).revalidateSessions())
 	// Listed rather than read from the row: overlapping uploads can each leave an image behind.
-	const avatars = await env.FILES.list({ prefix: `avatars/${target.id}/` })
-	if (avatars.objects.length) await env.FILES.delete(avatars.objects.map((object) => object.key))
-	for (const instance of instances) await sweepFiles(env, instance.id)
-}
+	const avatars = yield* Effect.promise(() => env.FILES.list({ prefix: `avatars/${target.id}/` }))
+	if (avatars.objects.length)
+		yield* Effect.promise(() => env.FILES.delete(avatars.objects.map((object) => object.key)))
+	yield* Effect.forEach(instances, (instance) => sweepFiles(instance.id), { discard: true })
+})
 
 /** The caller's notifications among `ids`, newest first. */
-async function notifications(env: Env, userId: string, ids: string[]): Promise<Notification[]> {
+const notifications = Effect.fn('social.notifications')(function* (
+	userId: string,
+	ids: readonly string[],
+) {
 	if (!ids.length) return []
-	const rows = await env.DB.prepare(
-		`SELECT * FROM notifications WHERE user_id = ? AND id IN (${ids.map(() => '?').join(',')}) ORDER BY created DESC`,
-	)
-		.bind(userId, ...ids)
-		.all<NotificationRow>()
-	return rows.results.map(notificationResponse)
-}
+	const rows =
+		yield* all<NotificationRow>`SELECT * FROM notifications WHERE user_id = ${userId} AND id IN (SELECT value FROM json_each(${idList(ids)})) ORDER BY created DESC`
+	return rows.map(notificationResponse)
+})
 
 /** Marks the caller's notifications among `ids` read, or deletes them. */
-async function changeNotifications(
-	env: Env,
-	userId: string,
-	ids: string[],
+const changeNotifications = Effect.fn('social.changeNotifications')(function* (
+	ids: readonly string[],
 	change: 'read' | 'delete',
 ) {
 	if (!ids.length) return
-	const statement =
-		change === 'read' ? 'UPDATE notifications SET read = 1' : 'DELETE FROM notifications'
-	await env.DB.prepare(`${statement} WHERE user_id = ? AND id IN (${ids.map(() => '?').join(',')})`)
-		.bind(userId, ...ids)
-		.run()
-}
+	const user = yield* CurrentAccount
+	const list = idList(ids)
+	yield* change === 'read'
+		? run`UPDATE notifications SET read = 1 WHERE user_id = ${user.id} AND id IN (SELECT value FROM json_each(${list}))`
+		: run`DELETE FROM notifications WHERE user_id = ${user.id} AND id IN (SELECT value FROM json_each(${list}))`
+})
 
-export const socialRoutes: Route[] = [
-	route(social.SearchUsers, noBody, async ({ request, env }) => {
-		const query = (new URL(request.url).searchParams.get('query') ?? '').trim()
-		if (!query || query.length > 39) return []
-		const prefix = query.replace(/[\\%_]/g, '\\$&') + '%'
-		return (
-			await env.DB.prepare(
-				"SELECT id,username,avatar_url FROM users WHERE username LIKE ? ESCAPE '\\' ORDER BY username LIMIT 20",
-			)
-				.bind(prefix)
-				.all<{ id: string; username: string; avatar_url: string | null }>()
-		).results
+/** Up to 20 accounts whose username starts with `prefix`. */
+const usersNamed = SqlSchema.findAll({
+	Request: Schema.String,
+	Result: SearchUser,
+	execute: (prefix) =>
+		Effect.flatMap(
+			D1Client,
+			(sql) =>
+				sql`SELECT id,username,avatar_url AS avatarUrl FROM users WHERE username LIKE ${prefix.replace(/[\\%_]/g, '\\$&') + '%'} ESCAPE '\\' ORDER BY username LIMIT 20`,
+		),
+})
+
+export const socialHandlers = {
+	SearchUsers: Effect.fn('social.SearchUsers')(function* ({ query }) {
+		const trimmed = query.trim()
+		if (!trimmed || trimmed.length > 39) return []
+		return yield* Effect.orDie(usersNamed(trimmed))
 	}),
-	route(social.GetUsers, noBody, async ({ request, env }) => {
-		const ids = idsQuery(request)
+	GetUsers: Effect.fn('social.GetUsers')(function* ({ ids }, { headers }) {
 		if (!ids.length) return []
+		const viewer = yield* viewerOf(headers)
 		// Each App asks for every user it shows here, so this is one query whatever the count.
-		const [viewer, users] = await Promise.all([
-			viewerOf(request, env),
-			env.DB.prepare(
-				'SELECT * FROM users WHERE id IN (SELECT value FROM json_each(?1)) OR username IN (SELECT value FROM json_each(?1))',
-			)
-				.bind(JSON.stringify(ids))
-				.all<UserRow>(),
-		])
-		return Promise.all(users.results.map((user) => visibleUser(env, viewer, user)))
+		const users =
+			yield* all<UserRow>`SELECT * FROM users WHERE id IN (SELECT value FROM json_each(${idList(ids)})) OR username IN (SELECT value FROM json_each(${idList(ids)}))`
+		// Staff also see locks: one more query, whatever the count.
+		const locks = isStaff(viewer)
+			? yield* all<
+					UserLock & { userId: string }
+				>`SELECT user_id AS userId,locked_by AS lockedBy,reason,created FROM user_locks WHERE user_id IN (SELECT value FROM json_each(${idList(users.map((user) => user.id))}))`
+			: []
+		const lockOf = new Map(locks.map(({ userId, ...lock }) => [userId, lock]))
+		return users.map((user) => visibleUser(viewer, user, lockOf.get(user.id) ?? null))
 	}),
-	route(social.ListFriends, noBody, async ({ request, env }) => {
-		const user = await requireUser(request, env)
-		const rows = await env.DB.prepare(
-			'SELECT * FROM friends WHERE user_id = ? OR friend_id = ? ORDER BY created',
+	ListFriends: Effect.fn('social.ListFriends')(function* () {
+		const user = yield* CurrentAccount
+		const rows =
+			yield* all<FriendRow>`SELECT * FROM friends WHERE user_id = ${user.id} OR friend_id = ${user.id} ORDER BY created`
+		return rows.map(friendResponse)
+	}),
+	ListFriendStatuses: () => Effect.flatMap(CurrentAccount, (user) => friendsStatuses(user.id)),
+	AddFriend: Effect.fn('social.AddFriend')(function* ({ id }) {
+		const user = yield* CurrentAccount
+		yield* addFriend(user, yield* requireTarget(id))
+	}),
+	RemoveFriend: Effect.fn('social.RemoveFriend')(function* ({ id }) {
+		const user = yield* CurrentAccount
+		const target = yield* requireTarget(id)
+		const deleted =
+			yield* first`DELETE FROM friends WHERE (user_id = ${user.id} AND friend_id = ${target.id}) OR (user_id = ${target.id} AND friend_id = ${user.id}) RETURNING 1`
+		if (deleted) yield* unfriended(user.id, target.id)
+	}),
+	ListBlocks: Effect.fn('social.ListBlocks')(function* () {
+		const user = yield* CurrentAccount
+		const rows = yield* all<{
+			blocked_id: string
+		}>`SELECT blocked_id FROM blocks WHERE user_id = ${user.id}`
+		return rows.map((row) => row.blocked_id)
+	}),
+	BlockUser: Effect.fn('social.BlockUser')(function* ({ id }) {
+		const user = yield* CurrentAccount
+		const target = yield* requireTarget(id)
+		if (target.id === user.id) return yield* Conflict.of('blockSelf')
+		const sql = yield* D1Client
+		const [, unfriend] = yield* Effect.orDie(
+			sql.batch([
+				sql`INSERT OR IGNORE INTO blocks (user_id,blocked_id) VALUES (${user.id},${target.id})`,
+				sql`DELETE FROM friends WHERE (user_id = ${user.id} AND friend_id = ${target.id}) OR (user_id = ${target.id} AND friend_id = ${user.id}) RETURNING 1`,
+			]),
 		)
-			.bind(user.id, user.id)
-			.all<FriendRow>()
-		return rows.results.map(friendResponse)
+		yield* unfriend.length ? unfriended(user.id, target.id) : friendsChanged(user.id)
 	}),
-	route(social.ListFriendStatuses, noBody, async ({ request, env }) =>
-		friendsStatuses(env, (await requireUser(request, env)).id),
-	),
-	route(social.AddFriend, noBody, async ({ request, env, params }) => {
-		const user = await requireUser(request, env)
-		await addFriend(env, user, await requireTarget(env, params.id))
+	UnblockUser: Effect.fn('social.UnblockUser')(function* ({ id }) {
+		const user = yield* CurrentAccount
+		const target = yield* requireTarget(id)
+		yield* run`DELETE FROM blocks WHERE user_id = ${user.id} AND blocked_id = ${target.id}`
+		yield* friendsChanged(user.id)
 	}),
-	route(social.RemoveFriend, noBody, async ({ request, env, params }) => {
-		const user = await requireUser(request, env)
-		const target = await requireTarget(env, params.id)
-		const deleted = await env.DB.prepare(
-			'DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)',
-		)
-			.bind(user.id, target.id, target.id, user.id)
-			.run()
-		if (deleted.meta.changes) await unfriended(env, user.id, target.id)
+	GetUser: Effect.fn('social.GetUser')(function* ({ id }, { headers }) {
+		const target = yield* requireTarget(id)
+		const viewer = yield* viewerOf(headers)
+		const lock = isStaff(viewer) ? yield* accountLock(target.id) : null
+		return visibleUser(viewer, target, lock)
 	}),
-	route(social.ListBlocks, noBody, async ({ request, env }) => {
-		const user = await requireUser(request, env)
-		return (
-			await env.DB.prepare('SELECT blocked_id FROM blocks WHERE user_id = ?')
-				.bind(user.id)
-				.all<{ blocked_id: string }>()
-		).results.map((row) => row.blocked_id)
-	}),
-	route(social.BlockUser, noBody, async ({ request, env, params }) => {
-		const { user, target } = await blockTarget(request, env, params.id)
-		await blockUser(env, user, target)
-	}),
-	route(social.UnblockUser, noBody, async ({ request, env, params }) => {
-		const { user, target } = await blockTarget(request, env, params.id)
-		await env.DB.prepare('DELETE FROM blocks WHERE user_id = ? AND blocked_id = ?')
-			.bind(user.id, target.id)
-			.run()
-	}),
-	route(social.GetAvatar, noBody, async ({ env, params }) =>
-		avatar(env, params.user_id, params.revision),
-	),
-	route(social.GetUser, noBody, async ({ request, env, params }) => {
-		const target = await requireTarget(env, params.id)
-		return visibleUser(env, await viewerOf(request, env), target)
-	}),
-	// These accounts have no ownership in Modrinth's separate public-content database.
-	route(social.ListUserProjects, noBody, async ({ env, params }) => {
-		await requireTarget(env, params.id)
-		return []
-	}),
-	route(social.ListUserOrganizations, noBody, async ({ env, params }) => {
-		await requireTarget(env, params.id)
-		return []
-	}),
-	route(social.ListUserCollections, noBody, async ({ env, params }) => {
-		await requireTarget(env, params.id)
-		return []
-	}),
-	route(social.ListFollowedProjects, noBody, async ({ request, env, params }) => {
-		await ownTarget(request, env, params.id)
-		return []
-	}),
-	route(social.ListAllProjects, noBody, async ({ request, env, params }) => {
-		await ownTarget(request, env, params.id)
-		return { projects: [], organizations: {} }
-	}),
-	route(social.EditUser, parseUserUpdate, async ({ request, env, params, body }) => {
-		const target = await ownTarget(request, env, params.id)
-		await editUser(env, target, await body())
-	}),
-	route(social.DeleteUser, noBody, async ({ request, env, params }) =>
-		deleteUser(env, await ownTarget(request, env, params.id)),
-	),
-	route(social.GetPreferences, noBody, async ({ request, env, params }) =>
-		preferences(await ownTarget(request, env, params.id)),
-	),
-	route(social.EditPreferences, parsePreferencesUpdate, async ({ request, env, params, body }) => {
-		const target = await ownTarget(request, env, params.id)
-		const next = patchPreferences(target, await body())
-		await env.DB.prepare('UPDATE users SET preferences = ?, allow_friend_requests = ? WHERE id = ?')
-			.bind(JSON.stringify(next), next.social.friend_privacy === 'none' ? 0 : 1, target.id)
-			.run()
+	EditUser: ({ id, ...update }) =>
+		Effect.flatMap(ownTarget(id), (target) => editUser(target, update)),
+	DeleteUser: ({ id }) => Effect.flatMap(ownTarget(id), deleteUser),
+	GetPreferences: ({ id }) => Effect.map(ownTarget(id), preferences),
+	GetChosenPreferences: ({ id }) => Effect.map(ownTarget(id), chosenPreferences),
+	EditPreferences: Effect.fn('social.EditPreferences')(function* ({ id, ...update }) {
+		const target = yield* ownTarget(id)
+		const chosen = patchPreferences(target, update)
+		const next = withDefaults(chosen)
+		yield* run`UPDATE users SET preferences = ${preferencesJson(chosen)}, allow_friend_requests = ${next.social.friendPrivacy === 'none' ? 0 : 1} WHERE id = ${target.id}`
 		return next
 	}),
-	route(
-		social.ChangeAvatar,
-		rawBody,
-		async ({ request, env, params, body }) => {
-			const target = await ownTarget(request, env, params.id)
-			await changeAvatar(request, env, target, await body())
-		},
-		USER_ICON_BYTES,
-	),
-	route(social.RemoveAvatar, noBody, async ({ request, env, params }) => {
-		await setAvatar(env, await ownTarget(request, env, params.id), null)
+	ChangeAvatar: Effect.fn('social.ChangeAvatar')(function* ({ id, ext, image }) {
+		const target = yield* ownTarget(id)
+		if (!image.length) return yield* invalid('The image is empty')
+		const format = ext.toLowerCase()
+		const type = Object.hasOwn(ICON_TYPES, format) && ICON_TYPES[format]
+		if (!type) return yield* invalid('Unsupported image format')
+		if (imageType(image) !== type) return yield* invalid('Invalid image')
+		const env = yield* Bindings
+		const revision = yield* randomId()
+		yield* Effect.promise(() =>
+			env.FILES.put(avatarKey(target.id, revision), image, {
+				httpMetadata: { contentType: type },
+			}),
+		)
+		yield* setAvatar(target, `${yield* Origin}/avatars/${target.id}/${revision}`)
 	}),
-	route(social.ListUserNotifications, noBody, async ({ request, env, params }) => {
-		const target = await ownTarget(request, env, params.id)
-		return (
-			await env.DB.prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created DESC')
-				.bind(target.id)
-				.all<NotificationRow>()
-		).results.map(notificationResponse)
+	RemoveAvatar: ({ id }) => Effect.flatMap(ownTarget(id), (target) => setAvatar(target, null)),
+	ListUserNotifications: Effect.fn('social.ListUserNotifications')(function* ({ id }) {
+		const target = yield* ownTarget(id)
+		const rows =
+			yield* all<NotificationRow>`SELECT * FROM notifications WHERE user_id = ${target.id} ORDER BY created DESC`
+		return rows.map(notificationResponse)
 	}),
-	route(social.GetNotification, noBody, async ({ request, env, params }) => {
-		const user = await requireUser(request, env)
-		const [notification] = await notifications(env, user.id, [params.id])
-		if (!notification) throw notFound()
+	GetNotification: Effect.fn('social.GetNotification')(function* ({ id }) {
+		const [notification] = yield* notifications((yield* CurrentAccount).id, [id])
+		if (!notification) return yield* NotFound.of('item')
 		return notification
 	}),
-	route(social.ReadNotification, noBody, async ({ request, env, params }) =>
-		changeNotifications(env, (await requireUser(request, env)).id, [params.id], 'read'),
-	),
-	route(social.DeleteNotification, noBody, async ({ request, env, params }) =>
-		changeNotifications(env, (await requireUser(request, env)).id, [params.id], 'delete'),
-	),
-	route(social.GetNotifications, noBody, async ({ request, env }) => {
-		const user = await requireUser(request, env)
-		return notifications(env, user.id, idsQuery(request))
-	}),
-	route(social.ReadNotifications, noBody, async ({ request, env }) => {
-		const user = await requireUser(request, env)
-		await changeNotifications(env, user.id, idsQuery(request), 'read')
-	}),
-	route(social.DeleteNotifications, noBody, async ({ request, env }) => {
-		const user = await requireUser(request, env)
-		await changeNotifications(env, user.id, idsQuery(request), 'delete')
-	}),
-	route(social.FriendsSocket, noBody, async ({ request, env }) => friendsSocket(request, env)),
-]
+	ReadNotification: ({ id }) => changeNotifications([id], 'read'),
+	DeleteNotification: ({ id }) => changeNotifications([id], 'delete'),
+	GetNotifications: ({ ids }) =>
+		Effect.flatMap(CurrentAccount, (user) => notifications(user.id, ids)),
+	ReadNotifications: ({ ids }) => changeNotifications(ids, 'read'),
+	DeleteNotifications: ({ ids }) => changeNotifications(ids, 'delete'),
+} satisfies Handlers

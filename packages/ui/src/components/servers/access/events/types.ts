@@ -1,6 +1,6 @@
-import type { Backup, UserResp } from '@amberite/contracts/core'
-import type { Archon } from '@modrinth/api-client'
-import type { Component } from 'vue'
+import type { ActivityUser, Backup } from '@amberite/contracts/core'
+
+import type { Icon } from '../../../../icons/Icon.ts'
 
 export interface AuditActor {
 	id: string
@@ -33,7 +33,7 @@ export interface EventEntity {
 	label: string
 	secondaryLabel?: string
 	to?: EventRoute
-	icon?: Component
+	icon?: Icon
 	iconUrl?: string | null
 	iconShape?: 'circle' | 'square'
 	mono?: boolean
@@ -53,17 +53,32 @@ export interface AuditBackupEventItem extends EventEntity {
 	found: boolean
 }
 
-export interface ParsedAuditEvent {
+/** One parsed row. `View` is the event view that draws it, which the event views' port picks. */
+export interface ParsedAuditEvent<View = unknown> {
 	key: string
-	component: Component
+	component: View
 	props: BaseEventProps & Record<string, unknown>
 	searchText: string
 }
 
+/** `Archon.Actions.v1.AddonResp`. */
+export interface AuditAddon {
+	title: string
+	slug?: string | null
+	icon_url?: string | null
+	version?: string | null
+}
+
+/** `Archon.Actions.v1.VersionResp`. */
+export interface AuditVersion {
+	name: string
+	version_number?: string | null
+}
+
 export interface AuditEventLookups {
 	serverId: string
-	users: Record<string, UserResp>
-	addons: Record<string, Archon.Actions.v1.AddonResp>
-	versions: Record<string, Archon.Actions.v1.VersionResp>
+	users: Record<string, ActivityUser>
+	addons: Record<string, AuditAddon>
+	versions: Record<string, AuditVersion>
 	backupById: Map<string, Backup>
 }

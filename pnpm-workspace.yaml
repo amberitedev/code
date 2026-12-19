@@ -1,19 +1,20 @@
 packages:
   - 'apps/*'
   - 'packages/*'
+  # rsfx, a git submodule: its own repo root is not ours, only the packages we use.
+  - '!packages/effect-rs'
+  - 'packages/effect-rs/packages/codegen'
+  - 'packages/effect-rs/packages/effect'
+  - 'packages/effect-rs/packages/vitest'
+  - 'packages/effect-rs/packages/platform/tauri'
 overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
-  # vue-tsc 2 fails the App typecheck on newer vue, and vue-tsc 3 needs fixes across upstream components.
-  vue: 3.5.27
 minimumReleaseAge: 1440 # 1 day
 # Every checkout links its packages from one shared copy in the store instead of copying them, so
 # installing in a new worktree takes about a minute instead of eight.
 enableGlobalVirtualStore: true
 strictPeerDependencies: false
 autoInstallPeers: true
-publicHoistPattern:
-  - 'prettier-plugin-*'
-  - '@prettier/plugin-*'
 peerDependencyRules:
   allowedVersions:
     vite: '8'
@@ -27,5 +28,4 @@ allowBuilds:
   protobufjs: true
   sharp: true
   unrs-resolver: true
-  vue-demi: true
   workerd: true

@@ -1,0 +1,4 @@
+allow-dbg-in-tests = true
+disallowed-methods = [
+  { path = "sqlx_core::pool::Pool::begin", reason = "use `db::write`: the engine writes to the same file" },
+]

@@ -1,0 +1,109 @@
+/* The window's top strip, which drags it while a modal is open. A press on it is outside the modal. */
+.tauri-overlay {
+	position: fixed;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100px;
+	pointer-events: auto;
+}
+.modal-overlay {
+	border-radius: 180px;
+	transition: opacity 0.2s ease-out;
+	position: fixed;
+	inset: -5rem;
+	backdrop-filter: blur(5px);
+}
+.modal-overlay[data-starting-style],
+.modal-overlay[data-ending-style] {
+	opacity: 0;
+}
+.modal-overlay.standard {
+	background: var(--modal-scrim);
+}
+.modal-overlay.warning {
+	background: linear-gradient(#30261d85 0%, #1a140ef2 100%);
+}
+.modal-overlay.danger {
+	background: linear-gradient(#2b121a85 0%, #310a0ff2 100%);
+}
+.modal-overlay.noblur,
+.modrinth-parent__no-modal-blurs .modal-overlay {
+	backdrop-filter: none;
+	filter: none;
+}
+.modal-container {
+	pointer-events: none;
+	width: 100%;
+	height: 100%;
+	justify-content: center;
+	align-items: center;
+	display: flex;
+	position: fixed;
+	top: 0;
+	left: 0;
+}
+.modal-container > .modal-body {
+	box-shadow:
+		var(--shadow-card),
+		0 24px 64px #0000004d;
+	max-height: calc(100% - 2 * var(--gap-lg));
+	max-width: min(var(--modal-max-width), 100% - 2 * var(--gap-lg));
+	width: var(--modal-width);
+	pointer-events: auto;
+	transition:
+		opacity 0.2s ease-in-out,
+		scale 0.2s ease-in-out;
+	position: fixed;
+	overflow: hidden;
+}
+.modal-container > .modal-body[data-starting-style],
+.modal-container > .modal-body[data-ending-style] {
+	opacity: 0;
+	scale: 0.97;
+}
+@media (prefers-reduced-motion) {
+	.modal-overlay,
+	.modal-container > .modal-body {
+		transition: none !important;
+	}
+}
+@media screen and (width <= 640px) {
+	.modal-container > .modal-body {
+		width: calc(100% - 2 * var(--gap-lg));
+	}
+}
+.sheet-handle {
+	display: none;
+}
+@media screen and (width <= 640px) {
+	.modal-container.mobile-sheet > .modal-body {
+		width: 100%;
+		max-width: 100%;
+		max-height: none;
+		padding-bottom: env(safe-area-inset-bottom);
+		border-bottom-width: 0;
+		border-radius: 20px 20px 0 0;
+		inset: 2.5rem 0 0;
+		scale: 1;
+	}
+	.modal-container.mobile-sheet > .modal-body > [data-modal-content] {
+		flex-direction: column;
+		flex: auto;
+		display: flex;
+	}
+	.modal-container.mobile-sheet > .modal-body > .sheet-handle {
+		background: var(--surface-5);
+		touch-action: none;
+		border-radius: 0.25rem;
+		flex-shrink: 0;
+		width: 2.25rem;
+		height: 0.25rem;
+		margin: 0.5rem auto 0;
+		display: block;
+	}
+	.modal-container.mobile-sheet > .modal-body[data-starting-style],
+	.modal-container.mobile-sheet > .modal-body[data-ending-style] {
+		translate: 0 100%;
+	}
+}

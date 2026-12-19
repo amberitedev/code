@@ -75,7 +75,7 @@ pub async fn queue_backup(
     backup: &Backup,
     user_id: Option<&str>,
 ) -> sqlx::Result<i64> {
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::write(db).await?;
     sqlx::query(
         "INSERT INTO backups (id, server_id, name, kind, state, created_at) VALUES (?, ?, ?, ?, 'queued', ?)",
     )
@@ -106,7 +106,7 @@ pub async fn queue_operation(
     kind: OpKind,
     user_id: Option<&str>,
 ) -> sqlx::Result<i64> {
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::write(db).await?;
     if kind == OpKind::Create {
         sqlx::query("UPDATE backups SET state = 'queued' WHERE id = ?")
             .bind(backup_id)
@@ -177,7 +177,7 @@ pub async fn start(
     db: &SqlitePool,
     operation: &Operation,
 ) -> sqlx::Result<bool> {
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::write(db).await?;
     let claimed = sqlx::query(
         "UPDATE backup_operations SET state = 'running', started_at = ?          WHERE id = ? AND state = 'queued'",
     )
@@ -207,7 +207,7 @@ pub async fn finish(
     operation: &Operation,
     error: Option<&str>,
 ) -> sqlx::Result<()> {
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::write(db).await?;
     let state = match error {
         None => OpState::Done,
         Some(_) => OpState::Failed,
@@ -349,7 +349,7 @@ pub async fn cancel(
     server_id: &str,
     id: i64,
 ) -> sqlx::Result<bool> {
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::write(db).await?;
     let cancelled: Option<(String, OpKind)> = sqlx::query_as(
         "UPDATE backup_operations SET state = 'cancelled', ended_at = ?          WHERE id = ? AND server_id = ? AND state = 'queued' RETURNING backup_id, kind",
     )

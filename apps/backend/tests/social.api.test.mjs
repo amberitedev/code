@@ -1,75 +1,89 @@
-import assert from 'node:assert/strict'
-import test from 'node:test'
+import * as NodeAssert from 'node:assert/strict'
+import * as NodeTest from 'node:test'
 
 import { startBackend } from './worker.mjs'
 
-test('friend refusals keep labrinth codes and text, avatars live in R2 under immutable URLs', async () => {
-	const backend = await startBackend('social-contract')
-	try {
-		await backend.account('alice')
-		await backend.account('bob')
-		async function call(path, { method = 'GET', user = 'alice', body, expected = 204 } = {}) {
-			const response = await backend.fetch(`http://localhost${path}`, {
-				method,
-				headers: { authorization: `Bearer mra_${user}` },
-				body,
+NodeTest.test(
+	'friend refusals keep labrinth text, avatars live in R2 under immutable URLs',
+	async () => {
+		const backend = await startBackend('social-contract')
+		try {
+			await backend.account('alice')
+			await backend.account('bob')
+			const as = (user) => ({ token: `mra_${user}` })
+			const { call } = backend
+			const refusal = (id, user) =>
+				call('AddFriend', { id }, as(user)).then(
+					() => NodeAssert.fail('the request was accepted'),
+					({ _tag, message }) => ({ _tag, message }),
+				)
+
+			// Labrinth's descriptions, which upstream's pages expect.
+			NodeAssert.deepEqual(await refusal('alice', 'alice'), {
+				_tag: 'Forbidden',
+				message: 'You cannot add yourself as a friend!',
 			})
-			const text = await response.text()
-			assert.equal(response.status, expected, `${method} ${path}: ${text}`)
-			return text
+			await call('AddFriend', { id: 'bob' }, as('alice'))
+			NodeAssert.deepEqual(await refusal('bob', 'alice'), {
+				_tag: 'Conflict',
+				message: 'You cannot accept your own friend request!',
+			})
+			await call('AddFriend', { id: 'alice' }, as('bob'))
+			NodeAssert.deepEqual(await refusal('alice', 'bob'), {
+				_tag: 'Conflict',
+				message: 'You are already friends with this user!',
+			})
+
+			// A name search matches a prefix, and `_` in it is a character, not LIKE's wildcard.
+			const named = async (query) =>
+				(await call('SearchUsers', { query }, as('bob'))).map((user) => user.username)
+			NodeAssert.deepEqual(await named('al'), ['alice'])
+			NodeAssert.deepEqual(await named('a_'), [])
+
+			// An avatar is an R2 object under a URL that changes with every upload, so it caches forever.
+			const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])
+			const avatarUrl = async (user = 'alice') =>
+				(await call('GetUser', { id: user }, as('alice'))).avatarUrl
+			const stored = async () =>
+				(await backend.files.list({ prefix: 'avatars/' })).objects.map((object) => object.key)
+			await call('ChangeAvatar', { id: 'alice', ext: 'png', image: png }, as('alice'))
+			await NodeAssert.rejects(
+				call('ChangeAvatar', { id: 'alice', ext: 'gif', image: png }, as('alice')),
+				{ _tag: 'InvalidInput' },
+			)
+			await NodeAssert.rejects(
+				call('ChangeAvatar', { id: 'bob', ext: 'png', image: png }, as('alice')),
+				{
+					_tag: 'Forbidden',
+				},
+			)
+			const first = await avatarUrl()
+			const avatar = await backend.fetch(first)
+			NodeAssert.equal(avatar.headers.get('content-type'), 'image/png')
+			NodeAssert.equal(avatar.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+			NodeAssert.deepEqual(new Uint8Array(await avatar.arrayBuffer()), png)
+			// A new upload replaces the object; removing the avatar and deleting the account drop it.
+			await call('ChangeAvatar', { id: 'alice', ext: 'png', image: png }, as('alice'))
+			const second = await avatarUrl()
+			NodeAssert.notEqual(second, first)
+			NodeAssert.equal((await backend.fetch(first)).status, 404)
+			NodeAssert.deepEqual(await stored(), [`avatars/alice/${second.split('/').pop()}`])
+			await call('RemoveAvatar', { id: 'alice' }, as('alice'))
+			NodeAssert.equal(await avatarUrl(), null)
+			NodeAssert.deepEqual(await stored(), [])
+			await call('ChangeAvatar', { id: 'bob', ext: 'png', image: png }, as('bob'))
+			NodeAssert.equal((await stored()).length, 1)
+			await call('DeleteUser', { id: 'bob' }, as('bob'))
+			NodeAssert.deepEqual(await stored(), [])
+
+			// The App reaches the friends socket under labrinth's internal prefix.
+			const plain = await backend.fetch('http://localhost/_internal/launcher_socket?code=mra_alice')
+			NodeAssert.equal(plain.status, 426)
+		} finally {
+			await backend.dispose()
 		}
-		const refusal = async (path, user) =>
-			JSON.parse(await call(path, { method: 'POST', user, expected: 400 }))
-
-		// Labrinth's descriptions, which upstream's pages expect.
-		assert.deepEqual(await refusal('/v3/friend/alice', 'alice'), {
-			error: 'cannot_friend_self',
-			description: 'You cannot add yourself as a friend!',
-		})
-		await call('/v3/friend/bob', { method: 'POST' })
-		assert.deepEqual(await refusal('/v3/friend/bob', 'alice'), {
-			error: 'own_friend_request',
-			description: 'You cannot accept your own friend request!',
-		})
-		await call('/v3/friend/alice', { method: 'POST', user: 'bob' })
-		assert.deepEqual(await refusal('/v2/friend/alice', 'bob'), {
-			error: 'already_friends',
-			description: 'You are already friends with this user!',
-		})
-
-		// An avatar is an R2 object under a URL that changes with every upload, so it caches forever.
-		const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])
-		const avatarUrl = async (user = 'alice') =>
-			JSON.parse(await call(`/v3/user/${user}`, { expected: 200 })).avatar_url
-		const stored = async () =>
-			(await backend.files.list({ prefix: 'avatars/' })).objects.map((object) => object.key)
-		await call('/v3/user/alice/icon?ext=png', { method: 'PATCH', body: png })
-		await call('/v3/user/alice/icon?ext=gif', { method: 'PATCH', body: png, expected: 400 })
-		const first = await avatarUrl()
-		const avatar = await backend.fetch(first)
-		assert.equal(avatar.headers.get('content-type'), 'image/png')
-		assert.equal(avatar.headers.get('cache-control'), 'public, max-age=31536000, immutable')
-		assert.deepEqual(new Uint8Array(await avatar.arrayBuffer()), png)
-		// A new upload replaces the object; removing the avatar and deleting the account drop it.
-		await call('/v3/user/alice/icon?ext=png', { method: 'PATCH', body: png })
-		const second = await avatarUrl()
-		assert.notEqual(second, first)
-		assert.equal((await backend.fetch(first)).status, 404)
-		assert.deepEqual(await stored(), [`avatars/alice/${second.split('/').pop()}`])
-		await call('/v3/user/alice/icon', { method: 'DELETE' })
-		assert.equal(await avatarUrl(), null)
-		assert.deepEqual(await stored(), [])
-		await call('/v3/user/bob/icon?ext=png', { method: 'PATCH', body: png, user: 'bob' })
-		assert.equal((await stored()).length, 1)
-		await call('/v3/user/bob', { method: 'DELETE', user: 'bob' })
-		assert.deepEqual(await stored(), [])
-
-		// The App reaches the friends socket under labrinth's internal prefix.
-		await call('/_internal/launcher_socket?code=mra_alice', { expected: 426 })
-	} finally {
-		await backend.dispose()
-	}
-})
+	},
+)
 
 /** Opens `user`'s friends socket; `next` waits for the next message that `match` accepts. */
 async function connect(backend, user) {
@@ -80,7 +94,7 @@ async function connect(backend, user) {
 		},
 	)
 	const socket = response.webSocket
-	assert.ok(socket, `${user}'s socket did not open`)
+	NodeAssert.ok(socket, `${user}'s socket did not open`)
 	const queue = []
 	const waiting = []
 	socket.addEventListener('message', ({ data }) => {
@@ -100,38 +114,112 @@ async function connect(backend, user) {
 	}
 }
 
-test('presence reaches the friends online, both ways, after each learns the other is', async () => {
-	const backend = await startBackend('presence')
-	try {
-		for (const user of ['alice', 'bob']) await backend.account(user)
-		await backend.db
-			.prepare(
-				"INSERT INTO friends (user_id,friend_id,accepted,created) VALUES ('alice','bob',1,'2026-01-01')",
+NodeTest.test(
+	'presence reaches the friends online, both ways, after each learns the other is',
+	async () => {
+		const backend = await startBackend('presence')
+		try {
+			for (const user of ['alice', 'bob']) await backend.account(user)
+			await backend.db
+				.prepare(
+					"INSERT INTO friends (user_id,friend_id,accepted,created) VALUES ('alice','bob',1,'2026-01-01')",
+				)
+				.run()
+			const alice = await connect(backend, 'alice')
+			await alice.next((message) => message._tag === 'FriendStatuses')
+			// Bob learns Alice is online from her answer; Alice learns of Bob from his message.
+			const bob = await connect(backend, 'bob')
+			const synced = await bob.next((message) => message._tag === 'FriendStatuses')
+			NodeAssert.deepEqual(
+				synced.statuses.map((status) => status.userId),
+				['alice'],
 			)
-			.run()
-		const alice = await connect(backend, 'alice')
-		await alice.next((message) => message.type === 'friend_statuses')
-		// Bob learns Alice is online from her answer; Alice learns of Bob from his message.
-		const bob = await connect(backend, 'bob')
-		const synced = await bob.next((message) => message.type === 'friend_statuses')
-		assert.deepEqual(
-			synced.statuses.map((status) => status.user_id),
-			['alice'],
+			await alice.next(
+				(message) => message._tag === 'StatusUpdate' && message.status.userId === 'bob',
+			)
+			const playing = (user) => (message) =>
+				message._tag === 'StatusUpdate' &&
+				message.status.userId === user &&
+				message.status.profileName === 'Survival'
+			alice.socket.send(JSON.stringify({ _tag: 'StatusUpdate', profileName: 'Survival' }))
+			await bob.next(playing('alice'))
+			bob.socket.send(JSON.stringify({ _tag: 'StatusUpdate', profileName: 'Survival' }))
+			await alice.next(playing('bob'))
+			bob.socket.close()
+			await alice.next((message) => message._tag === 'UserOffline' && message.id === 'bob')
+			alice.socket.close()
+		} finally {
+			await backend.dispose()
+		}
+	},
+)
+
+NodeTest.test(
+	'each friends change reaches the other side and every installation of the account that made it',
+	async () => {
+		const backend = await startBackend('friend-changes')
+		try {
+			for (const user of ['alice', 'bob']) await backend.account(user)
+			const as = (user) => ({ token: `mra_${user}` })
+			const { call } = backend
+			const alice = await connect(backend, 'alice')
+			const bob = await connect(backend, 'bob')
+			const from = (tag, user) => (message) => message._tag === tag && message.from === user
+			const changed = (message) => message._tag === 'FriendsChanged'
+
+			await call('AddFriend', { id: 'bob' }, as('alice'))
+			await Promise.all([alice.next(changed), bob.next(from('FriendRequest', 'alice'))])
+			// The App takes a request as incoming when the row's id is its own account.
+			const pending = { id: 'bob', friendId: 'alice', accepted: false }
+			for (const user of ['alice', 'bob']) {
+				const [row] = await call('ListFriends', undefined, as(user))
+				NodeAssert.partialDeepStrictEqual(row, pending)
+			}
+
+			await call('AddFriend', { id: 'alice' }, as('bob'))
+			await Promise.all([alice.next(from('FriendRequest', 'bob')), bob.next(changed)])
+			NodeAssert.equal((await call('ListFriends', undefined, as('bob')))[0].accepted, true)
+
+			await call('RemoveFriend', { id: 'bob' }, as('alice'))
+			await Promise.all([alice.next(changed), bob.next(from('FriendRequestRejected', 'alice'))])
+
+			await call('BlockUser', { id: 'bob' }, as('alice'))
+			await alice.next(changed)
+			await call('UnblockUser', { id: 'bob' }, as('alice'))
+			await alice.next(changed)
+			alice.socket.close()
+			bob.socket.close()
+		} finally {
+			await backend.dispose()
+		}
+	},
+)
+
+NodeTest.test('preferences keep only what the account chose', async () => {
+	const backend = await startBackend('social-preferences')
+	try {
+		await backend.account('alice')
+		const alice = { token: 'mra_alice' }
+		const { call } = backend
+		NodeAssert.deepEqual(await call('GetChosenPreferences', { id: 'alice' }, alice), {})
+
+		const full = await call(
+			'EditPreferences',
+			{ id: 'alice', behavior: { showJumpIn: false } },
+			alice,
 		)
-		await alice.next(
-			(message) => message.type === 'status_update' && message.status.user_id === 'bob',
+		NodeAssert.equal(full.behavior.showJumpIn, false)
+		NodeAssert.equal(full.localization.locale, 'en-US')
+		await call('EditPreferences', { id: 'alice', behavior: { showPlayTime: false } }, alice)
+
+		// A device can tell the language the account never chose from a chosen one.
+		NodeAssert.deepEqual(await call('GetChosenPreferences', { id: 'alice' }, alice), {
+			behavior: { showJumpIn: false, showPlayTime: false },
+		})
+		NodeAssert.equal(
+			(await call('GetPreferences', { id: 'alice' }, alice)).localization.locale,
+			'en-US',
 		)
-		const playing = (user) => (message) =>
-			message.type === 'status_update' &&
-			message.status.user_id === user &&
-			message.status.profile_name === 'Survival'
-		alice.socket.send(JSON.stringify({ type: 'status_update', profile_name: 'Survival' }))
-		await bob.next(playing('alice'))
-		bob.socket.send(JSON.stringify({ type: 'status_update', profile_name: 'Survival' }))
-		await alice.next(playing('bob'))
-		bob.socket.close()
-		await alice.next((message) => message.type === 'user_offline' && message.id === 'bob')
-		alice.socket.close()
 	} finally {
 		await backend.dispose()
 	}

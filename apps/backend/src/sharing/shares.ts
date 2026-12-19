@@ -1,24 +1,23 @@
-import { ALLOWANCE_BYTES } from '@amberite/contracts/protocol'
-import { type SharedInstanceUpdate, sharing } from '@amberite/contracts/backend'
+import { D1Client } from '@effect/sql-d1/D1Client'
+import { iconConfigJson } from '../common/json'
+import { Statement } from 'effect/sql'
+import {
+	CurrentAccount,
+	InvalidInput,
+	NotFound,
+	type SharedInstance,
+	type SharedInstanceSummary,
+} from '@amberite/contracts/backend'
+import { ALLOWANCE_BYTES } from '@amberite/contracts/limits'
+import * as Effect from 'effect/Effect'
+import { SecureRandom } from 'effect/crypto'
 
-import { requireUser } from '../common/auth'
-import { ApiError, invalid } from '../common/http'
 import { IMAGE_HEADERS, imageType } from '../common/images'
 import { joinedMembers, notifyUsers } from '../common/notifications'
-import { noBody, rawBody, route } from '../common/router'
-import type { Env } from '../common/types'
-import {
-	type InstanceRow,
-	PLAYERS,
-	iconConfig,
-	now,
-	owned,
-	owner,
-	readable,
-	sharer,
-} from './access'
-import { parseNewShare, parseUpdate, validIconConfig } from './parse'
-import { manifestKey, ownerShares } from './pool'
+import { all, Bindings, Origin, run } from '../common/services'
+import type { Handlers } from '../served'
+import { type InstanceRow, PLAYERS, iconConfig, now, owned, readable, sharer } from './access'
+import { ownerShares, versionKeys } from './pool'
 import { cameThrough, joinAddress } from './servers'
 
 // A share itself: creating, naming, deleting it and its icon, and what it stores.
@@ -28,177 +27,178 @@ import { cameThrough, joinAddress } from './servers'
  * gone, so it clears everything once the instance itself is deleted. The Cores holding the files
  * learn what to drop at their next storage report.
  */
-export async function sweepFiles(env: Env, id: string): Promise<void> {
-	const stored: string[] = []
-	let cursor: string | undefined
-	do {
-		const page = await env.FILES.list({ prefix: `manifests/${id}/`, cursor })
-		stored.push(...page.objects.map((object) => object.key))
-		cursor = page.truncated ? page.cursor : undefined
-	} while (cursor)
-	const used = new Set(
-		(
-			await env.DB.prepare('SELECT version FROM shared_instance_versions WHERE instance_id = ?')
-				.bind(id)
-				.all<{ version: number }>()
-		).results.map((row) => manifestKey(id, row.version)),
-	)
+export const sweepFiles = Effect.fn('sharing.shares.sweepFiles')(function* (id: string) {
+	const env = yield* Bindings
+	const stored = yield* Effect.promise(async () => {
+		const keys: string[] = []
+		let cursor: string | undefined
+		do {
+			const page = await env.FILES.list({ prefix: `manifests/${id}/`, cursor })
+			keys.push(...page.objects.map((object) => object.key))
+			cursor = page.truncated ? page.cursor : undefined
+		} while (cursor)
+		return keys
+	})
+	const versions = yield* all<{
+		version: number
+	}>`SELECT version FROM shared_instance_versions WHERE instance_id = ${id}`
+	const used = new Set(versions.flatMap((row) => versionKeys(id, row.version)))
 	const unused = stored.filter((key) => !used.has(key))
-	if (unused.length) await env.FILES.delete(unused)
-	const icons = await env.FILES.list({ prefix: `icons/${id}/` })
-	if (icons.objects.length) await env.FILES.delete(icons.objects.map((object) => object.key))
-}
+	yield* Effect.promise(async () => {
+		if (unused.length) await env.FILES.delete(unused)
+		const icons = await env.FILES.list({ prefix: `icons/${id}/` })
+		if (icons.objects.length) await env.FILES.delete(icons.objects.map((object) => object.key))
+	})
+})
 
-export async function deleteShare(env: Env, id: string): Promise<void> {
-	const { results: players } = await env.DB.prepare(
-		`SELECT DISTINCT p.user_id FROM ${PLAYERS} WHERE s.instance_id = ? AND p.joined_at IS NOT NULL`,
-	)
-		.bind(id)
-		.all<{ user_id: string }>()
-	const told = new Set([...(await joinedMembers(env, id)), ...players.map((p) => p.user_id)])
-	await env.DB.prepare('DELETE FROM shared_instances WHERE id = ?').bind(id).run()
-	await notifyUsers(env, [...told], id, 'shared_instance_users')
-	await sweepFiles(env, id)
-}
+export const deleteShare = Effect.fn('sharing.shares.deleteShare')(function* (id: string) {
+	const players = yield* all<{
+		user_id: string
+	}>`SELECT DISTINCT p.user_id FROM ${Statement.literal(PLAYERS)} WHERE s.instance_id = ${id} AND p.joined_at IS NOT NULL`
+	const told = new Set([...(yield* joinedMembers(id)), ...players.map((p) => p.user_id)])
+	yield* run`DELETE FROM shared_instances WHERE id = ${id}`
+	yield* notifyUsers([...told], id, 'users')
+	yield* sweepFiles(id)
+})
 
-export async function renameShare(
-	env: Env,
-	id: string,
-	update: SharedInstanceUpdate,
-): Promise<void> {
-	await env.DB.prepare('UPDATE shared_instances SET name = ? WHERE id = ?')
-		.bind(update.name, id)
-		.run()
-}
-
-export const ICON_BYTES = 256 * 1024
+export const renameShare = (id: string, name: string) =>
+	run`UPDATE shared_instances SET name = ${name} WHERE id = ${id}`
 
 /** Where an uploaded icon is kept in R2. Under the share, so `sweepFiles` clears them with it. */
 const iconKey = (share: string, upload: string) => `icons/${share}/${upload}`
 
 /** Replaces the share's icon with an uploaded image's `url` or icon editor `config`, and drops
  * the image it had. */
-export async function setIcon(
-	env: Env,
+export const setIcon = Effect.fn('sharing.shares.setIcon')(function* (
 	item: InstanceRow,
 	url: string | null,
-	config: string | null,
+	config: SharedInstance['iconConfig'],
 ) {
-	await env.DB.prepare('UPDATE shared_instances SET icon = ?,icon_config = ? WHERE id = ?')
-		.bind(url, config, item.id)
-		.run()
+	const env = yield* Bindings
+	yield* run`UPDATE shared_instances SET icon = ${url},icon_config = ${config && iconConfigJson(config)} WHERE id = ${item.id}`
 	const upload = item.icon?.split('/').pop()
-	if (upload) await env.FILES.delete(iconKey(item.id, upload))
-}
+	if (upload) yield* Effect.promise(() => env.FILES.delete(iconKey(item.id, upload)))
+})
 
 /** Replaces the share's icon with `image`, served from this backend as the image its bytes are. */
-export async function uploadIcon(request: Request, env: Env, item: InstanceRow, image: Blob) {
-	const bytes = new Uint8Array(await image.arrayBuffer())
-	const contentType = imageType(bytes) ?? invalid('Icons must be PNG, JPEG, GIF or WebP images')
-	const upload = crypto.randomUUID()
-	await env.FILES.put(iconKey(item.id, upload), bytes, { httpMetadata: { contentType } })
-	await setIcon(env, item, `${new URL(request.url).origin}/v1/icons/${item.id}/${upload}`, null)
-}
+export const uploadIcon = Effect.fn('sharing.shares.uploadIcon')(function* (
+	item: InstanceRow,
+	image: Uint8Array,
+) {
+	const env = yield* Bindings
+	const contentType = imageType(image)
+	if (!contentType)
+		return yield* new InvalidInput({ message: 'Icons must be PNG, JPEG, GIF or WebP images' })
+	const upload = SecureRandom.uuidV4Unsafe()
+	yield* Effect.promise(() =>
+		env.FILES.put(iconKey(item.id, upload), image, { httpMetadata: { contentType } }),
+	)
+	yield* setIcon(item, `${yield* Origin}/v1/icons/${item.id}/${upload}`, null)
+})
 
 /** Anyone may fetch an icon, signed in or not: invite previews show it before anyone signs in. */
-export const publicShareRoutes = [
-	route(sharing.GetIcon, noBody, async ({ env, params }) => {
-		const object = await env.FILES.get(iconKey(params.id, params.upload))
-		if (!object) throw new ApiError(404, 'icon_not_found', 'Icon was not found')
-		return new Response(object.body, {
-			headers: {
-				'Content-Type': object.httpMetadata?.contentType ?? 'image/png',
-				...IMAGE_HEADERS,
-			},
-		})
-	}),
-]
+export const getIcon = Effect.fn('sharing.shares.getIcon')(function* ({
+	id,
+	upload,
+}: {
+	id: string
+	upload: string
+}) {
+	const env = yield* Bindings
+	const object = yield* Effect.promise(() => env.FILES.get(iconKey(id, upload)))
+	if (!object) return yield* NotFound.of('icon')
+	return new Response(object.body, {
+		headers: {
+			'Content-Type': object.httpMetadata?.contentType ?? 'image/png',
+			...IMAGE_HEADERS,
+		},
+	})
+})
 
-export const shareRoutes = [
-	route(sharing.ListSharedInstances, noBody, async ({ request, env }) => {
-		const user = await sharer(request, env)
-		const query = new URL(request.url).searchParams
-		if (query.has('user') && query.get('user') !== user.id)
-			throw new ApiError(403, 'not_own_list', 'Private instance lists belong to their account')
-		// The caller's own shares, and with `include_joined` every share they can play too.
-		const sql =
-			query.get('include_joined') === 'true'
-				? `SELECT instance_id FROM shared_instance_users WHERE user_id = ?1 AND joined_at IS NOT NULL UNION SELECT s.instance_id FROM ${PLAYERS} WHERE p.user_id = ?1 AND p.joined_at IS NOT NULL`
-				: 'SELECT id AS instance_id FROM shared_instances WHERE owner_id = ?1'
-		return (await env.DB.prepare(sql).bind(user.id).all<{ instance_id: string }>()).results.map(
-			(row) => row.instance_id,
-		)
+/** The share `id`, refused unless the caller owns it and may share. */
+const ownShare = (id: string) => Effect.flatMap(sharer, (user) => owned(id, user.id))
+
+export const shareHandlers = {
+	ListSharedInstances: Effect.fn('sharing.shares.ListSharedInstances')(function* () {
+		const user = yield* sharer
+		// One query: the version columns copy the manifest's, so no share's manifest is read.
+		const rows = yield* all<{
+			id: string
+			name: string
+			icon: string | null
+			icon_config: string | null
+			owner_id: string
+			version: number
+			game_version: string
+			loader: SharedInstanceSummary['loader']
+		}>`SELECT i.id, i.name, i.icon, i.icon_config, i.owner_id, v.version, v.game_version, v.loader
+			FROM (SELECT instance_id AS id FROM shared_instance_users WHERE user_id = ${user.id} AND joined_at IS NOT NULL
+				UNION SELECT s.instance_id FROM ${Statement.literal(PLAYERS)} WHERE p.user_id = ${user.id} AND p.joined_at IS NOT NULL) a
+			JOIN shared_instances i ON i.id = a.id AND i.quarantine = 0
+			JOIN shared_instance_versions v ON v.instance_id = i.id AND v.version =
+				(SELECT MAX(version) FROM shared_instance_versions WHERE instance_id = i.id AND ready = 1)`
+		return rows.map((row): SharedInstanceSummary => ({
+			id: row.id,
+			name: row.name,
+			icon: row.icon,
+			iconConfig: iconConfig(row),
+			ownerId: row.owner_id,
+			version: row.version,
+			gameVersion: row.game_version,
+			loader: row.loader,
+		}))
 	}),
-	route(sharing.CreateSharedInstance, parseNewShare, async ({ request, env, body }) => {
-		const user = await sharer(request, env)
-		const { name } = await body()
-		const instanceId = crypto.randomUUID()
-		await env.DB.batch([
-			env.DB.prepare(
-				'INSERT INTO shared_instances (id,owner_id,name,created) VALUES (?,?,?,?)',
-			).bind(instanceId, user.id, name, now()),
-			env.DB.prepare(
-				"INSERT INTO shared_instance_users (instance_id,user_id,joined_at,join_type) VALUES (?,?,?,'owner')",
-			).bind(instanceId, user.id, now()),
-		])
+	CreateSharedInstance: Effect.fn('sharing.shares.CreateSharedInstance')(function* ({ name }) {
+		const user = yield* sharer
+		const sql = yield* D1Client
+		const instanceId = SecureRandom.uuidV4Unsafe()
+		yield* Effect.orDie(
+			sql.batch([
+				sql`INSERT INTO shared_instances (id,owner_id,name,created) VALUES (${instanceId},${user.id},${name},${now()})`,
+				sql`INSERT INTO shared_instance_users (instance_id,user_id,joined_at,join_type) VALUES (${instanceId},${user.id},${now()},'owner')`,
+			]),
+		)
 		return { id: instanceId }
 	}),
-	route(sharing.GetSharedInstance, noBody, async ({ request, env, params }) => {
-		const user = await sharer(request, env)
-		const item = await readable(env, params.id, user.id)
-		const server = await cameThrough(env, item, user.id)
+	GetSharedInstance: Effect.fn('sharing.shares.GetSharedInstance')(function* ({ id }) {
+		const user = yield* sharer
+		const item = yield* readable(id, user.id)
+		const server = yield* cameThrough(item, user.id)
 		return {
 			name: item.name,
 			icon: item.icon,
-			icon_config: iconConfig(item),
+			iconConfig: iconConfig(item),
 			quarantine: item.quarantine === 1,
-			installed_once: item.installed_once === 1,
+			installedOnce: item.installed_once === 1,
 			// The App adds it to the instance's server list.
-			linked_server: server
-				? { domain: joinAddress(server), region: '', online_status: null }
-				: null,
+			linkedServer: server ? { domain: joinAddress(server), region: '', onlineStatus: null } : null,
 		}
 	}),
-	route(sharing.UpdateSharedInstance, parseUpdate, async ({ request, env, params, body }) => {
-		const user = await sharer(request, env)
-		await owned(env, params.id, user.id)
-		await renameShare(env, params.id, await body())
+	UpdateSharedInstance: Effect.fn('sharing.shares.UpdateSharedInstance')(function* ({ id, name }) {
+		yield* ownShare(id)
+		yield* renameShare(id, name)
 	}),
-	route(sharing.DeleteSharedInstance, noBody, async ({ request, env, params }) => {
-		// An owner may always delete their share, locked or not.
-		const user = await requireUser(request, env)
-		await owned(env, params.id, user.id)
-		await deleteShare(env, params.id)
+	DeleteSharedInstance: Effect.fn('sharing.shares.DeleteSharedInstance')(function* ({ id }) {
+		// An owner may always delete their share, barred from sharing or not.
+		const user = yield* CurrentAccount
+		yield* owned(id, user.id)
+		yield* deleteShare(id)
 	}),
-	route(
-		sharing.SetIcon,
-		rawBody,
-		async ({ request, env, params, body }) => {
-			const user = await sharer(request, env)
-			const item = await readable(env, params.id, user.id)
-			owner(item, user.id)
-			await uploadIcon(request, env, item, await body())
-		},
-		ICON_BYTES,
-	),
-	route(sharing.SetGeneratedIcon, validIconConfig, async ({ request, env, params, body }) => {
-		const user = await sharer(request, env)
-		const item = await readable(env, params.id, user.id)
-		owner(item, user.id)
-		await setIcon(env, item, null, JSON.stringify(await body()))
+	SetIcon: Effect.fn('sharing.shares.SetIcon')(function* ({ id, image }) {
+		yield* uploadIcon(yield* ownShare(id), image)
 	}),
-	route(sharing.RemoveIcon, noBody, async ({ request, env, params }) => {
-		const user = await sharer(request, env)
-		const item = await readable(env, params.id, user.id)
-		owner(item, user.id)
-		await setIcon(env, item, null, null)
+	SetGeneratedIcon: Effect.fn('sharing.shares.SetGeneratedIcon')(function* ({ id, icon }) {
+		yield* setIcon(yield* ownShare(id), null, icon)
 	}),
-	route(sharing.GetShareStorage, noBody, async ({ request, env }) => {
-		const shares = await ownerShares(env, (await requireUser(request, env)).id)
+	RemoveIcon: Effect.fn('sharing.shares.RemoveIcon')(function* ({ id }) {
+		yield* setIcon(yield* ownShare(id), null, null)
+	}),
+	GetShareStorage: Effect.fn('sharing.shares.GetShareStorage')(function* () {
+		const shares = yield* ownerShares((yield* CurrentAccount).id)
 		return {
 			used: shares.reduce((sum, share) => sum + share.used, 0),
 			allowance: ALLOWANCE_BYTES,
 			shares,
 		}
 	}),
-]
+} satisfies Handlers

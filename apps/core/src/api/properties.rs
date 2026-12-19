@@ -1,75 +1,140 @@
 //! A server's `server.properties`.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
-use axum::extract::State;
-use contracts::{
-    ApiError, Json,
-    core::{
-        Action, ChangeProperties, GetProperties, PatchPropertiesFields,
-        PropertiesFields,
-    },
-    server::Req,
-};
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
-use super::{CoreState, internal};
+use super::{Core, die, unary};
 use crate::{
-    access::{Caller, activity},
+    CoreRpcs,
+    access::activity,
+    core_rpcs::{
+        GetProperties, GetPropertiesError, SetProperties, SetPropertiesError,
+    },
     servers::properties,
 };
 
-pub async fn get(
-    caller: Caller,
-    State(state): State<Arc<CoreState>>,
-    Req { params, .. }: Req<GetProperties>,
-) -> Result<Json<PropertiesFields>, ApiError> {
-    state.access.require(&caller, &params.id).await?;
-    let dir = state.servers.paths().server(&params.id);
-    Ok(Json(fields(properties::read(&dir).map_err(internal)?)))
+rsfx::import!({ Action, KnownProperties, Properties } from "@amberite/contracts/core");
+
+pub fn register(
+    builder: RpcServerBuilder<CoreRpcs>,
+    core: &Core,
+) -> RpcServerBuilder<CoreRpcs> {
+    unary!(builder, core, [get_properties, set_properties])
 }
 
-/// Takes effect at the next start.
-pub async fn change(
-    caller: Caller,
-    State(state): State<Arc<CoreState>>,
-    Req { params, body, .. }: Req<ChangeProperties>,
-) -> Result<Json<PropertiesFields>, ApiError> {
-    let id = params.id;
-    state.access.require(&caller, &id).await?;
-    let dir = state.servers.paths().server(&id);
-    properties::patch(&dir, &changes(body)).map_err(internal)?;
-    activity::log(&state.db, &caller, Some(&id), Action::SettingsChanged).await;
-    Ok(Json(fields(properties::read(&dir).map_err(internal)?)))
+impl Core {
+    async fn get_properties(
+        &self,
+        GetProperties { server_id }: GetProperties,
+        call: RpcContext,
+    ) -> Result<Properties, Failure<GetPropertiesError>> {
+        self.on_server(&call, &server_id).await?;
+        let dir = self.servers.paths().server(&server_id);
+        Ok(fields(properties::read(&dir).map_err(die)?))
+    }
+
+    /// Writes the known keys set and the custom ones given; a custom key set to null is removed.
+    async fn set_properties(
+        &self,
+        SetProperties {
+            server_id: id,
+            known,
+            custom,
+        }: SetProperties,
+        call: RpcContext,
+    ) -> Result<Properties, Failure<SetPropertiesError>> {
+        let caller = self.on_server(&call, &id).await?;
+        let dir = self.servers.paths().server(&id);
+        properties::patch(&dir, &changes(&known, custom)).map_err(die)?;
+        activity::log(&self.db, &caller, Some(&id), Action::SettingsChanged {})
+            .await;
+        Ok(fields(properties::read(&dir).map_err(die)?))
+    }
 }
 
-/// Every key of the file, split into the known fields and the rest.
-fn fields(file: BTreeMap<String, String>) -> PropertiesFields {
-    let mut fields = PropertiesFields::default();
+/// The `server.properties` keys Modrinth Hosting names, as fields: `white-list` is `white_list`.
+macro_rules! known {
+    ($($field:ident),* $(,)?) => {
+        fn unset() -> KnownProperties {
+            KnownProperties { $($field: None,)* }
+        }
+
+        /// Sets the field for the file's `key`. False when no field is for it.
+        fn set(known: &mut KnownProperties, key: &str, value: String) -> bool {
+            match key.replace('-', "_").as_str() {
+                $(stringify!($field) => known.$field = Some(value),)*
+                _ => return false,
+            }
+            true
+        }
+
+        /// Each field set, under the file's key for it.
+        fn entries(known: &KnownProperties) -> Vec<(String, String)> {
+            let mut entries = Vec::new();
+            $(
+                if let Some(value) = &known.$field {
+                    entries.push((stringify!($field).replace('_', "-"), value.clone()));
+                }
+            )*
+            entries
+        }
+    };
+}
+
+known!(
+    allow_cheats,
+    allow_flight,
+    difficulty,
+    enforce_whitelist,
+    force_gamemode,
+    gamemode,
+    generate_structures,
+    generator_settings,
+    hardcore,
+    level_seed,
+    level_type,
+    max_players,
+    max_tick_time,
+    motd,
+    pause_when_empty_seconds,
+    player_idle_timeout,
+    require_resource_pack,
+    resource_pack,
+    resource_pack_id,
+    resource_pack_sha1,
+    simulation_distance,
+    spawn_protection,
+    sync_chunk_writes,
+    view_distance,
+    white_list,
+);
+
+fn fields(file: BTreeMap<String, String>) -> Properties {
+    let mut known = unset();
+    let mut custom = BTreeMap::new();
     for (key, value) in file {
-        if !fields.known.set(&key, value.clone()) {
-            fields.custom.insert(key, value);
+        if !set(&mut known, &key, value.clone()) {
+            custom.insert(key, value);
         }
     }
-    fields
+    Properties { known, custom }
 }
 
-/// The file's keys to change: a known field by its key, and the custom keys as they are.
-fn changes(patch: PatchPropertiesFields) -> BTreeMap<String, Option<String>> {
-    let mut changes: BTreeMap<String, Option<String>> = patch
-        .known
-        .unwrap_or_default()
-        .entries()
+fn changes(
+    known: &KnownProperties,
+    custom: BTreeMap<String, Option<String>>,
+) -> BTreeMap<String, Option<String>> {
+    let mut changes: BTreeMap<String, Option<String>> = entries(known)
         .into_iter()
-        .map(|(key, value)| (key, Some(value.to_owned())))
+        .map(|(key, value)| (key, Some(value)))
         .collect();
-    changes.extend(patch.custom.unwrap_or_default());
+    changes.extend(custom);
     changes
 }
 
 #[cfg(test)]
 mod tests {
-    use contracts::core::KnownPropertiesFields;
-
     use super::*;
 
     #[test]
@@ -86,13 +151,13 @@ mod tests {
             BTreeMap::from([("spawn-monsters".to_owned(), "false".to_owned())])
         );
 
-        let written = changes(PatchPropertiesFields {
-            known: Some(KnownPropertiesFields {
+        let written = changes(
+            &KnownProperties {
                 motd: Some("hi".to_owned()),
-                ..Default::default()
-            }),
-            custom: Some(BTreeMap::from([("spawn-monsters".to_owned(), None)])),
-        });
+                ..unset()
+            },
+            BTreeMap::from([("spawn-monsters".to_owned(), None)]),
+        );
         assert_eq!(
             written,
             BTreeMap::from([

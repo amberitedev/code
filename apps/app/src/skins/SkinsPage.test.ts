@@ -1,0 +1,72 @@
+import type { Skin } from '@amberite/contracts/skins'
+import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
+import { expect, it } from '@effect/vitest'
+import * as Effect from 'effect/Effect'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+
+import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
+import { EquipSkin, RemoveSkin, SkinsPageNoDeps } from './SkinsPage.ts'
+
+const skin = (textureKey: string, overrides: Partial<Skin> = {}): Skin => ({
+	textureKey,
+	name: textureKey,
+	section: null,
+	variant: 'CLASSIC',
+	capeId: null,
+	texture: `https://textures.minecraft.net/texture/${textureKey}`,
+	source: 'default',
+	isEquipped: false,
+	...overrides,
+})
+
+const steve = skin('Steve', { isEquipped: true })
+const alex = skin('Alex', { variant: 'SLIM' })
+const mine = skin('Mine', { source: 'custom' })
+
+const scene = Effect.map(HtmlScene.make(SkinsPageNoDeps, {}), (scene) =>
+	scene
+		.loaded('skins', [steve, alex, mine])
+		.loaded('capes', [])
+		// The page scrolls with OverlayScrollbars.
+		.expectMount(OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } })),
+)
+
+it.effect('a click wears the skin', () =>
+	Effect.map(scene, (scene) =>
+		scene
+			.click(HtmlLocator.role('button', { name: 'Alex' }))
+			.expectExact(EquipSkin.make({ skin: alex }))
+			.resolve(EquipSkin, { _tag: 'Done' }),
+	),
+)
+
+/** Whether the remove confirm is open, as the page draws it. */
+const removeConfirmOpen = (node: unknown): boolean | undefined => {
+	if (typeof node !== 'object' || node === null) return undefined
+	if ('_tag' in node && node._tag === 'Child' && 'key' in node && node.key === 'remove')
+		return 'props' in node &&
+			typeof node.props === 'object' &&
+			node.props !== null &&
+			'open' in node.props
+			? node.props.open === true
+			: undefined
+	const children = 'children' in node && Array.isArray(node.children) ? node.children : []
+	for (const child of children) {
+		const open = removeConfirmOpen(child)
+		if (open !== undefined) return open
+	}
+	return undefined
+}
+
+it.effect('removing a saved skin asks first, and Proceed removes it', () =>
+	Effect.map(scene, (scene) =>
+		scene
+			.check((current) => expect(removeConfirmOpen(current.view())).toBe(false))
+			.click(HtmlLocator.role('button', { name: 'Remove Mine' }))
+			.check((current) => expect(removeConfirmOpen(current.view())).toBe(true))
+			.expectNone()
+			.childEmit(ConfirmModal, 'remove', { _tag: 'Proceed' })
+			.expectExact(RemoveSkin.make({ skin: mine }))
+			.resolve(RemoveSkin, { _tag: 'Done' }),
+	),
+)

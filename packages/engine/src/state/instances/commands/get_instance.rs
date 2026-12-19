@@ -2,8 +2,8 @@ use crate::state::instances::{
     ContentSet, IconConfig, Instance, InstanceLaunchOverrides, InstanceLink,
     SharedInstanceAttachment, adapters::sqlite::instance_rows,
 };
+use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InstanceMetadata {
@@ -24,14 +24,14 @@ pub struct InstanceMetadata {
 
 pub async fn get_instance(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<InstanceMetadata>> {
     get_instance_metadata(instance_id, pool).await
 }
 
 pub(crate) async fn get_instance_metadata(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<InstanceMetadata>> {
     let Some(record) =
         instance_rows::get_instance_metadata_by_id(instance_id, pool).await?
@@ -46,7 +46,7 @@ pub(crate) async fn get_instance_metadata(
 
 pub(crate) async fn get_instances_metadata(
     instance_ids: &[&str],
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<InstanceMetadata>> {
     let records =
         instance_rows::get_instance_metadata_many(instance_ids, pool).await?;
@@ -63,7 +63,7 @@ pub(crate) async fn get_instances_metadata(
 }
 
 pub async fn list_instances(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<InstanceMetadata>> {
     let records = instance_rows::list_instance_metadata(pool).await?;
     let quarantined_ids =

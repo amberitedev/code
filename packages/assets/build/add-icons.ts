@@ -1,19 +1,18 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import readline from 'node:readline'
+import * as NodeFS from 'node:fs'
+import * as NodePath from 'node:path'
+import * as NodeReadline from 'node:readline'
 
-const packageRoot = path.resolve(__dirname, '..')
-const iconsDir = path.join(packageRoot, 'icons')
-const lucideIconsDir = path.join(packageRoot, 'node_modules/lucide-static/icons')
+const packageRoot = NodePath.resolve(__dirname, '..')
+const iconsDir = NodePath.join(packageRoot, 'icons')
+const lucideIconsDir = NodePath.join(packageRoot, 'node_modules/lucide-static/icons')
 
 function listAvailableIcons(): string[] {
-	if (!fs.existsSync(lucideIconsDir)) {
+	if (!NodeFS.existsSync(lucideIconsDir)) {
 		return []
 	}
-	return fs
-		.readdirSync(lucideIconsDir)
+	return NodeFS.readdirSync(lucideIconsDir)
 		.filter((file) => file.endsWith('.svg'))
-		.map((file) => path.basename(file, '.svg'))
+		.map((file) => NodePath.basename(file, '.svg'))
 		.sort()
 }
 
@@ -61,7 +60,7 @@ function paginateList(allIcons: string[], pageSize = 20): void {
 
 	renderPage()
 
-	readline.emitKeypressEvents(process.stdin)
+	NodeReadline.emitKeypressEvents(process.stdin)
 	if (process.stdin.isTTY) {
 		process.stdin.setRawMode(true)
 	}
@@ -121,21 +120,21 @@ function paginateList(allIcons: string[], pageSize = 20): void {
 }
 
 function addIcon(iconId: string, overwrite: boolean): boolean {
-	const sourcePath = path.join(lucideIconsDir, `${iconId}.svg`)
-	const targetPath = path.join(iconsDir, `${iconId}.svg`)
+	const sourcePath = NodePath.join(lucideIconsDir, `${iconId}.svg`)
+	const targetPath = NodePath.join(iconsDir, `${iconId}.svg`)
 
-	if (!fs.existsSync(sourcePath)) {
+	if (!NodeFS.existsSync(sourcePath)) {
 		console.error(`❌ Icon "${iconId}" not found in lucide-static`)
 		console.error(`   Run with --list to see available icons`)
 		return false
 	}
 
-	if (fs.existsSync(targetPath) && !overwrite) {
+	if (NodeFS.existsSync(targetPath) && !overwrite) {
 		console.log(`⏭️  Skipping "${iconId}" (already exists, use --overwrite to replace)`)
 		return false
 	}
 
-	fs.copyFileSync(sourcePath, targetPath)
+	NodeFS.copyFileSync(sourcePath, targetPath)
 	console.log(`✅ Added "${iconId}"`)
 	return true
 }
@@ -193,7 +192,7 @@ Interactive controls:
 		process.exit(1)
 	}
 
-	if (!fs.existsSync(lucideIconsDir)) {
+	if (!NodeFS.existsSync(lucideIconsDir)) {
 		console.error('❌ lucide-static not installed. Run pnpm install first.')
 		process.exit(1)
 	}

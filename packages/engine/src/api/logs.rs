@@ -1,26 +1,16 @@
 use std::fmt::Write as _;
-use std::io::{BufRead, SeekFrom};
+use std::io::BufRead;
 use std::time::SystemTime;
 
 use anyhow::bail;
-use futures::TryFutureExt;
 use serde::{Deserialize, Serialize};
-use tokio::{
-    fs::File,
-    io::{AsyncReadExt, AsyncSeekExt},
-};
 
-use crate::{
-    Engine, ErrorKind,
-    sandbox::Folder,
-    util::io::{self, IOError},
-};
-use contracts::Side;
+use crate::{Engine, ErrorKind, sandbox::Folder, util::io::IOError};
+use shared::Side;
 
 pub use crate::util::redactions::CensoredString;
 
 #[derive(Serialize, Debug)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct Logs {
     pub log_type: LogType,
     pub filename: String,
@@ -29,20 +19,40 @@ pub struct Logs {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Eq, PartialEq)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub enum LogType {
     InfoLog,
     CrashReport,
 }
 
-const LOG_COMPACTION_THRESHOLD: usize = 20;
-
-#[derive(Serialize, Debug)]
-pub struct LatestLogCursor {
-    pub cursor: u64,
-    pub output: CensoredString,
-    pub new_file: bool,
+/// What a log call fails with that its caller can act on. It rides on an error as context, and
+/// `error.downcast_ref::<LogProblem>()` finds it again. Any other failure is a bug.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum LogProblem {
+    #[error("there is no such log")]
+    Missing,
+    #[error("the file is not a log")]
+    NotALog,
+    #[error("another program holds the log")]
+    InUse,
 }
+
+/// An I/O failure on the log at `path`, with the problem it names, if it names one.
+fn log_io(error: std::io::Error, path: &std::path::Path) -> crate::Error {
+    let problem = if error.kind() == std::io::ErrorKind::NotFound {
+        Some(LogProblem::Missing)
+    } else if crate::sandbox::is_held_elsewhere(&error) {
+        Some(LogProblem::InUse)
+    } else {
+        None
+    };
+    let error = crate::Error::from(IOError::with_path(error, path));
+    match problem {
+        Some(problem) => error.context(problem),
+        None => error,
+    }
+}
+
+const LOG_COMPACTION_THRESHOLD: usize = 20;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct LogCompactionStats {
@@ -89,8 +99,7 @@ fn open_log(
     path: &std::path::Path,
 ) -> crate::Result<std::fs::File> {
     let Some(folder) = server_folder(state, instance_path)? else {
-        return Ok(std::fs::File::open(path)
-            .map_err(|e| IOError::with_path(e, path))?);
+        return std::fs::File::open(path).map_err(|e| log_io(e, path));
     };
     let not_found = || std::io::Error::from(std::io::ErrorKind::NotFound);
     let file =
@@ -102,7 +111,7 @@ fn open_log(
             }
             Err(error) => Err(error),
         };
-    Ok(file.map_err(|e| IOError::with_path(e, path))?.into_std())
+    Ok(file.map_err(|e| log_io(e, path))?.into_std())
 }
 
 async fn resolve_instance_path(
@@ -241,7 +250,7 @@ fn format_count(count: usize) -> String {
 }
 
 async fn maybe_emit_log_compaction_warning(
-    events: &crate::event::EventSink,
+    feeds: &crate::feeds::Feeds,
     file_name: &str,
     stats: LogCompactionStats,
 ) {
@@ -249,7 +258,7 @@ async fn maybe_emit_log_compaction_warning(
         return;
     }
 
-    let _ = crate::event::emit::emit_warning(events, &format!(
+    let _ = crate::feeds::emit_warning(feeds, &format!(
         "Modrinth App has compacted {} repeated log lines in {} before displaying it for performance reasons.",
         format_count(stats.compacted_lines),
         file_name,
@@ -401,30 +410,6 @@ pub async fn get_logs(
     Ok(logs)
 }
 
-#[tracing::instrument(skip(state))]
-pub async fn get_logs_by_filename(
-    state: &Engine,
-    instance_id: &str,
-    log_type: LogType,
-    filename: String,
-) -> crate::Result<Logs> {
-    let instance_path = resolve_instance_path(instance_id, state).await?;
-
-    let path = match log_type {
-        LogType::InfoLog => state.directories.instance_logs_dir(&instance_path),
-        LogType::CrashReport => {
-            state.directories.crash_reports_dir(&instance_path)
-        }
-    }
-    .join(&filename);
-
-    let metadata = std::fs::metadata(&path)?;
-    let age = metadata.created().unwrap_or(SystemTime::UNIX_EPOCH);
-
-    Logs::build(state, log_type, age, &instance_path, filename, Some(true))
-        .await
-}
-
 async fn get_output_by_filename_from_path(
     state: &Engine,
     instance_path: &str,
@@ -440,40 +425,30 @@ async fn get_output_by_filename_from_path(
 
     let path = logs_folder.join(file_name);
 
+    let gzipped = match path.extension().and_then(|ext| ext.to_str()) {
+        Some("gz") => true,
+        Some("log" | "txt") => false,
+        _ => bail!(LogProblem::NotALog),
+    };
     let credentials = state.hooks().secrets(state).await?.minecraft;
-
-    if let Some(ext) = path.extension() {
-        if ext == "gz" {
-            let file =
-                open_log(state, instance_path, log_type, file_name, &path)?;
-            let gz =
-                flate2::read::GzDecoder::new(std::io::BufReader::new(file));
-            let mut reader = std::io::BufReader::new(gz);
-            let compacted = read_compacted_log(&mut reader)
-                .map_err(|e| IOError::with_path(e, &path))?;
-            maybe_emit_log_compaction_warning(
-                &state.events,
-                file_name,
-                compacted.stats,
-            )
-            .await;
-            return Ok(CensoredString::censor(compacted.output, &credentials));
-        } else if ext == "log" || ext == "txt" {
-            let file =
-                open_log(state, instance_path, log_type, file_name, &path)?;
-            let mut reader = std::io::BufReader::new(file);
-            let compacted = read_compacted_log(&mut reader)
-                .map_err(|e| IOError::with_path(e, &path))?;
-            maybe_emit_log_compaction_warning(
-                &state.events,
-                file_name,
-                compacted.stats,
-            )
-            .await;
-            return Ok(CensoredString::censor(compacted.output, &credentials));
-        }
-    }
-    bail!("file extension not supported {}", path.display())
+    let file = open_log(state, instance_path, log_type, file_name, &path)?;
+    // A log can run to hundreds of megabytes: read on a runtime thread, it would stall the tasks
+    // queued behind it.
+    let compacted = tokio::task::spawn_blocking(move || {
+        let file = std::io::BufReader::new(file);
+        let compacted = if gzipped {
+            read_compacted_log(&mut std::io::BufReader::new(
+                flate2::read::GzDecoder::new(file),
+            ))
+        } else {
+            read_compacted_log(&mut { file })
+        };
+        compacted.map_err(|e| IOError::with_path(e, &path))
+    })
+    .await??;
+    maybe_emit_log_compaction_warning(&state.feeds, file_name, compacted.stats)
+        .await;
+    Ok(CensoredString::censor(compacted.output, &credentials))
 }
 
 #[tracing::instrument(skip(state))]
@@ -486,26 +461,6 @@ pub async fn get_output_by_filename(
     let instance_path = resolve_instance_path(instance_id, state).await?;
     get_output_by_filename_from_path(state, &instance_path, log_type, file_name)
         .await
-}
-
-#[tracing::instrument(skip(state))]
-pub async fn delete_logs(
-    state: &Engine,
-    instance_id: &str,
-) -> crate::Result<()> {
-    let instance_path = resolve_instance_path(instance_id, state).await?;
-
-    let logs_folder = state.directories.instance_logs_dir(&instance_path);
-    for entry in std::fs::read_dir(&logs_folder)
-        .map_err(|e| IOError::with_path(e, &logs_folder))?
-    {
-        let entry = entry.map_err(|e| IOError::with_path(e, &logs_folder))?;
-        let path = entry.path();
-        if path.is_dir() {
-            io::remove_dir_all(&path).await?;
-        }
-    }
-    Ok(())
 }
 
 #[tracing::instrument(skip(state))]
@@ -532,38 +487,38 @@ pub async fn delete_logs_by_filename(
             .metadata(&name)
             .is_ok_and(|metadata| metadata.is_file())
         {
-            return Err(IOError::with_path(
+            return Err(log_io(
                 std::io::Error::from(std::io::ErrorKind::NotFound),
                 &path,
-            )
-            .into());
+            ));
         }
-        folder
-            .remove(&name)
-            .map_err(|e| IOError::with_path(e, &path))?;
+        folder.remove(&name).map_err(|e| log_io(e, &path))?;
         return Ok(());
     }
-    io::remove_file(&path).await?;
+    tokio::fs::remove_file(&path)
+        .await
+        .map_err(|e| log_io(e, &path))?;
     Ok(())
 }
 
+/// A game's recent output, and the sequence number of the last message it holds.
 #[tracing::instrument(skip(state))]
 pub async fn get_live_log_buffer(
     state: &Engine,
     instance_id: &str,
-) -> crate::Result<CensoredString> {
-    let lines = state.process_manager.get_log_buffer(instance_id);
+) -> crate::Result<(CensoredString, u64)> {
+    let (lines, last) = state.process_manager.get_log_buffer(instance_id);
     let joined = lines.join("\n");
     let compacted = compact_duplicate_lines(&joined);
 
     let credentials = state.hooks().secrets(state).await?.minecraft;
     maybe_emit_log_compaction_warning(
-        &state.events,
+        &state.feeds,
         "live log",
         compacted.stats,
     )
     .await;
-    Ok(CensoredString::censor(compacted.output, &credentials))
+    Ok((CensoredString::censor(compacted.output, &credentials), last))
 }
 
 pub async fn clear_live_log_buffer(
@@ -574,74 +529,25 @@ pub async fn clear_live_log_buffer(
     Ok(())
 }
 
-#[tracing::instrument(skip(state))]
-pub async fn get_latest_log_cursor(
-    state: &crate::Engine,
-    instance_id: &str,
-    cursor: u64, // 0 to start at beginning of file
-) -> crate::Result<LatestLogCursor> {
-    get_generic_live_log_cursor(state, instance_id, "launcher_log.txt", cursor)
-        .await
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::ErrorKind;
 
-#[tracing::instrument(skip(state))]
-pub async fn get_generic_live_log_cursor(
-    state: &Engine,
-    instance_id: &str,
-    log_file_name: &str,
-    mut cursor: u64, // 0 to start at beginning of file
-) -> crate::Result<LatestLogCursor> {
-    let instance_path = resolve_instance_path(instance_id, state).await?;
-    let logs_folder = state.directories.instance_logs_dir(&instance_path);
-    let path = logs_folder.join(log_file_name);
-    if !path.exists() {
-        // Allow silent failure if latest.log doesn't exist (as the instance may have been launched, but not yet created the file)
-        return Ok(LatestLogCursor {
-            cursor: 0,
-            new_file: false,
-            output: CensoredString::default(),
-        });
+    // Which program holds a log is not something every OS lets a test arrange, so the mapping is
+    // tested on the errors it receives.
+    #[test]
+    fn an_io_failure_names_the_problem_of_a_log() {
+        for (kind, problem) in [
+            (ErrorKind::NotFound, Some(LogProblem::Missing)),
+            (ErrorKind::ResourceBusy, Some(LogProblem::InUse)),
+            (ErrorKind::PermissionDenied, None),
+        ] {
+            let error = log_io(
+                std::io::Error::from(kind),
+                std::path::Path::new("latest.log"),
+            );
+            assert_eq!(error.downcast_ref::<LogProblem>().copied(), problem);
+        }
     }
-
-    let mut file = File::open(&path)
-        .await
-        .map_err(|e| IOError::with_path(e, &path))?;
-    let metadata = file
-        .metadata()
-        .await
-        .map_err(|e| IOError::with_path(e, &path))?;
-
-    let mut new_file = false;
-    if cursor > metadata.len() {
-        // Cursor is greater than file length, reset cursor to 0
-        // Likely cause is that the file was rotated while the log was being read
-        cursor = 0;
-        new_file = true;
-    }
-
-    let mut buffer = Vec::new();
-    file.seek(SeekFrom::Start(cursor))
-        .map_err(|e| IOError::with_path(e, &path))
-        .await?; // Seek to cursor
-    let bytes_read = file
-        .read_to_end(&mut buffer)
-        .map_err(|e| IOError::with_path(e, &path))
-        .await?; // Read to end of file
-    let output = String::from_utf8_lossy(&buffer); // Convert to String
-    let compacted = compact_duplicate_lines(&output);
-    let cursor = cursor + bytes_read as u64; // Update cursor
-
-    let credentials = state.hooks().secrets(state).await?.minecraft;
-    maybe_emit_log_compaction_warning(
-        &state.events,
-        log_file_name,
-        compacted.stats,
-    )
-    .await;
-    let output = CensoredString::censor(compacted.output, &credentials);
-    Ok(LatestLogCursor {
-        cursor,
-        new_file,
-        output,
-    })
 }

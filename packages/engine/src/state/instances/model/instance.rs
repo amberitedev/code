@@ -10,7 +10,6 @@ pub use modrinth_content_management::icons::{IconBackground, IconConfig};
 #[derive(
     Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize,
 )]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct InstanceSyncedOptions {
     #[serde(default)]
     pub game_options: bool,
@@ -25,7 +24,6 @@ pub struct InstanceSyncedOptions {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SyncedOption {
     GameOptions,

@@ -9,10 +9,13 @@
 		".": "./src/index.ts"
 	},
 	"scripts": {
-		"typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+		"typecheck": "effect-tsgo tsrs --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
 	},
 	"dependencies": {
-		"@amberite/contracts": "workspace:*"
+		"@amberite/contracts": "workspace:*",
+		"@effect/platform-node": "4.2.0",
+		"@rsfx/platform-tauri": "workspace:*",
+		"effect": "4.2.0"
 	},
 	"devDependencies": {
 		"@e2e-dev/web": "0.17.2",

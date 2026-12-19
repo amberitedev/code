@@ -1,17 +1,18 @@
-use super::client::{ExternalFile, InstanceVersion, check_removed_files};
+use super::client::check_removed_files;
 use super::diff::remote_configuration;
 use super::*;
 use crate::api::pack::install_from::{
     EnvType, PackDependency, PackFileHash, PackFormat,
 };
-use crate::state::{DependencyType, SideType};
+use crate::sharing::diff::{CarriedFile, ShareContent};
+use crate::sharing::install::{ConfigUpdate, ModpackFile, config_update};
 use crate::util::fetch::{DownloadMeta, DownloadReason};
-use sharing_client::diff::{CarriedFile, ShareContent};
-use sharing_client::install::{ConfigUpdate, ModpackFile, config_update};
 use std::collections::BTreeMap;
 
+rsfx::import!({ DependencyType, SideSupport } from "@amberite/contracts/modrinth");
+
 /// What reaching `latest` does to a member's config files (see
-/// `sharing_client::install::config_update`), from the manifest of the version their instance
+/// `crate::sharing::install::config_update`), from the manifest of the version their instance
 /// applied, which the App keeps beside its attachment. Every config is written on a first install
 /// (no `instance_id`), and when that manifest is not kept.
 pub(super) async fn remote_config_update(
@@ -40,7 +41,7 @@ pub(super) async fn remote_config_update(
 pub(super) async fn applied_files(
     instance_id: &str,
     version: i32,
-    pool: &sqlx::SqlitePool,
+    pool: &rsfx::sql_sqlite::SqliteClient,
 ) -> crate::Result<Option<Vec<ExternalFile>>> {
     let files: Option<String> = sqlx::query_scalar(
         "SELECT files FROM shared_instance_applied_files WHERE instance_id = ? AND version = ?",
@@ -60,7 +61,7 @@ pub(crate) async fn set_applied_files(
     instance_id: &str,
     version: i32,
     files: &[ExternalFile],
-    pool: &sqlx::SqlitePool,
+    pool: &rsfx::sql_sqlite::SqliteClient,
 ) -> crate::Result<()> {
     sqlx::query(
         "INSERT INTO shared_instance_applied_files (instance_id, version, files) VALUES (?, ?, ?)          ON CONFLICT (instance_id) DO UPDATE SET version = excluded.version, files = excluded.files",
@@ -79,17 +80,11 @@ pub(crate) async fn shared_modpack_files(
     modpack_id: &str,
     state: &Engine,
 ) -> crate::Result<Vec<ModpackFile>> {
-    let version = CachedEntry::get_version(
-        modpack_id,
-        Some(CacheBehaviour::MustRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or(crate::ErrorKind::InputError(
-        "shared instance modpack version was not found".to_string(),
-    ))?;
+    let version = state.modrinth.version(modpack_id).await?.ok_or(
+        crate::ErrorKind::InputError(
+            "shared instance modpack version was not found".to_string(),
+        ),
+    )?;
     let file = version
         .files
         .iter()
@@ -112,7 +107,7 @@ pub(crate) async fn shared_modpack_files(
         state,
         &[&file.url],
         file.hashes.get("sha512").map(String::as_str),
-        Some(u64::from(file.size)),
+        u64::try_from(file.size).ok(),
         Some(&download_meta),
         None,
     )
@@ -182,15 +177,17 @@ pub(crate) async fn shared_modpack_files(
         .iter()
         .filter(|dependency| {
             matches!(dependency.dependency_type, DependencyType::Embedded)
-                && dependency.version_id.is_none()
+                && dependency.version_id.clone().flatten().is_none()
         })
-        .filter_map(|dependency| dependency.file_name.as_deref())
+        .filter_map(|dependency| {
+            dependency.file_name.as_ref().and_then(Option::as_deref)
+        })
         .filter(|filename| !filename.contains('/'))
         .collect::<HashSet<_>>();
     let mut files = BTreeMap::new();
     for file in pack.files {
         if file.env.as_ref().is_some_and(|env| {
-            env.get(&EnvType::Client) == Some(&SideType::Unsupported)
+            env.get(&EnvType::Client) == Some(&SideSupport::Unsupported)
         }) {
             continue;
         }
@@ -253,7 +250,7 @@ pub(super) async fn remote_shared_content(
     state: &Engine,
 ) -> crate::Result<ShareContent> {
     check_removed_files(version)?;
-    let modpack = match sharing_client::versions::modpack_id(version) {
+    let modpack = match crate::sharing::versions::modpack_id(version) {
         Some(modpack_id) => shared_modpack_files(modpack_id, state).await?,
         None => Vec::new(),
     };

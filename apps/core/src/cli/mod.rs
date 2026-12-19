@@ -491,7 +491,7 @@ pub enum UpdateAction {
     },
     /// Which versions to get: stable or beta. No value: asks.
     Channel {
-        channel: Option<contracts::core::Channel>,
+        channel: Option<crate::update::release::Channel>,
     },
     /// Update by itself: on or off. No value: asks.
     Auto { switch: Option<Switch> },
@@ -573,12 +573,8 @@ pub fn json_error(code: &str, description: &str) -> Value {
 
 /// The `--json` form of an error a command returned.
 pub fn json_for(error: &color_eyre::Report) -> Value {
-    if let Some(client::Refused(refused)) = error.downcast_ref() {
-        let code = serde_json::to_value(refused.error)
-            .ok()
-            .and_then(|code| code.as_str().map(str::to_owned))
-            .unwrap_or_else(|| "failed".into());
-        return json_error(&code, &refused.description);
+    if let Some(refused) = error.downcast_ref::<client::Refused>() {
+        return json_error(&refused.code(), &refused.description);
     }
     let code = if error.downcast_ref::<client::Unreachable>().is_some() {
         "core_unreachable"

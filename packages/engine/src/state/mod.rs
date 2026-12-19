@@ -1,17 +1,19 @@
 //! Theseus state management system
 use crate::access::BoxFuture;
 use crate::api::server_list::{self, DesyncServerMode, ServerRecord};
-use crate::event::EventSink;
+use crate::feeds::Feeds;
 use crate::util::fetch::{FetchSemaphore, IoSemaphore};
-use contracts::Side;
 use modrinth_sandbox::SandboxEnv;
+use shared::Side;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::watcher::FileWatcher;
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
+
+rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
 
 // Submodules
 mod dirs;
@@ -35,6 +37,12 @@ pub use self::java_globals::*;
 mod cache;
 pub use self::cache::*;
 
+mod content_problem;
+pub use self::content_problem::*;
+
+mod sharing_problem;
+pub use self::sharing_problem::*;
+
 pub mod content_store;
 pub(crate) mod runtime_cache;
 
@@ -53,6 +61,8 @@ pub mod db_backup;
 pub mod attached_world_data;
 
 pub struct EngineConfig {
+    /// The host's database, with the engine's migrations run ([`db::migrate`]).
+    pub db: SqliteClient,
     pub data_dir: PathBuf,
     pub instances_dir: PathBuf,
     pub logs_dir: Option<PathBuf>,
@@ -61,11 +71,16 @@ pub struct EngineConfig {
     pub side: Side,
     pub max_concurrent_downloads: usize,
     pub max_concurrent_writes: usize,
-    pub events: EventSink,
+    pub feeds: Feeds,
     pub accounts: Option<AccountEndpoints>,
     pub hooks: Option<Arc<dyn InstanceHooks>>,
     /// What every request from this process sends as its user agent; the first engine sets it.
     pub user_agent: String,
+    /// The stores [`Modrinth`](crate::modrinth::Modrinth) caches in. The App passes the ones its
+    /// page's `TauriPersistence` uses, so both share answers.
+    pub persistence: rsfx::persistence::BackingPersistence,
+    /// Another Modrinth API, such as a test's fake; `None` asks Modrinth.
+    pub modrinth_api: Option<String>,
 }
 
 /// Host work the engine's own instance changes wait on, the host's view of an instance's server
@@ -113,9 +128,18 @@ pub trait InstanceHooks: Send + Sync {
         &'a self,
         _engine: &'a Engine,
         _instance_id: &'a str,
-        _items: &'a mut [ContentItem],
+        _rows: &'a mut [ContentRow],
     ) -> BoxFuture<'a, crate::Result<()>> {
         Box::pin(async { Ok(()) })
+    }
+
+    /// An install of the instance finished.
+    fn installed<'a>(
+        &'a self,
+        _engine: &'a Engine,
+        _instance_id: &'a str,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
     }
 
     /// A user installed `path` into the instance.
@@ -134,6 +158,28 @@ pub trait InstanceHooks: Send + Sync {
         _engine: &'a Engine,
         _instance_id: &'a str,
         _paths: &'a [&'a str],
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
+    /// When this machine last joined each server of the instance. The host keeps them.
+    fn server_joins<'a>(
+        &'a self,
+        _engine: &'a Engine,
+        _instance_id: &'a str,
+    ) -> BoxFuture<'a, crate::Result<crate::worlds::ServerJoins>> {
+        Box::pin(async { Ok(crate::worlds::ServerJoins::new()) })
+    }
+
+    /// A game in the instance joined a server. The engine reports the join once this returns, so
+    /// a list read on the report sees it.
+    fn record_join<'a>(
+        &'a self,
+        _engine: &'a Engine,
+        _instance_id: &'a str,
+        _host: &'a str,
+        _port: u16,
+        _time: chrono::DateTime<chrono::Utc>,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
@@ -338,20 +384,25 @@ pub struct Engine {
     /// to keep API functionality while the app is performing intensive tasks.
     pub api_semaphore: FetchSemaphore,
     pub(crate) installs: Arc<Installs>,
+    pub(crate) workflows: crate::workflows::Workflows,
     pub(crate) instance_locks: InstanceLocks,
     pub(crate) publish_reports: crate::api::instance::PublishReports,
-    pub(crate) uploads: crate::routes::Uploads,
+    pub(crate) uploads: crate::rpc::Uploads,
+    /// What each kind of instance does its own way.
+    pub(crate) kinds: crate::kinds::Kinds,
 
     /// Process manager
     pub process_manager: ProcessManager,
 
-    pub(crate) pool: SqlitePool,
+    pub(crate) pool: SqliteClient,
 
     pub(crate) file_watcher: FileWatcher,
 
-    pub events: EventSink,
+    pub feeds: Feeds,
 
     pub sessions: Sessions,
+
+    pub modrinth: crate::modrinth::Modrinth,
 
     /// A server engine's client for the files a pack downloads (`pack_hosts`).
     pub(crate) pack_client: Option<reqwest::Client>,
@@ -371,25 +422,18 @@ impl Engine {
     /// dropped.
     pub async fn new(config: EngineConfig) -> crate::Result<Arc<Self>> {
         let (state, watcher_events) = Self::open(config).await?;
+        crate::workflows::Workflows::start(&state).await;
         state.spawn_background(watcher_events);
         Ok(state)
     }
 
-    /// engine.db.
-    pub fn pool(&self) -> &SqlitePool {
+    /// The host's database, which holds the engine's tables.
+    pub fn pool(&self) -> &SqliteClient {
         &self.pool
     }
 
     pub fn hooks(&self) -> &dyn InstanceHooks {
         &*self.hooks
-    }
-
-    /// The lock an instance's installs and content changes hold, or `None` while one does.
-    pub fn try_lock_instance(
-        &self,
-        instance_id: &str,
-    ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-        self.instance_locks.try_lock_content(instance_id)
     }
 
     fn servers_file(&self, metadata: &InstanceMetadata) -> PathBuf {
@@ -408,6 +452,7 @@ impl Engine {
         tokio::sync::mpsc::Receiver<notify_debouncer_full::DebounceEventResult>,
     )> {
         let EngineConfig {
+            db: pool,
             data_dir,
             instances_dir,
             logs_dir,
@@ -415,10 +460,12 @@ impl Engine {
             side,
             max_concurrent_downloads,
             max_concurrent_writes,
-            events,
+            feeds,
             accounts,
             hooks,
             user_agent,
+            persistence,
+            modrinth_api,
         } = config;
         let _ = crate::USER_AGENT.set(user_agent);
         let directories = DirectoryInfo::init(
@@ -429,11 +476,9 @@ impl Engine {
         )
         .await?;
 
-        tracing::info!("Connecting to the engine database");
         let store_lock =
             content_store::ContentStore::lock_process(&directories.config_dir)
                 .await?;
-        let pool = db::open(&directories.config_dir).await?;
 
         let fetch_semaphore =
             FetchSemaphore(Arc::new(Semaphore::new(max_concurrent_downloads)));
@@ -468,7 +513,15 @@ impl Engine {
         };
 
         let hooks = hooks.unwrap_or_else(|| Arc::new(NoHooks));
-        let installs = Arc::new(Installs::new(side, &directories));
+        let sessions = Sessions::new(accounts);
+        let modrinth = crate::modrinth::Modrinth::new(
+            persistence,
+            sessions.clone(),
+            modrinth_api.as_deref(),
+        );
+        let installs = Arc::new(Installs::default());
+        let workflows = crate::workflows::Workflows::new(&pool).await?;
+        let uploads = crate::rpc::Uploads::new(&directories);
         let state = Arc::new_cyclic(|engine| {
             hooks.bind(engine.clone());
             Self {
@@ -479,15 +532,18 @@ impl Engine {
                 io_semaphore,
                 api_semaphore,
                 installs,
+                workflows,
                 instance_locks: InstanceLocks::default(),
                 publish_reports: crate::api::instance::PublishReports::default(
                 ),
-                uploads: crate::routes::Uploads::default(),
+                uploads,
+                kinds: crate::kinds::Kinds::default(),
                 process_manager: ProcessManager::new(),
                 pool,
                 file_watcher,
-                events,
-                sessions: Sessions::new(accounts),
+                feeds,
+                sessions,
+                modrinth,
                 pack_client,
                 hooks,
                 sandbox_env,
@@ -496,7 +552,6 @@ impl Engine {
         });
 
         state.content_store.recover(None).await?;
-        crate::install::recovery::recover_interrupted_jobs(&state).await?;
         state
             .content_store
             .recover_abandoned(&state.directories.install_backups_dir())
@@ -593,64 +648,71 @@ pub(crate) mod tests {
     pub(crate) async fn add_instance(state: &Engine, id: &str, path: &str) {
         let now = chrono::Utc::now();
         let content_set_id = format!("content-set:{id}");
-        let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
-        instance_rows::insert_instance(
-            &Instance {
-                id: id.to_string(),
-                path: path.to_string(),
-                applied_content_set_id: Some(content_set_id.clone()),
-                install_stage: InstanceInstallStage::Installed,
-                launcher_feature_version: LauncherFeatureVersion::MOST_RECENT,
-                update_channel: ReleaseChannel::Release,
-                name: id.to_string(),
-                icon_path: None,
-                created: now,
-                modified: now,
-                last_played: None,
-                submitted_time_played: 0,
-                recent_time_played: 0,
-            },
-            &mut tx,
-        )
-        .await
-        .unwrap();
-        content_rows::insert_content_set(
-            &ContentSet {
-                id: content_set_id,
-                instance_id: id.to_string(),
-                name: "Default".to_string(),
-                source_kind: ContentSourceKind::Local,
-                status: ContentSetStatus::Available,
-                game_version: "1.21.1".to_string(),
-                protocol_version: None,
-                loader: ModLoader::Fabric,
-                loader_version: None,
-                created: now,
-                modified: now,
-            },
-            &mut tx,
-        )
-        .await
-        .unwrap();
-        instance_rows::upsert_instance_link(
-            id,
-            &InstanceLink::Unmanaged,
-            &mut tx,
-        )
-        .await
-        .unwrap();
-        instance_rows::upsert_instance_launch_overrides(
-            &InstanceLaunchOverrides::empty(id.to_string()),
-            &mut tx,
-        )
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
+        state
+            .pool
+            .with_transaction(async |tx| {
+                instance_rows::insert_instance(
+                    &Instance {
+                        id: id.to_string(),
+                        path: path.to_string(),
+                        applied_content_set_id: Some(content_set_id.clone()),
+                        install_stage: InstanceInstallStage::Installed,
+                        launcher_feature_version:
+                            LauncherFeatureVersion::MOST_RECENT,
+                        update_channel: ReleaseChannel::Release,
+                        name: id.to_string(),
+                        icon_path: None,
+                        created: now,
+                        modified: now,
+                        last_played: None,
+                        submitted_time_played: 0,
+                        recent_time_played: 0,
+                    },
+                    &mut *tx,
+                )
+                .await
+                .unwrap();
+                content_rows::insert_content_set(
+                    &ContentSet {
+                        id: content_set_id,
+                        instance_id: id.to_string(),
+                        name: "Default".to_string(),
+                        source_kind: ContentSourceKind::Local,
+                        status: ContentSetStatus::Available,
+                        game_version: "1.21.1".to_string(),
+                        protocol_version: None,
+                        loader: ModLoader::Fabric,
+                        loader_version: None,
+                        created: now,
+                        modified: now,
+                    },
+                    &mut *tx,
+                )
+                .await
+                .unwrap();
+                instance_rows::upsert_instance_link(
+                    id,
+                    &InstanceLink::Unmanaged,
+                    &mut *tx,
+                )
+                .await
+                .unwrap();
+                instance_rows::upsert_instance_launch_overrides(
+                    &InstanceLaunchOverrides::empty(id.to_string()),
+                    &mut *tx,
+                )
+                .await
+                .unwrap();
+                Ok::<_, crate::Error>(())
+            })
+            .await
+            .unwrap();
     }
 
     /// An App engine keeping everything in `dir`.
-    pub(crate) fn config(dir: PathBuf) -> EngineConfig {
+    pub(crate) async fn config(dir: PathBuf) -> EngineConfig {
         EngineConfig {
+            db: db::open_in(&dir).await,
             instances_dir: dir.join(INSTANCES_FOLDER_NAME),
             data_dir: dir,
             logs_dir: None,
@@ -658,15 +720,17 @@ pub(crate) mod tests {
             side: Side::Client,
             max_concurrent_downloads: 10,
             max_concurrent_writes: 10,
-            events: EventSink::new(),
+            feeds: Feeds::new(),
             accounts: None,
             hooks: None,
             user_agent: "engine-test".to_owned(),
+            persistence: rsfx::persistence::BackingPersistence::memory(),
+            modrinth_api: None,
         }
     }
 
     pub(crate) async fn engine(dir: PathBuf) -> Arc<Engine> {
-        Engine::new(config(dir)).await.unwrap()
+        Engine::new(config(dir).await).await.unwrap()
     }
 
     /// Make `link` a link to the folder `target`: a symlink on Unix, a junction on Windows, which

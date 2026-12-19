@@ -1,0 +1,104 @@
+import './FloatingMenu.css'
+
+import type { View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+import { Menu } from 'effect/ui/kit'
+
+import type { Icon } from '../../icons/Icon.ts'
+
+export interface ActionMenuOption<M> {
+	readonly id: string
+	readonly label: string
+	readonly icon?: Icon | undefined
+	/** Drawn in red, for removing and blocking. */
+	readonly danger?: boolean | undefined
+	/** A link to follow, in place of a message. */
+	readonly href?: string | undefined
+	readonly onPick?: M | undefined
+}
+
+/** The parts `view` draws the menu's openers with. */
+export interface ActionMenuTriggers {
+	/** A button that opens the menu, such as a "more" icon button. */
+	readonly button: <B extends View.PartTarget<'button'>>(element: B) => ReturnType<B['attr']>
+	/** An area whose right click or long press opens the menu at the pointer. */
+	readonly context: <B extends View.PartTarget<'div'>>(element: B) => ReturnType<B['attr']>
+}
+
+/**
+ * A list of actions in the old button menu's look, on the kit's `Menu`. The caller owns whether it
+ * is open: `open` and `onOpenChange`, usually one id in its Model for the one open menu of a list.
+ * `view` draws what opens it. Each one under the same parent needs its own `key`.
+ */
+export const ActionMenu = <M, R = never>(
+	h: Html.H<M>,
+	{
+		key,
+		label,
+		open,
+		options,
+		onOpenChange,
+		view,
+	}: {
+		readonly key: string
+		readonly label: string
+		readonly open: boolean
+		readonly options: ReadonlyArray<ActionMenuOption<M>>
+		readonly onOpenChange: (open: boolean) => M
+		readonly view: (triggers: ActionMenuTriggers) => View.Content<M, R>
+	},
+) =>
+	Menu(h, {
+		key,
+		props: {
+			open,
+			items: options.map(({ id, label }) => ({ value: id, label })),
+			side: 'bottom',
+			align: 'end',
+			sideOffset: 4,
+			collisionPadding: 8,
+		},
+		onEmit: {
+			RequestedOpen: () => onOpenChange(true),
+			RequestedClose: () => onOpenChange(false),
+			Picked: ({ value }) => options.find((option) => option.id === value)?.onPick,
+			Highlighted: () => undefined,
+			RequestedQuery: () => undefined,
+			Settled: () => undefined,
+		},
+		view: (menu) =>
+			h.div.class('contents').children(
+				view({
+					button: (element) => menu.trigger({ element }),
+					context: (element) => menu.contextTrigger(element),
+				}),
+				menu.mounted &&
+					menu.positioner(h.div.class('z-[9999]')).children(
+						menu
+							.popup(
+								h.div.class(
+									'floating-menu flex flex-col rounded-lg bg-surface-3 p-2 shadow-lg ring-1 ring-surface-5 select-none outline-none',
+								),
+							)
+							.attr('aria-label', label)
+							.children(
+								options.map((option) =>
+									(option.href === undefined
+										? menu.item({ element: h.div.key(option.id), value: option.id })
+										: menu.linkItem({
+												element: h.a.key(option.id).attr('href', option.href),
+												value: option.id,
+											})
+									)
+										.class(
+											'flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0',
+											option.danger
+												? 'text-red [&>svg]:text-red'
+												: 'text-contrast [&>svg]:text-primary',
+										)
+										.children(option.icon?.(h).attr('aria-hidden', 'true'), option.label),
+								),
+							),
+					),
+			),
+	})

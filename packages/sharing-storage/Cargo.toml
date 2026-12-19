@@ -9,19 +9,24 @@ repository.workspace = true
 [lib]
 name = "sharing_storage"
 
+# A leaf: its routes and tickets come from `@amberite/contracts/store` through rsfx, the hashes
+# and disk space from `shared`, and a Core's address and pinned TLS from `connect`.
 [dependencies]
-axum = "0.8.4"
+base64 = { workspace = true }
+bytes = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 color-eyre = { workspace = true }
-contracts = { workspace = true, features = ["client", "server"] }
+connect = { workspace = true }
 futures = { workspace = true }
-reqwest = { workspace = true, features = ["json", "rustls-no-provider", "stream"] }
-rustls = { version = "0.23.32", default-features = false, features = ["ring", "std", "tls12"] }
+ring = "0.17.14"
+rsfx = { workspace = true, features = ["http", "http-api", "import", "tls"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-sharing-client = { workspace = true }
+shared = { workspace = true }
+tar = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 tokio-util = { workspace = true, features = ["io"] }
 tracing = { workspace = true }
@@ -31,14 +36,13 @@ walkdir = "2.5"
 
 [dev-dependencies]
 hex = { workspace = true }
-http-body-util = "0.1.3"
-hyper-util = { workspace = true, features = ["http1", "server-auto", "service", "tokio"] }
 rcgen = "0.14.7"
-sharing-client = { workspace = true, features = ["testing"] }
-tar = { workspace = true }
 tempfile = { workspace = true }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
-tower = { version = "0.5.2", features = ["util"] }
+
+[features]
+# `keys::test_support` and `Keys::set`, for Copal's tests.
+testing = []
 
 [lints]
 workspace = true

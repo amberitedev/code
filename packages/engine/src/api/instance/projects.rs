@@ -1,8 +1,7 @@
 use crate::ErrorKind;
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
 use crate::state::{
-    CacheBehaviour, CachedEntry, ContentSourceKind, Engine, ProjectType,
+    CacheBehaviour, CachedEntry, ContentProblem, ContentSourceKind, Engine,
+    ProjectType,
 };
 use crate::util::fetch;
 use anyhow::bail;
@@ -13,17 +12,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct InstallProjectWithDependenciesRequest {
     pub project_id: String,
-    #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
     pub version_id: Option<String>,
     pub content_type: ContentType,
     #[serde(default)]
-    #[cfg_attr(
-        feature = "export-ts",
-        ts(as = "Option<ResolutionPreferences>", optional)
-    )]
     pub selected: ResolutionPreferences,
 }
 
@@ -48,8 +41,7 @@ pub async fn update_project(
         .content_changed(state, instance_id, &[project_path, &path])
         .await;
     if !skip_send_event.unwrap_or(false) {
-        emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-            .await?;
+        crate::changes::instance(state, instance_id);
     }
 
     Ok(path)
@@ -78,8 +70,7 @@ pub async fn add_project_from_version(
         .hooks()
         .content_installed(state, instance_id, &project_path)
         .await;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(project_path)
 }
@@ -125,13 +116,12 @@ pub async fn resolve_project_with_dependencies(
     .await
 }
 
-/// Installs a resolved plan and announces how it went.
+/// Installs a resolved plan. Its content lists re-read whether or not it succeeded.
 pub async fn install_content_plan(
     state: &Engine,
     instance_id: &str,
     plan: &ResolveContentPlan,
 ) -> crate::Result<()> {
-    let project_ids = plan_project_ids(plan);
     let result = async {
         let paths =
             crate::state::instances::commands::install_resolved_content_plan(
@@ -149,62 +139,8 @@ pub async fn install_content_plan(
         Ok::<(), crate::Error>(())
     }
     .await;
-    match &result {
-        Ok(()) => {
-            if let Err(error) = emit_instance(
-                &state.events,
-                instance_id,
-                InstancePayloadType::ContentInstallFinished {
-                    project_ids: project_ids.clone(),
-                },
-            )
-            .await
-            {
-                tracing::error!(
-                    "Failed to emit content install finished event: {error}"
-                );
-            }
-            if let Err(error) = emit_instance(
-                &state.events,
-                instance_id,
-                InstancePayloadType::Edited,
-            )
-            .await
-            {
-                tracing::error!(
-                    "Failed to emit instance edited event after content install: {error}"
-                );
-            }
-        }
-        Err(error) => {
-            if let Err(emit_error) = emit_instance(
-                &state.events,
-                instance_id,
-                InstancePayloadType::ContentInstallFailed {
-                    project_ids,
-                    message: error.to_string(),
-                },
-            )
-            .await
-            {
-                tracing::error!(
-                    "Failed to emit content install failed event: {emit_error}"
-                );
-            }
-        }
-    }
+    crate::changes::content(state, instance_id);
     result
-}
-
-fn plan_project_ids(plan: &ResolveContentPlan) -> Vec<String> {
-    let mut project_ids = Vec::with_capacity(plan.dependencies.len() + 1);
-    project_ids.push(plan.primary.project_id.clone());
-    project_ids.extend(
-        plan.dependencies
-            .iter()
-            .map(|dependency| dependency.project_id.clone()),
-    );
-    project_ids
 }
 
 #[tracing::instrument(skip(state))]
@@ -232,12 +168,7 @@ pub async fn switch_project_version_with_dependencies(
         .hooks()
         .content_changed(state, instance_id, &[project_path, &path])
         .await;
-    emit_instance(
-        &state.events,
-        &metadata.instance.id,
-        InstancePayloadType::Edited,
-    )
-    .await?;
+    crate::changes::instance(state, &metadata.instance.id);
 
     Ok(path)
 }
@@ -262,8 +193,7 @@ pub async fn add_project_from_path(
         .hooks()
         .content_installed(state, instance_id, &project_path)
         .await;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(project_path)
 }
@@ -306,8 +236,7 @@ pub async fn toggle_disable_project(
         .hooks()
         .content_changed(state, instance_id, &[project])
         .await;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(res)
 }
@@ -330,8 +259,7 @@ pub async fn remove_project(
         .hooks()
         .content_changed(state, instance_id, &[project])
         .await;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(())
 }
@@ -352,8 +280,7 @@ pub async fn set_project_locked(
         state,
     )
     .await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(())
 }
@@ -385,10 +312,7 @@ async fn ensure_shared_instance_can_modify_project(
         )
         .await?;
     if source_kind.is_some_and(ContentSourceKind::is_shared_instance_managed) {
-        bail!(ErrorKind::InputError(
-            "shared instance managed content cannot be changed directly"
-                .to_string(),
-        ));
+        bail!(ContentProblem::SharedManaged);
     }
 
     Ok(())
@@ -406,155 +330,10 @@ async fn ensure_project_not_frozen(
     )
     .await?
     {
-        bail!(ErrorKind::InputError(
-            "frozen content cannot change versions; unfreeze it first"
-                .to_string(),
-        ));
+        bail!(ContentProblem::Frozen);
     }
 
     Ok(())
-}
-
-/// Installs a Modrinth modpack version over the instance, which then follows that modpack.
-#[tracing::instrument(skip(state))]
-pub async fn install_modrinth_modpack(
-    state: &Arc<Engine>,
-    instance_id: &str,
-    project_id: &str,
-    version_id: &str,
-) -> crate::Result<crate::install::InstallJobSnapshot> {
-    let metadata = crate::state::instances::commands::get_instance_metadata(
-        instance_id,
-        &state.pool,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    ensure_metadata_content_unlocked(&metadata)?;
-    crate::install::install_pack_to_existing_instance(
-        metadata.instance.id,
-        crate::api::pack::install_from::CreatePackLocation::FromVersionId {
-            project_id: project_id.to_string(),
-            version_id: version_id.to_string(),
-            title: metadata.instance.name.clone(),
-            icon_url: None,
-        },
-        None,
-        state,
-    )
-    .await
-}
-
-#[tracing::instrument(skip(state))]
-pub async fn update_managed_modrinth_version(
-    state: &Arc<Engine>,
-    instance_id: &str,
-    version_id: &str,
-) -> crate::Result<crate::install::InstallJobSnapshot> {
-    let metadata = crate::state::instances::commands::get_instance_metadata(
-        instance_id,
-        &state.pool,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    ensure_metadata_content_unlocked(&metadata)?;
-
-    let post_install_edit = match &metadata.link {
-        crate::state::InstanceLink::ServerProjectModpack {
-            server_project_id,
-            content_project_id,
-            ..
-        } => Some(crate::install::InstallPostInstallEdit {
-            name: Some(metadata.instance.name.clone()),
-            icon_path: Some(metadata.instance.icon_path.clone()),
-            link: Some(crate::state::InstanceLink::ServerProjectModpack {
-                server_project_id: server_project_id.clone(),
-                content_project_id: content_project_id.clone(),
-                content_version_id: version_id.to_string(),
-            }),
-        }),
-        _ => None,
-    };
-
-    let project_id = match &metadata.link {
-        crate::state::InstanceLink::ModrinthModpack { project_id, .. } => {
-            project_id.clone()
-        }
-        crate::state::InstanceLink::ServerProjectModpack {
-            content_project_id,
-            ..
-        } => content_project_id.clone(),
-        _ => bail!(unmanaged_pack_error(&metadata.instance.id)),
-    };
-
-    crate::install::install_pack_to_existing_instance(
-        metadata.instance.id,
-        crate::api::pack::install_from::CreatePackLocation::FromVersionId {
-            project_id,
-            version_id: version_id.to_string(),
-            title: metadata.instance.name.clone(),
-            icon_url: None,
-        },
-        post_install_edit,
-        state,
-    )
-    .await
-}
-
-#[tracing::instrument(skip(state))]
-pub async fn repair_managed_modrinth(
-    state: &Arc<Engine>,
-    instance_id: &str,
-) -> crate::Result<crate::install::InstallJobSnapshot> {
-    let metadata = crate::state::instances::commands::get_instance_metadata(
-        instance_id,
-        &state.pool,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    ensure_metadata_content_unlocked(&metadata)?;
-
-    let post_install_edit = match &metadata.link {
-        crate::state::InstanceLink::ServerProjectModpack { .. } => {
-            Some(crate::install::InstallPostInstallEdit {
-                name: Some(metadata.instance.name.clone()),
-                icon_path: Some(metadata.instance.icon_path.clone()),
-                link: Some(metadata.link.clone()),
-            })
-        }
-        _ => None,
-    };
-
-    let (project_id, version_id) = match &metadata.link {
-        crate::state::InstanceLink::ModrinthModpack {
-            project_id,
-            version_id,
-        } => (project_id.clone(), version_id.clone()),
-        crate::state::InstanceLink::ServerProjectModpack {
-            content_project_id,
-            content_version_id,
-            ..
-        } => (content_project_id.clone(), content_version_id.clone()),
-        _ => bail!(unmanaged_pack_error(&metadata.instance.id)),
-    };
-
-    crate::install::install_pack_to_existing_instance(
-        metadata.instance.id,
-        crate::api::pack::install_from::CreatePackLocation::FromVersionId {
-            project_id,
-            version_id,
-            title: metadata.instance.name.clone(),
-            icon_url: None,
-        },
-        post_install_edit,
-        state,
-    )
-    .await
-}
-
-fn unmanaged_pack_error(instance_id: &str) -> ErrorKind {
-    ErrorKind::InputError(format!(
-        "instance {instance_id} is not a managed Modrinth pack, or has been disconnected"
-    ))
 }
 
 async fn ensure_instance_content_unlocked(
@@ -574,7 +353,7 @@ pub fn ensure_metadata_content_unlocked(
     metadata: &crate::state::InstanceMetadata,
 ) -> crate::Result<()> {
     if metadata.content_locked {
-        bail!(quarantined_content_error());
+        bail!(ContentProblem::Quarantined);
     }
 
     ensure_installation_content_unlocked(metadata.instance.install_stage)
@@ -591,16 +370,7 @@ pub(super) fn ensure_installation_content_unlocked(
         .try_with(|_| ())
         .is_err()
     {
-        bail!(ErrorKind::InputError(
-            "content cannot be changed while this instance is installing or updating"
-                .to_string(),
-        ));
+        bail!(ContentProblem::Installing);
     }
     Ok(())
-}
-
-fn quarantined_content_error() -> ErrorKind {
-    ErrorKind::InputError(
-        "content in quarantined instances cannot be changed".to_string(),
-    )
 }

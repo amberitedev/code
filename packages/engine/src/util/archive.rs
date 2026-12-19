@@ -8,12 +8,15 @@
 
 use std::io::{self, Read, Seek};
 
-pub use contracts::limits::MAX_ARCHIVE_ENTRIES as MAX_ENTRIES;
-use contracts::limits::{DISK_MARGIN_BYTES, MAX_COMPRESSION_RATIO};
+rsfx::import!({
+    DISK_MARGIN_BYTES, MAX_ARCHIVE_ENTRIES, MAX_COMPRESSION_RATIO
+} from "@amberite/contracts/limits");
+
+pub const MAX_ENTRIES: usize = MAX_ARCHIVE_ENTRIES as usize;
 use sha1::Digest;
-use sharing_client::disk::label;
+use shared::disk::label;
 /// What Core may still write on the disk at a path: its free space less the margin it keeps.
-pub use sharing_client::disk::room;
+pub use shared::disk::room;
 
 use super::sandbox::{self, Folder, PathError};
 
@@ -26,7 +29,7 @@ const SMALL_ENTRY: u64 = 1024 * 1024;
 #[error(
     "There is not enough disk space on the Core for {what}{}. The Core keeps {} free.",
     needed.map(|needed| format!(": it needs about {} and {} can be used", label(needed), label(*room))).unwrap_or_default(),
-    label(DISK_MARGIN_BYTES)
+    label(DISK_MARGIN_BYTES as u64)
 )]
 pub struct NoRoom {
     /// What did not fit, such as "the pack" or "the upload".
@@ -103,9 +106,12 @@ pub fn entries<R: Read + Seek>(
         if entry.is_symlink() {
             return Err(refuse("it is a link".into()));
         }
-        let is_dir = entry.is_dir();
+        // Windows PowerShell 5.1 writes `\` separators, against the zip spec. Converting them
+        // first means `..`, roots and drives are still refused however they are spelled.
+        let slashed = name.replace('\\', "/");
+        let is_dir = slashed.ends_with('/');
         let path =
-            sandbox::clean(name.trim_end_matches('/')).map_err(|error| {
+            sandbox::clean(slashed.trim_end_matches('/')).map_err(|error| {
                 refuse(match error {
                     PathError::Escapes(_) => "it leaves the folder".into(),
                     PathError::Invalid(_) => "it is not a usable name".into(),
@@ -197,7 +203,7 @@ impl<'a, R: Read> Inflating<zip::read::ZipFile<'a, R>> {
     ) -> Self {
         let bomb = entry
             .compressed_size()
-            .saturating_mul(MAX_COMPRESSION_RATIO)
+            .saturating_mul(MAX_COMPRESSION_RATIO as u64)
             .max(SMALL_ENTRY);
         Self {
             inner: entry,
@@ -314,6 +320,8 @@ mod tests {
             "mods/../../x",
             "C:/Windows/x",
             "mods\\..\\x",
+            "\\etc\\x",
+            "C:\\Windows\\x",
         ] {
             let dir = tempfile::tempdir().unwrap();
             let folder = Folder::open(dir.path()).unwrap();
@@ -334,6 +342,28 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn backslash_separators_from_windows_powershell_unpack_as_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = Folder::open(dir.path()).unwrap();
+        let mut zip = archive(|writer| {
+            writer
+                .add_directory("world\\region\\", SimpleFileOptions::default())
+                .unwrap();
+            file(writer, "config\\sodium\\options.json", b"{}");
+        });
+        let placed = extract(&folder, &mut zip, u64::MAX, anywhere).unwrap();
+        assert_eq!(placed[0].path, "config/sodium/options.json");
+        assert_eq!(
+            std::fs::read_to_string(
+                dir.path().join("config/sodium/options.json")
+            )
+            .unwrap(),
+            "{}"
+        );
+        assert!(dir.path().join("world/region").is_dir());
     }
 
     #[test]

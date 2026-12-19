@@ -13,42 +13,49 @@ pub(crate) async fn remove_instance(
         .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
     // A host pass in flight, such as the App's synced options, writes into the folder this deletes.
     let _host_guard = state.hooks().removing(state).await;
-    let _content_lock = state.instance_locks.lock_content(instance_id).await;
-    let _store_lock = state.content_store.files_lock.lock().await;
-    let _store_lease = state.content_store.lease().await;
-    if crate::state::instance_has_running_process(instance_id, state).await? {
-        bail!(ErrorKind::InputError(
-            "stop this instance before removing it".to_string(),
-        ));
-    }
-    state.content_store.recover(Some(instance_id)).await?;
+    state
+        .instance_locks
+        .content(instance_id, async {
+            state
+                .content_store
+                .with_files(async {
+                    let _store_lease = state.content_store.lease().await;
+                    if crate::state::instance_has_running_process(
+                        instance_id,
+                        state,
+                    )
+                    .await?
+                    {
+                        bail!(ErrorKind::InputError(
+                            "stop this instance before removing it".to_string(),
+                        ));
+                    }
+                    state.content_store.recover(Some(instance_id)).await?;
 
-    delete_instance_row_and_locks(&instance.id, state).await?;
-    super::super::watcher::unwatch_instance_folder(
-        &instance.id,
-        &instance.path,
-        &state.file_watcher,
-        &state.directories,
-    )
-    .await;
+                    instance_rows::delete_instance_by_id(
+                        &instance.id,
+                        &state.pool,
+                    )
+                    .await?;
+                    super::super::watcher::unwatch_instance_folder(
+                        &instance.id,
+                        &instance.path,
+                        &state.file_watcher,
+                        &state.directories,
+                    )
+                    .await;
 
-    let path = state.directories.instances_dir().join(&instance.path);
-    if path.exists() {
-        io::remove_dir_all(&path).await?;
-    }
+                    let path =
+                        state.directories.instances_dir().join(&instance.path);
+                    if path.exists() {
+                        io::remove_dir_all(&path).await?;
+                    }
 
-    Ok(())
-}
-
-async fn delete_instance_row_and_locks(
-    instance_id: &str,
-    state: &Engine,
-) -> crate::Result<()> {
-    // Keep these together so deleted instances cannot leave stale entries in the per-instance lock maps.
-    instance_rows::delete_instance_by_id(instance_id, &state.pool).await?;
-    state.instance_locks.remove(instance_id);
-
-    Ok(())
+                    Ok(())
+                })
+                .await
+        })
+        .await
 }
 
 #[cfg(test)]
@@ -86,7 +93,7 @@ mod tests {
         let gate = Arc::new(Gate::default());
         let engine = Engine::new(EngineConfig {
             hooks: Some(gate.clone()),
-            ..config(dir.path().to_path_buf())
+            ..config(dir.path().to_path_buf()).await
         })
         .await
         .unwrap();

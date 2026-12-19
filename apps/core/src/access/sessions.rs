@@ -3,16 +3,17 @@
 //! and never on the token.
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use contracts::{
-    ApiError, ErrorCode,
-    core::{Action, ActionUser, CoreSession, CoreUser, SignedIn},
-};
 use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
+use shared::{ApiError, ErrorCode};
 use sqlx::SqlitePool;
 
 use super::{Caller, activity, keys::Keys, tickets};
 use crate::{api::internal, db};
+
+rsfx::import!({
+    Action, ActionUser, CoreSession, CoreUser, SignedIn
+} from "@amberite/contracts/core");
 
 /// A session ends this long after it was last used.
 pub const IDLE_S: i64 = 30 * 86_400;
@@ -52,7 +53,7 @@ pub async fn sign_in(
     let core_id = db::core_id(db).await.map_err(internal)?;
     let claims = tickets::verify(keys, ticket, &core_id, now).await?;
 
-    let mut tx = db.begin().await.map_err(internal)?;
+    let mut tx = crate::db::write(db).await.map_err(internal)?;
     let owner: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM core WHERE id = 1 AND owner_user_id = ?)",
     )
@@ -193,9 +194,9 @@ fn session(row: Row, current: Option<&str>) -> CoreSession {
             avatar_url,
         },
         device_name,
-        created_at: super::at(created_at),
-        last_used_at: super::at(last_used_at),
-        expires_at: super::at(expires_at.min(last_used_at + IDLE_S)),
+        created_at: super::at(created_at).into(),
+        last_used_at: super::at(last_used_at).into(),
+        expires_at: super::at(expires_at.min(last_used_at + IDLE_S)).into(),
     }
 }
 
@@ -253,13 +254,7 @@ mod tests {
             .await
             .unwrap();
         let signer = Signer::new("k1");
-        let keys = crate::access::keys::load(
-            db.clone(),
-            crate::network::http().build().unwrap(),
-            None,
-        )
-        .await
-        .unwrap();
+        let keys = crate::access::keys::load(db.clone(), None).await.unwrap();
         keys.set(&signer.public_keys()).await;
         (db, keys, signer, core_id)
     }

@@ -1,83 +1,93 @@
-const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+import * as Clock from 'effect/Clock'
+import * as Digest from 'effect/crypto/Digest'
+import * as Kdf from 'effect/crypto/Kdf'
+import * as Mac from 'effect/crypto/Mac'
+import * as Password from 'effect/crypto/Password'
+import * as SecureRandom from 'effect/crypto/SecureRandom'
+import * as Signature from 'effect/crypto/Signature'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 
-export function randomId(length = 8): string {
-	let result = ''
-	while (result.length < length) {
-		for (const byte of crypto.getRandomValues(new Uint8Array(length))) {
-			if (byte < 248 && result.length < length) result += alphabet[byte % 62]
-		}
-	}
-	return result
-}
+// Workers refuses PBKDF2 above 100,000 iterations, and each one is CPU a sign-in pays for.
+export const PASSWORD = Kdf.pbkdf2({ hash: Digest.sha256, iterations: 100_000 })
 
-export async function digest(value: string): Promise<string> {
-	const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
-	return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
+/** Effect's WebCrypto services, which every request may use. */
+export const cryptoServices = Layer.mergeAll(
+	Digest.layerWebCrypto,
+	Mac.layerWebCrypto,
+	Signature.layerWebCrypto,
+	Password.layer({ algorithm: PASSWORD }).pipe(Layer.provide(Kdf.layerWebCrypto)),
+).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto))
 
-async function derivePassword(password: string, salt: string): Promise<string> {
-	const key = await crypto.subtle.importKey(
-		'raw',
-		new TextEncoder().encode(password),
-		'PBKDF2',
-		false,
-		['deriveBits'],
+const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+const encoder = new TextEncoder()
+
+/** `length` characters drawn uniformly from `alphabet`. */
+export const randomChars = (alphabet: string, length: number) =>
+	Effect.flatMap(SecureRandom.SecureRandom, (random) =>
+		Effect.map(
+			Effect.replicateEffect(random.intBetween(0, alphabet.length, { halfOpen: true }), length),
+			(indexes) => indexes.map((index) => alphabet[index]).join(''),
+		),
 	)
-	const bits = await crypto.subtle.deriveBits(
-		{ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: 100000 },
-		key,
-		256,
+
+export const randomId = (length = 8) => randomChars(BASE62, length)
+
+/** SHA-256 of `value`, as lowercase hex. */
+export const digest = (value: string) =>
+	Effect.flatMap(Digest.Digest, (digests) =>
+		digests.digestHex(Digest.sha256, encoder.encode(value)),
 	)
-	return Array.from(new Uint8Array(bits), (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
 
-// Workers Web Crypto supplies PBKDF2. Existing Modrinth password hashes are not imported.
-export async function hashPassword(password: string): Promise<string> {
-	const salt = randomId(32)
-	return `pbkdf2-sha256$100000$${salt}$${await derivePassword(password, salt)}`
-}
+export const hashPassword = Effect.fn('crypto.hashPassword')(function* (password: string) {
+	return yield* Effect.orDie((yield* Password.Password).hash(password))
+})
 
-export async function checkPassword(password: string, stored: string | null): Promise<boolean> {
-	const parts = stored?.split('$')
-	const actual = await derivePassword(password, parts?.[2] ?? 'invalid-account-password-salt')
-	const expected = parts?.[3] ?? ''.padEnd(64, '0')
-	let difference = actual.length ^ expected.length
-	for (let i = 0; i < actual.length; i++)
-		difference |= actual.charCodeAt(i) ^ expected.charCodeAt(i)
-	return Boolean(stored) && difference === 0
-}
+// Verified when an account has no readable hash, so a missing one takes as long as a wrong one.
+const NO_PASSWORD = Password.encode({
+	algorithm: PASSWORD,
+	salt: new Uint8Array(16),
+	hash: new Uint8Array(32),
+})
 
-export function totpSecret(): string {
-	const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
-	return Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => chars[byte & 31]).join('')
-}
+export const checkPassword = Effect.fn('crypto.checkPassword')(function* (
+	password: string,
+	stored: string | null,
+) {
+	const readable = stored !== null && (yield* Effect.isSuccess(Password.decode(stored)))
+	const valid = yield* Effect.orDie(
+		(yield* Password.Password).verify(password, readable ? stored : NO_PASSWORD),
+	)
+	return readable && valid
+})
 
-export async function totpCounter(secret: string, code: string): Promise<number | null> {
+export const totpSecret = randomChars(BASE32, 32)
+
+/** The TOTP step `code` is valid for, one step either side of now, or null. */
+export const totpCounter = Effect.fn('crypto.totpCounter')(function* (
+	secret: string,
+	code: string,
+) {
 	if (!/^\d{6}$/.test(code)) return null
-	const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
 	let bits = 0,
 		accumulator = 0
 	const decoded: number[] = []
 	for (const char of secret) {
-		accumulator = (accumulator << 5) | chars.indexOf(char)
+		accumulator = (accumulator << 5) | BASE32.indexOf(char)
 		bits += 5
 		if (bits >= 8) {
 			bits -= 8
 			decoded.push((accumulator >> bits) & 255)
 		}
 	}
-	const key = await crypto.subtle.importKey(
-		'raw',
-		new Uint8Array(decoded),
-		{ name: 'HMAC', hash: 'SHA-1' },
-		false,
-		['sign'],
-	)
-	const current = Math.floor(Date.now() / 30000)
+	const mac = yield* Mac.Mac
+	const key = yield* Effect.orDie(Mac.key(Mac.hmacSha1, new Uint8Array(decoded)))
+	const current = Math.floor((yield* Clock.currentTimeMillis) / 30000)
 	for (const counter of [current - 1, current, current + 1]) {
-		const input = new ArrayBuffer(8)
-		new DataView(input).setBigUint64(0, BigInt(counter))
-		const hash = new Uint8Array(await crypto.subtle.sign('HMAC', key, input))
+		const input = new Uint8Array(8)
+		new DataView(input.buffer).setBigUint64(0, BigInt(counter))
+		const hash = yield* Effect.orDie(mac.sign(key, input))
 		const offset = hash[19] & 15
 		const value =
 			((hash[offset] & 127) << 24) |
@@ -87,4 +97,4 @@ export async function totpCounter(secret: string, code: string): Promise<number 
 		if (String(value % 1000000).padStart(6, '0') === code) return counter
 	}
 	return null
-}
+})

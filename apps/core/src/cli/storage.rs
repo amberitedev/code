@@ -1,23 +1,20 @@
 //! `copal storage` and `copal sharing`: what takes up space on this computer's disk, what can
 //! go, and the space lent to friends' shares.
 
-use color_eyre::eyre::Result;
-use contracts::{
-    Empty, Json, StoreUsage,
-    core::{
-        ChangeStorage, CleanContent, DeleteBackups, DeleteManyBackupRequest,
-        DiskUsage, GetDiskUsage, GetStorage, ServerId, ServerUsage,
-        SetContentKeepLimit, StorageSettings, StorageStatus,
-    },
+use crate::core_rpcs::{
+    CleanStore, DeleteBackups, GetDiskUsage, GetServerSettings, GetStorage,
+    SetServerSettings, SetStoreCacheLimit,
 };
+use color_eyre::eyre::Result;
+rsfx::import!({ DiskUsage, ServerUsage, StorageStatus } from "@amberite/contracts/core");
+rsfx::import!({ StoreUsage } from "@amberite/contracts/engine");
 use serde::Serialize;
-use sharing_client::disk::label;
+use shared::disk::label;
 
 use crate::api::disk::OLD_BACKUP_DAYS;
 
 use super::{
     Client, Done, SharingAction, StorageView,
-    call::call,
     draw::{self, Part, Rgb},
     ui::{self, Mark, Ui},
 };
@@ -57,7 +54,7 @@ pub async fn run(
 
 async fn measure(ui: &Ui, client: &Client) -> Result<DiskUsage> {
     let spinner = ui.spinner("Measuring what is on the disk");
-    let usage = call::<GetDiskUsage>(client, &(), &(), Empty).await;
+    let usage = client.call(GetDiskUsage {}).await;
     spinner.clear();
     usage.map_err(|error| error.wrap_err("Could not measure the disk"))
 }
@@ -411,21 +408,18 @@ async fn clean(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
     for item in &chosen {
         let removed = match item {
             Freeable::Unused { .. } => {
-                call::<CleanContent>(client, &(), &(), Empty).await
+                client.call(CleanStore {}).await.map(|freed| freed.0)
             }
             // Only the backups that were offered, though another may have aged since.
             Freeable::OldBackups {
                 id, bytes, backups, ..
-            } => call::<DeleteBackups>(
-                client,
-                &ServerId { id: id.clone() },
-                &(),
-                Json(DeleteManyBackupRequest {
+            } => client
+                .call(DeleteBackups {
+                    server_id: id.clone(),
                     backup_ids: backups.clone(),
-                }),
-            )
-            .await
-            .map(|_| *bytes),
+                })
+                .await
+                .map(|_| *bytes),
         };
         match removed {
             Ok(bytes) => freed += bytes,
@@ -462,7 +456,7 @@ async fn limit(
             )?
         }
     };
-    call::<SetContentKeepLimit>(client, &(), &(), Json(bytes)).await?;
+    client.call(SetStoreCacheLimit { bytes }).await?;
     ui.outro(format!(
         "Keeping up to {} of unused content. Older unused content goes first.",
         size(bytes)
@@ -574,7 +568,7 @@ fn draw_servers(out: &impl Out, usage: &DiskUsage) {
                 count => draw::figure(size(server.backups), &backups(count)),
             };
             let oldest = server.oldest_backup.map(|oldest| {
-                let days = (now - oldest).num_days();
+                let days = (now - oldest.0).num_days();
                 draw::ink(
                     match days {
                         0 => "oldest today".to_owned(),
@@ -857,14 +851,12 @@ async fn browse(
         let screen = Screen::default();
         if tab == Tab::Sharing {
             if sharing.is_none() {
-                sharing =
-                    Some(call::<GetStorage>(client, &(), &(), Empty).await?);
+                sharing = Some(client.call(GetStorage {}).await?);
             }
             draw_sharing(&screen, sharing.as_ref().expect("fetched"));
         } else {
             if usage.is_none() {
-                usage =
-                    Some(call::<GetDiskUsage>(client, &(), &(), Empty).await?);
+                usage = Some(client.call(GetDiskUsage {}).await?);
             }
             let usage = usage.as_ref().expect("measured");
             match tab {
@@ -987,11 +979,19 @@ fn fit(name: &str) -> String {
     format!("{cut}…")
 }
 
-fn backups(count: u32) -> String {
+fn backups(count: u64) -> String {
     match count {
         1 => "in 1 backup".to_owned(),
         count => format!("in {count} backups"),
     }
+}
+
+/// What `copal sharing` changes: each given part.
+#[derive(Default)]
+struct Lending {
+    enabled: Option<bool>,
+    cap: Option<u64>,
+    egress_cap: Option<u64>,
 }
 
 /// `copal sharing`: the disk space lent to friends' shares, and its limits.
@@ -1001,17 +1001,17 @@ pub async fn sharing(
     action: Option<SharingAction>,
 ) -> Result<Done> {
     ui.begin();
-    let status = call::<GetStorage>(client, &(), &(), Empty).await?;
+    let status = client.call(GetStorage {}).await?;
     let action_given = action.is_some();
     let change = match action {
         None => None,
-        Some(SharingAction::On) => Some(StorageSettings {
+        Some(SharingAction::On) => Some(Lending {
             enabled: Some(true),
-            ..Default::default()
+            ..Lending::default()
         }),
-        Some(SharingAction::Off) => Some(StorageSettings {
+        Some(SharingAction::Off) => Some(Lending {
             enabled: Some(false),
-            ..Default::default()
+            ..Lending::default()
         }),
         Some(SharingAction::Limit { size, daily }) => {
             let (cap, egress_cap) = match (size, daily) {
@@ -1031,16 +1031,27 @@ pub async fn sharing(
                 }
                 given => given,
             };
-            Some(StorageSettings {
+            Some(Lending {
                 enabled: None,
-                cap: cap.map(|cap| cap as i64),
-                egress_cap: egress_cap.map(|cap| cap as i64),
+                cap,
+                egress_cap,
             })
         }
     };
     let status = match change {
         Some(change) => {
-            call::<ChangeStorage>(client, &(), &(), Json(change)).await?
+            let mut settings = client.call(GetServerSettings {}).await?;
+            if let Some(enabled) = change.enabled {
+                settings.storage_enabled = enabled;
+            }
+            if let Some(cap) = change.cap {
+                settings.storage_cap = Some(cap);
+            }
+            if let Some(egress_cap) = change.egress_cap {
+                settings.storage_egress_cap = egress_cap;
+            }
+            client.call(SetServerSettings { settings }).await?;
+            client.call(GetStorage {}).await?
         }
         None => status,
     };
@@ -1099,7 +1110,7 @@ mod tests {
             world,
             other_files: MB,
             backups,
-            backup_count: u32::from(backups > 0) * 3,
+            backup_count: u64::from(backups > 0) * 3,
             oldest_backup: None,
             old_backups,
             old_backup_ids: if old_backups > 0 {

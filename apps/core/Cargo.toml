@@ -6,6 +6,10 @@ rust-version.workspace = true
 description = "Copal, Amberite's self-hosted Minecraft server manager"
 repository.workspace = true
 
+[package.metadata.cargo-shear]
+# Only the code rsfx generates for `CoreRpcs` names their types, and cargo-shear can't see it.
+ignored = ["minecraft-meta-manifest", "modrinth-content-management"]
+
 [dependencies]
 axum = { version = "0.8.4", features = ["multipart", "ws"] }
 base64 = { workspace = true }
@@ -21,7 +25,6 @@ color-eyre = { workspace = true }
 connect = { workspace = true }
 # Colours for what cliclack does not draw itself. The version cliclack uses.
 console = "0.16.6"
-contracts = { workspace = true, features = ["clap", "client", "server", "sqlx"] }
 crab_nat = "0.8.1"
 dunce = { workspace = true }
 # The engine runs this Core's instances, as it runs the App's.
@@ -34,23 +37,24 @@ http-body-util = "0.1.3"
 hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["client-legacy", "http1", "http2", "server-auto", "service", "tokio"] }
 igd-next = { version = "0.17.1", features = ["aio_tokio"] }
-# Server icons: decoded from what the App uploads, saved as the PNG files Minecraft and the App read.
-image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
+minecraft-meta-manifest = { workspace = true }
 # Checks the signature on Copal release manifests.
 minisign-verify = "0.2.4"
+modrinth-content-management = { workspace = true }
 netdev = "0.46.3"
 rcgen = "0.14.7"
 reqwest = { workspace = true, features = ["json", "rustls-no-provider", "stream"] }
 # Already in the build through rustls: Ed25519 for tickets and random session tokens.
 ring = "0.17.14"
+rsfx = { workspace = true, features = ["http", "http-api", "import", "socket", "sql-sqlite"] }
 # The ring backend avoids aws-lc-sys's CMake build on Windows.
 rustls = { version = "0.23.32", default-features = false, features = ["ring", "std", "tls12"] }
 semver = { version = "1.0.28", features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-# Decrypts the share versions a server applies (`content::shared`).
-sharing-client = { workspace = true }
+# Free disk space, checked before backups and the store write.
+shared = { workspace = true }
 # The shared file pool's store, run as `copal store`, and the ticket keys it shares with Core.
 sharing-storage = { workspace = true }
 # Listening on IPv6 next to IPv4.
@@ -75,7 +79,8 @@ walkdir = "2.5"
 zip = { workspace = true }
 
 [dev-dependencies]
-sharing-client = { workspace = true, features = ["testing"] }
+engine = { workspace = true, features = ["testing"] }
+sharing-storage = { workspace = true, features = ["testing"] }
 tower = { version = "0.5.2", features = ["util"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

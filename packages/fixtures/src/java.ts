@@ -6,14 +6,14 @@
 
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
-import { java, type JavaVersion } from '@amberite/contracts/engine'
+import type { JavaVersion } from '@amberite/contracts/engine'
 
-import { call } from './call.ts'
 import type { App } from './context.ts'
+import { engine } from './engine.ts'
 
 const folder = (app: App) => NodePath.join(app.dir, 'meta', 'java_versions')
 /** What the App said its Java installs were when the last fixture finished. */
-const record = (app: App) => NodePath.join(app.dir, 'meta', '.java.json')
+const record = (app: App) => NodePath.join(app.dir, 'meta', '.java-installs.json')
 
 function kept(app: App, install: JavaVersion): boolean {
 	const inside = NodePath.resolve(install.path)
@@ -28,18 +28,18 @@ export async function useKeptJava(app: App): Promise<void> {
 	// Without a record the App searches the whole computer for Java, which takes seconds.
 	const known: ReadonlyArray<JavaVersion> = NodeFS.existsSync(record(app))
 		? JSON.parse(NodeFS.readFileSync(record(app), 'utf8'))
-		: await call(app, java.FindJavaInstalls)
+		: await engine(app, (rpc) => rpc.FindJavaInstalls({}))
 	const majors = new Set<number>()
 	for (const install of known) {
-		if (!kept(app, install) || majors.has(install.parsed_version)) continue
-		majors.add(install.parsed_version)
-		await call(app, java.SetJavaVersion, null, install)
+		if (!kept(app, install) || majors.has(install.parsedVersion)) continue
+		majors.add(install.parsedVersion)
+		await engine(app, (rpc) => rpc.SetJavaVersion({ java: install }))
 	}
 }
 
 /** Notes which Java installs the App ended up with, for the next apply. */
 export async function rememberJava(app: App): Promise<void> {
-	const installs = Object.values(await call(app, java.GetJavaVersions)).filter((install) =>
+	const installs = (await engine(app, (rpc) => rpc.GetJavaVersions())).filter((install) =>
 		kept(app, install),
 	)
 	if (installs.length > 0) NodeFS.writeFileSync(record(app), JSON.stringify(installs))

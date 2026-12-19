@@ -1,31 +1,41 @@
-//! The activity log: what people did, and every event on the Core.
+//! The activity log (see `access::activity`): what people did, and everything that happened.
 
-use std::sync::Arc;
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
-use axum::extract::State;
-use contracts::{
-    ApiError, Json,
-    core::{ActionLogResponse, EventLogPage, ListActivity, ListEventLog},
-    server::Req,
+use super::{Core, die, unary};
+use crate::{
+    CoreRpcs,
+    access::activity,
+    core_rpcs::{
+        ListActivity, ListActivityError, ListEventLog, ListEventLogError,
+    },
 };
 
-use super::CoreState;
-use crate::access::{Caller, activity, require_owner};
+rsfx::import!({ ActivityPage, EventLogPage } from "@amberite/contracts/core");
 
-pub async fn list(
-    caller: Caller,
-    State(state): State<Arc<CoreState>>,
-    request: Req<ListActivity>,
-) -> Result<Json<ActionLogResponse>, ApiError> {
-    require_owner(&caller)?;
-    Ok(Json(activity::page(&state.db, &request.query).await?))
+pub fn register(
+    builder: RpcServerBuilder<CoreRpcs>,
+    core: &Core,
+) -> RpcServerBuilder<CoreRpcs> {
+    unary!(builder, core, [list_activity, list_event_log])
 }
 
-pub async fn events(
-    caller: Caller,
-    State(state): State<Arc<CoreState>>,
-    request: Req<ListEventLog>,
-) -> Result<Json<EventLogPage>, ApiError> {
-    require_owner(&caller)?;
-    Ok(Json(activity::events(&state.db, &request.query).await?))
+impl Core {
+    async fn list_activity(
+        &self,
+        query: ListActivity,
+        call: RpcContext,
+    ) -> Result<ActivityPage, Failure<ListActivityError>> {
+        self.owner(&call).await?;
+        activity::page(&self.db, &query).await.map_err(die)
+    }
+
+    async fn list_event_log(
+        &self,
+        query: ListEventLog,
+        call: RpcContext,
+    ) -> Result<EventLogPage, Failure<ListEventLogError>> {
+        self.owner(&call).await?;
+        activity::events(&self.db, &query).await.map_err(die)
+    }
 }

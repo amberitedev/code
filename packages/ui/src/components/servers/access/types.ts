@@ -1,10 +1,10 @@
-import type { AuditActor, AuditWorld, ParsedAuditEvent } from './events/types'
+import type { AuditActor, AuditWorld, ParsedAuditEvent } from './events/types.ts'
 
-export interface ServerAuditLogEntry {
+export interface ServerAuditLogEntry<View = unknown> {
 	id: string
 	actor: AuditActor
 	world: AuditWorld | null
-	event: ParsedAuditEvent
+	event: ParsedAuditEvent<View>
 	timestamp: string
 }
 

@@ -1,1 +1,1 @@
-export type { IconBackground, IconConfig } from '@modrinth/api-client'
+export type { IconBackground, IconConfig } from '@amberite/contracts/engine'

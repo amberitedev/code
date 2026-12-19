@@ -1,0 +1,60 @@
+.slider {
+	left: -0.625rem;
+	width: calc(100% + 1.25rem);
+}
+.slider:focus {
+	box-shadow: none;
+}
+.slider::-webkit-slider-runnable-track {
+	height: 0.25rem;
+	background: transparent;
+}
+.slider::-moz-range-track,
+.slider::-moz-range-progress {
+	height: 0.25rem;
+	background: transparent;
+}
+.slider::-webkit-slider-thumb {
+	-webkit-appearance: none;
+	appearance: none;
+	width: 1.25rem;
+	height: 1.25rem;
+	border: 0;
+	background: transparent;
+}
+.slider::-moz-range-thumb {
+	width: 1.25rem;
+	height: 1.25rem;
+	border: 0;
+	background: transparent;
+}
+.slider:disabled {
+	pointer-events: none;
+	opacity: 1;
+}
+.slider:focus-visible ~ .slider-track .slider-thumb {
+	outline: 3px solid var(--color-focus-ring);
+	outline-offset: 3px;
+}
+.slider:hover ~ .slider-track .filled-slider-track,
+.slider:focus-visible ~ .slider-track .filled-slider-track {
+	filter: brightness(var(--hover-brightness));
+}
+.slider-value input[type='number'] {
+	-moz-appearance: textfield;
+	flex: none;
+	width: calc(var(--value-chars) * 1ch);
+}
+.slider-value input[type='number']::-webkit-inner-spin-button,
+.slider-value input[type='number']::-webkit-outer-spin-button {
+	margin: 0;
+	-webkit-appearance: none;
+}
+.filled-slider-track {
+	transition: width 0.25s var(--ease-out-expo);
+}
+@media (prefers-reduced-motion) {
+	.filled-slider-track {
+		transition: none;
+	}
+}

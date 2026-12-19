@@ -1,11 +1,11 @@
 use super::ContentSourceKind;
-use crate::state::{
-    License, Project, ProjectType, Version, VersionEnvironment,
-};
+use crate::state::ProjectType;
 use serde::{Deserialize, Serialize};
 
+rsfx::import!({ Environment, License, Project, Version } from "@amberite/contracts/modrinth");
+rsfx::import!({ ServerSides, SyncedPack } from "@amberite/contracts/engine");
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct ContentItem {
     pub file_name: String,
     pub file_path: String,
@@ -16,7 +16,7 @@ pub struct ContentItem {
     pub project_type: ProjectType,
     pub project: Option<ContentItemProject>,
     pub version: Option<ContentItemVersion>,
-    pub environment: Option<VersionEnvironment>,
+    pub environment: Option<Environment>,
     pub owner: Option<ContentItemOwner>,
     pub has_update: bool,
     pub update_version_id: Option<String>,
@@ -30,32 +30,10 @@ pub struct ContentItem {
     pub server: Option<ServerSides>,
 }
 
-/// Where an addon of a server runs.
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, Default)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct ServerSides {
-    /// Off for the server alone: its file is `.disabled`, and players still get it.
-    pub disabled_server: bool,
-    /// Off for players: the server runs it, and its share leaves it out.
-    pub disabled_player: bool,
-    /// Someone set the sides by hand.
-    pub sides_unlocked: bool,
-    /// A client-only file of the pack someone turned on for the server.
-    pub server_override: bool,
-    /// False for a client-only file of the pack, which is never on the server's disk.
-    pub installed: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
-pub struct SyncedPackInfo {
-    pub id: String,
-    pub instance_ids: Vec<String>,
-    pub update_pending: bool,
-}
+/// The App's synced pack a content file is placed by.
+pub type SyncedPackInfo = SyncedPack;
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct EmbeddedContentMetadata {
     pub name: Option<String>,
     pub version: Option<String>,
@@ -71,7 +49,6 @@ impl EmbeddedContentMetadata {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct ContentItemProject {
     pub id: String,
     pub slug: Option<String>,
@@ -83,7 +60,6 @@ pub struct ContentItemProject {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct ContentItemVersion {
     pub id: String,
     pub version_number: String,
@@ -92,7 +68,6 @@ pub struct ContentItemVersion {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct ContentItemOwner {
     pub id: String,
     pub name: String,
@@ -102,7 +77,6 @@ pub struct ContentItemOwner {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum OwnerType {
     User,
@@ -110,7 +84,6 @@ pub enum OwnerType {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct LinkedModpackInfo {
     pub project: Project,
     pub version: Option<Version>,

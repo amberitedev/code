@@ -6,8 +6,8 @@ const LOADER_ALIAS_GROUPS = [
 ]
 
 type VersionCompatibilityData = {
-	game_versions: string[]
-	loaders: string[]
+	readonly game_versions: ReadonlyArray<string>
+	readonly loaders: ReadonlyArray<string>
 }
 
 export function normalizeLoaderAlias(loader: string) {
@@ -38,9 +38,9 @@ export function versionChangesGameVersion(
 export function versionMatchesCompatibilityTarget(
 	version: VersionCompatibilityData,
 	target: {
-		gameVersion: string
-		loader: string
-		projectType?: string
+		readonly gameVersion: string
+		readonly loader: string
+		readonly projectType?: string | undefined
 	},
 ) {
 	if (!target.gameVersion || !version.game_versions.includes(target.gameVersion)) {

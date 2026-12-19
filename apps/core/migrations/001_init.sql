@@ -62,9 +62,9 @@ CREATE TABLE follows (
     -- Null once the newest version pushed applied.
     state TEXT CHECK (state IN ('pending', 'applying', 'failed')),
     error TEXT,
-    -- The version waiting for the running server to stop (JSON of the engine's
-    -- `SharedInstanceInstallData`), and whether to start the server again once it applied.
-    pending TEXT,
+    -- Whether the share's newest version waits for the running server to stop, and whether to
+    -- start the server again once it applied.
+    pending INTEGER NOT NULL DEFAULT 0,
     start_after INTEGER NOT NULL DEFAULT 0
 );
 

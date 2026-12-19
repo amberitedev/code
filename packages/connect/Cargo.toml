@@ -4,7 +4,8 @@ edition.workspace = true
 
 # Direct connections between Apps and Cores with no port forwarded: both sides learn each other's
 # addresses from the backend, send toward each other so their routers let the other in, and open
-# QUIC pinned to each other's certificate. Also which IPs are public, and TLS pinned to a Core.
+# QUIC pinned to each other's certificate. Also a Core's `https://ip:port` address, which IPs are
+# public, and TLS pinned to a Core.
 # It imports none of our crates.
 [dependencies]
 futures = { workspace = true }
@@ -19,6 +20,7 @@ rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 sha2 = { workspace = true }
 # One socket for IPv6 and IPv4.
 socket2 = "0.6.5"
+thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]

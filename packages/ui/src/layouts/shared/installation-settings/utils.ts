@@ -1,4 +1,4 @@
-import type { ContentDiffItem } from './types'
+import type { ContentDiffItem } from './types.ts'
 
 type DependencyDiffType = Extract<ContentDiffItem['type'], 'added' | 'removed' | 'updated'>
 type ConfigurationDiffType = Exclude<ContentDiffItem['type'], DependencyDiffType>

@@ -3,30 +3,33 @@
 //! itself first. A Core that was off when its owner removed it learns from the backend instead, at
 //! its next start (see `access::sync`).
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
-use axum::extract::State;
-use contracts::{
-    ApiError, Empty, ErrorCode, Json,
-    backend::cores::LeaveAccount,
-    client::{CallError, Remote, call},
-    core::{Action, GetPairing, PairingStatus, RequestPairingCode, Unpair},
-    server::Req,
-};
+use engine::sharing::backend::Backend;
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
+use shared::{ApiError, ErrorCode};
 use sqlx::SqlitePool;
 
-use super::{CoreState, internal};
-use crate::access::{
-    Caller, Changed, Dangerous, activity, pairing, require_owner, sync,
+use super::{Core, CoreState, die, died, fail, internal, unary};
+use crate::{
+    CoreRpcs,
+    access::{Caller, Changed, activity, pairing, sync},
+    core_rpcs::{
+        GetPairing, GetPairingError, RequestPairingCode,
+        RequestPairingCodeError, Unpair, UnpairError,
+    },
 };
+
+rsfx::import!({
+    Action, PairingStatus, PairingUnavailable, PairingUnavailableReason
+} from "@amberite/contracts/core");
 
 /// How long `POST /pairing/code` waits for the new code.
 const NEW_CODE_WAIT: Duration = Duration::from_secs(20);
 /// How long `DELETE /pairing` from the CLI waits for the backend.
 const LEAVE_TIMEOUT: Duration = Duration::from_secs(10);
+
+rsfx::import!({ BackendError, BackendRpcs } from "@amberite/contracts/backend");
 
 /// The owner's name, while the Core has one.
 pub async fn owner(db: &SqlitePool) -> Result<Option<String>, ApiError> {
@@ -51,77 +54,85 @@ async fn status(db: &SqlitePool) -> Result<PairingStatus, ApiError> {
         owner,
         expires_at: shown
             .as_ref()
-            .map(|shown| crate::access::at(shown.expires_at)),
+            .map(|shown| crate::access::at(shown.expires_at).into()),
         code: shown.map(|shown| shown.code),
     })
 }
 
-pub async fn get(
-    caller: Caller,
-    State(state): State<Arc<CoreState>>,
-    _: Req<GetPairing>,
-) -> Result<Json<PairingStatus>, ApiError> {
-    require_owner(&caller)?;
-    Ok(Json(status(&state.db).await?))
+pub fn register(
+    builder: RpcServerBuilder<CoreRpcs>,
+    core: &Core,
+) -> RpcServerBuilder<CoreRpcs> {
+    unary!(builder, core, [get_pairing, request_pairing_code, unpair])
 }
 
-pub async fn new_code(
-    caller: Caller,
-    State(state): State<Arc<CoreState>>,
-    _: Req<RequestPairingCode>,
-) -> Result<Json<PairingStatus>, ApiError> {
-    require_owner(&caller)?;
-    if pairing::paired(&state.db).await.map_err(internal)? {
-        return Err(ApiError::new(
-            ErrorCode::Conflict,
-            "This Core is already paired. To pair it with another account, remove it in Amberite under Settings, Cores, first.",
-        ));
+impl Core {
+    async fn get_pairing(
+        &self,
+        _: GetPairing,
+        call: RpcContext,
+    ) -> Result<PairingStatus, Failure<GetPairingError>> {
+        self.owner(&call).await?;
+        status(&self.db).await.map_err(died)
     }
-    let old = pairing::shown(&state.db)
-        .await
-        .map_err(internal)?
-        .map(|shown| shown.code);
-    pairing::drop_code(&state.db).await.map_err(internal)?;
-    state.access.new_code.notify_one();
-    let deadline = Instant::now() + NEW_CODE_WAIT;
-    loop {
-        let status = status(&state.db).await?;
-        if status.paired || (status.code.is_some() && status.code != old) {
-            return Ok(Json(status));
+
+    /// Drops the code shown and waits for the backend's next one.
+    async fn request_pairing_code(
+        &self,
+        _: RequestPairingCode,
+        call: RpcContext,
+    ) -> Result<PairingStatus, Failure<RequestPairingCodeError>> {
+        self.owner(&call).await?;
+        if pairing::paired(&self.db).await.map_err(die)? {
+            return Err(fail(PairingUnavailable {
+                reason: PairingUnavailableReason::Paired,
+            }));
         }
-        if Instant::now() > deadline {
-            return Err(ApiError::new(
-                ErrorCode::InternalError,
-                "Core could not get a new code from Amberite yet. It keeps trying: run copal login in a minute. copal logs says why.",
-            ));
+        let old = pairing::shown(&self.db)
+            .await
+            .map_err(die)?
+            .map(|shown| shown.code);
+        pairing::drop_code(&self.db).await.map_err(die)?;
+        self.access.new_code.notify_one();
+        let deadline = Instant::now() + NEW_CODE_WAIT;
+        loop {
+            let status = status(&self.db).await.map_err(died)?;
+            if status.paired || (status.code.is_some() && status.code != old) {
+                return Ok(status);
+            }
+            if Instant::now() > deadline {
+                return Err(fail(PairingUnavailable {
+                    reason: PairingUnavailableReason::TooSoon,
+                }));
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+
+    /// Removes the Core from its owner's account; sync pairs it again with a new code.
+    async fn unpair(
+        &self,
+        _: Unpair,
+        call: RpcContext,
+    ) -> Result<(), Failure<UnpairError>> {
+        let caller = self.dangerous(&call).await?;
+        // The App removes the Core on the backend itself; the CLI has no one else to.
+        if matches!(caller, Caller::Local) {
+            leave_account(self).await.map_err(died)?;
+        }
+        let mut tx = crate::db::write(&self.db).await.map_err(die)?;
+        activity::record(&mut tx, &caller, None, &Action::CoreRemoved {})
+            .await
+            .map_err(die)?;
+        sync::unpair(&mut tx).await.map_err(die)?;
+        tx.commit().await.map_err(die)?;
+        let _ = self.access.changed.send(Changed::Everyone);
+        self.servers.list_changed();
+        self.access.owed.notify_one();
+        Ok(())
     }
 }
 
-pub async fn remove(
-    Dangerous(caller): Dangerous,
-    State(state): State<Arc<CoreState>>,
-    _: Req<Unpair>,
-) -> Result<Empty, ApiError> {
-    // The App removes the Core on the backend itself; the CLI has no one else to.
-    if matches!(caller, Caller::Local) {
-        leave_account(&state).await?;
-    }
-    let mut tx = state.db.begin().await.map_err(internal)?;
-    activity::record(&mut tx, &caller, None, &Action::CoreRemoved)
-        .await
-        .map_err(internal)?;
-    sync::unpair(&mut tx).await.map_err(internal)?;
-    tx.commit().await.map_err(internal)?;
-    let _ = state.access.changed.send(Changed::Everyone);
-    // Sync notices and pairs again.
-    state.access.owed.notify_one();
-    Ok(Empty)
-}
-
-/// Take this Core off its account on the backend, with its own key. A backend that no longer knows
-/// it is as good as done.
 async fn leave_account(state: &CoreState) -> Result<(), ApiError> {
     match leave(&state.db, state.storage.backend_url())
         .await
@@ -159,20 +170,18 @@ pub async fn leave(
 
 /// Whether the backend took the Core with `key` off its account.
 async fn told(base: &str, key: &str) -> bool {
-    let Ok(http) = crate::network::http().build() else {
+    let Ok(backend) = Backend::new(base, Some(key), crate::daemon::USER_AGENT)
+    else {
         return false;
     };
-    let remote = Remote {
-        http: &http,
-        base,
-        bearer: Some(key),
-        ticket: None,
-        timeout: Some(LEAVE_TIMEOUT),
-    };
-    match call::<LeaveAccount>(&remote, &(), &(), Empty).await {
-        Ok(_) => true,
-        Err(CallError::Api { error, .. })
-            if error.error == ErrorCode::CoreRemoved =>
+    let backend = backend.timeout(LEAVE_TIMEOUT);
+    match backend.call(backend_rpcs::LeaveAccount).await {
+        Ok(()) => true,
+        Err(error)
+            if matches!(
+                error.refused(),
+                Some(BackendError::CoreRemoved(_))
+            ) =>
         {
             true
         }

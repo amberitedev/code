@@ -1,6 +1,6 @@
 use crate::state::content_store::StoredFileStatus;
+use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -14,7 +14,7 @@ pub struct StoredFileMetadata {
 }
 
 pub(in crate::state::content_store) async fn stored_files(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<StoredFileMetadata>> {
     Ok(sqlx::query_as!(
 		StoredFileMetadata,
@@ -23,7 +23,7 @@ pub(in crate::state::content_store) async fn stored_files(
 }
 
 pub(crate) async fn find_file(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     sha512: &str,
 ) -> crate::Result<Option<StoredFileMetadata>> {
     Ok(sqlx::query_as!(
@@ -34,7 +34,7 @@ pub(crate) async fn find_file(
 }
 
 pub(in crate::state::content_store) async fn known_hashes(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<HashSet<String>> {
     Ok(sqlx::query_scalar!("SELECT sha512 FROM store_blobs")
         .fetch_all(pool)
@@ -44,7 +44,7 @@ pub(in crate::state::content_store) async fn known_hashes(
 }
 
 pub(in crate::state::content_store) async fn cleanup_candidates(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<StoredFileMetadata>> {
     Ok(sqlx::query_as!(
 		StoredFileMetadata,
@@ -53,7 +53,7 @@ pub(in crate::state::content_store) async fn cleanup_candidates(
 }
 
 pub(in crate::state::content_store) async fn save_file(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     stored_file: &StoredFileMetadata,
 ) -> crate::Result<()> {
     sqlx::query!("INSERT INTO store_blobs (sha512, size, status, modified_as, sources) VALUES (?, ?, 'ready', ?, ?) ON CONFLICT(sha512) DO UPDATE SET status = 'ready', modified_as = excluded.modified_as, last_used_at = unixepoch(), verified_at = unixepoch(), sources = CASE WHEN excluded.sources = '[]' THEN store_blobs.sources ELSE excluded.sources END",
@@ -63,7 +63,7 @@ pub(in crate::state::content_store) async fn save_file(
 }
 
 pub(in crate::state::content_store) async fn mark_file_used(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     sha512: &str,
 ) -> crate::Result<()> {
     sqlx::query!(
@@ -76,7 +76,7 @@ pub(in crate::state::content_store) async fn mark_file_used(
 }
 
 pub(in crate::state::content_store) async fn set_file_status(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     sha512: &str,
     status: StoredFileStatus,
 ) -> crate::Result<()> {
@@ -91,7 +91,7 @@ pub(in crate::state::content_store) async fn set_file_status(
 }
 
 pub(in crate::state::content_store) async fn delete_file(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     sha512: &str,
 ) -> crate::Result<()> {
     sqlx::query!("DELETE FROM store_blobs WHERE sha512 = ? AND NOT EXISTS (SELECT 1 FROM store_instance_files WHERE blob_sha512 = ?) AND NOT EXISTS (SELECT 1 FROM store_retained_refs WHERE blob_sha512 = ?)", sha512, sha512, sha512).execute(pool).await?;

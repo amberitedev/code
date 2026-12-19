@@ -52,11 +52,10 @@ cache that is usually nothing.
 | `vp run down`                                | Stops this checkout's stack from another terminal. The data stays.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `vp run scenarios [file]`                    | Runs a [scenario](testing.md#scenarios) on the running stack, replacing its data, or on one it starts and stops when it finishes. With no file, runs them all.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `vp run scenarios:prove <file>`              | Runs one scenario here and on the merge base with `origin/main`, and passes only when it fails there and passes here.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `vp run gen:ts [--check]`                    | Writes the TypeScript in `packages/contracts/ts` that the Rust crates generate, by running only their `ts_is_up_to_date` tests. `--check` compares instead.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `vp run sqlx:prepare`                        | Writes `packages/engine/.sqlx` and `apps/app/.sqlx` again from each crate's migrations, after a query or a migration changed. It checks in this checkout's `target`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `vp run sqlx:prepare`                        | Writes `packages/engine/.sqlx` and `apps/desktop/.sqlx` again from each crate's migrations, after a query or a migration changed. It checks in this checkout's `target`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `vp run check:changed [ref]`                 | CI's fast checks for the files changed since the merge base with `origin/main` (or `ref`): lint, typos, TOML, knip, typecheck and tests of the affected packages, and for Rust `rustfmt`, the test rules, a build, and Clippy and tests of each crate with a changed file (tests skip the crates CI leaves out). The steps run at once, each one's output printed whole when it finishes. A vp step that passed on exactly these files, installed packages and environment is not run again; `.data/check-passed.json` holds what passed. typos and tombi are skipped when not installed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `node scripts/dev-runner.ts build`           | Compiles the App and Core for this checkout's Rust without starting anything. With `--clippy <crate>` and `--test <crate>` (repeatable), then lints and tests those crates. `check:changed` runs it when Rust changed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `node scripts/dev-runner.ts test <crate>...` | One `cargo test` of the given crates in the checkout's build folder, with the programs' packages and features, so it compiles only the tested crates' own tests. A tested crate's `export-ts` feature is on, as in CI. A run whose inputs and environment match one that passed is not run again. Doc tests are left to CI. `check:changed` runs it for the crates with a changed file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `node scripts/dev-runner.ts test <crate>...` | One `cargo test` of the given crates in the checkout's build folder, with the programs' packages and features, so it compiles only the tested crates' own tests. A run whose inputs and environment match one that passed is not run again. Doc tests are left to CI. `check:changed` runs it for the crates with a changed file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `node scripts/dev-runner.ts clippy`          | Clippy with warnings as errors over the crates named after it and their tests, or the whole workspace, in the checkout's build folder. `check:changed` runs it for the crates with a changed file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 A stack belongs to whoever started it. On Windows, `vp run` keeps its command and everything it
@@ -68,7 +67,7 @@ programs on Ctrl+C, `SIGTERM` and `SIGHUP`, but not when it is killed outright. 
 through `vp run`, and never start one that outlives its terminal. The runner also writes everything it
 prints to `.data/dev.log`, which other commands point at.
 
-`fixture` waits until every service answers, every App answers on its local API, and the frontend
+`fixture` waits until every service answers, every App's rsfx dev server answers, and the frontend
 serves the App's page. In a new checkout the frontend spends a minute or two preparing its
 dependencies; that happens inside the wait. It fails when a program is still compiling after 9
 minutes; the build goes on, and applying again starts the fixture over. It fails at once when a
@@ -108,18 +107,21 @@ Both programs are copied to the primary checkout's `target/dev-bin/<key>/` and r
 every worktree shares those programs. Built apart, Cargo
 picks dependency features for each on its own and compiles about 250 crates twice, the engine
 among them. The build also passes `--examples`, which builds nothing here but turns on the features
-dev-dependencies add, exactly as a test run does, and turns on `amberite-app/export-ts`, which
-generates TypeScript in the engine and contracts and which their tests need. So tests reuse every
-crate the programs compiled.
+dev-dependencies add, exactly as a test run does. So tests reuse every crate the programs
+compiled.
 The key is a hash of everything that goes into the build:
 
 - The root `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo`, the Cargo arguments,
   and the folders of both programs' crates and every local crate they build with, as
-  `cargo metadata` reports them. Crates they do not use, such as `toasty`, can change without a
-  rebuild.
+  `cargo metadata` reports them. Crates they do not use, such as `server-meta`, can change without
+  a rebuild.
+- All of a submodule holding one of those crates (rsfx). Git lists a submodule as one commit, so its
+  own files are hashed, edits included.
+- The TypeScript packages that `rsfx::import!` names in those crates, since Rust compiles their
+  contracts in.
 - `packages/engine/.env` and the variables named in that file and `.env.prod`, which the engine's
   build compiles in.
-- `apps/app-frontend/package.json` (the App's version) and `apps/app/tauri-local.conf.json`.
+- `apps/app/package.json` (the App's version) and `apps/desktop/tauri-local.conf.json`.
 
 Files are hashed by content as Git would store it, including edits and new files that are not
 committed, so the same Rust in two checkouts gives the same key. When the key already has a program,
@@ -182,12 +184,10 @@ dev build must not keep an absolute path to its checkout, as `env!("CARGO_MANIFE
 the copy runs it against the source's files. Tests use paths relative to their crate, where
 `cargo test` runs them.
 
-The App signs in to a Core with a ticket
-on its first request and keeps that session in the OS keychain; set `CORE_PROXY_LOG=1` before
-starting an App to log the head of every request its Core proxy sends, with the session token left
-out.
+The App signs in to a Core with a ticket and keeps that session in the OS keychain.
 
-The Worker runs through `wrangler dev --local`; D1, Durable Objects, and the R2 bucket that holds
+The Worker runs through `wrangler dev --local`, with a config the runner writes from
+`apps/backend/src/bindings.ts`; D1, Durable Objects, and the R2 bucket that holds
 shared version manifests persist in `.data/backend`. Shared files themselves are in a Core's
 store, `.data/cores/<n>/store`.
 A fixture gives the Worker a database with every migration applied and no rows, made once per
@@ -199,7 +199,7 @@ arguments. It also makes a local ticket key in `.data/backend/ticket-key.json`, 
 `TICKET_KEY`, and serves its public half from `.data/backend/assets/core/keys.json` in place of the
 production keys. No Cloudflare account, billing, remote D1, or remote R2 is used.
 
-`node apps/backend/tests/accounts.mjs <backend-url>` runs the focused HTTP and native WebSocket
+`node apps/backend/tests/accounts.mjs <backend-url>` runs the focused RPC and friends socket
 contract proof against the already-running backend. Its private test credentials stay in
 `.data/backend-proof/accounts.json`; rerunning after a restart verifies the same accounts persist.
 
@@ -218,7 +218,6 @@ Each checkout owns a gitignored `.data/`:
 │   ├── 2/
 │   └── ...
 ├── stack.json       the Apps and Cores the last applied fixture declared
-├── local-api.json   each App's local API port and secret, by App name
 ├── runtime.json     the last dev runner plan
 └── dev.log          everything the last runner printed
 ```
@@ -249,19 +248,14 @@ finds an available one. To start Apps separately from
 an existing backend, use the same `PORT_OFFSET` if that backend shifted from its preferred
 offset; read the ports in the runner output first.
 
-Each App also gets a local API address, `http://127.0.0.1:<port>/<secret>`, which the runner passes
-in its dev config and adds to the App's tab URL as `#local=<address>`. It is kept in
-`local-api.json` by App name, the name the tab URL carries, so a tab URL stays the same across
-restarts and fixtures, and a tab that was open reaches its App again once it is back. A kept port
-is replaced only when it is unusable or something else holds it.
-
 Treat the `[dev-runner]` output and `.data/runtime.json` as authoritative. The preferred ports are
 stable, but an occupied port can shift the actual run.
 
 ## Process ownership
 
 The dev runner stops its child processes when it receives Ctrl+C or the `quit` input command.
-`vp run down` stops the PID recorded in `.data/runtime.json` and nothing else. Never kill by a broad process name, command
+`vp run down` asks this checkout's runner to stop, and kills the PID recorded in `.data/runtime.json`
+only when the runner does not answer. Never kill by a broad process name, command
 match, or worktree path: several worktrees may be running Node, Core, and Tauri at the same
 time, and a pattern can also match the agent doing the work.
 
@@ -276,8 +270,14 @@ name. This is how a fixture's state gets a Core that is offline or a backend tha
 killing a process by PID.
 
 The runner takes the same commands on its terminal, as `stop <name>`, `rs <name>`, `app`, `tab`,
-`rebuild`, `approve`, `fixture <name>` and `reset`; `help` lists them. Both forms write a line to `.data/dev-commands`, which the runner empties when it
-starts and reads every half second.
+`rebuild`, `approve`, `fixture <name>` and `reset`; `help` lists them.
+
+Commands reach the runner over a socket of its checkout (a named pipe on Windows), an Effect RPC
+server in [`scripts/dev`](../../scripts/dev). The runner pushes its status to whoever listens, so
+`status --wait` and fixtures wait on it without polling. What a client holds lasts as long as its
+connection: a fixture's turn, and the stack a scenario starts with `dev --held`, which stops once
+the last connection holding it closes, however its holder ended. `runtime.json` is still written
+for the dev shell and copal.
 
 The combined terminal removes repetitive progress output. Vite+ forwards App console
 errors and warnings to the same terminal; error and warning notifications are logged there too.

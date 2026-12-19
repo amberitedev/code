@@ -2,17 +2,17 @@
 
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { dev, type SqlAnswer, type SqlStatement } from '@amberite/contracts/backend'
+import * as NodeSqlite from 'node:sqlite'
+import type { SqlAnswer } from '@amberite/contracts/backend'
 
-import { devCall } from './call.ts'
+import { devRpc } from './backend.ts'
 import { type App, type Core, FixtureError, state } from './context.ts'
 
 /** The backend's database, or the two an App or a Core keeps in its data folder. */
 export type Store = 'backend' | App | Core
-/** A row and a value as the backend's `/_dev/sql` route defines them, for every store alike. */
+/** A row and a value as the backend's `Sql` call defines them, for every store alike. */
 export type Row = SqlAnswer['rows'][number]
-export type Value = SqlStatement['params'][number]
+export type Value = Row[string]
 
 /**
  * Runs one statement and returns the rows it read. On an App or a Core it runs in whichever of
@@ -23,7 +23,7 @@ export async function sql(
 	statement: string,
 	values: ReadonlyArray<Value> = [],
 ): Promise<Row[]> {
-	if (store === 'backend') return (await backend(statement, values)).rows
+	if (store === 'backend') return [...(await backend(statement, values)).rows]
 	// `all` also runs a statement that returns no rows, so nothing here guesses which kind it is.
 	return local(store, (db) =>
 		db
@@ -35,20 +35,16 @@ export async function sql(
 
 /**
  * Changes columns of rows a program already wrote: `where` picks them, `values` is what they
- * become. A column the table lacks fails by name, and so does a `where` that matches nothing.
- *
- * Patch the program that owns the data. Much of what the backend knows about a Core is a copy the
- * Core sends again whenever it starts.
- *
- * A Core or an App is restarted before it is next called, because it may hold what it read
- * earlier in memory. State that lives only in memory, such as a Core's download links, cannot be
- * patched at all.
+ * become. A missing column or a `where` that matches nothing fails by name. Patch the program that
+ * owns the data: a Core or an App restarts first, and state kept only in memory cannot be patched.
  */
 export async function patch(store: Store, table: string, where: Row, values: Row): Promise<void> {
 	const set = Object.keys(values)
 	const match = Object.keys(where)
 	if (set.length === 0 || match.length === 0) {
-		throw new FixtureError(`patch of ${table} needs columns to match and columns to set.`)
+		throw new FixtureError({
+			message: `patch of ${table} needs columns to match and columns to set.`,
+		})
 	}
 	const matching = match.map((name) => `"${name}" IS ?`).join(' AND ')
 	if (store === 'backend') {
@@ -69,7 +65,7 @@ export async function patch(store: Store, table: string, where: Row, values: Row
 		)
 		if (columns.size === 0) throw new Error(`no such table: ${table}`)
 		for (const name of [...set, ...match]) {
-			if (!columns.has(name)) throw new FixtureError(`${table} has no column ${name}.`)
+			if (!columns.has(name)) throw new FixtureError({ message: `${table} has no column ${name}.` })
 		}
 		// These columns hold SQLite's binary JSON, which reads back wrong when written as text.
 		const mark = (name: string) => (columns.get(name)!.toUpperCase() === 'JSONB' ? 'jsonb(?)' : '?')
@@ -80,12 +76,14 @@ export async function patch(store: Store, table: string, where: Row, values: Row
 }
 
 function noRow(where: string, table: string, match: Row): FixtureError {
-	return new FixtureError(`${table} on ${where} has no row with ${JSON.stringify(match)}.`)
+	return new FixtureError({
+		message: `${table} on ${where} has no row with ${JSON.stringify(match)}.`,
+	})
 }
 
 /** Through the backend itself: its database file belongs to the process serving it. */
 function backend(statement: string, values: ReadonlyArray<Value>): Promise<SqlAnswer> {
-	return devCall(dev.Sql, { sql: statement, params: [...values] })
+	return devRpc('Sql', { sql: statement, params: [...values] })
 }
 
 function label(store: App | Core): string {
@@ -93,7 +91,7 @@ function label(store: App | Core): string {
 }
 
 /** Runs `work` in the first of the program's databases that knows the tables it names. */
-function local<T>(store: App | Core, work: (db: DatabaseSync) => T): T {
+function local<T>(store: App | Core, work: (db: NodeSqlite.DatabaseSync) => T): T {
 	const files =
 		store.kind === 'app'
 			? ['app.db', 'engine.db']
@@ -102,7 +100,7 @@ function local<T>(store: App | Core, work: (db: DatabaseSync) => T): T {
 	for (const file of files) {
 		const path = NodePath.join(store.dir, file)
 		if (!NodeFS.existsSync(path)) continue
-		const db = new DatabaseSync(path)
+		const db = new NodeSqlite.DatabaseSync(path)
 		try {
 			// The program has the file open too.
 			db.exec('PRAGMA busy_timeout = 5000')
@@ -118,9 +116,9 @@ function local<T>(store: App | Core, work: (db: DatabaseSync) => T): T {
 			db.close()
 		}
 	}
-	throw new FixtureError(
-		`${label(store)} has no such table in ${files.join(' or ')}${missing instanceof Error ? ` (${missing.message})` : ''}.`,
-	)
+	throw new FixtureError({
+		message: `${label(store)} has no such table in ${files.join(' or ')}${missing instanceof Error ? ` (${missing.message})` : ''}.`,
+	})
 }
 
 function plain(row: Record<string, unknown>): Row {

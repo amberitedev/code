@@ -1,48 +1,34 @@
 import { LRUCache } from 'lru-cache'
 
-import { injectI18n } from '../providers/i18n'
-import { LOCALES } from './i18n.ts'
+import { LOCALES, type VIntl } from './i18n.ts'
 
 const formatterCache = new LRUCache<string, Intl.NumberFormat>({ max: 15 })
 
-// `formatNumber(1234567)` → `1,234,567`
-export function useFormatNumber() {
-	const { locale } = injectI18n()
+type Locale = string | Pick<VIntl, 'locale'>
+const localeOf = (locale: Locale) => (typeof locale === 'string' ? locale : locale.locale)
 
-	function format(value: number | bigint): string {
-		const formatter = getStandardFormatter(locale.value)
-		return formatter!.format(value)
-	}
-
-	return format
+/** `useFormatNumber(intl)(1234567)` is `1,234,567`. */
+export function useFormatNumber(locale: Locale) {
+	const resolved = localeOf(locale)
+	return (value: number | bigint): string => getStandardFormatter(resolved).format(value)
 }
 
-// `formatCompactNumber(1234567)` → `1.23M`
-//
-// Use `formatCompactNumberPlural` over `{(here!), plural, one {...} other {...}}`
-export function useCompactNumber() {
-	const { locale } = injectI18n()
+/**
+ * `formatCompactNumber(1234567)` is `1.23M`. Use `formatCompactNumberPlural` for the value of a
+ * `{count, plural, ...}` around it.
+ */
+export function useCompactNumber(locale: Locale) {
+	const resolved = localeOf(locale)
 
 	function formatCompactNumber(value: number | bigint): string {
-		if (value < 10_000) {
-			const standardFormatter = getStandardFormatter(locale.value)
-			return standardFormatter.format(value)
-		}
-		if (value < 1_000_000) {
-			const oneDigitCompactFormatter = getCompactFormatter(locale.value, 1)
-			return oneDigitCompactFormatter.format(value)
-		}
-		const twoDigitsCompactFormatter = getCompactFormatter(locale.value, 2)
-		return twoDigitsCompactFormatter.format(value)
+		if (value < 10_000) return getStandardFormatter(resolved).format(value)
+		if (value < 1_000_000) return getCompactFormatter(resolved, 1).format(value)
+		return getCompactFormatter(resolved, 2).format(value)
 	}
 
 	function formatCompactNumberPlural(value: number | bigint): number | bigint {
-		if (value < 10_000) {
-			return value
-		}
-		const currentLocale = locale.value
-		const localeDefinition = LOCALES.find((l) => l.code === currentLocale)
-		return localeDefinition?.compactNumberPlural ?? NaN
+		if (value < 10_000) return value
+		return LOCALES.find((l) => l.code === resolved)?.compactNumberPlural ?? NaN
 	}
 
 	return { formatCompactNumber, formatCompactNumberPlural }
@@ -62,10 +48,7 @@ function getCompactFormatter(locale: string, maximumFractionDigits: number): Int
 	const cacheKey = `${locale}:compact:${maximumFractionDigits}`
 	let formatter = formatterCache.get(cacheKey)
 	if (!formatter) {
-		formatter = new Intl.NumberFormat(locale, {
-			notation: 'compact',
-			maximumFractionDigits,
-		})
+		formatter = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits })
 		formatterCache.set(cacheKey, formatter)
 	}
 	return formatter

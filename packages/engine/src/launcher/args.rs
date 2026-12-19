@@ -9,7 +9,6 @@ use crate::{
 };
 
 use anyhow::Context;
-use contracts::Side;
 use dunce::canonicalize;
 use itertools::Itertools;
 use minecraft_meta_manifest::{
@@ -18,6 +17,7 @@ use minecraft_meta_manifest::{
     util::get_path_from_artifact,
 };
 use modrinth_sandbox::minecraft::JVM_ARGUMENTS;
+use shared::Side;
 use std::io::{BufRead, BufReader, ErrorKind};
 
 use std::path::{Path, PathBuf};

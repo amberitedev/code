@@ -8,19 +8,15 @@
 
 use std::time::Duration;
 
-use color_eyre::eyre::Result;
-use contracts::{
-    Empty,
-    core::{
-        CheckDetail, CheckHealth, CheckState, Doctor, DoctorCheck, GetDoctor,
-        GetLogs, GetPairing, GetUpdate, LogsQuery, UpdateStatus,
-    },
+use crate::core_rpcs::{
+    CheckHealth, GetDoctor, GetLogs, GetPairing, GetUpdate,
 };
+use color_eyre::eyre::Result;
+rsfx::import!({ CheckDetail, CheckState, Doctor, DoctorCheck, UpdateStatus } from "@amberite/contracts/core");
 use serde::{Deserialize, Serialize};
 
 use super::{
     Client, Done,
-    call::call,
     client::Unreachable,
     status,
     ui::{self, Mark, Ui},
@@ -437,10 +433,10 @@ async fn examine(ui: &Ui, client: &Client, admin: bool) -> Found {
     progress.step();
     progress.message("Asking Amberite Core, the router and the backend");
     let core = async {
-        let doctor = call::<GetDoctor>(client, &(), &(), Empty).await?;
+        let doctor = client.call(GetDoctor {}).await?;
         // What the last check found: doctor does not wait on the release server. Not knowing
         // it leaves out the version alone.
-        let update = call::<GetUpdate>(client, &(), &(), Empty).await.ok();
+        let update = client.call(GetUpdate {}).await.ok();
         color_eyre::eyre::Ok((doctor, update))
     }
     .await;
@@ -798,9 +794,7 @@ async fn apply(
 /// whom Core hears and then refuses: that too says it is up and listening.
 async fn started(client: &Client) -> Result<(), String> {
     for _ in 0..30 {
-        match call::<contracts::core::CheckHealth>(client, &(), &(), Empty)
-            .await
-        {
+        match client.call(CheckHealth {}).await {
             Ok(_) => return Ok(()),
             Err(error) if cfg!(unix) && error.is::<super::client::Closed>() => {
                 return Ok(());
@@ -980,9 +974,9 @@ const REPORT_LOG_LINES: usize = 20;
 /// `copal doctor --verbose`: this computer, this Core, every check with its facts and fix, and
 /// the log's last warnings and errors, as plain text to paste where someone helps.
 async fn full_report(client: &Client, found: &Found, summary: &str) -> String {
-    let health = call::<CheckHealth>(client, &(), &(), Empty).await.ok();
-    let update = call::<GetUpdate>(client, &(), &(), Empty).await.ok();
-    let pairing = call::<GetPairing>(client, &(), &(), Empty).await.ok();
+    let health = client.call(CheckHealth {}).await.ok();
+    let update = client.call(GetUpdate {}).await.ok();
+    let pairing = client.call(GetPairing {}).await.ok();
     let config = Config::load().ok();
 
     let os = format!(
@@ -1096,11 +1090,12 @@ async fn full_report(client: &Client, found: &Found, summary: &str) -> String {
 /// The last warnings and errors in Core's log: from Core, or from the file when it does not
 /// answer.
 async fn trouble(client: &Client) -> Vec<String> {
-    let query = LogsQuery {
+    let query = GetLogs {
         lines: Some(1000),
-        ..LogsQuery::default()
+        from: None,
+        to: None,
     };
-    let lines = match call::<GetLogs>(client, &(), &query, Empty).await {
+    let lines = match client.call(query).await {
         Ok(logs) => logs.lines,
         Err(_) => {
             crate::api::logs::tail(Paths::new(config::data_dir()).logs(), 1000)
@@ -1133,7 +1128,7 @@ mod tests {
         UpdateStatus {
             version: "0.1.0".into(),
             target: None,
-            channel: contracts::core::Channel::Stable,
+            channel: crate::update::release::Channel::Stable.into(),
             auto_update: true,
             latest: latest.map(Into::into),
             update_available: latest.is_some_and(|latest| latest != "0.1.0"),

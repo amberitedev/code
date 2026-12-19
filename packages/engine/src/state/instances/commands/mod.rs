@@ -1,6 +1,8 @@
 mod create_instance;
 pub use self::create_instance::CreateInstance;
-pub(crate) use self::create_instance::{create_instance, resolve_icon_path};
+pub(crate) use self::create_instance::{
+    create_instance, free_instance_folder, resolve_icon_path,
+};
 
 mod edit_instance;
 pub(crate) use self::edit_instance::edit_instance;
@@ -21,9 +23,12 @@ pub(crate) use self::list_content::{
     count_linked_modpack_content, dependencies_to_content_items,
     get_content_projects, get_installed_project_ids_for_instance,
     get_instance_install_candidates, get_linked_modpack_info, list_content,
-    list_content_sets, list_indexed_content, list_linked_modpack_content,
+    list_content_sets, list_linked_modpack_content,
     refresh_linked_modpack_update,
 };
+
+mod live_content;
+pub(crate) use self::live_content::list_content_rows;
 
 mod embedded_content_metadata;
 pub(crate) use self::embedded_content_metadata::{

@@ -1,0 +1,51 @@
+/* The viewport is a popover in the top layer: place it, and drop the box the browser gives it. */
+.notification-viewport {
+	inset: auto 1.5rem 1.5rem auto;
+	margin: 0;
+	border: 0;
+	padding: 0;
+	background: none;
+	overflow: visible;
+	width: 460px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	transition: right 0.25s ease-in-out;
+}
+
+.notification-viewport.has-sidebar {
+	right: 325px;
+}
+
+@media screen and (max-width: 500px) {
+	.notification-viewport {
+		width: calc(100% - 0.75rem * 2);
+		inset: auto 0.75rem 0.75rem auto;
+	}
+}
+
+.notification {
+	width: 100%;
+	transition:
+		opacity 0.25s ease-in-out,
+		transform 0.25s ease-in-out;
+}
+
+.notification[data-starting-style] {
+	opacity: 0;
+	transform: translateY(100%) scale(0.8);
+}
+
+.notification[data-ending-style] {
+	opacity: 0;
+	transform: translateX(100%) scale(0.8);
+}
+
+.notification[data-swiping] {
+	transform: translateX(var(--toast-swipe-movement-x, 0px));
+}
+
+/* An open modal covers the sidebar, so the notifications move back to the corner. */
+:root:has(.modal-container) .notification-viewport.has-sidebar {
+	right: 1.5rem;
+}

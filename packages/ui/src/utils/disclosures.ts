@@ -1,5 +1,3 @@
-import type { Labrinth } from '@modrinth/api-client'
-
 export const PROJECT_DISCLOSURE_TYPES = [
 	'ai_content',
 	'ai_functionality',
@@ -10,19 +8,14 @@ export const PROJECT_DISCLOSURE_TYPES = [
 	'derivative_work',
 	'paid_features',
 	'archived',
-] as const satisfies readonly Labrinth.Projects.v3.ProjectDisclosureType[]
+] as const
 
-export const AI_USAGE_TYPES = [
-	'code',
-	'assets',
-	'text',
-] as const satisfies readonly Labrinth.Projects.v3.AiUsage[]
+/** Labrinth's `ProjectDisclosureType`. */
+export type ProjectDisclosureType = (typeof PROJECT_DISCLOSURE_TYPES)[number]
 
-export const TELEMETRY_CONSENT_TYPES = [
-	'opt_in',
-	'opt_out',
-	'always_active',
-] as const satisfies readonly Labrinth.Projects.v3.TelemetryConsent[]
+export const AI_USAGE_TYPES = ['code', 'assets', 'text'] as const
+
+export const TELEMETRY_CONSENT_TYPES = ['opt_in', 'opt_out', 'always_active'] as const
 
 const ALL_CONTENT_PROJECT_TYPES = [
 	'mod',
@@ -35,7 +28,7 @@ const ALL_CONTENT_PROJECT_TYPES = [
 ] as const
 
 export const DISCLOSURE_SUPPORTED_PROJECT_TYPES: Record<
-	Labrinth.Projects.v3.ProjectDisclosureType,
+	ProjectDisclosureType,
 	readonly (typeof ALL_CONTENT_PROJECT_TYPES)[number][]
 > = {
 	ai_content: ALL_CONTENT_PROJECT_TYPES,
@@ -54,7 +47,7 @@ function normalizeProjectType(type: string): string {
 }
 
 export function isDisclosureCompatibleWithProjectTypes(
-	disclosureType: Labrinth.Projects.v3.ProjectDisclosureType,
+	disclosureType: ProjectDisclosureType,
 	projectTypes: readonly string[],
 ): boolean {
 	const types = projectTypes.map(normalizeProjectType)

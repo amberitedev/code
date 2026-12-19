@@ -36,31 +36,39 @@ use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 use url::Url;
 
+/// What a world call fails with that its caller can act on. It rides on an error as context, and
+/// `error.downcast_ref::<WorldProblem>()` finds it again. Any other failure is a bug.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum WorldProblem {
+    #[error("there is no such world")]
+    Missing,
+    #[error("the world is open in Minecraft")]
+    InUse,
+    #[error("the world's level.dat cannot be read")]
+    Damaged,
+    #[error("Minecraft's version data is unavailable")]
+    VersionData,
+}
+
 #[derive(Deserialize, Serialize, Debug, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct WorldWithInstance {
     pub instance_id: String,
     #[serde(flatten)]
-    #[cfg_attr(feature = "export-ts", ts(flatten))]
     pub world: World,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct World {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "export-ts", ts(optional))]
     pub last_played: Option<DateTime<Utc>>,
     #[serde(
         skip_serializing_if = "Option::is_none",
         with = "either::serde_untagged_optional"
     )]
-    #[cfg_attr(feature = "export-ts", ts(type = "string", optional))]
     pub icon: Option<Either<PathBuf, Url>>,
     pub display_status: DisplayStatus,
     #[serde(flatten)]
-    #[cfg_attr(feature = "export-ts", ts(flatten))]
     pub details: WorldDetails,
 }
 
@@ -83,7 +91,6 @@ impl World {
 #[derive(
     Serialize, Deserialize, Debug, Copy, Clone, PartialEq, Eq, Hash, Default,
 )]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum WorldType {
     #[default]
@@ -109,7 +116,6 @@ impl WorldType {
 }
 
 #[derive(Deserialize, Serialize, EnumSetType, Debug, Default)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 #[enumset(serialize_repr = "list")]
 pub enum DisplayStatus {
@@ -139,7 +145,6 @@ impl DisplayStatus {
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WorldDetails {
     Singleplayer {
@@ -155,16 +160,13 @@ pub enum WorldDetails {
         address: String,
         pack_status: ServerPackStatus,
         #[serde(skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "export-ts", ts(optional))]
         project_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "export-ts", ts(optional))]
         content_kind: Option<String>,
     },
 }
 
 #[derive(Deserialize, Serialize, Debug, Copy, Clone, Default)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SingleplayerGameMode {
     #[default]
@@ -175,7 +177,6 @@ pub enum SingleplayerGameMode {
 }
 
 #[derive(Deserialize, Serialize, Debug, Copy, Clone, Default)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ServerPackStatus {
     Enabled,
@@ -205,7 +206,7 @@ impl From<ServerPackStatus> for Option<bool> {
 }
 
 /// When this machine last joined each server of an instance, by host and port. The host keeps
-/// them from the engine's `ServerJoined` events.
+/// them, through `InstanceHooks::record_join`.
 pub type ServerJoins = std::collections::HashMap<(String, u16), DateTime<Utc>>;
 
 /// `joins` holds each instance's [`ServerJoins`] by instance id.
@@ -397,7 +398,8 @@ pub async fn get_singleplayer_world(
         resolve_instance_identity(instance, state).await?;
     let instance_dir = state.directories.instances_dir().join(instance_path);
     let mut world =
-        read_singleplayer_world(get_world_dir(&instance_dir, world)).await?;
+        read_singleplayer_world(existing_world_dir(&instance_dir, world)?)
+            .await?;
 
     if let Some(data) = AttachedWorldData::get_for_world(
         &instance_id,
@@ -429,17 +431,23 @@ async fn read_singleplayer_world_maybe_locked(
     world_path: PathBuf,
     locked: bool,
 ) -> Result<World> {
-    let raw = io::read(world_path.join("level.dat")).await?;
+    let level_dat = world_path.join("level.dat");
+    if !level_dat.is_file() {
+        return Err(WorldProblem::Missing.into());
+    }
+    let raw = io::read(level_dat).await?;
     let (root, _) = quartz_nbt::io::read_nbt(
         &mut Cursor::new(raw),
         quartz_nbt::io::Flavor::GzCompressed,
-    )?;
+    )
+    .context(WorldProblem::Damaged)?;
 
-    let data =
-        root.get::<_, &NbtCompound>("Data")
-            .context(ErrorKind::InputError(
-                "missing Data tag in level.dat".into(),
-            ))?;
+    let data = root
+        .get::<_, &NbtCompound>("Data")
+        .context(ErrorKind::InputError(
+            "missing Data tag in level.dat".into(),
+        ))
+        .context(WorldProblem::Damaged)?;
 
     let level_name = data
         .get::<_, &str>("LevelName")
@@ -573,6 +581,7 @@ pub async fn set_world_display_status(
         &state.pool,
     )
     .await?;
+    crate::changes::worlds(state, &instance_id);
     Ok(())
 }
 
@@ -581,10 +590,10 @@ pub async fn rename_world(
     world: &str,
     new_name: &str,
 ) -> Result<()> {
-    let world = get_world_dir(instance, world);
+    let world = existing_world_dir(instance, world)?;
     let level_dat_path = world.join("level.dat");
     if !level_dat_path.exists() {
-        return Ok(());
+        return Err(WorldProblem::Missing.into());
     }
     let _lock = get_world_session_lock(&world).await?;
 
@@ -592,8 +601,11 @@ pub async fn rename_world(
     let (mut root_data, _) = quartz_nbt::io::read_nbt(
         &mut Cursor::new(level_data),
         quartz_nbt::io::Flavor::GzCompressed,
-    )?;
-    let data = root_data.get_mut::<_, &mut NbtCompound>("Data")?;
+    )
+    .context(WorldProblem::Damaged)?;
+    let data = root_data
+        .get_mut::<_, &mut NbtCompound>("Data")
+        .context(WorldProblem::Damaged)?;
 
     data.insert(
         "LevelName",
@@ -612,7 +624,7 @@ pub async fn rename_world(
 }
 
 pub async fn reset_world_icon(instance: &Path, world: &str) -> Result<()> {
-    let world = get_world_dir(instance, world);
+    let world = existing_world_dir(instance, world)?;
     let icon = world.join("icon.png");
     if let Some(_lock) = try_get_world_session_lock(&world).await? {
         let _ = io::remove_file(icon).await;
@@ -621,7 +633,7 @@ pub async fn reset_world_icon(instance: &Path, world: &str) -> Result<()> {
 }
 
 pub async fn backup_world(instance: &Path, world: &str) -> Result<u64> {
-    let world_dir = get_world_dir(instance, world);
+    let world_dir = existing_world_dir(instance, world)?;
     let lock = get_world_session_lock(&world_dir).await?;
     let backups_dir = instance.join("backups");
     let world = world.to_owned();
@@ -778,7 +790,7 @@ fn find_available_name(dir: &Path, file_name: &str, extension: &str) -> String {
 }
 
 pub async fn delete_world(instance: &Path, world: &str) -> Result<()> {
-    let world = get_world_dir(instance, world);
+    let world = existing_world_dir(instance, world)?;
     let lock = get_world_session_lock(&world).await?;
     let lock_path = world.join("session.lock");
 
@@ -805,6 +817,16 @@ fn get_world_dir(instance: &Path, world: &str) -> PathBuf {
     instance.join("saves").join(world)
 }
 
+/// The world's folder, which a call that changes or reads the world needs to be there.
+fn existing_world_dir(instance: &Path, world: &str) -> Result<PathBuf> {
+    let dir = get_world_dir(instance, world);
+    if dir.is_dir() {
+        Ok(dir)
+    } else {
+        Err(WorldProblem::Missing.into())
+    }
+}
+
 async fn get_world_session_lock(world: &Path) -> Result<tokio::fs::File> {
     let lock_path = world.join("session.lock");
     let mut file = tokio::fs::File::options()
@@ -813,18 +835,24 @@ async fn get_world_session_lock(world: &Path) -> Result<tokio::fs::File> {
         .truncate(false)
         .open(&lock_path)
         .await?;
-    file.write_all("☃".as_bytes()).await?;
-    file.sync_all().await?;
+    // Locked before it is written: where another program's lock is mandatory, as on Windows, a
+    // write would fail on it as an I/O error, not as a lock held.
     match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(fs4::TryLockError::WouldBlock) => Err(io::IOError::IOPathError {
-            source: std::io::Error::new(
-                std::io::ErrorKind::ResourceBusy,
-                "already locked by Minecraft",
-            ),
-            path: lock_path.to_string_lossy().into_owned(),
+        Ok(()) => {
+            file.write_all("☃".as_bytes()).await?;
+            file.sync_all().await?;
+            Ok(file)
         }
-        .into()),
+        Err(fs4::TryLockError::WouldBlock) => {
+            Err(anyhow::Error::from(io::IOError::IOPathError {
+                source: std::io::Error::new(
+                    std::io::ErrorKind::ResourceBusy,
+                    "already locked by Minecraft",
+                ),
+                path: lock_path.to_string_lossy().into_owned(),
+            })
+            .context(WorldProblem::InUse))
+        }
         Err(fs4::TryLockError::Error(error)) => Err(error.into()),
     }
 }
@@ -894,6 +922,7 @@ pub async fn add_server_to_instance(
         }
     }
 
+    crate::changes::worlds(state, &instance_id);
     Ok(insert_index)
 }
 
@@ -912,7 +941,9 @@ pub async fn ensure_managed_server_in_instance(
     state
         .hooks()
         .ensure_managed_server(state, &metadata, data)
-        .await
+        .await?;
+    crate::changes::worlds(state, &instance_id);
+    Ok(())
 }
 
 pub async fn edit_server_in_instance(
@@ -938,7 +969,9 @@ pub async fn edit_server_in_instance(
             address,
             pack_status.into(),
         )
-        .await
+        .await?;
+    crate::changes::worlds(state, &instance_id);
+    Ok(())
 }
 
 pub async fn remove_server_from_instance(
@@ -951,7 +984,9 @@ pub async fn remove_server_from_instance(
     let metadata = crate::state::get_instance(&instance_id, &state.pool)
         .await?
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    state.hooks().remove_server(state, &metadata, index).await
+    state.hooks().remove_server(state, &metadata, index).await?;
+    crate::changes::worlds(state, &instance_id);
+    Ok(())
 }
 
 pub async fn get_instance_protocol_version(
@@ -981,7 +1016,8 @@ pub async fn get_instance_protocol_version(
             &metadata.applied_content_set.game_version,
             state,
         )
-        .await?;
+        .await
+        .context(WorldProblem::VersionData)?;
     let version = &minecraft.versions[version_index];
 
     let loader_version = get_loader_version_from_profile(

@@ -17,7 +17,7 @@ use modrinth_sandbox::{
     minecraft::{MinecraftCommand, MinecraftLoggingConfig},
 };
 use parking_lot::Mutex;
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -80,7 +80,7 @@ pub(super) fn prepare_session(
 pub(super) async fn should_sandbox(
     settings: &SandboxSettings,
     content_set_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<bool> {
     Ok(match settings.mode {
         SandboxMode::Never => false,
@@ -256,7 +256,7 @@ pub(super) fn prepare_command(
     command.read_write_paths = input.granted_paths.read_write;
     command.allow_network = input.allow_network;
     command.path_rules = vec![
-        // Holds engine.db and, unless the data directory was moved, the host's accounts
+        // Holds, unless the data directory was moved, the host's database
         PathRule::HardBlock(input.directories.config_dir.clone()),
         // These are inside of the data directory, we need to downgrade the hard
         // block into a soft block so our binds are accepted

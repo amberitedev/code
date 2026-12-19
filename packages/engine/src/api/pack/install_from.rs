@@ -1,13 +1,13 @@
 use crate::data::ModLoader;
-use crate::event::LoadingBarType;
-use crate::event::emit::{emit_loading, init_loading};
+use crate::feeds::LoadingBarType;
+use crate::feeds::{emit_loading, init_loading};
 use crate::install::{
-    InstallErrorContext, InstallPhaseDetails, InstallPhaseId, InstallProgress,
+    InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
 };
 use crate::state::{
     AppliedContentSetPatch, CacheBehaviour, CachedEntry, ContentSourceKind,
-    DirectoryInfo, EditInstance, InstanceInstallStage, InstanceLink, SideType,
+    DirectoryInfo, EditInstance, InstanceInstallStage, InstanceLink,
 };
 use crate::util::fetch::{
     DownloadMeta, DownloadReason, FetchProgressFn, fetch,
@@ -15,13 +15,15 @@ use crate::util::fetch::{
 };
 use crate::{Engine, ErrorKind};
 use anyhow::bail;
-use path_util::SafeRelativeUtf8UnixPathBuf;
 use serde::{Deserialize, Serialize};
+use shared::safe_path::SafeRelativeUtf8UnixPathBuf;
 use std::collections::HashMap;
 use std::future::Future;
 
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+
+rsfx::import!({ SideSupport } from "@amberite/contracts/modrinth");
 
 #[derive(Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -40,7 +42,7 @@ pub struct PackFormat {
 pub struct PackFile {
     pub path: SafeRelativeUtf8UnixPathBuf,
     pub hashes: HashMap<PackFileHash, String>,
-    pub env: Option<HashMap<EnvType, SideType>>,
+    pub env: Option<HashMap<EnvType, SideSupport>>,
     pub downloads: Vec<String>,
     pub file_size: u32,
 }
@@ -91,14 +93,12 @@ pub enum PackDependency {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase", tag = "type")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub enum CreatePackLocation {
     // Create a pack from a modrinth version ID (such as a modpack)
     FromVersionId {
         project_id: String,
         version_id: String,
         title: String,
-        #[cfg_attr(feature = "export-ts", ts(optional = nullable))]
         icon_url: Option<String>,
     },
     // Create a pack from a file (such as an .mrpack for installing from a file, or a folder name for importing)
@@ -214,7 +214,7 @@ pub async fn get_instance_from_pack(
                 .saturating_add(external_file_hashing_bytes)
                 .max(1);
             let inspection = init_loading(
-                &state.events,
+                &state.feeds,
                 LoadingBarType::PackImport {
                     pack_name: instance.name.clone(),
                 },
@@ -315,22 +315,7 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
     reason: DownloadReason,
     reporter: InstallProgressReporter,
 ) -> crate::Result<Option<CreatePack>> {
-    reporter
-        .set_context(
-            InstallErrorContext::new("fetch modpack version")
-                .project_id(project_id.clone())
-                .version_id(version_id.clone())
-                .build(),
-        )
-        .await?;
-    let Some(version) = CachedEntry::get_version(
-        &version_id,
-        Some(CacheBehaviour::Bypass),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
+    let Some(version) = state.modrinth.fresh().version(&version_id).await?
     else {
         return Ok(None);
     };
@@ -361,15 +346,12 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
         .await?;
     }
 
-    let (url, hash) =
-        if let Some(file) = version.files.iter().find(|x| x.primary) {
-            Some((file.url.clone(), file.hashes.get("sha1")))
-        } else {
-            version
-                .files
-                .first()
-                .map(|file| (file.url.clone(), file.hashes.get("sha1")))
-        }
+    let url = version
+        .files
+        .iter()
+        .find(|x| x.primary)
+        .or_else(|| version.files.first())
+        .map(|file| file.url.clone())
         .ok_or(ErrorKind::InputError(
             "specified version has no files".to_string(),
         ))?;
@@ -424,13 +406,6 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
         };
     let progress = Some(&mut progress as &mut FetchProgressFn<'_>);
 
-    let context = InstallErrorContext::new("download modpack file")
-        .urls(vec![url.clone()])
-        .maybe_expected_hash(hash.cloned())
-        .project_id(project_id.clone())
-        .version_id(version_id.clone())
-        .build();
-    reporter.set_context(context).await?;
     let file = crate::util::fetch::fetch_content_file(
         state,
         &[&url],
@@ -444,7 +419,7 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
             .files
             .iter()
             .find(|file| file.url == url)
-            .map(|file| u64::from(file.size)),
+            .and_then(|file| u64::try_from(file.size).ok()),
         Some(&download_meta),
         progress,
     )
@@ -456,15 +431,6 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
 
     // When no icon URL is supplied, preserve the instance's existing icon.
     let icon = if let Some(icon_url) = icon_url {
-        reporter
-            .set_context(
-                InstallErrorContext::new("download modpack icon")
-                    .urls(vec![icon_url.clone()])
-                    .project_id(project_id.clone())
-                    .version_id(version_id.clone())
-                    .build(),
-            )
-            .await?;
         let icon_bytes = fetch(
             &icon_url,
             None,

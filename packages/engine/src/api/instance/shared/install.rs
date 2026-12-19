@@ -5,13 +5,12 @@ use super::publish::*;
 use super::types::*;
 use super::*;
 use crate::self_hosted::pool::{PoolAccess, PoolFile};
+use crate::sharing::install::ConfigUpdate;
 use crate::state::BackendSessionKind;
-use sharing_client::install::ConfigUpdate;
-use std::sync::Arc;
 
-#[tracing::instrument(skip(state))]
-pub async fn install_shared_instance(
-    state: &Arc<Engine>,
+/// What installing the share's latest version needs, as the caller who installs it.
+pub(crate) async fn shared_install_data(
+    state: &Engine,
     shared_instance_id: &str,
     name: String,
     manager_id: Option<String>,
@@ -19,32 +18,7 @@ pub async fn install_shared_instance(
     server_manager_icon_url: Option<String>,
     instance_icon_url: Option<String>,
     instance_icon_config: Option<IconConfig>,
-) -> crate::Result<InstallJobSnapshot> {
-    crate::util::fetch::wait_for_local_api_rate_limit(Box::pin(
-        install_shared_instance_inner(
-            state,
-            shared_instance_id,
-            name,
-            manager_id,
-            server_manager_name,
-            server_manager_icon_url,
-            instance_icon_url,
-            instance_icon_config,
-        ),
-    ))
-    .await
-}
-
-async fn install_shared_instance_inner(
-    state: &Arc<Engine>,
-    shared_instance_id: &str,
-    name: String,
-    manager_id: Option<String>,
-    server_manager_name: Option<String>,
-    server_manager_icon_url: Option<String>,
-    instance_icon_url: Option<String>,
-    instance_icon_config: Option<IconConfig>,
-) -> crate::Result<InstallJobSnapshot> {
+) -> crate::Result<SharedInstanceInstallData> {
     let version = get_latest_remote_version(shared_instance_id, state).await?;
     let configs = remote_config_update(None, None, &version, state).await?;
     let mut data = shared_instance_install_data(
@@ -75,8 +49,7 @@ async fn install_shared_instance_inner(
         data.restored_from_remote = true;
         data.server_manager_icon_url = None;
     }
-
-    crate::install::create_shared_instance(data, state).await
+    Ok(data)
 }
 
 async fn is_remote_shared_instance_owner(
@@ -115,8 +88,7 @@ pub async fn dismiss_shared_instance_restored_notice(
         &state.pool,
     )
     .await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(())
 }
@@ -187,6 +159,15 @@ pub async fn get_shared_instance_invite_install_preview(
     let version = invite.version.ok_or(crate::ErrorKind::InputError(
         "invite preview has no ready version".to_string(),
     ))?;
+    // rsfx names the invite's optional `InstanceVersion` apart, as `InviteVersion`.
+    let version = InstanceVersion {
+        manifest: version.manifest,
+        version: version.version,
+        ready: version.ready,
+        download: version.download,
+        upload: version.upload,
+        reports: version.reports,
+    };
     let mut preview = shared_instance_install_preview_from_version(
         shared_instance_id.clone(),
         name,
@@ -231,9 +212,8 @@ pub async fn accept_shared_instance_invite_for_install(
 }
 
 pub(super) fn shared_instance_invite_manager(
-    managers: Vec<contracts::backend::sharing::InviteManager>,
+    managers: Vec<InviteManager>,
 ) -> (Option<String>, Option<String>, Option<String>) {
-    use contracts::backend::sharing::InviteManager;
     match managers.into_iter().next() {
         Some(InviteManager::User { id, .. }) => (Some(id), None, None),
         Some(InviteManager::Server { name, icon }) => (None, Some(name), icon),
@@ -426,8 +406,7 @@ pub(crate) async fn check_shared_instance_availability_before_launch(
             &state.pool,
         )
         .await?;
-        emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-            .await?;
+        crate::changes::instance(state, instance_id);
     }
 
     if let Some(server) = remote.linked_server
@@ -449,19 +428,6 @@ pub(crate) async fn check_shared_instance_availability_before_launch(
     }
 
     Ok(())
-}
-
-#[tracing::instrument(skip(state))]
-pub async fn update_shared_instance(
-    state: &Arc<Engine>,
-    instance_id: &str,
-) -> crate::Result<InstallJobSnapshot> {
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
-        .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
-    member_attachment(&metadata)?;
-    crate::install::update_shared_instance(instance_id.to_string(), None, state)
-        .await
 }
 
 fn member_attachment(
@@ -692,8 +658,7 @@ pub(super) async fn handle_unavailable_shared_instance_if_current_user(
             }
         }
     }
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, instance_id);
 
     Ok(())
 }
@@ -785,8 +750,8 @@ pub(super) async fn shared_instance_install_data(
     }
 
     // A Core's key reads a share's versions but not its record, which holds nothing for a server.
-    let remote = if state.side == contracts::Side::Server {
-        contracts::backend::sharing::SharedInstance {
+    let remote = if state.side == shared::Side::Server {
+        SharedInstance {
             name: String::new(),
             icon: None,
             icon_config: None,
@@ -829,11 +794,11 @@ pub(super) async fn shared_instance_install_data(
     };
     // The modpack's install places its own files, so only what the version adds is installed:
     // its Modrinth versions, the pool files it places and the configs that left the share.
-    let plan = sharing_client::install::install_plan(
+    let plan = crate::sharing::install::install_plan(
         &version, inherited, configs, state.side,
     );
     let access =
-        sharing_client::pool::pool_access(&version, shared_instance_id);
+        crate::sharing::pool::pool_access(&version, shared_instance_id);
     let external_files = plan
         .pool_files()
         .map(|(_, file)| {

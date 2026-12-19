@@ -1,0 +1,18 @@
+{
+	// Node tooling the Worker never loads, so it is not held to the Effect rules in `../tsconfig.json`.
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "ESNext",
+		"moduleResolution": "Bundler",
+		"lib": ["ES2022"],
+		"types": ["@cloudflare/workers-types", "node"],
+		"strict": true,
+		"noEmit": true,
+		"skipLibCheck": true,
+		"esModuleInterop": true,
+		"resolveJsonModule": true,
+		"allowImportingTsExtensions": true,
+		"allowJs": true
+	},
+	"include": ["./**/*.ts"]
+}

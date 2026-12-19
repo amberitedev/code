@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
 use anyhow::bail;
-use contracts::Side;
 use itertools::Itertools;
 use minecraft_meta_manifest::profile::{
     Processor, SERVER_CLASSPATH_SEPARATOR, SERVER_JAR, SERVER_LIBRARY_DIRECTORY,
 };
+use shared::Side;
 
 use super::args::get_class_paths;
 use super::profile::ResolvedVersion;
@@ -50,9 +50,12 @@ pub async fn server_command(
         .ok_or_else(|| {
             ErrorKind::InputError(format!("unknown instance {id}"))
         })?;
+    if engine.workflows.runs.paused(id) {
+        bail!(ErrorKind::InstallPaused);
+    }
     if context.instance.install_stage != InstanceInstallStage::Installed {
         bail!(ErrorKind::LauncherError(
-            "instance is not installed; start an install job first".to_string()
+            "instance is not installed; install it first".to_string()
         ));
     }
     let content_set = &context.applied_content_set;
@@ -100,7 +103,6 @@ pub async fn server_command(
                 loader_version.as_ref(),
                 None,
                 None,
-                None,
             )
             .await?;
             launch_args(
@@ -131,7 +133,6 @@ pub async fn java_major(
     let info = super::download::download_version_info(
         engine,
         &minecraft.versions[index],
-        None,
         None,
         None,
         None,

@@ -1,5 +1,6 @@
 //! Common content types and errors used when installing or comparing content.
 
+use rsfx::schema::Schema;
 use serde::{Deserialize, Serialize};
 
 #[derive(thiserror::Error, Debug)]
@@ -39,11 +40,11 @@ pub enum Error {
     Ord,
     PartialEq,
     PartialOrd,
+    Schema,
     Serialize,
 )]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum ContentType {
     Mod,
     Plugin,

@@ -1,7 +1,12 @@
-import type { Labrinth } from '@modrinth/api-client'
-import { capitalizeString } from '@modrinth/utils'
+import {
+	defineMessage,
+	defineMessages,
+	type MessageDescriptor,
+	type VIntlFormatters,
+} from '../composables/i18n.ts'
 
-import { defineMessage, defineMessages, type MessageDescriptor } from '../composables/i18n'
+const capitalizeString = (name: string): string =>
+	name ? name.charAt(0).toUpperCase() + name.slice(1) : name
 
 export const commonMessages = defineMessages({
 	acceptButton: {
@@ -852,7 +857,7 @@ export function normalizeProjectType(type: string): string {
 	return PROJECT_TYPE_ALIASES[type] ?? type
 }
 
-type FormatMessage = (descriptor: MessageDescriptor, values?: Record<string, unknown>) => string
+type FormatMessage = VIntlFormatters['formatMessage']
 
 export const commonProjectTypeCategoryMessages = defineMessages({
 	datapack: {
@@ -963,7 +968,7 @@ type ProjectTypeMessageKey = keyof typeof commonProjectTypeSentenceMessages
 
 function getProjectTypeMessageKey(type: string | undefined): ProjectTypeMessageKey {
 	const normalized = normalizeProjectType(type ?? 'project')
-	return normalized in commonProjectTypeSentenceMessages
+	return Object.hasOwn(commonProjectTypeSentenceMessages, normalized)
 		? (normalized as ProjectTypeMessageKey)
 		: 'project'
 }
@@ -1036,7 +1041,7 @@ export function formatReportItemType(
 	type: string | undefined,
 ): string {
 	const key =
-		type && type in reportItemTypeMessages
+		type && Object.hasOwn(reportItemTypeMessages, type)
 			? (type as keyof typeof reportItemTypeMessages)
 			: 'content'
 	return formatMessage(reportItemTypeMessages[key])
@@ -1080,7 +1085,7 @@ export const reportTypeMessages = defineMessages({
 export function formatReportType(formatMessage: FormatMessage, type: string | undefined): string {
 	if (!type) return ''
 
-	if (type in reportTypeMessages) {
+	if (Object.hasOwn(reportTypeMessages, type)) {
 		return formatMessage(reportTypeMessages[type as keyof typeof reportTypeMessages])
 	}
 
@@ -1457,10 +1462,16 @@ export const projectCompatibilityMessages = defineMessages({
 	},
 })
 
-export const fileTypeMessages: Record<
-	Labrinth.Versions.v3.FileType | 'primary',
-	MessageDescriptor
-> = {
+export type VersionFileType =
+	| 'required-resource-pack'
+	| 'optional-resource-pack'
+	| 'sources-jar'
+	| 'dev-jar'
+	| 'javadoc-jar'
+	| 'signature'
+	| 'unknown'
+
+export const fileTypeMessages: Record<VersionFileType | 'primary', MessageDescriptor> = {
 	primary: defineMessage({
 		id: 'version.file-type.primary',
 		defaultMessage: 'Primary',

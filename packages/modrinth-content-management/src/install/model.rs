@@ -1,16 +1,16 @@
 use chrono::{DateTime, Utc};
+use rsfx::schema::Schema;
 use serde::{Deserialize, Serialize};
 
 use crate::shared::ContentType;
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(
+    Clone, Debug, Default, Deserialize, Eq, PartialEq, Schema, Serialize,
+)]
 pub struct ResolutionPreferences {
     #[serde(default)]
-    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub game_versions: Vec<String>,
     #[serde(default)]
-    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub loaders: Vec<String>,
 }
 
@@ -57,24 +57,21 @@ impl VersionType {
     pub const ALL: [Self; 3] = [Self::Release, Self::Beta, Self::Alpha];
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Schema, Serialize)]
 pub struct ResolveContentPlan {
     pub primary: ResolvedContent,
     pub dependencies: Vec<ResolvedContent>,
     pub skipped: Vec<SkippedContent>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Schema, Serialize)]
 pub struct ResolvedContent {
     pub project_id: String,
     pub version_id: String,
     pub dependent_on_version_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Schema, Serialize)]
 pub struct SkippedContent {
     pub project_id: String,
     pub version_id: Option<String>,
@@ -82,8 +79,7 @@ pub struct SkippedContent {
     pub reason: SkippedReason,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Schema, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkippedReason {
     AlreadyInstalled,

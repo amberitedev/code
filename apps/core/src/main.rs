@@ -3,6 +3,9 @@
 // The engine's share and install futures nest deeper than the default allows.
 #![recursion_limit = "256"]
 
+// What the App reaches on this Core. Its Rust code lives in this crate, so the root brings it.
+rsfx::import!({ CoreRpcs } from "@amberite/contracts/core-rpcs");
+
 mod access;
 mod api;
 mod backups;
@@ -11,6 +14,7 @@ mod daemon;
 mod db;
 mod network;
 mod servers;
+mod settings;
 mod storage;
 mod update;
 mod util;

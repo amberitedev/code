@@ -1,0 +1,478 @@
+//! The content calls each fail with their own errors.
+
+use futures::StreamExt;
+use rsfx::persistence::BackingPersistence;
+use rsfx::rpc::RpcClient;
+use serde_json::json;
+use shared::Side;
+use std::sync::Arc;
+
+use super::super::EngineRpcs;
+use super::super::engine_rpcs::RemoveInstance;
+use super::super::engine_rpcs::{
+    AddProjectFromVersion, GetLinkedModpack, InstallProjectWithDependencies,
+    ListInstallCandidates, ListInstanceProjects, ListPackExportCandidates,
+    RefreshContentUpdates, RemoveProject, RepairContent, SetProjectLocked,
+    SetSide, SetSidesUnlocked, SwitchProjectVersion, SyncContentFiles,
+    ToggleProject, UpdateProject, WatchContent,
+};
+use super::super::shared::modrinth;
+use super::{
+    Ended, FakeModrinth, client, config, failed, failure, list_until, mine,
+    serve,
+};
+use crate::Engine;
+use crate::state::tests::{add_instance, engine};
+use crate::state::{
+    CacheValue, CachedEntry, CachedFile, EditInstance, InstanceInstallStage,
+    InstanceLink,
+};
+
+rsfx::import!({
+    ContentRow, ContentSide, DownloadReason, ProjectType
+} from "@amberite/contracts/engine");
+
+/// A client of an engine of `side` that lets its host in everywhere, with the instance `mine`,
+/// and the page Modrinth's answers are cached in.
+async fn modrinth_host(
+    dir: &std::path::Path,
+    side: Side,
+) -> (Arc<Engine>, RpcClient<EngineRpcs>, BackingPersistence) {
+    let mut config = config(dir.to_path_buf()).await;
+    config.side = side;
+    let page = config.persistence.clone();
+    let engine = Engine::new(config).await.unwrap();
+    add_instance(&engine, "mine", "mine").await;
+    std::fs::create_dir_all(mine(dir).join("mods")).unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(super::Host));
+    (engine, client, page)
+}
+
+/// Modrinth already answered that `key` has no such thing.
+fn not_found(page: &BackingPersistence, key: &str, tag: &str) {
+    page.make("modrinth").set(
+        key,
+        json!({"_tag": "Failure", "cause": [{"_tag": "Fail", "error": {"_tag": tag}}]}),
+        None,
+    );
+}
+
+fn toggle(path: &str) -> ToggleProject {
+    ToggleProject {
+        instance_id: "mine".into(),
+        project_path: path.into(),
+        desired_enabled: None,
+    }
+}
+
+fn remove(path: &str) -> RemoveProject {
+    RemoveProject {
+        instance_id: "mine".into(),
+        project_path: path.into(),
+    }
+}
+
+fn freeze(path: &str) -> SetProjectLocked {
+    SetProjectLocked {
+        instance_id: "mine".into(),
+        project_path: path.into(),
+        locked: true,
+    }
+}
+
+fn switch(path: &str) -> SwitchProjectVersion {
+    SwitchProjectVersion {
+        instance_id: "mine".into(),
+        project_path: path.into(),
+        version_id: "v".into(),
+    }
+}
+
+fn update(path: &str) -> UpdateProject {
+    UpdateProject {
+        instance_id: "mine".into(),
+        project_path: path.into(),
+    }
+}
+
+fn side(path: &str) -> SetSide {
+    SetSide {
+        instance_id: "mine".into(),
+        project_path: path.into(),
+        side: ContentSide::Server,
+        enabled: false,
+    }
+}
+
+fn watch(instance_id: &str) -> WatchContent {
+    WatchContent {
+        instance_id: instance_id.into(),
+    }
+}
+
+fn candidates() -> ListInstallCandidates {
+    ListInstallCandidates {
+        project_id: "p".into(),
+        project_type: ProjectType::Mod,
+        targets: vec![],
+    }
+}
+
+#[tokio::test]
+async fn access_fails_as_each_call_declares() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = client(dir.path(), &["mine", "theirs"]).await;
+    let theirs = RemoveProject {
+        instance_id: "theirs".into(),
+        project_path: "mods/a.jar".into(),
+    };
+    assert_eq!(failed(client.call(theirs).await), "Forbidden");
+    let mut theirs = client.stream(watch("theirs"));
+    assert_eq!(failed(theirs.next().await.unwrap()), "Forbidden");
+    // Install candidates need the engine's owner, which this caller is not.
+    assert_eq!(failed(client.call(candidates()).await), "Forbidden");
+
+    let (_, host, _) =
+        modrinth_host(&dir.path().join("host"), Side::Client).await;
+    let ghost = ToggleProject {
+        instance_id: "ghost".into(),
+        project_path: "mods/a.jar".into(),
+        desired_enabled: None,
+    };
+    assert_eq!(failed(host.call(ghost).await), "InstanceNotFound");
+    let mut ghost = host.stream(watch("ghost"));
+    assert_eq!(failed(ghost.next().await.unwrap()), "InstanceNotFound");
+
+    let ended = serve(engine(dir.path().join("ended")).await, Arc::new(Ended));
+    assert_eq!(
+        failed(ended.call(toggle("mods/a.jar")).await),
+        "SessionEnded"
+    );
+    assert_eq!(failed(ended.call(candidates()).await), "SessionEnded");
+}
+
+#[tokio::test]
+async fn an_instance_that_installs_keeps_its_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, client, _) = modrinth_host(dir.path(), Side::Client).await;
+    crate::state::instances::commands::set_instance_install_stage(
+        "mine",
+        InstanceInstallStage::PackInstalling,
+        &engine.pool,
+    )
+    .await
+    .unwrap();
+
+    let error = failure(client.call(remove("mods/a.jar")).await);
+    assert_eq!(error["_tag"], "ContentLocked");
+    assert_eq!(error["reason"], "installing");
+    let version = AddProjectFromVersion {
+        instance_id: "mine".into(),
+        version_id: "v".into(),
+        reason: DownloadReason::Standalone,
+        dependent_on_version_id: None,
+    };
+    assert_eq!(failed(client.call(version).await), "ContentLocked");
+}
+
+#[tokio::test]
+async fn a_path_outside_the_instance_is_invalid() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, _) = modrinth_host(dir.path(), Side::Client).await;
+
+    for path in ["../outside.jar", "mods/../../outside.jar"] {
+        let error = failure(client.call(toggle(path)).await);
+        assert_eq!(error["_tag"], "InvalidPath");
+        assert_eq!(error["path"], path);
+        assert_eq!(failed(client.call(remove(path)).await), "InvalidPath");
+        assert_eq!(failed(client.call(freeze(path)).await), "InvalidPath");
+        assert_eq!(failed(client.call(switch(path)).await), "InvalidPath");
+        assert_eq!(failed(client.call(update(path)).await), "InvalidPath");
+    }
+    let parent = ListPackExportCandidates {
+        instance_id: "mine".into(),
+        parent: Some("../outside".into()),
+    };
+    assert_eq!(failed(client.call(parent).await), "InvalidPath");
+}
+
+#[tokio::test]
+async fn content_the_instance_does_not_have_is_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, _) = modrinth_host(dir.path(), Side::Client).await;
+
+    let error = failure(client.call(toggle("mods/none.jar")).await);
+    assert_eq!(error["_tag"], "ContentNotFound");
+    assert_eq!(error["path"], "mods/none.jar");
+    assert_eq!(
+        failed(client.call(freeze("mods/none.jar")).await),
+        "ContentNotFound"
+    );
+    // A folder that holds no content is not content either.
+    assert_eq!(
+        failed(client.call(remove("options.txt")).await),
+        "ContentNotFound"
+    );
+}
+
+#[tokio::test]
+async fn a_frozen_file_keeps_its_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, _) = modrinth_host(dir.path(), Side::Client).await;
+    std::fs::write(mine(dir.path()).join("mods/a.jar"), b"not a jar").unwrap();
+    client
+        .call(SyncContentFiles {
+            instance_id: "mine".into(),
+        })
+        .await
+        .unwrap();
+    client.call(freeze("mods/a.jar")).await.unwrap();
+
+    let error = failure(client.call(switch("mods/a.jar")).await);
+    assert_eq!(error["_tag"], "ProjectFrozen");
+    assert_eq!(error["path"], "mods/a.jar");
+    assert_eq!(
+        failed(client.call(update("mods/a.jar")).await),
+        "ProjectFrozen"
+    );
+}
+
+#[tokio::test]
+async fn a_version_modrinth_does_not_have_is_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, page) = modrinth_host(dir.path(), Side::Client).await;
+    not_found(&page, "GetVersion:v", "VersionNotFound");
+
+    let version = AddProjectFromVersion {
+        instance_id: "mine".into(),
+        version_id: "v".into(),
+        reason: DownloadReason::Standalone,
+        dependent_on_version_id: None,
+    };
+    assert_eq!(failed(client.call(version).await), "VersionNotFound");
+}
+
+#[tokio::test]
+async fn a_project_with_no_version_for_the_instance_has_no_compatible_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, page) = modrinth_host(dir.path(), Side::Client).await;
+    // The only version is for Forge and an older game, and `mine` runs Fabric on 1.21.1.
+    let version = json!({
+        "id": "v", "project_id": "p", "author_id": "a", "name": "Old",
+        "version_number": "1.0.0", "version_type": "release", "status": "listed",
+        "featured": false, "date_published": "2020-01-01T00:00:00Z", "downloads": 0,
+        "loaders": ["forge"], "game_versions": ["1.12.2"], "dependencies": [], "files": [],
+    });
+    page.make("modrinth").set(
+        "GetProjectVersions:p",
+        json!({"_tag": "Success", "value": [version]}),
+        None,
+    );
+
+    let install = InstallProjectWithDependencies {
+        instance_id: "mine".into(),
+        project_id: "p".into(),
+        version_id: None,
+        content_type: modrinth(&modrinth_content_management::ContentType::Mod),
+        selected: None,
+    };
+    let error = failure(client.call(install).await);
+    assert_eq!(error["_tag"], "NoCompatibleVersion");
+    assert_eq!(error["projectId"], "p");
+}
+
+#[tokio::test]
+async fn a_linked_modpack_modrinth_no_longer_has_is_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, client, page) = modrinth_host(dir.path(), Side::Client).await;
+    let link = EditInstance {
+        link: Some(InstanceLink::ModrinthModpack {
+            project_id: "p".into(),
+            version_id: "v".into(),
+        }),
+        ..Default::default()
+    };
+    crate::instance::edit(&engine, "mine", link).await.unwrap();
+    not_found(&page, "GetProject:p", "ProjectNotFound");
+    not_found(&page, "GetVersion:v", "VersionNotFound");
+
+    let modpack = GetLinkedModpack {
+        instance_id: "mine".into(),
+    };
+    assert_eq!(failed(client.call(modpack).await), "ProjectNotFound");
+}
+
+#[tokio::test]
+async fn only_a_server_has_sides_and_repairs_its_pack() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, _) = modrinth_host(dir.path(), Side::Client).await;
+
+    let refused = |error: serde_json::Value, operation: &str| {
+        assert_eq!(error["_tag"], "NotForThisKind");
+        assert_eq!(error["operation"], operation);
+        assert_eq!(error["kind"]["_tag"], "Client");
+    };
+    refused(failure(client.call(side("mods/a.jar")).await), "SetSide");
+    let unlocked = SetSidesUnlocked {
+        instance_id: "mine".into(),
+        project_path: "mods/a.jar".into(),
+        unlocked: true,
+    };
+    refused(failure(client.call(unlocked).await), "SetSidesUnlocked");
+    let repair = RepairContent {
+        instance_id: "mine".into(),
+    };
+    refused(failure(client.call(repair).await), "RepairContent");
+}
+
+#[tokio::test]
+async fn an_addon_of_a_server_is_named_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, _) = modrinth_host(dir.path(), Side::Server).await;
+
+    assert_eq!(failed(client.call(side("../a.jar")).await), "InvalidPath");
+    assert_eq!(failed(client.call(side("notes.txt")).await), "NotAnAddon");
+    let error = failure(client.call(side("mods/none.jar")).await);
+    assert_eq!(error["_tag"], "ContentNotFound");
+    assert_eq!(error["path"], "mods/none.jar");
+    let repair = RepairContent {
+        instance_id: "mine".into(),
+    };
+    assert_eq!(failed(client.call(repair).await), "FollowsNoPack");
+}
+
+#[tokio::test]
+async fn the_calls_that_only_read_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, _) = modrinth_host(dir.path(), Side::Client).await;
+
+    let projects = client
+        .call(ListInstanceProjects {
+            instance_id: "mine".into(),
+        })
+        .await
+        .unwrap();
+    assert!(projects.is_empty());
+}
+
+fn row<'a>(rows: &'a [ContentRow], path: &str) -> Option<&'a ContentRow> {
+    rows.iter().find(|row| row.path == path)
+}
+
+#[tokio::test]
+async fn the_content_list_follows_each_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, _) = modrinth_host(dir.path(), Side::Client).await;
+    let mods = mine(dir.path()).join("mods");
+    std::fs::write(mods.join("a.jar"), b"not a jar").unwrap();
+    let sync = || SyncContentFiles {
+        instance_id: "mine".into(),
+    };
+    client.call(sync()).await.unwrap();
+
+    let mut rows = client.stream(watch("mine"));
+    let first = list_until(&mut rows, |rows| !rows.is_empty()).await;
+    assert!(row(&first, "mods/a.jar").unwrap().enabled);
+
+    client.call(toggle("mods/a.jar")).await.unwrap();
+    list_until(&mut rows, |rows| {
+        row(rows, "mods/a.jar").is_some_and(|row| !row.enabled)
+    })
+    .await;
+
+    std::fs::write(mods.join("b.jar"), b"another").unwrap();
+    client.call(sync()).await.unwrap();
+    list_until(&mut rows, |rows| row(rows, "mods/b.jar").is_some()).await;
+
+    client.call(remove("mods/a.jar")).await.unwrap();
+    let last =
+        list_until(&mut rows, |rows| row(rows, "mods/a.jar").is_none()).await;
+    let paths: Vec<_> = last.iter().map(|row| row.path.as_str()).collect();
+    assert_eq!(paths, ["mods/b.jar"]);
+}
+
+#[tokio::test]
+async fn refresh_shows_the_updates_it_finds_in_the_content_list() {
+    use sha1::Digest;
+
+    let dir = tempfile::tempdir().unwrap();
+    let jar = b"version 1";
+    let hash = hex::encode(sha1::Sha1::digest(jar));
+    let newer = json!({
+        "id": "v2", "project_id": "p", "author_id": "a", "name": "Newer",
+        "version_number": "2.0.0", "version_type": "release", "status": "listed",
+        "featured": false, "date_published": "2026-01-01T00:00:00Z", "downloads": 0,
+        "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
+        "files": [{
+            "url": "https://cdn.modrinth.com/data/p/versions/v2/a.jar",
+            "filename": "a.jar", "primary": true, "size": 9,
+            "hashes": {"sha1": "0".repeat(40)},
+        }],
+    });
+    let modrinth = FakeModrinth::default();
+    modrinth.answer(
+        "/v2/version_files/update_many",
+        200,
+        json!({ hash.clone(): [newer] }),
+    );
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.modrinth_api = Some(modrinth.serve().await);
+    let engine = Engine::new(config).await.unwrap();
+    add_instance(&engine, "mine", "mine").await;
+    let mods = mine(dir.path()).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("a.jar"), jar).unwrap();
+    // Modrinth already said the file is version v1 of project p.
+    let known = CacheValue::File(CachedFile {
+        hash,
+        project_id: "p".into(),
+        version_id: "v1".into(),
+    });
+    CachedEntry::upsert_many(&[known.get_entry()], &engine.pool)
+        .await
+        .unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(super::Host));
+    client
+        .call(SyncContentFiles {
+            instance_id: "mine".into(),
+        })
+        .await
+        .unwrap();
+
+    let mut rows = client.stream(watch("mine"));
+    let first = list_until(&mut rows, |rows| !rows.is_empty()).await;
+    assert_eq!(row(&first, "mods/a.jar").unwrap().update_version_id, None);
+
+    client
+        .call(RefreshContentUpdates {
+            instance_id: "mine".into(),
+        })
+        .await
+        .unwrap();
+    list_until(&mut rows, |rows| {
+        row(rows, "mods/a.jar")
+            .is_some_and(|row| row.update_version_id.as_deref() == Some("v2"))
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deleting_the_instance_ends_its_content_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, _) = modrinth_host(dir.path(), Side::Client).await;
+    let mut changes = client.stream(watch("mine"));
+    assert!(matches!(changes.next().await, Some(Ok(_))));
+
+    client
+        .call(RemoveInstance { id: "mine".into() })
+        .await
+        .unwrap();
+    let ended = loop {
+        match changes.next().await.unwrap() {
+            Ok(_) => continue,
+            ended => break ended,
+        }
+    };
+    assert_eq!(failed(ended), "InstanceNotFound");
+    assert!(changes.next().await.is_none());
+}

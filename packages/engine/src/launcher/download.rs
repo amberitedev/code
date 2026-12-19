@@ -5,7 +5,7 @@ use crate::launcher::profile::{
 };
 
 use crate::install::{
-    InstallErrorContext, InstallPhaseDetails, InstallPhaseId, InstallProgress,
+    InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
 };
 use crate::instance::QuickPlayType;
@@ -13,15 +13,11 @@ use crate::launcher::library::LibraryExt;
 use crate::launcher::parse_rules;
 use crate::{
     ErrorKind,
-    event::{
-        LoadingBarId,
-        emit::{emit_loading, loading_try_for_each_concurrent},
-    },
+    feeds::{LoadingBarId, emit_loading, loading_try_for_each_concurrent},
     state::Engine,
     util::{fetch::*, io},
 };
 use anyhow::{Context, bail};
-use contracts::Side;
 use futures::prelude::*;
 use minecraft_meta_manifest::minecraft::{LoggingConfiguration, LoggingSide};
 use minecraft_meta_manifest::{
@@ -30,6 +26,7 @@ use minecraft_meta_manifest::{
     minecraft::{Asset, AssetsIndex, Library, Version as GameVersion},
 };
 use reqwest::Method;
+use shared::Side;
 use std::{
     future::Future,
     pin::Pin,
@@ -135,17 +132,6 @@ impl MinecraftDownloadProgress {
             )
             .await
     }
-
-    async fn set_context(
-        &self,
-        context: InstallErrorContext,
-    ) -> crate::Result<()> {
-        self.reporter.set_transient_context(context).await
-    }
-
-    async fn persist_failure_context(&self, context: InstallErrorContext) {
-        self.reporter.persist_failure_context(context).await;
-    }
 }
 
 async fn fetch_minecraft_file(
@@ -154,16 +140,7 @@ async fn fetch_minecraft_file(
     sha1: Option<&str>,
     expected_size: Option<u64>,
     progress: Option<MinecraftDownloadProgress>,
-    context: InstallErrorContext,
 ) -> crate::Result<DownloadedFile> {
-    let mut context = context;
-    context.urls.push(url.to_string());
-    context.expected_hash = sha1.map(str::to_string);
-    context.expected_size = expected_size;
-    if let Some(progress) = &progress {
-        progress.set_context(context.clone()).await?;
-    }
-
     let Some(progress) = progress else {
         return fetch_file(
             url,
@@ -193,7 +170,7 @@ async fn fetch_minecraft_file(
         }
     };
 
-    let bytes = match fetch_file(
+    let bytes = fetch_file(
         url,
         sha1,
         None,
@@ -203,14 +180,7 @@ async fn fetch_minecraft_file(
         Some(&mut progress_fn as &mut FetchProgressFn<'_>),
         &st.directories.store_staging_dir(),
     )
-    .await
-    {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            progress.persist_failure_context(context).await;
-            return Err(error);
-        }
-    };
+    .await?;
 
     if let Some(expected_size) = expected_size {
         let downloaded = last_downloaded.load(Ordering::Relaxed);
@@ -617,11 +587,6 @@ async fn download_server_jar(
             Some(&download.sha1.to_string()),
             Some(download.size as u64),
             progress,
-            InstallErrorContext::new("download Minecraft server")
-                .minecraft_version(game_version.to_string())
-                .file_path("server.jar".to_string())
-                .target_path(path.display().to_string())
-                .build(),
         )
         .await?;
         bytes
@@ -677,7 +642,6 @@ pub async fn download_version_info(
     loader: Option<&LoaderVersion>,
     force: Option<bool>,
     loading_bar: Option<&LoadingBarId>,
-    reporter: Option<&InstallProgressReporter>,
 ) -> crate::Result<GameVersionInfo> {
     let version_id = loader.map_or(version.id.to_string(), |it| {
         format!("{}-{}", version.id, it.id)
@@ -713,19 +677,6 @@ pub async fn download_version_info(
             &version.id,
             version.url
         );
-        if let Some(reporter) = reporter {
-            reporter
-                .set_context(
-                    InstallErrorContext::new(
-                        "download Minecraft version metadata",
-                    )
-                    .minecraft_version(version.id.to_string())
-                    .urls(vec![version.url.to_string()])
-                    .target_path(path.display().to_string())
-                    .build(),
-                )
-                .await?;
-        }
         let mut info: GameVersionInfo = fetch_json(
             Method::GET,
             version.url.as_str(),
@@ -739,19 +690,6 @@ pub async fn download_version_info(
         .context(format!("fetching Minecraft {} version info", version.id))?;
 
         if let Some(loader) = loader {
-            if let Some(reporter) = reporter {
-                reporter
-                    .set_context(
-                        InstallErrorContext::new(
-                            "download loader version metadata",
-                        )
-                        .minecraft_version(version.id.to_string())
-                        .urls(vec![loader.url.to_string()])
-                        .target_path(path.display().to_string())
-                        .build(),
-                    )
-                    .await?;
-            }
             let partial: d::profile::ProfileMetadata = fetch_json(
                 Method::GET,
                 loader.url.as_str(),
@@ -821,11 +759,6 @@ pub async fn download_client(
             Some(&client_download.sha1.to_string()),
             Some(client_download.size as u64),
             progress,
-            InstallErrorContext::new("download Minecraft client")
-                .minecraft_version(version.to_string())
-                .file_path(format!("{version}.jar"))
-                .target_path(path.display().to_string())
-                .build(),
         )
         .await?;
         bytes
@@ -874,11 +807,6 @@ pub async fn download_assets_index(
             None,
             Some(version.asset_index.size as u64),
             progress,
-            InstallErrorContext::new("download Minecraft assets index")
-                .minecraft_version(version.id.to_string())
-                .file_path(format!("{}.json", version.asset_index.id))
-                .target_path(path.display().to_string())
-                .build(),
         )
         .await?;
         let index: AssetsIndex = read_json(index.path(), &st.io_semaphore)
@@ -954,10 +882,6 @@ pub async fn download_assets(
 									Some(&hash),
                                     Some(asset.size as u64),
                                     fetch_progress.clone(),
-                                    InstallErrorContext::new("download Minecraft asset")
-                                        .file_path(name.clone())
-                                        .target_path(resource_path.display().to_string())
-                                        .build(),
                                 ))
                                 .await?;
                             resource.copy_to(&resource_path, &st.io_semaphore).await?;
@@ -974,10 +898,6 @@ pub async fn download_assets(
 									Some(&hash),
                                     Some(asset.size as u64),
                                     fetch_progress.clone(),
-                                    InstallErrorContext::new("download Minecraft asset")
-                                        .file_path(name.clone())
-                                        .target_path(legacy_resource_path.display().to_string())
-                                        .build(),
                                 ))
                                 .await?;
                             resource.copy_to(&legacy_resource_path, &st.io_semaphore).await?;
@@ -1064,40 +984,26 @@ pub async fn download_libraries(
 						sha1.as_ref().map(ToString::to_string).as_deref(),
 						size.map(u64::from),
                         progress.clone(),
-                        InstallErrorContext::new("download Minecraft native library")
-                            .minecraft_version(version.to_string())
-                            .file_path(library.name.clone())
-                            .target_path(
-                                st.directories
-                                    .version_natives_dir(version)
-                                    .display()
-                                    .to_string(),
-                            )
-                            .build(),
                     )
                     .await?;
 
-                    if let Ok(mut archive) =
-                        zip::ZipArchive::new(std::fs::File::open(data.path())?)
-                    {
-                        match archive.extract(
-                            st.directories.version_natives_dir(version),
-                        ) {
-                            Ok(_) => tracing::debug!(
-                                "Fetched native {}",
-                                &library.name
-                            ),
+                    let natives = st.directories.version_natives_dir(version);
+                    let name = library.name.clone();
+                    // A natives jar holds megabytes to unpack: on a runtime thread, that stalls
+                    // the tasks queued behind it.
+                    tokio::task::spawn_blocking(move || -> crate::Result<()> {
+                        let file = std::fs::File::open(data.path())?;
+                        match zip::ZipArchive::new(file)
+                            .and_then(|mut archive| archive.extract(natives))
+                        {
+                            Ok(()) => tracing::debug!("Fetched native {name}"),
                             Err(err) => tracing::error!(
-                                "Failed extracting native {}. err: {err}",
-                                &library.name
+                                "Failed extracting native {name}. err: {err}"
                             ),
                         }
-                    } else {
-                        tracing::error!(
-                            "Failed extracting native {}",
-                            &library.name
-                        );
-                    }
+                        Ok(())
+                    })
+                    .await??;
             } else {
 					let artifact_path =
 						d::util::get_path_from_artifact(&library.name)?;
@@ -1124,11 +1030,6 @@ pub async fn download_libraries(
 							Some(&artifact.sha1.to_string()),
                         Some(artifact.size as u64),
                         progress.clone(),
-                        InstallErrorContext::new("download Minecraft library")
-                            .minecraft_version(version.to_string())
-                            .file_path(library.name.clone())
-                            .target_path(path.display().to_string())
-                            .build(),
                     )
                     .await?;
                     bytes
@@ -1240,11 +1141,6 @@ pub async fn download_log_config(
             Some(&log_download.sha1.to_string()),
             Some(log_download.size as u64),
             progress,
-            InstallErrorContext::new("download Minecraft log config")
-                .minecraft_version(version_info.id.to_string())
-                .file_path(log_download.id.clone())
-                .target_path(path.display().to_string())
-                .build(),
         )
         .await?;
         bytes

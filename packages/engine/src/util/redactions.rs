@@ -7,10 +7,13 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 #[derive(Serialize, Debug, Default)] // Not deserialize
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 #[serde(transparent)]
 pub struct CensoredString(String);
 impl CensoredString {
+    pub fn into_string(self) -> String {
+        self.0
+    }
+
     pub(crate) fn censor(
         mut s: String,
         credentials_list: &[SavedMinecraftAccount],

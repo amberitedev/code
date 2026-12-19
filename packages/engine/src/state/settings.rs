@@ -4,29 +4,23 @@ use serde::{Deserialize, Serialize};
 
 /// Minecraft memory settings
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct MemorySettings {
     pub maximum: u32,
 }
 
 /// Game window size
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct WindowSize(pub u16, pub u16);
 
 /// Game initialization hooks
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 #[serde_with::serde_as]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct Hooks {
     #[serde_as(as = "serde_with::NoneAsEmptyString")]
-    #[cfg_attr(feature = "export-ts", ts(as = "String"))]
     pub pre_launch: Option<String>,
     #[serde_as(as = "serde_with::NoneAsEmptyString")]
-    #[cfg_attr(feature = "export-ts", ts(as = "String"))]
     pub wrapper: Option<String>,
     #[serde_as(as = "serde_with::NoneAsEmptyString")]
-    #[cfg_attr(feature = "export-ts", ts(as = "String"))]
     pub post_exit: Option<String>,
 }
 
@@ -35,7 +29,6 @@ pub struct Hooks {
     Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq,
 )]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub enum SandboxMode {
     #[default]
     Never,
@@ -46,7 +39,6 @@ pub enum SandboxMode {
 /// Sandbox mode and the extra access granted to sandboxed instances
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(default)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SandboxSettings {
     pub mode: SandboxMode,
     pub allow_network: bool,
@@ -58,7 +50,6 @@ pub struct SandboxSettings {
 /// Per-instance sandbox overrides; [`None`] fields use the app defaults
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 #[serde(default)]
-#[cfg_attr(feature = "export-ts", derive(ts_rs::TS))]
 pub struct SandboxOverrides {
     pub mode: Option<SandboxMode>,
     pub allow_network: Option<bool>,

@@ -1,99 +1,148 @@
-import { backend } from '@amberite/contracts/backend'
+import { Paths } from '@amberite/contracts/backend'
+import { env } from 'cloudflare:workers'
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import * as ErrorReporter from 'effect/ErrorReporter'
+import * as Layer from 'effect/Layer'
+import {
+	Headers,
+	HttpMiddleware,
+	HttpRouter,
+	HttpServerRequest,
+	HttpServerResponse,
+} from 'effect/http'
 
-import { accountRoutes } from './accounts'
-import { ApiError, errorResponse, routePath } from './common/http'
-import { noBody, route, serve } from './common/router'
-import { reportError } from './common/sentry'
+import { tokenOf } from './common/auth'
+import { sentryReporter } from './common/sentry'
+import { Bindings, CallerIp, isolateServices, Origin, WaitUntil } from './common/services'
 import type { Env } from './common/types'
-import { coreRoutes } from './cores'
-import { devRoutes } from './dev'
-import { handleSharing } from './sharing'
-import { socialRoutes } from './social'
+import { linkCore } from './cores/link'
+import { waitForSignIn } from './cores/sign-in'
+import { TicketKey } from './cores/tickets'
+import { rpcRoute } from './rpc'
+import { getIcon } from './sharing/shares'
+import { getAvatar } from './social'
+import { friendsSocket } from './social/socket'
 export { CoreLink } from './cores/link'
 export { CoreSignIn } from './cores/sign-in'
 export { FriendsHub } from './social/socket'
 
-const routes = [
-	route(backend.CheckHealth, noBody, async ({ env }) => {
-		await env.DB.prepare('SELECT 1 FROM users LIMIT 1').first()
-	}),
-	...devRoutes,
-	...coreRoutes,
-]
+const webRequest = Effect.orDie(
+	Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+		HttpServerRequest.toWeb(request),
+	),
+)
 
-const labrinthRoutes = [...accountRoutes, ...socialRoutes]
+/** How a plain route answers a contract error: its tag and message, with the HTTP status. */
+const STATUS: Record<string, number> = {
+	InvalidCredentials: 401,
+	AccountLocked: 403,
+	NotFound: 404,
+	CodeExpired: 410,
+	CoreRemoved: 410,
+}
+
+/** A plain route: a socket or an image, answered as the Web `Response` it makes. */
+const plain = <E extends { readonly _tag: string; readonly message: string }, R>(
+	answer: Effect.Effect<Response, E, R>,
+) =>
+	answer.pipe(
+		Effect.map((response) => HttpServerResponse.raw(response)),
+		Effect.catch(({ _tag, message }) =>
+			Effect.succeed(
+				HttpServerResponse.jsonUnsafe({ _tag, message }, { status: STATUS[_tag] ?? 400 }),
+			),
+		),
+	)
+
+/** A path parameter the router matched, which its pattern always names. */
+const param = (name: string) => Effect.map(HttpRouter.params, (params) => params[name] ?? '')
+
+const routes = Layer.mergeAll(
+	HttpRouter.add(
+		'GET',
+		Paths.waitForSignIn,
+		plain(
+			Effect.flatMap(webRequest, (request) =>
+				waitForSignIn(request, tokenOf(Headers.fromInput(request.headers))),
+			),
+		),
+	),
+	HttpRouter.add('GET', Paths.linkCore, plain(Effect.flatMap(webRequest, linkCore))),
+	HttpRouter.add('GET', Paths.friends, plain(Effect.flatMap(webRequest, friendsSocket))),
+	HttpRouter.add(
+		'GET',
+		'/v1/icons/:id/:upload',
+		plain(Effect.flatMap(Effect.all({ id: param('id'), upload: param('upload') }), getIcon)),
+	),
+	HttpRouter.add(
+		'GET',
+		'/avatars/:userId/:revision',
+		plain(
+			Effect.flatMap(
+				Effect.all({ userId: param('userId'), revision: param('revision') }),
+				getAvatar,
+			),
+		),
+	),
+)
+
+/** Whether a browser page at `origin` may call this backend. */
+const corsOrigin = (env: Env) => (origin: string) => {
+	if ((env.CORS_ORIGINS ?? '').split(',').includes(origin)) return true
+	if (env.LOCAL_DEV !== 'true') return false
+	if (origin === 'tauri://localhost') return true
+	try {
+		const { hostname } = new URL(origin)
+		return ['localhost', '127.0.0.1', '[::1]'].includes(hostname) || hostname.endsWith('.localhost')
+	} catch {
+		return false
+	}
+}
+
+// A socket's upgrade answer goes out untouched: adding a header to it copies the `Response`,
+// which drops its socket.
+const cors = HttpRouter.middleware(
+	(app) =>
+		Effect.gen(function* () {
+			const request = yield* HttpServerRequest.HttpServerRequest
+			if (request.headers.upgrade?.toLowerCase() === 'websocket') return yield* app
+			return yield* HttpMiddleware.cors({
+				allowedOrigins: corsOrigin(yield* Bindings),
+				allowedMethods: ['GET', 'POST'],
+				allowedHeaders: [
+					'authorization',
+					'content-type',
+					'x-local-dev-secret',
+					'traceparent',
+					'b3',
+				],
+			})(app)
+		}),
+	{ global: true },
+)
 
 /**
- * labrinth's routes, under any of the `/v2`, `/v3` and `/_internal` prefixes upstream uses. Any
- * other `/auth/` route is refused here, so no sign-in falls through to another handler.
+ * The app, built once per isolate as it starts, which no request pays for. Building it must not do
+ * I/O or start a timer, which Workers forbids at global scope. What changes with each request comes
+ * with it as context.
  */
-async function serveLabrinth(request: Request, env: Env): Promise<Response | null> {
-	const path = routePath(request).replace(/^\/_internal(?=\/)/, '')
-	const response = await serve(labrinthRoutes, request, env, path)
-	if (response || !path.startsWith('/auth/')) return response
-	throw new ApiError(
-		501,
-		'unsupported',
-		'This authentication method has not been configured on this backend',
-	)
-}
-
-function corsOrigin(request: Request, env: Env): string | null {
-	const origin = request.headers.get('Origin')
-	if (!origin) return null
-	if ((env.CORS_ORIGINS ?? '').split(',').includes(origin)) return origin
-	if (env.LOCAL_DEV === 'true') {
-		try {
-			const parsed = new URL(origin)
-			if (
-				['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname) ||
-				parsed.hostname.endsWith('.localhost') ||
-				origin === 'tauri://localhost'
-			)
-				return origin
-		} catch {
-			return null
-		}
-	}
-	return null
-}
+const { handler } = HttpRouter.toWebHandler(
+	Layer.mergeAll(routes, rpcRoute, cors, ErrorReporter.layer([sentryReporter])).pipe(
+		Layer.provide(TicketKey.layer),
+		Layer.provideMerge(isolateServices(env)),
+	),
+	{ disableLogger: true },
+)
 
 export default {
-	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-		const origin = corsOrigin(request, env)
-		let response: Response
-		try {
-			if (request.method === 'OPTIONS') response = new Response(null, { status: 204 })
-			else
-				response =
-					(await handleSharing(request, env)) ??
-					(await serve(routes, request, env)) ??
-					(await serveLabrinth(request, env)) ??
-					errorResponse(new ApiError(404, 'not_found', 'Not found'))
-		} catch (error) {
-			if (error instanceof ApiError) response = errorResponse(error)
-			else {
-				console.error(
-					'Backend request failed',
-					request.method,
-					new URL(request.url).pathname,
-					error,
-				)
-				reportError(error, request, env, ctx)
-				response = errorResponse(new ApiError(500, 'internal_error', 'An internal error occurred'))
-			}
-		}
-		if (response.status === 101) return response
-		if (origin) {
-			response.headers.set('Access-Control-Allow-Origin', origin)
-			response.headers.set('Vary', 'Origin')
-			response.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
-			response.headers.set(
-				'Access-Control-Allow-Headers',
-				'Authorization, Content-Type, Range, X-Local-Dev-Secret, X-Requested-With',
-			)
-			response.headers.set('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, ETag')
-		}
-		return response
+	fetch(request: Request, _env: Env, ctx: ExecutionContext): Promise<Response> {
+		return handler(
+			request,
+			Context.make(Origin, new URL(request.url).origin).pipe(
+				Context.add(CallerIp, request.headers.get('cf-connecting-ip')),
+				Context.add(WaitUntil, (promise: Promise<unknown>) => ctx.waitUntil(promise)),
+			),
+		)
 	},
 } satisfies ExportedHandler<Env>

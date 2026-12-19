@@ -12,14 +12,14 @@
 
 use std::{io, sync::Arc, time::Duration};
 
-use contracts::{Hash, backend::cores::HeldVersion};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use shared::Hash;
 use tokio::io::{
     AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines,
 };
 use tracing::warn;
 
-use crate::Store;
+use crate::{HeldVersion, Store};
 
 /// How long a call may take before Copal gives up on it.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -274,12 +274,11 @@ async fn write_line(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
 
     use super::*;
     use crate::{
         objects::{ListExt, list_of},
-        routes::tests::fixture,
+        server::tests::{done, fixture},
     };
 
     /// A client talking to `store` over in-memory pipes, as Copal does to `copal store`.
@@ -303,8 +302,10 @@ mod tests {
     async fn status_config_and_drop_go_over_the_pipes() {
         let f = fixture("core", 1 << 30, 1 << 30).await;
         let list = list_of(&[b"one", b"two"]);
-        let (_, answer) = f.upload(&list, &[b"one", b"two"], 100).await;
-        assert_eq!(answer, json!({ "complete": true }));
+        assert_eq!(
+            f.upload(&list, &[b"one", b"two"], 100).await.unwrap(),
+            done()
+        );
         let (client, _) = connect(Arc::clone(&f.store)).await;
 
         let status = client.status().await.unwrap();
@@ -312,7 +313,7 @@ mod tests {
         assert_eq!(
             status.versions,
             [HeldVersion {
-                root: list.root().to_string(),
+                root: list.root().into(),
                 bytes: 6
             }]
         );

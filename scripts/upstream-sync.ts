@@ -1,14 +1,9 @@
 #!/usr/bin/env node
 
-// Merges Modrinth into the current branch and prints a report of what is left to settle.
-//
-// Usage: node scripts/upstream-sync.ts [ref]        Start the merge and print the report.
-//                                                   Without a ref, fetches Modrinth's main.
-//        node scripts/upstream-sync.ts --continue   Once nothing is unmerged: regenerate the
-//                                                   lockfiles and make the merge commit.
-//
-// `git merge --abort` undoes a started merge. A file or folder we deleted stays deleted, and the
-// report lists every Modrinth change that left out.
+// Merges Modrinth into the current branch and prints a report of what is left to settle:
+// `node scripts/upstream-sync.ts [ref]` starts it (fetching Modrinth's main without a ref), and
+// `--continue` regenerates the lockfiles and makes the merge commit once nothing is unmerged.
+// `git merge --abort` undoes it. A file we deleted stays deleted; the report lists what that left out.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
@@ -17,9 +12,10 @@ import { type Merged, matches, mergeUpstream, ourPath } from './upstream-merge.t
 
 const MODRINTH = 'https://github.com/modrinth/code.git'
 
-// The folder we renamed. Its files are rewritten and hash-named, so git cannot pair them by
-// similarity; a file we moved on its own still looks like Modrinth's, and git pairs it.
-const MOVED = { 'packages/app-lib': 'packages/engine' }
+// Folders we renamed. The engine's files are rewritten and hash-named, so git cannot pair them by
+// similarity; Modrinth's Tauri host is our `apps/desktop`, and our `apps/app` is another program.
+// A file we moved on its own still looks like Modrinth's, and git pairs it.
+const MOVED = { 'packages/app-lib': 'packages/engine', 'apps/app': 'apps/desktop' }
 
 // Files nobody merges by hand. When both sides changed one, this side wins.
 const SIDES = [

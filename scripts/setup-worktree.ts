@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 
-// Prepares a checkout for work: dependencies and the engine's environment file. Its data comes
-// later, from the fixture its first dev start applies. T3 Code runs this when it creates a
-// worktree (see t3.json); it is safe to run again by hand.
-// Progress is recorded in .data/setup.json so an agent that starts before this finishes can tell
-// "still running" from "never ran". While running it names this process's pid: a pid that no longer
+// Prepares a checkout (rsfx submodule, dependencies, engine env file); safe to run again. Plain
+// Node, not Effect: t3.json runs it before the install, when no package can be imported.
+// Progress goes to .data/setup.json, naming this process's pid while it runs: a pid that no longer
 // exists means setup was killed, so run it again.
 
 import * as NodeChildProcess from 'node:child_process'
@@ -82,16 +80,20 @@ function copyEnvFile(): void {
 	console.log(`[setup] copied ${ENV_FILE}`)
 }
 
-// Install scripts write the shared .git/config, so two worktrees set up at once can collide.
-// One retry clears that. A stale lockfile fails instead of being rewritten, and with stdin closed a
-// prompt fails instead of waiting forever.
+// rsfx is a submodule, and the install links packages from it, so it is checked out first.
+// Both write the shared .git/config, so two worktrees set up at once can collide. One retry clears
+// that. A stale lockfile fails instead of being rewritten, and with stdin closed a prompt fails
+// instead of waiting forever.
 async function installDependencies(): Promise<boolean> {
 	for (const attempt of [1, 2]) {
 		if (cancelled) return false
-		if ((await run('vp i --frozen-lockfile -- --yes')) === 0) return true
+		const install = 'git submodule update --init && vp i --frozen-lockfile -- --yes'
+		if ((await run(install)) === 0) {
+			return true
+		}
 		if (cancelled) return false
-		error = 'vp i failed. Its output is in the setup terminal.'
-		console.error(`[setup] vp i failed${attempt === 1 ? '; retrying once' : ''}`)
+		error = 'The install failed. Its output is in the setup terminal.'
+		console.error(`[setup] install failed${attempt === 1 ? '; retrying once' : ''}`)
 	}
 	return false
 }

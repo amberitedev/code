@@ -1,119 +1,137 @@
-//! Updating Core. Owner only.
+//! Updating Core. Owner only; installing or rolling back needs a fresh ticket.
 
-use std::sync::Arc;
+use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
-use axum::{extract::State, http::HeaderMap};
-use contracts::{
-    ApiError, ErrorCode, Json,
-    core::{
-        Action, ChangeUpdateSettings, CheckForUpdate, GetUpdate, InstallUpdate,
-        Restarting, RollBack, UpdateStatus,
-    },
-    server::Req,
-};
-
-use super::{CoreState, internal};
+use super::{Core, die, fail, unary};
 use crate::{
-    access::{Caller, Dangerous, activity, fresh_ticket, require_owner},
+    CoreRpcs,
+    access::{Caller, activity},
+    core_rpcs::{
+        CheckForUpdate, CheckForUpdateError, GetUpdate, GetUpdateError,
+        InstallUpdate, InstallUpdateError, RollBack, RollBackError,
+    },
     update::UpdateError,
 };
 
-impl From<UpdateError> for ApiError {
-    fn from(error: UpdateError) -> Self {
-        let code = match &error {
-            UpdateError::Downgrade(..)
+rsfx::import!({
+    Action, Restarting, UpdateFailed, UpdateStatus, UpdateUnavailable
+} from "@amberite/contracts/core");
+
+pub fn register(
+    builder: RpcServerBuilder<CoreRpcs>,
+    core: &Core,
+) -> RpcServerBuilder<CoreRpcs> {
+    unary!(
+        builder,
+        core,
+        [get_update, check_for_update, install_update, roll_back]
+    )
+}
+
+impl Core {
+    async fn get_update(
+        &self,
+        _: GetUpdate,
+        call: RpcContext,
+    ) -> Result<UpdateStatus, Failure<GetUpdateError>> {
+        self.owner(&call).await?;
+        self.update.status().await.map_err(die)
+    }
+
+    async fn check_for_update(
+        &self,
+        _: CheckForUpdate,
+        call: RpcContext,
+    ) -> Result<UpdateStatus, Failure<CheckForUpdateError>> {
+        self.owner(&call).await?;
+        self.update.check().await.map_err(|error| match error {
+            UpdateError::NoRelease(_) => unavailable(error),
+            error => fail(UpdateFailed {
+                detail: error.to_string(),
+            }),
+        })
+    }
+
+    /// Answers once the update is installed, just before the Core restarts into it.
+    async fn install_update(
+        &self,
+        InstallUpdate {
+            allow_downgrade,
+            retry,
+        }: InstallUpdate,
+        call: RpcContext,
+    ) -> Result<Restarting, Failure<InstallUpdateError>> {
+        let caller = self.dangerous(&call).await?;
+        let (allow_downgrade, retry) =
+            (allow_downgrade.unwrap_or(false), retry.unwrap_or(false));
+        if allow_downgrade && caller != Caller::Local {
+            return Err(unavailable(UpdateError::DowngradeRemote));
+        }
+        let version = self
+            .update
+            .apply(allow_downgrade, retry)
+            .await
+            .map_err(|error| match error {
+                error if refusal(&error) => unavailable(error),
+                error => fail(UpdateFailed {
+                    detail: error.to_string(),
+                }),
+            })?
+            .to_string();
+        activity::log(
+            &self.db,
+            &caller,
+            None,
+            Action::CoreUpdated {
+                version: version.clone(),
+            },
+        )
+        .await;
+        Ok(Restarting { version })
+    }
+
+    async fn roll_back(
+        &self,
+        _: RollBack,
+        call: RpcContext,
+    ) -> Result<Restarting, Failure<RollBackError>> {
+        let caller = self.dangerous(&call).await?;
+        let version = self.update.roll_back().await.map_err(|error| {
+            if refusal(&error) {
+                unavailable(error)
+            } else {
+                die(error)
+            }
+        })?;
+        activity::log(
+            &self.db,
+            &caller,
+            None,
+            Action::CoreRolledBack {
+                version: version.clone(),
+            },
+        )
+        .await;
+        Ok(Restarting { version })
+    }
+}
+
+/// The update was refused before anything was downloaded, so nothing changed.
+fn refusal(error: &UpdateError) -> bool {
+    matches!(
+        error,
+        UpdateError::Downgrade(..)
+            | UpdateError::DowngradeRemote
             | UpdateError::UpToDate(_)
             | UpdateError::FailedBefore(..)
+            | UpdateError::NoRelease(_)
             | UpdateError::OnTrial
-            | UpdateError::NothingToRollBackTo => ErrorCode::Conflict,
-            UpdateError::DowngradeRemote => ErrorCode::Forbidden,
-            UpdateError::NoRelease(_) => ErrorCode::NotFound,
-            _ => ErrorCode::InternalError,
-        };
-        Self::new(code, error.to_string())
-    }
-}
-
-pub async fn get(
-    caller: Caller,
-    State(state): State<Arc<CoreState>>,
-    _: Req<GetUpdate>,
-) -> Result<Json<UpdateStatus>, ApiError> {
-    require_owner(&caller)?;
-    Ok(Json(state.update.status().await?))
-}
-
-pub async fn settings(
-    caller: Caller,
-    State(state): State<Arc<CoreState>>,
-    headers: HeaderMap,
-    Req { body: request, .. }: Req<ChangeUpdateSettings>,
-) -> Result<Json<UpdateStatus>, ApiError> {
-    require_owner(&caller)?;
-    // Turning auto-update on or changing the channel decides what Core installs next, so it is
-    // as dangerous as installing it. Turning auto-update off is not.
-    let (channel, _) = state.update.settings().await.map_err(internal)?;
-    if request.auto_update == Some(true)
-        || request.channel.is_some_and(|wanted| wanted != channel)
-    {
-        fresh_ticket(&state, &caller, &headers).await?;
-    }
-    state
-        .update
-        .set_settings(request.channel, request.auto_update)
-        .await
-        .map_err(internal)?;
-    Ok(Json(state.update.status().await?))
-}
-
-pub async fn check(
-    caller: Caller,
-    State(state): State<Arc<CoreState>>,
-    _: Req<CheckForUpdate>,
-) -> Result<Json<UpdateStatus>, ApiError> {
-    require_owner(&caller)?;
-    Ok(Json(state.update.check().await?))
-}
-
-pub async fn apply(
-    Dangerous(caller): Dangerous,
-    State(state): State<Arc<CoreState>>,
-    Req { body: request, .. }: Req<InstallUpdate>,
-) -> Result<Json<Restarting>, ApiError> {
-    if request.allow_downgrade && caller != Caller::Local {
-        return Err(UpdateError::DowngradeRemote.into());
-    }
-    let version = state
-        .update
-        .apply(request.allow_downgrade, request.retry)
-        .await?
-        .to_string();
-    activity::log(
-        &state.db,
-        &caller,
-        None,
-        Action::CoreUpdated {
-            version: version.clone(),
-        },
+            | UpdateError::NothingToRollBackTo
     )
-    .await;
-    Ok(Json(Restarting { version }))
 }
 
-pub async fn rollback(
-    Dangerous(caller): Dangerous,
-    State(state): State<Arc<CoreState>>,
-    _: Req<RollBack>,
-) -> Result<Json<Restarting>, ApiError> {
-    let version = state.update.roll_back().await?;
-    activity::log(
-        &state.db,
-        &caller,
-        None,
-        Action::CoreRolledBack {
-            version: version.clone(),
-        },
-    )
-    .await;
-    Ok(Json(Restarting { version }))
+fn unavailable<E: From<UpdateUnavailable>>(error: UpdateError) -> Failure<E> {
+    fail(UpdateUnavailable {
+        detail: error.to_string(),
+    })
 }

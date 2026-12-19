@@ -1,19 +1,16 @@
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
-import * as NodeNet from 'node:net'
 import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 
 import {
-	appLocalAddresses,
 	appTabUrl,
-	createCommandInput,
 	createRuntimeEnvironment,
 	createSharedSpecs,
 	createStackSpecs,
 	findFirstAvailableOffset,
-	fixtureTurn,
+	importedPackages,
 	isBrowserAllowedPort,
 	parseInput,
 	terminalCommand,
@@ -151,10 +148,10 @@ describe('dev runner stack', () => {
 	}
 
 	it('tests several crates in one Cargo run', () => {
-		const { cargoArgs } = testBuild(paths, {}, ['engine', 'contracts'])
+		const { cargoArgs } = testBuild(paths, {}, ['engine', 'shared'])
 		expect(cargoArgs.filter((arg) => arg === '--lib')).toHaveLength(1)
 		expect(cargoArgs).toEqual(
-			expect.arrayContaining(['--package', 'engine', '--package', 'contracts']),
+			expect.arrayContaining(['--package', 'engine', '--package', 'shared']),
 		)
 	})
 
@@ -162,7 +159,7 @@ describe('dev runner stack', () => {
 		const features = (args: ReadonlyArray<string>) =>
 			args.flatMap((arg, index) => (args[index - 1] === '--features' ? [arg] : []))
 		const { cargoArgs } = testBuild(paths, {}, ['engine', 'copal'])
-		expect(features(cargoArgs)).toEqual(['amberite-app/export-ts'])
+		expect(features(cargoArgs)).toEqual([])
 	})
 
 	it('reads the mode, fixture and options of dev', () => {
@@ -201,65 +198,6 @@ describe('dev runner stack', () => {
 		)
 	})
 
-	it('keeps each App at its local address across starts, by name', async () => {
-		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'dev-runner-'))
-		const file = NodePath.join(scratch, 'local-api.json')
-		const taken = NodeNet.createServer()
-		try {
-			const [alice, bob] = await appLocalAddresses(scratch, ['alice', 'bob'])
-			expect(alice!.port).not.toBe(bob!.port)
-			// Another stack, with the Apps in another order and one more, keeps each name's address.
-			const [carol, bob2, alice2] = await appLocalAddresses(scratch, ['carol', 'bob', 'alice'])
-			expect([bob2, alice2]).toEqual([bob, alice])
-			expect([alice!.port, bob!.port]).not.toContain(carol!.port)
-			// Unusable entries are replaced: a bad port, two Apps on one port, an empty secret.
-			const kept = JSON.parse(NodeFS.readFileSync(file, 'utf8'))
-			kept.alice = { port: 0, secret: alice!.secret }
-			kept.bob = { port: carol!.port, secret: '' }
-			NodeFS.writeFileSync(file, JSON.stringify(kept))
-			const fixed = await appLocalAddresses(scratch, ['carol', 'bob', 'alice'])
-			expect(fixed[0]).toEqual(carol)
-			expect(fixed[1]!.port).not.toBe(carol!.port)
-			expect(fixed[1]!.secret).toMatch(/^[0-9a-f]{64}$/)
-			expect(fixed[2]!.port).toBeGreaterThan(0)
-			expect(fixed[2]!.secret).toBe(alice!.secret)
-			// A kept port something else holds is replaced; the secret stays.
-			await new Promise<void>((resolve) => taken.listen(fixed[0]!.port, '127.0.0.1', resolve))
-			const [moved] = await appLocalAddresses(scratch, ['carol'])
-			expect(moved!.port).not.toBe(fixed[0]!.port)
-			expect(moved!.secret).toBe(carol!.secret)
-		} finally {
-			taken.close()
-			NodeFS.rmSync(scratch, { force: true, recursive: true })
-		}
-	})
-
-	it('applies one fixture at a time', async () => {
-		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'dev-runner-'))
-		const lock = NodePath.join(scratch, 'fixture.lock')
-		try {
-			const first = await fixtureTurn(scratch)
-			let taken = false
-			const second = fixtureTurn(scratch).then((release) => {
-				taken = true
-				return release
-			})
-			// A turn taken at once would have resolved by now.
-			await Promise.resolve()
-			expect(taken).toBe(false)
-			expect(NodeFS.readFileSync(lock, 'utf8')).toBe(String(process.pid))
-			first()
-			;(await second)()
-			expect(NodeFS.existsSync(lock)).toBe(false)
-			// A turn whose holder is gone is taken over.
-			const gone = NodeChildProcess.spawnSync(process.execPath, ['-e', 'process.pid'])
-			NodeFS.writeFileSync(lock, String(gone.pid))
-			;(await fixtureTurn(scratch))()
-		} finally {
-			NodeFS.rmSync(scratch, { force: true, recursive: true })
-		}
-	})
-
 	it('reads the stack a fixture wrote', () => {
 		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'dev-runner-'))
 		const file = NodePath.join(scratch, 'stack.json')
@@ -277,10 +215,6 @@ describe('dev runner stack', () => {
 
 	it('gives each App and Core isolated persistent state', () => {
 		const specs = createStackSpecs({
-			appAddresses: [
-				{ port: 50001, secret: 'one' },
-				{ port: 50002, secret: 'two' },
-			],
 			branch: 'feature',
 			corePorts: [16662, 50010],
 			env: { MODRINTH_API_URL: 'https://api.example/v2/' },
@@ -292,11 +226,15 @@ describe('dev runner stack', () => {
 
 		expect(specs.map((spec) => spec.label)).toEqual(['core:1', 'core:2', 'app:1', 'app:2'])
 		const apps = specs.filter((spec) => spec.label.startsWith('app:'))
-		for (const app of apps) {
-			// Ports reach the App when it starts, so one build serves every checkout.
+		for (const [app, name] of [
+			[apps[0]!, 'alice'],
+			[apps[1]!, 'bob'],
+		] as const) {
+			// Ports reach the App when it starts, so one build serves every checkout. Each App's
+			// page has its own host, where its tab finds it on the shared frontend.
 			expect(JSON.parse(app.args.at(-1)!)).toMatchObject({
 				backendUrl: 'http://127.0.0.1:8787',
-				devUrl: 'http://localhost:1420',
+				devUrl: `http://${name}.localhost:1420`,
 			})
 			expect(JSON.stringify(app.program)).not.toContain('1420')
 		}
@@ -309,7 +247,7 @@ describe('dev runner stack', () => {
 		// Core compiles this crate from outside its own folder.
 		expect(cores[0]!.program?.build.inputs).toEqual(
 			expect.arrayContaining([
-				'apps/app',
+				'apps/desktop',
 				'apps/core',
 				'Cargo.lock',
 				'packages/engine',
@@ -333,11 +271,6 @@ describe('dev runner stack', () => {
 		expect(apps.map((spec) => JSON.parse(spec.args.at(-1)!).username)).toEqual(['alice', 'bob'])
 		// Only the App the person asked for shows its window.
 		expect(apps.map((spec) => JSON.parse(spec.args.at(-1)!).hideWindow)).toEqual([false, true])
-		// `rs` restarts an App from this spec, so it keeps its local address.
-		expect(apps.map((spec) => JSON.parse(spec.args.at(-1)!))).toMatchObject([
-			{ localPort: 50001, localSecret: 'one' },
-			{ localPort: 50002, localSecret: 'two' },
-		])
 	})
 
 	it('runs the backend and the frontend beside the stack', () => {
@@ -346,7 +279,7 @@ describe('dev runner stack', () => {
 			paths,
 			ports: portsForOffset(0),
 		})
-		expect(specs.map((spec) => spec.label)).toEqual(['backend', 'app-frontend'])
+		expect(specs.map((spec) => spec.label)).toEqual(['backend', 'app-frontend', 'codegen'])
 	})
 })
 
@@ -369,6 +302,50 @@ describe('dev runner program cache', () => {
 		).not.toBe(key)
 		expect(programKey(process.cwd(), { ...build, env: { TAURI_CONFIG: '{}' } })).not.toBe(key)
 		expect(programKey(process.cwd(), { ...build, cargoArgs: ['build', '--release'] })).not.toBe(key)
+	})
+
+	it('keys a program by the files in its submodule and the TypeScript it imports', () => {
+		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'dev-runner-'))
+		const library = NodePath.join(scratch, 'rsfx')
+		const app = NodePath.join(scratch, 'app')
+		const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+			NodeChildProcess.execFileSync(
+				'git',
+				['-c', 'user.name=a', '-c', 'user.email=a@a', '-c', 'protocol.file.allow=always', ...args],
+				{ cwd, stdio: 'pipe' },
+			)
+		const write = (file: string, content: string) => {
+			NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true })
+			NodeFS.writeFileSync(file, content)
+		}
+		try {
+			write(NodePath.join(library, 'src', 'lib.rs'), 'library')
+			git(scratch, 'init', '-q', library)
+			git(library, 'add', '.')
+			git(library, 'commit', '-q', '-m', 'a')
+			write(
+				NodePath.join(app, 'crate', 'src', 'main.rs'),
+				'import!({ Todo } from "@acme/contracts/todos");',
+			)
+			write(NodePath.join(app, 'contracts', 'package.json'), '{ "name": "@acme/contracts" }')
+			write(NodePath.join(app, 'contracts', 'todos.ts'), 'todos')
+			git(scratch, 'init', '-q', app)
+			git(app, 'submodule', 'add', '-q', library, 'vendor/rsfx')
+			git(app, 'add', '.')
+			git(app, 'commit', '-q', '-m', 'a')
+
+			expect(importedPackages(app, ['crate'])).toEqual(['contracts'])
+			const inputs = ['crate', 'vendor/rsfx', ...importedPackages(app, ['crate'])]
+			const key = programKey(app, { ...build, inputs })
+			write(NodePath.join(app, 'vendor', 'rsfx', 'src', 'lib.rs'), 'library edited')
+			expect(programKey(app, { ...build, inputs })).not.toBe(key)
+			write(NodePath.join(app, 'vendor', 'rsfx', 'src', 'lib.rs'), 'library')
+			expect(programKey(app, { ...build, inputs })).toBe(key)
+			write(NodePath.join(app, 'contracts', 'todos.ts'), 'todos edited')
+			expect(programKey(app, { ...build, inputs })).not.toBe(key)
+		} finally {
+			NodeFS.rmSync(scratch, { recursive: true, force: true })
+		}
 	})
 
 	it("starts a build output from another checkout's, never from a running one", async () => {
@@ -501,92 +478,9 @@ describe('dev runner program cache', () => {
 })
 
 describe('dev runner tab URL', () => {
-	it("names the tab after the App's account and carries its local API base", () => {
-		expect(appTabUrl('alice', 1420, { port: 50001, secret: 'ab12' })).toBe(
-			'http://alice.localhost:1420/#local=http%3A%2F%2F127.0.0.1%3A50001%2Fab12',
-		)
+	it("names the tab after the App's account", () => {
+		expect(appTabUrl('alice', 1420)).toBe('http://alice.localhost:1420/')
 		// A host name cannot hold an underscore.
-		expect(new URL(appTabUrl('big_bob', 1420, { port: 1, secret: 'a' })).hostname).toBe(
-			'big-bob.localhost',
-		)
-	})
-})
-
-describe('dev runner commands', () => {
-	it('answers a request once that very request has finished, in the order sent', async () => {
-		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'dev-runner-'))
-		const file = NodePath.join(scratch, 'dev-commands')
-		const answered: string[] = []
-		const calls: string[] = []
-		let finishStop = () => {}
-		let finishStart = () => {}
-		const commands = createCommandInput({
-			answered: (request, name) => answered.push(`${request} ${name}`),
-			commandFile: file,
-			getCore: () => undefined,
-			halt: async () => {},
-			other: () => undefined,
-			restart: async (name) => {
-				calls.push(`rs ${name}`)
-				return { started: new Promise<void>((resolve) => (finishStart = resolve)) }
-			},
-			show: async () => undefined,
-			startStack: async () => {},
-			stop: async () => {},
-			stopProgram: (name) => {
-				calls.push(`stop ${name}`)
-				return new Promise<void>((resolve) => (finishStop = resolve))
-			},
-		})
-		try {
-			NodeFS.appendFileSync(file, 'stop backend #one\nrs core:1 #two\n')
-			await expect.poll(() => calls, { timeout: 5_000 }).toEqual(['stop backend'])
-			// The restart waits its turn, and nothing is answered while the stop still works.
-			expect(answered).toEqual([])
-			finishStop()
-			await expect.poll(() => calls, { timeout: 5_000 }).toEqual(['stop backend', 'rs core:1'])
-			// The old process is gone, but a restart is only done once the new one is up.
-			expect(answered).toEqual(['one backend'])
-			finishStart()
-			await expect.poll(() => answered, { timeout: 5_000 }).toEqual(['one backend', 'two core:1'])
-		} finally {
-			commands.close()
-			NodeFS.rmSync(scratch, { force: true, recursive: true })
-		}
-	})
-
-	it('answers an app request with the App the runner picked, or none, and hands it every other command', async () => {
-		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'dev-runner-'))
-		const file = NodePath.join(scratch, 'dev-commands')
-		const answered: string[] = []
-		const shown: Array<string | undefined> = []
-		const other: string[] = []
-		const commands = createCommandInput({
-			answered: (request, name) => answered.push(`${request} ${name}`),
-			commandFile: file,
-			getCore: () => undefined,
-			halt: async () => {},
-			other: (command) =>
-				command.startsWith('reset') ? async () => void other.push(command) : undefined,
-			restart: async () => undefined,
-			show: async (name) => {
-				shown.push(name)
-				if (name === 'carol') throw new Error('carol has no data')
-				return { label: name === 'bob' ? 'app:2' : 'app:3', started: Promise.resolve() }
-			},
-			startStack: async () => {},
-			stop: async () => {},
-			stopProgram: async () => {},
-		})
-		try {
-			NodeFS.appendFileSync(file, 'app bob #one\napp + #two\napp\napp carol #three\nreset\n')
-			await expect.poll(() => other, { timeout: 5_000 }).toEqual(['reset'])
-			expect(shown).toEqual(['bob', '+', undefined, 'carol'])
-			// An App that cannot start is answered at once, with no App.
-			expect(answered).toEqual(['one app:2', 'two app:3', 'three '])
-		} finally {
-			commands.close()
-			NodeFS.rmSync(scratch, { force: true, recursive: true })
-		}
+		expect(new URL(appTabUrl('big_bob', 1420)).hostname).toBe('big-bob.localhost')
 	})
 })

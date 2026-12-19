@@ -1,49 +1,61 @@
-import { computed, nextTick, onBeforeUnmount, type Ref, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
 
-const HIGHLIGHT_DURATION_MS = 5_000
+export const FOCUSED_BACKUP_HIGHLIGHT_MS = 5_000
+export const FOCUSED_BACKUP_HIGHLIGHT_DURATION = '5 seconds' as const
 
-export function useFocusedBackup(backupIds: Ref<string[]>) {
-	const route = useRoute()
-	const focusedBackupId = computed(() =>
-		typeof route.query.backup === 'string' ? route.query.backup : null,
-	)
+export const FocusedBackupState = Schema.Struct({
+	highlightedBackupId: Schema.NullOr(Schema.String),
+	handledBackupId: Schema.NullOr(Schema.String),
+})
+export type FocusedBackupState = typeof FocusedBackupState.Type
 
-	const highlightedBackupId = ref<string | null>(null)
-	let handledBackupId: string | null = null
-	let highlightTimeout: ReturnType<typeof setTimeout> | undefined
+export const initialFocusedBackupState: FocusedBackupState = {
+	highlightedBackupId: null,
+	handledBackupId: null,
+}
 
-	function clearHighlight() {
-		highlightedBackupId.value = null
-		clearTimeout(highlightTimeout)
+export function clearFocusedBackupHighlight(state: FocusedBackupState): FocusedBackupState {
+	return state.highlightedBackupId === null ? state : { ...state, highlightedBackupId: null }
+}
+
+/**
+ * Reconciles the `?backup=` route param against the loaded backup ids. Returns `focusedId` when
+ * a new backup should be highlighted (for 5s) and scrolled into view.
+ */
+export function resolveFocusedBackup(
+	state: FocusedBackupState,
+	focusedBackupId: string | null | undefined,
+	backupIds: ReadonlyArray<string>,
+): {
+	readonly state: FocusedBackupState
+	readonly focusedId: string | null
+} {
+	if (!focusedBackupId) {
+		return { state: initialFocusedBackupState, focusedId: null }
 	}
+	if (focusedBackupId === state.handledBackupId || !backupIds.includes(focusedBackupId)) {
+		return { state, focusedId: null }
+	}
+	return {
+		state: { highlightedBackupId: focusedBackupId, handledBackupId: focusedBackupId },
+		focusedId: focusedBackupId,
+	}
+}
 
-	watch(
-		[focusedBackupId, backupIds],
-		async ([backupId, ids]) => {
-			if (!backupId) {
-				handledBackupId = null
-				clearHighlight()
-				return
-			}
-			if (backupId === handledBackupId || !ids.includes(backupId)) return
-
-			handledBackupId = backupId
-			highlightedBackupId.value = backupId
-			clearTimeout(highlightTimeout)
-			highlightTimeout = setTimeout(clearHighlight, HIGHLIGHT_DURATION_MS)
-
-			if (typeof document === 'undefined') return
-			await nextTick()
+/** Scrolls the first visible `[data-backup-id="..."]` element into view after the next paint. */
+export const scrollBackupIntoView = (backupId: string): Effect.Effect<void> =>
+	Effect.callback<void>((resume) => {
+		if (typeof document === 'undefined') {
+			resume(Effect.void)
+			return
+		}
+		const frame = requestAnimationFrame(() => {
 			const target = [
 				...document.querySelectorAll(`[data-backup-id="${CSS.escape(backupId)}"]`),
 			].find((element) => element.getClientRects().length > 0)
 			target?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-		},
-		{ immediate: true },
-	)
-
-	onBeforeUnmount(() => clearTimeout(highlightTimeout))
-
-	return { highlightedBackupId }
-}
+			resume(Effect.void)
+		})
+		return Effect.sync(() => cancelAnimationFrame(frame))
+	})

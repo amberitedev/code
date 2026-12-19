@@ -31,7 +31,7 @@ use std::{
 };
 
 use color_eyre::eyre::Result;
-use contracts::core::{Action, ActionUser};
+rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
 use engine::Engine;
 use sqlx::SqlitePool;
 use tokio::sync::{broadcast, watch as notify};
@@ -213,6 +213,9 @@ impl Drop for Copying {
     }
 }
 
+/// The Reactivity key `WatchServers` reads on, besides the engine's instance list.
+pub const LIST: &str = "core:servers";
+
 /// How long a new shim may take to start Java.
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -252,6 +255,10 @@ impl Servers {
         servers.scan().await?;
         tokio::spawn(Arc::clone(&servers).watch());
         tokio::spawn(Self::sample_usage(Arc::downgrade(&servers)));
+        tokio::spawn(Self::forward_changes(
+            Arc::downgrade(&servers),
+            servers.changes(),
+        ));
         Ok(servers)
     }
 
@@ -302,6 +309,22 @@ impl Servers {
     /// restart or a hot backup's copy starts or ends.
     pub fn changes(&self) -> notify::Receiver<()> {
         self.changed.subscribe()
+    }
+
+    /// Something `WatchServers` shows changed beyond a phase, such as a player joining.
+    pub fn list_changed(&self) {
+        self.engine.pool().reactivity().invalidate([LIST]);
+    }
+
+    /// Tells `WatchServers` of every change of phase.
+    async fn forward_changes(
+        me: Weak<Self>,
+        mut changes: notify::Receiver<()>,
+    ) {
+        while changes.changed().await.is_ok() {
+            let Some(servers) = me.upgrade() else { return };
+            servers.list_changed();
+        }
     }
 
     /// Wait until `done` holds, looking again on every change [`Servers::changes`] reports.
@@ -510,10 +533,12 @@ impl Servers {
                             .await
                             .ok()
                             .flatten()
-                            .map(|server| server.memory_mb);
+                            .and_then(|server| {
+                                u32::try_from(server.memory_mb).ok()
+                            });
                     self.recorder.note_at(
                         ended.at,
-                        ActionUser::Core,
+                        ActionUser::Core {},
                         Some(id),
                         Action::ServerCrashed {
                             exit_code,
@@ -551,7 +576,7 @@ impl Servers {
         let server = server_rows::get(&self.db, &self.engine, id)
             .await?
             .ok_or_else(|| ServerError::NotFound(id.into()))?;
-        if self.engine_installing(id).await? {
+        if self.engine_installing(id) {
             return Err(ServerError::Installing);
         }
         {
@@ -599,9 +624,9 @@ impl Servers {
                 // The caller records an owner's start; a crash restart has no caller.
                 if crashed.is_some() {
                     self.recorder.note(
-                        ActionUser::CrashRestart,
+                        ActionUser::CrashRestart {},
                         Some(id),
-                        Action::ServerStarted,
+                        Action::ServerStarted {},
                     );
                 }
                 self.gave_up.lock().expect("not poisoned").remove(id);
@@ -652,18 +677,10 @@ impl Servers {
         }
     }
 
-    /// Whether the engine has an install job on the server, such as one it took up again after
-    /// Core restarted.
-    pub async fn engine_installing(
-        &self,
-        id: &str,
-    ) -> Result<bool, ServerError> {
-        engine::install::store::list_active_for_instance(id, self.engine.pool())
-            .await
-            .map(|jobs| !jobs.is_empty())
-            .map_err(|error| {
-                ServerError::Other(color_eyre::eyre::eyre!("{error:#}"))
-            })
+    /// Whether an install works on the server, such as one the engine took up again after Core
+    /// restarted, or one that failed and waits for a resume or a cancel.
+    pub fn engine_installing(&self, id: &str) -> bool {
+        engine::install::installing(&self.engine, id)
     }
 
     async fn launch(
@@ -1034,7 +1051,8 @@ impl Servers {
             self.paths.run(id),
             self.paths.backups().join(id),
         ] {
-            if_present(std::fs::remove_dir_all(&folder))?;
+            // A world can be thousands of files; tokio removes them on a blocking thread.
+            if_present(tokio::fs::remove_dir_all(&folder).await)?;
         }
         Ok(())
     }
@@ -1074,7 +1092,11 @@ impl Servers {
 impl Servers {
     /// A Core's servers in `paths`, on loopback, with an engine of their own.
     pub async fn open_for_test(paths: Paths, db: SqlitePool) -> Arc<Self> {
-        let engine = crate::daemon::start_engine(&paths, None).await.unwrap();
+        std::fs::create_dir_all(paths.database().parent().unwrap()).unwrap();
+        let sql = crate::db::open(&paths.database()).await.unwrap();
+        let engine = crate::daemon::start_engine(&paths, None, sql)
+            .await
+            .unwrap();
         Self::open(
             paths,
             db,
@@ -1413,20 +1435,26 @@ mod tests {
         servers.recorder.flush().await;
         let events = crate::access::activity::events(
             &db,
-            &contracts::core::EventLogQuery::default(),
+            &crate::access::activity::EventLogQuery {
+                from: None,
+                to: None,
+                server_id: None,
+                problems_only: None,
+                limit: None,
+                order: None,
+                cursor: None,
+                after: None,
+            },
         )
         .await
         .unwrap()
-        .data;
+        .entries;
         assert!(
             matches!(
                 &events[..],
-                [contracts::core::ActionEntry {
-                    action: Action::ServerCrashed { exit_code: None, .. },
-                    actor: ActionUser::Core,
-                    server_id: Some(id),
-                    ..
-                }] if id == server
+                [entry] if matches!(entry.action, Action::ServerCrashed { exit_code: None, .. })
+                    && matches!(entry.actor, ActionUser::Core {})
+                    && entry.server_id.as_ref().is_some_and(|id| id == server)
             ),
             "only the crash is an event: {events:?}"
         );

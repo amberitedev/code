@@ -1,11 +1,10 @@
-import { serve } from '../common/router'
-import type { Env } from '../common/types'
-import { coreKeyRoutes } from './core'
-import { memberRoutes, publicInviteRoutes } from './invites'
-import { moderationRoutes } from './moderation'
-import { playerRoutes } from './servers'
-import { publicShareRoutes, shareRoutes } from './shares'
-import { versionRoutes } from './versions'
+import type { Handlers } from '../served'
+import { coreKeyHandlers } from './core'
+import { memberHandlers, publicInviteHandlers } from './invites'
+import { moderationHandlers } from './moderation'
+import { playerHandlers } from './servers'
+import { shareHandlers } from './shares'
+import { versionHandlers } from './versions'
 
 // Sharing metadata, as Modrinth's App expects it. The files themselves live on Cores; see pool.ts.
 
@@ -13,18 +12,13 @@ export { forgetServer } from './servers'
 export { sweepFiles } from './shares'
 export { versionReady } from './versions'
 
-/** Anyone may call these, signed in or not. */
-const publicRoutes = [...publicInviteRoutes, ...publicShareRoutes]
-
-const accountRoutes = [
-	...shareRoutes,
-	...memberRoutes,
-	...versionRoutes,
-	...moderationRoutes,
-	...playerRoutes,
-]
-
-/** The shared instance routes, and a Core key's own (`coreKeyRoutes`) under `/core/shares`. */
-export async function handleSharing(request: Request, env: Env): Promise<Response | null> {
-	return serve([...publicRoutes, ...accountRoutes, ...coreKeyRoutes], request, env)
-}
+/** The shared instance calls: public, signed-in, and a Core key's own (`coreKeyHandlers`). */
+export const sharingHandlers = {
+	...publicInviteHandlers,
+	...shareHandlers,
+	...memberHandlers,
+	...versionHandlers,
+	...moderationHandlers,
+	...playerHandlers,
+	...coreKeyHandlers,
+} satisfies Handlers

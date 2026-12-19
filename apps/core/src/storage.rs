@@ -1,6 +1,6 @@
 //! Core's side of the store ([`sharing_storage`]): keep `copal store` running, restarting it when
 //! it dies, forward `/store/...` to it, keep it to the owner's settings over its local API, and
-//! report what it holds to the backend (`POST /core/storage`, sent by `access::sync`).
+//! report what it holds to the backend (`ReportStorage`, sent by `access::sync`).
 //!
 //! The store always runs. The owner's setting only says whether this Core offers storage to
 //! other people's shares; off, the Core runs privately and the backend places only its owner's
@@ -9,7 +9,6 @@
 //! In development the store runs as the account running Core. Running it as an OS account of its
 //! own, with a folder Core cannot read, is the install-time follow-up the design asks for.
 
-use contracts::core::{StorageSettings, StorageStatus};
 use std::{
     collections::HashSet,
     net::IpAddr,
@@ -25,14 +24,17 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
-use contracts::backend::cores::{PullOrder, StorageAnswer, StorageReport};
-use contracts::client::{Remote, call};
-use contracts::store::{PullVersion, VersionHash};
-use contracts::{ApiError, Empty, ErrorCode, Hash};
+use shared::{ApiError, ErrorCode};
+
+rsfx::import!({ StorageStatus } from "@amberite/contracts/core");
+use futures::StreamExt;
 use hyper_util::{
     client::legacy::{Client as HttpClient, connect::HttpConnector},
     rt::TokioExecutor,
 };
+use rsfx::http_api::HttpApiClient;
+use rsfx::import;
+use rsfx::sql_sqlite::SqliteClient;
 use sharing_storage::local::{Caps, Client, Status};
 use sqlx::SqlitePool;
 use tokio::{
@@ -41,6 +43,13 @@ use tokio::{
     sync::{Notify, watch},
 };
 use tracing::{info, warn};
+
+import!({ StoreApi } from "@amberite/contracts/store");
+use store_api::{PullVersionHeaders, PullVersionParams};
+
+rsfx::import!({
+    PullOrder, StorageAnswer, StorageReport
+} from "@amberite/contracts/backend");
 
 use crate::{
     access::{owed::OwedCall, sync},
@@ -108,7 +117,7 @@ pub struct Storage {
     owed: Arc<Notify>,
     pulling: Mutex<HashSet<String>>,
     forwarder: HttpClient<HttpConnector, Body>,
-    http: reqwest::Client,
+    pull: rsfx::http::HttpClient,
 }
 
 impl Storage {
@@ -135,10 +144,7 @@ impl Storage {
             owed,
             pulling: Mutex::default(),
             forwarder: HttpClient::builder(TokioExecutor::new()).build_http(),
-            http: crate::network::http()
-                .no_proxy()
-                .build()
-                .expect("a plain HTTP client builds"),
+            pull: rsfx::http::HttpClient::new(),
         }
     }
 
@@ -335,7 +341,7 @@ impl Storage {
             .ok()
     }
 
-    /// `GET /storage`.
+    /// What `GetStorage` answers.
     pub async fn status(&self) -> Result<StorageStatus, ApiError> {
         let settings = self.settings().await.map_err(internal)?;
         let running = self.store_status().await;
@@ -353,51 +359,46 @@ impl Storage {
                 .as_ref()
                 .map_or(0, |status| status.egress_today),
             service: self.service,
-            versions: running.as_ref().map_or(0, |status| {
-                u32::try_from(status.versions.len()).unwrap_or(u32::MAX)
-            }),
+            versions: running
+                .as_ref()
+                .map_or(0, |status| status.versions.len() as u64),
         })
     }
 
-    /// `PATCH /storage`: keep the settings given, pass the caps to the store, and tell the
-    /// backend.
-    pub async fn change(
-        &self,
-        change: StorageSettings,
-    ) -> Result<StorageStatus, ApiError> {
-        if change.cap.is_some_and(|cap| cap <= 0)
-            || change.egress_cap.is_some_and(|cap| cap < 0)
-        {
-            return Err(ApiError::new(
-                ErrorCode::InvalidInput,
-                "The caps are bytes: more than zero for storage, zero or more for egress.",
-            ));
-        }
-        sqlx::query(
-            "UPDATE core SET storage_enabled = coalesce(?, storage_enabled), \
-             storage_cap = coalesce(?, storage_cap), \
-             storage_egress_cap = coalesce(?, storage_egress_cap) WHERE id = 1",
-        )
-        .bind(change.enabled)
-        .bind(change.cap)
-        .bind(change.egress_cap)
-        .execute(&self.db)
-        .await
-        .map_err(internal)?;
-        let settings = self.settings().await.map_err(internal)?;
-        // A store that is not running starts with the new caps.
-        let running = self.running.borrow().clone();
-        if let Some(running) = running {
-            let caps = Caps {
-                cap: settings.cap,
-                egress_cap: settings.egress_cap,
-            };
-            if let Err(error) = running.local.config(caps).await {
-                warn!(%error, "could not pass the new caps to the store");
+    /// After each change of the storage settings, pass the caps to the running store and tell
+    /// the backend. A store that is not running starts with the new caps.
+    pub fn follow(self: &Arc<Self>, sql: &SqliteClient) {
+        let storage = Arc::clone(self);
+        let changes = crate::settings::changes(sql, |settings| {
+            (
+                settings.storage_enabled,
+                settings.storage_cap,
+                settings.storage_egress_cap,
+            )
+        });
+        tokio::spawn(async move {
+            let mut changes = std::pin::pin!(changes);
+            while changes.next().await.is_some() {
+                storage.settings_changed().await;
             }
+        });
+    }
+
+    async fn settings_changed(&self) {
+        let running = self.running.borrow().clone();
+        if let Some(running) = running
+            && let Ok(settings) = self.settings().await
+            && let Err(error) = running
+                .local
+                .config(Caps {
+                    cap: settings.cap,
+                    egress_cap: settings.egress_cap,
+                })
+                .await
+        {
+            warn!(%error, "could not pass the new caps to the store");
         }
         self.owe_report().await;
-        self.status().await
     }
 
     /// Owe the backend a storage report. A Core without a backend reports nothing.
@@ -415,7 +416,7 @@ impl Storage {
         }
     }
 
-    /// What `POST /core/storage` sends now: what the store holds, whether or not this Core offers
+    /// What `ReportStorage` sends now: what the store holds, whether or not this Core offers
     /// storage to others. `None` while the store does not answer: its next start owes a report
     /// again.
     pub async fn report(&self) -> Option<StorageReport> {
@@ -465,16 +466,21 @@ impl Storage {
 
     async fn pull(self: Arc<Self>, order: PullOrder) {
         let complete = async {
-            let root = Hash::parse(&order.root).ok_or("not a version")?;
+            let root =
+                shared::Hash::parse(&order.root).ok_or("not a version")?;
             let port = self.port().ok_or("the store is not running")?;
-            let remote = Remote {
-                http: &self.http,
-                base: &format!("http://127.0.0.1:{port}"),
-                bearer: None,
-                ticket: Some(&order.ticket),
-                timeout: None,
-            };
-            call::<PullVersion>(&remote, &VersionHash { root }, &(), Empty)
+            let store = StoreApi::client(HttpApiClient::with_http_client(
+                format!("http://127.0.0.1:{port}"),
+                self.pull.clone(),
+            ));
+            store
+                .pull_version(
+                    PullVersionParams { root: root.into() },
+                    PullVersionHeaders {
+                        authorization: Some(format!("Bearer {}", order.ticket)),
+                        x_forwarded_for: None,
+                    },
+                )
                 .await
                 .map(|pulled| pulled.complete)
                 .map_err(|error| error.to_string())

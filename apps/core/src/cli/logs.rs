@@ -4,23 +4,30 @@
 
 use std::{collections::HashMap, time::Duration};
 
+use crate::core_rpcs::ListEventLog;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use color_eyre::eyre::{Result, bail};
-use contracts::{
-    Empty,
-    core::{
-        Action, ActionEntry, ActionUser, CrashCause, EventLevel, EventLogPage,
-        EventLogQuery, ListEventLog, SortOrder,
-    },
-};
+rsfx::import!({ Action, ActionEntry, ActionUser, CrashCause, EventLevel, EventLogPage, SortOrder } from "@amberite/contracts/core");
 use serde::Serialize;
 
 use super::{
-    Client, Done,
-    call::call,
-    draw, servers, status,
+    Client, Done, draw, servers, status,
     ui::{self, Ui},
 };
+
+/// Every event, oldest first, by the Core's default page.
+fn everything() -> ListEventLog {
+    ListEventLog {
+        from: None,
+        to: None,
+        server_id: None,
+        problems_only: None,
+        limit: None,
+        order: None,
+        cursor: None,
+        after: None,
+    }
+}
 
 /// What `copal logs` was asked for.
 #[derive(Debug, Default)]
@@ -73,10 +80,10 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
         .into_iter()
         .map(|server| (server.server_id, super::safe(&server.name)))
         .collect();
-    let base = EventLogQuery {
+    let base = ListEventLog {
         server_id,
         problems_only: query.problems.then_some(true),
-        ..EventLogQuery::default()
+        ..everything()
     };
     let viewer = ui.terminal()
         && !query.follow
@@ -92,18 +99,16 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
     if query.follow {
         let mut after = None;
         loop {
-            let page = call::<ListEventLog>(
-                client,
-                &(),
-                &EventLogQuery {
+            let page = client
+                .call(ListEventLog {
                     limit: Some(if after.is_some() { 1000 } else { 1 }),
                     after,
-                    ..EventLogQuery::default()
-                },
-                Empty,
-            )
-            .await?;
-            let Some(last) = page.data.last() else { break };
+                    ..everything()
+                })
+                .await?;
+            let Some(last) = page.entries.last() else {
+                break;
+            };
             newest = last.id;
             if after.is_some() && page.next.is_none() {
                 break;
@@ -117,8 +122,8 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
     });
     let mut entries = fetch(
         client,
-        EventLogQuery {
-            from,
+        ListEventLog {
+            from: from.map(Into::into),
             ..base.clone()
         },
         query
@@ -144,20 +149,16 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
     let following = async {
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
-            let page = call::<ListEventLog>(
-                client,
-                &(),
-                &EventLogQuery {
+            let page = client
+                .call(ListEventLog {
                     after: Some(follow.after),
                     limit: Some(1000),
                     ..base.clone()
-                },
-                Empty,
-            )
-            .await;
+                })
+                .await;
             // A Core that restarts does not answer for a moment.
             let Ok(page) = page else { continue };
-            for entry in follow.fresh(page.data) {
+            for entry in follow.fresh(page.entries) {
                 show(ui, &event(entry, &names));
             }
         }
@@ -199,25 +200,21 @@ impl Follow {
 /// Up to `limit` entries of `query`, oldest first, keeping the newest when there are more.
 async fn fetch(
     client: &Client,
-    query: EventLogQuery,
+    query: ListEventLog,
     limit: usize,
 ) -> Result<Vec<ActionEntry>> {
     let mut entries = Vec::new();
     let mut cursor = None;
     loop {
-        let page: EventLogPage = call::<ListEventLog>(
-            client,
-            &(),
-            &EventLogQuery {
+        let page: EventLogPage = client
+            .call(ListEventLog {
                 order: Some(SortOrder::Desc),
                 limit: Some(1000),
                 cursor,
                 ..query.clone()
-            },
-            Empty,
-        )
-        .await?;
-        entries.extend(page.data);
+            })
+            .await?;
+        entries.extend(page.entries);
         match page.next {
             Some(next) if entries.len() < limit => cursor = Some(next),
             _ => break,
@@ -248,11 +245,8 @@ fn show(ui: &Ui, event: &Event) {
         EventLevel::Warning => "warning",
         EventLevel::Problem => "problem",
     };
-    let mut line = format!(
-        "{}\t{level}\t{}",
-        event.entry.timestamp.to_rfc3339(),
-        event.text
-    );
+    let mut line =
+        format!("{}\t{level}\t{}", event.entry.at.to_rfc3339(), event.text);
     for help in &event.help {
         line.push(' ');
         line.push_str(help);
@@ -263,7 +257,7 @@ fn show(ui: &Ui, event: &Event) {
 /// An event's lines for a terminal: its time, a mark and what happened, then for a problem why
 /// and what to do. `date` adds the day before the time, where events of many days mix.
 fn event_lines(event: &Event, date: bool) -> Vec<String> {
-    let time = event.entry.timestamp.with_timezone(&Local);
+    let time = event.entry.at.with_timezone(&Local);
     let time = if date {
         time.format("%b %d %H:%M").to_string()
     } else {
@@ -272,7 +266,7 @@ fn event_lines(event: &Event, date: bool) -> Vec<String> {
     let (mark, colour) = match (&event.entry.level, &event.entry.action) {
         (EventLevel::Problem, _) => (ui::glyph("✖", "x"), draw::BAD),
         (EventLevel::Warning, _) => (ui::glyph("▲", "!"), draw::WARN),
-        (_, Action::ServerStarted | Action::CoreStarted { .. }) => {
+        (_, Action::ServerStarted {} | Action::CoreStarted { .. }) => {
             (ui::glyph("▶", ">"), draw::OK)
         }
         (_, Action::PlayerJoined { .. } | Action::PlayerLeft { .. }) => {
@@ -315,10 +309,10 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
     let name = server.clone().unwrap_or_else(|| "A server".to_owned());
     let by = match &entry.actor {
         ActionUser::User { .. } => " in Amberite",
-        ActionUser::Cli => " with copal",
-        ActionUser::Schedule => " on its schedule",
-        ActionUser::CrashRestart => " after it crashed",
-        ActionUser::Core => "",
+        ActionUser::Cli {} => " with copal",
+        ActionUser::Schedule {} => " on its schedule",
+        ActionUser::CrashRestart {} => " after it crashed",
+        ActionUser::Core {} => "",
     };
     let argument = super::servers::argument(
         &name,
@@ -330,17 +324,19 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
             format!("{} signed in", super::safe(device_name))
         }
         Action::SessionRevoked { .. } => "A device was signed out".into(),
-        Action::ServerCreated => format!("{name} was created{by}"),
-        Action::ServerDeleted => format!("{name} was deleted{by}"),
-        Action::ServerStarted => format!("{name} started{by}"),
-        Action::ServerStopped => format!("{name} stopped{by}"),
-        Action::ServerRestarted => format!("{name} restarted{by}"),
-        Action::ServerKilled => format!("{name} was ended without saving{by}"),
+        Action::ServerCreated {} => format!("{name} was created{by}"),
+        Action::ServerDeleted {} => format!("{name} was deleted{by}"),
+        Action::ServerStarted {} => format!("{name} started{by}"),
+        Action::ServerStopped {} => format!("{name} stopped{by}"),
+        Action::ServerRestarted {} => format!("{name} restarted{by}"),
+        Action::ServerKilled {} => {
+            format!("{name} was ended without saving{by}")
+        }
         Action::ConsoleCommandExecuted { command } => {
             format!("{name} ran /{}{by}", super::safe(command))
         }
-        Action::SettingsChanged => format!("{name}'s settings changed{by}"),
-        Action::ContentChanged => format!("{name}'s mods changed{by}"),
+        Action::SettingsChanged {} => format!("{name}'s settings changed{by}"),
+        Action::ContentChanged {} => format!("{name}'s mods changed{by}"),
         Action::BackupCreated { .. } => format!("Backed up {name}{by}"),
         Action::BackupRestored { .. } => {
             format!("{name} was restored from a backup{by}")
@@ -354,16 +350,20 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
         Action::BackupDownloaded { .. } => {
             format!("A backup of {name} was downloaded{by}")
         }
-        Action::WorldDownloaded => format!("{name}'s world was downloaded{by}"),
-        Action::EulaAccepted => format!("The Minecraft EULA was accepted{by}"),
+        Action::WorldDownloaded {} => {
+            format!("{name}'s world was downloaded{by}")
+        }
+        Action::EulaAccepted {} => {
+            format!("The Minecraft EULA was accepted{by}")
+        }
         Action::CoreUpdated { version } => {
             format!("Amberite Core updated to {version}")
         }
         Action::CoreRolledBack { version } => {
             format!("Amberite Core went back to {version}")
         }
-        Action::CorePaired => "Logged in to Amberite".into(),
-        Action::CoreRemoved => "Logged out of Amberite".into(),
+        Action::CorePaired {} => "Logged in to Amberite".into(),
+        Action::CoreRemoved {} => "Logged out of Amberite".into(),
         Action::CoreStarted { version } => {
             format!("Amberite Core {version} started")
         }
@@ -373,7 +373,7 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
             match cause {
                 Some(CrashCause::OutOfMemory) => {
                     let had = memory_mb
-                        .map(|mb| format!("It had {} GB and needed more. ", gb(mb)))
+                        .map(|mb| format!("It had {} GB and needed more. ", gb(i64::from(mb))))
                         .unwrap_or_default();
                     help.push(format!(
                         "{had}Give it more memory in Amberite: {name} > Settings."
@@ -399,7 +399,7 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
             };
             format!("{name} crashed{why}")
         }
-        Action::ServerFrozen => {
+        Action::ServerFrozen {} => {
             help.push(format!(
                 "Players can't play until it answers. Restart it with: copal restart {argument}"
             ));
@@ -422,7 +422,7 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
             );
             format!("Lost Amberite: {}", super::safe(problem))
         }
-        Action::ConnectionRestored => "Connected to Amberite again".into(),
+        Action::ConnectionRestored {} => "Connected to Amberite again".into(),
     };
     Event {
         entry,
@@ -443,7 +443,7 @@ fn gb(mb: i64) -> String {
 async fn browse(
     ui: &Ui,
     client: &Client,
-    base: EventLogQuery,
+    base: ListEventLog,
     names: &HashMap<String, String>,
 ) -> Result<Done> {
     let term = console::Term::stderr();
@@ -459,9 +459,9 @@ async fn browse(
         {
             let entries = fetch(
                 client,
-                EventLogQuery {
-                    from: Some(start),
-                    to: Some(end),
+                ListEventLog {
+                    from: Some(start.into()),
+                    to: Some(end.into()),
                     problems_only: problems.then_some(true),
                     ..base.clone()
                 },
@@ -628,11 +628,11 @@ mod tests {
     fn entry(action: Action, level: EventLevel) -> ActionEntry {
         ActionEntry {
             id: 1,
-            actor: ActionUser::Core,
+            actor: ActionUser::Core {},
             action,
             level,
             server_id: Some("s1".into()),
-            timestamp: Utc::now(),
+            at: Utc::now().into(),
         }
     }
 
@@ -640,7 +640,7 @@ mod tests {
     fn following_shows_an_event_the_first_page_left_out_and_nothing_twice() {
         let with_id = |id| ActionEntry {
             id,
-            ..entry(Action::ServerFrozen, EventLevel::Problem)
+            ..entry(Action::ServerFrozen {}, EventLevel::Problem)
         };
         // 10 was the last event written. 11, dated before the first page's range, and 12 were
         // written before that page was read; it showed 12 and the older 9.
@@ -681,7 +681,7 @@ mod tests {
         );
         // A deleted server is still named, if not by its name.
         let gone = event(
-            entry(Action::ServerFrozen, EventLevel::Warning),
+            entry(Action::ServerFrozen {}, EventLevel::Warning),
             &HashMap::new(),
         );
         assert_eq!(gone.text, "A server stopped answering");

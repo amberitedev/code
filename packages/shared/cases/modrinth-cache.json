@@ -1,0 +1,59 @@
+[
+	{
+		"lookup": "Sodium",
+		"key": "GetProject:sodium",
+		"stored": {
+			"_tag": "Success",
+			"value": {
+				"id": "AANobbMI",
+				"slug": "sodium",
+				"project_type": "mod",
+				"team": "4reLOAKe",
+				"organization": null,
+				"title": "Sodium",
+				"description": "The fastest rendering optimization mod for Minecraft.",
+				"body": "",
+				"icon_url": null,
+				"color": 8703084,
+				"status": "approved",
+				"client_side": "required",
+				"server_side": "unsupported",
+				"categories": ["optimization"],
+				"additional_categories": [],
+				"loaders": ["fabric"],
+				"game_versions": ["1.21.1"],
+				"versions": ["mc1.21.1-0.6.0"],
+				"downloads": 1000,
+				"followers": 10,
+				"license": { "id": "LicenseRef-Polyform-Shield-1.0.0", "name": "", "url": null },
+				"gallery": [
+					{
+						"url": "https://cdn.modrinth.com/a.png",
+						"raw_url": "https://cdn.modrinth.com/raw/a.png",
+						"featured": true,
+						"title": null,
+						"description": null,
+						"created": "2023-02-03T04:05:06.789Z",
+						"ordering": 0
+					}
+				],
+				"donation_urls": [],
+				"issues_url": null,
+				"source_url": null,
+				"wiki_url": null,
+				"discord_url": null,
+				"published": "2020-11-07T00:15:13.123Z",
+				"updated": "2024-08-12T09:30:00.000Z",
+				"approved": "2021-01-03T07:55:34.000Z"
+			}
+		}
+	},
+	{
+		"lookup": "nope",
+		"key": "GetProject:nope",
+		"stored": {
+			"_tag": "Failure",
+			"cause": [{ "_tag": "Fail", "error": { "_tag": "ProjectNotFound" } }]
+		}
+	}
+]

@@ -1,10 +1,15 @@
 import * as THREE from 'three'
 
-import type { SkinEarsBodyPart, SkinEarsData, SkinEarsTexture, SkinEarsTextureSlot } from './types'
+import type {
+	SkinEarsBodyPart,
+	SkinEarsData,
+	SkinEarsTexture,
+	SkinEarsTextureSlot,
+} from './types.ts'
 
 interface TexturePair {
 	base: THREE.Texture
-	emissive?: THREE.Texture
+	emissive?: THREE.Texture | undefined
 }
 
 interface Anchor {

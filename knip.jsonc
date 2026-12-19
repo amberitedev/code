@@ -2,31 +2,24 @@
 	"$schema": "https://unpkg.com/knip@6/schema.json",
 	// Commands the OS provides.
 	"ignoreBinaries": ["tasklist", "x-terminal-emulator"],
+	// rsfx, a submodule with its own rules.
+	"ignoreWorkspaces": ["packages/effect-rs/**"],
 	"workspaces": {
 		".": {
 			// Run by path: from package.json, t3.json, CI and one another. CodeRabbit reads its
 			// config by name.
 			"entry": ["scripts/*.{ts,mjs}", ".coderabbit.config.ts"],
+			// The Rust build runs `rsfx::import!`'s half from here. `@effect/tsgo` bundles the language
+			// service that tsconfig.effect.json names.
+			"ignoreDependencies": ["@rsfx/codegen", "@effect/language-service"],
 		},
-		"apps/app": {
-			// The webview runs it, through `include_str!`.
-			"entry": ["src/desktop/webview-logs.js"],
+		"apps/desktop": {
 			// Tauri's `beforeBuildCommand` builds it.
-			"ignoreDependencies": ["@modrinth/app-frontend"],
-		},
-		"apps/app-frontend": {
-			// The root vite.config.ts runs its tests.
-			"entry": ["src/**/*.test.ts"],
-			// The root's `scripts` command.
-			"ignoreBinaries": ["i18n-icu-contract"],
+			"ignoreDependencies": ["@amberite/app"],
 		},
 		"apps/backend": {
-			// `accounts.mjs` is run by hand against a running backend.
-			"entry": ["tests/*.mjs"],
-		},
-		"packages/api-client": {
-			// Imported by nothing: the typecheck compiles it to prove our types fit upstream's.
-			"entry": ["src/contracts/labrinth-compat.ts"],
+			// `accounts.mjs` is run by hand against a running backend; `alchemy deploy` runs `alchemy.run.ts`.
+			"entry": ["tests/*.{mjs,d.mts}", "alchemy.run.ts"],
 		},
 		"packages/assets": {
 			// `icons:add` copies icons out of its folder.
@@ -45,15 +38,8 @@
 			],
 		},
 		"packages/ui": {
-			// Vite loads it by name.
-			"entry": ["postcss.config.js"],
 			// `require` inside `ace.define` is ace's module loader, not a package import.
 			"ignoreDependencies": ["ace"],
-			"ignoreBinaries": ["i18n-icu-contract"],
-		},
-		"packages/utils": {
-			// It has no typescript of its own, which knip needs before it reads the tsconfig it extends.
-			"typescript": true,
 		},
 	},
 }

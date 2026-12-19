@@ -4,13 +4,36 @@
 	"private": true,
 	"license": "AGPL-3.0-only",
 	"type": "module",
-	"types": "./ts/index.ts",
 	"exports": {
-		".": "./ts/index.ts",
-		"./app": "./ts/app.ts",
-		"./backend": "./ts/backend.ts",
-		"./core": "./ts/core.ts",
-		"./engine": "./ts/engine.ts",
-		"./protocol": "./ts/protocol.ts"
+		"./accounts": "./src/accounts.ts",
+		"./backend": "./src/backend.ts",
+		"./core": "./src/core/index.ts",
+		"./core-rpcs": "./src/core-rpcs.ts",
+		"./desktop": "./src/desktop.ts",
+		"./desktop-cores": "./src/desktop-cores.ts",
+		"./engine": "./src/engine/index.ts",
+		"./host": "./src/host.ts",
+		"./limits": "./src/limits.ts",
+		"./modrinth": "./src/modrinth.ts",
+		"./playing": "./src/playing.ts",
+		"./rules": "./src/rules.ts",
+		"./settings": "./src/settings.ts",
+		"./skins": "./src/skins.ts",
+		"./store": "./src/store.ts",
+		"./tickets": "./src/tickets.ts"
+	},
+	"scripts": {
+		"prepare": "rsfx-codegen rust",
+		"typecheck": "rsfx-codegen rust && effect-tsgo tsrs --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+	},
+	"dependencies": {
+		"@rsfx/effect": "workspace:*",
+		"effect": "4.2.0"
+	},
+	"devDependencies": {
+		"@effect/vitest": "4.2.0",
+		"@rsfx/codegen": "workspace:*",
+		"@types/node": "^24",
+		"typescript": "^7.0.2"
 	}
 }

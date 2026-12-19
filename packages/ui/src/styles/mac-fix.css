@@ -1,0 +1,5 @@
+/* The old App's macFix.css: injected only when the boot info says disable_mouseover. Import it
+   with `?inline` and add it as a <style> then. */
+img {
+	pointer-events: none !important;
+}

@@ -1,0 +1,88 @@
+.tab-color {
+	transition:
+		color 0.1s cubic-bezier(0.4, 0, 0.2, 1),
+		transform 50ms ease-in-out;
+}
+
+/* The press shrinks the label and icon, not the tab, so a release near its edge still lands. */
+.navtab-link.button-animation:active:not(:disabled) {
+	transform: none;
+}
+
+.navtab-link:active .tab-color {
+	transform: scale(0.95);
+}
+
+@media (prefers-reduced-motion) {
+	.navtab-link:active .tab-color {
+		transform: none;
+	}
+}
+
+/*
+ * THE PILL MUST SLIDE: the edge facing the direction of travel moves to the new tab first and the
+ * other one follows. Do not use a FLIP animation, a scale, a fade or a jump: scaling squashes the
+ * rounded ends. The highlight covers the whole bar and is clipped down to the active tab, from the
+ * kit indicator's `--active-tab-*` distances, so each edge moves on its own.
+ */
+@property --navtab-left {
+	syntax: '<length>';
+	inherits: false;
+	initial-value: 0px;
+}
+@property --navtab-right {
+	syntax: '<length>';
+	inherits: false;
+	initial-value: 0px;
+}
+@property --navtab-top {
+	syntax: '<length>';
+	inherits: false;
+	initial-value: 0px;
+}
+@property --navtab-bottom {
+	syntax: '<length>';
+	inherits: false;
+	initial-value: 0px;
+}
+
+.navtabs-highlight {
+	--navtab-left: var(--active-tab-left);
+	--navtab-right: var(--active-tab-right);
+	--navtab-top: var(--active-tab-top);
+	--navtab-bottom: var(--active-tab-bottom);
+	--navtab-edge: 80ms cubic-bezier(0.4, 0, 0.2, 1);
+	clip-path: inset(
+		var(--navtab-top) var(--navtab-right) var(--navtab-bottom) var(--navtab-left) round 9999px
+	);
+	transition:
+		--navtab-left var(--navtab-edge),
+		--navtab-right var(--navtab-edge),
+		--navtab-top var(--navtab-edge),
+		--navtab-bottom var(--navtab-edge);
+}
+.navtabs-highlight[data-activation-direction='right'] {
+	transition:
+		--navtab-left var(--navtab-edge) 175ms,
+		--navtab-right var(--navtab-edge);
+}
+.navtabs-highlight[data-activation-direction='left'] {
+	transition:
+		--navtab-left var(--navtab-edge),
+		--navtab-right var(--navtab-edge) 175ms;
+}
+.navtabs-highlight[data-activation-direction='down'] {
+	transition:
+		--navtab-top var(--navtab-edge) 175ms,
+		--navtab-bottom var(--navtab-edge);
+}
+.navtabs-highlight[data-activation-direction='up'] {
+	transition:
+		--navtab-top var(--navtab-edge),
+		--navtab-bottom var(--navtab-edge) 175ms;
+}
+@media (prefers-reduced-motion) {
+	.navtabs-highlight {
+		transition: none !important;
+	}
+}

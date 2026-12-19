@@ -1,82 +1,72 @@
+import { D1Client } from '@effect/sql-d1/D1Client'
 import {
-	dev,
-	type OutboxEmail,
-	type ScenarioLogin,
-	type SqlAnswer,
-	type SqlStatement,
+	Forbidden,
+	InvalidInput,
+	OutboxEmail,
+	SqlAnswer,
+	Username,
 } from '@amberite/contracts/backend'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import { SqlSchema } from 'effect/sql'
+import { nowIso } from './common/time'
 
-import { validateUsername } from './accounts'
-import { findUser, issueSession, requireLocal } from './common/auth'
+import { valid } from './accounts'
+import { findUser, issueSession } from './common/auth'
 import { hashPassword, randomId } from './common/crypto'
-import { ApiError, objectBody, stringField, unauthorized } from './common/http'
-import { type Route, noBody, route } from './common/router'
+import { run } from './common/services'
+import type { Handlers } from './served'
 
-function parseScenarioLogin(raw: unknown): ScenarioLogin {
-	const username = stringField(objectBody(raw), 'username', 39)
-	validateUsername(username)
-	return { username }
-}
+/** The part of a `D1Result` the dev runner reads, which `.raw` types as unknown. */
+const D1Answer = Schema.Struct({
+	results: SqlAnswer.fields.rows,
+	meta: Schema.Struct({ changes: SqlAnswer.fields.changes }),
+})
+const decodeD1Answer = Schema.decodeUnknownEffect(D1Answer)
 
-function parseSql(raw: unknown): SqlStatement {
-	const body = objectBody(raw)
-	const params = body.params
-	if (
-		!Array.isArray(params) ||
-		!params.every((value) => value === null || ['string', 'number'].includes(typeof value))
-	)
-		throw new ApiError(400, 'invalid_input', 'Invalid params')
-	return { sql: stringField(body, 'sql', 100_000), params }
-}
+/** The newest emails the backend would have sent. */
+const outbox = SqlSchema.findAll({
+	Request: Schema.Void,
+	Result: OutboxEmail,
+	execute: () =>
+		Effect.flatMap(
+			D1Client,
+			(sql) => sql`SELECT * FROM email_outbox ORDER BY created DESC LIMIT 100`,
+		),
+})
 
-/** The dev runner's routes. `requireLocal` answers 404 outside a local dev backend. */
-export const devRoutes: Route[] = [
-	route(dev.Session, parseScenarioLogin, async ({ request, env, body }) => {
-		requireLocal(request, env)
-		const { username } = await body()
-		let user = await findUser(env, username)
-		if (user && !user.is_dev)
-			throw new ApiError(403, 'invalid_credentials', 'Scenario login cannot access a real account')
+/** The dev runner's calls. `DevAuth` answers `NotFound` outside a local dev backend. */
+export const devHandlers = {
+	Session: Effect.fn('dev.Session')(function* ({ username }, { headers }) {
+		yield* valid(Username, username)
+		let user = yield* findUser(username)
+		if (user && !user.is_dev) return yield* Forbidden.of('scenarioLogin')
 		if (!user) {
-			await env.DB.prepare(
-				'INSERT INTO users (id,username,email,created,is_dev,email_verified,password_hash) VALUES (?,?,?,?,1,1,?)',
-			)
-				.bind(
-					randomId(),
-					username,
-					`${username}@scenario.invalid`,
-					new Date().toISOString(),
-					await hashPassword(`Scenario-${username}-Local-only!`),
-				)
-				.run()
-			user = await findUser(env, username)
+			yield* run`INSERT INTO users (id,username,email,created,is_dev,email_verified,password_hash) VALUES (${yield* randomId()},${username},${`${username}@scenario.invalid`},${yield* nowIso},1,1,${yield* hashPassword(`Scenario-${username}-Local-only!`)})`
+			user = yield* findUser(username)
 		}
-		if (!user) unauthorized()
-		return issueSession(request, env, user.id)
+		if (!user) return yield* Effect.die(new Error('The scenario account is gone'))
+		return yield* issueSession(headers, user.id).pipe(
+			Effect.catchTags({
+				AccountLocked: () => Effect.fail(Forbidden.of('accountLocked')),
+			}),
+		)
 	}),
-	route(dev.Outbox, noBody, async ({ request, env }) => {
-		requireLocal(request, env)
-		return (
-			await env.DB.prepare(
-				'SELECT * FROM email_outbox ORDER BY created DESC LIMIT 100',
-			).all<OutboxEmail>()
-		).results
-	}),
-	route(dev.Sql, parseSql, async ({ request, env, body }) => {
-		requireLocal(request, env)
-		const { sql, params } = await body()
-		try {
-			const result = await env.DB.prepare(sql)
-				.bind(...params)
-				.all<SqlAnswer['rows'][number]>()
-			return { rows: result.results, changes: result.meta.changes }
-		} catch (error) {
+	Outbox: () => Effect.orDie(outbox()),
+	Sql: Effect.fn('dev.Sql')(function* ({ sql: text, params }) {
+		const sql = yield* D1Client
+		const { results, meta } = yield* sql.unsafe(text, params).raw.pipe(
 			// The statement is the caller's own, so its mistake goes back to them in full.
-			throw new ApiError(
-				400,
-				'invalid_input',
-				error instanceof Error ? error.message : String(error),
-			)
-		}
+			Effect.catchTags({
+				SqlError: ({ reason }) =>
+					Effect.fail(
+						new InvalidInput({
+							message: reason.cause instanceof Error ? reason.cause.message : reason.message,
+						}),
+					),
+			}),
+			Effect.flatMap((raw) => Effect.orDie(decodeD1Answer(raw))),
+		)
+		return { rows: results, changes: meta.changes }
 	}),
-]
+} satisfies Handlers

@@ -11,7 +11,7 @@ use reqwest::{
     redirect,
 };
 
-use sharing_client::net::ip::is_public;
+use connect::ip::is_public;
 
 /// Where a pack's files may come from, as Modrinth's pack format allows.
 const HOSTS: [&str; 4] = [

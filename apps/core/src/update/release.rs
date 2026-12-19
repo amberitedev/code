@@ -7,9 +7,10 @@
 //! with the key whose public half is [`PUBLIC_KEY`]. Every other release in the repository, such
 //! as the Modrinth App's, is ignored.
 
-use contracts::core::Channel;
 use semver::Version;
 use serde::{Deserialize, Serialize};
+
+rsfx::import!({ UpdateChannel } from "@amberite/contracts/settings");
 
 /// The public half of the release signing key, in minisign's format. Its secret half is the
 /// `COPAL_MINISIGN_KEY` repository secret. The release workflow reads the key from the line
@@ -38,6 +39,49 @@ pub const TARGET: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
 
 /// The channel `version` is released on: stable without a pre-release, beta for `-beta.N`, alpha
 /// for `-alpha.N`, and none for any other pre-release.
+/// A release channel. The contract's `UpdateChannel` names it in settings; this one is also a
+/// database column and a CLI argument.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    sqlx::Type,
+    clap::ValueEnum,
+    PartialOrd,
+    Ord,
+)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(rename_all = "lowercase")]
+pub enum Channel {
+    Stable,
+    Beta,
+    Alpha,
+}
+
+impl From<Channel> for UpdateChannel {
+    fn from(channel: Channel) -> Self {
+        match channel {
+            Channel::Stable => Self::Stable,
+            Channel::Beta => Self::Beta,
+            Channel::Alpha => Self::Alpha,
+        }
+    }
+}
+
+impl From<UpdateChannel> for Channel {
+    fn from(channel: UpdateChannel) -> Self {
+        match channel {
+            UpdateChannel::Stable => Self::Stable,
+            UpdateChannel::Beta => Self::Beta,
+            UpdateChannel::Alpha => Self::Alpha,
+        }
+    }
+}
+
 pub fn channel_of(version: &Version) -> Option<Channel> {
     let pre = version.pre.as_str();
     if pre.is_empty() {

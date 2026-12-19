@@ -1,6 +1,33 @@
+import { D1Client } from '@effect/sql-d1/D1Client'
+import {
+	AccountAuth,
+	AccountLocked,
+	type AuthSession,
+	CoreAuth,
+	CoreRemoved,
+	CurrentAccount,
+	CurrentCore,
+	DevAuth,
+	InvalidCredentials,
+	NotFound,
+	type User,
+	type UserLock,
+	type UserSession,
+} from '@amberite/contracts/backend'
+import type * as Digest from 'effect/crypto/Digest'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import type { Headers } from 'effect/http'
+
 import { digest, randomId } from './crypto'
-import { ApiError, unauthorized } from './http'
+import { Bindings, CallerIp, first, Origin, run } from './services'
 import type { Env, UserRow } from './types'
+import { inIso, nowIso } from '../common/time'
+
+declare module '@amberite/contracts/backend' {
+	interface SignedInAccount extends Account {}
+	interface SignedInCore extends CoreRow {}
+}
 
 export interface SessionRow {
 	id: string
@@ -14,204 +41,220 @@ export interface SessionRow {
 	ip: string
 }
 
-export function tokenFrom(request: Request): string {
-	return (request.headers.get('Authorization') ?? '').replace(/^Bearer /i, '')
-}
+/** The bearer token a request carries, or an empty string. */
+export const tokenOf = (headers: Headers.Headers) =>
+	(headers.authorization ?? '').replace(/^Bearer /i, '')
 
-export async function requireSession(
-	request: Request,
-	env: Env,
-	refresh = false,
-): Promise<SessionRow> {
-	return authenticate<SessionRow>(
-		request,
-		env,
-		'SELECT s.*, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = s.user_id) AS locked FROM sessions s WHERE s.token_hash = ?',
-		refresh,
-	)
+export const invalidCredentials = () =>
+	new InvalidCredentials({ message: 'Invalid Authentication Credentials' })
+
+const accountLocked = () =>
+	new AccountLocked({ message: 'Your account is locked and cannot perform this action' })
+
+/** The signed-in account: its user, its session, and whether sharing is closed to it. */
+export interface Account extends UserRow {
+	session_id: string
+	session_created: string
+	expires: string
+	refresh_expires: string
+	blacklisted: number
 }
 
 /**
- * The row `query` reads for a request's token: a session's, with its expiry and whether its
- * account is locked. Every authenticated request pays for this, so it is one statement.
+ * The account a session token belongs to, read with its session and locks in one statement, since
+ * every signed-in call pays for it. `refresh` accepts a session past its expiry but not its
+ * refresh expiry.
  */
-async function authenticate<Row extends { expires: string; refresh_expires: string }>(
-	request: Request,
-	env: Env,
-	query: string,
+export const accountFor = Effect.fn('common.auth.accountFor')(function* (
+	token: string,
 	refresh = false,
-): Promise<Row> {
-	const token = tokenFrom(request)
-	if (!token.startsWith('mra_')) unauthorized()
-	const row = await env.DB.prepare(query)
-		.bind(await digest(token))
-		.first<Row & { locked: number }>()
-	if (!row || (refresh ? row.refresh_expires : row.expires) <= new Date().toISOString())
-		unauthorized()
-	if (row.locked) accountLocked()
+) {
+	if (!token.startsWith('mra_')) return yield* invalidCredentials()
+	const row = yield* first<
+		Account & { locked: number }
+	>`SELECT u.*, s.id AS session_id, s.created AS session_created, s.expires, s.refresh_expires, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = u.id) AS locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = u.id) AS blacklisted FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ${yield* digest(token)}`
+	if (!row || (refresh ? row.refresh_expires : row.expires) <= (yield* nowIso))
+		return yield* invalidCredentials()
+	if (row.locked) return yield* accountLocked()
 	return row
+})
+
+/** The Core a Core key belongs to, with whether its owner is locked or may not use sharing. */
+export interface CoreRow {
+	id: string
+	owner_id: string
+	name: string
+	address: string
+	cert_fingerprint: string | null
+	public_address: string | null
+	version: string | null
+	created: string
+	last_seen: string
+	key_hash: string
+	owner_locked: number
+	owner_blacklisted: number
 }
 
-export function accountLocked(): never {
-	throw new ApiError(403, 'account_locked', 'Your account is locked and cannot perform this action')
-}
+/**
+ * The listed Core a key belongs to. A key of a Core since removed from its account gets
+ * `CoreRemoved`, so the Core un-pairs on that answer and on no other.
+ */
+export const listedCoreFor = Effect.fn('common.auth.listedCoreFor')(function* (key: string) {
+	if (!key.startsWith('amc_')) return yield* invalidCredentials()
+	const core =
+		yield* first<CoreRow>`SELECT c.*, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = c.owner_id) AS owner_locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = c.owner_id) AS owner_blacklisted FROM cores c WHERE c.key_hash = ${yield* digest(key)}`
+	if (!core)
+		return yield* new CoreRemoved({
+			message: 'This Core was removed from its account. Pair it again.',
+		})
+	return core
+})
 
-export async function accountLock(env: Env, userId: string) {
-	return env.DB.prepare('SELECT locked_by,reason,created FROM user_locks WHERE user_id = ?')
-		.bind(userId)
-		.first<{ locked_by: string; reason: string; created: string }>()
-}
+/**
+ * The dev runner's calls: only on a local dev backend reached on this machine, with its secret.
+ * The hostname is the one the request reached, never a header a call could set.
+ */
+const requireLocal = (env: Env, origin: string, headers: Headers.Headers) =>
+	env.LOCAL_DEV === 'true' &&
+	['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname) &&
+	!!env.LOCAL_DEV_SECRET &&
+	headers['x-local-dev-secret'] === env.LOCAL_DEV_SECRET
+		? Effect.void
+		: Effect.fail(NotFound.of('hidden'))
 
-export async function requireUnlocked(env: Env, userId: string) {
-	if (await accountLock(env, userId)) accountLocked()
-}
+/** The three credentials, checked from each call's headers. */
+export const authLayer = Layer.mergeAll(
+	Layer.effect(AccountAuth)(
+		Effect.map(
+			Effect.context<D1Client | Digest.Digest>(),
+			(services) =>
+				(effect, { headers }) =>
+					accountFor(tokenOf(headers)).pipe(
+						Effect.provide(services),
+						Effect.flatMap((account) => Effect.provideService(effect, CurrentAccount, account)),
+					),
+		),
+	),
+	Layer.effect(CoreAuth)(
+		Effect.map(
+			Effect.context<D1Client | Digest.Digest>(),
+			(services) =>
+				(effect, { headers }) =>
+					listedCoreFor(tokenOf(headers)).pipe(
+						Effect.provide(services),
+						Effect.flatMap((core) => Effect.provideService(effect, CurrentCore, core)),
+					),
+		),
+	),
+	Layer.effect(DevAuth)(
+		Effect.gen(function* () {
+			const env = yield* Bindings
+			return (effect, { headers }) =>
+				Effect.gen(function* () {
+					yield* requireLocal(env, yield* Origin, headers)
+					return yield* effect
+				})
+		}),
+	),
+)
 
-/** The session's account, with `extra` columns over `u`, the user. */
-const userQuery = (extra = '') =>
-	`SELECT u.*, s.expires, s.refresh_expires, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = u.id) AS locked${extra} FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`
+export const accountLock = (userId: string) =>
+	first<UserLock>`SELECT locked_by AS lockedBy,reason,created FROM user_locks WHERE user_id = ${userId}`
 
-export async function requireUser(request: Request, env: Env): Promise<UserRow> {
-	return authenticate<UserRow & { expires: string; refresh_expires: string }>(
-		request,
-		env,
-		userQuery(),
-	)
-}
+export const requireUnlocked = (userId: string) =>
+	Effect.flatMap(accountLock(userId), (lock) => (lock ? Effect.fail(accountLocked()) : Effect.void))
 
-/** {@link requireUser}, with whether sharing is closed to the account read in the same statement. */
-export async function requireUserWithSharing(request: Request, env: Env) {
-	return authenticate<UserRow & { expires: string; refresh_expires: string; blacklisted: number }>(
-		request,
-		env,
-		userQuery(', EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = u.id) AS blacklisted'),
-	)
-}
-
-export function publicUser(user: UserRow, full = false) {
+/** A profile. The account's own fields only with `full`. */
+export function publicUser(user: UserRow, full = false): User {
 	return {
 		id: user.id,
 		username: user.username,
-		avatar_url: user.avatar_url,
-		raw_avatar_url: user.avatar_url,
+		avatarUrl: user.avatar_url,
 		bio: user.bio,
 		created: user.created,
 		role: user.role,
-		badges: 0,
-		campaigns: { pride_26: null },
-		auth_providers: full ? [] : null,
 		email: full ? user.email : null,
-		email_verified: full ? Boolean(user.email_verified) : null,
-		has_password: full ? Boolean(user.password_hash) : null,
-		has_totp: full ? Boolean(user.totp_secret) : null,
-		payout_data: null,
-		stripe_customer_id: null,
-		github_id: null,
-		allow_friend_requests: full ? Boolean(user.allow_friend_requests) : null,
-		eligibility_verified_at: full ? user.created : null,
+		emailVerified: full ? Boolean(user.email_verified) : null,
+		hasPassword: full ? Boolean(user.password_hash) : null,
+		hasTotp: full ? Boolean(user.totp_secret) : null,
+		allowFriendRequests: full ? Boolean(user.allow_friend_requests) : null,
 	}
 }
 
-export function sessionDetails(row: SessionRow, current = false) {
+export function sessionDetails(row: SessionRow, current = false): UserSession {
 	return {
 		id: row.id,
-		user_id: row.user_id,
+		userId: row.user_id,
 		created: row.created,
-		last_login: row.last_login,
+		lastLogin: row.last_login,
 		expires: row.expires,
-		refresh_expires: row.refresh_expires,
-		user_agent: row.user_agent,
+		refreshExpires: row.refresh_expires,
+		userAgent: row.user_agent,
 		ip: row.ip,
-		os: null,
-		platform: null,
-		city: null,
-		country: null,
 		current,
 	}
 }
 
-export async function issueSession(
-	request: Request,
-	env: Env,
+/** A new session row for `userId`, described by the call's headers, and its token. */
+const newSession = Effect.fn('common.auth.newSession')(function* (
+	headers: Headers.Headers,
 	userId: string,
-	previous?: SessionRow,
+	refreshExpires?: string,
 ) {
-	await requireUnlocked(env, userId)
-	const token = `mra_${randomId(60)}`
-	const now = new Date().toISOString()
+	const token = `mra_${yield* randomId(60)}`
+	const now = yield* nowIso
 	const row: SessionRow = {
-		id: randomId(),
-		token_hash: await digest(token),
+		id: yield* randomId(),
+		token_hash: yield* digest(token),
 		user_id: userId,
 		created: now,
 		last_login: now,
-		expires: new Date(Date.now() + 14 * 86400000).toISOString(),
-		refresh_expires:
-			previous?.refresh_expires ?? new Date(Date.now() + 60 * 86400000).toISOString(),
-		user_agent: request.headers.get('User-Agent') ?? 'Unknown',
-		ip: request.headers.get('CF-Connecting-IP') ?? '127.0.0.1',
+		expires: yield* inIso(14 * 86400000),
+		refresh_expires: refreshExpires ?? (yield* inIso(60 * 86400000)),
+		user_agent: headers['user-agent'] ?? 'Unknown',
+		ip: (yield* CallerIp) ?? '127.0.0.1',
 	}
-	const insert = env.DB.prepare(
-		'INSERT INTO sessions (id,token_hash,user_id,created,last_login,expires,refresh_expires,user_agent,ip) VALUES (?,?,?,?,?,?,?,?,?)',
-	).bind(
-		row.id,
-		row.token_hash,
-		row.user_id,
-		row.created,
-		row.last_login,
-		row.expires,
-		row.refresh_expires,
-		row.user_agent,
-		row.ip,
-	)
-	if (previous) {
-		// Replacing the old row in one statement makes rotation atomic and rejects replays.
-		const claimed = await env.DB.prepare(
-			'UPDATE sessions SET id = ?, token_hash = ?, created = ?, last_login = ?, expires = ?, user_agent = ?, ip = ? WHERE id = ? AND refresh_expires > ? RETURNING id',
-		)
-			.bind(
-				row.id,
-				row.token_hash,
-				row.created,
-				row.last_login,
-				row.expires,
-				row.user_agent,
-				row.ip,
-				previous.id,
-				now,
-			)
-			.first()
-		if (!claimed) unauthorized()
-	} else await insert.run()
-	return { ...sessionDetails(row), session: token }
-}
+	return { row, token }
+})
 
-// Port of labrinth's issue_auth_sessions. The website asks for `app_session` when it signs the App
+/** A new session for `userId`, described by the call's headers. */
+export const issueSession = Effect.fn('common.auth.issueSession')(function* (
+	headers: Headers.Headers,
+	userId: string,
+) {
+	yield* requireUnlocked(userId)
+	const { row, token } = yield* newSession(headers, userId)
+	yield* run`INSERT INTO sessions (id,token_hash,user_id,created,last_login,expires,refresh_expires,user_agent,ip) VALUES (${row.id},${row.token_hash},${row.user_id},${row.created},${row.last_login},${row.expires},${row.refresh_expires},${row.user_agent},${row.ip})`
+	return { ...sessionDetails(row), session: token } satisfies AuthSession
+})
+
+/** A session that replaces `account`'s, keeping its refresh expiry. */
+export const rotateSession = Effect.fn('common.auth.rotateSession')(function* (
+	headers: Headers.Headers,
+	account: Account,
+) {
+	const { row, token } = yield* newSession(headers, account.id, account.refresh_expires)
+	// Replacing the old row in one statement makes rotation atomic and rejects replays.
+	const claimed =
+		yield* first`UPDATE sessions SET id = ${row.id}, token_hash = ${row.token_hash}, created = ${row.created}, last_login = ${row.last_login}, expires = ${row.expires}, user_agent = ${row.user_agent}, ip = ${row.ip} WHERE id = ${account.session_id} AND refresh_expires > ${row.created} RETURNING id`
+	if (!claimed) return yield* invalidCredentials()
+	return { ...sessionDetails(row), session: token } satisfies AuthSession
+})
+
+// Port of labrinth's issue_auth_sessions. The website asks for `appSession` when it signs the App
 // in, so the App keeps a session of its own instead of sharing the browser's.
-export async function issueAuthSessions(
-	request: Request,
-	env: Env,
+export const issueAuthSessions = Effect.fn('common.auth.issueAuthSessions')(function* (
+	headers: Headers.Headers,
 	userId: string,
 	appSession: boolean | undefined,
 ) {
-	const session = await issueSession(request, env, userId)
+	const session = yield* issueSession(headers, userId)
 	if (!appSession) return session
-	return { ...session, app_session: (await issueSession(request, env, userId)).session }
-}
+	return {
+		...session,
+		appSession: (yield* issueSession(headers, userId)).session,
+	} satisfies AuthSession
+})
 
-export async function findUser(env: Env, id: string) {
-	return env.DB.prepare('SELECT * FROM users WHERE id = ? OR username = ? COLLATE NOCASE')
-		.bind(id, id)
-		.first<UserRow>()
-}
-
-export function requireLocal(request: Request, env: Env) {
-	const hostname = new URL(request.url).hostname
-	if (
-		env.LOCAL_DEV !== 'true' ||
-		!['localhost', '127.0.0.1', '[::1]'].includes(hostname) ||
-		!env.LOCAL_DEV_SECRET ||
-		request.headers.get('x-local-dev-secret') !== env.LOCAL_DEV_SECRET
-	) {
-		throw new ApiError(404, 'not_found', 'Not found')
-	}
-}
+export const findUser = (id: string) =>
+	first<UserRow>`SELECT * FROM users WHERE id = ${id} OR username = ${id} COLLATE NOCASE`

@@ -5,17 +5,11 @@
 		"experimentalCargoWorkspaces": true,
 		"experimentalTaskCommand": true,
 	},
-	"globalDependencies": [
-		"packages/tooling-config/**",
-		"!packages/tooling-config/.turbo/**",
-		"!packages/tooling-config/node_modules/**",
-		"packages/engine/.env",
-		"clippy.toml",
-	],
+	"globalDependencies": ["packages/engine/.env", "clippy.toml"],
 	"globalEnv": ["MODRINTH_URL", "MODRINTH_API_BASE_URL"],
 	"tasks": {
 		"build": {
-			"dependsOn": ["//#i18n:coverage", "^build"],
+			"dependsOn": ["^build"],
 			"inputs": ["$TURBO_DEFAULT$", ".env*"],
 			"outputs": [".nuxt/**", "dist/**", ".output/**"],
 			"env": [
@@ -64,22 +58,6 @@
 				"AWS_SECRET_ACCESS_KEY",
 			],
 		},
-		"lint:ancillary": {},
-		"//#i18n:coverage": {
-			"inputs": [
-				"package.json",
-				"scripts/run.mjs",
-				"scripts/coverage-i18n.ts",
-				"scripts/i18n-icu-contract.ts",
-				"apps/app-frontend/src/**/*.vue",
-				"apps/app-frontend/src/locales/**/*.json",
-				"packages/ui/src/**/*.vue",
-				"packages/ui/src/locales/**/*.json",
-			],
-			"outputs": [
-				"packages/ui/src/layouts/wrapped/settings/language-settings/language-settings-coverage.generated.ts",
-			],
-		},
 		"dev": {
 			"cache": false,
 			"persistent": true,
@@ -110,7 +88,7 @@
 		},
 		"fix": {},
 		"modrinth-rust#lint": {
-			"dependsOn": ["@modrinth/app-frontend#build"],
+			"dependsOn": ["@amberite/app#build"],
 			"command": ["cargo", "clippy", "--all-targets", "--locked"],
 			"env": [
 				"DATABASE_URL",
@@ -129,7 +107,7 @@
 			],
 		},
 		"modrinth-rust#test": {
-			"dependsOn": ["@modrinth/app-frontend#build"],
+			"dependsOn": ["@amberite/app#build"],
 			"command": ["cargo", "nextest", "run", "--all-targets", "--no-fail-fast", "--locked"],
 			"env": [
 				"SQLX_OFFLINE",
@@ -149,7 +127,7 @@
 			],
 		},
 		"modrinth-rust#fix": {
-			"dependsOn": ["@modrinth/app#fix"],
+			"dependsOn": ["@amberite/desktop#fix"],
 			"command": [
 				"cargo",
 				"clippy",
@@ -159,44 +137,6 @@
 				"--allow-dirty",
 				"--locked",
 			],
-		},
-		"modrinth-rust#format": {
-			"dependsOn": ["modrinth-rust#fix"],
-		},
-		"modrinth-rust#prepr": {
-			"dependsOn": ["modrinth-rust#format"],
-		},
-		"modrinth-rust#lint:ancillary": {
-			"command": [
-				"pnpm",
-				"exec",
-				"prettier",
-				"--check",
-				"packages/engine",
-				"packages/minecraft-meta-manifest",
-			],
-		},
-		"modrinth-rust#fix:ancillary": {
-			"cache": false,
-			"command": [
-				"pnpm",
-				"exec",
-				"prettier",
-				"--write",
-				"packages/engine",
-				"packages/minecraft-meta-manifest",
-			],
-		},
-		"fix:ancillary": {
-			"cache": false,
-		},
-		"intl:extract": {},
-		"intl:prune-local": {
-			"cache": false,
-			"dependsOn": ["intl:extract"],
-		},
-		"prepr": {
-			"dependsOn": ["^prepr", "fix", "intl:extract", "intl:prune-local"],
 		},
 	},
 }

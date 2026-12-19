@@ -12,6 +12,7 @@ use crate::state::{
 use crate::util::sandbox::Folder;
 use chrono::Utc;
 use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
 use uuid::Uuid;
 
 use super::content_mutation::{
@@ -36,43 +37,57 @@ pub(crate) async fn sync_instance_content_files(
     instance: &Instance,
     state: &Engine,
 ) -> crate::Result<Vec<InstanceFile>> {
-    if state.side == contracts::Side::Server {
+    if state.side == shared::Side::Server {
         return sync_server_content_files(instance, state).await;
     }
-    let (snapshot, known_files, known_bindings) = {
-        let instance_content =
-            InstanceContent::lock(&instance.id, state).await?;
-        let instance = instance_content.instance();
-        if matches!(
-            instance.install_stage,
-            InstanceInstallStage::MinecraftInstalling
-                | InstanceInstallStage::PackInstalling
-        ) {
-            return sqlite::content_rows::get_instance_files(
+    let scanned = InstanceContent::with(
+        &instance.id,
+        state,
+        |instance_content| async move {
+            let instance = instance_content.instance();
+            if matches!(
+                instance.install_stage,
+                InstanceInstallStage::MinecraftInstalling
+                    | InstanceInstallStage::PackInstalling
+            ) {
+                let files = sqlite::content_rows::get_instance_files(
+                    &instance.id,
+                    &state.pool,
+                )
+                .await?;
+                return Ok(ControlFlow::Break(files));
+            }
+            let snapshot = filesystem::scan_content_files(
+                &state.directories.instances_dir(),
+                &instance.path,
+            )?
+            .into_iter()
+            .map(|file| (file.relative_path.clone(), file))
+            .collect::<HashMap<_, _>>();
+            let known_files = sqlite::content_rows::get_instance_files(
                 &instance.id,
                 &state.pool,
             )
-            .await;
-        }
-        let snapshot = filesystem::scan_content_files(
-            &state.directories.instances_dir(),
-            &instance.path,
-        )?
-        .into_iter()
-        .map(|file| (file.relative_path.clone(), file))
-        .collect::<HashMap<_, _>>();
-        let known_files =
-            sqlite::content_rows::get_instance_files(&instance.id, &state.pool)
-                .await?;
-        let known_bindings = crate::state::content_store::instance_storage(
-            &state.pool,
-            &instance.id,
-        )
-        .await?
-        .into_iter()
-        .map(|binding| (binding.file_id.clone(), binding))
-        .collect::<HashMap<_, _>>();
-        (snapshot, known_files, known_bindings)
+            .await?;
+            let known_bindings = crate::state::content_store::instance_storage(
+                &state.pool,
+                &instance.id,
+            )
+            .await?
+            .into_iter()
+            .map(|binding| (binding.file_id.clone(), binding))
+            .collect::<HashMap<_, _>>();
+            Ok(ControlFlow::Continue((
+                snapshot,
+                known_files,
+                known_bindings,
+            )))
+        },
+    )
+    .await?;
+    let (snapshot, known_files, known_bindings) = match scanned {
+        ControlFlow::Continue(scanned) => scanned,
+        ControlFlow::Break(files) => return Ok(files),
     };
 
     // Warm hashes without the store lock; their stamps are checked again below.
@@ -126,7 +141,7 @@ pub(crate) async fn sync_instance_content_files(
         })
         .collect::<HashMap<_, _>>();
 
-    let instance_content = InstanceContent::lock(&instance.id, state).await?;
+    InstanceContent::with(&instance.id, state, |instance_content| async move {
     let instance = instance_content.instance();
     if matches!(
         instance.install_stage,
@@ -333,45 +348,56 @@ pub(crate) async fn sync_instance_content_files(
         || normalized
         || !unbound.is_empty()
         || !changed_paths.is_empty();
-    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
-    for file_id in &unbound {
-        crate::state::content_store::remove_file_storage(&mut tx, file_id)
-            .await?;
-    }
-    for file in missing {
-        sqlite::content_rows::set_instance_file_missing(
-            &file.id, true, &mut tx,
-        )
+    let stored = state
+        .pool
+        .with_transaction(async |tx| {
+            for file_id in &unbound {
+                crate::state::content_store::remove_file_storage(
+                    &mut *tx, file_id,
+                )
+                .await?;
+            }
+            for file in missing {
+                sqlite::content_rows::set_instance_file_missing(
+                    &file.id, true, &mut *tx,
+                )
+                .await?;
+            }
+            let mut stored = Vec::new();
+            for file in files {
+                if saved_files.contains(&file.id)
+                    || existing_by_id.get(file.id.as_str()).is_some_and(
+                        |previous| {
+                            is_content_unchanged(&file, previous)
+                                && file.modified_at.timestamp()
+                                    == previous.modified_at.timestamp()
+                        },
+                    )
+                {
+                    stored.push(file);
+                } else {
+                    stored.push(
+                        sqlite::content_rows::upsert_instance_file(
+                            &file, &mut *tx,
+                        )
+                        .await?,
+                    );
+                }
+            }
+            Ok::<_, crate::Error>(stored)
+        })
         .await?;
-    }
-    let mut stored = Vec::new();
-    for file in files {
-        if saved_files.contains(&file.id)
-            || existing_by_id
-                .get(file.id.as_str())
-                .is_some_and(|previous| {
-                    is_content_unchanged(&file, previous)
-                        && file.modified_at.timestamp()
-                            == previous.modified_at.timestamp()
-                })
-        {
-            stored.push(file);
-        } else {
-            stored.push(
-                sqlite::content_rows::upsert_instance_file(&file, &mut tx)
-                    .await?,
-            );
-        }
-    }
-    tx.commit().await?;
     if changed {
         super::mark_shared_instance_stale(&instance.id, &state.pool).await?;
-        state.events.send(crate::event::Event::PathsChanged {
-            instance_id: instance.id.clone(),
-            paths: changed_paths,
-        });
+        crate::changes::paths(
+            state,
+            &instance.id,
+            changed_paths,
+        );
     }
     Ok(stored)
+})
+.await
 }
 
 async fn changed_outside_app(
@@ -515,17 +541,21 @@ pub(crate) async fn reconcile_instance_renames(
         {
             continue;
         }
-        let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
-        sqlite::content_rows::rename_instance_file(
-            &instance.id,
-            &source.relative_path,
-            canonical,
-            candidate.file_name.trim_end_matches(".disabled"),
-            source.enabled,
-            &mut tx,
-        )
-        .await?;
-        tx.commit().await?;
+        state
+            .pool
+            .with_transaction(async |tx| {
+                sqlite::content_rows::rename_instance_file(
+                    &instance.id,
+                    &source.relative_path,
+                    canonical,
+                    candidate.file_name.trim_end_matches(".disabled"),
+                    source.enabled,
+                    &mut *tx,
+                )
+                .await?;
+                Ok::<_, crate::Error>(())
+            })
+            .await?;
         changed = true;
     }
     if changed {
@@ -598,29 +628,34 @@ pub(super) async fn normalize_legacy_content_files(
     if renames.is_empty() {
         return Ok(false);
     }
-    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
-    for (source, canonical, file_name, enabled) in renames {
-        if let Some(file) = sqlite::content_rows::rename_instance_file(
-            &instance.id,
-            &source.relative_path,
-            canonical,
-            file_name,
-            enabled,
-            &mut tx,
-        )
-        .await?
-            && let Some(content_set_id) = &instance.applied_content_set_id
-        {
-            sqlite::content_rows::set_content_entry_enabled_for_file(
-                content_set_id,
-                &file.id,
-                enabled,
-                &mut tx,
-            )
-            .await?;
-        }
-    }
-    tx.commit().await?;
+    state
+        .pool
+        .with_transaction(async |tx| {
+            for (source, canonical, file_name, enabled) in renames {
+                if let Some(file) = sqlite::content_rows::rename_instance_file(
+                    &instance.id,
+                    &source.relative_path,
+                    canonical,
+                    file_name,
+                    enabled,
+                    &mut *tx,
+                )
+                .await?
+                    && let Some(content_set_id) =
+                        &instance.applied_content_set_id
+                {
+                    sqlite::content_rows::set_content_entry_enabled_for_file(
+                        content_set_id,
+                        &file.id,
+                        enabled,
+                        &mut *tx,
+                    )
+                    .await?;
+                }
+            }
+            Ok::<_, crate::Error>(())
+        })
+        .await?;
     Ok(true)
 }
 
@@ -636,86 +671,98 @@ async fn sync_server_content_files(
     instance: &Instance,
     state: &Engine,
 ) -> crate::Result<Vec<InstanceFile>> {
-    let content = InstanceContent::lock(&instance.id, state).await?;
-    let loader = sqlite::content_rows::get_applied_content_set(
-        &instance.id,
-        &state.pool,
-    )
-    .await?
-    .map_or(ModLoader::Vanilla, |set| set.loader);
-    let dir = state.directories.instances_dir().join(&instance.path);
-    let existing =
-        sqlite::content_rows::get_instance_files(&instance.id, &state.pool)
-            .await?;
-    let tracked =
-        sqlite::content_rows::tracked_files(&state.pool, &instance.id)
+    let changed_paths =
+        InstanceContent::with(&instance.id, state, |_content| async move {
+            let loader = sqlite::content_rows::get_applied_content_set(
+                &instance.id,
+                &state.pool,
+            )
             .await?
-            .into_iter()
-            .map(|(row, _)| row.relative_path)
-            .collect::<HashSet<_>>();
-    let known = existing
-        .iter()
-        .map(|file| file.relative_path.clone())
-        .collect::<HashSet<_>>();
-    let (scanned, new_files) = tokio::task::spawn_blocking(move || {
-        let Ok(folder) = Folder::open(&dir) else {
-            return (Vec::new(), HashMap::new());
-        };
-        let scanned = scan_server_addons(&folder, loader);
-        let new_files = scanned
-            .iter()
-            .filter(|addon| !known.contains(&addon.path))
-            .filter_map(|addon| {
-                let sha1 = folder.sha1(&addon.on_disk()).ok()??;
-                Some((addon.path.clone(), sha1))
-            })
-            .collect::<HashMap<_, _>>();
-        (scanned, new_files)
-    })
-    .await?;
-    let on_disk = scanned
-        .iter()
-        .map(|addon| addon.path.as_str())
-        .collect::<HashSet<_>>();
-    let mut changed_paths = Vec::new();
-    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
-    for addon in &scanned {
-        let previous = existing
-            .iter()
-            .find(|file| file.relative_path == addon.path);
-        let file = match previous {
-            Some(file) if file.missing || file.enabled == addon.enabled => {
-                continue;
-            }
-            Some(file) => InstanceFile {
-                enabled: addon.enabled,
-                modified_at: Utc::now(),
-                ..file.clone()
-            },
-            None => {
-                let Some(sha1) = new_files.get(&addon.path) else {
-                    continue;
+            .map_or(ModLoader::Vanilla, |set| set.loader);
+            let dir = state.directories.instances_dir().join(&instance.path);
+            let existing = sqlite::content_rows::get_instance_files(
+                &instance.id,
+                &state.pool,
+            )
+            .await?;
+            let tracked =
+                sqlite::content_rows::tracked_files(&state.pool, &instance.id)
+                    .await?
+                    .into_iter()
+                    .map(|(row, _)| row.relative_path)
+                    .collect::<HashSet<_>>();
+            let known = existing
+                .iter()
+                .map(|file| file.relative_path.clone())
+                .collect::<HashSet<_>>();
+            let (scanned, new_files) = tokio::task::spawn_blocking(move || {
+                let Ok(folder) = Folder::open(&dir) else {
+                    return (Vec::new(), HashMap::new());
                 };
-                let now = Utc::now();
-                InstanceFile {
-                    id: instance_file_id(),
-                    instance_id: instance.id.clone(),
-                    relative_path: addon.path.clone(),
-                    file_name: addon.file_name().to_owned(),
-                    enabled: addon.enabled,
-                    sha1: sha1.clone(),
-                    size: addon.size,
-                    missing: false,
-                    added_at: now,
-                    modified_at: now,
-                }
-            }
-        };
-        sqlite::content_rows::upsert_instance_file(&file, &mut tx).await?;
-        changed_paths.push(addon.path.clone());
-    }
-    for file in &existing {
-        if !file.missing
+                let scanned = scan_server_addons(&folder, loader);
+                let new_files = scanned
+                    .iter()
+                    .filter(|addon| !known.contains(&addon.path))
+                    .filter_map(|addon| {
+                        let sha1 = folder.sha1(&addon.on_disk()).ok()??;
+                        Some((addon.path.clone(), sha1))
+                    })
+                    .collect::<HashMap<_, _>>();
+                (scanned, new_files)
+            })
+            .await?;
+            let on_disk = scanned
+                .iter()
+                .map(|addon| addon.path.as_str())
+                .collect::<HashSet<_>>();
+            let mut changed_paths = Vec::new();
+            state
+                .pool
+                .with_transaction(async |tx| {
+                    for addon in &scanned {
+                        let previous = existing
+                            .iter()
+                            .find(|file| file.relative_path == addon.path);
+                        let file = match previous {
+                            Some(file)
+                                if file.missing
+                                    || file.enabled == addon.enabled =>
+                            {
+                                continue;
+                            }
+                            Some(file) => InstanceFile {
+                                enabled: addon.enabled,
+                                modified_at: Utc::now(),
+                                ..file.clone()
+                            },
+                            None => {
+                                let Some(sha1) = new_files.get(&addon.path)
+                                else {
+                                    continue;
+                                };
+                                let now = Utc::now();
+                                InstanceFile {
+                                    id: instance_file_id(),
+                                    instance_id: instance.id.clone(),
+                                    relative_path: addon.path.clone(),
+                                    file_name: addon.file_name().to_owned(),
+                                    enabled: addon.enabled,
+                                    sha1: sha1.clone(),
+                                    size: addon.size,
+                                    missing: false,
+                                    added_at: now,
+                                    modified_at: now,
+                                }
+                            }
+                        };
+                        sqlite::content_rows::upsert_instance_file(
+                            &file, &mut *tx,
+                        )
+                        .await?;
+                        changed_paths.push(addon.path.clone());
+                    }
+                    for file in &existing {
+                        if !file.missing
             && !on_disk.contains(file.relative_path.as_str())
             && !tracked.contains(&file.relative_path)
             && crate::state::instances::adapters::filesystem::server_addon_type(
@@ -726,19 +773,20 @@ async fn sync_server_content_files(
             sqlite::content_rows::remove_instance_file_by_relative_path(
                 &instance.id,
                 &file.relative_path,
-                &mut tx,
+                &mut *tx,
             )
             .await?;
             changed_paths.push(file.relative_path.clone());
         }
-    }
-    tx.commit().await?;
-    drop(content);
+                    }
+                    Ok::<_, crate::Error>(())
+                })
+                .await?;
+            Ok(changed_paths)
+        })
+        .await?;
     if !changed_paths.is_empty() {
-        state.events.send(crate::event::Event::PathsChanged {
-            instance_id: instance.id.clone(),
-            paths: changed_paths,
-        });
+        crate::changes::paths(state, &instance.id, changed_paths);
     }
     sqlite::content_rows::get_instance_files(&instance.id, &state.pool).await
 }

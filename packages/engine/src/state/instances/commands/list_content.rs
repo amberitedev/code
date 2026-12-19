@@ -1,35 +1,40 @@
+use super::check_content_updates::file_updates;
 use super::sync_content_files::{
     project_type_for_file, sync_instance_content_files,
 };
+use crate::modrinth::{FileUpdates, environment, release_channel, team_owner};
 use crate::pack::install_from::{PackFileHash, PackFormat};
 use crate::state::content_store::content_file_path;
 use crate::state::instances::adapters::sqlite;
+use crate::state::instances::adapters::sqlite::content_rows::EntrySides;
 use crate::state::instances::{
     ContentEntry, ContentSet, ContentSourceKind, Instance,
     InstanceInstallCandidate, InstanceInstallTarget, InstanceLink,
 };
 use crate::state::{
-    CacheBehaviour, CachedEntry, CachedFile, CachedFileUpdate, ContentFile,
-    ContentItem, ContentItemOwner, ContentItemProject, ContentItemVersion,
-    Dependency, LinkedModpackInfo, ModLoader, Organization, OwnerType, Project,
-    ProjectType, ReleaseChannel, ServerSides, Sessions, TeamMember, Version,
-    VersionEnvironment, VersionV3,
+    CacheBehaviour, CachedEntry, CachedFile, ContentFile, ContentItem,
+    ContentItemOwner, ContentItemProject, ContentItemVersion,
+    LinkedModpackInfo, ModLoader, OwnerType, ProjectType, ReleaseChannel,
+    Sessions,
 };
 use crate::util::fetch::{DownloadMeta, DownloadReason, FetchSemaphore};
 use crate::{Engine, ErrorKind};
 use anyhow::{Context, bail};
 use dashmap::DashMap;
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
 use std::collections::{HashMap, HashSet};
 
+rsfx::import!({ ServerSides } from "@amberite/contracts/engine");
+rsfx::import!({ Dependency, Environment, Organization, Project, TeamMember, Version, VersionV3 } from "@amberite/contracts/modrinth");
+
 #[derive(Clone, Debug)]
-struct ResolvedContentScope {
-    instance: Instance,
-    content_set: ContentSet,
+pub(super) struct ResolvedContentScope {
+    pub(super) instance: Instance,
+    pub(super) content_set: ContentSet,
 }
 
 #[derive(Clone, Copy)]
-enum ContentReadMode {
+pub(super) enum ContentReadMode {
     Indexed,
     Reconcile,
 }
@@ -51,7 +56,7 @@ enum ContentFilter<'a> {
 
 pub(crate) async fn list_content_sets(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<ContentSet>> {
     let instance = sqlite::instance_rows::get_instance_by_id(instance_id, pool)
         .await?
@@ -116,7 +121,7 @@ pub(crate) async fn get_instance_install_candidates(
     project_id: &str,
     project_type: ProjectType,
     targets: &[InstanceInstallTarget],
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<InstanceInstallCandidate>> {
     let rows = sqlx::query_as!(
         InstanceInstallCandidateRow,
@@ -213,22 +218,6 @@ pub(crate) async fn list_content(
     .await
 }
 
-pub(crate) async fn list_indexed_content(
-    instance_id: &str,
-    cache_behaviour: Option<CacheBehaviour>,
-    state: &Engine,
-) -> crate::Result<Vec<ContentItem>> {
-    list_content_inner(
-        instance_id,
-        None,
-        cache_behaviour,
-        false,
-        ContentReadMode::Indexed,
-        state,
-    )
-    .await
-}
-
 pub async fn list_pack_content(
     instance_id: &str,
     state: &Engine,
@@ -252,6 +241,34 @@ async fn list_content_inner(
     read_mode: ContentReadMode,
     state: &Engine,
 ) -> crate::Result<Vec<ContentItem>> {
+    let (resolved, files) = content_scope(
+        instance_id,
+        content_set_id,
+        cache_behaviour,
+        packs_only,
+        read_mode,
+        state,
+    )
+    .await?;
+    content_files_to_content_items(
+        &resolved.instance,
+        resolved.content_set.loader,
+        &files,
+        cache_behaviour,
+        state,
+    )
+    .await
+}
+
+/// The instance's content files outside its linked modpack, keyed by path.
+pub(super) async fn content_scope(
+    instance_id: &str,
+    content_set_id: Option<&str>,
+    cache_behaviour: Option<CacheBehaviour>,
+    packs_only: bool,
+    read_mode: ContentReadMode,
+    state: &Engine,
+) -> crate::Result<(ResolvedContentScope, Vec<(String, ContentFile)>)> {
     let resolved = resolve_content_scope_with_instance(
         instance_id,
         content_set_id,
@@ -313,16 +330,7 @@ async fn list_content_inner(
         read_mode,
     )
     .await?;
-    let files = files.into_iter().collect::<Vec<_>>();
-
-    content_files_to_content_items(
-        &resolved.instance,
-        resolved.content_set.loader,
-        &files,
-        cache_behaviour,
-        state,
-    )
-    .await
+    Ok((resolved, files.into_iter().collect()))
 }
 
 pub(crate) async fn list_linked_modpack_content(
@@ -393,7 +401,7 @@ pub(crate) async fn count_linked_modpack_content(
     let files = files
         .into_iter()
         .filter(|file| {
-            (!file.missing || state.side == contracts::Side::Server)
+            (!file.missing || state.side == shared::Side::Server)
                 && project_type_for_file(file).is_some()
                 && !excluded_before_lookup(
                     filter,
@@ -531,100 +539,51 @@ pub(crate) async fn get_linked_modpack_info(
     else {
         return Ok(None);
     };
+    let modrinth = state
+        .modrinth
+        .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass));
     let (project, version) = tokio::try_join!(
-        CachedEntry::get_project(
-            &project_id,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        ),
-        CachedEntry::get_version(
-            &version_id,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        ),
+        modrinth.project(&project_id),
+        modrinth.version(&version_id),
     )?;
     let version_project_id = version
         .as_ref()
         .filter(|version| version.project_id != project_id)
         .map(|version| version.project_id.clone());
     let project = if let Some(version_project_id) = version_project_id {
-        CachedEntry::get_project(
-            &version_project_id,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await?
-        .or(project)
+        modrinth.project(&version_project_id).await?.or(project)
     } else {
         project
     };
-    let project = project.ok_or(ErrorKind::InputError(format!(
-        "linked modpack project {project_id} not found"
-    )))?;
-    let owner = if let Some(org_id) = &project.organization {
-        let org = CachedEntry::get_organization(
-            org_id,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await?;
+    let project =
+        project.ok_or(crate::state::ContentProblem::ProjectMissing)?;
+    let owner = if let Some(org_id) = project.organization.clone().flatten() {
+        let org = modrinth.organization(&org_id).await?;
         org.map(|org| ContentItemOwner {
             id: org.id,
             name: org.name,
-            avatar_url: org.icon_url,
+            avatar_url: org.icon_url.flatten(),
             owner_type: OwnerType::Organization,
         })
     } else {
-        let team = CachedEntry::get_team(
-            &project.team,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await?;
-        team.and_then(|team| {
-            team.into_iter()
-                .find(|member| member.is_owner)
-                .map(|member| ContentItemOwner {
-                    id: member.user.id,
-                    name: member.user.username,
-                    avatar_url: member.user.avatar_url,
-                    owner_type: OwnerType::User,
-                })
+        let team = modrinth.team(&project.team).await?;
+        team_owner(&team).map(|member| ContentItemOwner {
+            id: member.user.id.clone(),
+            name: member.user.username.clone(),
+            avatar_url: member.user.avatar_url.clone().flatten(),
+            owner_type: OwnerType::User,
         })
     };
-    let update = match &version {
-        Some(version) => linked_modpack_update(
-            version,
-            resolved.instance.update_channel,
-            cache_behaviour,
-            state,
-        )
-        .await?
-        .map(|update| (version, update)),
-        None => None,
-    };
-    let update_version = match update {
-        Some((installed_version, update)) => CachedEntry::get_version(
-            &update.update_version_id,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await?
-        .filter(|update_version| {
-            update_version.project_id == installed_version.project_id
-        }),
+    let update_version = match &version {
+        Some(version) => {
+            linked_modpack_update(
+                version,
+                resolved.instance.update_channel,
+                cache_behaviour,
+                state,
+            )
+            .await?
+        }
         None => None,
     };
     let update_version_id = update_version
@@ -645,44 +604,38 @@ pub(crate) async fn get_linked_modpack_info(
 pub(crate) async fn dependencies_to_content_items(
     dependencies: &[Dependency],
     cache_behaviour: Option<CacheBehaviour>,
-    pool: &SqlitePool,
-    fetch_semaphore: &FetchSemaphore,
-    sessions: &Sessions,
+    state: &Engine,
 ) -> crate::Result<Vec<ContentItem>> {
     let project_ids = dependencies
         .iter()
-        .filter_map(|dependency| dependency.project_id.clone())
+        .filter_map(|dependency| dependency.project_id.clone().flatten())
         .collect::<HashSet<_>>();
     if project_ids.is_empty() {
         return Ok(Vec::new());
     }
     let version_ids = dependencies
         .iter()
-        .filter_map(|dependency| dependency.version_id.clone())
+        .filter_map(|dependency| dependency.version_id.clone().flatten())
         .collect::<HashSet<_>>();
-    let meta = resolve_metadata(
-        &project_ids,
-        &version_ids,
-        cache_behaviour,
-        pool,
-        fetch_semaphore,
-        sessions,
-    )
-    .await?;
+    let meta =
+        resolve_metadata(&project_ids, &version_ids, cache_behaviour, state)
+            .await;
     let mut items = dependencies
         .iter()
         .filter_map(|dependency| {
-            let project_id = dependency.project_id.as_ref()?;
+            let project_id =
+                dependency.project_id.as_ref().and_then(Option::as_deref)?;
             let project = meta
                 .projects
                 .iter()
-                .find(|project| &project.id == project_id)?;
-            let version =
-                dependency.version_id.as_ref().and_then(|version_id| {
-                    meta.versions
-                        .iter()
-                        .find(|version| &version.id == version_id)
-                });
+                .find(|project| project.id == project_id)?;
+            let version_id =
+                dependency.version_id.as_ref().and_then(Option::as_deref);
+            let version = version_id.and_then(|version_id| {
+                meta.versions
+                    .iter()
+                    .find(|version| version.id == version_id)
+            });
             let owner =
                 resolve_owner(project, &meta.teams, &meta.organizations);
             let project_type =
@@ -697,14 +650,18 @@ pub(crate) async fn dependencies_to_content_items(
                     .unwrap_or_else(|| {
                         format!(
                             "{}.jar",
-                            project.slug.as_deref().unwrap_or(&project.id)
+                            project
+                                .slug
+                                .as_ref()
+                                .and_then(Option::as_deref)
+                                .unwrap_or(&project.id)
                         )
                     }),
                 file_path: String::new(),
                 id: String::new(),
                 size: version
                     .and_then(|version| version.files.first())
-                    .map(|file| file.size as u64)
+                    .and_then(|file| u64::try_from(file.size).ok())
                     .unwrap_or(0),
                 enabled: true,
                 locked: false,
@@ -718,12 +675,9 @@ pub(crate) async fn dependencies_to_content_items(
                         .first()
                         .map(|file| file.filename.clone())
                         .unwrap_or_default(),
-                    date_published: Some(version.date_published.to_rfc3339()),
+                    date_published: Some(version.date_published.clone()),
                 }),
-                environment: resolve_environment(
-                    dependency.version_id.as_deref(),
-                    &meta.versions_v3,
-                ),
+                environment: resolve_environment(version_id, &meta.versions_v3),
                 owner,
                 has_update: false,
                 update_version_id: None,
@@ -741,7 +695,7 @@ pub(crate) async fn dependencies_to_content_items(
 async fn resolve_content_scope_with_instance(
     instance_id: &str,
     content_set_id: Option<&str>,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<ResolvedContentScope> {
     let instance = sqlite::instance_rows::get_instance_by_id(instance_id, pool)
         .await?
@@ -843,7 +797,7 @@ async fn content_projects_for_scope_inner(
     .await?;
     // On a server, a missing file is a client-only file of the pack, listed as not installed.
     files.retain(|file| {
-        (!file.missing || state.side == contracts::Side::Server)
+        (!file.missing || state.side == shared::Side::Server)
             && project_type_for_file(file).is_some()
             && !excluded_before_lookup(
                 filter,
@@ -873,13 +827,11 @@ async fn content_projects_for_scope_inner(
         get_installed_update_channels(
             &file_info_by_hash,
             cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
+            state,
         )
-        .await?
+        .await
     };
-    let update_keys = files
+    let update_files = files
         .iter()
         .filter(|_| !packs_only)
         .filter(|file| file_info_by_hash.contains_key(&file.sha1))
@@ -891,39 +843,30 @@ async fn content_projects_for_scope_inner(
                     .copied()
                     .unwrap_or(resolved.instance.update_channel),
             );
-            Some(file_update_cache_key(
+            Some(file_updates(
                 &file.sha1,
                 project_type,
-                &resolved.content_set,
                 channel,
+                &resolved.content_set.game_version,
+                resolved.content_set.loader.as_str(),
             ))
         })
         .collect::<Vec<_>>();
-    let update_key_refs =
-        update_keys.iter().map(String::as_str).collect::<Vec<_>>();
-    let file_updates = if matches!(
+    // Listing asks Modrinth for updates only when told to; otherwise it shows what was found last.
+    let mut updates_by_hash = if matches!(
         cache_behaviour,
         Some(CacheBehaviour::MustRevalidate | CacheBehaviour::Bypass)
     ) {
-        CachedEntry::get_file_update_many(
-            &update_key_refs,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
+        or_offline(
+            state
+                .modrinth
+                .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass))
+                .updates(&update_files)
+                .await,
         )
-        .await?
     } else {
-        CachedEntry::get_cached_file_update_many(&update_key_refs, &state.pool)
-            .await?
+        state.modrinth.stored_updates(&update_files)
     };
-    let mut updates_by_hash =
-        super::check_content_updates::resolve_update_versions(
-            file_updates,
-            cache_behaviour,
-            state,
-        )
-        .await?;
     let output = DashMap::new();
 
     for file in files {
@@ -1032,37 +975,29 @@ fn excluded_before_lookup(
 async fn get_installed_update_channels(
     file_info_by_hash: &HashMap<String, CachedFile>,
     cache_behaviour: Option<CacheBehaviour>,
-    pool: &SqlitePool,
-    fetch_semaphore: &FetchSemaphore,
-    sessions: &Sessions,
-) -> crate::Result<HashMap<String, ReleaseChannel>> {
+    state: &Engine,
+) -> HashMap<String, ReleaseChannel> {
     let version_ids = file_info_by_hash
         .values()
         .map(|file| file.version_id.as_str())
         .collect::<HashSet<_>>();
     if version_ids.is_empty() {
-        return Ok(HashMap::new());
+        return HashMap::new();
     }
     let version_id_refs = version_ids.iter().copied().collect::<Vec<_>>();
-    let versions = CachedEntry::get_version_many(
-        &version_id_refs,
-        cache_behaviour,
-        pool,
-        fetch_semaphore,
-        sessions,
-    )
-    .await?;
+    let versions = or_offline(
+        state
+            .modrinth
+            .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass))
+            .versions(&version_id_refs)
+            .await,
+    );
     let channels_by_version_id = versions
         .into_iter()
-        .map(|version| {
-            (
-                version.id,
-                ReleaseChannel::from_version_type(&version.version_type),
-            )
-        })
+        .map(|version| (version.id, release_channel(&version.version_type)))
         .collect::<HashMap<_, _>>();
 
-    Ok(file_info_by_hash
+    file_info_by_hash
         .iter()
         .filter_map(|(hash, file)| {
             channels_by_version_id
@@ -1070,28 +1005,7 @@ async fn get_installed_update_channels(
                 .copied()
                 .map(|channel| (hash.clone(), channel))
         })
-        .collect())
-}
-
-fn file_update_cache_key(
-    hash: &str,
-    project_type: ProjectType,
-    content_set: &ContentSet,
-    channel: ReleaseChannel,
-) -> String {
-    let loader_key = if project_type == ProjectType::Mod {
-        content_set.loader.as_str().to_string()
-    } else {
-        project_type.get_loaders().join("+")
-    };
-
-    format!(
-        "{}-{}-{}-{}",
-        hash,
-        loader_key,
-        channel.key(),
-        content_set.game_version
-    )
+        .collect()
 }
 
 async fn content_files_to_content_items(
@@ -1117,41 +1031,15 @@ async fn content_files_to_content_items(
                 .map(|metadata| metadata.version_id.clone())
         })
         .collect::<HashSet<_>>();
-    let meta = resolve_metadata(
-        &project_ids,
-        &version_ids,
-        cache_behaviour,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let meta =
+        resolve_metadata(&project_ids, &version_ids, cache_behaviour, state)
+            .await;
     let embedded_metadata =
         super::embedded_content_metadata::resolve_embedded_content_metadata(
             instance, loader, files, state,
         )
         .await?;
-    let instance_path = state.directories.instances_dir().join(&instance.path);
-    let paths = files
-        .iter()
-        .map(|(_, file)| instance_path.join(&file.on_disk_path))
-        .collect::<Vec<_>>();
-    let modification_times: Vec<Option<String>> =
-        tokio::task::spawn_blocking(move || {
-            paths
-                .iter()
-                .map(|path| {
-                    std::fs::metadata(path)
-                        .and_then(|metadata| metadata.modified())
-                        .ok()
-                        .map(|time| {
-                            chrono::DateTime::<chrono::Utc>::from(time)
-                                .to_rfc3339()
-                        })
-                })
-                .collect()
-        })
-        .await?;
+    let modification_times = modification_times(instance, files, state).await?;
     let mut items = files
         .iter()
         .enumerate()
@@ -1185,7 +1073,7 @@ async fn content_files_to_content_items(
                     id: version.id.clone(),
                     version_number: version.version_number.clone(),
                     file_name: file.file_name.clone(),
-                    date_published: Some(version.date_published.to_rfc3339()),
+                    date_published: Some(version.date_published.clone()),
                 }),
                 environment: resolve_environment(
                     file.metadata
@@ -1202,38 +1090,80 @@ async fn content_files_to_content_items(
             }
         })
         .collect::<Vec<_>>();
-    if state.side == contracts::Side::Server {
-        add_server_sides(&instance.id, &mut items, state).await?;
+    if let Some(sides) = server_sides(&instance.id, state).await? {
+        for item in &mut items {
+            item.server = Some(sides.of(&item.file_path, item.enabled));
+        }
     }
     sort_content_items(&mut items);
 
     Ok(items)
 }
 
-async fn add_server_sides(
-    instance_id: &str,
-    items: &mut [ContentItem],
+/// When each file last changed on disk, in the order of `files`.
+pub(super) async fn modification_times(
+    instance: &Instance,
+    files: &[(String, ContentFile)],
     state: &Engine,
-) -> crate::Result<()> {
-    let sides = sqlite::content_rows::tracked_files(&state.pool, instance_id)
-        .await?
-        .into_iter()
-        .map(|(row, sides)| (row.relative_path, sides))
-        .collect::<HashMap<_, _>>();
+) -> crate::Result<Vec<Option<String>>> {
+    let instance_path = state.directories.instances_dir().join(&instance.path);
+    let paths = files
+        .iter()
+        .map(|(_, file)| instance_path.join(&file.on_disk_path))
+        .collect::<Vec<_>>();
+    Ok(tokio::task::spawn_blocking(move || {
+        paths
+            .iter()
+            .map(|path| {
+                std::fs::metadata(path)
+                    .and_then(|metadata| metadata.modified())
+                    .ok()
+                    .map(|time| {
+                        chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339()
+                    })
+            })
+            .collect()
+    })
+    .await?)
+}
+
+/// Where a server's addons run; `None` on an App.
+pub(super) struct Sides {
+    recorded: HashMap<String, EntrySides>,
+    skipped: HashSet<String>,
+}
+
+pub(super) async fn server_sides(
+    instance_id: &str,
+    state: &Engine,
+) -> crate::Result<Option<Sides>> {
+    if state.side != shared::Side::Server {
+        return Ok(None);
+    }
+    let recorded =
+        sqlite::content_rows::tracked_files(&state.pool, instance_id)
+            .await?
+            .into_iter()
+            .map(|(row, sides)| (row.relative_path, sides))
+            .collect();
     let skipped = sqlite::content_rows::skipped_files(&state.pool, instance_id)
         .await?
         .into_iter()
         .map(|file| file.relative_path)
-        .collect::<HashSet<_>>();
-    for item in items {
-        let recorded = sides.get(&item.file_path);
+        .collect();
+    Ok(Some(Sides { recorded, skipped }))
+}
+
+impl Sides {
+    pub(super) fn of(&self, path: &str, enabled: bool) -> ServerSides {
+        let recorded = self.recorded.get(path);
         let unsupported = |requirement| {
             requirement == crate::state::ContentRequirement::Unsupported
         };
-        let installed = !skipped.contains(&item.file_path);
-        item.server = Some(ServerSides {
+        let installed = !self.skipped.contains(path);
+        ServerSides {
             disabled_server: !installed
-                || (!item.enabled
+                || (!enabled
                     && recorded.is_some_and(|sides| {
                         unsupported(sides.server_requirement)
                     })),
@@ -1243,9 +1173,8 @@ async fn add_server_sides(
             server_override: recorded
                 .is_some_and(|sides| sides.server_override),
             installed,
-        });
+        }
     }
-    Ok(())
 }
 
 struct ResolvedMetadata {
@@ -1256,131 +1185,62 @@ struct ResolvedMetadata {
     organizations: Vec<Organization>,
 }
 
+/// What Modrinth says about the projects and versions, as far as it can be reached.
 async fn resolve_metadata(
     project_ids: &HashSet<String>,
     version_ids: &HashSet<String>,
     cache_behaviour: Option<CacheBehaviour>,
-    pool: &SqlitePool,
-    fetch_semaphore: &FetchSemaphore,
-    sessions: &Sessions,
-) -> crate::Result<ResolvedMetadata> {
-    let project_id_refs =
+    state: &Engine,
+) -> ResolvedMetadata {
+    let modrinth = state
+        .modrinth
+        .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass));
+    let project_ids =
         project_ids.iter().map(String::as_str).collect::<Vec<_>>();
-    let version_id_refs =
+    let version_ids =
         version_ids.iter().map(String::as_str).collect::<Vec<_>>();
-    let (projects, versions, versions_v3) =
-        if !project_ids.is_empty() || !version_ids.is_empty() {
-            tokio::try_join!(
-                async {
-                    if project_ids.is_empty() {
-                        Ok(Vec::new())
-                    } else {
-                        CachedEntry::get_project_many(
-                            &project_id_refs,
-                            cache_behaviour,
-                            pool,
-                            fetch_semaphore,
-                            sessions,
-                        )
-                        .await
-                    }
-                },
-                async {
-                    if version_ids.is_empty() {
-                        Ok(Vec::new())
-                    } else {
-                        CachedEntry::get_version_many(
-                            &version_id_refs,
-                            cache_behaviour,
-                            pool,
-                            fetch_semaphore,
-                            sessions,
-                        )
-                        .await
-                    }
-                },
-                async {
-                    if version_ids.is_empty() {
-                        Ok(Vec::new())
-                    } else {
-                        CachedEntry::get_version_v3_many(
-                            &version_id_refs,
-                            cache_behaviour,
-                            pool,
-                            fetch_semaphore,
-                            sessions,
-                        )
-                        .await
-                    }
-                }
-            )?
-        } else {
-            (Vec::new(), Vec::new(), Vec::new())
-        };
+    let (projects, versions, versions_v3) = tokio::join!(
+        modrinth.projects(&project_ids),
+        modrinth.versions(&version_ids),
+        modrinth.versions_v3(&version_ids),
+    );
+    let projects = or_offline(projects);
     let team_ids = projects
         .iter()
-        .map(|project| project.team.clone())
-        .collect::<HashSet<_>>();
+        .map(|project| project.team.as_str())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
     let org_ids = projects
         .iter()
-        .filter_map(|project| project.organization.clone())
-        .collect::<HashSet<_>>();
-    let team_id_refs = team_ids.iter().map(String::as_str).collect::<Vec<_>>();
-    let org_id_refs = org_ids.iter().map(String::as_str).collect::<Vec<_>>();
-    let (teams, organizations) = if !team_ids.is_empty() || !org_ids.is_empty()
-    {
-        tokio::try_join!(
-            async {
-                if team_ids.is_empty() {
-                    Ok(Vec::new())
-                } else {
-                    CachedEntry::get_team_many(
-                        &team_id_refs,
-                        cache_behaviour,
-                        pool,
-                        fetch_semaphore,
-                        sessions,
-                    )
-                    .await
-                }
-            },
-            async {
-                if org_ids.is_empty() {
-                    Ok(Vec::new())
-                } else {
-                    CachedEntry::get_organization_many(
-                        &org_id_refs,
-                        cache_behaviour,
-                        pool,
-                        fetch_semaphore,
-                        sessions,
-                    )
-                    .await
-                }
-            }
-        )?
-    } else {
-        (Vec::new(), Vec::new())
-    };
-
-    Ok(ResolvedMetadata {
+        .filter_map(|project| {
+            project.organization.as_ref().and_then(Option::as_deref)
+        })
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let (teams, organizations) = tokio::join!(
+        modrinth.teams(&team_ids),
+        modrinth.organizations(&org_ids),
+    );
+    ResolvedMetadata {
+        versions: or_offline(versions),
+        versions_v3: or_offline(versions_v3),
+        teams: or_offline(teams),
+        organizations: or_offline(organizations),
         projects,
-        versions,
-        versions_v3,
-        teams,
-        organizations,
-    })
+    }
 }
 
 fn resolve_environment(
     version_id: Option<&str>,
     versions: &[VersionV3],
-) -> Option<VersionEnvironment> {
+) -> Option<Environment> {
     let version_id = version_id?;
     versions
         .iter()
         .find(|version| version.id == version_id)
-        .and_then(|version| version.environment)
+        .and_then(environment)
 }
 
 fn resolve_owner(
@@ -1388,14 +1248,16 @@ fn resolve_owner(
     teams: &[Vec<TeamMember>],
     organizations: &[Organization],
 ) -> Option<ContentItemOwner> {
-    if let Some(org_id) = &project.organization {
+    if let Some(org_id) =
+        project.organization.as_ref().and_then(Option::as_deref)
+    {
         organizations
             .iter()
-            .find(|organization| &organization.id == org_id)
+            .find(|organization| organization.id == org_id)
             .map(|organization| ContentItemOwner {
                 id: organization.id.clone(),
                 name: organization.name.clone(),
-                avatar_url: organization.icon_url.clone(),
+                avatar_url: organization.icon_url.clone().flatten(),
                 owner_type: OwnerType::Organization,
             })
     } else {
@@ -1405,11 +1267,11 @@ fn resolve_owner(
                 team.first()
                     .is_some_and(|member| member.team_id == project.team)
             })
-            .and_then(|team| team.iter().find(|member| member.is_owner))
+            .and_then(|team| team_owner(team))
             .map(|member| ContentItemOwner {
                 id: member.user.id.clone(),
                 name: member.user.username.clone(),
-                avatar_url: member.user.avatar_url.clone(),
+                avatar_url: member.user.avatar_url.clone().flatten(),
                 owner_type: OwnerType::User,
             })
     }
@@ -1418,9 +1280,9 @@ fn resolve_owner(
 fn content_item_project(project: &Project) -> ContentItemProject {
     ContentItemProject {
         id: project.id.clone(),
-        slug: project.slug.clone(),
+        slug: project.slug.clone().flatten(),
         title: project.title.clone(),
-        icon_url: project.icon_url.clone(),
+        icon_url: project.icon_url.clone().flatten(),
         license: project.license.clone(),
         categories: project.categories.clone(),
         additional_categories: project.additional_categories.clone(),
@@ -1450,7 +1312,7 @@ fn is_imported_modpack_scope(link: &InstanceLink) -> bool {
 
 async fn linked_modpack_ids_for_instance(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<(String, String)>> {
     let link =
         sqlite::instance_rows::get_instance_link(instance_id, pool).await?;
@@ -1499,12 +1361,14 @@ fn linked_modpack_source_kind(
     }
 }
 
+/// The newest version of the modpack's project after `installed_version`. Listing asks Modrinth
+/// only when told to; otherwise it answers with what was found last.
 async fn linked_modpack_update(
     installed_version: &Version,
     preferred_update_channel: ReleaseChannel,
     cache_behaviour: Option<CacheBehaviour>,
     state: &Engine,
-) -> crate::Result<Option<CachedFileUpdate>> {
+) -> crate::Result<Option<Version>> {
     let Some(hash) = installed_version
         .files
         .iter()
@@ -1514,31 +1378,30 @@ async fn linked_modpack_update(
     else {
         return Ok(None);
     };
-    let channel = preferred_update_channel.least_stable(
-        ReleaseChannel::from_version_type(&installed_version.version_type),
-    );
-    let key = format!("{hash}--{}-", channel.key());
-
-    if matches!(
+    let files = [FileUpdates {
+        hash: hash.clone(),
+        loaders: Vec::new(),
+        channel: preferred_update_channel
+            .least_stable(release_channel(&installed_version.version_type)),
+        game_version: String::new(),
+    }];
+    let mut updates = if matches!(
         cache_behaviour,
         Some(CacheBehaviour::MustRevalidate | CacheBehaviour::Bypass)
     ) {
-        CachedEntry::get_file_update(
-            &key,
-            cache_behaviour,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await
+        state
+            .modrinth
+            .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass))
+            .updates(&files)
+            .await?
     } else {
-        Ok(
-            CachedEntry::get_cached_file_update_many(&[&key], &state.pool)
-                .await?
-                .into_iter()
-                .next(),
-        )
-    }
+        state.modrinth.stored_updates(&files)
+    };
+    Ok(updates
+        .remove(hash)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|update| update.project_id == installed_version.project_id))
 }
 
 pub(crate) async fn refresh_linked_modpack_update(
@@ -1556,15 +1419,7 @@ pub(crate) async fn refresh_linked_modpack_update(
     else {
         return Ok(());
     };
-    let Some(version) = CachedEntry::get_version(
-        &version_id,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    else {
+    let Some(version) = state.modrinth.version(&version_id).await? else {
         return Ok(());
     };
     linked_modpack_update(
@@ -1600,7 +1455,7 @@ impl ModpackIdentifiers {
 
 async fn get_cached_modpack_identifiers(
     version_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     fetch_semaphore: &FetchSemaphore,
     sessions: &Sessions,
 ) -> crate::Result<Option<ModpackIdentifiers>> {
@@ -1629,7 +1484,7 @@ async fn get_modpack_identifiers(
     version_id: &str,
     content_set: &ContentSet,
     state: &Engine,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
     fetch_semaphore: &FetchSemaphore,
     sessions: &Sessions,
 ) -> crate::Result<ModpackIdentifiers> {
@@ -1682,17 +1537,11 @@ async fn get_modpack_identifiers(
         });
     }
 
-    let version = CachedEntry::get_version(
-        version_id,
-        None,
-        pool,
-        fetch_semaphore,
-        sessions,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError(format!(
-        "modpack version {version_id} not found"
-    )))?;
+    let version = state.modrinth.version(version_id).await?.ok_or(
+        ErrorKind::InputError(format!(
+            "modpack version {version_id} not found"
+        )),
+    )?;
     let primary_file = version
         .files
         .iter()
@@ -1711,7 +1560,7 @@ async fn get_modpack_identifiers(
         state,
         &[&primary_file.url],
         primary_file.hashes.get("sha512").map(String::as_str),
-        Some(u64::from(primary_file.size)),
+        u64::try_from(primary_file.size).ok(),
         Some(&download_meta),
         None,
     )
@@ -1856,4 +1705,13 @@ fn sort_content_items(items: &mut [ContentItem]) {
             .cmp(&right_name.to_lowercase())
             .then_with(|| left.file_name.cmp(&right.file_name))
     });
+}
+
+/// Modrinth's answer, or nothing when it cannot be reached: the content list still shows what is
+/// installed.
+fn or_offline<T: Default>(answer: crate::Result<T>) -> T {
+    answer.unwrap_or_else(|error| {
+        tracing::warn!("Modrinth could not be reached: {error:#}");
+        T::default()
+    })
 }

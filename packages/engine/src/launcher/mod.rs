@@ -1,7 +1,7 @@
 //! Logic for launching Minecraft
 use crate::data::ModLoader;
-use crate::event::emit::{emit_instance, emit_loading, init_loading};
-use crate::event::{InstancePayloadType, LoadingBarType};
+use crate::feeds::LoadingBarType;
+use crate::feeds::{emit_loading, init_loading};
 use crate::install::{
     InstallJavaStep, InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
@@ -23,12 +23,12 @@ use crate::util::rpc::RpcServerBuilder;
 use crate::{Engine, ErrorKind};
 use anyhow::{Context, bail};
 use chrono::Utc;
-use contracts::Side;
 use minecraft_meta_manifest as d;
 use minecraft_meta_manifest::fabriclike::{LoaderVersion, Manifest};
 use minecraft_meta_manifest::minecraft::RuleAction;
+use rsfx::sql_sqlite::SqliteClient;
 use serde::Deserialize;
-use sqlx::SqlitePool;
+use shared::Side;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -149,7 +149,7 @@ pub fn get_recommended_java_major_version(version_info: &VersionInfo) -> u32 {
 pub async fn get_java_version_from_launch_context(
     context: &InstanceLaunchContext,
     version_info: &VersionInfo,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<JavaVersion>> {
     if let Some(java) = context.launch_overrides.java_path.as_ref() {
         let java =
@@ -329,7 +329,6 @@ pub(crate) async fn resolve_java_for_launch(
         loader_version.as_ref(),
         None,
         None,
-        None,
     )
     .await?;
 
@@ -432,7 +431,7 @@ async fn install_minecraft_inner(
     let loading_bar = if reporter.is_none() {
         Some(
             init_loading(
-                &state.events,
+                &state.feeds,
                 LoadingBarType::MinecraftDownload {
                     // If we are downloading minecraft for a profile, provide its name and uuid
                     instance_name: instance.name.clone(),
@@ -456,8 +455,7 @@ async fn install_minecraft_inner(
         &state.pool,
     )
     .await?;
-    emit_instance(&state.events, &instance.id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, &instance.id);
 
     let result = Box::pin(async {
 		let instance_path =
@@ -535,7 +533,6 @@ async fn install_minecraft_inner(
 			loader_version.as_ref(),
 			Some(repairing),
 			loading_bar.as_ref(),
-			reporter.as_ref(),
 		)
 		.await?;
 
@@ -816,7 +813,7 @@ async fn install_minecraft_inner(
 			&state.pool,
 		)
 		.await?;
-		emit_instance(&state.events, &instance.id, InstancePayloadType::Edited).await?;
+		crate::changes::instance(state, &instance.id);
 	}
     if let Some(loading_bar) = &loading_bar {
         emit_loading(loading_bar, 1.0, Some("Finished installing"))?;
@@ -839,17 +836,8 @@ async fn install_minecraft_inner(
                 "Failed to restore install stage for instance {}: {error}",
                 instance.id
             );
-        } else if let Err(error) = emit_instance(
-            &state.events,
-            &instance.id,
-            InstancePayloadType::Edited,
-        )
-        .await
-        {
-            tracing::error!(
-                "Failed to emit restored install stage for instance {}: {error}",
-                instance.id
-            );
+        } else {
+            crate::changes::instance(state, &instance.id);
         }
     }
 
@@ -924,7 +912,6 @@ pub(crate) async fn refresh_installed_version_info(
             version,
             loader.as_ref(),
             Some(true),
-            None,
             None,
         )
         .await
@@ -1038,7 +1025,7 @@ pub async fn launch_minecraft(
 
     if instance.install_stage != InstanceInstallStage::Installed {
         bail!(ErrorKind::LauncherError(
-            "instance is not installed; start an install job first".to_string()
+            "instance is not installed; install it first".to_string()
         ));
     }
 
@@ -1089,7 +1076,6 @@ pub async fn launch_minecraft(
         loader_version.as_ref(),
         None,
         None,
-        None,
     )
     .await
     .context("loading version info")?;
@@ -1106,7 +1092,6 @@ pub async fn launch_minecraft(
                 version,
                 loader_version.as_ref(),
                 Some(true),
-                None,
                 None,
             )
             .await
@@ -1171,22 +1156,20 @@ pub async fn launch_minecraft(
     )? {
         tracing::info!(instance_id = %instance.id, path = %path.display(), "Restoring missing Minecraft runtime files before launch");
         drop(runtime_lease);
-        let job = crate::install::install_existing_instance(
-            instance.id.clone(),
-            false,
+        let execution_id = crate::install::install_existing_instance(
             state,
+            &instance.id,
+            false,
         )
         .await
         .context("starting repair install")?;
-        let job_id = uuid::Uuid::parse_str(&job.job_id).context(
-            ErrorKind::LauncherError(format!(
-                "parsing repair install job id {}",
-                job.job_id
-            )),
-        )?;
-        crate::install::runner::wait_for_job(job_id, state)
+        crate::install::settled(state, &execution_id)
             .await
-            .context("repairing missing runtime files")?;
+            .map_err(|error| {
+                ErrorKind::LauncherError(format!(
+                    "repairing missing runtime files: {error}"
+                ))
+            })?;
         runtime_lease = state.content_store.runtime_cache_lock.read().await;
     }
     let _runtime_lease = runtime_lease;
@@ -1207,8 +1190,8 @@ pub async fn launch_minecraft(
     if let QuickPlayType::Server(address) = &mut quick_play_type
         && quick_play_version.server >= QuickPlayServerVersion::BuiltinLegacy
     {
-        // Report the join for the original server address immediately so
-        // recent-worlds can match without DNS/SRV resolution.
+        // Record the join for the original server address now, so recent worlds
+        // match it without DNS/SRV resolution.
         let original = match address {
             ServerAddress::Unresolved(address) => parse_server_address(address)
                 .ok()
@@ -1220,13 +1203,16 @@ pub async fn launch_minecraft(
             } => Some((original_host.clone(), *original_port)),
         };
         if let Some((host, port)) = original {
-            crate::event::emit::emit_server_joined(
-                &state.events,
+            crate::state::record_join(
+                state,
                 &instance.id,
-                &host,
-                port,
-                Utc::now(),
-            );
+                crate::state::ServerJoin {
+                    host,
+                    port,
+                    time: Utc::now(),
+                },
+            )
+            .await;
         }
 
         address.resolve().await?;
@@ -1276,156 +1262,153 @@ pub async fn launch_minecraft(
     crate::state::instances::commands::sync_content_files(&instance.id, state)
         .await
         .context("syncing instance content files")?;
-    let _instance_content_lock =
-        state.instance_locks.lock_content(&instance.id).await;
-    let current =
-		crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(
-			&instance.id, &state.pool,
-		)
-		.await?
-		.ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    if current.install_stage != InstanceInstallStage::Installed {
-        bail!(ErrorKind::LauncherError(
-			"instance is not ready to launch; finish or recover its installation first".to_string(),
-		));
-    }
-    crate::install::store::ensure_no_pending_recovery(
-        &instance.id,
-        None,
-        &state.pool,
-    )
-    .await?;
-    let _store_lock = state.content_store.files_lock.lock().await;
-    let _store_lease = state.content_store.lease().await;
-    state
-        .content_store
-        .recover(Some(&instance.id))
-        .await
-        .context("recovering interrupted content changes")?;
-    if crate::state::instance_has_running_process(&instance.id, state).await? {
-        bail!(ErrorKind::LauncherError(format!(
-            "instance {} is already running",
-            instance.id
-        )));
-    }
+    state.instance_locks.content(&instance.id, async {
+        let current =
+			crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(
+				&instance.id, &state.pool,
+			)
+			.await?
+			.ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+        if current.install_stage != InstanceInstallStage::Installed {
+            bail!(ErrorKind::LauncherError(
+				"instance is not ready to launch; finish or recover its installation first".to_string(),
+			));
+        }
+        state.content_store.with_files(async {
+        let _store_lease = state.content_store.lease().await;
+        state
+            .content_store
+            .recover(Some(&instance.id))
+            .await
+            .context("recovering interrupted content changes")?;
+        if crate::state::instance_has_running_process(&instance.id, state).await? {
+            bail!(ErrorKind::LauncherError(format!(
+                "instance {} is already running",
+                instance.id
+            )));
+        }
 
-    let sandboxed = sandbox::should_sandbox(
-        sandbox_settings,
-        current
-            .applied_content_set_id
-            .as_deref()
-            .unwrap_or(&content_set.id),
-        &state.pool,
-    )
-    .await?;
-    if sandboxed && wrapper.is_some() {
-        bail!(ErrorKind::LauncherError(
-			"Custom wrapper hooks are not supported for sandboxed launches. Remove the wrapper or turn off sandboxing for this instance."
-				.to_owned()
-		));
-    }
-    let sandbox_env = sandbox::select_env(state, sandboxed)?;
-    tracing::info!(instance_id = %instance.id, sandboxed, "Resolved sandbox for launch");
-
-    let sandbox_session = sandbox::prepare_session(
-        credentials.uuid,
-        credentials.access_token.clone(),
-        sandboxed,
-    );
-
-    let game_args = args::get_minecraft_arguments(
-        args.get(&d::minecraft::ArgumentType::Game)
-            .map(|x| x.as_slice()),
-        version_info.minecraft_arguments.as_deref(),
-        &sandbox_session.access_token,
-        &credentials.username,
-        credentials.uuid,
-        &version.id,
-        &version_info.asset_index.id,
-        &instance_path,
-        &assets_path,
-        &version.ty,
-        *resolution,
-        &java_version.architecture,
-        &quick_play_type,
-        quick_play_version,
-    )?;
-
-    let command = sandbox::prepare_command(
-        sandbox_session,
-        sandbox::CommandInput {
-            directories: &state.directories,
-            java: &java_version,
-            version_info: &version_info,
-            version_jar: &version_jar,
-            java_agent: main_class_path,
-            classpath,
-            rpc_address: rpc_server.address(),
-            instance_path: instance_path.clone(),
-            jvm_args,
-            game_args,
-            granted_paths: if sandboxed {
-                sandbox::granted_paths(sandbox_settings)
-            } else {
-                sandbox::GrantedPaths::default()
-            },
-            allow_network: !sandboxed || sandbox_settings.allow_network,
-        },
-        &env_args,
-    )?;
-
-    crate::state::instances::commands::set_instance_last_played(
-        &instance.id,
-        Utc::now(),
-        &state.pool,
-    )
-    .await?;
-
-    // Create Minecraft child by inserting it into the state
-    // This also spawns the process and prepares the subsequent processes
-    state
-        .process_manager
-        .insert_new_process(
-            &instance.id,
-            &instance.path,
-            &instance.name,
-            &sandbox_env,
-            command,
-            wrapper,
-            post_exit_hook,
-            env_args,
-            version_info.logging.is_some(),
-            rpc_server,
-            state,
-            async |process: &ProcessMetadata, rpc_server| {
-                let process_start_time = process.start_time.to_rfc3339();
-                let instance_created_time = instance.created.to_rfc3339();
-                let instance_modified_time = instance.modified.to_rfc3339();
-                let (link_project_id, link_version_id) =
-                    link_project_and_version(&context.link);
-                let system_properties = [
-                    ("modrinth.process.startTime", Some(&process_start_time)),
-                    ("modrinth.profile.created", Some(&instance_created_time)),
-                    ("modrinth.profile.icon", instance.icon_path.as_ref()),
-                    ("modrinth.profile.link.project", link_project_id),
-                    ("modrinth.profile.link.version", link_version_id),
-                    (
-                        "modrinth.profile.modified",
-                        Some(&instance_modified_time),
-                    ),
-                    ("modrinth.profile.name", Some(&instance.name)),
-                ];
-                for (key, value) in system_properties {
-                    let Some(value) = value else {
-                        continue;
-                    };
-                    rpc_server
-                        .call_method_2::<()>("set_system_property", key, value)
-                        .await?;
-                }
-                rpc_server.call_method::<()>("launch").await?;
-                Ok(())
-            },
+        let sandboxed = sandbox::should_sandbox(
+            sandbox_settings,
+            current
+                .applied_content_set_id
+                .as_deref()
+                .unwrap_or(&content_set.id),
+            &state.pool,
         )
-        .await
+        .await?;
+        if sandboxed && wrapper.is_some() {
+            bail!(ErrorKind::LauncherError(
+				"Custom wrapper hooks are not supported for sandboxed launches. Remove the wrapper or turn off sandboxing for this instance."
+					.to_owned()
+			));
+        }
+        let sandbox_env = sandbox::select_env(state, sandboxed)?;
+        tracing::info!(instance_id = %instance.id, sandboxed, "Resolved sandbox for launch");
+
+        let sandbox_session = sandbox::prepare_session(
+            credentials.uuid,
+            credentials.access_token.clone(),
+            sandboxed,
+        );
+
+        let game_args = args::get_minecraft_arguments(
+            args.get(&d::minecraft::ArgumentType::Game)
+                .map(|x| x.as_slice()),
+            version_info.minecraft_arguments.as_deref(),
+            &sandbox_session.access_token,
+            &credentials.username,
+            credentials.uuid,
+            &version.id,
+            &version_info.asset_index.id,
+            &instance_path,
+            &assets_path,
+            &version.ty,
+            *resolution,
+            &java_version.architecture,
+            &quick_play_type,
+            quick_play_version,
+        )?;
+
+        let command = sandbox::prepare_command(
+            sandbox_session,
+            sandbox::CommandInput {
+                directories: &state.directories,
+                java: &java_version,
+                version_info: &version_info,
+                version_jar: &version_jar,
+                java_agent: main_class_path,
+                classpath,
+                rpc_address: rpc_server.address(),
+                instance_path: instance_path.clone(),
+                jvm_args,
+                game_args,
+                granted_paths: if sandboxed {
+                    sandbox::granted_paths(sandbox_settings)
+                } else {
+                    sandbox::GrantedPaths::default()
+                },
+                allow_network: !sandboxed || sandbox_settings.allow_network,
+            },
+            &env_args,
+        )?;
+
+        crate::state::instances::commands::set_instance_last_played(
+            &instance.id,
+            Utc::now(),
+            &state.pool,
+        )
+        .await?;
+
+        // Create Minecraft child by inserting it into the state
+        // This also spawns the process and prepares the subsequent processes
+        state
+            .process_manager
+            .insert_new_process(
+                &instance.id,
+                &instance.path,
+                &instance.name,
+                &sandbox_env,
+                command,
+                wrapper,
+                post_exit_hook,
+                env_args,
+                version_info.logging.is_some(),
+                rpc_server,
+                state,
+                async |process: &ProcessMetadata, rpc_server| {
+                    let process_start_time = process.start_time.to_rfc3339();
+                    let instance_created_time = instance.created.to_rfc3339();
+                    let instance_modified_time = instance.modified.to_rfc3339();
+                    let (link_project_id, link_version_id) =
+                        link_project_and_version(&context.link);
+                    let system_properties = [
+                        ("modrinth.process.startTime", Some(&process_start_time)),
+                        ("modrinth.profile.created", Some(&instance_created_time)),
+                        ("modrinth.profile.icon", instance.icon_path.as_ref()),
+                        ("modrinth.profile.link.project", link_project_id),
+                        ("modrinth.profile.link.version", link_version_id),
+                        (
+                            "modrinth.profile.modified",
+                            Some(&instance_modified_time),
+                        ),
+                        ("modrinth.profile.name", Some(&instance.name)),
+                    ];
+                    for (key, value) in system_properties {
+                        let Some(value) = value else {
+                            continue;
+                        };
+                        rpc_server
+                            .call_method_2::<()>("set_system_property", key, value)
+                            .await?;
+                    }
+                    rpc_server.call_method::<()>("launch").await?;
+                    Ok(())
+                },
+            )
+            .await
+})
+.await
+    })
+    .await
 }

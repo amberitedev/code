@@ -1,0 +1,25 @@
+{
+	"name": "@amberite/shared",
+	"version": "0.0.0",
+	"private": true,
+	"license": "AGPL-3.0-only",
+	"type": "module",
+	"exports": {
+		"./*": "./src/*.ts"
+	},
+	"scripts": {
+		"typecheck": "effect-tsgo tsrs --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+	},
+	"dependencies": {
+		"@amberite/contracts": "workspace:*",
+		"@types/markdown-it": "^14.2.0",
+		"dayjs": "^1.11.23",
+		"highlight.js": "^11.12.0",
+		"highlightjs-mcfunction": "github:modrinth/better-highlightjs-mcfunction",
+		"markdown-it": "^14.1.0",
+		"xss": "^1.0.17"
+	},
+	"devDependencies": {
+		"typescript": "^7.0.2"
+	}
+}

@@ -1,14 +1,11 @@
 //! `copal` typed alone: the commands. With `--json`, where this Core is on the way to being
 //! used, and the one next step, for scripts.
 
+use crate::core_rpcs::{CheckHealth, GetPairing};
 use color_eyre::eyre::Result;
-use contracts::{
-    Empty,
-    core::{CheckHealth, GetPairing},
-};
 use serde::Serialize;
 
-use super::{Client, Done, call::call, ui::Ui};
+use super::{Client, Done, ui::Ui};
 use crate::daemon::service;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -40,7 +37,7 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
 }
 
 async fn look(client: &Client) -> Home {
-    let Ok(health) = call::<CheckHealth>(client, &(), &(), Empty).await else {
+    let Ok(health) = client.call(CheckHealth {}).await else {
         let (state, next) = match service::state() {
             service::State::NotRegistered => (Place::NotSetUp, "copal setup"),
             service::State::Stopped | service::State::Running => {
@@ -55,7 +52,7 @@ async fn look(client: &Client) -> Home {
         };
     };
     let version = Some(health.version);
-    match call::<GetPairing>(client, &(), &(), Empty).await {
+    match client.call(GetPairing {}).await {
         Ok(pairing) if pairing.paired => Home {
             state: Place::Running,
             version,

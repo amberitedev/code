@@ -165,6 +165,7 @@ CREATE INDEX shared_instance_users_user ON shared_instance_users(user_id);
 -- name. `bytes` is the sum of its distinct object sizes, and `added` the bytes of objects the
 -- previous kept version did not have (NULL counts the whole version). A version is ready once its
 -- home Core has confirmed it holds `version_hash`, and a version with no files is ready at once.
+-- `game_version` and `loader` copy the manifest's, so listing shares never reads R2.
 CREATE TABLE shared_instance_versions (
   instance_id TEXT NOT NULL REFERENCES shared_instances(id) ON DELETE CASCADE,
   version INTEGER NOT NULL,
@@ -173,6 +174,8 @@ CREATE TABLE shared_instance_versions (
   added INTEGER,
   ready INTEGER NOT NULL DEFAULT 0,
   created TEXT NOT NULL,
+  game_version TEXT NOT NULL,
+  loader TEXT NOT NULL,
   PRIMARY KEY(instance_id, version)
 );
 CREATE INDEX shared_instance_versions_version_hash ON shared_instance_versions(version_hash);

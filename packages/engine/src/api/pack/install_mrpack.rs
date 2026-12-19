@@ -1,11 +1,10 @@
 use crate::Engine;
 use crate::api::instance::CONFIG_FILE_EXTENSIONS;
 use crate::api::server_list::MODPACK_SERVER_PATHS;
-use crate::event::emit::loading_try_for_each_concurrent;
+use crate::feeds::loading_try_for_each_concurrent;
 use crate::install::{
-    InstallErrorContext, InstallJobEventKind, InstallPhaseDetails,
-    InstallPhaseId, InstallProgress, InstallProgressReporter,
-    InstallProgressSecondary,
+    InstallPhaseDetails, InstallPhaseId, InstallProgress,
+    InstallProgressReporter, InstallProgressSecondary,
 };
 use crate::pack::install_from::{
     EnvType, PackFile, PackFileHash, set_instance_information,
@@ -16,7 +15,7 @@ use crate::state::instances::commands::{
     ContentOrigin, InstallContent, install_stored_file,
 };
 use crate::state::{
-    CachedEntry, CachedFile, EditInstance, InstanceInstallStage, SideType,
+    CachedEntry, CachedFile, EditInstance, InstanceInstallStage,
 };
 use crate::util::fetch::{
     DownloadMeta, DownloadReason, FetchProgressFn, fetch_content_file,
@@ -24,7 +23,7 @@ use crate::util::fetch::{
 use crate::util::io;
 use anyhow::{Context, anyhow, bail};
 use futures::StreamExt;
-use path_util::SafeRelativeUtf8UnixPathBuf;
+use shared::safe_path::SafeRelativeUtf8UnixPathBuf;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
@@ -36,9 +35,11 @@ use std::sync::{
 use super::install_from::{CreatePack, CreatePackFile, PackFormat};
 use crate::data::ProjectType;
 use std::io::{BufReader, Cursor, ErrorKind, Read, Seek, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use tokio::sync::Mutex;
+
+rsfx::import!({ SideSupport } from "@amberite/contracts/modrinth");
 
 type ExtractProgressFn<'a> = dyn FnMut(u64) -> Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>>
     + Send
@@ -63,10 +64,8 @@ fn is_ignored_mrpack_warning_file(path: &str) -> bool {
 struct ModpackContentInstallContext {
     instance_id: String,
     instance_path: String,
-    instance_full_path: PathBuf,
     download_meta: DownloadMeta,
     pack_version_id: Option<String>,
-    pack_project_id: Option<String>,
     reporter: InstallProgressReporter,
     modpack_details: InstallPhaseDetails,
     content_progress: Arc<AtomicU64>,
@@ -78,11 +77,7 @@ struct ModpackContentInstallContext {
 }
 
 impl ModpackContentInstallContext {
-    async fn mark_downloaded(
-        &self,
-        file_size: u64,
-        event: InstallJobEventKind,
-    ) -> crate::Result<()> {
+    async fn mark_downloaded(&self, file_size: u64) -> crate::Result<()> {
         let current = self.content_progress.fetch_add(1, Ordering::Relaxed) + 1;
         let current_bytes = self
             .content_bytes_progress
@@ -90,7 +85,7 @@ impl ModpackContentInstallContext {
             + file_size;
 
         self.reporter
-            .update_with_events(
+            .update(
                 InstallPhaseId::DownloadingContent,
                 Some(InstallProgress {
                     current,
@@ -104,7 +99,6 @@ impl ModpackContentInstallContext {
                     ),
                 }),
                 self.modpack_details.clone(),
-                vec![event],
             )
             .await
     }
@@ -302,7 +296,7 @@ pub(crate) async fn get_external_files_from_mrpack(
     let mut destinations = HashMap::<String, String>::new();
     for file in &pack.files {
         if file.env.as_ref().is_some_and(|env| {
-            env.get(&EnvType::Client) == Some(&SideType::Unsupported)
+            env.get(&EnvType::Client) == Some(&SideSupport::Unsupported)
         }) {
             continue;
         }
@@ -543,17 +537,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
     let version_id = create_pack.description.version_id;
     let instance_id = create_pack.description.instance_id;
     let mut icon_exists = preserve_icon || icon.is_some();
-    let source_path = pack_source_path(&file);
 
-    reporter
-        .set_context(
-            InstallErrorContext::new("read modpack archive")
-                .maybe_project_id(project_id.clone())
-                .maybe_version_id(version_id.clone())
-                .source_path(source_path.clone())
-                .build(),
-        )
-        .await?;
     let mut zip_reader = MrpackZipReader::new(&file).await?;
     let instance_full_path =
         crate::api::instance::get_full_path(state, &instance_id).await?;
@@ -567,16 +551,6 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
             InstallPhaseId::ReadingPackManifest,
             None,
             modpack_details.clone(),
-        )
-        .await?;
-    reporter
-        .set_context(
-            InstallErrorContext::new("read modpack manifest")
-                .maybe_project_id(project_id.clone())
-                .maybe_version_id(version_id.clone())
-                .source_path(source_path.clone())
-                .entry_path("modrinth.index.json")
-                .build(),
         )
         .await?;
 
@@ -718,7 +692,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
         .ok_or(crate::ErrorKind::InputError(format!(
             "unknown instance {instance_id}"
         )))?;
-    if state.side == contracts::Side::Server {
+    if state.side == shared::Side::Server {
         return super::sandboxed_install::install_pack(
             state,
             instance_id,
@@ -743,7 +717,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
         .map(|file| file.file_size as u64)
         .sum::<u64>();
     reporter
-        .update_with_events(
+        .update(
             InstallPhaseId::DownloadingContent,
             Some(InstallProgress {
                 current: 0,
@@ -756,10 +730,6 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                 ),
             }),
             modpack_details.clone(),
-            vec![InstallJobEventKind::ContentDownloadStarted {
-                files: num_files as u64,
-                bytes: (content_total_bytes > 0).then_some(content_total_bytes),
-            }],
         )
         .await?;
     let content_progress = Arc::new(AtomicU64::new(0));
@@ -789,10 +759,8 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
     let content_context = ModpackContentInstallContext {
         instance_id: instance_id.clone(),
         instance_path: instance_path.clone(),
-        instance_full_path: instance_full_path.clone(),
         download_meta,
         pack_version_id: version_id.clone(),
-        pack_project_id: project_id.clone(),
         reporter: reporter.clone(),
         modpack_details: modpack_details.clone(),
         content_progress,
@@ -814,48 +782,16 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
             async move {
                 let project_size = project.file_size as u64;
                 let project_path = project.path.as_str().to_string();
-                let target_path = content_context
-                    .instance_full_path
-                    .join(project.path.as_str());
 
                 //TODO: Future update: prompt user for optional files in a modpack
                 if let Some(env) = project.env.as_ref()
                     && env
                         .get(&EnvType::Client)
-                        .is_some_and(|x| x == &SideType::Unsupported)
+                        .is_some_and(|x| x == &SideSupport::Unsupported)
                 {
-                    content_context
-                        .mark_downloaded(
-                            project_size,
-                            InstallJobEventKind::ContentFileSkipped {
-                                path: project_path,
-                                reason: "unsupported on client".to_string(),
-                            },
-                        )
-                        .await?;
+                    content_context.mark_downloaded(project_size).await?;
                     return Ok(());
                 }
-
-                let context =
-                    InstallErrorContext::new("download modpack content file")
-                        .maybe_project_id(
-                            content_context.pack_project_id.clone(),
-                        )
-                        .maybe_version_id(
-                            content_context.pack_version_id.clone(),
-                        )
-                        .file_path(project_path.clone())
-                        .target_path(target_path.display().to_string())
-                        .urls(project.downloads.clone())
-                        .maybe_expected_hash(
-                            project.hashes.get(&PackFileHash::Sha1).cloned(),
-                        )
-                        .expected_size(project_size)
-                        .build();
-                content_context
-                    .reporter
-                    .set_transient_context(context.clone())
-                    .await?;
 
                 let progress_key = project_path.clone();
                 let progress_context = content_context.clone();
@@ -939,14 +875,9 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                         content_context
                             .remove_active_download(&project_path)
                             .await;
-                        content_context
-                            .reporter
-                            .persist_failure_context(context)
-                            .await;
                         return Err(error);
                     }
                 };
-                let downloaded_bytes = if file.reused { 0 } else { file.size };
 
                 if crate::state::content_store::is_managed_content_path(
                     &project_path,
@@ -962,35 +893,25 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                         );
                     let stored_file =
                         file.store_file(&state.content_store).await?;
-                    content_context
-                        .reporter
-                        .preserve_failure_context(
-                            context.clone(),
-                            install_stored_file(
-                                &content_context.instance_id,
-                                InstallContent {
-                                    requested_path: &project_path,
-                                    stored_file: &stored_file,
-                                    project_type,
-                                    source_kind: modpack_source_kind(
-                                        content_context
-                                            .pack_version_id
-                                            .as_deref(),
-                                    ),
-                                    origin: file_info.map(|file| {
-                                        ContentOrigin {
-                                            project_id: &file.project_id,
-                                            version_id: &file.version_id,
-                                        }
-                                    }),
-                                    enabled_override: None,
-                                    previous_path: None,
-                                },
-                                state,
-                            )
-                            .await,
-                        )
-                        .await?;
+                    install_stored_file(
+                        &content_context.instance_id,
+                        InstallContent {
+                            requested_path: &project_path,
+                            stored_file: &stored_file,
+                            project_type,
+                            source_kind: modpack_source_kind(
+                                content_context.pack_version_id.as_deref(),
+                            ),
+                            origin: file_info.map(|file| ContentOrigin {
+                                project_id: &file.project_id,
+                                version_id: &file.version_id,
+                            }),
+                            enabled_override: None,
+                            previous_path: None,
+                        },
+                        state,
+                    )
+                    .await?;
                 } else {
                     let destination = state
                         .content_store
@@ -999,26 +920,10 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                             &project_path,
                         )
                         .await?;
-                    content_context
-                        .reporter
-                        .preserve_failure_context(
-                            context.clone(),
-                            file.copy_to(&destination, &state.io_semaphore)
-                                .await,
-                        )
-                        .await?;
+                    file.copy_to(&destination, &state.io_semaphore).await?;
                 }
 
-                content_context
-                    .mark_downloaded(
-                        project_size,
-                        InstallJobEventKind::ContentFileCompleted {
-                            path: project_path,
-                            bytes: downloaded_bytes,
-                            reused: file.reused,
-                        },
-                    )
-                    .await?;
+                content_context.mark_downloaded(project_size).await?;
                 Ok(())
             }
         },
@@ -1188,17 +1093,6 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                     .await?
             }
         };
-        let override_context =
-            InstallErrorContext::new("extract modpack override")
-                .maybe_project_id(project_id.clone())
-                .maybe_version_id(version_id.clone())
-                .source_path(source_path.clone())
-                .entry_path(file.name.as_str())
-                .target_path(path.display().to_string())
-                .build();
-        reporter
-            .set_transient_context(override_context.clone())
-            .await?;
         let extract_result = if override_total_bytes > 0 {
             let progress =
                 &mut report_override_progress as &mut ExtractProgressFn<'_>;
@@ -1215,25 +1109,14 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                 .extract_entry(index, &path, &state.io_semaphore, None)
                 .await
         };
-        let (size, hash) = reporter
-            .preserve_failure_context(override_context, extract_result)
-            .await?;
+        let (size, hash) = extract_result?;
         let modified_at_ns =
             crate::state::file_modified_at_ns(&io::metadata(&path).await?)?;
 
         {
-            let _permit = state.installs.db_semaphore.acquire().await?;
-            let record_context =
-                InstallErrorContext::new("record modpack override")
-                    .maybe_project_id(project_id.clone())
-                    .maybe_version_id(version_id.clone())
-                    .source_path(source_path.clone())
-                    .entry_path(file.name.as_str())
-                    .target_path(path.display().to_string())
-                    .build();
-            reporter
-                .preserve_failure_context(
-                    record_context.clone(),
+            state
+                .installs
+                .write_db(async {
                     crate::state::cache_file_hash_metadata(
                         &instance_path,
                         relative_override_file_path.as_str(),
@@ -1246,19 +1129,16 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                         None,
                         &state.pool,
                     )
-                    .await,
-                )
-                .await?;
+                    .await?;
 
-            if managed
-                && let Some(project_type) = ProjectType::get_from_parent_folder(
-                    relative_override_file_path.as_str(),
-                )
-            {
-                let stored_file = state.content_store.store_file(&path).await?;
-                reporter
-                    .preserve_failure_context(
-                        record_context,
+                    if managed
+                        && let Some(project_type) =
+                            ProjectType::get_from_parent_folder(
+                                relative_override_file_path.as_str(),
+                            )
+                    {
+                        let stored_file =
+                            state.content_store.store_file(&path).await?;
                         install_stored_file(
                             &instance_id,
                             InstallContent {
@@ -1275,10 +1155,11 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                             },
                             state,
                         )
-                        .await,
-                    )
-                    .await?;
-            }
+                        .await?;
+                    }
+                    Ok::<_, crate::Error>(())
+                })
+                .await?;
         }
     }
 
@@ -1311,17 +1192,8 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
         state,
     )
     .await?;
-    reporter.clear_context().await?;
 
     Ok::<String, crate::Error>(instance_id.clone())
-}
-
-fn pack_source_path(file: &CreatePackFile) -> String {
-    match file {
-        CreatePackFile::Bytes(_) => "downloaded mrpack bytes".to_string(),
-        CreatePackFile::Downloaded(_) => "downloaded mrpack file".to_string(),
-        CreatePackFile::Path(path) => path.display().to_string(),
-    }
 }
 
 fn modpack_source_kind(version_id: Option<&str>) -> ContentSourceKind {

@@ -3,7 +3,7 @@
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
-import { createRequire } from 'node:module'
+import * as NodeModule from 'node:module'
 import * as NodePath from 'node:path'
 import * as NodeURL from 'node:url'
 
@@ -22,7 +22,9 @@ export function resolveFixture(worktree: string, name: string): string {
 	const known = NodeFS.readdirSync(kept)
 		.filter((entry) => entry.endsWith('.ts'))
 		.map((entry) => entry.slice(0, -3))
-	throw new FixtureError(`No fixture ${name}. Pass a file, or one of: ${known.join(', ')}`)
+	throw new FixtureError({
+		message: `No fixture ${name}. Pass a file, or one of: ${known.join(', ')}`,
+	})
 }
 
 /**
@@ -41,6 +43,7 @@ export async function checkTypes(worktree: string, file: string): Promise<boolea
 				target: 'ES2023',
 				module: 'Preserve',
 				moduleResolution: 'Bundler',
+				customConditions: ['rsfx-source'],
 				lib: ['ES2023'],
 				// A fixture may live outside the repo, where it has no dependencies of its own.
 				typeRoots: [NodePath.join(worktree, 'node_modules', '@types').replaceAll('\\', '/')],
@@ -57,7 +60,12 @@ export async function checkTypes(worktree: string, file: string): Promise<boolea
 		}),
 	)
 	// The compiler itself, not through `vp exec`, which takes longer to start than the check runs.
-	const compiler = createRequire(import.meta.url).resolve('typescript/lib/tsc.js')
+	// TypeScript 7 no longer exports the file, so it is found next to the package's manifest.
+	const compiler = NodePath.join(
+		NodePath.dirname(NodeModule.createRequire(import.meta.url).resolve('typescript/package.json')),
+		'lib',
+		'tsc.js',
+	)
 	const result = NodeChildProcess.spawnSync(process.execPath, [compiler, '-p', config], {
 		cwd: worktree,
 		encoding: 'utf8',
@@ -86,7 +94,8 @@ export async function apply<T>(runner: Runner, build: () => Promise<T>): Promise
 	begin(runner)
 	const built = await build()
 	const made = state.stack
-	if (!made) throw new FixtureError('The fixture never called stack(), so nothing was applied.')
+	if (!made)
+		throw new FixtureError({ message: 'The fixture never called stack(), so nothing was applied.' })
 	for (const label of [...state.dirty]) await restartIfPatched(label)
 	await Promise.all(made.apps.map(rememberJava))
 	// Everything a helper started has finished by now, so no download is half written.

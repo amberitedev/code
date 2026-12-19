@@ -20,7 +20,11 @@ use std::{
     time::Duration,
 };
 
-use contracts::core::{Action, ActionUser, Channel, UpdateStatus};
+rsfx::import!({
+    Action, ActionUser, FailedTrial as WireTrial, UpdateStatus
+} from "@amberite/contracts/core");
+use futures::StreamExt;
+use rsfx::sql_sqlite::SqliteClient;
 use semver::Version;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
@@ -28,7 +32,7 @@ use tokio::{io::AsyncWriteExt, sync::Notify};
 use tracing::{info, warn};
 
 use crate::{daemon::paths::Paths, servers::Servers, util::if_present};
-use release::{Manifest, ManifestError, Release};
+use release::{Channel, Manifest, ManifestError, Release};
 
 /// Where releases are listed when `update_url` is not set.
 pub const RELEASES: &str =
@@ -219,23 +223,19 @@ impl Updater {
         Ok(row.unwrap_or((Channel::Stable, true)))
     }
 
-    pub async fn set_settings(
-        &self,
-        channel: Option<Channel>,
-        auto_update: Option<bool>,
-    ) -> sqlx::Result<()> {
-        sqlx::query(
-            "UPDATE core SET update_channel = coalesce(?, update_channel), \
-             auto_update = coalesce(?, auto_update) WHERE id = 1",
-        )
-        .bind(channel)
-        .bind(auto_update)
-        .execute(&self.db)
-        .await?;
-        if channel.is_some() {
-            *self.checked.lock().expect("not poisoned") = Checked::default();
-        }
-        Ok(())
+    /// Forget the last check whenever the channel changes, since it was for the old one.
+    pub fn follow(self: &Arc<Self>, sql: &SqliteClient) {
+        let updater = Arc::clone(self);
+        let changes = crate::settings::changes(sql, |settings| {
+            settings.update_channel.clone()
+        });
+        tokio::spawn(async move {
+            let mut changes = std::pin::pin!(changes);
+            while changes.next().await.is_some() {
+                *updater.checked.lock().expect("not poisoned") =
+                    Checked::default();
+            }
+        });
     }
 
     pub async fn status(&self) -> Result<UpdateStatus, UpdateError> {
@@ -247,17 +247,23 @@ impl Updater {
         Ok(UpdateStatus {
             version: version.to_string(),
             target: release::TARGET.map(Into::into),
-            channel,
+            channel: channel.into(),
             auto_update,
             update_available: checked.latest.as_ref().is_some_and(|latest| {
                 latest > &version && !failed_before(latest, failed.as_deref())
             }),
             latest: checked.latest.map(|latest| latest.to_string()),
-            checked_at: checked.at.map(crate::access::at),
+            checked_at: checked.at.map(|at| crate::access::at(at).into()),
             check_error: checked.error,
             previous: state.as_ref().and_then(|state| state.previous.clone()),
             failed,
-            failed_reason: state.and_then(|state| state.failed_reason),
+            failed_reason: state.and_then(|state| state.failed_reason).map(
+                |trial| match trial {
+                    versions::FailedTrial::NotStarted => WireTrial::NotStarted,
+                    versions::FailedTrial::Exited => WireTrial::Exited,
+                    versions::FailedTrial::NoAnswer => WireTrial::NoAnswer,
+                },
+            ),
         })
     }
 
@@ -367,7 +373,7 @@ impl Updater {
                             Ok(version) => {
                                 crate::access::activity::log(
                                     &self.db,
-                                    ActionUser::Core,
+                                    ActionUser::Core {},
                                     None,
                                     Action::CoreUpdated {
                                         version: version.to_string(),
@@ -499,9 +505,16 @@ impl Updater {
     async fn install(&self, candidate: &Candidate) -> Result<(), UpdateError> {
         let version = candidate.version.to_string();
         let binary = versions::binary(&self.paths, &version);
-        if std::fs::read(&binary).is_ok_and(|bytes| {
-            hex::encode(Sha256::digest(bytes)) == candidate.file.sha256
-        }) {
+        let installed = tokio::task::spawn_blocking({
+            let binary = binary.clone();
+            move || {
+                std::fs::read(binary)
+                    .map(|bytes| hex::encode(Sha256::digest(bytes)))
+            }
+        })
+        .await;
+        if matches!(installed, Ok(Ok(sha256)) if sha256 == candidate.file.sha256)
+        {
             return Ok(());
         }
         let staging = self.paths.versions().join(format!("{version}.partial"));

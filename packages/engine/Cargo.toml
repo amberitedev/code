@@ -10,15 +10,14 @@ async-minecraft-ping = { workspace = true, features = ["srv"] }
 async-recursion = { workspace = true }
 async-trait = { workspace = true }
 async-walkdir = { workspace = true }
-axum = { version = "0.8.4", default-features = false, features = ["json", "query"] }
 
-bon = { workspace = true }
 bytes = { workspace = true, features = ["serde"] }
 cap-fs-ext = "3.4"
 cap-std = "3.4"
+chacha20poly1305 = { workspace = true }
 chardetng = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }
-contracts = { workspace = true, features = ["client", "server"] }
+connect = { workspace = true }
 dashmap = { workspace = true, features = ["serde"] }
 data-url = { workspace = true }
 derive_more = { workspace = true, features = ["display"] }
@@ -33,6 +32,7 @@ futures = { workspace = true, features = ["alloc", "async-await"] }
 governor = { workspace = true }
 hex = { workspace = true }
 hickory-resolver = { workspace = true }
+hkdf = { workspace = true }
 httpdate = { workspace = true }
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 indexmap = { workspace = true }
@@ -46,7 +46,6 @@ notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
 parking_lot = { workspace = true }
 paste = { workspace = true }
-path-util = { workspace = true }
 pathdiff = { workspace = true }
 phf = { workspace = true }
 png = { workspace = true }
@@ -61,11 +60,11 @@ reqwest = { workspace = true, features = [
   "gzip",
   "http2",
   "json",
-  "multipart",
   "rustls-no-provider",
   "stream",
   "system-proxy",
 ] }
+rsfx = { workspace = true, features = ["http-api", "import", "socket", "sql-sqlite", "tls", "workflow"] }
 rustls = { workspace = true, features = ["logging", "ring", "std", "tls12"] }
 same-file = { workspace = true }
 sentry = { workspace = true, features = [
@@ -83,7 +82,8 @@ serde_with = { workspace = true }
 sha1 = { workspace = true }
 sha1_smol = { workspace = true }
 sha2 = { workspace = true }
-sharing-client = { workspace = true }
+shared = { workspace = true }
+sharing-storage = { workspace = true }
 shlex = { workspace = true }
 sqlx = { workspace = true, features = [
   "json",
@@ -109,23 +109,14 @@ tokio = { workspace = true, features = [
 tokio-util = { workspace = true, features = ["compat", "io", "io-util", "time"] }
 toml = { workspace = true }
 tracing = { workspace = true }
-ts-rs = { workspace = true, features = [
-  "bytes-impl",
-  "chrono-impl",
-  "no-serde-warnings",
-  "serde-json-impl",
-  "url-impl",
-  "uuid-impl",
-], optional = true }
 url = { workspace = true, features = ["serde"] }
-urlencoding = { workspace = true }
 uuid = { workspace = true, features = ["serde", "v4"] }
 whoami = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
-http-body-util = "0.1.3"
-tower = { version = "0.5.2", features = ["util"] }
+sharing-storage = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["test-util"] }
 
 [build-dependencies]
 dotenvy = { workspace = true }
@@ -142,13 +133,8 @@ windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_Fil
 winreg = { workspace = true }
 
 [features]
-export-ts = [
-  "contracts/export-ts",
-  "dep:ts-rs",
-  "minecraft-meta-manifest/ts",
-  "modrinth-content-management/ts",
-  "sharing-client/export-ts",
-]
+# `sharing::backend::fake`, for the App's and Core's tests.
+testing = ["tokio/rt"]
 
 [lints]
 workspace = true

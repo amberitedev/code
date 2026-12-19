@@ -1,46 +1,50 @@
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
+import { Component, Mount } from 'effect/ui'
 import * as THREE from 'three'
-import { type ComputedRef, onMounted, onUnmounted, type Ref } from 'vue'
 
-import type { SkinPreviewTuple } from '#ui/composables/skin-rendering'
-
-import { createRadialSpotlightShader } from './skin-preview-shader'
+import type { SkinPreviewTuple } from '../../composables/skin-rendering/types.ts'
+import { createRadialSpotlightShader } from './skin-preview-shader.ts'
 
 const MIN_PIXEL_RATIO = 1
 const MAX_PIXEL_RATIO = 1.5
 
-type MaybeReadonlyRef<T> = Ref<T> | ComputedRef<T>
+export interface SkinPreviewCameraConfig {
+	readonly fov: number
+	readonly position: SkinPreviewTuple
+	readonly target: SkinPreviewTuple
+}
+
+export interface SkinPreviewRendererState {
+	readonly scene: THREE.Object3D | null
+	readonly cameraConfig: SkinPreviewCameraConfig
+	readonly modelGroupRotation: SkinPreviewTuple
+	readonly modelGroupPosition: SkinPreviewTuple
+	readonly modelGroupScale: SkinPreviewTuple
+	readonly modelOffset: SkinPreviewTuple
+	readonly spotlightPosition: SkinPreviewTuple
+	readonly spotlightScale: SkinPreviewTuple
+	readonly onBeforeRender: () => void
+}
+
+export interface SkinPreviewRendererHandle {
+	readonly renderFrame: () => void
+	readonly dispose: () => void
+}
 
 function getOwnerWindow(element: HTMLElement) {
 	return element.ownerDocument.defaultView ?? window
 }
 
-export function useSkinPreviewRenderer({
-	canvasElement,
-	scene,
-	cameraConfig,
-	modelGroupRotation,
-	modelGroupPosition,
-	modelGroupScale,
-	modelOffset,
-	spotlightPosition,
-	spotlightScale,
-	onBeforeRender,
-}: {
-	canvasElement: MaybeReadonlyRef<HTMLCanvasElement | null>
-	scene: MaybeReadonlyRef<THREE.Object3D | null>
-	cameraConfig: MaybeReadonlyRef<{
-		fov: number
-		position: SkinPreviewTuple
-		target: SkinPreviewTuple
-	}>
-	modelGroupRotation: MaybeReadonlyRef<SkinPreviewTuple>
-	modelGroupPosition: MaybeReadonlyRef<SkinPreviewTuple>
-	modelGroupScale: MaybeReadonlyRef<SkinPreviewTuple>
-	modelOffset: MaybeReadonlyRef<SkinPreviewTuple>
-	spotlightPosition: MaybeReadonlyRef<SkinPreviewTuple>
-	spotlightScale: MaybeReadonlyRef<SkinPreviewTuple>
-	onBeforeRender: () => void
-}) {
+/**
+ * Imperative Three.js WebGL renderer for the 3D skin preview canvas.
+ * Call `dispose()` when the canvas unmounts.
+ */
+export function createSkinPreviewRenderer(
+	canvas: HTMLCanvasElement,
+	getState: () => SkinPreviewRendererState,
+): SkinPreviewRendererHandle {
 	const root = new THREE.Scene()
 	const camera = new THREE.PerspectiveCamera()
 	const modelGroup = new THREE.Group()
@@ -57,14 +61,21 @@ export function useSkinPreviewRenderer({
 	modelGroup.add(modelOffsetGroup)
 	root.add(modelGroup, spotlight, camera, new THREE.AmbientLight(0xffffff, 2), directionalLight)
 
-	let renderer: THREE.WebGLRenderer | null = null
-	let resizeObserver: ResizeObserver | undefined
+	let renderer: THREE.WebGLRenderer | null = new THREE.WebGLRenderer({
+		canvas,
+		alpha: true,
+		antialias: true,
+	})
+	renderer.outputColorSpace = THREE.SRGBColorSpace
+	renderer.toneMapping = THREE.NoToneMapping
+	renderer.toneMappingExposure = 10
+
 	let mountedModel: THREE.Object3D | null = null
 	let canvasSize = { width: 0, height: 0 }
 	let frameWindow: Window | null = null
 	let frameHandle: number | null = null
 
-	function syncDrawingBuffer(activeRenderer: THREE.WebGLRenderer, canvas: HTMLCanvasElement) {
+	function syncDrawingBuffer(activeRenderer: THREE.WebGLRenderer) {
 		const pixelRatio = THREE.MathUtils.clamp(
 			getOwnerWindow(canvas).devicePixelRatio,
 			MIN_PIXEL_RATIO,
@@ -82,21 +93,22 @@ export function useSkinPreviewRenderer({
 	}
 
 	function syncSceneGraph() {
-		const model = scene.value
+		const state = getState()
+		const model = state.scene
 		if (model !== mountedModel) {
 			if (mountedModel) modelOffsetGroup.remove(mountedModel)
 			if (model) modelOffsetGroup.add(model)
 			mountedModel = model
 		}
 
-		modelGroup.rotation.set(...modelGroupRotation.value)
-		modelGroup.position.set(...modelGroupPosition.value)
-		modelGroup.scale.set(...modelGroupScale.value)
-		modelOffsetGroup.position.set(...modelOffset.value)
-		spotlight.position.set(...spotlightPosition.value)
-		spotlight.scale.set(...spotlightScale.value)
+		modelGroup.rotation.set(...state.modelGroupRotation)
+		modelGroup.position.set(...state.modelGroupPosition)
+		modelGroup.scale.set(...state.modelGroupScale)
+		modelOffsetGroup.position.set(...state.modelOffset)
+		spotlight.position.set(...state.spotlightPosition)
+		spotlight.scale.set(...state.spotlightScale)
 
-		const { fov, position, target } = cameraConfig.value
+		const { fov, position, target } = state.cameraConfig
 		camera.fov = fov
 		camera.position.set(...position)
 		camera.lookAt(...target)
@@ -104,55 +116,74 @@ export function useSkinPreviewRenderer({
 	}
 
 	function renderFrame() {
-		const canvas = canvasElement.value
-		if (!renderer || !canvas || canvasSize.width === 0 || canvasSize.height === 0) return
+		if (!renderer || canvasSize.width === 0 || canvasSize.height === 0) return
 
-		syncDrawingBuffer(renderer, canvas)
+		syncDrawingBuffer(renderer)
 		syncSceneGraph()
 		renderer.render(root, camera)
 	}
 
 	function requestFrame() {
-		const canvas = canvasElement.value
-		if (!canvas) return
-
+		if (!renderer) return
 		frameWindow = getOwnerWindow(canvas)
 		frameHandle = frameWindow.requestAnimationFrame(() => {
-			onBeforeRender()
+			if (!renderer) return
+			getState().onBeforeRender()
 			renderFrame()
 			requestFrame()
 		})
 	}
 
-	onMounted(() => {
-		const canvas = canvasElement.value
-		if (!canvas) return
-
-		renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true })
-		renderer.outputColorSpace = THREE.SRGBColorSpace
-		renderer.toneMapping = THREE.NoToneMapping
-		renderer.toneMappingExposure = 10
-
-		resizeObserver = new ResizeObserver(([entry]) => {
-			canvasSize = { width: entry.contentRect.width, height: entry.contentRect.height }
-			renderFrame()
-		})
-		resizeObserver.observe(canvas)
-
-		requestFrame()
+	const resizeObserver = new ResizeObserver(([entry]) => {
+		if (!entry) return
+		canvasSize = { width: entry.contentRect.width, height: entry.contentRect.height }
+		renderFrame()
 	})
+	resizeObserver.observe(canvas)
+	requestFrame()
 
-	onUnmounted(() => {
-		if (frameHandle !== null) frameWindow?.cancelAnimationFrame(frameHandle)
-		resizeObserver?.disconnect()
+	return {
+		renderFrame,
+		dispose() {
+			if (frameHandle !== null) {
+				frameWindow?.cancelAnimationFrame(frameHandle)
+				frameHandle = null
+			}
+			resizeObserver.disconnect()
 
-		if (mountedModel) modelOffsetGroup.remove(mountedModel)
-		mountedModel = null
-		spotlight.geometry.dispose()
-		spotlight.material.dispose()
+			if (mountedModel) modelOffsetGroup.remove(mountedModel)
+			mountedModel = null
+			spotlight.geometry.dispose()
+			spotlight.material.dispose()
 
-		renderer?.dispose()
-		renderer?.forceContextLoss()
-		renderer = null
-	})
+			renderer?.dispose()
+			renderer?.forceContextLoss()
+			renderer = null
+		},
+	}
 }
+
+const StateGetter = Schema.declare(
+	(input: unknown): input is () => SkinPreviewRendererState => typeof input === 'function',
+)
+
+/** Mount wrapper around `createSkinPreviewRenderer` for an Effect UI `<canvas>`. */
+export const SkinPreviewRendererMount = Mount.make(
+	'SkinPreviewRenderer',
+	{ args: { getState: StateGetter } },
+	(canvas: HTMLCanvasElement, first, changes) =>
+		Effect.gen(function* () {
+			let current = first.getState
+			const handle = yield* Effect.acquireRelease(
+				Effect.sync(() => createSkinPreviewRenderer(canvas, () => current())),
+				(instance) => Effect.sync(() => instance.dispose()),
+			)
+			yield* Stream.runForEach(changes, (next) =>
+				Effect.sync(() => {
+					current = next.getState
+					handle.renderFrame()
+				}),
+			)
+			return Component.noop
+		}),
+)

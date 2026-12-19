@@ -1,11 +1,12 @@
 use crate::ErrorKind;
+use crate::modrinth::{published, release_channel};
 use crate::state::instances::{
     ContentRequirement, ContentSourceKind, Instance, InstanceFile,
     adapters::sqlite::{content_rows, instance_rows},
 };
 use crate::state::{
-    CacheBehaviour, CachedEntry, Dependency, DependencyType, DirectoryInfo,
-    Engine, ModLoader, ProjectType, ReleaseChannel, Version,
+    CacheBehaviour, DirectoryInfo, Engine, ModLoader, ProjectType,
+    ReleaseChannel,
 };
 use crate::util::fetch::{self, DownloadMeta, DownloadReason};
 use crate::util::io;
@@ -17,12 +18,14 @@ use modrinth_content_management::{
     ResolutionPreferences, ResolveContentPlan, ResolveContentRequest,
     ResolvedContent,
 };
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
 use std::path::{Path, PathBuf};
 
 use super::content_mutation::{
     ContentOrigin, InstallContent, install_stored_file,
 };
+
+rsfx::import!({ Dependency, DependencyType, Version } from "@amberite/contracts/modrinth");
 
 pub(crate) struct ContentScope {
     pub instance: Instance,
@@ -62,15 +65,13 @@ impl ContentMetadataProvider for CachedEntryContentProvider<'_> {
         version_id: &str,
     ) -> Result<Option<modrinth_content_management::Version>, ResolveError>
     {
-        let version = CachedEntry::get_version(
-            version_id,
-            self.cache_behaviour,
-            &self.state.pool,
-            &self.state.api_semaphore,
-            &self.state.sessions,
-        )
-        .await
-        .map_err(resolve_provider_error)?;
+        let version = self
+            .state
+            .modrinth
+            .fresh_if(self.cache_behaviour == Some(CacheBehaviour::Bypass))
+            .version(version_id)
+            .await
+            .map_err(resolve_provider_error)?;
 
         Ok(version.map(version_to_resolver))
     }
@@ -79,21 +80,15 @@ impl ContentMetadataProvider for CachedEntryContentProvider<'_> {
         &mut self,
         project_id: &str,
     ) -> Result<Vec<modrinth_content_management::Version>, ResolveError> {
-        let versions = CachedEntry::get_project_versions(
-            project_id,
-            self.cache_behaviour,
-            &self.state.pool,
-            &self.state.api_semaphore,
-            &self.state.sessions,
-        )
-        .await
-        .map_err(resolve_provider_error)?;
+        let versions = self
+            .state
+            .modrinth
+            .fresh_if(self.cache_behaviour == Some(CacheBehaviour::Bypass))
+            .project_versions(project_id)
+            .await
+            .map_err(resolve_provider_error)?;
 
-        Ok(versions
-            .unwrap_or_default()
-            .into_iter()
-            .map(version_to_resolver)
-            .collect())
+        Ok(versions.into_iter().map(version_to_resolver).collect())
     }
 }
 
@@ -101,20 +96,23 @@ fn resolve_provider_error(error: crate::Error) -> ResolveError {
     ResolveError::Provider(error.to_string())
 }
 
+/// The resolver's error stays in the chain, for the caller to tell a missing project from a
+/// missing version.
 fn resolver_error(error: ResolveError) -> crate::Error {
-    crate::ErrorKind::InputError(error.to_string()).into()
+    crate::Error::from(crate::ErrorKind::InputError(error.to_string()))
+        .context(error)
 }
 
 fn version_to_resolver(
     version: Version,
 ) -> modrinth_content_management::Version {
     modrinth_content_management::Version {
+        date_published: published(&version),
         id: version.id,
         project_id: version.project_id,
-        date_published: version.date_published,
-        version_type: release_channel_to_resolver(
-            ReleaseChannel::from_version_type(&version.version_type),
-        ),
+        version_type: release_channel_to_resolver(release_channel(
+            &version.version_type,
+        )),
         dependencies: version
             .dependencies
             .into_iter()
@@ -143,9 +141,9 @@ fn dependency_to_resolver(
     dependency: Dependency,
 ) -> modrinth_content_management::Dependency {
     modrinth_content_management::Dependency {
-        version_id: dependency.version_id,
-        project_id: dependency.project_id,
-        file_name: dependency.file_name,
+        version_id: dependency.version_id.flatten(),
+        project_id: dependency.project_id.flatten(),
+        file_name: dependency.file_name.flatten(),
         dependency_type: match dependency.dependency_type {
             DependencyType::Required => {
                 modrinth_content_management::DependencyType::Required
@@ -263,17 +261,11 @@ pub(crate) async fn switch_project_version_with_dependencies(
     version_id: &str,
     state: &Engine,
 ) -> crate::Result<String> {
-    let version = CachedEntry::get_version(
-        version_id,
-        Some(CacheBehaviour::MustRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError(format!(
-        "unable to install version id {version_id}, not found"
-    )))?;
+    let version = state
+        .modrinth
+        .version(version_id)
+        .await?
+        .ok_or(crate::state::ContentProblem::VersionMissing)?;
     let primary_file_name = version
         .files
         .iter()
@@ -360,7 +352,7 @@ async fn add_resolved_content(
 pub(crate) async fn resolve_content_scope(
     instance_id: &str,
     content_set_id: Option<&str>,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<ContentScope> {
     let instance = instance_rows::get_instance_by_id(instance_id, pool)
         .await?
@@ -436,17 +428,11 @@ pub(crate) async fn download_project_version_with_progress(
                 "unknown content set {}",
                 scope.content_set_id
             )))?;
-    let version = CachedEntry::get_version(
-        version_id,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError(format!(
-        "unable to install version id {version_id}, not found"
-    )))?;
+    let version = state
+        .modrinth
+        .version(version_id)
+        .await?
+        .ok_or(crate::state::ContentProblem::VersionMissing)?;
     let file = version
         .files
         .iter()
@@ -465,7 +451,7 @@ pub(crate) async fn download_project_version_with_progress(
         state,
         &[&file.url],
         file.hashes.get("sha512").map(String::as_str),
-        Some(u64::from(file.size)),
+        u64::try_from(file.size).ok(),
         Some(&download_meta),
         progress,
     )
@@ -514,7 +500,7 @@ pub(crate) async fn add_downloaded_project_version_with_enabled(
     replace_path: Option<&str>,
     state: &Engine,
 ) -> crate::Result<String> {
-    if !path_util::is_safe_file_name(&downloaded.file_name) {
+    if !shared::safe_path::is_safe_file_name(&downloaded.file_name) {
         bail!(ErrorKind::InputError(
             "invalid project filename".to_string()
         ));
@@ -553,7 +539,7 @@ pub(crate) async fn add_project_from_path(
     let file_name = path.file_name().and_then(|name| name.to_str()).ok_or(
         ErrorKind::InputError("invalid project filename".to_string()),
     )?;
-    if !path_util::is_safe_file_name(file_name) {
+    if !shared::safe_path::is_safe_file_name(file_name) {
         bail!(ErrorKind::InputError(
             "invalid project filename".to_string()
         ));
@@ -597,7 +583,7 @@ pub(crate) async fn add_project_bytes(
     version_id: Option<&str>,
     state: &Engine,
 ) -> crate::Result<String> {
-    if !path_util::is_safe_file_name(file_name) {
+    if !shared::safe_path::is_safe_file_name(file_name) {
         bail!(ErrorKind::InputError(
             "invalid project filename".to_string()
         ));
@@ -654,7 +640,7 @@ async fn content_folder(
     instance_id: &str,
     project_type: ProjectType,
 ) -> crate::Result<String> {
-    if state.side == contracts::Side::Client
+    if state.side == shared::Side::Client
         || project_type != ProjectType::DataPack
     {
         return Ok(project_type.get_folder().to_owned());
@@ -715,15 +701,20 @@ pub(crate) async fn set_project_locked(
     locked: bool,
     state: &Engine,
 ) -> crate::Result<()> {
-    let _content_lock = state.instance_locks.lock_content(instance_id).await;
-    let scope = resolve_content_scope(instance_id, None, &state.pool).await?;
-    content_rows::set_instance_file_locked(
-        &scope.instance.id,
-        project_path,
-        locked,
-        &state.pool,
-    )
-    .await
+    state
+        .instance_locks
+        .content(instance_id, async {
+            let scope =
+                resolve_content_scope(instance_id, None, &state.pool).await?;
+            content_rows::set_instance_file_locked(
+                &scope.instance.id,
+                project_path,
+                locked,
+                &state.pool,
+            )
+            .await
+        })
+        .await
 }
 
 pub(crate) async fn rename_project_companion_file(
@@ -805,7 +796,7 @@ pub(super) async fn upsert_entry_for_file(
     project_id: Option<&str>,
     version_id: Option<&str>,
     source_kind: ContentSourceKind,
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut rsfx::sql::Transaction<sqlx::Sqlite>,
 ) -> crate::Result<()> {
     content_rows::upsert_content_entry_from_parts(
         content_rows::UpsertContentEntry {

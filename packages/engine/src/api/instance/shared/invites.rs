@@ -25,33 +25,42 @@ pub async fn invite_shared_instance_users(
     instance_id: &str,
     user_ids: Vec<String>,
 ) -> crate::Result<SharedInstanceUsers> {
-    let _shared_instance_lock =
-        state.instance_locks.lock_shared(instance_id).await;
-    let (metadata, attachment) =
-        shared_instance_for_invites(instance_id, user_ids.len(), state).await?;
+    state
+        .instance_locks
+        .shared(instance_id, async {
+            let (metadata, attachment) =
+                shared_instance_for_invites(instance_id, user_ids.len(), state)
+                    .await?;
 
-    ensure_owner(&attachment)?;
-    if !user_ids.is_empty() {
-        ensure_ready_remote_version_for_invite(instance_id, &attachment, state)
-            .await?;
-        update_remote_instance(
-            &attachment.id,
-            shared_instance_name(metadata.instance.name.clone()),
-            state,
-        )
-        .await?;
-        tracing::info!(
-            instance_id,
-            shared_instance_id = %attachment.id,
-            user_count = user_ids.len(),
-            "Adding users to shared instance"
-        );
-        add_remote_users(&attachment.id, user_ids.clone(), state).await?;
-    }
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+            ensure_owner(&attachment)?;
+            if !user_ids.is_empty() {
+                ensure_ready_remote_version_for_invite(
+                    instance_id,
+                    &attachment,
+                    state,
+                )
+                .await?;
+                update_remote_instance(
+                    &attachment.id,
+                    shared_instance_name(metadata.instance.name.clone()),
+                    state,
+                )
+                .await?;
+                tracing::info!(
+                    instance_id,
+                    shared_instance_id = %attachment.id,
+                    user_count = user_ids.len(),
+                    "Adding users to shared instance"
+                );
+                add_remote_users(&attachment.id, user_ids.clone(), state)
+                    .await?;
+            }
+            crate::changes::instance(state, instance_id);
+            crate::changes::share(state, instance_id);
 
-    get_remote_users(&attachment.id, state).await
+            get_remote_users(&attachment.id, state).await
+        })
+        .await
 }
 
 #[tracing::instrument(skip(state, replace_invite_id))]
@@ -62,8 +71,7 @@ pub async fn create_shared_instance_invite_link(
     max_uses: Option<i32>,
     replace_invite_id: Option<String>,
 ) -> crate::Result<SharedInstanceInviteLink> {
-    let _shared_instance_lock =
-        state.instance_locks.lock_shared(instance_id).await;
+    state.instance_locks.shared(instance_id, async {
     let (metadata, attachment) =
         shared_instance_for_invites(instance_id, 0, state).await?;
     ensure_owner(&attachment)?;
@@ -82,14 +90,10 @@ pub async fn create_shared_instance_invite_link(
     if max_age_seconds <= 0
         || max_age_seconds > SHARED_INSTANCE_INVITE_MAX_AGE_SECONDS
     {
-        bail!(crate::ErrorKind::InputError(
-            "invite expiry must be between now and seven days".to_string(),
-        ));
+        bail!(crate::state::SharingProblem::InviteExpiry);
     }
     if max_uses <= 0 {
-        bail!(crate::ErrorKind::InputError(
-            "invite max uses must be greater than zero".to_string(),
-        ));
+        bail!(crate::state::SharingProblem::InviteUses);
     }
 
     let created_at = Utc::now();
@@ -99,8 +103,8 @@ pub async fn create_shared_instance_invite_link(
             .await?;
 
     // Amberite: the replaced link goes only once its replacement exists, and a failed delete takes
-    // the new one back, so a failure leaves the old link working. The Play tab replaces server
-    // links the same way (packages/ui use-server-players.ts).
+    // the new one back, so a failure leaves the old link working, as Modrinth's server player
+    // links do.
     if let Some(replaced) = replace_invite_id
         && let Err(error) =
             delete_remote_invite(&attachment.id, &replaced, state).await
@@ -113,8 +117,8 @@ pub async fn create_shared_instance_invite_link(
         return Err(error);
     }
 
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, instance_id);
+    crate::changes::share(state, instance_id);
 
     Ok(SharedInstanceInviteLink {
         invite_id,
@@ -122,6 +126,8 @@ pub async fn create_shared_instance_invite_link(
             + chrono::Duration::seconds(i64::from(max_age_seconds)),
         max_uses,
     })
+})
+.await
 }
 
 #[tracing::instrument(skip(state))]
@@ -143,15 +149,22 @@ pub async fn revoke_shared_instance_invite(
     instance_id: &str,
     invite_id: String,
 ) -> crate::Result<()> {
-    let _shared_instance_lock =
-        state.instance_locks.lock_shared(instance_id).await;
-    let Some(attachment) = shared_attachment(instance_id, state).await? else {
-        return Ok(());
-    };
-    ensure_owner(&attachment)?;
+    state
+        .instance_locks
+        .shared(instance_id, async {
+            let Some(attachment) =
+                shared_attachment(instance_id, state).await?
+            else {
+                return Ok(());
+            };
+            ensure_owner(&attachment)?;
 
-    delete_remote_invite(&attachment.id, &invite_id, state).await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited).await
+            delete_remote_invite(&attachment.id, &invite_id, state).await?;
+            crate::changes::instance(state, instance_id);
+            crate::changes::share(state, instance_id);
+            Ok(())
+        })
+        .await
 }
 
 #[tracing::instrument(skip(state))]
@@ -161,38 +174,45 @@ pub async fn remove_shared_instance_users(
     user_ids: Vec<String>,
     has_pending_recipients: bool,
 ) -> crate::Result<SharedInstanceUsers> {
-    let _shared_instance_lock =
-        state.instance_locks.lock_shared(instance_id).await;
-    let Some(attachment) = shared_attachment(instance_id, state).await? else {
-        return Ok(SharedInstanceUsers::empty());
-    };
-    ensure_owner(&attachment)?;
+    state
+        .instance_locks
+        .shared(instance_id, async {
+            let Some(attachment) =
+                shared_attachment(instance_id, state).await?
+            else {
+                return Ok(SharedInstanceUsers::empty());
+            };
+            ensure_owner(&attachment)?;
 
-    if !user_ids.is_empty() {
-        remove_remote_users(&attachment.id, user_ids, state).await?;
-    }
+            if !user_ids.is_empty() {
+                remove_remote_users(&attachment.id, user_ids, state).await?;
+            }
 
-    let remaining_users = get_remote_users(&attachment.id, state).await?;
-    if !has_shared_instance_recipients(
-        &remaining_users,
-        &attachment,
-        has_pending_recipients,
-        state,
-    )
-    .await?
-    {
-        delete_remote_instance(&attachment.id, state).await?;
-        crate::state::clear_shared_instance(instance_id, &state.pool).await?;
-        emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-            .await?;
+            let remaining_users =
+                get_remote_users(&attachment.id, state).await?;
+            if !has_shared_instance_recipients(
+                &remaining_users,
+                &attachment,
+                has_pending_recipients,
+                state,
+            )
+            .await?
+            {
+                delete_remote_instance(&attachment.id, state).await?;
+                crate::state::clear_shared_instance(instance_id, &state.pool)
+                    .await?;
+                crate::changes::instance(state, instance_id);
+                crate::changes::share(state, instance_id);
 
-        return Ok(SharedInstanceUsers::empty());
-    }
+                return Ok(SharedInstanceUsers::empty());
+            }
 
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+            crate::changes::instance(state, instance_id);
+            crate::changes::share(state, instance_id);
 
-    Ok(remaining_users)
+            Ok(remaining_users)
+        })
+        .await
 }
 
 #[tracing::instrument(skip(state))]

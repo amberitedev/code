@@ -1,0 +1,1268 @@
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::StreamExt;
+use rsfx::rpc::RpcClient;
+use rsfx::workflow::WorkflowRun as LiveRun;
+
+use super::super::engine_rpcs::{
+    ApplyShareDiscard, BulkUpdateContentDiscard, BulkUpdateContentResume,
+    CancelWorkflow, CopyInstanceDiscard, CreateInstanceDiscard,
+    CreateInstanceResume, CreateModpackInstanceDiscard,
+    CreateSharedInstanceDiscard, ImportInstanceDiscard,
+    InstallExistingInstanceDiscard, InstallPackToExistingInstanceDiscard,
+    InstallPackToExistingInstanceResume, SyncContentFiles, WatchWorkflows,
+};
+use super::{Ended, FakeModrinth, Host, config, failed, serve};
+use crate::Engine;
+use crate::self_hosted::accounts::AccountEndpoints;
+use crate::sharing::backend::fake::FakeBackend;
+use crate::state::instances::adapters::sqlite::instance_rows;
+use crate::state::tests::{add_instance, engine};
+use crate::state::{
+    BackendSession, BackendSessionKind, CacheValue, CachedEntry, CachedFile,
+};
+use crate::workflows::stub::{self, Install};
+
+rsfx::import!({
+    ApplyShare, BulkUpdateContent, ContentUpdate, CopyInstance, CreateInstance, CreateModpackInstance, CreateSharedInstance,
+    EngineFailureKind, ImportInstance, ImportLauncherType,
+    InstallExistingInstance, InstallFailed, InstallPackToExistingInstance,
+    InstallPhaseId, ModLoader, PackLocation, ServerProjectLink, ShareVersion,
+    WorkflowRun, WorkflowStatus
+} from "@amberite/contracts/engine");
+rsfx::import!({
+    BackendError, BackendRpcs, NotFound as BackendNotFound, NotFoundResource
+} from "@amberite/contracts/backend");
+use backend_rpcs::{GetLatestVersion, GetSharedInstance, ListInstanceUsers};
+rsfx::rpc::rpc_group!(struct Join { GetLatestVersion, GetSharedInstance, ListInstanceUsers });
+
+fn create(instance_id: &str, icon_path: Option<&str>) -> CreateInstance {
+    CreateInstance {
+        instance_id: instance_id.into(),
+        name: "Fresh".into(),
+        game_version: "1.20.1".into(),
+        loader: ModLoader::Vanilla,
+        loader_version: None,
+        icon_path: icon_path.map(Into::into),
+        icon_config: None,
+        link: None,
+    }
+}
+
+/// Waits until rsfx's runs pass `done`.
+async fn until(
+    engine: &Engine,
+    done: impl Fn(&BTreeMap<String, LiveRun>) -> bool,
+) {
+    let mut changes = engine.workflows.engine.runs().changes();
+    let wait = async {
+        while let Some(runs) = changes.next().await {
+            if done(&runs) {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), wait)
+        .await
+        .expect("the runs reached the state in time");
+}
+
+/// Watches `WatchWorkflows` until its rows pass `done`.
+async fn watch_until(
+    client: &RpcClient<crate::EngineRpcs>,
+    done: impl Fn(&BTreeMap<String, WorkflowRun>) -> bool,
+) -> BTreeMap<String, WorkflowRun> {
+    let mut changes = client.stream(WatchWorkflows {});
+    let mut rows = BTreeMap::new();
+    let wait = async {
+        while let Some(list) = changes.next().await {
+            rows = list
+                .unwrap()
+                .into_iter()
+                .map(|row: WorkflowRun| (row.execution_id.clone(), row))
+                .collect();
+            if done(&rows) {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), wait)
+        .await
+        .expect("the runs reached the state in time");
+    rows
+}
+
+fn gone(execution_id: &str) -> impl Fn(&BTreeMap<String, WorkflowRun>) -> bool {
+    move |rows| !rows.contains_key(execution_id)
+}
+
+fn failed_with(
+    rows: &BTreeMap<String, WorkflowRun>,
+    execution_id: &str,
+) -> Option<InstallFailed> {
+    match &rows.get(execution_id)?.status {
+        WorkflowStatus::Failed { error } => Some(error.clone()),
+        WorkflowStatus::Running {} => None,
+    }
+}
+
+async fn exists(engine: &Engine, id: &str) -> bool {
+    instance_rows::get_instance_by_id(id, &engine.pool)
+        .await
+        .unwrap()
+        .is_some()
+}
+
+/// The instance folders, by name.
+fn folders(engine: &Engine) -> Vec<String> {
+    let dir = engine.directories.instances_dir();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<_> = entries
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The App that `closing_the_app_mid_install_continues_it_on_restart` kills. Does nothing unless
+/// that test starts it.
+#[test]
+fn killed_mid_install() {
+    let Ok(dir) = std::env::var("AMBERITE_WORKFLOW_RESTART_DIR") else {
+        return;
+    };
+    crate::install_crypto_provider();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let engine = engine(dir.into()).await;
+        let client = serve(Arc::clone(&engine), Arc::new(Host));
+        stub::installs("local:restart", [Install::Hang]);
+        client
+            .call(CreateInstanceDiscard(create("local:restart", None)))
+            .await
+            .unwrap();
+        until(&engine, |runs| {
+            runs.values().any(|run| run.activities == ["install"])
+        })
+        .await;
+        println!("INSTALLING");
+        std::future::pending::<()>().await;
+    });
+}
+
+#[tokio::test]
+async fn closing_the_app_mid_install_continues_it_on_restart() {
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "rpc::tests::workflows::killed_mid_install",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("AMBERITE_WORKFLOW_RESTART_DIR", dir.path())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    let installing = tokio::task::spawn_blocking(move || {
+        stdout
+            .lines()
+            .any(|line| line.is_ok_and(|line| line.contains("INSTALLING")))
+    });
+    assert!(
+        installing.await.unwrap(),
+        "the child reached the install step"
+    );
+    // Killed, as a closed App is: nothing in it runs after this, its rollback included.
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    stub::installs("local:restart", [Install::Hang]);
+    let engine = engine(dir.path().to_path_buf()).await;
+    // The run is back in its install step, and the instance was neither rolled back nor made again.
+    until(&engine, |runs| {
+        runs.values().any(|run| run.activities == ["install"])
+    })
+    .await;
+    assert!(exists(&engine, "local:restart").await);
+    assert_eq!(folders(&engine), ["Fresh"]);
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let rows = watch_until(&client, |rows| !rows.is_empty()).await;
+    let run = rows.values().next().unwrap();
+    assert_eq!(run.instance_id.as_deref(), Some("local:restart"));
+    assert_eq!(run.title, "Fresh");
+
+    let execution_id = run.execution_id.clone();
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:restart").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_install_keeps_the_instance_and_resume_runs_only_the_install()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:flaky", [Install::Fail, Install::Succeed]);
+    let execution_id = client
+        .call(CreateInstanceDiscard(create("local:flaky", None)))
+        .await
+        .unwrap();
+
+    let rows =
+        watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+            .await;
+    let error = failed_with(&rows, &execution_id).unwrap();
+    assert_eq!(error.kind, EngineFailureKind::Launcher);
+    assert_eq!(error.phase, InstallPhaseId::DownloadingMinecraft);
+    assert!(
+        exists(&engine, "local:flaky").await,
+        "a failure undoes nothing"
+    );
+
+    client
+        .call(CreateInstanceResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert_eq!(stub::left("local:flaky"), 0);
+    assert!(exists(&engine, "local:flaky").await);
+    assert_eq!(folders(&engine), ["Fresh"]);
+}
+
+#[tokio::test]
+async fn a_failed_create_waits_for_a_resume_or_a_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let payload = create("local:broken", Some("missing.png"));
+    let execution_id =
+        client.call(CreateInstanceDiscard(payload)).await.unwrap();
+
+    // Decoded, the error's cause is the step's error text, not the stored JSON.
+    let failed_run = |rows: &BTreeMap<String, WorkflowRun>| {
+        failed_with(rows, &execution_id).is_some_and(|error| {
+            error.phase == InstallPhaseId::PreparingInstance
+                && error.cause.0.is_string()
+        })
+    };
+    watch_until(&client, failed_run).await;
+    client
+        .call(CreateInstanceResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, failed_run).await;
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:broken").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_cancel_mid_create_leaves_no_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    // An icon server that never answers holds `create` after it made the folder.
+    let icons = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let icon = format!("http://{}/icon.png", icons.local_addr().unwrap());
+    let execution_id = client
+        .call(CreateInstanceDiscard(create("local:midway", Some(&icon))))
+        .await
+        .unwrap();
+    let (_held, _) =
+        tokio::time::timeout(Duration::from_secs(30), icons.accept())
+            .await
+            .expect("create fetched the icon")
+            .unwrap();
+    assert_eq!(folders(&engine), ["Fresh"]);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:midway").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_cancel_at_start_and_again_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:twice", [Install::Hang]);
+    let execution_id = client
+        .call(CreateInstanceDiscard(create("local:twice", None)))
+        .await
+        .unwrap();
+    let cancel = || CancelWorkflow {
+        execution_id: execution_id.clone(),
+    };
+    client.call(cancel()).await.unwrap();
+    // A second cancel finds the run compensating, or finished.
+    if let Err(error) = client.call(cancel()).await {
+        assert_eq!(failed::<(), _>(Err(error)), "WorkflowRunNotFound");
+    }
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:twice").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_finished_run_leaves_the_list_and_the_instance_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:done", [Install::Succeed]);
+    let execution_id = client
+        .call(CreateInstanceDiscard(create("local:done", None)))
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    let done = crate::state::get_instance("local:done", &engine.pool)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        done.instance.install_stage,
+        crate::state::InstanceInstallStage::Installed
+    );
+}
+
+#[tokio::test]
+async fn deleting_the_instance_cancels_its_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:deleted", [Install::Hang]);
+    let execution_id = client
+        .call(CreateInstanceDiscard(create("local:deleted", None)))
+        .await
+        .unwrap();
+    until(&engine, |runs| {
+        runs.values().any(|run| run.activities == ["install"])
+    })
+    .await;
+
+    crate::api::instance::remove(&engine, "local:deleted")
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:deleted").await);
+    assert!(folders(&engine).is_empty());
+}
+
+/// Starts a run of `instance_id` that hangs in its install step.
+async fn hanging(
+    engine: &Engine,
+    client: &RpcClient<crate::EngineRpcs>,
+    instance_id: &str,
+) -> String {
+    stub::installs(instance_id, [Install::Hang]);
+    let execution_id = client
+        .call(CreateInstanceDiscard(create(instance_id, None)))
+        .await
+        .unwrap();
+    until(engine, |runs| {
+        runs.get(&execution_id)
+            .is_some_and(|run| run.activities == ["install"])
+    })
+    .await;
+    execution_id
+}
+
+#[tokio::test]
+async fn a_cleanup_that_fails_twice_tries_again_and_completes_the_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let execution_id = hanging(&engine, &client, "local:locked").await;
+    stub::fail_removals("local:locked", 2);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert_eq!(stub::failing_removals("local:locked"), 0);
+    assert!(!exists(&engine, "local:locked").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_cleanup_that_keeps_failing_waits_for_another_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let execution_id = hanging(&engine, &client, "local:stuck").await;
+    // One more failure than the cleanup tries.
+    stub::fail_removals("local:stuck", 4);
+    let cancel = || CancelWorkflow {
+        execution_id: execution_id.clone(),
+    };
+
+    client.call(cancel()).await.unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    assert_eq!(stub::failing_removals("local:stuck"), 0);
+    assert!(exists(&engine, "local:stuck").await);
+
+    client.call(cancel()).await.unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:stuck").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn the_workflow_calls_fail_with_their_own_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let host = serve(Arc::clone(&engine), Arc::new(Host));
+    let unknown = CancelWorkflow {
+        execution_id: "nope".into(),
+    };
+    assert_eq!(failed(host.call(unknown).await), "WorkflowRunNotFound");
+
+    let ended = serve(Arc::clone(&engine), Arc::new(Ended));
+    let start = CreateInstanceDiscard(create("local:ended", None));
+    assert_eq!(failed(ended.call(start).await), "SessionEnded");
+    let resume = CreateInstanceResume {
+        execution_id: "nope".into(),
+    };
+    assert_eq!(failed(ended.call(resume).await), "SessionEnded");
+    let watched = ended.stream(WatchWorkflows {}).next().await.unwrap();
+    assert_eq!(failed(watched), "SessionEnded");
+    let cancel = CancelWorkflow {
+        execution_id: "nope".into(),
+    };
+    assert_eq!(failed(ended.call(cancel).await), "SessionEnded");
+}
+
+fn pack(instance_id: &str, path: &std::path::Path) -> CreateModpackInstance {
+    CreateModpackInstance {
+        instance_id: instance_id.into(),
+        location: PackLocation::FromFile {
+            path: path.to_string_lossy().into_owned(),
+        },
+        link: None,
+    }
+}
+
+#[tokio::test]
+async fn a_modpack_from_a_file_is_named_after_it_and_a_cancel_deletes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:pack", [Install::Fail]);
+    let file = dir.path().join("Cool Pack.mrpack");
+    let execution_id = client
+        .call(CreateModpackInstanceDiscard(pack("local:pack", &file)))
+        .await
+        .unwrap();
+
+    let rows =
+        watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+            .await;
+    let error = failed_with(&rows, &execution_id).unwrap();
+    assert_eq!(error.phase, InstallPhaseId::ResolvingPack);
+    assert_eq!(rows[&execution_id].title, "Cool Pack");
+    assert_eq!(folders(&engine), ["Cool Pack"]);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:pack").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_server_projects_instance_is_linked_as_it_is_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:vanilla", [Install::Succeed]);
+    stub::installs("local:modded", [Install::Fail]);
+    let vanilla = client
+        .call(CreateInstanceDiscard(CreateInstance {
+            link: Some(ServerProjectLink::ServerProject {
+                project_id: "server".into(),
+            }),
+            ..create("local:vanilla", None)
+        }))
+        .await
+        .unwrap();
+    let modded = client
+        .call(CreateModpackInstanceDiscard(CreateModpackInstance {
+            link: Some(ServerProjectLink::ServerProjectModpack {
+                server_project_id: "server".into(),
+                content_project_id: "pack".into(),
+                content_version_id: "v1".into(),
+            }),
+            ..pack("local:modded", &dir.path().join("Server.mrpack"))
+        }))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| {
+        !rows.contains_key(&vanilla) && failed_with(rows, &modded).is_some()
+    })
+    .await;
+
+    let link = async |id| {
+        crate::state::get_instance(id, &engine.pool)
+            .await
+            .unwrap()
+            .unwrap()
+            .link
+    };
+    assert!(matches!(
+        link("local:vanilla").await,
+        crate::state::InstanceLink::ServerProject { project_id } if project_id == "server"
+    ));
+    assert!(matches!(
+        link("local:modded").await,
+        crate::state::InstanceLink::ServerProjectModpack { content_version_id, .. }
+            if content_version_id == "v1"
+    ));
+}
+
+/// A backend with the share `share`, whose latest version is vanilla 1.20.1 with no content.
+/// It answers enough to join the share and then update to it; an unused answer is harmless.
+async fn share_backend() -> String {
+    let fake = FakeBackend::default();
+    for _ in 0..4 {
+        answer_share(&fake);
+    }
+    let server = fake
+        .server::<Join>()
+        .handle(fake.handler::<GetLatestVersion>())
+        .handle(fake.handler::<GetSharedInstance>())
+        .handle(fake.handler::<ListInstanceUsers>())
+        .build()
+        .unwrap();
+    FakeBackend::serve(server).await
+}
+
+fn answer_share(fake: &FakeBackend) {
+    fake.succeed::<GetLatestVersion>(serde_json::json!({
+        "manifest": {
+            "content": {
+                "modrinthIds": [],
+                "modpackId": null,
+                "removedFiles": [],
+                "gameVersion": "1.20.1",
+                "loader": "vanilla",
+                "loaderVersion": "",
+            },
+            "versionHash": "0".repeat(64),
+            "externalFiles": [],
+        },
+        "version": 3,
+        "ready": true,
+    }))
+    .succeed::<GetSharedInstance>(serde_json::json!({
+        "name": "Friends",
+        "icon": null,
+        "iconConfig": null,
+        "quarantine": false,
+        "installedOnce": true,
+        "linkedServer": null,
+    }))
+    .succeed::<ListInstanceUsers>(
+        serde_json::json!({ "users": [], "tokens": 0 }),
+    );
+}
+
+/// An App engine signed in to the backend at `url`.
+async fn signed_in(dir: &std::path::Path, url: &str) -> Arc<Engine> {
+    let mut config = config(dir.to_path_buf()).await;
+    config.side = shared::Side::Client;
+    config.accounts = Some(AccountEndpoints::new(url, None).unwrap());
+    let engine = Engine::new(config).await.unwrap();
+    engine.sessions.set_backend_session(Some(BackendSession {
+        base_url: url.parse().unwrap(),
+        bearer: "token".into(),
+        kind: BackendSessionKind::User {
+            user_id: "me".into(),
+        },
+    }));
+    engine
+}
+
+fn join(instance_id: &str) -> CreateSharedInstance {
+    CreateSharedInstance {
+        instance_id: instance_id.into(),
+        shared_instance_id: "share".into(),
+        name: "Friends".into(),
+        manager_id: None,
+        server_manager_name: None,
+        server_manager_icon_url: None,
+        instance_icon_url: None,
+        instance_icon_config: None,
+    }
+}
+
+#[tokio::test]
+async fn a_shared_instance_is_attached_to_its_share_and_a_cancel_deletes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = signed_in(dir.path(), &share_backend().await).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:joined", [Install::Fail]);
+    let execution_id = client
+        .call(CreateSharedInstanceDiscard(join("local:joined")))
+        .await
+        .unwrap();
+
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    let metadata = crate::state::get_instance("local:joined", &engine.pool)
+        .await
+        .unwrap()
+        .expect("a failed install keeps the instance");
+    assert_eq!(metadata.shared_instance.unwrap().id, "share");
+    assert_eq!(folders(&engine), ["Friends"]);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:joined").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_share_the_backend_does_not_know_makes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeBackend::default();
+    fake.fail::<GetLatestVersion>(BackendError::NotFound(BackendNotFound {
+        resource: NotFoundResource::Share,
+        message: "gone".into(),
+    }));
+    let server = fake
+        .server::<Join>()
+        .handle(fake.handler::<GetLatestVersion>())
+        .handle(fake.handler::<GetSharedInstance>())
+        .handle(fake.handler::<ListInstanceUsers>())
+        .build()
+        .unwrap();
+    let engine = signed_in(dir.path(), &FakeBackend::serve(server).await).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let execution_id = client
+        .call(CreateSharedInstanceDiscard(join("local:unknown")))
+        .await
+        .unwrap();
+
+    let rows =
+        watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+            .await;
+    let error = failed_with(&rows, &execution_id).unwrap();
+    assert_eq!(error.phase, InstallPhaseId::PreparingInstance);
+    assert!(!exists(&engine, "local:unknown").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn an_import_is_named_after_its_folder_and_a_cancel_deletes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    stub::installs("local:imported", [Install::Fail]);
+    let import = ImportInstance {
+        instance_id: "local:imported".into(),
+        launcher_type: ImportLauncherType::PrismLauncher,
+        base_path: dir.path().join("prism").to_string_lossy().into_owned(),
+        instance_folder: "Survival".into(),
+    };
+    let execution_id =
+        client.call(ImportInstanceDiscard(import)).await.unwrap();
+
+    let rows =
+        watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+            .await;
+    let error = failed_with(&rows, &execution_id).unwrap();
+    assert_eq!(error.phase, InstallPhaseId::PreparingInstance);
+    assert_eq!(rows[&execution_id].title, "Survival");
+    assert_eq!(folders(&engine), ["Survival"]);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:imported").await);
+    assert!(folders(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn a_copy_takes_its_own_folder_and_a_cancel_leaves_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    add_instance(&engine, "local:source", "source").await;
+    stub::installs("local:copy", [Install::Fail]);
+    let copy = CopyInstance {
+        instance_id: "local:copy".into(),
+        source_instance_id: "local:source".into(),
+        name: "Survival".into(),
+    };
+    let execution_id = client.call(CopyInstanceDiscard(copy)).await.unwrap();
+
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    assert!(exists(&engine, "local:copy").await);
+    assert_eq!(folders(&engine), ["Survival"]);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:copy").await);
+    assert!(exists(&engine, "local:source").await);
+}
+
+async fn stage(
+    engine: &Engine,
+    id: &str,
+) -> crate::state::InstanceInstallStage {
+    crate::state::get_instance(id, &engine.pool)
+        .await
+        .unwrap()
+        .unwrap()
+        .instance
+        .install_stage
+}
+
+#[tokio::test]
+async fn each_install_of_an_instance_runs_and_a_cancel_puts_its_stage_back() {
+    use crate::state::InstanceInstallStage::{Installed, MinecraftInstalling};
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    add_instance(&engine, "local:repair", "repair").await;
+    stub::installs("local:repair", [Install::Succeed, Install::Fail]);
+    let install = |run_id: &str| InstallExistingInstance {
+        run_id: run_id.into(),
+        instance_id: "local:repair".into(),
+        force: true,
+    };
+
+    let first = client
+        .call(InstallExistingInstanceDiscard(install("first")))
+        .await
+        .unwrap();
+    watch_until(&client, gone(&first)).await;
+    let second = client
+        .call(InstallExistingInstanceDiscard(install("second")))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| failed_with(rows, &second).is_some()).await;
+    assert_eq!(stub::left("local:repair"), 0);
+    assert_eq!(stage(&engine, "local:repair").await, MinecraftInstalling);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: second.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&second)).await;
+    assert_eq!(stage(&engine, "local:repair").await, Installed);
+    assert!(exists(&engine, "local:repair").await);
+}
+
+#[tokio::test]
+async fn a_host_learns_how_its_install_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    add_instance(&engine, "local:hosted", "hosted").await;
+    stub::installs("local:hosted", [Install::Succeed, Install::Fail]);
+
+    let first = crate::install::install_existing_instance(
+        &engine,
+        "local:hosted",
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(crate::install::settled(&engine, &first).await, Ok(()));
+    let second = crate::install::install_existing_instance(
+        &engine,
+        "local:hosted",
+        true,
+    )
+    .await
+    .unwrap();
+    assert!(crate::install::settled(&engine, &second).await.is_err());
+    assert!(crate::install::installing(&engine, "local:hosted"));
+}
+
+#[tokio::test]
+async fn opening_the_engine_resets_only_the_install_stages_no_run_will_finish()
+{
+    use crate::state::InstanceInstallStage::{
+        MinecraftInstalling, NotInstalled,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    add_instance(&engine, "local:left", "left").await;
+    add_instance(&engine, "local:paused", "paused").await;
+    crate::state::instances::commands::set_instance_install_stage(
+        "local:left",
+        MinecraftInstalling,
+        &engine.pool,
+    )
+    .await
+    .unwrap();
+    stub::installs("local:paused", [Install::Fail]);
+    let paused = crate::install::install_existing_instance(
+        &engine,
+        "local:paused",
+        true,
+    )
+    .await
+    .unwrap();
+    assert!(crate::install::settled(&engine, &paused).await.is_err());
+
+    crate::install::recovery::reset_orphaned_install_stages(&engine)
+        .await
+        .unwrap();
+    assert_eq!(stage(&engine, "local:left").await, NotInstalled);
+    assert_eq!(stage(&engine, "local:paused").await, MinecraftInstalling);
+}
+
+#[tokio::test]
+async fn an_install_of_an_instance_whose_game_is_open_is_refused_before_it_starts()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    add_instance(&engine, "local:open", "open").await;
+    // The test's own process stands in for the game.
+    let pid = i64::from(std::process::id());
+    let started = crate::state::running_process_start_times(vec![pid])
+        .await
+        .unwrap()[&pid];
+    sqlx::query(
+        "INSERT INTO processes (pid, start_time, name, executable, instance_id)
+         VALUES (?, ?, 'game', 'java', 'local:open')",
+    )
+    .bind(pid)
+    .bind(started)
+    .execute(&engine.pool)
+    .await
+    .unwrap();
+
+    let refused = client
+        .call(InstallExistingInstanceDiscard(InstallExistingInstance {
+            run_id: "open".into(),
+            instance_id: "local:open".into(),
+            force: false,
+        }))
+        .await;
+    assert_eq!(failed(refused), "InstanceRunning");
+    assert!(engine.workflows.engine.runs().get().is_empty());
+}
+
+/// An instance with a mod, a config the new pack overrides and a world, and a pack file whose
+/// install the stub decides.
+struct PackOver {
+    id: &'static str,
+    instance: std::path::PathBuf,
+    install: InstallPackToExistingInstance,
+}
+
+impl PackOver {
+    /// `id` is the test's own: the stub's steps are kept by instance.
+    async fn new(
+        engine: &Engine,
+        dir: &std::path::Path,
+        id: &'static str,
+    ) -> Self {
+        use std::io::Write;
+        add_instance(engine, id, "over").await;
+        let instance = engine.directories.instances_dir().join("over");
+        for (path, text) in [
+            ("mods/old.jar", "old"),
+            ("config/pack.txt", "mine"),
+            ("saves/world/level.dat", "world"),
+        ] {
+            let path = instance.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let mut pack = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        pack.start_file("modrinth.index.json", options).unwrap();
+        pack.write_all(br#"{"formatVersion":1,"game":"minecraft","versionId":"1","name":"New","dependencies":{"minecraft":"1.20.1"},"files":[]}"#).unwrap();
+        pack.start_file("overrides/config/pack.txt", options)
+            .unwrap();
+        pack.write_all(b"pack").unwrap();
+        let file = dir.join("New.mrpack");
+        std::fs::write(&file, pack.finish().unwrap().into_inner()).unwrap();
+        let install = InstallPackToExistingInstance {
+            run_id: "over".into(),
+            instance_id: id.into(),
+            location: PackLocation::FromFile {
+                path: file.to_string_lossy().into_owned(),
+            },
+        };
+        Self {
+            id,
+            instance,
+            install,
+        }
+    }
+
+    /// Changes the instance as an install stopped mid-way would.
+    fn half_install(&self) {
+        std::fs::write(self.instance.join("mods/old.jar"), "changed").unwrap();
+        std::fs::write(self.instance.join("mods/new.jar"), "new").unwrap();
+        std::fs::write(self.instance.join("config/pack.txt"), "pack").unwrap();
+    }
+
+    fn read(&self, path: &str) -> Option<String> {
+        std::fs::read_to_string(self.instance.join(path)).ok()
+    }
+
+    fn as_it_was(&self) {
+        assert_eq!(self.read("mods/old.jar").as_deref(), Some("old"));
+        assert_eq!(self.read("mods/new.jar"), None);
+        assert_eq!(self.read("config/pack.txt").as_deref(), Some("mine"));
+        assert_eq!(
+            self.read("saves/world/level.dat").as_deref(),
+            Some("world")
+        );
+    }
+}
+
+/// The files under `dir`, by name.
+fn file_names(dir: &std::path::Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flat_map(|entry| {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                file_names(&path)
+            } else {
+                vec![path.file_name().unwrap().to_string_lossy().into_owned()]
+            }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_paused_pack_install_blocks_launching_and_a_cancel_restores_its_backup()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let over = PackOver::new(&engine, dir.path(), "local:over-cancel").await;
+    stub::installs(over.id, [Install::Fail]);
+    let execution_id = client
+        .call(InstallPackToExistingInstanceDiscard(over.install.clone()))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+
+    let backup = engine.directories.install_backups_dir().join(&execution_id);
+    let backed_up = file_names(&backup);
+    assert!(backed_up.contains(&"old.jar".to_owned()));
+    assert!(backed_up.contains(&"pack.txt".to_owned()));
+    assert!(!backed_up.contains(&"level.dat".to_owned()));
+    let launch = crate::launcher::server::server_command(&engine, over.id)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        launch.downcast_ref::<crate::ErrorKind>(),
+        Some(crate::ErrorKind::InstallPaused)
+    ));
+
+    over.half_install();
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    over.as_it_was();
+    assert!(!backup.exists());
+    assert!(!engine.workflows.runs.paused(over.id));
+    assert_eq!(
+        stage(&engine, over.id).await,
+        crate::state::InstanceInstallStage::Installed
+    );
+}
+
+#[tokio::test]
+async fn a_resumed_pack_install_restores_its_backup_before_trying_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let over = PackOver::new(&engine, dir.path(), "local:over-resume").await;
+    stub::installs(over.id, [Install::Fail, Install::Succeed]);
+    let execution_id = client
+        .call(InstallPackToExistingInstanceDiscard(over.install.clone()))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+
+    over.half_install();
+    client
+        .call(InstallPackToExistingInstanceResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    over.as_it_was();
+    let backup = engine.directories.install_backups_dir().join(&execution_id);
+    assert!(!backup.exists());
+    assert_eq!(
+        stage(&engine, over.id).await,
+        crate::state::InstanceInstallStage::Installed
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_share_update_restores_its_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = signed_in(dir.path(), &share_backend().await).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:apply";
+    stub::installs(id, [Install::Succeed, Install::Fail]);
+    let joined = client.call(CreateSharedInstanceDiscard(join(id))).await;
+    watch_until(&client, gone(&joined.unwrap())).await;
+    let instance = engine.directories.instances_dir().join("Friends");
+    let write = |path: &str, text: &str| {
+        let path = instance.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("mods/old.jar", "old");
+    write("config/a.txt", "mine");
+    write("saves/world/level.dat", "world");
+
+    let apply = ApplyShare {
+        run_id: "apply".into(),
+        instance_id: id.into(),
+        share: ShareVersion::Latest {},
+    };
+    let execution_id = client.call(ApplyShareDiscard(apply)).await.unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    let backup = engine.directories.install_backups_dir().join(&execution_id);
+    let backed_up = file_names(&backup);
+    assert!(backed_up.contains(&"old.jar".to_owned()));
+    assert!(backed_up.contains(&"a.txt".to_owned()));
+    assert!(!backed_up.contains(&"level.dat".to_owned()));
+    assert!(engine.workflows.runs.paused(id));
+
+    write("mods/old.jar", "changed");
+    write("mods/new.jar", "new");
+    write("config/a.txt", "theirs");
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    let read = |path: &str| std::fs::read_to_string(instance.join(path)).ok();
+    assert_eq!(read("mods/old.jar").as_deref(), Some("old"));
+    assert_eq!(read("mods/new.jar"), None);
+    assert_eq!(read("config/a.txt").as_deref(), Some("mine"));
+    assert_eq!(read("saves/world/level.dat").as_deref(), Some("world"));
+    assert!(!backup.exists());
+}
+
+#[tokio::test]
+async fn a_cancelled_bulk_update_restores_only_the_content_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:bulk";
+    add_instance(&engine, id, "bulk").await;
+    let instance = engine.directories.instances_dir().join("bulk");
+    let write = |path: &str, text: &str| {
+        let path = instance.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("mods/old.jar", "old");
+    write("config/a.txt", "mine");
+    // The plan, then the update.
+    stub::installs(id, [Install::Succeed, Install::Fail]);
+    let update = BulkUpdateContent {
+        run_id: "bulk".into(),
+        instance_id: id.into(),
+        updates: vec![ContentUpdate {
+            project_path: "mods/old.jar".into(),
+            version_id: "new".into(),
+        }],
+    };
+    let execution_id =
+        client.call(BulkUpdateContentDiscard(update)).await.unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    let backup = engine.directories.install_backups_dir().join(&execution_id);
+    let backed_up = file_names(&backup);
+    assert!(backed_up.contains(&"old.jar".to_owned()));
+    assert!(!backed_up.contains(&"a.txt".to_owned()));
+
+    write("mods/old.jar", "changed");
+    write("mods/new.jar", "new");
+    write("config/a.txt", "theirs");
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    let read = |path: &str| std::fs::read_to_string(instance.join(path)).ok();
+    assert_eq!(read("mods/old.jar").as_deref(), Some("old"));
+    assert_eq!(read("mods/new.jar"), None);
+    assert_eq!(read("config/a.txt").as_deref(), Some("theirs"));
+    assert!(!backup.exists());
+}
+
+#[tokio::test]
+async fn an_update_whose_download_failed_installs_on_retry() {
+    use sha1::Digest;
+
+    let dir = tempfile::tempdir().unwrap();
+    let modrinth = FakeModrinth::default();
+    let api = modrinth.serve().await;
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.modrinth_api = Some(api.clone());
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:retry";
+    add_instance(&engine, id, "retry").await;
+    let mods = engine.directories.instances_dir().join("retry/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("a-1.jar"), "version 1").unwrap();
+    // Modrinth already said the file is version v1 of project p.
+    let known = CacheValue::File(CachedFile {
+        hash: hex::encode(sha1::Sha1::digest("version 1")),
+        project_id: "p".into(),
+        version_id: "v1".into(),
+    });
+    CachedEntry::upsert_many(&[known.get_entry()], &engine.pool)
+        .await
+        .unwrap();
+    client
+        .call(SyncContentFiles {
+            instance_id: id.into(),
+        })
+        .await
+        .unwrap();
+
+    let version = |id: &str, body: &str, published: &str| {
+        serde_json::json!({
+            "id": id, "project_id": "p", "author_id": "a", "name": id,
+            "version_number": id, "version_type": "release", "status": "listed",
+            "featured": false, "date_published": published, "downloads": 0,
+            "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
+            "files": [{
+                "url": format!("{api}files/{id}.jar"), "filename": format!("a-{id}.jar"),
+                "primary": true, "size": body.len(),
+                "hashes": {
+                    "sha1": hex::encode(sha1::Sha1::digest(body)),
+                    "sha512": hex::encode(sha2::Sha512::digest(body)),
+                },
+            }],
+        })
+    };
+    modrinth.answer(
+        "/v2/versions",
+        200,
+        serde_json::json!([
+            version("v1", "version 1", "2026-01-01T00:00:00Z"),
+            version("v2", "version 2", "2026-02-01T00:00:00Z"),
+        ]),
+    );
+    modrinth.answer("/v2/version_files/update_many", 200, "{}");
+    modrinth.answer("/v2/files/v2.jar", 500, "down");
+
+    let update = BulkUpdateContent {
+        run_id: "retry".into(),
+        instance_id: id.into(),
+        updates: vec![ContentUpdate {
+            project_path: "mods/a-1.jar".into(),
+            version_id: "v2".into(),
+        }],
+    };
+    let execution_id =
+        client.call(BulkUpdateContentDiscard(update)).await.unwrap();
+    let rows =
+        watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+            .await;
+    let error = failed_with(&rows, &execution_id).unwrap();
+    assert_eq!(error.phase, InstallPhaseId::DownloadingContent);
+    assert!(
+        error.cause.0.to_string().contains("500"),
+        "{:?}",
+        error.cause
+    );
+    assert_eq!(file_names(&mods), ["a-1.jar"]);
+
+    modrinth.answer("/v2/files/v2.jar", 200, "version 2");
+    client
+        .call(BulkUpdateContentResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert_eq!(file_names(&mods), ["a-v2.jar"]);
+    assert_eq!(
+        std::fs::read_to_string(mods.join("a-v2.jar")).unwrap(),
+        "version 2"
+    );
+}

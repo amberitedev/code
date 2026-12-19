@@ -6,6 +6,7 @@ use crate::util::redactions::Redactor;
 use crate::{Engine, ErrorKind};
 use flate2::read::GzDecoder;
 use serde::Serialize;
+use sqlx::{Connection, SqliteConnection};
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -13,6 +14,31 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
+
+/// Drops the host's tables from a snapshot of its database, such as the App's accounts.
+async fn engine_tables_only(snapshot: &Path) -> crate::Result<()> {
+    use sqlx::Connection;
+    let mut connection = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(snapshot),
+    )
+    .await?;
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    )
+    .fetch_all(&mut connection)
+    .await?;
+    for table in tables {
+        if !crate::state::db::TABLES.contains(&table.as_str()) {
+            let drop = format!("DROP TABLE \"{}\"", table.replace('"', "\"\""));
+            sqlx::raw_sql(sqlx::AssertSqlSafe(drop))
+                .execute(&mut connection)
+                .await?;
+        }
+    }
+    sqlx::raw_sql("VACUUM").execute(&mut connection).await?;
+    connection.close().await?;
+    Ok(())
+}
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -52,26 +78,28 @@ pub async fn export_debug_info(
     let directories = state.directories.clone();
     let redactor = Redactor::load(state).await?;
     let database_files = tempfile::tempdir()?;
-    let database_snapshot =
-        database_files.path().join(crate::state::db::DB_FILE);
+    let database_snapshot = database_files.path().join("database.db");
+    // Its own connection: the pool has one, and the snapshot reads the whole database.
+    let options = state.pool.pool().connect_options();
     let mut connection = tokio::select! {
         _ = cancel.cancelled() => return Ok(false),
-        connection = state.pool.acquire() => connection?,
+        connection = SqliteConnection::connect_with(&options) => connection?,
     };
-    if let Err(error) =
-        create_sqlite_snapshot(&mut connection, &database_snapshot).await
-    {
+    let snapshot =
+        create_sqlite_snapshot(&mut connection, &database_snapshot).await;
+    drop(connection);
+    if let Err(error) = snapshot {
         tracing::warn!(
             "Failed to snapshot app database for debug info export, copying the database files instead: {error}"
         );
         remove_partial_backup(&database_snapshot).await;
         copy_db_files(
-            &directories.config_dir.join(crate::state::db::DB_FILE),
+            state.pool.pool().connect_options().get_filename(),
             &database_snapshot,
         )
         .await?;
     }
-    drop(connection);
+    engine_tables_only(&database_snapshot).await?;
     if cancel.is_cancelled() {
         return Ok(false);
     }

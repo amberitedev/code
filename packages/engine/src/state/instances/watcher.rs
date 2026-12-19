@@ -1,12 +1,11 @@
 use crate::Engine;
 use crate::api::instance::CONFIG_DIRECTORY;
-use crate::event::emit::{emit_instance, emit_warning};
-use crate::event::{EventSink, InstancePayloadType};
+use crate::changes;
+use crate::feeds::{Feeds, emit_warning};
 use crate::state::{
     DirectoryInfo, InstanceInstallStage, ProjectType, attached_world_data,
 };
 use crate::worlds::WorldType;
-use contracts::Side;
 use dashmap::{DashMap, mapref::entry::Entry};
 use notify::event::{AccessKind, AccessMode};
 use notify::{
@@ -16,7 +15,8 @@ use notify::{
 use notify_debouncer_full::{
     DebounceEventResult, Debouncer, RecommendedCache, new_debouncer_opt,
 };
-use sqlx::SqlitePool;
+use rsfx::sql_sqlite::SqliteClient;
+use shared::Side;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Weak;
@@ -203,16 +203,9 @@ fn queue_content_sync(instance_id: String, state: Arc<Engine>) {
                     "Content reconciliation deferred: {error}"
                 );
             }
-            let _ = emit_instance(
-                &state.events,
-                &instance_id,
-                InstancePayloadType::Synced,
-            )
-            .await;
+            changes::content(&state, &instance_id);
             // The listing's read-only marks follow the index this sync just wrote.
-            state.events.send(crate::event::Event::FilesChanged {
-                instance_id: instance_id.clone(),
-            });
+            changes::files(&state, &instance_id);
             match state.file_watcher.content_syncs.entry(instance_id.clone()) {
                 Entry::Occupied(mut entry) if *entry.get() => {
                     *entry.get_mut() = false
@@ -321,7 +314,7 @@ pub(crate) fn watch_instance_events(
                                 crash_task(
                                     instance_id,
                                     state.pool.clone(),
-                                    state.events.clone(),
+                                    state.feeds.clone(),
                                 );
                             } else if (is_screenshot_event
                                 && !visited_screenshot_instances
@@ -330,46 +323,48 @@ pub(crate) fn watch_instance_events(
                                     && !visited_instances
                                         .contains(&instance_id))
                             {
-                                let event = if first_file_name
-                                    .as_ref()
-                                    .is_some_and(|x| *x == "servers.dat")
-                                {
-                                    Some(InstancePayloadType::ServersUpdated)
-                                } else if first_file_name
-                                    .as_ref()
-                                    .is_some_and(|x| *x == "screenshots")
-                                {
-                                    Some(
-                                        InstancePayloadType::ScreenshotsUpdated,
-                                    )
-                                } else if first_file_name.as_ref().is_some_and(
-                                    |x| {
-                                        *x == "saves"
-                                            && event_path
-                                                .file_name()
-                                                .as_ref()
-                                                .is_some_and(|x| {
-                                                    *x == "level.dat"
-                                                })
-                                    },
-                                ) {
-                                    tracing::info!(
-                                        "World updated: {}",
-                                        event_path.display()
-                                    );
-                                    let world = event_path
-                                        .parent()
-                                        .unwrap()
-                                        .file_name()
-                                        .unwrap()
-                                        .to_string_lossy()
-                                        .to_string();
-                                    if !event_path.is_file() {
-                                        let instance_id = instance_id.clone();
-                                        let world = world.clone();
-                                        let pool = state.pool.clone();
-                                        tokio::spawn(async move {
-                                            if let Err(e) = attached_world_data::AttachedWorldData::remove_for_world(
+                                let changed: Option<fn(&Engine, &str)> =
+                                    if first_file_name
+                                        .as_ref()
+                                        .is_some_and(|x| *x == "servers.dat")
+                                    {
+                                        Some(changes::worlds)
+                                    } else if first_file_name
+                                        .as_ref()
+                                        .is_some_and(|x| *x == "screenshots")
+                                    {
+                                        Some(|engine, _| {
+                                            changes::screenshots(engine)
+                                        })
+                                    } else if first_file_name
+                                        .as_ref()
+                                        .is_some_and(|x| {
+                                            *x == "saves"
+                                                && event_path
+                                                    .file_name()
+                                                    .as_ref()
+                                                    .is_some_and(|x| {
+                                                        *x == "level.dat"
+                                                    })
+                                        })
+                                    {
+                                        tracing::info!(
+                                            "World updated: {}",
+                                            event_path.display()
+                                        );
+                                        let world = event_path
+                                            .parent()
+                                            .unwrap()
+                                            .file_name()
+                                            .unwrap()
+                                            .to_string_lossy()
+                                            .to_string();
+                                        if !event_path.is_file() {
+                                            let instance_id =
+                                                instance_id.clone();
+                                            let pool = state.pool.clone();
+                                            tokio::spawn(async move {
+                                                if let Err(e) = attached_world_data::AttachedWorldData::remove_for_world(
 												&instance_id,
 												WorldType::Singleplayer,
 												&world,
@@ -377,35 +372,28 @@ pub(crate) fn watch_instance_events(
 											).await {
 												tracing::warn!("Failed to remove AttachedWorldData for '{world}': {e}")
 											}
-                                        });
-                                    }
-                                    Some(InstancePayloadType::WorldUpdated {
-                                        world,
-                                    })
-                                } else if first_file_name.as_ref().is_none_or(
-                                    |x| *x != "saves" && *x != CONFIG_DIRECTORY,
-                                ) {
-                                    Some(InstancePayloadType::Synced)
-                                } else {
-                                    None
-                                };
-                                if let Some(event) = event {
-                                    let emit_instance_id = instance_id.clone();
+                                            });
+                                        }
+                                        Some(changes::worlds)
+                                    } else if first_file_name
+                                        .as_ref()
+                                        .is_none_or(|x| {
+                                            *x != "saves"
+                                                && *x != CONFIG_DIRECTORY
+                                        })
+                                    {
+                                        Some(changes::content)
+                                    } else {
+                                        None
+                                    };
+                                if let Some(changed) = changed {
                                     if sync_content {
                                         queue_content_sync(
-                                            emit_instance_id,
+                                            instance_id.clone(),
                                             Arc::clone(&state),
                                         );
                                     } else {
-                                        let events = state.events.clone();
-                                        tokio::spawn(async move {
-                                            let _ = emit_instance(
-                                                &events,
-                                                &emit_instance_id,
-                                                event,
-                                            )
-                                            .await;
-                                        });
+                                        changed(&state, &instance_id);
                                     }
                                     if is_screenshot_event {
                                         visited_screenshot_instances
@@ -418,16 +406,19 @@ pub(crate) fn watch_instance_events(
                         }
                     }
 
-                    for (instance_id, names) in changed_files {
-                        state.events.send(crate::event::Event::PathsChanged {
-                            instance_id,
-                            paths: names.into_iter().collect(),
-                        });
+                    // Changed paths invalidate their instance's files themselves.
+                    for instance_id in touched
+                        .iter()
+                        .filter(|id| !changed_files.contains_key(*id))
+                    {
+                        changes::files(&state, instance_id);
                     }
-                    for instance_id in touched {
-                        state.events.send(crate::event::Event::FilesChanged {
-                            instance_id,
-                        });
+                    for (instance_id, names) in changed_files {
+                        changes::paths(
+                            &state,
+                            &instance_id,
+                            names.into_iter().collect(),
+                        );
                     }
                 }
                 Err(error) => tracing::warn!("Unable to watch file: {error:?}"),
@@ -439,7 +430,7 @@ pub(crate) fn watch_instance_events(
 pub(crate) async fn watch_instances_init(
     watcher: &FileWatcher,
     dirs: &DirectoryInfo,
-    pool: &sqlx::SqlitePool,
+    pool: &rsfx::sql_sqlite::SqliteClient,
 ) {
     let Ok(instances) = instance_rows::list_instances(pool).await else {
         return;
@@ -565,7 +556,7 @@ pub(crate) async fn unwatch_instance_folder(
     watching.unwatch(&full_instance_path);
 }
 
-fn crash_task(instance_id: String, pool: SqlitePool, events: EventSink) {
+fn crash_task(instance_id: String, pool: SqliteClient, feeds: Feeds) {
     tokio::task::spawn(async move {
         let res = async {
             let Some(instance) =
@@ -575,7 +566,7 @@ fn crash_task(instance_id: String, pool: SqlitePool, events: EventSink) {
             };
 
             if instance.install_stage == InstanceInstallStage::Installed {
-                emit_warning(&events, &format!(
+                emit_warning(&feeds, &format!(
 					"Instance {} has crashed! Visit the logs page to see a crash report.",
 					instance.name
 				))
@@ -602,6 +593,19 @@ mod tests {
     use crate::state::instances::commands::set_instance_install_stage;
     use crate::state::tests::{add_instance, engine, link_dir, write};
 
+    /// Each invalidation of `key` from now on. The list it opens with is read before this answers.
+    async fn invalidations(
+        engine: &Engine,
+        key: String,
+    ) -> impl futures::Stream<Item = ()> + Unpin + use<> {
+        let mut read =
+            Box::pin(engine.pool.reactive([key], || {
+                std::future::ready(Ok::<_, rsfx::Never>(()))
+            }));
+        futures::StreamExt::next(&mut read).await;
+        futures::StreamExt::map(read, drop)
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_content_folder_is_watched_once_it_appears_and_never_made() {
         crate::install_crypto_provider();
@@ -610,7 +614,8 @@ mod tests {
         add_instance(&engine, "a", "Survival").await;
         let root = engine.directories.instances_dir().join("Survival");
         std::fs::create_dir_all(&root).unwrap();
-        let mut events = engine.events.subscribe();
+        let mut synced =
+            invalidations(&engine, crate::changes::keys::instance("a")).await;
         watch_instance_folder(
             "a",
             "Survival",
@@ -632,18 +637,7 @@ mod tests {
                     .iter()
                     .any(|file| file.relative_path == path)
                 {
-                    loop {
-                        if let Ok(crate::event::Event::Instance(payload)) =
-                            events.recv().await
-                            && payload.instance_id == "a"
-                            && matches!(
-                                payload.event,
-                                InstancePayloadType::Synced
-                            )
-                        {
-                            break;
-                        }
-                    }
+                    futures::StreamExt::next(&mut synced).await;
                 }
             }
         })
@@ -734,13 +728,11 @@ mod tests {
             .await
             .unwrap();
 
-            let mut events = b.events.subscribe();
+            let mut files =
+                invalidations(&b, crate::changes::keys::files("same")).await;
             queue_content_sync("same".to_string(), Arc::clone(&a));
             queue_content_sync("same".to_string(), Arc::clone(&b));
-            while !matches!(
-                events.recv().await,
-                Ok(crate::event::Event::FilesChanged { instance_id }) if instance_id == "same"
-            ) {}
+            futures::StreamExt::next(&mut files).await;
             assert!(
                 !content_rows::get_instance_files("same", &b.pool)
                     .await
@@ -759,19 +751,13 @@ mod tests {
         write(&tmp.path().join("profiles/Survival/mods/a.jar"));
         let engine = engine(tmp.path().to_path_buf()).await;
         add_instance(&engine, "a", "Survival").await;
-        let mut events = engine.events.subscribe();
+        let mut files =
+            invalidations(&engine, crate::changes::keys::files("a")).await;
 
         // Nothing watches the folder, so only the sync can say its files changed.
         queue_content_sync("a".to_string(), Arc::clone(&engine));
         tokio::time::timeout(Duration::from_secs(60), async {
-            loop {
-                if let Ok(crate::event::Event::FilesChanged { instance_id }) =
-                    events.recv().await
-                    && instance_id == "a"
-                {
-                    break;
-                }
-            }
+            futures::StreamExt::next(&mut files).await;
         })
         .await
         .expect("the sync never said the files changed");

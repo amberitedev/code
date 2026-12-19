@@ -12,8 +12,10 @@ use crate::state::{
 };
 use anyhow::{Context, bail};
 use chrono::{DateTime, TimeZone, Utc};
+use rsfx::sql::Transaction;
+use rsfx::sql_sqlite::SqliteClient;
 use serde::de::DeserializeOwned;
-use sqlx::{Executor, Sqlite, SqlitePool, Transaction};
+use sqlx::{Executor, Sqlite};
 use uuid::Uuid;
 
 #[derive(Debug, sqlx::FromRow)]
@@ -471,7 +473,7 @@ where
 
 pub async fn get_instance_screenshot_source(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<InstanceScreenshotSource>> {
     let source = sqlx::query_as::<_, InstanceScreenshotSource>(
         "
@@ -488,7 +490,7 @@ pub async fn get_instance_screenshot_source(
 }
 
 pub async fn list_screenshot_sources(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<InstanceScreenshotSource>> {
     let sources = sqlx::query_as::<_, InstanceScreenshotSource>(
         "
@@ -547,7 +549,7 @@ where
 pub(crate) async fn set_instance_quarantined(
     instance_id: &str,
     quarantined: bool,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     if quarantined {
         sqlx::query(
@@ -558,7 +560,7 @@ pub(crate) async fn set_instance_quarantined(
 			",
         )
         .bind(instance_id)
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
     } else {
         sqlx::query(
@@ -568,7 +570,7 @@ pub(crate) async fn set_instance_quarantined(
 			",
         )
         .bind(instance_id)
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
     }
 
@@ -662,7 +664,7 @@ macro_rules! query_instance_metadata {
 pub(crate) async fn update_instance_icon_config(
     instance_id: &str,
     config: Option<&IconConfig>,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     if let Some(config) = config {
         let background = serde_json::to_string(&config.background)?;
@@ -679,7 +681,7 @@ pub(crate) async fn update_instance_icon_config(
         .bind(instance_id)
         .bind(&background)
         .bind(symbol)
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
     } else {
         sqlx::query(
@@ -689,7 +691,7 @@ pub(crate) async fn update_instance_icon_config(
 			",
         )
         .bind(instance_id)
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
     }
 
@@ -700,32 +702,32 @@ pub(crate) async fn update_instance_icon_if_empty(
     instance_id: &str,
     icon_path: &str,
     config: &IconConfig,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<bool> {
     let modified = Utc::now().timestamp();
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let result = sqlx::query(
-        "
+    pool.with_transaction(async |tx| {
+        let result = sqlx::query(
+            "
 		UPDATE instances
 		SET icon_path = ?, modified = ?
 		WHERE id = ? AND (icon_path IS NULL OR icon_path = '')
 		",
-    )
-    .bind(icon_path)
-    .bind(modified)
-    .bind(instance_id)
-    .execute(&mut *tx)
-    .await?;
+        )
+        .bind(icon_path)
+        .bind(modified)
+        .bind(instance_id)
+        .execute(&mut *tx)
+        .await?;
 
-    if result.rows_affected() == 0 {
-        tx.rollback().await?;
-        return Ok(false);
-    }
+        if result.rows_affected() == 0 {
+            return Ok(false);
+        }
 
-    update_instance_icon_config(instance_id, Some(config), &mut tx).await?;
-    tx.commit().await?;
-
-    Ok(true)
+        update_instance_icon_config(instance_id, Some(config), &mut *tx)
+            .await?;
+        Ok::<_, crate::Error>(true)
+    })
+    .await
 }
 
 fn deserialize_icon_background(
@@ -742,7 +744,7 @@ fn deserialize_icon_background(
 
 pub(crate) async fn get_instance_metadata_by_id(
     id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<InstanceMetadataRecord>> {
     let row =
         query_instance_metadata!("", "FROM instances i", "WHERE i.id = ?", id,)
@@ -754,7 +756,7 @@ pub(crate) async fn get_instance_metadata_by_id(
 
 pub(crate) async fn get_instance_metadata_many(
     ids: &[&str],
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<InstanceMetadataRecord>> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -785,7 +787,7 @@ pub(crate) async fn get_instance_metadata_many(
 }
 
 pub(crate) async fn list_instance_metadata(
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Vec<InstanceMetadataRecord>> {
     let rows =
         query_instance_metadata!("", "FROM instances i", "WHERE 1 = ?", 1_i64,)
@@ -799,7 +801,7 @@ pub(crate) async fn list_instance_metadata(
 
 pub(crate) async fn get_instance_launch_context(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<Option<InstanceLaunchContext>> {
     let row = query_instance_metadata!(
         "",
@@ -814,7 +816,9 @@ pub(crate) async fn get_instance_launch_context(
         .transpose()
 }
 
-pub async fn list_instances(pool: &SqlitePool) -> crate::Result<Vec<Instance>> {
+pub async fn list_instances(
+    pool: &SqliteClient,
+) -> crate::Result<Vec<Instance>> {
     let rows = sqlx::query_as!(
         InstanceRow,
         "
@@ -896,7 +900,7 @@ where
 
 pub(crate) async fn insert_instance(
     instance: &Instance,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     let id = instance.id.as_str();
     let path = instance.path.as_str();
@@ -949,7 +953,7 @@ pub(crate) async fn insert_instance(
         submitted_time_played,
         recent_time_played,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(())
@@ -957,7 +961,7 @@ pub(crate) async fn insert_instance(
 
 pub(crate) async fn update_instance(
     instance: &Instance,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     let id = instance.id.as_str();
     let path = instance.path.as_str();
@@ -1006,7 +1010,7 @@ pub(crate) async fn update_instance(
         recent_time_played,
         id,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(())
@@ -1015,7 +1019,7 @@ pub(crate) async fn update_instance(
 pub(crate) async fn upsert_instance_link(
     instance_id: &str,
     link: &InstanceLink,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     let columns = instance_link_columns(link)?;
     let modrinth_project_id = columns.modrinth_project_id.as_deref();
@@ -1077,7 +1081,7 @@ pub(crate) async fn upsert_instance_link(
         imported_version_number,
         imported_filename,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(())
@@ -1086,7 +1090,7 @@ pub(crate) async fn upsert_instance_link(
 pub(crate) async fn set_shared_instance_attachment(
     instance_id: &str,
     attachment: Option<&SharedInstanceAttachment>,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     let shared_instance_id = attachment.map(|value| value.id.to_string());
     let shared_instance_role =
@@ -1140,7 +1144,7 @@ pub(crate) async fn set_shared_instance_attachment(
         shared_instance_linked_user_id,
         shared_instance_restored_from_remote,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(())
@@ -1168,7 +1172,7 @@ pub(crate) async fn set_shared_instance_restored_from_remote(
 
 pub(crate) async fn upsert_instance_launch_overrides(
     overrides: &InstanceLaunchOverrides,
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     let overrides_data =
         serde_json::to_string(&InstanceLaunchOverridesData::from(overrides))?;
@@ -1187,7 +1191,7 @@ pub(crate) async fn upsert_instance_launch_overrides(
         instance_id,
         overrides_data,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
 
     Ok(())
@@ -1195,7 +1199,7 @@ pub(crate) async fn upsert_instance_launch_overrides(
 
 pub(crate) async fn delete_instance_by_id(
     instance_id: &str,
-    pool: &SqlitePool,
+    pool: &SqliteClient,
 ) -> crate::Result<()> {
     sqlx::query!(
         "

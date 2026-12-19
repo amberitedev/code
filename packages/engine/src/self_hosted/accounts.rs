@@ -1,6 +1,5 @@
-use crate::state::{Sessions, User};
-use crate::util::fetch::{FetchSemaphore, fetch_json};
-use reqwest::{Method, Url};
+use crate::state::Sessions;
+use reqwest::Url;
 
 /// The account service the host routes Modrinth account calls to.
 #[derive(Debug)]
@@ -55,11 +54,12 @@ pub fn login_url(sessions: &Sessions, sign_up: bool) -> Option<String> {
     })
 }
 
-pub fn socket_base(sessions: &Sessions) -> &str {
+/// The account service's sockets, when the host routes accounts to one.
+pub fn socket_base(sessions: &Sessions) -> Option<&str> {
     sessions
         .accounts
         .as_ref()
-        .map_or(env!("MODRINTH_SOCKET_URL"), |config| config.socket.as_str())
+        .map(|config| config.socket.as_str())
 }
 
 pub(crate) fn may_send_credentials(sessions: &Sessions, url: &str) -> bool {
@@ -72,26 +72,6 @@ pub(crate) fn may_send_credentials(sessions: &Sessions, url: &str) -> bool {
     url.starts_with(env!("MODRINTH_API_URL"))
         || url.starts_with(env!("MODRINTH_API_URL_V3"))
         || crate::util::fetch::is_modrinth_cdn_url(url)
-}
-
-/// Local accounts bypass the public author cache, where the same ID could refer
-/// to a completely different person embedded in a Modrinth project team.
-pub async fn users(
-    ids: &[&str],
-    semaphore: &FetchSemaphore,
-    sessions: &Sessions,
-) -> crate::Result<Vec<User>> {
-    let ids = urlencoding::encode(&serde_json::to_string(ids)?).into_owned();
-    fetch_json(
-        Method::GET,
-        &format!("{}users?ids={ids}", origin(sessions)),
-        None,
-        None,
-        None,
-        semaphore,
-        sessions,
-    )
-    .await
 }
 
 pub fn origin(sessions: &Sessions) -> &str {

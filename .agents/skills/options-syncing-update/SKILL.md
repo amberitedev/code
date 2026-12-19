@@ -1,11 +1,11 @@
 ---
 name: options-syncing-update
-description: Update the game options sync catalog in apps/app for a new Minecraft version, for example `/options-syncing-update <version>`. Use when a Minecraft release, release candidate, or pre-release needs catalog support, or to re-check a catalog row that came from a pre-release.
+description: Update the game options sync catalog in apps/desktop for a new Minecraft version, for example `/options-syncing-update <version>`. Use when a Minecraft release, release candidate, or pre-release needs catalog support, or to re-check a catalog row that came from a pre-release.
 ---
 
 # Update the Options Sync Catalog
 
-The argument is the target Minecraft version, for example `<major>.<minor>`. The catalog is in `apps/app/src/synced_options/options/game_options/catalog/`.
+The argument is the target Minecraft version, for example `<major>.<minor>`. The catalog is in `apps/desktop/src/synced_options/options/game_options/catalog/`.
 
 Before you start, read these files:
 
@@ -45,9 +45,7 @@ const models = () => {
 						: out.push(m.getValue())
 					done = true
 				}
-				Object.values(f.memoizedProps ?? {}).forEach(
-					(v) => !done && (check(v), check(v?.current)),
-				)
+				Object.values(f.memoizedProps ?? {}).forEach((v) => !done && (check(v), check(v?.current)))
 				for (let st = f.memoizedState, k = 0; st && k < 30 && !done; st = st.next, k++) {
 					check(st.memoizedState)
 					check(st.memoizedState?.current)
@@ -120,14 +118,7 @@ The repository does not contain the script that generated the README. Edit the f
   - For a renamed key, change only the supported range.
   - Put new rows in plain ASCII sort order. Pad each cell to the width of its column.
 
-## 5. Add the Frontend Labels
-
-1. Open `apps/app-frontend/src/features/settings/syncing/game-settings-modal/messages.ts`.
-2. Add each new setting to `catalogSettingMessages` or `catalogKeyMessages`. Then add the setting to the map from setting ID to label.
-3. Run `vp run --filter @modrinth/app-frontend intl:extract`.
-   - If the dependencies are not installed, add the entries manually to `src/locales/en-US/index.json`. Keep the keys in sorted order.
-
-## 6. Verify and Report
+## 5. Verify and Report
 
 1. Run `vp run check:changed`.
 2. Report your results to the user.

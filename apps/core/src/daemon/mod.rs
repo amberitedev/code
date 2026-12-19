@@ -27,7 +27,7 @@ use tracing_subscriber::{
 
 use crate::{
     access, api, db,
-    network::{forward::Network, tls::Identity},
+    network::{diagnosis::Off, forward::Network, tls::Identity},
     servers::Servers,
     update::Updater,
 };
@@ -36,8 +36,11 @@ use config::Config;
 use install::InstallRecord;
 use paths::Paths;
 
+rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
+
 /// Every request the Core makes, to the backend and to Modrinth, names it with this.
-const USER_AGENT: &str = concat!("copal/", env!("CARGO_PKG_VERSION"));
+pub(crate) const USER_AGENT: &str =
+    concat!("copal/", env!("CARGO_PKG_VERSION"));
 
 const CRASH_REPORTS_DSN: &str = "https://960d83957aef3243d9406cbeb3542214@o4511631054733312.ingest.de.sentry.io/4512543945326672";
 
@@ -132,13 +135,14 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     let _lock = lock(&paths)?;
     engine::install_crypto_provider();
 
-    let db = db::open(&paths.database()).await?;
+    let sql = db::open(&paths.database()).await?;
+    let db = sql.pool().clone();
     let core_id = db::core_id(&db).await?;
     access::activity::log(
         &db,
-        contracts::core::ActionUser::Core,
+        ActionUser::Core {},
         None,
-        contracts::core::Action::CoreStarted {
+        Action::CoreStarted {
             version: env!("CARGO_PKG_VERSION").into(),
         },
     )
@@ -149,14 +153,11 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         .user_agent(USER_AGENT)
         .connect_timeout(std::time::Duration::from_secs(15))
         .build()?;
-    let keys = access::keys::load(
-        db.clone(),
-        http.clone(),
-        config.backend_url.as_deref(),
-    )
-    .await?;
+    let keys =
+        access::keys::load(db.clone(), config.backend_url.as_deref()).await?;
     let access = Arc::new(access::CoreAccess::new(db.clone(), keys));
-    let engine = start_engine(&paths, config.backend_url.as_deref()).await?;
+    let engine =
+        start_engine(&paths, config.backend_url.as_deref(), sql).await?;
     let storage = Arc::new(crate::storage::Storage::new(
         db.clone(),
         paths.clone(),
@@ -166,6 +167,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         Arc::clone(&access.owed),
     ));
     storage.start();
+    storage.follow(engine.pool());
     let servers = Servers::open(
         paths.clone(),
         db.clone(),
@@ -173,12 +175,11 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         config.local_only(),
     )
     .await?;
-    let events = api::events::sender();
     let backups = crate::backups::Backups::open(
         paths.clone(),
         db.clone(),
         Arc::clone(&servers),
-        events.clone(),
+        engine.pool().reactivity().clone(),
     )
     .await?;
     let update = Arc::new(Updater::new(
@@ -187,13 +188,21 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         http.clone(),
         config.update_url.clone(),
     ));
+    update.follow(engine.pool());
     tokio::spawn(Arc::clone(&update).auto(Arc::clone(&servers)));
     tokio::spawn(crate::servers::restarts::run(Arc::clone(&servers)));
     let network = Arc::new(Network::new(
         db.clone(),
         config.port,
         installed,
-        config.forward_ports && config.local_only().is_none(),
+        if config.local_only().is_some() {
+            Some(Off::LocalOnly)
+        } else if !config.forward_ports {
+            Some(Off::Setting)
+        } else {
+            None
+        },
+        engine.pool().reactivity().clone(),
     ));
     tokio::spawn(Arc::clone(&network).run(Arc::clone(&servers)));
     let state = Arc::new(api::CoreState {
@@ -202,16 +211,14 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         servers,
         access: Arc::clone(&access),
         backups,
-        events,
         update: Arc::clone(&update),
         network: Arc::clone(&network),
         storage: Arc::clone(&storage),
         consoles: Arc::default(),
-        ops: crate::api::ops::Ops::default(),
     });
-    tokio::spawn(api::events::watch_power(Arc::clone(&state)));
     tokio::spawn(api::follow::apply_on_stop(Arc::clone(&state)));
-    let router = api::router(Arc::clone(&state));
+    let rpc = api::rpcs(&state)?;
+    let router = api::router(Arc::clone(&state), &rpc)?;
     let address = SocketAddr::new(config.bind, config.port);
     let connect = Arc::new(crate::network::connect::Connect::open(
         address,
@@ -298,6 +305,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
 pub async fn start_engine(
     paths: &Paths,
     backend_url: Option<&str>,
+    db: rsfx::sql_sqlite::SqliteClient,
 ) -> Result<Arc<Engine>> {
     engine::install_crypto_provider();
     let accounts = backend_url
@@ -305,17 +313,20 @@ pub async fn start_engine(
         .transpose()
         .map_err(|error| eyre!("{error:#}"))?;
     Engine::new(engine::EngineConfig {
+        db,
         data_dir: paths.engine(),
         instances_dir: paths.servers(),
         logs_dir: None,
         metadata_dir: Some(paths.meta()),
-        side: contracts::Side::Server,
+        side: shared::Side::Server,
         max_concurrent_downloads: 10,
         max_concurrent_writes: 10,
-        events: engine::EventSink::new(),
+        feeds: engine::Feeds::new(),
         accounts,
         hooks: None,
         user_agent: USER_AGENT.to_owned(),
+        persistence: rsfx::persistence::BackingPersistence::memory(),
+        modrinth_api: None,
     })
     .await
     .map_err(|error| eyre!("the engine did not start: {error:#}"))
@@ -427,19 +438,5 @@ mod tests {
         assert!(lock(&paths).is_err());
         drop(first);
         assert!(lock(&paths).is_ok());
-    }
-
-    #[tokio::test]
-    async fn the_engine_database_holds_only_engine_tables() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::new(dir.path());
-        let engine = start_engine(&paths, None).await.unwrap();
-        let tables: Vec<String> = sqlx::query_scalar(
-            "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
-        )
-        .fetch_all(engine.pool())
-        .await
-        .unwrap();
-        assert_eq!(tables, engine::state::db::TABLES);
     }
 }

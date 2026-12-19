@@ -1,5 +1,4 @@
 //! API for interacting with Theseus
-pub mod cache;
 pub mod debug_info;
 pub mod instance;
 pub mod jre;
@@ -10,24 +9,20 @@ pub mod process;
 pub mod server_address;
 pub mod server_list;
 pub mod settings;
-pub mod tags;
-pub mod upload;
 pub mod worlds;
 
 pub mod data {
     pub use crate::state::{
-        AppliedContentSetPatch, CacheBehaviour, CacheValueType, CachedEntry,
-        CachedSharedInstanceSummary, ContentFile, ContentItem,
-        ContentItemOwner, ContentItemProject, ContentItemVersion,
-        CreateInstance, Dependency, DirectoryInfo, EditInstance, Hooks,
-        IconBackground, IconConfig, InstanceInstallCandidate,
-        InstanceInstallTarget, InstanceLaunchOverridesPatch, InstanceLink,
-        InstanceMetadata, InstanceSyncedOption, InstanceSyncedOptions,
-        InstanceTabVisibility, JavaVersion, LinkedModpackInfo, MemorySettings,
-        ModLoader, Organization, OwnerType, ProcessMetadata, Project,
-        ProjectType, ProjectV3, SandboxMode, SandboxOverrides, SandboxSettings,
-        SearchResult, SearchResults, SearchResultsV3, SharedInstanceAttachment,
-        SharedInstanceRole, TeamMember, User, Version, WindowSize,
+        AppliedContentSetPatch, CacheBehaviour, CachedEntry, ContentFile,
+        ContentItem, ContentItemOwner, ContentItemProject, ContentItemVersion,
+        CreateInstance, DirectoryInfo, EditInstance, Hooks, IconBackground,
+        IconConfig, InstanceInstallCandidate, InstanceInstallTarget,
+        InstanceLaunchOverridesPatch, InstanceLink, InstanceMetadata,
+        InstanceSyncedOption, InstanceSyncedOptions, InstanceTabVisibility,
+        JavaVersion, LinkedModpackInfo, MemorySettings, ModLoader, OwnerType,
+        ProcessMetadata, ProjectType, SandboxMode, SandboxOverrides,
+        SandboxSettings, SharedInstanceAttachment, SharedInstanceRole,
+        WindowSize,
     };
     pub use modrinth_content_management::{
         ContentType, ResolutionPreferences, ResolveContentPlan,

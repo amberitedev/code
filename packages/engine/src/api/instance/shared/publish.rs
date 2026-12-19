@@ -5,31 +5,39 @@ use super::report::{PublishReport, PublishReportFile};
 use super::types::*;
 use super::*;
 use crate::self_hosted::pool;
+use crate::sharing::push;
 use futures::{StreamExt, TryStreamExt};
-use sharing_client::push;
+
+rsfx::import!({ MAX_SHARE_BYTES } from "@amberite/contracts/limits");
 
 #[tracing::instrument(skip(state))]
 pub async fn unpublish_shared_instance(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<()> {
-    let _shared_instance_lock =
-        state.instance_locks.lock_shared(instance_id).await;
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
-        .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
-    let Some(attachment) = metadata.shared_instance.clone() else {
-        return Ok(());
-    };
-    ensure_owner(&attachment)?;
+    state
+        .instance_locks
+        .shared(instance_id, async {
+            let metadata = crate::state::get_instance(instance_id, &state.pool)
+                .await?
+                .ok_or(crate::ErrorKind::InputError(
+                    "unknown instance".to_string(),
+                ))?;
+            let Some(attachment) = metadata.shared_instance.clone() else {
+                return Ok(());
+            };
+            ensure_owner(&attachment)?;
 
-    delete_remote_instance(&attachment.id, state).await?;
-    super::history::forget_share_history(&attachment.id, state).await?;
-    detach_local_shared_instance(instance_id, metadata.link, state).await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+            delete_remote_instance(&attachment.id, state).await?;
+            super::history::forget_share_history(&attachment.id, state).await?;
+            detach_local_shared_instance(instance_id, metadata.link, state)
+                .await?;
+            crate::changes::instance(state, instance_id);
+            crate::changes::share(state, instance_id);
 
-    Ok(())
+            Ok(())
+        })
+        .await
 }
 
 #[tracing::instrument(skip(state))]
@@ -46,9 +54,7 @@ pub async fn leave_remote_shared_instance(
     shared_instance_id: &str,
 ) -> crate::Result<()> {
     let Some(user_id) = linked_amberite_user_id(state).await? else {
-        bail!(crate::ErrorKind::InputError(
-            "you must be signed in to leave a shared instance".to_string(),
-        ));
+        bail!(crate::ErrorKind::NotLoggedIn);
     };
 
     remove_remote_users(shared_instance_id, vec![user_id], state).await
@@ -59,21 +65,27 @@ pub async fn unlink_shared_instance(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<()> {
-    let _shared_instance_lock =
-        state.instance_locks.lock_shared(instance_id).await;
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
-        .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
-    let Some(attachment) = metadata.shared_instance.clone() else {
-        return Ok(());
-    };
-    ensure_member(&attachment)?;
+    state
+        .instance_locks
+        .shared(instance_id, async {
+            let metadata = crate::state::get_instance(instance_id, &state.pool)
+                .await?
+                .ok_or(crate::ErrorKind::InputError(
+                    "unknown instance".to_string(),
+                ))?;
+            let Some(attachment) = metadata.shared_instance.clone() else {
+                return Ok(());
+            };
+            ensure_member(&attachment)?;
 
-    detach_local_shared_instance(instance_id, metadata.link, state).await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+            detach_local_shared_instance(instance_id, metadata.link, state)
+                .await?;
+            crate::changes::instance(state, instance_id);
+            crate::changes::share(state, instance_id);
 
-    Ok(())
+            Ok(())
+        })
+        .await
 }
 
 pub(super) async fn detach_local_shared_instance(
@@ -134,17 +146,24 @@ pub async fn publish_shared_instance(
     server_core: Option<String>,
     on_progress: &(dyn Fn(u64, u64) + Send + Sync),
 ) -> crate::Result<SharedInstanceAttachment> {
-    publish_shared_instance_inner(
-        instance_id,
-        &file_paths,
-        &removed_paths,
-        server_core.as_deref(),
-        on_progress,
-        state,
-    )
-    .await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
+    // Held until the owner's applied version is recorded: the backend knows the new version
+    // first, and the publish preview judges the owner only under this lock.
+    state
+        .instance_locks
+        .shared(
+            instance_id,
+            publish_shared_instance_inner(
+                instance_id,
+                &file_paths,
+                &removed_paths,
+                server_core.as_deref(),
+                on_progress,
+                state,
+            ),
+        )
         .await?;
+    crate::changes::instance(state, instance_id);
+    crate::changes::share(state, instance_id);
 
     shared_attachment(instance_id, state).await?.ok_or(
         crate::ErrorKind::InputError(
@@ -184,32 +203,58 @@ pub async fn get_shared_instance_publish_preview(
             return Err(shared_instance_unavailable_error(reason));
         }
     };
-    ensure_owner_up_to_date(instance_id, &attachment, version.version, state)
-        .await?;
     let diffs =
         shared_instance_publish_diffs(&metadata, &version, &snapshot, state)
             .await?;
-    let shared = sharing_client::versions::configs(&version)
+    let shared = crate::sharing::versions::configs(&version)
         .map(|file| file.file_name.as_str())
         .collect::<HashSet<_>>();
     let mut files = snapshot.shared_files;
     for file in &mut files {
         file.shared = shared.contains(file.path.as_str());
     }
-    // Only a change is news: a Core's panel refetches on this event, and that refetch reads this
-    // preview again, so emitting every time loops.
-    if set_shared_instance_publish_status(
-        instance_id,
-        &attachment,
-        version.version,
-        !diffs.is_empty(),
-        state,
-    )
-    .await?
-    {
-        emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
+    // The owner's state is read again under the lock a publish holds, after the backend answered:
+    // a publish of this instance has then either not reached the backend or recorded its version.
+    state
+        .instance_locks
+        .shared(instance_id, async {
+            let Some(attachment) = shared_attachment(instance_id, state)
+                .await?
+                .filter(|current| current.id == attachment.id)
+            else {
+                return Ok(());
+            };
+            // A publish that ended after the backend answered recorded a newer version.
+            if attachment
+                .latest_version
+                .is_some_and(|latest| latest > version.version)
+            {
+                return Ok(());
+            }
+            ensure_owner_up_to_date(
+                instance_id,
+                &attachment,
+                version.version,
+                state,
+            )
             .await?;
-    }
+            // Only a change is news: a Core's panel refetches on this event, and that refetch
+            // reads this preview again, so emitting every time loops.
+            if set_shared_instance_publish_status(
+                instance_id,
+                &attachment,
+                version.version,
+                !diffs.is_empty(),
+                state,
+            )
+            .await?
+            {
+                crate::changes::instance(state, instance_id);
+                crate::changes::share(state, instance_id);
+            }
+            Ok::<_, crate::Error>(())
+        })
+        .await?;
 
     Ok(Some(SharedInstancePublishPreview {
         shared_instance_id: attachment.id,
@@ -223,28 +268,15 @@ pub(super) async fn shared_instance_install_modpack(
     version: &InstanceVersion,
     state: &Engine,
 ) -> crate::Result<Option<crate::install::SharedInstanceInstallModpack>> {
-    let Some(modpack_id) = sharing_client::versions::modpack_id(version) else {
+    let Some(modpack_id) = crate::sharing::versions::modpack_id(version) else {
         return Ok(None);
     };
-    let modpack_version = CachedEntry::get_version(
-        modpack_id,
-        Some(CacheBehaviour::MustRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or(crate::ErrorKind::InputError(
-        "shared instance modpack version was not found".to_string(),
-    ))?;
-    let project = CachedEntry::get_project(
-        &modpack_version.project_id,
-        Some(CacheBehaviour::MustRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let modpack_version = state.modrinth.version(modpack_id).await?.ok_or(
+        crate::ErrorKind::InputError(
+            "shared instance modpack version was not found".to_string(),
+        ),
+    )?;
+    let project = state.modrinth.project(&modpack_version.project_id).await?;
 
     Ok(Some(crate::install::SharedInstanceInstallModpack {
         project_id: modpack_version.project_id,
@@ -253,7 +285,7 @@ pub(super) async fn shared_instance_install_modpack(
             .as_ref()
             .map(|project| project.title.clone())
             .unwrap_or(modpack_version.name),
-        icon_url: project.and_then(|project| project.raw_icon_url),
+        icon_url: project.and_then(|project| project.raw_icon_url.flatten()),
     }))
 }
 
@@ -305,8 +337,8 @@ pub(super) async fn current_shared_content(
                 && entry.source_kind == ContentSourceKind::Local);
         if !include_entry
             || !entry.enabled
-            || !sharing_client::rules::shares_content(entry.project_type.into())
-            || (state.side == contracts::Side::Server
+            || !crate::sharing::rules::shares_content(entry.project_type.into())
+            || (state.side == shared::Side::Server
                 && entry.client_requirement
                     == crate::state::ContentRequirement::Unsupported)
         {
@@ -436,17 +468,14 @@ pub(super) async fn collect_publish_snapshot(
             item.version.as_ref().map(|version| version.id.as_str())
         })
         .collect::<Vec<_>>();
-    let available_version_ids = CachedEntry::get_version_many(
-        &installed_version_ids,
-        Some(CacheBehaviour::Bypass),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .into_iter()
-    .map(|version| version.id)
-    .collect::<HashSet<_>>();
+    let available_version_ids = state
+        .modrinth
+        .fresh()
+        .versions(&installed_version_ids)
+        .await?
+        .into_iter()
+        .map(|version| version.id)
+        .collect::<HashSet<_>>();
     let mut seen_version_ids = HashSet::new();
     let mut rows = Vec::new();
     let mut disabled_project_ids = HashSet::new();
@@ -552,14 +581,7 @@ pub(super) async fn shared_project_names(
 ) -> crate::Result<HashMap<String, String>> {
     let project_id_refs =
         project_ids.iter().map(String::as_str).collect::<Vec<_>>();
-    let projects = CachedEntry::get_project_many(
-        &project_id_refs,
-        Some(CacheBehaviour::Bypass),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let projects = state.modrinth.fresh().projects(&project_id_refs).await?;
 
     Ok(projects
         .into_iter()
@@ -851,8 +873,7 @@ pub(super) async fn publish_current_content(
     );
     let backend = push_backend(&state.sessions)?;
     let result = push::push(
-        backend.caller,
-        &backend.remote(),
+        &backend,
         &pool::STORE,
         shared_instance_id,
         &content,
@@ -970,7 +991,7 @@ fn report_push_event(
 /// The App's error for each way a push fails, worded for the push UI.
 fn push_error(error: push::PushError) -> crate::Error {
     use push::PushError;
-    use sharing_client::pool::StoreError;
+    use sharing_storage::client::StoreError;
 
     match error {
         PushError::Executable(file_name) => {
@@ -978,7 +999,7 @@ fn push_error(error: push::PushError) -> crate::Error {
         }
         PushError::TooLarge => crate::ErrorKind::PoolTooLarge(format!(
             "A shared instance can hold at most {} of files.",
-            crate::util::io::format_bytes(contracts::limits::MAX_SHARE_BYTES)
+            crate::util::io::format_bytes(MAX_SHARE_BYTES as u64)
         ))
         .into(),
         PushError::FileChanged(file_name) => {
@@ -989,6 +1010,7 @@ fn push_error(error: push::PushError) -> crate::Error {
         }
         PushError::NoStorage => crate::ErrorKind::PoolNoStorage.into(),
         PushError::PushInFlight => crate::ErrorKind::PoolPushInFlight.into(),
+        PushError::Unchanged => crate::ErrorKind::PoolPushUnchanged.into(),
         PushError::Refused(description) => {
             crate::ErrorKind::PoolTooLarge(description).into()
         }
@@ -1010,17 +1032,17 @@ const MAX_SERVER_LISTED: usize = 2000;
 /// The files the owner can pick for a push (`rules::list_shareable`), none marked shared yet.
 pub(super) async fn collect_shareable_files(
     instance_path: &std::path::Path,
-    side: contracts::Side,
+    side: shared::Side,
 ) -> crate::Result<Vec<SharedInstancePublishFile>> {
     let instance_path = instance_path.to_path_buf();
     let limit = match side {
-        contracts::Side::Client => usize::MAX,
-        contracts::Side::Server => MAX_SERVER_LISTED,
+        shared::Side::Client => usize::MAX,
+        shared::Side::Server => MAX_SERVER_LISTED,
     };
     let listed = tokio::task::spawn_blocking(move || {
-        sharing_client::rules::list_shareable(
+        crate::sharing::rules::list_shareable(
             share_scope(side),
-            &sharing_client::rules::DiskFolder(&instance_path),
+            &crate::sharing::rules::DiskFolder(&instance_path),
             &BTreeSet::default(),
             limit,
         )
@@ -1101,9 +1123,7 @@ pub(super) fn shared_modpack_id(link: &InstanceLink) -> Option<String> {
 
 pub(super) fn ensure_shareable_link(link: &InstanceLink) -> crate::Result<()> {
     if matches!(link, InstanceLink::ImportedModpack { .. }) {
-        bail!(crate::ErrorKind::InputError(
-            "you must unlink this modpack to share your instance".to_string(),
-        ));
+        bail!(crate::state::SharingProblem::ImportedModpack);
     }
 
     Ok(())
@@ -1303,8 +1323,8 @@ async fn ensure_owner_up_to_date(
         &state.pool,
     )
     .await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, instance_id);
+    crate::changes::share(state, instance_id);
     bail!(crate::ErrorKind::SharedInstanceOwnerBehind)
 }
 
@@ -1315,9 +1335,7 @@ pub(super) fn ensure_owner(
         return Ok(());
     }
 
-    bail!(crate::ErrorKind::InputError(
-        "only the owner instance can manage shared instance users".to_string(),
-    ))
+    bail!(crate::state::SharingProblem::NotOwner)
 }
 
 pub(super) fn ensure_member(
@@ -1327,10 +1345,7 @@ pub(super) fn ensure_member(
         return Ok(());
     }
 
-    bail!(crate::ErrorKind::InputError(
-        "only shared instance members can unlink from shared instances"
-            .to_string(),
-    ))
+    bail!(crate::state::SharingProblem::NotMember)
 }
 
 pub(super) fn file_type(project_type: ProjectType) -> String {
@@ -1340,7 +1355,7 @@ pub(super) fn file_type(project_type: ProjectType) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use contracts::Side;
+    use shared::Side;
 
     fn version_with(file_name: &str) -> push::VersionInput {
         push::VersionInput {

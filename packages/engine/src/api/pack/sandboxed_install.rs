@@ -16,20 +16,20 @@ use crate::Engine;
 use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgressReporter,
 };
+use crate::modrinth::environment;
 use crate::pack::install_from::{EnvType, PackFile, PackFileHash};
 use crate::state::instances::ContentSourceKind;
 use crate::state::instances::adapters::sqlite::content_rows::{
     self, ServerOn, SkippedFile, TrackedFile,
 };
 use crate::state::instances::commands::names_client_only;
-use crate::state::{
-    CachedEntry, InstanceLink, InstanceMetadata, ModLoader, SideType,
-    VersionEnvironment,
-};
+use crate::state::{CachedEntry, InstanceLink, InstanceMetadata, ModLoader};
 use crate::util::archive::{self, ArchiveError, NoRoom};
 use crate::util::fetch::{PackHash, fetch_pack_file};
 use crate::util::pack_hosts;
 use crate::util::sandbox::{self, Folder, PathError};
+
+rsfx::import!({ Environment, SideSupport } from "@amberite/contracts/modrinth");
 
 /// Pack files a server downloads at once.
 const SERVER_DOWNLOAD_CONCURRENCY: usize = 6;
@@ -102,17 +102,17 @@ fn ids_from_cdn(url: &str) -> Option<(String, String)> {
 /// A file none of them rules out is taken: guessing a server-side mod is client only breaks the
 /// server, while an extra client mod on a server only costs a warning in its log.
 fn server_takes(
-    env: Option<SideType>,
-    modrinth: Option<VersionEnvironment>,
+    env: Option<SideSupport>,
+    modrinth: Option<Environment>,
     jar_client_only: bool,
 ) -> bool {
     if let Some(server) = env {
-        return server != SideType::Unsupported;
+        return server != SideSupport::Unsupported;
     }
     if modrinth.is_some() {
         return crate::api::instance::get_mrpack_environment(modrinth)
             .get(&EnvType::Server)
-            != Some(&SideType::Unsupported);
+            != Some(&SideSupport::Unsupported);
     }
     !jar_client_only
 }
@@ -122,7 +122,7 @@ fn server_takes(
 struct KnownFile {
     project_id: String,
     version_id: String,
-    environment: Option<VersionEnvironment>,
+    environment: Option<Environment>,
 }
 
 /// What Modrinth knows about the files that ask, by SHA-1.
@@ -173,7 +173,7 @@ struct Candidate {
     path: String,
     wanted: Wanted,
     /// The server side of the index's `env`; `server-overrides/` are the server's.
-    env: Option<SideType>,
+    env: Option<SideSupport>,
     /// For a jar of `overrides/`: its own metadata says it is client only.
     jar_client_only: bool,
     /// For an index file, its download URLs, which may name its Modrinth project and version.
@@ -215,7 +215,7 @@ fn server_candidates<R: Read + Seek>(
             env: file.env.as_ref().map(|env| {
                 env.get(&EnvType::Server)
                     .cloned()
-                    .unwrap_or(SideType::Required)
+                    .unwrap_or(SideSupport::Required)
             }),
             jar_client_only: false,
             downloads: file.downloads.clone(),
@@ -224,7 +224,7 @@ fn server_candidates<R: Read + Seek>(
     let entries = archive::entries(archive)?;
     for (prefix, env) in [
         ("overrides/", None),
-        ("server-overrides/", Some(SideType::Required)),
+        ("server-overrides/", Some(SideSupport::Required)),
     ] {
         for (n, (entry, is_dir)) in entries.iter().enumerate() {
             let Some(path) = entry.strip_prefix(prefix).filter(|_| !is_dir)
@@ -299,7 +299,7 @@ fn server_split(
             .unzip();
         let client_only = !server_takes(
             candidate.env.clone(),
-            modrinth.and_then(|file| file.environment),
+            modrinth.and_then(|file| file.environment.clone()),
             candidate.jar_client_only,
         );
         let on = client_only
@@ -593,7 +593,6 @@ pub(super) async fn install_pack(
         state,
     )
     .await?;
-    reporter.clear_context().await?;
     Ok(instance_id)
 }
 
@@ -628,8 +627,12 @@ pub(crate) async fn repair_server_pack(
     instance_id: &str,
 ) -> crate::Result<()> {
     let metadata = instance_metadata(state, instance_id).await?;
-    let _content = state.instance_locks.lock_content(instance_id).await;
-    install_kept_pack(state, &metadata).await
+    state
+        .instance_locks
+        .content(instance_id, async {
+            install_kept_pack(state, &metadata).await
+        })
+        .await
 }
 
 async fn install_kept_pack(
@@ -694,10 +697,7 @@ async fn read_kept_pack(
 ) -> crate::Result<(PackFormat, Split)> {
     let path = kept_pack(state, &metadata.instance.id);
     if !path.exists() {
-        return Err(crate::ErrorKind::InputError(
-            "This server follows no pack.".to_string(),
-        )
-        .into());
+        return Err(crate::state::ContentProblem::NoPack.into());
     }
     let room = archive::room(&instance_dir(state, metadata))?;
     let loader = metadata.applied_content_set.loader;
@@ -742,21 +742,14 @@ async fn known_files(state: &Engine, sha1s: &[&str]) -> crate::Result<Known> {
     .await?;
     let version_ids: Vec<&str> =
         files.iter().map(|file| file.version_id.as_str()).collect();
-    let versions = CachedEntry::get_version_v3_many(
-        &version_ids,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let versions = state.modrinth.versions_v3(&version_ids).await?;
     Ok(files
         .into_iter()
         .map(|file| {
             let environment = versions
                 .iter()
                 .find(|version| version.id == file.version_id)
-                .and_then(|version| version.environment);
+                .and_then(environment);
             (
                 file.hash,
                 KnownFile {
@@ -1074,7 +1067,7 @@ mod server_pack_tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use contracts::Side;
+    use shared::Side;
 
     use crate::Engine;
     use crate::api::instance::{
@@ -1096,7 +1089,7 @@ mod server_pack_tests {
         let tmp = tempfile::tempdir().unwrap();
         let state = Engine::new(crate::state::EngineConfig {
             side: Side::Server,
-            ..config(tmp.path().to_path_buf())
+            ..config(tmp.path().to_path_buf()).await
         })
         .await
         .unwrap();
@@ -1417,12 +1410,10 @@ mod server_pack_tests {
         );
     }
 
-    /// Back the server's mods up as the install runner does, let an install write half a jar
-    /// and fail, and roll it back. The mods must be as they were.
+    /// Back the server's mods up as an install run does, let an install write half a jar and
+    /// fail, and roll it back. The mods must be as they were.
     async fn fail_an_install(server: &Server) {
-        use crate::api::pack::install_from::CreatePackLocation;
-        use crate::install::model::{InstallJobState, InstallRollbackState};
-        use crate::install::{InstallRequest, recovery};
+        use crate::install::recovery;
 
         let state = &server.state;
         let mods = server.dir.join("mods");
@@ -1434,31 +1425,19 @@ mod server_pack_tests {
             .map(|entry| read(entry.unwrap()))
             .collect();
         let metadata = super::instance_metadata(state, ID).await.unwrap();
-        let request = InstallRequest::InstallPackToExistingInstance {
-            instance_id: ID.to_owned(),
-            location: CreatePackLocation::FromFile {
-                path: "broken.mrpack".into(),
-            },
-            post_install_edit: None,
-        };
-        let mut job = InstallJobState::new(&request);
-        job.paths.staging_dir = Some(
-            recovery::prepare_instance_update_backup(
-                uuid::Uuid::new_v4(),
-                &metadata,
-                Some(vec!["mods".to_owned()]),
-                state,
-            )
-            .await
-            .unwrap(),
-        );
-        job.rollback = Some(InstallRollbackState {
-            install_stage: metadata.instance.install_stage,
-            instance: metadata,
-        });
+        let backup = recovery::prepare_instance_update_backup(
+            &uuid::Uuid::new_v4().to_string(),
+            &metadata,
+            Some(vec!["mods".to_owned()]),
+            state,
+        )
+        .await
+        .unwrap();
         server.write("mods/broken.jar", "half");
 
-        recovery::apply_cleanup(&job, state).await.unwrap();
+        recovery::restore_instance_update(&backup, &metadata, state)
+            .await
+            .unwrap();
 
         let mut is: Vec<_> = std::fs::read_dir(&mods)
             .unwrap()
@@ -1530,29 +1509,21 @@ mod server_plan_tests {
 
     #[test]
     fn a_server_takes_a_file_unless_the_first_that_knows_rules_it_out() {
-        use SideType::{Optional, Unsupported};
+        use SideSupport::{Optional, Unsupported};
         // The index decides when it says.
         assert!(!server_takes(
             Some(Unsupported),
-            Some(VersionEnvironment::ClientAndServer),
+            Some(Environment::ClientAndServer),
             false
         ));
         assert!(server_takes(
             Some(Optional),
-            Some(VersionEnvironment::ClientOnly),
+            Some(Environment::ClientOnly),
             true
         ));
         // Then Modrinth, then the jar.
-        assert!(!server_takes(
-            None,
-            Some(VersionEnvironment::ClientOnly),
-            false
-        ));
-        assert!(server_takes(
-            None,
-            Some(VersionEnvironment::ClientAndServer),
-            true
-        ));
+        assert!(!server_takes(None, Some(Environment::ClientOnly), false));
+        assert!(server_takes(None, Some(Environment::ClientAndServer), true));
         assert!(!server_takes(None, None, true));
         // A Forge jar names no sides, and nothing else knows: taken.
         assert!(server_takes(None, None, false));
@@ -1881,7 +1852,7 @@ mod server_plan_tests {
             KnownFile {
                 project_id: "Q".into(),
                 version_id: "W".into(),
-                environment: Some(VersionEnvironment::ClientOnly),
+                environment: Some(Environment::ClientOnly),
             },
         )]);
         let by_path = server_split(

@@ -1,50 +1,71 @@
-//! The pool's tickets ([`contracts::tickets`]). The store checks them itself, with the backend's
-//! keys, so it stays the authority on what it serves. Each route takes one kind, and a ticket
-//! names one version.
+//! The store's tickets (`@amberite/contracts/tickets`). The store checks them itself, with the
+//! backend's keys, so it stays the authority on what it serves. Each route takes one kind, and a
+//! ticket names one version.
 
-use contracts::{
-    ApiError, ErrorCode, Hash,
-    tickets::{Audience, TICKET_ISSUER, Ticket, TicketKind},
+use rsfx::schema::Schema;
+use serde::de::DeserializeOwned;
+use shared::Hash;
+
+use crate::{
+    Audience, FetchTicket, PullTicket, StoreTicket, TICKET_ISSUER,
+    TicketCommon, TicketKind, TicketProblem, TicketRefused,
+    keys::{Keys, LEEWAY_S, Persist},
 };
-use serde::Deserialize;
 
-use sharing_client::keys::LEEWAY_S;
-
-use crate::keys::Keys;
-
-/// What every pool ticket is checked for before its kind's own claims are read.
-#[derive(Deserialize)]
-struct Common {
-    iss: String,
-    kind: TicketKind,
-    aud: Audience,
-    iat: i64,
-    exp: i64,
-    #[serde(default)]
-    root: Option<Hash>,
+/// A ticket for one version, of one kind.
+pub trait Ticket: Schema + DeserializeOwned + 'static {
+    const KIND: TicketKind;
 }
 
-fn invalid(description: &str) -> ApiError {
-    ApiError::new(ErrorCode::TicketInvalid, description)
+impl Ticket for StoreTicket {
+    const KIND: TicketKind = TicketKind::Store;
 }
 
-/// The claims of `ticket`, required to be a `T`, for this Core, for `root`, and current at `now`.
+impl Ticket for FetchTicket {
+    const KIND: TicketKind = TicketKind::Fetch;
+}
+
+impl Ticket for PullTicket {
+    const KIND: TicketKind = TicketKind::Pull;
+}
+
+fn refused(
+    problem: TicketProblem,
+    message: impl Into<String>,
+) -> TicketRefused {
+    TicketRefused {
+        problem,
+        message: message.into(),
+    }
+}
+
+fn invalid(message: impl Into<String>) -> TicketRefused {
+    refused(TicketProblem::Invalid, message)
+}
+
+/// The claims of `authorization`'s bearer ticket, required to be a `T`, for this Core, for
+/// `root`, and current at `now`.
 pub async fn verify<T: Ticket>(
-    keys: &Keys,
-    ticket: &str,
+    keys: &Keys<impl Persist>,
+    authorization: Option<&str>,
     core_id: &str,
     root: &Hash,
     now: i64,
-) -> Result<T, ApiError> {
+) -> Result<T, TicketRefused> {
+    let ticket = authorization
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .ok_or_else(|| {
+            refused(TicketProblem::Missing, "This needs a ticket.")
+        })?;
     let value = keys.verify(ticket).await.map_err(invalid)?;
-    let common: Common = serde_json::from_value(value.clone())
+    let common: TicketCommon = rsfx::schema::decode(value.clone())
         .map_err(|_| invalid("The ticket's claims are unreadable."))?;
     if common.iss != TICKET_ISSUER {
         return Err(invalid("The ticket is from another issuer."));
     }
     if common.kind != T::KIND {
-        return Err(ApiError::new(
-            ErrorCode::TicketWrongKind,
+        return Err(refused(
+            TicketProblem::WrongKind,
             format!(
                 "This needs a {} ticket.",
                 format!("{:?}", T::KIND).to_lowercase()
@@ -52,12 +73,12 @@ pub async fn verify<T: Ticket>(
         ));
     }
     let for_core = match &common.aud {
-        Audience::One(one) => one == core_id,
-        Audience::Many(many) => many.iter().any(|id| id == core_id),
+        Audience::String(one) => one == core_id,
+        Audience::Array(many) => many.iter().any(|id| id == core_id),
     };
     if !for_core {
-        return Err(ApiError::new(
-            ErrorCode::TicketWrongCore,
+        return Err(refused(
+            TicketProblem::WrongCore,
             "The ticket is for another Core.",
         ));
     }
@@ -67,25 +88,24 @@ pub async fn verify<T: Ticket>(
         ));
     }
     if now > common.exp + LEEWAY_S {
-        return Err(ApiError::new(
-            ErrorCode::TicketExpired,
+        return Err(refused(
+            TicketProblem::Expired,
             "The ticket expired. Get a new one.",
         ));
     }
-    if common.root.as_ref() != Some(root) {
+    if common.root != Some(root.to_string()) {
         return Err(invalid("The ticket is for another version."));
     }
-    serde_json::from_value(value)
+    rsfx::schema::decode(value)
         .map_err(|_| invalid("The ticket is missing what its kind needs."))
 }
 
-/// Pool tickets as the backend signs them, for tests.
+/// Tickets as the backend signs them, for tests.
 #[cfg(test)]
 pub mod test_support {
-    use contracts::tickets::TICKET_ISSUER;
     use serde_json::{Value, json};
 
-    use sharing_client::keys::test_support::Signer;
+    use crate::{TICKET_ISSUER, keys::test_support::Signer};
 
     /// A ticket of `kind` for `root` on `aud`, issued at `iat` and good for an hour, with
     /// `extra` claims.
@@ -117,21 +137,18 @@ pub mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use contracts::tickets::{FetchTicket, PullTicket, StoreTicket};
+    use rsfx::http::HttpClient;
     use serde_json::json;
 
     use super::{test_support::ticket, *};
-    use sharing_client::keys::test_support::Signer;
+    use crate::keys::{JsonFile, load_file, test_support::Signer};
 
     const NOW: i64 = 1_800_000_000;
 
-    async fn keys(signer: &Signer) -> (tempfile::TempDir, Keys) {
+    async fn keys(signer: &Signer) -> (tempfile::TempDir, Keys<JsonFile>) {
         let dir = tempfile::tempdir().unwrap();
-        let keys = crate::keys::load_file(
-            dir.path().join("keys.json"),
-            crate::http().build().unwrap(),
-            None,
-        );
+        let keys =
+            load_file(dir.path().join("keys.json"), HttpClient::new(), None);
         keys.set(&signer.public_keys()).await;
         (dir, keys)
     }
@@ -140,15 +157,25 @@ mod tests {
         Hash::parse(&"a".repeat(64)).unwrap()
     }
 
-    async fn code<T: Ticket + std::fmt::Debug>(
-        keys: &Keys,
+    async fn check<T: Ticket>(
+        keys: &Keys<JsonFile>,
+        ticket: &str,
+        root: &Hash,
+        now: i64,
+    ) -> Result<T, TicketRefused> {
+        verify::<T>(keys, Some(&format!("Bearer {ticket}")), "core", root, now)
+            .await
+    }
+
+    async fn problem<T: Ticket + std::fmt::Debug>(
+        keys: &Keys<JsonFile>,
         ticket: &str,
         now: i64,
-    ) -> ErrorCode {
-        verify::<T>(keys, ticket, "core", &root(), now)
+    ) -> TicketProblem {
+        check::<T>(keys, ticket, &root(), now)
             .await
             .unwrap_err()
-            .error
+            .problem
     }
 
     #[tokio::test]
@@ -164,13 +191,13 @@ mod tests {
             NOW,
             json!({ "bytes": 10 }),
         );
-        let claims = verify::<StoreTicket>(&keys, &store, "core", &root, NOW)
+        let claims = check::<StoreTicket>(&keys, &store, &root, NOW)
             .await
             .unwrap();
         assert_eq!(claims.bytes, 10);
         assert_eq!(
-            code::<FetchTicket>(&keys, &store, NOW).await,
-            ErrorCode::TicketWrongKind
+            problem::<FetchTicket>(&keys, &store, NOW).await,
+            TicketProblem::WrongKind
         );
         let fetch = ticket(
             &signer,
@@ -181,21 +208,28 @@ mod tests {
             json!({}),
         );
         assert!(
-            verify::<FetchTicket>(&keys, &fetch, "core", &root, NOW)
+            check::<FetchTicket>(&keys, &fetch, &root, NOW)
                 .await
                 .is_ok()
         );
         assert_eq!(
-            code::<StoreTicket>(&keys, &fetch, NOW).await,
-            ErrorCode::TicketWrongKind
+            problem::<StoreTicket>(&keys, &fetch, NOW).await,
+            TicketProblem::WrongKind
         );
         let session = signer.sign(&json!({
             "iss": TICKET_ISSUER, "kind": "session", "sub": "u", "aud": "core",
             "iat": NOW, "exp": NOW + 300, "jti": "j",
         }));
         assert_eq!(
-            code::<FetchTicket>(&keys, &session, NOW).await,
-            ErrorCode::TicketWrongKind
+            problem::<FetchTicket>(&keys, &session, NOW).await,
+            TicketProblem::WrongKind
+        );
+        assert_eq!(
+            verify::<FetchTicket>(&keys, None, "core", &root, NOW)
+                .await
+                .unwrap_err()
+                .problem,
+            TicketProblem::Missing
         );
     }
 
@@ -207,8 +241,8 @@ mod tests {
         let other_core =
             ticket(&signer, "fetch", json!(["other"]), &root, NOW, json!({}));
         assert_eq!(
-            code::<FetchTicket>(&keys, &other_core, NOW).await,
-            ErrorCode::TicketWrongCore
+            problem::<FetchTicket>(&keys, &other_core, NOW).await,
+            TicketProblem::WrongCore
         );
         let other_root = ticket(
             &signer,
@@ -219,16 +253,15 @@ mod tests {
             json!({}),
         );
         assert_eq!(
-            code::<FetchTicket>(&keys, &other_root, NOW).await,
-            ErrorCode::TicketInvalid
+            problem::<FetchTicket>(&keys, &other_root, NOW).await,
+            TicketProblem::Invalid
         );
         let fetch =
             ticket(&signer, "fetch", json!("core"), &root, NOW, json!({}));
         assert!(
-            verify::<FetchTicket>(
+            check::<FetchTicket>(
                 &keys,
                 &fetch,
-                "core",
                 &Hash::parse(&root).unwrap(),
                 NOW + 3660
             )
@@ -236,18 +269,18 @@ mod tests {
             .is_ok()
         );
         assert_eq!(
-            code::<FetchTicket>(&keys, &fetch, NOW + 3661).await,
-            ErrorCode::TicketExpired
+            problem::<FetchTicket>(&keys, &fetch, NOW + 3661).await,
+            TicketProblem::Expired
         );
         assert_eq!(
-            code::<FetchTicket>(&keys, &fetch, NOW - 61).await,
-            ErrorCode::TicketInvalid
+            problem::<FetchTicket>(&keys, &fetch, NOW - 61).await,
+            TicketProblem::Invalid
         );
         let no_bytes =
             ticket(&signer, "store", json!("core"), &root, NOW, json!({}));
         assert_eq!(
-            code::<StoreTicket>(&keys, &no_bytes, NOW).await,
-            ErrorCode::TicketInvalid
+            problem::<StoreTicket>(&keys, &no_bytes, NOW).await,
+            TicketProblem::Invalid
         );
         let no_source_ticket = ticket(
             &signer,
@@ -255,18 +288,18 @@ mod tests {
             json!("core"),
             &root,
             NOW,
-            json!({ "source": { "core": { "address": "https://203.0.113.1:1", "cert_fingerprint": "00" } } }),
+            json!({ "source": { "core": { "address": "https://203.0.113.1:1", "certFingerprint": "00" } } }),
         );
         assert_eq!(
-            code::<PullTicket>(&keys, &no_source_ticket, NOW).await,
-            ErrorCode::TicketInvalid
+            problem::<PullTicket>(&keys, &no_source_ticket, NOW).await,
+            TicketProblem::Invalid
         );
         let stranger = Signer::new("k1");
         let forged =
             ticket(&stranger, "fetch", json!("core"), &root, NOW, json!({}));
         assert_eq!(
-            code::<FetchTicket>(&keys, &forged, NOW).await,
-            ErrorCode::TicketInvalid
+            problem::<FetchTicket>(&keys, &forged, NOW).await,
+            TicketProblem::Invalid
         );
     }
 }

@@ -5,6 +5,8 @@ use crate::util::io::IOError;
 use crate::util::jre::JREError;
 use data_url::DataUrlError;
 use hickory_resolver::net::NetError;
+use rsfx::Never;
+use rsfx::http_api::ClientError;
 use serde::{Deserialize, Serialize};
 use sqlx::migrate::MigrateError;
 use std::path::StripPrefixError;
@@ -146,6 +148,11 @@ pub enum ErrorKind {
     )]
     PoolPushInFlight,
 
+    #[error(
+        "Nothing changed since the latest version, so there is nothing to push."
+    )]
+    PoolPushUnchanged,
+
     #[error("{0}")]
     PoolTooLarge(String),
 
@@ -178,6 +185,11 @@ pub enum ErrorKind {
     )]
     SharedInstanceLimitReached,
 
+    #[error(
+        "an install on this instance is paused; resume or cancel it in downloads"
+    )]
+    InstallPaused,
+
     #[error("join handle error: {0}")]
     JoinError(#[from] tokio::task::JoinError),
 
@@ -199,8 +211,8 @@ pub enum ErrorKind {
     #[error("error parsing date: {0}")]
     ChronoParseError(#[from] chrono::ParseError),
 
-    #[error("event error: {0}")]
-    EventError(#[from] crate::event::EventError),
+    #[error("loading error: {0}")]
+    LoadingError(#[from] crate::feeds::LoadingError),
 
     #[error("zip error: {0}")]
     ZipError(#[from] ZipError),
@@ -339,6 +351,7 @@ impl ErrorKind {
             }
             Self::PoolNoStorage => "pool_no_storage",
             Self::PoolPushInFlight => "pool_push_in_flight",
+            Self::PoolPushUnchanged => "pool_push_unchanged",
             Self::PoolTooLarge(_) => "pool_too_large",
             Self::PoolDiskFull => "pool_disk_full",
             Self::PoolEgressSpent => "pool_egress_spent",
@@ -347,6 +360,7 @@ impl ErrorKind {
             Self::PoolFilesUnavailable => "pool_files_unavailable",
             Self::SharedInstanceOwnerBehind => "shared_instance_owner_behind",
             Self::SharedInstanceLimitReached => "shared_instance_limit_reached",
+            Self::InstallPaused => "install_paused",
             Self::HashError(_, _) => "hash_error",
             Self::LoginCanceled => "login_canceled",
             Self::NotLoggedIn => "not_logged_in",
@@ -407,6 +421,11 @@ pub fn error_code(error: &Error) -> &'static str {
         "permission_denied"
     } else if let Some(kind) = error.downcast_ref::<ErrorKind>() {
         kind.code()
+    } else if let Some(error) = error.downcast_ref::<ClientError<Never>>() {
+        match error {
+            ClientError::Transport(_) => "network_error",
+            _ => "api_error",
+        }
     } else if error.is::<LabrinthError>() {
         "api_error"
     } else if error.is::<reqwest::Error>() || error.is::<NetError>() {
@@ -425,7 +444,11 @@ pub fn error_code(error: &Error) -> &'static str {
         || error.is::<serde_json::Error>()
     {
         "parse_error"
-    } else if error.is::<sqlx::Error>() || error.is::<MigrateError>() {
+    } else if error.is::<sqlx::Error>()
+        || error.is::<MigrateError>()
+        || error.is::<rsfx::sql::SqlError>()
+        || error.is::<rsfx::sql_sqlite::sqlite_migrator::MigratorError>()
+    {
         "database_error"
     } else {
         "internal_error"
@@ -436,11 +459,11 @@ pub type Result<T> = core::result::Result<T, Error>;
 
 #[cfg(test)]
 mod tests {
-    use contracts::ErrorCode;
+    use shared::ErrorCode;
 
     use super::*;
 
-    /// The UI reads these as `contracts::ErrorCode`, where a string it does not know is `Unknown`.
+    /// The hosts read these as `shared::ErrorCode`, where a string it does not know is `Unknown`.
     #[test]
     fn every_error_kind_has_a_real_error_code() {
         let kinds = [
@@ -457,6 +480,7 @@ mod tests {
             ErrorKind::SharedInstanceFileNotAllowed(String::new()),
             ErrorKind::PoolNoStorage,
             ErrorKind::PoolPushInFlight,
+            ErrorKind::PoolPushUnchanged,
             ErrorKind::PoolTooLarge(String::new()),
             ErrorKind::PoolDiskFull,
             ErrorKind::PoolEgressSpent,
@@ -465,6 +489,7 @@ mod tests {
             ErrorKind::PoolFilesUnavailable,
             ErrorKind::SharedInstanceOwnerBehind,
             ErrorKind::SharedInstanceLimitReached,
+            ErrorKind::InstallPaused,
             ErrorKind::HashError(String::new(), String::new()),
             ErrorKind::LoginCanceled,
             ErrorKind::NotLoggedIn,

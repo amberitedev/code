@@ -1,4 +1,4 @@
-import { defineMessage, type MessageDescriptor } from '../composables/i18n'
+import { defineMessage, type MessageDescriptor } from '../composables/i18n.ts'
 
 const SHOWN_KEY = 'home-address-notice'
 

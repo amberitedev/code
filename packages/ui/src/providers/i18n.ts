@@ -1,24 +1,32 @@
-import type { InjectionKey, Ref } from 'vue'
-import { inject, provide } from 'vue'
+import * as Schema from 'effect/Schema'
+import { Component, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
-// This doesn't use the architecture outlined in index.ts as it needs some custom checks + use the symbol
-export interface I18nContext {
-	locale: Ref<string>
-	t: (key: string, values?: Record<string, unknown>) => string
-	setLocale: (locale: string, options?: { persist?: boolean }) => Promise<void> | void
-}
+import type { VIntl } from '../composables/i18n.ts'
 
-export const I18N_INJECTION_KEY: InjectionKey<I18nContext> = Symbol('i18n')
+// A formatter is functions, so two are the same only when they are the same object.
+export const VIntlSchema = Schema.declare(
+	(input: unknown): input is VIntl => typeof input === 'object' && input !== null,
+)
 
-export function injectI18n(): I18nContext {
-	const context = inject(I18N_INJECTION_KEY)
-	if (!context) {
-		throw new Error('Injection `Symbol(i18n)` not found. Ensure the i18n plugin is installed.')
-	}
-	return context
-}
+/**
+ * The formatter as a shared key. A component lists it in `reads` and formats in its view, so it
+ * renders again when the locale changes.
+ */
+export const I18n = Component.sharedKey({ name: 'I18n', schema: VIntlSchema })
 
-export function provideI18n(context: I18nContext): I18nContext {
-	provide(I18N_INJECTION_KEY, context)
-	return context
-}
+/**
+ * Gives everything `view` draws the formatter `intl`. The App root keeps the current one and
+ * passes a new one when the locale changes. It adds no element.
+ */
+export const ProvideI18n = Html.component({
+	name: 'I18n',
+	props: Schema.Struct({ intl: VIntlSchema }),
+	model: Schema.Null,
+	message: UiSchema.TaggedEnum({}),
+	shares: { key: I18n, value: ({ props }) => props.intl, schema: VIntlSchema },
+}).make({
+	init: () => null,
+	update: ($) => $.model,
+	parts: () => ({}),
+})

@@ -1,21 +1,22 @@
 #!/usr/bin/env node
 
-// CI's fast checks for this branch's changes, so they fail here instead of after a push:
-// lint, typos and TOML on the changed files, knip, typecheck and tests of the affected packages,
-// and for Rust, `cargo fmt`, the test rules, a build through the dev runner (the same compile
-// check a start does, sharing its build folder), then Clippy and the tests of every workspace
-// crate with a changed file, also through the runner and in that folder.
-//
-//   vp run check:changed          compare against the merge base with origin/main
-//   vp run check:changed <ref>    compare against the merge base with <ref>
-//
-// Uncommitted and untracked files count. CI still runs the full suites. A vp step that passed on
-// this exact checkout is not run again; the Rust build and tests keep their own record by inputs.
+// CI's fast checks for this branch's changes, so they fail here instead of after a push: lint,
+// typos, TOML, knip, typecheck and tests of the affected packages, and for Rust `cargo fmt`, the
+// test rules, a build, then Clippy and the tests of changed crates, all through the dev runner.
+// `vp run check:changed [ref]` compares against the merge base with origin/main or <ref>.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
+
+import { NodeServices } from '@effect/platform-node'
+import * as Effect from 'effect/Effect'
+import { ChildProcess, CommandLine } from 'effect/process'
+import * as Stream from 'effect/Stream'
+
+import { runAll, summarize } from './check-steps.ts'
+import { importedPackages, submodules } from './dev-runner.ts'
 
 const root = git(['rev-parse', '--show-toplevel'])
 const base = git(['merge-base', 'HEAD', process.argv[2] ?? 'origin/main'])
@@ -38,13 +39,20 @@ const PACKAGES = [
 		name: '@amberite/backend',
 		folder: 'apps/backend',
 		test: true,
-		reachedBy: ['apps/backend', 'packages/contracts'],
+		reachedBy: ['apps/backend', 'packages/contracts', 'packages/shared'],
 	},
 	{
-		name: '@modrinth/api-client',
-		folder: 'packages/api-client',
+		name: '@amberite/shared',
+		folder: 'packages/shared',
 		test: false,
-		reachedBy: ['packages/api-client', 'packages/contracts'],
+		reachedBy: ['packages/shared', 'packages/contracts'],
+	},
+	// Its typecheck holds the hand-written schemas to the types generated from Rust.
+	{
+		name: '@amberite/contracts',
+		folder: 'packages/contracts',
+		test: false,
+		reachedBy: ['packages/contracts'],
 	},
 	// A fixture helper calls the generated endpoints, so a changed contract shows up here.
 	{
@@ -54,28 +62,27 @@ const PACKAGES = [
 		reachedBy: ['packages/fixtures', 'packages/contracts'],
 	},
 	{
-		name: '@modrinth/ui',
+		name: '@amberite/ui',
 		folder: 'packages/ui',
 		test: false,
-		reachedBy: [
-			'packages/ui',
-			'packages/api-client',
-			'packages/assets',
-			'packages/contracts',
-			'packages/utils',
-		],
+		reachedBy: ['packages/ui', 'packages/assets', 'packages/contracts'],
 	},
 	{
-		name: '@modrinth/app-frontend',
-		folder: 'apps/app-frontend',
+		name: '@amberite/client-runtime',
+		folder: 'packages/client-runtime',
+		test: false,
+		reachedBy: ['packages/client-runtime', 'packages/contracts'],
+	},
+	{
+		name: '@amberite/app',
+		folder: 'apps/app',
 		test: false,
 		reachedBy: [
-			'apps/app-frontend',
+			'apps/app',
 			'packages/ui',
-			'packages/api-client',
 			'packages/assets',
 			'packages/contracts',
-			'packages/utils',
+			'packages/shared',
 		],
 	},
 ] as const
@@ -93,23 +100,12 @@ const steps: Step[] = []
 const skipped: string[] = []
 const failed: string[] = []
 
-const scripts = matching(/\.(?:[cm]?[jt]s|vue)$/)
+const scripts = matching(/\.[cm]?[jt]s$/)
 if (scripts.length > 0) {
 	steps.push({ name: 'lint', command: 'vp', args: ['lint', '--deny-warnings'], files: scripts })
 }
-const appViews = matching(/^apps\/app-frontend\/src\/.*\.vue$/)
-if (appViews.length > 0) {
-	steps.push({
-		name: 'custom ui',
-		command: 'node',
-		args: ['scripts/check-custom-ui.ts', base],
-		files: appViews,
-	})
-}
 // Any code or manifest change can leave a file, export or dependency unused, so knip reads it all.
-if (
-	touched.some((file) => /\.(?:[cm]?[jt]s|vue)$|(?:^|\/)package\.json$|^knip\.jsonc$/.test(file))
-) {
+if (touched.some((file) => /\.[cm]?[jt]s$|(?:^|\/)package\.json$|^knip\.jsonc$/.test(file))) {
 	steps.push({ name: 'knip', command: 'vp', args: ['run', 'knip'] })
 }
 // Excluded files stay excluded when named, as in CI's run over the whole repo.
@@ -140,19 +136,31 @@ for (const pack of PACKAGES) {
 		})
 	}
 }
-// The root test run (vite.config.ts) covers scripts/, the unit tests of api-client, fixtures and
-// ui, and the App frontend's unit and browser tests. A test sits beside the file it covers.
+const contractTests = NodeFS.readdirSync(NodePath.join(root, 'packages/contracts/src'), {
+	recursive: true,
+	encoding: 'utf8',
+})
+	// Live tests check outside services, not our change; `test:live` runs them.
+	.filter((file) => file.endsWith('.test.ts') && !file.endsWith('.live.test.ts'))
+	.map((file) => `packages/contracts/src/${file.replaceAll('\\', '/')}`)
+// Both languages' tests of a shared rule read its cases file, so a changed case runs them.
+const sharedTests = NodeFS.readdirSync(NodePath.join(root, 'packages/shared/src'))
+	.filter((file) => file.endsWith('.test.ts'))
+	.map((file) => `packages/shared/src/${file}`)
+// The root test run (vite.config.ts) covers scripts/ and the unit tests of contracts, fixtures, shared,
+// ui, client-runtime and the App. A test sits beside the file it covers.
 const unitTests = changed.flatMap((file) => {
+	// A contract test checks every RPC, such as the host-path guard, so any contract change runs them all.
+	if (/^packages\/contracts\/src\/.+\.ts$/.test(file)) return contractTests
+	if (file.startsWith('packages/shared/cases/')) return sharedTests
 	if (
-		!/^(?:scripts|apps\/app-frontend\/src|packages\/(?:api-client|fixtures|ui)\/src)\/.+\.(?:ts|vue)$/.test(
+		!/^(?:scripts|apps\/app\/src|packages\/(?:client-runtime|fixtures|shared|ui)\/src)\/.+\.ts$/.test(
 			file,
 		)
 	)
 		return []
-	const stem = file.replace(/(?:\.browser)?(?:\.test)?\.(?:ts|vue)$/, '')
-	return [`${stem}.test.ts`, `${stem}.browser.test.ts`].filter((test) =>
-		NodeFS.existsSync(NodePath.join(root, test)),
-	)
+	const test = `${file.replace(/(?:\.test)?\.ts$/, '')}.test.ts`
+	return NodeFS.existsSync(NodePath.join(root, test)) ? [test] : []
 })
 if (unitTests.length > 0) {
 	steps.push({ name: 'unit tests', command: 'vp', args: ['test', 'run', ...new Set(unitTests)] })
@@ -167,41 +175,45 @@ if (rust.length > 0) {
 		files: rust,
 	})
 }
-const linted: string[] = []
-const rustTests: string[] = []
+const changedCrates: string[] = []
 const crates = under('apps', 'packages') ? workspaceCrates() : []
 if (crates === 'no cargo') skipped.push('rust tests (cargo is not installed)')
 else if (crates === 'failed') failed.push('rust tests (cargo metadata failed)')
 else {
-	// The crates CI leaves out of the workspace tests (ci.yml, rust job).
-	const untested = new Set(['toasty'])
-	const changedCrates = crates.filter((crate) => under(crate.folder)).map((crate) => crate.name)
-	const tested = changedCrates.filter((crate) => !untested.has(crate))
+	changedCrates.push(...crates.filter((crate) => under(crate.folder)).map((crate) => crate.name))
 	if (changedCrates.includes('amberite-app')) {
 		// Tauri only checks that the frontend build folder exists, as in CI.
-		NodeFS.mkdirSync(NodePath.join(root, 'apps', 'app-frontend', 'dist'), { recursive: true })
+		NodeFS.mkdirSync(NodePath.join(root, 'apps', 'app', 'dist'), { recursive: true })
 	}
-	linted.push(...changedCrates)
-	rustTests.push(...tested)
 }
+// Rust also compiles rsfx, a submodule that shows as one path, and the TypeScript packages it
+// imports.
+const rustReads = under('apps', 'packages')
+	? [...submodules(root), ...importedPackages(root, ['apps', 'packages'])]
+	: []
 // One step: the build, Clippy and tests share this checkout's build output, where Cargo runs one
 // at a time.
-if (touched.some((file) => /\.rs$|(?:^|\/)Cargo\.(?:toml|lock)$/.test(file))) {
+if (
+	touched.some(
+		(file) =>
+			/\.rs$|(?:^|\/)Cargo\.(?:toml|lock)$/.test(file) ||
+			rustReads.some((folder) => file === folder || file.startsWith(`${folder}/`)),
+	)
+) {
 	steps.push({
-		name: linted.length > 0 ? 'rust build, clippy and tests' : 'rust build',
+		name: changedCrates.length > 0 ? 'rust build, clippy and tests' : 'rust build',
 		command: 'node',
 		args: [
 			'scripts/dev-runner.ts',
 			'build',
-			...linted.flatMap((crate) => ['--clippy', crate]),
-			...rustTests.flatMap((crate) => ['--test', crate]),
+			...changedCrates.flatMap((crate) => ['--clippy', crate, '--test', crate]),
 		],
 	})
-} else if (linted.length > 0) {
+} else if (changedCrates.length > 0) {
 	steps.push({
 		name: 'clippy and rust tests',
 		command: 'node',
-		args: ['scripts/dev-runner.ts', 'clippy', ...linted, '--test', ...rustTests],
+		args: ['scripts/dev-runner.ts', 'clippy', ...changedCrates, '--test', ...changedCrates],
 	})
 }
 
@@ -209,47 +221,65 @@ console.log(`[check] ${changed.length} changed files since ${base.slice(0, 9)}`)
 const passedFile = NodePath.join(root, '.data', 'check-passed.json')
 const passed = readPassed()
 const checkout = checkoutHash()
+/** Whether the command succeeded, and what it printed. */
+const run = Effect.fn('check.run')(
+	function* (command: string, args: ReadonlyArray<string>) {
+		// Windows runs vp through its .cmd shim, which needs the shell, and the shell takes one line.
+		const child = yield* process.platform === 'win32' && command === 'vp'
+			? ChildProcess.make(
+					yield* Effect.fromResult(CommandLine.join([command, ...args], { format: 'windows' })),
+					{ cwd: root, shell: true },
+				)
+			: ChildProcess.make(command, args, { cwd: root })
+		const [output, code] = yield* Effect.all(
+			[Stream.mkString(Stream.decodeText(child.all)), child.exitCode],
+			{ concurrency: 'unbounded' },
+		)
+		return { ok: code === 0, output }
+	},
+	Effect.scoped,
+	(effect, command) =>
+		Effect.catch(effect, (error) =>
+			Effect.succeed({ ok: false, output: `${command}: ${error.message}` }),
+		),
+)
 // Every step runs at once; each one's output is printed whole when it finishes.
-const results = await Promise.all(
-	steps.map(async (step) => {
-		// vp steps read only the checkout and its installed packages, which `checkout` covers. The
-		// Rust build and tests skip by their own inputs in the dev runner.
-		const key = step.command === 'vp' ? stepKey(step, checkout) : undefined
-		if (key && passed[step.name] === key) {
-			console.log(`\n[check] ${step.name}\npassed already on these files`)
-			return { name: step.name, ok: true, reused: true }
-		}
-		let ok = true
-		let output = ''
-		if (step.buildInfo) shareBuildInfo(step.buildInfo, 'in')
-		for (const files of batches(step.files ?? [])) {
-			const result = await run(step.command, [...step.args, ...files])
-			ok &&= result.ok
-			output += result.output
-		}
-		if (ok && step.buildInfo) shareBuildInfo(step.buildInfo, 'out')
-		console.log(`\n[check] ${step.name}\n${output.trimEnd()}`)
-		if (key) delete passed[step.name]
-		if (key && ok) passed[step.name] = key
-		return { name: step.name, ok, reused: false }
-	}),
+const runStep = Effect.fn('check.step')(function* (step: Step) {
+	// vp steps read only the checkout and its installed packages, which `checkout` covers. The
+	// Rust build and tests skip by their own inputs in the dev runner.
+	const key = step.command === 'vp' ? stepKey(step, checkout) : undefined
+	if (key && passed[step.name] === key) {
+		console.log(`\n[check] ${step.name}\npassed already on these files`)
+		return { name: step.name, ok: true, reused: true }
+	}
+	let ok = true
+	let output = ''
+	if (step.buildInfo) shareBuildInfo(step.buildInfo, 'in')
+	for (const files of batches(step.files ?? [])) {
+		const result = yield* run(step.command, [...step.args, ...files])
+		ok &&= result.ok
+		output += result.output
+	}
+	if (ok && step.buildInfo) shareBuildInfo(step.buildInfo, 'out')
+	console.log(`\n[check] ${step.name}\n${output.trimEnd()}`)
+	if (key) delete passed[step.name]
+	if (key && ok) passed[step.name] = key
+	return { name: step.name, ok, reused: false }
+})
+const results = await runAll(steps, runStep).pipe(
+	Effect.provide(NodeServices.layer),
+	Effect.runPromise,
 )
 // A file edited while the steps ran may have been read by one, so no pass is kept then.
 if (checkoutHash() === checkout) writePassed(passed)
-console.log('\n[check] summary')
-for (const { name, ok, reused } of results) {
-	console.log(`  ${ok ? 'pass' : 'FAIL'}  ${name}${reused ? ' (unchanged)' : ''}`)
-}
-for (const name of failed) console.log(`  FAIL  ${name}`)
-for (const name of skipped) console.log(`  skip  ${name}`)
-if (failed.length > 0 || results.some((result) => !result.ok)) process.exitCode = 1
+const report = summarize(results, failed, skipped)
+console.log(report.lines.join('\n'))
+process.exitCode = report.exitCode
 
 /**
- * A typecheck's incremental state, shared by every checkout, so a new
- * worktree checks only what differs from the last check anywhere: about 15 seconds instead of 50
- * for the App. TypeScript stores paths relative to the file and checks each source by its content,
- * so any checkout's state is a safe start. `in` seeds a checkout that has none of its own; `out`
- * shares a passing check's state.
+ * A typecheck's incremental state, shared by every checkout, so a new worktree checks only what
+ * differs from the last check anywhere. `in` seeds a checkout that has none of its own; `out` shares
+ * a passing check's state.
  */
 function shareBuildInfo(file: string, direction: 'in' | 'out'): void {
 	const primary = git(['worktree', 'list', '--porcelain'])
@@ -368,31 +398,6 @@ function batches(files: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<stri
 		length += file.length + 3
 	}
 	return groups
-}
-
-/** Whether the command succeeded, and what it printed. */
-function run(
-	command: string,
-	args: ReadonlyArray<string>,
-): Promise<{ readonly ok: boolean; readonly output: string }> {
-	// Windows runs vp through its .cmd shim, which needs the shell. File names are quoted for it.
-	const child =
-		process.platform === 'win32' && command === 'vp'
-			? NodeChildProcess.spawn([command, ...args.map((arg) => `"${arg}"`)].join(' '), {
-					cwd: root,
-					shell: true,
-				})
-			: NodeChildProcess.spawn(command, args, { cwd: root })
-	let output = ''
-	const collect = (chunk: Buffer) => {
-		output += chunk.toString()
-	}
-	child.stdout?.on('data', collect)
-	child.stderr?.on('data', collect)
-	return new Promise((resolve) => {
-		child.once('error', (error) => resolve({ ok: false, output: `${command}: ${error.message}` }))
-		child.once('close', (code) => resolve({ ok: code === 0, output }))
-	})
 }
 
 function onPath(command: string): boolean {

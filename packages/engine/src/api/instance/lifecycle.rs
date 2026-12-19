@@ -1,6 +1,4 @@
 use crate::ErrorKind;
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
     CreateInstance, EditInstance, Engine, IconConfig, InstanceLink,
@@ -70,12 +68,7 @@ async fn create_inner(
     .await?;
 
     let result = async {
-        emit_instance(
-            &state.events,
-            &instance.id,
-            InstancePayloadType::Created,
-        )
-        .await?;
+        crate::changes::instance(state, &instance.id);
 
         crate::state::get_instance(&instance.id, &state.pool)
             .await?
@@ -119,12 +112,7 @@ pub async fn edit(
         .await?
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
 
-    emit_instance(
-        &state.events,
-        &instance.instance.id,
-        InstancePayloadType::Edited,
-    )
-    .await?;
+    crate::changes::instance(state, &instance.instance.id);
 
     Ok(instance)
 }
@@ -134,12 +122,7 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
     let instance =
         instance_rows::get_instance_display_info(instance_id, &state.pool)
             .await?;
-    let _install_guards =
-        crate::install::runner::cancel_jobs_for_instance_deletion(
-            instance_id,
-            state,
-        )
-        .await?;
+    state.workflows.cancel_for_instance(instance_id).await;
     if instance_rows::get_instance_by_id(instance_id, &state.pool)
         .await?
         .is_some()
@@ -150,12 +133,7 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
         .await?;
 
     if let Some(instance) = instance {
-        emit_instance(
-            &state.events,
-            &instance.id,
-            InstancePayloadType::Removed,
-        )
-        .await?;
+        crate::changes::instance(state, &instance.id);
     }
 
     Ok(())

@@ -3,15 +3,12 @@ extend-exclude = [
   "**/src/locales/",
   "apps/frontend/",
   "patches/",
-  "packages/utils/",
-  "packages/ui/",
   # contains payment card IDs like `IY1VMST1MOXS` which are flagged
   "apps/labrinth/src/queue/payouts/mod.rs",
-  "apps/app-frontend/src/features/settings/syncing/game-settings-modal/languages.ts",
   # Obfuscated Minecraft class and method mappings
   "packages/modrinth-sandbox/agent/src/main/resources/com/modrinth/sandboxagent/*.csv",
-  # vendored
-  "packages/toasty",
+  # rsfx, a submodule with its own rules
+  "packages/effect-rs/",
   # ticket public keys, which are base64
   "apps/backend/public*/core/keys.json",
 ]
@@ -27,6 +24,8 @@ extend-ignore-re = [
 ]
 
 [default.extend-words]
+# three.js material property
+metalness = "metalness"
 # Jasmine's skipped suite, which the lint plugin rejects
 xdescribe = "xdescribe"
 # Terms Of Use in `tou-link`

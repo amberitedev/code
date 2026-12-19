@@ -15,9 +15,9 @@ export function pinnedVersion(mod: string, loader: string, gameVersion: string):
 	if (!versions && /^[A-Za-z0-9]{8}$/.test(mod)) return mod
 	const version = versions?.[`${loader} ${gameVersion}`]
 	if (!version) {
-		throw new FixtureError(
-			`No pinned version of ${mod} for ${loader} ${gameVersion}. Add one to packages/fixtures/kit/mods.ts, or pass a Modrinth version id.`,
-		)
+		throw new FixtureError({
+			message: `No pinned version of ${mod} for ${loader} ${gameVersion}. Add one to packages/fixtures/kit/mods.ts, or pass a Modrinth version id.`,
+		})
 	}
 	return version
 }

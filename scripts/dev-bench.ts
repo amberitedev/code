@@ -1,23 +1,9 @@
 #!/usr/bin/env node
 
-// How fast the dev loop is for an agent in a new worktree, as one score. Each scenario is timed
-// the way an agent waits on it: worktree setup, `dev` until the App is usable, and for a change
-// that would ship, `check:changed`. A scenario scores 100 when it takes its target time, 200 at
-// half of it. The overall score is their harmonic mean, so one slow scenario holds it down: a
-// 20 minute cold start cannot be bought back with a 1 second warm one.
-//
-//   node scripts/dev-bench.ts                  the quick scenarios, about 12 minutes
-//   node scripts/dev-bench.ts --full           every scenario, about 40 minutes
-//   node scripts/dev-bench.ts app rebuild      only these
-//
-// Scenarios not run keep their last result in the score, marked with the snapshot they ran on.
-//
-// It benchmarks this checkout's current files, uncommitted ones included, in a sandbox: a clone
-// of the primary checkout at `<primary>-bench` (or BENCH_ROOT) with its own build folders,
-// timings log and data. It never touches the primary's builds or data. Scenarios start from empty
-// development data, which every service creates on its own: a copied dataset ties the result to
-// whatever schema the primary's data happens to have. Results go to `<root>/results.jsonl`;
-// command output to `<root>/logs`.
+// How fast the dev loop is for an agent in a new worktree, as one score. Each scenario is timed the
+// way an agent waits on it (setup, `dev` until the App is usable, `check:changed`) and scores 100 at
+// its target time. The overall score is their harmonic mean. `node scripts/dev-bench.ts [--full]
+// [scenario...]` runs it in a sandbox clone at `<primary>-bench` (or BENCH_ROOT), and logs results there.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
@@ -28,10 +14,10 @@ import * as NodeReadline from 'node:readline'
 /** One-line edits, each made unique per run so no build cache already has them. */
 const EDITS = {
 	ui: (nonce: string) => [
-		append('apps/app-frontend/src/App.vue', `<!-- bench ${nonce} -->\n`),
+		append('apps/app/src/app.ts', `// bench ${nonce}\n`),
 		append('apps/backend/src/index.ts', `// bench ${nonce}\n`),
 	],
-	app: (nonce: string) => [rustFn('apps/app/src/main.rs', nonce)],
+	app: (nonce: string) => [rustFn('apps/desktop/src/main.rs', nonce)],
 	core: (nonce: string) => [rustFn('apps/core/src/main.rs', nonce)],
 	/** Only for warming the fixtures typecheck, which a contracts edit also runs. */
 	fixtures: (nonce: string) => [
@@ -43,8 +29,8 @@ const EDITS = {
 	],
 	contracts: (nonce: string) => [
 		append(
-			'packages/contracts/src/lib.rs',
-			`\n/// Benchmark edit.\npub const BENCH_EDIT: u32 = ${nonce};\n`,
+			'packages/contracts/src/engine/shared.ts',
+			`\n/** Benchmark edit. */\nexport const BENCH_EDIT = ${nonce}\n`,
 		),
 	],
 } as const
@@ -192,7 +178,7 @@ class Bench {
 		console.log('[bench] building, testing and typechecking the snapshot (not timed)')
 		await this.exec('prime', 'build', this.primary, ['scripts/dev-runner.ts', 'build'])
 		// As check:changed does: Tauri only checks that the frontend's build folder exists.
-		NodeFS.mkdirSync(NodePath.join(this.primary, 'apps', 'app-frontend', 'dist'), {
+		NodeFS.mkdirSync(NodePath.join(this.primary, 'apps', 'app', 'dist'), {
 			recursive: true,
 		})
 		await this.exec('prime', 'test', this.primary, [

@@ -1,4 +1,4 @@
-import type { LogLevel } from '../types'
+import type { LogLevel } from '../types.ts'
 
 const ERROR_TRIGGERS = ['/ERROR', 'Exception:', ':?]', 'Error', '[thread', '\tat']
 

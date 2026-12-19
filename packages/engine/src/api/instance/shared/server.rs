@@ -7,7 +7,9 @@ use super::publish::{
     attach_new_shared_instance, owned_shared_instance, shared_attachment,
 };
 use super::*;
-use crate::state::VersionEnvironment;
+use crate::modrinth::environment;
+
+rsfx::import!({ Environment } from "@amberite/contracts/modrinth");
 
 /// The instance's share, created with its first version when it has none, so the instance can
 /// run servers. A share nobody else is in is still a share; it just has no members.
@@ -20,8 +22,8 @@ pub async fn ensure_shared_instance(
         return Ok(attachment);
     }
     let (_, attachment) = owned_shared_instance(instance_id, state).await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, instance_id);
+    crate::changes::share(state, instance_id);
     Ok(attachment)
 }
 
@@ -39,8 +41,8 @@ pub async fn ensure_unpublished_shared_instance(
         .await?
         .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
     attach_new_shared_instance(&metadata, state).await?;
-    emit_instance(&state.events, instance_id, InstancePayloadType::Edited)
-        .await?;
+    crate::changes::instance(state, instance_id);
+    crate::changes::share(state, instance_id);
     shared_attachment(instance_id, state).await?.ok_or_else(|| {
         crate::ErrorKind::InputError(
             "shared instance attachment was not persisted".to_string(),
@@ -50,9 +52,8 @@ pub async fn ensure_unpublished_shared_instance(
 }
 
 /// What applying the latest version of share `shared_instance_id` to server `instance_id` takes,
-/// read as the Core's owner, who must read the share. It goes to
-/// [`crate::install::update_shared_instance`], which fetches the version's pool files for as long
-/// as the version's fetch ticket lasts.
+/// read as the Core's owner, who must read the share. `ApplyShare` reads it in its plan, and
+/// fetches the version's pool files for as long as the version's fetch ticket lasts.
 #[tracing::instrument(skip(state))]
 pub async fn followed_shared_instance_version(
     state: &Engine,
@@ -104,21 +105,17 @@ pub(super) async fn server_only_versions(
     if ids.is_empty() {
         return Ok(HashSet::new());
     }
-    Ok(CachedEntry::get_version_v3_many(
-        &ids,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .into_iter()
-    .filter(|version| {
-        matches!(
-            version.environment,
-            Some(VersionEnvironment::DedicatedServerOnly)
-        )
-    })
-    .map(|version| version.id)
-    .collect())
+    Ok(state
+        .modrinth
+        .versions_v3(&ids)
+        .await?
+        .into_iter()
+        .filter(|version| {
+            matches!(
+                environment(version),
+                Some(Environment::DedicatedServerOnly)
+            )
+        })
+        .map(|version| version.id)
+        .collect())
 }

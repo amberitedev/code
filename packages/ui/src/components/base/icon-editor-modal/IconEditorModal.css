@@ -1,0 +1,29 @@
+.icon-outline {
+	outline: 1px solid color-mix(in srgb, var(--color-text-primary) 15%, transparent);
+	outline-offset: -1px;
+}
+
+.icon-option {
+	transition: outline-color 150ms ease;
+}
+
+.icon-option:not(.icon-outline-selected):hover {
+	outline-color: color-mix(in srgb, var(--color-text-primary) 30%, transparent);
+}
+
+.icon-outline-selected {
+	outline-color: color-mix(in srgb, var(--color-text-primary) 60%, transparent);
+}
+
+.icon-backgrounds-grabbing,
+.icon-backgrounds-grabbing * {
+	cursor: grabbing !important;
+}
+
+.icon-backgrounds-shadow-left {
+	mask-image: linear-gradient(to right, black, transparent);
+}
+
+.icon-backgrounds-shadow-right {
+	mask-image: linear-gradient(to left, black, transparent);
+}

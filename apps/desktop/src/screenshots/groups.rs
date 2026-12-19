@@ -1,0 +1,254 @@
+use super::rows as screenshot_rows;
+use crate::state::Desktop;
+use anyhow::bail;
+use engine::ErrorKind;
+use sqlx::{Sqlite, Transaction};
+use std::collections::HashSet;
+use uuid::Uuid;
+
+const MAX_GROUP_NAME_LENGTH: usize = 256;
+
+#[derive(Clone, Debug)]
+pub struct ScreenshotGroup {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScreenshotGroupMembershipUpdate {
+    pub screenshot_id: String,
+    pub group_id: Option<String>,
+}
+
+fn validate_group_name(name: &str) -> engine::Result<&str> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!(ErrorKind::InputError(
+            "group name cannot be empty".to_string(),
+        ));
+    }
+    if name.chars().count() > MAX_GROUP_NAME_LENGTH {
+        bail!(ErrorKind::InputError(format!(
+            "group name cannot exceed {MAX_GROUP_NAME_LENGTH} characters"
+        )));
+    }
+    Ok(name)
+}
+
+pub async fn list_screenshot_groups(
+    state: &Desktop,
+) -> engine::Result<Vec<ScreenshotGroup>> {
+    Ok(screenshot_rows::list_groups(state.db())
+        .await?
+        .into_iter()
+        .map(|group| ScreenshotGroup {
+            id: group.id,
+            name: group.name,
+        })
+        .collect())
+}
+
+pub async fn create_screenshot_group(
+    state: &Desktop,
+    name: String,
+    screenshot_ids: Vec<String>,
+) -> engine::Result<ScreenshotGroup> {
+    let name = validate_group_name(&name)?;
+    let id = Uuid::new_v4().to_string();
+    let mut tx = state.db().begin_with("BEGIN IMMEDIATE").await?;
+
+    sqlx::query!(
+        "UPDATE screenshot_groups SET display_order = display_order + 1",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO screenshot_groups (id, name, display_order) VALUES (?, ?, 0)",
+        id,
+        name,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    set_group_members(&id, normalize_screenshot_ids(screenshot_ids)?, &mut tx)
+        .await?;
+    tx.commit().await?;
+    engine::changes::screenshots(state);
+
+    Ok(ScreenshotGroup {
+        id,
+        name: name.to_string(),
+    })
+}
+
+pub async fn rename_screenshot_group(
+    state: &Desktop,
+    id: String,
+    new_name: String,
+) -> engine::Result<ScreenshotGroup> {
+    let new_name = validate_group_name(&new_name)?;
+    let result = sqlx::query!(
+        "UPDATE screenshot_groups SET name = ? WHERE id = ?",
+        new_name,
+        id,
+    )
+    .execute(state.db())
+    .await?;
+    if result.rows_affected() == 0 {
+        bail!(ErrorKind::InputError(format!(
+            "unknown screenshot group {id}"
+        )));
+    }
+
+    engine::changes::screenshots(state);
+    Ok(ScreenshotGroup {
+        id,
+        name: new_name.to_string(),
+    })
+}
+
+pub async fn delete_screenshot_group(
+    state: &Desktop,
+    id: String,
+) -> engine::Result<()> {
+    let result =
+        sqlx::query!("DELETE FROM screenshot_groups WHERE id = ?", id,)
+            .execute(state.db())
+            .await?;
+    if result.rows_affected() == 0 {
+        bail!(ErrorKind::InputError(format!(
+            "unknown screenshot group {id}"
+        )));
+    }
+    engine::changes::screenshots(state);
+    Ok(())
+}
+
+pub async fn set_screenshot_group_memberships(
+    state: &Desktop,
+    updates: Vec<ScreenshotGroupMembershipUpdate>,
+) -> engine::Result<()> {
+    let updates = normalize_membership_updates(updates)?;
+    if updates.is_empty() {
+        return Ok(());
+    }
+
+    let mut tx = state.db().begin_with("BEGIN IMMEDIATE").await?;
+    let group_ids = updates
+        .iter()
+        .filter_map(|update| update.group_id.as_deref())
+        .collect::<HashSet<_>>();
+    for group_id in group_ids {
+        ensure_group_exists(group_id, &mut tx).await?;
+    }
+
+    for update in updates {
+        ensure_screenshot_exists(&update.screenshot_id, &mut tx).await?;
+        sqlx::query!(
+            "DELETE FROM screenshot_group_memberships WHERE screenshot_id = ?",
+            update.screenshot_id,
+        )
+        .execute(&mut *tx)
+        .await?;
+        if let Some(group_id) = update.group_id {
+            sqlx::query!(
+                "INSERT INTO screenshot_group_memberships (screenshot_id, group_id) VALUES (?, ?)",
+                update.screenshot_id,
+                group_id,
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    engine::changes::screenshots(state);
+    Ok(())
+}
+
+fn normalize_screenshot_ids(
+    screenshot_ids: Vec<String>,
+) -> engine::Result<Vec<String>> {
+    let mut unique = HashSet::new();
+    if screenshot_ids
+        .iter()
+        .all(|screenshot_id| unique.insert(screenshot_id.clone()))
+    {
+        return Ok(screenshot_ids);
+    }
+    bail!(ErrorKind::InputError(
+        "screenshot group contains duplicate screenshots".to_string(),
+    ))
+}
+
+fn normalize_membership_updates(
+    updates: Vec<ScreenshotGroupMembershipUpdate>,
+) -> engine::Result<Vec<ScreenshotGroupMembershipUpdate>> {
+    let mut screenshot_ids = HashSet::new();
+    if updates
+        .iter()
+        .all(|update| screenshot_ids.insert(update.screenshot_id.clone()))
+    {
+        return Ok(updates);
+    }
+    bail!(ErrorKind::InputError(
+        "screenshot membership update contains duplicate screenshots"
+            .to_string(),
+    ))
+}
+
+async fn set_group_members(
+    group_id: &str,
+    screenshot_ids: Vec<String>,
+    tx: &mut Transaction<'_, Sqlite>,
+) -> engine::Result<()> {
+    for screenshot_id in screenshot_ids {
+        ensure_screenshot_exists(&screenshot_id, tx).await?;
+        sqlx::query!(
+            "
+			INSERT INTO screenshot_group_memberships (screenshot_id, group_id)
+			VALUES (?, ?)
+			ON CONFLICT(screenshot_id) DO UPDATE SET group_id = excluded.group_id
+			",
+            screenshot_id,
+            group_id,
+        )
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn ensure_group_exists(
+    group_id: &str,
+    tx: &mut Transaction<'_, Sqlite>,
+) -> engine::Result<()> {
+    let exists = sqlx::query_scalar!(
+        r#"SELECT EXISTS(SELECT 1 FROM screenshot_groups WHERE id = ?) AS "exists!: bool""#,
+        group_id,
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if !exists {
+        bail!(ErrorKind::InputError(format!(
+            "unknown screenshot group {group_id}"
+        )));
+    }
+    Ok(())
+}
+
+async fn ensure_screenshot_exists(
+    screenshot_id: &str,
+    tx: &mut Transaction<'_, Sqlite>,
+) -> engine::Result<()> {
+    sqlx::query_scalar!(
+        "SELECT instance_id FROM screenshots WHERE id = ?",
+        screenshot_id,
+    )
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(
+        ErrorKind::InputError(format!("unknown screenshot {screenshot_id}"))
+            .into(),
+    )
+    .map(drop)
+}

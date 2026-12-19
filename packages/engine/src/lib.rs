@@ -8,30 +8,45 @@ and launching Modrinth mod packs
 #![deny(unused_must_use)]
 #![recursion_limit = "256"]
 
+// The engine holds the Rust code of its contract, which names Modrinth crates' types, so the
+// first `import!` sits here, at the root.
+rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
+rsfx::import!({
+    BackendError, BackendRpcs, ExternalFile, FaultKind, InstanceVersion, Paths
+} from "@amberite/contracts/backend");
+rsfx::import!({ Sha256 } from "@amberite/contracts/store");
+rsfx::import!({ StoreHost } from "@amberite/contracts/tickets");
+// The App and the Core both speak the Core's contract, and the engine is the crate below both.
+rsfx::import!({ CoreRpcs } from "@amberite/contracts/core-rpcs");
+rsfx::import!({ CoreFilesApi } from "@amberite/contracts/core");
+
 #[macro_use]
 pub mod util;
 
 pub mod access;
 mod api;
 pub mod crash_reports;
-pub mod endpoints;
+
+pub mod changes;
 mod error;
-mod event;
+pub mod feeds;
 pub mod install;
+mod kinds;
 mod launcher;
-pub mod routes;
+pub mod modrinth;
+pub mod rpc;
+
 pub mod self_hosted;
+pub mod sharing;
 pub mod state;
-#[cfg(all(test, feature = "export-ts"))]
-mod ts;
+mod workflows;
 
 pub use api::*;
+pub use changes::keys;
 pub use error::*;
-pub use event::{
-    Event, EventSink, InstancePayload, InstancePayloadType, LoadingBar,
-    LoadingBarType, LogEvent, LogPayload, ProcessPayload, ProcessPayloadType,
-    emit::emit_instance, emit::emit_loading, emit::emit_warning,
-    emit::init_loading,
+pub use feeds::{
+    ChangedPaths, Feeds, LoadingBar, LoadingBarType, LogEvent, LogPayload,
+    emit_loading, emit_warning, init_loading,
 };
 pub use launcher::server;
 pub use launcher::{

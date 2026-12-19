@@ -1,0 +1,27 @@
+.user-avatar {
+	--user-avatar-badge-size: calc(var(--_size) * 11 / 32);
+	--user-avatar-badge-gap: max(2px, calc(var(--_size) * 3 / 32));
+}
+
+.user-avatar-cutout {
+	--cutout: calc(var(--user-avatar-badge-size) / 2 + var(--user-avatar-badge-gap));
+
+	mask-image: radial-gradient(
+		circle at calc(100% - var(--user-avatar-badge-size) / 2)
+			calc(100% - var(--user-avatar-badge-size) / 2),
+		transparent var(--cutout),
+		#000 calc(var(--cutout) + 0.5px)
+	);
+	mask-repeat: no-repeat;
+	mask-size: 100% 100%;
+}
+
+.user-avatar-badge {
+	position: absolute;
+	right: 0;
+	bottom: 0;
+	display: flex;
+	width: var(--user-avatar-badge-size);
+	height: var(--user-avatar-badge-size);
+	pointer-events: none;
+}

@@ -1,0 +1,583 @@
+/**
+ * Modrinth's API as far as Amberite uses it, an Effect `HttpApi` trimmed from its v2 spec (v3 for
+ * calls v2 lacks). Fields are camelCase over Modrinth's snake_case wire (`Schema.encodeKeys`), and
+ * `modrinth.live.test.ts` checks every success schema against the live specs.
+ */
+import * as Schema from 'effect/Schema'
+import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
+
+/** Modrinth has no project with this id or slug. */
+export class ProjectNotFound extends Schema.TaggedError<ProjectNotFound>()('ProjectNotFound', {}) {
+	override get message(): string {
+		return 'Modrinth has no such project.'
+	}
+}
+
+/** Modrinth has no version with this id. */
+export class VersionNotFound extends Schema.TaggedError<VersionNotFound>()('VersionNotFound', {}) {
+	override get message(): string {
+		return 'Modrinth has no such version.'
+	}
+}
+
+/** Modrinth has no user with this id or username. */
+export class UserNotFound extends Schema.TaggedError<UserNotFound>()('UserNotFound', {}) {
+	override get message(): string {
+		return 'Modrinth has no such user.'
+	}
+}
+
+/** No file on Modrinth has this hash. */
+export class HashNotFound extends Schema.TaggedError<HashNotFound>()('HashNotFound', {}) {
+	override get message(): string {
+		return 'Modrinth has no file with this hash.'
+	}
+}
+
+// Modrinth answers a missing id with an empty 404, not the `ApiError` its spec describes.
+const projectNotFound = ProjectNotFound.pipe(
+	HttpApiSchema.status(404),
+	HttpApiSchema.asNoContent({ decode: () => new ProjectNotFound() }),
+)
+const versionNotFound = VersionNotFound.pipe(
+	HttpApiSchema.status(404),
+	HttpApiSchema.asNoContent({ decode: () => new VersionNotFound() }),
+)
+const userNotFound = UserNotFound.pipe(
+	HttpApiSchema.status(404),
+	HttpApiSchema.asNoContent({ decode: () => new UserNotFound() }),
+)
+const hashNotFound = HashNotFound.pipe(
+	HttpApiSchema.status(404),
+	HttpApiSchema.asNoContent({ decode: () => new HashNotFound() }),
+)
+
+const DateTime = Schema.DateTimeUtcFromString
+
+export const SideSupport = Schema.Literals(['required', 'optional', 'unsupported', 'unknown'])
+
+export const VersionType = Schema.Literals(['release', 'beta', 'alpha'])
+
+export const HashAlgorithm = Schema.Literals(['sha1', 'sha512'])
+
+/** Modrinth's list parameters (`ids`, `loaders`, ...) are JSON arrays inside the query string. */
+const JsonList = Schema.fromJsonString(Schema.Array(Schema.String))
+
+export const ProjectStatus = Schema.Literals([
+	'approved',
+	'rejected',
+	'draft',
+	'unlisted',
+	'processing',
+	'withheld',
+	'private',
+	'unknown',
+])
+
+export const GalleryImage = Schema.Struct({
+	url: Schema.String,
+	rawUrl: Schema.String,
+	featured: Schema.Boolean,
+	title: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	created: DateTime,
+	ordering: Schema.Int,
+}).pipe(
+	Schema.encodeKeys({
+		rawUrl: 'raw_url',
+	}),
+)
+export type GalleryImage = typeof GalleryImage.Type
+
+export const License = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	url: Schema.optionalKey(Schema.NullOr(Schema.String)),
+})
+
+export const DonationLink = Schema.Struct({
+	id: Schema.String,
+	platform: Schema.String,
+	url: Schema.String,
+})
+
+export const Project = Schema.Struct({
+	id: Schema.String,
+	slug: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	projectType: Schema.String,
+	team: Schema.String,
+	organization: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	title: Schema.String,
+	description: Schema.String,
+	body: Schema.String,
+	iconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	rawIconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	color: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+	status: ProjectStatus,
+	clientSide: SideSupport,
+	serverSide: SideSupport,
+	categories: Schema.Array(Schema.String),
+	additionalCategories: Schema.Array(Schema.String),
+	loaders: Schema.Array(Schema.String),
+	gameVersions: Schema.Array(Schema.String),
+	versions: Schema.Array(Schema.String),
+	downloads: Schema.Int,
+	followers: Schema.Int,
+	license: License,
+	gallery: Schema.Array(GalleryImage),
+	donationUrls: Schema.optionalKey(Schema.NullOr(Schema.Array(DonationLink))),
+	issuesUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	sourceUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	wikiUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	discordUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	published: DateTime,
+	updated: DateTime,
+	approved: Schema.optionalKey(Schema.NullOr(DateTime)),
+}).pipe(
+	Schema.encodeKeys({
+		projectType: 'project_type',
+		iconUrl: 'icon_url',
+		rawIconUrl: 'raw_icon_url',
+		clientSide: 'client_side',
+		serverSide: 'server_side',
+		additionalCategories: 'additional_categories',
+		gameVersions: 'game_versions',
+		donationUrls: 'donation_urls',
+		issuesUrl: 'issues_url',
+		sourceUrl: 'source_url',
+		wikiUrl: 'wiki_url',
+		discordUrl: 'discord_url',
+	}),
+)
+export type Project = typeof Project.Type
+
+export const DependencyType = Schema.Literals(['required', 'optional', 'incompatible', 'embedded'])
+
+export const Dependency = Schema.Struct({
+	dependencyType: DependencyType,
+	projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	versionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	fileName: Schema.optionalKey(Schema.NullOr(Schema.String)),
+}).pipe(
+	Schema.encodeKeys({
+		dependencyType: 'dependency_type',
+		projectId: 'project_id',
+		versionId: 'version_id',
+		fileName: 'file_name',
+	}),
+)
+export type Dependency = typeof Dependency.Type
+
+export const VersionFile = Schema.Struct({
+	url: Schema.String,
+	filename: Schema.String,
+	primary: Schema.Boolean,
+	size: Schema.Int,
+	hashes: Schema.Record(Schema.String, Schema.String),
+	fileType: Schema.optionalKey(Schema.NullOr(Schema.String)),
+}).pipe(
+	Schema.encodeKeys({
+		fileType: 'file_type',
+	}),
+)
+
+export const VersionStatus = Schema.Literals([
+	'listed',
+	'archived',
+	'draft',
+	'unlisted',
+	'scheduled',
+	'unknown',
+])
+
+export const Version = Schema.Struct({
+	id: Schema.String,
+	projectId: Schema.String,
+	authorId: Schema.String,
+	name: Schema.String,
+	versionNumber: Schema.String,
+	versionType: VersionType,
+	status: VersionStatus,
+	featured: Schema.Boolean,
+	changelog: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	datePublished: DateTime,
+	downloads: Schema.Int,
+	loaders: Schema.Array(Schema.String),
+	gameVersions: Schema.Array(Schema.String),
+	dependencies: Schema.Array(Dependency),
+	files: Schema.Array(VersionFile),
+}).pipe(
+	Schema.encodeKeys({
+		projectId: 'project_id',
+		authorId: 'author_id',
+		versionNumber: 'version_number',
+		versionType: 'version_type',
+		datePublished: 'date_published',
+		gameVersions: 'game_versions',
+	}),
+)
+export type Version = typeof Version.Type
+
+/** Where a version runs, which v3 says per version and v2 only per project. */
+export const Environment = Schema.Literals([
+	'client_and_server',
+	'client_only',
+	'client_only_server_optional',
+	'singleplayer_only',
+	'server_only',
+	'server_only_client_optional',
+	'dedicated_server_only',
+	'client_or_server',
+	'client_or_server_prefers_both',
+	'unknown',
+])
+
+export const VersionV3 = Schema.Struct({
+	id: Schema.String,
+	files: Schema.Array(VersionFile),
+	minecraftMod: Schema.optionalKey(
+		Schema.NullOr(Schema.Struct({ environment: Schema.optionalKey(Schema.NullOr(Environment)) })),
+	),
+}).pipe(
+	Schema.encodeKeys({
+		minecraftMod: 'minecraft_mod',
+	}),
+)
+
+/** What a server project's server runs: a Modrinth modpack's version, or vanilla Minecraft. */
+export const ServerContent = Schema.Union([
+	Schema.Struct({
+		kind: Schema.Literal('modpack'),
+		/** The modpack's project, which may be the server project itself. */
+		projectId: Schema.String,
+		versionId: Schema.String,
+	}).pipe(Schema.encodeKeys({ projectId: 'project_id', versionId: 'version_id' })),
+	Schema.Struct({
+		kind: Schema.Literal('vanilla'),
+		supportedGameVersions: Schema.Array(Schema.String),
+		recommendedGameVersion: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	}).pipe(
+		Schema.encodeKeys({
+			supportedGameVersions: 'supported_game_versions',
+			recommendedGameVersion: 'recommended_game_version',
+		}),
+	),
+])
+export type ServerContent = typeof ServerContent.Type
+
+/** A project as v3 has it, trimmed to what a Java server project adds: v2 has no servers. */
+export const ProjectV3 = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	iconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	minecraftJavaServer: Schema.optionalKey(
+		Schema.NullOr(Schema.Struct({ address: Schema.String, content: ServerContent })),
+	),
+}).pipe(
+	Schema.encodeKeys({
+		iconUrl: 'icon_url',
+		minecraftJavaServer: 'minecraft_java_server',
+	}),
+)
+export type ProjectV3 = typeof ProjectV3.Type
+
+export const Organization = Schema.Struct({
+	id: Schema.String,
+	slug: Schema.String,
+	name: Schema.String,
+	iconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+}).pipe(
+	Schema.encodeKeys({
+		iconUrl: 'icon_url',
+	}),
+)
+
+/** One project in search results. Search sends its own, flatter shape, not a `Project`. */
+export const SearchHit = Schema.Struct({
+	projectId: Schema.String,
+	slug: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	projectType: Schema.String,
+	title: Schema.String,
+	description: Schema.String,
+	author: Schema.String,
+	iconUrl: Schema.String,
+	color: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+	categories: Schema.Array(Schema.String),
+	displayCategories: Schema.Array(Schema.String),
+	versions: Schema.Array(Schema.String),
+	latestVersion: Schema.String,
+	clientSide: Schema.String,
+	serverSide: Schema.String,
+	downloads: Schema.Int,
+	follows: Schema.Int,
+	license: Schema.String,
+	gallery: Schema.Array(Schema.String),
+	featuredGallery: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	// The spec types these as plain strings, so the test cannot hold Modrinth to a date.
+	dateCreated: Schema.String,
+	dateModified: Schema.String,
+}).pipe(
+	Schema.encodeKeys({
+		projectId: 'project_id',
+		projectType: 'project_type',
+		iconUrl: 'icon_url',
+		displayCategories: 'display_categories',
+		latestVersion: 'latest_version',
+		clientSide: 'client_side',
+		serverSide: 'server_side',
+		featuredGallery: 'featured_gallery',
+		dateCreated: 'date_created',
+		dateModified: 'date_modified',
+	}),
+)
+export type SearchHit = typeof SearchHit.Type
+
+export const SearchResults = Schema.Struct({
+	hits: Schema.Array(SearchHit),
+	offset: Schema.Int,
+	limit: Schema.Int,
+	totalHits: Schema.Int,
+}).pipe(
+	Schema.encodeKeys({
+		totalHits: 'total_hits',
+	}),
+)
+export type SearchResults = typeof SearchResults.Type
+
+export const SearchIndex = Schema.Literals([
+	'relevance',
+	'downloads',
+	'follows',
+	'newest',
+	'updated',
+])
+
+export const UserRole = Schema.Literals(['developer', 'moderator', 'admin'])
+
+export const User = Schema.Struct({
+	id: Schema.String,
+	username: Schema.String,
+	avatarUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	bio: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	role: UserRole,
+	created: DateTime,
+}).pipe(
+	Schema.encodeKeys({
+		avatarUrl: 'avatar_url',
+	}),
+)
+export type User = typeof User.Type
+
+export const TeamMember = Schema.Struct({
+	teamId: Schema.String,
+	user: User,
+	role: Schema.String,
+	accepted: Schema.Boolean,
+	ordering: Schema.Int,
+}).pipe(
+	Schema.encodeKeys({
+		teamId: 'team_id',
+	}),
+)
+export type TeamMember = typeof TeamMember.Type
+
+export const Category = Schema.Struct({
+	name: Schema.String,
+	projectType: Schema.String,
+	header: Schema.String,
+	icon: Schema.String,
+}).pipe(
+	Schema.encodeKeys({
+		projectType: 'project_type',
+	}),
+)
+export type Category = typeof Category.Type
+
+export const Loader = Schema.Struct({
+	name: Schema.String,
+	icon: Schema.String,
+	supportedProjectTypes: Schema.Array(Schema.String),
+}).pipe(
+	Schema.encodeKeys({
+		supportedProjectTypes: 'supported_project_types',
+	}),
+)
+export type Loader = typeof Loader.Type
+
+export const GameVersion = Schema.Struct({
+	version: Schema.String,
+	versionType: Schema.String,
+	date: DateTime,
+	major: Schema.Boolean,
+}).pipe(
+	Schema.encodeKeys({
+		versionType: 'version_type',
+	}),
+)
+export type GameVersion = typeof GameVersion.Type
+
+const Projects = HttpApiGroup.make('projects')
+	.add(
+		HttpApiEndpoint.get('getProject', '/v2/project/:id', {
+			params: { id: Schema.String },
+			success: Project,
+			error: projectNotFound,
+		}),
+	)
+	.add(
+		HttpApiEndpoint.get('getProjects', '/v2/projects', {
+			query: { ids: JsonList },
+			success: Schema.Array(Project),
+		}),
+	)
+	.add(
+		HttpApiEndpoint.get('getProjectVersions', '/v2/project/:id/version', {
+			params: { id: Schema.String },
+			query: Schema.Struct({
+				loaders: Schema.optionalKey(JsonList),
+				gameVersions: Schema.optionalKey(JsonList),
+				includeChangelog: Schema.optionalKey(Schema.Boolean),
+			}).pipe(
+				Schema.encodeKeys({ gameVersions: 'game_versions', includeChangelog: 'include_changelog' }),
+			),
+			success: Schema.Array(Version),
+			error: projectNotFound,
+		}),
+	)
+	.add(
+		HttpApiEndpoint.get('search', '/v2/search', {
+			query: {
+				query: Schema.optionalKey(Schema.String),
+				facets: Schema.optionalKey(
+					Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
+				),
+				index: Schema.optionalKey(SearchIndex),
+				offset: Schema.optionalKey(Schema.Int),
+				limit: Schema.optionalKey(Schema.Int),
+			},
+			success: SearchResults,
+		}),
+	)
+
+const HashLookup = {
+	hashes: Schema.Array(Schema.String),
+	algorithm: HashAlgorithm,
+}
+
+const Versions = HttpApiGroup.make('versions')
+	.add(
+		HttpApiEndpoint.get('getVersion', '/v2/version/:id', {
+			params: { id: Schema.String },
+			success: Version,
+			error: versionNotFound,
+		}),
+	)
+	.add(
+		HttpApiEndpoint.get('getVersions', '/v2/versions', {
+			query: Schema.Struct({
+				ids: JsonList,
+				includeChangelog: Schema.optionalKey(Schema.Boolean),
+			}).pipe(Schema.encodeKeys({ includeChangelog: 'include_changelog' })),
+			success: Schema.Array(Version),
+		}),
+	)
+	.add(
+		HttpApiEndpoint.get('getVersionFromHash', '/v2/version_file/:hash', {
+			params: { hash: Schema.String },
+			query: { algorithm: HashAlgorithm },
+			success: Version,
+			error: hashNotFound,
+		}),
+	)
+	// Each known hash maps to its version. Unknown hashes are left out.
+	.add(
+		HttpApiEndpoint.post('getVersionsFromHashes', '/v2/version_files', {
+			payload: Schema.Struct(HashLookup),
+			success: Schema.Record(Schema.String, Version),
+		}),
+	)
+	// Each known hash maps to the newest versions that match the filters.
+	.add(
+		HttpApiEndpoint.post('getLatestVersionsFromHashes', '/v2/version_files/update_many', {
+			payload: Schema.Struct({
+				...HashLookup,
+				loaders: Schema.optionalKey(Schema.Array(Schema.String)),
+				gameVersions: Schema.optionalKey(Schema.Array(Schema.String)),
+				versionTypes: Schema.optionalKey(Schema.Array(VersionType)),
+			}).pipe(Schema.encodeKeys({ gameVersions: 'game_versions', versionTypes: 'version_types' })),
+			success: Schema.Record(Schema.String, Schema.Array(Version)),
+		}),
+	)
+
+const ProjectsV3 = HttpApiGroup.make('projectsV3').add(
+	HttpApiEndpoint.get('getProject', '/v3/project/:id', {
+		params: { id: Schema.String },
+		success: ProjectV3,
+		error: projectNotFound,
+	}),
+)
+
+const VersionsV3 = HttpApiGroup.make('versionsV3').add(
+	HttpApiEndpoint.get('getVersions', '/v3/versions', {
+		query: { ids: JsonList },
+		success: Schema.Array(VersionV3),
+	}),
+)
+
+const Organizations = HttpApiGroup.make('organizations').add(
+	HttpApiEndpoint.get('getOrganizations', '/v3/organizations', {
+		query: { ids: JsonList },
+		success: Schema.Array(Organization),
+	}),
+)
+
+const Users = HttpApiGroup.make('users')
+	.add(
+		HttpApiEndpoint.get('getUser', '/v2/user/:id', {
+			params: { id: Schema.String },
+			success: User,
+			error: userNotFound,
+		}),
+	)
+	.add(
+		HttpApiEndpoint.get('getUserProjects', '/v2/user/:id/projects', {
+			params: { id: Schema.String },
+			success: Schema.Array(Project),
+			error: userNotFound,
+		}),
+	)
+	.add(
+		HttpApiEndpoint.get('getUsers', '/v2/users', {
+			query: { ids: JsonList },
+			success: Schema.Array(User),
+		}),
+	)
+	// One list of members per team id, in no particular order.
+	.add(
+		HttpApiEndpoint.get('getTeams', '/v2/teams', {
+			query: { ids: JsonList },
+			success: Schema.Array(Schema.Array(TeamMember)),
+		}),
+	)
+
+const Tags = HttpApiGroup.make('tags')
+	.add(
+		HttpApiEndpoint.get('getCategories', '/v2/tag/category', {
+			success: Schema.Array(Category),
+		}),
+	)
+	.add(HttpApiEndpoint.get('getLoaders', '/v2/tag/loader', { success: Schema.Array(Loader) }))
+	.add(
+		HttpApiEndpoint.get('getGameVersions', '/v2/tag/game_version', {
+			success: Schema.Array(GameVersion),
+		}),
+	)
+
+export class ModrinthApi extends HttpApi.make('modrinth')
+	.add(Projects)
+	.add(Versions)
+	.add(ProjectsV3)
+	.add(VersionsV3)
+	.add(Organizations)
+	.add(Users)
+	.add(Tags) {}

@@ -6,12 +6,15 @@ import * as NodeChildProcess from 'node:child_process'
 import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { cores as coresApi } from '@amberite/contracts/backend'
-import { core as coreApi } from '@amberite/contracts/core'
-import { localAccounts } from '@amberite/contracts/app'
+import * as NodeSqlite from 'node:sqlite'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Stream from 'effect/Stream'
 
-import { answers, appUrl, backendSession, call, send } from './call.ts'
+import { writeLocalWranglerConfig } from '../../../scripts/wrangler-config.ts'
+import { backendSession, rpc } from './backend.ts'
+import { answers } from './call.ts'
+import { onCore } from './engine.ts'
 import {
 	type Account,
 	type App,
@@ -24,6 +27,7 @@ import {
 	until,
 } from './context.ts'
 import { fillGameFiles, forgetMergedProfiles } from './downloads.ts'
+import { desktop } from './engine.ts'
 import { useKeptJava } from './java.ts'
 
 /** A first Rust build of the App and the Core fits in this. */
@@ -36,14 +40,9 @@ type Stack<A extends string, U extends string> = { readonly [Name in A]: App } &
 } & { readonly cores: ReadonlyArray<Core> }
 
 /**
- * Wipes the dev stack's data and starts this stack on it.
- *
- * - `apps`: one App each, signed in to the account of that name.
- * - `users`: accounts with no App.
- * - `cores`: one Core each, paired to `owner`, or left showing its pairing code when `owner` is
- *   `null`.
- *
- * Returns the Apps and accounts by name, and the Cores in order.
+ * Wipes the dev stack's data and starts this stack on it. `apps` is one App each, signed in to the
+ * account of that name; `users` are accounts with no App; `cores` is one Core each, paired to
+ * `owner`, or showing its pairing code when `owner` is `null`. Returns them by name or in order.
  */
 export async function stack<const A extends string = never, const U extends string = never>(input: {
 	readonly apps?: ReadonlyArray<A>
@@ -51,32 +50,26 @@ export async function stack<const A extends string = never, const U extends stri
 	readonly cores?: ReadonlyArray<{ readonly owner: NoInfer<A | U> | null }>
 }): Promise<Stack<A, U>> {
 	const runner = current()
-	if (state.stack) throw new FixtureError('A fixture declares its stack once, on its first line.')
+	if (state.stack)
+		throw new FixtureError({ message: 'A fixture declares its stack once, on its first line.' })
 	const apps: ReadonlyArray<string> = input.apps ?? []
 	const users: ReadonlyArray<string> = input.users ?? []
 	const cores = input.cores ?? []
 	const names = [...apps, ...users]
 	for (const name of names) {
 		if (!/^[a-z][a-z0-9_]{1,30}$/.test(name) || name === 'cores') {
-			throw new FixtureError(
-				`"${name}" cannot name an account: use lowercase letters, digits and _.`,
-			)
+			throw new FixtureError({
+				message: `"${name}" cannot name an account: use lowercase letters, digits and _.`,
+			})
 		}
 	}
-	if (new Set(names).size !== names.length) throw new FixtureError('Two accounts share a name.')
+	if (new Set(names).size !== names.length)
+		throw new FixtureError({ message: 'Two accounts share a name.' })
 
 	const appDir = (index: number) => NodePath.join(runner.data, 'apps', String(index))
 	const coreDir = (index: number) => NodePath.join(runner.data, 'cores', String(index))
 	await step('stop the stack and clear its data', async () => {
-		runner.send('halt')
-		await until(
-			'the backend, Cores and Apps have stopped',
-			() =>
-				Object.entries(runtime().programs).every(
-					([label, program]) => !holdsData(label) || program === 'stopped' || program === 'failed',
-				),
-			{ timeoutMs: 60_000 },
-		)
+		await runner.halt()
 		clearData(runner.data)
 		NodeFS.cpSync(
 			emptyBackend(runner.worktree, runner.primary),
@@ -93,7 +86,8 @@ export async function stack<const A extends string = never, const U extends stri
 		`${JSON.stringify({ apps: apps.map((name) => ({ name })), cores: cores.length, id }, null, '\t')}\n`,
 	)
 	await step('start the backend', async () => {
-		runner.send('stack')
+		await runner.startStack()
+		// The status this checkout reads arrives beside the answer, so wait to see the new stack.
 		await until('the dev runner starts the stack', () => runtime().stackId === id, {
 			timeoutMs: 60_000,
 		})
@@ -140,11 +134,6 @@ export async function stack<const A extends string = never, const U extends stri
 	}
 	state.stack = { apps: madeApps, cores: madeCores }
 	return made as Stack<A, U>
-}
-
-/** Whether a program keeps the data a fixture replaces. */
-function holdsData(label: string): boolean {
-	return label === 'backend' || label.startsWith('core:') || label.startsWith('app:')
 }
 
 /** Empties the backend's storage and every App's and Core's folder, down to what is kept. */
@@ -210,6 +199,8 @@ function emptyBackend(worktree: string, primary: string): string {
 					'migrations',
 					'apply',
 					'accounts',
+					'--config',
+					writeLocalWranglerConfig(backend),
 					'--local',
 					'--persist-to',
 					partial,
@@ -218,9 +209,9 @@ function emptyBackend(worktree: string, primary: string): string {
 			{ cwd: backend, encoding: 'utf8', windowsHide: true },
 		)
 		if (result.status !== 0) {
-			throw new FixtureError(
-				`The backend's migrations did not apply:\n${result.stdout}${result.stderr}`,
-			)
+			throw new FixtureError({
+				message: `The backend's migrations did not apply:\n${result.stdout}${result.stderr}`,
+			})
 		}
 		try {
 			NodeFS.renameSync(partial, made)
@@ -245,32 +236,37 @@ async function started<T>(
 		return await until(what, check, { timeoutMs: START_MS })
 	} catch (error) {
 		if (runtime().programs[label] !== 'starting') throw error
-		throw new FixtureError(
-			`${label} is still being built. Run the same command again to keep waiting. Its progress is in ${NodePath.join(current().data, 'dev.log')}`,
-		)
+		throw new FixtureError({
+			message: `${label} is still being built. Run the same command again to keep waiting. Its progress is in ${NodePath.join(current().data, 'dev.log')}`,
+		})
 	}
 }
 
 async function appSignedIn(name: string, index: number): Promise<void> {
 	const app = { index, name }
 	await started(`app:${index}`, `${name}'s App starts`, () => answers(`app:${index}`))
-	const active = localAccounts.getActiveModrinthAccount
+	let reason = 'it never answered'
 	try {
 		await until(
 			`${name}'s App signs in`,
-			async () => {
-				const answer = await send(`${appUrl(app)}${active.path}`, {
-					method: active.method,
-					headers: {},
-				})
-				return answer.status < 400 && answer.text !== 'null' && answer.text !== ''
-			},
+			() =>
+				desktop(app, (rpc) =>
+					rpc.WatchAccounts().pipe(
+						Stream.filter((accounts) => accounts.signedIn !== null),
+						Stream.runHead,
+						Effect.map(Option.isSome),
+						Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.succeed(false) }),
+					),
+				).catch((error: unknown) => {
+					reason = String(error)
+					return false
+				}),
 			{ timeoutMs: 30_000 },
 		)
 	} catch {
-		throw new FixtureError(
-			`${name}'s App started but did not sign in. Its reason is in ${NodePath.join(current().data, 'dev.log')}`,
-		)
+		throw new FixtureError({
+			message: `${name}'s App started but did not sign in: ${reason}. More is in ${NodePath.join(current().data, 'dev.log')}`,
+		})
 	}
 }
 
@@ -279,7 +275,7 @@ export function coreValue(dir: string, statement: string): string | undefined {
 	const file = NodePath.join(dir, 'db', 'core.db')
 	if (!NodeFS.existsSync(file)) return undefined
 	try {
-		const db = new DatabaseSync(file, { readOnly: true })
+		const db = new NodeSqlite.DatabaseSync(file, { readOnly: true })
 		try {
 			const value = Object.values(db.prepare(statement).get() ?? {})[0]
 			return value === null || value === undefined ? undefined : String(value)
@@ -305,12 +301,12 @@ async function pair(index: number, dir: string, owner: Account | null): Promise<
 	)
 	const core: Core = { kind: 'core', index, dir, id, owner }
 	if (!owner) return core
-	await call(owner, coresApi.ApproveSignInCode, null, { code })
+	await rpc(owner, 'ApproveSignInCode', { code })
 	await until(
 		`Core ${index} learns it belongs to ${owner.name}`,
 		() => coreValue(dir, 'SELECT owner_user_id FROM core WHERE id = 1'),
 		{ timeoutMs: 60_000 },
 	)
-	await call(core, coreApi.AcceptEula)
+	await onCore(core, (rpc) => rpc.AcceptEula())
 	return core
 }

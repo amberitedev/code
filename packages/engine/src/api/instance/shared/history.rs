@@ -1,21 +1,18 @@
 //! The owner's local history of a share: each version this App pushed, kept with its files in the
-//! App's content store (`sharing_client::history`). The History tab reads it, and restoring a
+//! App's content store (`crate::sharing::history`). The History tab reads it, and restoring a
 //! version reads only it, never the pool.
 
-use super::client::*;
 use super::diff::*;
 use super::install::shared_instance_install_data;
 use super::publish::*;
 use super::types::*;
 use super::*;
-use contracts::backend::sharing::{VersionContent, VersionManifest};
-use sharing_client::history::{
+use crate::sharing::history::{
     self, HistoryEntry, HistoryError, HistoryStore, SharedInstanceHistoryEntry,
     restore::Carried,
 };
-use sharing_client::push::Pushed;
+use crate::sharing::push::Pushed;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 /// How many entries each share keeps: a number, or `all`. Unset keeps
 /// [`history::DEFAULT_KEPT`].
@@ -28,7 +25,7 @@ impl HistoryStore for AppHistory<'_> {
     type Error = crate::Error;
 
     fn db(&self) -> &sqlx::SqlitePool {
-        &self.0.pool
+        self.0.pool.pool()
     }
 
     async fn kept(&self) -> crate::Result<Option<usize>> {
@@ -82,7 +79,7 @@ fn history_error(error: HistoryError<crate::Error>) -> crate::Error {
 }
 
 /// Records a push of `share_id`, naming what it changed over the version before it
-/// (`sharing_client::history::record_push`).
+/// (`crate::sharing::history::record_push`).
 pub(super) async fn record_push(
     share_id: &str,
     content: &VersionContent,
@@ -92,7 +89,7 @@ pub(super) async fn record_push(
     let after = InstanceVersion {
         manifest: VersionManifest {
             content: content.clone(),
-            version_hash: contracts::Hash([0; 32]),
+            version_hash: shared::Hash([0; 32]).into(),
             external_files: pushed.external_files.clone(),
         },
         version: pushed.version,
@@ -144,7 +141,7 @@ fn entry_version(entry: &HistoryEntry) -> InstanceVersion {
     InstanceVersion {
         manifest: VersionManifest {
             content: entry.content.clone(),
-            version_hash: contracts::Hash([0; 32]),
+            version_hash: shared::Hash([0; 32]).into(),
             external_files: entry.manifest().cloned().collect(),
         },
         version: entry.version,
@@ -155,15 +152,12 @@ fn entry_version(entry: &HistoryEntry) -> InstanceVersion {
     }
 }
 
-/// Puts the owner's instance back to `version` from its history. What the share carried is
-/// replaced; what the owner added since their last push stays. Nothing reaches members until the
-/// owner pushes, so the instance is left with changes to push unless the version is the latest.
-#[tracing::instrument(skip(state))]
-pub async fn restore_shared_instance_version(
-    state: &Arc<Engine>,
+/// What putting the owner's instance back to `version` applies.
+pub(crate) async fn restore_data(
+    state: &Engine,
     instance_id: &str,
     version: i32,
-) -> crate::Result<InstallJobSnapshot> {
+) -> crate::Result<crate::install::SharedInstanceInstallData> {
     let metadata = crate::state::get_instance(instance_id, &state.pool)
         .await?
         .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
@@ -192,16 +186,11 @@ pub async fn restore_shared_instance_version(
     )
     .await?;
     data.restore = Some(carried);
-    crate::install::update_shared_instance(
-        instance_id.to_string(),
-        Some(data),
-        state,
-    )
-    .await
+    Ok(data)
 }
 
 /// Deletes `version` from the instance's share history. The newest entry is the last push, so it
-/// stays (`sharing_client::history::delete_older`).
+/// stays (`crate::sharing::history::delete_older`).
 #[tracing::instrument(skip(state))]
 pub async fn delete_shared_instance_version(
     state: &Engine,
@@ -211,7 +200,9 @@ pub async fn delete_shared_instance_version(
     let attachment = owner_attachment(instance_id, state).await?;
     history::delete_older(&AppHistory(state), &attachment.id, version)
         .await
-        .map_err(history_error)
+        .map_err(history_error)?;
+    crate::changes::share(state, instance_id);
+    Ok(())
 }
 
 /// How many versions each share's history keeps, and how many each has now.
@@ -221,7 +212,7 @@ pub async fn get_shared_history_settings(
 ) -> crate::Result<SharedHistorySettings> {
     Ok(SharedHistorySettings {
         kept: AppHistory(state).kept().await?,
-        entries: history::counts(&state.pool).await?,
+        entries: history::counts(state.pool.pool()).await?,
     })
 }
 
@@ -236,7 +227,7 @@ pub async fn set_shared_history_kept(
     crate::state::content_store::set_setting(&state.pool, KEPT_SETTING, &value)
         .await?;
     let store = AppHistory(state);
-    for share_id in history::counts(&state.pool).await?.into_keys() {
+    for share_id in history::counts(state.pool.pool()).await?.into_keys() {
         history::prune(&store, &share_id, kept).await?;
     }
     get_shared_history_settings(state).await
