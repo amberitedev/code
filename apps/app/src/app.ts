@@ -22,7 +22,6 @@ import { Html } from 'effect/ui/html'
 import { ToastProvider, Toaster, ToasterRelay, TooltipProvider } from 'effect/ui/kit'
 
 import { AccountButton } from './account/components/AccountButton.ts'
-import { Clients } from './clients.ts'
 import { englishIntl, LoadLocale } from './i18n.ts'
 import { BrowsePage } from './browse/BrowsePage.ts'
 import { ProjectPage, type ProjectTab } from './project/ProjectPage.ts'
@@ -456,12 +455,6 @@ export const App = Html.component({
 	})
 	.pipe(
 		Component.provide(
-			Layer.mergeAll(
-				ApplyTheme.layer,
-				LoadLocale.layer,
-				SetDecorations.layer,
-				Toaster.layer,
-				Clients,
-			),
+			Layer.mergeAll(ApplyTheme.layer, LoadLocale.layer, SetDecorations.layer, Toaster.layer),
 		),
 	)

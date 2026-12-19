@@ -1,0 +1,149 @@
+import { Backend, BackendRpcs } from '@amberite/client-runtime/backend'
+import { Cores } from '@amberite/client-runtime/core'
+import { Desktop } from '@amberite/client-runtime/desktop'
+import { Engine } from '@amberite/client-runtime/engine'
+import { Modrinth } from '@amberite/client-runtime/modrinth'
+import { Session } from '@amberite/client-runtime/session'
+import { AccountAuth, CurrentAccount } from '@amberite/contracts/backend'
+import { CoreRpcs } from '@amberite/contracts/core-rpcs'
+import { DesktopRpcs } from '@amberite/contracts/desktop'
+import { EngineRpcs, HostAccess } from '@amberite/contracts/engine'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as Reactivity from 'effect/reactivity/Reactivity'
+import * as Stream from 'effect/Stream'
+import { RpcTest } from 'effect/rpc'
+
+import type { FixtureState } from '../state.ts'
+import { fakeGroup } from './rpcs.ts'
+
+// Whoever calls is the fixture's own account, or the engine's owner.
+const auth = Layer.mergeAll(
+	Layer.succeed(AccountAuth)((effect) => Effect.provideService(effect, CurrentAccount, {})),
+	Layer.succeed(HostAccess)((effect) => effect),
+)
+
+/**
+ * The clients the App shares, answered from `state` instead of a desktop host, a backend and
+ * Cores. Modrinth stays real HTTP: the harness answers it from what it recorded. A call `state`
+ * cannot answer waits forever and logs that it has no answer.
+ */
+export const fakeClients = (state: FixtureState) => {
+	const signedIn = state.me && { userId: state.me.id, token: 'fixture' }
+	const instance = (id: string) => state.instances.find((entry) => entry.instance.id === id)
+
+	const desktop = Layer.effect(Desktop, RpcTest.makeClient(DesktopRpcs)).pipe(
+		Layer.provide(
+			fakeGroup('Desktop', DesktopRpcs, {
+				WatchStartup: () => Stream.make({ _tag: 'Ready' } as const),
+				GetAppInfo: () =>
+					Effect.succeed({
+						version: '0.0.0',
+						platform: 'windows' as const,
+						osVersion: '',
+						dev: true,
+						updatesEnabled: false,
+					}),
+				WatchAppUpdate: () => Stream.make({ _tag: 'UpToDate' } as const),
+				WatchAppDirectory: () => Stream.make({ current: 'C:/Amberite', movingTo: null }),
+				WatchAccounts: () =>
+					Stream.make({ signedIn, saved: state.me === null ? [] : [state.me.id] }),
+				WatchMinecraftAccounts: () => Stream.make([]),
+				WatchFriends: () =>
+					Stream.make({
+						userId: state.me?.id ?? null,
+						friends: state.friends,
+						blocked: [],
+						connection: state.me === null ? ('offline' as const) : ('online' as const),
+					}),
+				WatchNotifications: () => Stream.make([]),
+				WatchOnboarding: () => Stream.make(state.onboarding),
+				WatchOpenRequests: () => Stream.make([]),
+				GetClientSettings: () => Effect.succeed(state.settings),
+				WatchClientSettings: () => Stream.make(state.settings),
+				WatchSharedSettings: () =>
+					Stream.make({
+						memory: { maximum: 2048 },
+						jvmArgs: [],
+						envVars: [],
+						hooks: { preLaunch: null, wrapper: null, postExit: null },
+					}),
+				WatchHiddenInstances: () => Stream.make([]),
+				WatchInstanceGroups: () => Stream.make({ groups: [], memberships: {} }),
+				WatchRecentWorlds: () => Stream.make([]),
+				WatchScreenshots: () => Stream.make([]),
+				WatchScreenshotGroups: () => Stream.make([]),
+			}),
+		),
+	)
+
+	const engine = Layer.effect(Engine, RpcTest.makeClient(EngineRpcs)).pipe(
+		Layer.provide([
+			fakeGroup('Engine', EngineRpcs, {
+				WatchInstances: () => Stream.make(state.instances.map((entry) => entry.instance)),
+				WatchWarnings: () => Stream.never,
+				WatchProcesses: () => Stream.make([]),
+				WatchLaunching: () => Stream.make([]),
+				WatchCrashes: () => Stream.make([]),
+				WatchWorkflows: () => Stream.make([]),
+				GetLoaderManifest: () => Effect.succeed({ gameVersions: [] }),
+				WatchContent: ({ instanceId }) => Stream.make(instance(instanceId)?.content ?? []),
+				WatchInstanceWorlds: ({ instanceId }) => Stream.make(instance(instanceId)?.worlds ?? []),
+				WatchSharedInstanceUsers: ({ instanceId }) =>
+					Stream.make(instance(instanceId)?.sharedWith ?? { user_ids: [], users: [], tokens: 0 }),
+				WatchSharedInstanceInvites: ({ instanceId }) =>
+					Stream.make(instance(instanceId)?.invites ?? []),
+				WatchSharedInstanceHistory: ({ instanceId }) =>
+					Stream.make(instance(instanceId)?.history ?? []),
+				// No fixture links a modpack yet.
+				GetLinkedModpack: () => Effect.succeed(null),
+			}),
+			auth,
+		]),
+	)
+
+	const backend = Layer.effect(Backend, RpcTest.makeClient(BackendRpcs)).pipe(
+		Layer.provide([
+			fakeGroup('Backend', BackendRpcs, {
+				GetUsers: ({ ids }) =>
+					Effect.succeed(
+						[...(state.me === null ? [] : [state.me]), ...state.users].filter((user) =>
+							ids.includes(user.id),
+						),
+					),
+				ListCores: () => Effect.succeed(state.cores),
+				// Nothing synced from another device, and nothing reads a save back.
+				GetChosenPreferences: () => Effect.succeed({}),
+				EditPreferences: () => Effect.never,
+			}),
+			auth,
+		]),
+	)
+
+	const cores = Layer.effect(
+		Cores,
+		Effect.map(
+			Layer.build(
+				fakeGroup('Core', CoreRpcs, { WatchWorkflows: () => Stream.make([]) }).pipe(
+					Layer.merge(auth),
+				),
+			),
+			(handlers) =>
+				Cores.of({
+					client: () => Effect.provide(RpcTest.makeClient(CoreRpcs), handlers),
+					reachable: () => Stream.make('online' as const),
+				}),
+		),
+	)
+
+	return Layer.mergeAll(
+		desktop,
+		engine,
+		backend,
+		cores,
+		Modrinth.layer({ userAgent: 'amberite/app' }),
+	).pipe(
+		Layer.provideMerge(Session.follow(Stream.make(signedIn))),
+		Layer.provideMerge(Reactivity.layer),
+	)
+}

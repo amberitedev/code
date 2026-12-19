@@ -22,6 +22,7 @@
 		"dev:web": "node scripts/dev-runner.ts dev --hide-windows --open-tabs",
 		"dev:open": "node scripts/dev-runner.ts open",
 		"check:changed": "node scripts/check-changed.ts",
+		"parity": "node packages/fixtures/parity/cli.ts",
 		"scenarios": "node scripts/scenarios.ts",
 		"scenarios:prove": "node scripts/prove-scenario.ts",
 		"sync:repos": "node scripts/sync-repos.ts",

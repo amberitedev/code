@@ -279,6 +279,9 @@ importers:
         specifier: ^2.17.1
         version: 2.17.1
     devDependencies:
+      '@amberite/fixtures':
+        specifier: workspace:*
+        version: link:../../packages/fixtures
       '@tailwindcss/vite':
         specifier: 4.3.5
         version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.0(@types/node@24.12.2)(@volar/typescript@2.4.15(typescript@7.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.108.2)(terser@5.46.0)(tsrs@7.1.0-beta.tsrs7)(typescript@7.0.2)(yaml@2.9.1))
@@ -460,6 +463,9 @@ importers:
 
   packages/fixtures:
     dependencies:
+      '@amberite/client-runtime':
+        specifier: workspace:*
+        version: link:../client-runtime
       '@amberite/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -479,9 +485,21 @@ importers:
       '@types/node':
         specifier: ^24
         version: 24.12.2
+      '@types/pngjs':
+        specifier: ^6.0.5
+        version: 6.0.5
       e2e:
         specifier: 0.26.1
         version: 0.26.1
+      pixelmatch:
+        specifier: ^8.0.0
+        version: 8.0.0
+      playwright-core:
+        specifier: 1.65.1
+        version: 1.65.1
+      pngjs:
+        specifier: ^7.0.0
+        version: 7.0.0
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -2576,6 +2594,9 @@ packages:
 
   '@types/node@26.6.11':
     resolution: {integrity: sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==}
+
+  '@types/pngjs@6.0.5':
+    resolution: {integrity: sha512-0k5eKfrA83JOZPppLtS2C7OUtyNAl2wKNxfyYl9Q5g9lPkgBl/9hNyAu6HuEH2J4XmIv2znEpkDd0SaZVxW6iQ==}
 
   '@types/stats.js@0.17.4':
     resolution: {integrity: sha512-jIBvWWShCvlBqBNIZt0KAshWpvSjhkwkEu4ZUcASoAvhmrgAUI2t1dXrjSL4xXVLB4FznPrIsX3nKXFl/Dt4vA==}
@@ -5728,6 +5749,10 @@ snapshots:
   '@types/node@26.6.11':
     dependencies:
       undici-types: 8.9.0
+
+  '@types/pngjs@6.0.5':
+    dependencies:
+      '@types/node': 24.12.2
 
   '@types/stats.js@0.17.4': {}
 

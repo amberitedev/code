@@ -31,6 +31,8 @@
 		"src/**/*.ts",
 		"kit/**/*.ts",
 		"fixtures/**/*.ts",
+		"states/**/*.ts",
+		"parity/**/*.ts",
 		"scenarios/**/*.ts",
 		"e2e.config.ts"
 	]

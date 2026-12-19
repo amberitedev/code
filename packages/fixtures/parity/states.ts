@@ -1,0 +1,61 @@
+// The screens both Apps must match: where each one starts and the steps that reach it. Both Apps
+// get the same steps, so a step names what a person sees, not how either App builds it.
+
+/** One thing a person does. `click` finds a tab, link, button, menu item or checkbox by its name. */
+export type Step =
+	| { readonly click: string }
+	| { readonly clickFirst: string }
+	| { readonly type: string; readonly into: string }
+
+export interface State {
+	/** `<area>/<state>`. The area is the page an agent owns. */
+	readonly id: string
+	/** The route the App opens before the steps. */
+	readonly at: string
+	readonly steps: ReadonlyArray<Step>
+	/** Share of pixels allowed to differ, from 0 to 1, when the default does not suit. */
+	readonly margin?: number
+	/** Why the margin differs. */
+	readonly why?: string
+}
+
+/** The App's own links to the one instance the fixture has. */
+const openSurvival: Step = { clickFirst: 'a[href^="/instance/"]' }
+
+export const STATES: ReadonlyArray<State> = [
+	{ id: 'browse/modpacks', at: '/browse/modpack', steps: [] },
+	{ id: 'browse/mods', at: '/browse/mod', steps: [] },
+	{ id: 'browse/resource-packs', at: '/browse/resourcepack', steps: [] },
+	{ id: 'browse/data-packs', at: '/browse/datapack', steps: [] },
+	{ id: 'browse/shaders', at: '/browse/shader', steps: [] },
+	{ id: 'browse/servers', at: '/browse/server', steps: [] },
+	{ id: 'browse/tab-mods', at: '/browse/modpack', steps: [{ click: 'Mods' }] },
+	{ id: 'browse/page-2', at: '/browse/mod', steps: [{ click: '2' }] },
+	{ id: 'browse/search', at: '/browse/mod', steps: [{ type: 'sodium', into: 'Search' }] },
+	{
+		id: 'browse/no-results',
+		at: '/browse/mod',
+		steps: [{ type: 'qzxwvplmkj', into: 'Search' }],
+	},
+	{
+		id: 'browse/from-instance',
+		at: '/',
+		steps: [openSurvival, { click: 'Browse content' }],
+	},
+
+	{ id: 'instance/content', at: '/', steps: [openSurvival] },
+	{ id: 'instance/content-mods', at: '/', steps: [openSurvival, { click: 'Mods' }] },
+	{
+		id: 'instance/content-search-empty',
+		at: '/',
+		steps: [openSurvival, { type: 'qzxwvplmkj', into: 'Search' }],
+	},
+	{ id: 'instance/worlds', at: '/', steps: [openSurvival, { click: 'Worlds' }] },
+	{ id: 'instance/share', at: '/', steps: [openSurvival, { click: 'Share' }] },
+	{ id: 'instance/history', at: '/', steps: [openSurvival, { click: 'History' }] },
+	{
+		id: 'instance/history-open',
+		at: '/',
+		steps: [openSurvival, { click: 'History' }, { click: 'Shared' }],
+	},
+]
