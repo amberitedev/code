@@ -6,7 +6,7 @@ import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 
 import { openBrowser, pool, show, type Shown, WebCache } from './browser.ts'
-import { comparePictures, compareSteps } from './compare.ts'
+import { averager, comparePictures, compareSteps } from './compare.ts'
 import { comparePieces } from './elements.ts'
 import { writeReport } from './report.ts'
 import { areaOf, STATES, type State } from './states.ts'
@@ -38,6 +38,8 @@ const file = (dir: string, state: State, suffix: string) =>
 
 interface Recorded {
 	readonly time: number
+	/** The old App's instance id. The fake instance takes it, so its placeholder icon has the same color. */
+	readonly instance?: string
 	readonly states: Record<string, Pick<Shown, 'pieces' | 'landed' | 'failedStep'>>
 }
 
@@ -65,6 +67,14 @@ async function capture(oldUrl: string, names: ReadonlyArray<string>) {
 	const { browser, context } = await openBrowser(cache, time)
 	NodeFS.mkdirSync(OLD, { recursive: true })
 	try {
+		const home = await context.newPage()
+		await home.goto(`${start.origin}/${start.search}${start.hash}`)
+		const instance = await home
+			.locator('a[href^="/instance/"]')
+			.first()
+			.getAttribute('href', { timeout: 15000 })
+			.then((href) => (href ? decodeURIComponent(href.split('/')[2] ?? '') : recorded.instance))
+		await home.close()
 		const shown = await pool(pick(names), 4, async (state) => {
 			const result = await show(
 				context,
@@ -78,7 +88,7 @@ async function capture(oldUrl: string, names: ReadonlyArray<string>) {
 			return [state.id, kept] as const
 		})
 		const states = { ...recorded.states, ...Object.fromEntries(shown) }
-		NodeFS.writeFileSync(recordedFile, JSON.stringify({ time, states }, null, '\t'))
+		NodeFS.writeFileSync(recordedFile, JSON.stringify({ time, instance, states }, null, '\t'))
 	} finally {
 		cache.save()
 		await browser.close()
@@ -132,15 +142,16 @@ async function check(names: ReadonlyArray<string>) {
 		const { browser, context } = await openBrowser(cache, recorded.time)
 		try {
 			// The first load compiles the App; later ones reuse it.
-			await show(context, (route) => `${origin}/parity.html?at=${route}`, STATES[0]!)
+			const at = (route: string) =>
+				`${origin}/parity.html?${new URLSearchParams({ at: route, instance: recorded.instance ?? 'survival' })}`
+			await show(context, at, STATES[0]!)
 			return await pool(states, 4, async (state) => {
 				const old = recorded.states[state.id]!
-				const now = await show(
-					context,
-					(route) => `${origin}/parity.html?at=${encodeURIComponent(route)}`,
-					state,
-				)
-				const pieces = comparePieces(old.pieces, now.pieces)
+				const now = await show(context, at, state)
+				const pieces = comparePieces(old.pieces, now.pieces, {
+					before: averager(NodeFS.readFileSync(file(OLD, state, '.png'))),
+					after: averager(now.png),
+				})
 				const picture = comparePictures(
 					NodeFS.readFileSync(file(OLD, state, '.png')),
 					now.png,
@@ -203,8 +214,11 @@ async function check(names: ReadonlyArray<string>) {
 		if (result.pass) continue
 		for (const step of result.steps) console.log(`  steps: ${step}`)
 		for (const line of result.pieces.lines.slice(0, 25)) console.log(`  ${line}`)
-		if (result.pieces.lines.length > 25)
-			console.log(`  and ${result.pieces.lines.length - 25} more differences`)
+		if (result.pieces.lines.length > 25) {
+			const all = file(NEW, result.state, '.differences.txt')
+			NodeFS.writeFileSync(all, `${result.pieces.lines.join('\n')}\n`)
+			console.log(`  and ${result.pieces.lines.length - 25} more differences, all in ${all}`)
+		}
 		for (const [index, box] of result.regions.entries())
 			console.log(
 				`  pixels differ most at x ${box.x}-${box.x + box.width}, y ${box.y}-${box.y + box.height}` +

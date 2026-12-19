@@ -162,7 +162,8 @@ export const collect = (area: Area) => `(() => {
 	for (const element of document.querySelectorAll(controls)) {
 		const name = label(element)
 		if (name) named.add(element)
-		add(element, 'control', name, name ? texts(element) : [])
+		// A button that draws nothing itself, such as one that shows only on hover, is only its icon.
+		if (name || painted(getComputedStyle(element))) add(element, 'control', name, name ? texts(element) : [])
 	}
 	for (const element of document.querySelectorAll(fields)) {
 		add(element, 'field', clean(element.getAttribute('placeholder')) || clean(element.getAttribute('aria-label')) || clean(element.value), [])
@@ -202,8 +203,12 @@ export const collect = (area: Area) => `(() => {
 
 /** How far a piece may move or grow, in pixels, before it counts. */
 const MOVE = 4
-/** How far two colors may be apart, out of 441 (black to white), before they count. */
-const COLOR = 40
+/**
+ * How far two colors may be apart before they count, in CIE Lab units (black to white is 100).
+ * Calibrated on reviewed screens: a dark tile turning from maroon to gray-green is 17, an icon
+ * reviewers could not tell apart was 10.
+ */
+const COLOR = 12
 
 const LABEL: Record<Piece['kind'], string> = {
 	control: 'button or link',
@@ -227,9 +232,20 @@ const distance = (a: Piece, b: Piece) => {
 	const [bx, by] = middle(b)
 	return Math.hypot(ax - bx, ay - by)
 }
-const rgb = (color: string) => (color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number)
+/** An `rgb(r, g, b)` color in CIE Lab, where distance follows what the eye sees. */
+function lab(color: string): ReadonlyArray<number> {
+	const [r = 0, g = 0, b = 0] = (color.match(/[\d.]+/g) ?? []).map((value) => {
+		const channel = Number(value) / 255
+		return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+	})
+	const f = (value: number) => (value > 0.008856 ? Math.cbrt(value) : 7.787 * value + 16 / 116)
+	const x = f((r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047)
+	const y = f(r * 0.2126 + g * 0.7152 + b * 0.0722)
+	const z = f((r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883)
+	return [116 * y - 16, 500 * (x - y), 200 * (y - z)]
+}
 const colorApart = (a: string, b: string) => {
-	const [x, y] = [rgb(a), rgb(b)]
+	const [x, y] = [lab(a), lab(b)]
 	return Math.hypot(...x.map((value, index) => value - (y[index] ?? 0)))
 }
 
@@ -275,6 +291,8 @@ function pairUp(
 export function comparePieces(
 	before: ReadonlyArray<Piece>,
 	after: ReadonlyArray<Piece>,
+	/** The average color each App's picture shows inside a piece's box. */
+	looks: { readonly before: (piece: Piece) => string; readonly after: (piece: Piece) => string },
 ): PieceDiff {
 	const free = new Set(after)
 	const pairs = pairUp(before, free, (old, now) => old.name !== '' && key(old) === key(now))
@@ -330,6 +348,11 @@ export function comparePieces(
 			// Only text shows its font.
 			old.name === '' || oldWeight === weight ? '' : `weight ${oldWeight} → ${weight}`,
 			old.name === '' || Math.abs(oldSize - size) <= 0.5 ? '' : `size ${oldSize}px → ${size}px`,
+			// An icon or box can change what it shows, such as its picture or tint, with no style change.
+			(old.kind === 'image' || old.kind === 'shape') &&
+			colorApart(looks.before(old), looks.after(now)) > COLOR
+				? `looks ${looks.before(old)} → ${looks.after(now)} on average`
+				: '',
 		].filter(Boolean)
 		if (changes.length > 0)
 			restyled.push(`restyled: ${said(now)} ${at(now)}: ${changes.join(', ')}`)

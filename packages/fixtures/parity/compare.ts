@@ -30,6 +30,23 @@ export interface PictureDiff {
 	readonly crops: ReadonlyArray<Buffer>
 }
 
+/** The average color `png` shows inside a box, as `rgb(r, g, b)`. */
+export function averager(png: Buffer) {
+	const { data, width, height } = PNG.sync.read(png)
+	return (box: Omit<Box, 'pixels'>) => {
+		const sum = [0, 0, 0]
+		let count = 0
+		for (let y = Math.max(0, box.y); y < Math.min(height, box.y + box.height); y++) {
+			for (let x = Math.max(0, box.x); x < Math.min(width, box.x + box.width); x++) {
+				const at = (y * width + x) * 4
+				for (let channel = 0; channel < 3; channel++) sum[channel]! += data[at + channel]!
+				count++
+			}
+		}
+		return `rgb(${sum.map((value) => Math.round(value / Math.max(1, count))).join(', ')})`
+	}
+}
+
 const CELL = 16
 const PAD = 24
 

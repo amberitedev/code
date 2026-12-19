@@ -9,7 +9,10 @@ import * as Layer from 'effect/Layer'
 
 import { mountApp } from './mount.ts'
 
-// The harness opens `parity.html?at=<route>`; the App's router reads the address bar.
-history.replaceState(null, '', new URLSearchParams(location.search).get('at') ?? '/')
+// The harness opens `parity.html?at=<route>&instance=<id>`; the App's router reads the address bar.
+const search = new URLSearchParams(location.search)
+history.replaceState(null, '', search.get('at') ?? '/')
 
-Layer.launch(mountApp(fakeClients(defaultState(DateTime.nowUnsafe())))).pipe(Effect.runFork)
+Layer.launch(
+	mountApp(fakeClients(defaultState(DateTime.nowUnsafe(), search.get('instance') ?? undefined))),
+).pipe(Effect.runFork)

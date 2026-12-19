@@ -61,8 +61,11 @@ export const freshSettings: ClientSettings = {
 	autoDownloadUpdates: null,
 }
 
-/** The `default` fixture, made a few minutes before `now`, as the real one is before a capture. */
-export const defaultState = (now: DateTime.Utc): FixtureState => {
+/**
+ * The `default` fixture, made a few minutes before `now`, as the real one is before a capture.
+ * `survival` is the instance's id: an instance's placeholder icon takes its color from it.
+ */
+export const defaultState = (now: DateTime.Utc, survival = 'survival'): FixtureState => {
 	const ago = (minutes: number) => DateTime.subtract(now, { minutes })
 	const iso = (minutes: number) => DateTime.formatIso(ago(minutes))
 	const account = (id: string) => ({
@@ -102,7 +105,7 @@ export const defaultState = (now: DateTime.Utc): FixtureState => {
 		instances: [
 			{
 				instance: {
-					id: 'survival',
+					id: survival,
 					kind: { _tag: 'Client' },
 					path: 'Survival',
 					installStage: 'installed',
