@@ -219,7 +219,7 @@ export async function show(
 		await page.addStyleTag({
 			content: '[role=tooltip], .v-popper__popper { display: none !important; }',
 		})
-		await page.waitForTimeout(150)
+		await page.waitForTimeout(600)
 		return {
 			png: await page.screenshot({ animations: 'disabled', caret: 'hide' }),
 			pieces: (await page.evaluate(collect(areaOf(state)))) as ReadonlyArray<Piece>,

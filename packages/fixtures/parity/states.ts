@@ -70,7 +70,7 @@ export const STATES: ReadonlyArray<State> = [
 			openSurvival,
 			{ click: 'Browse content' },
 			{ type: 'sodium', into: 'Search' },
-			{ click: 'Sodium' },
+			{ clickFirst: 'a[href*="/project/"]' },
 		],
 	},
 	{ id: 'browse/modpacks', at: '/browse/modpack', panel: true, steps: [] },
