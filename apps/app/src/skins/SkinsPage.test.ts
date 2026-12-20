@@ -34,7 +34,9 @@ const scene = Effect.map(HtmlScene.make(SkinsPageNoDeps, {}), (scene) =>
 		])
 		// The page scrolls with OverlayScrollbars.
 		.expectMount(OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } }))
-		.expectMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden', y: 'scroll' } } })),
+		.expectMount(
+			OverlayScrollbarsMount({ fade: true, options: { overflow: { x: 'hidden', y: 'scroll' } } }),
+		),
 )
 
 it.effect('a click previews the skin and Apply wears it', () =>
