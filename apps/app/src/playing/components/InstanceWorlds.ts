@@ -402,42 +402,43 @@ export const InstanceWorldsNoDeps = Html.component({
 				size: 'lg',
 			}).children(CompassIcon(h).class('size-5'), intl.formatMessage(messages.browseServers)),
 		]
+		const empty = worlds !== null && worlds.length === 0
 		return h.div.class('flex flex-col gap-2').children(
-			worlds !== null && worlds.length === 0
-				? EmptyState(h, {
-						type: 'empty-inbox',
-						heading: intl.formatMessage(messages.emptyHeading),
-						description: intl.formatMessage(messages.emptyDescription),
-						actions: addButtons,
-					})
-				: [
-						h.div.class('flex flex-wrap items-center gap-2').children(
-							Input(h, {
-								key: 'search',
-								value: model.search,
-								icon: SearchIcon,
-								type: 'text',
-								size: 'medium',
-								placeholder: intl.formatMessage(messages.search, { count: worlds?.length ?? 0 }),
-								clearable: true,
-								wrapperClass: 'min-w-0 flex-1',
-								onInput: (value) => Message.ChangedSearch({ search: String(value ?? '') }),
-								onClear: Message.ChangedSearch({ search: '' }),
-							}),
-							h.div.class('flex gap-2').children(...addButtons),
-						),
-						FilterPills(h, {
-							value: model.filter === 'all' ? [] : [model.filter],
-							options: [
-								{ id: 'singleplayer', label: intl.formatMessage(messages.singleplayer) },
-								{ id: 'server', label: intl.formatMessage(messages.server) },
-							],
-							all: intl.formatMessage(messages.all),
-							onInput: (filters) => Message.PickedFilter({ filters }),
-						}),
+			empty &&
+				EmptyState(h, {
+					type: 'empty-inbox',
+					heading: intl.formatMessage(messages.emptyHeading),
+					description: intl.formatMessage(messages.emptyDescription),
+					actions: addButtons,
+				}),
+			!empty &&
+				h.div.class('flex flex-wrap items-center gap-2').children(
+					Input(h, {
+						key: 'search',
+						value: model.search,
+						icon: SearchIcon,
+						type: 'text',
+						size: 'medium',
+						placeholder: intl.formatMessage(messages.search, { count: worlds?.length ?? 0 }),
+						clearable: true,
+						wrapperClass: 'min-w-0 flex-1',
+						onInput: (value) => Message.ChangedSearch({ search: String(value ?? '') }),
+						onClear: Message.ChangedSearch({ search: '' }),
+					}),
+					h.div.class('flex gap-2').children(...addButtons),
+				),
+			!empty &&
+				FilterPills(h, {
+					value: model.filter === 'all' ? [] : [model.filter],
+					options: [
+						{ id: 'singleplayer', label: intl.formatMessage(messages.singleplayer) },
+						{ id: 'server', label: intl.formatMessage(messages.server) },
 					],
+					all: intl.formatMessage(messages.all),
+					onInput: (filters) => Message.PickedFilter({ filters }),
+				}),
 			worlds !== null &&
-				worlds.length > 0 &&
+				!empty &&
 				shown.length === 0 &&
 				h.div
 					.key('empty')
