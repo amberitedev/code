@@ -1,12 +1,30 @@
 import './TabbedModal.css'
 
+import ChevronLeftIcon from '@modrinth/assets/icons/chevron-left.svg?view'
+import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
+import PanelLeftCloseIcon from '@modrinth/assets/icons/panel-left-close.svg?view'
+import PanelLeftOpenIcon from '@modrinth/assets/icons/panel-left-open.svg?view'
+import XIcon from '@modrinth/assets/icons/x.svg?view'
+import * as Effect from 'effect/Effect'
+import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
-import { UiSchema } from 'effect/ui'
+import * as Stream from 'effect/Stream'
+import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { defineMessages } from '../../composables/i18n.ts'
 import type { Icon } from '../../icons/Icon.ts'
+import { I18n } from '../../providers/i18n.ts'
+import { commonMessages } from '../../utils/common-messages.ts'
+import { Tooltip } from '../floating/Tooltip.ts'
 import { NewModal } from './NewModal.ts'
 import { ScrollFadesMount } from './scroll-fades.ts'
+
+const messages = defineMessages({
+	expandSidebar: { id: 'modal.tabbed.expand-sidebar', defaultMessage: 'Expand sidebar' },
+	collapseSidebar: { id: 'modal.tabbed.collapse-sidebar', defaultMessage: 'Collapse sidebar' },
+	collapse: { id: 'modal.tabbed.collapse', defaultMessage: 'Collapse' },
+})
 
 const IconSchema = Schema.declare((input: unknown): input is Icon => typeof input === 'function')
 
@@ -24,6 +42,9 @@ const Message = UiSchema.TaggedEnum({
 	Hid: {},
 	AfterHid: {},
 	ClickedTab: { value: Schema.String },
+	ClickedBack: {},
+	ToggledRail: {},
+	Resized: { width: Schema.Number },
 })
 
 export const TabbedModalEvents = UiSchema.TaggedEnum({
@@ -34,6 +55,24 @@ export const TabbedModalEvents = UiSchema.TaggedEnum({
 	Selected: { value: Schema.String },
 })
 
+const MOBILE_MAX_WIDTH = 640
+const RAIL_MAX_WIDTH = 900
+
+// The window's width now and whenever it changes, for the layout.
+export const ViewportWidth = Mount.makeStream('TabbedModalViewportWidth', { args: {} }, () =>
+	Stream.callback<number>((queue) =>
+		Effect.acquireRelease(
+			Effect.sync(() => {
+				const report = () => Queue.offerUnsafe(queue, window.innerWidth)
+				report()
+				window.addEventListener('resize', report, { passive: true })
+				return () => window.removeEventListener('resize', report)
+			}),
+			(release) => Effect.sync(release),
+		),
+	).pipe(Stream.changes),
+)
+
 /** A gradient at a scroller's edge, shown while more is hidden past it: see `ScrollFadesMount`. */
 const FADES = {
 	sidebarTop:
@@ -42,17 +81,23 @@ const FADES = {
 		'pointer-events-none absolute top-0 right-0 left-0 z-10 h-4 max-h-0 bg-linear-to-b from-surface-2 to-transparent opacity-0 transition-all duration-200 ease-out group-data-[fade-top]:max-h-4 group-data-[fade-top]:opacity-100',
 	contentBottom:
 		'pointer-events-none absolute right-0 bottom-0 left-0 z-10 h-6 max-h-0 bg-linear-to-t from-surface-2 to-transparent opacity-0 transition-all duration-200 ease-out group-data-[fade-bottom]:max-h-6 group-data-[fade-bottom]:opacity-100',
+	railDivider:
+		'pointer-events-none absolute inset-x-0 bottom-0 z-10 h-px bg-surface-5 opacity-0 transition-opacity duration-200 ease-out group-data-[fade-bottom]:opacity-100 group-data-[fade-top]:opacity-100',
 	sidebarDivider:
 		'pointer-events-none absolute -inset-x-4 bottom-0 z-10 h-px bg-surface-5 opacity-0 transition-opacity duration-200 ease-out group-data-[fade-bottom]:opacity-100 group-data-[fade-top]:opacity-100',
 }
 
 const BADGE_CLASS =
 	'shrink-0 rounded-full bg-highlight-blue px-1.5 py-0.5 text-xs font-bold text-blue'
+const RAIL_ITEM_CLASS =
+	'relative flex h-11 w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-lg border-none px-4 text-left text-base leading-5 font-medium no-underline transition-all active:scale-[0.97]'
+const RAIL_TRANSITION = 'duration-200 ease-out motion-reduce:transition-none'
 
 /**
  * A modal with its tabs in a sidebar and the selected one's `content` beside them, as the old
- * `TabbedModal` drew it on a wide window. The parent owns `open` and `selected`. The `footer`
- * slot goes under the tabs.
+ * `TabbedModal` drew it: a sidebar on a wide window, a rail of icons at 900px or narrower (when
+ * there is no `footer`), and on a phone a list of tabs that opens each one on its own page. The
+ * parent owns `open` and `selected`. `hasFooter` says the `footer` slot goes under the tabs.
  */
 export const TabbedModal = Html.component({
 	name: 'TabbedModal',
@@ -61,20 +106,239 @@ export const TabbedModal = Html.component({
 		header: Schema.String,
 		tabs: Schema.Array(TabbedModalTab),
 		selected: Schema.String,
+		hasFooter: Schema.optional(Schema.Boolean),
 	}),
-	model: Schema.Null,
+	model: Schema.Struct({
+		width: Schema.NullOr(Schema.Number),
+		railExpanded: Schema.Boolean,
+		detail: Schema.Boolean,
+	}),
 	message: Message,
 	events: TabbedModalEvents,
+	reads: { intl: I18n },
 	slots: ['content', 'footer'],
 }).make({
-	init: () => null,
+	init: () => ({ width: null, railExpanded: false, detail: false }),
 	update: {
 		Hid: ($) => $.emit(TabbedModalEvents.Hide()),
-		AfterHid: ($) => $.emit(TabbedModalEvents.AfterHide()),
-		ClickedTab: ($, { value }) => $.emit(TabbedModalEvents.Selected({ value })),
+		AfterHid: ($) => $.evolve({ detail: false }).emit(TabbedModalEvents.AfterHide()),
+		ClickedTab: ($, { value }) =>
+			$.evolve({ detail: true }).emit(TabbedModalEvents.Selected({ value })),
+		ClickedBack: ($) => $.evolve({ detail: false }),
+		ToggledRail: ($) => $.evolve({ railExpanded: (expanded) => !expanded }),
+		Resized: ($, { width }) => $.evolve({ width }),
 	},
-	view: (h) => {
-		const { open, header, tabs, selected } = h.props
+	view: (h, model) => {
+		const intl = h.reads.intl
+		const { open, header, tabs, selected, hasFooter = false } = h.props
+		const { width, railExpanded } = model
+		const layout =
+			width === null || width > RAIL_MAX_WIDTH
+				? 'desktop'
+				: width <= MOBILE_MAX_WIDTH
+					? 'mobile'
+					: hasFooter
+						? 'desktop'
+						: 'rail'
+		const mobile = layout === 'mobile'
+		const rail = layout === 'rail'
+		const showDetail = mobile && model.detail
+		const selectedTab = tabs.find((tab) => tab.value === selected)
+		const headingId = 'tabbed-modal-heading'
+		const startsCategory = (index: number) => {
+			const category = tabs[index]?.category
+			return category !== undefined && category !== tabs[index - 1]?.category
+		}
+		const fadeClass = (visible: boolean) => [
+			'transition-opacity',
+			RAIL_TRANSITION,
+			visible ? 'opacity-100' : 'opacity-0',
+		]
+		const dividerClass = [
+			'mx-auto my-1 h-px shrink-0 bg-surface-5 transition-[width]',
+			RAIL_TRANSITION,
+			railExpanded ? 'w-full' : 'w-8',
+		]
+		const gridClass = mobile
+			? 'flex flex-1 flex-col'
+			: rail
+				? [
+						'grid h-[min(65vh,640px)] transition-[grid-template-columns]',
+						RAIL_TRANSITION,
+						railExpanded ? 'grid-cols-[250px_minmax(0,1fr)]' : 'grid-cols-[76px_minmax(0,1fr)]',
+					]
+				: 'grid h-[min(65vh,640px)] grid-cols-[250px_minmax(0,1fr)]'
+		const sidebarClass = mobile
+			? 'flex-1 gap-4 p-4'
+			: rail
+				? 'py-3'
+				: hasFooter
+					? 'gap-2 px-4 pt-4 pb-2'
+					: 'gap-2 px-4 pt-4'
+		const tabColors = (isSelected: boolean) =>
+			isSelected
+				? 'bg-button-bgSelected font-semibold text-button-textSelected'
+				: 'bg-transparent text-primary hover:bg-surface-4 hover:text-contrast'
+
+		const railTab = (tab: TabbedModalTab, index: number) => {
+			const isSelected = tab.value === selected
+			return [
+				index > 0 && tab.category !== tabs[index - 1]?.category
+					? h.div
+							.key(`divider-${tab.value}`)
+							.attr('aria-hidden', 'true')
+							.class(...dividerClass)
+					: false,
+				startsCategory(index)
+					? h.div
+							.key(`category-${tab.value}`)
+							.attr('aria-hidden', railExpanded ? undefined : 'true')
+							.class(
+								'grid shrink-0 transition-[grid-template-rows,opacity]',
+								RAIL_TRANSITION,
+								railExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+							)
+							.children(
+								h.div
+									.class('overflow-hidden')
+									.children(
+										h.div
+											.class(
+												'truncate px-4 pt-1 pb-1.5 text-sm leading-5 font-extrabold text-secondary uppercase',
+											)
+											.children(tab.category),
+									),
+							)
+					: false,
+				Tooltip(h, {
+					key: tab.value,
+					side: 'right',
+					text: railExpanded ? undefined : tab.label,
+					trigger: h.button
+						.attrs({
+							type: 'button',
+							'aria-label': tab.badge === undefined ? tab.label : `${tab.label} (${tab.badge})`,
+							'aria-current': isSelected ? 'page' : undefined,
+						})
+						.class(RAIL_ITEM_CLASS, tabColors(isSelected))
+						.on('click', Message.ClickedTab({ value: tab.value }))
+						.children(
+							tab.icon(h).class('size-5 shrink-0'),
+							h.span
+								.attr('aria-hidden', 'true')
+								.class('min-w-0 flex-1 truncate', ...fadeClass(railExpanded))
+								.children(tab.label),
+							tab.badge !== undefined && [
+								h.span
+									.attr('aria-hidden', 'true')
+									.class(BADGE_CLASS, ...fadeClass(railExpanded))
+									.children(tab.badge),
+								h.span
+									.attr('aria-hidden', 'true')
+									.class(
+										'absolute top-2 left-[30px] size-2 rounded-full bg-brand',
+										...fadeClass(!railExpanded),
+									),
+							],
+						),
+				}),
+			] as const
+		}
+
+		const desktopTab = (tab: TabbedModalTab, index: number) => {
+			const isSelected = tab.value === selected
+			return [
+				startsCategory(index)
+					? h.div
+							.key(`category-${tab.value}`)
+							.class(
+								'shrink-0 truncate pb-1.5 text-sm leading-5 font-extrabold text-secondary uppercase',
+								index > 0 && 'mt-3',
+							)
+							.children(tab.category)
+					: false,
+				Tooltip(h, {
+					key: tab.value,
+					truncated: true,
+					text: tab.label,
+					trigger: h.button
+						.attrs({ type: 'button', 'aria-current': isSelected ? 'page' : undefined })
+						.class(
+							'flex min-w-0 shrink-0 scroll-my-8 cursor-pointer items-center gap-2 rounded-lg border-none px-4 py-2.5 text-left text-base leading-5 font-medium no-underline transition-all active:scale-[0.97]',
+							tabColors(isSelected),
+						)
+						.on('click', Message.ClickedTab({ value: tab.value }))
+						.children(
+							tab.icon(h).class('size-5 shrink-0', isSelected && 'text-(--color-selected-icon)'),
+							h.span.class('min-w-0 flex-1 truncate').children(tab.label),
+							tab.badge !== undefined && h.span.class(BADGE_CLASS).children(tab.badge),
+						),
+				}),
+			] as const
+		}
+
+		const mobileList = () => {
+			const groups: Array<Array<{ tab: TabbedModalTab; index: number }>> = []
+			tabs.forEach((tab, index) => {
+				if (index === 0 || tab.category !== tabs[index - 1]?.category) groups.push([])
+				groups[groups.length - 1]?.push({ tab, index })
+			})
+			return groups.map((group, groupIndex) =>
+				h.div
+					.key(`group-${groupIndex}`)
+					.class('flex shrink-0 flex-col gap-2')
+					.children(
+						group[0]?.tab.category !== undefined &&
+							h.div
+								.class('truncate px-4 text-sm leading-5 font-extrabold text-secondary uppercase')
+								.children(group[0].tab.category),
+						h.div
+							.class(
+								'flex flex-col overflow-hidden rounded-2xl border border-solid border-surface-5 bg-surface-2',
+							)
+							.children(
+								group.map(({ tab }, rowIndex) =>
+									h.button
+										.key(tab.value)
+										.attr('type', 'button')
+										.class(
+											'flex min-h-[52px] w-full cursor-pointer items-center gap-3.5 border-0 border-solid border-surface-4 bg-transparent py-0 pr-3.5 pl-4 text-left text-base font-semibold text-contrast no-underline transition-colors hover:bg-surface-3 active:bg-surface-4',
+											rowIndex < group.length - 1 && 'border-b',
+										)
+										.on('click', Message.ClickedTab({ value: tab.value }))
+										.children(
+											tab.icon(h).class('size-5 shrink-0 text-primary'),
+											h.span.class('min-w-0 flex-1 truncate').children(tab.label),
+											tab.badge !== undefined && h.span.class(BADGE_CLASS).children(tab.badge),
+											ChevronRightIcon(h)
+												.class('size-[18px] shrink-0 text-secondary')
+												.attr('aria-hidden', 'true'),
+										),
+								),
+							),
+					),
+			)
+		}
+
+		const tabList = () =>
+			mobile
+				? h.nav
+						.class(
+							'tabbed-modal-scrollbar flex h-full flex-col gap-4 overflow-y-auto overscroll-contain',
+						)
+						.onMount(ScrollFadesMount({}))
+						.children(mobileList(), h.slots.footer)
+				: h.nav
+						.class(
+							rail
+								? 'tabbed-modal-scrollbar flex h-full flex-col gap-1 overflow-x-hidden overflow-y-auto overscroll-contain px-3 pb-2'
+								: 'tabbed-modal-scrollbar -mr-3 flex h-full flex-col gap-1 overflow-y-auto overscroll-contain pr-3 pb-4',
+						)
+						.onMount(ScrollFadesMount({ selected }))
+						.children(
+							tabs.flatMap((tab, index) => (rail ? railTab(tab, index) : desktopTab(tab, index))),
+						)
+
 		return NewModal(h, {
 			props: {
 				open,
@@ -82,90 +346,142 @@ export const TabbedModal = Html.component({
 				maxWidth: '928px',
 				width: '928px',
 				noPadding: true,
-				bodyClass: '!bg-surface-3 !rounded-xl',
+				hideHeader: mobile,
+				mobileSheet: true,
+				bodyClass: mobile ? '!bg-surface-3' : '!bg-surface-3 !rounded-xl',
+				...(mobile ? { ariaLabelledby: headingId } : {}),
 			},
 			onEmit: { Hide: () => Message.Hid(), AfterHide: () => Message.AfterHid() },
 			slots: {
-				body: h.div
-					.class(
-						'relative grid h-[min(65vh,640px)] grid-cols-[250px_minmax(0,1fr)] overflow-hidden',
-					)
-					.children(
+				body: h.div.children(
+					mobile &&
 						h.div
-							.class('relative flex min-h-0 min-w-0 flex-col gap-2 bg-surface-3 px-4 pt-4 pb-2')
+							.attr('data-sheet-drag-handle', '')
+							.class(
+								'flex touch-none items-center gap-3 border-0 border-b border-solid border-surface-5 pt-2.5 pr-4 pb-4',
+								showDetail ? 'pl-3' : 'pl-5',
+							)
 							.children(
-								h.div
-									.attr('aria-hidden', 'true')
-									.class(
-										'pointer-events-none absolute inset-y-0 right-0 border-0 border-r border-solid border-surface-5',
-									),
-								h.div.class('group relative min-h-0 flex-1').children(
-									h.div.class(FADES.sidebarTop),
-									h.nav
+								showDetail &&
+									h.button
+										.attrs({
+											type: 'button',
+											'aria-label': intl.formatMessage(commonMessages.backButton),
+										})
 										.class(
-											'tabbed-modal-scrollbar -mr-3 flex h-full flex-col gap-1 overflow-y-auto overscroll-contain pr-3 pb-4',
+											'flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-none bg-transparent text-contrast transition-all hover:bg-surface-4 active:scale-95',
 										)
-										.onMount(ScrollFadesMount({ selected }))
-										.children(
-											tabs.flatMap((tab, index) => {
-												const isSelected = tab.value === selected
-												const startsCategory =
-													tab.category !== undefined && tab.category !== tabs[index - 1]?.category
-												return [
-													startsCategory &&
-														h.div
-															.key(`category-${tab.value}`)
-															.class(
-																'shrink-0 truncate pb-1.5 text-sm leading-5 font-extrabold text-secondary uppercase',
-																index > 0 && 'mt-3',
-															)
-															.children(tab.category),
-													h.button
-														.key(tab.value)
-														.attrs({
-															type: 'button',
-															'aria-current': isSelected ? 'page' : undefined,
-														})
-														.class(
-															'flex min-w-0 shrink-0 scroll-my-8 cursor-pointer items-center gap-2 rounded-lg border-none px-4 py-2.5 text-left text-base leading-5 font-medium no-underline transition-all active:scale-[0.97]',
-															isSelected
-																? 'bg-button-bgSelected font-semibold text-button-textSelected'
-																: 'bg-transparent text-primary hover:bg-surface-4 hover:text-contrast',
-														)
-														.on('click', Message.ClickedTab({ value: tab.value }))
-														.children(
-															tab
-																.icon(h)
-																.class(
-																	'size-5 shrink-0',
-																	isSelected && 'text-(--color-selected-icon)',
-																),
-															h.span.class('min-w-0 flex-1 truncate').children(tab.label),
-															tab.badge !== undefined &&
-																h.span.class(BADGE_CLASS).children(tab.badge),
-														),
-												]
-											}),
-										),
-									h.div.attr('aria-hidden', 'true').class(FADES.sidebarDivider),
-								),
-								h.slots.footer,
-							),
-						h.div
-							.class('group relative min-h-0 min-w-0 bg-surface-2')
-							.children(
-								h.div.class(FADES.contentTop),
+										.on('click', Message.ClickedBack())
+										.children(ChevronLeftIcon(h).class('size-6').attr('aria-hidden', 'true')),
 								h.div
-									.class(
-										'tabbed-modal-scrollbar absolute inset-0 overflow-y-auto overscroll-contain',
-									)
-									.onMount(ScrollFadesMount({}))
+									.class('flex min-h-[52px] min-w-0 flex-1 flex-col justify-center gap-0.5')
 									.children(
-										h.div.class('flow-root min-h-full px-6 pt-6 pb-6').children(h.slots.content),
+										showDetail &&
+											h.span
+												.class(
+													'flex min-w-0 items-center gap-1.5 truncate text-sm font-semibold text-secondary',
+												)
+												.children(header),
+										h.h2
+											.attr('id', headingId)
+											.class('m-0 truncate text-2xl leading-[30px] font-semibold text-contrast')
+											.children(showDetail ? (selectedTab?.label ?? '') : header),
 									),
-								h.div.class(FADES.contentBottom),
+								h.button
+									.attrs({
+										type: 'button',
+										'aria-label': intl.formatMessage(commonMessages.closeButton),
+									})
+									.class(
+										'flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-none bg-surface-4 text-primary transition-all hover:text-contrast active:scale-95',
+									)
+									.on('click', Message.Hid())
+									.children(XIcon(h).class('size-5').attr('aria-hidden', 'true')),
 							),
-					),
+					h.div
+						.class(
+							'relative min-h-0 overflow-hidden',
+							...(Array.isArray(gridClass) ? gridClass : [gridClass]),
+						)
+						.onMount(ViewportWidth({}).pipe(Mount.map((next) => Message.Resized({ width: next }))))
+						.children(
+							h.div
+								.class(
+									'relative flex min-h-0 min-w-0 flex-col bg-surface-3',
+									sidebarClass,
+									showDetail && 'hidden',
+								)
+								.children(
+									!mobile &&
+										h.div
+											.attr('aria-hidden', 'true')
+											.class(
+												'pointer-events-none absolute inset-y-0 right-0 border-0 border-r border-solid border-surface-5',
+											),
+									rail &&
+										h.div.class('flex shrink-0 flex-col gap-1 px-3 pb-1').children(
+											Tooltip(h, {
+												key: 'rail-toggle',
+												side: 'right',
+												text: railExpanded ? undefined : intl.formatMessage(messages.expandSidebar),
+												trigger: h.button
+													.attrs({
+														type: 'button',
+														'aria-label': intl.formatMessage(
+															railExpanded ? messages.collapseSidebar : messages.expandSidebar,
+														),
+														'aria-expanded': railExpanded ? 'true' : 'false',
+													})
+													.class(
+														RAIL_ITEM_CLASS,
+														'bg-transparent text-primary hover:bg-surface-4 hover:text-contrast',
+													)
+													.on('click', Message.ToggledRail())
+													.children(
+														(railExpanded ? PanelLeftCloseIcon(h) : PanelLeftOpenIcon(h))
+															.class('size-5 shrink-0')
+															.attr('aria-hidden', 'true'),
+														h.span
+															.attr('aria-hidden', 'true')
+															.class('min-w-0 flex-1 truncate', ...fadeClass(railExpanded))
+															.children(intl.formatMessage(messages.collapse)),
+													),
+											}),
+											h.div.attr('aria-hidden', 'true').class(...dividerClass),
+										),
+									h.div
+										.class('group relative min-h-0 flex-1')
+										.children(
+											h.div.class(FADES.sidebarTop),
+											tabList(),
+											h.div
+												.attr('aria-hidden', 'true')
+												.class(rail ? FADES.railDivider : FADES.sidebarDivider),
+										),
+									!mobile && h.slots.footer,
+								),
+							h.div
+								.class(
+									'group relative min-h-0 min-w-0 bg-surface-2',
+									mobile && 'flex-1',
+									mobile && !showDetail && 'hidden',
+								)
+								.children(
+									h.div.class(FADES.contentTop),
+									h.div
+										.class(
+											'tabbed-modal-scrollbar absolute inset-0 overflow-y-auto overscroll-contain',
+										)
+										.onMount(ScrollFadesMount({}))
+										.children(
+											h.div
+												.class('flow-root min-h-full pt-6 pb-6', mobile ? 'px-5' : 'px-6')
+												.children(h.slots.content),
+										),
+									h.div.class(FADES.contentBottom),
+								),
+						),
+				),
 			},
 		})
 	},

@@ -3,7 +3,7 @@ import './NewModal.css'
 
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Schema from 'effect/Schema'
-import { UiSchema } from 'effect/ui'
+import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Dialog, DialogDismissReason, ScrollArea } from 'effect/ui/kit'
 
@@ -13,20 +13,31 @@ import { commonMessages } from '../../utils/common-messages.ts'
 import { IconButton } from '../base/buttons/IconButton.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
 import { AnimateResizeMount } from './animate-resize.ts'
+import { SheetDragMount } from './sheet-drag.ts'
 
 /**
- * Where the page was last pressed. A modal opens sliding in from there, as the old `NewModal` did
- * from the click that opened it; before any press it opens from the middle.
+ * Where the page was last pressed, and when. A modal opens sliding in from there, as the old
+ * `NewModal` did from the click event that opened it. A modal opened with no press just before
+ * (the old `show()` with no event) opens from the middle.
  */
-const lastPress = { x: globalThis.innerWidth / 2, y: globalThis.innerHeight / 2 }
+const lastPress = { x: 0, y: 0, at: Number.NEGATIVE_INFINITY }
 globalThis.addEventListener?.(
 	'pointerdown',
 	(event) => {
 		lastPress.x = event.clientX
 		lastPress.y = event.clientY
+		lastPress.at = performance.now()
 	},
 	{ capture: true },
 )
+const PRESS_MS = 1000
+const pressOffset = () => {
+	const pressed = performance.now() - lastPress.at < PRESS_MS
+	return {
+		x: pressed ? `calc((-50vw + ${lastPress.x}px) / 16)` : '0px',
+		y: pressed ? `calc((-50vh + ${lastPress.y}px) / 16)` : '0px',
+	}
+}
 
 const Message = UiSchema.TaggedEnum({
 	RequestedClose: { reason: DialogDismissReason },
@@ -175,8 +186,8 @@ export const NewModal = Html.component({
 							.style({
 								'--modal-max-width': h.props.maxWidth ?? '60rem',
 								'--modal-width': h.props.width ?? 'fit-content',
-								'--modal-mouse-x-offset': `calc((-50vw + ${lastPress.x}px) / 16)`,
-								'--modal-mouse-y-offset': `calc((-50vh + ${lastPress.y}px) / 16)`,
+								'--modal-mouse-x-offset': pressOffset().x,
+								'--modal-mouse-y-offset': pressOffset().y,
 							})
 							.children(
 								// The window stays draggable by its top edge while a modal is open.
@@ -192,7 +203,16 @@ export const NewModal = Html.component({
 												'modal-body flex flex-col rounded-2xl border border-solid border-surface-5 bg-bg-raised outline-hidden',
 												h.props.bodyClass,
 											)
-											.onMount(AnimateResizeMount({ enabled: h.props.animateResize !== false })),
+											.attr(
+												'data-sheet-draggable',
+												mobileSheet && closable && !disableClose ? '' : undefined,
+											)
+											.onMount(AnimateResizeMount({ enabled: h.props.animateResize !== false }))
+											.onMount(
+												SheetDragMount({}).pipe(
+													Mount.map(() => Message.RequestedClose({ reason: 'close-press' })),
+												),
+											),
 									)
 									.children(
 										mobileSheet &&

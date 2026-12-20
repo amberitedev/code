@@ -503,6 +503,7 @@ export const SettingsModalNoDeps = Html.component({
 			props: {
 				open: h.props.open,
 				header: intl.formatMessage(commonMessages.settingsLabel),
+				hasFooter: true,
 				selected,
 				tabs: tabs.map((tab) => ({
 					value: tab.value,
