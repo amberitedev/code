@@ -235,8 +235,8 @@ const key = (piece: Piece) =>
 	piece.name
 		.replace(ago, 'ago')
 		.replace(count, '#')
-		// A ping inside a longer line, such as "57 ms US East".
-		.replace(/\b\d+ ms\b/g, '# ms')
+		// A live server number inside a longer line, such as "57 ms US East" or "3,843 recent plays".
+		.replace(/\b[\d.,]+[KMB]? (ms|online|recent plays)\b/gi, '# $1')
 		.replace(/\s+/g, '')
 		.toLowerCase()
 const middle = (piece: Piece) => [piece.x + piece.width / 2, piece.y + piece.height / 2] as const

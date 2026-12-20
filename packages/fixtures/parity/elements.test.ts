@@ -42,6 +42,10 @@ describe('comparing pieces', () => {
 		const before = [icon(870), piece({ name: '6,336', x: 895, y: 458, width: 40 })]
 		const after = [icon(858), piece({ name: '16,332', x: 883, y: 458, width: 52 })]
 		expect(comparePieces(before, after, same).pass).toBe(true)
+		const plays = (name: string) => [piece({ name, x: 300, y: 120, width: 120 })]
+		expect(comparePieces(plays('3,843 recent plays'), plays('3,847 recent plays'), same).pass).toBe(
+			true,
+		)
 		expect(
 			comparePieces(before, [icon(858), piece({ name: '6.3K', x: 883, y: 458, width: 52 })], same)
 				.lines,
