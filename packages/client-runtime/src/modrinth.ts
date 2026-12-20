@@ -170,7 +170,7 @@ export class Modrinth extends Context.Service<
 
 				const teams = RequestResolver.make<GetTeam>(
 					Effect.fn('Modrinth.getTeams')(function* (entries) {
-						const found = yield* api.users.getTeams({
+						const found = yield* api.users.getTeamsV3({
 							query: { ids: entries.map(({ request }) => request.id) },
 						})
 						for (const entry of entries)

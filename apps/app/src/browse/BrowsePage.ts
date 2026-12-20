@@ -719,6 +719,7 @@ export const BrowsePage = Html.component({
 							projectId: hit.projectId,
 							versionId: null,
 							title: hit.title,
+							iconUrl: hit.iconUrl,
 							projectType: hit.projectType,
 							targets: hit.targets,
 						},

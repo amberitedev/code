@@ -27,10 +27,13 @@ const messages = defineMessages({
 export const NewInstanceTab = Schema.Literals(['setup-type', 'import-instance', 'custom-setup'])
 export type NewInstanceTab = typeof NewInstanceTab.Type
 
-/** What a project picked in the search needs, to be installed into the instance made for it. */
+/**
+ * What a project picked in the search needs, to be installed into the instance made for it.
+ * `versionId` null installs the newest that fits.
+ */
 export const PickedProject = Schema.Struct({
 	projectId: Schema.String,
-	versionId: Schema.String,
+	versionId: Schema.NullOr(Schema.String),
 	title: Schema.String,
 	iconUrl: Schema.NullOr(Schema.String),
 	projectType: Schema.String,
@@ -199,7 +202,8 @@ export class OpenInstance extends Command.Service<OpenInstance>()('shell/OpenIns
 }
 
 const NewInstanceMessage = UiSchema.TaggedEnum({
-	Opened: { tab: NewInstanceTab },
+	/** `project` starts the custom setup from it, as the install dialog's "New instance" does. */
+	Opened: { tab: NewInstanceTab, project: Schema.optionalKey(PickedProject) },
 	Closed: {},
 	Create: { request: NewInstanceRequest },
 	ConfirmedDuplicate: {},
@@ -211,6 +215,7 @@ const NewInstanceMessage = UiSchema.TaggedEnum({
 const NewInstanceValue = Schema.Struct({
 	/** The tab the modal opened on, while it is open. */
 	tab: Schema.NullOr(NewInstanceTab),
+	project: Schema.NullOr(PickedProject),
 	/** Counts each opening, so the modal starts fresh each time and still animates out. */
 	run: Schema.Number,
 	/** A modpack the user already has, waiting for them to say whether to make another. */
@@ -251,9 +256,10 @@ export const ProvideNewInstance = Html.component({
 		receives: ['Opened', 'Closed', 'Create', 'ConfirmedDuplicate', 'DismissedDuplicate'],
 	},
 }).make({
-	init: () => ({ tab: null, run: 0, duplicate: null }),
+	init: () => ({ tab: null, project: null, run: 0, duplicate: null }),
 	update: {
-		Opened: ($, { tab }) => $.set({ ...$.model, tab, run: $.model.run + 1 }),
+		Opened: ($, { tab, project }) =>
+			$.set({ ...$.model, tab, project: project ?? null, run: $.model.run + 1 }),
 		Closed: ($) => $.evolve({ tab: null }),
 		Create: ($, { request }) =>
 			$.run(

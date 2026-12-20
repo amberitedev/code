@@ -743,6 +743,13 @@ const Users = HttpApiGroup.make('users')
 			success: Schema.Array(Schema.Array(TeamMember)),
 		}),
 	)
+	// As `getTeams`, with `is_owner`, which v2 leaves out. The engine still reads v2's `Owner` role.
+	.add(
+		HttpApiEndpoint.get('getTeamsV3', '/v3/teams', {
+			query: { ids: JsonList },
+			success: Schema.Array(Schema.Array(TeamMember)),
+		}),
+	)
 
 const Tags = HttpApiGroup.make('tags')
 	.add(
