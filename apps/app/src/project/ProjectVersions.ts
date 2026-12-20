@@ -668,7 +668,8 @@ export const ProjectVersions = <M>(
 							),
 						],
 						name: ({ row }) => [
-							h.div.class('flex min-w-0 flex-col gap-2').children(
+							// The old cell kept an empty slot under the name, 8px with its gap.
+							h.div.class('flex min-w-0 flex-col pb-2').children(
 								h.a
 									.attr('href', versionHref(row.version))
 									.attr('title', `${row.version.versionNumber} - ${row.version.name}`)

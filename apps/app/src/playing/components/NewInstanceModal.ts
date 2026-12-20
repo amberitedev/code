@@ -600,7 +600,12 @@ const loaderVersionArg = (model: Model, queries: Queries) => {
  */
 const NewInstanceModalNoDeps = Html.component({
 	name: 'NewInstanceModal',
-	props: Schema.Struct({ open: Schema.Boolean, tab: NewInstanceTab }),
+	props: Schema.Struct({
+		open: Schema.Boolean,
+		tab: NewInstanceTab,
+		/** A project another dialog picked, which the custom setup starts from. */
+		project: Schema.NullOr(PickedProject),
+	}),
 	model: Model,
 	message: Message,
 	events: NewInstanceModalEvents,
@@ -646,7 +651,23 @@ const NewInstanceModalNoDeps = Html.component({
 		recentIcons: { query: RecentIcons, args: () => ({}) },
 	},
 }).make({
-	init: ({ props }) => fresh(props.tab),
+	init: ($) => {
+		const { tab, project } = $.props
+		if (project === null) return fresh(tab)
+		return $.set({
+			...fresh(tab),
+			project,
+			name: project.title,
+			loader: loadersFor(project)[0] ?? 'vanilla',
+		}).run(
+			RandomizeIcon.make({ current: null }).pipe(
+				Command.match({
+					onSuccess: (icon) => Message.GotIcon({ icon }),
+					onFailure: (error) => Message.Failed({ reason: error.reason }),
+				}),
+			),
+		)
+	},
 	update: {
 		// The old stage drew a random icon each time it opened.
 		WentTo: ($, { tab }) =>

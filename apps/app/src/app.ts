@@ -331,6 +331,7 @@ const ShellView = Html.component({
 				props: {
 					open: h.reads.newInstance.tab !== null,
 					tab: h.reads.newInstance.tab ?? 'setup-type',
+					project: h.reads.newInstance.project,
 				},
 				onEmit: {
 					Closed: () => ShellMessage.ClosedNewInstance(),

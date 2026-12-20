@@ -25,12 +25,6 @@ const messages = defineMessages({
 
 type Route = typeof AppRoute.Type
 
-const PROJECT_PAGES: ReadonlySet<Route['_tag']> = new Set([
-	'Description',
-	'Versions',
-	'Version',
-	'Gallery',
-])
 const SERVER_PAGES: ReadonlySet<Route['_tag']> = new Set([
 	'ServerManageOverview',
 	'ServerManagePlay',
@@ -40,6 +34,25 @@ const SERVER_PAGES: ReadonlySet<Route['_tag']> = new Set([
 	'ServerManageAccess',
 	'ServerManageHistory',
 ])
+
+/**
+ * Browse or a project page installing to something: an instance (`?i=`), a server's (`core`) or
+ * neither. The old rail lit that thing's section, not Discover.
+ */
+const installTarget = (route: Route) => {
+	switch (route._tag) {
+		case 'Browse':
+		case 'Description':
+		case 'Versions':
+		case 'Version':
+		case 'Gallery': {
+			const { i, core } = route.search
+			return core !== undefined ? 'server' : i !== undefined ? 'instance' : 'none'
+		}
+		default:
+			return undefined
+	}
+}
 
 /**
  * One square button of the rail: a link when `href` is given, else a button sending `onClick`.
@@ -100,8 +113,9 @@ export const NavRail = <M, R>(
 		readonly onOpenSettings: M
 		readonly account: View.Child<M, R>
 	},
-) =>
-	h.nav
+) => {
+	const target = installTarget(route)
+	return h.nav
 		.class(
 			'app-grid-navbar flex w-(--left-bar-width) flex-col gap-1 bg-bg-chrome p-2 pt-0 [&>*]:shrink-0',
 		)
@@ -112,6 +126,7 @@ export const NavRail = <M, R>(
 					label: intl.formatMessage(messages.home),
 					href: AppRoute.Home.href(),
 					primary: route._tag === 'Home',
+					subpage: target === 'instance',
 				},
 				PlayIcon(h).class('ml-0.5'),
 			),
@@ -120,8 +135,8 @@ export const NavRail = <M, R>(
 				{
 					label: intl.formatMessage(commonMessages.discoverContentLabel),
 					href: AppRoute.Browse.href({ params: { projectType: 'modpack' } }),
-					primary: route._tag === 'Browse',
-					subpage: PROJECT_PAGES.has(route._tag),
+					primary: route._tag === 'Browse' && target === 'none',
+					subpage: route._tag !== 'Browse' && target === 'none',
 				},
 				CompassIcon(h),
 			),
@@ -150,7 +165,7 @@ export const NavRail = <M, R>(
 					label: intl.formatMessage(messages.modrinthHosting),
 					href: AppRoute.Servers.href(),
 					primary: route._tag === 'Servers',
-					subpage: SERVER_PAGES.has(route._tag),
+					subpage: SERVER_PAGES.has(route._tag) || target === 'server',
 				},
 				ServerStackIcon(h),
 			),
@@ -177,3 +192,4 @@ export const NavRail = <M, R>(
 			),
 			account,
 		)
+}
