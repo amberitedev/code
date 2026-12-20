@@ -6,6 +6,7 @@ import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
+import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { FilterPills } from '@amberite/ui/components/base/FilterPills'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
@@ -17,6 +18,9 @@ import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
+import GlobeIcon from '@modrinth/assets/icons/globe.svg?view'
+import ServerPlusIcon from '@modrinth/assets/icons/server-plus.svg?view'
 import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
@@ -49,6 +53,8 @@ const messages = defineMessages({
 	singleplayer: { id: 'app.instance.worlds.filter-singleplayer', defaultMessage: 'Singleplayer' },
 	server: { id: 'app.instance.worlds.filter-server', defaultMessage: 'Servers' },
 	addServer: { id: 'app.instance.worlds.add-server', defaultMessage: 'Add server' },
+	addByAddress: { id: 'app.instance.worlds.add-by-address', defaultMessage: 'Add by address' },
+	createServer: { id: 'app.instance.worlds.create-server', defaultMessage: 'Create server' },
 	browseServers: { id: 'app.instance.worlds.browse-servers', defaultMessage: 'Browse servers' },
 	emptyHeading: {
 		id: 'app.instance.worlds.no-worlds-heading',
@@ -249,6 +255,7 @@ const Message = UiSchema.TaggedEnum({
 	ConfirmedRemove: {},
 	CancelledRemove: {},
 	ClickedAddServer: {},
+	ToggledAddMenu: { open: Schema.Boolean },
 	ChangedNewServer: { server: NewServer },
 	SubmittedServer: {},
 	ClosedAddServer: {},
@@ -272,6 +279,7 @@ export const InstanceWorldsNoDeps = Html.component({
 		filter: WorldFilter,
 		removing: Schema.NullOr(Removal),
 		newServer: Schema.NullOr(NewServer),
+		addMenuOpen: Schema.Boolean,
 		renaming: Schema.NullOr(Schema.Struct({ world: Schema.String, name: Schema.String })),
 		minecraftRequired: Schema.Boolean,
 	}),
@@ -299,6 +307,7 @@ export const InstanceWorldsNoDeps = Html.component({
 		filter: 'all',
 		removing: null,
 		newServer: null,
+		addMenuOpen: false,
 		renaming: null,
 		minecraftRequired: false,
 	}),
@@ -352,7 +361,8 @@ export const InstanceWorldsNoDeps = Html.component({
 				}).pipe(finished),
 			)
 		},
-		ClickedAddServer: ($) => $.evolve({ newServer: { name: '', address: '' } }),
+		ClickedAddServer: ($) => $.evolve({ newServer: { name: '', address: '' }, addMenuOpen: false }),
+		ToggledAddMenu: ($, { open }) => $.evolve({ addMenuOpen: open }),
 		ChangedNewServer: ($, { server }) => $.evolve({ newServer: server }),
 		ClosedAddServer: ($) => $.evolve({ newServer: null }),
 		SubmittedServer: ($) => {
@@ -389,9 +399,32 @@ export const InstanceWorldsNoDeps = Html.component({
 		const busy = isListed(h.queries.launching, h.props.instanceId) || h.isRunning(PlayInstance)
 		const pings = AsyncResult.isSuccess(h.queries.pings) ? h.queries.pings.value : undefined
 		const addButtons = [
-			Button(h, { type: 'outlined', size: 'lg' })
-				.on('click', Message.ClickedAddServer())
-				.children(PlusIcon(h).class('size-5'), intl.formatMessage(messages.addServer)),
+			ActionMenu(h, {
+				key: 'add-server',
+				label: intl.formatMessage(messages.addServer),
+				open: model.addMenuOpen,
+				onOpenChange: (open) => Message.ToggledAddMenu({ open }),
+				options: [
+					{
+						id: 'add-by-address',
+						label: intl.formatMessage(messages.addByAddress),
+						icon: GlobeIcon,
+						onPick: Message.ClickedAddServer(),
+					},
+					{
+						id: 'create-server',
+						label: intl.formatMessage(messages.createServer),
+						icon: ServerPlusIcon,
+						href: AppRoute.Servers.href(),
+					},
+				],
+				view: ({ button }) =>
+					button(Button(h, { type: 'outlined', size: 'lg' })).children(
+						PlusIcon(h).class('size-5'),
+						intl.formatMessage(messages.addServer),
+						DropdownIcon(h).class('size-5'),
+					),
+			}),
 			ButtonLink(h, {
 				href: AppRoute.Browse.href({
 					params: { projectType: 'server' },

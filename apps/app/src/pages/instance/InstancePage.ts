@@ -58,7 +58,10 @@ export const InstancePage = <M>(h: Html.H<M>, route: InstanceRoute) => {
 		case 'InstanceFiles':
 			return tab(
 				'files',
-				FileList(h, { key: `files:${id}`, props: { where: { _tag: 'Local' }, instanceId: id } }),
+				FileList(h, {
+					key: `files:${id}`,
+					props: { where: { _tag: 'Local' }, instanceId: id, showRefreshButton: true },
+				}),
 			)
 		case 'InstanceShare':
 			return tab('share', ShareTab(h, { key: `share:${id}`, props: { instanceId: id } }))

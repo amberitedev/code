@@ -892,7 +892,12 @@ const ContentListNoDeps = Html.component({
 							.children(
 								h.div
 									.attr('role', 'row')
-									.class(CONTENT_COLUMNS, 'h-12 bg-surface-3')
+									.class(
+										shown.length === 0
+											? 'grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] items-center gap-x-4 px-3'
+											: CONTENT_COLUMNS,
+										'h-12 bg-surface-3',
+									)
 									.children(
 										h.div.class('flex items-center gap-4').children(
 											Checkbox(h, {
@@ -923,7 +928,7 @@ const ContentListNoDeps = Html.component({
 									),
 								shown.length === 0
 									? h.div
-											.class('p-6 text-center text-secondary')
+											.class('flex items-center justify-center py-12')
 											.children(intl.formatMessage(messages.noContentFound))
 									: h.div.class('flex flex-col').children(
 											shown.map((entry, index) =>

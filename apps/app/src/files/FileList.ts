@@ -18,12 +18,15 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { getFileExtension, isEditableFile } from '@amberite/ui/utils/file-extensions'
+import BoxIcon from '@modrinth/assets/icons/box.svg?view'
+import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
+import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import FileIcon from '@modrinth/assets/icons/file.svg?view'
 import FolderArchiveIcon from '@modrinth/assets/icons/folder-archive.svg?view'
 import FolderIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import HomeIcon from '@modrinth/assets/icons/home.svg?view'
-import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
+import MoreHorizontalIcon from '@modrinth/assets/icons/more-horizontal.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SaveIcon from '@modrinth/assets/icons/save.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
@@ -149,6 +152,8 @@ const FileAction = Schema.TaggedUnion({
 	Zip: { request: InstanceZipRequest },
 	Write: { path: Schema.String, text: Schema.String },
 	Upload: { folder: Schema.String, files: Schema.Array(Schema.instanceOf(File)) },
+	/** Lists the folders again, changing nothing. */
+	Refresh: {},
 })
 type FileAction = typeof FileAction.Type
 
@@ -205,6 +210,7 @@ const Message = UiSchema.TaggedEnum({
 	ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
 	Done: { action: Schema.String },
 	Failed: { title: Schema.String, reason: Schema.String },
+	ClickedRefresh: {},
 	Ignored: {},
 })
 
@@ -279,6 +285,8 @@ const run = Effect.fn('files.run')(function* (
 				'files',
 				action.files.map((file) => ({ path: join(action.folder, file.name), file })),
 			)
+		case 'Refresh':
+			return
 	}
 })
 
@@ -414,7 +422,13 @@ const formatDate = (seconds: number) =>
 		seconds * 1000,
 	)
 
-const COLUMNS = 'grid grid-cols-[minmax(0,1fr)_7rem_11rem_11rem_3rem] items-center gap-x-4 px-4'
+// The old table's columns: size shows from 640px of table width, modified from 500px, created
+// from 900px.
+const NAME_CELL = 'flex min-w-0 flex-[2.5_1_0%] items-center gap-3'
+const SIZE_CELL = 'hidden min-w-[100px] flex-[0.5_1_0%] @[640px]:flex'
+const CREATED_CELL = 'hidden min-w-[160px] flex-[0.6_1_0%] @[900px]:ml-8 @[900px]:flex'
+const MODIFIED_CELL = 'hidden min-w-[160px] flex-[0.6_1_0%] @[900px]:ml-8 @[500px]:flex'
+const ACTIONS_CELL = 'flex min-w-[51px] shrink-0 justify-end @[900px]:ml-8'
 
 /**
  * An instance's files, wherever the instance lives: a folder at a time, with creating, renaming,
@@ -422,7 +436,7 @@ const COLUMNS = 'grid grid-cols-[minmax(0,1fr)_7rem_11rem_11rem_3rem] items-cent
  */
 export const FileList = Html.component({
 	name: 'FileList',
-	props: Schema.Struct(At),
+	props: Schema.Struct({ ...At, showRefreshButton: Schema.optional(Schema.Boolean) }),
 	model: Schema.Struct({
 		path: Schema.String,
 		search: Schema.String,
@@ -645,6 +659,14 @@ export const FileList = Html.component({
 						},
 					}),
 				),
+			ClickedRefresh: ($) =>
+				$.run(
+					ChangeFiles.make({
+						where: $.props.where,
+						instanceId: $.props.instanceId,
+						action: { _tag: 'Refresh' },
+					}),
+				),
 			Ignored: ($) => $.model,
 		},
 		view: (h, model) => {
@@ -664,7 +686,14 @@ export const FileList = Html.component({
 			const deleting = dialog._tag === 'Delete' ? dialog.items : []
 			const [onlyDeleting] = deleting
 			return h.div.class('flex flex-col gap-4 pb-6').children(
-				Navbar(h, intl, model.search, segments, model.editing?.name),
+				Navbar(
+					h,
+					intl,
+					model.search,
+					segments,
+					model.editing?.name,
+					h.props.showRefreshButton === true,
+				),
 				model.editing !== null
 					? Editor(h, intl, model.editing)
 					: FileDrop(h, {
@@ -678,29 +707,55 @@ export const FileList = Html.component({
 								drop
 									.root(
 										h.div.class(
-											'overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm data-[drag-over]:border-brand',
+											'@container relative flex flex-col overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm data-[drag-over]:border-brand',
 										),
 									)
 									.children(
-										h.div.class(COLUMNS, 'h-12 bg-surface-3 font-semibold text-secondary').children(
-											h.div.class('flex min-w-0 items-center gap-4').children(
-												Checkbox(h, {
-													key: 'select-all',
-													value: allSelected,
-													indeterminate: !allSelected && selected.length > 0,
-													description: intl.formatMessage(commonMessages.selectAllLabel),
-													onInput: (all) =>
-														Message.SelectedAll({
-															paths: all ? shown.map((item) => item.path) : [],
-														}),
-												}),
-												SortHeader(h, intl.formatMessage(messages.name), 'name', model.sort),
+										h.div
+											.class(
+												'flex h-12 w-full select-none items-center justify-between gap-4 bg-surface-3 pl-3 pr-4 font-medium',
+											)
+											.children(
+												h.div.class(NAME_CELL).children(
+													Checkbox(h, {
+														key: 'select-all',
+														value: allSelected,
+														indeterminate: !allSelected && selected.length > 0,
+														description: intl.formatMessage(commonMessages.selectAllLabel),
+														onInput: (all) =>
+															Message.SelectedAll({
+																paths: all ? shown.map((item) => item.path) : [],
+															}),
+													}),
+													SortHeader(h, intl.formatMessage(messages.name), 'name', model.sort),
+												),
+												SortHeader(
+													h,
+													intl.formatMessage(messages.size),
+													'size',
+													model.sort,
+													SIZE_CELL,
+												),
+												SortHeader(
+													h,
+													intl.formatMessage(messages.created),
+													'created',
+													model.sort,
+													CREATED_CELL,
+												),
+												SortHeader(
+													h,
+													intl.formatMessage(messages.modified),
+													'modified',
+													model.sort,
+													MODIFIED_CELL,
+												),
+												h.span
+													.class(
+														'min-w-[51px] shrink-0 text-nowrap text-right font-semibold text-secondary @[900px]:ml-8',
+													)
+													.children(intl.formatMessage(commonMessages.actionsLabel)),
 											),
-											SortHeader(h, intl.formatMessage(messages.size), 'size', model.sort),
-											SortHeader(h, intl.formatMessage(messages.created), 'created', model.sort),
-											SortHeader(h, intl.formatMessage(messages.modified), 'modified', model.sort),
-											h.span,
-										),
 										AsyncResult.match(h.queries.files, {
 											onInitial: () => h.div.class('h-24'),
 											onFailure: ({ cause }) =>
@@ -719,10 +774,10 @@ export const FileList = Html.component({
 															description: intl.formatMessage(messages.emptyDescription),
 														})
 													: h.div
-															.class('flex flex-col divide-y divide-surface-4 bg-surface-2')
+															.class('flex flex-col')
 															.children(
-																shown.map((item) =>
-																	Row(h, intl, item, model.selected.includes(item.path)),
+																shown.map((item, index) =>
+																	Row(h, intl, item, model.selected.includes(item.path), index),
 																),
 															),
 										}),
@@ -779,6 +834,7 @@ const Navbar = (
 	search: string,
 	segments: ReadonlyArray<string>,
 	editing: string | undefined,
+	showRefreshButton: boolean,
 ) =>
 	h.header.class('flex items-center justify-between gap-2').children(
 		h.nav.class('flex min-w-0 items-center gap-1 text-contrast').children(
@@ -802,7 +858,24 @@ const Navbar = (
 			editing !== undefined && h.span.class('px-2 font-semibold').children(editing),
 		),
 		editing === undefined &&
-			h.div.class('flex items-center gap-2').children(
+			h.div.class('flex shrink-0 items-center gap-2').children(
+				Input(h, {
+					key: 'search',
+					value: search,
+					icon: SearchIcon,
+					type: 'search',
+					size: 'medium',
+					wrapperClass: 'w-[280px]',
+					placeholder: intl.formatMessage(messages.searchFiles),
+					onInput: (value) => Message.Searched({ search: String(value ?? '') }),
+				}),
+				showRefreshButton &&
+					Button(h, { type: 'outlined', size: 'lg' })
+						.on('click', Message.ClickedRefresh())
+						.children(
+							RefreshCwIcon(h).class('size-5'),
+							intl.formatMessage(commonMessages.refreshButton),
+						),
 				FileDrop(h, {
 					key: 'upload',
 					props: { multiple: true },
@@ -811,47 +884,55 @@ const Navbar = (
 						Rejected: () => undefined,
 					},
 					view: (drop) =>
-						drop
-							.trigger(Button(h, { type: 'outlined' }))
-							.children(UploadIcon(h), intl.formatMessage(messages.uploadFile)),
-				}),
-				Input(h, {
-					key: 'search',
-					value: search,
-					icon: SearchIcon,
-					type: 'search',
-					size: 'medium',
-					placeholder: intl.formatMessage(messages.searchFiles),
-					onInput: (value) => Message.Searched({ search: String(value ?? '') }),
-				}),
-				FloatingMenu(h, {
-					key: 'create',
-					props: {
-						label: intl.formatMessage(messages.createNew),
-						align: 'end',
-						closeOnClick: true,
-						class:
-							'inline-flex h-10 items-center gap-2 rounded-xl border-0 bg-brand px-4 font-semibold text-[var(--color-accent-contrast)]',
-					},
-					slots: {
-						default: [PlusIcon(h).class('size-5'), intl.formatMessage(messages.createNew)],
-						popper: h.div.class('flex flex-col gap-1 p-1').children(
-							MenuItem(h)
-								.on('click', Message.OpenedDialog({ dialog: { _tag: 'Create', kind: 'file' } }))
-								.children(FileIcon(h).class('size-5'), intl.formatMessage(messages.newFile)),
-							MenuItem(h)
-								.on(
-									'click',
-									Message.OpenedDialog({ dialog: { _tag: 'Create', kind: 'directory' } }),
-								)
-								.children(FolderIcon(h).class('size-5'), intl.formatMessage(messages.newFolder)),
+						drop.root(h.div.class('contents')).children(
+							FloatingMenu(h, {
+								key: 'create',
+								props: {
+									label: intl.formatMessage(messages.createNew),
+									align: 'end',
+									closeOnClick: true,
+									class:
+										'button-frame--outlined inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border-0 bg-button-bg px-2.5 text-base font-medium text-contrast [&>svg]:size-5 [&>svg]:text-primary',
+								},
+								slots: {
+									default: [PlusIcon(h), DropdownIcon(h)],
+									popper: h.div.class('flex flex-col gap-1 p-1').children(
+										MenuItem(h)
+											.on(
+												'click',
+												Message.OpenedDialog({ dialog: { _tag: 'Create', kind: 'file' } }),
+											)
+											.children(BoxIcon(h).class('size-5'), intl.formatMessage(messages.newFile)),
+										MenuItem(h)
+											.on(
+												'click',
+												Message.OpenedDialog({ dialog: { _tag: 'Create', kind: 'directory' } }),
+											)
+											.children(
+												FolderIcon(h).class('size-5'),
+												intl.formatMessage(messages.newFolder),
+											),
+										drop
+											.trigger(MenuItem(h))
+											.children(
+												UploadIcon(h).class('size-5'),
+												intl.formatMessage(messages.uploadFile),
+											),
+									),
+								},
+							}),
 						),
-					},
 				}),
 			),
 	)
 
-const SortHeader = (h: H, label: string, field: FileSortField, sort: FileSortState) =>
+const SortHeader = (
+	h: H,
+	label: string,
+	field: FileSortField,
+	sort: FileSortState,
+	cell?: string,
+) =>
 	h.button
 		.attr('type', 'button')
 		.attr(
@@ -859,13 +940,14 @@ const SortHeader = (h: H, label: string, field: FileSortField, sort: FileSortSta
 			sort.sortField === field ? (sort.sortDesc ? 'descending' : 'ascending') : 'none',
 		)
 		.class(
-			'cursor-pointer truncate border-0 bg-transparent p-0 text-left font-semibold text-secondary hover:text-contrast',
+			'cursor-pointer appearance-none items-center justify-start gap-1 truncate border-0 bg-transparent p-0 text-left font-semibold text-secondary hover:text-primary',
+			cell,
 			sort.sortField === field && '!text-contrast',
 		)
 		.on('click', Message.Sorted({ field }))
 		.children(label)
 
-const Row = (h: H, intl: VIntl, item: InstanceFileItem, selected: boolean) => {
+const Row = (h: H, intl: VIntl, item: InstanceFileItem, selected: boolean, index: number) => {
 	const actions = [
 		item.name.toLowerCase().endsWith('.zip') &&
 			MenuItem(h)
@@ -895,9 +977,13 @@ const Row = (h: H, intl: VIntl, item: InstanceFileItem, selected: boolean) => {
 	].filter((action) => action !== false)
 	return h.div
 		.key(item.path)
-		.class(COLUMNS, 'h-12 hover:bg-surface-3')
+		.class(
+			'group m-0 flex w-full select-none items-center justify-between gap-4 overflow-hidden border-0 border-t border-solid border-surface-4 py-3 pl-3 pr-4 transition-colors duration-100',
+			selected ? 'bg-surface-2.5' : index % 2 === 0 ? 'bg-surface-2' : 'bg-surface-1.5',
+			'hover:bg-surface-2.5',
+		)
 		.children(
-			h.div.class('flex min-w-0 items-center gap-4').children(
+			h.div.class(NAME_CELL, 'truncate').children(
 				Checkbox(h, {
 					key: `select:${item.path}`,
 					value: selected,
@@ -907,18 +993,16 @@ const Row = (h: H, intl: VIntl, item: InstanceFileItem, selected: boolean) => {
 				h.button
 					.attr('type', 'button')
 					.class(
-						'flex min-w-0 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left font-semibold text-contrast hover:underline',
+						'flex min-w-0 cursor-pointer items-center gap-3 truncate border-0 bg-transparent p-0 text-left text-primary group-hover:text-contrast',
 					)
 					.on('click', Message.ClickedItem({ item }))
 					.children(
-						(item.type === 'directory' ? FolderIcon : FileIcon)(h).class(
-							'size-5 shrink-0 text-secondary',
-						),
+						(item.type === 'directory' ? FolderIcon : FileIcon)(h).class('size-5 shrink-0'),
 						h.span.class('truncate').children(item.name),
 					),
 			),
 			h.span
-				.class('truncate text-secondary tabular-nums')
+				.class(SIZE_CELL, 'block text-nowrap text-sm text-secondary')
 				.children(
 					item.type === 'directory'
 						? intl.formatMessage(messages.itemCount, { count: item.count ?? 0 })
@@ -926,23 +1010,29 @@ const Row = (h: H, intl: VIntl, item: InstanceFileItem, selected: boolean) => {
 							? ''
 							: formatSize(item.size),
 				),
-			h.span.class('truncate text-secondary tabular-nums').children(formatDate(item.created)),
-			h.span.class('truncate text-secondary tabular-nums').children(formatDate(item.modified)),
-			actions.length > 0 &&
-				FloatingMenu(h, {
-					key: `more:${item.path}`,
-					props: {
-						label: intl.formatMessage(commonMessages.moreOptionsButton),
-						align: 'end',
-						closeOnClick: true,
-						class:
-							'inline-flex size-9 items-center justify-center rounded-full border-0 bg-transparent text-primary hover:bg-button-bg',
-					},
-					slots: {
-						default: MoreVerticalIcon(h).class('size-5'),
-						popper: h.div.class('flex flex-col gap-1 p-1').children(actions),
-					},
-				}),
+			h.span
+				.class(CREATED_CELL, 'block text-nowrap text-sm text-secondary')
+				.children(formatDate(item.created)),
+			h.span
+				.class(MODIFIED_CELL, 'block text-nowrap text-sm text-secondary')
+				.children(formatDate(item.modified)),
+			h.div.class(ACTIONS_CELL).children(
+				actions.length > 0 &&
+					FloatingMenu(h, {
+						key: `more:${item.path}`,
+						props: {
+							label: intl.formatMessage(commonMessages.actionsLabel),
+							align: 'end',
+							closeOnClick: true,
+							class:
+								'button-frame--quiet inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-primary hover:bg-button-bg',
+						},
+						slots: {
+							default: MoreHorizontalIcon(h).class('size-5'),
+							popper: h.div.class('flex flex-col gap-1 p-1').children(actions),
+						},
+					}),
+			),
 		)
 }
 

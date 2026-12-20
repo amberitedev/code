@@ -20,6 +20,7 @@ import { NotificationChange, Notifications } from '@amberite/ui/providers/notifi
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import ContractIcon from '@modrinth/assets/icons/contract.svg?view'
 import ExpandIcon from '@modrinth/assets/icons/expand.svg?view'
+import TerminalSquareIcon from '@modrinth/assets/icons/terminal-square.svg?view'
 import ShareIcon from '@modrinth/assets/icons/share.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
@@ -63,6 +64,10 @@ const messages = defineMessages({
 	deleteDescription: {
 		id: 'app.instance.logs.delete.description',
 		defaultMessage: 'Deleting this log file cannot be undone. Are you sure you want to continue?',
+	},
+	emptyLive: {
+		id: 'app.instance.logs.empty-live',
+		defaultMessage: 'Start the instance to see live logs',
 	},
 	couldNotRead: { id: 'app.instance.logs.read-failed', defaultMessage: 'Could not read the log' },
 })
@@ -180,7 +185,7 @@ class ShareLog extends Command.Service<ShareLog>()('playing/ShareLog', {
 
 /** What the log console reports to its component. */
 const ConsoleReport = UiSchema.TaggedEnum({
-	HasLines: { any: Schema.Boolean },
+	HasLines: { any: Schema.Boolean, debug: Schema.Boolean, trace: Schema.Boolean },
 	FailedRead: { reason: Schema.String },
 })
 type ConsoleReport = typeof ConsoleReport.Type
@@ -209,6 +214,12 @@ export const ShowLog = Mount.makeStream(
 				const terminal: TerminalHandle = yield* openTerminal(node, () => undefined)
 				let args = first
 				let lines: Array<LogLine> = []
+				const hasLines = () =>
+					ConsoleReport.HasLines({
+						any: lines.length > 0,
+						debug: lines.some((line) => line.level === 'debug'),
+						trace: lines.some((line) => line.level === 'trace'),
+					})
 				const redraw = () =>
 					rewriteTerminal(
 						terminal.terminal,
@@ -218,14 +229,20 @@ export const ShowLog = Mount.makeStream(
 					)
 				const replace = (next: Array<LogLine>) => {
 					lines = next.slice(-MAX_LINES)
-					report(ConsoleReport.HasLines({ any: lines.length > 0 }))
+					report(hasLines())
 					redraw()
 				}
 				const append = (more: Array<LogLine>) => {
-					const wasEmpty = lines.length === 0
+					const before = hasLines()
 					lines.push(...more)
 					if (lines.length > MAX_LINES) lines = lines.slice(-MAX_LINES)
-					if (wasEmpty && lines.length > 0) report(ConsoleReport.HasLines({ any: true }))
+					const after = hasLines()
+					if (
+						after.any !== before.any ||
+						after.debug !== before.debug ||
+						after.trace !== before.trace
+					)
+						report(after)
 					const shown = buildConsoleFilterPredicate(args.filters)
 					for (const line of more)
 						if (shown === null || shown(line)) terminal.writeln(colorize(line))
@@ -299,6 +316,8 @@ const Model = Schema.Struct({
 	search: Schema.String,
 	filters: Schema.Array(ConsoleFilterLevel),
 	hasLines: Schema.Boolean,
+	hasDebug: Schema.Boolean,
+	hasTrace: Schema.Boolean,
 	confirmingDelete: Schema.Boolean,
 	fullscreen: Schema.Boolean,
 })
@@ -331,6 +350,8 @@ export const InstanceLogsNoDeps = Html.component({
 		search: '',
 		filters: ['all'],
 		hasLines: false,
+		hasDebug: false,
+		hasTrace: false,
 		confirmingDelete: false,
 		fullscreen: false,
 	}),
@@ -411,7 +432,8 @@ export const InstanceLogsNoDeps = Html.component({
 		ToggledFullscreen: ($) => $.evolve({ fullscreen: !$.model.fullscreen }),
 		Reported: ($, { report }) =>
 			ConsoleReport.match(report, {
-				HasLines: ({ any }) => $.evolve({ hasLines: any }),
+				HasLines: ({ any, debug, trace }) =>
+					$.evolve({ hasLines: any, hasDebug: debug, hasTrace: trace }),
 				FailedRead: ({ reason }) =>
 					$.send(
 						Notifications,
@@ -442,7 +464,7 @@ export const InstanceLogsNoDeps = Html.component({
 			button.class('!text-sm !font-medium')
 		return h.div
 			.class(
-				'flex min-h-0 flex-1 flex-col gap-2',
+				'flex h-full min-h-0 flex-1 flex-col gap-2',
 				model.fullscreen && 'fixed inset-0 z-[15] bg-surface-1 p-6 py-8 pt-12',
 			)
 			.children(
@@ -452,6 +474,7 @@ export const InstanceLogsNoDeps = Html.component({
 							key: 'search',
 							value: model.search,
 							icon: SearchIcon,
+							size: 'medium',
 							placeholder: intl.formatMessage(messages.search),
 							wrapperClass: 'flex-1',
 							clearable: true,
@@ -464,16 +487,21 @@ export const InstanceLogsNoDeps = Html.component({
 							value: sourceKey(model.source),
 							options: sourceOptions,
 							onPick: (key) => Message.PickedSource({ key }),
-							class: 'w-[220px]',
+							class: 'w-[220px] !h-10 !px-4',
 						}),
 					),
 					h.div.class('flex items-center justify-between').children(
 						FilterPills(h, {
 							value: model.filters.filter((level) => level !== 'all'),
-							options: filterLevels.map((level) => ({
-								id: level,
-								label: intl.formatMessage(messages[level]),
-							})),
+							options: filterLevels
+								.filter(
+									(level) =>
+										(level !== 'debug' || model.hasDebug) && (level !== 'trace' || model.hasTrace),
+								)
+								.map((level) => ({
+									id: level,
+									label: intl.formatMessage(messages[level]),
+								})),
 							all: intl.formatMessage(messages.all),
 							onInput: (filters) => Message.PickedFilters({ filters }),
 						}),
@@ -495,11 +523,10 @@ export const InstanceLogsNoDeps = Html.component({
 									: quiet(Button(h, { type: 'quiet', color: 'red', interaction: 'filled' }))
 											.on('click', Message.ClickedDelete())
 											.children(TrashIcon(h), intl.formatMessage(commonMessages.deleteLabel))),
-							quiet(
-								Button(h, { type: 'quiet', disabled: !model.hasLines || h.isRunning(ShareLog) }),
-							)
-								.on('click', Message.ClickedShare())
-								.children(ShareIcon(h), intl.formatMessage(messages.share)),
+							model.hasLines &&
+								quiet(Button(h, { type: 'quiet', disabled: h.isRunning(ShareLog) }))
+									.on('click', Message.ClickedShare())
+									.children(ShareIcon(h), intl.formatMessage(messages.share)),
 							quiet(Button(h, { type: 'quiet' }))
 								.on('click', Message.ToggledFullscreen())
 								.children(
@@ -510,14 +537,30 @@ export const InstanceLogsNoDeps = Html.component({
 					),
 				),
 				h.div
-					.class('relative min-h-[400px] flex-1 overflow-hidden rounded-2xl bg-surface-2 p-2')
-					.onMount(
-						ShowLog({
-							instanceId: h.props.instanceId,
-							source: model.source,
-							search: model.search,
-							filters: model.filters,
-						}).pipe(Mount.map((report) => Message.Reported({ report }))),
+					.class(
+						'flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl border border-solid border-[--color-divider-dark] bg-surface-2 shadow-[inset_0_2px_6px_rgba(0,0,0,0.12)]',
+					)
+					.children(
+						h.div.class('relative mb-2 mt-1 min-h-0 flex-1 overflow-hidden').children(
+							h.div.class('absolute inset-0').onMount(
+								ShowLog({
+									instanceId: h.props.instanceId,
+									source: model.source,
+									search: model.search,
+									filters: model.filters,
+								}).pipe(Mount.map((report) => Message.Reported({ report }))),
+							),
+							live &&
+								!model.hasLines &&
+								h.div
+									.class(
+										'pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 text-secondary',
+									)
+									.children(
+										TerminalSquareIcon(h).class('size-12').attr('aria-hidden', 'true'),
+										h.span.class('font-medium').children(intl.formatMessage(messages.emptyLive)),
+									),
+						),
 					),
 				ConfirmModal(h, {
 					key: 'delete',

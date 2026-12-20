@@ -191,7 +191,7 @@ export const NewModal = Html.component({
 														.title(
 															h.h2
 																.class(
-																	'm-0 flex min-w-0 items-center gap-3 text-wrap break-words focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-shadow',
+																	'm-0 flex min-w-0 items-center gap-3 text-wrap break-words text-base font-normal focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-shadow',
 																)
 																.attrs(
 																	h.props.focusHeader === true
