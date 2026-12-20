@@ -110,11 +110,21 @@ const ROLES = ['tab', 'link', 'button', 'menuitem', 'checkbox', 'radio', 'option
 const describe = (step: Step): string =>
 	'click' in step
 		? `click "${step.click}"`
-		: 'clickFirst' in step
-			? `click the first ${step.clickFirst}`
-			: `type "${step.type}" into the "${step.into}" box`
+		: 'clickText' in step
+			? `click the text "${step.clickText}"`
+			: 'clickFirst' in step
+				? `click the first ${step.clickFirst}`
+				: `type "${step.type}" into the "${step.into}" box`
 
 async function perform(page: Page, step: Step): Promise<void> {
+	if ('clickText' in step) {
+		await page
+			.getByText(step.clickText, { exact: true })
+			.filter({ visible: true })
+			.first()
+			.click({ timeout: 5000 })
+		return
+	}
 	if ('clickFirst' in step) {
 		await page.locator(step.clickFirst).filter({ visible: true }).first().click({ timeout: 5000 })
 		return

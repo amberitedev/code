@@ -3,10 +3,12 @@
 
 /**
  * One thing a person does. `click` finds a tab, link, button, menu item or checkbox by its name,
- * the first on the page unless `last` is set.
+ * the first on the page unless `last` is set. `clickText` clicks the first text that reads
+ * exactly so, for what one App makes clickable with no role.
  */
 export type Step =
 	| { readonly click: string; readonly last?: true }
+	| { readonly clickText: string }
 	| { readonly clickFirst: string }
 	| { readonly type: string; readonly into: string }
 
@@ -51,6 +53,26 @@ export const STATES: ReadonlyArray<State> = [
 	{ id: 'project/gallery', at: '/project/sodium/gallery', panel: true, steps: [] },
 	{ id: 'project/description', at: '/project/sodium', panel: true, steps: [] },
 	{ id: 'project/versions', at: '/project/sodium/versions', panel: true, steps: [] },
+	// Sodium 0.8.15 for Fabric 1.21.1.
+	{ id: 'project/version', at: '/project/sodium/version/P6SEPTir', panel: true, steps: [] },
+	{ id: 'project/server', at: '/project/aero-server', panel: true, steps: [] },
+	{
+		id: 'project/license',
+		at: '/project/lithium',
+		panel: true,
+		steps: [{ clickText: 'LGPL-3.0-only' }],
+	},
+	{
+		id: 'project/for-instance',
+		at: '/',
+		panel: true,
+		steps: [
+			openSurvival,
+			{ click: 'Browse content' },
+			{ type: 'sodium', into: 'Search' },
+			{ click: 'Sodium' },
+		],
+	},
 	{ id: 'browse/modpacks', at: '/browse/modpack', panel: true, steps: [] },
 	{ id: 'browse/mods', at: '/browse/mod', panel: true, steps: [] },
 	{ id: 'browse/resource-packs', at: '/browse/resourcepack', panel: true, steps: [] },
