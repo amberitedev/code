@@ -1,6 +1,6 @@
 import { expect, it } from '@effect/vitest'
 
-import { clausesOf, serverClausesOf } from './BrowseFilters.ts'
+import { clausesOf, LINKED, serverClausesOf, settle } from './BrowseFilters.ts'
 
 it('picked options become Modrinth v3 clauses: alternatives within a section, all sections required', () => {
 	expect(
@@ -35,5 +35,41 @@ it('server filters name their own fields, and Online means the last ping answere
 		'minecraft_java_server.ping.data EXISTS',
 		'minecraft_java_server.content.kind = `modpack`',
 		'categories IN [`bosses`, `pokemon`]',
+	])
+})
+
+it('excluded options leave their matches out, and the categories a link names land in their sections', () => {
+	expect(
+		clausesOf([
+			{ type: 'category:categories', option: 'magic', negative: true },
+			{ type: 'loader', option: 'forge', negative: true },
+			{ type: 'advanced', option: 'ai_content_code', negative: true },
+			{ type: 'advanced', option: 'plugin', negative: true },
+		]),
+	).toEqual([
+		'categories NOT IN [`magic`, `forge`]',
+		'disclosure_types NOT IN [`ai_content_code`]',
+		'all_project_types NOT IN [`plugin`]',
+	])
+	const tags = {
+		categories: [
+			{ name: 'magic', projectType: 'mod', header: 'categories' },
+			{ name: 'cursed', projectType: 'mod', header: 'categories' },
+		],
+		loaders: [{ name: 'fabric', supportedProjectTypes: ['mod'] }],
+	} as unknown as Parameters<typeof settle>[2]
+	expect(
+		settle(
+			[
+				{ type: LINKED, option: 'categories:magic' },
+				{ type: LINKED, option: 'categories!=fabric' },
+				{ type: LINKED, option: 'categories:unknown' },
+			],
+			'mod',
+			tags,
+		),
+	).toEqual([
+		{ type: 'category:categories', option: 'magic' },
+		{ type: 'loader', option: 'fabric', negative: true },
 	])
 })

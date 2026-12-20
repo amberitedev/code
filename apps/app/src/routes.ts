@@ -7,6 +7,15 @@ const id = { params: { id: Schema.String } }
 const target = { i: Schema.optional(Schema.String), core: Schema.optional(Schema.String) }
 const project = { params: { id: Schema.String }, search: target }
 
+/**
+ * Browse's filters, as the old App's links wrote them: `f` picks categories (`categories:fabric`,
+ * or `categories!=fabric` to leave one out) and `g` picks loaders and resolutions the same way.
+ */
+const browseFilters = {
+	f: Schema.optional(Schema.Array(Schema.String)),
+	g: Schema.optional(Schema.Array(Schema.String)),
+}
+
 /** Projects the old `/:projectType/:id` links named, now under `/project/:id`. */
 const PROJECT_TYPES = new Set(['mod', 'plugin', 'datapack', 'resourcepack', 'shader', 'modpack'])
 
@@ -25,7 +34,7 @@ export const AppRoute = Route.union(
 		ServerManageHistory: Route.make('/hosting/manage/:id/history', id),
 		Browse: Route.make('/browse/:projectType', {
 			params: { projectType: Schema.String },
-			search: target,
+			search: { ...target, ...browseFilters },
 		}),
 		Skins: Route.make('/skins'),
 		Screenshots: Route.make('/screenshots'),

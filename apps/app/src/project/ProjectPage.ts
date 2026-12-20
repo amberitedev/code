@@ -542,11 +542,11 @@ export const ProjectPage = Html.component({
 											ProjectPageHeader(h, {
 												intl,
 												project,
-												onCategory: () =>
+												onCategory: (category) =>
 													Message.OpenedHref({
 														href: AppRoute.Browse.href({
 															params: { projectType: server ? 'server' : project.projectType },
-															search,
+															search: { ...search, f: [`categories:${category}`] },
 														}),
 													}),
 												actions: [installButton(), moreMenu(h, intl, project, server)],

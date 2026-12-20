@@ -5,15 +5,24 @@ import type { Html } from 'effect/ui/html'
 
 import { useCompactNumber, useFormatNumber } from '../../../composables/format-number.ts'
 import { defineMessages, type VIntl } from '../../../composables/i18n.ts'
+import { commonMessages } from '../../../utils/common-messages.ts'
 import { regionOverrides } from '../../../utils/regions.ts'
 import { SERVER_REGIONS } from '../../../utils/server-search.ts'
 import { Avatar } from '../../base/Avatar.ts'
-import { StatItem } from '../../base/StatItem.ts'
 import { TagItem } from '../../base/TagItem.ts'
+import { CardTip } from '../card/CardTip.ts'
 
 const messages = defineMessages({
 	ping: { id: 'project.server.ping.ms', defaultMessage: '{ping, number} ms' },
 	offline: { id: 'project.server.status.offline', defaultMessage: 'Offline' },
+	offlineTooltip: {
+		id: 'project.server.status.offline.tooltip',
+		defaultMessage: 'Server is offline',
+	},
+	regionTooltip: {
+		id: 'project.server.region.tooltip',
+		defaultMessage: 'Server hosted in {regionName}',
+	},
 	customModpack: {
 		id: 'project.server.customModpackTooltip',
 		defaultMessage: 'This project uses a custom modpack',
@@ -24,14 +33,27 @@ const messages = defineMessages({
 export const ServerOnlinePlayers = <M>(
 	h: Html.H<M>,
 	{
+		key,
 		intl,
 		online,
 		statusOnline,
-	}: { readonly intl: VIntl; readonly online: number; readonly statusOnline: boolean },
-) =>
-	StatItem(h)
-		.class('smart-clickable:allow-pointer-events w-max')
-		.children(
+	}: {
+		/** Tells this card's tooltip from another card's. */
+		readonly key: string
+		readonly intl: VIntl
+		readonly online: number
+		readonly statusOnline: boolean
+	},
+) => {
+	const { formatCompactNumber, formatCompactNumberPlural } = useCompactNumber(intl)
+	return CardTip(h, {
+		key: `online:${key}`,
+		text: intl.formatMessage(commonMessages.projectOnlinePlayerCountTooltip, {
+			count: formatCompactNumber(online),
+			countPlural: formatCompactNumberPlural(online),
+		}),
+		class: 'flex items-center gap-1 smart-clickable:allow-pointer-events w-max',
+		children: [
 			OnlineIndicatorIcon(h).style({
 				'--_color-inner': statusOnline ? 'var(--color-green)' : 'var(--color-red)',
 				'--_color-outer': statusOnline
@@ -39,16 +61,35 @@ export const ServerOnlinePlayers = <M>(
 					: 'var(--color-red-highlight)',
 			}),
 			useFormatNumber(intl)(online),
-		)
+		],
+	})
+}
 
 /** How often Modrinth's players joined the server in the past two weeks. */
 export const ServerRecentPlays = <M>(
 	h: Html.H<M>,
-	{ intl, recentPlays }: { readonly intl: VIntl; readonly recentPlays: number },
-) =>
-	StatItem(h)
-		.class('smart-clickable:allow-pointer-events w-max')
-		.children(PlayIcon(h), useCompactNumber(intl).formatCompactNumber(recentPlays))
+	{
+		key,
+		intl,
+		recentPlays,
+	}: {
+		/** Tells this card's tooltip from another card's. */
+		readonly key: string
+		readonly intl: VIntl
+		readonly recentPlays: number
+	},
+) => {
+	const { formatCompactNumber, formatCompactNumberPlural } = useCompactNumber(intl)
+	return CardTip(h, {
+		key: `plays:${key}`,
+		text: intl.formatMessage(commonMessages.projectRecentPlaysTooltip, {
+			count: formatCompactNumber(recentPlays),
+			countPlural: formatCompactNumberPlural(recentPlays),
+		}),
+		class: 'flex items-center gap-1 smart-clickable:allow-pointer-events w-max',
+		children: [PlayIcon(h), formatCompactNumber(recentPlays)],
+	})
+}
 
 /** The server's round trip in milliseconds, green when quick and red when slow; "Offline" without one. */
 export const ServerPing = <M>(
@@ -57,7 +98,11 @@ export const ServerPing = <M>(
 		intl,
 		ping,
 		statusOnline,
-	}: { readonly intl: VIntl; readonly ping?: number; readonly statusOnline: boolean },
+	}: {
+		readonly intl: VIntl
+		readonly ping?: number
+		readonly statusOnline: boolean
+	},
 ) =>
 	ping !== undefined || statusOnline
 		? TagItem(h)
@@ -86,12 +131,19 @@ export const ServerPing = <M>(
 				.class(
 					'border !border-solid border-red bg-highlight-red text-red smart-clickable:allow-pointer-events w-max',
 				)
+				.attr('title', intl.formatMessage(messages.offlineTooltip))
 				.children(SignalIcon(h), intl.formatMessage(messages.offline))
 
 /** The region a server runs in: a hosting region's flag, else its name in a tag. */
 export const ServerRegion = <M>(
 	h: Html.H<M>,
-	{ intl, region }: { readonly intl: VIntl; readonly region: string },
+	{
+		intl,
+		region,
+	}: {
+		readonly intl: VIntl
+		readonly region: string
+	},
 ) => {
 	const hosting = regionOverrides[region.replace(/-public$/, '') as keyof typeof regionOverrides]
 	const known = SERVER_REGIONS[region as keyof typeof SERVER_REGIONS]
@@ -106,7 +158,10 @@ export const ServerRegion = <M>(
 				.attr('alt', name)
 				.attr('title', name)
 				.class('h-4 w-6 rounded-sm object-cover')
-		: TagItem(h).class('smart-clickable:allow-pointer-events').attr('title', name).children(name)
+		: TagItem(h)
+				.class('smart-clickable:allow-pointer-events')
+				.attr('title', intl.formatMessage(messages.regionTooltip, { regionName: name }))
+				.children(name)
 }
 
 /** The modpack a server runs, with its icon. */

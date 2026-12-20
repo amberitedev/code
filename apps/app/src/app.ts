@@ -250,6 +250,7 @@ const ShellView = Html.component({
 								projectType: route.params.projectType,
 								...(route.search.i === undefined ? {} : { instanceId: route.search.i }),
 								...(route.search.core === undefined ? {} : { coreId: route.search.core }),
+								filters: [...(route.search.f ?? []), ...(route.search.g ?? [])],
 							},
 						}),
 					Skins: () => SkinsPage(h, {}),

@@ -157,6 +157,7 @@ export const ProjectCard = <M, R = never>(
 									(downloads !== undefined || followers !== undefined) &&
 										h.div.class('flex items-center gap-3').children(
 											ProjectCardStats(h, {
+												key,
 												intl,
 												...(downloads === undefined ? {} : { downloads }),
 												...(followers === undefined ? {} : { followers }),
@@ -164,27 +165,26 @@ export const ProjectCard = <M, R = never>(
 										),
 									date !== undefined &&
 										dateType !== undefined &&
-										ProjectCardDate(h, { intl, date, type: dateType }),
+										ProjectCardDate(h, { key, intl, date, type: dateType }),
 								),
 							h.div.class('mt-auto flex items-center gap-3 grid-project-card-list__tags').children(
 								h.div.class('flex items-center gap-2 w-full').children(
 									server &&
 										ServerOnlinePlayers(h, {
+											key,
 											intl,
 											online: server.online,
 											statusOnline: server.statusOnline,
-										}).key('online'),
-									server &&
-										ServerRecentPlays(h, { intl, recentPlays: server.recentPlays }).key('plays'),
+										}),
+									server && ServerRecentPlays(h, { key, intl, recentPlays: server.recentPlays }),
 									h.div.class('flex items-center gap-1').children(
 										server &&
 											ServerPing(h, {
 												intl,
 												...(server.ping === undefined ? {} : { ping: server.ping }),
 												statusOnline: server.statusOnline,
-											}).key('ping'),
-										server?.region &&
-											ServerRegion(h, { intl, region: server.region }).key('region'),
+											}),
+										server?.region && ServerRegion(h, { intl, region: server.region }),
 										env,
 										tags &&
 											ProjectCardTags(h, {
@@ -198,8 +198,7 @@ export const ProjectCard = <M, R = never>(
 												maxTags: (maxTags ?? (hasActions ? 4 : 5)) + (env ? 0 : 1),
 											}),
 									),
-									server?.modpack &&
-										ServerModpackContent(h, { key, intl, ...server.modpack }).key('modpack'),
+									server?.modpack && ServerModpackContent(h, { key, intl, ...server.modpack }),
 								),
 							),
 						),

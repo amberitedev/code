@@ -27,6 +27,7 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages, getProjectTypeCategoryMessage } from '@amberite/ui/utils/common-messages'
 import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
+import BanIcon from '@modrinth/assets/icons/ban.svg?view'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import LeftArrowIcon from '@modrinth/assets/icons/left-arrow.svg?view'
 import LockIcon from '@modrinth/assets/icons/lock.svg?view'
@@ -62,8 +63,10 @@ import {
 	FilterSection,
 	filterGroups,
 	HideInstalled,
+	LINKED,
 	optionLabel,
 	serverClausesOf,
+	settle,
 	serverFilterGroups,
 	type FilterValue,
 } from './BrowseFilters.ts'
@@ -153,14 +156,20 @@ const sortOf = (projectType: string, sort: typeof SearchIndex.Type) =>
 const sortLabel = (projectType: string, sort: keyof typeof SORT_LABELS) =>
 	projectType === 'server' && sort === 'follows' ? messages.followers : SORT_LABELS[sort]
 
-const FilterValueSchema = Schema.Struct({ type: Schema.String, option: Schema.String })
+const FilterValueSchema = Schema.Struct({
+	type: Schema.String,
+	option: Schema.String,
+	negative: Schema.optional(Schema.Boolean),
+})
 
 const Message = UiSchema.TaggedEnum({
 	Searched: { query: Schema.String },
 	Sorted: { sort: SearchIndex },
 	Viewed: { size: Schema.Number },
 	Paged: { page: Schema.Number },
-	ToggledFilter: { type: Schema.String, option: Schema.String },
+	ToggledFilter: { type: Schema.String, option: Schema.String, negative: Schema.Boolean },
+	ToggledSubOptions: { id: Schema.String },
+	ToggledAllVersions: { all: Schema.Boolean },
 	ClearedFilters: {},
 	OpenedGroup: { id: Schema.String },
 	ClosedGroup: { id: Schema.String },
@@ -204,6 +213,8 @@ export const BrowsePage = Html.component({
 		projectType: Schema.String,
 		instanceId: Schema.optional(Schema.String),
 		coreId: Schema.optional(Schema.String),
+		/** Options a link picked, in the old query's `categories:fabric` form. */
+		filters: Schema.optional(Schema.Array(Schema.String)),
 	}),
 	model: Schema.Struct({
 		query: Schema.String,
@@ -211,6 +222,8 @@ export const BrowsePage = Html.component({
 		size: Schema.Number,
 		page: Schema.Number,
 		selected: Schema.Array(FilterValueSchema),
+		/** Snapshots and other pre-releases are listed among the game versions. */
+		allVersions: Schema.Boolean,
 		/** Sections the user opened or closed, over each one's default. */
 		opened: Schema.Record(Schema.String, Schema.Boolean),
 		/** Locked sections (the instance's version and loader) the user unlocked. */
@@ -266,6 +279,11 @@ export const BrowsePage = Html.component({
 				const target =
 					instance !== undefined && AsyncResult.isSuccess(instance) ? instance.value : undefined
 				const locked = (id: string) => target !== undefined && !model.unlocked.includes(id)
+				const selected = settle(
+					model.selected,
+					props.projectType,
+					AsyncResult.isSuccess(queries.tags) ? queries.tags.value : undefined,
+				)
 				if (props.projectType === 'server')
 					return {
 						query: model.query,
@@ -274,7 +292,7 @@ export const BrowsePage = Html.component({
 						limit: model.size,
 						filters: [
 							anyOf('project_types', ['minecraft_java_server']),
-							...serverClausesOf(model.selected),
+							...serverClausesOf(selected),
 						],
 					}
 				return {
@@ -293,7 +311,7 @@ export const BrowsePage = Html.component({
 						props.projectType === 'mod'
 							? [anyOf('categories', [target.loader])]
 							: []),
-						...clausesOf(model.selected),
+						...clausesOf(selected),
 					],
 				}
 			},
@@ -307,7 +325,11 @@ export const BrowsePage = Html.component({
 			size: 20,
 			page: 0,
 			// Servers start on the ones that answered Modrinth's last ping.
-			selected: props.projectType === 'server' ? [{ type: 'server_status', option: 'online' }] : [],
+			selected:
+				props.projectType === 'server'
+					? [{ type: 'server_status', option: 'online' }]
+					: (props.filters ?? []).map((option) => ({ type: LINKED, option })),
+			allVersions: false,
 			opened: {},
 			unlocked: [],
 			hideInstalled: false,
@@ -325,14 +347,27 @@ export const BrowsePage = Html.component({
 			Sorted: ($, { sort }) => $.evolve({ sort, page: 0 }),
 			Viewed: ($, { size }) => $.evolve({ size, page: 0 }),
 			Paged: ($, { page }) => $.evolve({ page }),
-			ToggledFilter: ($, { type, option }) =>
+			// Picking what is picked again clears it; picking it the other way (include or exclude) flips it.
+			ToggledFilter: ($, { type, option, negative }) =>
 				$.evolve({
 					page: 0,
-					selected: (selected) =>
-						selected.some((s) => s.type === type && s.option === option)
-							? selected.filter((s) => !(s.type === type && s.option === option))
-							: [...selected, { type, option }],
+					selected: (selected) => {
+						const settled = settle(
+							selected,
+							$.props.projectType,
+							AsyncResult.isSuccess($.queries.tags) ? $.queries.tags.value : undefined,
+						)
+						const others = settled.filter((s) => !(s.type === type && s.option === option))
+						return settled.some(
+							(s) => s.type === type && s.option === option && (s.negative ?? false) === negative,
+						)
+							? others
+							: [...others, { type, option, ...(negative ? { negative } : {}) }]
+					},
 				}),
+			ToggledSubOptions: ($, { id }) =>
+				$.evolve({ opened: (opened) => ({ ...opened, [id]: !opened[id] }) }),
+			ToggledAllVersions: ($, { all }) => $.evolve({ allVersions: all }),
 			ClearedFilters: ($) => $.evolve({ selected: [], page: 0 }),
 			OpenedGroup: ($, { id }) => $.evolve({ opened: (opened) => ({ ...opened, [id]: true }) }),
 			ClosedGroup: ($, { id }) => $.evolve({ opened: (opened) => ({ ...opened, [id]: false }) }),
@@ -507,12 +542,14 @@ export const BrowsePage = Html.component({
 					: { i: instanceId, ...(coreId === undefined ? {} : { core: coreId }) }
 			const typeLabel = intl.formatMessage(getProjectTypeCategoryMessage(projectType)).toLowerCase()
 			const tags = AsyncResult.isSuccess(h.queries.tags) ? h.queries.tags.value : undefined
+			const selected = settle(model.selected, projectType, tags)
+			const versions = { all: model.allVersions, selected }
 			const groups =
 				tags === undefined
 					? []
 					: projectType === 'server'
-						? serverFilterGroups(intl, tags)
-						: filterGroups(intl, projectType, tags)
+						? serverFilterGroups(intl, tags, versions)
+						: filterGroups(intl, projectType, tags, versions)
 			const lockedGroup = (id: string) =>
 				target !== undefined &&
 				!model.unlocked.includes(id) &&
@@ -528,7 +565,7 @@ export const BrowsePage = Html.component({
 			)
 			// What the old Browse hid from a card: loaders the filter or the type makes redundant.
 			const excludeLoaders =
-				model.selected.some((s) => s.type === 'loader') ||
+				selected.some((s) => s.type === 'loader' && !s.negative) ||
 				['resourcepack', 'datapack'].includes(projectType)
 			const deprioritizedTags =
 				tags?.loaders
@@ -554,7 +591,10 @@ export const BrowsePage = Html.component({
 							FilterSection(h, {
 								intl,
 								group,
-								selected: model.selected.filter((s) => s.type === group.id).map((s) => s.option),
+								selected: selected.filter((s) => s.type === group.id),
+								expanded: group.options
+									.filter((option) => model.opened[`${group.id}/${option.id}`])
+									.map((option) => option.id),
 								open:
 									model.opened[group.id] ??
 									(projectType === 'server'
@@ -568,7 +608,17 @@ export const BrowsePage = Html.component({
 									type: group.id,
 									option: providedOf(group.id) ?? '',
 								}),
-								onToggle: (option) => Message.ToggledFilter({ type: group.id, option }),
+								...(group.id === 'game_version' || group.id === 'server_game_version'
+									? {
+											allVersions: {
+												value: model.allVersions,
+												onInput: (all: boolean) => Message.ToggledAllVersions({ all }),
+											},
+										}
+									: {}),
+								onToggle: (option, negative) =>
+									Message.ToggledFilter({ type: group.id, option, negative }),
+								onExpand: (option) => Message.ToggledSubOptions({ id: `${group.id}/${option}` }),
 								onOpened: Message.OpenedGroup({ id: group.id }),
 								onClosed: Message.ClosedGroup({ id: group.id }),
 								onUnlock: Message.Unlocked({ id: group.id }),
@@ -700,7 +750,7 @@ export const BrowsePage = Html.component({
 											key: `provided:${id}`,
 											label: optionLabel(groups, { type: id, option }),
 										})),
-									picked: model.selected.map((value) => ({
+									picked: selected.map((value) => ({
 										key: `${value.type}:${value.option}`,
 										label: optionLabel(groups, value),
 										value,
@@ -852,9 +902,11 @@ const Pills = (
 				.key('clear')
 				.children(XIcon(h), 'Clear all filters'),
 		picked.map(({ key, label, value }) =>
-			TagItem(h, { onClick: Message.ToggledFilter(value) })
+			TagItem(h, {
+				onClick: Message.ToggledFilter({ ...value, negative: value.negative ?? false }),
+			})
 				.key(key)
-				.children(XIcon(h), label),
+				.children(XIcon(h), value.negative && BanIcon(h).class('text-brand-red'), label),
 		),
 		provided.map(({ key, label }) =>
 			TagItem(h)
