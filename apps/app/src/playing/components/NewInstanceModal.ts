@@ -511,6 +511,7 @@ class ImportInstances extends Command.Service<ImportInstances>()('playing/Import
 
 const Message = UiSchema.TaggedEnum({
 	WentTo: { tab: NewInstanceTab },
+	ChangedProjectOpen: { open: Schema.Boolean },
 	TypedProject: { text: Schema.String },
 	SettledProject: { text: Schema.String },
 	PickedProject: { id: Schema.String },
@@ -554,6 +555,7 @@ const NewInstanceModalEvents = UiSchema.TaggedEnum({ Closed: {} })
 
 const Model = Schema.Struct({
 	tab: NewInstanceTab,
+	projectOpen: Schema.Boolean,
 	projectText: Schema.String,
 	projectQuery: Schema.String,
 	duplicating: Schema.NullOr(AlreadyInstalled),
@@ -580,6 +582,7 @@ type Model = typeof Model.Type
 
 const fresh = (tab: NewInstanceTab): Model => ({
 	tab,
+	projectOpen: false,
 	projectText: '',
 	projectQuery: '',
 	duplicating: null,
@@ -712,7 +715,7 @@ const NewInstanceModalNoDeps = Html.component({
 		matches: {
 			queryMany: SearchProjects,
 			args: ({ model }) =>
-				model.projectQuery === ''
+				!model.projectOpen
 					? []
 					: [
 							{
@@ -748,6 +751,7 @@ const NewInstanceModalNoDeps = Html.component({
 						),
 					)
 				: $.evolve({ tab }),
+		ChangedProjectOpen: ($, { open }) => $.evolve({ projectOpen: open }),
 		TypedProject: ($, { text }) =>
 			text === ''
 				? $.evolve({ projectText: '', projectQuery: '' })
@@ -767,7 +771,7 @@ const NewInstanceModalNoDeps = Html.component({
 			if (hit === undefined || hit.versionId === undefined) return $.model
 			const iconUrl = hit.iconUrl ?? null
 			const projectType = hit.projectTypes[0] ?? 'mod'
-			const cleared = $.evolve({ projectText: '', projectQuery: '' })
+			const cleared = $.evolve({ projectOpen: false, projectText: '', projectQuery: '' })
 			if (projectType === 'modpack')
 				return cleared.run(
 					InstallModpack.make({
@@ -1004,13 +1008,14 @@ const NewInstanceModalNoDeps = Html.component({
 				label(intl.formatMessage(messages.knownProject)),
 				ProjectCombobox(h, {
 					key: 'project',
+					open: model.projectOpen,
 					value: model.projectText,
 					results,
 					placeholder: intl.formatMessage(messages.searchProject),
 					loadingLabel: intl.formatMessage(commonMessages.loadingLabel),
 					noResultsLabel: intl.formatMessage(messages.noResults),
 					onInput: (text) => Message.TypedProject({ text }),
-					onClear: Message.TypedProject({ text: '' }),
+					onOpenChange: (open) => Message.ChangedProjectOpen({ open }),
 					onPick: (id) => Message.PickedProject({ id }),
 				}),
 				h.div
