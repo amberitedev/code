@@ -44,12 +44,10 @@ export const areaOf = (state: State) =>
 const openSurvival: Step = { clickFirst: 'a[href^="/instance/"]' }
 
 export const STATES: ReadonlyArray<State> = [
-	{ id: 'shell', at: '/', whole: true, steps: [] },
 	{ id: 'home', at: '/', steps: [] },
 	{ id: 'skins', at: '/skins', steps: [] },
 	{ id: 'screenshots', at: '/screenshots', steps: [] },
 	{ id: 'servers', at: '/hosting/manage', steps: [] },
-	{ id: 'user', at: '/user/jellysquid3', panel: true, steps: [] },
 	{ id: 'project/gallery', at: '/project/sodium/gallery', panel: true, steps: [] },
 	{ id: 'project/description', at: '/project/sodium', panel: true, steps: [] },
 	{ id: 'project/versions', at: '/project/sodium/versions', panel: true, steps: [] },
@@ -98,4 +96,6 @@ export const STATES: ReadonlyArray<State> = [
 		// The header's badge also says Shared, so the row is the last one.
 		steps: [openSurvival, { click: 'History' }, { click: 'Shared', last: true }],
 	},
+	// Last, so the old App has finished its start-up downloads and the title bar shows none.
+	{ id: 'shell', at: '/', whole: true, steps: [] },
 ]

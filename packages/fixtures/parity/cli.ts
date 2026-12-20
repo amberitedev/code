@@ -17,8 +17,11 @@ const HELP = `vp run parity check [area or state ...]
   text) is missing, extra, reworded, moved or restyled, at most a sliver of pixels differ
   outside the pieces, and the steps land the same. Prints each difference and the picture paths.
 
-vp run parity capture --old <url> [area or state ...]
+vp run parity capture --old <url> --seeded <time> [area or state ...]
   Records the old App's states from its running stack at <url>. Only the harness owner runs this.
+  <time> is when the stack's fixture was applied (stack.json's modified time). Both Apps' clocks
+  read two minutes later, the moment the fake fixture is built for. A partial capture keeps the
+  last full one's clock, so it needs the same stack, still seeded at the same time.
 
 Pictures live in ${NodePath.join('~', '.amberite', 'parity')}, never in git.`
 
@@ -58,10 +61,15 @@ function pick(names: ReadonlyArray<string>): ReadonlyArray<State> {
 	return chosen
 }
 
-async function capture(oldUrl: string, names: ReadonlyArray<string>) {
+/** How long after the fixture is applied both Apps' clocks read, as `defaultState` assumes. */
+const AFTER_SEEDING = 2 * 60_000
+
+async function capture(oldUrl: string, names: ReadonlyArray<string>, seeded: number | undefined) {
 	const recorded = readRecorded()
+	if (names.length === 0 && seeded === undefined)
+		throw new Error('A full capture needs --seeded <when the old stack applied its fixture>.')
 	// One moment for every state, so dates read the same in both Apps.
-	const time = names.length === 0 ? Date.now() : recorded.time
+	const time = names.length === 0 ? seeded! + AFTER_SEEDING : recorded.time
 	const start = new URL(oldUrl)
 	const cache = new WebCache(NodePath.join(ROOT, 'web.json'))
 	const { browser, context } = await openBrowser(cache, time)
@@ -244,9 +252,15 @@ if (command === 'capture') {
 	const at = rest.indexOf('--old')
 	const oldUrl = rest[at + 1]
 	if (at === -1 || !oldUrl) throw new Error('capture needs --old <the old App tab URL>.')
+	const seededAt = rest.indexOf('--seeded')
+	const seeded = seededAt === -1 ? undefined : Date.parse(rest[seededAt + 1] ?? '')
+	if (seeded !== undefined && Number.isNaN(seeded))
+		throw new Error('--seeded needs a date and time.')
+	const flags = new Set([at, at + 1, ...(seededAt === -1 ? [] : [seededAt, seededAt + 1])])
 	await capture(
 		oldUrl,
-		rest.filter((_, index) => index !== at && index !== at + 1),
+		rest.filter((_, index) => !flags.has(index)),
+		seeded,
 	)
 } else if (command === 'check') await check(rest)
 else console.log(HELP)

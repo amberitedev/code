@@ -3,6 +3,7 @@ import { Friend } from '@amberite/contracts/desktop'
 import {
 	ContentRow,
 	Instance,
+	InstanceFileItem,
 	InstanceWorld,
 	SharedInstanceHistoryEntry,
 	SharedInstanceInvite,
@@ -17,6 +18,8 @@ const FixtureInstance = Schema.Struct({
 	instance: Instance,
 	content: Schema.Array(ContentRow),
 	worlds: Schema.Array(InstanceWorld),
+	/** What its folder holds. */
+	files: Schema.Array(InstanceFileItem),
 	/** Who it is shared with, when it is shared. */
 	sharedWith: Schema.NullOr(SharedInstanceUsers),
 	/** Its share's invite links. */

@@ -62,12 +62,24 @@ export const freshSettings: ClientSettings = {
 }
 
 /**
- * The `default` fixture, made a few minutes before `now`, as the real one is before a capture.
+ * The `default` fixture, applied two minutes before `now`, as the harness captures the real one.
  * `survival` is the instance's id: an instance's placeholder icon takes its color from it.
  */
 export const defaultState = (now: DateTime.Utc, survival = 'survival'): FixtureState => {
 	const ago = (minutes: number) => DateTime.subtract(now, { minutes })
 	const iso = (minutes: number) => DateTime.formatIso(ago(minutes))
+	const seconds = (minutes: number) => Math.floor(DateTime.toEpochMillis(ago(minutes)) / 1000)
+	/** A file the real engine writes when it installs the instance. */
+	const file = (name: string, size: number) => ({
+		name,
+		type: 'file' as const,
+		path: name,
+		modified: seconds(2),
+		created: seconds(2),
+		size,
+		count: null,
+		readOnly: false,
+	})
 	const account = (id: string) => ({
 		id,
 		username: id,
@@ -173,6 +185,12 @@ export const defaultState = (now: DateTime.Utc, survival = 'survival'): FixtureS
 					},
 				],
 				worlds: [],
+				files: [
+					{ ...file('mods', 0), type: 'directory', size: null, count: 1 },
+					file('command_history.txt', 0),
+					file('hotbar.nbt', 184),
+					file('servers.dat', 19),
+				],
 				sharedWith: {
 					user_ids: ['bob'],
 					users: [{ id: 'bob', joinedAt: iso(1), joinType: 'invite', lastPlayed: null }],

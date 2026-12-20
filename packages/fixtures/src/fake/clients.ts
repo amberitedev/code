@@ -93,6 +93,9 @@ export const fakeClients = (state: FixtureState) => {
 				GetLoaderManifest: () => Effect.succeed({ gameVersions: [] }),
 				WatchContent: ({ instanceId }) => Stream.make(instance(instanceId)?.content ?? []),
 				WatchInstanceWorlds: ({ instanceId }) => Stream.make(instance(instanceId)?.worlds ?? []),
+				// Only the instance's own folder is listed.
+				ListInstanceFiles: ({ instanceId, path }) =>
+					Effect.succeed(path === '' ? (instance(instanceId)?.files ?? []) : []),
 				WatchSharedInstanceUsers: ({ instanceId }) =>
 					Stream.make(instance(instanceId)?.sharedWith ?? { user_ids: [], users: [], tokens: 0 }),
 				WatchSharedInstanceInvites: ({ instanceId }) =>
@@ -135,7 +138,8 @@ export const fakeClients = (state: FixtureState) => {
 			(handlers) =>
 				Cores.of({
 					client: () => Effect.provide(RpcTest.makeClient(CoreRpcs), handlers),
-					reachable: () => Stream.make('online' as const),
+					// The default stack's Core listens nowhere the App's page can reach.
+					reachable: () => Stream.make('offline' as const),
 				}),
 		),
 	)
