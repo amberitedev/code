@@ -712,7 +712,7 @@ export const UserPage = Html.component({
 														date: DateTime.toEpochMillis(project.updated),
 														dateType: 'updated',
 														environment: ['mod', 'modpack'].includes(project.projectType)
-															? { clientSide: project.clientSide, serverSide: project.serverSide }
+															? environmentOf(project.clientSide, project.serverSide)
 															: undefined,
 													}),
 												),
@@ -825,3 +825,17 @@ export const UserPage = Html.component({
 			),
 		),
 	)
+
+type Side = 'required' | 'optional' | 'unsupported' | 'unknown'
+
+/** A v2 project's sides as the v3 environment the cards name, as Modrinth maps them. */
+const environmentOf = (client: Side, server: Side): string | undefined => {
+	const runs = (side: Side) => side === 'required' || side === 'optional'
+	if (client === 'required' && server === 'required') return 'client_and_server'
+	if (client === 'required' && server === 'optional') return 'client_only_server_optional'
+	if (client === 'optional' && server === 'required') return 'server_only_client_optional'
+	if (runs(client) && runs(server)) return 'client_or_server'
+	if (runs(client)) return 'client_only'
+	if (runs(server)) return 'server_only'
+	return undefined
+}
