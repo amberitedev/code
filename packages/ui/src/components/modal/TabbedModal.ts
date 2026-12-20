@@ -128,10 +128,9 @@ const RAIL_ITEM_CLASS =
 const RAIL_TRANSITION = 'duration-200 ease-out motion-reduce:transition-none'
 
 /**
- * A modal with its tabs in a sidebar and the selected one's `content` beside them, as the old
- * `TabbedModal` drew it: a sidebar on a wide window, a rail of icons at 900px or narrower (when
- * there is no `footer`), and on a phone a list of tabs that opens each one on its own page. The
- * parent owns `open` and `selected`. `hasFooter` says the `footer` slot goes under the tabs.
+ * The old `TabbedModal`: tabs in a sidebar beside the selected one's `content`, a rail of icons at
+ * 900px or narrower (with no `footer`), and on a phone a list that opens each tab on its own page.
+ * The parent owns `open` and `selected`; `hasFooter` and `hasBreadcrumb` say those slots are filled.
  */
 export const TabbedModal = Html.component({
 	name: 'TabbedModal',
@@ -141,6 +140,8 @@ export const TabbedModal = Html.component({
 		tabs: Schema.Array(TabbedModalTab),
 		selected: Schema.String,
 		hasFooter: Schema.optional(Schema.Boolean),
+		/** The `breadcrumb` slot leads the title, as `breadcrumb > header`. */
+		hasBreadcrumb: Schema.optional(Schema.Boolean),
 		/** On a phone, opens onto the selected tab's page instead of the list of tabs. */
 		opensOnPage: Schema.optional(Schema.Boolean),
 	}),
@@ -152,7 +153,7 @@ export const TabbedModal = Html.component({
 	message: Message,
 	events: TabbedModalEvents,
 	reads: { intl: I18n },
-	slots: ['content', 'footer'],
+	slots: ['content', 'footer', 'breadcrumb'],
 }).make({
 	init: () => ({ width: null, railExpanded: false, detail: false }),
 	subscriptions: ({ props }) => [
@@ -174,7 +175,7 @@ export const TabbedModal = Html.component({
 	},
 	view: (h, model) => {
 		const intl = h.reads.intl
-		const { open, header, tabs, selected, hasFooter = false } = h.props
+		const { open, header, tabs, selected, hasFooter = false, hasBreadcrumb = false } = h.props
 		const { width, railExpanded } = model
 		const layout =
 			width === null || width > RAIL_MAX_WIDTH
@@ -388,7 +389,7 @@ export const TabbedModal = Html.component({
 		return NewModal(h, {
 			props: {
 				open,
-				header,
+				...(hasBreadcrumb ? {} : { header }),
 				maxWidth: '928px',
 				width: '928px',
 				noPadding: true,
@@ -399,6 +400,15 @@ export const TabbedModal = Html.component({
 			},
 			onEmit: { Hide: () => Message.Hid(), AfterHide: () => Message.AfterHid() },
 			slots: {
+				title:
+					hasBreadcrumb &&
+					h.span
+						.class('flex min-w-0 items-center gap-2 text-lg font-semibold text-primary')
+						.children(
+							h.span.class('flex min-w-0 items-center gap-2').children(h.slots.breadcrumb),
+							ChevronRightIcon(h).class('shrink-0').attr('aria-hidden', 'true'),
+							h.span.class('font-extrabold text-contrast').children(header),
+						),
 				body: h.div.children(
 					mobile &&
 						open &&
@@ -428,12 +438,12 @@ export const TabbedModal = Html.component({
 								h.div
 									.class('flex min-h-[52px] min-w-0 flex-1 flex-col justify-center gap-0.5')
 									.children(
-										showDetail &&
+										(hasBreadcrumb || showDetail) &&
 											h.span
 												.class(
 													'flex min-w-0 items-center gap-1.5 truncate text-sm font-semibold text-secondary',
 												)
-												.children(header),
+												.children(hasBreadcrumb ? h.slots.breadcrumb : header),
 										h.h2
 											.attr('id', headingId)
 											.class('m-0 truncate text-2xl leading-[30px] font-semibold text-contrast')

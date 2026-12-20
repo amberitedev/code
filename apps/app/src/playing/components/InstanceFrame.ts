@@ -82,6 +82,7 @@ import {
 	UseInstanceFolder,
 } from '../commands.ts'
 import { ExportModpackModal } from './ExportModpackModal.ts'
+import { SettingsTab } from '../../settings/message.ts'
 import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
@@ -183,6 +184,8 @@ const Message = UiSchema.TaggedEnum({
 	ClickedCreateShortcut: {},
 	CreatedShortcut: { path: Schema.NullOr(Schema.String) },
 	ClickedDelete: {},
+	DeletedFromSettings: {},
+	OpenedAppSettings: { tab: SettingsTab },
 	DismissedCrash: {},
 	ConfirmedDelete: {},
 	CancelledDelete: {},
@@ -198,6 +201,11 @@ type Message = typeof Message.Type
 const finished = Command.match({
 	onSuccess: () => Message.FinishedAction(),
 	onFailure: (error: ActionFailed) => Message.FailedAction({ reason: error.reason }),
+})
+
+export const InstanceFrameEvents = UiSchema.TaggedEnum({
+	/** The instance settings asked for the App settings, on the tab its section follows. */
+	OpenAppSettings: { tab: SettingsTab },
 })
 
 /** Back to Home, after the instance is gone. */
@@ -237,6 +245,7 @@ export const InstanceFrameNoDeps = Html.component({
 		listed: Schema.Boolean,
 	}),
 	message: Message,
+	events: InstanceFrameEvents,
 	slots: ['default'],
 	reads: { intl: I18n },
 	queries: {
@@ -354,6 +363,9 @@ export const InstanceFrameNoDeps = Html.component({
 						}),
 					),
 		ClickedDelete: ($) => $.evolve({ deleting: true }),
+		DeletedFromSettings: ($) => $.evolve({ settingsOpen: false, deleting: true }),
+		OpenedAppSettings: ($, { tab }) =>
+			$.evolve({ settingsOpen: false }).emit(InstanceFrameEvents.OpenAppSettings({ tab })),
 		DismissedCrash: ($) =>
 			$.run(DismissCrash.make({ instanceId: $.props.instanceId }).pipe(finished)),
 		CancelledDelete: ($) => $.evolve({ deleting: false }),
@@ -500,7 +512,12 @@ export const InstanceFrameNoDeps = Html.component({
 			InstanceSettingsModal(h, {
 				key: `settings:${model.settingsRun}`,
 				props: { open: model.settingsOpen, instance },
-				onEmit: { Closed: () => Message.ClosedSettings() },
+				onEmit: {
+					Closed: () => Message.ClosedSettings(),
+					Duplicate: () => Message.ClickedDuplicate(),
+					Delete: () => Message.DeletedFromSettings(),
+					OpenAppSettings: ({ tab }) => Message.OpenedAppSettings({ tab }),
+				},
 			}),
 			model.exporting &&
 				ExportModpackModal(h, {

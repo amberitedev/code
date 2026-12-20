@@ -538,7 +538,7 @@ export const InstanceLogsNoDeps = Html.component({
 				),
 				h.div
 					.class(
-						'flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl border border-solid border-[--color-divider-dark] bg-surface-2 shadow-[inset_0_2px_6px_rgba(0,0,0,0.12)]',
+						'flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl border border-solid border-(--color-divider-dark) bg-surface-2 shadow-[inset_0_2px_6px_rgba(0,0,0,0.12)]',
 					)
 					.children(
 						h.div.class('relative mb-2 mt-1 min-h-0 flex-1 overflow-hidden').children(

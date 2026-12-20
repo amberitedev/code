@@ -216,6 +216,7 @@ const ShellView = Html.component({
 	],
 	view: (h, model) => {
 		const { route, windowControls } = h.props
+		const instanceSettingsTab = (tab: SettingsTab) => ShellMessage.OpenedSettings({ tab })
 		const intl = h.reads.intl
 		const sidebarShown = model.sidebarOpen || sidebarAlwaysShown(route)
 		return h.div.class('contents').children(
@@ -297,14 +298,14 @@ const ShellView = Html.component({
 					Versions: (route) => projectPage(h, 'versions', route),
 					Version: (route) => projectPage(h, 'version', route, route.params.version),
 					Gallery: (route) => projectPage(h, 'gallery', route),
-					InstanceContent: (route) => InstancePage(h, route),
-					InstanceWorlds: (route) => InstancePage(h, route),
-					InstanceShare: (route) => InstancePage(h, route),
-					InstanceHistory: (route) => InstancePage(h, route),
-					InstanceContentFilter: (route) => InstancePage(h, route),
-					InstanceFiles: (route) => InstancePage(h, route),
-					InstanceScreenshots: (route) => InstancePage(h, route),
-					InstanceLogs: (route) => InstancePage(h, route),
+					InstanceContent: (route) => InstancePage(h, route, instanceSettingsTab),
+					InstanceWorlds: (route) => InstancePage(h, route, instanceSettingsTab),
+					InstanceShare: (route) => InstancePage(h, route, instanceSettingsTab),
+					InstanceHistory: (route) => InstancePage(h, route, instanceSettingsTab),
+					InstanceContentFilter: (route) => InstancePage(h, route, instanceSettingsTab),
+					InstanceFiles: (route) => InstancePage(h, route, instanceSettingsTab),
+					InstanceScreenshots: (route) => InstancePage(h, route, instanceSettingsTab),
+					InstanceLogs: (route) => InstancePage(h, route, instanceSettingsTab),
 					ShareInvite: (route) =>
 						ShareInvitePage(h, {
 							key: AppRoute.printPath(route),

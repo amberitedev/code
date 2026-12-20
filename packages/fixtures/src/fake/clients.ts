@@ -64,7 +64,7 @@ export const fakeClients = (state: FixtureState) => {
 				WatchClientSettings: () => Stream.make(state.settings),
 				WatchSharedSettings: () =>
 					Stream.make({
-						memory: { maximum: 2048 },
+						memory: { maximum: 4096 },
 						jvmArgs: [],
 						envVars: [],
 						hooks: { preLaunch: null, wrapper: null, postExit: null },
@@ -121,6 +121,10 @@ export const fakeClients = (state: FixtureState) => {
 				WatchLiveLog: () => Stream.make({ _tag: 'Buffered' as const, output: '' }),
 				// No fixture links a modpack yet.
 				GetLinkedModpack: () => Effect.succeed(null),
+				// A 16 GB computer whose game wants Java 21, for the instance settings' Java section.
+				GetSystemMemory: () => Effect.succeed(16_672_358),
+				GetRecommendedJavaVersion: () => Effect.succeed(21),
+				GetJavaVersions: () => Effect.succeed([]),
 			}),
 			auth,
 		]),

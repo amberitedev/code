@@ -179,3 +179,36 @@ export class CopyJavaPath extends Command.Service<CopyJavaPath>()('java/CopyJava
 		),
 	)
 }
+
+/** This computer's memory, in MB. */
+export class SystemMemory extends Query.Service<SystemMemory>()('java/SystemMemory', {
+	success: Schema.Number,
+	staleTime: 'Infinity',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Engine,
+			(engine) => () =>
+				engine.GetSystemMemory().pipe(
+					Effect.map((kib) => Math.floor(Number(kib) / 1024)),
+					Effect.orDie,
+				),
+		),
+	)
+}
+
+/** The Java major version an instance's game version and loader run on. */
+export class RecommendedJava extends Query.Service<RecommendedJava>()('java/RecommendedJava', {
+	args: { instanceId: Schema.String },
+	success: Schema.Number,
+	staleTime: '1 hour',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Engine,
+			(engine) =>
+				({ instanceId }) =>
+					engine.GetRecommendedJavaVersion({ id: instanceId }).pipe(Effect.orDie),
+		),
+	)
+}
