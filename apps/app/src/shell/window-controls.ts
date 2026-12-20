@@ -45,8 +45,11 @@ export class SetDecorations extends Command.Service<SetDecorations>()('shell/Set
 	)
 }
 
-/** The room the controls take at the title bar's right. */
-export const WINDOW_CONTROLS_WIDTH = '7.5rem'
+/**
+ * The room the controls take at the title bar's right: three 2.25rem buttons, two 0.5rem gaps and
+ * 0.375rem padding each side. Less lets the controls cover the end of the title bar.
+ */
+export const WINDOW_CONTROLS_WIDTH = '8.5rem'
 
 const before = "relative before:absolute before:-inset-y-[9px] before:content-['']"
 

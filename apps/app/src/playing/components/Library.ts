@@ -42,7 +42,7 @@ import * as Option from 'effect/Option'
 import { KeyValueStore } from 'effect/persistence'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { SortableList } from 'effect/ui/kit'
 
@@ -194,7 +194,6 @@ const instanceTypeLabels: Record<string, (typeof messages)[keyof typeof messages
 }
 
 const Message = UiSchema.TaggedEnum({
-	LoadedDisplay: { display: LibraryDisplay },
 	ChangedSearch: { search: Schema.String },
 	PickedSort: { sortBy: LibrarySort },
 	PickedGroupBy: { groupBy: LibraryGroupBy },
@@ -229,16 +228,21 @@ type Message = typeof Message.Type
 export const LibraryEvents = UiSchema.TaggedEnum({ RequestedNewInstance: {}, RequestedImport: {} })
 
 const DISPLAY_KEY = 'library/display'
+const DisplayTag = Query.Tag('library/display')
 
 const displayStore = Effect.map(KeyValueStore.KeyValueStore, (store) =>
 	KeyValueStore.toSchemaStore(store, LibraryDisplay),
 )
 
-/** How the library was last laid out, else the default. */
-export class LoadLibraryDisplay extends Command.Service<LoadLibraryDisplay>()(
-	'playing/LoadLibraryDisplay',
-	{ success: LibraryDisplay },
-) {
+/**
+ * How the library was last laid out, else the default. A query, so a return to Home draws it from
+ * the cache in its first frame, as the old App's kept view state did.
+ */
+class KeptLibraryDisplay extends Query.Service<KeptLibraryDisplay>()('playing/KeptLibraryDisplay', {
+	success: LibraryDisplay,
+	tags: [DisplayTag],
+	staleTime: 'Infinity',
+}) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			displayStore,
@@ -254,7 +258,7 @@ export class LoadLibraryDisplay extends Command.Service<LoadLibraryDisplay>()(
 /** Keeps the library's layout for the next visit. */
 export class SaveLibraryDisplay extends Command.Service<SaveLibraryDisplay>()(
 	'playing/SaveLibraryDisplay',
-	{ args: { display: LibraryDisplay }, mode: 'switch' },
+	{ args: { display: LibraryDisplay }, mode: 'switch', invalidates: () => [DisplayTag] },
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -274,12 +278,20 @@ const finished = Command.match({
 	onFailure: (error: ActionFailed) => Message.FailedAction({ reason: error.reason }),
 })
 
-const shownDisplay = (model: { readonly display: LibraryDisplay | null }) =>
-	model.display ?? defaultLibraryDisplay
+/** The layout changed here, else the kept one, or null until that is read. */
+const displayOf = (
+	model: { readonly display: LibraryDisplay | null },
+	kept: AsyncResult.AsyncResult<LibraryDisplay, unknown>,
+) => model.display ?? (AsyncResult.isSuccess(kept) ? kept.value : null)
+
+const shownDisplay = (
+	model: { readonly display: LibraryDisplay | null },
+	kept: AsyncResult.AsyncResult<LibraryDisplay, unknown>,
+) => displayOf(model, kept) ?? defaultLibraryDisplay
 
 const Model = Schema.Struct({
 	search: Schema.String,
-	/** Null until the kept layout is read, so the first frame already has it. */
+	/** The layout as changed on this visit; null shows the kept one. */
 	display: Schema.NullOr(LibraryDisplay),
 	minecraftRequired: Schema.Boolean,
 	/** The group being named: a new one when `id` is null. */
@@ -305,6 +317,7 @@ export const LibraryNoDeps = Html.component({
 		hidden: { query: HiddenInstances, args: () => ({}) },
 		settings: { query: ClientSettings, args: () => ({}) },
 		groups: { query: InstanceGroups, args: () => ({}) },
+		display: { query: KeptLibraryDisplay, args: () => ({}) },
 	},
 }).make({
 	init: ($) =>
@@ -315,11 +328,8 @@ export const LibraryNoDeps = Html.component({
 			naming: null,
 			deleting: null,
 			removing: null,
-		}).run(
-			LoadLibraryDisplay.make().pipe(Command.map((display) => Message.LoadedDisplay({ display }))),
-		),
+		}),
 	update: {
-		LoadedDisplay: ($, { display }) => $.evolve({ display }),
 		ChangedSearch: ($, { search }) => $.evolve({ search }),
 		ReorderedGroups: ($, { from, to }) => {
 			const ids = AsyncResult.isSuccess($.queries.groups)
@@ -333,24 +343,27 @@ export const LibraryNoDeps = Html.component({
 		ClickedHide: ($, { instanceId }) =>
 			$.run(SetInstanceHidden.make({ instanceId, hidden: true }).pipe(finished)),
 		PickedSort: ($, { sortBy }) => {
-			const display = { ...shownDisplay($.model), sortBy }
+			const display = { ...shownDisplay($.model, $.queries.display), sortBy }
 			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
 		},
 		PickedGroupBy: ($, { groupBy }) => {
-			const display = { ...shownDisplay($.model), groupBy }
+			const display = { ...shownDisplay($.model, $.queries.display), groupBy }
 			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
 		},
 		ChangedFilter: ($, { filter, values }) => {
-			const shown = shownDisplay($.model)
+			const shown = shownDisplay($.model, $.queries.display)
 			const display = { ...shown, filters: { ...shown.filters, [filter]: values } }
 			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
 		},
 		ClearedFilters: ($) => {
-			const display = { ...shownDisplay($.model), filters: defaultLibraryDisplay.filters }
+			const display = {
+				...shownDisplay($.model, $.queries.display),
+				filters: defaultLibraryDisplay.filters,
+			}
 			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
 		},
 		ToggledGroup: ($, { id }) => {
-			const { collapsed, ...rest } = shownDisplay($.model)
+			const { collapsed, ...rest } = shownDisplay($.model, $.queries.display)
 			const display = {
 				...rest,
 				collapsed: collapsed.includes(id)
@@ -386,7 +399,7 @@ export const LibraryNoDeps = Html.component({
 					RenameInstanceGroup.make({ id: naming.id, name: naming.name }).pipe(finished),
 				)
 			// A new group shows once the library groups by them.
-			const display = { ...shownDisplay($.model), groupBy: 'group' as const }
+			const display = { ...shownDisplay($.model, $.queries.display), groupBy: 'group' as const }
 			return $.evolve({ naming: null, display })
 				.run(SaveLibraryDisplay.make({ display }))
 				.run(CreateInstanceGroup.make({ name: naming.name }).pipe(finished))
@@ -437,9 +450,9 @@ export const LibraryNoDeps = Html.component({
 	view: (h, model) => {
 		const intl = h.reads.intl
 		const { instances, processes, hidden, settings, groups: userGroups } = h.queries
-		const display = model.display
+		const display = displayOf(model, h.queries.display)
 		const hiddenIds = new Set(AsyncResult.isSuccess(hidden) ? hidden.value : [])
-		const narrowed = isNarrowed(model.search, shownDisplay(model).filters)
+		const narrowed = isNarrowed(model.search, shownDisplay(model, h.queries.display).filters)
 		const groups =
 			display !== null && AsyncResult.isSuccess(instances)
 				? libraryGroups(
@@ -462,7 +475,7 @@ export const LibraryNoDeps = Html.component({
 					h,
 					intl,
 					model.search,
-					shownDisplay(model),
+					shownDisplay(model, h.queries.display),
 					AsyncResult.isSuccess(instances)
 						? instances.value.filter(
 								(instance) => !instance.launchBlocked && !hiddenIds.has(instance.id),
@@ -1116,7 +1129,7 @@ export const Library = LibraryNoDeps.pipe(
 			RemoveInstance.layer,
 			PlayInstance.layer,
 			StopInstance.layer,
-			LoadLibraryDisplay.layer,
+			KeptLibraryDisplay.layer,
 			SaveLibraryDisplay.layer,
 		),
 	),

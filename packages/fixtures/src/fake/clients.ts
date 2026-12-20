@@ -136,6 +136,13 @@ export const fakeClients = (state: FixtureState) => {
 						),
 					),
 				ListCores: () => Effect.succeed(state.cores),
+				// The backend finds accounts by the start of their name.
+				SearchUsers: ({ query }) =>
+					Effect.succeed(
+						state.users
+							.filter((user) => user.username.toLowerCase().startsWith(query.toLowerCase()))
+							.map(({ id, username, avatarUrl }) => ({ id, username, avatarUrl })),
+					),
 				// Nothing synced from another device, and nothing reads a save back.
 				GetChosenPreferences: () => Effect.succeed({}),
 				EditPreferences: () => Effect.never,

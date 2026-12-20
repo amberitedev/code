@@ -17,6 +17,7 @@ import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { englishIntl } from '../i18n.ts'
 import { clientSettings } from '../settings/fixtures.ts'
 import { BrowsePage } from './BrowsePage.ts'
+import { IntoSidebar } from '../shell/sidebar.ts'
 
 const pack: SearchHit = {
 	projectId: 'pack',
@@ -43,9 +44,7 @@ it.effect('a modpack this machine has asks before it becomes a second instance',
 		scene
 			.shared(I18n, englishIntl)
 			.expectMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden' } }, self: true }))
-			.expectMount(
-				OverlayScrollbarsMount({ fade: true, options: { overflow: { x: 'hidden', y: 'scroll' } } }),
-			)
+			.expectMount(IntoSidebar())
 			.expectMount(FocusInputOnClick({}))
 			.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
 			// The sidebar's game version search and project search, in sections that are shut.
@@ -92,12 +91,7 @@ it.effect(
 			scene
 				.shared(I18n, englishIntl)
 				.expectMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden' } }, self: true }))
-				.expectMount(
-					OverlayScrollbarsMount({
-						fade: true,
-						options: { overflow: { x: 'hidden', y: 'scroll' } },
-					}),
-				)
+				.expectMount(IntoSidebar())
 				.expectMount(FocusInputOnClick({}))
 				.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
 				// The sidebar's game version search and project search, in sections that are shut.
@@ -145,12 +139,7 @@ it.effect('closing the included content search without a pick leaves nothing add
 		scene
 			.shared(I18n, englishIntl)
 			.expectMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden' } }, self: true }))
-			.expectMount(
-				OverlayScrollbarsMount({
-					fade: true,
-					options: { overflow: { x: 'hidden', y: 'scroll' } },
-				}),
-			)
+			.expectMount(IntoSidebar())
 			.expectMount(FocusInputOnClick({}))
 			.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
 			// The sidebar's game version search and project search, in sections that are shut.
@@ -204,12 +193,7 @@ it.effect('the dependency kinds apply when the menu closes', () =>
 			scene
 				.shared(I18n, englishIntl)
 				.expectMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden' } }, self: true }))
-				.expectMount(
-					OverlayScrollbarsMount({
-						fade: true,
-						options: { overflow: { x: 'hidden', y: 'scroll' } },
-					}),
-				)
+				.expectMount(IntoSidebar())
 				.expectMount(FocusInputOnClick({}))
 				.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
 				// The sidebar's game version search and project search, in sections that are shut.
