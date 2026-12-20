@@ -116,6 +116,26 @@ export const fakeClients = (state: FixtureState) => {
 					Stream.make(instance(instanceId)?.invites ?? []),
 				WatchSharedInstanceHistory: ({ instanceId }) =>
 					Stream.make(instance(instanceId)?.history ?? []),
+				// Every instance can take the project; one matching a target is compatible.
+				ListInstallCandidates: ({ targets }) =>
+					Effect.succeed(
+						state.instances.map(({ instance }) => ({
+							id: instance.id,
+							name: instance.name,
+							icon_path: instance.iconPath,
+							game_version: instance.gameVersion,
+							loader: instance.loader,
+							update_channel: instance.updateChannel,
+							installed: false,
+							compatible: targets.some(
+								(target) =>
+									target.game_version === instance.gameVersion && target.loader === instance.loader,
+							),
+						})),
+					),
+				// No fixture has launched the game, so there are no logs.
+				ListInstanceLogs: () => Effect.succeed([]),
+				WatchLiveLog: () => Stream.make({ _tag: 'Buffered' as const, output: '' }),
 				// No fixture links a modpack yet.
 				GetLinkedModpack: () => Effect.succeed(null),
 			}),
