@@ -1,6 +1,7 @@
 import { Engine } from '@amberite/client-runtime/engine'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { Log, LogType } from '@amberite/contracts/engine'
+import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { FilterPills } from '@amberite/ui/components/base/FilterPills'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
@@ -38,7 +39,6 @@ import * as Stream from 'effect/Stream'
 import { Command, Component, Mount, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { Picker } from '../../components/Picker.ts'
 import { isPlaying } from '../instance.ts'
 import { isShownLog, liveLines, textLines } from '../logLines.ts'
 
@@ -456,9 +456,9 @@ export const InstanceLogsNoDeps = Html.component({
 		// While the game runs, its latest log is the live one.
 		const listed = running ? logs.filter((log) => log.filename !== 'latest.log') : logs
 		const live = model.source._tag === 'Live'
-		const sourceOptions: ReadonlyArray<readonly [string, string]> = [
-			['live', intl.formatMessage(messages.liveLog)],
-			...listed.map((log) => [sourceKey(fileSource(log)), log.filename] as const),
+		const sourceOptions = [
+			{ value: 'live', label: intl.formatMessage(messages.liveLog) },
+			...listed.map((log) => ({ value: sourceKey(fileSource(log)), label: log.filename })),
 		]
 		const quiet = (button: ReturnType<typeof Button<typeof Message.Type>>) =>
 			button.class('!text-sm !font-medium')
@@ -481,13 +481,14 @@ export const InstanceLogsNoDeps = Html.component({
 							onInput: (value) => Message.ChangedSearch({ search: String(value ?? '') }),
 							onClear: Message.ChangedSearch({ search: '' }),
 						}),
-						Picker(h, {
+						Combobox(h, {
 							key: 'source',
 							label: intl.formatMessage(messages.source),
 							value: sourceKey(model.source),
 							options: sourceOptions,
-							onPick: (key) => Message.PickedSource({ key }),
-							class: 'w-[220px] !h-10 !px-4',
+							onSelect: (key) => Message.PickedSource({ key }),
+							size: 'lg',
+							class: 'w-[220px]',
 						}),
 					),
 					h.div.class('flex items-center justify-between').children(

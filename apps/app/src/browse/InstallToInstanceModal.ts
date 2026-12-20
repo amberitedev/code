@@ -1,5 +1,6 @@
 import type { ProjectType } from '@amberite/contracts/engine'
 import { InstallCandidates } from '@amberite/client-runtime/queries/content/InstanceContent'
+import { ListStatus } from '@amberite/ui/components/base/ListStatus'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -167,11 +168,11 @@ export const InstallToInstanceModal = Html.component({
 					body: h.div.class('flex flex-col gap-2').children(
 						candidates !== undefined &&
 							AsyncResult.match(candidates, {
-								onInitial: () => h.div.class('h-16'),
+								onInitial: () => ListStatus(h, { loading: true }),
 								onFailure: ({ cause }) => h.p.class('m-0 text-red').children(causeMessage(cause)),
 								onSuccess: ({ value }) =>
 									value.length === 0
-										? h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.none))
+										? ListStatus(h, { empty: intl.formatMessage(messages.none) })
 										: h.div.class('flex flex-col gap-2').children(
 												value.map((candidate) =>
 													h.div

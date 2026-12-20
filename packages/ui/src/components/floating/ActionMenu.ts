@@ -1,4 +1,4 @@
-import './FloatingMenu.css'
+import './ActionMenu.css'
 
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import type { View } from 'effect/ui'
@@ -60,7 +60,7 @@ export const ActionMenu = <M, R = never>(
 			items: options.map(({ id, label }) => ({ value: id, label })),
 			side: 'bottom',
 			align: 'end',
-			sideOffset: 4,
+			sideOffset: 8,
 			collisionPadding: 8,
 		},
 		onEmit: {
@@ -82,11 +82,12 @@ export const ActionMenu = <M, R = never>(
 						menu
 							.popup(
 								h.div.class(
-									'floating-menu flex flex-col rounded-lg bg-surface-3 p-2 shadow-lg ring-1 ring-surface-5 select-none outline-none',
+									'floating-expand relative flex flex-col rounded-lg bg-surface-3 p-2 shadow-lg ring-1 ring-surface-5 select-none outline-none [--floating-expand-origin:var(--transform-origin)]',
 								),
 							)
 							.attr('aria-label', label)
 							.children(
+								menu.arrow(h.div.class('action-menu-arrow')),
 								options.flatMap((option) => [
 									option.divided === true &&
 										h.div
@@ -101,7 +102,7 @@ export const ActionMenu = <M, R = never>(
 											})
 									)
 										.class(
-											'flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0',
+											'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0',
 											option.danger
 												? 'text-red [&>svg]:text-red'
 												: 'text-contrast [&>svg]:text-primary',

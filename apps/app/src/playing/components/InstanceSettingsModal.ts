@@ -7,6 +7,7 @@ import {
 	type SandboxOverrides,
 } from '@amberite/contracts/engine'
 import type { SandboxSettings } from '@amberite/contracts/settings'
+import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
@@ -41,7 +42,6 @@ import {
 } from '../commands.ts'
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { JavaSelector } from '../../java/JavaSelector.ts'
-import { Picker } from '../../components/Picker.ts'
 import { loaderLabel } from '../instance.ts'
 import { instanceUpdate, SettingsDraft, settingsDraft } from '../instanceSettings.ts'
 import { newInstanceLoaders, offeredGameVersions } from '../newInstance.ts'
@@ -370,15 +370,15 @@ const InstanceSettingsModalNoDeps = Html.component({
 				? h.queries.loaderVersions.value
 				: []
 			const loaderVersion = draft.loaderVersion ?? 'stable'
-			const loaderOptions: ReadonlyArray<readonly [string, string]> = [
-				['stable', intl.formatMessage(messages.latestStable)],
-				['latest', intl.formatMessage(messages.latest)],
-				...loaderVersions.map(({ id }) => [id, id] as const),
+			const loaderOptions = [
+				{ value: 'stable', label: intl.formatMessage(messages.latestStable) },
+				{ value: 'latest', label: intl.formatMessage(messages.latest) },
+				...loaderVersions.map(({ id }) => ({ value: id, label: id })),
 				...(loaderVersion === 'stable' ||
 				loaderVersion === 'latest' ||
 				loaderVersions.some(({ id }) => id === loaderVersion)
 					? []
-					: [[loaderVersion, loaderVersion] as const]),
+					: [{ value: loaderVersion, label: loaderVersion }]),
 			]
 			const loaderName = formatLoaderLabel(draft.loader)
 			return h.div.class('flex flex-col gap-4').children(
@@ -401,12 +401,12 @@ const InstanceSettingsModalNoDeps = Html.component({
 					gameVersions === undefined
 						? h.span.class('text-secondary').children(intl.formatMessage(messages.loadingVersions))
 						: h.div.class('flex items-center gap-4').children(
-								Picker(h, {
+								Combobox(h, {
 									key: 'game-version',
 									label: intl.formatMessage(messages.gameVersion),
 									value: draft.gameVersion,
-									options: gameVersions.map((id) => [id, id] as const),
-									onPick: (gameVersion) => edit({ gameVersion }),
+									options: gameVersions.map((id) => ({ value: id, label: id })),
+									onSelect: (gameVersion) => edit({ gameVersion }),
 								}),
 								Checkbox(h, {
 									key: 'snapshots',
@@ -419,12 +419,12 @@ const InstanceSettingsModalNoDeps = Html.component({
 				draft.loader !== 'vanilla' &&
 					label(
 						intl.formatMessage(messages.loaderVersion, { loader: loaderName }),
-						Picker(h, {
+						Combobox(h, {
 							key: 'loader-version',
 							label: intl.formatMessage(messages.loaderVersion, { loader: loaderName }),
 							value: loaderVersion,
 							options: loaderOptions,
-							onPick: (loaderVersion) => edit({ loaderVersion }),
+							onSelect: (loaderVersion) => edit({ loaderVersion }),
 						}),
 					),
 				h.p

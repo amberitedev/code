@@ -185,10 +185,15 @@ export const DropdownFilterBar = Html.component({
 			h.div.attr('role', 'menu').class('flex max-h-80 min-w-56 flex-col overflow-y-auto p-1')
 		const shown = categories.find((category) => category.key === model.category)
 		return h.div.class('flex flex-wrap items-center gap-2').children(
+			// The old label is a row as tall as a large button, which sets the toolbar's height.
 			h.props.showIcon !== false &&
-				FilterIcon(h)
-					.class('size-5 shrink-0 text-primary')
-					.attrs({ role: 'img', 'aria-label': h.props.label }),
+				h.span
+					.class('flex h-10 items-center')
+					.children(
+						FilterIcon(h)
+							.class('size-5 shrink-0 text-primary')
+							.attrs({ role: 'img', 'aria-label': h.props.label }),
+					),
 			...applied.map((category) => {
 				const values = picked(category.key)
 				const summary =

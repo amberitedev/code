@@ -16,6 +16,7 @@ import { TagItem } from '@amberite/ui/components/base/TagItem'
 import { VersionChannelButton } from '@amberite/ui/components/base/VersionChannelIndicator'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
+import { useCompactNumber } from '@amberite/ui/composables/format-number'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { useRelativeTime } from '@amberite/ui/composables/how-ago'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
@@ -317,10 +318,7 @@ export const ProjectVersions = <M>(
 ) => {
 	const tags = tagsOf(gameVersions)
 	const relative = useRelativeTime(intl, { style: 'narrow' })
-	const compact = new Intl.NumberFormat(intl.locale, {
-		notation: 'compact',
-		maximumFractionDigits: 1,
-	})
+	const { formatCompactNumber } = useCompactNumber(intl)
 	const shown = versions.map((version) =>
 		shownOf(version, project.projectType, extras.get(version.id)),
 	)
@@ -793,7 +791,7 @@ export const ProjectVersions = <M>(
 								.class('flex w-max cursor-default items-center gap-1 text-nowrap font-medium')
 								.attr('data-no-row-click', '')
 								.attr('title', `${row.version.downloads} downloads`)
-								.children(compact.format(row.version.downloads)),
+								.children(formatCompactNumber(row.version.downloads)),
 						],
 						actions: ({ row }) => {
 							const label =
