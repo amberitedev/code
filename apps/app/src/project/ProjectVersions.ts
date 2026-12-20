@@ -1,3 +1,5 @@
+import './ProjectVersions.css'
+
 import type { GameVersion, Version } from '@amberite/contracts/modrinth'
 import {
 	type GameVersionTag,
@@ -55,7 +57,7 @@ export type Filters = Readonly<Record<FilterType, ReadonlyArray<string>>>
 export const NO_FILTERS: Filters = { channel: [], gameVersion: [], platform: [] }
 
 /** Versions shown per page, as the old table paged them. */
-export const PAGE_SIZE = 20
+const PAGE_SIZE = 20
 const MAX_GAME_VERSION_TAGS = 5
 const MAX_PLATFORM_TAGS = 3
 const CHANNEL_ORDER = ['release', 'beta', 'alpha']
@@ -94,7 +96,7 @@ const hasAny = (values: ReadonlyArray<string>, selected: ReadonlyArray<string>) 
 	selected.length === 0 || selected.some((value) => values.includes(value))
 
 /** The versions that pass `filters`, in their order. */
-export const filterVersions = (versions: ReadonlyArray<Version>, filters: Filters) =>
+const filterVersions = (versions: ReadonlyArray<Version>, filters: Filters) =>
 	versions.filter(
 		(version) =>
 			hasAny(version.gameVersions, filters.gameVersion) &&
@@ -120,6 +122,7 @@ export type VersionsEvents<M> = {
 	readonly switchPage: (page: number) => M
 	readonly open: (version: Version) => M
 	readonly install: (version: Version) => M
+	readonly changedMenu: (key: string, open: boolean) => M
 }
 
 /**
@@ -140,6 +143,7 @@ export const ProjectVersions = <M>(
 		installed,
 		installedVersion,
 		installing,
+		openFilter,
 		on,
 	}: {
 		readonly intl: VIntl
@@ -157,6 +161,8 @@ export const ProjectVersions = <M>(
 		readonly installed: boolean
 		readonly installedVersion: string | null
 		readonly installing: boolean
+		/** The filter dropdown that is open. */
+		readonly openFilter: string | null
 		readonly on: VersionsEvents<M>
 	},
 ) => {
@@ -208,6 +214,7 @@ export const ProjectVersions = <M>(
 	) => {
 		const icon = extra?.platform === undefined ? undefined : getLoaderIcon(extra.platform)
 		const tag = TagItem(h, { onClick: message })
+			.attr('data-no-row-click', '')
 			.class('w-fit max-w-full truncate')
 			.children(icon?.(h), h.span.class('min-w-0 truncate').children(label))
 		return Tooltip(h, {
@@ -312,7 +319,12 @@ export const ProjectVersions = <M>(
 				align: 'start',
 				side: 'bottom',
 				label: entry.label,
+				open: openFilter === entry.key,
 				class: `${dropdownTrigger} ${selected.length > 0 ? dropdownSelected : dropdownIdle}`,
+			},
+			onEmit: {
+				Opened: () => on.changedMenu(entry.key, true),
+				Closed: () => on.changedMenu(entry.key, false),
 			},
 			slots: {
 				default: h.div
@@ -344,7 +356,8 @@ export const ProjectVersions = <M>(
 									.children(XIcon(h).class('size-4 text-primary')),
 							selected.length > 0 && h.div.class('h-5 w-px shrink-0 bg-surface-5'),
 							ChevronLeftIcon(h).class(
-								'size-5 shrink-0 -rotate-90 text-secondary transition-transform duration-150',
+								'size-5 shrink-0 text-secondary transition-transform duration-150',
+								openFilter === entry.key ? 'rotate-90' : '-rotate-90',
 							),
 						),
 					),
@@ -392,7 +405,7 @@ export const ProjectVersions = <M>(
 					? intl.formatMessage(commonMessages.switchToVersionButton)
 					: intl.formatMessage(messages.alreadyInstalled)
 
-	return h.div.class('contents').children(
+	return h.div.children(
 		h.div
 			.class('mb-3 flex flex-col gap-3')
 			.children(
@@ -471,17 +484,11 @@ export const ProjectVersions = <M>(
 					cells: {
 						channel: ({ row }) => [
 							h.div.class('flex items-center justify-center').children(
-								Tooltip(h, {
-									key: `channel:${row.id}`,
-									text: filterTooltip(row.version.versionType),
-									trigger: h.button
-										.attr('type', 'button')
-										.class('m-0 cursor-pointer border-0 bg-transparent p-0')
-										.on('click', toggle('channel', [row.version.versionType]))
-										.children(
-											VersionChannelIndicator(h, { intl, channel: row.version.versionType }),
-										),
-								}),
+								VersionChannelIndicator(h, { intl, channel: row.version.versionType })
+									.class('cursor-pointer')
+									.attr('data-no-row-click', '')
+									.attr('title', filterTooltip(row.version.versionType))
+									.on('click', toggle('channel', [row.version.versionType])),
 							),
 						],
 						name: ({ row }) => [
@@ -570,6 +577,7 @@ export const ProjectVersions = <M>(
 						published: ({ row }) => [
 							h.div
 								.class('flex w-max cursor-default items-center gap-1 text-nowrap font-medium')
+								.attr('data-no-row-click', '')
 								.attr(
 									'title',
 									new Intl.DateTimeFormat(intl.locale, {
@@ -582,6 +590,7 @@ export const ProjectVersions = <M>(
 						downloads: ({ row }) => [
 							h.div
 								.class('flex w-max cursor-default items-center gap-1 text-nowrap font-medium')
+								.attr('data-no-row-click', '')
 								.attr('title', `${row.version.downloads} downloads`)
 								.children(compact.format(row.version.downloads)),
 						],
@@ -594,6 +603,7 @@ export const ProjectVersions = <M>(
 									.class(
 										'flex h-full w-max cursor-default items-center justify-end gap-0.5 whitespace-nowrap',
 									)
+									.attr('data-no-row-click', '')
 									.children(
 										Tooltip(h, {
 											key: `install:${row.id}`,

@@ -17,6 +17,7 @@ import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { Card } from '@amberite/ui/components/base/Card'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
+import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { ImageViewerEditor } from '@amberite/ui/components/image-viewer-editor/ImageViewerEditor'
@@ -38,8 +39,10 @@ import ArrowLeftRightIcon from '@modrinth/assets/icons/arrow-left-right.svg?view
 import BookmarkIcon from '@modrinth/assets/icons/bookmark.svg?view'
 import CalendarIcon from '@modrinth/assets/icons/calendar.svg?view'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
+import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
+import GlobeIcon from '@modrinth/assets/icons/globe.svg?view'
 import HeartIcon from '@modrinth/assets/icons/heart.svg?view'
 import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
@@ -54,6 +57,7 @@ import { Command, Component, Head, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../causeMessage.ts'
+import { OnboardingSidebar } from '../account/components/Onboarding.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import {
 	AlreadyInstalled,
@@ -80,6 +84,7 @@ const messages = defineMessages({
 	versions: { id: 'app.project.tab.versions', defaultMessage: 'Versions' },
 	gallery: { id: 'app.project.tab.gallery', defaultMessage: 'Gallery' },
 	moreOptions: { id: 'app.project.more-options', defaultMessage: 'More options' },
+	projectActions: { id: 'app.project.actions.label', defaultMessage: 'Project actions' },
 	comingSoon: { id: 'app.project.coming-soon', defaultMessage: 'Coming soon' },
 	alreadyInstalled: {
 		id: 'app.project.install-button.already-installed',
@@ -115,6 +120,9 @@ const Message = UiSchema.TaggedEnum({
 	Navigated: {},
 	ViewedImage: { id: Schema.String },
 	ClosedViewer: {},
+	ChangedContextMenu: { open: Schema.Boolean },
+	ClickedCopyLink: {},
+	ChangedFilterMenu: { key: Schema.String, open: Schema.Boolean },
 	Installed: { projectId: Schema.String },
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
 	AlreadyInstalled: AlreadyInstalled.fields,
@@ -138,6 +146,20 @@ class GoTo extends Command.Service<GoTo>()('project/GoTo', { args: { href: Schem
 		),
 	)
 }
+
+/** Puts text on the clipboard. */
+class CopyText extends Command.Service<CopyText>()('project/CopyText', {
+	args: { text: Schema.String },
+}) {
+	static readonly layer = this.toLayer(
+		Effect.succeed(({ text }) =>
+			Effect.promise(() => navigator.clipboard.writeText(text)).pipe(Effect.ignore),
+		),
+	)
+}
+
+const projectLink = (project: Project) =>
+	`https://modrinth.com/${project.projectType}/${project.slug ?? project.id}`
 
 const valueOf = <A, E>(result: AsyncResult.AsyncResult<A, E> | undefined) =>
 	result !== undefined && AsyncResult.isSuccess(result) ? result.value : undefined
@@ -190,6 +212,9 @@ export const ProjectPage = Html.component({
 		showSnapshots: Schema.Boolean,
 		page: Schema.Number,
 		viewing: Schema.NullOr(Schema.String),
+		contextMenu: Schema.Boolean,
+		/** The filter dropdown that is open, for its chevron. */
+		openFilter: Schema.NullOr(Schema.String),
 	}),
 	message: Message,
 	reads: { intl: I18n },
@@ -230,6 +255,8 @@ export const ProjectPage = Html.component({
 			showSnapshots: false,
 			page: 1,
 			viewing: null,
+			contextMenu: false,
+			openFilter: null,
 		}),
 		update: {
 			SetFilter: ($, { type, values }) =>
@@ -249,6 +276,21 @@ export const ProjectPage = Html.component({
 			Navigated: ($) => $.model,
 			ViewedImage: ($, { id }) => $.evolve({ viewing: id }),
 			ClosedViewer: ($) => $.evolve({ viewing: null }),
+			ChangedContextMenu: ($, { open }) => $.evolve({ contextMenu: open }),
+			ClickedCopyLink: ($) => {
+				const project = $.queries.project
+				return $.evolve({ contextMenu: false }).run(
+					CopyText.make({
+						text: AsyncResult.isSuccess(project) ? projectLink(project.value) : '',
+					}).pipe(Command.map(() => Message.Navigated())),
+				)
+			},
+			ChangedFilterMenu: ($, { key, open }) =>
+				open
+					? $.evolve({ openFilter: key })
+					: $.model.openFilter === key
+						? $.evolve({ openFilter: null })
+						: $.model,
 			ClickedInstall: ($, { versionId }) => {
 				const project = $.queries.project
 				if (!AsyncResult.isSuccess(project)) return $.model
@@ -467,188 +509,226 @@ export const ProjectPage = Html.component({
 							: button
 					}
 					return PageLayout(h, {
-						main: h.div.class('flex flex-col gap-4 p-6').children(
-							ProjectPageHeader(h, {
-								intl,
-								project,
-								onCategory: () =>
-									Message.OpenedHref({
-										href: AppRoute.Browse.href({
-											params: { projectType: server ? 'server' : project.projectType },
-											search,
-										}),
-									}),
-								actions: [installButton(), moreMenu(h, intl, project, server)],
-							}),
-							NavTabs(h, {
-								key: 'tabs',
-								props: {
-									links: [
-										{ label: intl.formatMessage(messages.description), href: hrefs.description },
+						// The old page's root div, so the page's own box sits as deep in the tree as it did.
+						main: h.div.children(
+							h.div.class('flex flex-col gap-4 p-6').children(
+								ActionMenu(h, {
+									key: 'context',
+									label: intl.formatMessage(messages.projectActions),
+									open: model.contextMenu,
+									onOpenChange: (open) => Message.ChangedContextMenu({ open }),
+									options: [
 										{
-											label: intl.formatMessage(messages.versions),
-											href: hrefs.versions,
-											subpages: ['version'],
-											shown: !server,
+											id: 'install',
+											label: intl.formatMessage(commonMessages.installButton),
+											icon: DownloadIcon,
+											onPick: Message.ClickedInstall({ versionId: null }),
 										},
 										{
-											label: intl.formatMessage(messages.gallery),
-											href: hrefs.gallery,
-											shown: project.gallery.length > 0,
+											id: 'open_link',
+											label: intl.formatMessage(commonMessages.openInModrinthButton),
+											icon: GlobeIcon,
+											href: projectLink(project),
+										},
+										{
+											id: 'copy_link',
+											label: intl.formatMessage(commonMessages.copyLinkButton),
+											icon: ClipboardCopyIcon,
+											onPick: Message.ClickedCopyLink(),
 										},
 									],
-									route: currentHref,
-								},
-							}),
-							tab === 'description' &&
-								Card(h, {
-									key: 'description',
-									slots: {
-										default: ProjectPageDescription(h, { html: renderString(project.body) }),
-									},
-								}),
-							tab === 'versions' &&
-								AsyncResult.match(h.queries.versions, {
-									onInitial: () => h.div,
-									onFailure: ({ cause }) => h.p.class('text-red').children(causeMessage(cause)),
-									onSuccess: ({ value }) =>
-										ProjectVersions(h, {
-											intl,
-											project,
-											versions: value,
-											gameVersions,
-											filters: model.filters ?? instanceFilters(instance, project),
-											page: model.page,
-											showSnapshots: model.showSnapshots,
-											versionHref,
-											installed,
-											installedVersion: installedRow?.version_id ?? null,
-											installing: model.installing,
-											on: {
-												setFilter: (type: FilterType, values) =>
-													Message.SetFilter({ type, values }),
-												clearFilters: Message.ClearedFilters(),
-												toggledSnapshots: (value) => Message.ToggledSnapshots({ value }),
-												switchPage: (page) => Message.SwitchedPage({ page }),
-												open: (version) => Message.OpenedHref({ href: versionHref(version) }),
-												install: (version) => Message.ClickedInstall({ versionId: version.id }),
-											},
-										}),
-								}),
-							tab === 'version' &&
-								AsyncResult.match(h.queries.versions, {
-									onInitial: () => h.div,
-									onFailure: ({ cause }) => h.p.class('text-red').children(causeMessage(cause)),
-									onSuccess: ({ value }) => {
-										const version = value.find(
-											(candidate) =>
-												candidate.id === h.props.versionId ||
-												candidate.versionNumber === h.props.versionId,
-										)
-										return version === undefined
-											? EmptyState(h, {
-													type: 'no-documents',
-													heading: intl.formatMessage(messages.notFound),
-												})
-											: VersionView(h, intl, version, model.installing)
-									},
-								}),
-							tab === 'gallery' &&
-								h.div
-									.class('grid w-full grid-cols-[repeat(auto-fill,minmax(20rem,1fr))] gap-4')
-									.children(
-										gallery.map((image) =>
-											Card(h, {
-												key: image.url,
-												props: { class: 'm-0 flex flex-col overflow-hidden !p-0' },
-												slots: {
-													default: [
-														h.a
-															.attr('href', image.rawUrl)
-															.class('cursor-pointer')
-															.on('click', Message.ViewedImage({ id: image.url }), {
-																preventDefault: true,
-															})
-															.children(
-																h.img
-																	.attrs({
-																		src: image.url,
-																		alt: image.title ?? '',
-																		loading: 'lazy',
-																		decoding: 'async',
-																	})
-																	.class('aspect-[2/1] w-full object-cover object-center'),
-															),
-														h.div
-															.class('grow p-4')
-															.children(h.h3.children(image.title ?? ''), image.description ?? ''),
-														h.span
-															.class('flex items-center gap-1 px-4 pb-4')
-															.children(
-																CalendarIcon(h),
-																formatGalleryDate(DateTime.toDateUtc(image.created)),
-															),
-													],
-												},
+									view: ({ context }) =>
+										context(h.div).children(
+											ProjectPageHeader(h, {
+												intl,
+												project,
+												onCategory: () =>
+													Message.OpenedHref({
+														href: AppRoute.Browse.href({
+															params: { projectType: server ? 'server' : project.projectType },
+															search,
+														}),
+													}),
+												actions: [installButton(), moreMenu(h, intl, project, server)],
 											}),
 										),
-									),
-							tab === 'gallery' &&
-								ImageViewerEditor(h, {
-									key: 'viewer',
+								}),
+								NavTabs(h, {
+									key: 'tabs',
 									props: {
-										items: gallery.map((image) => ({
-											id: image.url,
-											src: image.rawUrl,
-											alt: image.title || 'Gallery image',
-											path: image.url,
-											...(image.title ? { title: image.title } : {}),
-											...(image.description ? { description: image.description } : {}),
-										})),
-										activeId: model.viewing,
-										editing: false,
-										saving: false,
-										editable: false,
-									},
-									onEmit: {
-										Show: ({ id }) => Message.ViewedImage({ id }),
-										Hide: () => Message.ClosedViewer(),
-										RequestedEdit: () => undefined,
-										FinishedEditing: () => undefined,
-										Save: () => undefined,
-										Failed: () => undefined,
-									},
-									slots: {
-										actions: ButtonLink(h, {
-											type: 'quiet',
-											href: gallery.find((image) => image.url === model.viewing)?.rawUrl ?? '',
-											target: '_blank',
-										})
-											.attr('aria-label', 'Open image in new tab')
-											.class('!w-9 !rounded-full !p-0')
-											.children(ExternalIcon(h).attr('aria-hidden', 'true')),
+										links: [
+											{ label: intl.formatMessage(messages.description), href: hrefs.description },
+											{
+												label: intl.formatMessage(messages.versions),
+												href: hrefs.versions,
+												subpages: ['version'],
+												shown: !server,
+											},
+											{
+												label: intl.formatMessage(messages.gallery),
+												href: hrefs.gallery,
+												shown: project.gallery.length > 0,
+											},
+										],
+										route: currentHref,
 									},
 								}),
-							InstallToInstanceModal(h, {
-								key: 'picker',
-								props: { picking: model.picking },
-								onEmit: { Closed: () => Message.ClosedPicker() },
-							}),
-							ModpackAlreadyInstalledModal(h, {
-								key: 'duplicate',
-								props: { found: model.duplicating },
-								onEmit: {
-									Duplicate: () => Message.ClickedDuplicate(),
-									Closed: () => Message.ClosedDuplicate(),
-								},
-							}),
-							MinecraftRequiredModal(h, {
-								key: 'minecraft-required',
-								props: { open: model.minecraftRequired },
-								onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
-							}),
+								tab === 'description' &&
+									Card(h, {
+										key: 'description',
+										slots: {
+											default: ProjectPageDescription(h, { html: renderString(project.body) }),
+										},
+									}),
+								tab === 'versions' &&
+									AsyncResult.match(h.queries.versions, {
+										onInitial: () => h.div,
+										onFailure: ({ cause }) => h.p.class('text-red').children(causeMessage(cause)),
+										onSuccess: ({ value }) =>
+											ProjectVersions(h, {
+												intl,
+												project,
+												versions: value,
+												gameVersions,
+												filters: model.filters ?? instanceFilters(instance, project),
+												page: model.page,
+												showSnapshots: model.showSnapshots,
+												versionHref,
+												installed,
+												installedVersion: installedRow?.version_id ?? null,
+												installing: model.installing,
+												openFilter: model.openFilter,
+												on: {
+													changedMenu: (key, open) => Message.ChangedFilterMenu({ key, open }),
+													setFilter: (type: FilterType, values) =>
+														Message.SetFilter({ type, values }),
+													clearFilters: Message.ClearedFilters(),
+													toggledSnapshots: (value) => Message.ToggledSnapshots({ value }),
+													switchPage: (page) => Message.SwitchedPage({ page }),
+													open: (version) => Message.OpenedHref({ href: versionHref(version) }),
+													install: (version) => Message.ClickedInstall({ versionId: version.id }),
+												},
+											}),
+									}),
+								tab === 'version' &&
+									AsyncResult.match(h.queries.versions, {
+										onInitial: () => h.div,
+										onFailure: ({ cause }) => h.p.class('text-red').children(causeMessage(cause)),
+										onSuccess: ({ value }) => {
+											const version = value.find(
+												(candidate) =>
+													candidate.id === h.props.versionId ||
+													candidate.versionNumber === h.props.versionId,
+											)
+											return version === undefined
+												? EmptyState(h, {
+														type: 'no-documents',
+														heading: intl.formatMessage(messages.notFound),
+													})
+												: VersionView(h, intl, version, model.installing)
+										},
+									}),
+								tab === 'gallery' &&
+									h.div
+										.class('grid w-full grid-cols-[repeat(auto-fill,minmax(20rem,1fr))] gap-4')
+										.children(
+											gallery.map((image) =>
+												Card(h, {
+													key: image.url,
+													props: { class: '!m-0 flex flex-col overflow-hidden !p-0' },
+													slots: {
+														default: [
+															h.a
+																.attr('href', image.rawUrl)
+																.class('cursor-pointer')
+																.on('click', Message.ViewedImage({ id: image.url }), {
+																	preventDefault: true,
+																})
+																.children(
+																	h.img
+																		.attrs({
+																			src: image.url,
+																			alt: image.title ?? '',
+																			loading: 'lazy',
+																			decoding: 'async',
+																		})
+																		.class('aspect-[2/1] w-full object-cover object-center'),
+																),
+															h.div
+																.class('grow p-4')
+																.children(
+																	h.h3.children(image.title ?? ''),
+																	image.description ?? '',
+																),
+															h.span
+																.class('px-4 pb-4')
+																.children(
+																	CalendarIcon(h),
+																	` ${formatGalleryDate(DateTime.toDateUtc(image.created))}`,
+																),
+														],
+													},
+												}),
+											),
+										),
+								tab === 'gallery' &&
+									ImageViewerEditor(h, {
+										key: 'viewer',
+										props: {
+											items: gallery.map((image) => ({
+												id: image.url,
+												src: image.rawUrl,
+												alt: image.title || 'Gallery image',
+												path: image.url,
+												...(image.title ? { title: image.title } : {}),
+												...(image.description ? { description: image.description } : {}),
+											})),
+											activeId: model.viewing,
+											editing: false,
+											saving: false,
+											editable: false,
+										},
+										onEmit: {
+											Show: ({ id }) => Message.ViewedImage({ id }),
+											Hide: () => Message.ClosedViewer(),
+											RequestedEdit: () => undefined,
+											FinishedEditing: () => undefined,
+											Save: () => undefined,
+											Failed: () => undefined,
+										},
+										slots: {
+											actions: ButtonLink(h, {
+												type: 'quiet',
+												href: gallery.find((image) => image.url === model.viewing)?.rawUrl ?? '',
+												target: '_blank',
+											})
+												.attr('aria-label', 'Open image in new tab')
+												.class('!w-9 !rounded-full !p-0')
+												.children(ExternalIcon(h).attr('aria-hidden', 'true')),
+										},
+									}),
+								InstallToInstanceModal(h, {
+									key: 'picker',
+									props: { picking: model.picking },
+									onEmit: { Closed: () => Message.ClosedPicker() },
+								}),
+								ModpackAlreadyInstalledModal(h, {
+									key: 'duplicate',
+									props: { found: model.duplicating },
+									onEmit: {
+										Duplicate: () => Message.ClickedDuplicate(),
+										Closed: () => Message.ClosedDuplicate(),
+									},
+								}),
+								MinecraftRequiredModal(h, {
+									key: 'minecraft-required',
+									props: { open: model.minecraftRequired },
+									onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
+								}),
+							),
 						),
 						sidebar: h.div.class('contents').children(
+							OnboardingSidebar(h, {}),
 							server
 								? false
 								: ProjectSidebarCompatibility(h, {
@@ -656,6 +736,13 @@ export const ProjectPage = Html.component({
 										project,
 										projectV3,
 										versionLabels: versionLabelsOf(project.gameVersions, gameVersions),
+										onPlatform: () =>
+											Message.OpenedHref({
+												href: AppRoute.Browse.href({
+													params: { projectType: project.projectType },
+													search,
+												}),
+											}),
 									}),
 							ProjectSidebarLinks(h, { intl, project, projectV3 }),
 							ProjectSidebarTags(h, { intl, project }),
@@ -688,6 +775,7 @@ export const ProjectPage = Html.component({
 				JoinServerProject.layer,
 				GetTags.layer,
 				GoTo.layer,
+				CopyText.layer,
 			),
 		),
 	)

@@ -166,12 +166,15 @@ export const ProjectSidebarCompatibility = <M>(
 		project,
 		projectV3,
 		versionLabels,
+		onPlatform,
 	}: {
 		readonly intl: VIntl
 		readonly project: CompatibilityProject
 		readonly projectV3?: CompatibilityV3 | undefined
 		/** The project's game versions, grouped for display. */
 		readonly versionLabels: ReadonlyArray<string>
+		/** The message a platform tag sends, which opens Browse for it. */
+		readonly onPlatform: (platform: string) => M
 	},
 ) => {
 	if (project.versions.length === 0) return false
@@ -208,7 +211,7 @@ export const ProjectSidebarCompatibility = <M>(
 						? TagItem(h).class('border !border-solid border-surface-5').children('No mod loader')
 						: project.loaders.map((platform) => {
 								const icon = getLoaderIcon(platform)
-								const tag = TagItem(h)
+								const tag = TagItem(h, { onClick: onPlatform(platform) })
 									.key(`platform-${platform}`)
 									.style({ '--_color': `var(--color-platform-${platform})` })
 								return tag.children(icon?.(h), formatTag(intl.formatMessage, platform, 'loader'))
