@@ -55,24 +55,18 @@
 	}
 }
 
-.floating-expand-enter-from,
-.floating-expand-leave-to {
-	opacity: 0;
-	scale: var(--floating-expand-x, 0.9) var(--floating-expand-y, 0.3);
-}
-
-.floating-expand-enter-to,
-.floating-expand-leave-from {
-	opacity: 1;
-	scale: 1 1;
-}
-
-.floating-expand-enter-active,
-.floating-expand-leave-active {
+/* The old floating-expand Transition, on a kit popup that sets data-starting-style and data-ending-style. */
+.floating-expand {
 	transition:
 		opacity 0.125s var(--ease-out-expo),
 		scale 0.125s var(--ease-out-expo);
 	transform-origin: var(--floating-expand-origin, top);
+}
+
+.floating-expand[data-starting-style],
+.floating-expand[data-ending-style] {
+	opacity: 0;
+	scale: var(--floating-expand-x, 0.9) var(--floating-expand-y, 0.3);
 }
 
 .button-menu-item[data-tone]:not([data-hover-filled-only]),

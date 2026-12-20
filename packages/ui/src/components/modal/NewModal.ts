@@ -21,12 +21,25 @@ import { SheetDragMount } from './sheet-drag.ts'
  * (the old `show()` with no event) opens from the middle.
  */
 const lastPress = { x: 0, y: 0, at: Number.NEGATIVE_INFINITY }
+/**
+ * How the page was last used. Like the old `NewModal`, a modal opened by a press focuses without a
+ * ring, so its Close button shows no ring or tooltip, and one opened by a key shows the ring.
+ */
+let lastInput: 'mouse' | 'keyboard' | undefined
 globalThis.addEventListener?.(
 	'pointerdown',
 	(event) => {
 		lastPress.x = event.clientX
 		lastPress.y = event.clientY
 		lastPress.at = performance.now()
+		lastInput = 'mouse'
+	},
+	{ capture: true },
+)
+globalThis.addEventListener?.(
+	'keydown',
+	() => {
+		lastInput = 'keyboard'
 	},
 	{ capture: true },
 )
@@ -156,6 +169,7 @@ export const NewModal = Html.component({
 			props: {
 				open,
 				disablePointerDismissal: !closable || h.props.closeOnClickOutside === false,
+				openMethod: open ? lastInput : undefined,
 			},
 			onEmit: {
 				RequestedOpen: () => undefined,

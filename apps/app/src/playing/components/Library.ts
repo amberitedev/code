@@ -8,6 +8,7 @@ import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { ClientSettings } from '@amberite/client-runtime/queries/settings/ClientSettings'
 import type { Instance } from '@amberite/contracts/engine'
 import { FAVORITES_GROUP_ID } from '@amberite/contracts/playing'
+import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { DropdownFilterBar } from '@amberite/ui/components/base/DropdownFilterBar'
@@ -47,7 +48,6 @@ import { Html } from 'effect/ui/html'
 import { SortableList } from 'effect/ui/kit'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
-import { Picker } from '../../components/Picker.ts'
 import { AppRoute } from '../../routes.ts'
 import {
 	type ActionFailed,
@@ -684,24 +684,32 @@ const toolbar = (
 		),
 		h.div.class('flex flex-wrap items-center gap-2').children(
 			h.div.class('contents').children(
-				Picker(h, {
+				Combobox(h, {
 					key: 'sort',
-					icon: ArrowUpDownIcon,
+					prefix: ArrowUpDownIcon(h).class('size-5 text-primary'),
 					label: intl.formatMessage(messages.sortBy),
+					class: 'w-max',
+					menuClass: 'min-w-40',
+					maxHeight: 320,
 					value: display.sortBy,
-					options: LibrarySort.literals.map((sort) => [sort, intl.formatMessage(sortLabels[sort])]),
-					onPick: (sortBy) => Message.PickedSort({ sortBy }),
+					options: LibrarySort.literals.map((sort) => ({
+						value: sort,
+						label: intl.formatMessage(sortLabels[sort]),
+					})),
+					onSelect: (sortBy) => Message.PickedSort({ sortBy }),
 				}),
-				Picker(h, {
+				Combobox(h, {
 					key: 'group-by',
-					icon: LayoutGridIcon,
+					prefix: LayoutGridIcon(h).class('size-5 text-primary'),
 					label: intl.formatMessage(messages.groupBy),
+					class: 'w-max',
+					menuClass: 'min-w-40',
 					value: display.groupBy,
-					options: LibraryGroupBy.literals.map((groupBy) => [
-						groupBy,
-						intl.formatMessage(groupByLabels[groupBy]),
-					]),
-					onPick: (groupBy) => Message.PickedGroupBy({ groupBy }),
+					options: LibraryGroupBy.literals.map((groupBy) => ({
+						value: groupBy,
+						label: intl.formatMessage(groupByLabels[groupBy]),
+					})),
+					onSelect: (groupBy) => Message.PickedGroupBy({ groupBy }),
 				}),
 			),
 			h.div.class('mx-2 h-6 w-px bg-surface-5'),

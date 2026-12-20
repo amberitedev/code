@@ -5,10 +5,14 @@
 	padding: 0;
 	background: none;
 	overflow: visible;
+	/* Keeps the closing popover shown while its popup fades out. */
+	transition:
+		display 0.08s allow-discrete,
+		overlay 0.08s allow-discrete;
 }
 
+/* The old floating-vue tooltip: fades and grows in from 90%, and fades out growing to 110%. */
 .tooltip-popup {
-	transform-origin: var(--transform-origin);
 	transition:
 		opacity 0.1s ease-out,
 		scale 0.1s ease-out 50ms;
@@ -19,8 +23,30 @@
 		scale: 0.9;
 	}
 }
-.tooltip-popup[data-instant] {
+.tooltip-popup[data-closed] {
+	opacity: 0;
+	scale: 1.1;
+	transition:
+		opacity 0.08s ease-out,
+		scale 0.08s ease-out;
+}
+/* Another tooltip of the group took its place, or Escape dismissed it. */
+.tooltip-popup[data-instant='delay'],
+.tooltip-popup[data-instant='dismiss'] {
 	transition: none;
+}
+
+.tooltip-popup[data-side='top'] {
+	transform-origin: center bottom;
+}
+.tooltip-popup[data-side='right'] {
+	transform-origin: left center;
+}
+.tooltip-popup[data-side='bottom'] {
+	transform-origin: center top;
+}
+.tooltip-popup[data-side='left'] {
+	transform-origin: right center;
 }
 
 .tooltip-arrow[data-side='top'] {

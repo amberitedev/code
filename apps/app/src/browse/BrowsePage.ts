@@ -183,7 +183,6 @@ const messages = defineMessages({
 	viewPrefix: { id: 'browse.view-prefix', defaultMessage: 'View:' },
 	relevance: { id: 'browse.sort.relevance', defaultMessage: 'Relevance' },
 	downloads: { id: 'browse.sort.downloads', defaultMessage: 'Downloads' },
-	follows: { id: 'browse.sort.follows', defaultMessage: 'Follows' },
 	newest: { id: 'browse.sort.newest', defaultMessage: 'Date published' },
 	updated: { id: 'browse.sort.updated', defaultMessage: 'Date updated' },
 	plays: { id: 'browse.sort.verified-plays', defaultMessage: 'Verified Plays' },
@@ -220,7 +219,7 @@ const messages = defineMessages({
 const SORT_LABELS = {
 	relevance: messages.relevance,
 	downloads: messages.downloads,
-	follows: messages.follows,
+	follows: messages.followers,
 	newest: messages.newest,
 	updated: messages.updated,
 	'minecraft_java_server.verified_plays_2w': messages.plays,
@@ -250,14 +249,10 @@ const SORTS = {
 	],
 } as const satisfies Record<string, ReadonlyArray<typeof SearchIndex.Type>>
 
-// `follows` is labelled "Followers" on the Servers tab.
 const sortOf = (projectType: string, sort: typeof SearchIndex.Type) =>
 	(SORTS[projectType === 'server' ? 'server' : 'project'] as ReadonlyArray<string>).includes(sort)
 		? sort
 		: 'relevance'
-
-const sortLabel = (projectType: string, sort: keyof typeof SORT_LABELS) =>
-	projectType === 'server' && sort === 'follows' ? messages.followers : SORT_LABELS[sort]
 
 const FilterValueSchema = Schema.Struct({
 	type: Schema.String,
@@ -1191,19 +1186,23 @@ export const BrowsePage = Html.component({
 					h.div.class('flex flex-wrap items-center gap-2').children(
 						Combobox(h, {
 							key: 'sort',
-							prefix: 'Sort by: ',
-							width: 'w-64',
+							prefix: h.span
+								.class('font-semibold text-primary')
+								.children(intl.formatMessage(commonMessages.sortByLabel)),
+							class: 'w-64 min-w-max max-w-full',
 							options: SORTS[projectType === 'server' ? 'server' : 'project'].map((option) => ({
 								value: option,
-								label: intl.formatMessage(sortLabel(projectType, option)),
+								label: intl.formatMessage(SORT_LABELS[option]),
 							})),
 							value: sortOf(projectType, model.sort),
 							onSelect: (sort) => Message.Sorted({ sort }),
 						}),
 						Combobox(h, {
 							key: 'view',
-							prefix: `${intl.formatMessage(messages.viewPrefix)} `,
-							width: 'w-36',
+							prefix: h.span
+								.class('font-semibold text-primary')
+								.children(intl.formatMessage(messages.viewPrefix)),
+							class: 'w-36 min-w-max max-w-full',
 							options: VIEW_SIZES.map((size) => ({ value: size, label: String(size) })),
 							value: model.size,
 							onSelect: (size) => Message.Viewed({ size }),

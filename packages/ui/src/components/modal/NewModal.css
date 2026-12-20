@@ -79,10 +79,7 @@
 .modal-container > .modal-body[data-ending-style] {
 	transition-delay: 0s;
 }
-/* Its height is being eased by `animateResize`. */
-.modal-container > .modal-body[data-resizing] {
-	transition: none;
-}
+/* Its height is being eased by `animateResize`, which may start while it is still fading in. */
 .modal-container > .modal-body[data-resizing] [data-modal-content] {
 	overflow-y: hidden;
 }
