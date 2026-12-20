@@ -23,6 +23,12 @@ import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
+import { PageHeader } from '@amberite/ui/components/base/page-header/index'
+import { PageHeaderMetadata } from '@amberite/ui/components/base/page-header/metadata/index'
+import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header/metadata/page-header-metadata-item'
+import { getCategoryIcon, getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
+import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
+import LeftArrowIcon from '@modrinth/assets/icons/left-arrow.svg?view'
 import { Card } from '@amberite/ui/components/base/Card'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
@@ -108,6 +114,10 @@ const messages = defineMessages({
 		id: 'app.project.install-button.already-installed',
 		defaultMessage: 'This project is already installed',
 	},
+	backToInstance: {
+		id: 'app.project.install-context.back-to-instance',
+		defaultMessage: 'Back to instance',
+	},
 	switchVersion: {
 		id: 'app.project.install-button.switch-version',
 		defaultMessage: 'Switch version',
@@ -162,6 +172,7 @@ const Message = UiSchema.TaggedEnum({
 	NeededMinecraftAccount: {},
 	ClosedMinecraftRequired: {},
 	FailedPlay: { reason: Schema.String },
+	ClickedBack: {},
 	ClickedStop: { instanceId: Schema.String },
 	Stopped: {},
 	ClickedAddServer: { server: ServerToAdd },
@@ -445,6 +456,16 @@ export const ProjectPage = Html.component({
 					),
 				),
 			Played: ($) => $.model,
+			ClickedBack: ($) =>
+				$.props.instanceId === undefined
+					? $.model
+					: $.run(
+							Router.push(AppRoute, {
+								_tag: 'InstanceContent',
+								params: { id: $.props.instanceId },
+								search: {},
+							}).pipe(Command.asNoop),
+						),
 			ClickedStop: ($, { instanceId }) =>
 				$.run(
 					StopInstance.make({ instanceId }).pipe(
@@ -733,6 +754,7 @@ export const ProjectPage = Html.component({
 						// The old page's root div, so the page's own box sits as deep in the tree as it did.
 						main: h.div.children(
 							h.div.class('flex flex-col gap-4 p-6').children(
+								instance !== undefined && installHeader(h, intl, instance),
 								ActionMenu(h, {
 									key: 'context',
 									label: intl.formatMessage(messages.projectActions),
@@ -1117,6 +1139,58 @@ const licenseBody = (
 		: result !== undefined && (AsyncResult.isFailure(result) || AsyncResult.isSuccess(result))
 			? ProjectPageDescription(h, { html: renderString(intl.formatMessage(messages.licenseError)) })
 			: h.div.children(intl.formatMessage(messages.licenseLoading))
+
+/** The bar above a project opened for an instance: which instance it installs into, and the way back. */
+const installHeader = (
+	h: H,
+	intl: VIntl,
+	instance: { readonly name: string; readonly loader: string; readonly gameVersion: string },
+) =>
+	h.div
+		.key('install-header')
+		.class(
+			'sticky top-0 z-20 -mx-6 -mt-6 rounded-tl-[--radius-xl] border-0 border-b border-solid border-surface-5 bg-surface-1 px-6 py-4',
+		)
+		.children(
+			PageHeader(h, {
+				title: instance.name,
+				divider: false,
+				bottomPadding: false,
+				mainClass: 'items-center',
+				titleClass: 'leading-8',
+				truncateTitle: true,
+				leading: [
+					Tooltip(h, {
+						key: 'back',
+						text: intl.formatMessage(messages.backToInstance),
+						trigger: IconButton(h, {
+							label: intl.formatMessage(messages.backToInstance),
+							size: 'xl',
+						})
+							.on('click', Message.ClickedBack())
+							.children(LeftArrowIcon(h)),
+					}),
+				],
+				metadata: [
+					PageHeaderMetadata(h).children(
+						PageHeaderMetadataItem(h, {
+							key: 'heading',
+							children: [intl.formatMessage(commonMessages.installingContentLabel)],
+						}).class('!text-primary'),
+						PageHeaderMetadataItem(h, {
+							key: 'game-version',
+							icon: getCategoryIcon('gamepad-2'),
+							children: [`Minecraft ${instance.gameVersion}`],
+						}).class('!text-primary'),
+						PageHeaderMetadataItem(h, {
+							key: 'loader',
+							icon: getLoaderIcon(instance.loader),
+							children: [formatLoaderLabel(instance.loader)],
+						}).class('!text-primary'),
+					),
+				],
+			}),
+		)
 
 /** The fades the old shell sidebar drew over its scroll edges, shown by `data-fade-*` on the group. */
 const sidebarFades = (h: H) => [
