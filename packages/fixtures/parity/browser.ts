@@ -181,7 +181,9 @@ export async function show(
 	page.on('console', (message) => {
 		const missing = /^\[fixture\] no answer for (.+)$/.exec(message.text())
 		if (missing?.[1]) unanswered.add(missing[1])
-		else if (message.type() === 'error') errors.add(message.text().slice(0, 300))
+		// Effect's logger prints a failed view at log level, as "ERROR (#n): ...".
+		else if (message.type() === 'error' || /\b(ERROR|FATAL)\b/.test(message.text()))
+			errors.add(message.text().slice(0, 300))
 	})
 	page.on('pageerror', (error) => errors.add(error.message.slice(0, 300)))
 	try {

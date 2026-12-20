@@ -37,6 +37,20 @@ describe('comparing pieces', () => {
 		).toEqual(['moved: text "2m ago" 22px left, 9px lower, 22px wider'])
 	})
 
+	it('reads live counts by their form, and lets the icon beside one move with its width', () => {
+		const icon = (x: number) => piece({ kind: 'image', name: '', x, y: 458, width: 20 })
+		const before = [icon(870), piece({ name: '6,336', x: 895, y: 458, width: 40 })]
+		const after = [icon(858), piece({ name: '16,332', x: 883, y: 458, width: 52 })]
+		expect(comparePieces(before, after, same).pass).toBe(true)
+		expect(
+			comparePieces(before, [icon(858), piece({ name: '6.3K', x: 883, y: 458, width: 52 })], same)
+				.lines,
+		).toEqual([
+			'reworded: text "6,336" reads "6.3K" at x 883, y 458',
+			'moved: unnamed icon or image 12px left',
+		])
+	})
+
 	it('pairs unnamed icons by where they sit, and counts one only when it is gone', () => {
 		const icon = piece({ kind: 'image', name: '', x: 478, y: 553, width: 16, height: 16 })
 		expect(comparePieces([icon], [{ ...icon, x: 480 }], same).pass).toBe(true)

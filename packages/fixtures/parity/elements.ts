@@ -224,8 +224,15 @@ const said = (piece: Piece) =>
 const at = (piece: Piece) => `at x ${piece.x}, y ${piece.y}`
 // Relative times are the fixture's, not the page's: "2m ago" and "1m ago" are the same piece.
 const ago = /\b\d+\s*[a-z]*\s+ago\b/gi
+/**
+ * A count alone, such as "972.7K" or "6,336". Modrinth's counts move between the old App's capture
+ * and the new App's check, so only their form has to match.
+ */
+const count = /^[\d.,]+(?=\s*[KMB]?$)/
+const live = (piece: Piece) => count.test(piece.name)
 // The kind is left out, since text turned into a button looks the same.
-const key = (piece: Piece) => piece.name.replace(ago, 'ago').replace(/\s+/g, '').toLowerCase()
+const key = (piece: Piece) =>
+	piece.name.replace(ago, 'ago').replace(count, '#').replace(/\s+/g, '').toLowerCase()
 const middle = (piece: Piece) => [piece.x + piece.width / 2, piece.y + piece.height / 2] as const
 const distance = (a: Piece, b: Piece) => {
 	const [ax, ay] = middle(a)
@@ -300,7 +307,11 @@ export function comparePieces(
 	const paired = new Set(pairs.map(([old]) => old))
 	const unpaired = before.filter((old) => !paired.has(old))
 	const reworded: Array<string> = []
-	for (const [old, now] of pairUp(unpaired, free, (old, now) => distance(old, now) <= NEAR)) {
+	// Close middles, or the same corner: a box that only grew keeps its corner.
+	const there = (old: Piece, now: Piece) =>
+		distance(old, now) <= NEAR ||
+		(Math.abs(old.x - now.x) <= MOVE && Math.abs(old.y - now.y) <= MOVE)
+	for (const [old, now] of pairUp(unpaired, free, there)) {
 		free.delete(now)
 		paired.add(old)
 		if (old.name === '' && now.name === '') pairs.push([old, now])
@@ -310,6 +321,17 @@ export function comparePieces(
 		.filter((old) => !paired.has(old))
 		.map((old) => `missing: ${said(old)} ${at(old)}`)
 	const extra = [...free].map((now) => `extra: ${said(now)} ${at(now)}`)
+
+	// A count's width is the data's, and what sits beside it on its line moves with it.
+	const countPairs = pairs.filter(([old]) => live(old))
+	const besideCount = (old: Piece, dx: number) =>
+		countPairs.some(
+			([was, now]) =>
+				old.y < was.y + was.height &&
+				was.y < old.y + old.height &&
+				Math.min(Math.abs(old.x + old.width - was.x), Math.abs(was.x + was.width - old.x)) <= 16 &&
+				Math.abs(dx) <= Math.abs(now.width - was.width) + MOVE,
+		)
 
 	// One change above a block moves all of it, so moves that share a shift are one line.
 	const shifts = new Map<string, Array<Piece>>()
@@ -321,9 +343,14 @@ export function comparePieces(
 			now.width - old.width,
 			now.height - old.height,
 		]
-		// A relative time's width is the fixture's, so it only has to keep one edge in place.
-		const anchored = / ago\b/i.test(old.name) && Math.min(Math.abs(dx), Math.abs(dx + dw)) <= MOVE
-		const deltas = anchored ? [dy, dh] : [dx, dy, dw, dh]
+		// A relative time's or a count's width is the data's, so it only has to keep one edge in place.
+		const anchored =
+			(/ ago\b/i.test(old.name) || live(old)) && Math.min(Math.abs(dx), Math.abs(dx + dw)) <= MOVE
+		const deltas = anchored
+			? [dy, dh]
+			: Math.abs(dw) <= MOVE && besideCount(old, dx)
+				? [dy, dw, dh]
+				: [dx, dy, dw, dh]
 		if (deltas.some((delta) => Math.abs(delta) > MOVE)) {
 			const shift = [
 				dx === 0 ? '' : `${Math.abs(dx)}px ${dx > 0 ? 'right' : 'left'}`,
