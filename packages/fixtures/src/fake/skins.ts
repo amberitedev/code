@@ -11,7 +11,10 @@ const sections = new Map(
 	]),
 )
 
-/** The default skins the desktop host bundles, read from its own list so the two never drift. */
+/**
+ * The default skins the desktop host bundles, read from its own list so the two never drift. With no
+ * Minecraft account, the host wears the classic Steve.
+ */
 export const defaultSkins: ReadonlyArray<Skin> = Array.from(
 	source.matchAll(
 		/texture_key: Arc::from\("([^"]+)"\),\s*name: (?:Some\(Arc::from\("([^"]*)"\)\)|None),\s*section: (?:Some\(Arc::from\((\w+)\)\)|None),\s*variant: MinecraftSkinVariant::(\w+),\s*cape_id: None,\s*texture: Arc::from\(Url::try_from\(\s*"([^"]+)"/g,
@@ -24,6 +27,6 @@ export const defaultSkins: ReadonlyArray<Skin> = Array.from(
 		capeId: null,
 		texture: texture!,
 		source: 'default',
-		isEquipped: false,
+		isEquipped: name === 'Steve' && variant === 'Classic',
 	}),
 )

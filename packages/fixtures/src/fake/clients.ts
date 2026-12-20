@@ -77,6 +77,11 @@ export const fakeClients = (state: FixtureState) => {
 				// With no Minecraft account, the host lists only its default skins and no capes.
 				WatchSkins: () => Stream.make(defaultSkins),
 				WatchCapes: () => Stream.make([]),
+				// The defaults are already 64 by 64 PNGs, as data URLs.
+				NormalizeSkinTexture: ({ url }) =>
+					Effect.succeed(
+						Uint8Array.from(atob(url?.split(',')[1] ?? ''), (char) => char.charCodeAt(0)),
+					),
 			}),
 		),
 	)
