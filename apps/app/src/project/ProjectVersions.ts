@@ -13,7 +13,7 @@ import { Pagination } from '@amberite/ui/components/base/Pagination'
 import { Table } from '@amberite/ui/components/base/Table'
 import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
 import { TagItem } from '@amberite/ui/components/base/TagItem'
-import { VersionChannelIndicator } from '@amberite/ui/components/base/VersionChannelIndicator'
+import { VersionChannelButton } from '@amberite/ui/components/base/VersionChannelIndicator'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
@@ -660,11 +660,7 @@ export const ProjectVersions = <M>(
 								Tooltip(h, {
 									key: `channel:${row.id}`,
 									text: filterTooltip(row.version.versionType),
-									trigger: VersionChannelIndicator(h, {
-										intl,
-										channel: row.version.versionType,
-										asButton: true,
-									})
+									trigger: VersionChannelButton(h, { intl, channel: row.version.versionType })
 										.class('cursor-pointer')
 										.attr('data-no-row-click', '')
 										.on('click', toggle('channel', [row.version.versionType])),

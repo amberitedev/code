@@ -18,6 +18,8 @@ export interface ActionMenuOption<M> {
 	/** Marks a link that leaves the App with an external-link icon after the label. */
 	readonly external?: boolean | undefined
 	readonly onPick?: M | undefined
+	/** A separator is drawn above this option. */
+	readonly divided?: boolean | undefined
 }
 
 /** The parts `view` draws the menu's openers with. */
@@ -85,7 +87,12 @@ export const ActionMenu = <M, R = never>(
 							)
 							.attr('aria-label', label)
 							.children(
-								options.map((option) =>
+								options.flatMap((option) => [
+									option.divided === true &&
+										h.div
+											.key(`${option.id}:divider`)
+											.attr('role', 'separator')
+											.class('my-1 h-px bg-surface-5'),
 									(option.href === undefined
 										? menu.item({ element: h.div.key(option.id), value: option.id })
 										: menu.linkItem({
@@ -104,7 +111,7 @@ export const ActionMenu = <M, R = never>(
 											option.label,
 											option.external === true && ExternalIcon(h).attr('aria-hidden', 'true'),
 										),
-								),
+								]),
 							),
 					),
 			),
