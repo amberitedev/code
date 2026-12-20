@@ -365,7 +365,8 @@ export async function show(
 	})
 	page.on('pageerror', (error) => errors.add(error.message.slice(0, 300)))
 	try {
-		await page.goto(url(state.at))
+		// The first load compiles the App, which takes minutes while other checkouts build too.
+		await page.goto(url(state.at), { timeout: 180_000 })
 		await settle(page)
 		const steps: Array<Landed> = []
 		const films: Array<Film> = []

@@ -13,10 +13,12 @@ import { Chips } from '@amberite/ui/components/base/Chips'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { SearchableCombobox } from '@amberite/ui/components/base/SearchableCombobox'
-import { Slider } from '@amberite/ui/components/base/Slider'
-import { Toggle } from '@amberite/ui/components/base/Toggle'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { TabbedModal, type TabbedModalTab } from '@amberite/ui/components/modal/TabbedModal'
+import {
+	SettingsFieldRow,
+	SettingsToggleRow,
+} from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
@@ -49,6 +51,7 @@ import { Html } from 'effect/ui/html'
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { JavaVersions, RecommendedJava, SystemMemory } from '../../java/java.ts'
 import { JavaSelector } from '../../java/JavaSelector.ts'
+import { memorySlider } from '../../java/memory-slider.ts'
 import { SettingsTab } from '../../settings/message.ts'
 import { ChangeInstanceIcon, EditInstance, RepairInstance, SetInstanceGroups } from '../commands.ts'
 import { RecentIcons, SaveEditedIcon } from '../icons.ts'
@@ -314,9 +317,6 @@ const messages = defineMessages({
 })
 
 const isSection = Schema.is(SettingsSection)
-
-const MIN_MEMORY_MB = 512
-const FIRST_SNAP_POINT_MB = 2048
 
 /** The App settings tab that holds the defaults a section follows. */
 const appSettingsTab = {
@@ -969,13 +969,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 		}
 
 		const javaTab = () => {
-			const systemMemory = AsyncResult.isSuccess(h.queries.systemMemory)
-				? h.queries.systemMemory.value
-				: 0
-			const snaps: Array<number> = []
-			for (let point = FIRST_SNAP_POINT_MB; point <= systemMemory; point *= 2) snaps.push(point)
-			const memory =
-				model.memory ?? instance.memory?.maximum ?? shared?.memory.maximum ?? MIN_MEMORY_MB
+			const memory = model.memory ?? instance.memory?.maximum ?? shared?.memory.maximum ?? 512
 			const recommended = AsyncResult.isSuccess(h.queries.recommendedJava)
 				? h.queries.recommendedJava.value
 				: null
@@ -987,29 +981,20 @@ const InstanceSettingsModalNoDeps = Html.component({
 			return sourced(
 				'java',
 				t(messages.javaHeading),
-				h.section.class('flex flex-col').children(
-					heading(t(messages.memory)),
-					h.div.class('pt-3').children(
-						systemMemory > 0
-							? Slider(h, {
-									value: memory,
-									min: MIN_MEMORY_MB,
-									max: systemMemory,
-									step: 64,
-									unit: 'MB',
-									snapPoints: snaps,
-									snapRange: MIN_MEMORY_MB,
-									minLabel: `${MIN_MEMORY_MB} MB`,
-									maxLabel: `${Number((systemMemory / 1024).toFixed(1))} GB`,
-									label: t(messages.memory),
-									onInput: (memory) => Message.SlidMemory({ memory }),
-									onChange: (maximum) => Message.Changed({ update: { memory: { maximum } } }),
-								})
-							: h.div
-									.attrs({ role: 'status', 'aria-label': t(commonMessages.loadingLabel) })
-									.class('h-10 rounded-lg bg-surface-3'),
-					),
-				),
+				SettingsFieldRow(h, {
+					title: t(messages.memory),
+					control: AsyncResult.isSuccess(h.queries.systemMemory)
+						? memorySlider(h, {
+								systemKiB: h.queries.systemMemory.value,
+								value: memory,
+								label: t(messages.memory),
+								onInput: (memory) => Message.SlidMemory({ memory }),
+								onChange: (maximum) => Message.Changed({ update: { memory: { maximum } } }),
+							})
+						: h.div
+								.attrs({ role: 'status', 'aria-label': t(commonMessages.loadingLabel) })
+								.class('h-10 rounded-lg bg-surface-3'),
+				}),
 				h.section.class('flex flex-col').children(
 					h.div
 						.class('flex flex-col gap-1')
@@ -1035,92 +1020,72 @@ const InstanceSettingsModalNoDeps = Html.component({
 						}),
 					),
 				),
-				h.section
-					.class('flex flex-col')
-					.children(
-						heading(t(messages.javaArgs)),
-						h.div
-							.class('pt-3')
-							.children(
-								draftInput(
-									'javaArgs',
-									formatArgs(instance.extraLaunchArgs ?? shared?.jvmArgs ?? []),
-									{ label: t(messages.javaArgs), placeholder: t(messages.javaArgsPlaceholder) },
-								),
-							),
+				SettingsFieldRow(h, {
+					title: t(messages.javaArgs),
+					control: draftInput(
+						'javaArgs',
+						formatArgs(instance.extraLaunchArgs ?? shared?.jvmArgs ?? []),
+						{ label: t(messages.javaArgs), placeholder: t(messages.javaArgsPlaceholder) },
 					),
-				h.section
-					.class('flex flex-col')
-					.children(
-						heading(t(messages.envVars)),
-						h.div
-							.class('pt-3')
-							.children(
-								draftInput(
-									'envVars',
-									formatEnvVars(
-										instance.customEnvVars ??
-											(shared?.envVars ?? []).map(([name, value]) => ({ name, value })),
-									),
-									{ label: t(messages.envVars), placeholder: t(messages.envVarsPlaceholder) },
-								),
-							),
+				}),
+				SettingsFieldRow(h, {
+					title: t(messages.envVars),
+					control: draftInput(
+						'envVars',
+						formatEnvVars(
+							instance.customEnvVars ??
+								(shared?.envVars ?? []).map(([name, value]) => ({ name, value })),
+						),
+						{ label: t(messages.envVars), placeholder: t(messages.envVarsPlaceholder) },
 					),
+				}),
 			)
 		}
 
 		const windowTab = () => {
 			const fullscreen = instance.forceFullscreen ?? client?.forceFullscreen ?? false
 			const size = instance.gameResolution ?? client?.gameResolution ?? { width: 854, height: 480 }
-			const row = <R = never>(
+			const sizeRow = (
+				field: 'width' | 'height',
 				title: string,
 				description: string,
-				control: View.Content<Message, R>,
+				placeholder: string,
 			) =>
-				h.div
-					.class('flex items-center justify-between gap-4')
-					.children(
-						h.div
-							.class('flex flex-col gap-1')
-							.children(heading(title), h.p.class('m-0').children(description)),
-						control,
-					)
-			const sizeInput = (field: 'width' | 'height', label: string, placeholder: string) =>
-				Input(h, {
-					key: field,
-					id: field,
-					type: 'number',
-					value: draft(field, String(size[field])),
-					placeholder,
-					autocomplete: 'off',
-					disabled: fullscreen,
-					inputAttrs: { 'aria-label': label },
-					onInput: (text) => Message.Typed({ field, text: String(text ?? '') }),
-					input: (input) => input.on('change', Message.Committed({ field })),
-				})
+				h.div.class('flex items-center justify-between gap-4').children(
+					h.div
+						.class('flex flex-col gap-1')
+						.children(heading(title), h.p.class('m-0 leading-tight').children(description)),
+					Input(h, {
+						key: field,
+						id: field,
+						type: 'number',
+						value: draft(field, String(size[field])),
+						placeholder,
+						autocomplete: 'off',
+						disabled: fullscreen,
+						wrapperClass: 'w-[250px] shrink-0',
+						inputAttrs: { 'aria-label': title },
+						onInput: (text) => Message.Typed({ field, text: String(text ?? '') }),
+						input: (input) => input.on('change', Message.Committed({ field })),
+					}),
+				)
 			return sourced(
 				'window',
 				t(messages.windowHeading),
-				row(
-					t(messages.fullscreen),
-					t(messages.fullscreenDescription),
-					Toggle(h, {
-						key: 'fullscreen',
-						id: 'fullscreen',
-						value: fullscreen,
-						label: t(messages.fullscreen),
-						onInput: (forceFullscreen) => Message.Changed({ update: { forceFullscreen } }),
-					}),
-				),
-				row(
-					t(messages.width),
-					t(messages.widthDescription),
-					sizeInput('width', t(messages.width), t(messages.enterWidth)),
-				),
-				row(
+				SettingsToggleRow(h, {
+					id: 'fullscreen',
+					heading: 'h2',
+					title: t(messages.fullscreen),
+					description: t(messages.fullscreenDescription),
+					value: fullscreen,
+					onInput: (forceFullscreen) => Message.Changed({ update: { forceFullscreen } }),
+				}),
+				sizeRow('width', t(messages.width), t(messages.widthDescription), t(messages.enterWidth)),
+				sizeRow(
+					'height',
 					t(messages.height),
 					t(messages.heightDescription),
-					sizeInput('height', t(messages.height), t(messages.enterHeight)),
+					t(messages.enterHeight),
 				),
 			)
 		}
@@ -1132,14 +1097,14 @@ const InstanceSettingsModalNoDeps = Html.component({
 				placeholder: string,
 				description: string,
 			) =>
-				h.section.class('flex flex-col gap-2.5').children(
-					heading(title),
-					draftInput(field, instance.hooks[field] ?? shared?.hooks[field] ?? '', {
+				SettingsFieldRow(h, {
+					title,
+					description,
+					control: draftInput(field, instance.hooks[field] ?? shared?.hooks[field] ?? '', {
 						label: title,
 						placeholder,
 					}),
-					h.p.class('m-0').children(description),
-				)
+				})
 			return h.div
 				.class('flex flex-col gap-6')
 				.children(

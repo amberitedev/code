@@ -15,6 +15,7 @@ import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { PhotosensitivityWarningModal } from '@amberite/ui/components/modal/PhotosensitivityWarningModal'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
+import { GhostBlock } from '@amberite/ui/components/base/GhostBlock'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
 import { PageHeader } from '@amberite/ui/components/base/page-header/index'
@@ -26,6 +27,7 @@ import { TagItem } from '@amberite/ui/components/base/TagItem'
 import { ProjectCard } from '@amberite/ui/components/project/card/ProjectCard'
 import { ProjectCardList } from '@amberite/ui/components/project/ProjectCardList'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { useGhostReveal } from '@amberite/ui/composables/use-ghost-reveal'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages, getProjectTypeCategoryMessage } from '@amberite/ui/utils/common-messages'
@@ -40,10 +42,12 @@ import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
+import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Command, Component, Head, Router, UiSchema, type View } from 'effect/ui'
+import * as Stream from 'effect/Stream'
+import { Command, Component, Head, Router, Subscription, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { OnboardingSidebar } from '../account/components/Onboarding.ts'
@@ -97,6 +101,45 @@ import {
 	SaveAdvancedPrefs,
 	SaveBrowseSetting,
 } from './BrowseSettings.ts'
+
+/** Waits for typing in the search box to pause; a newer keystroke cancels the wait. */
+class SearchDebounce extends Command.Service<SearchDebounce>()('browse/SearchDebounce', {
+	args: { text: Schema.String },
+	mode: 'switch',
+}) {
+	static readonly layer = this.toLayer(Effect.succeed(() => Effect.sleep('200 millis')))
+}
+
+/** Results are on their way with none to show: the first load, or a search after one found nothing. */
+const ghosted = (
+	results: AsyncResult.AsyncResult<{ readonly hits: ReadonlyArray<unknown> }, unknown>,
+) =>
+	AsyncResult.isInitial(results) ||
+	(results.waiting && AsyncResult.isSuccess(results) && results.value.hits.length === 0)
+
+/** One ghost per result, in the card's own box, so the real cards land in place. */
+const GhostCards = <M>(h: Html.H<M>, count: number) =>
+	ProjectCardList(h)
+		.attr('aria-busy', 'true')
+		.children(
+			Array.from({ length: count }, (_, n) =>
+				h.div
+					.key(`ghost-${n}`)
+					.class(
+						'flex h-[134px] gap-3 overflow-hidden rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4',
+					)
+					.children(
+						GhostBlock(h).class('aspect-square h-full shrink-0 rounded-xl!'),
+						h.div
+							.class('flex grow flex-col gap-2.5')
+							.children(
+								GhostBlock(h).class('h-6 w-56 max-w-full'),
+								GhostBlock(h).class('h-4 w-2/3'),
+								GhostBlock(h).class('mt-auto h-6 w-72 max-w-full'),
+							),
+					),
+			),
+		)
 
 /** The results per page the View menu offers. */
 const VIEW_SIZES = [5, 10, 15, 20, 50, 100] as const
@@ -195,6 +238,8 @@ const DependencyTypeSchema = Schema.Literals(DEPENDENCY_TYPES)
 
 const Message = UiSchema.TaggedEnum({
 	Searched: { query: Schema.String },
+	SettledSearch: { text: Schema.String },
+	ShowedGhosts: {},
 	Sorted: { sort: SearchIndex },
 	Viewed: { size: Schema.Number },
 	Paged: { page: Schema.Number },
@@ -267,6 +312,10 @@ export const BrowsePage = Html.component({
 		hideInstalled: Schema.optional(Schema.Boolean),
 	}),
 	model: Schema.Struct({
+		/** What the search box holds, and the part of it the results have caught up to. */
+		text: Schema.String,
+		/** Ghost cards have stood in for the results, so the results fade in when they land. */
+		hadGhosts: Schema.Boolean,
 		query: Schema.String,
 		sort: SearchIndex,
 		size: Schema.Number,
@@ -421,6 +470,8 @@ export const BrowsePage = Html.component({
 })
 	.make({
 		init: ({ props }) => ({
+			text: '',
+			hadGhosts: false,
 			query: '',
 			sort: 'relevance',
 			size: 20,
@@ -460,7 +511,18 @@ export const BrowsePage = Html.component({
 			duplicating: null,
 		}),
 		update: {
-			Searched: ($, { query }) => $.evolve({ query, page: 0 }),
+			// Typing waits for a pause before it searches, as the old App did; clearing searches at once.
+			Searched: ($, { query }) =>
+				query === ''
+					? $.evolve({ text: '', query: '', page: 0 })
+					: $.evolve({ text: query }).run(
+							SearchDebounce.make({ text: query }).pipe(
+								Command.map(() => Message.SettledSearch({ text: query })),
+							),
+						),
+			SettledSearch: ($, { text }) =>
+				text === $.model.text ? $.evolve({ query: text, page: 0 }) : $.model,
+			ShowedGhosts: ($) => $.evolve({ hadGhosts: true }),
 			Sorted: ($, { sort }) => $.evolve({ sort, page: 0 }),
 			Viewed: ($, { size }) => $.evolve({ size, page: 0 }),
 			Paged: ($, { page }) => $.evolve({ page }),
@@ -773,6 +835,11 @@ export const BrowsePage = Html.component({
 				),
 		},
 		head: () => [Head.title('Discover content')],
+		subscriptions: ({ model, queries }) => [
+			!model.hadGhosts &&
+				ghosted(queries.results) &&
+				Subscription.make('ghosts', null, () => Stream.make(Message.ShowedGhosts())),
+		],
 		view: (h, model) => {
 			const intl = h.reads.intl
 			const { projectType, instanceId, coreId } = h.props
@@ -886,8 +953,26 @@ export const BrowsePage = Html.component({
 						)
 					: undefined
 			const currentHref = AppRoute.Browse.href({ params: { projectType }, search })
+			const results = h.queries.results
+			const loaded = AsyncResult.isSuccess(results) ? results.value : undefined
+			const pager = Pagination(h, {
+				intl,
+				page: model.page + 1,
+				count: loaded === undefined ? 1 : Math.max(1, Math.ceil(loaded.totalHits / model.size)),
+				onPage: (page) => Message.Paged({ page: page - 1 }),
+			})
+			const added = (id: string) =>
+				projectType === 'server'
+					? serverProjectIds.has(id) || model.addedServers.includes(id)
+					: (instanceId === undefined ? installedModpacks : installed).has(id)
+			const hits =
+				loaded === undefined
+					? []
+					: hideInstalled
+						? loaded.hits.filter((hit) => !added(hit.projectId))
+						: loaded.hits
 			return PageLayout(h, {
-				loading: AsyncResult.isInitial(h.queries.results),
+				loading: AsyncResult.isInitial(results),
 				sidebar: h.div.class('flex flex-col').children(
 					OnboardingSidebar(h, {}),
 					h.div.class('flex flex-col').children(
@@ -1029,7 +1114,7 @@ export const BrowsePage = Html.component({
 					}),
 					Input(h, {
 						key: 'search',
-						value: model.query,
+						value: model.text,
 						icon: SearchIcon,
 						type: 'text',
 						autocomplete: 'off',
@@ -1042,75 +1127,53 @@ export const BrowsePage = Html.component({
 						onInput: (value) => Message.Searched({ query: String(value ?? '') }),
 						onClear: Message.Searched({ query: '' }),
 					}),
-					AsyncResult.match(h.queries.results, {
-						onInitial: () => h.div.class('h-40'),
-						onFailure: ({ cause }) =>
-							EmptyState(h, { type: 'no-documents', heading: causeMessage(cause) }),
-						onSuccess: ({ value }) => {
-							const pages = Math.max(1, Math.ceil(value.totalHits / model.size))
-							const pager = Pagination(h, {
-								intl,
-								page: model.page + 1,
-								count: pages,
-								onPage: (page) => Message.Paged({ page: page - 1 }),
+					h.div.class('flex flex-wrap items-center gap-2').children(
+						Combobox(h, {
+							key: 'sort',
+							prefix: 'Sort by: ',
+							width: 'w-64',
+							options: SORTS[projectType === 'server' ? 'server' : 'project'].map((option) => ({
+								value: option,
+								label: intl.formatMessage(sortLabel(projectType, option)),
+							})),
+							value: sortOf(projectType, model.sort),
+							onSelect: (sort) => Message.Sorted({ sort }),
+						}),
+						Combobox(h, {
+							key: 'view',
+							prefix: `${intl.formatMessage(messages.viewPrefix)} `,
+							width: 'w-36',
+							options: VIEW_SIZES.map((size) => ({ value: size, label: String(size) })),
+							value: model.size,
+							onSelect: (size) => Message.Viewed({ size }),
+						}),
+						pager.class('ml-auto'),
+					),
+					Pills(h, intl, {
+						provided: ['game_version', 'loader']
+							.filter(lockedGroup)
+							.flatMap((id) => {
+								const option = providedOf(id)
+								return option === undefined ? [] : [{ id, option }]
 							})
-							const added = (id: string) =>
-								projectType === 'server'
-									? serverProjectIds.has(id) || model.addedServers.includes(id)
-									: (instanceId === undefined ? installedModpacks : installed).has(id)
-							const hits = hideInstalled
-								? value.hits.filter((hit) => !added(hit.projectId))
-								: value.hits
-							return [
-								h.div.class('flex flex-wrap items-center gap-2').children(
-									Combobox(h, {
-										key: 'sort',
-										prefix: 'Sort by: ',
-										width: 'w-64',
-										options: SORTS[projectType === 'server' ? 'server' : 'project'].map(
-											(option) => ({
-												value: option,
-												label: intl.formatMessage(sortLabel(projectType, option)),
-											}),
-										),
-										value: sortOf(projectType, model.sort),
-										onSelect: (sort) => Message.Sorted({ sort }),
-									}),
-									Combobox(h, {
-										key: 'view',
-										prefix: `${intl.formatMessage(messages.viewPrefix)} `,
-										width: 'w-36',
-										options: VIEW_SIZES.map((size) => ({ value: size, label: String(size) })),
-										value: model.size,
-										onSelect: (size) => Message.Viewed({ size }),
-									}),
-									pager.class('ml-auto'),
-								),
-								Pills(h, intl, {
-									provided: ['game_version', 'loader']
-										.filter(lockedGroup)
-										.flatMap((id) => {
-											const option = providedOf(id)
-											return option === undefined ? [] : [{ id, option }]
-										})
-										.map(({ id, option }) => ({
-											key: `provided:${id}`,
-											label: optionLabel(groups, { type: id, option }),
-										})),
-									picked: pickedPills(
-										selected,
-										projectType === 'modpack',
-										dependencyTitle,
-										intl,
-										groups,
-									),
-								}),
-								h.div.class('mt-1 [overflow-anchor:none]').children(
-									hits.length === 0
-										? h.section
-												.class('offline text-center')
-												.children(h.p.children(intl.formatMessage(messages.noResults)))
-										: ProjectCardList(h).children(
+							.map(({ id, option }) => ({
+								key: `provided:${id}`,
+								label: optionLabel(groups, { type: id, option }),
+							})),
+						picked: pickedPills(selected, projectType === 'modpack', dependencyTitle, intl, groups),
+					}),
+					h.div.class('mt-1 [overflow-anchor:none]').children(
+						ghosted(results)
+							? GhostCards(h, model.size)
+							: AsyncResult.isFailure(results)
+								? EmptyState(h, { type: 'no-documents', heading: causeMessage(results.cause) })
+								: hits.length === 0
+									? h.section
+											.class('offline text-center')
+											.children(h.p.children(intl.formatMessage(messages.noResults)))
+									: ProjectCardList(h)
+											.class(useGhostReveal(model.hadGhosts))
+											.children(
 												hits.map((hit) =>
 													withMenu(
 														h,
@@ -1147,11 +1210,8 @@ export const BrowsePage = Html.component({
 													),
 												),
 											),
-									h.div.class('mt-3 flex justify-end').children(pager),
-								),
-							]
-						},
-					}),
+						h.div.class('mt-3 flex justify-end').children(pager),
+					),
 					PhotosensitivityWarningModal(h, {
 						key: 'photosensitivity',
 						props: { open: model.warning },
@@ -1198,6 +1258,7 @@ export const BrowsePage = Html.component({
 				SearchProjects.layer,
 				GetProject.layer,
 				DependsOnDebounce.layer,
+				SearchDebounce.layer,
 				GetTags.layer,
 				LocalInstances.layer,
 				InstallProject.layer,

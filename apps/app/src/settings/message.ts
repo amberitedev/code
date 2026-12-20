@@ -27,6 +27,16 @@ export type SettingsTab = typeof SettingsTab.Type
 export const Draft = Schema.Literals(['jvmArgs', 'envVars'])
 export type Draft = typeof Draft.Type
 
+/** A setting a slider sets: shown as it is dragged, saved once it rests. */
+export const Sliding = Schema.Literals([
+	'quickInstanceCount',
+	'memory',
+	'maxConcurrentDownloads',
+	'maxConcurrentWrites',
+])
+export type Sliding = typeof Sliding.Type
+export type SlidingValues = { readonly [Field in Sliding]?: number | undefined }
+
 export const SettingsMessage = UiSchema.TaggedEnum({
 	Hid: {},
 	ClickedTab: { tab: Schema.String },
@@ -38,9 +48,12 @@ export const SettingsMessage = UiSchema.TaggedEnum({
 	ClickedLogo: {},
 	Typed: { field: Draft, value: Schema.String },
 	Committed: { field: Draft },
+	Slid: { field: Sliding, value: Schema.Number },
+	Rested: { field: Sliding, value: Schema.Number },
 	SearchedFlags: { query: Schema.String },
 	SearchedLanguages: { query: Schema.String },
 	ClickedOpenFolder: { folder: AppFolder },
+	ClickedCopyDirectory: { path: Schema.String },
 	ClickedChangeDirectory: {},
 	ClickedDefaultDirectory: {},
 	ClickedCancelMove: {},

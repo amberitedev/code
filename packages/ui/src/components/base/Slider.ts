@@ -6,8 +6,7 @@ import { Input } from './inputs/Input.ts'
 
 /**
  * Modrinth's Slider: a range with its ends labelled and a number field beside it. `onInput`
- * follows the drag; `onChange` sends the value once it rests, from the range or the field. A drag
- * that nears one of `snapPoints`, within `snapRange`, lands on it.
+ * follows the drag; `onChange` sends the value once it rests, from the range or the field.
  */
 export const Slider = <M>(
 	h: Html.H<M>,
@@ -32,9 +31,10 @@ export const Slider = <M>(
 		readonly step?: number
 		/** Written after the top label, such as `GiB`. */
 		readonly unit?: string | undefined
-		/** Shown at the ends in place of the numbers. */
+		/** The ends' labels, in place of the numbers. */
 		readonly minLabel?: string | undefined
 		readonly maxLabel?: string | undefined
+		/** Values marked on the track, which a drag within `snapRange` of one lands on. */
 		readonly snapPoints?: ReadonlyArray<number>
 		readonly snapRange?: number
 		/** The accessible name of the range and the field. */
@@ -48,32 +48,25 @@ export const Slider = <M>(
 		Number.isFinite(raw)
 			? Math.max(min, Math.min(max, min + Math.round((raw - min) / step) * step))
 			: min
-	const percentOf = (at: number) =>
-		max > min ? Math.max(0, Math.min(((at - min) / (max - min)) * 100, 100)) : 0
-	const percent = percentOf(value)
-	const shownSnaps = snapPoints.filter((point) => point > min && point < max)
-	// Pulls toward a snap point only while the drag approaches it, measured from the last value.
 	const snap = (raw: number) => {
-		let snapped = raw
-		let closest = snapRange
-		for (const point of snapPoints) {
-			const distance = Math.abs(point - raw)
-			if (distance < closest && distance < Math.abs(point - value)) {
-				closest = distance
-				snapped = point
-			}
-		}
-		return fit(snapped)
+		const near = snapPoints
+			.map((point) => ({ point, distance: Math.abs(point - raw) }))
+			.filter(({ distance }) => distance < snapRange)
+			.toSorted((a, b) => a.distance - b.distance)[0]
+		return near === undefined ? fit(raw) : near.point
 	}
-	const snapDots = (filled: boolean) =>
-		shownSnaps.map((point) =>
+	const at = (point: number) => (max > min ? ((point - min) / (max - min)) * 100 : 0)
+	const percent = at(value)
+	const marks = snapPoints.filter((point) => point > min && point < max)
+	const markRow = (filled: boolean) =>
+		marks.map((point) =>
 			h.span
 				.key(`${filled ? 'filled' : 'empty'}-${point}`)
 				.class(
 					'absolute top-0 h-[18px] w-1.5 -translate-x-1/2 rounded-full',
 					filled ? 'bg-(--slider-fill)' : 'bg-surface-5',
 				)
-				.style({ left: `${percentOf(point)}%` }),
+				.style({ left: `${at(point)}%` }),
 		)
 	const chars = Math.max(String(min).length, String(max).length, 2)
 	const end = (text: string) =>
@@ -110,15 +103,15 @@ export const Slider = <M>(
 					)
 					.on('input', ({ value: raw }) => onInput(snap(Number(raw))))
 					.on('change', ({ value: raw }) => onChange(snap(Number(raw)))),
-				shownSnaps.length > 0 &&
+				marks.length > 0 &&
 					h.div
 						.class('pointer-events-none absolute inset-x-0 top-1/2 h-[18px] -translate-y-1/2')
 						.children(
-							snapDots(false),
+							markRow(false),
 							h.div
 								.class('absolute inset-0')
 								.style({ clipPath: `inset(0 ${100 - percent}% 0 0)` })
-								.children(snapDots(true)),
+								.children(markRow(true)),
 						),
 				h.div
 					.class(
