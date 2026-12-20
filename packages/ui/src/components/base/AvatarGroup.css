@@ -1,4 +1,5 @@
 .avatar-group-tile {
+	--f: 0;
 	--tilt: -5deg;
 	position: relative;
 	/* Not inline, which would leave line space under the avatar. */
@@ -11,13 +12,20 @@
 		0 2px 6px rgb(0 0 0 / 50%),
 		inset 0 1px 0 rgb(255 255 255 / 7%);
 	transform-origin: 50% 100%;
-	transform: rotate(var(--tilt));
+	transform: rotate(calc(var(--tilt) * (1 - var(--f)))) translateY(calc(-8px * var(--f)))
+		scale(calc(1 + 0.22 * var(--f)));
+	transition:
+		transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1),
+		margin 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.avatar-group-tile[hidden] {
+	display: none;
 }
 .avatar-group-tile.tilt-right {
 	--tilt: 4deg;
 }
 .avatar-group-tile.overlap {
-	margin-left: -14px;
+	margin-left: calc(-14px + 16px * var(--f));
 }
 .avatar-group-tile.muted {
 	background: var(--avatar-group-bg, var(--surface-3));
@@ -34,4 +42,10 @@
 }
 .avatar-group-tile.muted .avatar {
 	filter: brightness(0.5) grayscale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.avatar-group-tile {
+		transition: none;
+	}
 }

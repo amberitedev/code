@@ -1,5 +1,6 @@
 import { Engine } from '@amberite/client-runtime/engine'
 import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
+import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { InstanceWorld } from '@amberite/contracts/engine'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
@@ -42,6 +43,7 @@ import { AppRoute } from '../../routes.ts'
 import { type ActionFailed, PlayInstance } from '../commands.ts'
 import { isListed, isPlaying } from '../instance.ts'
 import { shownWorlds, WorldFilter } from '../worlds.ts'
+import { CreateServerFromInstanceView } from './CreateServerFromInstance.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
 const messages = defineMessages({
@@ -256,6 +258,8 @@ const Message = UiSchema.TaggedEnum({
 	CancelledRemove: {},
 	ClickedAddServer: {},
 	ToggledAddMenu: { open: Schema.Boolean },
+	ClickedCreateServer: {},
+	ClosedCreateServer: {},
 	ChangedNewServer: { server: NewServer },
 	SubmittedServer: {},
 	ClosedAddServer: {},
@@ -280,12 +284,14 @@ export const InstanceWorldsNoDeps = Html.component({
 		removing: Schema.NullOr(Removal),
 		newServer: Schema.NullOr(NewServer),
 		addMenuOpen: Schema.Boolean,
+		creatingServer: Schema.Boolean,
 		renaming: Schema.NullOr(Schema.Struct({ world: Schema.String, name: Schema.String })),
 		minecraftRequired: Schema.Boolean,
 	}),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
+		instances: { query: LocalInstances, args: () => ({}) },
 		worlds: { query: Worlds, args: ({ props }) => ({ instanceId: props.instanceId }) },
 		processes: { query: Processes, args: () => ({}) },
 		launching: { query: Launching, args: () => ({}) },
@@ -308,6 +314,7 @@ export const InstanceWorldsNoDeps = Html.component({
 		removing: null,
 		newServer: null,
 		addMenuOpen: false,
+		creatingServer: false,
 		renaming: null,
 		minecraftRequired: false,
 	}),
@@ -363,6 +370,8 @@ export const InstanceWorldsNoDeps = Html.component({
 		},
 		ClickedAddServer: ($) => $.evolve({ newServer: { name: '', address: '' }, addMenuOpen: false }),
 		ToggledAddMenu: ($, { open }) => $.evolve({ addMenuOpen: open }),
+		ClickedCreateServer: ($) => $.evolve({ creatingServer: true, addMenuOpen: false }),
+		ClosedCreateServer: ($) => $.evolve({ creatingServer: false }),
 		ChangedNewServer: ($, { server }) => $.evolve({ newServer: server }),
 		ClosedAddServer: ($) => $.evolve({ newServer: null }),
 		SubmittedServer: ($) => {
@@ -415,7 +424,7 @@ export const InstanceWorldsNoDeps = Html.component({
 						id: 'create-server',
 						label: intl.formatMessage(messages.createServer),
 						icon: ServerPlusIcon,
-						href: AppRoute.Servers.href(),
+						onPick: Message.ClickedCreateServer(),
 					},
 				],
 				view: ({ button }) =>
@@ -436,7 +445,20 @@ export const InstanceWorldsNoDeps = Html.component({
 			}).children(CompassIcon(h).class('size-5'), intl.formatMessage(messages.browseServers)),
 		]
 		const empty = worlds !== null && worlds.length === 0
+		const instanceName = AsyncResult.isSuccess(h.queries.instances)
+			? h.queries.instances.value.find((instance) => instance.id === h.props.instanceId)?.name
+			: undefined
 		return h.div.class('flex flex-col gap-2').children(
+			instanceName !== undefined &&
+				CreateServerFromInstanceView(h, {
+					key: 'create-server',
+					props: {
+						open: model.creatingServer,
+						instanceId: h.props.instanceId,
+						instanceName,
+					},
+					onEmit: { Hide: () => Message.ClosedCreateServer() },
+				}),
 			empty &&
 				EmptyState(h, {
 					type: 'empty-inbox',
@@ -711,6 +733,7 @@ export const InstanceWorlds = InstanceWorldsNoDeps.pipe(
 		Layer.mergeAll(
 			Worlds.layer,
 			Processes.layer,
+			LocalInstances.layer,
 			Launching.layer,
 			PlayInstance.layer,
 			RemoveWorld.layer,

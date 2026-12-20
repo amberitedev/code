@@ -40,7 +40,7 @@ it.effect('renaming a file inside a folder keeps it in that folder', () =>
 			.loaded('files', [item('config', 'directory')])
 			.expectMount(searchField, FocusInputOnClick({}))
 			.expectMount(nameField, FocusInputOnClick({}))
-			.click(HtmlLocator.role('button', { name: 'config' }))
+			.click(Locator.text('config'))
 			.loaded('files', [item('config/options.txt', 'file')])
 			.click(renameItem)
 			.type(HtmlLocator.role('textbox'), 'renamed.txt')
@@ -62,10 +62,10 @@ it.effect('a text file opens in the editor and anything else downloads', () =>
 			.loaded('files', [item('icon.png', 'file'), item('options.txt', 'file')])
 			.expectMount(searchField, FocusInputOnClick({}))
 			.expectMount(nameField, FocusInputOnClick({}))
-			.click(HtmlLocator.role('button', { name: 'icon.png' }))
+			.click(Locator.text('icon.png'))
 			.expectExact(DownloadFile.make({ ...at, path: 'icon.png', name: 'icon.png' }))
 			.resolve(DownloadFile, { _tag: 'Ignored' })
-			.click(HtmlLocator.role('button', { name: 'options.txt' }))
+			.click(Locator.text('options.txt'))
 			.expectExact(
 				ReadTextFile.make({ ...at, path: 'options.txt', name: 'options.txt', readOnly: false }),
 			)
@@ -80,7 +80,7 @@ it.effect('a failed save keeps the edit unsaved', () =>
 			.loaded('files', [item('options.txt', 'file')])
 			.expectMount(searchField, FocusInputOnClick({}))
 			.expectMount(nameField, FocusInputOnClick({}))
-			.click(HtmlLocator.role('button', { name: 'options.txt' }))
+			.click(Locator.text('options.txt'))
 			.resolve(ReadTextFile, {
 				_tag: 'Read',
 				path: 'options.txt',

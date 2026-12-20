@@ -4,6 +4,7 @@ import {
 	InstanceFiles,
 	InstanceFilesTag,
 } from '@amberite/client-runtime/queries/content/InstanceFiles'
+import { Desktop } from '@amberite/client-runtime/desktop'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
@@ -13,14 +14,28 @@ import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
+import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import { getFileExtensionIcon } from '@amberite/ui/utils/auto-icons'
 import { getFileExtension, isEditableFile } from '@amberite/ui/utils/file-extensions'
+import BracesIcon from '@modrinth/assets/icons/braces.svg?view'
+import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
+import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
+import EditIcon from '@modrinth/assets/icons/edit.svg?view'
+import FolderCogIcon from '@modrinth/assets/icons/folder-cog.svg?view'
+import GlassesIcon from '@modrinth/assets/icons/glasses.svg?view'
+import GlobeIcon from '@modrinth/assets/icons/globe.svg?view'
+import PackageOpenIcon from '@modrinth/assets/icons/package-open.svg?view'
+import PaintbrushIcon from '@modrinth/assets/icons/paintbrush.svg?view'
+import RightArrowIcon from '@modrinth/assets/icons/right-arrow.svg?view'
 import BoxIcon from '@modrinth/assets/icons/box.svg?view'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
+import ChevronDownIcon from '@modrinth/assets/icons/chevron-down.svg?view'
+import ChevronUpIcon from '@modrinth/assets/icons/chevron-up.svg?view'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import FileIcon from '@modrinth/assets/icons/file.svg?view'
 import FolderArchiveIcon from '@modrinth/assets/icons/folder-archive.svg?view'
@@ -41,6 +56,9 @@ import * as Stream from 'effect/Stream'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { FileDrop } from 'effect/ui/kit'
+import { Opener } from '@rsfx/platform-tauri'
+
+import './FileList.css'
 
 import { MenuItem } from '../content/components/ContentRow.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
@@ -209,8 +227,12 @@ const Message = UiSchema.TaggedEnum({
 	ClosedEditor: {},
 	ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
 	Done: { action: Schema.String },
+	Copied: { title: Schema.String },
+	SettledRefresh: {},
 	Failed: { title: Schema.String, reason: Schema.String },
 	ClickedRefresh: {},
+	ClickedOpenFolder: { path: Schema.String },
+	ClickedCopy: { path: Schema.String, use: Schema.Literals(['name', 'path']) },
 	Ignored: {},
 })
 
@@ -289,6 +311,60 @@ const run = Effect.fn('files.run')(function* (
 			return
 	}
 })
+
+/** Waits out the Refresh button's spinner. */
+class SettleRefresh extends Command.Service<SettleRefresh>()('files/SettleRefresh', {
+	args: {},
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.succeed(() => Effect.sleep('1 second').pipe(Effect.as(Message.SettledRefresh()))),
+	)
+}
+
+/**
+ * Copies a file's name or full path, or shows it in the system's file manager. Only an instance
+ * on this computer has a folder to show; a Core's paths are the instance's own.
+ */
+class UseFilePath extends Command.Service<UseFilePath>()('files/UseFilePath', {
+	args: {
+		...At,
+		path: Schema.String,
+		use: Schema.Literals(['name', 'path', 'open']),
+		copied: Schema.String,
+	},
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const desktop = yield* Desktop
+			const opener = yield* Opener.Opener
+			return ({ where, instanceId, path, use, copied }) =>
+				Effect.gen(function* () {
+					const full =
+						where._tag === 'Local'
+							? join(yield* desktop.GetInstancePath({ instanceId }), path)
+							: path
+					if (use === 'open') {
+						yield* opener.revealItemInDir(full)
+						return Message.Ignored()
+					}
+					yield* Effect.tryPromise({
+						try: () =>
+							navigator.clipboard.writeText(
+								use === 'name' ? (path.split('/').at(-1) ?? path) : full,
+							),
+						catch: () => ({ message: 'The clipboard refused it.' }),
+					})
+					return Message.Copied({ title: copied })
+				}).pipe(
+					Effect.catch((error: { readonly message: string }) =>
+						Effect.succeed(Message.Failed({ title: 'failed', reason: error.message })),
+					),
+				)
+		}),
+	)
+}
 
 /** Changes an instance's files, then lists its folders again. */
 export class ChangeFiles extends Command.Service<ChangeFiles>()('files/ChangeFiles', {
@@ -409,18 +485,14 @@ export class DownloadFile extends Command.Service<DownloadFile>()('files/Downloa
 	)
 }
 
-const formatSize = (bytes: number) =>
-	new Intl.NumberFormat(undefined, {
-		style: 'unit',
-		unit: 'byte',
-		notation: 'compact',
-		unitDisplay: 'narrow',
-	}).format(bytes)
-
 const formatDate = (seconds: number) =>
-	new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
-		seconds * 1000,
-	)
+	new Intl.DateTimeFormat(undefined, {
+		year: '2-digit',
+		month: '2-digit',
+		day: '2-digit',
+		hour: 'numeric',
+		minute: 'numeric',
+	}).format(seconds * 1000)
 
 // The old table's columns: size shows from 640px of table width, modified from 500px, created
 // from 900px.
@@ -428,7 +500,6 @@ const NAME_CELL = 'flex min-w-0 flex-[2.5_1_0%] items-center gap-3'
 const SIZE_CELL = 'hidden min-w-[100px] flex-[0.5_1_0%] @[640px]:flex'
 const CREATED_CELL = 'hidden min-w-[160px] flex-[0.6_1_0%] @[900px]:ml-8 @[900px]:flex'
 const MODIFIED_CELL = 'hidden min-w-[160px] flex-[0.6_1_0%] @[900px]:ml-8 @[500px]:flex'
-const ACTIONS_CELL = 'flex min-w-[51px] shrink-0 justify-end @[900px]:ml-8'
 
 /**
  * An instance's files, wherever the instance lives: a folder at a time, with creating, renaming,
@@ -446,6 +517,8 @@ export const FileList = Html.component({
 		editing: Schema.NullOr(Editing),
 		/** Paths of the open folder's items picked for the selection bar. */
 		selected: Schema.Array(Schema.String),
+		/** The Refresh button spins for a second after a click. */
+		refreshing: Schema.Boolean,
 	}),
 	message: Message,
 	reads: { intl: I18n },
@@ -469,6 +542,7 @@ export const FileList = Html.component({
 			name: '',
 			editing: null,
 			selected: [],
+			refreshing: false,
 		}),
 		update: {
 			Opened: ($, { path }) => $.evolve({ path, search: '', editing: null, selected: [] }),
@@ -660,11 +734,41 @@ export const FileList = Html.component({
 					}),
 				),
 			ClickedRefresh: ($) =>
+				$.evolve({ refreshing: true })
+					.run(
+						ChangeFiles.make({
+							where: $.props.where,
+							instanceId: $.props.instanceId,
+							action: { _tag: 'Refresh' },
+						}),
+					)
+					.run(SettleRefresh.make({})),
+			SettledRefresh: ($) => $.evolve({ refreshing: false }),
+			Copied: ($, { title }) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({ notification: { title, type: 'success' } }),
+				),
+			ClickedOpenFolder: ($, { path }) =>
 				$.run(
-					ChangeFiles.make({
+					UseFilePath.make({
 						where: $.props.where,
 						instanceId: $.props.instanceId,
-						action: { _tag: 'Refresh' },
+						path,
+						use: 'open',
+						copied: '',
+					}),
+				),
+			ClickedCopy: ($, { path, use }) =>
+				$.run(
+					UseFilePath.make({
+						where: $.props.where,
+						instanceId: $.props.instanceId,
+						path,
+						use,
+						copied: $.reads.intl.formatMessage(
+							use === 'name' ? commonMessages.copiedFilenameLabel : commonMessages.copiedPathLabel,
+						),
 					}),
 				),
 			Ignored: ($) => $.model,
@@ -693,6 +797,7 @@ export const FileList = Html.component({
 					segments,
 					model.editing?.name,
 					h.props.showRefreshButton === true,
+					model.refreshing,
 				),
 				model.editing !== null
 					? Editor(h, intl, model.editing)
@@ -777,7 +882,14 @@ export const FileList = Html.component({
 															.class('flex flex-col')
 															.children(
 																shown.map((item, index) =>
-																	Row(h, intl, item, model.selected.includes(item.path), index),
+																	Row(
+																		h,
+																		intl,
+																		item,
+																		model.selected.includes(item.path),
+																		index,
+																		h.props.where._tag === 'Local',
+																	),
 																),
 															),
 										}),
@@ -818,6 +930,8 @@ export const FileList = Html.component({
 			Layer.mergeAll(
 				InstanceFiles.layer,
 				ChangeFiles.layer,
+				SettleRefresh.layer,
+				UseFilePath.layer,
 				CheckExtract.layer,
 				ReadTextFile.layer,
 				DownloadFile.layer,
@@ -835,6 +949,7 @@ const Navbar = (
 	segments: ReadonlyArray<string>,
 	editing: string | undefined,
 	showRefreshButton: boolean,
+	refreshing: boolean,
 ) =>
 	h.header.class('flex items-center justify-between gap-2').children(
 		h.nav.class('flex min-w-0 items-center gap-1 text-contrast').children(
@@ -845,7 +960,7 @@ const Navbar = (
 			segments.map((segment, index) =>
 				h.span
 					.key(`${index}:${segment}`)
-					.class('flex shrink-0 items-center')
+					.class('breadcrumb flex shrink-0 items-center')
 					.children(
 						Button(h, { type: 'quiet' })
 							.class(index === segments.length - 1 && editing === undefined && '!text-contrast')
@@ -870,10 +985,10 @@ const Navbar = (
 					onInput: (value) => Message.Searched({ search: String(value ?? '') }),
 				}),
 				showRefreshButton &&
-					Button(h, { type: 'outlined', size: 'lg' })
+					Button(h, { type: 'outlined', size: 'lg', disabled: refreshing })
 						.on('click', Message.ClickedRefresh())
 						.children(
-							RefreshCwIcon(h).class('size-5'),
+							RefreshCwIcon(h).class('h-5 w-5 transition-transform', refreshing && 'animate-spin'),
 							intl.formatMessage(commonMessages.refreshButton),
 						),
 				FileDrop(h, {
@@ -941,97 +1056,171 @@ const SortHeader = (
 		)
 		.class(
 			'cursor-pointer appearance-none items-center justify-start gap-1 truncate border-0 bg-transparent p-0 text-left font-semibold text-secondary hover:text-primary',
-			cell,
+			cell ?? 'flex',
 			sort.sortField === field && '!text-contrast',
 		)
 		.on('click', Message.Sorted({ field }))
-		.children(label)
+		.children(
+			h.span.children(label),
+			sort.sortField === field &&
+				(sort.sortDesc ? ChevronDownIcon : ChevronUpIcon)(h)
+					.class('h-4 w-4')
+					.attr('aria-hidden', 'true'),
+		)
 
-const Row = (h: H, intl: VIntl, item: InstanceFileItem, selected: boolean, index: number) => {
+const folderIcon = (name: string) =>
+	name === 'config'
+		? FolderCogIcon
+		: name === 'world' || name === 'saves'
+			? GlobeIcon
+			: name === 'mods'
+				? BoxIcon
+				: name === 'resourcepacks'
+					? PaintbrushIcon
+					: name === 'shaderpacks'
+						? GlassesIcon
+						: name === 'datapacks'
+							? BracesIcon
+							: FolderIcon
+
+/** One divider between the groups of a row's menu. */
+const Divider = (h: H) => h.div.class('my-1 h-px bg-surface-5').attr('aria-hidden', 'true')
+
+const Row = (
+	h: H,
+	intl: VIntl,
+	item: InstanceFileItem,
+	selected: boolean,
+	index: number,
+	local: boolean,
+) => {
+	const formatBytes = useFormatBytes(intl)
+	const zip = item.name.toLowerCase().endsWith('.zip')
+	const opens = item.type === 'directory' || opensAsText(item.name)
+	const entry = (icon: typeof FileIcon, label: string) =>
+		MenuItem(h).children(icon(h).class('size-5'), label)
 	const actions = [
-		item.name.toLowerCase().endsWith('.zip') &&
-			MenuItem(h)
-				.on('click', Message.ClickedExtract({ item }))
-				.children(intl.formatMessage(commonMessages.extractButton)),
+		entry(ClipboardCopyIcon, intl.formatMessage(commonMessages.copyFilenameButton)).on(
+			'click',
+			Message.ClickedCopy({ path: item.path, use: 'name' }),
+		),
+		entry(ClipboardCopyIcon, intl.formatMessage(commonMessages.copyFullPathButton)).on(
+			'click',
+			Message.ClickedCopy({ path: item.path, use: 'path' }),
+		),
+		local &&
+			entry(FolderIcon, intl.formatMessage(commonMessages.openInFolderButton)).on(
+				'click',
+				Message.ClickedOpenFolder({ path: item.path }),
+			),
+		Divider(h),
+		zip &&
+			entry(PackageOpenIcon, intl.formatMessage(commonMessages.extractButton)).on(
+				'click',
+				Message.ClickedExtract({ item }),
+			),
+		zip && Divider(h),
 		item.type === 'directory' &&
-			MenuItem(h)
-				.on('click', Message.ClickedZip({ item }))
-				.children(intl.formatMessage(messages.createZip)),
+			entry(FolderArchiveIcon, intl.formatMessage(messages.createZip)).on(
+				'click',
+				Message.ClickedZip({ item }),
+			),
+		item.type === 'directory' && Divider(h),
 		!item.readOnly &&
-			MenuItem(h)
-				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Rename', item } }))
-				.children(intl.formatMessage(commonMessages.renameButton)),
+			entry(EditIcon, intl.formatMessage(commonMessages.renameButton)).on(
+				'click',
+				Message.OpenedDialog({ dialog: { _tag: 'Rename', item } }),
+			),
 		!item.readOnly &&
-			MenuItem(h)
-				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Move', item } }))
-				.children(intl.formatMessage(commonMessages.moveButton)),
+			entry(RightArrowIcon, intl.formatMessage(commonMessages.moveButton)).on(
+				'click',
+				Message.OpenedDialog({ dialog: { _tag: 'Move', item } }),
+			),
 		item.type === 'file' &&
-			MenuItem(h)
-				.on('click', Message.ClickedDownload({ item }))
-				.children(intl.formatMessage(commonMessages.downloadButton)),
+			entry(DownloadIcon, intl.formatMessage(commonMessages.downloadButton)).on(
+				'click',
+				Message.ClickedDownload({ item }),
+			),
 		!item.readOnly &&
-			MenuItem(h)
+			entry(TrashIcon, intl.formatMessage(commonMessages.deleteLabel))
 				.class('!text-red')
-				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Delete', items: [item] } }))
-				.children(intl.formatMessage(commonMessages.deleteLabel)),
+				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Delete', items: [item] } })),
 	].filter((action) => action !== false)
+	const icon =
+		item.type === 'directory'
+			? folderIcon(item.name)
+			: getFileExtensionIcon(getFileExtension(item.name))
+	// The whole row opens the item, except the checkbox and the menu: those sit beside the part
+	// that listens for the click.
 	return h.div
 		.key(item.path)
+		.attr('role', 'button')
+		.attr('tabindex', '0')
+		.attr('data-file-path', item.path)
 		.class(
-			'group m-0 flex w-full select-none items-center justify-between gap-4 overflow-hidden border-0 border-t border-solid border-surface-4 py-3 pl-3 pr-4 transition-colors duration-100',
+			'group m-0 flex w-full select-none items-center justify-between gap-4 overflow-hidden border-0 border-t border-solid border-surface-4 py-3 pl-3 pr-4 transition-colors duration-100 focus:!outline-none',
 			selected ? 'bg-surface-2.5' : index % 2 === 0 ? 'bg-surface-2' : 'bg-surface-1.5',
-			'hover:bg-surface-2.5',
+			opens && 'cursor-pointer hover:bg-surface-2.5',
 		)
+		.on('keydown', ({ key }) => (key === 'Enter' ? Message.ClickedItem({ item }) : undefined))
 		.children(
-			h.div.class(NAME_CELL, 'truncate').children(
-				Checkbox(h, {
-					key: `select:${item.path}`,
-					value: selected,
-					description: intl.formatMessage(messages.selectItem, { name: item.name }),
-					onInput: (selected) => Message.SelectedRow({ path: item.path, selected }),
-				}),
-				h.button
-					.attr('type', 'button')
-					.class(
-						'flex min-w-0 cursor-pointer items-center gap-3 truncate border-0 bg-transparent p-0 text-left text-primary group-hover:text-contrast',
-					)
-					.on('click', Message.ClickedItem({ item }))
-					.children(
-						(item.type === 'directory' ? FolderIcon : FileIcon)(h).class('size-5 shrink-0'),
-						h.span.class('truncate').children(item.name),
-					),
-			),
-			h.span
-				.class(SIZE_CELL, 'block text-nowrap text-sm text-secondary')
+			Checkbox(h, {
+				key: `select:${item.path}`,
+				value: selected,
+				description: intl.formatMessage(messages.selectItem, { name: item.name }),
+				onInput: (selected) => Message.SelectedRow({ path: item.path, selected }),
+			}),
+			h.div
+				.class('-ml-1 flex min-w-0 flex-1 items-center justify-between gap-4 pl-1')
+				.on('click', Message.ClickedItem({ item }))
 				.children(
-					item.type === 'directory'
-						? intl.formatMessage(messages.itemCount, { count: item.count ?? 0 })
-						: item.size === null
-							? ''
-							: formatSize(item.size),
+					h.div
+						.class(NAME_CELL, 'pointer-events-none truncate')
+						.children(
+							h.div
+								.class('flex size-5 items-center justify-center')
+								.children(
+									icon(h).class('size-5 group-hover:text-contrast group-focus:text-contrast'),
+								),
+							h.span
+								.class('truncate group-hover:text-contrast group-focus:text-contrast')
+								.children(item.name),
+						),
+					h.span
+						.class(SIZE_CELL, 'block text-nowrap text-sm text-secondary')
+						.children(
+							item.type === 'directory'
+								? intl.formatMessage(messages.itemCount, { count: item.count ?? 0 })
+								: item.size === null
+									? ''
+									: formatBytes(item.size),
+						),
+					h.span
+						.class(CREATED_CELL, 'block text-nowrap text-sm text-secondary')
+						.children(formatDate(item.created)),
+					h.span
+						.class(MODIFIED_CELL, 'block text-nowrap text-sm text-secondary')
+						.children(formatDate(item.modified)),
 				),
-			h.span
-				.class(CREATED_CELL, 'block text-nowrap text-sm text-secondary')
-				.children(formatDate(item.created)),
-			h.span
-				.class(MODIFIED_CELL, 'block text-nowrap text-sm text-secondary')
-				.children(formatDate(item.modified)),
-			h.div.class(ACTIONS_CELL).children(
-				actions.length > 0 &&
-					FloatingMenu(h, {
-						key: `more:${item.path}`,
-						props: {
-							label: intl.formatMessage(commonMessages.actionsLabel),
-							align: 'end',
-							closeOnClick: true,
-							class:
-								'button-frame--quiet inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-primary hover:bg-button-bg',
-						},
-						slots: {
-							default: MoreHorizontalIcon(h).class('size-5'),
-							popper: h.div.class('flex flex-col gap-1 p-1').children(actions),
-						},
-					}),
+			h.div.class('grid min-w-[51px] shrink-0 items-center justify-items-end').children(
+				h.span
+					.attr('aria-hidden', 'true')
+					.class('invisible col-start-1 row-start-1 text-nowrap font-semibold')
+					.children(intl.formatMessage(commonMessages.actionsLabel)),
+				FloatingMenu(h, {
+					key: `more:${item.path}`,
+					props: {
+						label: intl.formatMessage(commonMessages.actionsLabel),
+						align: 'end',
+						closeOnClick: true,
+						class:
+							'button-frame--quiet col-start-1 row-start-1 inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-primary hover:bg-button-bg',
+					},
+					slots: {
+						default: MoreHorizontalIcon(h).class('size-5'),
+						popper: h.div.class('flex min-w-48 flex-col gap-1 p-1').children(actions),
+					},
+				}),
 			),
 		)
 }
