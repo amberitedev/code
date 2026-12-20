@@ -5,7 +5,7 @@ import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
-import { EquipSkin, RemoveSkin, SkinsPageNoDeps } from './SkinsPage.ts'
+import { defaultSkins, EquipSkin, RemoveSkin, SkinsPageNoDeps } from './SkinsPage.ts'
 
 const skin = (textureKey: string, overrides: Partial<Skin> = {}): Skin => ({
 	textureKey,
@@ -82,3 +82,17 @@ it.effect('removing a saved skin asks first, and Proceed removes it', () =>
 			.resolve(RemoveSkin, { _tag: 'Done' }),
 	),
 )
+
+it('shows each default skin with its own arms once, Steve and Alex first', () => {
+	const kai = skin('Kai')
+	const shown = defaultSkins([
+		kai,
+		skin('Kai', { variant: 'SLIM' }),
+		alex,
+		skin('Alex'),
+		skin('Steve', { variant: 'SLIM' }),
+		steve,
+		mine,
+	])
+	expect(shown).toEqual([steve, alex, kai])
+})

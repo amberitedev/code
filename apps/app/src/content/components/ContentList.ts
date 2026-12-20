@@ -8,6 +8,7 @@ import {
 import { GetProject, GetTeamMembers, GetVersion } from '@amberite/client-runtime/queries/modrinth'
 import { Workflows } from '@amberite/client-runtime/queries/workflows'
 import { Where } from '@amberite/client-runtime/instances'
+import { ReadyTransition } from '@amberite/ui/components/base/ReadyTransition'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
@@ -726,258 +727,265 @@ const ContentListNoDeps = Html.component({
 					body: intl.formatMessage(lock),
 				}),
 			h.children.linkedCard(),
-			AsyncResult.match(h.queries.content, {
-				onInitial: () => h.p.class('text-secondary').children(intl.formatMessage(messages.loading)),
-				onFailure: ({ cause }) =>
-					LoadFailed(h, intl, where, intl.formatMessage(messages.failedToLoad), cause),
-				onSuccess: ({ value: rows }) => {
-					const entries = rows.map((row) => toEntry(row, names))
-					if (entries.length === 0)
-						return EmptyState(h, {
-							type: 'empty-inbox',
-							heading: intl.formatMessage(
-								linked !== null ? messages.noExtraContentInstalled : messages.noContentInstalled,
-							),
-							description:
-								linked !== null
-									? intl.formatMessage(messages.emptyModpackHint)
-									: intl.formatMessage(messages.emptyHint, {
-											contentType: formatContentTypeSentence(
-												intl.formatMessage,
-												h.props.projectType,
-												2,
-												'content',
-											),
-										}),
-							// A pack's own update is found by Refresh too, even with nothing added on top.
-							actions:
-								linked !== null
-									? [
-											...addButtons,
-											Button(h, {
-												type: 'outlined',
-												size: 'lg',
-												disabled: h.isRunning(RefreshUpdates),
-											})
-												.on('click', ContentListMessage.ClickedRefresh())
-												.children(
-													RefreshCwIcon(h).class('size-5'),
-													intl.formatMessage(commonMessages.refreshButton),
+			ReadyTransition(h, {
+				key: 'ready',
+				pending: AsyncResult.isInitial(h.queries.content),
+				content: AsyncResult.match(h.queries.content, {
+					onInitial: () =>
+						h.p.class('text-secondary').children(intl.formatMessage(messages.loading)),
+					onFailure: ({ cause }) =>
+						LoadFailed(h, intl, where, intl.formatMessage(messages.failedToLoad), cause),
+					onSuccess: ({ value: rows }) => {
+						const entries = rows.map((row) => toEntry(row, names))
+						if (entries.length === 0)
+							return EmptyState(h, {
+								type: 'empty-inbox',
+								heading: intl.formatMessage(
+									linked !== null ? messages.noExtraContentInstalled : messages.noContentInstalled,
+								),
+								description:
+									linked !== null
+										? intl.formatMessage(messages.emptyModpackHint)
+										: intl.formatMessage(messages.emptyHint, {
+												contentType: formatContentTypeSentence(
+													intl.formatMessage,
+													h.props.projectType,
+													2,
+													'content',
 												),
-										]
-									: addButtons,
-						})
-					const shown = sortEntries(
-						applyMetadata(applyFilters(entries, model.filters, model.search), model.metadata),
-						model.sort,
-					)
-					const selected = entries.filter(({ row }) => model.selected.includes(row.path))
-					const updatable = entries.filter(
-						({ row }) => row.update_version_id !== null && !row.locked,
-					)
-					const updateItems = (selected.length > 0 ? selected : entries).flatMap(
-						({ row, title, project, version }) => {
-							// The engine's update stands even when Modrinth's version lookup failed.
-							const next = row.locked ? null : row.update_version_id
-							return next === null
-								? []
-								: [
-										{
-											path: row.path,
-											title,
-											iconUrl: project?.iconUrl ?? null,
-											current: version?.versionNumber ?? row.file_name,
-											next: names.versions.get(next)?.versionNumber ?? next,
-											versionId: next,
-										},
-									]
-						},
-					)
-					const selectable = shown.filter((entry) => !managed(entry))
-					const allShownSelected =
-						selectable.length > 0 &&
-						selectable.every(({ row }) => model.selected.includes(row.path))
-					return h.div.class('flex flex-col gap-2').children(
-						linked !== null &&
-							h.span
-								.class('mb-2 text-xl font-semibold text-contrast')
-								.children(intl.formatMessage(messages.additionalContent)),
-						entries.some(managed) &&
-							Admonition(h, { type: 'info', body: intl.formatMessage(messages.managed) }),
-						h.div.class('flex flex-wrap items-center gap-2').children(
-							Input(h, {
-								key: 'search',
-								value: model.search,
-								icon: SearchIcon,
-								clearable: true,
-								size: 'medium',
-								wrapperClass: 'flex-1 min-w-0',
-								// Counts what the search and filters leave, as Modrinth's does.
-								placeholder: intl.formatMessage(messages.searchPlaceholder, {
-									count: shown.length,
-									contentType: formatContentTypeSentence(
-										intl.formatMessage,
-										'project',
-										shown.length,
-									),
-								}),
-								onInput: (search) =>
-									ContentListMessage.UpdatedSearch({ search: String(search ?? '') }),
-								onClear: ContentListMessage.UpdatedSearch({ search: '' }),
-							}),
-							h.div.class('flex gap-2').children(...addButtons),
-						),
-						h.div.class('flex items-start gap-2').children(
-							h.div.class('flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2').children(
-								SortMenu(h, model.sort, intl),
-								h.div.class('relative min-w-0').children(
-									h.div.class('absolute -left-2 top-[5px] h-6 w-px bg-surface-5'),
-									FilterPills(h, {
-										value: model.filters,
-										all: intl.formatMessage(commonMessages.allProjectType),
-										options: filterOptions(entries).map((id) => ({
-											id,
-											label:
-												id === 'enabled'
-													? intl.formatMessage(messages.enabled)
-													: id === 'disabled'
-														? intl.formatMessage(messages.disabled)
-														: id in commonProjectTypeCategoryMessages
-															? intl.formatMessage(
-																	commonProjectTypeCategoryMessages[
-																		id as keyof typeof commonProjectTypeCategoryMessages
-																	],
-																)
-															: id,
-										})),
-										onInput: (filters) => ContentListMessage.ChangedFilters({ filters }),
-									}),
-								),
-								h.div.class('relative flex flex-wrap items-center').children(
-									h.div.class('absolute -left-2 top-[5px] h-6 w-px bg-surface-5'),
-									DropdownFilterBar(h, {
-										key: 'metadata',
-										props: {
-											label: intl.formatMessage(messages.filter),
-											addLabel: intl.formatMessage(messages.filter),
-											showIcon: false,
-											addClass: METADATA_TRIGGER,
-											categories: metadataCategories(entries, intl),
-											value: model.metadata,
-										},
-										onEmit: {
-											Changed: ({ key, values }) =>
-												ContentListMessage.ChangedMetadata({ key, values }),
-											ClearedAll: () => ContentListMessage.ClearedMetadata(),
-										},
-									}),
-								),
-							),
-							h.div.class('flex shrink-0 items-center gap-2').children(
-								updatable.length > 0 &&
-									!readOnly &&
-									Button(h, { type: 'quiet' })
-										.class('!text-sm !font-medium')
-										.on('click', ContentListMessage.ClickedUpdateAll({ items: updateItems }))
-										.children(DownloadIcon(h), intl.formatMessage(messages.updateAll)),
-								Button(h, { type: 'quiet', disabled: h.isRunning(RefreshUpdates) })
-									.class('!text-sm !font-medium')
-									.on('click', ContentListMessage.ClickedRefresh())
-									.children(RefreshCwIcon(h), intl.formatMessage(commonMessages.refreshButton)),
-							),
-						),
-						h.div
-							.attr('role', 'table')
-							.class(
-								'@container mt-2 overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm',
-							)
-							.children(
-								h.div
-									.attr('role', 'row')
-									.class(
-										shown.length === 0
-											? 'grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] items-center gap-x-4 px-3'
-											: CONTENT_COLUMNS,
-										'h-12 bg-surface-3',
-									)
-									.children(
-										h.div.class('flex items-center gap-4').children(
-											Checkbox(h, {
-												key: 'select-all',
-												value: allShownSelected,
-												indeterminate: !allShownSelected && selected.length > 0,
-												disabled: readOnly,
-												description: intl.formatMessage(commonMessages.selectAllLabel),
-												onInput: (all) =>
-													ContentListMessage.SelectedAll({
-														paths: all ? selectable.map(({ row }) => row.path) : [],
-													}),
 											}),
-											h.span
-												.attr('role', 'columnheader')
-												.class('font-semibold text-secondary')
-												.children(intl.formatMessage(messages.project)),
+								// A pack's own update is found by Refresh too, even with nothing added on top.
+								actions:
+									linked !== null
+										? [
+												...addButtons,
+												Button(h, {
+													type: 'outlined',
+													size: 'lg',
+													disabled: h.isRunning(RefreshUpdates),
+												})
+													.on('click', ContentListMessage.ClickedRefresh())
+													.children(
+														RefreshCwIcon(h).class('size-5'),
+														intl.formatMessage(commonMessages.refreshButton),
+													),
+											]
+										: addButtons,
+							})
+						const shown = sortEntries(
+							applyMetadata(applyFilters(entries, model.filters, model.search), model.metadata),
+							model.sort,
+						)
+						const selected = entries.filter(({ row }) => model.selected.includes(row.path))
+						const updatable = entries.filter(
+							({ row }) => row.update_version_id !== null && !row.locked,
+						)
+						const updateItems = (selected.length > 0 ? selected : entries).flatMap(
+							({ row, title, project, version }) => {
+								// The engine's update stands even when Modrinth's version lookup failed.
+								const next = row.locked ? null : row.update_version_id
+								return next === null
+									? []
+									: [
+											{
+												path: row.path,
+												title,
+												iconUrl: project?.iconUrl ?? null,
+												current: version?.versionNumber ?? row.file_name,
+												next: names.versions.get(next)?.versionNumber ?? next,
+												versionId: next,
+											},
+										]
+							},
+						)
+						const selectable = shown.filter((entry) => !managed(entry))
+						const allShownSelected =
+							selectable.length > 0 &&
+							selectable.every(({ row }) => model.selected.includes(row.path))
+						return h.div.class('flex flex-col gap-2').children(
+							linked !== null &&
+								h.span
+									.class('mb-2 text-xl font-semibold text-contrast')
+									.children(intl.formatMessage(messages.additionalContent)),
+							entries.some(managed) &&
+								Admonition(h, { type: 'info', body: intl.formatMessage(messages.managed) }),
+							h.div.class('flex flex-wrap items-center gap-2').children(
+								Input(h, {
+									key: 'search',
+									value: model.search,
+									icon: SearchIcon,
+									clearable: true,
+									size: 'medium',
+									wrapperClass: 'flex-1 min-w-0',
+									// Counts what the search and filters leave, as Modrinth's does.
+									placeholder: intl.formatMessage(messages.searchPlaceholder, {
+										count: shown.length,
+										contentType: formatContentTypeSentence(
+											intl.formatMessage,
+											'project',
+											shown.length,
 										),
-										// With no rows there are no actions to make room for, so the old table kept this column.
-										h.span
-											.attr('role', 'columnheader')
-											.class('font-semibold text-secondary', shown.length > 0 && WIDE_ONLY)
-											.children(intl.formatMessage(messages.version)),
+									}),
+									onInput: (search) =>
+										ContentListMessage.UpdatedSearch({ search: String(search ?? '') }),
+									onClear: ContentListMessage.UpdatedSearch({ search: '' }),
+								}),
+								h.div.class('flex gap-2').children(...addButtons),
+							),
+							h.div.class('flex items-start gap-2').children(
+								h.div.class('flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2').children(
+									SortMenu(h, model.sort, intl),
+									h.div.class('relative min-w-0').children(
+										h.div.class('absolute -left-2 top-[5px] h-6 w-px bg-surface-5'),
+										FilterPills(h, {
+											value: model.filters,
+											all: intl.formatMessage(commonMessages.allProjectType),
+											options: filterOptions(entries).map((id) => ({
+												id,
+												label:
+													id === 'enabled'
+														? intl.formatMessage(messages.enabled)
+														: id === 'disabled'
+															? intl.formatMessage(messages.disabled)
+															: id in commonProjectTypeCategoryMessages
+																? intl.formatMessage(
+																		commonProjectTypeCategoryMessages[
+																			id as keyof typeof commonProjectTypeCategoryMessages
+																		],
+																	)
+																: id,
+											})),
+											onInput: (filters) => ContentListMessage.ChangedFilters({ filters }),
+										}),
+									),
+									h.div.class('relative flex flex-wrap items-center').children(
+										h.div.class('absolute -left-2 top-[5px] h-6 w-px bg-surface-5'),
+										DropdownFilterBar(h, {
+											key: 'metadata',
+											props: {
+												label: intl.formatMessage(messages.filter),
+												addLabel: intl.formatMessage(messages.filter),
+												showIcon: false,
+												addClass: METADATA_TRIGGER,
+												categories: metadataCategories(entries, intl),
+												value: model.metadata,
+											},
+											onEmit: {
+												Changed: ({ key, values }) =>
+													ContentListMessage.ChangedMetadata({ key, values }),
+												ClearedAll: () => ContentListMessage.ClearedMetadata(),
+											},
+										}),
+									),
+								),
+								h.div.class('flex shrink-0 items-center gap-2').children(
+									updatable.length > 0 &&
 										!readOnly &&
+										Button(h, { type: 'quiet' })
+											.class('!text-sm !font-medium')
+											.on('click', ContentListMessage.ClickedUpdateAll({ items: updateItems }))
+											.children(DownloadIcon(h), intl.formatMessage(messages.updateAll)),
+									Button(h, { type: 'quiet', disabled: h.isRunning(RefreshUpdates) })
+										.class('!text-sm !font-medium')
+										.on('click', ContentListMessage.ClickedRefresh())
+										.children(RefreshCwIcon(h), intl.formatMessage(commonMessages.refreshButton)),
+								),
+							),
+							h.div
+								.attr('role', 'table')
+								.class(
+									'@container mt-2 overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm',
+								)
+								.children(
+									h.div
+										.attr('role', 'row')
+										.class(
+											shown.length === 0
+												? 'grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] items-center gap-x-4 px-3'
+												: CONTENT_COLUMNS,
+											'h-12 bg-surface-3',
+										)
+										.children(
+											h.div.class('flex items-center gap-4').children(
+												Checkbox(h, {
+													key: 'select-all',
+													value: allShownSelected,
+													indeterminate: !allShownSelected && selected.length > 0,
+													disabled: readOnly,
+													description: intl.formatMessage(commonMessages.selectAllLabel),
+													onInput: (all) =>
+														ContentListMessage.SelectedAll({
+															paths: all ? selectable.map(({ row }) => row.path) : [],
+														}),
+												}),
+												h.span
+													.attr('role', 'columnheader')
+													.class('font-semibold text-secondary')
+													.children(intl.formatMessage(messages.project)),
+											),
+											// With no rows there are no actions to make room for, so the old table kept this column.
 											h.span
 												.attr('role', 'columnheader')
-												.class('text-right font-semibold text-secondary')
-												.children(intl.formatMessage(messages.actions)),
-									),
-								shown.length === 0
-									? h.div
-											.class('flex items-center justify-center py-12')
-											.children(intl.formatMessage(messages.noContentFound))
-									: h.div.class('flex flex-col').children(
-											shown.map((entry, index) =>
-												ContentRow(h, {
-													entry,
-													intl,
-													readOnly: readOnly || managed(entry),
-													selected: model.selected.includes(entry.row.path),
-													busy: model.busy.includes(entry.row.path),
-													projectHref: projectHref(entry),
-													versionHref: versionHref(entry),
-													onSelect: (selected) =>
-														ContentListMessage.SelectedRow({ path: entry.row.path, selected }),
-													onToggle: (enabled) =>
-														ContentListMessage.ClickedChange({
+												.class('font-semibold text-secondary', shown.length > 0 && WIDE_ONLY)
+												.children(intl.formatMessage(messages.version)),
+											!readOnly &&
+												h.span
+													.attr('role', 'columnheader')
+													.class('text-right font-semibold text-secondary')
+													.children(intl.formatMessage(messages.actions)),
+										),
+									shown.length === 0
+										? h.div
+												.class('flex items-center justify-center py-12')
+												.children(intl.formatMessage(messages.noContentFound))
+										: h.div.class('flex flex-col').children(
+												shown.map((entry, index) =>
+													ContentRow(h, {
+														entry,
+														intl,
+														readOnly: readOnly || managed(entry),
+														selected: model.selected.includes(entry.row.path),
+														busy: model.busy.includes(entry.row.path),
+														projectHref: projectHref(entry),
+														versionHref: versionHref(entry),
+														onSelect: (selected) =>
+															ContentListMessage.SelectedRow({ path: entry.row.path, selected }),
+														onToggle: (enabled) =>
+															ContentListMessage.ClickedChange({
+																paths: [entry.row.path],
+																change: enabled ? 'enable' : 'disable',
+															}),
+														onUpdate: ContentListMessage.ClickedChange({
 															paths: [entry.row.path],
-															change: enabled ? 'enable' : 'disable',
+															change: 'update',
 														}),
-													onUpdate: ContentListMessage.ClickedChange({
-														paths: [entry.row.path],
-														change: 'update',
-													}),
-													onRemove: ContentListMessage.ClickedRemove({ paths: [entry.row.path] }),
-													onFreeze: (locked) =>
-														ContentListMessage.ClickedChange({
+														onRemove: ContentListMessage.ClickedRemove({
 															paths: [entry.row.path],
-															change: locked ? 'freeze' : 'unfreeze',
 														}),
-													onCopyLink: ContentListMessage.ClickedCopyLink({
-														url: `https://modrinth.com/${entry.project?.projectType ?? 'mod'}/${entry.project?.slug ?? entry.project?.id ?? ''}`,
-													}),
-													onSwitchVersion: switchVersion(entry),
-												}).class(
-													'border-0 border-t border-solid border-surface-4',
-													model.selected.includes(entry.row.path)
-														? 'bg-surface-2.5'
-														: index % 2 === 1
-															? 'bg-surface-1.5'
-															: 'bg-surface-2',
+														onFreeze: (locked) =>
+															ContentListMessage.ClickedChange({
+																paths: [entry.row.path],
+																change: locked ? 'freeze' : 'unfreeze',
+															}),
+														onCopyLink: ContentListMessage.ClickedCopyLink({
+															url: `https://modrinth.com/${entry.project?.projectType ?? 'mod'}/${entry.project?.slug ?? entry.project?.id ?? ''}`,
+														}),
+														onSwitchVersion: switchVersion(entry),
+													}).class(
+														'border-0 border-t border-solid border-surface-4',
+														model.selected.includes(entry.row.path)
+															? 'bg-surface-2.5'
+															: index % 2 === 1
+																? 'bg-surface-1.5'
+																: 'bg-surface-2',
+													),
 												),
 											),
-										),
-							),
-						selected.length > 0 && SelectionBar(h, { selected, updateItems, intl }),
-					)
-				},
+								),
+							selected.length > 0 && SelectionBar(h, { selected, updateItems, intl }),
+						)
+					},
+				}),
 			}),
 			h.children.updateAll(),
 			h.children.switchVersion(),

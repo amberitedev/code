@@ -5,6 +5,7 @@ import {
 	InstanceFilesTag,
 } from '@amberite/client-runtime/queries/content/InstanceFiles'
 import { Desktop } from '@amberite/client-runtime/desktop'
+import { ReadyTransition } from '@amberite/ui/components/base/ReadyTransition'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
@@ -930,38 +931,42 @@ export const FileList = Html.component({
 													)
 													.children(intl.formatMessage(commonMessages.actionsLabel)),
 											),
-										AsyncResult.match(h.queries.files, {
-											onInitial: () => h.div.class('h-24'),
-											onFailure: ({ cause }) =>
-												LoadFailed(
-													h,
-													intl,
-													h.props.where,
-													intl.formatMessage(messages.errorTitle),
-													cause,
-												),
-											onSuccess: () =>
-												shown.length === 0
-													? EmptyState(h, {
-															type: 'empty-inbox',
-															heading: intl.formatMessage(messages.emptyTitle),
-															description: intl.formatMessage(messages.emptyDescription),
-														})
-													: h.div
-															.class('flex flex-col')
-															.children(
-																shown.map((item, index) =>
-																	Row(
-																		h,
-																		intl,
-																		item,
-																		model.selected.includes(item.path),
-																		index,
-																		h.props.where._tag === 'Local',
-																		model.drag,
+										ReadyTransition(h, {
+											key: 'ready',
+											pending: AsyncResult.isInitial(h.queries.files),
+											content: AsyncResult.match(h.queries.files, {
+												onInitial: () => h.div.class('h-24'),
+												onFailure: ({ cause }) =>
+													LoadFailed(
+														h,
+														intl,
+														h.props.where,
+														intl.formatMessage(messages.errorTitle),
+														cause,
+													),
+												onSuccess: () =>
+													shown.length === 0
+														? EmptyState(h, {
+																type: 'empty-inbox',
+																heading: intl.formatMessage(messages.emptyTitle),
+																description: intl.formatMessage(messages.emptyDescription),
+															})
+														: h.div
+																.class('flex flex-col')
+																.children(
+																	shown.map((item, index) =>
+																		Row(
+																			h,
+																			intl,
+																			item,
+																			model.selected.includes(item.path),
+																			index,
+																			h.props.where._tag === 'Local',
+																			model.drag,
+																		),
 																	),
 																),
-															),
+											}),
 										}),
 									),
 						}),

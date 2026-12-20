@@ -6,10 +6,8 @@ import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { Sidebar } from './sidebar.ts'
 
 /**
- * A page's place in the window: its scrolling `main` area, an optional `background` behind it
- * (such as a project's gradient), and the sidebar column, showing the page's `sidebar` or the
- * App's default. Every page draws itself through this, so all of it stays in the page's own tree.
- * `loading` runs the bar across the page's top while what the page shows first is on its way.
+ * A page's scrolling `main` area, an optional `background` behind it, and the sidebar column. The
+ * bar across the page's top runs while `loading`, or while a `ReadyTransition` in `main` waits.
  */
 export const PageLayout = <M, R = never, RS = never>(
 	h: Html.H<M>,
@@ -27,7 +25,7 @@ export const PageLayout = <M, R = never, RS = never>(
 ) =>
 	h.div.class('contents').children(
 		h.main
-			.class('app-viewport router-view grow')
+			.class('app-viewport router-view loading-bar-host grow')
 			.attr('data-overlayscrollbars-initialize', '')
 			.onMount(OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } }))
 			.children(

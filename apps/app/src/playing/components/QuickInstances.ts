@@ -28,6 +28,7 @@ import { Html } from 'effect/ui/html'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
+import { NavButton } from '../../shell/nav-button.ts'
 import { PlayInstance, StopInstance, UseInstanceFolder } from '../commands.ts'
 import { byRecentlyPlayed, isInstalling, isPlaying } from '../instance.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
@@ -356,35 +357,27 @@ export const QuickInstancesNoDeps = Html.component({
 								].filter((option) => option !== undefined),
 								view: (triggers) =>
 									triggers.context(h.div.class('flex')).children(
-										Tooltip(h, {
-											key: `tooltip:${instance.id}`,
-											text: instance.name,
-											side: 'right',
-											trigger: h.a
-												.attrs({
-													href: AppRoute.InstanceContent.href({ params: { id: instance.id } }),
-													draggable: 'false',
-													'aria-label': instance.name,
-												})
-												.class(
-													'nav-button group relative flex size-12 shrink-0 items-center justify-center rounded',
-													h.props.activeInstanceId === instance.id && 'nav-button--active',
-												)
-												.children(
-													InstanceIcon(h, {
-														key: `icon:${instance.id}`,
-														props: {
-															instanceId: instance.id,
-															name: '',
-															iconPath: instance.iconPath,
-															size: '28px',
-															class: installed
-																? 'transition-all group-hover:brightness-75'
-																: 'scale-[0.85] brightness-[0.25] transition-all',
-														},
-													}),
-												),
-										}),
+										NavButton(
+											h,
+											{
+												key: `tooltip:${instance.id}`,
+												label: instance.name,
+												href: AppRoute.InstanceContent.href({ params: { id: instance.id } }),
+												primary: h.props.activeInstanceId === instance.id,
+											},
+											InstanceIcon(h, {
+												key: `icon:${instance.id}`,
+												props: {
+													instanceId: instance.id,
+													name: '',
+													iconPath: instance.iconPath,
+													size: '28px',
+													class: installed
+														? 'transition-all'
+														: 'scale-[0.85] brightness-[0.25] transition-all',
+												},
+											}),
+										),
 									),
 							})
 						}),
