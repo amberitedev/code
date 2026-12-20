@@ -44,6 +44,7 @@ it.effect('a modpack this machine has asks before it becomes a second instance',
 		scene
 			.shared(I18n, englishIntl)
 			.expectMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden' } }, self: true }))
+			.expectMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden', y: 'scroll' } } }))
 			.expectMount(FocusInputOnClick({}))
 			.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
 			.loaded('instances', [])
