@@ -107,11 +107,12 @@ export class GetProjectVersions extends Query.Service<GetProjectVersions>()(
 	)
 }
 
-/** One page of Modrinth's search. */
+/** One page of Modrinth's v3 search, which finds servers too. */
 export class SearchProjects extends Query.Service<SearchProjects>()('modrinth/SearchProjects', {
 	args: {
 		query: Schema.String,
-		facets: Schema.Array(Schema.Array(Schema.String)),
+		/** Clauses of Modrinth's v3 filter language, all of which must hold. */
+		filters: Schema.Array(Schema.String),
 		index: SearchIndex,
 		offset: Schema.Number,
 		limit: Schema.Number,
@@ -124,11 +125,11 @@ export class SearchProjects extends Query.Service<SearchProjects>()('modrinth/Se
 		Effect.map(
 			Modrinth,
 			(modrinth) =>
-				({ query, facets, index, offset, limit }) =>
+				({ query, filters, index, offset, limit }) =>
 					modrinth.api.projects.search({
 						query: {
 							...(query === '' ? {} : { query }),
-							...(facets.length === 0 ? {} : { facets }),
+							...(filters.length === 0 ? {} : { newFilters: filters.join(' AND ') }),
 							index,
 							offset,
 							limit,

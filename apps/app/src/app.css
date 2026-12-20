@@ -119,3 +119,7 @@
 	--color-button-bg-hover: var(--brand-gradient-border);
 	--surface-5: var(--brand-gradient-border);
 }
+
+.sidebar-scroll-fade {
+	background: var(--brand-gradient-fade-out-color);
+}

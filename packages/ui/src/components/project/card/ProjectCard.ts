@@ -59,13 +59,15 @@ export const ProjectCard = <M, R = never>(
 		/** Epoch milliseconds. */
 		readonly date?: number | undefined
 		readonly dateType?: 'updated' | 'published' | undefined
-		readonly environment?: { readonly clientSide: string; readonly serverSide: string } | undefined
+		/** A v3 `environment` value such as `client_or_server`. */
+		readonly environment?: string | undefined
 		readonly actions?: View.Content<M, R> | undefined
 		readonly tintBy?: string | undefined
 	},
 ) => {
 	const hasActions = actions !== undefined
-	const env = environment && ProjectCardEnvironment(h, { intl, ...environment })
+	const env =
+		environment === undefined ? undefined : ProjectCardEnvironment(h, { intl, environment })
 	return h.div
 		.key(key)
 		.attr('role', 'listitem')

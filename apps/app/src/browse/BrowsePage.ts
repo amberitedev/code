@@ -38,6 +38,7 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, Head, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { OnboardingSidebar } from '../account/components/Onboarding.ts'
 import { causeMessage } from '../causeMessage.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
@@ -45,7 +46,8 @@ import { AlreadyInstalled, InstallModpack, InstallProject, loadersOf } from '../
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
 import {
-	facetsOf,
+	anyOf,
+	clausesOf,
 	FilterSection,
 	filterGroups,
 	HideInstalled,
@@ -181,18 +183,18 @@ export const BrowsePage = Html.component({
 					index: model.sort,
 					offset: model.page * model.size,
 					limit: model.size,
-					facets: [
-						[`project_type:${props.projectType}`],
+					filters: [
+						anyOf('project_types', [props.projectType]),
 						...(target !== undefined && locked('game_version')
-							? [[`versions:${target.gameVersion}`]]
+							? [anyOf('game_versions', [target.gameVersion])]
 							: []),
 						...(target !== undefined &&
 						locked('loader') &&
 						target.loader !== 'vanilla' &&
 						props.projectType === 'mod'
-							? [[`categories:${target.loader}`]]
+							? [anyOf('categories', [target.loader])]
 							: []),
-						...facetsOf(model.selected),
+						...clausesOf(model.selected),
 					],
 				}
 			},
@@ -359,39 +361,66 @@ export const BrowsePage = Html.component({
 			const currentHref = AppRoute.Browse.href({ params: { projectType }, search })
 			return PageLayout(h, {
 				loading: AsyncResult.isInitial(h.queries.results),
-				sidebar: h.div.class('flex min-h-0 grow flex-col overflow-y-auto').children(
-					OnboardingSidebar(h, {}),
-					h.div.class('flex flex-col').children(
-						hideable &&
-							HideInstalled(h, {
-								label:
-									instanceId === undefined
-										? intl.formatMessage(messages.hideInstalledModpacks)
-										: undefined,
-								intl,
-								value: model.hideInstalled,
-								onInput: (hide) => Message.HidInstalled({ hide }),
+				sidebar: h.div.class('group relative flex min-h-0 grow flex-col').children(
+					h.div
+						.class('flex min-h-0 grow flex-col')
+						.attr('data-overlayscrollbars-initialize', '')
+						.onMount(
+							OverlayScrollbarsMount({
+								self: true,
+								fade: true,
+								options: { overflow: { x: 'hidden', y: 'scroll' } },
 							}),
-						groups.map((group) =>
-							FilterSection(h, {
-								intl,
-								group,
-								selected: model.selected.filter((s) => s.type === group.id).map((s) => s.option),
-								open:
-									model.opened[group.id] ??
-									(lockedGroup(group.id) || group.id.startsWith('category:')),
-								locked: lockedGroup(group.id),
-								provided: optionLabel(groups, {
-									type: group.id,
-									option: providedOf(group.id) ?? '',
-								}),
-								onToggle: (option) => Message.ToggledFilter({ type: group.id, option }),
-								onOpened: Message.OpenedGroup({ id: group.id }),
-								onClosed: Message.ClosedGroup({ id: group.id }),
-								onUnlock: Message.Unlocked({ id: group.id }),
-							}),
+						)
+						.children(
+							OnboardingSidebar(h, {}),
+							h.div.class('flex flex-col').children(
+								hideable &&
+									HideInstalled(h, {
+										label:
+											instanceId === undefined
+												? intl.formatMessage(messages.hideInstalledModpacks)
+												: undefined,
+										intl,
+										value: model.hideInstalled,
+										onInput: (hide) => Message.HidInstalled({ hide }),
+									}),
+								groups.map((group) =>
+									FilterSection(h, {
+										intl,
+										group,
+										selected: model.selected
+											.filter((s) => s.type === group.id)
+											.map((s) => s.option),
+										open:
+											model.opened[group.id] ??
+											(lockedGroup(group.id) ||
+												group.id.startsWith('category:') ||
+												group.id === 'environment' ||
+												group.id === 'license'),
+										locked: lockedGroup(group.id),
+										provided: optionLabel(groups, {
+											type: group.id,
+											option: providedOf(group.id) ?? '',
+										}),
+										onToggle: (option) => Message.ToggledFilter({ type: group.id, option }),
+										onOpened: Message.OpenedGroup({ id: group.id }),
+										onClosed: Message.ClosedGroup({ id: group.id }),
+										onUnlock: Message.Unlocked({ id: group.id }),
+									}),
+								),
+							),
 						),
-					),
+					h.div
+						.class(
+							'sidebar-scroll-fade pointer-events-none absolute inset-x-0 top-0 z-10 h-8 rotate-180 opacity-0 transition-opacity duration-200 group-data-[fade-top]:opacity-100',
+						)
+						.attr('aria-hidden', 'true'),
+					h.div
+						.class(
+							'sidebar-scroll-fade pointer-events-none absolute inset-x-0 bottom-0 z-10 h-8 opacity-0 transition-opacity duration-200 group-data-[fade-bottom]:opacity-100',
+						)
+						.attr('aria-hidden', 'true'),
 				),
 				main: h.div.class('flex flex-col gap-2 p-6').children(
 					target !== undefined &&
@@ -420,17 +449,17 @@ export const BrowsePage = Html.component({
 											PageHeaderMetadataItem(h, {
 												key: 'heading',
 												children: [intl.formatMessage(messages.installingContent)],
-											}),
+											}).class('!text-primary'),
 											PageHeaderMetadataItem(h, {
 												key: 'game-version',
 												icon: getCategoryIcon('gamepad-2'),
 												children: [`Minecraft ${target.gameVersion}`],
-											}),
+											}).class('!text-primary'),
 											PageHeaderMetadataItem(h, {
 												key: 'loader',
 												icon: getLoaderIcon(target.loader),
 												children: [formatLoaderLabel(target.loader)],
-											}),
+											}).class('!text-primary'),
 										),
 									],
 								}),
@@ -627,6 +656,15 @@ const Pills = (
 		),
 	)
 
+/** The tags a card shows: its categories and loaders, with a modpack's own loaders in place of `mrpack`. */
+const cardTags = (hit: SearchHit, displayOnly: boolean) => {
+	const tags = new Set(displayOnly ? hit.displayCategories : hit.categories)
+	for (const loader of hit.loaders) if (loader !== 'mrpack') tags.add(loader)
+	if (hit.loaders.includes('mrpack'))
+		for (const loader of hit.projectLoaderFields?.mrpackLoaders ?? []) tags.add(loader)
+	return [...tags]
+}
+
 /** A search result: its icon, name and author, summary, tags, stats, and installing it. */
 const Card = (
 	h: H,
@@ -656,16 +694,22 @@ const Card = (
 		key: hit.projectId,
 		intl,
 		link: href,
-		iconUrl: hit.iconUrl === '' ? null : hit.iconUrl,
+		iconUrl: hit.iconUrl ?? null,
 		tintBy: hit.projectId,
 		title: hit.title,
-		author: {
-			name: hit.author,
-			link: AppRoute.User.href({ params: { user: hit.author } }),
-		},
+		author:
+			hit.organization == null
+				? {
+						name: hit.author,
+						link: AppRoute.User.href({ params: { user: hit.authorId ?? hit.author } }),
+					}
+				: {
+						name: hit.organization,
+						link: `https://modrinth.com/organization/${hit.organizationId}`,
+					},
 		summary: hit.description,
-		tags: hit.displayCategories,
-		allTags: hit.categories,
+		tags: cardTags(hit, true),
+		allTags: cardTags(hit, false),
 		downloads: hit.downloads,
 		followers: hit.follows,
 		date: Date.parse(published ? hit.dateCreated : hit.dateModified),
@@ -673,7 +717,7 @@ const Card = (
 		excludeLoaders,
 		deprioritizedTags,
 		environment: ['mod', 'modpack'].includes(projectType)
-			? { clientSide: hit.clientSide, serverSide: hit.serverSide }
+			? hit.projectLoaderFields?.environment?.[0]
 			: undefined,
 		actions: installed
 			? Button(h, { disabled: true })
@@ -686,10 +730,10 @@ const Card = (
 						Message.ClickedInstall({
 							projectId: hit.projectId,
 							title: hit.title,
-							projectType: hit.projectType,
-							latestVersion: hit.latestVersion,
-							iconUrl: hit.iconUrl === '' ? null : hit.iconUrl,
-							targets: targetsOf(hit.versions, hit.categories),
+							projectType,
+							latestVersion: hit.versionId,
+							iconUrl: hit.iconUrl ?? null,
+							targets: targetsOf(hit.projectLoaderFields?.gameVersions ?? [], hit.loaders),
 						}),
 					)
 					.children(

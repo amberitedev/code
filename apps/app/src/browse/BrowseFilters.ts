@@ -12,8 +12,10 @@ import {
 } from '@amberite/ui/utils/tag-messages'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
+import ClientIcon from '@modrinth/assets/icons/client.svg?view'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import LockOpenIcon from '@modrinth/assets/icons/lock-open.svg?view'
+import ServerIcon from '@modrinth/assets/icons/server.svg?view'
 import type { Html } from 'effect/ui/html'
 
 export type FilterValue = { readonly type: string; readonly option: string }
@@ -33,6 +35,11 @@ const messages = defineMessages({
 	gameVersion: { id: 'search.filter_type.game_version', defaultMessage: 'Game version' },
 	loader: { id: 'search.filter_type.mod_loader', defaultMessage: 'Loader' },
 	category: { id: 'header.category.category', defaultMessage: 'Category' },
+	environment: { id: 'search.filter_type.environment', defaultMessage: 'Environment' },
+	client: { id: 'search.filter_type.environment.client', defaultMessage: 'Client' },
+	server: { id: 'search.filter_type.environment.server', defaultMessage: 'Server' },
+	license: { id: 'search.filter_type.license', defaultMessage: 'License' },
+	openSource: { id: 'search.filter_type.license.open_source', defaultMessage: 'Open source' },
 	lockedGameVersion: {
 		id: 'search.filter.locked.instance-game-version.title',
 		defaultMessage: 'Game version is provided by the instance',
@@ -120,22 +127,103 @@ export const filterGroups = (
 					}),
 			}
 		}),
+		...(projectType === 'mod' || projectType === 'modpack'
+			? [
+					{
+						id: 'environment',
+						title: intl.formatMessage(messages.environment),
+						options: [
+							{
+								id: 'client',
+								label: intl.formatMessage(messages.client),
+								icon: ClientIcon,
+								color: undefined,
+							},
+							{
+								id: 'server',
+								label: intl.formatMessage(messages.server),
+								icon: ServerIcon,
+								color: undefined,
+							},
+						],
+					},
+				]
+			: []),
+		...(projectType === 'server'
+			? []
+			: [
+					{
+						id: 'license',
+						title: intl.formatMessage(messages.license),
+						options: [
+							{
+								id: 'open_source',
+								label: intl.formatMessage(messages.openSource),
+								icon: undefined,
+								color: undefined,
+							},
+						],
+					},
+				]),
 	]
 }
 
-/** Modrinth's search facets for the picked options: a group's options are alternatives. */
-export const facetsOf = (selected: ReadonlyArray<FilterValue>): Array<Array<string>> => {
-	const versions = selected
-		.filter((s) => s.type === 'game_version')
-		.map((s) => `versions:${s.option}`)
-	const loaders = selected.filter((s) => s.type === 'loader').map((s) => `categories:${s.option}`)
-	const categories = selected
-		.filter((s) => s.type.startsWith('category:'))
-		.map((s) => [`categories:${s.option}`])
+/** The environments a client or server filter matches, as Modrinth's search names them. */
+const ENVIRONMENTS = {
+	client: [
+		'client_only',
+		'client_only_server_optional',
+		'client_or_server_prefers_both',
+		'client_or_server',
+	],
+	server: [
+		'server_only',
+		'dedicated_server_only',
+		'server_only_client_optional',
+		'client_or_server_prefers_both',
+		'client_or_server',
+	],
+	both: [
+		'client_only_server_optional',
+		'server_only_client_optional',
+		'client_and_server',
+		'client_or_server',
+		'client_or_server_prefers_both',
+	],
+}
+
+/** A value in a v3 filter expression, quoted the way Modrinth's search reads it. */
+const quoted = (value: string) => `\`${value}\``
+
+/** `field = value`, or `field IN [...]` for alternatives. */
+export const anyOf = (field: string, values: ReadonlyArray<string>) =>
+	values.length === 1
+		? `${field} = ${quoted(values[0]!)}`
+		: `${field} IN [${values.map(quoted).join(', ')}]`
+
+/** Modrinth's v3 filter clauses for the picked options: a group's options are alternatives. */
+export const clausesOf = (selected: ReadonlyArray<FilterValue>): Array<string> => {
+	const versions = selected.filter((s) => s.type === 'game_version').map((s) => s.option)
+	const loaders = selected.filter((s) => s.type === 'loader').map((s) => s.option)
+	const categories = selected.filter((s) => s.type.startsWith('category:')).map((s) => s.option)
+	const environments = selected.filter((s) => s.type === 'environment').map((s) => s.option)
+	const client = environments.includes('client')
+	const server = environments.includes('server')
 	return [
-		...(versions.length === 0 ? [] : [versions]),
-		...(loaders.length === 0 ? [] : [loaders]),
-		...categories,
+		...(versions.length === 0 ? [] : [anyOf('game_versions', versions)]),
+		...(loaders.length === 0 ? [] : [anyOf('categories', loaders)]),
+		...categories.map((category) => anyOf('categories', [category])),
+		...(client || server
+			? [
+					anyOf(
+						'environment',
+						ENVIRONMENTS[client && server ? 'both' : client ? 'client' : 'server'],
+					),
+				]
+			: []),
+		...(selected.some((s) => s.type === 'license' && s.option === 'open_source')
+			? ['open_source = true']
+			: []),
 	]
 }
 

@@ -16,21 +16,16 @@ import { BrowsePage } from './BrowsePage.ts'
 
 const pack: SearchHit = {
 	projectId: 'pack',
-	projectType: 'modpack',
+	projectTypes: ['modpack'],
 	title: 'Pack',
 	description: '',
 	author: 'someone',
-	iconUrl: '',
 	categories: ['fabric'],
 	displayCategories: [],
-	versions: ['1.21.1'],
-	latestVersion: 'v1',
-	clientSide: 'required',
-	serverSide: 'required',
+	loaders: ['mrpack'],
+	versionId: 'v1',
 	downloads: 0,
 	follows: 0,
-	license: 'MIT',
-	gallery: [],
 	dateCreated: '',
 	dateModified: '',
 }
@@ -48,7 +43,7 @@ it.effect('a modpack this machine has asks before it becomes a second instance',
 			.expectMount(FocusInputOnClick({}))
 			.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
 			.loaded('instances', [])
-			.loaded('results', { hits: [pack], offset: 0, limit: 20, totalHits: 1 })
+			.loaded('results', { hits: [pack], hitsPerPage: 20, totalHits: 1 })
 			.click(install)
 			.expectExact(InstallModpack.make({ ...args, duplicate: false }))
 			.resolve(InstallModpack, { _tag: 'AlreadyInstalled', ...args, ...found })

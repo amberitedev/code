@@ -302,53 +302,100 @@ export const Organization = Schema.Struct({
 	}),
 )
 
-/** One project in search results. Search sends its own, flatter shape, not a `Project`. */
+/**
+ * One project in v3 search results, which covers servers as well as the other types. Only the
+ * fields Browse uses; `minecraft_java_server` is set on servers alone.
+ */
 export const SearchHit = Schema.Struct({
 	projectId: Schema.String,
 	slug: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	projectType: Schema.String,
+	projectTypes: Schema.Array(Schema.String),
 	title: Schema.String,
 	description: Schema.String,
 	author: Schema.String,
-	iconUrl: Schema.String,
+	authorId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	/** The organization's name, when it owns the project; shown in place of the author. */
+	organization: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	organizationId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	iconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	color: Schema.optionalKey(Schema.NullOr(Schema.Int)),
 	categories: Schema.Array(Schema.String),
 	displayCategories: Schema.Array(Schema.String),
-	versions: Schema.Array(Schema.String),
-	latestVersion: Schema.String,
-	clientSide: Schema.String,
-	serverSide: Schema.String,
+	loaders: Schema.Array(Schema.String),
+	projectLoaderFields: Schema.optionalKey(
+		Schema.Struct({
+			gameVersions: Schema.optionalKey(Schema.Array(Schema.String)),
+			mrpackLoaders: Schema.optionalKey(Schema.Array(Schema.String)),
+			environment: Schema.optionalKey(Schema.Array(Schema.String)),
+		}).pipe(
+			Schema.encodeKeys({
+				gameVersions: 'game_versions',
+				mrpackLoaders: 'mrpack_loaders',
+			}),
+		),
+	),
+	versionId: Schema.String,
 	downloads: Schema.Int,
 	follows: Schema.Int,
-	license: Schema.String,
-	gallery: Schema.Array(Schema.String),
 	featuredGallery: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	// The spec types these as plain strings, so the test cannot hold Modrinth to a date.
 	dateCreated: Schema.String,
 	dateModified: Schema.String,
+	minecraftServer: Schema.optionalKey(
+		Schema.NullOr(Schema.Struct({ region: Schema.optionalKey(Schema.NullOr(Schema.String)) })),
+	),
+	minecraftJavaServer: Schema.optionalKey(
+		Schema.NullOr(
+			Schema.Struct({
+				address: Schema.optionalKey(Schema.NullOr(Schema.String)),
+				verifiedPlays2w: Schema.optionalKey(Schema.Int),
+				/** Present when the server answered Modrinth's last ping. */
+				ping: Schema.optionalKey(
+					Schema.NullOr(
+						Schema.Struct({
+							data: Schema.optionalKey(
+								Schema.NullOr(
+									Schema.Struct({
+										playersOnline: Schema.optionalKey(Schema.Int),
+										latency: Schema.optionalKey(
+											Schema.Struct({ secs: Schema.Int, nanos: Schema.Int }),
+										),
+									}).pipe(Schema.encodeKeys({ playersOnline: 'players_online' })),
+								),
+							),
+						}),
+					),
+				),
+			}).pipe(Schema.encodeKeys({ verifiedPlays2w: 'verified_plays_2w' })),
+		),
+	),
 }).pipe(
 	Schema.encodeKeys({
 		projectId: 'project_id',
-		projectType: 'project_type',
+		projectTypes: 'project_types',
+		title: 'name',
+		description: 'summary',
+		authorId: 'author_id',
+		organizationId: 'organization_id',
 		iconUrl: 'icon_url',
 		displayCategories: 'display_categories',
-		latestVersion: 'latest_version',
-		clientSide: 'client_side',
-		serverSide: 'server_side',
+		projectLoaderFields: 'project_loader_fields',
+		versionId: 'version_id',
 		featuredGallery: 'featured_gallery',
 		dateCreated: 'date_created',
 		dateModified: 'date_modified',
+		minecraftServer: 'minecraft_server',
+		minecraftJavaServer: 'minecraft_java_server',
 	}),
 )
 export type SearchHit = typeof SearchHit.Type
 
 export const SearchResults = Schema.Struct({
 	hits: Schema.Array(SearchHit),
-	offset: Schema.Int,
-	limit: Schema.Int,
+	hitsPerPage: Schema.Int,
 	totalHits: Schema.Int,
 }).pipe(
 	Schema.encodeKeys({
+		hitsPerPage: 'hits_per_page',
 		totalHits: 'total_hits',
 	}),
 )
@@ -457,16 +504,15 @@ const Projects = HttpApiGroup.make('projects')
 		}),
 	)
 	.add(
-		HttpApiEndpoint.get('search', '/v2/search', {
-			query: {
+		HttpApiEndpoint.get('search', '/v3/search', {
+			query: Schema.Struct({
 				query: Schema.optionalKey(Schema.String),
-				facets: Schema.optionalKey(
-					Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
-				),
+				/** Meilisearch syntax, such as `project_types = mod AND categories = fabric`. */
+				newFilters: Schema.optionalKey(Schema.String),
 				index: Schema.optionalKey(SearchIndex),
 				offset: Schema.optionalKey(Schema.Int),
 				limit: Schema.optionalKey(Schema.Int),
-			},
+			}).pipe(Schema.encodeKeys({ newFilters: 'new_filters' })),
 			success: SearchResults,
 		}),
 	)
