@@ -3,10 +3,11 @@ import type { Html } from 'effect/ui/html'
 
 import { FriendsList } from '../sharing/components/FriendsList.ts'
 import { OnboardingSidebar } from '../account/components/Onboarding.ts'
+import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 
 /**
- * The column on the window's right: the page's own sidebar `content`, or with none, the App's
- * default content.
+ * The column on the window's right: the getting-started checklist, then the page's own sidebar
+ * `content`, or with none, the App's default content. It scrolls when they are taller.
  */
 export const Sidebar = <M, R = never>(
 	h: Html.H<M>,
@@ -18,15 +19,15 @@ export const Sidebar = <M, R = never>(
 		)
 		.children(
 			h.div
-				.class('relative flex min-h-0 grow flex-col')
+				.class('relative flex min-h-0 shrink grow flex-col')
+				.attr('data-overlayscrollbars-initialize', '')
+				.onMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden', y: 'scroll' } } }))
 				.children(
+					OnboardingSidebar(h, {}),
 					content ??
 						(visible &&
 							h.div
 								.class('contents')
-								.children(
-									OnboardingSidebar(h, {}),
-									h.div.class('border-b border-divider p-4').children(FriendsList(h, {})),
-								)),
+								.children(h.div.class('border-b border-divider p-4').children(FriendsList(h, {})))),
 				),
 		)

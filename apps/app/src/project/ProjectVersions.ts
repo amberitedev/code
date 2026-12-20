@@ -1,0 +1,635 @@
+import type { GameVersion, Version } from '@amberite/contracts/modrinth'
+import {
+	type GameVersionTag,
+	getVersionGroupsForDisplay,
+	type VersionDisplayGroup,
+} from '@amberite/shared/projects'
+import { Checkbox } from '@amberite/ui/components/base/Checkbox'
+import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
+import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
+import { Pagination } from '@amberite/ui/components/base/Pagination'
+import { Table } from '@amberite/ui/components/base/Table'
+import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
+import { TagItem } from '@amberite/ui/components/base/TagItem'
+import { VersionChannelIndicator } from '@amberite/ui/components/base/VersionChannelIndicator'
+import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
+import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { useRelativeTime } from '@amberite/ui/composables/how-ago'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
+import { formatTag } from '@amberite/ui/utils/tag-messages'
+import CheckIcon from '@modrinth/assets/icons/check.svg?view'
+import ChevronLeftIcon from '@modrinth/assets/icons/chevron-left.svg?view'
+import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
+import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
+import FilterIcon from '@modrinth/assets/icons/filter.svg?view'
+import ArrowLeftRightIcon from '@modrinth/assets/icons/arrow-left-right.svg?view'
+import XIcon from '@modrinth/assets/icons/x.svg?view'
+import * as DateTime from 'effect/DateTime'
+import type { Html } from 'effect/ui/html'
+
+const messages = defineMessages({
+	channel: { id: 'project.versions.filter.channel', defaultMessage: 'Channel' },
+	selectedCount: {
+		id: 'project.versions.filter.selected-count',
+		defaultMessage: '{count, number} selected',
+	},
+	clearNamedFilter: {
+		id: 'filter-bar.clear-named-filter',
+		defaultMessage: 'Clear {name} filter',
+	},
+	toggleFilterTooltip: {
+		id: 'project.versions.filter.toggle-tooltip',
+		defaultMessage: 'Toggle filter for {filter}',
+	},
+	modloaderShort: { id: 'project.versions.platform.modloader.short', defaultMessage: 'ModLoader' },
+	alreadyInstalled: {
+		id: 'app.project.versions.already-installed',
+		defaultMessage: 'Already installed',
+	},
+})
+
+export type FilterType = 'channel' | 'gameVersion' | 'platform'
+export type Filters = Readonly<Record<FilterType, ReadonlyArray<string>>>
+
+export const NO_FILTERS: Filters = { channel: [], gameVersion: [], platform: [] }
+
+/** Versions shown per page, as the old table paged them. */
+export const PAGE_SIZE = 20
+const MAX_GAME_VERSION_TAGS = 5
+const MAX_PLATFORM_TAGS = 3
+const CHANNEL_ORDER = ['release', 'beta', 'alpha']
+
+// The tag list is long and the same array is read on every render, so its mapped form is kept.
+const tagCache = new WeakMap<ReadonlyArray<GameVersion>, GameVersionTag[]>()
+const tagsOf = (gameVersions: ReadonlyArray<GameVersion>) => {
+	let tags = tagCache.get(gameVersions)
+	if (tags === undefined) {
+		tags = gameVersions.map((tag) => ({
+			version: tag.version,
+			version_type: tag.versionType,
+			date: DateTime.formatIso(tag.date),
+			major: tag.major,
+		}))
+		tagCache.set(gameVersions, tags)
+	}
+	return tags
+}
+
+/** The game version groups a project shows, such as `1.21.x`, for the sidebar. */
+export const versionLabelsOf = (
+	versions: ReadonlyArray<string>,
+	gameVersions: ReadonlyArray<GameVersion>,
+) => getVersionGroupsForDisplay([...versions], tagsOf(gameVersions)).map((group) => group.label)
+
+type Row = {
+	readonly id: string
+	readonly version: Version
+	readonly loaders: ReadonlyArray<string>
+	readonly noModLoader: boolean
+	readonly groups: ReadonlyArray<VersionDisplayGroup>
+} & Record<string, unknown>
+
+const hasAny = (values: ReadonlyArray<string>, selected: ReadonlyArray<string>) =>
+	selected.length === 0 || selected.some((value) => values.includes(value))
+
+/** The versions that pass `filters`, in their order. */
+export const filterVersions = (versions: ReadonlyArray<Version>, filters: Filters) =>
+	versions.filter(
+		(version) =>
+			hasAny(version.gameVersions, filters.gameVersion) &&
+			hasAny(version.loaders, filters.platform) &&
+			(filters.channel.length === 0 || filters.channel.includes(version.versionType)),
+	)
+
+const loadersOf = (version: Version, projectType: string) =>
+	projectType === 'modpack'
+		? version.loaders.filter((loader) => loader !== 'mrpack')
+		: version.loaders
+
+const dropdownTrigger =
+	'm-0 flex h-[34px] min-w-0 max-w-full cursor-pointer items-center rounded-xl border border-solid px-3 text-sm font-medium shadow-[0_1px_1.5px_rgba(0,0,0,0.15)] transition-all duration-100 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-shadow [&>svg]:size-5'
+const dropdownIdle = 'border-surface-5 bg-transparent text-primary hover:bg-surface-3'
+const dropdownSelected = 'border-brand bg-brand-highlight text-brand [&>svg]:text-brand'
+
+/** What the versions tab sends: each is the message the page maps it to. */
+export type VersionsEvents<M> = {
+	readonly setFilter: (type: FilterType, values: ReadonlyArray<string>) => M
+	readonly clearFilters: M
+	readonly toggledSnapshots: (value: boolean) => M
+	readonly switchPage: (page: number) => M
+	readonly open: (version: Version) => M
+	readonly install: (version: Version) => M
+}
+
+/**
+ * The versions tab: filter dropdowns, the page buttons, and the table of versions. The page owns
+ * `filters`, `page` and `showSnapshots`.
+ */
+export const ProjectVersions = <M>(
+	h: Html.H<M>,
+	{
+		intl,
+		project,
+		versions,
+		gameVersions,
+		filters,
+		page,
+		showSnapshots,
+		versionHref,
+		installed,
+		installedVersion,
+		installing,
+		on,
+	}: {
+		readonly intl: VIntl
+		readonly project: {
+			readonly projectType: string
+			readonly slug?: string | null | undefined
+			readonly id: string
+		}
+		readonly versions: ReadonlyArray<Version>
+		readonly gameVersions: ReadonlyArray<GameVersion>
+		readonly filters: Filters
+		readonly page: number
+		readonly showSnapshots: boolean
+		readonly versionHref: (version: Version) => string
+		readonly installed: boolean
+		readonly installedVersion: string | null
+		readonly installing: boolean
+		readonly on: VersionsEvents<M>
+	},
+) => {
+	const tags = tagsOf(gameVersions)
+	const relative = useRelativeTime(intl, { style: 'narrow' })
+	const compact = new Intl.NumberFormat(intl.locale, {
+		notation: 'compact',
+		maximumFractionDigits: 1,
+	})
+	const filtered = filterVersions(versions, filters)
+	const count = Math.ceil(filtered.length / PAGE_SIZE)
+	const rows: ReadonlyArray<Row> = filtered
+		.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+		.map((version) => {
+			const loaders = loadersOf(version, project.projectType)
+			const noModLoader =
+				(project.projectType === 'modpack' && loaders.length === 1 && loaders[0] === 'minecraft') ||
+				loaders.length === 0
+			return {
+				id: version.id,
+				version,
+				loaders: noModLoader ? [] : loaders,
+				noModLoader,
+				groups: getVersionGroupsForDisplay([...version.gameVersions], tags),
+			}
+		})
+
+	const filterTooltip = (filter: string) =>
+		intl.formatMessage(messages.toggleFilterTooltip, { filter })
+	const platformLabel = (platform: string) =>
+		platform === 'modloader'
+			? intl.formatMessage(messages.modloaderShort)
+			: formatTag(intl.formatMessage, platform, 'loader')
+	const toggle = (type: FilterType, values: ReadonlyArray<string>) => {
+		const selected = filters[type]
+		return on.setFilter(
+			type,
+			values.every((value) => selected.includes(value))
+				? selected.filter((value) => !values.includes(value))
+				: [...selected, ...values.filter((value) => !selected.includes(value))],
+		)
+	}
+
+	const tagButton = (
+		key: string,
+		label: string,
+		message: M,
+		extra?: { readonly platform?: string },
+	) => {
+		const icon = extra?.platform === undefined ? undefined : getLoaderIcon(extra.platform)
+		const tag = TagItem(h, { onClick: message })
+			.class('w-fit max-w-full truncate')
+			.children(icon?.(h), h.span.class('min-w-0 truncate').children(label))
+		return Tooltip(h, {
+			key,
+			text: filterTooltip(label),
+			trigger:
+				extra?.platform === undefined
+					? tag
+					: tag.style({ '--_color': `var(--color-platform-${extra.platform})` }),
+		})
+	}
+
+	const overflow = (key: string, hidden: ReadonlyArray<unknown>, popper: ReadonlyArray<unknown>) =>
+		FloatingMenu(h, {
+			key,
+			props: {
+				openOnHover: true,
+				side: 'bottom',
+				class: 'w-full min-w-0 cursor-default border-0 bg-transparent p-0 text-left',
+			},
+			slots: {
+				default: TagItem(h)
+					.class('w-fit max-w-full truncate')
+					.children(h.span.class('min-w-0 truncate').children(`+${hidden.length}`)),
+				popper: h.div
+					.class('flex max-w-[20rem] flex-wrap gap-1 p-2')
+					.children(...(popper as never[])),
+			},
+		})
+
+	const channelOptions = [
+		...CHANNEL_ORDER.filter((channel) => versions.some((v) => v.versionType === channel)),
+		...[...new Set(versions.map((v) => v.versionType))].filter(
+			(channel) => !CHANNEL_ORDER.includes(channel),
+		),
+	]
+	const channelLabel = (channel: string) =>
+		channel === 'release'
+			? intl.formatMessage(commonMessages.release)
+			: channel === 'beta'
+				? intl.formatMessage(commonMessages.beta)
+				: channel === 'alpha'
+					? intl.formatMessage(commonMessages.alpha)
+					: channel.charAt(0).toUpperCase() + channel.slice(1)
+	const releaseSet = new Set(
+		tags.filter((tag) => tag.version_type === 'release').map((tag) => tag.version),
+	)
+	const available = new Set(versions.flatMap((version) => version.gameVersions))
+	const knownGameVersions = tags
+		.filter((tag) => available.has(tag.version))
+		.map((tag) => tag.version)
+	const allGameVersions = [
+		...knownGameVersions,
+		...[...available].filter((version) => !knownGameVersions.includes(version)),
+	]
+	const hasReleases = allGameVersions.some((version) => releaseSet.has(version))
+	const hasNonReleases = allGameVersions.some((version) => !releaseSet.has(version))
+	const platformOptions = [...new Set(versions.flatMap((version) => version.loaders))]
+
+	const dropdowns = (
+		[
+			{
+				key: 'channel',
+				label: intl.formatMessage(messages.channel),
+				options: channelOptions.map((value) => ({ value, label: channelLabel(value) })),
+			},
+			{
+				key: 'gameVersion',
+				label: intl.formatMessage(commonMessages.gameVersionLabel),
+				options: allGameVersions
+					.filter((version) => showSnapshots || !hasReleases || releaseSet.has(version))
+					.map((value) => ({ value, label: value })),
+			},
+			{
+				key: 'platform',
+				label: intl.formatMessage(commonMessages.platformLabel),
+				options: platformOptions.map((value) => ({
+					value,
+					label: formatTag(intl.formatMessage, value, 'loader'),
+				})),
+			},
+		] as const
+	).filter(
+		(dropdown) =>
+			(dropdown.key === 'channel'
+				? channelOptions.length
+				: dropdown.key === 'gameVersion'
+					? allGameVersions.length
+					: platformOptions.length) > 1 || filters[dropdown.key].length > 0,
+	)
+	const hasFilters = Object.values(filters).some((values) => values.length > 0)
+
+	const dropdown = (entry: (typeof dropdowns)[number]) => {
+		const selected = filters[entry.key]
+		const summary =
+			selected.length === 1
+				? (entry.options.find((option) => option.value === selected[0])?.label ?? selected[0])
+				: intl.formatMessage(messages.selectedCount, { count: selected.length })
+		return FloatingMenu(h, {
+			key: entry.key,
+			props: {
+				align: 'start',
+				side: 'bottom',
+				label: entry.label,
+				class: `${dropdownTrigger} ${selected.length > 0 ? dropdownSelected : dropdownIdle}`,
+			},
+			slots: {
+				default: h.div
+					.class('flex min-h-8 min-w-0 max-w-full items-center gap-2 sm:max-w-80')
+					.children(
+						h.span
+							.class('min-w-0 flex-1 truncate')
+							.children(
+								selected.length > 0
+									? [
+											h.span.class('font-medium').children(`${entry.label}:`),
+											h.span.class('ml-1 font-semibold text-contrast').children(summary ?? ''),
+										]
+									: h.span.class('font-semibold text-inherit').children(entry.label),
+							),
+						h.div.class('flex shrink-0 items-center gap-1.5').children(
+							selected.length > 0 &&
+								h.span
+									.class(
+										'flex cursor-pointer items-center justify-center rounded border-none bg-transparent p-0.5 text-secondary transition-colors hover:text-contrast',
+									)
+									.attrs({
+										role: 'button',
+										'aria-label': intl.formatMessage(messages.clearNamedFilter, {
+											name: entry.label,
+										}),
+									})
+									.on('click', on.setFilter(entry.key, []))
+									.children(XIcon(h).class('size-4 text-primary')),
+							selected.length > 0 && h.div.class('h-5 w-px shrink-0 bg-surface-5'),
+							ChevronLeftIcon(h).class(
+								'size-5 shrink-0 -rotate-90 text-secondary transition-transform duration-150',
+							),
+						),
+					),
+				popper: h.div
+					.class('flex max-h-[500px] min-w-[180px] flex-col overflow-y-auto p-1')
+					.children(
+						entry.options.map((option) =>
+							Checkbox(h, {
+								key: `${entry.key}:${option.value}`,
+								value: selected.includes(option.value),
+								label: option.label,
+								class:
+									'w-full flex-row-reverse justify-between rounded-lg px-3 py-2 hover:bg-button-bg',
+								onInput: () => toggle(entry.key, [option.value]),
+							}),
+						),
+						entry.key === 'gameVersion' &&
+							hasNonReleases &&
+							h.div.class('border-0 border-t border-solid border-t-surface-5 px-3 py-3').children(
+								Checkbox(h, {
+									key: 'snapshots',
+									value: showSnapshots,
+									label: intl.formatMessage(commonMessages.showAllVersionsButton),
+									onInput: (value) => on.toggledSnapshots(value),
+								}),
+							),
+					),
+			},
+		})
+	}
+
+	const pager = (className: string) =>
+		Pagination(h, {
+			intl,
+			page,
+			count,
+			onPage: on.switchPage,
+			class: className,
+		})
+
+	const installLabel = !installed
+		? intl.formatMessage(commonMessages.installButton)
+		: (version: Version) =>
+				version.id !== installedVersion
+					? intl.formatMessage(commonMessages.switchToVersionButton)
+					: intl.formatMessage(messages.alreadyInstalled)
+
+	return h.div.class('contents').children(
+		h.div
+			.class('mb-3 flex flex-col gap-3')
+			.children(
+				h.div
+					.class('flex flex-wrap justify-between gap-2')
+					.children(
+						dropdowns.length > 0 &&
+							h.div
+								.class('flex min-w-0 flex-1 flex-wrap items-center gap-1.5')
+								.children(
+									FilterIcon(h).class('size-5 shrink-0 text-secondary').attr('aria-hidden', 'true'),
+									dropdowns.map(dropdown),
+									hasFilters &&
+										h.button
+											.attr('type', 'button')
+											.class(
+												'btn-wrapper btn-quiet cursor-pointer rounded-xl border-none bg-transparent px-3 py-2 font-semibold text-primary hover:bg-button-bg',
+											)
+											.on('click', on.clearFilters)
+											.children(intl.formatMessage(commonMessages.clearButton)),
+								),
+						pager('mt-auto'),
+					),
+			),
+		rows.length > 0 &&
+			h.div.class('hidden sm:block').children(
+				Table(h, {
+					columns: [
+						{
+							key: 'channel',
+							width: '4.5rem',
+							headerClass: 'text-secondary',
+							cellClass: '!overflow-visible py-3 align-middle pr-2.5',
+						},
+						{
+							key: 'name',
+							label: 'Version',
+							cellClass: '!overflow-visible py-3 pr-4 min-w-[7rem]',
+						},
+						{
+							key: 'gameVersions',
+							label: intl.formatMessage(commonMessages.gameVersionLabel),
+							cellClass: '!overflow-visible py-3 align-middle pr-2.5 min-w-0 max-w-[12rem]',
+						},
+						{
+							key: 'platforms',
+							label: intl.formatMessage(commonMessages.platformLabel),
+							cellClass: '!overflow-visible py-3 align-middle pr-2.5 min-w-0 max-w-[12rem]',
+						},
+						{
+							key: 'published',
+							label: 'Published',
+							cellClass: '!overflow-visible align-middle pr-2.5 w-max',
+							width: '12%',
+						},
+						{
+							key: 'downloads',
+							label: 'Downloads',
+							cellClass: '!overflow-visible align-middle',
+							width: '12%',
+						},
+						{
+							key: 'actions',
+							align: 'right',
+							headerClass: 'text-secondary',
+							width: '1%',
+							cellClass: '!overflow-visible align-middle',
+						},
+					],
+					data: rows,
+					rowKey: 'id',
+					rowClass: 'group version-row-link cursor-pointer transition-[filter]',
+					rowClickable: true,
+					tableLayout: 'auto',
+					onRowClick: (row) => on.open(row.version),
+					cells: {
+						channel: ({ row }) => [
+							h.div.class('flex items-center justify-center').children(
+								Tooltip(h, {
+									key: `channel:${row.id}`,
+									text: filterTooltip(row.version.versionType),
+									trigger: h.button
+										.attr('type', 'button')
+										.class('m-0 cursor-pointer border-0 bg-transparent p-0')
+										.on('click', toggle('channel', [row.version.versionType]))
+										.children(
+											VersionChannelIndicator(h, { intl, channel: row.version.versionType }),
+										),
+								}),
+							),
+						],
+						name: ({ row }) => [
+							h.div.class('flex min-w-0 flex-col gap-2').children(
+								h.a
+									.attr('href', versionHref(row.version))
+									.attr('title', `${row.version.versionNumber} - ${row.version.name}`)
+									.class('flex w-fit min-w-0 flex-col gap-1 focus-visible:underline')
+									.children(
+										h.div
+											.class('flex min-w-0 items-center gap-2')
+											.children(
+												h.div
+													.class(
+														'version-row-name overflow-hidden text-ellipsis font-medium text-contrast',
+													)
+													.children(row.version.versionNumber),
+											),
+									),
+							),
+						],
+						gameVersions: ({ row }) => [
+							h.div.class('flex w-full min-w-0 max-w-[12rem] flex-wrap gap-1').children(
+								row.groups
+									.slice(0, MAX_GAME_VERSION_TAGS)
+									.map((group) =>
+										tagButton(
+											`game:${row.id}:${group.label}`,
+											group.label,
+											toggle('gameVersion', group.versions),
+										),
+									),
+								row.groups.length > MAX_GAME_VERSION_TAGS &&
+									overflow(
+										`game-more:${row.id}`,
+										row.groups.slice(MAX_GAME_VERSION_TAGS),
+										row.groups
+											.slice(MAX_GAME_VERSION_TAGS)
+											.map((group) =>
+												tagButton(
+													`game-hidden:${row.id}:${group.label}`,
+													group.label,
+													toggle('gameVersion', group.versions),
+												),
+											),
+									),
+							),
+						],
+						platforms: ({ row }) => [
+							h.div.class('flex w-full min-w-0 max-w-[12rem] flex-wrap gap-1').children(
+								row.noModLoader
+									? [
+											TagItem(h)
+												.class('w-fit max-w-full truncate border !border-solid border-surface-5')
+												.children(h.span.class('min-w-0 truncate').children('No mod loader')),
+										]
+									: [
+											...row.loaders
+												.slice(0, MAX_PLATFORM_TAGS)
+												.map((platform) =>
+													tagButton(
+														`platform:${row.id}:${platform}`,
+														platformLabel(platform),
+														toggle('platform', [platform]),
+														{ platform },
+													),
+												),
+											row.loaders.length > MAX_PLATFORM_TAGS &&
+												overflow(
+													`platform-more:${row.id}`,
+													row.loaders.slice(MAX_PLATFORM_TAGS),
+													row.loaders
+														.slice(MAX_PLATFORM_TAGS)
+														.map((platform) =>
+															tagButton(
+																`platform-hidden:${row.id}:${platform}`,
+																platformLabel(platform),
+																toggle('platform', [platform]),
+																{ platform },
+															),
+														),
+												),
+										],
+							),
+						],
+						published: ({ row }) => [
+							h.div
+								.class('flex w-max cursor-default items-center gap-1 text-nowrap font-medium')
+								.attr(
+									'title',
+									new Intl.DateTimeFormat(intl.locale, {
+										timeStyle: 'short',
+										dateStyle: 'long',
+									}).format(DateTime.toDateUtc(row.version.datePublished)),
+								)
+								.children(relative(DateTime.toDateUtc(row.version.datePublished))),
+						],
+						downloads: ({ row }) => [
+							h.div
+								.class('flex w-max cursor-default items-center gap-1 text-nowrap font-medium')
+								.attr('title', `${row.version.downloads} downloads`)
+								.children(compact.format(row.version.downloads)),
+						],
+						actions: ({ row }) => {
+							const label =
+								typeof installLabel === 'string' ? installLabel : installLabel(row.version)
+							const current = installed && row.version.id === installedVersion
+							return [
+								h.div
+									.class(
+										'flex h-full w-max cursor-default items-center justify-end gap-0.5 whitespace-nowrap',
+									)
+									.children(
+										Tooltip(h, {
+											key: `install:${row.id}`,
+											text: label,
+											trigger: IconButton(h, {
+												label,
+												type: 'quiet',
+												...(current ? {} : { color: 'brand' as const }),
+												disabled: installing || current,
+											})
+												.on('click', on.install(row.version))
+												.children(
+													!installed
+														? DownloadIcon(h)
+														: current
+															? CheckIcon(h)
+															: ArrowLeftRightIcon(h),
+												),
+										}),
+										Tooltip(h, {
+											key: `browser:${row.id}`,
+											text: intl.formatMessage(commonMessages.openInBrowserButton),
+											trigger: ButtonLink(h, {
+												type: 'quiet',
+												href: `https://modrinth.com/${project.projectType}/${project.slug ?? project.id}/version/${row.version.id}`,
+												target: '_blank',
+											})
+												.class('!w-9 !rounded-full !px-0')
+												.children(ExternalIcon(h)),
+										}),
+									),
+							]
+						},
+					},
+				}),
+			),
+		h.div.class('mt-3 flex').children(pager('ml-auto')),
+	)
+}

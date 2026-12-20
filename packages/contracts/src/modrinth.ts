@@ -265,17 +265,27 @@ export const ServerContent = Schema.Union([
 ])
 export type ServerContent = typeof ServerContent.Type
 
-/** A project as v3 has it, trimmed to what a Java server project adds: v2 has no servers. */
+/** A project as v3 has it, trimmed to what v2 lacks: a Java server project, and where it runs. */
 export const ProjectV3 = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
 	iconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	projectTypes: Schema.optionalKey(Schema.Array(Schema.String)),
+	environment: Schema.optionalKey(Schema.Array(Schema.String)),
+	mrpackLoaders: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
+	/** Named links, such as `site` and `store`, which v2 has no field for. */
+	linkUrls: Schema.optionalKey(
+		Schema.Record(Schema.String, Schema.NullOr(Schema.Struct({ url: Schema.String }))),
+	),
 	minecraftJavaServer: Schema.optionalKey(
 		Schema.NullOr(Schema.Struct({ address: Schema.String, content: ServerContent })),
 	),
 }).pipe(
 	Schema.encodeKeys({
 		iconUrl: 'icon_url',
+		projectTypes: 'project_types',
+		mrpackLoaders: 'mrpack_loaders',
+		linkUrls: 'link_urls',
 		minecraftJavaServer: 'minecraft_java_server',
 	}),
 )
@@ -374,9 +384,11 @@ export const TeamMember = Schema.Struct({
 	role: Schema.String,
 	accepted: Schema.Boolean,
 	ordering: Schema.Int,
+	isOwner: Schema.optionalKey(Schema.Boolean),
 }).pipe(
 	Schema.encodeKeys({
 		teamId: 'team_id',
+		isOwner: 'is_owner',
 	}),
 )
 export type TeamMember = typeof TeamMember.Type

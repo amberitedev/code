@@ -134,6 +134,8 @@ export const ImageViewerEditor = Html.component({
 		activeId: Schema.NullOr(Schema.String),
 		editing: Schema.Boolean,
 		saving: Schema.Boolean,
+		/** False hides the edit button, for images that are only looked at. */
+		editable: Schema.optional(Schema.Boolean),
 	}),
 	model: Schema.Struct({
 		stage: StageStateSchema,
@@ -327,6 +329,7 @@ export const ImageViewerEditor = Html.component({
 													viewZoom,
 													viewZoomed,
 													canViewZoomIn: stage.canZoomIn && viewZoom < MAX_VIEW_ZOOM,
+													editable: h.props.editable !== false,
 													actions: h.slots.actions,
 												})),
 								),
@@ -362,6 +365,7 @@ const viewBar = (
 		viewZoom,
 		viewZoomed,
 		canViewZoomIn,
+		editable,
 		actions,
 	}: {
 		readonly index: number
@@ -369,6 +373,7 @@ const viewBar = (
 		readonly viewZoom: number
 		readonly viewZoomed: boolean
 		readonly canViewZoomIn: boolean
+		readonly editable: boolean
 		readonly actions: View.Content<Message>
 	},
 ) =>
@@ -438,7 +443,14 @@ const viewBar = (
 					),
 				),
 			divider(h, 'zoom-divider'),
-			tooltipButton(h, 'edit', intl.formatMessage(messages.edit), EditIcon, Message.ClickedEdit()),
+			editable &&
+				tooltipButton(
+					h,
+					'edit',
+					intl.formatMessage(messages.edit),
+					EditIcon,
+					Message.ClickedEdit(),
+				),
 			h.div.key('actions').class('flex items-center gap-2').children(actions),
 			divider(h, 'actions-divider'),
 			tooltipButton(h, 'close', intl.formatMessage(messages.close), XIcon, Message.ClickedClose(), {
