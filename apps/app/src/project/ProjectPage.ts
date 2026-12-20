@@ -69,6 +69,7 @@ import {
 import { JoinServerProject, playsServerProject } from '../playing/commands.ts'
 import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
 import { InstallToInstanceModal, Picking, pickingOf } from '../browse/InstallToInstanceModal.ts'
+import { CopyText } from '../CopyText.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
 import {
@@ -143,17 +144,6 @@ class GoTo extends Command.Service<GoTo>()('project/GoTo', { args: { href: Schem
 			(router) =>
 				({ href }) =>
 					router.navigate(href).pipe(Effect.asVoid),
-		),
-	)
-}
-
-/** Puts text on the clipboard. */
-class CopyText extends Command.Service<CopyText>()('project/CopyText', {
-	args: { text: Schema.String },
-}) {
-	static readonly layer = this.toLayer(
-		Effect.succeed(({ text }) =>
-			Effect.promise(() => navigator.clipboard.writeText(text)).pipe(Effect.ignore),
 		),
 	)
 }

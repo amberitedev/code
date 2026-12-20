@@ -1,5 +1,6 @@
 import './FloatingMenu.css'
 
+import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { Menu } from 'effect/ui/kit'
@@ -14,6 +15,8 @@ export interface ActionMenuOption<M> {
 	readonly danger?: boolean | undefined
 	/** A link to follow, in place of a message. */
 	readonly href?: string | undefined
+	/** Marks a link that leaves the App with an external-link icon after the label. */
+	readonly external?: boolean | undefined
 	readonly onPick?: M | undefined
 }
 
@@ -96,7 +99,11 @@ export const ActionMenu = <M, R = never>(
 												? 'text-red [&>svg]:text-red'
 												: 'text-contrast [&>svg]:text-primary',
 										)
-										.children(option.icon?.(h).attr('aria-hidden', 'true'), option.label),
+										.children(
+											option.icon?.(h).attr('aria-hidden', 'true'),
+											option.label,
+											option.external === true && ExternalIcon(h).attr('aria-hidden', 'true'),
+										),
 								),
 							),
 					),

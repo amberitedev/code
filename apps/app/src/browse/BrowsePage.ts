@@ -5,12 +5,15 @@ import {
 	InstanceContent,
 	InstanceInfo,
 } from '@amberite/client-runtime/queries/content/InstanceContent'
+import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { GetTags, SearchProjects } from '@amberite/client-runtime/queries/modrinth'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { Combobox } from '@amberite/ui/components/base/Combobox'
+import { PhotosensitivityWarningModal } from '@amberite/ui/components/modal/PhotosensitivityWarningModal'
+import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
@@ -29,6 +32,8 @@ import { commonMessages, getProjectTypeCategoryMessage } from '@amberite/ui/util
 import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 import BanIcon from '@modrinth/assets/icons/ban.svg?view'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
+import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
+import GlobeIcon from '@modrinth/assets/icons/globe.svg?view'
 import LeftArrowIcon from '@modrinth/assets/icons/left-arrow.svg?view'
 import LockIcon from '@modrinth/assets/icons/lock.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
@@ -38,11 +43,12 @@ import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Command, Component, Head, Router, UiSchema } from 'effect/ui'
+import { Command, Component, Head, Router, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { OnboardingSidebar } from '../account/components/Onboarding.ts'
 import { causeMessage } from '../causeMessage.ts'
+import { CopyText } from '../CopyText.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import {
 	AlreadyInstalled,
@@ -58,6 +64,7 @@ import { ServerPings } from '../playing/components/InstanceWorlds.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
 import {
+	advancedIds,
 	anyOf,
 	clausesOf,
 	FilterSection,
@@ -76,6 +83,12 @@ import {
 	ServerToAdd,
 } from './AddServerToInstance.ts'
 import { InstallToInstanceModal, Picking } from './InstallToInstanceModal.ts'
+import {
+	BrowseSettingsLayer,
+	readAdvancedPrefs,
+	SaveAdvancedPrefs,
+	SaveBrowseSetting,
+} from './BrowseSettings.ts'
 
 /** The results per page the View menu offers. */
 const VIEW_SIZES = [5, 10, 15, 20, 50, 100] as const
@@ -106,6 +119,11 @@ const messages = defineMessages({
 		id: 'app.browse.hide-installed-modpacks',
 		defaultMessage: 'Hide already installed',
 	},
+	hideAddedServers: {
+		id: 'app.browse.hide-added-servers',
+		defaultMessage: 'Hide servers already added',
+	},
+	projectActions: { id: 'app.browse.project-actions.label', defaultMessage: 'Project actions' },
 	backToInstance: { id: 'app.browse.back-to-instance', defaultMessage: 'Back to instance' },
 	installingContent: { id: 'label.installing-content', defaultMessage: 'Installing content' },
 	providedByInstance: {
@@ -169,7 +187,12 @@ const Message = UiSchema.TaggedEnum({
 	Paged: { page: Schema.Number },
 	ToggledFilter: { type: Schema.String, option: Schema.String, negative: Schema.Boolean },
 	ToggledSubOptions: { id: Schema.String },
+	ChangedMenu: { id: Schema.String, open: Schema.Boolean },
+	ClickedCopyLink: { url: Schema.String },
+	Copied: {},
 	ToggledAllVersions: { all: Schema.Boolean },
+	ClosedWarning: {},
+	DismissedWarning: { dontShowAgain: Schema.Boolean },
 	ClearedFilters: {},
 	OpenedGroup: { id: Schema.String },
 	ClosedGroup: { id: Schema.String },
@@ -229,6 +252,10 @@ export const BrowsePage = Html.component({
 		/** Locked sections (the instance's version and loader) the user unlocked. */
 		unlocked: Schema.Array(Schema.String),
 		hideInstalled: Schema.Boolean,
+		/** The project whose right-click menu is open. */
+		menu: Schema.NullOr(Schema.String),
+		/** The photosensitivity warning is showing. */
+		warning: Schema.Boolean,
 		installing: Schema.Array(Schema.String),
 		minecraftRequired: Schema.Boolean,
 		/** The server waiting for an instance to go into. */
@@ -260,6 +287,7 @@ export const BrowsePage = Html.component({
 					: [{ where: whereOf(props.coreId), instanceId: props.instanceId }],
 		},
 		tags: { query: GetTags, args: () => ({}) },
+		settings: { query: WatchClientSettings, args: () => ({}) },
 		pings: {
 			query: ServerPings,
 			args: ({ props, queries }) => ({
@@ -328,11 +356,18 @@ export const BrowsePage = Html.component({
 			selected:
 				props.projectType === 'server'
 					? [{ type: 'server_status', option: 'online' }]
-					: (props.filters ?? []).map((option) => ({ type: LINKED, option })),
+					: (props.filters ?? []).length > 0
+						? (props.filters ?? []).map((option) => ({ type: LINKED, option }))
+						: // A page opened without a link keeps the exclusions saved from the last one.
+							advancedIds(props.projectType)
+								.filter((id) => readAdvancedPrefs().includes(id))
+								.map((option) => ({ type: 'advanced', option, negative: true })),
 			allVersions: false,
 			opened: {},
 			unlocked: [],
 			hideInstalled: false,
+			menu: null,
+			warning: false,
 			installing: [],
 			minecraftRequired: false,
 			playing: {},
@@ -348,31 +383,87 @@ export const BrowsePage = Html.component({
 			Viewed: ($, { size }) => $.evolve({ size, page: 0 }),
 			Paged: ($, { page }) => $.evolve({ page }),
 			// Picking what is picked again clears it; picking it the other way (include or exclude) flips it.
-			ToggledFilter: ($, { type, option, negative }) =>
-				$.evolve({
-					page: 0,
-					selected: (selected) => {
-						const settled = settle(
-							selected,
-							$.props.projectType,
-							AsyncResult.isSuccess($.queries.tags) ? $.queries.tags.value : undefined,
-						)
-						const others = settled.filter((s) => !(s.type === type && s.option === option))
-						return settled.some(
-							(s) => s.type === type && s.option === option && (s.negative ?? false) === negative,
-						)
-							? others
-							: [...others, { type, option, ...(negative ? { negative } : {}) }]
-					},
-				}),
+			ToggledFilter: ($, { type, option, negative }) => {
+				const settled = settle(
+					$.model.selected,
+					$.props.projectType,
+					AsyncResult.isSuccess($.queries.tags) ? $.queries.tags.value : undefined,
+				)
+				const others = settled.filter((s) => !(s.type === type && s.option === option))
+				const removed = settled.some(
+					(s) => s.type === type && s.option === option && (s.negative ?? false) === negative,
+				)
+				const selected = removed
+					? others
+					: [...others, { type, option, ...(negative ? { negative } : {}) }]
+				const next = $.evolve({ page: 0, selected })
+				if (type !== 'advanced') return next
+				const settings = AsyncResult.isSuccess($.queries.settings)
+					? $.queries.settings.value
+					: undefined
+				const warn =
+					!removed &&
+					option === 'epilepsy_triggers' &&
+					settings?.dismissedPhotosensitivityFilterWarning === false &&
+					!readAdvancedPrefs().includes(option)
+				return (warn ? next.evolve({ warning: true }) : next).run(
+					SaveAdvancedPrefs.make({
+						selected: selected.filter((s) => s.type === 'advanced').map((s) => s.option),
+						offered: advancedIds($.props.projectType),
+					}).pipe(Command.map(() => Message.Copied())),
+				)
+			},
 			ToggledSubOptions: ($, { id }) =>
 				$.evolve({ opened: (opened) => ({ ...opened, [id]: !opened[id] }) }),
 			ToggledAllVersions: ($, { all }) => $.evolve({ allVersions: all }),
-			ClearedFilters: ($) => $.evolve({ selected: [], page: 0 }),
-			OpenedGroup: ($, { id }) => $.evolve({ opened: (opened) => ({ ...opened, [id]: true }) }),
-			ClosedGroup: ($, { id }) => $.evolve({ opened: (opened) => ({ ...opened, [id]: false }) }),
+			ClearedFilters: ($) =>
+				$.evolve({ selected: [], page: 0 }).run(
+					SaveAdvancedPrefs.make({
+						selected: [],
+						offered: advancedIds($.props.projectType),
+					}).pipe(Command.map(() => Message.Copied())),
+				),
+			ClosedWarning: ($) => $.evolve({ warning: false }),
+			DismissedWarning: ($, { dontShowAgain }) =>
+				dontShowAgain
+					? $.run(
+							SaveBrowseSetting.make({
+								key: 'dismissedPhotosensitivityFilterWarning',
+								value: true,
+							}).pipe(Command.map(() => Message.Copied())),
+						)
+					: $.model,
+			OpenedGroup: ($, { id }) => {
+				const next = $.evolve({ opened: (opened) => ({ ...opened, [id]: true }) })
+				// The Advanced section's state is kept between sessions, as in the old App.
+				return id === 'advanced'
+					? next.run(
+							SaveBrowseSetting.make({ key: 'advancedFiltersCollapsed', value: false }).pipe(
+								Command.map(() => Message.Copied()),
+							),
+						)
+					: next
+			},
+			ClosedGroup: ($, { id }) => {
+				const next = $.evolve({ opened: (opened) => ({ ...opened, [id]: false }) })
+				// The Advanced section's state is kept between sessions, as in the old App.
+				return id === 'advanced'
+					? next.run(
+							SaveBrowseSetting.make({ key: 'advancedFiltersCollapsed', value: true }).pipe(
+								Command.map(() => Message.Copied()),
+							),
+						)
+					: next
+			},
 			Unlocked: ($, { id }) => $.evolve({ unlocked: (ids) => [...ids, id], page: 0 }),
 			HidInstalled: ($, { hide }) => $.evolve({ hideInstalled: hide }),
+			ChangedMenu: ($, { id, open }) =>
+				open ? $.evolve({ menu: id }) : $.model.menu === id ? $.evolve({ menu: null }) : $.model,
+			ClickedCopyLink: ($, { url }) =>
+				$.evolve({ menu: null }).run(
+					CopyText.make({ text: url }).pipe(Command.map(() => Message.Copied())),
+				),
+			Copied: ($) => $.model,
 			ClickedInstall: ($, hit) => {
 				const { instanceId, coreId } = $.props
 				const titled = $.evolve({ titles: (titles) => ({ ...titles, [hit.projectId]: hit.title }) })
@@ -523,6 +614,9 @@ export const BrowsePage = Html.component({
 						)
 					: [],
 			)
+			const settings = AsyncResult.isSuccess(h.queries.settings)
+				? h.queries.settings.value
+				: undefined
 			const pings = AsyncResult.isSuccess(h.queries.pings) ? h.queries.pings.value : undefined
 			const serverProjectIds = new Set(
 				AsyncResult.isSuccess(instances)
@@ -580,50 +674,57 @@ export const BrowsePage = Html.component({
 						hideable &&
 							HideInstalled(h, {
 								label:
-									instanceId === undefined
-										? intl.formatMessage(messages.hideInstalledModpacks)
-										: undefined,
+									projectType === 'server' && instanceId !== undefined
+										? intl.formatMessage(messages.hideAddedServers)
+										: instanceId === undefined
+											? intl.formatMessage(messages.hideInstalledModpacks)
+											: undefined,
 								intl,
 								value: model.hideInstalled,
 								onInput: (hide) => Message.HidInstalled({ hide }),
 							}),
-						groups.map((group) =>
-							FilterSection(h, {
-								intl,
-								group,
-								selected: selected.filter((s) => s.type === group.id),
-								expanded: group.options
-									.filter((option) => model.opened[`${group.id}/${option.id}`])
-									.map((option) => option.id),
-								open:
-									model.opened[group.id] ??
-									(projectType === 'server'
-										? !CLOSED_SERVER_GROUPS.includes(group.id)
-										: lockedGroup(group.id) ||
-											group.id.startsWith('category:') ||
-											group.id === 'environment' ||
-											group.id === 'license'),
-								locked: lockedGroup(group.id),
-								provided: optionLabel(groups, {
-									type: group.id,
-									option: providedOf(group.id) ?? '',
+						// Advanced exclusions open as the settings last left them, so it waits for them.
+						groups
+							.filter((group) => group.id !== 'advanced' || settings !== undefined)
+							.map((group) =>
+								FilterSection(h, {
+									intl,
+									group,
+									selected: selected.filter((s) => s.type === group.id),
+									expanded: group.options
+										.filter((option) => model.opened[`${group.id}/${option.id}`])
+										.map((option) => option.id),
+									open:
+										model.opened[group.id] ??
+										(projectType === 'server'
+											? !CLOSED_SERVER_GROUPS.includes(group.id)
+											: group.id === 'advanced'
+												? settings?.advancedFiltersCollapsed === false
+												: lockedGroup(group.id) ||
+													group.id.startsWith('category:') ||
+													group.id === 'environment' ||
+													group.id === 'license'),
+									locked: lockedGroup(group.id),
+									provided: optionLabel(groups, {
+										type: group.id,
+										option: providedOf(group.id) ?? '',
+									}),
+									...(group.id === 'game_version' || group.id === 'server_game_version'
+										? {
+												allVersions: {
+													value: model.allVersions,
+													onInput: (all: boolean) => Message.ToggledAllVersions({ all }),
+												},
+											}
+										: {}),
+									onToggle: (option, negative) =>
+										Message.ToggledFilter({ type: group.id, option, negative }),
+									onExpand: (option) => Message.ToggledSubOptions({ id: `${group.id}/${option}` }),
+									onOpened: Message.OpenedGroup({ id: group.id }),
+									onClosed: Message.ClosedGroup({ id: group.id }),
+									onUnlock: Message.Unlocked({ id: group.id }),
 								}),
-								...(group.id === 'game_version' || group.id === 'server_game_version'
-									? {
-											allVersions: {
-												value: model.allVersions,
-												onInput: (all: boolean) => Message.ToggledAllVersions({ all }),
-											},
-										}
-									: {}),
-								onToggle: (option, negative) =>
-									Message.ToggledFilter({ type: group.id, option, negative }),
-								onExpand: (option) => Message.ToggledSubOptions({ id: `${group.id}/${option}` }),
-								onOpened: Message.OpenedGroup({ id: group.id }),
-								onClosed: Message.ClosedGroup({ id: group.id }),
-								onUnlock: Message.Unlocked({ id: group.id }),
-							}),
-						),
+							),
 					),
 				),
 				main: h.div.class('flex flex-col gap-2 p-6').children(
@@ -706,13 +807,12 @@ export const BrowsePage = Html.component({
 								count: pages,
 								onPage: (page) => Message.Paged({ page: page - 1 }),
 							})
+							const added = (id: string) =>
+								projectType === 'server'
+									? serverProjectIds.has(id) || model.addedServers.includes(id)
+									: (instanceId === undefined ? installedModpacks : installed).has(id)
 							const hits = model.hideInstalled
-								? value.hits.filter(
-										(hit) =>
-											!(instanceId === undefined ? installedModpacks : installed).has(
-												hit.projectId,
-											),
-									)
+								? value.hits.filter((hit) => !added(hit.projectId))
 								: value.hits
 							return [
 								h.div.class('flex flex-wrap items-center gap-2').children(
@@ -763,38 +863,52 @@ export const BrowsePage = Html.component({
 												.children(h.p.children(intl.formatMessage(messages.noResults)))
 										: ProjectCardList(h).children(
 												hits.map((hit) =>
-													projectType === 'server'
-														? ServerCard(h, intl, hit, {
-																href: AppRoute.Description.href({
-																	params: { id: hit.slug ?? hit.projectId },
-																	search,
+													withMenu(
+														h,
+														intl,
+														model.menu,
+														hit,
+														projectType === 'server'
+															? ServerCard(h, intl, hit, {
+																	href: AppRoute.Description.href({
+																		params: { id: hit.slug ?? hit.projectId },
+																		search,
+																	}),
+																	installed:
+																		serverProjectIds.has(hit.projectId) ||
+																		model.addedServers.includes(hit.projectId),
+																	busy: model.installing.includes(hit.projectId),
+																	ping:
+																		pings?.[hit.minecraftJavaServer?.address ?? '']?.ping ??
+																		undefined,
+																})
+															: Card(h, intl, hit, {
+																	href: AppRoute.Description.href({
+																		params: { id: hit.projectId },
+																		search,
+																	}),
+																	installed: installed.has(hit.projectId),
+																	installing: model.installing.includes(hit.projectId),
+																	published: model.sort === 'newest',
+																	inInstance: instanceId !== undefined || projectType === 'modpack',
+																	projectType,
+																	excludeLoaders,
+																	deprioritizedTags,
 																}),
-																installed:
-																	serverProjectIds.has(hit.projectId) ||
-																	model.addedServers.includes(hit.projectId),
-																busy: model.installing.includes(hit.projectId),
-																ping:
-																	pings?.[hit.minecraftJavaServer?.address ?? '']?.ping ??
-																	undefined,
-															})
-														: Card(h, intl, hit, {
-																href: AppRoute.Description.href({
-																	params: { id: hit.projectId },
-																	search,
-																}),
-																installed: installed.has(hit.projectId),
-																installing: model.installing.includes(hit.projectId),
-																published: model.sort === 'newest',
-																inInstance: instanceId !== undefined || projectType === 'modpack',
-																projectType,
-																excludeLoaders,
-																deprioritizedTags,
-															}),
+													),
 												),
 											),
 									h.div.class('mt-3 flex justify-end').children(pager),
 								),
 							]
+						},
+					}),
+					PhotosensitivityWarningModal(h, {
+						key: 'photosensitivity',
+						props: { open: model.warning },
+						onEmit: {
+							Hide: () => Message.ClosedWarning(),
+							Dismiss: ({ dontShowAgain }) => Message.DismissedWarning({ dontShowAgain }),
 						},
 					}),
 					InstallToInstanceModal(h, {
@@ -841,6 +955,9 @@ export const BrowsePage = Html.component({
 				JoinServerProject.layer,
 				AddServerToInstance.layer,
 				ServerPings.layer,
+				CopyText.layer,
+				WatchClientSettings.layer,
+				BrowseSettingsLayer,
 			),
 		),
 	)
@@ -916,6 +1033,39 @@ const Pills = (
 				.children(LockIcon(h), label),
 		),
 	)
+
+/** A card with the right-click menu the old Browse gave it: open the project on Modrinth, or copy its link. */
+const withMenu = (
+	h: H,
+	intl: VIntl,
+	open: string | null,
+	hit: SearchHit,
+	card: View.Content<typeof Message.Type, never>,
+) => {
+	const url = `https://modrinth.com/${hit.projectTypes[0] ?? 'project'}/${hit.slug ?? hit.projectId}`
+	return ActionMenu(h, {
+		key: `menu:${hit.projectId}`,
+		label: intl.formatMessage(messages.projectActions),
+		open: open === hit.projectId,
+		onOpenChange: (isOpen) => Message.ChangedMenu({ id: hit.projectId, open: isOpen }),
+		options: [
+			{
+				id: 'open_link',
+				label: intl.formatMessage(commonMessages.openInModrinthButton),
+				icon: GlobeIcon,
+				href: url,
+				external: true,
+			},
+			{
+				id: 'copy_link',
+				label: intl.formatMessage(commonMessages.copyLinkButton),
+				icon: ClipboardCopyIcon,
+				onPick: Message.ClickedCopyLink({ url }),
+			},
+		],
+		view: ({ context }) => context(h.div.class('contents')).children(card),
+	})
+}
 
 /** A server search result: its stats and tags, and adding or playing it. */
 const ServerCard = (

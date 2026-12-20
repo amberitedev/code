@@ -174,6 +174,23 @@ const PROJECT_TYPE_EXCLUSIONS: Readonly<Record<string, ReadonlyArray<string>>> =
 	datapack: ['mod', 'plugin'],
 }
 
+/** The ids of the options the Advanced section offers a project type, those under another included. */
+export const advancedIds = (projectType: string): ReadonlyArray<string> => [
+	...PROJECT_DISCLOSURE_TYPES.flatMap((type) =>
+		type === 'derivative_work' || !isDisclosureCompatibleWithProjectTypes(type, [projectType])
+			? []
+			: [
+					type,
+					...(type === 'ai_content'
+						? AI_USAGE_TYPES.map((usage) => `${type}_${usage}`)
+						: type === 'telemetry'
+							? TELEMETRY_CONSENT_TYPES.map((consent) => `${type}_${consent}`)
+							: []),
+				],
+	),
+	...(PROJECT_TYPE_EXCLUSIONS[projectType] ?? []),
+]
+
 /** The disclosures a project type's search can leave out, each with the options under it. */
 const advancedGroup = (intl: VIntl, projectType: string): FilterGroup | undefined => {
 	const option = (

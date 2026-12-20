@@ -12,6 +12,7 @@ import {
 import { InstallModpack } from '../content/install.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { englishIntl } from '../i18n.ts'
+import { clientSettings } from '../settings/fixtures.ts'
 import { BrowsePage } from './BrowsePage.ts'
 
 const pack: SearchHit = {
@@ -46,6 +47,7 @@ it.effect('a modpack this machine has asks before it becomes a second instance',
 			.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
 			.loaded('instances', [])
 			.loaded('pings', {})
+			.loaded('settings', clientSettings)
 			.loaded('results', { hits: [pack], hitsPerPage: 20, totalHits: 1 })
 			.click(install)
 			.expectExact(InstallModpack.make({ ...args, duplicate: false }))
