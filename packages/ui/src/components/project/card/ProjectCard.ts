@@ -126,7 +126,7 @@ export const ProjectCard = <M, R = never>(
 									size: '100px',
 									noShadow: true,
 									...(tintBy === undefined ? {} : { tintBy }),
-									class: 'grid-project-card-list__icon ease-brightness',
+									class: 'project-card__icon grid-project-card-list__icon ease-brightness',
 								},
 							}),
 							h.div
