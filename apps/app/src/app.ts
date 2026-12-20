@@ -76,6 +76,7 @@ const ShellMessage = UiSchema.TaggedEnum({
 	FailedToSync: {},
 	ChangedHideSidebar: { hidden: Schema.Boolean },
 	ToggledSidebar: {},
+	ChangedHistory: { index: Schema.Number, action: Schema.String },
 })
 
 /** Discover, project and user pages keep their sidebar, as in the old App. */
@@ -104,6 +105,9 @@ const ShellView = Html.component({
 		/** "Hide right sidebar": the sidebar starts closed, and the title bar can open it. */
 		hideSidebar: Schema.Boolean,
 		sidebarOpen: Schema.Boolean,
+		/** Where the window sits in its history and how far it reaches, for the back and forward buttons. */
+		historyIndex: Schema.Number,
+		historyLast: Schema.Number,
 	}),
 	message: ShellMessage,
 	reads: { intl: I18n, newInstance: NewInstance },
@@ -114,6 +118,8 @@ const ShellView = Html.component({
 		settingsTab: 'appearance' as const,
 		hideSidebar: false,
 		sidebarOpen: true,
+		historyIndex: 0,
+		historyLast: 0,
 	}),
 	update: {
 		ClickedBack: ($) => $.run(Router.Back.make({}).pipe(Command.asNoop)),
@@ -125,6 +131,13 @@ const ShellView = Html.component({
 		ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
 		ChangedHideSidebar: ($, { hidden }) => $.evolve({ hideSidebar: hidden, sidebarOpen: !hidden }),
 		ToggledSidebar: ($) => $.evolve({ sidebarOpen: !$.model.sidebarOpen }),
+		// A push drops the entries ahead; going back or forward keeps them.
+		ChangedHistory: ($, { index, action }) =>
+			$.evolve({
+				historyIndex: index,
+				historyLast:
+					action === 'pop' || action === 'replace' ? Math.max($.model.historyLast, index) : index,
+			}),
 		FailedToSync: ($) =>
 			$.send(
 				Notifications,
@@ -158,6 +171,15 @@ const ShellView = Html.component({
 		Subscription.make('route', AppRoute.print(props.route), () =>
 			Stream.make(ShellMessage.ClosedSettings()),
 		),
+		Subscription.make('history', null, () =>
+			Stream.unwrap(
+				Effect.map(Router.Router, ({ changes }) =>
+					Stream.map(changes, ({ index, action }) =>
+						ShellMessage.ChangedHistory({ index, action }),
+					),
+				),
+			),
+		),
 		Subscription.make('account', null, () =>
 			Stream.unwrap(
 				Effect.map(Session, ({ signedIn }) =>
@@ -189,6 +211,8 @@ const ShellView = Html.component({
 					intl,
 					route,
 					windowControls,
+					canGoBack: model.historyIndex > 0,
+					canGoForward: model.historyIndex < model.historyLast,
 					onBack: ShellMessage.ClickedBack(),
 					onForward: ShellMessage.ClickedForward(),
 					sidebarToggle:
@@ -206,7 +230,12 @@ const ShellView = Html.component({
 							onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'custom' }),
 							onImport: ShellMessage.OpenedNewInstance({ tab: 'launcher' }),
 						}),
-					Servers: () => ServersPage(h, { key: 'servers', props: {} }),
+					Servers: () =>
+						ServersPage(h, {
+							key: 'servers',
+							props: {},
+							onEmit: { CoreSettings: () => ShellMessage.OpenedSettings({ tab: 'cores' }) },
+						}),
 					ServerManageOverview: ({ params }) => server(h, params.id, 'overview'),
 					ServerManagePlay: ({ params }) => server(h, params.id, 'play'),
 					ServerManageContent: ({ params }) => server(h, params.id, 'content'),

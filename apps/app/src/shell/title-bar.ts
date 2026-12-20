@@ -27,6 +27,8 @@ export const TitleBar = <M>(
 		intl,
 		route,
 		windowControls,
+		canGoBack,
+		canGoForward,
 		onBack,
 		onForward,
 		sidebarToggle,
@@ -35,6 +37,8 @@ export const TitleBar = <M>(
 		readonly route: typeof AppRoute.Type
 		/** The App draws its own window controls at the right. */
 		readonly windowControls: boolean
+		readonly canGoBack: boolean
+		readonly canGoForward: boolean
 		readonly onBack: M
 		readonly onForward: M
 		/** With "Hide right sidebar" on, a button shows or hides it. */
@@ -61,19 +65,31 @@ export const TitleBar = <M>(
 						.class('ml-2 flex shrink-0 items-center gap-0.5')
 						.attr('data-tauri-drag-region', '')
 						.children(
-							IconButton(h, { label: intl.formatMessage(messages.goBack), type: 'quiet' })
+							IconButton(h, {
+								label: intl.formatMessage(messages.goBack),
+								type: 'quiet',
+								disabled: !canGoBack,
+							})
 								.class(historyButton)
 								.on('click', onBack)
-								.children(ChevronLeftIcon(h).class('size-4! text-primary!')),
-							IconButton(h, { label: intl.formatMessage(messages.goForward), type: 'quiet' })
+								.children(
+									ChevronLeftIcon(h).class('size-4! text-primary!', !canGoBack && 'opacity-20'),
+								),
+							IconButton(h, {
+								label: intl.formatMessage(messages.goForward),
+								type: 'quiet',
+								disabled: !canGoForward,
+							})
 								.class(historyButton)
 								.on('click', onForward)
-								.children(ChevronRightIcon(h).class('size-4! text-primary!')),
+								.children(
+									ChevronRightIcon(h).class('size-4! text-primary!', !canGoForward && 'opacity-20'),
+								),
 						),
 					Breadcrumbs(h, { props: { route } }),
 				),
 			h.section
-				.class('ml-auto flex shrink-0 items-center gap-2 pr-2')
+				.class('ml-auto flex shrink-0 items-center gap-2 pr-3')
 				.attr('data-tauri-drag-region', '')
 				.children(
 					sidebarToggle !== null &&

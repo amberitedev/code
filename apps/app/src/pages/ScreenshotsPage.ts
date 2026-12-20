@@ -7,6 +7,6 @@ import { PageLayout } from '../shell/page-layout.ts'
 export const ScreenshotsPage = <M>(h: Html.H<M>) =>
 	PageLayout(h, {
 		main: h.div
-			.class('p-6')
+			.class('box-border h-full p-6')
 			.children(Screenshots(h, { key: 'screenshots', props: { instanceId: null } })),
 	})

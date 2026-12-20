@@ -610,139 +610,146 @@ export const ScreenshotsNoDeps = Html.component({
 				? undefined
 				: instances.find((instance) => instance.id === h.props.instanceId)?.name
 			)?.replace(/[\\/:*?"<>|]/g, '-') ?? intl.formatMessage(messages.heading)
-		return h.div.class('flex flex-col gap-4', model.selected.length > 0 && 'pb-20').children(
-			everyInstance &&
-				h.h1
-					.class('m-0 text-2xl font-extrabold text-contrast')
-					.children(intl.formatMessage(messages.heading)),
-			anyAtAll && toolbar(h, intl, model),
-			all !== null &&
-				!anyAtAll &&
-				empty(
-					h,
-					intl.formatMessage(messages.emptyHeading),
-					intl.formatMessage(messages.emptyDescription),
-				),
-			anyAtAll &&
-				sections.length === 0 &&
-				empty(
-					h,
-					intl.formatMessage(messages.noResultsHeading),
-					intl.formatMessage(messages.noResultsDescription),
-				),
-			anyAtAll &&
-				sections.map((section) =>
-					sectionView(h, intl, section, {
-						showTitle: model.groupBy !== 'none',
-						showInstance: everyInstance && model.groupBy !== 'instance',
-						selectedIds,
+		return h.div
+			.class(
+				'flex h-full w-full flex-col gap-3',
+				all !== null && !anyAtAll && 'justify-center',
+				model.selected.length > 0 && 'pb-20',
+			)
+			.children(
+				everyInstance &&
+					anyAtAll &&
+					h.h1
+						.class('m-0 text-2xl font-bold text-contrast')
+						.children(intl.formatMessage(messages.heading)),
+				anyAtAll && toolbar(h, intl, model),
+				all !== null &&
+					!anyAtAll &&
+					empty(
+						h,
+						intl.formatMessage(messages.emptyHeading),
+						intl.formatMessage(messages.emptyDescription),
+					),
+				anyAtAll &&
+					sections.length === 0 &&
+					empty(
+						h,
+						intl.formatMessage(messages.noResultsHeading),
+						intl.formatMessage(messages.noResultsDescription),
+					),
+				anyAtAll &&
+					sections.map((section) =>
+						sectionView(h, intl, section, {
+							showTitle: model.groupBy !== 'none',
+							showInstance: everyInstance && model.groupBy !== 'instance',
+							selectedIds,
+						}),
+					),
+				model.selected.length > 0 &&
+					selectionBar(h, intl, {
+						selected: model.selected,
+						groups,
+						instances,
+						exportName: intl.formatMessage(messages.exportFilename, { name: exportName }),
 					}),
-				),
-			model.selected.length > 0 &&
-				selectionBar(h, intl, {
-					selected: model.selected,
-					groups,
-					instances,
-					exportName: intl.formatMessage(messages.exportFilename, { name: exportName }),
+				ImageViewerEditor(h, {
+					key: 'viewer',
+					props: {
+						items: shown.map((shot) => viewerItem(intl, shot, everyInstance)),
+						activeId: model.viewing,
+						editing: model.editing,
+						saving: h.isRunning(SaveEditedScreenshot),
+					},
+					onEmit: {
+						Show: ({ id }) => Message.ClickedOpen({ id }),
+						Hide: () => Message.ClosedViewer(),
+						RequestedEdit: () => Message.ClickedEdit(),
+						FinishedEditing: () => Message.FinishedEditing(),
+						Save: ({ id, png, mode }) =>
+							Message.SavedEdit({ id, png, replace: mode === 'replace_edit' }),
+						Failed: ({ reason }) => Message.FailedAction({ reason }),
+					},
+					slots: {
+						actions: viewed === undefined ? [] : viewerActions(h, intl, viewed, model.copied),
+					},
 				}),
-			ImageViewerEditor(h, {
-				key: 'viewer',
-				props: {
-					items: shown.map((shot) => viewerItem(intl, shot, everyInstance)),
-					activeId: model.viewing,
-					editing: model.editing,
-					saving: h.isRunning(SaveEditedScreenshot),
-				},
-				onEmit: {
-					Show: ({ id }) => Message.ClickedOpen({ id }),
-					Hide: () => Message.ClosedViewer(),
-					RequestedEdit: () => Message.ClickedEdit(),
-					FinishedEditing: () => Message.FinishedEditing(),
-					Save: ({ id, png, mode }) =>
-						Message.SavedEdit({ id, png, replace: mode === 'replace_edit' }),
-					Failed: ({ reason }) => Message.FailedAction({ reason }),
-				},
-				slots: {
-					actions: viewed === undefined ? [] : viewerActions(h, intl, viewed, model.copied),
-				},
-			}),
-			ConfirmModal(h, {
-				key: 'delete',
-				props: {
-					open: model.deleting !== null,
-					title: intl.formatMessage(
-						(model.deleting?.length ?? 0) > 1 ? messages.bulkDeleteTitle : messages.deleteTitle,
-					),
-					description:
-						(model.deleting?.length ?? 0) > 1
-							? intl.formatMessage(messages.bulkDeleteDescription, {
-									count: model.deleting?.length ?? 0,
-								})
-							: intl.formatMessage(messages.deleteDescription, {
-									name: model.deleting?.[0]?.fileName ?? '',
-								}),
-					proceedLabel: intl.formatMessage(commonMessages.deleteLabel),
-					danger: true,
-				},
-				onEmit: {
-					Proceed: () => Message.ConfirmedDelete(),
-					Hide: () => Message.CancelledDelete(),
-					AfterHide: () => undefined,
-				},
-			}),
-			NewModal(h, {
-				key: 'group-name',
-				props: {
-					open: model.naming !== null,
-					header: intl.formatMessage(
-						model.naming?.id === null ? messages.newGroup : messages.renameGroup,
-					),
-					width: '420px',
-					hasActions: true,
-				},
-				onEmit: { Hide: () => Message.CancelledGroupName(), AfterHide: () => undefined },
-				slots: {
-					body: h.form
-						.on('submit', Message.ConfirmedGroupName(), { preventDefault: true })
-						.children(
-							model.naming !== null &&
-								Input(h, {
-									key: 'group-name-input',
-									value: model.naming.name,
-									placeholder: intl.formatMessage(messages.groupName),
-									onInput: (value) => Message.ChangedGroupName({ name: String(value ?? '') }),
-								}),
+				ConfirmModal(h, {
+					key: 'delete',
+					props: {
+						open: model.deleting !== null,
+						title: intl.formatMessage(
+							(model.deleting?.length ?? 0) > 1 ? messages.bulkDeleteTitle : messages.deleteTitle,
 						),
-					actions: h.div.class('flex justify-end gap-2').children(
-						Button(h, {})
-							.on('click', Message.CancelledGroupName())
-							.children(intl.formatMessage(commonMessages.cancelButton)),
-						Button(h, {
-							type: 'colored',
-							color: 'brand',
-							disabled: (model.naming?.name.trim() ?? '') === '',
-						})
-							.on('click', Message.ConfirmedGroupName())
-							.children(intl.formatMessage(messages.save)),
-					),
-				},
-			}),
-			ConfirmModal(h, {
-				key: 'delete-group',
-				props: {
-					open: model.deletingGroup !== null,
-					title: intl.formatMessage(messages.deleteGroup),
-					description: intl.formatMessage(messages.deleteGroupDescription),
-					proceedLabel: intl.formatMessage(commonMessages.deleteLabel),
-					danger: true,
-				},
-				onEmit: {
-					Proceed: () => Message.ConfirmedDeleteGroup(),
-					Hide: () => Message.CancelledDeleteGroup(),
-					AfterHide: () => undefined,
-				},
-			}),
-		)
+						description:
+							(model.deleting?.length ?? 0) > 1
+								? intl.formatMessage(messages.bulkDeleteDescription, {
+										count: model.deleting?.length ?? 0,
+									})
+								: intl.formatMessage(messages.deleteDescription, {
+										name: model.deleting?.[0]?.fileName ?? '',
+									}),
+						proceedLabel: intl.formatMessage(commonMessages.deleteLabel),
+						danger: true,
+					},
+					onEmit: {
+						Proceed: () => Message.ConfirmedDelete(),
+						Hide: () => Message.CancelledDelete(),
+						AfterHide: () => undefined,
+					},
+				}),
+				NewModal(h, {
+					key: 'group-name',
+					props: {
+						open: model.naming !== null,
+						header: intl.formatMessage(
+							model.naming?.id === null ? messages.newGroup : messages.renameGroup,
+						),
+						width: '420px',
+						hasActions: true,
+					},
+					onEmit: { Hide: () => Message.CancelledGroupName(), AfterHide: () => undefined },
+					slots: {
+						body: h.form
+							.on('submit', Message.ConfirmedGroupName(), { preventDefault: true })
+							.children(
+								model.naming !== null &&
+									Input(h, {
+										key: 'group-name-input',
+										value: model.naming.name,
+										placeholder: intl.formatMessage(messages.groupName),
+										onInput: (value) => Message.ChangedGroupName({ name: String(value ?? '') }),
+									}),
+							),
+						actions: h.div.class('flex justify-end gap-2').children(
+							Button(h, {})
+								.on('click', Message.CancelledGroupName())
+								.children(intl.formatMessage(commonMessages.cancelButton)),
+							Button(h, {
+								type: 'colored',
+								color: 'brand',
+								disabled: (model.naming?.name.trim() ?? '') === '',
+							})
+								.on('click', Message.ConfirmedGroupName())
+								.children(intl.formatMessage(messages.save)),
+						),
+					},
+				}),
+				ConfirmModal(h, {
+					key: 'delete-group',
+					props: {
+						open: model.deletingGroup !== null,
+						title: intl.formatMessage(messages.deleteGroup),
+						description: intl.formatMessage(messages.deleteGroupDescription),
+						proceedLabel: intl.formatMessage(commonMessages.deleteLabel),
+						danger: true,
+					},
+					onEmit: {
+						Proceed: () => Message.ConfirmedDeleteGroup(),
+						Hide: () => Message.CancelledDeleteGroup(),
+						AfterHide: () => undefined,
+					},
+				}),
+			)
 	},
 })
 
@@ -812,7 +819,7 @@ const viewerActions = (
 const empty = (h: Html.H<Message>, heading: string, description: string) =>
 	h.div
 		.key('empty')
-		.class('flex items-center justify-center py-12')
+		.class('flex items-center justify-center')
 		.children(EmptyState(h, { type: 'no-images', heading, description }))
 
 const toolbar = (

@@ -3,6 +3,7 @@ import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import { CoreOffline } from '@amberite/client-runtime/instances'
 import { RemoveCore } from '../removeCore.ts'
 import { ServerGrid } from './ServerGrid.ts'
 
@@ -19,5 +20,29 @@ it.effect('a Core no longer on the account says so, and Remove clears it', () =>
 			.click(HtmlLocator.role('button', { name: 'Remove Attic' }))
 			.expectExact(RemoveCore.make({ core: attic }))
 			.resolve(RemoveCore, { _tag: 'Removed' })
+	}),
+)
+
+it.effect('every Core down says so, with a way to retry', () =>
+	Effect.map(HtmlScene.make(ServerGrid, { cores: [attic], search: '' }), (s) => {
+		s.loadFailed('servers', { coreId: 'attic' }, new CoreOffline({ coreId: 'attic' }))
+			.loaded('reachable', { coreId: 'attic' }, 'offline')
+			.expect(Locator.text("Can't reach your Core"))
+			.toExist()
+			.expect(HtmlLocator.role('button', { name: 'Try again' }))
+			.toExist()
+			.expect(HtmlLocator.role('button', { name: 'Core settings' }))
+			.toExist()
+	}),
+)
+
+it.effect('a Core with no servers offers a first one', () =>
+	Effect.map(HtmlScene.make(ServerGrid, { cores: [attic], search: '' }), (s) => {
+		s.loaded('servers', { coreId: 'attic' }, [])
+			.loaded('reachable', { coreId: 'attic' }, 'online')
+			.expect(Locator.text('No servers yet'))
+			.toExist()
+			.expect(HtmlLocator.role('button', { name: 'New server' }))
+			.toExist()
 	}),
 )

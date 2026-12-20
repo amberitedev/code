@@ -1,14 +1,17 @@
 import { GetUser, GetUserProjects } from '@amberite/client-runtime/queries/modrinth'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
+import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { defineMessages } from '@amberite/ui/composables/i18n'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { I18n } from '@amberite/ui/providers/i18n'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import HeartIcon from '@modrinth/assets/icons/heart.svg?view'
+import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Component, Head } from 'effect/ui'
+import { Command, Component, Head, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../routes.ts'
@@ -16,7 +19,11 @@ import { PageLayout } from '../shell/page-layout.ts'
 
 const messages = defineMessages({
 	all: { id: 'user.tab.all', defaultMessage: 'All' },
-	notFound: { id: 'user.not-found', defaultMessage: 'User not found' },
+	notFound: { id: 'profile.error.not-found', defaultMessage: 'User not found' },
+	loadFailed: {
+		id: 'profile.error.load-description',
+		defaultMessage: 'The user profile could not be loaded.',
+	},
 	noProjects: { id: 'user.no-projects', defaultMessage: 'This user has no projects yet.' },
 	downloads: { id: 'user.downloads', defaultMessage: '{count} downloads' },
 })
@@ -24,12 +31,23 @@ const messages = defineMessages({
 const compact = (count: number) =>
 	new Intl.NumberFormat(undefined, { notation: 'compact' }).format(count)
 
+const Message = UiSchema.TaggedEnum({ ClickedRetry: {}, Retried: {} })
+
+/** Asks for the user and their projects again. */
+class RetryUser extends Command.Service<RetryUser>()('user/RetryUser', {
+	args: { id: Schema.String },
+	success: Message,
+	invalidates: ({ id }) => [GetUser.entry({ id }), GetUserProjects.entry({ id })],
+}) {
+	static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Message.Retried())))
+}
+
 /** A Modrinth user, `/user/:user`, and their projects, narrowed by `/user/:user/:projectType`. */
 export const UserPage = Html.component({
 	name: 'UserPage',
 	props: Schema.Struct({ user: Schema.String, projectType: Schema.optional(Schema.String) }),
 	model: Schema.Struct({}),
-	message: Schema.Never,
+	message: Message,
 	reads: { intl: I18n },
 	queries: {
 		user: { query: GetUser, args: ({ props }) => ({ id: props.user }) },
@@ -38,7 +56,10 @@ export const UserPage = Html.component({
 })
 	.make({
 		init: () => ({}),
-		update: {},
+		update: {
+			ClickedRetry: ($) => $.run(RetryUser.make({ id: $.props.user })),
+			Retried: ($) => $.model,
+		},
 		head: ({ props }) => [Head.title(props.user)],
 		view: (h) => {
 			const intl = h.reads.intl
@@ -46,10 +67,20 @@ export const UserPage = Html.component({
 				onInitial: () => PageLayout(h, { main: h.div, loading: true }),
 				onFailure: () =>
 					PageLayout(h, {
-						main: EmptyState(h, {
-							type: 'no-documents',
-							heading: intl.formatMessage(messages.notFound),
-						}),
+						main: h.div.class('w-full p-2').children(
+							h.div.class('flex min-h-[24rem] items-center justify-center p-6').children(
+								EmptyState(h, {
+									type: 'error',
+									heading: intl.formatMessage(messages.notFound),
+									description: intl.formatMessage(messages.loadFailed),
+									actions: [
+										Button(h, { type: 'colored', color: 'brand' })
+											.on('click', Message.ClickedRetry())
+											.children(intl.formatMessage(commonMessages.retryButton)),
+									],
+								}),
+							),
+						),
 					}),
 				onSuccess: ({ value: user }) => {
 					const projects = AsyncResult.isSuccess(h.queries.projects) ? h.queries.projects.value : []
@@ -174,4 +205,4 @@ export const UserPage = Html.component({
 			})
 		},
 	})
-	.pipe(Component.provide(Layer.mergeAll(GetUser.layer, GetUserProjects.layer)))
+	.pipe(Component.provide(Layer.mergeAll(GetUser.layer, GetUserProjects.layer, RetryUser.layer)))
