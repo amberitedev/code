@@ -858,25 +858,29 @@ const ContentListNoDeps = Html.component({
 											onInput: (filters) => ContentListMessage.ChangedFilters({ filters }),
 										}),
 									),
-									h.div.class('relative flex flex-wrap items-center').children(
-										h.div.class('absolute -left-2 top-[5px] h-6 w-px bg-surface-5'),
-										DropdownFilterBar(h, {
-											key: 'metadata',
-											props: {
-												label: intl.formatMessage(messages.filter),
-												addLabel: intl.formatMessage(messages.filter),
-												showIcon: false,
-												addClass: METADATA_TRIGGER,
-												categories: metadataCategories(entries, intl),
-												value: model.metadata,
-											},
-											onEmit: {
-												Changed: ({ key, values }) =>
-													ContentListMessage.ChangedMetadata({ key, values }),
-												ClearedAll: () => ContentListMessage.ClearedMetadata(),
-											},
-										}),
-									),
+									h.div
+										.class(
+											'relative flex flex-wrap items-center gap-1.5 [&>div:last-of-type]:!h-[34px] [&>div:last-of-type]:!min-h-0 [&>div:last-of-type]:!gap-1.5',
+										)
+										.children(
+											h.div.class('absolute -left-2 top-[5px] h-6 w-px bg-surface-5'),
+											DropdownFilterBar(h, {
+												key: 'metadata',
+												props: {
+													label: intl.formatMessage(messages.filter),
+													addLabel: intl.formatMessage(messages.filter),
+													showIcon: false,
+													addClass: METADATA_TRIGGER,
+													categories: metadataCategories(entries, intl),
+													value: model.metadata,
+												},
+												onEmit: {
+													Changed: ({ key, values }) =>
+														ContentListMessage.ChangedMetadata({ key, values }),
+													ClearedAll: () => ContentListMessage.ClearedMetadata(),
+												},
+											}),
+										),
 								),
 								h.div.class('flex shrink-0 items-center gap-2').children(
 									updatable.length > 0 &&
