@@ -58,7 +58,11 @@ export class SaveBrowseSetting extends Command.Service<SaveBrowseSetting>()(
 	'browse/SaveBrowseSetting',
 	{
 		args: {
-			key: Schema.Literals(['advancedFiltersCollapsed', 'dismissedPhotosensitivityFilterWarning']),
+			key: Schema.Literals([
+				'advancedFiltersCollapsed',
+				'dismissedPhotosensitivityFilterWarning',
+				'hideInstalledModpacks',
+			]),
 			value: Schema.Boolean,
 		},
 	},

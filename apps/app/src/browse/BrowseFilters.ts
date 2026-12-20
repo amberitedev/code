@@ -2,12 +2,16 @@ import type { Category, GameVersion, Loader } from '@amberite/contracts/modrinth
 import { Accordion } from '@amberite/ui/components/base/Accordion'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
+import { Input } from '@amberite/ui/components/base/inputs/Input'
+import { ScrollablePanel } from '@amberite/ui/components/base/ScrollablePanel'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { getCategoryIcon, getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
 import { defineMessages, type MessageDescriptor, type VIntl } from '@amberite/ui/composables/i18n'
 import type { Icon } from '@amberite/ui/icons/Icon'
 import {
+	DEFAULT_MOD_LOADERS,
+	DEFAULT_SHADER_LOADERS,
 	getCategoryHeaderMessage,
 	getCategoryMessage,
 	getLoaderMessage,
@@ -44,6 +48,7 @@ import LockOpenIcon from '@modrinth/assets/icons/lock-open.svg?view'
 import MegaphoneIcon from '@modrinth/assets/icons/megaphone.svg?view'
 import MonitorCogIcon from '@modrinth/assets/icons/monitor-cog.svg?view'
 import RadioTowerIcon from '@modrinth/assets/icons/radio-tower.svg?view'
+import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
 import SparklesIcon from '@modrinth/assets/icons/sparkles.svg?view'
 import type { Html } from 'effect/ui/html'
@@ -69,6 +74,12 @@ export interface FilterGroup {
 	readonly title: string
 	/** What a section's options can do: be picked, be excluded, or both. */
 	readonly modes: 'include' | 'both' | 'exclude'
+	/** A search box filters the options. */
+	readonly searchable?: boolean
+	/** The options scroll in a panel once there are ten or more. */
+	readonly scrollable?: boolean
+	/** Only these options show until "Show more". */
+	readonly defaults?: ReadonlyArray<string>
 	readonly options: ReadonlyArray<FilterOption>
 }
 
@@ -102,6 +113,10 @@ const messages = defineMessages({
 		defaultMessage: 'Unlocking this filter may allow you to install incompatible content.',
 	},
 	unlock: { id: 'search.filter.locked.default.unlock', defaultMessage: 'Unlock filter' },
+	searchPlaceholder: { id: 'search.filter.option.search.placeholder', defaultMessage: 'Search...' },
+	noResults: { id: 'search.filter.option.search.no_results', defaultMessage: 'No results found' },
+	showMore: { id: 'search.filter.option.show_more', defaultMessage: 'Show more' },
+	showFewer: { id: 'search.filter.option.show_fewer', defaultMessage: 'Show fewer' },
 	allVersions: {
 		id: 'search.filter_type.game_version.all_versions',
 		defaultMessage: 'Show all versions',
@@ -287,6 +302,8 @@ export const filterGroups = (
 			id: 'game_version',
 			title: intl.formatMessage(messages.gameVersion),
 			modes: 'include' as const,
+			searchable: true,
+			scrollable: true,
 			options: shownVersions(tags.gameVersions, versions, 'game_version').map((version) => ({
 				id: version.version,
 				label: version.version,
@@ -301,6 +318,11 @@ export const filterGroups = (
 						id: 'loader',
 						title: intl.formatMessage(messages.loader),
 						modes: 'both' as const,
+						...(projectType === 'mod'
+							? { defaults: DEFAULT_MOD_LOADERS }
+							: projectType === 'shader'
+								? { defaults: DEFAULT_SHADER_LOADERS }
+								: {}),
 						options: loaders.map((loader) => {
 							const message = getLoaderMessage(loader.name)
 							return {
@@ -448,6 +470,8 @@ export const serverFilterGroups = (
 			id: 'server_game_version',
 			title: intl.formatMessage(messages.gameVersion),
 			modes: 'include' as const,
+			searchable: true,
+			scrollable: true,
 			options: shownVersions(tags.gameVersions, versions, 'server_game_version').map((version) =>
 				option(version.version, version.version),
 			),
@@ -766,6 +790,10 @@ export const FilterSection = <M>(
 		locked,
 		provided,
 		allVersions,
+		query,
+		showMore,
+		onQuery,
+		onShowMore,
 		onToggle,
 		onExpand,
 		onOpened,
@@ -784,6 +812,12 @@ export const FilterSection = <M>(
 		readonly provided?: string | undefined
 		/** The "Show all versions" checkbox, for a game version section. */
 		readonly allVersions?: { readonly value: boolean; readonly onInput: (value: boolean) => M }
+		/** What the search box holds, for a searchable section. */
+		readonly query: string
+		/** An expandable section lists all its options, not only its defaults. */
+		readonly showMore: boolean
+		readonly onQuery: (query: string) => M
+		readonly onShowMore: M
 		readonly onToggle: (option: string, negative: boolean) => M
 		readonly onExpand: (option: string) => M
 		readonly onOpened: M
@@ -796,6 +830,76 @@ export const FilterSection = <M>(
 		const found = selected.find((s) => s.option === id)
 		return found === undefined ? undefined : found.negative ? 'excluded' : 'included'
 	}
+	const needle = query.toLowerCase()
+	const picked = (option: FilterOption): boolean =>
+		stateOf(option.id) !== undefined || (option.subOptions ?? []).some(picked)
+	const visible = group.options
+		.filter(
+			(option) =>
+				((needle === '' || option.label.toLowerCase().includes(needle)) &&
+					(group.defaults === undefined || showMore || group.defaults.includes(option.id))) ||
+				picked(option),
+		)
+		.sort(
+			(a, b) =>
+				Number(group.defaults?.includes(b.id) ?? false) -
+				Number(group.defaults?.includes(a.id) ?? false),
+		)
+	const scrollable = group.scrollable === true && visible.length >= 10
+	const rows = h.div
+		.key('options')
+		.class('ml-2 mr-3 flex flex-col gap-1')
+		.children(
+			visible.flatMap((option) => [
+				OptionRow(h, {
+					intl,
+					group,
+					option,
+					state: stateOf(option.id),
+					expanded: expanded.includes(option.id),
+					onToggle,
+					onExpand,
+				}),
+				(expanded.includes(option.id) || picked(option)) &&
+					(option.subOptions?.length ?? 0) > 0 &&
+					h.div
+						.key(`sub:${option.id}`)
+						.class('ml-4 flex flex-col gap-1')
+						.children(
+							(option.subOptions ?? []).map((sub) =>
+								OptionRow(h, {
+									intl,
+									group,
+									option: sub,
+									state: stateOf(sub.id),
+									expanded: false,
+									onToggle,
+									onExpand,
+									nested: true,
+								}),
+							),
+						),
+			]),
+			visible.length === 0 &&
+				h.p
+					.key('none')
+					.class('offline text-center text-sm')
+					.children(intl.formatMessage(messages.noResults)),
+			group.defaults !== undefined &&
+				h.button
+					.key('more')
+					.attr('type', 'button')
+					.class(
+						'flex bg-transparent text-secondary border-none cursor-pointer !w-full items-center gap-2 truncate rounded-xl px-2 py-1 text-sm font-semibold transition-all hover:text-contrast focus-visible:text-contrast active:scale-[0.98]',
+					)
+					.on('click', onShowMore)
+					.children(
+						DropdownIcon(h).class('h-4 w-4 transition-transform', showMore && 'rotate-180'),
+						h.span
+							.class('truncate text-sm')
+							.children(intl.formatMessage(showMore ? messages.showFewer : messages.showMore)),
+					),
+		)
 	const pill = (id: string, text: string, ban: boolean) =>
 		h.div
 			.key(`${ban ? 'ban' : 'pick'}:${id}`)
@@ -863,41 +967,28 @@ export const FilterSection = <M>(
 								.children(LockOpenIcon(h), intl.formatMessage(messages.unlock)),
 						)
 				: h.div.class('flex flex-col').children(
-						h.div
-							.key('options')
-							.class('ml-2 mr-3 flex flex-col gap-1')
-							.children(
-								group.options.flatMap((option) => [
-									OptionRow(h, {
-										intl,
-										group,
-										option,
-										state: stateOf(option.id),
-										expanded: expanded.includes(option.id),
-										onToggle,
-										onExpand,
-									}),
-									expanded.includes(option.id) &&
-										(option.subOptions?.length ?? 0) > 0 &&
-										h.div
-											.key(`sub:${option.id}`)
-											.class('ml-4 flex flex-col gap-1')
-											.children(
-												(option.subOptions ?? []).map((sub) =>
-													OptionRow(h, {
-														intl,
-														group,
-														option: sub,
-														state: stateOf(sub.id),
-														expanded: false,
-														onToggle,
-														onExpand,
-														nested: true,
-													}),
-												),
-											),
-								]),
-							),
+						group.searchable === true &&
+							Input(h, {
+								key: `search:${group.id}`,
+								value: query,
+								onInput: (value) => onQuery(String(value ?? '')),
+								onClear: onQuery(''),
+								icon: SearchIcon,
+								type: 'text',
+								placeholder: intl.formatMessage(messages.searchPlaceholder),
+								autocomplete: 'off',
+								clearable: true,
+								size: 'small',
+								appearance: 'button',
+								wrapperClass: 'mx-2 my-1 w-[calc(100%-1rem)]',
+							}),
+						scrollable
+							? ScrollablePanel(h, {
+									key: `panel:${group.id}`,
+									props: { class: 'h-[16rem]' },
+									slots: { default: rows },
+								})
+							: rows,
 						allVersions !== undefined &&
 							h.div
 								.key('all-versions')

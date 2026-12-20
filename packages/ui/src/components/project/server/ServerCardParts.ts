@@ -10,6 +10,7 @@ import { regionOverrides } from '../../../utils/regions.ts'
 import { SERVER_REGIONS } from '../../../utils/server-search.ts'
 import { Avatar } from '../../base/Avatar.ts'
 import { TagItem } from '../../base/TagItem.ts'
+import { HoverTip, hoverTipClass } from '../../floating/HoverTip.ts'
 import { CardTip } from '../card/CardTip.ts'
 
 const messages = defineMessages({
@@ -130,9 +131,13 @@ export const ServerPing = <M>(
 		: TagItem(h)
 				.class(
 					'border !border-solid border-red bg-highlight-red text-red smart-clickable:allow-pointer-events w-max',
+					hoverTipClass,
 				)
-				.attr('title', intl.formatMessage(messages.offlineTooltip))
-				.children(SignalIcon(h), intl.formatMessage(messages.offline))
+				.children(
+					SignalIcon(h),
+					intl.formatMessage(messages.offline),
+					HoverTip(h, intl.formatMessage(messages.offlineTooltip)),
+				)
 
 /** The region a server runs in: a hosting region's flag, else its name in a tag. */
 export const ServerRegion = <M>(
@@ -153,15 +158,21 @@ export const ServerRegion = <M>(
 			? intl.formatMessage(known)
 			: region
 	return hosting
-		? h.img
-				.attr('src', hosting.flag)
-				.attr('alt', name)
-				.attr('title', name)
-				.class('h-4 w-6 rounded-sm object-cover')
+		? h.span
+				.class('flex smart-clickable:allow-pointer-events', hoverTipClass)
+				.children(
+					h.img
+						.attr('src', hosting.flag)
+						.attr('alt', name)
+						.class('h-4 w-6 rounded-sm object-cover'),
+					HoverTip(h, name),
+				)
 		: TagItem(h)
-				.class('smart-clickable:allow-pointer-events')
-				.attr('title', intl.formatMessage(messages.regionTooltip, { regionName: name }))
-				.children(name)
+				.class('smart-clickable:allow-pointer-events', hoverTipClass)
+				.children(
+					name,
+					HoverTip(h, intl.formatMessage(messages.regionTooltip, { regionName: name })),
+				)
 }
 
 /** The modpack a server runs, with its icon. */
@@ -185,13 +196,16 @@ export const ServerModpackContent = <M>(
 ) =>
 	h.div
 		.class(
-			'flex gap-1.5 items-center flex-shrink overflow-hidden smart-clickable:allow-pointer-events text-primary',
+			'flex min-w-0 flex-shrink smart-clickable:allow-pointer-events text-primary',
+			hoverTipClass,
 		)
-		.attr('title', custom ? intl.formatMessage(messages.customModpack) : name)
 		.children(
-			Avatar(h, {
-				key: `modpack-icon:${key}`,
-				props: { src: icon ?? null, alt: '', size: '24px' },
-			}),
-			h.span.class('truncate font-medium').children(name),
+			h.div.class('flex gap-1.5 items-center flex-shrink overflow-hidden').children(
+				Avatar(h, {
+					key: `modpack-icon:${key}`,
+					props: { src: icon ?? null, alt: '', size: '24px' },
+				}),
+				h.span.class('truncate font-medium').children(name),
+			),
+			HoverTip(h, custom ? intl.formatMessage(messages.customModpack) : name),
 		)

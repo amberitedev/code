@@ -187,6 +187,7 @@ const Message = UiSchema.TaggedEnum({
 	Paged: { page: Schema.Number },
 	ToggledFilter: { type: Schema.String, option: Schema.String, negative: Schema.Boolean },
 	ToggledSubOptions: { id: Schema.String },
+	SearchedOptions: { id: Schema.String, query: Schema.String },
 	ChangedMenu: { id: Schema.String, open: Schema.Boolean },
 	ClickedCopyLink: { url: Schema.String },
 	Copied: {},
@@ -245,6 +246,8 @@ export const BrowsePage = Html.component({
 		size: Schema.Number,
 		page: Schema.Number,
 		selected: Schema.Array(FilterValueSchema),
+		/** What each searchable section's search box holds. */
+		searches: Schema.Record(Schema.String, Schema.String),
 		/** Snapshots and other pre-releases are listed among the game versions. */
 		allVersions: Schema.Boolean,
 		/** Sections the user opened or closed, over each one's default. */
@@ -363,6 +366,7 @@ export const BrowsePage = Html.component({
 								.filter((id) => readAdvancedPrefs().includes(id))
 								.map((option) => ({ type: 'advanced', option, negative: true })),
 			allVersions: false,
+			searches: {},
 			opened: {},
 			unlocked: [],
 			hideInstalled: false,
@@ -415,6 +419,8 @@ export const BrowsePage = Html.component({
 			},
 			ToggledSubOptions: ($, { id }) =>
 				$.evolve({ opened: (opened) => ({ ...opened, [id]: !opened[id] }) }),
+			SearchedOptions: ($, { id, query }) =>
+				$.evolve({ searches: (searches) => ({ ...searches, [id]: query }) }),
 			ToggledAllVersions: ($, { all }) => $.evolve({ allVersions: all }),
 			ClearedFilters: ($) =>
 				$.evolve({ selected: [], page: 0 }).run(
@@ -456,7 +462,15 @@ export const BrowsePage = Html.component({
 					: next
 			},
 			Unlocked: ($, { id }) => $.evolve({ unlocked: (ids) => [...ids, id], page: 0 }),
-			HidInstalled: ($, { hide }) => $.evolve({ hideInstalled: hide }),
+			// Modpacks keep the choice in the settings, as the old App did; an instance's is this page's.
+			HidInstalled: ($, { hide }) =>
+				$.props.projectType === 'modpack'
+					? $.run(
+							SaveBrowseSetting.make({ key: 'hideInstalledModpacks', value: hide }).pipe(
+								Command.map(() => Message.Copied()),
+							),
+						)
+					: $.evolve({ hideInstalled: hide }),
 			ChangedMenu: ($, { id, open }) =>
 				open ? $.evolve({ menu: id }) : $.model.menu === id ? $.evolve({ menu: null }) : $.model,
 			ClickedCopyLink: ($, { url }) =>
@@ -629,6 +643,8 @@ export const BrowsePage = Html.component({
 						)
 					: [],
 			)
+			const hideInstalled =
+				projectType === 'modpack' ? settings?.hideInstalledModpacks === true : model.hideInstalled
 			const hideable = instanceId !== undefined || projectType === 'modpack'
 			const search =
 				instanceId === undefined
@@ -680,7 +696,7 @@ export const BrowsePage = Html.component({
 											? intl.formatMessage(messages.hideInstalledModpacks)
 											: undefined,
 								intl,
-								value: model.hideInstalled,
+								value: hideInstalled,
 								onInput: (hide) => Message.HidInstalled({ hide }),
 							}),
 						// Advanced exclusions open as the settings last left them, so it waits for them.
@@ -717,6 +733,10 @@ export const BrowsePage = Html.component({
 												},
 											}
 										: {}),
+									query: model.searches[group.id] ?? '',
+									showMore: model.opened[`more/${group.id}`] === true,
+									onQuery: (query) => Message.SearchedOptions({ id: group.id, query }),
+									onShowMore: Message.ToggledSubOptions({ id: `more/${group.id}` }),
 									onToggle: (option, negative) =>
 										Message.ToggledFilter({ type: group.id, option, negative }),
 									onExpand: (option) => Message.ToggledSubOptions({ id: `${group.id}/${option}` }),
@@ -811,7 +831,7 @@ export const BrowsePage = Html.component({
 								projectType === 'server'
 									? serverProjectIds.has(id) || model.addedServers.includes(id)
 									: (instanceId === undefined ? installedModpacks : installed).has(id)
-							const hits = model.hideInstalled
+							const hits = hideInstalled
 								? value.hits.filter((hit) => !added(hit.projectId))
 								: value.hits
 							return [
