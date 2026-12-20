@@ -21,10 +21,13 @@ export const PageHeaderBadgeItem = <M, R = never>(
 		to,
 		action,
 		disabled = false,
+		class: extraClass,
 		children,
 	}: PageHeaderIconProps &
 		PageHeaderInteractiveProps<M> & {
 			readonly key?: string | undefined
+			/** Classes over the badge's own, such as a color. */
+			readonly class?: string | undefined
 			readonly children?: View.Children<M, R>
 		},
 ) => {
@@ -33,6 +36,7 @@ export const PageHeaderBadgeItem = <M, R = never>(
 		badgeBaseClass,
 		interactive ? 'm-0 cursor-pointer hover:underline' : '',
 		disabled ? 'cursor-not-allowed opacity-60' : '',
+		extraClass ?? '',
 	]
 		.filter(Boolean)
 		.join(' ')
@@ -65,6 +69,7 @@ export const PageHeaderBadgeItem = <M, R = never>(
 				badgeBaseClass,
 				interactive ? 'm-0 cursor-pointer hover:underline' : 'cursor-default',
 				disabled && 'cursor-not-allowed opacity-60',
+				extraClass,
 			)
 			.children(renderedIcon, children)
 		return Tooltip(h, {
@@ -79,6 +84,7 @@ export const PageHeaderBadgeItem = <M, R = never>(
 			badgeBaseClass,
 			interactive && 'm-0 cursor-pointer hover:underline',
 			disabled && 'cursor-not-allowed opacity-60',
+			extraClass,
 		)
 		.children(renderedIcon, children)
 }

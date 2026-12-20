@@ -4,6 +4,7 @@ import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { InstanceWorld } from '@amberite/contracts/engine'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { FilterPills } from '@amberite/ui/components/base/FilterPills'
@@ -16,6 +17,7 @@ import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
@@ -32,24 +34,29 @@ import * as Stream from 'effect/Stream'
 import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { AppRoute } from '../../routes.ts'
 import { type ActionFailed, PlayInstance } from '../commands.ts'
 import { isListed, isPlaying } from '../instance.ts'
 import { shownWorlds, WorldFilter } from '../worlds.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
 const messages = defineMessages({
-	search: { id: 'app.instance.worlds.search', defaultMessage: 'Search worlds' },
+	search: {
+		id: 'app.instance.worlds.search-worlds-placeholder',
+		defaultMessage: 'Search {count} worlds...',
+	},
 	all: { id: 'app.instance.worlds.filter-all', defaultMessage: 'All' },
 	singleplayer: { id: 'app.instance.worlds.filter-singleplayer', defaultMessage: 'Singleplayer' },
 	server: { id: 'app.instance.worlds.filter-server', defaultMessage: 'Servers' },
 	addServer: { id: 'app.instance.worlds.add-server', defaultMessage: 'Add server' },
+	browseServers: { id: 'app.instance.worlds.browse-servers', defaultMessage: 'Browse servers' },
 	emptyHeading: {
-		id: 'app.instance.worlds.empty-heading',
+		id: 'app.instance.worlds.no-worlds-heading',
 		defaultMessage: 'No servers or worlds added',
 	},
 	emptyDescription: {
-		id: 'app.instance.worlds.empty-description',
-		defaultMessage: 'Create a world in game, or add a server to get started',
+		id: 'app.instance.worlds.no-worlds-description',
+		defaultMessage: 'Add a server or browse to get started',
 	},
 	noResults: { id: 'app.instance.worlds.no-results', defaultMessage: 'No matching worlds' },
 	play: { id: 'app.instance.worlds.play', defaultMessage: 'Play' },
@@ -381,48 +388,65 @@ export const InstanceWorldsNoDeps = Html.component({
 		const shown = worlds === null ? [] : shownWorlds(worlds, model.search, model.filter)
 		const busy = isListed(h.queries.launching, h.props.instanceId) || h.isRunning(PlayInstance)
 		const pings = AsyncResult.isSuccess(h.queries.pings) ? h.queries.pings.value : undefined
-		return h.div.class('flex flex-col gap-3').children(
-			h.div.class('flex flex-wrap items-center gap-2').children(
-				Input(h, {
-					key: 'search',
-					value: model.search,
-					icon: SearchIcon,
-					type: 'text',
-					placeholder: intl.formatMessage(messages.search),
-					clearable: true,
-					wrapperClass: 'min-w-[16rem] flex-1',
-					onInput: (value) => Message.ChangedSearch({ search: String(value ?? '') }),
-					onClear: Message.ChangedSearch({ search: '' }),
+		const addButtons = [
+			Button(h, { type: 'outlined', size: 'lg' })
+				.on('click', Message.ClickedAddServer())
+				.children(PlusIcon(h).class('size-5'), intl.formatMessage(messages.addServer)),
+			ButtonLink(h, {
+				href: AppRoute.Browse.href({
+					params: { projectType: 'server' },
+					search: { i: h.props.instanceId },
 				}),
-				Button(h, {})
-					.on('click', Message.ClickedAddServer())
-					.children(PlusIcon(h), intl.formatMessage(messages.addServer)),
-			),
-			FilterPills(h, {
-				value: model.filter === 'all' ? [] : [model.filter],
-				options: [
-					{ id: 'singleplayer', label: intl.formatMessage(messages.singleplayer) },
-					{ id: 'server', label: intl.formatMessage(messages.server) },
-				],
-				all: intl.formatMessage(messages.all),
-				onInput: (filters) => Message.PickedFilter({ filters }),
-			}),
+				type: 'colored',
+				color: 'brand',
+				size: 'lg',
+			}).children(CompassIcon(h).class('size-5'), intl.formatMessage(messages.browseServers)),
+		]
+		return h.div.class('flex flex-col gap-2').children(
+			worlds !== null && worlds.length === 0
+				? EmptyState(h, {
+						type: 'empty-inbox',
+						heading: intl.formatMessage(messages.emptyHeading),
+						description: intl.formatMessage(messages.emptyDescription),
+						actions: addButtons,
+					})
+				: [
+						h.div.class('flex flex-wrap items-center gap-2').children(
+							Input(h, {
+								key: 'search',
+								value: model.search,
+								icon: SearchIcon,
+								type: 'text',
+								size: 'medium',
+								placeholder: intl.formatMessage(messages.search, { count: worlds?.length ?? 0 }),
+								clearable: true,
+								wrapperClass: 'min-w-0 flex-1',
+								onInput: (value) => Message.ChangedSearch({ search: String(value ?? '') }),
+								onClear: Message.ChangedSearch({ search: '' }),
+							}),
+							h.div.class('flex gap-2').children(...addButtons),
+						),
+						FilterPills(h, {
+							value: model.filter === 'all' ? [] : [model.filter],
+							options: [
+								{ id: 'singleplayer', label: intl.formatMessage(messages.singleplayer) },
+								{ id: 'server', label: intl.formatMessage(messages.server) },
+							],
+							all: intl.formatMessage(messages.all),
+							onInput: (filters) => Message.PickedFilter({ filters }),
+						}),
+					],
 			worlds !== null &&
+				worlds.length > 0 &&
 				shown.length === 0 &&
 				h.div
 					.key('empty')
 					.class('flex items-center justify-center py-12')
 					.children(
-						worlds.length === 0
-							? EmptyState(h, {
-									type: 'no-documents',
-									heading: intl.formatMessage(messages.emptyHeading),
-									description: intl.formatMessage(messages.emptyDescription),
-								})
-							: EmptyState(h, {
-									type: 'no-search-result',
-									heading: intl.formatMessage(messages.noResults),
-								}),
+						EmptyState(h, {
+							type: 'no-search-result',
+							heading: intl.formatMessage(messages.noResults),
+						}),
 					),
 			shown.length > 0 &&
 				h.div

@@ -2,15 +2,25 @@ import { Cores } from '@amberite/client-runtime/core'
 import { Engine } from '@amberite/client-runtime/engine'
 import { Where } from '@amberite/client-runtime/instances'
 import { ShareHistory as ShareHistoryQuery } from '@amberite/client-runtime/queries/sharing'
+import { GetProject } from '@amberite/client-runtime/queries/modrinth'
+import type { SharedInstanceHistoryEntry } from '@amberite/contracts/engine'
+import { Avatar } from '@amberite/ui/components/base/Avatar'
+import { AvatarGroup } from '@amberite/ui/components/base/AvatarGroup'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
+import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
+import { NewModal } from '@amberite/ui/components/modal/NewModal'
+import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
 import { useRelativeTime } from '@amberite/ui/composables/how-ago'
-import { defineMessages } from '@amberite/ui/composables/i18n'
+import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { formatLoader } from '@amberite/ui/utils/tag-messages'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
-import ChevronDownIcon from '@modrinth/assets/icons/chevron-down.svg?view'
-import RestoreIcon from '@modrinth/assets/icons/restore.svg?view'
+import BoxIcon from '@modrinth/assets/icons/box.svg?view'
+import FileCogIcon from '@modrinth/assets/icons/file-cog.svg?view'
+import GameIcon from '@modrinth/assets/icons/game.svg?view'
+import RotateCounterClockwiseIcon from '@modrinth/assets/icons/rotate-counter-clockwise.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import * as Cause from 'effect/Cause'
 import { SecureRandom } from 'effect/crypto'
@@ -21,7 +31,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { DiffList } from './DiffList.ts'
+import { changedItems, changeOf, changeTitle } from '../history.ts'
 
 const messages = defineMessages({
 	emptyHeading: { id: 'sharing.history.empty-heading', defaultMessage: 'No history yet' },
@@ -30,29 +40,18 @@ const messages = defineMessages({
 		defaultMessage: 'Each update you push to your friends shows here, to restore later.',
 	},
 	failedHeading: { id: 'sharing.history.failed-heading', defaultMessage: 'Unable to load history' },
-	version: { id: 'sharing.history.version', defaultMessage: 'Version {version}' },
-	latest: { id: 'sharing.history.latest', defaultMessage: 'Latest' },
-	details: {
-		id: 'sharing.history.details',
-		defaultMessage:
-			'{loader} {loaderVersion} · Minecraft {gameVersion} · {count, plural, one {# item} other {# items}}',
-	},
-	changes: { id: 'sharing.history.changes', defaultMessage: 'Changes' },
+	shared: { id: 'sharing.history.shared', defaultMessage: 'Shared' },
 	restore: { id: 'sharing.history.restore', defaultMessage: 'Restore' },
-	restoreTitle: {
-		id: 'sharing.history.restore-title',
-		defaultMessage: 'Restore version {version}',
-	},
+	restoreTitle: { id: 'sharing.history.restore-title', defaultMessage: 'Restore this version?' },
 	restoreDescription: {
 		id: 'sharing.history.restore-description',
-		defaultMessage:
-			'Your instance goes back to this version. Your friends keep the latest version until you push again.',
+		defaultMessage: "Changes that aren't pushed are lost.",
 	},
 	delete: { id: 'sharing.history.delete', defaultMessage: 'Delete' },
-	deleteTitle: { id: 'sharing.history.delete-title', defaultMessage: 'Delete version {version}' },
+	deleteTitle: { id: 'sharing.history.delete-title', defaultMessage: 'Delete this version?' },
 	deleteDescription: {
 		id: 'sharing.history.delete-description',
-		defaultMessage: 'This version can no longer be restored.',
+		defaultMessage: "This can't be undone.",
 	},
 	failed: { id: 'sharing.history.failed', defaultMessage: 'Could not change the history' },
 })
@@ -63,7 +62,8 @@ const Change = Schema.TaggedUnion({
 })
 
 const Message = UiSchema.TaggedEnum({
-	Toggled: { version: Schema.Number },
+	/** Null closes it. */
+	Viewed: { version: Schema.NullOr(Schema.Number) },
 	Asked: { change: Schema.NullOr(Change) },
 	Confirmed: {},
 	Done: {},
@@ -111,14 +111,17 @@ export class ChangeHistory extends Command.Service<ChangeHistory>()('sharing/Cha
 }
 
 /**
- * The versions an owner's instance pushed to its share, newest first, with what each changed, to
- * restore or delete. A member's instance has none.
+ * The versions an owner's instance pushed to its share, newest first, as a timeline. Each opens
+ * to what it changed, to restore or delete any but the latest, which everyone has. A member's
+ * instance has none.
  */
 export const ShareHistoryNoDeps = Html.component({
 	name: 'ShareHistory',
 	props: Schema.Struct({ where: Where, instanceId: Schema.String }),
 	model: Schema.Struct({
-		open: Schema.Array(Schema.Number),
+		/** The version whose changes show. Kept after it closes, so its text holds while it fades. */
+		viewing: Schema.NullOr(Schema.Number),
+		viewingOpen: Schema.Boolean,
 		asked: Schema.NullOr(Change),
 	}),
 	message: Message,
@@ -128,17 +131,31 @@ export const ShareHistoryNoDeps = Html.component({
 			query: ShareHistoryQuery,
 			args: ({ props }) => ({ where: props.where, instanceId: props.instanceId }),
 		},
+		projects: {
+			queryMany: GetProject,
+			args: ({ queries }) =>
+				AsyncResult.isSuccess(queries.history)
+					? [
+							...new Set(
+								queries.history.value.flatMap((entry) =>
+									entry.diffs.flatMap((diff) => diff.projectId ?? []),
+								),
+							),
+						]
+							.sort()
+							.map((id) => ({ id }))
+					: [],
+		},
 	},
 }).make({
-	init: () => ({ open: [], asked: null }),
+	init: () => ({ viewing: null, viewingOpen: false, asked: null }),
 	update: {
-		Toggled: ($, { version }) =>
-			$.evolve({
-				open: $.model.open.includes(version)
-					? $.model.open.filter((each) => each !== version)
-					: [...$.model.open, version],
-			}),
-		Asked: ($, { change }) => $.evolve({ asked: change }),
+		Viewed: ($, { version }) =>
+			version === null
+				? $.evolve({ viewingOpen: false })
+				: $.evolve({ viewing: version, viewingOpen: true }),
+		Asked: ($, { change }) =>
+			$.evolve({ asked: change, viewingOpen: change === null ? $.model.viewingOpen : false }),
 		Confirmed: ($) =>
 			$.model.asked === null
 				? $.model
@@ -164,28 +181,26 @@ export const ShareHistoryNoDeps = Html.component({
 	},
 	view: (h, model) => {
 		const t = h.reads.intl.formatMessage
-		const ago = useRelativeTime(h.reads.intl)
+		const ago = useRelativeTime(h.reads.intl, { style: 'narrow' })
+		const date = useFormatDateTime(h.reads.intl, { dateStyle: 'medium', timeStyle: 'short' })
 		const busy = h.isRunning(ChangeHistory)
 		const asked = model.asked
+		const icons = new Map(
+			h.queries.projects.flatMap(({ result }) =>
+				AsyncResult.isSuccess(result) ? [[result.value.id, result.value.iconUrl] as const] : [],
+			),
+		)
 		const confirm = ConfirmModal(h, {
 			key: 'confirm',
 			props: {
 				open: asked !== null,
-				title:
-					asked === null
-						? ''
-						: t(asked._tag === 'Restore' ? messages.restoreTitle : messages.deleteTitle, {
-								version: asked.version,
-							}),
-				description:
-					asked === null
-						? ''
-						: t(
-								asked._tag === 'Restore' ? messages.restoreDescription : messages.deleteDescription,
-							),
-				proceedIcon: asked?._tag === 'Restore' ? RestoreIcon : TrashIcon,
-				proceedLabel: t(asked?._tag === 'Restore' ? messages.restore : messages.delete),
-				danger: asked?._tag !== 'Restore',
+				title: t(asked?._tag === 'Delete' ? messages.deleteTitle : messages.restoreTitle),
+				description: t(
+					asked?._tag === 'Delete' ? messages.deleteDescription : messages.restoreDescription,
+				),
+				proceedIcon: asked?._tag === 'Delete' ? TrashIcon : RotateCounterClockwiseIcon,
+				proceedLabel: t(asked?._tag === 'Delete' ? messages.delete : messages.restore),
+				danger: asked?._tag === 'Delete',
 				markdown: false,
 			},
 			onEmit: {
@@ -202,80 +217,238 @@ export const ShareHistoryNoDeps = Html.component({
 					heading: t(messages.failedHeading),
 					description: Cause.pretty(cause),
 				}),
-			onSuccess: ({ value }) =>
-				value.length === 0
-					? EmptyState(h, {
-							type: 'no-documents',
-							heading: t(messages.emptyHeading),
-							description: t(messages.emptyDescription),
-						})
-					: h.div.class('flex flex-col gap-2').children(
-							value.map((entry, index) => {
-								const open = model.open.includes(entry.version)
-								return h.div
-									.key(String(entry.version))
-									.class('flex flex-col gap-3 rounded-2xl bg-surface-3 p-4')
-									.children(
-										h.div.class('flex flex-wrap items-center gap-3').children(
-											h.button
+			onSuccess: ({ value }) => {
+				if (value.length === 0)
+					return EmptyState(h, {
+						type: 'no-documents',
+						heading: t(messages.emptyHeading),
+						description: t(messages.emptyDescription),
+					})
+				const rows = value.map((entry, index) => {
+					// The version the share started with, drawn as the start of the line.
+					const shared = entry.version === 1
+					return {
+						entry,
+						/** The newest version: the last push, which everyone has. */
+						current: index === 0,
+						shared,
+						title: shared ? t(messages.shared) : changeTitle(entry.diffs, entry.configFiles.length),
+						items: changedItems(entry.diffs, icons),
+					}
+				})
+				const viewing = rows.find(({ entry }) => entry.version === model.viewing)
+				return h.div.class('flex flex-col gap-4').children(
+					h.div.class('flex flex-col').children(
+						rows.map((row, index) =>
+							h.div
+								.key(String(row.entry.version))
+								.class('relative pb-2')
+								.children(
+									rows.length > 1 &&
+										h.div
+											.attr('aria-hidden', 'true')
+											.class(
+												'absolute left-[7px] w-0.5 bg-button-bg',
+												index === 0 ? 'top-[calc(50%-4px)]' : 'top-0',
+												index === rows.length - 1 ? 'bottom-[calc(50%+4px)]' : 'bottom-0',
+											),
+									h.button
+										.attrs({ type: 'button', 'aria-label': row.title })
+										.class(
+											'version-row group relative flex w-full cursor-pointer items-center gap-4 border-none bg-transparent p-0 text-left text-primary',
+										)
+										.on('click', Message.Viewed({ version: row.entry.version }))
+										.children(
+											h.span
+												.attr('aria-hidden', 'true')
 												.class(
-													'flex min-w-0 flex-1 cursor-pointer items-center gap-3 border-none bg-transparent p-0 text-left',
+													'size-4 shrink-0 rounded-full transition-transform duration-150 group-hover:scale-125',
+													row.current
+														? 'bg-brand'
+														: row.shared
+															? 'bg-bg shadow-[inset_0_0_0_2px_var(--color-button-bg)] group-hover:shadow-[inset_0_0_0_2px_var(--color-secondary)]'
+															: 'bg-button-bg group-hover:bg-secondary',
+												),
+											h.span
+												.class(
+													'flex min-h-20 min-w-0 flex-1 items-center gap-5 rounded-2xl px-5 py-3 [--avatar-group-bg:var(--surface-3)] group-hover:bg-button-bg group-hover:[--avatar-group-bg:var(--color-button-bg)]',
+													row.shared && !row.current ? 'bg-transparent' : 'bg-bg-raised',
 												)
-												.attr('aria-expanded', open ? 'true' : 'false')
-												.on('click', Message.Toggled({ version: entry.version }))
 												.children(
-													ChevronDownIcon(h).class(
-														'size-5 shrink-0 text-secondary transition-transform',
-														open ? '' : '-rotate-90',
-													),
-													h.div.class('flex min-w-0 flex-col').children(
-														h.span
-															.class('flex items-center gap-2 font-semibold text-contrast')
-															.children(
-																t(messages.version, { version: entry.version }),
-																index === 0 &&
+													h.span
+														.class('flex min-w-0 flex-1 flex-col gap-1')
+														.children(
+															h.span
+																.class('truncate font-semibold text-contrast')
+																.children(row.title),
+															versionMeta(h, row.entry, h.reads.intl, false).class('text-sm'),
+														),
+													h.span
+														.class('flex w-2/5 shrink-0 self-stretch')
+														.children(AvatarGroup(h, { items: row.items })),
+													h.span
+														.attr('title', date(row.entry.created))
+														.class('w-16 shrink-0 text-right tabular-nums text-contrast')
+														.children(ago(row.entry.created)),
+												),
+										),
+								),
+						),
+					),
+					NewModal(h, {
+						key: 'version',
+						props: {
+							open: model.viewingOpen,
+							maxWidth: '544px',
+							width: '544px',
+							noPadding: true,
+							scrollable: true,
+						},
+						onEmit: {
+							Hide: () => Message.Viewed({ version: null }),
+							AfterHide: () => undefined,
+						},
+						slots: {
+							title:
+								viewing !== undefined &&
+								h.span
+									.class('flex min-w-0 flex-col gap-1')
+									.children(
+										h.span
+											.class('text-lg font-bold leading-tight text-contrast')
+											.children(viewing.title),
+										h.span.class('text-sm text-secondary').children(ago(viewing.entry.created)),
+									),
+							body:
+								viewing === undefined
+									? h.div.class('h-24').attr('aria-hidden', 'true')
+									: h.div.children(
+											versionMeta(h, viewing.entry, h.reads.intl, true).class('px-6 py-4'),
+											(viewing.items.length > 0 || viewing.entry.configFiles.length > 0) &&
+												h.div
+													.class(
+														'flex flex-col border-0 border-y border-solid border-surface-5 bg-surface-2 px-4 py-2',
+													)
+													.children(
+														viewing.items.map((item) =>
+															h.div
+																.key(item.key)
+																.class('flex h-12 items-center gap-3 px-2')
+																.children(
+																	Avatar(h, {
+																		key: `item-${item.key}`,
+																		props: {
+																			src: item.src,
+																			tintBy: item.name,
+																			size: '2rem',
+																			padTransparentCorners: true,
+																			noShadow: true,
+																			class: item.muted === true ? 'brightness-50 grayscale' : '',
+																		},
+																	}),
 																	h.span
 																		.class(
-																			'rounded-full bg-brand-highlight px-2 text-xs text-brand',
+																			'min-w-0 flex-1 truncate font-semibold',
+																			item.muted === true ? 'text-secondary' : 'text-contrast',
 																		)
-																		.children(t(messages.latest)),
-																h.span
-																	.class('font-normal text-secondary')
-																	.children(ago(entry.created)),
-															),
-														h.span.class('truncate text-sm text-secondary').children(
-															t(messages.details, {
-																loader: entry.loader,
-																loaderVersion: entry.loaderVersion,
-																gameVersion: entry.gameVersion,
-																count: entry.contentCount,
-															}),
+																		.children(item.name),
+																	item.version !== null &&
+																		h.span
+																			.class('shrink-0 truncate text-sm text-secondary')
+																			.children(item.version),
+																),
+														),
+														viewing.entry.configFiles.map((path) =>
+															h.div
+																.key(path)
+																.class('flex h-12 items-center gap-3 px-2')
+																.children(
+																	h.span
+																		.class(
+																			'flex size-8 shrink-0 items-center justify-center rounded-[calc(16/96*2rem)] bg-button-bg text-secondary',
+																		)
+																		.children(
+																			FileCogIcon(h).class('size-5').attr('aria-hidden', 'true'),
+																		),
+																	h.span
+																		.class('min-w-0 flex-1 truncate font-semibold text-contrast')
+																		.children(path.slice(path.lastIndexOf('/') + 1)),
+																	h.span
+																		.class('min-w-0 shrink truncate text-sm text-secondary')
+																		.children(path.slice(0, path.lastIndexOf('/') + 1)),
+																),
 														),
 													),
-												),
-											Button(h, { size: 'sm', disabled: busy })
-												.on(
-													'click',
-													Message.Asked({ change: { _tag: 'Restore', version: entry.version } }),
-												)
-												.children(RestoreIcon(h), t(messages.restore)),
-											index > 0 &&
-												Button(h, { size: 'sm', type: 'quiet', color: 'red', disabled: busy })
-													.on(
-														'click',
-														Message.Asked({ change: { _tag: 'Delete', version: entry.version } }),
-													)
-													.children(TrashIcon(h), t(messages.delete)),
 										),
-										open && DiffList(h, { diffs: entry.diffs, intl: h.reads.intl }),
-									)
-							}),
-							confirm,
-						),
+							actions:
+								viewing !== undefined &&
+								!viewing.current &&
+								h.div.class('flex justify-between gap-2').children(
+									Button(h, { type: 'quiet', color: 'red', disabled: busy })
+										.on(
+											'click',
+											Message.Asked({
+												change: { _tag: 'Delete', version: viewing.entry.version },
+											}),
+										)
+										.children(TrashIcon(h).attr('aria-hidden', 'true'), t(messages.delete)),
+									Button(h, { type: 'colored', color: 'brand', disabled: busy })
+										.on(
+											'click',
+											Message.Asked({
+												change: { _tag: 'Restore', version: viewing.entry.version },
+											}),
+										)
+										.children(
+											RotateCounterClockwiseIcon(h).attr('aria-hidden', 'true'),
+											t(messages.restore),
+										),
+								),
+						},
+					}),
+					confirm,
+				)
+			},
 		})
 	},
 })
 
+/**
+ * What a version runs on and how much it holds. A game version or loader the version moved to is
+ * bright; `arrows` also shows what it moved from.
+ */
+const versionMeta = <M>(
+	h: Html.H<M>,
+	entry: SharedInstanceHistoryEntry,
+	intl: VIntl,
+	arrows: boolean,
+) => {
+	const game = changeOf(entry.diffs, 'game_version_updated')
+	const loader = changeOf(entry.diffs, 'loader_updated')
+	const loaderName = formatLoader(intl.formatMessage, entry.loader)
+	return h.span.class('flex items-center gap-5 whitespace-nowrap text-secondary').children(
+		h.span
+			.attr('title', 'Minecraft')
+			.class('flex items-center gap-1.5', game !== undefined && 'font-semibold text-contrast')
+			.children(
+				GameIcon(h).class('size-4').attr('aria-hidden', 'true'),
+				arrows && game?.from != null ? `${game.from} → ` : '',
+				entry.gameVersion,
+			),
+		h.span
+			.attr('title', `${loaderName} ${entry.loaderVersion}`)
+			.class('flex items-center gap-1.5', loader !== undefined && 'font-semibold text-contrast')
+			.children(
+				(getLoaderIcon(entry.loader) ?? BoxIcon)(h).class('size-4').attr('aria-hidden', 'true'),
+				arrows && loader?.from != null ? `${loader.from} → ${loader.to ?? ''}` : loaderName,
+			),
+		h.span
+			.attr('title', 'Content')
+			.class('flex items-center gap-1.5 tabular-nums')
+			.children(BoxIcon(h).class('size-4').attr('aria-hidden', 'true'), String(entry.contentCount)),
+	)
+}
+
 export const ShareHistory = ShareHistoryNoDeps.pipe(
-	Component.provide(Layer.mergeAll(ShareHistoryQuery.layer, ChangeHistory.layer)),
+	Component.provide(Layer.mergeAll(ShareHistoryQuery.layer, GetProject.layer, ChangeHistory.layer)),
 )

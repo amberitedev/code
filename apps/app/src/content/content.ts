@@ -120,3 +120,90 @@ export const heldFile = (where: Where, title: string) =>
 	where._tag === 'Core'
 		? `Stop the server to change ${title}.`
 		: `Close Minecraft to change ${title}.`
+
+/** The Filter menu's categories: Environment always offers its four, the rest only what applies. */
+export type MetadataKey = 'environment' | 'updates' | 'open_source' | 'external'
+
+const ENVIRONMENTS = ['client', 'server', 'client_and_server', 'singleplayer'] as const
+
+// Licenses Modrinth counts as open source, without their `-only` or `-or-later` suffix.
+const OPEN_SOURCE = new Set([
+	'0BSD',
+	'AFL-3.0',
+	'AGPL-3.0',
+	'Apache-2.0',
+	'Artistic-2.0',
+	'BSD-2-Clause',
+	'BSD-3-Clause',
+	'BSL-1.0',
+	'CDDL-1.0',
+	'ECL-2.0',
+	'EPL-1.0',
+	'EPL-2.0',
+	'EUPL-1.1',
+	'EUPL-1.2',
+	'GPL-2.0',
+	'GPL-3.0',
+	'ISC',
+	'LGPL-2.1',
+	'LGPL-3.0',
+	'MIT',
+	'MPL-2.0',
+	'NCSA',
+	'OSL-3.0',
+	'PostgreSQL',
+	'Python-2.0',
+	'Unlicense',
+	'UPL-1.0',
+	'Zlib',
+])
+
+/** The value each Filter category gives an entry, if any. */
+const metadataOf = (entry: ContentEntry): Record<MetadataKey, string | undefined> => {
+	const project = entry.project
+	const client = project !== undefined && project.clientSide !== 'unsupported'
+	const server = project !== undefined && project.serverSide !== 'unsupported'
+	return {
+		environment:
+			client && server ? 'client_and_server' : client ? 'client' : server ? 'server' : undefined,
+		updates: entry.row.update_version_id !== null && !entry.row.locked ? 'available' : undefined,
+		open_source:
+			project !== undefined &&
+			OPEN_SOURCE.has(project.license.id.replace(/-(?:only|or-later)$/, ''))
+				? 'open_source'
+				: undefined,
+		external: project === undefined ? 'external' : undefined,
+	}
+}
+
+/**
+ * The options each Filter category offers. A category whose value every entry shares filters
+ * nothing, so it is left out, as is one no entry has.
+ */
+export const metadataOptions = (
+	entries: ReadonlyArray<ContentEntry>,
+): ReadonlyArray<{ readonly key: MetadataKey; readonly values: ReadonlyArray<string> }> => {
+	const values = entries.map(metadataOf)
+	const offered = (key: Exclude<MetadataKey, 'environment'>) => {
+		const found = values.flatMap((each) => each[key] ?? [])
+		return found.length > 0 && found.length < entries.length ? [found[0]!] : []
+	}
+	return [
+		{ key: 'environment' as const, values: ENVIRONMENTS },
+		{ key: 'updates' as const, values: offered('updates') },
+		{ key: 'open_source' as const, values: offered('open_source') },
+		{ key: 'external' as const, values: offered('external') },
+	].filter((category) => category.values.length > 0)
+}
+
+/** The entries every picked Filter category lets through. */
+export const applyMetadata = (
+	entries: ReadonlyArray<ContentEntry>,
+	picked: Readonly<Record<string, ReadonlyArray<string>>>,
+) =>
+	entries.filter((entry) => {
+		const values = new Map(Object.entries(metadataOf(entry)))
+		return Object.entries(picked).every(
+			([key, wanted]) => wanted.length === 0 || wanted.includes(values.get(key) ?? ''),
+		)
+	})

@@ -10,8 +10,10 @@ import { Workflows } from '@amberite/client-runtime/queries/workflows'
 import { Where } from '@amberite/client-runtime/instances'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
+import { DropdownFilterBar } from '@amberite/ui/components/base/DropdownFilterBar'
 import { FilterPills } from '@amberite/ui/components/base/FilterPills'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
@@ -24,6 +26,10 @@ import {
 	commonProjectTypeCategoryMessages,
 	formatContentTypeSentence,
 } from '@amberite/ui/utils/common-messages'
+import ArrowDownAZIcon from '@modrinth/assets/icons/arrow-down-a-z.svg?view'
+import ArrowUpZAIcon from '@modrinth/assets/icons/arrow-up-z-a.svg?view'
+import ClockArrowDownIcon from '@modrinth/assets/icons/clock-arrow-down.svg?view'
+import ClockArrowUpIcon from '@modrinth/assets/icons/clock-arrow-up.svg?view'
 import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
@@ -46,10 +52,13 @@ import { causeMessage } from '../../causeMessage.ts'
 import { AppRoute } from '../../routes.ts'
 import {
 	applyFilters,
+	applyMetadata,
 	ContentSort,
 	type ContentEntry,
 	filterOptions,
 	heldFile,
+	type MetadataKey,
+	metadataOptions,
 	type Names,
 	pickFilters,
 	projectIds,
@@ -82,6 +91,30 @@ const messages = defineMessages({
 	browseContent: { id: 'content.page-layout.browse-content', defaultMessage: 'Browse content' },
 	uploadFiles: { id: 'content.page-layout.upload-files', defaultMessage: 'Upload files' },
 	updateAll: { id: 'content.page-layout.update-all', defaultMessage: 'Update all' },
+	filter: { id: 'content.page-layout.filter.add', defaultMessage: 'Filter' },
+	environment: { id: 'content.metadata-filter.environment', defaultMessage: 'Environment' },
+	clientOnly: {
+		id: 'project.settings.environment.client_only.title',
+		defaultMessage: 'Client-side only',
+	},
+	serverOnly: {
+		id: 'project.settings.environment.server_only.title',
+		defaultMessage: 'Server-side only',
+	},
+	clientAndServer: {
+		id: 'project.settings.environment.client_and_server.title',
+		defaultMessage: 'Client and server',
+	},
+	singleplayerOnly: {
+		id: 'project.settings.environment.singleplayer.title',
+		defaultMessage: 'Singleplayer only',
+	},
+	updateAvailable: {
+		id: 'content.metadata-filter.update.available',
+		defaultMessage: 'Update available',
+	},
+	openSource: { id: 'content.metadata-filter.open-source', defaultMessage: 'Open source' },
+	external: { id: 'content.metadata-filter.source.external', defaultMessage: 'External' },
 	noContentFound: {
 		id: 'content.page-layout.no-content-found',
 		defaultMessage: 'No content found.',
@@ -168,6 +201,13 @@ const SORT_LABELS = {
 	oldest: messages.sortOldest,
 } as const
 
+const SORT_ICONS = {
+	'alphabetical-asc': ArrowDownAZIcon,
+	'alphabetical-desc': ArrowUpZAIcon,
+	newest: ClockArrowDownIcon,
+	oldest: ClockArrowUpIcon,
+} as const
+
 /** A change the list makes to some of its files. */
 const ContentChange = Schema.Literals([
 	'enable',
@@ -180,6 +220,8 @@ const ContentChange = Schema.Literals([
 
 const ContentListMessage = UiSchema.TaggedEnum({
 	UpdatedSearch: { search: Schema.String },
+	ChangedMetadata: { key: Schema.String, values: Schema.Array(Schema.String) },
+	ClearedMetadata: {},
 	ChangedFilters: { filters: Schema.Array(Schema.String) },
 	PickedSort: { sort: Schema.Literals(ContentSort) },
 	ClickedChange: { paths: Schema.Array(Schema.String), change: ContentChange },
@@ -344,6 +386,8 @@ const CopyLink = Command.make('content/CopyLink', { args: { url: Schema.String }
 const ContentListModel = Schema.Struct({
 	search: Schema.String,
 	filters: Schema.Array(Schema.String),
+	/** The Filter menu's picks, by category. */
+	metadata: Schema.Record(Schema.String, Schema.Array(Schema.String)),
 	sort: Schema.Literals(ContentSort),
 	selected: Schema.Array(Schema.String),
 	/** Files waiting for the user to confirm their removal. */
@@ -355,6 +399,50 @@ const ContentListModel = Schema.Struct({
 	updateItems: Schema.Array(UpdateItem),
 	switching: Schema.NullOr(SwitchTarget),
 })
+
+const METADATA_TRIGGER =
+	'!h-[34px] !rounded-xl !border !border-solid !border-surface-5 !bg-transparent !px-3 !text-sm !font-medium !text-primary !shadow-[0_1px_1.5px_rgba(0,0,0,0.15)] active:scale-[0.97] hover:!bg-surface-3 [&>svg]:!size-5'
+
+/** The Filter menu's categories for `entries`, named. */
+const metadataCategories = (entries: ReadonlyArray<ContentEntry>, intl: VIntl) => {
+	const t = intl.formatMessage
+	const named: Record<
+		MetadataKey,
+		{ label: string; direct: boolean; option: (value: string) => string }
+	> = {
+		environment: {
+			label: t(messages.environment),
+			direct: false,
+			option: (value) =>
+				t(
+					value === 'client'
+						? messages.clientOnly
+						: value === 'server'
+							? messages.serverOnly
+							: value === 'singleplayer'
+								? messages.singleplayerOnly
+								: messages.clientAndServer,
+				),
+		},
+		updates: {
+			label: t(messages.updateAvailable),
+			direct: true,
+			option: () => t(messages.updateAvailable),
+		},
+		open_source: {
+			label: t(messages.openSource),
+			direct: true,
+			option: () => t(messages.openSource),
+		},
+		external: { label: t(messages.external), direct: true, option: () => t(messages.external) },
+	}
+	return metadataOptions(entries).map(({ key, values }) => ({
+		key,
+		label: named[key].label,
+		direct: named[key].direct,
+		options: values.map((value) => ({ value, label: named[key].option(value) })),
+	}))
+}
 
 /** What the engine refuses: a member's quarantined instance, or one an install is changing. */
 const lockOf = (instance: Instance | null, runs: ReadonlyArray<WorkflowRun>, instanceId: string) =>
@@ -452,6 +540,7 @@ const ContentListNoDeps = Html.component({
 	init: ($) => ({
 		search: '',
 		filters: $.props.projectType === undefined ? [] : [$.props.projectType],
+		metadata: {},
 		sort: 'alphabetical-asc',
 		selected: [],
 		removing: null,
@@ -462,6 +551,9 @@ const ContentListNoDeps = Html.component({
 	}),
 	update: {
 		UpdatedSearch: ($, { search }) => $.evolve({ search }),
+		ChangedMetadata: ($, { key, values }) =>
+			$.evolve({ metadata: (picked) => ({ ...picked, [key]: values }) }),
+		ClearedMetadata: ($) => $.evolve({ metadata: {} }),
 		ChangedFilters: ($, { filters }) =>
 			$.evolve({ filters: (previous) => pickFilters(previous, filters) }),
 		PickedSort: ($, { sort }) => $.evolve({ sort }),
@@ -617,13 +709,13 @@ const ContentListNoDeps = Html.component({
 						.trigger(Button(h, { type: 'outlined', size: 'lg', disabled: readOnly }))
 						.children(FolderOpenIcon(h).class('size-5'), intl.formatMessage(messages.uploadFiles)),
 			}),
-			h.a
-				.attr('href', browseHref)
-				.class(
-					'inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 font-semibold text-[var(--color-accent-contrast)] no-underline hover:brightness-(--hover-brightness)',
-					readOnly && 'pointer-events-none opacity-50',
-				)
-				.children(CompassIcon(h).class('size-5'), intl.formatMessage(messages.browseContent)),
+			ButtonLink(h, {
+				href: browseHref,
+				type: 'colored',
+				color: 'brand',
+				size: 'lg',
+				disabled: readOnly,
+			}).children(CompassIcon(h).class('size-5'), intl.formatMessage(messages.browseContent)),
 		]
 
 		return h.div.class('flex flex-col gap-4 pb-6').children(
@@ -675,7 +767,10 @@ const ContentListNoDeps = Html.component({
 										]
 									: addButtons,
 						})
-					const shown = sortEntries(applyFilters(entries, model.filters, model.search), model.sort)
+					const shown = sortEntries(
+						applyMetadata(applyFilters(entries, model.filters, model.search), model.metadata),
+						model.sort,
+					)
 					const selected = entries.filter(({ row }) => model.selected.includes(row.path))
 					const updatable = entries.filter(
 						({ row }) => row.update_version_id !== null && !row.locked,
@@ -717,12 +812,13 @@ const ContentListNoDeps = Html.component({
 								clearable: true,
 								size: 'medium',
 								wrapperClass: 'flex-1 min-w-0',
+								// Counts what the search and filters leave, as Modrinth's does.
 								placeholder: intl.formatMessage(messages.searchPlaceholder, {
-									count: entries.length,
+									count: shown.length,
 									contentType: formatContentTypeSentence(
 										intl.formatMessage,
 										'project',
-										entries.length,
+										shown.length,
 									),
 								}),
 								onInput: (search) =>
@@ -734,26 +830,48 @@ const ContentListNoDeps = Html.component({
 						h.div.class('flex items-start gap-2').children(
 							h.div.class('flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2').children(
 								SortMenu(h, model.sort, intl),
-								FilterPills(h, {
-									value: model.filters,
-									all: intl.formatMessage(commonMessages.allProjectType),
-									options: filterOptions(entries).map((id) => ({
-										id,
-										label:
-											id === 'enabled'
-												? intl.formatMessage(messages.enabled)
-												: id === 'disabled'
-													? intl.formatMessage(messages.disabled)
-													: id in commonProjectTypeCategoryMessages
-														? intl.formatMessage(
-																commonProjectTypeCategoryMessages[
-																	id as keyof typeof commonProjectTypeCategoryMessages
-																],
-															)
-														: id,
-									})),
-									onInput: (filters) => ContentListMessage.ChangedFilters({ filters }),
-								}),
+								h.div.class('relative min-w-0').children(
+									h.div.class('absolute -left-2 top-[5px] h-6 w-px bg-surface-5'),
+									FilterPills(h, {
+										value: model.filters,
+										all: intl.formatMessage(commonMessages.allProjectType),
+										options: filterOptions(entries).map((id) => ({
+											id,
+											label:
+												id === 'enabled'
+													? intl.formatMessage(messages.enabled)
+													: id === 'disabled'
+														? intl.formatMessage(messages.disabled)
+														: id in commonProjectTypeCategoryMessages
+															? intl.formatMessage(
+																	commonProjectTypeCategoryMessages[
+																		id as keyof typeof commonProjectTypeCategoryMessages
+																	],
+																)
+															: id,
+										})),
+										onInput: (filters) => ContentListMessage.ChangedFilters({ filters }),
+									}),
+								),
+								h.div.class('relative flex flex-wrap items-center').children(
+									h.div.class('absolute -left-2 top-[5px] h-6 w-px bg-surface-5'),
+									DropdownFilterBar(h, {
+										key: 'metadata',
+										props: {
+											label: intl.formatMessage(messages.filter),
+											addLabel: intl.formatMessage(messages.filter),
+											showIcon: false,
+											addClass: METADATA_TRIGGER,
+											categories: metadataCategories(entries, intl),
+											value: model.metadata,
+										},
+										onEmit: {
+											Changed: ({ key, values }) =>
+												ContentListMessage.ChangedMetadata({ key, values }),
+											ClearedAll: () => ContentListMessage.ClearedMetadata(),
+										},
+									}),
+								),
 							),
 							h.div.class('flex shrink-0 items-center gap-2').children(
 								updatable.length > 0 &&
@@ -782,7 +900,7 @@ const ContentListNoDeps = Html.component({
 												value: allShownSelected,
 												indeterminate: !allShownSelected && selected.length > 0,
 												disabled: readOnly,
-												description: intl.formatMessage(commonMessages.selectionActionsLabel),
+												description: intl.formatMessage(commonMessages.selectAllLabel),
 												onInput: (all) =>
 													ContentListMessage.SelectedAll({
 														paths: all ? selectable.map(({ row }) => row.path) : [],
@@ -807,8 +925,8 @@ const ContentListNoDeps = Html.component({
 									? h.div
 											.class('p-6 text-center text-secondary')
 											.children(intl.formatMessage(messages.noContentFound))
-									: h.div.class('flex flex-col divide-y divide-surface-4 bg-surface-2').children(
-											shown.map((entry) =>
+									: h.div.class('flex flex-col').children(
+											shown.map((entry, index) =>
 												ContentRow(h, {
 													entry,
 													intl,
@@ -838,7 +956,14 @@ const ContentListNoDeps = Html.component({
 														url: `https://modrinth.com/${entry.project?.projectType ?? 'mod'}/${entry.project?.slug ?? entry.project?.id ?? ''}`,
 													}),
 													onSwitchVersion: switchVersion(entry),
-												}),
+												}).class(
+													'border-0 border-t border-solid border-surface-4',
+													model.selected.includes(entry.row.path)
+														? 'bg-surface-2.5'
+														: index % 2 === 1
+															? 'bg-surface-1.5'
+															: 'bg-surface-2',
+												),
 											),
 										),
 							),
@@ -878,17 +1003,17 @@ const SortMenu = (h: Html.H<ContentListMessage>, sort: ContentSort, intl: VIntl)
 			align: 'start',
 			closeOnClick: true,
 			class:
-				'inline-flex h-[34px] items-center gap-1.5 rounded-lg border-0 bg-button-bg px-3 text-sm font-medium text-contrast',
+				'inline-flex h-[34px] items-center gap-1.5 rounded-lg border-0 bg-button-bg px-2.5 text-sm font-medium text-contrast [&>svg]:size-5 [&>svg]:shrink-0 [&>svg]:text-primary',
 		},
 		slots: {
-			default: [label, DropdownIcon(h).class('size-4')],
+			default: [SORT_ICONS[sort](h), label, DropdownIcon(h)],
 			popper: h.div.class('flex flex-col gap-1 p-1').children(
 				ContentSort.map((option) =>
 					MenuItem(h)
 						.key(option)
 						.attr('aria-pressed', option === sort ? 'true' : 'false')
 						.on('click', ContentListMessage.PickedSort({ sort: option }))
-						.children(format(SORT_LABELS[option])),
+						.children(SORT_ICONS[option](h).class('size-5'), format(SORT_LABELS[option])),
 				),
 			),
 		},

@@ -1,0 +1,37 @@
+.avatar-group-tile {
+	--tilt: -5deg;
+	position: relative;
+	/* Not inline, which would leave line space under the avatar. */
+	display: flex;
+	flex-shrink: 0;
+	padding: 3px;
+	border-radius: calc(16 / 96 * var(--size) + 3px);
+	background: var(--surface-4);
+	box-shadow:
+		0 2px 6px rgb(0 0 0 / 50%),
+		inset 0 1px 0 rgb(255 255 255 / 7%);
+	transform-origin: 50% 100%;
+	transform: rotate(var(--tilt));
+}
+.avatar-group-tile.tilt-right {
+	--tilt: 4deg;
+}
+.avatar-group-tile.overlap {
+	margin-left: -14px;
+}
+.avatar-group-tile.muted {
+	background: var(--avatar-group-bg, var(--surface-3));
+	box-shadow: inset 0 0 0 1.5px var(--surface-5);
+}
+.avatar-group-tile.highlighted {
+	box-shadow:
+		0 0 12px 1px color-mix(in srgb, var(--color-blue) 60%, transparent),
+		inset 0 1px 0 rgb(255 255 255 / 7%);
+}
+/* Doubled to outrank Avatar's own outline rule. */
+.avatar-group-tile .avatar.avatar {
+	outline: none;
+}
+.avatar-group-tile.muted .avatar {
+	filter: brightness(0.5) grayscale(1);
+}

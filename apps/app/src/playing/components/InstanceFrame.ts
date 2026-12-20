@@ -17,6 +17,7 @@ import { PageHeaderMetadata } from '@amberite/ui/components/base/page-header/met
 import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header/metadata/page-header-metadata-item'
 import { PageHeaderActions } from '@amberite/ui/components/base/page-header/page-header-actions'
 import { PageHeaderBadgeItem } from '@amberite/ui/components/base/page-header/page-header-badge-item'
+import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
@@ -629,19 +630,17 @@ const header = (
 		],
 		badges: [
 			instance.launchBlocked
-				? h.span
-						.class('contents [&>*]:!border-orange [&>*]:!bg-highlight-orange [&>*]:!text-orange')
-						.children(
-							PageHeaderBadgeItem(h, {
-								icon: LockIcon,
-								ariaLabel: 'Locked instance information',
-								children: ['Locked'],
-							}),
-						)
+				? PageHeaderBadgeItem(h, {
+						icon: LockIcon,
+						ariaLabel: 'Locked instance information',
+						class: '!border-orange !bg-highlight-orange !text-orange',
+						children: ['Locked'],
+					})
 				: instance.sharedInstance !== null &&
 					!instance.quarantined &&
 					PageHeaderBadgeItem(h, {
 						key: 'shared',
+						class: '!border-blue !bg-highlight-blue !text-blue',
 						tooltip: intl.formatMessage(
 							instance.sharedInstance.role === 'owner'
 								? messages.sharedInstanceOwnerTooltip
@@ -660,6 +659,7 @@ const header = (
 			PageHeaderMetadata(h).children(
 				PageHeaderMetadataItem(h, {
 					key: 'loader',
+					icon: getLoaderIcon(instance.loader),
 					tooltip: 'Mod loader and Minecraft version',
 					children: [loaderLabel(instance)],
 				}),

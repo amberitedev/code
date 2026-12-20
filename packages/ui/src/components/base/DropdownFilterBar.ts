@@ -29,6 +29,8 @@ export const DropdownFilterCategory = Schema.Struct({
 	key: Schema.String,
 	label: Schema.String,
 	options: Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String })),
+	/** One option, toggled straight from the add menu instead of opening a list. */
+	direct: Schema.optionalKey(Schema.Boolean),
 })
 export type DropdownFilterCategory = typeof DropdownFilterCategory.Type
 
@@ -73,7 +75,7 @@ const popover = (
 		readonly key: string
 		readonly open: boolean
 		readonly onOpenChange: (open: boolean) => Message
-		readonly triggerClass?: string
+		readonly triggerClass?: string | undefined
 		readonly triggerContent: ReadonlyArray<View.Content<Message, never>>
 		readonly panel: View.Content<Message, never>
 	},
@@ -127,6 +129,10 @@ export const DropdownFilterBar = Html.component({
 		value: Schema.Record(Schema.String, Schema.Array(Schema.String)),
 		addLabel: Schema.optional(Schema.String),
 		clearLabel: Schema.optional(Schema.String),
+		/** False hides the leading filter icon, for a bar that follows other filters. */
+		showIcon: Schema.optional(Schema.Boolean),
+		/** Classes over the add button's own. */
+		addClass: Schema.optional(Schema.String),
 	}),
 	model: Model,
 	message: Message,
@@ -179,9 +185,10 @@ export const DropdownFilterBar = Html.component({
 			h.div.attr('role', 'menu').class('flex max-h-80 min-w-56 flex-col overflow-y-auto p-1')
 		const shown = categories.find((category) => category.key === model.category)
 		return h.div.class('flex flex-wrap items-center gap-2').children(
-			FilterIcon(h)
-				.class('size-5 shrink-0 text-primary')
-				.attrs({ role: 'img', 'aria-label': h.props.label }),
+			h.props.showIcon !== false &&
+				FilterIcon(h)
+					.class('size-5 shrink-0 text-primary')
+					.attrs({ role: 'img', 'aria-label': h.props.label }),
 			...applied.map((category) => {
 				const values = picked(category.key)
 				const summary =
@@ -228,6 +235,7 @@ export const DropdownFilterBar = Html.component({
 				key: 'add',
 				open: model.adding,
 				onOpenChange: (open) => Message.ToggledAddMenu({ open }),
+				triggerClass: h.props.addClass,
 				triggerContent: [
 					PlusIcon(h).attr('aria-hidden', 'true'),
 					h.span.children(h.props.addLabel ?? intl.formatMessage(messages.add)),
@@ -235,8 +243,27 @@ export const DropdownFilterBar = Html.component({
 				panel:
 					shown === undefined
 						? panel().children(
-								categories.map((category) =>
-									h.button
+								categories.map((category) => {
+									const only = category.options[0]
+									if (category.direct === true && only !== undefined) {
+										const checked = picked(category.key).includes(only.value)
+										return h.button
+											.key(category.key)
+											.attrs({
+												type: 'button',
+												role: 'menuitemcheckbox',
+												'aria-checked': checked ? 'true' : 'false',
+											})
+											.class(rowClass, checked && 'text-contrast')
+											.on('click', Message.Toggled({ key: category.key, value: only.value }))
+											.children(
+												category.label,
+												checked
+													? CheckIcon(h).class('size-5 shrink-0 text-brand')
+													: h.span.class('size-5'),
+											)
+									}
+									return h.button
 										.key(category.key)
 										.attrs({ type: 'button', role: 'menuitem' })
 										.class(rowClass)
@@ -244,8 +271,8 @@ export const DropdownFilterBar = Html.component({
 										.children(
 											category.label,
 											ChevronRightIcon(h).class('size-5 shrink-0 text-secondary'),
-										),
-								),
+										)
+								}),
 							)
 						: panel().children(
 								h.button

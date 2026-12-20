@@ -26,12 +26,18 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof ShareHistoryNoDeps>) => voi
 	)
 
 it.effect('keeps the latest version, which cannot be deleted', () =>
-	scene((s) => s.expect(HtmlLocator.role('button', { name: 'Delete' })).toHaveCount(1)),
+	scene((s) =>
+		s
+			.click(HtmlLocator.role('button', { name: 'No changes' }))
+			.expect(HtmlLocator.role('button', { name: 'Delete' }))
+			.toBeAbsent(),
+	),
 )
 
 it.effect('deletes an older version once the owner confirms', () =>
 	scene((s) =>
 		s
+			.click(HtmlLocator.role('button', { name: 'Shared' }))
 			.click(HtmlLocator.role('button', { name: 'Delete' }))
 			.childEmit(ConfirmModal, 'confirm', { _tag: 'Proceed' })
 			.expectExact(
