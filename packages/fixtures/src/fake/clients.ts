@@ -96,6 +96,15 @@ export const fakeClients = (state: FixtureState) => {
 				WatchCrashes: () => Stream.make([]),
 				WatchWorkflows: () => Stream.make([]),
 				GetLoaderManifest: () => Effect.succeed({ gameVersions: [] }),
+				// Every server answers; the harness reads a ping only by its form.
+				GetServerStatus: () =>
+					Effect.succeed({
+						players: null,
+						version: null,
+						favicon: null,
+						enforcesSecureChat: false,
+						ping: 50,
+					}),
 				WatchContent: ({ instanceId }) => Stream.make(instance(instanceId)?.content ?? []),
 				WatchInstanceWorlds: ({ instanceId }) => Stream.make(instance(instanceId)?.worlds ?? []),
 				// Only the instance's own folder is listed.

@@ -225,14 +225,20 @@ const at = (piece: Piece) => `at x ${piece.x}, y ${piece.y}`
 // Relative times are the fixture's, not the page's: "2m ago" and "1m ago" are the same piece.
 const ago = /\b\d+\s*[a-z]*\s+ago\b/gi
 /**
- * A count alone, such as "972.7K" or "6,336". Modrinth's counts move between the old App's capture
- * and the new App's check, so only their form has to match.
+ * A count or ping alone, such as "972.7K", "6,336" or "52 ms". Modrinth's counts and servers' pings
+ * move between the old App's capture and the new App's check, so only their form has to match.
  */
-const count = /^[\d.,]+(?=\s*[KMB]?$)/
+const count = /^[\d.,]+(?=\s*(?:[KMB]|ms)?$)/
 const live = (piece: Piece) => count.test(piece.name)
 // The kind is left out, since text turned into a button looks the same.
 const key = (piece: Piece) =>
-	piece.name.replace(ago, 'ago').replace(count, '#').replace(/\s+/g, '').toLowerCase()
+	piece.name
+		.replace(ago, 'ago')
+		.replace(count, '#')
+		// A ping inside a longer line, such as "57 ms US East".
+		.replace(/\b\d+ ms\b/g, '# ms')
+		.replace(/\s+/g, '')
+		.toLowerCase()
 const middle = (piece: Piece) => [piece.x + piece.width / 2, piece.y + piece.height / 2] as const
 const distance = (a: Piece, b: Piece) => {
 	const [ax, ay] = middle(a)
