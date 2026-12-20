@@ -207,19 +207,19 @@ export const NewModal = Html.component({
 												'data-sheet-draggable',
 												mobileSheet && closable && !disableClose ? '' : undefined,
 											)
-											.onMount(AnimateResizeMount({ enabled: h.props.animateResize !== false }))
-											.onMount(
-												SheetDragMount({}).pipe(
-													Mount.map(() => Message.RequestedClose({ reason: 'close-press' })),
-												),
-											),
+											.onMount(AnimateResizeMount({ enabled: h.props.animateResize !== false })),
 									)
 									.children(
 										mobileSheet &&
 											h.div
 												.attr('aria-hidden', 'true')
 												.class('sheet-handle')
-												.attr('data-sheet-drag-handle', ''),
+												.attr('data-sheet-drag-handle', '')
+												.onMount(
+													SheetDragMount({}).pipe(
+														Mount.map(() => Message.RequestedClose({ reason: 'close-press' })),
+													),
+												),
 										!hideHeader &&
 											h.div
 												.attr('data-tauri-drag-region', '')

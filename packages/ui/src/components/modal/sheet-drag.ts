@@ -10,13 +10,15 @@ const VELOCITY_WINDOW_MS = 100
 
 /**
  * The old `NewModal`'s sheet drag: on a phone-width window a mobile sheet follows a pull on its
- * `[data-sheet-drag-handle]`, and a far or fast pull down emits `dismissed`. The element opts in
- * with `data-sheet-draggable`.
+ * `[data-sheet-drag-handle]`, and a far or fast pull down emits `dismissed`. It mounts on the sheet's
+ * own handle, since the body has a mount already; the body opts in with `data-sheet-draggable`.
  */
-export const SheetDragMount = Mount.makeStream('SheetDrag', { args: {} }, (body: HTMLElement) =>
+export const SheetDragMount = Mount.makeStream('SheetDrag', { args: {} }, (handle: HTMLElement) =>
 	Stream.callback<'dismissed'>((queue) =>
 		Effect.acquireRelease(
 			Effect.sync(() => {
+				const body = handle.closest<HTMLElement>('[data-sheet-draggable]')
+				if (body === null) return () => {}
 				let drag: {
 					pointerId: number
 					startY: number
