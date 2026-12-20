@@ -16,6 +16,7 @@ import { RpcTest } from 'effect/rpc'
 
 import type { FixtureState } from '../state.ts'
 import { fakeGroup } from './rpcs.ts'
+import { defaultSkins } from './skins.ts'
 
 // Whoever calls is the fixture's own account, or the engine's owner.
 const auth = Layer.mergeAll(
@@ -73,6 +74,9 @@ export const fakeClients = (state: FixtureState) => {
 				WatchRecentWorlds: () => Stream.make([]),
 				WatchScreenshots: () => Stream.make([]),
 				WatchScreenshotGroups: () => Stream.make([]),
+				// With no Minecraft account, the host lists only its default skins and no capes.
+				WatchSkins: () => Stream.make(defaultSkins),
+				WatchCapes: () => Stream.make([]),
 			}),
 		),
 	)
