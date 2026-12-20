@@ -1,6 +1,7 @@
 import './TabbedModal.css'
 
 import ChevronLeftIcon from '@modrinth/assets/icons/chevron-left.svg?view'
+import ArrowUpRightIcon from '@modrinth/assets/icons/arrow-up-right.svg?view'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import PanelLeftCloseIcon from '@modrinth/assets/icons/panel-left-close.svg?view'
 import PanelLeftOpenIcon from '@modrinth/assets/icons/panel-left-open.svg?view'
@@ -35,6 +36,8 @@ export const TabbedModalTab = Schema.Struct({
 	icon: IconSchema,
 	category: Schema.optional(Schema.String),
 	badge: Schema.optional(Schema.String),
+	/** Opens this address in the browser instead of showing a page, and is never selected. */
+	href: Schema.optional(Schema.String),
 })
 export type TabbedModalTab = typeof TabbedModalTab.Type
 
@@ -43,6 +46,7 @@ const Message = UiSchema.TaggedEnum({
 	AfterHid: {},
 	ClickedTab: { value: Schema.String },
 	ClickedBack: {},
+	PoppedHistory: {},
 	ToggledRail: {},
 	Resized: { width: Schema.Number },
 })
@@ -71,6 +75,35 @@ export const ViewportWidth = Mount.makeStream('TabbedModalViewportWidth', { args
 			(release) => Effect.sync(release),
 		),
 	).pipe(Stream.changes),
+)
+
+/**
+ * While mounted, holds one browser history entry, so the phone's back gesture reaches the modal
+ * first. Emits `popped` when it did, and puts the entry back; unmounting gives it up.
+ */
+export const HistoryEntryMount = Mount.makeStream('TabbedModalHistory', { args: {} }, () =>
+	Stream.callback<'popped'>((queue) =>
+		Effect.acquireRelease(
+			Effect.sync(() => {
+				const KEY = 'tabbedModal'
+				const id = `${performance.now()}`
+				const owns = () => window.history.state?.[KEY] === id
+				const push = () => window.history.pushState({ ...window.history.state, [KEY]: id }, '')
+				const onPop = () => {
+					if (owns()) return
+					push()
+					Queue.offerUnsafe(queue, 'popped')
+				}
+				push()
+				window.addEventListener('popstate', onPop)
+				return () => {
+					window.removeEventListener('popstate', onPop)
+					if (owns()) window.history.back()
+				}
+			}),
+			(release) => Effect.sync(release),
+		),
+	),
 )
 
 /** A gradient at a scroller's edge, shown while more is hidden past it: see `ScrollFadesMount`. */
@@ -125,6 +158,9 @@ export const TabbedModal = Html.component({
 		ClickedTab: ($, { value }) =>
 			$.evolve({ detail: true }).emit(TabbedModalEvents.Selected({ value })),
 		ClickedBack: ($) => $.evolve({ detail: false }),
+		// The phone's back gesture steps from a page to the list, then closes.
+		PoppedHistory: ($) =>
+			$.model.detail ? $.evolve({ detail: false }) : $.emit(TabbedModalEvents.Hide()),
 		ToggledRail: ($) => $.evolve({ railExpanded: (expanded) => !expanded }),
 		Resized: ($, { width }) => $.evolve({ width }),
 	},
@@ -180,8 +216,14 @@ export const TabbedModal = Html.component({
 				? 'bg-button-bgSelected font-semibold text-button-textSelected'
 				: 'bg-transparent text-primary hover:bg-surface-4 hover:text-contrast'
 
+		// A tab with an address is a link, and picks nothing.
+		const tabElement = (tab: TabbedModalTab) =>
+			tab.href === undefined
+				? h.button.attr('type', 'button').on('click', Message.ClickedTab({ value: tab.value }))
+				: h.a.attrs({ href: tab.href, target: '_blank', rel: 'noopener noreferrer' })
+
 		const railTab = (tab: TabbedModalTab, index: number) => {
-			const isSelected = tab.value === selected
+			const isSelected = tab.href === undefined && tab.value === selected
 			return [
 				index > 0 && tab.category !== tabs[index - 1]?.category
 					? h.div
@@ -214,14 +256,12 @@ export const TabbedModal = Html.component({
 					key: tab.value,
 					side: 'right',
 					text: railExpanded ? undefined : tab.label,
-					trigger: h.button
+					trigger: tabElement(tab)
 						.attrs({
-							type: 'button',
 							'aria-label': tab.badge === undefined ? tab.label : `${tab.label} (${tab.badge})`,
 							'aria-current': isSelected ? 'page' : undefined,
 						})
 						.class(RAIL_ITEM_CLASS, tabColors(isSelected))
-						.on('click', Message.ClickedTab({ value: tab.value }))
 						.children(
 							tab.icon(h).class('size-5 shrink-0'),
 							h.span
@@ -246,7 +286,7 @@ export const TabbedModal = Html.component({
 		}
 
 		const desktopTab = (tab: TabbedModalTab, index: number) => {
-			const isSelected = tab.value === selected
+			const isSelected = tab.href === undefined && tab.value === selected
 			return [
 				startsCategory(index)
 					? h.div
@@ -261,17 +301,17 @@ export const TabbedModal = Html.component({
 					key: tab.value,
 					truncated: true,
 					text: tab.label,
-					trigger: h.button
-						.attrs({ type: 'button', 'aria-current': isSelected ? 'page' : undefined })
+					trigger: tabElement(tab)
+						.attrs({ 'aria-current': isSelected ? 'page' : undefined })
 						.class(
 							'flex min-w-0 shrink-0 scroll-my-8 cursor-pointer items-center gap-2 rounded-lg border-none px-4 py-2.5 text-left text-base leading-5 font-medium no-underline transition-all active:scale-[0.97]',
 							tabColors(isSelected),
 						)
-						.on('click', Message.ClickedTab({ value: tab.value }))
 						.children(
 							tab.icon(h).class('size-5 shrink-0', isSelected && 'text-(--color-selected-icon)'),
 							h.span.class('min-w-0 flex-1 truncate').children(tab.label),
 							tab.badge !== undefined && h.span.class(BADGE_CLASS).children(tab.badge),
+							tab.href !== undefined && ArrowUpRightIcon(h).class('ml-auto size-4 shrink-0'),
 						),
 				}),
 			] as const
@@ -298,19 +338,17 @@ export const TabbedModal = Html.component({
 							)
 							.children(
 								group.map(({ tab }, rowIndex) =>
-									h.button
+									tabElement(tab)
 										.key(tab.value)
-										.attr('type', 'button')
 										.class(
 											'flex min-h-[52px] w-full cursor-pointer items-center gap-3.5 border-0 border-solid border-surface-4 bg-transparent py-0 pr-3.5 pl-4 text-left text-base font-semibold text-contrast no-underline transition-colors hover:bg-surface-3 active:bg-surface-4',
 											rowIndex < group.length - 1 && 'border-b',
 										)
-										.on('click', Message.ClickedTab({ value: tab.value }))
 										.children(
 											tab.icon(h).class('size-5 shrink-0 text-primary'),
 											h.span.class('min-w-0 flex-1 truncate').children(tab.label),
 											tab.badge !== undefined && h.span.class(BADGE_CLASS).children(tab.badge),
-											ChevronRightIcon(h)
+											(tab.href === undefined ? ChevronRightIcon(h) : ArrowUpRightIcon(h))
 												.class('size-[18px] shrink-0 text-secondary')
 												.attr('aria-hidden', 'true'),
 										),
@@ -354,6 +392,12 @@ export const TabbedModal = Html.component({
 			onEmit: { Hide: () => Message.Hid(), AfterHide: () => Message.AfterHid() },
 			slots: {
 				body: h.div.children(
+					mobile &&
+						open &&
+						h.span
+							.key('history')
+							.class('hidden')
+							.onMount(HistoryEntryMount({}).pipe(Mount.map(() => Message.PoppedHistory()))),
 					mobile &&
 						h.div
 							.attr('data-sheet-drag-handle', '')
