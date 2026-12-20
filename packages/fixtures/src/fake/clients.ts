@@ -16,6 +16,7 @@ import { RpcTest } from 'effect/rpc'
 
 import type { FixtureState } from '../state.ts'
 import { fakeGroup } from './rpcs.ts'
+import { renderSkinPreview } from './skin-render.ts'
 import { defaultSkins } from './skins.ts'
 
 // Whoever calls is the fixture's own account, or the engine's owner.
@@ -82,6 +83,8 @@ export const fakeClients = (state: FixtureState) => {
 					Effect.succeed(
 						Uint8Array.from(atob(url?.split(',')[1] ?? ''), (char) => char.charCodeAt(0)),
 					),
+				RenderSkinPreview: ({ skin, capeTexture }) =>
+					Effect.promise(() => renderSkinPreview(skin, capeTexture)),
 			}),
 		),
 	)

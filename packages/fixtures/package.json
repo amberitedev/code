@@ -16,14 +16,18 @@
 	"dependencies": {
 		"@amberite/client-runtime": "workspace:*",
 		"@amberite/contracts": "workspace:*",
+		"@amberite/ui": "workspace:*",
 		"@effect/platform-node": "4.2.0",
+		"@modrinth/assets": "workspace:*",
 		"@rsfx/platform-tauri": "workspace:*",
-		"effect": "4.2.0"
+		"effect": "4.2.0",
+		"three": "^0.187.0"
 	},
 	"devDependencies": {
 		"@e2e-dev/web": "0.17.2",
 		"@types/node": "^24",
 		"@types/pngjs": "^6.0.5",
+		"@types/three": "^0.187.0",
 		"e2e": "0.26.1",
 		"pixelmatch": "^8.0.0",
 		"playwright-core": "1.65.1",
