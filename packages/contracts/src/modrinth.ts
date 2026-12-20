@@ -344,7 +344,7 @@ export const SearchHit = Schema.Struct({
 			}),
 		),
 	),
-	versionId: Schema.String,
+	versionId: Schema.optionalKey(Schema.String),
 	downloads: Schema.Int,
 	follows: Schema.Int,
 	featuredGallery: Schema.optionalKey(Schema.NullOr(Schema.String)),

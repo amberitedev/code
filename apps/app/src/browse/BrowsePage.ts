@@ -1049,23 +1049,26 @@ const Card = (
 			? Button(h, { disabled: true })
 					.key('installed')
 					.children(CheckIcon(h), intl.formatMessage(commonMessages.installedLabel))
-			: Button(h, { disabled: installing })
-					.key('install')
-					.on(
-						'click',
-						Message.ClickedInstall({
-							projectId: hit.projectId,
-							title: hit.title,
-							projectType,
-							latestVersion: hit.versionId,
-							iconUrl: hit.iconUrl ?? null,
-							targets: targetsOf(hit.projectLoaderFields?.gameVersions ?? [], hit.loaders),
-						}),
-					)
-					.children(
-						PlusIcon(h),
-						inInstance
-							? intl.formatMessage(commonMessages.installButton)
-							: intl.formatMessage(messages.addToInstance),
-					),
+			: // Modrinth may leave out a hit's version; then there is nothing to install.
+				hit.versionId === undefined
+				? undefined
+				: Button(h, { disabled: installing })
+						.key('install')
+						.on(
+							'click',
+							Message.ClickedInstall({
+								projectId: hit.projectId,
+								title: hit.title,
+								projectType,
+								latestVersion: hit.versionId,
+								iconUrl: hit.iconUrl ?? null,
+								targets: targetsOf(hit.projectLoaderFields?.gameVersions ?? [], hit.loaders),
+							}),
+						)
+						.children(
+							PlusIcon(h),
+							inInstance
+								? intl.formatMessage(commonMessages.installButton)
+								: intl.formatMessage(messages.addToInstance),
+						),
 	})
