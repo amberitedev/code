@@ -160,6 +160,7 @@ export const ServerRegion = <M>(
 		? HoverTip(h, {
 				key: 'region-tip',
 				text: name,
+				labelled: false,
 				trigger: h.span
 					.class('flex smart-clickable:allow-pointer-events')
 					.children(
