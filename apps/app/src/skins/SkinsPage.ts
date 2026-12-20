@@ -1,10 +1,14 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
-import { Cape, Skin, SkinVariant } from '@amberite/contracts/skins'
-import { WatchMinecraftAccounts } from '@amberite/client-runtime/queries/desktop'
+import { Cape, InvalidSkinTexture, Skin, SkinVariant } from '@amberite/contracts/skins'
+import {
+	WatchClientSettings,
+	WatchMinecraftAccounts,
+} from '@amberite/client-runtime/queries/desktop'
 import { Accordion } from '@amberite/ui/components/base/Accordion'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
+import { SkinPreviewRenderer } from '@amberite/ui/components/skin/SkinPreviewRenderer'
 import { SkinButton } from '@amberite/ui/components/skin/SkinButton'
 import { SkinLikeTextButton } from '@amberite/ui/components/skin/SkinLikeTextButton'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
@@ -19,7 +23,6 @@ import InfoIcon from '@modrinth/assets/icons/info.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import RotateCounterClockwiseIcon from '@modrinth/assets/icons/rotate-counter-clockwise.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
-import UnfoldHorizontalIcon from '@modrinth/assets/icons/unfold-horizontal.svg?view'
 import { Dialog } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
 import * as Base64 from 'effect/encoding/Base64'
@@ -71,6 +74,31 @@ class SkinPreview extends Query.Service<SkinPreview>()('skins/SkinPreview', {
 	)
 }
 
+/** A skin's 64x64 texture as a data URL for the 3D preview, as the old App normalized it. */
+class SkinTexture extends Query.Service<SkinTexture>()('skins/SkinTexture', {
+	args: { skin: Skin },
+	success: Schema.String,
+	error: Schema.Union([RpcError, InvalidSkinTexture]),
+	staleTime: 'Infinity',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) =>
+				({ skin }) =>
+					desktop.NormalizeSkinTexture({ url: skin.texture, path: null }).pipe(
+						Effect.map((png) => `data:image/png;base64,${Base64.encode(png)}`),
+						// A texture already in hand, such as one just picked, shows as it is.
+						Effect.catch((error) =>
+							skin.texture.startsWith('data:image/')
+								? Effect.succeed(skin.texture)
+								: Effect.fail(error),
+						),
+					),
+		),
+	)
+}
+
 const Message = UiSchema.TaggedEnum({
 	PickedSkin: { skin: Skin },
 	ClickedReset: {},
@@ -92,15 +120,21 @@ const Message = UiSchema.TaggedEnum({
 
 /** Why a skin change failed, in words. */
 const failed = (title: string) => (error: { readonly _tag: string; readonly message: string }) =>
-	Message.Failed({
-		title,
-		detail:
-			error._tag === 'NoMinecraftAccount'
-				? 'Sign in to a Minecraft account to change your skin.'
-				: error._tag === 'InvalidSkinTexture'
-					? 'A skin is a PNG of 64 by 64 or 64 by 32 pixels.'
-					: error.message,
-	})
+	error.message.includes('429')
+		? Message.Failed({
+				title: 'Slow down!',
+				detail:
+					"You're changing your skin too frequently. Mojang's servers have temporarily blocked further requests. Please wait a moment before trying again.",
+			})
+		: Message.Failed({
+				title,
+				detail:
+					error._tag === 'NoMinecraftAccount'
+						? 'Sign in to a Minecraft account to change your skin.'
+						: error._tag === 'InvalidSkinTexture'
+							? 'A skin is a PNG of 64 by 64 or 64 by 32 pixels.'
+							: error.message,
+			})
 
 const settle = (title: string) =>
 	Effect.matchEffect({
@@ -161,7 +195,10 @@ class AddSkin extends Command.Service<AddSkin>()('skins/AddSkin', {
 	)
 }
 
-/** Changes a kept skin's arms or cape, keeping its texture, and wears it again if it was worn. */
+/**
+ * Changes a skin's arms or cape, keeping its texture, and wears it again if it was worn. A default
+ * skin cannot change, so its edit keeps a copy as the account's own skin and wears that.
+ */
 class RestyleSkin extends Command.Service<RestyleSkin>()('skins/RestyleSkin', {
 	args: { skin: Skin, variant: SkinVariant, cape: Schema.NullOr(Cape) },
 	success: Message,
@@ -173,6 +210,19 @@ class RestyleSkin extends Command.Service<RestyleSkin>()('skins/RestyleSkin', {
 				({ skin, variant, cape }) =>
 					Effect.gen(function* () {
 						const texture = yield* desktop.NormalizeSkinTexture({ url: skin.texture, path: null })
+						if (skin.source === 'default') {
+							const added = yield* desktop.AddCustomSkin({ texture, cape })
+							if (added.variant === variant) return
+							const saved = yield* desktop.SaveCustomSkin({
+								skin: added,
+								replaceTexture: false,
+								texture,
+								variant,
+								cape,
+							})
+							yield* desktop.EquipSkin({ skin: saved })
+							return
+						}
 						const saved = yield* desktop.SaveCustomSkin({
 							skin,
 							replaceTexture: false,
@@ -204,13 +254,12 @@ export class RemoveSkin extends Command.Service<RemoveSkin>()('skins/RemoveSkin'
 /** Signs in to Minecraft, as the demo banner offers. A closed window is no failure. */
 const SignIn = SignInToMinecraft
 
-/** A skin's picture, which the host renders once. `card` draws the skeleton and fade of a card. */
+/** A card's skin picture, which the host renders once. It stays a skeleton, then fades in. */
 const SkinPicture = Html.component({
 	name: 'SkinPicture',
 	props: Schema.Struct({
 		skin: Skin,
 		capeTexture: Schema.NullOr(Schema.String),
-		card: Schema.optional(Schema.Boolean),
 	}),
 	model: Schema.Null,
 	message: UiSchema.TaggedEnum({}),
@@ -227,20 +276,14 @@ const SkinPicture = Html.component({
 		AsyncResult.isSuccess(h.queries.preview)
 			? h.img
 					.attrs({ src: h.queries.preview.value, alt: '' })
-					.class(
-						'size-full object-contain [image-rendering:pixelated]',
-						h.props.card && 'skin-button__fade-in',
-					)
+					.class('size-full object-contain [image-rendering:pixelated]', 'skin-button__fade-in')
 			: AsyncResult.isFailure(h.queries.preview)
 				? h.div
 						.class(
 							'flex size-full items-center justify-center rounded-xl bg-button-bg p-2 text-center text-sm text-secondary',
 						)
 						.children('No preview')
-				: h.div.class(
-						'size-full',
-						h.props.card ? 'skin-button__skeleton' : 'rounded-xl bg-button-bg',
-					),
+				: h.div.class('size-full', 'skin-button__skeleton'),
 })
 
 const capeTextureOf = (skin: Skin, capes: ReadonlyArray<Cape>) =>
@@ -298,6 +341,16 @@ export const SkinsPageNoDeps = Html.component({
 		skins: { query: WatchSkins, args: () => ({}) },
 		capes: { query: WatchCapes, args: () => ({}) },
 		accounts: { query: WatchMinecraftAccounts, args: () => ({}) },
+		settings: { query: WatchClientSettings, args: () => ({}) },
+		// The texture of the skin the preview shows.
+		texture: {
+			queryMany: SkinTexture,
+			args: ({ model, queries }) => {
+				const skins = AsyncResult.isSuccess(queries.skins) ? queries.skins.value : []
+				const shown = model.previewing ?? skins.find(({ isEquipped }) => isEquipped)
+				return shown === undefined ? [] : [{ skin: shown }]
+			},
+		},
 	},
 }).make({
 	init: () => ({ removing: null, previewing: null, editing: null, closedSections: [] }),
@@ -368,11 +421,19 @@ export const SkinsPageNoDeps = Html.component({
 		const demo = AsyncResult.isSuccess(h.queries.accounts) && h.queries.accounts.value.length === 0
 		const worn = skins.find(({ isEquipped }) => isEquipped)
 		const shown = model.previewing ?? worn
+		const textureResult = h.queries.texture[0]?.result
+		const settings = AsyncResult.isSuccess(h.queries.settings)
+			? h.queries.settings.value
+			: undefined
+		const accountName = AsyncResult.isSuccess(h.queries.accounts)
+			? h.queries.accounts.value.find(({ active }) => active)?.name
+			: undefined
+		const nametag = settings?.hideNametagSkinsPage === true ? undefined : accountName
 		const pending = model.previewing !== null && !same(model.previewing, worn)
-		const picture = (skin: Skin, card: boolean) =>
+		const picture = (skin: Skin) =>
 			SkinPicture(h, {
-				key: `${card ? 'card' : 'shown'}:${skin.textureKey}:${skin.variant}:${skin.capeId ?? ''}`,
-				props: { skin, capeTexture: capeTextureOf(skin, capes), card },
+				key: `card:${skin.textureKey}:${skin.variant}:${skin.capeId ?? ''}`,
+				props: { skin, capeTexture: capeTextureOf(skin, capes) },
 			})
 		const editButton = (skin: Skin) =>
 			Button(h, { type: 'colored', color: 'brand' })
@@ -392,9 +453,9 @@ export const SkinsPageNoDeps = Html.component({
 						selected: same(shown, skin),
 						active: pending && same(worn, skin),
 						onSelect: Message.PickedSkin({ skin }),
-						image: picture(skin, true),
+						image: picture(skin),
 						overlayButtons: h.span.class('contents').children(
-							skin.source === 'custom' ? editButton(skin) : null,
+							editButton(skin),
 							skin.source === 'custom' &&
 								!skin.isEquipped &&
 								Tooltip(h, {
@@ -500,26 +561,33 @@ export const SkinsPageNoDeps = Html.component({
 					? { type: 'base', size: 'lg' }
 					: { type: 'colored', color: 'brand', size: 'lg' },
 			)
-		const subtitle = pending
-			? h.div.class('flex w-full flex-wrap items-center justify-center gap-1.5').children(
-					bigButton('base')
-						.attr('aria-label', 'Reset')
-						.on('click', Message.ClickedReset())
-						.children(RotateCounterClockwiseIcon(h), h.span.children('Reset')),
-					Tooltip(h, {
-						key: 'apply',
-						text: demo ? 'Sign in to apply skins.' : undefined,
-						trigger: bigButton('colored')
-							.attr('aria-label', 'Apply')
-							.disabled(demo)
-							.on('click', Message.ClickedApply())
-							.children(CheckIcon(h), h.span.children('Apply')),
-					}),
-				)
-			: bigButton('base')
-					.disabled(worn?.source !== 'custom')
-					.on('click', worn === undefined ? Message.Done() : Message.ClickedEdit({ skin: worn }))
-					.children(EditIcon(h), 'Edit skin')
+		const subtitle = h.div
+			.class('skin-preview-subtitle flex w-full flex-col items-center gap-6')
+			.children(
+				pending
+					? h.div.class('flex w-full flex-wrap items-center justify-center gap-1.5').children(
+							bigButton('base')
+								.attr('aria-label', 'Reset')
+								.on('click', Message.ClickedReset())
+								.children(RotateCounterClockwiseIcon(h), h.span.children('Reset')),
+							Tooltip(h, {
+								key: 'apply',
+								text: demo ? 'Sign in to apply skins.' : undefined,
+								trigger: bigButton('colored')
+									.attr('aria-label', 'Apply')
+									.disabled(demo)
+									.on('click', Message.ClickedApply())
+									.children(CheckIcon(h), h.span.children('Apply')),
+							}),
+						)
+					: bigButton('base')
+							.disabled(shown === undefined)
+							.on(
+								'click',
+								shown === undefined ? Message.Done() : Message.ClickedEdit({ skin: shown }),
+							)
+							.children(EditIcon(h), 'Edit skin'),
+			)
 		const restyleChoice = (label: string, selected: boolean, message: typeof Message.Type) =>
 			Button(h, { type: selected ? 'colored' : 'base', color: selected ? 'brand' : undefined })
 				.attr('aria-pressed', selected ? 'true' : 'false')
@@ -532,7 +600,7 @@ export const SkinsPageNoDeps = Html.component({
 				: (skins.find(({ textureKey }) => textureKey === model.editing?.textureKey) ??
 					model.editing)
 		const editBody =
-			editing?.source === 'custom'
+			editing !== undefined
 				? h.div
 						.class('flex flex-col gap-3')
 						.children(
@@ -568,91 +636,85 @@ export const SkinsPageNoDeps = Html.component({
 										),
 									),
 						)
-				: h.div.children('Only your saved skins can be edited.')
+				: h.div
 		return h.div.class('contents').children(
 			PageLayout(h, {
-				main: h.div
-					.class('contents')
-					.children(
+				main: h.div.class('contents').children(
+					h.div
+						.class(
+							'box-border grid grow grid-cols-[minmax(0,1fr)_minmax(0,2.5fr)] gap-10 p-4 max-[700px]:grid-cols-1',
+							demo && 'pb-40',
+						)
+						.children(
+							h.div.class('sticky top-6 self-start p-2 pt-0').children(
+								h.h1
+									.class('m-0 flex items-center gap-2 text-2xl font-bold')
+									.children('Skin selector'),
+								h.div
+									.class(
+										'ml-5 mt-4 flex h-[calc(80vh-1rem)] items-center justify-center max-[700px]:h-[calc(50vh-1rem)]',
+									)
+									.children(
+										SkinPreviewRenderer(h, {
+											props: {
+												textureSrc:
+													textureResult !== undefined && AsyncResult.isSuccess(textureResult)
+														? textureResult.value
+														: '',
+												...(shown !== undefined && capeTextureOf(shown, capes) !== null
+													? { capeSrc: capeTextureOf(shown, capes) as string }
+													: {}),
+												variant: shown?.variant ?? 'CLASSIC',
+												...(nametag === undefined ? {} : { nametag }),
+												initialRotation: Math.PI / 8,
+												hasSubtitle: true,
+												hasNametagBadge: pending,
+											},
+											slots: {
+												subtitle,
+												nametagBadge: h.div
+													.class(
+														'flex items-center justify-center gap-1.5 rounded-full border border-solid border-brand-blue bg-bg-blue px-3 py-1 text-base font-semibold leading-6 text-brand-blue',
+													)
+													.children(EyeIcon(h).class('size-5 shrink-0'), 'Previewing'),
+											},
+										}),
+									),
+							),
+							h.div.class('pt-2').children(...sections),
+						),
+					demo &&
 						h.div
-							.class(
-								'box-border grid grow grid-cols-[minmax(0,1fr)_minmax(0,2.5fr)] gap-10 p-4 max-[700px]:grid-cols-1',
-								demo && 'pb-40',
-							)
+							.class('sticky bottom-0 z-20 w-full p-4 pt-0')
 							.children(
 								h.div
-									.class('sticky top-6 self-start p-2')
+									.class(
+										'mx-auto flex w-full max-w-5xl items-center justify-between gap-3 rounded-xl border border-solid border-surface-5 bg-surface-3 p-4',
+									)
 									.children(
-										h.h1
-											.class('m-0 flex items-center gap-2 text-2xl font-bold')
-											.children('Skin selector'),
 										h.div
-											.class(
-												'relative ml-5 mt-4 flex h-[calc(80vh-1rem)] items-center justify-center max-[700px]:h-[calc(50vh-1rem)]',
-											)
+											.class('flex min-w-0 grow items-start gap-3')
 											.children(
+												InfoIcon(h).class('size-6 shrink-0 text-blue'),
 												h.div
-													.class('flex size-full items-center justify-center pb-40')
-													.children(shown === undefined ? null : picture(shown, false)),
-												h.div
-													.class(
-														'pointer-events-none absolute inset-x-0 bottom-[4.25rem] z-10 flex flex-col items-center gap-6',
-													)
+													.class('flex min-w-0 flex-col gap-1')
 													.children(
-														h.span
-															.class(
-																'flex items-center justify-center gap-1.5 text-base font-medium leading-6 text-primary',
-															)
+														h.p
+															.class('m-0 text-lg font-semibold leading-6 text-contrast')
+															.children('Editing with a demo account'),
+														h.p
+															.class('m-0 text-base leading-6 text-primary')
 															.children(
-																UnfoldHorizontalIcon(h).class('size-5 shrink-0'),
-																'Drag to rotate',
+																'Sign in to your Minecraft account to save and apply skins!',
 															),
-														h.div
-															.class('pointer-events-auto flex w-full justify-center')
-															.children(subtitle),
 													),
-												pending &&
-													h.div
-														.class(
-															'pointer-events-none absolute left-1/2 top-4 flex -translate-x-1/2 items-center justify-center gap-1.5 rounded-full border border-solid border-brand-blue bg-bg-blue px-3 py-1 text-base font-semibold leading-6 text-brand-blue',
-														)
-														.children(EyeIcon(h).class('size-5 shrink-0'), 'Previewing'),
 											),
+										Button(h, { type: 'colored', color: 'brand' })
+											.on('click', Message.ClickedSignIn())
+											.children(WindowsIcon(h), 'Sign in to Microsoft'),
 									),
-								h.div.class('pt-2').children(...sections),
 							),
-						demo &&
-							h.div
-								.class('sticky bottom-0 z-20 w-full p-4 pt-0')
-								.children(
-									h.div
-										.class(
-											'mx-auto flex w-full max-w-5xl items-center justify-between gap-3 rounded-xl border border-solid border-surface-5 bg-surface-3 p-4',
-										)
-										.children(
-											h.div
-												.class('flex min-w-0 grow items-start gap-3')
-												.children(
-													InfoIcon(h).class('size-6 shrink-0 text-blue'),
-													h.div
-														.class('flex min-w-0 flex-col gap-1')
-														.children(
-															h.p
-																.class('m-0 text-lg font-semibold leading-6 text-contrast')
-																.children('Editing with a demo account'),
-															h.p
-																.class('m-0 text-base leading-6 text-primary')
-																.children(
-																	'Sign in to your Minecraft account to save and apply skins!',
-																),
-														),
-												),
-											Button(h, { type: 'colored', color: 'brand' })
-												.on('click', Message.ClickedSignIn())
-												.children(WindowsIcon(h), 'Sign in to Microsoft'),
-										),
-								),
-					),
+				),
 			}),
 			NewModal(h, {
 				key: 'edit',
@@ -685,7 +747,9 @@ export const SkinsPage = SkinsPageNoDeps.pipe(
 			WatchSkins.layer,
 			WatchCapes.layer,
 			WatchMinecraftAccounts.layer,
+			WatchClientSettings.layer,
 			SkinPreview.layer,
+			SkinTexture.layer,
 			EquipSkin.layer,
 			AddSkin.layer,
 			RestyleSkin.layer,

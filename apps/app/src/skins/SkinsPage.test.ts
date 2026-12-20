@@ -27,6 +27,8 @@ const scene = Effect.map(HtmlScene.make(SkinsPageNoDeps, {}), (scene) =>
 	scene
 		.loaded('skins', [steve, alex, mine])
 		.loaded('capes', [])
+		.keepPending('settings')
+		.keepPending('texture')
 		.loaded('accounts', [
 			{ id: '069a79f4-44e9-4726-a5be-fca90e38aaf5', name: 'Notch', active: true },
 		])
@@ -38,10 +40,12 @@ it.effect('a click previews the skin and Apply wears it', () =>
 	Effect.map(scene, (scene) =>
 		scene
 			.click(HtmlLocator.role('button', { name: 'Select Alex' }))
+			.keepPending('texture')
 			.expectNone()
 			.click(HtmlLocator.role('button', { name: 'Apply' }))
 			.expectExact(EquipSkin.make({ skin: alex }))
-			.resolve(EquipSkin, { _tag: 'Done' }),
+			.resolve(EquipSkin, { _tag: 'Done' })
+			.keepPending('texture'),
 	),
 )
 
