@@ -35,5 +35,7 @@
 		"parity/**/*.ts",
 		"scenarios/**/*.ts",
 		"e2e.config.ts"
-	]
+	],
+	// The fake clients run in the App's parity page and typecheck with the App, which has the DOM.
+	"exclude": ["src/fake/**"]
 }

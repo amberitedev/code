@@ -251,6 +251,8 @@ export const SkinPreviewRenderer = Html.component({
 		earsEnabled: Schema.optional(Schema.Boolean),
 		hasSubtitle: Schema.optional(Schema.Boolean),
 		hasNametagBadge: Schema.optional(Schema.Boolean),
+		/** `modal` frames the model for a dialog's smaller preview. */
+		framing: Schema.optional(Schema.Literals(['page', 'modal'])),
 	}),
 	model: Schema.Struct({
 		size: Schema.Struct({ width: Schema.Number, height: Schema.Number }),
@@ -435,12 +437,13 @@ function fitInputs(
 		readonly nametag?: string | undefined
 		readonly hasSubtitle?: boolean | undefined
 		readonly hasNametagBadge?: boolean | undefined
+		readonly framing?: 'page' | 'modal' | undefined
 	},
 ): SkinPreviewFitInputs {
 	return {
 		containerSize: model.size,
 		lockFit: true,
-		framing: 'page',
+		framing: props.framing ?? 'page',
 		fitZoom: 1,
 		modelRotation: model.controls.rotation,
 		nametag: props.nametag,
