@@ -198,7 +198,7 @@ const finished = Command.match({
 	onFailure: (error: ActionFailed) => Message.FailedAction({ reason: error.reason }),
 })
 
-export const InstanceFrameEvents = UiSchema.TaggedEnum({
+const InstanceFrameEvents = UiSchema.TaggedEnum({
 	/** The instance settings asked for the App settings, on the tab its section follows. */
 	OpenAppSettings: { tab: SettingsTab },
 })

@@ -361,7 +361,7 @@ const Message = UiSchema.TaggedEnum({
 })
 type Message = typeof Message.Type
 
-export const InstanceSettingsModalEvents = UiSchema.TaggedEnum({
+const InstanceSettingsModalEvents = UiSchema.TaggedEnum({
 	Closed: {},
 	/** Duplicate and delete are the instance page's, which confirms a delete. */
 	Duplicate: {},
