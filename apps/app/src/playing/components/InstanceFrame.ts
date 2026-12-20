@@ -201,7 +201,7 @@ const finished = Command.match({
 })
 
 /** Back to Home, after the instance is gone. */
-class GoHome extends Command.Service<GoHome>()('playing/GoHome', {}) {
+export class GoHome extends Command.Service<GoHome>()('playing/GoHome', {}) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Router.Router,
@@ -233,6 +233,8 @@ export const InstanceFrameNoDeps = Html.component({
 		exporting: Schema.Boolean,
 		/** Counts each export, so the modal starts from the instance each time. */
 		exportRun: Schema.Number,
+		/** Whether a list had the instance yet. One just made can open before the list catches up. */
+		listed: Schema.Boolean,
 	}),
 	message: Message,
 	slots: ['default'],
@@ -257,6 +259,7 @@ export const InstanceFrameNoDeps = Html.component({
 		settingsRun: 0,
 		exporting: false,
 		exportRun: 0,
+		listed: false,
 	}),
 	update: {
 		ClickedPlay: ($) =>
@@ -385,11 +388,12 @@ export const InstanceFrameNoDeps = Html.component({
 				}),
 			),
 		// The instance was deleted, here or elsewhere.
-		ListedInstances: ($) =>
-			AsyncResult.isSuccess($.queries.instances) &&
-			findInstance($.queries.instances, $.props.instanceId) === undefined
-				? $.run(GoHome.make())
-				: $.model,
+		ListedInstances: ($) => {
+			if (!AsyncResult.isSuccess($.queries.instances)) return $.model
+			if (findInstance($.queries.instances, $.props.instanceId) !== undefined)
+				return $.model.listed ? $.model : $.evolve({ listed: true })
+			return $.model.listed ? $.run(GoHome.make()) : $.model
+		},
 	},
 	head: (h) => {
 		const instance = findInstance(h.queries.instances, h.props.instanceId)
