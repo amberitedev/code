@@ -127,11 +127,12 @@ export const AvatarGroup = <M>(
 				Tooltip(h, {
 					key: `tile-${item.key}`,
 					text: item.name,
-					// An `a` with no `href` is plain content that still carries a hover tooltip.
+					// An `a` with no `href` is plain content that still carries a hover tooltip. Out of
+					// the global link press styles, whose `transition` would make the fan jump.
 					trigger: h.a
 						.attr('hidden', index >= max ? '' : undefined)
 						.class(
-							'avatar-group-tile',
+							'avatar-group-tile no-click-animation',
 							index % 2 === 1 && 'tilt-right',
 							index > 0 && 'overlap',
 							item.muted === true && 'muted',
