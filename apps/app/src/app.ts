@@ -256,11 +256,16 @@ const ShellView = Html.component({
 					Skins: () => SkinsPage(h, {}),
 					Screenshots: () => ScreenshotsPage(h),
 					User: (route) =>
-						UserPage(h, { key: `user:${route.params.user}`, props: { user: route.params.user } }),
+						UserPage(h, {
+							key: `user:${route.params.user}`,
+							props: { user: route.params.user },
+							onEmit: { EditProfile: () => ShellMessage.OpenedSettings({ tab: 'profile' }) },
+						}),
 					UserProjects: (route) =>
 						UserPage(h, {
 							key: `user:${route.params.user}`,
 							props: { user: route.params.user, projectType: route.params.projectType },
+							onEmit: { EditProfile: () => ShellMessage.OpenedSettings({ tab: 'profile' }) },
 						}),
 					Description: (route) => projectPage(h, 'description', route),
 					Versions: (route) => projectPage(h, 'versions', route),

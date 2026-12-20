@@ -455,12 +455,30 @@ export const User = Schema.Struct({
 	bio: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	role: UserRole,
 	created: DateTime,
+	/** The badge bits the user was given by hand. */
+	badges: Schema.optionalKey(Schema.Int),
 }).pipe(
 	Schema.encodeKeys({
 		avatarUrl: 'avatar_url',
 	}),
 )
 export type User = typeof User.Type
+
+export const Collection = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	iconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	status: Schema.String,
+	created: DateTime,
+	updated: DateTime,
+	projects: Schema.Array(Schema.String),
+}).pipe(
+	Schema.encodeKeys({
+		iconUrl: 'icon_url',
+	}),
+)
+export type Collection = typeof Collection.Type
 
 export const TeamMember = Schema.Struct({
 	teamId: Schema.String,
@@ -684,6 +702,20 @@ const Users = HttpApiGroup.make('users')
 		HttpApiEndpoint.get('getUserProjects', '/v2/user/:id/projects', {
 			params: { id: Schema.String },
 			success: Schema.Array(Project),
+			error: userNotFound,
+		}),
+	)
+	.add(
+		HttpApiEndpoint.get('getUserOrganizations', '/v2/user/:id/organizations', {
+			params: { id: Schema.String },
+			success: Schema.Array(Organization),
+			error: userNotFound,
+		}),
+	)
+	.add(
+		HttpApiEndpoint.get('getUserCollections', '/v2/user/:id/collections', {
+			params: { id: Schema.String },
+			success: Schema.Array(Collection),
 			error: userNotFound,
 		}),
 	)

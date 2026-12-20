@@ -1,5 +1,6 @@
 import {
 	Category,
+	Collection,
 	Disclosure,
 	GameVersion,
 	LicenseText,
@@ -266,6 +267,46 @@ export class GetUserProjects extends Query.Service<GetUserProjects>()('modrinth/
 			(modrinth) =>
 				({ id }) =>
 					modrinth.api.users.getUserProjects({ params: { id } }),
+		),
+	)
+}
+
+/** The organizations a user is a member of. */
+export class GetUserOrganizations extends Query.Service<GetUserOrganizations>()(
+	'modrinth/GetUserOrganizations',
+	{
+		args: { id: Schema.String },
+		success: Schema.Array(Organization),
+		error: Schema.Union([UserNotFound, ...Unreachable]),
+		staleTime: '5 minutes',
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ id }) =>
+					modrinth.api.users.getUserOrganizations({ params: { id } }),
+		),
+	)
+}
+
+/** The collections a user made. */
+export class GetUserCollections extends Query.Service<GetUserCollections>()(
+	'modrinth/GetUserCollections',
+	{
+		args: { id: Schema.String },
+		success: Schema.Array(Collection),
+		error: Schema.Union([UserNotFound, ...Unreachable]),
+		staleTime: '5 minutes',
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ id }) =>
+					modrinth.api.users.getUserCollections({ params: { id } }),
 		),
 	)
 }
