@@ -222,8 +222,9 @@ const LABEL: Record<Piece['kind'], string> = {
 const said = (piece: Piece) =>
 	piece.name === '' ? `unnamed ${LABEL[piece.kind]}` : `${LABEL[piece.kind]} "${piece.name}"`
 const at = (piece: Piece) => `at x ${piece.x}, y ${piece.y}`
-// Relative times are the fixture's, not the page's: "2m ago" and "1m ago" are the same piece.
-const ago = /\b\d+\s*[a-z]*\s+ago\b/gi
+// Relative times are the fixture's or live, not the page's: "2m ago", "11 days ago" and
+// "In 9 minutes" are the same piece.
+const ago = /\b(?:\d+\s*[a-z]*\s+ago|in\s+\d+\s+[a-z]+)\b/gi
 /**
  * A count or ping alone, such as "972.7K", "6,336" or "52 ms". Modrinth's counts and servers' pings
  * move between the old App's capture and the new App's check, so only their form has to match.

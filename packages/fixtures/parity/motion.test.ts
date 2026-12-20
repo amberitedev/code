@@ -27,8 +27,24 @@ describe('comparing motion', () => {
 			),
 		).toEqual([
 			'animates differently: opacity on div "Survival" at x 70, y 337: runs 150ms ease-in-out, ' +
-				'the old App 100ms ease-out; starts 0ms after the step, the old App 336ms',
+				'the old App 100ms ease-out; begins 0ms after the step, the old App 336ms',
 		])
+	})
+
+	it('counts a CSS delay and a JavaScript wait alike', () => {
+		const old = animated({ start: 386 })
+		expect(compareMotion([old], [animated({ delay: 50 })])).toEqual([])
+	})
+
+	it('pairs a move written as transform with one written as translate, by timing', () => {
+		const old = animated({ keyframes: 'transform translate(-19px, -8px) > translate(0px)' })
+		expect(compareMotion([old], [animated({ keyframes: 'translate -19px -8px > none' })])).toEqual(
+			[],
+		)
+	})
+
+	it('leaves out visibility, which only flips with a fade', () => {
+		expect(compareMotion([animated({ keyframes: 'visibility hidden > visible' })], [])).toEqual([])
 	})
 
 	it('reads a scale of none as a scale of 1', () => {

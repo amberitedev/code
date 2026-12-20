@@ -160,7 +160,8 @@ const STATES: ReadonlyArray<State> = [
 		at: '/',
 		sizes: ['normal'],
 		whole: true,
-		steps: [{ click: 'New instance' }, { press: 'Escape' }],
+		// The old dialog ignores Escape (its project search swallows the key), so close it the way both take.
+		steps: [{ click: 'New instance' }, { click: 'Close' }],
 	},
 	{
 		id: 'instance/hover-row',

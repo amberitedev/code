@@ -116,6 +116,9 @@ export const fakeClients = (state: FixtureState) => {
 					Stream.make(instance(instanceId)?.invites ?? []),
 				WatchSharedInstanceHistory: ({ instanceId }) =>
 					Stream.make(instance(instanceId)?.history ?? []),
+				// No fixture has launched the game, so there are no logs.
+				ListInstanceLogs: () => Effect.succeed([]),
+				WatchLiveLog: () => Stream.make({ _tag: 'Buffered' as const, output: '' }),
 				// No fixture links a modpack yet.
 				GetLinkedModpack: () => Effect.succeed(null),
 			}),
