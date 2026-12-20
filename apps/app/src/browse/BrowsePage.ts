@@ -9,6 +9,7 @@ import { GetTags, SearchProjects } from '@amberite/client-runtime/queries/modrin
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
@@ -29,6 +30,7 @@ import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import LeftArrowIcon from '@modrinth/assets/icons/left-arrow.svg?view'
 import LockIcon from '@modrinth/assets/icons/lock.svg?view'
+import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
@@ -42,7 +44,17 @@ import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { OnboardingSidebar } from '../account/components/Onboarding.ts'
 import { causeMessage } from '../causeMessage.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
-import { AlreadyInstalled, InstallModpack, InstallProject, loadersOf } from '../content/install.ts'
+import {
+	AlreadyInstalled,
+	InstallModpack,
+	InstallProject,
+	InstallServerProject,
+	loadersOf,
+	ServerInstall,
+} from '../content/install.ts'
+import { JoinServerProject } from '../playing/commands.ts'
+import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
+import { ServerPings } from '../playing/components/InstanceWorlds.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
 import {
@@ -52,6 +64,8 @@ import {
 	filterGroups,
 	HideInstalled,
 	optionLabel,
+	serverClausesOf,
+	serverFilterGroups,
 	type FilterValue,
 } from './BrowseFilters.ts'
 import { InstallToInstanceModal, Picking } from './InstallToInstanceModal.ts'
@@ -71,6 +85,13 @@ const messages = defineMessages({
 	follows: { id: 'browse.sort.follows', defaultMessage: 'Follows' },
 	newest: { id: 'browse.sort.newest', defaultMessage: 'Date published' },
 	updated: { id: 'browse.sort.updated', defaultMessage: 'Date updated' },
+	plays: { id: 'browse.sort.verified-plays', defaultMessage: 'Verified Plays' },
+	players: { id: 'browse.sort.players', defaultMessage: 'Players' },
+	followers: { id: 'browse.sort.followers', defaultMessage: 'Followers' },
+	datePublished: { id: 'browse.sort.date-published', defaultMessage: 'Date Published' },
+	dateUpdated: { id: 'browse.sort.date-updated', defaultMessage: 'Date Updated' },
+	alreadyAdded: { id: 'app.browse.already-added', defaultMessage: 'Already added' },
+	playFailed: { id: 'browse.server.play-failed', defaultMessage: 'Could not start the game' },
 	installFailed: { id: 'browse.install-failed', defaultMessage: 'Could not install {project}' },
 	addToInstance: { id: 'app.browse.add-to-an-instance', defaultMessage: 'Add to an instance' },
 	hideInstalledModpacks: {
@@ -91,7 +112,41 @@ const SORT_LABELS = {
 	follows: messages.follows,
 	newest: messages.newest,
 	updated: messages.updated,
+	'minecraft_java_server.verified_plays_2w': messages.plays,
+	'minecraft_java_server.ping.data.players_online': messages.players,
+	date_created: messages.datePublished,
+	date_modified: messages.dateUpdated,
 } as const
+
+/** The server filter sections that start closed. */
+const CLOSED_SERVER_GROUPS = [
+	'server_category_minecraft_server_meta',
+	'server_category_minecraft_server_community',
+	'server_game_version',
+	'server_status',
+]
+
+/** The sorts each kind of search offers: servers rank by plays and players, not downloads. */
+const SORTS = {
+	project: ['relevance', 'downloads', 'follows', 'newest', 'updated'],
+	server: [
+		'relevance',
+		'minecraft_java_server.verified_plays_2w',
+		'minecraft_java_server.ping.data.players_online',
+		'follows',
+		'date_created',
+		'date_modified',
+	],
+} as const satisfies Record<string, ReadonlyArray<typeof SearchIndex.Type>>
+
+// `follows` is labelled "Followers" on the Servers tab.
+const sortOf = (projectType: string, sort: typeof SearchIndex.Type) =>
+	(SORTS[projectType === 'server' ? 'server' : 'project'] as ReadonlyArray<string>).includes(sort)
+		? sort
+		: 'relevance'
+
+const sortLabel = (projectType: string, sort: keyof typeof SORT_LABELS) =>
+	projectType === 'server' && sort === 'follows' ? messages.followers : SORT_LABELS[sort]
 
 const FilterValueSchema = Schema.Struct({ type: Schema.String, option: Schema.String })
 
@@ -114,6 +169,12 @@ const Message = UiSchema.TaggedEnum({
 		iconUrl: Schema.NullOr(Schema.String),
 		targets: Schema.Array(Schema.Struct({ game_version: Schema.String, loader: Schema.String })),
 	},
+	InstallServerForPlay: { server: Schema.Struct(ServerInstall.fields) },
+	ClickedPlay: { server: Schema.Struct(ServerInstall.fields) },
+	Played: { projectId: Schema.String },
+	NeededMinecraftAccount: { projectId: Schema.String },
+	FailedPlay: { projectId: Schema.String, reason: Schema.String },
+	ClosedMinecraftRequired: {},
 	ClickedBack: {},
 	ClosedPicker: {},
 	Installed: { projectId: Schema.String },
@@ -147,6 +208,9 @@ export const BrowsePage = Html.component({
 		unlocked: Schema.Array(Schema.String),
 		hideInstalled: Schema.Boolean,
 		installing: Schema.Array(Schema.String),
+		minecraftRequired: Schema.Boolean,
+		/** Servers installed to be played, once the install finishes. */
+		playing: Schema.Record(Schema.String, Schema.Struct(ServerInstall.fields)),
 		/** The title of each project an install was asked for, to name it if the install fails. */
 		titles: Schema.Record(Schema.String, Schema.String),
 		picking: Schema.NullOr(Picking),
@@ -170,6 +234,17 @@ export const BrowsePage = Html.component({
 					: [{ where: whereOf(props.coreId), instanceId: props.instanceId }],
 		},
 		tags: { query: GetTags, args: () => ({}) },
+		pings: {
+			query: ServerPings,
+			args: ({ props, queries }) => ({
+				addresses:
+					props.projectType === 'server' && AsyncResult.isSuccess(queries.results)
+						? queries.results.value.hits.flatMap((hit) =>
+								hit.minecraftJavaServer?.address ? [hit.minecraftJavaServer.address] : [],
+							)
+						: [],
+			}),
+		},
 		instances: { query: LocalInstances, args: () => ({}) },
 		results: {
 			query: SearchProjects,
@@ -178,9 +253,20 @@ export const BrowsePage = Html.component({
 				const target =
 					instance !== undefined && AsyncResult.isSuccess(instance) ? instance.value : undefined
 				const locked = (id: string) => target !== undefined && !model.unlocked.includes(id)
+				if (props.projectType === 'server')
+					return {
+						query: model.query,
+						index: SORTS.server.includes(model.sort as never) ? model.sort : 'relevance',
+						offset: model.page * model.size,
+						limit: model.size,
+						filters: [
+							anyOf('project_types', ['minecraft_java_server']),
+							...serverClausesOf(model.selected),
+						],
+					}
 				return {
 					query: model.query,
-					index: model.sort,
+					index: SORTS.project.includes(model.sort as never) ? model.sort : 'relevance',
 					offset: model.page * model.size,
 					limit: model.size,
 					filters: [
@@ -202,16 +288,19 @@ export const BrowsePage = Html.component({
 	},
 })
 	.make({
-		init: () => ({
+		init: ({ props }) => ({
 			query: '',
 			sort: 'relevance',
 			size: 20,
 			page: 0,
-			selected: [],
+			// Servers start on the ones that answered Modrinth's last ping.
+			selected: props.projectType === 'server' ? [{ type: 'server_status', option: 'online' }] : [],
 			opened: {},
 			unlocked: [],
 			hideInstalled: false,
 			installing: [],
+			minecraftRequired: false,
+			playing: {},
 			titles: {},
 			picking: null,
 			duplicating: null,
@@ -267,6 +356,31 @@ export const BrowsePage = Html.component({
 					}),
 				)
 			},
+			// Plays the server from the instance that has it, installing one first if none does.
+			ClickedPlay: ($, { server }) =>
+				$.evolve({
+					installing: (ids) => [...ids, server.projectId],
+					titles: (titles) => ({ ...titles, [server.projectId]: server.name }),
+				}).run(join(server)),
+			InstallServerForPlay: ($, { server }) =>
+				$.evolve({ playing: (playing) => ({ ...playing, [server.projectId]: server }) }).run(
+					InstallServerProject.make(server),
+				),
+			Played: ($, { projectId }) => $.evolve(without(projectId)),
+			NeededMinecraftAccount: ($, { projectId }) =>
+				$.evolve(without(projectId)).evolve({ minecraftRequired: true }),
+			ClosedMinecraftRequired: ($) => $.evolve({ minecraftRequired: false }),
+			FailedPlay: ($, { projectId, reason }) =>
+				$.evolve(without(projectId)).send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(messages.playFailed),
+							text: reason,
+							type: 'error',
+						},
+					}),
+				),
 			ClickedBack: ($) =>
 				$.props.instanceId === undefined
 					? $.model
@@ -292,10 +406,14 @@ export const BrowsePage = Html.component({
 				)
 			},
 			ClosedDuplicate: ($) => $.evolve({ duplicating: null }),
-			Installed: ($, { projectId }) =>
-				$.evolve({ installing: (ids) => ids.filter((id) => id !== projectId) }),
+			Installed: ($, { projectId }) => {
+				const server = $.model.playing[projectId]
+				return server === undefined
+					? $.evolve({ installing: (ids) => ids.filter((id) => id !== projectId) })
+					: $.run(join(server))
+			},
 			InstallFailed: ($, { projectId, reason }) =>
-				$.evolve({ installing: (ids) => ids.filter((id) => id !== projectId) }).send(
+				$.evolve(without(projectId)).send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {
@@ -329,6 +447,18 @@ export const BrowsePage = Html.component({
 						)
 					: [],
 			)
+			const pings = AsyncResult.isSuccess(h.queries.pings) ? h.queries.pings.value : undefined
+			const serverProjectIds = new Set(
+				AsyncResult.isSuccess(instances)
+					? instances.value.flatMap(({ link }) =>
+							link?._tag === 'ServerProject'
+								? [link.projectId]
+								: link?._tag === 'ServerProjectModpack'
+									? [link.serverProjectId]
+									: [],
+						)
+					: [],
+			)
 			const hideable = instanceId !== undefined || projectType === 'modpack'
 			const search =
 				instanceId === undefined
@@ -336,7 +466,12 @@ export const BrowsePage = Html.component({
 					: { i: instanceId, ...(coreId === undefined ? {} : { core: coreId }) }
 			const typeLabel = intl.formatMessage(getProjectTypeCategoryMessage(projectType)).toLowerCase()
 			const tags = AsyncResult.isSuccess(h.queries.tags) ? h.queries.tags.value : undefined
-			const groups = tags === undefined ? [] : filterGroups(intl, projectType, tags)
+			const groups =
+				tags === undefined
+					? []
+					: projectType === 'server'
+						? serverFilterGroups(intl, tags)
+						: filterGroups(intl, projectType, tags)
 			const lockedGroup = (id: string) =>
 				target !== undefined &&
 				!model.unlocked.includes(id) &&
@@ -394,10 +529,12 @@ export const BrowsePage = Html.component({
 											.map((s) => s.option),
 										open:
 											model.opened[group.id] ??
-											(lockedGroup(group.id) ||
-												group.id.startsWith('category:') ||
-												group.id === 'environment' ||
-												group.id === 'license'),
+											(projectType === 'server'
+												? !CLOSED_SERVER_GROUPS.includes(group.id)
+												: lockedGroup(group.id) ||
+													group.id.startsWith('category:') ||
+													group.id === 'environment' ||
+													group.id === 'license'),
 										locked: lockedGroup(group.id),
 										provided: optionLabel(groups, {
 											type: group.id,
@@ -516,11 +653,13 @@ export const BrowsePage = Html.component({
 										key: 'sort',
 										prefix: 'Sort by: ',
 										width: 'w-64',
-										options: SearchIndex.literals.map((option) => ({
-											value: option,
-											label: intl.formatMessage(SORT_LABELS[option]),
-										})),
-										value: model.sort,
+										options: SORTS[projectType === 'server' ? 'server' : 'project'].map(
+											(option) => ({
+												value: option,
+												label: intl.formatMessage(sortLabel(projectType, option)),
+											}),
+										),
+										value: sortOf(projectType, model.sort),
 										onSelect: (sort) => Message.Sorted({ sort }),
 									}),
 									Combobox(h, {
@@ -557,19 +696,31 @@ export const BrowsePage = Html.component({
 												.children(h.p.children(intl.formatMessage(messages.noResults)))
 										: ProjectCardList(h).children(
 												hits.map((hit) =>
-													Card(h, intl, hit, {
-														href: AppRoute.Description.href({
-															params: { id: hit.projectId },
-															search,
-														}),
-														installed: installed.has(hit.projectId),
-														installing: model.installing.includes(hit.projectId),
-														published: model.sort === 'newest',
-														inInstance: instanceId !== undefined || projectType === 'modpack',
-														projectType,
-														excludeLoaders,
-														deprioritizedTags,
-													}),
+													projectType === 'server'
+														? ServerCard(h, intl, hit, {
+																href: AppRoute.Description.href({
+																	params: { id: hit.slug ?? hit.projectId },
+																	search,
+																}),
+																installed: [...serverProjectIds].includes(hit.projectId),
+																busy: model.installing.includes(hit.projectId),
+																ping:
+																	pings?.[hit.minecraftJavaServer?.address ?? '']?.ping ??
+																	undefined,
+															})
+														: Card(h, intl, hit, {
+																href: AppRoute.Description.href({
+																	params: { id: hit.projectId },
+																	search,
+																}),
+																installed: installed.has(hit.projectId),
+																installing: model.installing.includes(hit.projectId),
+																published: model.sort === 'newest',
+																inInstance: instanceId !== undefined || projectType === 'modpack',
+																projectType,
+																excludeLoaders,
+																deprioritizedTags,
+															}),
 												),
 											),
 									h.div.class('mt-3 flex justify-end').children(pager),
@@ -581,6 +732,11 @@ export const BrowsePage = Html.component({
 						key: 'picker',
 						props: { picking: model.picking },
 						onEmit: { Closed: () => Message.ClosedPicker() },
+					}),
+					MinecraftRequiredModal(h, {
+						key: 'minecraft-required',
+						props: { open: model.minecraftRequired },
+						onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
 					}),
 					ModpackAlreadyInstalledModal(h, {
 						key: 'duplicate',
@@ -604,11 +760,36 @@ export const BrowsePage = Html.component({
 				LocalInstances.layer,
 				InstallProject.layer,
 				InstallModpack.layer,
+				InstallServerProject.layer,
+				JoinServerProject.layer,
+				ServerPings.layer,
 			),
 		),
 	)
 
 type H = Html.H<typeof Message.Type>
+
+/** The changes that end a project's install or play: it is no longer pending. */
+const without = (projectId: string) => ({
+	installing: (ids: ReadonlyArray<string>) => ids.filter((id) => id !== projectId),
+	playing: (playing: Readonly<Record<string, ServerInstall>>) =>
+		Object.fromEntries(Object.entries(playing).filter(([id]) => id !== projectId)),
+})
+
+/** Joins a server from the instance that plays it; `InstallServerForPlay` when none does. */
+const join = (server: ServerInstall) =>
+	JoinServerProject.make({ projectId: server.projectId }).pipe(
+		Command.match({
+			onSuccess: (instanceId) =>
+				instanceId === null
+					? Message.InstallServerForPlay({ server })
+					: Message.Played({ projectId: server.projectId }),
+			onFailure: (error) =>
+				error._tag === 'MinecraftAccountRequired'
+					? Message.NeededMinecraftAccount({ projectId: server.projectId })
+					: Message.FailedPlay({ projectId: server.projectId, reason: error.reason }),
+		}),
+	)
 
 const whereOf = (coreId: string | undefined): Where =>
 	coreId === undefined ? { _tag: 'Local' } : { _tag: 'Core', coreId, name: coreId }
@@ -655,6 +836,86 @@ const Pills = (
 				.children(LockIcon(h), label),
 		),
 	)
+
+/** A server search result: its stats and tags, and adding or playing it. */
+const ServerCard = (
+	h: H,
+	intl: VIntl,
+	hit: SearchHit,
+	{
+		href,
+		installed,
+		busy,
+		ping,
+	}: {
+		readonly href: string
+		readonly installed: boolean
+		readonly busy: boolean
+		/** Milliseconds, once the App has pinged the server. */
+		readonly ping: number | undefined
+	},
+) => {
+	const server = hit.minecraftJavaServer
+	const content = server?.content
+	const address = server?.address
+	return ProjectCard(h, {
+		key: hit.projectId,
+		intl,
+		link: href,
+		iconUrl: hit.iconUrl ?? null,
+		tintBy: hit.projectId,
+		title: hit.title,
+		summary: hit.description,
+		tags: hit.categories,
+		maxTags: 2,
+		excludeLoaders: true,
+		server: {
+			online: server?.ping?.data?.playersOnline ?? 0,
+			statusOnline: server?.ping?.data != null,
+			recentPlays: server?.verifiedPlays2w ?? 0,
+			ping,
+			region: hit.minecraftServer?.region,
+			modpack:
+				content?.kind === 'modpack' && content.projectName
+					? {
+							name: content.projectName,
+							icon: content.projectIcon,
+							custom: content.projectId === hit.projectId,
+						}
+					: undefined,
+		},
+		actions: h.div.class('flex gap-2').children(
+			Tooltip(h, {
+				key: `add:${hit.projectId}`,
+				text: intl.formatMessage(
+					installed ? messages.alreadyAdded : commonMessages.addServerToInstanceButton,
+				),
+				trigger: IconButton(h, {
+					label: intl.formatMessage(commonMessages.addServerToInstanceButton),
+					disabled: installed,
+				}).children(installed ? CheckIcon(h) : PlusIcon(h)),
+			}),
+			Button(h, { disabled: busy || address == null || content == null })
+				.key('play')
+				.on(
+					'click',
+					Message.ClickedPlay({
+						server: {
+							projectId: hit.projectId,
+							name: hit.title,
+							iconUrl: hit.iconUrl ?? null,
+							address: address ?? '',
+							content: content ?? { kind: 'vanilla', supportedGameVersions: [] },
+						},
+					}),
+				)
+				.children(
+					PlayIcon(h),
+					intl.formatMessage(busy ? commonMessages.installingLabel : commonMessages.playButton),
+				),
+		),
+	})
+}
 
 /** The tags a card shows: its categories and loaders, with a modpack's own loaders in place of `mrpack`. */
 const cardTags = (hit: SearchHit, displayOnly: boolean) => {

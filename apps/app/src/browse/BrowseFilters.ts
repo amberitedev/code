@@ -11,6 +11,11 @@ import {
 	getLoaderMessage,
 } from '@amberite/ui/utils/tag-messages'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import {
+	SERVER_CATEGORY_ICON_MAP,
+	SERVER_LANGUAGES,
+	SERVER_REGIONS,
+} from '@amberite/ui/utils/server-search'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import ClientIcon from '@modrinth/assets/icons/client.svg?view'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
@@ -39,6 +44,14 @@ const messages = defineMessages({
 	client: { id: 'search.filter_type.environment.client', defaultMessage: 'Client' },
 	server: { id: 'search.filter_type.environment.server', defaultMessage: 'Server' },
 	license: { id: 'search.filter_type.license', defaultMessage: 'License' },
+	serverType: { id: 'search.filter_type.server_content_type', defaultMessage: 'Type' },
+	vanilla: { id: 'search.server_content_type.vanilla', defaultMessage: 'Vanilla' },
+	modded: { id: 'search.server_content_type.modpack', defaultMessage: 'Modded' },
+	region: { id: 'search.filter_type.server_region', defaultMessage: 'Region' },
+	language: { id: 'search.filter_type.server_language', defaultMessage: 'Language' },
+	status: { id: 'search.filter_type.server_status', defaultMessage: 'Status' },
+	online: { id: 'project.server.status.online', defaultMessage: 'Online' },
+	offline: { id: 'project.server.status.offline', defaultMessage: 'Offline' },
 	openSource: { id: 'search.filter_type.license.open_source', defaultMessage: 'Open source' },
 	lockedGameVersion: {
 		id: 'search.filter.locked.instance-game-version.title',
@@ -166,6 +179,119 @@ export const filterGroups = (
 					},
 				]),
 	]
+}
+
+/** The server types the filter sections for servers follow, in the old order. */
+const SERVER_HEADERS = [
+	'minecraft_server_features',
+	'minecraft_server_gameplay',
+	'minecraft_server_meta',
+	'minecraft_server_community',
+]
+
+/** The filter sections the Servers tab shows: type, categories, game version, region, language, status. */
+export const serverFilterGroups = (
+	intl: VIntl,
+	tags: {
+		readonly categories: ReadonlyArray<Category>
+		readonly gameVersions: ReadonlyArray<GameVersion>
+	},
+): ReadonlyArray<FilterGroup> => {
+	const option = (id: string, label: string, icon?: Icon) => ({
+		id,
+		label,
+		icon,
+		color: undefined,
+	})
+	return [
+		{
+			id: 'server_content_type',
+			title: intl.formatMessage(messages.serverType),
+			options: [
+				option('vanilla', intl.formatMessage(messages.vanilla)),
+				option('modpack', intl.formatMessage(messages.modded)),
+			],
+		},
+		...SERVER_HEADERS.map((header) => {
+			const message = getCategoryHeaderMessage(header)
+			return {
+				id: `server_category_${header}`,
+				title: message ? intl.formatMessage(message) : header,
+				options: tags.categories
+					.filter((c) => c.projectType === 'minecraft_java_server' && c.header === header)
+					.map((c) => {
+						const label = getCategoryMessage(c.name)
+						return option(
+							c.name,
+							label ? intl.formatMessage(label) : c.name,
+							getCategoryIcon(SERVER_CATEGORY_ICON_MAP[c.name] ?? c.name),
+						)
+					})
+					.sort(
+						(a, b) =>
+							Number(b.id === 'pokemon') - Number(a.id === 'pokemon') ||
+							a.label.localeCompare(b.label, intl.locale, { numeric: true }),
+					),
+			}
+		}),
+		{
+			id: 'server_game_version',
+			title: intl.formatMessage(messages.gameVersion),
+			options: tags.gameVersions
+				.filter((version) => version.versionType === 'release')
+				.map((version) => option(version.version, version.version)),
+		},
+		{
+			id: 'server_region',
+			title: intl.formatMessage(messages.region),
+			options: Object.entries(SERVER_REGIONS)
+				.map(([code, name]) => option(code, intl.formatMessage(name)))
+				.sort((a, b) => a.label.localeCompare(b.label, intl.locale)),
+		},
+		{
+			id: 'server_language',
+			title: intl.formatMessage(messages.language),
+			options: Object.entries(SERVER_LANGUAGES)
+				.map(([code, name]) => option(code, intl.formatMessage(name)))
+				.sort(
+					(a, b) =>
+						Number(b.id === 'en') - Number(a.id === 'en') ||
+						a.label.localeCompare(b.label, intl.locale),
+				),
+		},
+		{
+			id: 'server_status',
+			title: intl.formatMessage(messages.status),
+			options: [
+				option('online', intl.formatMessage(messages.online)),
+				option('offline', intl.formatMessage(messages.offline)),
+			],
+		},
+	]
+}
+
+/** The search field each server filter section matches. */
+const SERVER_FIELDS: Readonly<Record<string, string>> = {
+	server_content_type: 'minecraft_java_server.content.kind',
+	server_game_version: 'game_versions',
+	server_region: 'minecraft_server.region',
+	server_language: 'minecraft_server.languages',
+}
+
+/** Modrinth's v3 filter clauses for the picked server options: a section's options are alternatives. */
+export const serverClausesOf = (selected: ReadonlyArray<FilterValue>): Array<string> => {
+	const types = [...new Set(selected.map((s) => s.type))]
+	return types.flatMap((type) => {
+		const options = selected.filter((s) => s.type === type).map((s) => s.option)
+		if (type === 'server_status') {
+			// Modrinth lists a server as online when its last ping answered.
+			return [
+				`minecraft_java_server.ping.data ${options[0] === 'online' ? 'EXISTS' : 'NOT EXISTS'}`,
+			]
+		}
+		const field = type.startsWith('server_category_') ? 'categories' : SERVER_FIELDS[type]
+		return field === undefined ? [] : [anyOf(field, options)]
+	})
 }
 
 /** The environments a client or server filter matches, as Modrinth's search names them. */

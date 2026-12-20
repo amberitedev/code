@@ -7,6 +7,13 @@ import type { VIntl } from '../../../composables/i18n.ts'
 import { AutoLink } from '../../base/AutoLink.ts'
 import { Avatar } from '../../base/Avatar.ts'
 import { SmartClickable } from '../../base/SmartClickable.ts'
+import {
+	ServerModpackContent,
+	ServerOnlinePlayers,
+	ServerPing,
+	ServerRecentPlays,
+	ServerRegion,
+} from '../server/ServerCardParts.ts'
 import { ProjectCardAuthor, type ProjectCardAuthorDetails } from './ProjectCardAuthor.ts'
 import { ProjectCardDate } from './ProjectCardDate.ts'
 import { ProjectCardEnvironment } from './ProjectCardEnvironment.ts'
@@ -42,6 +49,8 @@ export const ProjectCard = <M, R = never>(
 		environment,
 		actions,
 		tintBy,
+		maxTags,
+		server,
 	}: {
 		readonly key: string
 		readonly intl: VIntl
@@ -63,6 +72,26 @@ export const ProjectCard = <M, R = never>(
 		readonly environment?: string | undefined
 		readonly actions?: View.Content<M, R> | undefined
 		readonly tintBy?: string | undefined
+		/** Overrides the number of tags shown. */
+		readonly maxTags?: number | undefined
+		/** A server project's stats, shown ahead of its tags. */
+		readonly server?:
+			| {
+					readonly online: number
+					readonly statusOnline: boolean
+					readonly recentPlays: number
+					/** Milliseconds, once the App has pinged the server. */
+					readonly ping?: number | undefined
+					readonly region?: string | null | undefined
+					readonly modpack?:
+						| {
+								readonly name: string
+								readonly icon: string | null | undefined
+								readonly custom: boolean
+						  }
+						| undefined
+			  }
+			| undefined
 	},
 ) => {
 	const hasActions = actions !== undefined
@@ -138,19 +167,39 @@ export const ProjectCard = <M, R = never>(
 										ProjectCardDate(h, { intl, date, type: dateType }),
 								),
 							h.div.class('mt-auto flex items-center gap-3 grid-project-card-list__tags').children(
-								h.div.class('flex items-center gap-1 w-full').children(
-									env,
-									tags &&
-										ProjectCardTags(h, {
+								h.div.class('flex items-center gap-2 w-full').children(
+									server &&
+										ServerOnlinePlayers(h, {
 											intl,
-											tags,
-											...(allTags === undefined
-												? {}
-												: { extraTags: allTags.filter((tag) => !tags.includes(tag)) }),
-											...(excludeLoaders === undefined ? {} : { excludeLoaders }),
-											...(deprioritizedTags === undefined ? {} : { deprioritizedTags }),
-											maxTags: (hasActions ? 4 : 5) + (env ? 0 : 1),
-										}),
+											online: server.online,
+											statusOnline: server.statusOnline,
+										}).key('online'),
+									server &&
+										ServerRecentPlays(h, { intl, recentPlays: server.recentPlays }).key('plays'),
+									h.div.class('flex items-center gap-1').children(
+										server &&
+											ServerPing(h, {
+												intl,
+												...(server.ping === undefined ? {} : { ping: server.ping }),
+												statusOnline: server.statusOnline,
+											}).key('ping'),
+										server?.region &&
+											ServerRegion(h, { intl, region: server.region }).key('region'),
+										env,
+										tags &&
+											ProjectCardTags(h, {
+												intl,
+												tags,
+												...(allTags === undefined
+													? {}
+													: { extraTags: allTags.filter((tag) => !tags.includes(tag)) }),
+												...(excludeLoaders === undefined ? {} : { excludeLoaders }),
+												...(deprioritizedTags === undefined ? {} : { deprioritizedTags }),
+												maxTags: (maxTags ?? (hasActions ? 4 : 5)) + (env ? 0 : 1),
+											}),
+									),
+									server?.modpack &&
+										ServerModpackContent(h, { key, intl, ...server.modpack }).key('modpack'),
 								),
 							),
 						),

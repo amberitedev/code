@@ -209,7 +209,7 @@ const Ping = Schema.Struct({
 })
 
 /** Each server's ping, by address. An unreachable server is null. */
-class ServerPings extends Query.Service<ServerPings>()('playing/ServerPings', {
+export class ServerPings extends Query.Service<ServerPings>()('playing/ServerPings', {
 	args: { addresses: Schema.Array(Schema.String) },
 	success: Schema.Record(Schema.String, Schema.NullOr(Ping)),
 	staleTime: '1 minute',

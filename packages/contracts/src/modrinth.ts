@@ -251,7 +251,17 @@ export const ServerContent = Schema.Union([
 		/** The modpack's project, which may be the server project itself. */
 		projectId: Schema.String,
 		versionId: Schema.String,
-	}).pipe(Schema.encodeKeys({ projectId: 'project_id', versionId: 'version_id' })),
+		/** What search results name the modpack, to show it without another request. */
+		projectName: Schema.optionalKey(Schema.NullOr(Schema.String)),
+		projectIcon: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	}).pipe(
+		Schema.encodeKeys({
+			projectId: 'project_id',
+			versionId: 'version_id',
+			projectName: 'project_name',
+			projectIcon: 'project_icon',
+		}),
+	),
 	Schema.Struct({
 		kind: Schema.Literal('vanilla'),
 		supportedGameVersions: Schema.Array(Schema.String),
@@ -347,6 +357,7 @@ export const SearchHit = Schema.Struct({
 		Schema.NullOr(
 			Schema.Struct({
 				address: Schema.optionalKey(Schema.NullOr(Schema.String)),
+				content: Schema.optionalKey(Schema.NullOr(ServerContent)),
 				verifiedPlays2w: Schema.optionalKey(Schema.Int),
 				/** Present when the server answered Modrinth's last ping. */
 				ping: Schema.optionalKey(
@@ -354,12 +365,9 @@ export const SearchHit = Schema.Struct({
 						Schema.Struct({
 							data: Schema.optionalKey(
 								Schema.NullOr(
-									Schema.Struct({
-										playersOnline: Schema.optionalKey(Schema.Int),
-										latency: Schema.optionalKey(
-											Schema.Struct({ secs: Schema.Int, nanos: Schema.Int }),
-										),
-									}).pipe(Schema.encodeKeys({ playersOnline: 'players_online' })),
+									Schema.Struct({ playersOnline: Schema.optionalKey(Schema.Int) }).pipe(
+										Schema.encodeKeys({ playersOnline: 'players_online' }),
+									),
 								),
 							),
 						}),
@@ -407,6 +415,11 @@ export const SearchIndex = Schema.Literals([
 	'follows',
 	'newest',
 	'updated',
+	// Servers sort by these.
+	'minecraft_java_server.verified_plays_2w',
+	'minecraft_java_server.ping.data.players_online',
+	'date_created',
+	'date_modified',
 ])
 
 export const UserRole = Schema.Literals(['developer', 'moderator', 'admin'])
