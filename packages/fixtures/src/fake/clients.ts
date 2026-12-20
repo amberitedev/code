@@ -5,6 +5,7 @@ import { Engine } from '@amberite/client-runtime/engine'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { Session } from '@amberite/client-runtime/session'
 import { AccountAuth, CurrentAccount } from '@amberite/contracts/backend'
+import { PROTOCOL_VERSION } from '@amberite/contracts/core'
 import { CoreRpcs } from '@amberite/contracts/core-rpcs'
 import { DesktopRpcs } from '@amberite/contracts/desktop'
 import { EngineRpcs, HostAccess } from '@amberite/contracts/engine'
@@ -17,6 +18,8 @@ import { RpcTest } from 'effect/rpc'
 import type { FixtureState } from '../state.ts'
 import { fakeGroup } from './rpcs.ts'
 import { defaultSkins } from './skins.ts'
+
+const GIB = 1024 ** 3
 
 // Whoever calls is the fixture's own account, or the engine's owner.
 const auth = Layer.mergeAll(
@@ -138,6 +141,22 @@ export const fakeClients = (state: FixtureState) => {
 				WatchLiveLog: () => Stream.make({ _tag: 'Buffered' as const, output: '' }),
 				// No fixture links a modpack yet.
 				GetLinkedModpack: () => Effect.succeed(null),
+				// 16 GiB, in KiB, for the memory slider.
+				GetSystemMemory: () => Effect.succeed(16 * 1024 * 1024),
+				// A store holding the fixture's game files, with the default 5 GiB kept for later.
+				GetStoreUsage: () =>
+					Effect.succeed({
+						uniqueBytes: 1228 * 1024 ** 2,
+						sharedBytes: 410 * 1024 ** 2,
+						unusedCacheBytes: 0,
+						estimatedSavedBytes: 410 * 1024 ** 2,
+						privateCopyBytes: 0,
+						objectCount: 1200,
+						damagedObjects: 0,
+						cacheLimitBytes: 5 * GIB,
+					}),
+				// Shares keep their last 10 versions.
+				GetSharedHistorySettings: () => Effect.succeed({ kept: 10, entries: {} }),
 			}),
 			auth,
 		]),
@@ -153,6 +172,8 @@ export const fakeClients = (state: FixtureState) => {
 						),
 					),
 				ListCores: () => Effect.succeed(state.cores),
+				// Nothing stored on anyone's Core yet, out of the free allowance.
+				GetShareStorage: () => Effect.succeed({ used: 0, allowance: 3 * GIB, shares: [] }),
 				// Nothing synced from another device, and nothing reads a save back.
 				GetChosenPreferences: () => Effect.succeed({}),
 				EditPreferences: () => Effect.never,
@@ -169,6 +190,24 @@ export const fakeClients = (state: FixtureState) => {
 					WatchWorkflows: () => Stream.make([]),
 					// No fixture makes a server yet.
 					WatchServers: () => Stream.make([]),
+					CheckHealth: () =>
+						Effect.succeed({
+							protocol: PROTOCOL_VERSION,
+							version: '0.0.0',
+							coreId: state.cores[0]?.id ?? '',
+						}),
+					// A fresh Core: pooling on, nothing stored, not yet a service.
+					GetStorage: () =>
+						Effect.succeed({
+							enabled: true,
+							cap: 20 * GIB,
+							egressCap: 50 * GIB,
+							used: 0,
+							free: 624 * GIB,
+							egressToday: 0,
+							service: false,
+							versions: 0,
+						}),
 				}).pipe(Layer.merge(auth)),
 			),
 			(handlers) =>

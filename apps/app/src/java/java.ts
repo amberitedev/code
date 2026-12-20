@@ -83,6 +83,16 @@ export class JavaVersions extends Query.Service<JavaVersions>()('java/JavaVersio
 	)
 }
 
+/** This computer's memory in KiB, which caps what an instance can be given. */
+export class SystemMemory extends Query.Service<SystemMemory>()('java/SystemMemory', {
+	success: Schema.Number,
+	staleTime: 'Infinity',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(Engine, (engine) => () => engine.GetSystemMemory().pipe(Effect.orDie)),
+	)
+}
+
 /** The Java installs on this computer, of one major version when it is given. */
 export class FoundJavaInstalls extends Query.Service<FoundJavaInstalls>()(
 	'java/FoundJavaInstalls',
