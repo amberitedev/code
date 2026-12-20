@@ -22,13 +22,16 @@ export const VersionChannelIndicator = <M>(
 		intl,
 		channel,
 		size = 'md',
+		asButton = false,
 	}: {
 		readonly intl: VIntl
 		readonly channel: string
 		readonly size?: keyof typeof sizes
+		/** A button, so a `Tooltip` can wrap it. */
+		readonly asButton?: boolean
 	},
 ) =>
-	h.div
+	(asButton ? h.button.attr('type', 'button').class('m-0 border-0 p-0') : h.div)
 		.class(
 			'flex items-center justify-center rounded-full font-bold',
 			sizes[size],

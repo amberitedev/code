@@ -657,11 +657,18 @@ export const ProjectVersions = <M>(
 					cells: {
 						channel: ({ row }) => [
 							h.div.class('flex items-center justify-center').children(
-								VersionChannelIndicator(h, { intl, channel: row.version.versionType })
-									.class('cursor-pointer')
-									.attr('data-no-row-click', '')
-									.attr('title', filterTooltip(row.version.versionType))
-									.on('click', toggle('channel', [row.version.versionType])),
+								Tooltip(h, {
+									key: `channel:${row.id}`,
+									text: filterTooltip(row.version.versionType),
+									trigger: VersionChannelIndicator(h, {
+										intl,
+										channel: row.version.versionType,
+										asButton: true,
+									})
+										.class('cursor-pointer')
+										.attr('data-no-row-click', '')
+										.on('click', toggle('channel', [row.version.versionType])),
+								}),
 							),
 						],
 						name: ({ row }) => [
