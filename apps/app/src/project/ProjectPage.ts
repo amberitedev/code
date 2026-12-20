@@ -12,12 +12,14 @@ import {
 	GetProjectVersions,
 	GetTags,
 	GetTeamMembers,
+	GetUser,
 	GetVersion,
 	GetVersionsV3,
 } from '@amberite/client-runtime/queries/modrinth'
 import { ClientSettings } from '@amberite/client-runtime/queries/settings/ClientSettings'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
+import { renderHighlightedString } from '@amberite/shared/highlight'
 import { renderString } from '@amberite/shared/markdown'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
@@ -29,6 +31,8 @@ import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header
 import { getCategoryIcon, getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
 import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 import LeftArrowIcon from '@modrinth/assets/icons/left-arrow.svg?view'
+import { BackToParentLink } from '@amberite/ui/components/base/BackToParentLink'
+import { VersionPage } from '@amberite/ui/components/version/VersionPage'
 import { Card } from '@amberite/ui/components/base/Card'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
@@ -48,6 +52,7 @@ import {
 	ProjectSidebarServerInfo,
 	ProjectSidebarTags,
 } from '@amberite/ui/components/project/ProjectSidebar'
+import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
 import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -127,6 +132,12 @@ const messages = defineMessages({
 	noChangelog: { id: 'project.version.no-changelog', defaultMessage: 'No changelog provided.' },
 	installFailed: { id: 'project.install-failed', defaultMessage: 'Could not install {project}' },
 	installed: { id: 'project.installed', defaultMessage: 'Installed {project}' },
+	allVersions: { id: 'app.project.version.all-versions', defaultMessage: 'All versions' },
+	installingVersion: { id: 'app.project.version.installing', defaultMessage: 'Installing' },
+	downloadInBrowser: {
+		id: 'app.project.version.download-in-browser',
+		defaultMessage: 'Download in browser',
+	},
 	copied: { id: 'project.about.server.copied', defaultMessage: 'Copied!' },
 	copiedText: {
 		id: 'project.about.server.copiedText',
@@ -173,6 +184,7 @@ const Message = UiSchema.TaggedEnum({
 	ClosedMinecraftRequired: {},
 	FailedPlay: { reason: Schema.String },
 	ClickedBack: {},
+	ChangedVersionMenu: { open: Schema.Boolean },
 	ClickedStop: { instanceId: Schema.String },
 	Stopped: {},
 	ClickedAddServer: { server: ServerToAdd },
@@ -182,6 +194,7 @@ const Message = UiSchema.TaggedEnum({
 	ClosedLicense: {},
 	ToggledDerivative: {},
 	CopiedAddress: {},
+	SearchedContent: { value: Schema.String },
 })
 
 /** Opens an app path, as a click on a table row does. */
@@ -244,6 +257,8 @@ export const ProjectPage = Html.component({
 		/** Set when the license is hovered or opened, so its text is fetched only for who asks. */
 		licenseWanted: Schema.Boolean,
 		derivativeExpanded: Schema.Boolean,
+		/** The version page's content search, which the old page showed but never applied. */
+		contentSearch: Schema.String,
 		/** What the versions tab filters by, or null until it is touched, when the instance's apply. */
 		filters: Schema.NullOr(
 			Schema.Struct({
@@ -257,6 +272,7 @@ export const ProjectPage = Html.component({
 		page: Schema.Number,
 		viewing: Schema.NullOr(Schema.String),
 		contextMenu: Schema.Boolean,
+		versionMenu: Schema.Boolean,
 		/** The filter dropdown that is open, for its chevron. */
 		openFilter: Schema.NullOr(Schema.String),
 	}),
@@ -312,6 +328,40 @@ export const ProjectPage = Html.component({
 				AsyncResult.isSuccess(queries.project) ? [{ ids: queries.project.value.versions }] : [],
 		},
 		settings: { query: ClientSettings, args: () => ({}) },
+		dependencyVersions: {
+			queryMany: GetVersion,
+			args: ({ props, queries }) =>
+				dependenciesOf(props.versionId, valueOf(queries.versions)).flatMap((dependency) =>
+					dependency.versionId ? [{ id: dependency.versionId }] : [],
+				),
+		},
+		dependencyProjects: {
+			queryMany: GetProject,
+			args: ({ props, queries }) =>
+				[
+					...new Set([
+						...dependenciesOf(props.versionId, valueOf(queries.versions)).flatMap((dependency) =>
+							dependency.projectId ? [dependency.projectId] : [],
+						),
+						...queries.dependencyVersions.flatMap((entry) => {
+							const version = valueOf(entry.result)
+							return version === undefined ? [] : [version.projectId]
+						}),
+					]),
+				].map((id) => ({ id })),
+		},
+		uploader: {
+			queryMany: GetUser,
+			args: ({ props, queries }) => {
+				const version = versionOf(props.versionId, valueOf(queries.versions))
+				const team = valueOf(queries.team[0]?.result)
+				return version === undefined ||
+					team === undefined ||
+					team.some((member) => member.user.id === version.authorId)
+					? []
+					: [{ id: version.authorId }]
+			},
+		},
 		license: {
 			queryMany: GetLicenseText,
 			args: ({ model, queries }) =>
@@ -354,11 +404,13 @@ export const ProjectPage = Html.component({
 			licenseOpen: false,
 			licenseWanted: false,
 			derivativeExpanded: false,
+			contentSearch: '',
 			filters: null,
 			showSnapshots: false,
 			page: 1,
 			viewing: null,
 			contextMenu: false,
+			versionMenu: false,
 			openFilter: null,
 		}),
 		update: {
@@ -380,6 +432,7 @@ export const ProjectPage = Html.component({
 			ViewedImage: ($, { id }) => $.evolve({ viewing: id }),
 			ClosedViewer: ($) => $.evolve({ viewing: null }),
 			ChangedContextMenu: ($, { open }) => $.evolve({ contextMenu: open }),
+			ChangedVersionMenu: ($, { open }) => $.evolve({ versionMenu: open }),
 			ClickedCopyLink: ($) => {
 				const project = $.queries.project
 				return $.evolve({ contextMenu: false }).run(
@@ -481,6 +534,7 @@ export const ProjectPage = Html.component({
 			ShowedLicense: ($) => $.evolve({ licenseOpen: true, licenseWanted: true }),
 			HoveredLicense: ($) => $.evolve({ licenseWanted: true }),
 			ClosedLicense: ($) => $.evolve({ licenseOpen: false }),
+			SearchedContent: ($, { value }) => $.evolve({ contentSearch: value }),
 			CopiedAddress: ($) => {
 				const address = AsyncResult.isSuccess($.queries.projectV3)
 					? ($.queries.projectV3.value.minecraftJavaServer?.address ?? '')
@@ -666,6 +720,133 @@ export const ProjectPage = Html.component({
 										),
 									]
 								: []
+					const versionPage = (version: Version) => {
+						const extra = valueOf(h.queries.versionsV3[0]?.result)?.find(
+							(candidate) => candidate.id === version.id,
+						)
+						const projects = h.queries.dependencyProjects.flatMap((entry) => {
+							const found = valueOf(entry.result)
+							return found === undefined ? [] : [found]
+						})
+						const versionsOfDependencies = h.queries.dependencyVersions.flatMap((entry) => {
+							const found = valueOf(entry.result)
+							return found === undefined ? [] : [found]
+						})
+						const dependencies = version.dependencies.map((dependency) => ({
+							dependency,
+							project: projects.find((candidate) => candidate.id === dependency.projectId),
+							version: versionsOfDependencies.find(
+								(candidate) => candidate.id === dependency.versionId,
+							),
+						}))
+						const member = team?.find((candidate) => candidate.user.id === version.authorId)?.user
+						const uploader = member ?? valueOf(h.queries.uploader[0]?.result)
+						const primaryFile = version.files.find((file) => file.primary) ?? version.files[0]
+						const current = installed && installedRow?.version_id === version.id
+						const formatBytes = useFormatBytes(intl)
+						const label = installing
+							? intl.formatMessage(messages.installingVersion)
+							: current
+								? intl.formatMessage(commonMessages.installedLabel)
+								: installed
+									? intl.formatMessage(commonMessages.switchToVersionButton)
+									: intl.formatMessage(commonMessages.installButton)
+						const button = Button(h, {
+							type: 'colored',
+							color: 'brand',
+							disabled: installing || current,
+						})
+							.on('click', Message.ClickedInstall({ versionId: version.id }))
+							.children(
+								!installed ? DownloadIcon(h) : current ? CheckIcon(h) : ArrowLeftRightIcon(h),
+								label,
+							)
+						return VersionPage(h, {
+							intl,
+							version,
+							gameVersions: versionLabelsOf(version.gameVersions, gameVersions),
+							environment: extra?.minecraftMod?.environment,
+							mrpackLoaders: extra?.mrpackLoaders,
+							dependencies,
+							enrichmentLoading: h.queries.dependencyProjects.some((entry) =>
+								AsyncResult.isInitial(entry.result),
+							),
+							author: uploader,
+							authorLink:
+								uploader === undefined
+									? undefined
+									: AppRoute.User.href({ params: { user: uploader.username } }),
+							authorLoading:
+								uploader === undefined &&
+								!h.queries.uploader.every((entry) => !AsyncResult.isInitial(entry.result)),
+							changelogHtml:
+								version.changelog === undefined ||
+								version.changelog === null ||
+								version.changelog === ''
+									? null
+									: ProjectPageDescription(h, { html: renderHighlightedString(version.changelog) }),
+							contentSearch: model.contentSearch,
+							onContentSearch: (value) => Message.SearchedContent({ value }),
+							dependencyLink: (context) =>
+								context.version !== undefined
+									? AppRoute.Version.href({
+											params: { id: context.version.projectId, version: context.version.id },
+											search,
+										})
+									: context.project !== undefined
+										? AppRoute.Description.href({ params: { id: context.project.id }, search })
+										: undefined,
+							headerActions: [
+								primaryFile?.url
+									? Tooltip(h, {
+											key: 'install-version',
+											text: `${primaryFile.filename} (${formatBytes(primaryFile.size)})`,
+											trigger: button,
+										})
+									: button,
+								ActionMenu(h, {
+									key: 'version-menu',
+									label: intl.formatMessage(commonMessages.moreOptionsButton),
+									open: model.versionMenu,
+									onOpenChange: (open) => Message.ChangedVersionMenu({ open }),
+									options: [
+										{
+											id: 'open-in-browser',
+											label: intl.formatMessage(commonMessages.openInBrowserButton),
+											icon: ExternalIcon,
+											href: `https://modrinth.com/${project.projectType}/${project.slug ?? project.id}/version/${version.id}`,
+										},
+										{
+											id: 'report',
+											label: intl.formatMessage(commonMessages.reportButton),
+											icon: ReportIcon,
+											danger: true,
+											href: `https://modrinth.com/report?item=version&itemID=${version.id}`,
+										},
+									],
+									view: ({ button: trigger }) =>
+										Tooltip(h, {
+											key: 'version-more',
+											text: intl.formatMessage(commonMessages.moreOptionsButton),
+											trigger: trigger(
+												IconButton(h, {
+													label: intl.formatMessage(commonMessages.moreOptionsButton),
+													type: 'outlined',
+												}).children(MoreVerticalIcon(h).attr('aria-hidden', 'true')),
+											),
+										}),
+								}),
+							],
+							supplementaryActions: (file) => [
+								ButtonLink(h, { href: file.url, target: '_blank' })
+									.attr('download', file.filename)
+									.children(
+										DownloadIcon(h).attr('aria-hidden', 'true'),
+										intl.formatMessage(messages.downloadInBrowser),
+									),
+							],
+						})
+					}
 					const serverButton = () =>
 						running
 							? Button(h, { type: 'colored', color: 'red', size: 'xl' })
@@ -874,17 +1055,20 @@ export const ProjectPage = Html.component({
 										onInitial: () => h.div,
 										onFailure: ({ cause }) => h.p.class('text-red').children(causeMessage(cause)),
 										onSuccess: ({ value }) => {
-											const version = value.find(
-												(candidate) =>
-													candidate.id === h.props.versionId ||
-													candidate.versionNumber === h.props.versionId,
-											)
+											const version = versionOf(h.props.versionId, value)
 											return version === undefined
 												? EmptyState(h, {
 														type: 'no-documents',
 														heading: intl.formatMessage(messages.notFound),
 													})
-												: VersionView(h, intl, version, model.installing)
+												: h.div
+														.class('flex flex-col')
+														.children(
+															BackToParentLink(h, { to: hrefs.versions }).children(
+																intl.formatMessage(messages.allVersions),
+															),
+															versionPage(version),
+														)
 										},
 									}),
 								tab === 'gallery' &&
@@ -1100,6 +1284,7 @@ export const ProjectPage = Html.component({
 				GetOrganization.layer,
 				GetVersion.layer,
 				GetVersionsV3.layer,
+				GetUser.layer,
 				ClientSettings.layer,
 				ServerPings.layer,
 				GetLicenseText.layer,
@@ -1208,6 +1393,13 @@ const sidebarFades = (h: H) => [
 		.attr('aria-hidden', 'true'),
 ]
 
+/** The version a version page names, by id or number. */
+const versionOf = (id: string | undefined, versions: ReadonlyArray<Version> | undefined) =>
+	versions?.find((candidate) => candidate.id === id || candidate.versionNumber === id)
+
+const dependenciesOf = (id: string | undefined, versions: ReadonlyArray<Version> | undefined) =>
+	versionOf(id, versions)?.dependencies ?? []
+
 const menuItemClass =
 	'flex w-full cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent px-3 py-2 text-left text-primary no-underline hover:bg-button-bg hover:text-contrast'
 
@@ -1274,46 +1466,3 @@ const moreMenu = (h: H, intl: VIntl, project: Project, server: boolean) => {
 		},
 	})
 }
-
-const VersionView = (h: H, intl: VIntl, version: Version, installing: boolean) =>
-	h.div.class('flex flex-col gap-4').children(
-		h.div
-			.class('flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-bg-raised p-6')
-			.children(
-				h.div
-					.class('flex flex-col gap-1')
-					.children(
-						h.h2.class('m-0 text-2xl font-bold text-contrast').children(version.name),
-						h.span
-							.class('text-secondary')
-							.children(
-								`${version.versionNumber} · ${version.loaders.join(', ')} · ${version.gameVersions.join(', ')}`,
-							),
-					),
-				Button(h, { type: 'colored', color: 'brand', disabled: installing })
-					.on('click', Message.ClickedInstall({ versionId: version.id }))
-					.children(DownloadIcon(h), intl.formatMessage(commonMessages.installButton)),
-			),
-		h.div
-			.class('rounded-2xl bg-bg-raised p-6')
-			.children(
-				h.h3
-					.class('m-0 mb-3 text-lg font-semibold text-contrast')
-					.children(intl.formatMessage(messages.changelog)),
-				(version.changelog ?? '') === ''
-					? h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.noChangelog))
-					: ProjectPageDescription(h, { html: renderString(version.changelog ?? '') }),
-			),
-		h.div.class('flex flex-col gap-2 rounded-2xl bg-bg-raised p-6').children(
-			h.h3
-				.class('m-0 text-lg font-semibold text-contrast')
-				.children(intl.formatMessage(messages.files)),
-			version.files.map((file) =>
-				h.a
-					.key(file.url)
-					.attr('href', file.url)
-					.class('flex items-center gap-2 text-primary hover:underline')
-					.children(DownloadIcon(h).class('size-4'), file.filename),
-			),
-		),
-	)

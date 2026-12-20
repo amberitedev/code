@@ -190,6 +190,14 @@ const heading = <M>(h: Html.H<M>, text: string) => h.h2.class('m-0 text-lg').chi
 const subheading = <M>(h: Html.H<M>, text: string) =>
 	h.h3.class('m-0 text-base font-normal text-primary').children(text)
 
+/** The environment tags a project or version with these environments shows. */
+export const environmentTagsOf = (environments: string | ReadonlyArray<string>) => {
+	const list = typeof environments === 'string' ? [environments] : environments
+	return environmentTags.filter((tag) =>
+		list.some((environment) => tag.environments.includes(environment)),
+	)
+}
+
 type CompatibilityProject = {
 	readonly projectType: string
 	readonly loaders: ReadonlyArray<string>

@@ -159,6 +159,27 @@ export const Dependency = Schema.Struct({
 	projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	versionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	fileName: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	/** Where a bundled file comes from, when Modrinth could tell. */
+	attribution: Schema.optionalKey(
+		Schema.NullOr(
+			Schema.Struct({
+				flameProject: Schema.optionalKey(
+					Schema.NullOr(
+						Schema.Struct({ iconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)) }).pipe(
+							Schema.encodeKeys({ iconUrl: 'icon_url' }),
+						),
+					),
+				),
+				resolution: Schema.optionalKey(
+					Schema.NullOr(
+						Schema.Struct({ linkToWork: Schema.optionalKey(Schema.String) }).pipe(
+							Schema.encodeKeys({ linkToWork: 'link_to_work' }),
+						),
+					),
+				),
+			}).pipe(Schema.encodeKeys({ flameProject: 'flame_project' })),
+		),
+	),
 }).pipe(
 	Schema.encodeKeys({
 		dependencyType: 'dependency_type',
