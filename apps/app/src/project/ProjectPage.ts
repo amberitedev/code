@@ -11,8 +11,10 @@ import {
 	GetTeamMembers,
 } from '@amberite/client-runtime/queries/modrinth'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
+import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { renderString } from '@amberite/shared/markdown'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { Card } from '@amberite/ui/components/base/Card'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
@@ -46,8 +48,10 @@ import GlobeIcon from '@modrinth/assets/icons/globe.svg?view'
 import HeartIcon from '@modrinth/assets/icons/heart.svg?view'
 import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
+import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import ReportIcon from '@modrinth/assets/icons/report.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
+import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -66,7 +70,8 @@ import {
 	InstallServerProject,
 	serverInstallOf,
 } from '../content/install.ts'
-import { JoinServerProject, playsServerProject } from '../playing/commands.ts'
+import { JoinServerProject, playsServerProject, StopInstance } from '../playing/commands.ts'
+import { AddServerToInstanceModal, ServerToAdd } from '../browse/AddServerToInstance.ts'
 import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
 import { InstallToInstanceModal, Picking, pickingOf } from '../browse/InstallToInstanceModal.ts'
 import { CopyText } from '../CopyText.ts'
@@ -134,6 +139,10 @@ const Message = UiSchema.TaggedEnum({
 	NeededMinecraftAccount: {},
 	ClosedMinecraftRequired: {},
 	FailedPlay: { reason: Schema.String },
+	ClickedStop: { instanceId: Schema.String },
+	Stopped: {},
+	ClickedAddServer: { server: ServerToAdd },
+	ClosedAddServer: {},
 })
 
 /** Opens an app path, as a click on a table row does. */
@@ -191,6 +200,7 @@ export const ProjectPage = Html.component({
 		picking: Schema.NullOr(Picking),
 		duplicating: Schema.NullOr(AlreadyInstalled),
 		minecraftRequired: Schema.Boolean,
+		addingServer: Schema.NullOr(ServerToAdd),
 		/** What the versions tab filters by, or null until it is touched, when the instance's apply. */
 		filters: Schema.NullOr(
 			Schema.Struct({
@@ -212,6 +222,7 @@ export const ProjectPage = Html.component({
 		project: { query: GetProject, args: ({ props }) => ({ id: props.id }) },
 		projectV3: { query: GetProjectV3, args: ({ props }) => ({ id: props.id }) },
 		instances: { query: LocalInstances, args: () => ({}) },
+		processes: { query: Processes, args: () => ({}) },
 		tags: { query: GetTags, args: () => ({}) },
 		instance: {
 			queryMany: InstanceInfo,
@@ -241,6 +252,7 @@ export const ProjectPage = Html.component({
 			picking: null,
 			duplicating: null,
 			minecraftRequired: false,
+			addingServer: null,
 			filters: null,
 			showSnapshots: false,
 			page: 1,
@@ -343,6 +355,18 @@ export const ProjectPage = Html.component({
 					),
 				),
 			Played: ($) => $.model,
+			ClickedStop: ($, { instanceId }) =>
+				$.run(
+					StopInstance.make({ instanceId }).pipe(
+						Command.match({
+							onSuccess: () => Message.Stopped(),
+							onFailure: (error) => Message.FailedPlay({ reason: error.reason }),
+						}),
+					),
+				),
+			Stopped: ($) => $.model,
+			ClickedAddServer: ($, { server }) => $.evolve({ addingServer: server }),
+			ClosedAddServer: ($) => $.evolve({ addingServer: null }),
 			NeededMinecraftAccount: ($) => $.evolve({ minecraftRequired: true }),
 			ClosedMinecraftRequired: ($) => $.evolve({ minecraftRequired: false }),
 			FailedPlay: ($, { reason }) =>
@@ -450,11 +474,52 @@ export const ProjectPage = Html.component({
 						month: 'long',
 						day: 'numeric',
 					})
+					const running =
+						serverInstance !== undefined &&
+						AsyncResult.isSuccess(h.queries.processes) &&
+						h.queries.processes.value.some((process) => process.instanceId === serverInstance.id)
+					const serverAddress = projectV3?.minecraftJavaServer?.address
+					const serverButton = () =>
+						running
+							? Button(h, { type: 'colored', color: 'red', size: 'xl' })
+									.key('stop')
+									.on('click', Message.ClickedStop({ instanceId: serverInstance.id }))
+									.children(StopCircleIcon(h), intl.formatMessage(commonMessages.stopButton))
+							: Button(h, { type: 'colored', color: 'brand', size: 'xl', disabled: installing })
+									.key('play')
+									.on(
+										'click',
+										playable ? Message.ClickedPlay() : Message.ClickedInstall({ versionId: null }),
+									)
+									.children(
+										PlayIcon(h),
+										intl.formatMessage(
+											installing ? commonMessages.installingLabel : commonMessages.playButton,
+										),
+									)
+					const addServerButton = () =>
+						Tooltip(h, {
+							key: 'add-server',
+							text: intl.formatMessage(commonMessages.addServerToInstanceButton),
+							trigger: IconButton(h, {
+								label: intl.formatMessage(commonMessages.addServerToInstanceButton),
+								size: 'xl',
+								disabled: serverAddress == null,
+							})
+								.on(
+									'click',
+									Message.ClickedAddServer({
+										server: {
+											projectId: project.id,
+											name: project.title,
+											address: serverAddress ?? '',
+											contentKind: projectV3?.minecraftJavaServer?.content.kind ?? null,
+										},
+									}),
+								)
+								.children(PlusIcon(h)),
+						})
 					const installButton = () => {
-						if (playable)
-							return Button(h, { type: 'colored', color: 'brand', size: 'xl' })
-								.on('click', Message.ClickedPlay())
-								.children(PlayIcon(h), intl.formatMessage(commonMessages.playButton))
 						if (instance !== undefined && installed)
 							return tab === 'versions'
 								? Tooltip(h, {
@@ -539,7 +604,9 @@ export const ProjectPage = Html.component({
 															search: { ...search, f: [`categories:${category}`] },
 														}),
 													}),
-												actions: [installButton(), moreMenu(h, intl, project, server)],
+												actions: server
+													? [serverButton(), addServerButton(), moreMenu(h, intl, project, server)]
+													: [installButton(), moreMenu(h, intl, project, server)],
 											}),
 										),
 								}),
@@ -710,6 +777,11 @@ export const ProjectPage = Html.component({
 										Closed: () => Message.ClosedDuplicate(),
 									},
 								}),
+								AddServerToInstanceModal(h, {
+									key: 'add-server-modal',
+									props: { adding: model.addingServer },
+									onEmit: { Closed: () => Message.ClosedAddServer(), Added: () => undefined },
+								}),
 								MinecraftRequiredModal(h, {
 									key: 'minecraft-required',
 									props: { open: model.minecraftRequired },
@@ -763,6 +835,8 @@ export const ProjectPage = Html.component({
 				InstallModpack.layer,
 				InstallServerProject.layer,
 				JoinServerProject.layer,
+				StopInstance.layer,
+				Processes.layer,
 				GetTags.layer,
 				GoTo.layer,
 				CopyText.layer,
