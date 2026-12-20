@@ -12,6 +12,21 @@ import { ModalBehavior } from '../../providers/modal-behavior.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
 import { IconButton } from '../base/buttons/IconButton.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
+import { AnimateResizeMount } from './animate-resize.ts'
+
+/**
+ * Where the page was last pressed. A modal opens sliding in from there, as the old `NewModal` did
+ * from the click that opened it; before any press it opens from the middle.
+ */
+const lastPress = { x: globalThis.innerWidth / 2, y: globalThis.innerHeight / 2 }
+globalThis.addEventListener?.(
+	'pointerdown',
+	(event) => {
+		lastPress.x = event.clientX
+		lastPress.y = event.clientY
+	},
+	{ capture: true },
+)
 
 const Message = UiSchema.TaggedEnum({
 	RequestedClose: { reason: DialogDismissReason },
@@ -63,7 +78,9 @@ export const NewModal = Html.component({
 		 * focus itself with `autofocus`, which the dialog looks for.
 		 */
 		focusHeader: Schema.optional(Schema.Boolean),
-		// PORT: animateResize and the mobile sheet's drag to dismiss.
+		/** The body eases to a new height when its content changes it. On unless `false`. */
+		animateResize: Schema.optional(Schema.Boolean),
+		// PORT: the mobile sheet's drag to dismiss.
 	}),
 	model: Schema.Null,
 	message: Message,
@@ -158,6 +175,8 @@ export const NewModal = Html.component({
 							.style({
 								'--modal-max-width': h.props.maxWidth ?? '60rem',
 								'--modal-width': h.props.width ?? 'fit-content',
+								'--modal-mouse-x-offset': `calc((-50vw + ${lastPress.x}px) / 16)`,
+								'--modal-mouse-y-offset': `calc((-50vh + ${lastPress.y}px) / 16)`,
 							})
 							.children(
 								// The window stays draggable by its top edge while a modal is open.
@@ -172,7 +191,8 @@ export const NewModal = Html.component({
 											.class(
 												'modal-body flex flex-col rounded-2xl border border-solid border-surface-5 bg-bg-raised outline-hidden',
 												h.props.bodyClass,
-											),
+											)
+											.onMount(AnimateResizeMount({ enabled: h.props.animateResize !== false })),
 									)
 									.children(
 										mobileSheet &&

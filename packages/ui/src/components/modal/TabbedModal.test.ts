@@ -4,6 +4,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
 import type { Icon } from '../../icons/Icon.ts'
 import { TabbedModal, TabbedModalEvents } from './TabbedModal.ts'
+import { ScrollFadesMount } from './scroll-fades.ts'
 
 const PaintbrushIcon: Icon = (h) => h.svg
 
@@ -20,6 +21,8 @@ it.effect('picking a tab asks the parent to select it', () =>
 		}),
 		(scene) =>
 			scene
+				.expectMount(ScrollFadesMount({ selected: 'one' }))
+				.expectMount(ScrollFadesMount({}))
 				.expect(HtmlLocator.role('button', { name: 'One' }))
 				.toHaveAttributes({ 'aria-current': 'page' })
 				.click(HtmlLocator.role('button', { name: 'Two' }))
