@@ -4,11 +4,12 @@ import type { Html } from 'effect/ui/html'
 import { Tooltip } from './Tooltip.ts'
 
 /**
- * A hover tooltip on something that is not a button or link, such as a tag or an icon, with the
- * plain element as the trigger. It floats in the kit's layer like `Tooltip`, so no ancestor clips it.
- * The kit types a trigger as a button or link but only needs the element to hover and focus.
+ * A hover tooltip on something that is not a button or link, such as a tag or an icon. It floats in
+ * the kit's layer like `Tooltip`, so no ancestor clips it. The kit's trigger part must sit on a
+ * button or link, so the element goes inside a link with no href and no box of its own. Like the old
+ * directive, that link takes focus so a keyboard shows the tip.
  */
-export const HoverTip = <M>(
+export const HoverTip = <M, R = never>(
 	h: Html.H<M>,
 	{
 		key,
@@ -18,7 +19,7 @@ export const HoverTip = <M>(
 	}: {
 		readonly key: string
 		readonly text: string
-		readonly trigger: View.PartTarget<'span' | 'div'>
+		readonly trigger: View.Content<M, R>
 		/** Names the trigger by the tip, unless something inside it already has a name. */
 		readonly labelled?: boolean
 	},
@@ -26,9 +27,9 @@ export const HoverTip = <M>(
 	Tooltip(h, {
 		key,
 		text,
-		// The tooltip's trigger part only wires hover and focus onto the element.
-		// Like the old directive: a trigger nothing can focus takes focus, so a keyboard shows its tip.
-		trigger: trigger
+		trigger: h.a
+			.class('contents')
 			.attr('tabindex', '0')
-			.attr('aria-label', labelled ? text : undefined) as unknown as Html.H<M>['button'],
+			.attr('aria-label', labelled ? text : undefined)
+			.children(trigger),
 	})
