@@ -27,14 +27,19 @@ const scene = Effect.map(HtmlScene.make(SkinsPageNoDeps, {}), (scene) =>
 	scene
 		.loaded('skins', [steve, alex, mine])
 		.loaded('capes', [])
+		.loaded('accounts', [
+			{ id: '069a79f4-44e9-4726-a5be-fca90e38aaf5', name: 'Notch', active: true },
+		])
 		// The page scrolls with OverlayScrollbars.
 		.expectMount(OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } })),
 )
 
-it.effect('a click wears the skin', () =>
+it.effect('a click previews the skin and Apply wears it', () =>
 	Effect.map(scene, (scene) =>
 		scene
-			.click(HtmlLocator.role('button', { name: 'Alex' }))
+			.click(HtmlLocator.role('button', { name: 'Select Alex' }))
+			.expectNone()
+			.click(HtmlLocator.role('button', { name: 'Apply' }))
 			.expectExact(EquipSkin.make({ skin: alex }))
 			.resolve(EquipSkin, { _tag: 'Done' }),
 	),
@@ -62,7 +67,7 @@ it.effect('removing a saved skin asks first, and Proceed removes it', () =>
 	Effect.map(scene, (scene) =>
 		scene
 			.check((current) => expect(removeConfirmOpen(current.view())).toBe(false))
-			.click(HtmlLocator.role('button', { name: 'Remove Mine' }))
+			.click(HtmlLocator.role('button', { name: 'Delete skin' }))
 			.check((current) => expect(removeConfirmOpen(current.view())).toBe(true))
 			.expectNone()
 			.childEmit(ConfirmModal, 'remove', { _tag: 'Proceed' })

@@ -11,6 +11,7 @@ import { Tooltip } from '../floating/Tooltip.ts'
 export const SkinLikeTextButton = <M>(
 	h: Html.H<M>,
 	{
+		key,
 		selected = false,
 		tooltip,
 		dragActive = false,
@@ -24,6 +25,8 @@ export const SkinLikeTextButton = <M>(
 		label,
 		subtitle,
 	}: {
+		/** The tooltip's key, when several of these share a parent. */
+		readonly key?: string
 		readonly selected?: boolean
 		readonly tooltip?: string | undefined
 		readonly dragActive?: boolean
@@ -64,6 +67,7 @@ export const SkinLikeTextButton = <M>(
 		.children(
 			// The button covers the whole card, so its tooltip is the card's.
 			Tooltip(h, {
+				...(key === undefined ? {} : { key }),
 				text: tooltip,
 				trigger: onClick === undefined || disabled ? button : button.on('click', onClick),
 			}),
