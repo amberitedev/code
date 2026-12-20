@@ -1,11 +1,9 @@
 import { Crashes } from '@amberite/client-runtime/queries/playing/Crashes'
 import { HiddenInstances } from '@amberite/client-runtime/queries/playing/HiddenInstances'
-import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
 import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import type { Instance } from '@amberite/contracts/engine'
-import { FAVORITES_GROUP_ID } from '@amberite/contracts/playing'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
@@ -18,7 +16,7 @@ import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header
 import { PageHeaderActions } from '@amberite/ui/components/base/page-header/page-header-actions'
 import { PageHeaderBadgeItem } from '@amberite/ui/components/base/page-header/page-header-badge-item'
 import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
-import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
+import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { formatRelativeTime } from '@amberite/ui/composables/how-ago'
@@ -30,6 +28,7 @@ import BoxesIcon from '@modrinth/assets/icons/boxes.svg?view'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import ClockIcon from '@modrinth/assets/icons/clock.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
+import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
@@ -41,12 +40,11 @@ import LockIcon from '@modrinth/assets/icons/lock.svg?view'
 import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import PackageIcon from '@modrinth/assets/icons/package.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
+import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
-import StarIcon from '@modrinth/assets/icons/star.svg?view'
 import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import TerminalSquareIcon from '@modrinth/assets/icons/terminal-square.svg?view'
 import TimerIcon from '@modrinth/assets/icons/timer.svg?view'
-import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import UnknownIcon from '@modrinth/assets/icons/unknown.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
 import { FileUrls } from '@rsfx/platform-tauri'
@@ -76,7 +74,6 @@ import {
 	PlayInstance,
 	RemoveInstance,
 	RepairInstance,
-	SetInstanceGroups,
 	SetInstanceHidden,
 	StopInstance,
 	UseInstanceFolder,
@@ -100,6 +97,11 @@ const messages = defineMessages({
 	lastPlayed: { id: 'instance.last-played', defaultMessage: 'Last played' },
 	openFolder: { id: 'instance.action.open-folder', defaultMessage: 'Open folder' },
 	copyPath: { id: 'app.instance.action.copy-path', defaultMessage: 'Copy path' },
+	instanceActions: { id: 'app.instance.actions-label', defaultMessage: 'Instance actions' },
+	play: { id: 'app.instance.action.play', defaultMessage: 'Play' },
+	stop: { id: 'app.instance.action.stop', defaultMessage: 'Stop' },
+	addContent: { id: 'app.instance.action.add-content', defaultMessage: 'Add content' },
+	edit: { id: 'app.instance.action.edit', defaultMessage: 'Edit' },
 	repair: { id: 'instance.action.repair', defaultMessage: 'Repair' },
 	lockedPlayTooltip: {
 		id: 'instance.locked.play-tooltip',
@@ -127,14 +129,6 @@ const messages = defineMessages({
 		defaultMessage: 'The game closed with an error. Its log and crash report say why.',
 	},
 	viewLogs: { id: 'app.instance.crashed.view-logs', defaultMessage: 'View logs' },
-	addToFavorites: {
-		id: 'app.library.instance.action.add-to-favorites',
-		defaultMessage: 'Add to favorites',
-	},
-	removeFromFavorites: {
-		id: 'app.library.instance.action.remove-from-favorites',
-		defaultMessage: 'Remove from favorites',
-	},
 	duplicate: { id: 'app.library.instance.action.duplicate', defaultMessage: 'Duplicate instance' },
 	exportModpack: { id: 'app.instance.action.export-modpack', defaultMessage: 'Export modpack' },
 	createShortcut: { id: 'app.instance.action.create-shortcut', defaultMessage: 'Create shortcut' },
@@ -171,12 +165,13 @@ const Message = UiSchema.TaggedEnum({
 	ClickedPlay: {},
 	ClickedStop: {},
 	ClickedOpenSettings: {},
+	/** Which header menu is open: the More button's, or the one a right-click opens. */
+	ToggledMenu: { menu: Schema.NullOr(Schema.Literals(['more', 'context'])) },
 	ClosedSettings: {},
 	ClickedRepair: {},
 	ClickedOpenFolder: {},
 	ClickedCopyPath: {},
 	ClickedToggleHidden: {},
-	ClickedToggleFavorite: {},
 	ClickedDuplicate: {},
 	Duplicated: { name: Schema.String },
 	ClickedExport: {},
@@ -234,6 +229,7 @@ export const InstanceFrameNoDeps = Html.component({
 	}),
 	model: Schema.Struct({
 		minecraftRequired: Schema.Boolean,
+		menu: Schema.NullOr(Schema.Literals(['more', 'context'])),
 		deleting: Schema.Boolean,
 		settingsOpen: Schema.Boolean,
 		/** Counts each opening, so the settings start from the instance each time. */
@@ -257,12 +253,12 @@ export const InstanceFrameNoDeps = Html.component({
 		processes: { query: Processes, args: () => ({}) },
 		launching: { query: Launching, args: () => ({}) },
 		hidden: { query: HiddenInstances, args: () => ({}) },
-		groups: { query: InstanceGroups, args: () => ({}) },
 		crashes: { query: Crashes, args: () => ({}) },
 	},
 }).make({
 	init: () => ({
 		minecraftRequired: false,
+		menu: null,
 		deleting: false,
 		settingsOpen: false,
 		settingsRun: 0,
@@ -300,17 +296,6 @@ export const InstanceFrameNoDeps = Html.component({
 					hidden: !isListed($.queries.hidden, $.props.instanceId),
 				}).pipe(finished),
 			),
-		ClickedToggleFavorite: ($) => {
-			const groupIds = groupsOf($.queries.groups, $.props.instanceId)
-			return $.run(
-				SetInstanceGroups.make({
-					instanceId: $.props.instanceId,
-					groupIds: groupIds.includes(FAVORITES_GROUP_ID)
-						? groupIds.filter((id) => id !== FAVORITES_GROUP_ID)
-						: [...groupIds, FAVORITES_GROUP_ID],
-				}).pipe(finished),
-			)
-		},
 		ClickedDuplicate: ($) => {
 			const instance = findInstance($.queries.instances, $.props.instanceId)
 			if (instance === undefined) return $.model
@@ -362,6 +347,7 @@ export const InstanceFrameNoDeps = Html.component({
 							},
 						}),
 					),
+		ToggledMenu: ($, { menu }) => $.evolve({ menu }),
 		ClickedDelete: ($) => $.evolve({ deleting: true }),
 		DeletedFromSettings: ($) => $.evolve({ settingsOpen: false, deleting: true }),
 		OpenedAppSettings: ($, { tab }) =>
@@ -428,7 +414,6 @@ export const InstanceFrameNoDeps = Html.component({
 			isPlaying(h.queries.processes.value, instance.id)
 		const hidden = isListed(h.queries.hidden, instance.id)
 		const starting = isListed(h.queries.launching, instance.id) || h.isRunning(PlayInstance)
-		const favorite = groupsOf(h.queries.groups, instance.id).includes(FAVORITES_GROUP_ID)
 		const crash = AsyncResult.isSuccess(h.queries.crashes)
 			? h.queries.crashes.value.find((each) => each.instanceId === instance.id)
 			: undefined
@@ -483,24 +468,82 @@ export const InstanceFrameNoDeps = Html.component({
 		// The logs' console needs a bounded height, so only that tab's body scrolls.
 		const fixed = h.props.tab === 'logs'
 		return h.div.class(fixed && 'flex h-full flex-col').children(
-			h.div.class('p-6 pr-2 pb-4', fixed && 'shrink-0').children(
-				header(h, intl, instance, { playing, starting, hidden, favorite }),
-				crash !== undefined &&
-					Admonition(h, {
-						type: 'critical',
-						header: intl.formatMessage(messages.crashed),
-						body: intl.formatMessage(messages.crashedBody),
-						timestamp: DateTime.toEpochMillis(crash.at),
-						dismissible: true,
-						onDismiss: Message.DismissedCrash(),
-						actions: [
-							ButtonLink(h, { href: AppRoute.InstanceLogs.href({ params: { id } }) }).children(
-								TerminalSquareIcon(h),
-								intl.formatMessage(messages.viewLogs),
-							),
-						],
-					}).class('mt-4'),
-			),
+			ActionMenu(h, {
+				key: 'context',
+				label: intl.formatMessage(messages.instanceActions),
+				align: 'start',
+				open: model.menu === 'context',
+				onOpenChange: (open) => Message.ToggledMenu({ menu: open ? 'context' : null }),
+				options: [
+					playing
+						? {
+								id: 'stop',
+								label: intl.formatMessage(messages.stop),
+								icon: StopCircleIcon,
+								danger: true,
+								onPick: Message.ClickedStop(),
+							}
+						: {
+								id: 'play',
+								label: intl.formatMessage(messages.play),
+								icon: PlayIcon,
+								brand: true,
+								onPick: Message.ClickedPlay(),
+							},
+					...(instance.contentLocked
+						? []
+						: [
+								{
+									id: 'add-content',
+									label: intl.formatMessage(messages.addContent),
+									icon: PlusIcon,
+									href: AppRoute.Browse.href({
+										params: { projectType: instance.loader === 'vanilla' ? 'datapack' : 'mod' },
+										search: { i: id },
+									}),
+								},
+							]),
+					{
+						id: 'edit',
+						label: intl.formatMessage(messages.edit),
+						icon: EditIcon,
+						divided: !instance.contentLocked,
+						onPick: Message.ClickedOpenSettings(),
+					},
+					{
+						id: 'open-folder',
+						label: intl.formatMessage(messages.openFolder),
+						icon: FolderOpenIcon,
+						onPick: Message.ClickedOpenFolder(),
+					},
+					{
+						id: 'copy-path',
+						label: intl.formatMessage(messages.copyPath),
+						icon: ClipboardCopyIcon,
+						onPick: Message.ClickedCopyPath(),
+					},
+				],
+				view: ({ context }) =>
+					context(h.div)
+						.class('p-6 pr-2 pb-4', fixed && 'shrink-0')
+						.children(
+							header(h, intl, instance, { playing, starting, hidden, menu: model.menu }),
+							crash !== undefined &&
+								Admonition(h, {
+									type: 'critical',
+									header: intl.formatMessage(messages.crashed),
+									body: intl.formatMessage(messages.crashedBody),
+									timestamp: DateTime.toEpochMillis(crash.at),
+									dismissible: true,
+									onDismiss: Message.DismissedCrash(),
+									actions: [
+										ButtonLink(h, {
+											href: AppRoute.InstanceLogs.href({ params: { id } }),
+										}).children(TerminalSquareIcon(h), intl.formatMessage(messages.viewLogs)),
+									],
+								}).class('mt-4'),
+						),
+			}),
 			h.div
 				.class('px-6', fixed && 'shrink-0')
 				.children(NavTabs(h, { props: { links: tabs, route: h.props.path } })),
@@ -552,34 +595,6 @@ const findInstance = (
 		? result.value.find((instance) => instance.id === instanceId)
 		: undefined
 
-const groupsOf = (
-	result: AsyncResult.AsyncResult<
-		{ readonly memberships: Record<string, ReadonlyArray<string>> },
-		never
-	>,
-	id: string,
-) => (AsyncResult.isSuccess(result) ? (result.value.memberships[id] ?? []) : [])
-
-const menuItem = (
-	h: Html.H<Message>,
-	{
-		icon,
-		label,
-		onClick,
-	}: { readonly icon: typeof PlayIcon; readonly label: string; readonly onClick: Message },
-) =>
-	h.button
-		.key(label)
-		.attrs({ type: 'button', role: 'menuitem' })
-		.class(
-			'flex w-full cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent px-3 py-2 text-left text-primary hover:bg-button-bg hover:text-contrast',
-		)
-		.on('click', onClick)
-		.children(icon(h).class('size-5'), label)
-
-const menuDivider = (h: Html.H<Message>, key: string) =>
-	h.hr.key(key).class('my-1 border-0 border-t border-solid border-divider')
-
 /** The header: icon, name, badges, what the instance runs and when it last ran, and actions. */
 const header = (
 	h: Html.H<Message>,
@@ -589,12 +604,12 @@ const header = (
 		playing,
 		starting,
 		hidden,
-		favorite,
+		menu,
 	}: {
 		readonly playing: boolean
 		readonly starting: boolean
 		readonly hidden: boolean
-		readonly favorite: boolean
+		readonly menu: 'more' | 'context' | null
 	},
 ) => {
 	const playtime = playtimeLabel(timePlayed(instance))
@@ -716,84 +731,57 @@ const header = (
 						.on('click', Message.ClickedOpenSettings())
 						.children(SettingsIcon(h)),
 				}),
-				FloatingMenu(h, {
+				ActionMenu(h, {
 					key: 'more',
-					props: {
-						label: moreLabel,
-						align: 'end',
-						closeOnClick: true,
-						class:
-							'btn-wrapper btn-quiet btn-size-xl flex size-12 cursor-pointer items-center justify-center rounded-full border-none bg-transparent text-primary hover:bg-button-bg',
-					},
-					slots: {
-						default: MoreVerticalIcon(h).class('size-6'),
-						popper: h.div
-							.attr('role', 'menu')
-							.class('flex min-w-48 flex-col p-1')
-							.children(
-								menuItem(h, {
-									icon: StarIcon,
-									label: intl.formatMessage(
-										favorite ? messages.removeFromFavorites : messages.addToFavorites,
-									),
-									onClick: Message.ClickedToggleFavorite(),
-								}),
-								menuItem(h, {
-									icon: FolderOpenIcon,
-									label: intl.formatMessage(messages.openFolder),
-									onClick: Message.ClickedOpenFolder(),
-								}),
-								menuItem(h, {
-									icon: ClipboardCopyIcon,
-									label: intl.formatMessage(messages.copyPath),
-									onClick: Message.ClickedCopyPath(),
-								}),
-								menuItem(
-									h,
-									hidden
-										? {
-												icon: EyeIcon,
-												label: intl.formatMessage(messages.showInLibrary),
-												onClick: Message.ClickedToggleHidden(),
-											}
-										: {
-												icon: EyeOffIcon,
-												label: intl.formatMessage(messages.hideFromLibrary),
-												onClick: Message.ClickedToggleHidden(),
-											},
-								),
-								instance.installStage === 'installed' &&
-									!instance.quarantined &&
-									menuItem(h, {
-										icon: ClipboardCopyIcon,
-										label: intl.formatMessage(messages.duplicate),
-										onClick: Message.ClickedDuplicate(),
-									}),
-								instance.installStage === 'installed' &&
-									menuItem(h, {
-										icon: PackageIcon,
+					label: moreLabel,
+					open: menu === 'more',
+					onOpenChange: (open) => Message.ToggledMenu({ menu: open ? 'more' : null }),
+					options: [
+						{
+							id: 'open-folder',
+							label: intl.formatMessage(messages.openFolder),
+							icon: FolderOpenIcon,
+							onPick: Message.ClickedOpenFolder(),
+						},
+						...(instance.quarantined
+							? []
+							: [
+									{
+										id: 'export-mrpack',
 										label: intl.formatMessage(messages.exportModpack),
-										onClick: Message.ClickedExport(),
-									}),
-								menuItem(h, {
-									icon: ExternalIcon,
-									label: intl.formatMessage(messages.createShortcut),
-									onClick: Message.ClickedCreateShortcut(),
-								}),
-								menuDivider(h, 'divider'),
+										icon: PackageIcon,
+										onPick: Message.ClickedExport(),
+									},
+								]),
+						...(instance.launchBlocked
+							? []
+							: [
+									{
+										id: 'create-shortcut',
+										label: intl.formatMessage(messages.createShortcut),
+										icon: ExternalIcon,
+										onPick: Message.ClickedCreateShortcut(),
+									},
+								]),
+						{
+							id: hidden ? 'show-in-library' : 'hide-from-library',
+							label: intl.formatMessage(hidden ? messages.showInLibrary : messages.hideFromLibrary),
+							icon: hidden ? EyeIcon : EyeOffIcon,
+							onPick: Message.ClickedToggleHidden(),
+						},
+					],
+					view: ({ button }) =>
+						Tooltip(h, {
+							key: 'more-tooltip',
+							text: moreLabel,
+							trigger: button(
 								h.button
-									.key('delete')
-									.attrs({ type: 'button', role: 'menuitem' })
+									.attrs({ type: 'button', 'aria-label': moreLabel })
 									.class(
-										'flex w-full cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent px-3 py-2 text-left text-red hover:bg-highlight-red',
-									)
-									.on('click', Message.ClickedDelete())
-									.children(
-										TrashIcon(h).class('size-5'),
-										intl.formatMessage(messages.deleteInstance),
+										'btn-wrapper btn-quiet btn-size-xl flex size-12 cursor-pointer items-center justify-center rounded-xl border-none bg-transparent text-primary hover:bg-button-bg aria-expanded:bg-button-bg',
 									),
-							),
-					},
+							).children(MoreVerticalIcon(h).class('size-6')),
+						}),
 				}),
 			),
 		],
@@ -807,10 +795,8 @@ export const InstanceFrame = InstanceFrameNoDeps.pipe(
 			Processes.layer,
 			Launching.layer,
 			HiddenInstances.layer,
-			InstanceGroups.layer,
 			Crashes.layer,
 			DismissCrash.layer,
-			SetInstanceGroups.layer,
 			DuplicateInstance.layer,
 			CreateShortcut.layer,
 			RemoveInstance.layer,
