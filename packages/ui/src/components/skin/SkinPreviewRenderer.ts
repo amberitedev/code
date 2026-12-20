@@ -436,7 +436,6 @@ function fitInputs(
 	props: {
 		readonly nametag?: string | undefined
 		readonly hasSubtitle?: boolean | undefined
-		readonly hasNametagBadge?: boolean | undefined
 		readonly framing?: 'page' | 'modal' | undefined
 	},
 ): SkinPreviewFitInputs {
@@ -448,7 +447,9 @@ function fitInputs(
 		modelRotation: model.controls.rotation,
 		nametag: props.nametag,
 		hasSubtitle: props.hasSubtitle ?? false,
-		hasNametagBadge: props.hasNametagBadge ?? false,
+		// The old App read the badge slot once at mount, so a badge never moved the model. Matching
+		// that keeps the model still when a preview starts.
+		hasNametagBadge: false,
 		subtitleWrapped: model.subtitleWrapped,
 		modelCenter: model.info.modelCenter,
 		modelSize: model.info.modelSize,
