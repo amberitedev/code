@@ -14,6 +14,7 @@ export interface ProjectComboboxItem {
 /**
  * A search box for projects that lists the matches in a floating dropdown. The caller owns the
  * text, whether the list is `open`, and the search: `results` is `undefined` while it loads.
+ * `autofocus` takes the focus when a dialog around it opens.
  */
 export const ProjectCombobox = <M>(
 	h: Html.H<M>,
@@ -28,6 +29,7 @@ export const ProjectCombobox = <M>(
 		onOpenChange,
 		onInput,
 		onPick,
+		autofocus = false,
 	}: {
 		readonly key: string
 		readonly open: boolean
@@ -39,6 +41,7 @@ export const ProjectCombobox = <M>(
 		readonly onOpenChange: (open: boolean) => M
 		readonly onInput: (text: string) => M
 		readonly onPick: (id: string) => M
+		readonly autofocus?: boolean
 	},
 ) =>
 	Combobox(h, {
@@ -82,7 +85,8 @@ export const ProjectCombobox = <M>(
 							autocomplete: 'off',
 							clearable: true,
 							appearance: 'button',
-							input: (input) => combobox.input(input),
+							wrapperClass: 'w-full',
+							input: (input) => combobox.input(input).attr('autofocus', autofocus ? '' : undefined),
 						}),
 					),
 					combobox.positioner(h.div.class('z-[9999]')).children(

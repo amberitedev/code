@@ -303,11 +303,39 @@ const same = (a: Skin | undefined, b: Skin | undefined) =>
 	a.variant === b.variant &&
 	a.capeId === b.capeId
 
+/** The arms each named default skin shows; the launcher lists every default with both. */
+const DEFAULT_MODELS: Readonly<Record<string, Skin['variant']>> = {
+	Steve: 'CLASSIC',
+	Alex: 'SLIM',
+	Zuri: 'CLASSIC',
+	Sunny: 'CLASSIC',
+	Noor: 'SLIM',
+	Makena: 'SLIM',
+	Kai: 'CLASSIC',
+	Efe: 'SLIM',
+	Ari: 'CLASSIC',
+}
+const DEFAULT_ORDER = ['Steve', 'Alex']
+
+/** The default skins as the old App showed them: one variant each, Steve and Alex first. */
+export const defaultSkins = (skins: ReadonlyArray<Skin>) =>
+	skins
+		.filter(
+			({ source, name, variant }) =>
+				source === 'default' &&
+				(name === null || !Object.hasOwn(DEFAULT_MODELS, name) || variant === DEFAULT_MODELS[name]),
+		)
+		.toSorted((a, b) => rank(a) - rank(b))
+
+const rank = ({ name }: Skin) => {
+	const index = name === null ? -1 : DEFAULT_ORDER.indexOf(name)
+	return index === -1 ? DEFAULT_ORDER.length : index
+}
+
 /** Groups the default skins by their section, "Default skins" first, as the old App sorted them. */
 const sectionsOf = (skins: ReadonlyArray<Skin>) => {
 	const sections = new Map<string, Array<Skin>>()
-	for (const skin of skins) {
-		if (isOwn(skin)) continue
+	for (const skin of defaultSkins(skins)) {
 		const name = skin.section ?? DEFAULT_SECTION
 		// Modrinth Pride skins are for donors, which the App cannot tell yet.
 		if (name === 'Modrinth Pride') continue

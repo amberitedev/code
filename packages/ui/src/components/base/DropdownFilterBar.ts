@@ -184,7 +184,8 @@ export const DropdownFilterBar = Html.component({
 		const panel = () =>
 			h.div.attr('role', 'menu').class('flex max-h-80 min-w-56 flex-col overflow-y-auto p-1')
 		const shown = categories.find((category) => category.key === model.category)
-		return h.div.class('flex flex-wrap items-center gap-2').children(
+		// The old bar's icon and add button sat in 40px boxes, so its row is that tall.
+		return h.div.class('flex min-h-10 flex-wrap items-center gap-2').children(
 			h.props.showIcon !== false &&
 				FilterIcon(h)
 					.class('size-5 shrink-0 text-primary')

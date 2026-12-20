@@ -892,6 +892,7 @@ const NewInstanceModalNoDeps = Html.component({
 					onInput: (text) => Message.TypedProject({ text }),
 					onOpenChange: (open) => Message.ChangedProjectOpen({ open }),
 					onPick: (id) => Message.PickedProject({ id }),
+					autofocus: true,
 				}),
 				h.div
 					.class('flex items-center gap-3')
@@ -1214,17 +1215,22 @@ const NewInstanceModalNoDeps = Html.component({
 		return NewModal(h, {
 			props: {
 				open: h.props.open,
-				header:
-					model.tab === 'import-instance'
-						? intl.formatMessage(messages.importHeader)
-						: intl.formatMessage(messages.header),
 				width: '560px',
 				scrollable: true,
 				maxContentHeight: '72vh',
-				hasActions: model.tab !== 'setup-type',
+				// The first stage has no buttons, but keeps the old flow's footer space below its list.
+				hasActions: true,
 			},
 			onEmit: { Hide: () => Message.RequestedHide(), AfterHide: () => undefined },
 			slots: {
+				// The old create flow's title, smaller than a plain modal's.
+				title: h.span
+					.class('text-lg font-bold text-contrast sm:text-xl')
+					.children(
+						intl.formatMessage(
+							model.tab === 'import-instance' ? messages.importHeader : messages.header,
+						),
+					),
 				body: h.div.children(
 					model.tab === 'setup-type'
 						? typeBody()
@@ -1246,31 +1252,33 @@ const NewInstanceModalNoDeps = Html.component({
 						},
 					}),
 				),
-				actions: h.div.class('flex items-center justify-between gap-2').children(
-					Button(h, { type: 'outlined' })
-						.on('click', Message.WentTo({ tab: 'setup-type' }))
-						.children(LeftArrowIcon(h), intl.formatMessage(commonMessages.backButton)),
-					model.tab === 'custom-setup'
-						? Button(h, {
-								type: 'colored',
-								color: 'brand',
-								disabled: pickedVersion(model, h.queries) === undefined,
-							})
-								.on('click', Message.ClickedCreate())
-								.children(PlusIcon(h), intl.formatMessage(messages.create))
-						: Button(h, {
-								type: 'colored',
-								color: 'brand',
-								disabled: model.importing.length === 0,
-							})
-								.on('click', Message.ClickedImport())
-								.children(
-									DownloadIcon(h),
-									model.importing.length > 0
-										? intl.formatMessage(messages.importCount, { count: model.importing.length })
-										: intl.formatMessage(messages.importButton),
-								),
-				),
+				actions:
+					model.tab !== 'setup-type' &&
+					h.div.class('flex items-center justify-between gap-2').children(
+						Button(h, { type: 'outlined' })
+							.on('click', Message.WentTo({ tab: 'setup-type' }))
+							.children(LeftArrowIcon(h), intl.formatMessage(commonMessages.backButton)),
+						model.tab === 'custom-setup'
+							? Button(h, {
+									type: 'colored',
+									color: 'brand',
+									disabled: pickedVersion(model, h.queries) === undefined,
+								})
+									.on('click', Message.ClickedCreate())
+									.children(PlusIcon(h), intl.formatMessage(messages.create))
+							: Button(h, {
+									type: 'colored',
+									color: 'brand',
+									disabled: model.importing.length === 0,
+								})
+									.on('click', Message.ClickedImport())
+									.children(
+										DownloadIcon(h),
+										model.importing.length > 0
+											? intl.formatMessage(messages.importCount, { count: model.importing.length })
+											: intl.formatMessage(messages.importButton),
+									),
+					),
 			},
 		})
 	},
