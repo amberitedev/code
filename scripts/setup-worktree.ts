@@ -8,7 +8,7 @@
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
-import { recordTiming } from './timings.ts'
+import { recordTiming } from '../packages/prewarm/src/timings.ts'
 
 const ENV_FILE = NodePath.join('packages', 'engine', '.env')
 

@@ -31,7 +31,7 @@ export function recordTiming(primary: string, timing: Timing): void {
 }
 
 /** One compiled unit from a Cargo `--timings` report: a crate's library, binary, build script, or tests. */
-export type CargoUnit = {
+type CargoUnit = {
 	readonly name: string
 	/** Cargo's label past the name, such as `build-script (run)` or `"bin"`; empty for a library. */
 	readonly target: string

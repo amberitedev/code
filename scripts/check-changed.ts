@@ -16,7 +16,7 @@ import { ChildProcess, CommandLine } from 'effect/process'
 import * as Stream from 'effect/Stream'
 
 import { runAll, summarize } from './check-steps.ts'
-import { importedPackages, submodules } from './dev-runner.ts'
+import { importedPackages, submodules } from '@amberite/prewarm'
 
 const root = git(['rev-parse', '--show-toplevel'])
 const base = git(['merge-base', 'HEAD', process.argv[2] ?? 'origin/main'])
@@ -60,6 +60,12 @@ const PACKAGES = [
 		folder: 'packages/fixtures',
 		test: false,
 		reachedBy: ['packages/fixtures', 'packages/contracts'],
+	},
+	{
+		name: '@amberite/prewarm',
+		folder: 'packages/prewarm',
+		test: false,
+		reachedBy: ['packages/prewarm'],
 	},
 	{
 		name: '@amberite/ui',
@@ -147,14 +153,14 @@ const contractTests = NodeFS.readdirSync(NodePath.join(root, 'packages/contracts
 const sharedTests = NodeFS.readdirSync(NodePath.join(root, 'packages/shared/src'))
 	.filter((file) => file.endsWith('.test.ts'))
 	.map((file) => `packages/shared/src/${file}`)
-// The root test run (vite.config.ts) covers scripts/ and the unit tests of contracts, fixtures, shared,
-// ui, client-runtime and the App. A test sits beside the file it covers.
+// The root test run (vite.config.ts) covers scripts/ and the unit tests of contracts, fixtures,
+// prewarm, shared, ui, client-runtime and the App. A test sits beside the file it covers.
 const unitTests = changed.flatMap((file) => {
 	// A contract test checks every RPC, such as the host-path guard, so any contract change runs them all.
 	if (/^packages\/contracts\/src\/.+\.ts$/.test(file)) return contractTests
 	if (file.startsWith('packages/shared/cases/')) return sharedTests
 	if (
-		!/^(?:scripts|apps\/app\/src|packages\/(?:client-runtime|fixtures|shared|ui)\/src)\/.+\.ts$/.test(
+		!/^(?:scripts|apps\/app\/src|packages\/(?:client-runtime|fixtures|prewarm|shared|ui)\/src)\/.+\.ts$/.test(
 			file,
 		)
 	)

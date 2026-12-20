@@ -194,6 +194,9 @@ importers:
 
   .:
     devDependencies:
+      '@amberite/prewarm':
+        specifier: workspace:*
+        version: link:packages/prewarm
       '@coderabbitai/config':
         specifier: 5.4.0
         version: 5.4.0
@@ -482,6 +485,15 @@ importers:
       e2e:
         specifier: 0.26.1
         version: 0.26.1
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
+  packages/prewarm:
+    devDependencies:
+      '@types/node':
+        specifier: ^24
+        version: 24.12.2
       typescript:
         specifier: ^7.0.2
         version: 7.0.2

@@ -24,6 +24,7 @@ on:
       - packages/shared/**
       - packages/sharing-storage/**
       - scripts/dev-runner.ts
+      - packages/prewarm/**
       - .github/workflows/dev-programs.yml
   # A change to this workflow proves itself. Its artifacts are not on main, so nothing downloads them.
   pull_request:
