@@ -6,7 +6,7 @@ import * as Effect from 'effect/Effect'
 import { Checkbox, Combobox, Popover } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { it } from '@effect/vitest'
+import { expect, it } from '@effect/vitest'
 
 import {
 	ModpackAlreadyInstalledModal,
@@ -16,7 +16,7 @@ import { InstallModpack } from '../content/install.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { englishIntl } from '../i18n.ts'
 import { clientSettings } from '../settings/fixtures.ts'
-import { BrowsePage } from './BrowsePage.ts'
+import { BrowsePage, providedBy } from './BrowsePage.ts'
 
 const pack: SearchHit = {
 	projectId: 'pack',
@@ -245,3 +245,17 @@ it.effect('the dependency kinds apply when the menu closes', () =>
 				.toExist(),
 	),
 )
+
+it('an instance fixes what fits it: no version for resource packs, the vanilla loader for its shaders', () => {
+	const fabric = { gameVersion: '1.21.1', loader: 'fabric' }
+	expect(providedBy('mod', fabric)).toEqual([
+		{ id: 'game_version', option: '1.21.1' },
+		{ id: 'loader', option: 'fabric' },
+	])
+	expect(providedBy('datapack', fabric)).toEqual([{ id: 'game_version', option: '1.21.1' }])
+	expect(providedBy('resourcepack', fabric)).toEqual([])
+	expect(providedBy('shader', { gameVersion: '1.21.1', loader: 'vanilla' })).toEqual([
+		{ id: 'loader', option: 'vanilla' },
+	])
+	expect(providedBy('mod', undefined)).toEqual([])
+})

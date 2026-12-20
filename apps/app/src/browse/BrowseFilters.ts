@@ -52,6 +52,7 @@ import RadioTowerIcon from '@modrinth/assets/icons/radio-tower.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
 import SparklesIcon from '@modrinth/assets/icons/sparkles.svg?view'
+import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -115,6 +116,7 @@ const messages = defineMessages({
 		defaultMessage: 'Unlocking this filter may allow you to install incompatible content.',
 	},
 	unlock: { id: 'search.filter.locked.default.unlock', defaultMessage: 'Unlock filter' },
+	sync: { id: 'search.filter.locked.instance.sync', defaultMessage: 'Sync with instance' },
 	dependsOn: {
 		id: 'search.filter_type.compatible_dependency_project_ids',
 		defaultMessage: 'Depends on',
@@ -871,6 +873,7 @@ export const FilterSection = <M>(
 		onOpened,
 		onClosed,
 		onUnlock,
+		onSync,
 		content,
 	}: {
 		readonly intl: VIntl
@@ -896,6 +899,8 @@ export const FilterSection = <M>(
 		readonly onOpened: M
 		readonly onClosed: M
 		readonly onUnlock: M
+		/** Locks an unlocked section to the instance again, for a section the instance provides. */
+		readonly onSync?: M | undefined
 		/** Fills the section in place of its options, as "Depends on" does. */
 		readonly content?: View.Content<M, never> | undefined
 	},
@@ -1070,7 +1075,7 @@ export const FilterSection = <M>(
 							allVersions !== undefined &&
 								h.div
 									.key('all-versions')
-									.class('ml-2 mr-3 mt-1')
+									.class('ml-2 mr-3')
 									.children(
 										Checkbox(h, {
 											key: `all-versions:${group.id}`,
@@ -1079,6 +1084,16 @@ export const FilterSection = <M>(
 											onInput: allVersions.onInput,
 											label: intl.formatMessage(messages.allVersions),
 										}),
+									),
+							onSync !== undefined &&
+								h.div
+									.key('sync')
+									.class('mt-2 ml-3 mr-4')
+									.children(
+										Button(h)
+											.class('w-fit')
+											.on('click', onSync)
+											.children(UpdatedIcon(h), intl.formatMessage(messages.sync)),
 									),
 						),
 		},
