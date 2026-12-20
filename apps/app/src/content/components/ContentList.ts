@@ -17,7 +17,7 @@ import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { DropdownFilterBar } from '@amberite/ui/components/base/DropdownFilterBar'
 import { FilterPills } from '@amberite/ui/components/base/FilterPills'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
-import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
+import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -69,7 +69,7 @@ import {
 } from '../content.ts'
 import { engines, onEngine } from '../engineCall.ts'
 import { upload } from '../upload.ts'
-import { CONTENT_COLUMNS, ContentRow, MenuItem, WIDE_ONLY } from './ContentRow.ts'
+import { CONTENT_COLUMNS, ContentRow, WIDE_ONLY } from './ContentRow.ts'
 import { LoadFailed } from './LoadFailed.ts'
 import { LinkedModpackCard } from './LinkedModpackCard.ts'
 import { SwitchTarget, SwitchVersionModal } from './SwitchVersionModal.ts'
@@ -225,6 +225,7 @@ const ContentListMessage = UiSchema.TaggedEnum({
 	ClearedMetadata: {},
 	ChangedFilters: { filters: Schema.Array(Schema.String) },
 	PickedSort: { sort: Schema.Literals(ContentSort) },
+	ToggledSort: { open: Schema.Boolean },
 	ClickedChange: { paths: Schema.Array(Schema.String), change: ContentChange },
 	ClickedRemove: { paths: Schema.Array(Schema.String) },
 	ConfirmedRemove: {},
@@ -390,6 +391,7 @@ const ContentListModel = Schema.Struct({
 	/** The Filter menu's picks, by category. */
 	metadata: Schema.Record(Schema.String, Schema.Array(Schema.String)),
 	sort: Schema.Literals(ContentSort),
+	sortOpen: Schema.Boolean,
 	selected: Schema.Array(Schema.String),
 	/** Files waiting for the user to confirm their removal. */
 	removing: Schema.NullOr(Schema.Array(Schema.String)),
@@ -543,6 +545,7 @@ const ContentListNoDeps = Html.component({
 		filters: $.props.projectType === undefined ? [] : [$.props.projectType],
 		metadata: {},
 		sort: 'alphabetical-asc',
+		sortOpen: false,
 		selected: [],
 		removing: null,
 		busy: [],
@@ -557,7 +560,8 @@ const ContentListNoDeps = Html.component({
 		ClearedMetadata: ($) => $.evolve({ metadata: {} }),
 		ChangedFilters: ($, { filters }) =>
 			$.evolve({ filters: (previous) => pickFilters(previous, filters) }),
-		PickedSort: ($, { sort }) => $.evolve({ sort }),
+		PickedSort: ($, { sort }) => $.evolve({ sort, sortOpen: false }),
+		ToggledSort: ($, { open }) => $.evolve({ sortOpen: open }),
 		ClickedChange: ($, { paths, change }) =>
 			$.evolve({ busy: (busy) => [...busy, ...paths] }).run(
 				ChangeContent.make({ where: $.props.where, instanceId: $.props.instanceId, paths, change }),
@@ -834,7 +838,7 @@ const ContentListNoDeps = Html.component({
 							),
 							h.div.class('flex items-start gap-2').children(
 								h.div.class('flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2').children(
-									SortMenu(h, model.sort, intl),
+									SortMenu(h, model.sort, model.sortOpen, intl),
 									h.div.class('relative min-w-0').children(
 										h.div.class('absolute -left-2 top-[5px] h-6 w-px bg-surface-5'),
 										FilterPills(h, {
@@ -1013,30 +1017,27 @@ const ContentListNoDeps = Html.component({
 })
 
 /** The menu that picks how the list sorts. */
-const SortMenu = (h: Html.H<ContentListMessage>, sort: ContentSort, intl: VIntl) => {
+const SortMenu = (h: Html.H<ContentListMessage>, sort: ContentSort, open: boolean, intl: VIntl) => {
 	const format = intl.formatMessage
 	const label = format(SORT_LABELS[sort])
-	return FloatingMenu(h, {
+	return ActionMenu(h, {
 		key: 'sort',
-		props: {
-			label: format(messages.sortBy, { mode: label }),
-			align: 'start',
-			closeOnClick: true,
-			class:
-				'inline-flex h-[34px] items-center gap-1.5 rounded-lg border-0 bg-button-bg px-2.5 text-sm font-medium text-contrast [&>svg]:size-5 [&>svg]:shrink-0 [&>svg]:text-primary',
-		},
-		slots: {
-			default: [SORT_ICONS[sort](h), label, DropdownIcon(h)],
-			popper: h.div.class('flex flex-col gap-1 p-1').children(
-				ContentSort.map((option) =>
-					MenuItem(h)
-						.key(option)
-						.attr('aria-pressed', option === sort ? 'true' : 'false')
-						.on('click', ContentListMessage.PickedSort({ sort: option }))
-						.children(SORT_ICONS[option](h).class('size-5'), format(SORT_LABELS[option])),
-				),
+		label: format(messages.sortBy, { mode: label }),
+		open,
+		onOpenChange: (open) => ContentListMessage.ToggledSort({ open }),
+		options: ContentSort.map((option) => ({
+			id: option,
+			label: format(SORT_LABELS[option]),
+			icon: SORT_ICONS[option],
+			onPick: ContentListMessage.PickedSort({ sort: option }),
+		})),
+		view: (menu) =>
+			menu.button(
+				Button(h, {})
+					.attr('aria-label', format(messages.sortBy, { mode: label }))
+					.class('!h-[34px] !text-sm !font-medium')
+					.children(SORT_ICONS[sort](h), label, DropdownIcon(h)),
 			),
-		},
 	})
 }
 

@@ -28,6 +28,7 @@ import { ProjectCard } from '@amberite/ui/components/project/card/ProjectCard'
 import { ProjectCardList } from '@amberite/ui/components/project/ProjectCardList'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { useGhostReveal } from '@amberite/ui/composables/use-ghost-reveal'
+import { StickyObserverMount } from '@amberite/ui/composables/sticky-observer'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages, getProjectTypeCategoryMessage } from '@amberite/ui/utils/common-messages'
@@ -41,17 +42,27 @@ import LockIcon from '@modrinth/assets/icons/lock.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, Component, Head, Router, Subscription, UiSchema, type View } from 'effect/ui'
+import {
+	Command,
+	Component,
+	Head,
+	Mount,
+	Router,
+	Subscription,
+	UiSchema,
+	type View,
+} from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { OnboardingSidebar } from '../account/components/Onboarding.ts'
 import { causeMessage } from '../causeMessage.ts'
+import { InstanceIcon } from '../components/InstanceIcon.ts'
 import { CopyText } from '../CopyText.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import {
@@ -147,13 +158,31 @@ const VIEW_SIZES = [5, 10, 15, 20, 50, 100] as const
 /** The project types Browse has tabs for, in the old order. */
 const TABS = ['modpack', 'mod', 'resourcepack', 'datapack', 'shader', 'server'] as const
 
+/**
+ * The filters an instance decides until they are unlocked, as the old Browse gave them: none for
+ * resource packs, which fit any version, and the vanilla shader loader in place of the version.
+ */
+export const providedBy = (
+	projectType: string,
+	target: { readonly gameVersion: string; readonly loader: string } | undefined,
+) => {
+	if (target === undefined || projectType === 'resourcepack') return []
+	if (projectType === 'shader' && target.loader === 'vanilla')
+		return [{ id: 'loader', option: 'vanilla' }]
+	return [
+		{ id: 'game_version', option: target.gameVersion },
+		...(projectType === 'mod' && ['fabric', 'forge', 'quilt', 'neoforge'].includes(target.loader)
+			? [{ id: 'loader', option: target.loader }]
+			: []),
+	]
+}
+
 const messages = defineMessages({
 	searchPlaceholder: { id: 'browse.search.placeholder', defaultMessage: 'Search {projectType}...' },
 	noResults: { id: 'browse.no-results', defaultMessage: 'No results found for your query!' },
 	viewPrefix: { id: 'browse.view-prefix', defaultMessage: 'View:' },
 	relevance: { id: 'browse.sort.relevance', defaultMessage: 'Relevance' },
 	downloads: { id: 'browse.sort.downloads', defaultMessage: 'Downloads' },
-	follows: { id: 'browse.sort.follows', defaultMessage: 'Follows' },
 	newest: { id: 'browse.sort.newest', defaultMessage: 'Date published' },
 	updated: { id: 'browse.sort.updated', defaultMessage: 'Date updated' },
 	plays: { id: 'browse.sort.verified-plays', defaultMessage: 'Verified Plays' },
@@ -176,6 +205,7 @@ const messages = defineMessages({
 	},
 	projectActions: { id: 'app.browse.project-actions.label', defaultMessage: 'Project actions' },
 	backToInstance: { id: 'app.browse.back-to-instance', defaultMessage: 'Back to instance' },
+	installing: { id: 'app.browse.server.installing', defaultMessage: 'Installing' },
 	installingContent: { id: 'label.installing-content', defaultMessage: 'Installing content' },
 	dependsOnPill: { id: 'search.filter.dependent_project', defaultMessage: 'Depends on: {project}' },
 	includesPill: { id: 'search.filter.included_projects', defaultMessage: 'Includes: {projects}' },
@@ -189,7 +219,7 @@ const messages = defineMessages({
 const SORT_LABELS = {
 	relevance: messages.relevance,
 	downloads: messages.downloads,
-	follows: messages.follows,
+	follows: messages.followers,
 	newest: messages.newest,
 	updated: messages.updated,
 	'minecraft_java_server.verified_plays_2w': messages.plays,
@@ -219,14 +249,10 @@ const SORTS = {
 	],
 } as const satisfies Record<string, ReadonlyArray<typeof SearchIndex.Type>>
 
-// `follows` is labelled "Followers" on the Servers tab.
 const sortOf = (projectType: string, sort: typeof SearchIndex.Type) =>
 	(SORTS[projectType === 'server' ? 'server' : 'project'] as ReadonlyArray<string>).includes(sort)
 		? sort
 		: 'relevance'
-
-const sortLabel = (projectType: string, sort: keyof typeof SORT_LABELS) =>
-	projectType === 'server' && sort === 'follows' ? messages.followers : SORT_LABELS[sort]
 
 const FilterValueSchema = Schema.Struct({
 	type: Schema.String,
@@ -240,6 +266,7 @@ const Message = UiSchema.TaggedEnum({
 	Searched: { query: Schema.String },
 	SettledSearch: { text: Schema.String },
 	ShowedGhosts: {},
+	StuckHeader: { stuck: Schema.Boolean },
 	Sorted: { sort: SearchIndex },
 	Viewed: { size: Schema.Number },
 	Paged: { page: Schema.Number },
@@ -265,6 +292,7 @@ const Message = UiSchema.TaggedEnum({
 	OpenedGroup: { id: Schema.String },
 	ClosedGroup: { id: Schema.String },
 	Unlocked: { id: Schema.String },
+	Relocked: { id: Schema.String },
 	HidInstalled: { hide: Schema.Boolean },
 	ClickedInstall: {
 		projectId: Schema.String,
@@ -316,6 +344,8 @@ export const BrowsePage = Html.component({
 		text: Schema.String,
 		/** Ghost cards have stood in for the results, so the results fade in when they land. */
 		hadGhosts: Schema.Boolean,
+		/** The instance header has scrolled to the top and sticks there. */
+		headerStuck: Schema.Boolean,
 		query: Schema.String,
 		sort: SearchIndex,
 		size: Schema.Number,
@@ -428,7 +458,6 @@ export const BrowsePage = Html.component({
 				const instance = queries.instance[0]?.result
 				const target =
 					instance !== undefined && AsyncResult.isSuccess(instance) ? instance.value : undefined
-				const locked = (id: string) => target !== undefined && !model.unlocked.includes(id)
 				const selected = settle(
 					model.selected,
 					props.projectType,
@@ -452,15 +481,11 @@ export const BrowsePage = Html.component({
 					limit: model.size,
 					filters: [
 						anyOf('project_types', [props.projectType]),
-						...(target !== undefined && locked('game_version')
-							? [anyOf('game_versions', [target.gameVersion])]
-							: []),
-						...(target !== undefined &&
-						locked('loader') &&
-						target.loader !== 'vanilla' &&
-						props.projectType === 'mod'
-							? [anyOf('categories', [target.loader])]
-							: []),
+						...providedBy(props.projectType, target)
+							.filter(({ id }) => !model.unlocked.includes(id))
+							.map(({ id, option }) =>
+								anyOf(id === 'game_version' ? 'game_versions' : 'categories', [option]),
+							),
 						...clausesOf(selected, props.projectType),
 					],
 				}
@@ -472,6 +497,7 @@ export const BrowsePage = Html.component({
 		init: ({ props }) => ({
 			text: '',
 			hadGhosts: false,
+			headerStuck: false,
 			query: '',
 			sort: 'relevance',
 			size: 20,
@@ -523,6 +549,7 @@ export const BrowsePage = Html.component({
 			SettledSearch: ($, { text }) =>
 				text === $.model.text ? $.evolve({ query: text, page: 0 }) : $.model,
 			ShowedGhosts: ($) => $.evolve({ hadGhosts: true }),
+			StuckHeader: ($, { stuck }) => $.evolve({ headerStuck: stuck }),
 			Sorted: ($, { sort }) => $.evolve({ sort, page: 0 }),
 			Viewed: ($, { size }) => $.evolve({ size, page: 0 }),
 			Paged: ($, { page }) => $.evolve({ page }),
@@ -684,7 +711,20 @@ export const BrowsePage = Html.component({
 						)
 					: next
 			},
-			Unlocked: ($, { id }) => $.evolve({ unlocked: (ids) => [...ids, id], page: 0 }),
+			// The section stays open on its options, as the old one did around its unlock button.
+			Unlocked: ($, { id }) =>
+				$.evolve({
+					unlocked: (ids) => [...ids, id],
+					opened: (opened) => ({ ...opened, [id]: true }),
+					page: 0,
+				}),
+			Relocked: ($, { id }) =>
+				$.evolve({
+					unlocked: (ids) => ids.filter((unlocked) => unlocked !== id),
+					selected: (selected) => selected.filter((s) => s.type !== id),
+					opened: (opened) => ({ ...opened, [id]: false }),
+					page: 0,
+				}),
 			// Modpacks keep the choice in the settings, as the old App did; an instance's is this page's.
 			HidInstalled: ($, { hide }) =>
 				$.props.projectType === 'modpack'
@@ -720,6 +760,7 @@ export const BrowsePage = Html.component({
 							projectId: hit.projectId,
 							versionId: null,
 							title: hit.title,
+							iconUrl: hit.iconUrl,
 							projectType: hit.projectType,
 							targets: hit.targets,
 						},
@@ -895,16 +936,10 @@ export const BrowsePage = Html.component({
 					: projectType === 'server'
 						? serverFilterGroups(intl, tags, versions)
 						: filterGroups(intl, projectType, tags, versions)
+			const provided = providedBy(projectType, target)
+			const providedOf = (id: string) => provided.find((filter) => filter.id === id)?.option
 			const lockedGroup = (id: string) =>
-				target !== undefined &&
-				!model.unlocked.includes(id) &&
-				(id === 'game_version' || (id === 'loader' && projectType === 'mod'))
-			const providedOf = (id: string) =>
-				id === 'game_version'
-					? target?.gameVersion
-					: id === 'loader' && target?.loader !== 'vanilla'
-						? target?.loader
-						: undefined
+				providedOf(id) !== undefined && !model.unlocked.includes(id)
 			const tabs = TABS.filter((tab) => target === undefined || tab !== 'modpack').filter(
 				(tab) => target === undefined || tab !== 'server',
 			)
@@ -973,97 +1008,103 @@ export const BrowsePage = Html.component({
 						: loaded.hits
 			return PageLayout(h, {
 				loading: AsyncResult.isInitial(results),
-				sidebar: h.div.class('flex flex-col').children(
-					OnboardingSidebar(h, {}),
-					h.div.class('flex flex-col').children(
-						hideable &&
-							HideInstalled(h, {
-								label:
-									projectType === 'server' && instanceId !== undefined
-										? intl.formatMessage(messages.hideAddedServers)
-										: instanceId === undefined
-											? intl.formatMessage(messages.hideInstalledModpacks)
-											: undefined,
+				sidebar: [
+					hideable &&
+						HideInstalled(h, {
+							label:
+								projectType === 'server' && instanceId !== undefined
+									? intl.formatMessage(messages.hideAddedServers)
+									: instanceId === undefined
+										? intl.formatMessage(messages.hideInstalledModpacks)
+										: undefined,
+							intl,
+							value: hideInstalled,
+							onInput: (hide) => Message.HidInstalled({ hide }),
+						}),
+					// Advanced exclusions open as the settings last left them, so it waits for them.
+					...groups
+						.filter((group) => group.id !== 'advanced' || settings !== undefined)
+						.map((group) =>
+							FilterSection(h, {
 								intl,
-								value: hideInstalled,
-								onInput: (hide) => Message.HidInstalled({ hide }),
-							}),
-						// Advanced exclusions open as the settings last left them, so it waits for them.
-						groups
-							.filter((group) => group.id !== 'advanced' || settings !== undefined)
-							.map((group) =>
-								FilterSection(h, {
-									intl,
-									group,
-									selected: selected.filter((s) => s.type === group.id),
-									expanded: group.options
-										.filter((option) => model.opened[`${group.id}/${option.id}`])
-										.map((option) => option.id),
-									open:
-										model.opened[group.id] ??
-										(projectType === 'server'
-											? !CLOSED_SERVER_GROUPS.includes(group.id)
-											: group.id === 'advanced'
-												? settings?.advancedFiltersCollapsed === false
-												: lockedGroup(group.id) ||
-													group.id === DEPENDS_ON ||
-													group.id.startsWith('category:') ||
-													group.id === 'environment' ||
-													group.id === 'license'),
-									locked: lockedGroup(group.id),
-									provided: optionLabel(groups, {
-										type: group.id,
-										option: providedOf(group.id) ?? '',
-									}),
-									...(group.id === 'game_version' || group.id === 'server_game_version'
-										? {
-												allVersions: {
-													value: model.allVersions,
-													onInput: (all: boolean) => Message.ToggledAllVersions({ all }),
-												},
-											}
-										: {}),
-									query: model.searches[group.id] ?? '',
-									showMore: model.opened[`more/${group.id}`] === true,
-									onQuery: (query) => Message.SearchedOptions({ id: group.id, query }),
-									onShowMore: Message.ToggledSubOptions({ id: `more/${group.id}` }),
-									onToggle: (option, negative) =>
-										Message.ToggledFilter({ type: group.id, option, negative }),
-									onExpand: (option) => Message.ToggledSubOptions({ id: `${group.id}/${option}` }),
-									onOpened: Message.OpenedGroup({ id: group.id }),
-									onClosed: Message.ClosedGroup({ id: group.id }),
-									onUnlock: Message.Unlocked({ id: group.id }),
-									...(group.id === DEPENDS_ON
-										? {
-												content: DependsOn(h, {
-													intl,
-													modpack: projectType === 'modpack',
-													selected,
-													projects: dependencyProjects,
-													open: model.dependsOpen,
-													text: model.dependsText,
-													results: dependsResults,
-													draft: model.draftTypes,
-													typesOpen: model.typesOpen,
-													onOpenChange: (open) => Message.ChangedDependsOpen({ open }),
-													onInput: (text) => Message.TypedDependsOn({ text }),
-													onPick: (id) => Message.PickedDependsOn({ id }),
-													onRemove: (id) => Message.RemovedDependsOn({ id }),
-													onToggleExcluded: (id) => Message.ExcludedDependsOn({ id }),
-													onTypesOpenChange: (open) => Message.ChangedDependencyTypes({ open }),
-													onToggleType: (type) => Message.ToggledDependencyType({ type }),
-												}),
-											}
-										: {}),
+								group,
+								selected: selected.filter((s) => s.type === group.id),
+								expanded: group.options
+									.filter((option) => model.opened[`${group.id}/${option.id}`])
+									.map((option) => option.id),
+								open:
+									model.opened[group.id] ??
+									(projectType === 'server'
+										? !CLOSED_SERVER_GROUPS.includes(group.id)
+										: group.id === 'advanced'
+											? settings?.advancedFiltersCollapsed === false
+											: lockedGroup(group.id) ||
+												group.id === DEPENDS_ON ||
+												group.id.startsWith('category:') ||
+												group.id === 'environment' ||
+												group.id === 'license'),
+								locked: lockedGroup(group.id),
+								provided: optionLabel(groups, {
+									type: group.id,
+									option: providedOf(group.id) ?? '',
 								}),
-							),
-					),
-				),
+								...(group.id === 'game_version' || group.id === 'server_game_version'
+									? {
+											allVersions: {
+												value: model.allVersions,
+												onInput: (all: boolean) => Message.ToggledAllVersions({ all }),
+											},
+										}
+									: {}),
+								query: model.searches[group.id] ?? '',
+								showMore: model.opened[`more/${group.id}`] === true,
+								onQuery: (query) => Message.SearchedOptions({ id: group.id, query }),
+								onShowMore: Message.ToggledSubOptions({ id: `more/${group.id}` }),
+								onToggle: (option, negative) =>
+									Message.ToggledFilter({ type: group.id, option, negative }),
+								onExpand: (option) => Message.ToggledSubOptions({ id: `${group.id}/${option}` }),
+								onOpened: Message.OpenedGroup({ id: group.id }),
+								onClosed: Message.ClosedGroup({ id: group.id }),
+								onUnlock: Message.Unlocked({ id: group.id }),
+								...(providedOf(group.id) === undefined
+									? {}
+									: { onSync: Message.Relocked({ id: group.id }) }),
+								...(group.id === DEPENDS_ON
+									? {
+											content: DependsOn(h, {
+												intl,
+												modpack: projectType === 'modpack',
+												selected,
+												projects: dependencyProjects,
+												open: model.dependsOpen,
+												text: model.dependsText,
+												results: dependsResults,
+												draft: model.draftTypes,
+												typesOpen: model.typesOpen,
+												onOpenChange: (open) => Message.ChangedDependsOpen({ open }),
+												onInput: (text) => Message.TypedDependsOn({ text }),
+												onPick: (id) => Message.PickedDependsOn({ id }),
+												onRemove: (id) => Message.RemovedDependsOn({ id }),
+												onToggleExcluded: (id) => Message.ExcludedDependsOn({ id }),
+												onTypesOpenChange: (open) => Message.ChangedDependencyTypes({ open }),
+												onToggleType: (type) => Message.ToggledDependencyType({ type }),
+											}),
+										}
+									: {}),
+							}),
+						),
+				],
 				main: h.div.class('flex flex-col gap-2 p-6').children(
 					target !== undefined &&
 						h.div
 							.class(
-								'sticky top-0 z-20 -mx-6 -mt-6 mb-4 border-0 border-b border-solid border-surface-5 bg-surface-1 px-6 py-4',
+								'sticky top-0 z-20 -mx-6 -mt-6 mb-4 rounded-tl-[--radius-xl] border-0 border-b border-solid border-surface-5 bg-surface-1 px-6 py-4',
+								model.headerStuck && 'border-t',
+							)
+							.onMount(
+								StickyObserverMount({ label: 'BrowseInstallHeader' }).pipe(
+									Mount.map((stuck) => Message.StuckHeader({ stuck })),
+								),
 							)
 							.children(
 								PageHeader(h, {
@@ -1073,13 +1114,28 @@ export const BrowsePage = Html.component({
 									mainClass: 'items-center',
 									titleClass: 'leading-8',
 									leading: [
-										IconButton(h, {
-											label: intl.formatMessage(messages.backToInstance),
-											size: 'xl',
-										})
-											.attr('title', intl.formatMessage(messages.backToInstance))
-											.on('click', Message.ClickedBack())
-											.children(LeftArrowIcon(h)),
+										Tooltip(h, {
+											key: 'back',
+											text: intl.formatMessage(messages.backToInstance),
+											trigger: IconButton(h, {
+												label: intl.formatMessage(messages.backToInstance),
+												size: 'xl',
+											})
+												.on('click', Message.ClickedBack())
+												.children(LeftArrowIcon(h)),
+										}),
+										// The old header showed an instance's own icon, and no placeholder.
+										target.iconPath !== null &&
+											InstanceIcon(h, {
+												key: 'icon',
+												props: {
+													instanceId: target.id,
+													name: target.name,
+													iconPath: target.iconPath,
+													size: '48px',
+													class: 'shrink-0',
+												},
+											}),
 									],
 									metadata: [
 										PageHeaderMetadata(h).children(
@@ -1130,19 +1186,23 @@ export const BrowsePage = Html.component({
 					h.div.class('flex flex-wrap items-center gap-2').children(
 						Combobox(h, {
 							key: 'sort',
-							prefix: 'Sort by: ',
-							width: 'w-64',
+							prefix: h.span
+								.class('font-semibold text-primary')
+								.children(intl.formatMessage(commonMessages.sortByLabel)),
+							class: 'w-64 min-w-max max-w-full',
 							options: SORTS[projectType === 'server' ? 'server' : 'project'].map((option) => ({
 								value: option,
-								label: intl.formatMessage(sortLabel(projectType, option)),
+								label: intl.formatMessage(SORT_LABELS[option]),
 							})),
 							value: sortOf(projectType, model.sort),
 							onSelect: (sort) => Message.Sorted({ sort }),
 						}),
 						Combobox(h, {
 							key: 'view',
-							prefix: `${intl.formatMessage(messages.viewPrefix)} `,
-							width: 'w-36',
+							prefix: h.span
+								.class('font-semibold text-primary')
+								.children(intl.formatMessage(messages.viewPrefix)),
+							class: 'w-36 min-w-max max-w-full',
 							options: VIEW_SIZES.map((size) => ({ value: size, label: String(size) })),
 							value: model.size,
 							onSelect: (size) => Message.Viewed({ size }),
@@ -1450,6 +1510,14 @@ const ServerCard = (
 	const server = hit.minecraftJavaServer
 	const content = server?.content
 	const address = server?.address
+	const modpack =
+		content?.kind === 'modpack' && content.projectName
+			? {
+					name: content.projectName,
+					icon: content.projectIcon,
+					custom: content.projectId === hit.projectId,
+				}
+			: undefined
 	return ProjectCard(h, {
 		key: hit.projectId,
 		intl,
@@ -1459,7 +1527,8 @@ const ServerCard = (
 		title: hit.title,
 		summary: hit.description,
 		tags: hit.categories,
-		maxTags: 2,
+		// One pill fewer leaves the modpack's name room, where the old App squeezed it to a letter.
+		maxTags: modpack === undefined ? 2 : 1,
 		excludeLoaders: true,
 		server: {
 			online: server?.ping?.data?.playersOnline ?? 0,
@@ -1467,14 +1536,7 @@ const ServerCard = (
 			recentPlays: server?.verifiedPlays2w ?? 0,
 			ping,
 			region: hit.minecraftServer?.region,
-			modpack:
-				content?.kind === 'modpack' && content.projectName
-					? {
-							name: content.projectName,
-							icon: content.projectIcon,
-							custom: content.projectId === hit.projectId,
-						}
-					: undefined,
+			modpack,
 		},
 		actions: h.div.class('flex gap-2').children(
 			Tooltip(h, {
@@ -1605,9 +1667,14 @@ const Card = (
 							}),
 						)
 						.children(
-							PlusIcon(h),
-							inInstance
-								? intl.formatMessage(commonMessages.installButton)
-								: intl.formatMessage(messages.addToInstance),
+							// Still, where the old App spun it: the App has no endless animations.
+							installing ? SpinnerIcon(h) : PlusIcon(h),
+							intl.formatMessage(
+								installing
+									? messages.installing
+									: inInstance
+										? commonMessages.installButton
+										: messages.addToInstance,
+							),
 						),
 	})

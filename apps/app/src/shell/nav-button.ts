@@ -40,7 +40,7 @@ export const NavButton = <M, R = never>(
 			.class(
 				'nav-button flex h-12 w-12 cursor-pointer items-center justify-center rounded border-none bg-transparent text-2xl text-secondary transition-colors hover:bg-button-bg hover:text-contrast',
 				primary && 'nav-button--active',
-				subpage && 'bg-button-bg text-contrast',
+				subpage && 'nav-button--subpage',
 				disabled && 'disabled',
 			)
 			.attrs({ draggable: 'false', 'aria-label': label })

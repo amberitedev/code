@@ -33,10 +33,7 @@ const scene = Effect.map(HtmlScene.make(SkinsPageNoDeps, {}), (scene) =>
 			{ id: '069a79f4-44e9-4726-a5be-fca90e38aaf5', name: 'Notch', active: true },
 		])
 		// The page scrolls with OverlayScrollbars.
-		.expectMount(OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } }))
-		.expectMount(
-			OverlayScrollbarsMount({ fade: true, options: { overflow: { x: 'hidden', y: 'scroll' } } }),
-		),
+		.expectMount(OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } })),
 )
 
 it.effect('a click previews the skin and Apply wears it', () =>

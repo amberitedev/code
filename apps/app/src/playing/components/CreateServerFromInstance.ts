@@ -1,6 +1,7 @@
 import { Cores } from '@amberite/client-runtime/core'
 import { Engine } from '@amberite/client-runtime/engine'
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
+import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { Accordion } from '@amberite/ui/components/base/Accordion'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Chips } from '@amberite/ui/components/base/Chips'
@@ -24,7 +25,6 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { Picker } from '../../components/Picker.ts'
 import { causeMessage } from '../../causeMessage.ts'
 import { AddCore } from '../../servers/components/AddCore.ts'
 
@@ -545,15 +545,15 @@ const CreateServerFromInstanceNoDeps = Html.component({
 											),
 										field(
 											t(messages.worldType),
-											Picker(h, {
+											Combobox(h, {
 												key: 'world-type',
 												label: t(messages.worldType),
 												value: world.worldType,
-												options: WORLD_TYPES.map(
-													(type) => [type, t(worldTypeLabel[type])] as const,
-												),
-												onPick: (worldType) => set({ worldType }),
-												class: 'w-full',
+												options: WORLD_TYPES.map((type) => ({
+													value: type,
+													label: t(worldTypeLabel[type]),
+												})),
+												onSelect: (worldType) => set({ worldType }),
 											}),
 										),
 										h.div.class('flex flex-col gap-2').children(
@@ -610,15 +610,15 @@ const CreateServerFromInstanceNoDeps = Html.component({
 														),
 													field(
 														t(messages.generator),
-														Picker(h, {
+														Combobox(h, {
 															key: 'generator',
 															label: t(messages.generator),
 															value: world.generator,
-															options: GENERATORS.map(
-																(mode) => [mode, t(generatorLabel[mode])] as const,
-															),
-															onPick: (generator) => set({ generator }),
-															class: 'w-full',
+															options: GENERATORS.map((mode) => ({
+																value: mode,
+																label: t(generatorLabel[mode]),
+															})),
+															onSelect: (generator) => set({ generator }),
 														}),
 														world.generator === 'custom' &&
 															Textarea(h, {

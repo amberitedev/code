@@ -82,8 +82,6 @@ import { Command, Component, Head, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../causeMessage.ts'
-import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
-import { OnboardingSidebar } from '../account/components/Onboarding.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import {
 	AlreadyInstalled,
@@ -1175,76 +1173,62 @@ export const ProjectPage = Html.component({
 								}),
 							),
 						),
-						sidebar: h.div.class('group relative flex min-h-0 grow flex-col').children(
-							h.div
-								.class('flex min-h-0 grow flex-col')
-								.attr('data-overlayscrollbars-initialize', '')
-								.onMount(
-									OverlayScrollbarsMount({
-										self: true,
-										fade: true,
-										options: { overflow: { x: 'hidden', y: 'scroll' } },
-									}),
-								)
-								.children(
-									OnboardingSidebar(h, {}),
-									server
-										? ProjectSidebarServerInfo(h, {
-												intl,
-												address: serverAddress ?? '',
-												requiredContent: required,
-												versions: serverVersions,
-												loaders: modpackVersion?.mrpackLoaders ?? [],
-												ping: pingOf?.ping ?? undefined,
-												statusOnline: pingOf != null,
-												showPing: projectV3?.status !== 'draft' && pingOf != null,
-												region: projectV3?.minecraftServer?.region,
-												languages: projectV3?.minecraftServer?.languages ?? [],
-												onCopy: Message.CopiedAddress(),
-												onContentName:
-													modpackLinks && Message.OpenedHref({ href: modpackLinks.project }),
-												onContentVersion:
-													modpackLinks && Message.OpenedHref({ href: modpackLinks.version }),
-											})
-										: ProjectSidebarCompatibility(h, {
-												intl,
-												project,
-												projectV3,
-												versionLabels: versionLabelsOf(project.gameVersions, gameVersions),
-												onPlatform: () =>
-													Message.OpenedHref({
-														href: AppRoute.Browse.href({
-															params: { projectType: project.projectType },
-															search,
-														}),
-													}),
-											}),
-									ProjectSidebarLinks(h, { intl, project, projectV3 }),
-									ProjectSidebarTags(h, { intl, project }),
-									team !== undefined &&
-										ProjectSidebarCreators(h, {
-											intl,
-											members: team,
-											organization: valueOf(h.queries.organization[0]?.result) ?? null,
-											orgLink: (slug) => `https://modrinth.com/organization/${slug}`,
-											userLink: (username) => AppRoute.User.href({ params: { user: username } }),
-										}),
-									ProjectSidebarDetails(h, {
+						sidebar: [
+							server
+								? ProjectSidebarServerInfo(h, {
+										intl,
+										address: serverAddress ?? '',
+										requiredContent: required,
+										versions: serverVersions,
+										loaders: modpackVersion?.mrpackLoaders ?? [],
+										ping: pingOf?.ping ?? undefined,
+										statusOnline: pingOf != null,
+										showPing: projectV3?.status !== 'draft' && pingOf != null,
+										region: projectV3?.minecraftServer?.region,
+										languages: projectV3?.minecraftServer?.languages ?? [],
+										onCopy: Message.CopiedAddress(),
+										onContentName:
+											modpackLinks && Message.OpenedHref({ href: modpackLinks.project }),
+										onContentVersion:
+											modpackLinks && Message.OpenedHref({ href: modpackLinks.version }),
+									})
+								: ProjectSidebarCompatibility(h, {
 										intl,
 										project,
-										disclosures: (valueOf(h.queries.disclosures) ?? []).filter(
-											(disclosure) => disclosure.deletedAt == null,
-										),
-										hideLicense: server,
-										showFollowers: server,
-										derivativeExpanded: model.derivativeExpanded,
-										onLicense: Message.ShowedLicense(),
-										onLicenseHover: Message.HoveredLicense(),
-										onToggleDerivative: Message.ToggledDerivative(),
+										projectV3,
+										versionLabels: versionLabelsOf(project.gameVersions, gameVersions),
+										onPlatform: () =>
+											Message.OpenedHref({
+												href: AppRoute.Browse.href({
+													params: { projectType: project.projectType },
+													search,
+												}),
+											}),
 									}),
+							ProjectSidebarLinks(h, { intl, project, projectV3 }),
+							ProjectSidebarTags(h, { intl, project }),
+							team !== undefined &&
+								ProjectSidebarCreators(h, {
+									intl,
+									members: team,
+									organization: valueOf(h.queries.organization[0]?.result) ?? null,
+									orgLink: (slug) => `https://modrinth.com/organization/${slug}`,
+									userLink: (username) => AppRoute.User.href({ params: { user: username } }),
+								}),
+							ProjectSidebarDetails(h, {
+								intl,
+								project,
+								disclosures: (valueOf(h.queries.disclosures) ?? []).filter(
+									(disclosure) => disclosure.deletedAt == null,
 								),
-							...sidebarFades(h),
-						),
+								hideLicense: server,
+								showFollowers: server,
+								derivativeExpanded: model.derivativeExpanded,
+								onLicense: Message.ShowedLicense(),
+								onLicenseHover: Message.HoveredLicense(),
+								onToggleDerivative: Message.ToggledDerivative(),
+							}),
+						],
 					})
 				},
 			})
@@ -1354,22 +1338,6 @@ const installHeader = (
 				],
 			}),
 		)
-
-/** The fades the old shell sidebar drew over its scroll edges, shown by `data-fade-*` on the group. */
-const sidebarFades = (h: H) => [
-	h.div
-		.key('fade-top')
-		.class(
-			'sidebar-scroll-fade pointer-events-none absolute inset-x-0 top-0 z-10 h-8 rotate-180 opacity-0 transition-opacity duration-200 group-data-[fade-top]:opacity-100',
-		)
-		.attr('aria-hidden', 'true'),
-	h.div
-		.key('fade-bottom')
-		.class(
-			'sidebar-scroll-fade pointer-events-none absolute inset-x-0 bottom-0 z-10 h-8 opacity-0 transition-opacity duration-200 group-data-[fade-bottom]:opacity-100',
-		)
-		.attr('aria-hidden', 'true'),
-]
 
 /** The version a version page names, by id or number. */
 const versionOf = (id: string | undefined, versions: ReadonlyArray<Version> | undefined) =>
