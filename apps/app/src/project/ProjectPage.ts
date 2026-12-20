@@ -4,6 +4,9 @@ import {
 	InstanceInfo,
 } from '@amberite/client-runtime/queries/content/InstanceContent'
 import {
+	GetDisclosures,
+	GetLicenseText,
+	GetOrganization,
 	GetProject,
 	GetProjectV3,
 	GetProjectVersions,
@@ -16,6 +19,7 @@ import { renderString } from '@amberite/shared/markdown'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
+import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Card } from '@amberite/ui/components/base/Card'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
@@ -24,11 +28,13 @@ import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { ImageViewerEditor } from '@amberite/ui/components/image-viewer-editor/ImageViewerEditor'
 import { ProjectPageDescription } from '@amberite/ui/components/project/ProjectPageDescription'
+import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { ProjectPageHeader } from '@amberite/ui/components/project/ProjectPageHeader'
 import {
 	ProjectSidebarCompatibility,
 	ProjectSidebarCreators,
 	ProjectSidebarDetails,
+	licenseHasText,
 	ProjectSidebarLinks,
 	ProjectSidebarTags,
 } from '@amberite/ui/components/project/ProjectSidebar'
@@ -105,6 +111,12 @@ const messages = defineMessages({
 	noChangelog: { id: 'project.version.no-changelog', defaultMessage: 'No changelog provided.' },
 	installFailed: { id: 'project.install-failed', defaultMessage: 'Could not install {project}' },
 	installed: { id: 'project.installed', defaultMessage: 'Installed {project}' },
+	licenseTitle: { id: 'project.license.title', defaultMessage: 'License' },
+	licenseError: {
+		id: 'project.license.error',
+		defaultMessage: 'License text could not be retrieved.',
+	},
+	licenseLoading: { id: 'project.license.loading', defaultMessage: 'Loading license text...' },
 	notFound: { id: 'project.not-found', defaultMessage: 'Project not found' },
 	couldNotStart: { id: 'app.instance.launch.failed', defaultMessage: 'Could not start the game' },
 })
@@ -143,6 +155,10 @@ const Message = UiSchema.TaggedEnum({
 	Stopped: {},
 	ClickedAddServer: { server: ServerToAdd },
 	ClosedAddServer: {},
+	ShowedLicense: {},
+	HoveredLicense: {},
+	ClosedLicense: {},
+	ToggledDerivative: {},
 })
 
 /** Opens an app path, as a click on a table row does. */
@@ -201,6 +217,10 @@ export const ProjectPage = Html.component({
 		duplicating: Schema.NullOr(AlreadyInstalled),
 		minecraftRequired: Schema.Boolean,
 		addingServer: Schema.NullOr(ServerToAdd),
+		licenseOpen: Schema.Boolean,
+		/** Set when the license is hovered or opened, so its text is fetched only for who asks. */
+		licenseWanted: Schema.Boolean,
+		derivativeExpanded: Schema.Boolean,
 		/** What the versions tab filters by, or null until it is touched, when the instance's apply. */
 		filters: Schema.NullOr(
 			Schema.Struct({
@@ -223,6 +243,23 @@ export const ProjectPage = Html.component({
 		projectV3: { query: GetProjectV3, args: ({ props }) => ({ id: props.id }) },
 		instances: { query: LocalInstances, args: () => ({}) },
 		processes: { query: Processes, args: () => ({}) },
+		disclosures: { query: GetDisclosures, args: ({ props }) => ({ id: props.id }) },
+		organization: {
+			queryMany: GetOrganization,
+			args: ({ queries }) =>
+				AsyncResult.isSuccess(queries.project) && queries.project.value.organization
+					? [{ id: queries.project.value.organization }]
+					: [],
+		},
+		license: {
+			queryMany: GetLicenseText,
+			args: ({ model, queries }) =>
+				model.licenseWanted &&
+				AsyncResult.isSuccess(queries.project) &&
+				licenseHasText(queries.project.value.license)
+					? [{ id: queries.project.value.license.id }]
+					: [],
+		},
 		tags: { query: GetTags, args: () => ({}) },
 		instance: {
 			queryMany: InstanceInfo,
@@ -253,6 +290,9 @@ export const ProjectPage = Html.component({
 			duplicating: null,
 			minecraftRequired: false,
 			addingServer: null,
+			licenseOpen: false,
+			licenseWanted: false,
+			derivativeExpanded: false,
 			filters: null,
 			showSnapshots: false,
 			page: 1,
@@ -367,6 +407,10 @@ export const ProjectPage = Html.component({
 			Stopped: ($) => $.model,
 			ClickedAddServer: ($, { server }) => $.evolve({ addingServer: server }),
 			ClosedAddServer: ($) => $.evolve({ addingServer: null }),
+			ShowedLicense: ($) => $.evolve({ licenseOpen: true, licenseWanted: true }),
+			HoveredLicense: ($) => $.evolve({ licenseWanted: true }),
+			ClosedLicense: ($) => $.evolve({ licenseOpen: false }),
+			ToggledDerivative: ($) => $.evolve({ derivativeExpanded: !$.model.derivativeExpanded }),
 			NeededMinecraftAccount: ($) => $.evolve({ minecraftRequired: true }),
 			ClosedMinecraftRequired: ($) => $.evolve({ minecraftRequired: false }),
 			FailedPlay: ($, { reason }) =>
@@ -777,6 +821,28 @@ export const ProjectPage = Html.component({
 										Closed: () => Message.ClosedDuplicate(),
 									},
 								}),
+								NewModal(h, {
+									key: 'license',
+									props: {
+										open: model.licenseOpen,
+										header: project.license.name ?? intl.formatMessage(messages.licenseTitle),
+									},
+									onEmit: { Hide: () => Message.ClosedLicense(), AfterHide: () => undefined },
+									slots: {
+										title: h.div.class('flex items-center gap-2').children(
+											Avatar(h, {
+												key: 'license-icon',
+												props: { src: project.iconUrl ?? null, alt: project.title, size: '32px' },
+											}),
+											h.span
+												.class('text-lg font-extrabold text-contrast')
+												.children(
+													project.license.name ?? intl.formatMessage(messages.licenseTitle),
+												),
+										),
+										body: licenseBody(h, intl, h.queries.license[0]?.result),
+									},
+								}),
 								AddServerToInstanceModal(h, {
 									key: 'add-server-modal',
 									props: { adding: model.addingServer },
@@ -812,9 +878,23 @@ export const ProjectPage = Html.component({
 								ProjectSidebarCreators(h, {
 									intl,
 									members: team,
+									organization: valueOf(h.queries.organization[0]?.result) ?? null,
+									orgLink: (slug) => `https://modrinth.com/organization/${slug}`,
 									userLink: (username) => AppRoute.User.href({ params: { user: username } }),
 								}),
-							ProjectSidebarDetails(h, { intl, project }),
+							ProjectSidebarDetails(h, {
+								intl,
+								project,
+								disclosures: (valueOf(h.queries.disclosures) ?? []).filter(
+									(disclosure) => disclosure.deletedAt == null,
+								),
+								hideLicense: server,
+								showFollowers: server,
+								derivativeExpanded: model.derivativeExpanded,
+								onLicense: Message.ShowedLicense(),
+								onLicenseHover: Message.HoveredLicense(),
+								onToggleDerivative: Message.ToggledDerivative(),
+							}),
 						),
 					})
 				},
@@ -829,6 +909,9 @@ export const ProjectPage = Html.component({
 				LocalInstances.layer,
 				GetProjectVersions.layer,
 				GetTeamMembers.layer,
+				GetDisclosures.layer,
+				GetOrganization.layer,
+				GetLicenseText.layer,
 				InstanceInfo.layer,
 				InstanceContent.layer,
 				InstallProject.layer,
@@ -853,6 +936,18 @@ const whereOf = (coreId: string | undefined) =>
 
 /** The banner a server project keeps in its gallery, which the gallery tab skips. */
 const MC_SERVER_BANNER_NAME = '__mc_server_banner__'
+
+/** The license text, rendered as markdown, or what stands in while it loads or fails. */
+const licenseBody = (
+	h: H,
+	intl: VIntl,
+	result: AsyncResult.AsyncResult<{ readonly body: string }, unknown> | undefined,
+) =>
+	result !== undefined && AsyncResult.isSuccess(result) && result.value.body !== ''
+		? ProjectPageDescription(h, { html: renderString(result.value.body) })
+		: result !== undefined && (AsyncResult.isFailure(result) || AsyncResult.isSuccess(result))
+			? ProjectPageDescription(h, { html: renderString(intl.formatMessage(messages.licenseError)) })
+			: h.div.children(intl.formatMessage(messages.licenseLoading))
 
 const menuItemClass =
 	'flex w-full cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent px-3 py-2 text-left text-primary no-underline hover:bg-button-bg hover:text-contrast'

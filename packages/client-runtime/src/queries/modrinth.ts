@@ -1,7 +1,10 @@
 import {
 	Category,
+	Disclosure,
 	GameVersion,
+	LicenseText,
 	Loader,
+	Organization,
 	Project,
 	ProjectNotFound,
 	ProjectV3,
@@ -56,6 +59,63 @@ export class GetProjectV3 extends Query.Service<GetProjectV3>()('modrinth/GetPro
 			(modrinth) =>
 				({ id }) =>
 					modrinth.api.projectsV3.getProject({ params: { id } }),
+		),
+	)
+}
+
+/** What a project says about itself beyond its description: AI use, ads, telemetry and so on. */
+export class GetDisclosures extends Query.Service<GetDisclosures>()('modrinth/GetDisclosures', {
+	args: { id: Schema.String },
+	success: Schema.Array(Disclosure),
+	error: Schema.Union(Unreachable),
+	staleTime: '5 minutes',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ id }) =>
+					Effect.map(
+						modrinth.api.projectsV3.getDisclosures({ params: { id } }),
+						(found) => found.disclosures,
+					),
+		),
+	)
+}
+
+/** The full text of a license by its SPDX id. */
+export class GetLicenseText extends Query.Service<GetLicenseText>()('modrinth/GetLicenseText', {
+	args: { id: Schema.String },
+	success: LicenseText,
+	error: Schema.Union(Unreachable),
+	staleTime: '10 minutes',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ id }) =>
+					modrinth.api.tags.getLicenseText({ params: { id } }),
+		),
+	)
+}
+
+/** The organization that owns a project, with its members. */
+export class GetOrganization extends Query.Service<GetOrganization>()('modrinth/GetOrganization', {
+	args: { id: Schema.String },
+	success: Schema.NullOr(Organization),
+	error: Schema.Union(Unreachable),
+	staleTime: '5 minutes',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ id }) =>
+					Effect.map(
+						modrinth.api.organizations.getOrganizations({ query: { ids: [id] } }),
+						(found) => found[0] ?? null,
+					),
 		),
 	)
 }

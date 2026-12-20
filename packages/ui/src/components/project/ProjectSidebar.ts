@@ -1,17 +1,28 @@
 import type { Icon } from '../../icons/Icon.ts'
 
 import BookTextIcon from '@modrinth/assets/icons/book-text.svg?view'
+import BrainCogIcon from '@modrinth/assets/icons/brain-cog.svg?view'
 import CalendarIcon from '@modrinth/assets/icons/calendar.svg?view'
+import CircleDollarSignIcon from '@modrinth/assets/icons/circle-dollar-sign.svg?view'
 import ClientIcon from '@modrinth/assets/icons/client.svg?view'
 import CodeIcon from '@modrinth/assets/icons/code.svg?view'
 import CrownIcon from '@modrinth/assets/icons/crown.svg?view'
 import CurrencyIcon from '@modrinth/assets/icons/currency.svg?view'
+import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
+import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
+import GitForkIcon from '@modrinth/assets/icons/git-fork.svg?view'
 import GlobeIcon from '@modrinth/assets/icons/globe.svg?view'
 import HeartIcon from '@modrinth/assets/icons/heart.svg?view'
 import IssuesIcon from '@modrinth/assets/icons/issues.svg?view'
+import MegaphoneIcon from '@modrinth/assets/icons/megaphone.svg?view'
+import MonitorCogIcon from '@modrinth/assets/icons/monitor-cog.svg?view'
 import MonitorSmartphoneIcon from '@modrinth/assets/icons/monitor-smartphone.svg?view'
+import OrganizationIcon from '@modrinth/assets/icons/organization.svg?view'
+import RadioTowerIcon from '@modrinth/assets/icons/radio-tower.svg?view'
+import ScaleIcon from '@modrinth/assets/icons/scale.svg?view'
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
+import SparklesIcon from '@modrinth/assets/icons/sparkles.svg?view'
 import StoreIcon from '@modrinth/assets/icons/store.svg?view'
 import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import VersionIcon from '@modrinth/assets/icons/version.svg?view'
@@ -23,6 +34,7 @@ import OpenCollectiveIcon from '@modrinth/assets/external/opencollective.svg?vie
 import PatreonIcon from '@modrinth/assets/external/patreon.svg?view'
 import PayPalIcon from '@modrinth/assets/external/paypal.svg?view'
 import * as DateTime from 'effect/DateTime'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { defineMessages, type VIntl } from '../../composables/i18n.ts'
@@ -31,6 +43,7 @@ import { useFormatDateTime } from '../../composables/format-date-time.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
 import { formatTag } from '../../utils/tag-messages.ts'
 import { Avatar } from '../base/Avatar.ts'
+import { BasicMarkdownText } from '../base/BasicMarkdownText.ts'
 import { IntlFormatted } from '../base/IntlFormatted.ts'
 import { getLoaderIcon } from '../base/TagIcon.ts'
 import { TagItem } from '../base/TagItem.ts'
@@ -89,6 +102,54 @@ const messages = defineMessages({
 	owner: { id: 'project.about.creators.owner', defaultMessage: 'Project owner' },
 	organization: { id: 'project.about.creators.organization', defaultMessage: 'Organization' },
 	licensed: { id: 'project.about.details.licensed', defaultMessage: 'Licensed {license}' },
+	advertising: {
+		id: 'project.disclosure.advertising.title',
+		defaultMessage: 'Contains advertising',
+	},
+	paidFeatures: {
+		id: 'project.disclosure.paid-features.title',
+		defaultMessage: 'Contains paid features',
+	},
+	aiGenerated: {
+		id: 'project.disclosure.ai-generated-content.title',
+		defaultMessage: 'Contains AI-generated {types}',
+	},
+	aiFunctionality: {
+		id: 'project.disclosure.ai-functionality.title',
+		defaultMessage: 'Generative AI functionality',
+	},
+	derivativeWork: {
+		id: 'project.disclosure.derivative-work.title',
+		defaultMessage: 'This is a derivative work of:',
+	},
+	showMore: {
+		id: 'project.disclosure.derivative-work.show-more',
+		defaultMessage: 'Show {count} more',
+	},
+	showFewer: {
+		id: 'project.disclosure.derivative-work.show-fewer',
+		defaultMessage: 'Show fewer',
+	},
+	telemetry: {
+		id: 'project.disclosure.telemetry.title',
+		defaultMessage:
+			'Contains {consent, select, opt_in {opt-in telemetry} opt_out {opt-out telemetry} always_active {always-active telemetry} other {telemetry}}',
+	},
+	photosensitivity: {
+		id: 'project.disclosure.photosensitivity.title',
+		defaultMessage: 'Photosensitivity warning',
+	},
+	systemInteractions: {
+		id: 'project.disclosure.system-interactions.title',
+		defaultMessage: 'Contains external system interactions',
+	},
+	aiCode: { id: 'project.disclosure.ai-generated-content.use.code', defaultMessage: 'code' },
+	aiAssets: { id: 'project.disclosure.ai-generated-content.use.assets', defaultMessage: 'assets' },
+	aiText: { id: 'project.disclosure.ai-generated-content.use.text', defaultMessage: 'text' },
+	aiContent: {
+		id: 'project.disclosure.ai-generated-content.use.content',
+		defaultMessage: 'content',
+	},
 })
 
 /** The old `.project-sidebar-section`: one block of the right column, divided from the next. */
@@ -351,21 +412,39 @@ type Member = {
 	}
 }
 
-/** The team: its owner first, then the rest by role and name. */
+/** The team, with its organization first when it has one: the owner, then the rest by role and name. */
 export const ProjectSidebarCreators = <M>(
 	h: Html.H<M>,
 	{
 		intl,
 		members,
+		organization,
 		userLink,
+		orgLink,
 	}: {
 		readonly intl: VIntl
 		readonly members: ReadonlyArray<Member>
+		readonly organization?:
+			| {
+					readonly slug: string
+					readonly name: string
+					readonly iconUrl?: string | null | undefined
+					readonly members?: ReadonlyArray<Member> | undefined
+			  }
+			| null
+			| undefined
 		readonly userLink: (username: string) => string
+		readonly orgLink: (slug: string) => string
 	},
 ) => {
 	const accepted = members.filter((member) => member.accepted)
-	const owner = accepted.find((member) => member.isOwner === true)
+	const owner = accepted.find((member) =>
+		organization
+			? (organization.members ?? []).some(
+					(orgMember) => orgMember.user.id === member.user.id && orgMember.isOwner === true,
+				)
+			: member.isOwner === true,
+	)
 	const rest = accepted
 		.filter((member) => member !== owner)
 		.sort((a, b) =>
@@ -373,10 +452,39 @@ export const ProjectSidebarCreators = <M>(
 				? a.user.username.localeCompare(b.user.username)
 				: a.role.localeCompare(b.role),
 		)
+	const sorted = owner === undefined ? rest : [owner, ...rest]
 	return section(h).children(
 		h.h2.class('m-0 text-lg font-semibold').children(intl.formatMessage(messages.creators)),
 		h.div.class('flex flex-col gap-3 font-semibold').children(
-			(owner === undefined ? rest : [owner, ...rest]).map((member) =>
+			organization
+				? [
+						h.a
+							.key('organization')
+							.attrs({ href: orgLink(organization.slug), target: '_blank', rel: 'noopener' })
+							.class('group flex w-fit items-center gap-2 leading-[1.2] text-primary')
+							.children(
+								Avatar(h, {
+									key: 'organization-avatar',
+									props: {
+										src: organization.iconUrl ?? null,
+										alt: organization.name,
+										size: '32px',
+									},
+								}),
+								h.div
+									.class('flex flex-col flex-nowrap justify-center')
+									.children(
+										h.span.class('font-medium group-hover:underline').children(organization.name),
+										h.span
+											.class('flex items-center gap-1 text-sm font-normal text-secondary')
+											.children(OrganizationIcon(h), intl.formatMessage(messages.organization)),
+									),
+							),
+						sorted.length > 0 &&
+							h.hr.key('organization-divider').class('my-0.5 w-full border-button-border'),
+					]
+				: false,
+			sorted.map((member) =>
 				h.a
 					.key(member.user.id)
 					.attr('href', userLink(member.user.username))
@@ -391,20 +499,23 @@ export const ProjectSidebarCreators = <M>(
 								circle: true,
 							},
 						}),
-						h.div
-							.class('flex flex-col')
-							.children(
-								h.span
-									.class('flex w-full flex-nowrap items-center gap-1 group-hover:underline')
-									.children(
-										h.span.class('min-w-0 overflow-hidden truncate').children(member.user.username),
-										member === owner &&
-											CrownIcon(h)
-												.class('text-brand-orange')
-												.attr('aria-label', intl.formatMessage(messages.owner)),
-									),
-								h.span.class('text-sm font-normal text-secondary').children(member.role),
-							),
+						h.div.class('flex flex-col').children(
+							h.span
+								.class('flex w-full flex-nowrap items-center gap-1 group-hover:underline')
+								.children(
+									h.span.class('min-w-0 overflow-hidden truncate').children(member.user.username),
+									member === owner &&
+										Tooltip(h, {
+											key: 'owner',
+											text: intl.formatMessage(messages.owner),
+											trigger: h.button
+												.attrs({ type: 'button', 'aria-label': intl.formatMessage(messages.owner) })
+												.class('m-0 flex cursor-default border-0 bg-transparent p-0')
+												.children(CrownIcon(h).class('text-brand-orange')),
+										}),
+								),
+							h.span.class('text-sm font-normal text-secondary').children(member.role),
+						),
 					),
 			),
 		),
@@ -413,28 +524,75 @@ export const ProjectSidebarCreators = <M>(
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
-const licenseName = (id: string) =>
+/** The license as the sidebar names it: `ARR`, a `LicenseRef` made readable, or its SPDX id. */
+export const licenseName = (id: string) =>
 	id === 'LicenseRef-All-Rights-Reserved'
 		? 'ARR'
 		: id.includes('LicenseRef')
 			? id.replaceAll('LicenseRef-', '').replaceAll('-', ' ')
 			: id
 
-/** License and dates, as the old sidebar listed them. */
+/** Whether the license's text can be shown in a modal: Modrinth has the text of an SPDX id. */
+export const licenseHasText = (license: {
+	readonly id: string
+	readonly url?: string | null | undefined
+}) =>
+	license.url === null || license.url === undefined || license.url === ''
+		? license.id === 'LicenseRef-All-Rights-Reserved' || !license.id.includes('LicenseRef')
+		: false
+
+/** A disclosure a project makes, as the sidebar lists it. */
+export type SidebarDisclosure = {
+	readonly type: string
+	readonly note?: string | null | undefined
+	readonly uses?: ReadonlyArray<string> | undefined
+	readonly consent?: string | undefined
+	readonly dataCollected?: ReadonlyArray<string> | undefined
+	readonly features?: ReadonlyArray<string> | undefined
+	readonly sources?:
+		| ReadonlyArray<{
+				readonly label: string
+				readonly link?: string | null | undefined
+				readonly note?: string | null | undefined
+		  }>
+		| undefined
+}
+
+const AI_USE_ORDER = ['code', 'assets', 'text']
+const DERIVATIVE_SOURCES_PREVIEW_LIMIT = 3
+
+/** Disclosures, license and dates, as the old sidebar listed them. */
 export const ProjectSidebarDetails = <M>(
 	h: Html.H<M>,
 	{
 		intl,
 		project,
+		disclosures,
+		hideLicense = false,
+		showFollowers = false,
+		derivativeExpanded,
+		onLicense,
+		onLicenseHover,
+		onToggleDerivative,
 	}: {
 		readonly intl: VIntl
 		readonly project: {
 			readonly license: { readonly id: string; readonly url?: string | null | undefined }
+			readonly followers: number
+			readonly status: string
 			readonly published: DateTime.Utc
 			readonly approved?: DateTime.Utc | null | undefined
+			readonly queued?: DateTime.Utc | null | undefined
 			readonly updated: DateTime.Utc
 			readonly versions: ReadonlyArray<string>
 		}
+		readonly disclosures: ReadonlyArray<SidebarDisclosure>
+		readonly hideLicense?: boolean
+		readonly showFollowers?: boolean
+		readonly derivativeExpanded: boolean
+		readonly onLicense: M
+		readonly onLicenseHover: M
+		readonly onToggleDerivative: M
 	},
 ) => {
 	const relative = useRelativeTime(intl)
@@ -450,11 +608,67 @@ export const ProjectSidebarDetails = <M>(
 				)
 				.children(icon(h).attr('aria-hidden', 'true'), h.span.children(text)),
 		})
+	const item = (key: string, icon: Icon, content: View.Content<M>, className?: string) =>
+		h.div
+			.key(key)
+			.class('flex items-start gap-2 [&>div]:min-w-0 [&>svg]:mt-px [&>svg]:shrink-0', className)
+			.children(icon(h).attr('aria-hidden', 'true'), content)
+	const note = (text: string | null | undefined) =>
+		text
+			? h.span
+					.class('text-sm text-secondary')
+					.children(BasicMarkdownText(h, { text, target: '_blank' }))
+			: false
+	const lines = (texts: ReadonlyArray<string> | undefined) =>
+		(texts ?? []).map((text, index) =>
+			h.span
+				.key(`${text}-${index}`)
+				.class('text-sm text-secondary')
+				.children(BasicMarkdownText(h, { text, target: '_blank' })),
+		)
+	const find = (type: string) => disclosures.find((disclosure) => disclosure.type === type)
+	const titled = (
+		message: Parameters<VIntl['formatMessage']>[0],
+		values?: Record<string, string>,
+	) => capitalize(intl.formatMessage(message, values))
+	const noted = (
+		key: string,
+		type: string,
+		icon: Icon,
+		message: Parameters<VIntl['formatMessage']>[0],
+		className?: string,
+	) => {
+		const found = find(type)
+		return (
+			found !== undefined &&
+			item(
+				key,
+				icon,
+				h.div
+					.class('flex flex-col gap-1')
+					.children(h.span.children(titled(message)), note(found.note)),
+				className,
+			)
+		)
+	}
+	const ai = find('ai_content')
+	const telemetry = find('telemetry')
+	const paid = find('paid_features')
+	const derivative = find('derivative_work')
+	const sources = derivative?.sources ?? []
+	const shownSources =
+		derivativeExpanded || sources.length <= DERIVATIVE_SOURCES_PREVIEW_LIMIT
+			? sources
+			: sources.slice(0, DERIVATIVE_SOURCES_PREVIEW_LIMIT)
 	const published = DateTime.toDateUtc(project.published)
 	const approved =
 		project.approved === undefined || project.approved === null
 			? null
 			: DateTime.toDateUtc(project.approved)
+	const queued =
+		project.queued === undefined || project.queued === null
+			? null
+			: DateTime.toDateUtc(project.queued)
 	const updated = DateTime.toDateUtc(project.updated)
 	const license = licenseName(project.license.id)
 	return h.div
@@ -465,11 +679,68 @@ export const ProjectSidebarDetails = <M>(
 			h.div.class('flex flex-col gap-3').children(
 				heading(h, intl.formatMessage(commonMessages.detailsLabel)),
 				h.div.class('flex flex-col gap-3').children(
-					h.div
-						.key('license')
-						.class('flex items-start gap-2 [&>div]:min-w-0 [&>svg]:mt-px [&>svg]:shrink-0')
-						.children(
-							BookTextIcon(h).attr('aria-hidden', 'true'),
+					noted(
+						'photosensitivity',
+						'epilepsy_triggers',
+						EyeIcon,
+						messages.photosensitivity,
+						'text-orange',
+					),
+					ai !== undefined &&
+						item(
+							'ai',
+							SparklesIcon,
+							h.div.class('flex flex-col gap-1').children(
+								h.span.children(
+									titled(messages.aiGenerated, {
+										types:
+											AI_USE_ORDER.filter((use) => ai.uses?.includes(use)).length === 0
+												? intl.formatMessage(messages.aiContent)
+												: new Intl.ListFormat(intl.locale, {
+														style: 'long',
+														type: 'conjunction',
+													}).format(
+														AI_USE_ORDER.filter((use) => ai.uses?.includes(use)).map((use) =>
+															intl.formatMessage(
+																use === 'code'
+																	? messages.aiCode
+																	: use === 'assets'
+																		? messages.aiAssets
+																		: messages.aiText,
+															),
+														),
+													),
+									}),
+								),
+								note(ai.note),
+							),
+						),
+					noted('ai-functionality', 'ai_functionality', BrainCogIcon, messages.aiFunctionality),
+					noted('advertising', 'advertisements', MegaphoneIcon, messages.advertising),
+					paid !== undefined &&
+						item(
+							'paid',
+							CircleDollarSignIcon,
+							h.div
+								.class('flex flex-col gap-1')
+								.children(h.span.children(titled(messages.paidFeatures)), lines(paid.features)),
+						),
+					telemetry !== undefined &&
+						item(
+							'telemetry',
+							RadioTowerIcon,
+							h.div
+								.class('flex flex-col gap-1')
+								.children(
+									h.span.children(titled(messages.telemetry, { consent: telemetry.consent ?? '' })),
+									lines(telemetry.dataCollected),
+								),
+						),
+					noted('system', 'system_interactions', MonitorCogIcon, messages.systemInteractions),
+					!hideLicense &&
+						item(
+							'license',
+							BookTextIcon,
 							h.div.children(
 								IntlFormatted(h, {
 									intl,
@@ -485,9 +756,72 @@ export const ProjectSidebarDetails = <M>(
 														})
 														.class('text-link hover:underline')
 														.children(license)
-												: h.span.children(license),
+												: licenseHasText(project.license)
+													? h.span
+															.class('cursor-pointer text-link hover:underline')
+															.on('pointerenter', onLicenseHover)
+															.on('click', onLicense)
+															.children(license)
+													: h.span.children(license),
 									},
 								}),
+							),
+						),
+					derivative !== undefined &&
+						item(
+							'derivative',
+							GitForkIcon,
+							h.div.class('flex flex-col gap-2').children(
+								h.span.children(titled(messages.derivativeWork)),
+								shownSources.map((source, index) =>
+									h.div
+										.key(`${source.label}-${index}`)
+										.class('flex flex-col gap-1')
+										.children(
+											source.link
+												? h.a
+														.attrs({
+															href: source.link,
+															target: '_blank',
+															rel: 'noopener nofollow ugc',
+														})
+														.class('min-w-0 break-words text-sm text-blue hover:underline')
+														.children(source.label, ExternalIcon(h))
+												: h.span
+														.class('text-sm')
+														.children(
+															BasicMarkdownText(h, { text: source.label, target: '_blank' }),
+														),
+											note(source.note),
+										),
+								),
+								sources.length > DERIVATIVE_SOURCES_PREVIEW_LIMIT &&
+									h.button
+										.key('derivative-toggle')
+										.attr('type', 'button')
+										.class(
+											'flex w-fit cursor-pointer items-center gap-1 border-none bg-transparent p-0 text-sm font-semibold text-secondary transition-transform active:scale-95',
+										)
+										.on('click', onToggleDerivative)
+										.children(
+											DropdownIcon(h).class(
+												'h-4 w-4 transition-transform',
+												derivativeExpanded && 'rotate-180',
+											),
+											derivativeExpanded
+												? intl.formatMessage(messages.showFewer)
+												: intl.formatMessage(messages.showMore, {
+														count: sources.length - DERIVATIVE_SOURCES_PREVIEW_LIMIT,
+													}),
+										),
+							),
+						),
+					showFollowers &&
+						item(
+							'followers',
+							HeartIcon,
+							h.div.children(
+								intl.formatMessage(commonMessages.projectFollowers, { count: project.followers }),
 							),
 						),
 					approved === null
@@ -511,6 +845,16 @@ export const ProjectSidebarDetails = <M>(
 								),
 								approved,
 							),
+					project.status === 'processing' &&
+						queued !== null &&
+						row(
+							'submitted',
+							ScaleIcon,
+							capitalize(
+								intl.formatMessage(commonMessages.projectSubmitted, { date: relative(queued) }),
+							),
+							queued,
+						),
 					project.versions.length > 0 &&
 						row(
 							'updated',

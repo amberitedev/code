@@ -133,6 +133,7 @@ export const Project = Schema.Struct({
 	published: DateTime,
 	updated: DateTime,
 	approved: Schema.optionalKey(Schema.NullOr(DateTime)),
+	queued: Schema.optionalKey(Schema.NullOr(DateTime)),
 }).pipe(
 	Schema.encodeKeys({
 		projectType: 'project_type',
@@ -301,17 +302,6 @@ export const ProjectV3 = Schema.Struct({
 )
 export type ProjectV3 = typeof ProjectV3.Type
 
-export const Organization = Schema.Struct({
-	id: Schema.String,
-	slug: Schema.String,
-	name: Schema.String,
-	iconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
-}).pipe(
-	Schema.encodeKeys({
-		iconUrl: 'icon_url',
-	}),
-)
-
 /**
  * One project in v3 search results, which covers servers as well as the other types. Only the
  * fields Browse uses; `minecraft_java_server` is set on servers alone.
@@ -453,6 +443,45 @@ export const TeamMember = Schema.Struct({
 )
 export type TeamMember = typeof TeamMember.Type
 
+export const Organization = Schema.Struct({
+	id: Schema.String,
+	slug: Schema.String,
+	name: Schema.String,
+	iconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	/** Who is on the organization's own team; its owner leads a project's creators. */
+	members: Schema.optionalKey(Schema.Array(TeamMember)),
+}).pipe(
+	Schema.encodeKeys({
+		iconUrl: 'icon_url',
+	}),
+)
+export type Organization = typeof Organization.Type
+
+/** One disclosure a project makes, which Modrinth lists in its Details. */
+export const Disclosure = Schema.Struct({
+	type: Schema.String,
+	note: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	/** What AI made, for `ai_content`: code, assets or text. */
+	uses: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** `opt_in`, `opt_out` or `always_active`, for `telemetry`. */
+	consent: Schema.optionalKey(Schema.String),
+	dataCollected: Schema.optionalKey(Schema.Array(Schema.String)),
+	features: Schema.optionalKey(Schema.Array(Schema.String)),
+	sources: Schema.optionalKey(
+		Schema.Array(
+			Schema.Struct({
+				label: Schema.String,
+				link: Schema.optionalKey(Schema.NullOr(Schema.String)),
+				note: Schema.optionalKey(Schema.NullOr(Schema.String)),
+			}),
+		),
+	),
+	deletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+}).pipe(Schema.encodeKeys({ dataCollected: 'data_collected', deletedAt: 'deleted_at' }))
+export type Disclosure = typeof Disclosure.Type
+
+export const LicenseText = Schema.Struct({ title: Schema.String, body: Schema.String })
+
 export const Category = Schema.Struct({
 	name: Schema.String,
 	projectType: Schema.String,
@@ -580,13 +609,20 @@ const Versions = HttpApiGroup.make('versions')
 		}),
 	)
 
-const ProjectsV3 = HttpApiGroup.make('projectsV3').add(
-	HttpApiEndpoint.get('getProject', '/v3/project/:id', {
-		params: { id: Schema.String },
-		success: ProjectV3,
-		error: projectNotFound,
-	}),
-)
+const ProjectsV3 = HttpApiGroup.make('projectsV3')
+	.add(
+		HttpApiEndpoint.get('getProject', '/v3/project/:id', {
+			params: { id: Schema.String },
+			success: ProjectV3,
+			error: projectNotFound,
+		}),
+	)
+	.add(
+		HttpApiEndpoint.get('getDisclosures', '/v3/project/:id/disclosures', {
+			params: { id: Schema.String },
+			success: Schema.Struct({ disclosures: Schema.Array(Disclosure) }),
+		}),
+	)
 
 const VersionsV3 = HttpApiGroup.make('versionsV3').add(
 	HttpApiEndpoint.get('getVersions', '/v3/versions', {
@@ -638,6 +674,12 @@ const Tags = HttpApiGroup.make('tags')
 		}),
 	)
 	.add(HttpApiEndpoint.get('getLoaders', '/v2/tag/loader', { success: Schema.Array(Loader) }))
+	.add(
+		HttpApiEndpoint.get('getLicenseText', '/v2/tag/license/:id', {
+			params: { id: Schema.String },
+			success: LicenseText,
+		}),
+	)
 	.add(
 		HttpApiEndpoint.get('getGameVersions', '/v2/tag/game_version', {
 			success: Schema.Array(GameVersion),
