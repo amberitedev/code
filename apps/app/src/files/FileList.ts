@@ -495,7 +495,10 @@ export class DownloadFile extends Command.Service<DownloadFile>()('files/Downloa
 					onEngine(where, (engine) => readAll(engine, instanceId, path)).pipe(
 						Effect.map((blob) => {
 							const url = URL.createObjectURL(blob)
-							const link = Object.assign(document.createElement('a'), { href: url, download: name })
+							const link = Object.assign(document.createElement('a'), {
+								href: url,
+								download: name,
+							})
 							link.click()
 							URL.revokeObjectURL(url)
 						}),
@@ -1082,7 +1085,10 @@ export const BreadcrumbMarquee = Mount.make('BreadcrumbMarquee', {}, (outer: HTM
 	}),
 )
 
-/** Home, the folders down to the one open, search and the create menu. */
+/**
+ * Home, the folders down to the one open, search and the create menu. Below 800px search
+ * gets a full-width row of its own, as the old FileNavbar did.
+ */
 const Navbar = (
 	h: H,
 	intl: VIntl,
@@ -1092,8 +1098,8 @@ const Navbar = (
 	showRefreshButton: boolean,
 	refreshing: boolean,
 ) =>
-	h.header.class('flex items-center justify-between gap-2').children(
-		h.nav.class('flex min-w-0 items-center gap-1 text-contrast').children(
+	h.header.class('@container flex flex-wrap items-center gap-x-2 gap-y-4').children(
+		h.nav.class('flex min-w-0 flex-1 items-center gap-1 text-contrast').children(
 			IconButton(h, { label: intl.formatMessage(messages.backToHome) })
 				.class('mr-2 bg-surface-4')
 				.on('click', Message.Opened({ path: '' }))
@@ -1123,17 +1129,18 @@ const Navbar = (
 			editing !== undefined && h.span.class('px-2 font-semibold').children(editing),
 		),
 		editing === undefined &&
+			Input(h, {
+				key: 'search',
+				value: search,
+				icon: SearchIcon,
+				type: 'search',
+				size: 'medium',
+				wrapperClass: 'order-first w-full @[800px]:order-none @[800px]:w-[280px]',
+				placeholder: intl.formatMessage(messages.searchFiles),
+				onInput: (value) => Message.Searched({ search: String(value ?? '') }),
+			}),
+		editing === undefined &&
 			h.div.class('flex shrink-0 items-center gap-2').children(
-				Input(h, {
-					key: 'search',
-					value: search,
-					icon: SearchIcon,
-					type: 'search',
-					size: 'medium',
-					wrapperClass: 'w-[280px]',
-					placeholder: intl.formatMessage(messages.searchFiles),
-					onInput: (value) => Message.Searched({ search: String(value ?? '') }),
-				}),
 				showRefreshButton &&
 					Button(h, { type: 'outlined', size: 'lg', disabled: refreshing })
 						.on('click', Message.ClickedRefresh())
@@ -1304,8 +1311,13 @@ const Row = (
 		item.type === 'directory'
 			? folderIcon(item.name)
 			: getFileExtensionIcon(getFileExtension(item.name))
-	// The whole row opens the item, except the checkbox and the menu: those sit beside the part
-	// that listens for the click.
+	// The whole row opens the item. The checkbox and the menu sit in guards that send nothing:
+	// the host gives an event only to the innermost handler, so the row never sees it.
+	const guard = (classes: string) =>
+		h.div
+			.class(classes)
+			.on('click', () => undefined)
+			.on('pointerdown', () => undefined)
 	return h.div
 		.key(item.path)
 		.attr('role', 'button')
@@ -1325,57 +1337,51 @@ const Row = (
 			opens && 'cursor-pointer hover:bg-surface-2.5',
 		)
 		.on('keydown', ({ key }) => (key === 'Enter' ? Message.ClickedItem({ item }) : undefined))
+		.on('click', Message.ClickedItem({ item }))
+		.on(
+			'pointerdown',
+			({ button, x, y }) =>
+				button === 0 && !item.readOnly ? Message.PressedRow({ item, x, y }) : undefined,
+			{ capturePointer: true },
+		)
+		.on('pointermove', ({ x, y }) =>
+			drag === null ? undefined : Message.MovedPointer({ x, y, target: folderAt(x, y) }),
+		)
+		.on('pointerup', () => (drag === null ? undefined : Message.ReleasedPointer()))
+		.on('pointercancel', () => (drag === null ? undefined : Message.CanceledPointer()))
 		.children(
-			Checkbox(h, {
-				key: `select:${item.path}`,
-				value: selected,
-				description: intl.formatMessage(messages.selectItem, { name: item.name }),
-				onInput: (selected) => Message.SelectedRow({ path: item.path, selected }),
-			}),
-			h.div
-				.class('-ml-1 flex min-w-0 flex-1 items-center justify-between gap-4 pl-1')
-				.on('click', Message.ClickedItem({ item }))
-				.on(
-					'pointerdown',
-					({ button, x, y }) =>
-						button === 0 && !item.readOnly ? Message.PressedRow({ item, x, y }) : undefined,
-					{ capturePointer: true },
-				)
-				.on('pointermove', ({ x, y }) =>
-					drag === null ? undefined : Message.MovedPointer({ x, y, target: folderAt(x, y) }),
-				)
-				.on('pointerup', () => (drag === null ? undefined : Message.ReleasedPointer()))
-				.on('pointercancel', () => (drag === null ? undefined : Message.CanceledPointer()))
-				.children(
-					h.div
-						.class(NAME_CELL, 'pointer-events-none truncate')
-						.children(
-							h.div
-								.class('flex size-5 items-center justify-center')
-								.children(
-									icon(h).class('size-5 group-hover:text-contrast group-focus:text-contrast'),
-								),
-							h.span
-								.class('truncate group-hover:text-contrast group-focus:text-contrast')
-								.children(item.name),
-						),
-					h.span
-						.class(SIZE_CELL, 'block text-nowrap text-sm text-secondary')
-						.children(
-							item.type === 'directory'
-								? intl.formatMessage(messages.itemCount, { count: item.count ?? 0 })
-								: item.size === null
-									? ''
-									: formatBytes(item.size),
-						),
-					h.span
-						.class(CREATED_CELL, 'block text-nowrap text-sm text-secondary')
-						.children(formatDate(item.created)),
-					h.span
-						.class(MODIFIED_CELL, 'block text-nowrap text-sm text-secondary')
-						.children(formatDate(item.modified)),
+			h.div.class(NAME_CELL, 'pointer-events-none truncate').children(
+				guard('pointer-events-auto flex').children(
+					Checkbox(h, {
+						key: `select:${item.path}`,
+						value: selected,
+						description: intl.formatMessage(messages.selectItem, { name: item.name }),
+						onInput: (selected) => Message.SelectedRow({ path: item.path, selected }),
+					}),
 				),
-			h.div.class('grid min-w-[51px] shrink-0 items-center justify-items-end').children(
+				h.div
+					.class('flex size-5 items-center justify-center')
+					.children(icon(h).class('size-5 group-hover:text-contrast group-focus:text-contrast')),
+				h.span
+					.class('truncate group-hover:text-contrast group-focus:text-contrast')
+					.children(item.name),
+			),
+			h.span
+				.class(SIZE_CELL, 'block text-nowrap text-sm text-secondary')
+				.children(
+					item.type === 'directory'
+						? intl.formatMessage(messages.itemCount, { count: item.count ?? 0 })
+						: item.size === null
+							? ''
+							: formatBytes(item.size),
+				),
+			h.span
+				.class(CREATED_CELL, 'block text-nowrap text-sm text-secondary')
+				.children(formatDate(item.created)),
+			h.span
+				.class(MODIFIED_CELL, 'block text-nowrap text-sm text-secondary')
+				.children(formatDate(item.modified)),
+			guard('grid min-w-[51px] shrink-0 items-center justify-items-end @[900px]:ml-8').children(
 				h.span
 					.attr('aria-hidden', 'true')
 					.class('invisible col-start-1 row-start-1 text-nowrap font-semibold')

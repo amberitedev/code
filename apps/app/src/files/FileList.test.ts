@@ -177,3 +177,16 @@ it.effect('selected files zip together into one archive beside them', () => {
 			.resolve(ChangeFiles, { _tag: 'Done', action: 'Zip' }),
 	)
 })
+
+it.effect("clicking a row's checkbox doesn't open the file", () =>
+	Effect.map(HtmlScene.make(FileList, at), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('files', [item('options.txt', 'file')])
+			.expectMount(searchField, FocusInputOnClick({}))
+			.expectMount(nameField, FocusInputOnClick({}))
+			.expectMount(breadcrumbs, BreadcrumbMarquee({}))
+			.click(HtmlLocator.role('checkbox', { name: 'Select options.txt' }))
+			.expectIgnored(),
+	),
+)

@@ -68,7 +68,7 @@ import {
 } from '../content.ts'
 import { engines, onEngine } from '../engineCall.ts'
 import { upload } from '../upload.ts'
-import { CONTENT_COLUMNS, ContentRow, MenuItem } from './ContentRow.ts'
+import { CONTENT_COLUMNS, ContentRow, MenuItem, WIDE_ONLY } from './ContentRow.ts'
 import { LoadFailed } from './LoadFailed.ts'
 import { LinkedModpackCard } from './LinkedModpackCard.ts'
 import { SwitchTarget, SwitchVersionModal } from './SwitchVersionModal.ts'
@@ -888,7 +888,9 @@ const ContentListNoDeps = Html.component({
 						),
 						h.div
 							.attr('role', 'table')
-							.class('mt-2 overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm')
+							.class(
+								'@container mt-2 overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm',
+							)
 							.children(
 								h.div
 									.attr('role', 'row')
@@ -916,9 +918,10 @@ const ContentListNoDeps = Html.component({
 												.class('font-semibold text-secondary')
 												.children(intl.formatMessage(messages.project)),
 										),
+										// With no rows there are no actions to make room for, so the old table kept this column.
 										h.span
 											.attr('role', 'columnheader')
-											.class('font-semibold text-secondary')
+											.class('font-semibold text-secondary', shown.length > 0 && WIDE_ONLY)
 											.children(intl.formatMessage(messages.version)),
 										!readOnly &&
 											h.span

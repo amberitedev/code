@@ -1,4 +1,5 @@
 import { Avatar } from '@amberite/ui/components/base/Avatar'
+import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
@@ -31,9 +32,15 @@ const messages = defineMessages({
 	unfreezeContent: { id: 'app.instance.mods.unfreeze-content', defaultMessage: 'Unfreeze version' },
 })
 
-/** The columns every row and the header share: the project, its version, then the actions. */
+/**
+ * The columns every row and the header share: the project, its version, then the actions.
+ * Inside an `@container` table narrower than the old App's 764px budget, the version folds
+ * under the project instead.
+ */
 export const CONTENT_COLUMNS =
-	'grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_180px] items-center gap-x-4 px-3'
+	'grid grid-cols-[minmax(0,1.2fr)_180px] @[764px]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_180px] items-center gap-x-4 px-3'
+export const WIDE_ONLY = 'hidden @[764px]:flex'
+const NARROW_ONLY = '@[764px]:hidden'
 
 /**
  * One file of the content list. A row that cannot change (`readOnly`) shows no actions.
@@ -116,7 +123,7 @@ export const ContentRow = <M>(
 								size: '3rem',
 								tintBy: project?.id ?? row.file_name,
 								noShadow: true,
-								class: 'rounded-2xl border border-solid border-surface-5',
+								class: 'rounded-2xl',
 							},
 						}),
 						h.div.class('flex min-w-0 flex-col gap-0.5').children(
@@ -161,12 +168,21 @@ export const ContentRow = <M>(
 														UploadIcon(h).class('mx-1 size-4 shrink-0'),
 														intl.formatMessage(messages.uploaded),
 													),
+									version !== undefined && [
+										BulletDivider(h).class('shrink-0', NARROW_ONLY),
+										(versionHref === undefined
+											? h.span
+											: h.a.attr('href', versionHref).class('hover:underline')
+										)
+											.class('min-w-0 truncate', NARROW_ONLY)
+											.children(version.versionNumber),
+									],
 								),
 						),
 					),
 			),
 			h.div
-				.class('flex min-w-0 flex-col gap-0.5', !row.enabled && 'opacity-50 grayscale')
+				.class('min-w-0 flex-col gap-0.5', WIDE_ONLY, !row.enabled && 'opacity-50 grayscale')
 				.children(
 					version !== undefined &&
 						(versionHref === undefined
