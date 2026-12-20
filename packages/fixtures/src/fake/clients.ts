@@ -131,15 +131,16 @@ export const fakeClients = (state: FixtureState) => {
 		Cores,
 		Effect.map(
 			Layer.build(
-				fakeGroup('Core', CoreRpcs, { WatchWorkflows: () => Stream.make([]) }).pipe(
-					Layer.merge(auth),
-				),
+				fakeGroup('Core', CoreRpcs, {
+					WatchWorkflows: () => Stream.make([]),
+					// No fixture makes a server yet.
+					WatchServers: () => Stream.make([]),
+				}).pipe(Layer.merge(auth)),
 			),
 			(handlers) =>
 				Cores.of({
 					client: () => Effect.provide(RpcTest.makeClient(CoreRpcs), handlers),
-					// The default stack's Core listens nowhere the App's page can reach.
-					reachable: () => Stream.make('offline' as const),
+					reachable: () => Stream.make('online' as const),
 				}),
 		),
 	)

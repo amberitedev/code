@@ -71,7 +71,11 @@ async function capture(oldUrl: string, names: ReadonlyArray<string>, seeded: num
 	// One moment for every state, so dates read the same in both Apps.
 	const time = names.length === 0 ? seeded! + AFTER_SEEDING : recorded.time
 	const start = new URL(oldUrl)
-	const cache = new WebCache(NodePath.join(ROOT, 'web.json'))
+	const webFile = NodePath.join(ROOT, 'web.json')
+	// Modrinth's numbers move daily. A full capture records the old App's requests afresh, and the
+	// first check after it records the new App's, so both read Modrinth on the same day.
+	if (names.length === 0) NodeFS.rmSync(webFile, { force: true })
+	const cache = new WebCache(webFile)
 	const { browser, context } = await openBrowser(cache, time)
 	NodeFS.mkdirSync(OLD, { recursive: true })
 	try {
