@@ -16,6 +16,10 @@ export const Slider = <M>(
 		max,
 		step = 1,
 		unit,
+		minLabel,
+		maxLabel,
+		snapPoints = [],
+		snapRange = 100,
 		label,
 		disabled = false,
 		onInput,
@@ -27,6 +31,12 @@ export const Slider = <M>(
 		readonly step?: number
 		/** Written after the top label, such as `GiB`. */
 		readonly unit?: string | undefined
+		/** The ends' labels, in place of the numbers. */
+		readonly minLabel?: string | undefined
+		readonly maxLabel?: string | undefined
+		/** Values marked on the track, which a drag within `snapRange` of one lands on. */
+		readonly snapPoints?: ReadonlyArray<number>
+		readonly snapRange?: number
 		/** The accessible name of the range and the field. */
 		readonly label: string
 		readonly disabled?: boolean
@@ -38,12 +48,31 @@ export const Slider = <M>(
 		Number.isFinite(raw)
 			? Math.max(min, Math.min(max, min + Math.round((raw - min) / step) * step))
 			: min
-	const percent = max > min ? ((value - min) / (max - min)) * 100 : 0
+	const snap = (raw: number) => {
+		const near = snapPoints
+			.map((point) => ({ point, distance: Math.abs(point - raw) }))
+			.filter(({ distance }) => distance < snapRange)
+			.toSorted((a, b) => a.distance - b.distance)[0]
+		return near === undefined ? fit(raw) : near.point
+	}
+	const at = (point: number) => (max > min ? ((point - min) / (max - min)) * 100 : 0)
+	const percent = at(value)
+	const marks = snapPoints.filter((point) => point > min && point < max)
+	const markRow = (filled: boolean) =>
+		marks.map((point) =>
+			h.span
+				.key(`${filled ? 'filled' : 'empty'}-${point}`)
+				.class(
+					'absolute top-0 h-[18px] w-1.5 -translate-x-1/2 rounded-full',
+					filled ? 'bg-(--slider-fill)' : 'bg-surface-5',
+				)
+				.style({ left: `${at(point)}%` }),
+		)
 	const chars = Math.max(String(min).length, String(max).length, 2)
 	const end = (text: string) =>
 		h.span.class('shrink-0 whitespace-nowrap py-2 leading-5 text-secondary').children(text)
 	return h.div.class('flex w-full items-center gap-4').children(
-		end(String(min)),
+		end(minLabel ?? String(min)),
 		h.div
 			.class(
 				'relative mx-2 h-10 min-w-0 flex-1',
@@ -72,24 +101,34 @@ export const Slider = <M>(
 									? 'cursor-w-resize'
 									: 'cursor-ew-resize',
 					)
-					.on('input', ({ value: raw }) => onInput(fit(Number(raw))))
-					.on('change', ({ value: raw }) => onChange(fit(Number(raw)))),
+					.on('input', ({ value: raw }) => onInput(snap(Number(raw))))
+					.on('change', ({ value: raw }) => onChange(snap(Number(raw)))),
+				marks.length > 0 &&
+					h.div
+						.class('pointer-events-none absolute inset-x-0 top-1/2 h-[18px] -translate-y-1/2')
+						.children(
+							markRow(false),
+							h.div
+								.class('absolute inset-0')
+								.style({ clipPath: `inset(0 ${100 - percent}% 0 0)` })
+								.children(markRow(true)),
+						),
 				h.div
 					.class(
 						'slider-track pointer-events-none absolute inset-x-0 top-1/2 h-[6px] -translate-y-1/2 rounded-full bg-surface-5',
 					)
 					.children(
 						h.div
-							.class('filled-slider-track relative h-full rounded-full bg-[--slider-fill]')
+							.class('filled-slider-track relative h-full rounded-full bg-(--slider-fill)')
 							.style({ width: `${percent}%` })
 							.children(
 								h.div.class(
-									'slider-thumb absolute top-[-13px] right-[-5px] h-8 w-[10px] rounded-full bg-[--slider-fill]',
+									'slider-thumb absolute top-[-13px] right-[-5px] h-8 w-[10px] rounded-full bg-(--slider-fill)',
 								),
 							),
 					),
 			),
-		end(unit ? `${max} ${unit}` : String(max)),
+		end(maxLabel ?? (unit ? `${max} ${unit}` : String(max))),
 		Input(h, {
 			value,
 			type: 'number',

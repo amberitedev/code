@@ -3,31 +3,36 @@ import {
 	type ClientSettings,
 	QUICK_INSTANCES_MAX,
 } from '@amberite/contracts/settings'
-import { Admonition } from '@amberite/ui/components/base/Admonition'
-import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
+import { Slider } from '@amberite/ui/components/base/Slider'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
-import { defineMessages, LOCALES, type VIntl } from '@amberite/ui/composables/i18n'
+import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
+import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { AppearanceSettingRow } from '@amberite/ui/layouts/shared/appearance-settings/components/AppearanceSettingRow'
+import { AppearanceSettingsThemeSelector } from '@amberite/ui/layouts/shared/appearance-settings/components/AppearanceSettingsThemeSelector'
+import { LanguageSettings } from '@amberite/ui/layouts/wrapped/settings/language-settings/LanguageSettings'
 import {
-	commonSettingsMessages,
-	languageSelectorMessages,
-} from '@amberite/ui/utils/common-messages'
-import RadioButtonCheckedIcon from '@modrinth/assets/icons/radio-button-checked.svg?view'
-import RadioButtonIcon from '@modrinth/assets/icons/radio-button.svg?view'
+	SettingsSection,
+	SettingsSyncHeader,
+	SettingsToggleRow,
+} from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import type { Html } from 'effect/ui/html'
 
 import { HiddenInstancesSettings } from '../playing/components/HiddenInstances.ts'
-import { SettingsMessage } from './message.ts'
-import { fieldRow, section, toggleRow } from './rows.ts'
+import { SettingsMessage, type SlidingValues } from './message.ts'
 
 export interface DisplayContext {
 	readonly intl: VIntl
 	readonly client: ClientSettings
-	/** What the App shows, which follows `client.theme` on this device. */
+	/** What the user picked, which follows `client.theme` on this device. */
 	readonly theme: AppTheme
+	/** What `system` shows now. */
+	readonly systemTheme: 'light' | 'cocoa'
 	readonly signedIn: boolean
+	readonly developerMode: boolean
+	readonly sliding: SlidingValues
 }
 
 type ClientFlag = {
@@ -44,7 +49,7 @@ const flagRow = (
 	title: { readonly id: string; readonly defaultMessage: string },
 	description?: { readonly id: string; readonly defaultMessage: string },
 ) =>
-	toggleRow(h, {
+	SettingsToggleRow(h, {
 		id: key,
 		title: intl.formatMessage(title),
 		...(description === undefined ? {} : { description: intl.formatMessage(description) }),
@@ -52,23 +57,54 @@ const flagRow = (
 		onInput: (value) => set(client, { [key]: value }),
 	})
 
-/** "Sync ... across devices", which needs a Modrinth account. */
-const syncRow = (
+/**
+ * "Sync ... across devices", which needs a Modrinth account: signed out, it is off and disabled,
+ * and a tooltip says why.
+ */
+const syncToggle = (
 	h: Html.H<SettingsMessage>,
 	context: DisplayContext,
 	key: 'syncThemeAcrossDevices' | 'syncBehaviorAcrossDevices' | 'syncFeaturesAcrossDevices',
 	title: string,
+	signedOutTooltip: string,
+) => {
+	const toggle = Toggle(h, {
+		id: key,
+		label: title,
+		value: context.signedIn && context.client[key],
+		disabled: !context.signedIn,
+		onInput: (value) => set(context.client, { [key]: value }),
+	})
+	return context.signedIn
+		? toggle
+		: HoverTip(h, {
+				key,
+				text: signedOutTooltip,
+				labelled: false,
+				trigger: h.span.class('inline-flex shrink-0').children(toggle),
+			})
+}
+
+const syncRow = (
+	h: Html.H<SettingsMessage>,
+	context: DisplayContext,
+	key: 'syncBehaviorAcrossDevices' | 'syncFeaturesAcrossDevices',
+	title: string,
 	description: string,
 	signedOutTooltip: string,
 ) =>
-	toggleRow(h, {
-		id: key,
-		title,
-		description,
-		value: context.client[key],
-		tooltip: context.signedIn ? undefined : signedOutTooltip,
-		onInput: (value) => set(context.client, { [key]: value }),
-	})
+	SettingsSyncHeader(
+		h,
+		h.div
+			.class('flex items-center justify-between gap-4')
+			.children(
+				h.div.children(
+					h.h2.id(`${key}-label`).class('m-0 text-lg font-semibold text-contrast').children(title),
+					h.p.class('m-0 mt-1 text-secondary').children(description),
+				),
+				syncToggle(h, context, key, title, signedOutTooltip),
+			),
+	)
 
 const appearanceMessages = defineMessages({
 	colorThemeTitle: { id: 'settings.display.theme.title', defaultMessage: 'Color theme' },
@@ -107,108 +143,93 @@ const appearanceMessages = defineMessages({
 		defaultMessage:
 			"Use your operating system's title bar and window controls. Requires an app restart.",
 	},
-	system: { id: 'settings.display.theme.system', defaultMessage: 'Sync with system' },
-	light: { id: 'settings.display.theme.light', defaultMessage: 'Light' },
-	dark: { id: 'settings.display.theme.dark', defaultMessage: 'Dark' },
-	oled: { id: 'settings.display.theme.oled', defaultMessage: 'OLED' },
-	cocoa: { id: 'settings.display.theme.cocoa', defaultMessage: 'Cocoa' },
-	retro: { id: 'settings.display.theme.retro', defaultMessage: 'Retro' },
 })
 
-const THEMES: ReadonlyArray<AppTheme> = ['system', 'light', 'dark', 'oled', 'cocoa', 'retro']
+const THEMES: ReadonlyArray<AppTheme> = ['dark', 'cocoa', 'light', 'oled', 'retro', 'system']
 
-/** A theme's look, drawn in its own colors: `system` previews the light theme. */
-const themePreview = (h: Html.H<SettingsMessage>, theme: AppTheme) =>
-	h.div
-		.attr('aria-hidden', 'true')
-		.class(`${theme === 'system' ? 'light' : theme}-mode`, 'rounded-t-xl bg-surface-1 p-4')
-		.children(
-			h.div
-				.class(
-					'grid grid-cols-[auto_1fr] gap-2 rounded-lg border border-solid border-surface-4 bg-surface-3 p-4',
-				)
-				.children(
-					h.div.class('row-span-2 size-8 rounded-sm bg-button-bg'),
-					h.div.class('h-2 w-full rounded-sm bg-[var(--color-base)]'),
-					h.div.class('h-2 w-3/5 rounded-sm bg-[var(--color-secondary)]'),
-				),
-		)
+/** One of the rows under the theme, each a switch with its description greyed. */
+const appearanceRow = (
+	h: Html.H<SettingsMessage>,
+	{ intl, client }: DisplayContext,
+	key: 'advancedRendering' | 'nativeDecorations',
+	title: { readonly id: string; readonly defaultMessage: string },
+	description: { readonly id: string; readonly defaultMessage: string },
+) =>
+	AppearanceSettingRow(h, {
+		controlId: key,
+		title: intl.formatMessage(title),
+		description: intl.formatMessage(description),
+		control: () =>
+			Toggle(h, {
+				id: key,
+				label: intl.formatMessage(title),
+				value: client[key],
+				onInput: (value) => set(client, { [key]: value }),
+			}),
+	})
 
 export const AppearanceTab = (h: Html.H<SettingsMessage>, context: DisplayContext) => {
 	const { intl, theme } = context
+	const m = appearanceMessages
 	return h.div.children(
-		section(h, {
-			first: true,
-			children: [
-				h.div
-					.class('flex flex-col gap-1')
-					.children(
-						h.h2
-							.class('m-0 text-xl font-semibold text-contrast')
-							.children(intl.formatMessage(appearanceMessages.colorThemeTitle)),
-						h.p
-							.class('m-0 text-secondary')
-							.children(intl.formatMessage(appearanceMessages.colorThemeDescription)),
+		h.section.children(
+			h.div
+				.class('flex flex-col gap-1')
+				.children(
+					h.h2
+						.class('m-0 text-xl font-semibold text-contrast')
+						.children(intl.formatMessage(m.colorThemeTitle)),
+					h.p.class('m-0 text-secondary').children(intl.formatMessage(m.colorThemeDescription)),
+				),
+			AppearanceSettingsThemeSelector(h, {
+				intl,
+				label: intl.formatMessage(m.colorThemeTitle),
+				value: theme,
+				// Retro is a developer's theme, kept for whoever already picked it.
+				options: THEMES.filter(
+					(option) => option !== 'retro' || context.developerMode || theme === 'retro',
+				),
+				systemTheme: context.systemTheme,
+				preferredDarkTheme: 'cocoa',
+				onPick: (picked) => SettingsMessage.PickedTheme({ theme: picked }),
+			}).class('mt-4'),
+			AppearanceSettingRow(h, {
+				controlId: 'sync-theme-across-devices',
+				headingLevel: 3,
+				title: intl.formatMessage(m.syncTitle),
+				description: intl.formatMessage(m.syncDescription),
+				control: () =>
+					syncToggle(
+						h,
+						context,
+						'syncThemeAcrossDevices',
+						intl.formatMessage(m.syncTitle),
+						intl.formatMessage(m.syncSignedOut),
 					),
+			}).class('mt-6'),
+		),
+		h.div
+			.class('mt-8 border-0 border-t border-solid border-divider pt-6')
+			.children(
 				h.div
-					.attrs({
-						role: 'group',
-						'aria-label': intl.formatMessage(appearanceMessages.colorThemeTitle),
-					})
-					.class('grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-4')
+					.class('flex flex-col gap-6')
 					.children(
-						THEMES.map((option) => {
-							const selected = option === theme
-							return h.button
-								.key(option)
-								.attrs({ type: 'button', 'aria-pressed': selected ? 'true' : 'false' })
-								.class(
-									'cursor-pointer overflow-hidden rounded-xl border-2 border-solid bg-button-bg p-0 text-left transition-colors',
-									selected ? 'border-brand' : 'border-transparent hover:border-surface-5',
-								)
-								.on('click', SettingsMessage.PickedTheme({ theme: option }))
-								.children(
-									themePreview(h, option),
-									h.div
-										.class('flex items-center gap-2 px-4 py-3 font-semibold text-contrast')
-										.children(
-											(selected ? RadioButtonCheckedIcon : RadioButtonIcon)(h).class(
-												'size-5 shrink-0',
-												selected && 'text-brand',
-											),
-											intl.formatMessage(appearanceMessages[option]),
-										),
-								)
-						}),
+						appearanceRow(
+							h,
+							context,
+							'advancedRendering',
+							m.advancedRenderingTitle,
+							m.advancedRenderingDescription,
+						),
+						appearanceRow(
+							h,
+							context,
+							'nativeDecorations',
+							m.nativeDecorationsTitle,
+							m.nativeDecorationsDescription,
+						),
 					),
-				syncRow(
-					h,
-					context,
-					'syncThemeAcrossDevices',
-					intl.formatMessage(appearanceMessages.syncTitle),
-					intl.formatMessage(appearanceMessages.syncDescription),
-					intl.formatMessage(appearanceMessages.syncSignedOut),
-				),
-			],
-		}),
-		section(h, {
-			children: [
-				flagRow(
-					h,
-					context,
-					'advancedRendering',
-					appearanceMessages.advancedRenderingTitle,
-					appearanceMessages.advancedRenderingDescription,
-				),
-				flagRow(
-					h,
-					context,
-					'nativeDecorations',
-					appearanceMessages.nativeDecorationsTitle,
-					appearanceMessages.nativeDecorationsDescription,
-				),
-			],
-		}),
+			),
 	)
 }
 
@@ -282,81 +303,61 @@ export const FeaturesTab = (
 	{ checklistShown }: { readonly checklistShown: boolean },
 ) => {
 	const { intl } = context
+	const m = featuresMessages
 	return h.div.children(
-		section(h, {
-			first: true,
-			children: syncRow(
-				h,
-				context,
-				'syncFeaturesAcrossDevices',
-				intl.formatMessage(featuresMessages.syncTitle),
-				intl.formatMessage(featuresMessages.syncDescription),
-				intl.formatMessage(featuresMessages.syncSignedOut),
-			),
-		}),
-		section(h, {
-			title: intl.formatMessage(featuresMessages.instancePages),
+		syncRow(
+			h,
+			context,
+			'syncFeaturesAcrossDevices',
+			intl.formatMessage(m.syncTitle),
+			intl.formatMessage(m.syncDescription),
+			intl.formatMessage(m.syncSignedOut),
+		),
+		SettingsSection(h, {
+			divider: false,
+			title: intl.formatMessage(m.instancePages),
 			children: [
-				flagRow(h, context, 'showWorldsTabInInstances', featuresMessages.showWorldsTab),
-				flagRow(h, context, 'showFilesTabInInstances', featuresMessages.showFilesTab),
-				flagRow(h, context, 'showScreenshotsTabInInstances', featuresMessages.showScreenshotsTab),
+				flagRow(h, context, 'showWorldsTabInInstances', m.showWorldsTab),
+				flagRow(h, context, 'showFilesTabInInstances', m.showFilesTab),
+				flagRow(h, context, 'showScreenshotsTabInInstances', m.showScreenshotsTab),
 			],
-		}),
-		section(h, {
-			title: intl.formatMessage(featuresMessages.sidebar),
+		}).class('mt-6'),
+		SettingsSection(h, {
+			title: intl.formatMessage(m.sidebar),
 			children: [
 				flagRow(
 					h,
 					context,
 					'showSkinSelectorInSidebar',
-					featuresMessages.showSkinSelector,
-					featuresMessages.showSkinSelectorDescription,
+					m.showSkinSelector,
+					m.showSkinSelectorDescription,
 				),
-				toggleRow(h, {
+				SettingsToggleRow(h, {
 					id: 'show-getting-started',
-					title: intl.formatMessage(featuresMessages.showGettingStarted),
-					description: intl.formatMessage(featuresMessages.showGettingStartedDescription),
+					title: intl.formatMessage(m.showGettingStarted),
+					description: intl.formatMessage(m.showGettingStartedDescription),
 					value: checklistShown,
 					onInput: (shown) => SettingsMessage.ToggledChecklist({ shown }),
 				}),
-				fieldRow(h, {
-					title: intl.formatMessage(featuresMessages.quickInstances),
-					description: intl.formatMessage(featuresMessages.quickInstancesDescription),
-					control: h.div.class('flex items-center gap-4 text-secondary tabular-nums').children(
-						h.span.children('0'),
-						// Saves when released, as dragging the rail's divider does.
-						h.input
-							.attrs({
-								type: 'range',
-								min: '0',
-								max: String(QUICK_INSTANCES_MAX),
-								step: '1',
-								'aria-label': intl.formatMessage(featuresMessages.quickInstances),
-							})
-							.prop('value', String(context.client.quickInstanceCount))
-							.class(
-								'h-5! min-h-0! min-w-0 flex-1 cursor-pointer appearance-auto! bg-transparent! p-0! shadow-none! accent-brand',
-							)
-							.on('change', ({ value }) =>
-								set(context.client, { quickInstanceCount: Number(value) }),
-							),
-						h.span.children(String(QUICK_INSTANCES_MAX)),
-						h.span
-							.class('w-6 text-right font-semibold text-contrast')
-							.children(String(context.client.quickInstanceCount)),
-					),
-				}),
+				h.div.class('flex flex-col gap-2.5').children(
+					h.h3
+						.class('m-0 text-lg font-semibold text-contrast')
+						.children(intl.formatMessage(m.quickInstances)),
+					Slider(h, {
+						value: context.sliding.quickInstanceCount ?? context.client.quickInstanceCount,
+						min: 0,
+						max: QUICK_INSTANCES_MAX,
+						label: intl.formatMessage(m.quickInstances),
+						onInput: (value) => SettingsMessage.Slid({ field: 'quickInstanceCount', value }),
+						onChange: (value) => SettingsMessage.Rested({ field: 'quickInstanceCount', value }),
+					}),
+					h.p.class('m-0 leading-tight').children(intl.formatMessage(m.quickInstancesDescription)),
+				),
 			],
 		}),
-		section(h, {
-			title: intl.formatMessage(featuresMessages.playPage),
-			children: flagRow(
-				h,
-				context,
-				'showJumpIn',
-				featuresMessages.showJumpIn,
-				featuresMessages.showJumpInDescription,
-			),
+		SettingsSection(h, {
+			title: intl.formatMessage(m.playPage),
+			children: flagRow(h, context, 'showJumpIn', m.showJumpIn, m.showJumpInDescription),
 		}),
 	)
 }
@@ -450,18 +451,16 @@ export const BehaviorTab = (h: Html.H<SettingsMessage>, context: DisplayContext)
 	const { intl } = context
 	const m = behaviorMessages
 	return h.div.children(
-		section(h, {
-			first: true,
-			children: syncRow(
-				h,
-				context,
-				'syncBehaviorAcrossDevices',
-				intl.formatMessage(m.syncTitle),
-				intl.formatMessage(m.syncDescription),
-				intl.formatMessage(m.syncSignedOut),
-			),
-		}),
-		section(h, {
+		syncRow(
+			h,
+			context,
+			'syncBehaviorAcrossDevices',
+			intl.formatMessage(m.syncTitle),
+			intl.formatMessage(m.syncDescription),
+			intl.formatMessage(m.syncSignedOut),
+		),
+		SettingsSection(h, {
+			divider: false,
 			title: intl.formatMessage(m.startupAndNavigation),
 			children: [
 				flagRow(
@@ -480,8 +479,8 @@ export const BehaviorTab = (h: Html.H<SettingsMessage>, context: DisplayContext)
 				),
 				flagRow(h, context, 'toggleSidebar', m.toggleSidebar, m.toggleSidebarDescription),
 			],
-		}),
-		section(h, {
+		}).class('mt-6'),
+		SettingsSection(h, {
 			title: intl.formatMessage(m.content),
 			children: [
 				flagRow(h, context, 'compactInstanceCards', m.compactMode, m.compactModeDescription),
@@ -489,7 +488,7 @@ export const BehaviorTab = (h: Html.H<SettingsMessage>, context: DisplayContext)
 				flagRow(h, context, 'hideNametagSkinsPage', m.hideNametag, m.hideNametagDescription),
 			],
 		}),
-		section(h, {
+		SettingsSection(h, {
 			title: intl.formatMessage(m.confirmations),
 			children: [
 				flagRow(
@@ -506,88 +505,19 @@ export const BehaviorTab = (h: Html.H<SettingsMessage>, context: DisplayContext)
 	)
 }
 
-const matchesLanguage = (intl: VIntl, query: string) => {
-	const needle = query.trim().toLowerCase()
-	return (locale: (typeof LOCALES)[number]) =>
-		needle === '' ||
-		[locale.code, locale.name, intl.formatMessage(locale.translatedName)].some((text) =>
-			text.toLowerCase().includes(needle),
-		)
-}
-
 export const LanguageTab = (
 	h: Html.H<SettingsMessage>,
 	{ intl, client }: DisplayContext,
 	{ query }: { readonly query: string },
-) => {
-	const platform = intl.formatMessage(languageSelectorMessages.platformApp)
-	const shown = LOCALES.filter(matchesLanguage(intl, query))
-	return h.div.children(
-		h.h2
-			.class('m-0 text-xl font-semibold text-contrast')
-			.children(intl.formatMessage(commonSettingsMessages.language)),
-		Admonition(h, {
-			type: 'warning',
-			body: intl.formatMessage(languageSelectorMessages.languageWarning, { platform }),
-		}).class('mt-2 mb-4'),
-		h.p.class('m-0 mb-4 text-secondary').children(
-			IntlFormatted(h, {
-				intl,
-				messageId: languageSelectorMessages.languagesDescription,
-				values: { platform },
-				tags: {
-					'crowdin-link': (chunks) =>
-						h.a
-							.attrs({ href: 'https://translate.modrinth.com', target: '_blank', rel: 'noopener' })
-							.class('text-link')
-							.children(chunks),
-				},
-			}),
-		),
-		Input(h, {
-			type: 'search',
-			icon: SearchIcon,
-			value: query,
-			placeholder: intl.formatMessage(languageSelectorMessages.searchFieldPlaceholder),
-			wrapperClass: 'mb-4 w-full',
-			onInput: (value) => SettingsMessage.SearchedLanguages({ query: String(value ?? '') }),
-		}),
-		shown.length === 0
-			? h.p
-					.class('m-0 text-center text-secondary')
-					.children(intl.formatMessage(languageSelectorMessages.noResults))
-			: h.div
-					.attr('role', 'radiogroup')
-					.class('flex flex-col gap-2')
-					.children(
-						shown.map((locale) => {
-							const selected = locale.code === client.locale
-							return h.button
-								.key(locale.code)
-								.attrs({
-									type: 'button',
-									role: 'radio',
-									'aria-checked': selected ? 'true' : 'false',
-								})
-								.class(
-									'flex cursor-pointer items-center gap-3 rounded-xl border-2 border-solid bg-button-bg px-4 py-3 text-left transition-colors',
-									selected ? 'border-brand' : 'border-transparent hover:border-surface-5',
-								)
-								.on('click', SettingsMessage.PickedLocale({ locale: locale.code }))
-								.children(
-									(selected ? RadioButtonCheckedIcon : RadioButtonIcon)(h).class(
-										'size-5 shrink-0',
-										selected && 'text-brand',
-									),
-									h.span.class('font-semibold text-contrast').children(locale.name),
-									h.span
-										.class('text-secondary')
-										.children(intl.formatMessage(locale.translatedName)),
-								)
-						}),
-					),
-	)
-}
+) =>
+	LanguageSettings(h, {
+		intl,
+		product: 'app',
+		locale: client.locale,
+		query,
+		onQuery: (next) => SettingsMessage.SearchedLanguages({ query: next }),
+		onPick: (locale) => SettingsMessage.PickedLocale({ locale }),
+	})
 
 /** Each feature flag and its value when the settings name none. */
 const FEATURE_FLAGS: Readonly<Record<string, boolean>> = {
