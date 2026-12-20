@@ -18,6 +18,8 @@ export interface State {
 	readonly steps: ReadonlyArray<Step>
 	/** The page fills the right panel too, as Browse does with its filters. */
 	readonly panel?: boolean
+	/** The whole window: the title bar, left rail and right panel the shell draws. */
+	readonly whole?: true
 	/** Share of pixels allowed to differ, from 0 to 1, when the default does not suit. */
 	readonly margin?: number
 	/** Why the margin differs. */
@@ -28,18 +30,27 @@ export interface State {
  * The part of the screen a state's page owns: all but the title bar and left rail, and the right
  * panel only when the page fills it. The shell's own states check the rest.
  */
-export const areaOf = (state: State) => ({
-	x: 64,
-	y: 48,
-	width: (state.panel ? 1280 : 980) - 64,
-	height: 800 - 48,
-})
+export const areaOf = (state: State) =>
+	state.whole
+		? { x: 0, y: 0, width: 1280, height: 800 }
+		: {
+				x: 64,
+				y: 48,
+				width: (state.panel ? 1280 : 980) - 64,
+				height: 800 - 48,
+			}
 
 /** The App's own links to the one instance the fixture has. */
 const openSurvival: Step = { clickFirst: 'a[href^="/instance/"]' }
 
 export const STATES: ReadonlyArray<State> = [
+	{ id: 'shell', at: '/', whole: true, steps: [] },
 	{ id: 'home', at: '/', steps: [] },
+	{ id: 'skins', at: '/skins', steps: [] },
+	{ id: 'screenshots', at: '/screenshots', steps: [] },
+	{ id: 'servers', at: '/hosting/manage', steps: [] },
+	{ id: 'user', at: '/user/jellysquid3', panel: true, steps: [] },
+	{ id: 'project/gallery', at: '/project/sodium/gallery', panel: true, steps: [] },
 	{ id: 'project/description', at: '/project/sodium', panel: true, steps: [] },
 	{ id: 'project/versions', at: '/project/sodium/versions', panel: true, steps: [] },
 	{ id: 'browse/modpacks', at: '/browse/modpack', panel: true, steps: [] },
@@ -76,6 +87,8 @@ export const STATES: ReadonlyArray<State> = [
 		at: '/',
 		steps: [openSurvival, { type: 'qzxwvplmkj', into: 'Search' }],
 	},
+	{ id: 'instance/files', at: '/', steps: [openSurvival, { click: 'Files' }] },
+	{ id: 'instance/logs', at: '/', steps: [openSurvival, { click: 'Logs' }] },
 	{ id: 'instance/worlds', at: '/', steps: [openSurvival, { click: 'Worlds' }] },
 	{ id: 'instance/share', at: '/', steps: [openSurvival, { click: 'Share' }] },
 	{ id: 'instance/history', at: '/', steps: [openSurvival, { click: 'History' }] },
