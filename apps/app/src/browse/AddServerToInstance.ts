@@ -1,4 +1,6 @@
+import { Cores } from '@amberite/client-runtime/core'
 import { Engine } from '@amberite/client-runtime/engine'
+import { engineAt, Where } from '@amberite/client-runtime/instances'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
@@ -32,32 +34,35 @@ export const ServerToAdd = Schema.Struct({
 })
 export type ServerToAdd = typeof ServerToAdd.Type
 
-/** Puts a server project's server in an instance's server list, as the old App did. */
+/** Puts a server project's server in an instance's server list, on this machine or a Core, as the old App did. */
 export class AddServerToInstance extends Command.Service<AddServerToInstance>()(
 	'browse/AddServerToInstance',
 	{
-		args: { instanceId: Schema.String, ...ServerToAdd.fields },
+		args: { where: Where, instanceId: Schema.String, ...ServerToAdd.fields },
 		error: ActionFailed,
 	},
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Engine,
-			(engine) =>
-				({ instanceId, name, address, projectId, contentKind }) =>
-					engine
-						.AddInstanceServer({
-							instanceId,
-							name,
-							address,
-							packStatus: 'prompt',
-							projectId,
-							contentKind,
-						})
-						.pipe(
-							Effect.asVoid,
-							Effect.mapError((error) => new ActionFailed({ reason: error.message })),
+			Effect.context<Engine | Cores>(),
+			(context) =>
+				({ where, instanceId, name, address, projectId, contentKind }) =>
+					Effect.scoped(
+						Effect.flatMap(engineAt(where), (engine) =>
+							engine.AddInstanceServer({
+								instanceId,
+								name,
+								address,
+								packStatus: 'prompt',
+								projectId,
+								contentKind,
+							}),
 						),
+					).pipe(
+						Effect.asVoid,
+						Effect.mapError((error) => new ActionFailed({ reason: error.message })),
+						Effect.provideContext(context),
+					),
 		),
 	)
 }
@@ -91,7 +96,7 @@ export const AddServerToInstanceModal = Html.component({
 				const { adding } = $.props
 				if (adding === null) return $.model
 				return $.evolve({ adding: instanceId }).run(
-					AddServerToInstance.make({ instanceId, ...adding }).pipe(
+					AddServerToInstance.make({ where: { _tag: 'Local' }, instanceId, ...adding }).pipe(
 						Command.match({
 							onSuccess: () => Message.Added(),
 							onFailure: (error) => Message.AddFailed({ reason: error.reason }),

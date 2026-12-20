@@ -1,6 +1,14 @@
 import { expect, it } from '@effect/vitest'
 
-import { clausesOf, LINKED, serverClausesOf, settle } from './BrowseFilters.ts'
+import {
+	clausesOf,
+	DEPENDS_ON,
+	formatDependencyOption,
+	LINKED,
+	parseDependencyOption,
+	serverClausesOf,
+	settle,
+} from './BrowseFilters.ts'
 
 it('picked options become Modrinth v3 clauses: alternatives within a section, all sections required', () => {
 	expect(
@@ -71,5 +79,20 @@ it('excluded options leave their matches out, and the categories a link names la
 	).toEqual([
 		{ type: 'category:categories', option: 'magic' },
 		{ type: 'loader', option: 'fabric', negative: true },
+	])
+})
+
+it('a dependency pick matches the kinds ticked, and a modpack matches what it includes', () => {
+	const option = formatDependencyOption('abc', ['required', 'optional'])
+	expect(parseDependencyOption(option)).toEqual({
+		projectId: 'abc',
+		types: ['required', 'optional'],
+	})
+	expect(parseDependencyOption('abc')).toEqual({ projectId: 'abc', types: ['required'] })
+	expect(clausesOf([{ type: DEPENDS_ON, option }], 'mod')).toEqual([
+		'(required_dependency_project_ids = `abc` OR optional_dependency_project_ids = `abc`)',
+	])
+	expect(clausesOf([{ type: DEPENDS_ON, option: 'abc', negative: true }], 'modpack')).toEqual([
+		'compatible_dependency_project_ids != `abc`',
 	])
 })

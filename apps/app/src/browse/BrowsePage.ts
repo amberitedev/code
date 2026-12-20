@@ -6,7 +6,7 @@ import {
 	InstanceInfo,
 } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
-import { GetTags, SearchProjects } from '@amberite/client-runtime/queries/modrinth'
+import { GetProject, GetTags, SearchProjects } from '@amberite/client-runtime/queries/modrinth'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
@@ -63,10 +63,16 @@ import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredM
 import { ServerPings } from '../playing/components/InstanceWorlds.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
+import { DependsOn, DependsOnDebounce } from './DependsOn.ts'
 import {
 	advancedIds,
 	anyOf,
 	clausesOf,
+	DEPENDENCY_TYPES,
+	DEPENDS_ON,
+	type DependencyType,
+	formatDependencyOption,
+	parseDependencyOption,
 	FilterSection,
 	filterGroups,
 	HideInstalled,
@@ -75,6 +81,7 @@ import {
 	serverClausesOf,
 	settle,
 	serverFilterGroups,
+	type FilterGroup,
 	type FilterValue,
 } from './BrowseFilters.ts'
 import {
@@ -126,6 +133,9 @@ const messages = defineMessages({
 	projectActions: { id: 'app.browse.project-actions.label', defaultMessage: 'Project actions' },
 	backToInstance: { id: 'app.browse.back-to-instance', defaultMessage: 'Back to instance' },
 	installingContent: { id: 'label.installing-content', defaultMessage: 'Installing content' },
+	dependsOnPill: { id: 'search.filter.dependent_project', defaultMessage: 'Depends on: {project}' },
+	includesPill: { id: 'search.filter.included_projects', defaultMessage: 'Includes: {projects}' },
+	excludesPill: { id: 'search.filter.excluded_projects', defaultMessage: 'Excludes: {projects}' },
 	providedByInstance: {
 		id: 'search.filter.locked.instance',
 		defaultMessage: 'Provided by the instance',
@@ -180,6 +190,8 @@ const FilterValueSchema = Schema.Struct({
 	negative: Schema.optional(Schema.Boolean),
 })
 
+const DependencyTypeSchema = Schema.Literals(DEPENDENCY_TYPES)
+
 const Message = UiSchema.TaggedEnum({
 	Searched: { query: Schema.String },
 	Sorted: { sort: SearchIndex },
@@ -192,6 +204,14 @@ const Message = UiSchema.TaggedEnum({
 	ClickedCopyLink: { url: Schema.String },
 	Copied: {},
 	ToggledAllVersions: { all: Schema.Boolean },
+	TypedDependsOn: { text: Schema.String },
+	SettledDependsOn: { text: Schema.String },
+	PickedDependsOn: { id: Schema.String },
+	RemovedDependsOn: { id: Schema.String },
+	ClearedDependsOn: { negative: Schema.Boolean },
+	ExcludedDependsOn: { id: Schema.String },
+	ChangedDependencyTypes: { open: Schema.Boolean },
+	ToggledDependencyType: { type: DependencyTypeSchema },
 	ClosedWarning: {},
 	DismissedWarning: { dontShowAgain: Schema.Boolean },
 	ClearedFilters: {},
@@ -248,6 +268,12 @@ export const BrowsePage = Html.component({
 		selected: Schema.Array(FilterValueSchema),
 		/** What each searchable section's search box holds. */
 		searches: Schema.Record(Schema.String, Schema.String),
+		/** What the "Depends on" search box holds, and the part of it the search has caught up to. */
+		dependsText: Schema.String,
+		dependsQuery: Schema.String,
+		/** The dependency kinds ticked in the open menu; the menu is open while `typesOpen`. */
+		draftTypes: Schema.Array(DependencyTypeSchema),
+		typesOpen: Schema.Boolean,
 		/** Snapshots and other pre-releases are listed among the game versions. */
 		allVersions: Schema.Boolean,
 		/** Sections the user opened or closed, over each one's default. */
@@ -288,6 +314,35 @@ export const BrowsePage = Html.component({
 				props.instanceId === undefined
 					? []
 					: [{ where: whereOf(props.coreId), instanceId: props.instanceId }],
+		},
+		// The projects "Depends on" names, to show their titles and icons.
+		dependents: {
+			queryMany: GetProject,
+			args: ({ model }) =>
+				[
+					...new Set(
+						model.selected
+							.filter((s) => s.type === DEPENDS_ON)
+							.map((s) => parseDependencyOption(s.option).projectId),
+					),
+				].map((id) => ({ id })),
+		},
+		dependsMatches: {
+			queryMany: SearchProjects,
+			args: ({ model }) =>
+				model.dependsQuery === ''
+					? []
+					: [
+							{
+								query: model.dependsQuery,
+								index: 'relevance' as const,
+								offset: 0,
+								limit: 10,
+								filters: [
+									anyOf('project_types', ['mod', 'resourcepack', 'shader', 'datapack', 'plugin']),
+								],
+							},
+						],
 		},
 		tags: { query: GetTags, args: () => ({}) },
 		settings: { query: WatchClientSettings, args: () => ({}) },
@@ -342,7 +397,7 @@ export const BrowsePage = Html.component({
 						props.projectType === 'mod'
 							? [anyOf('categories', [target.loader])]
 							: []),
-						...clausesOf(selected),
+						...clausesOf(selected, props.projectType),
 					],
 				}
 			},
@@ -367,6 +422,10 @@ export const BrowsePage = Html.component({
 								.map((option) => ({ type: 'advanced', option, negative: true })),
 			allVersions: false,
 			searches: {},
+			dependsText: '',
+			dependsQuery: '',
+			draftTypes: [],
+			typesOpen: false,
 			opened: {},
 			unlocked: [],
 			hideInstalled: false,
@@ -429,6 +488,82 @@ export const BrowsePage = Html.component({
 						offered: advancedIds($.props.projectType),
 					}).pipe(Command.map(() => Message.Copied())),
 				),
+			TypedDependsOn: ($, { text }) =>
+				text === ''
+					? $.evolve({ dependsText: '', dependsQuery: '' })
+					: $.evolve({ dependsText: text }).run(
+							DependsOnDebounce.make({ text }).pipe(
+								Command.map(() => Message.SettledDependsOn({ text })),
+							),
+						),
+			SettledDependsOn: ($, { text }) =>
+				text === $.model.dependsText ? $.evolve({ dependsQuery: text }) : $.model,
+			// A modpack collects projects; any other type has the one.
+			PickedDependsOn: ($, { id }) => {
+				const others = $.model.selected.filter((s) => s.type !== DEPENDS_ON)
+				const kept = $.model.selected.filter((s) => s.type === DEPENDS_ON)
+				const next =
+					$.props.projectType === 'modpack'
+						? [
+								...others,
+								...kept,
+								...(kept.some((s) => parseDependencyOption(s.option).projectId === id)
+									? []
+									: [{ type: DEPENDS_ON, option: id }]),
+							]
+						: [...others, { type: DEPENDS_ON, option: formatDependencyOption(id, ['required']) }]
+				return $.evolve({ selected: next, page: 0, dependsText: '', dependsQuery: '' })
+			},
+			RemovedDependsOn: ($, { id }) =>
+				$.evolve({
+					selected: $.model.selected.filter(
+						(s) => s.type !== DEPENDS_ON || parseDependencyOption(s.option).projectId !== id,
+					),
+					typesOpen: false,
+					page: 0,
+				}),
+			ClearedDependsOn: ($, { negative }) =>
+				$.evolve({
+					selected: $.model.selected.filter(
+						(s) => s.type !== DEPENDS_ON || (s.negative === true) !== negative,
+					),
+					page: 0,
+				}),
+			ExcludedDependsOn: ($, { id }) =>
+				$.evolve({
+					selected: $.model.selected.map((s) =>
+						s.type === DEPENDS_ON && parseDependencyOption(s.option).projectId === id
+							? { ...s, negative: s.negative !== true }
+							: s,
+					),
+					page: 0,
+				}),
+			// Ticks apply when the menu closes, and never leave none.
+			ChangedDependencyTypes: ($, { open }) => {
+				const current = $.model.selected.find((s) => s.type === DEPENDS_ON)
+				if (open)
+					return $.evolve({
+						typesOpen: true,
+						draftTypes: current === undefined ? [] : parseDependencyOption(current.option).types,
+					})
+				if (current === undefined) return $.evolve({ typesOpen: false })
+				const types: ReadonlyArray<DependencyType> =
+					$.model.draftTypes.length === 0 ? ['required'] : $.model.draftTypes
+				const { projectId } = parseDependencyOption(current.option)
+				return $.evolve({
+					typesOpen: false,
+					page: 0,
+					selected: $.model.selected.map((s) =>
+						s.type === DEPENDS_ON ? { ...s, option: formatDependencyOption(projectId, types) } : s,
+					),
+				})
+			},
+			ToggledDependencyType: ($, { type }) =>
+				$.evolve({
+					draftTypes: $.model.draftTypes.includes(type)
+						? $.model.draftTypes.filter((t) => t !== type)
+						: [...$.model.draftTypes, type],
+				}),
 			ClosedWarning: ($) => $.evolve({ warning: false }),
 			DismissedWarning: ($, { dontShowAgain }) =>
 				dontShowAgain
@@ -538,10 +673,14 @@ export const BrowsePage = Html.component({
 				),
 			// With an instance open the server goes straight into it, otherwise the user picks one.
 			ClickedAddServer: ($, { server }) =>
-				$.props.instanceId === undefined || $.props.coreId !== undefined
+				$.props.instanceId === undefined
 					? $.evolve({ addingServer: server })
 					: $.run(
-							AddServerToInstance.make({ instanceId: $.props.instanceId, ...server }).pipe(
+							AddServerToInstance.make({
+								where: whereOf($.props.coreId),
+								instanceId: $.props.instanceId,
+								...server,
+							}).pipe(
 								Command.match({
 									onSuccess: () => Message.AddedServer({ projectId: server.projectId }),
 									onFailure: (error) =>
@@ -681,6 +820,35 @@ export const BrowsePage = Html.component({
 				tags?.loaders
 					.filter((loader) => !loader.supportedProjectTypes.includes(projectType))
 					.map((loader) => loader.name) ?? []
+			const dependencyProjects = new Map(
+				h.queries.dependents.flatMap(({ result }) =>
+					AsyncResult.isSuccess(result)
+						? [
+								[
+									result.value.id,
+									{ title: result.value.title, iconUrl: result.value.iconUrl },
+								] as const,
+							]
+						: [],
+				),
+			)
+			// The projects a picked dependency names, by id or slug: either finds its title.
+			const dependencyTitle = (id: string) =>
+				[...dependencyProjects.entries()].find(([key]) => key === id)?.[1].title ?? id
+			const dependsMatch = h.queries.dependsMatches[0]?.result
+			const dependsResults =
+				dependsMatch !== undefined && AsyncResult.isSuccess(dependsMatch)
+					? dependsMatch.value.hits
+							.filter(
+								(hit) =>
+									!selected.some(
+										(s) =>
+											s.type === DEPENDS_ON &&
+											parseDependencyOption(s.option).projectId === hit.projectId,
+									),
+							)
+							.map((hit) => ({ id: hit.projectId, title: hit.title, iconUrl: hit.iconUrl }))
+					: undefined
 			const currentHref = AppRoute.Browse.href({ params: { projectType }, search })
 			return PageLayout(h, {
 				loading: AsyncResult.isInitial(h.queries.results),
@@ -717,6 +885,7 @@ export const BrowsePage = Html.component({
 											: group.id === 'advanced'
 												? settings?.advancedFiltersCollapsed === false
 												: lockedGroup(group.id) ||
+													group.id === DEPENDS_ON ||
 													group.id.startsWith('category:') ||
 													group.id === 'environment' ||
 													group.id === 'license'),
@@ -743,6 +912,26 @@ export const BrowsePage = Html.component({
 									onOpened: Message.OpenedGroup({ id: group.id }),
 									onClosed: Message.ClosedGroup({ id: group.id }),
 									onUnlock: Message.Unlocked({ id: group.id }),
+									...(group.id === DEPENDS_ON
+										? {
+												content: DependsOn(h, {
+													intl,
+													modpack: projectType === 'modpack',
+													selected,
+													projects: dependencyProjects,
+													text: model.dependsText,
+													results: dependsResults,
+													draft: model.draftTypes,
+													typesOpen: model.typesOpen,
+													onInput: (text) => Message.TypedDependsOn({ text }),
+													onPick: (id) => Message.PickedDependsOn({ id }),
+													onRemove: (id) => Message.RemovedDependsOn({ id }),
+													onToggleExcluded: (id) => Message.ExcludedDependsOn({ id }),
+													onTypesOpenChange: (open) => Message.ChangedDependencyTypes({ open }),
+													onToggleType: (type) => Message.ToggledDependencyType({ type }),
+												}),
+											}
+										: {}),
 								}),
 							),
 					),
@@ -870,11 +1059,13 @@ export const BrowsePage = Html.component({
 											key: `provided:${id}`,
 											label: optionLabel(groups, { type: id, option }),
 										})),
-									picked: selected.map((value) => ({
-										key: `${value.type}:${value.option}`,
-										label: optionLabel(groups, value),
-										value,
-									})),
+									picked: pickedPills(
+										selected,
+										projectType === 'modpack',
+										dependencyTitle,
+										intl,
+										groups,
+									),
 								}),
 								h.div.class('mt-1 [overflow-anchor:none]').children(
 									hits.length === 0
@@ -967,6 +1158,8 @@ export const BrowsePage = Html.component({
 				InstanceInfo.layer,
 				InstanceContent.layer,
 				SearchProjects.layer,
+				GetProject.layer,
+				DependsOnDebounce.layer,
 				GetTags.layer,
 				LocalInstances.layer,
 				InstallProject.layer,
@@ -1017,6 +1210,57 @@ const targetsOf = (gameVersions: ReadonlyArray<string>, categories: ReadonlyArra
 	)
 }
 
+/**
+ * What the picks read as under the pager. A modpack's included and excluded projects each make
+ * one pill; any other type's dependency reads "Depends on: Title".
+ */
+const pickedPills = (
+	selected: ReadonlyArray<FilterValue>,
+	modpack: boolean,
+	titleOf: (id: string) => string,
+	intl: VIntl,
+	groups: ReadonlyArray<FilterGroup>,
+) => {
+	const names = (negative: boolean) =>
+		selected
+			.filter((s) => s.type === DEPENDS_ON && (s.negative === true) === negative)
+			.map((s) => titleOf(parseDependencyOption(s.option).projectId))
+	return [
+		...selected
+			.filter((value) => !(value.type === DEPENDS_ON && modpack))
+			.map((value) => ({
+				key: `${value.type}:${value.option}`,
+				label:
+					value.type === DEPENDS_ON
+						? intl.formatMessage(messages.dependsOnPill, {
+								project: titleOf(parseDependencyOption(value.option).projectId),
+							})
+						: optionLabel(groups, value),
+				negative: value.negative === true,
+				message: Message.ToggledFilter({ ...value, negative: value.negative ?? false }),
+			})),
+		...(modpack
+			? [false, true].flatMap((negative) =>
+					names(negative).length === 0
+						? []
+						: [
+								{
+									key: `${DEPENDS_ON}:${negative ? 'excluded' : 'included'}`,
+									label: intl.formatMessage(
+										negative ? messages.excludesPill : messages.includesPill,
+										{
+											projects: names(negative).join(', '),
+										},
+									),
+									negative,
+									message: Message.ClearedDependsOn({ negative }),
+								},
+							],
+				)
+			: []),
+	]
+}
+
 /** The filters in force under the pager: locked ones with a lock, picked ones that remove on click. */
 const Pills = (
 	h: H,
@@ -1029,7 +1273,8 @@ const Pills = (
 		readonly picked: ReadonlyArray<{
 			readonly key: string
 			readonly label: string
-			readonly value: FilterValue
+			readonly negative: boolean
+			readonly message: typeof Message.Type
 		}>
 	},
 ) =>
@@ -1038,12 +1283,10 @@ const Pills = (
 			TagItem(h, { onClick: Message.ClearedFilters() })
 				.key('clear')
 				.children(XIcon(h), 'Clear all filters'),
-		picked.map(({ key, label, value }) =>
-			TagItem(h, {
-				onClick: Message.ToggledFilter({ ...value, negative: value.negative ?? false }),
-			})
+		picked.map(({ key, label, negative, message }) =>
+			TagItem(h, { onClick: message })
 				.key(key)
-				.children(XIcon(h), value.negative && BanIcon(h).class('text-brand-red'), label),
+				.children(XIcon(h), negative && BanIcon(h).class('text-brand-red'), label),
 		),
 		provided.map(({ key, label }) =>
 			TagItem(h)

@@ -2,6 +2,7 @@ import type { SearchHit } from '@amberite/contracts/modrinth'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { I18n } from '@amberite/ui/providers/i18n'
 import * as Effect from 'effect/Effect'
+import { Locator } from 'effect/ui/testing'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { it } from '@effect/vitest'
 
@@ -45,6 +46,15 @@ it.effect('a modpack this machine has asks before it becomes a second instance',
 			)
 			.expectMount(FocusInputOnClick({}))
 			.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
+			// The sidebar's game version search and project search, in sections that are shut.
+			.expectMount(
+				Locator.inside(Locator.className('my-1'), Locator.className('self-stretch')),
+				FocusInputOnClick({}),
+			)
+			.expectMount(
+				Locator.inside(Locator.attr('role', 'search'), Locator.className('self-stretch')),
+				FocusInputOnClick({}),
+			)
 			.loaded('instances', [])
 			.loaded('pings', {})
 			.loaded('settings', clientSettings)

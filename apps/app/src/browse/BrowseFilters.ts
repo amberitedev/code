@@ -51,6 +51,7 @@ import RadioTowerIcon from '@modrinth/assets/icons/radio-tower.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
 import SparklesIcon from '@modrinth/assets/icons/sparkles.svg?view'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 /** A picked option; `negative` excludes it instead. */
@@ -113,6 +114,14 @@ const messages = defineMessages({
 		defaultMessage: 'Unlocking this filter may allow you to install incompatible content.',
 	},
 	unlock: { id: 'search.filter.locked.default.unlock', defaultMessage: 'Unlock filter' },
+	dependsOn: {
+		id: 'search.filter_type.compatible_dependency_project_ids',
+		defaultMessage: 'Depends on',
+	},
+	includedContent: {
+		id: 'search.filter_type.included_content',
+		defaultMessage: 'Included content',
+	},
 	searchPlaceholder: { id: 'search.filter.option.search.placeholder', defaultMessage: 'Search...' },
 	noResults: { id: 'search.filter.option.search.no_results', defaultMessage: 'No results found' },
 	showMore: { id: 'search.filter.option.show_more', defaultMessage: 'Show more' },
@@ -297,6 +306,14 @@ export const filterGroups = (
 	const headers = [
 		...new Set(tags.categories.filter((c) => c.projectType === categoryType).map((c) => c.header)),
 	].sort((a, b) => HEADER_ORDER.indexOf(a) - HEADER_ORDER.indexOf(b))
+	const dependsOn = {
+		id: DEPENDS_ON,
+		title: intl.formatMessage(
+			projectType === 'modpack' ? messages.includedContent : messages.dependsOn,
+		),
+		modes: 'include' as const,
+		options: [],
+	}
 	return [
 		{
 			id: 'game_version',
@@ -353,6 +370,8 @@ export const filterGroups = (
 					}),
 			}
 		}),
+		// The App lists it after the categories, whatever the type.
+		dependsOn,
 		...(projectType === 'mod' || projectType === 'modpack'
 			? [
 					{
@@ -556,6 +575,35 @@ const ENVIRONMENTS = {
 	],
 }
 
+/** The section of "Depends on" (a modpack's "Included content"): the project picked, by id. */
+export const DEPENDS_ON = 'compatible_dependency_project_ids'
+
+export type DependencyType = 'required' | 'optional' | 'embedded'
+
+export const DEPENDENCY_TYPES: ReadonlyArray<DependencyType> = ['required', 'optional', 'embedded']
+
+const DEPENDENCY_FIELDS: Readonly<Record<DependencyType, string>> = {
+	required: 'required_dependency_project_ids',
+	optional: 'optional_dependency_project_ids',
+	embedded: 'embedded_dependency_project_ids',
+}
+
+/** A dependency pick's `option`: `required,optional:<project id>`, or a bare id for a modpack's. */
+export const formatDependencyOption = (projectId: string, types: ReadonlyArray<DependencyType>) =>
+	`${types.join(',')}:${projectId}`
+
+export const parseDependencyOption = (
+	option: string,
+): { readonly projectId: string; readonly types: ReadonlyArray<DependencyType> } => {
+	const split = option.indexOf(':')
+	const types = (split < 0 ? [] : option.slice(0, split).split(',')).filter(
+		(type): type is DependencyType => DEPENDENCY_TYPES.some((known) => known === type),
+	)
+	return types.length === 0 || split < 0
+		? { projectId: option, types: ['required'] }
+		: { projectId: option.slice(split + 1), types }
+}
+
 /** A value in a v3 filter expression, quoted the way Modrinth's search reads it. */
 const quoted = (value: string) => `\`${value}\``
 
@@ -573,7 +621,10 @@ const noneOf = (field: string, values: ReadonlyArray<string>) =>
 const EXCLUDABLE_TYPES = new Set(Object.values(PROJECT_TYPE_EXCLUSIONS).flat())
 
 /** Modrinth's v3 filter clauses for the picked options: a group's options are alternatives. */
-export const clausesOf = (selected: ReadonlyArray<FilterValue>): Array<string> => {
+export const clausesOf = (
+	selected: ReadonlyArray<FilterValue>,
+	projectType?: string,
+): Array<string> => {
 	const included = selected.filter((s) => !s.negative)
 	const excluded = selected.filter((s) => s.negative)
 	const optionsOf = (list: ReadonlyArray<FilterValue>, match: (type: string) => boolean) =>
@@ -590,7 +641,20 @@ export const clausesOf = (selected: ReadonlyArray<FilterValue>): Array<string> =
 	const server = environments.includes('server')
 	const advanced = optionsOf(excluded, (type) => type === 'advanced')
 	const alternatives = [...loaders, ...resolutions]
+	// A modpack asks for what it includes; any other type, for what it depends on, by kind.
+	const dependencies = selected
+		.filter((s) => s.type === DEPENDS_ON)
+		.map((s) => {
+			const { projectId, types } = parseDependencyOption(s.option)
+			const fields =
+				projectType === 'modpack' ? [DEPENDS_ON] : types.map((type) => DEPENDENCY_FIELDS[type])
+			const clauses = fields.map(
+				(field) => `${field} ${s.negative ? '!=' : '='} ${quoted(projectId)}`,
+			)
+			return clauses.length === 1 ? clauses[0]! : `(${clauses.join(s.negative ? ' AND ' : ' OR ')})`
+		})
 	return [
+		...dependencies,
 		...(versions.length === 0 ? [] : [anyOf('game_versions', versions)]),
 		...(alternatives.length === 0 ? [] : [anyOf('categories', alternatives)]),
 		...categories.map((category) => anyOf('categories', [category])),
@@ -799,6 +863,7 @@ export const FilterSection = <M>(
 		onOpened,
 		onClosed,
 		onUnlock,
+		content,
 	}: {
 		readonly intl: VIntl
 		readonly group: FilterGroup
@@ -823,6 +888,8 @@ export const FilterSection = <M>(
 		readonly onOpened: M
 		readonly onClosed: M
 		readonly onUnlock: M
+		/** Fills the section in place of its options, as "Depends on" does. */
+		readonly content?: View.Content<M, never> | undefined
 	},
 ) => {
 	const label = (id: string) => optionLabel([group], { type: group.id, option: id })
@@ -929,7 +996,8 @@ export const FilterSection = <M>(
 					),
 				),
 			summary:
-				(locked && provided !== undefined) || (!open && selected.length > 0)
+				(locked && provided !== undefined) ||
+				(!open && selected.length > 0 && group.id !== DEPENDS_ON)
 					? h.div
 							.class('flex gap-1 flex-wrap')
 							.children(
@@ -966,43 +1034,45 @@ export const FilterSection = <M>(
 								.on('click', onUnlock)
 								.children(LockOpenIcon(h), intl.formatMessage(messages.unlock)),
 						)
-				: h.div.class('flex flex-col').children(
-						group.searchable === true &&
-							Input(h, {
-								key: `search:${group.id}`,
-								value: query,
-								onInput: (value) => onQuery(String(value ?? '')),
-								onClear: onQuery(''),
-								icon: SearchIcon,
-								type: 'text',
-								placeholder: intl.formatMessage(messages.searchPlaceholder),
-								autocomplete: 'off',
-								clearable: true,
-								size: 'small',
-								appearance: 'button',
-								wrapperClass: 'mx-2 my-1 w-[calc(100%-1rem)]',
-							}),
-						scrollable
-							? ScrollablePanel(h, {
-									key: `panel:${group.id}`,
-									props: { class: 'h-[16rem]' },
-									slots: { default: rows },
-								})
-							: rows,
-						allVersions !== undefined &&
-							h.div
-								.key('all-versions')
-								.class('ml-2 mr-3 mt-1')
-								.children(
-									Checkbox(h, {
-										key: `all-versions:${group.id}`,
-										class: 'mx-2',
-										value: allVersions.value,
-										onInput: allVersions.onInput,
-										label: intl.formatMessage(messages.allVersions),
-									}),
-								),
-					),
+				: content !== undefined
+					? h.div.class('mx-2 flex flex-col').children(content)
+					: h.div.class('flex flex-col').children(
+							group.searchable === true &&
+								Input(h, {
+									key: `search:${group.id}`,
+									value: query,
+									onInput: (value) => onQuery(String(value ?? '')),
+									onClear: onQuery(''),
+									icon: SearchIcon,
+									type: 'text',
+									placeholder: intl.formatMessage(messages.searchPlaceholder),
+									autocomplete: 'off',
+									clearable: true,
+									size: 'small',
+									appearance: 'button',
+									wrapperClass: 'mx-2 my-1 w-[calc(100%-1rem)]',
+								}),
+							scrollable
+								? ScrollablePanel(h, {
+										key: `panel:${group.id}`,
+										props: { class: 'h-[16rem]' },
+										slots: { default: rows },
+									})
+								: rows,
+							allVersions !== undefined &&
+								h.div
+									.key('all-versions')
+									.class('ml-2 mr-3 mt-1')
+									.children(
+										Checkbox(h, {
+											key: `all-versions:${group.id}`,
+											class: 'mx-2',
+											value: allVersions.value,
+											onInput: allVersions.onInput,
+											label: intl.formatMessage(messages.allVersions),
+										}),
+									),
+						),
 		},
 	})
 }
