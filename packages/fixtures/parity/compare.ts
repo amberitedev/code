@@ -53,12 +53,16 @@ const PAD = 24
 const red = (data: Buffer, at: number) =>
 	data[at] === 255 && data[at + 1] === 0 && data[at + 2] === 0
 
-/** Compares the pictures inside `area` only. `pieces` are the boxes the pieces check covers. */
+/**
+ * Compares the pictures inside `area` only, less the `skipped` boxes. `pieces` are the boxes the
+ * pieces check covers.
+ */
 export function comparePictures(
 	oldPng: Buffer,
 	newPng: Buffer,
 	area: Omit<Box, 'pixels'>,
 	pieces: ReadonlyArray<Omit<Box, 'pixels'>>,
+	skipped: ReadonlyArray<Omit<Box, 'pixels'>> = [],
 ): PictureDiff {
 	const before = PNG.sync.read(oldPng)
 	const after = PNG.sync.read(newPng)
@@ -68,7 +72,7 @@ export function comparePictures(
 	// Outside the area, the new picture takes the old one's pixels, so nothing there counts.
 	for (let y = 0; y < height; y++) {
 		for (let x = 0; x < width; x++) {
-			if (inside(x, y, area)) continue
+			if (inside(x, y, area) && !skipped.some((box) => inside(x, y, box))) continue
 			const at = (y * width + x) * 4
 			before.data.copy(after.data, at, at, at + 4)
 		}
@@ -193,4 +197,87 @@ export function compareSteps(
 		if (lacking.length > 0) problems.push(`"${lacking.join('", "')}" should read as current`)
 		return problems.length === 0 ? [] : [`after step ${index + 1}: ${problems.join('; ')}`]
 	})
+}
+
+/** A picture cut to `area` and shrunk `by` times, each pixel the average of the ones it covers. */
+export function shrink(png: Buffer, area: Omit<Box, 'pixels'>, by: number): PNG {
+	const source = PNG.sync.read(png)
+	const out = new PNG({ width: Math.floor(area.width / by), height: Math.floor(area.height / by) })
+	for (let y = 0; y < out.height; y++) {
+		for (let x = 0; x < out.width; x++) {
+			const sum = [0, 0, 0]
+			for (let dy = 0; dy < by; dy++) {
+				for (let dx = 0; dx < by; dx++) {
+					const at = ((area.y + y * by + dy) * source.width + area.x + x * by + dx) * 4
+					for (let channel = 0; channel < 3; channel++) sum[channel]! += source.data[at + channel]!
+				}
+			}
+			const at = (y * out.width + x) * 4
+			for (let channel = 0; channel < 3; channel++)
+				out.data[at + channel] = Math.round(sum[channel]! / (by * by))
+			out.data[at + 3] = 255
+		}
+	}
+	return out
+}
+
+export interface FilmDiff {
+	/** Share of pixels that differ in each frame pair, from 0 to 1. */
+	readonly ratios: ReadonlyArray<number>
+	/** Old, new and the red picture side by side, one row per frame where either App moved. */
+	readonly strip: Buffer
+}
+
+/**
+ * Compares two films frame by frame. Each frame is already cut to the page's area and shrunk,
+ * as `shrink` makes them. A film that ends sooner holds its last frame.
+ */
+export function compareFilms(before: ReadonlyArray<PNG>, after: ReadonlyArray<PNG>): FilmDiff {
+	const length = Math.max(before.length, after.length)
+	const rows: Array<ReadonlyArray<PNG>> = []
+	const ratios: Array<number> = []
+	const same = (a: PNG | undefined, b: PNG | undefined) => !!a && !!b && a.data.equals(b.data)
+	for (let index = 0; index < length; index++) {
+		const old = before[Math.min(index, before.length - 1)]!
+		const now = after[Math.min(index, after.length - 1)]!
+		const { width, height } = old
+		const diff = new PNG({ width, height })
+		const count =
+			now.width === width && now.height === height
+				? pixelmatch(old.data, now.data, diff.data, width, height, {
+						threshold: COLOR_THRESHOLD,
+						alpha: 0.25,
+					})
+				: width * height
+		ratios.push(count / (width * height))
+		// A row only where either App's picture changed, so a still stretch is one row.
+		const moved =
+			index === 0 ||
+			!same(before[index], before[index - 1]) ||
+			!same(after[index], after[index - 1])
+		if (moved) rows.push([old, now, diff])
+	}
+	const [cell] = rows[0] ?? []
+	if (!cell) return { ratios, strip: PNG.sync.write(new PNG({ width: 1, height: 1 })) }
+	const gap = 6
+	const out = new PNG({
+		width: cell.width * 3 + gap * 2,
+		height: rows.length * (cell.height + gap),
+	})
+	out.data.fill(255)
+	rows.forEach((row, index) =>
+		row.forEach((picture, column) =>
+			PNG.bitblt(
+				picture,
+				out,
+				0,
+				0,
+				Math.min(picture.width, cell.width),
+				Math.min(picture.height, cell.height),
+				column * (cell.width + gap),
+				index * (cell.height + gap),
+			),
+		),
+	)
+	return { ratios, strip: PNG.sync.write(out) }
 }
