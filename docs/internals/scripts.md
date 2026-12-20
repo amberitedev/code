@@ -102,7 +102,8 @@ What a fixture is and how to write one: [fixtures](fixtures.md).
 
 ## Rust programs
 
-The runner builds the App and Core with one `cargo build` and never runs them from the build output.
+The runner builds the App and Core through [prewarm](../../packages/prewarm/src/index.ts), with one
+`cargo build`, and never runs them from the build output.
 Both programs are copied to the primary checkout's `target/dev-bin/<key>/` and run from there;
 every worktree shares those programs. Built apart, Cargo
 picks dependency features for each on its own and compiles about 250 crates twice, the engine

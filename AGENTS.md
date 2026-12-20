@@ -100,6 +100,7 @@ The App and a Core do the same things to an instance with one engine and one pro
 - `apps/backend` - TypeScript on Cloudflare Workers. Accounts, friends and share details.
 - `packages/contracts` - TypeScript. Effect schemas and RPC groups for every program. No logic.
 - `packages/shared` - Rust and TypeScript. Rules and constants more than one program needs, and small helpers. Each TypeScript file is its own import path, such as `@amberite/shared/markdown`, so one helper never loads another's dependencies.
+- `packages/prewarm` - TypeScript. Builds the dev App and Core once per set of Rust inputs and shares them between checkouts, and runs Cargo tests and Clippy, for the dev runner.
 - `packages/connect` - Rust. Direct connections between Apps and Cores with no port forwarded. Imports none of our crates.
 - `packages/effect-rs` - rsfx, the bridge between Rust and TypeScript Effect, as a git submodule. To use rsfx, read `packages/effect-rs/LLMS.md`. Fix an rsfx bug in rsfx, never around it: the submodule checks out with no branch, so switch to one, commit, push it to effect-rs and open a pull request there, then commit the moved submodule in Amberite. Push rsfx first, or Amberite points at a commit nobody else can fetch.
 - `apps/app` - Effect UI. The App's UI.
