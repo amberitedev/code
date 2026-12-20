@@ -6,9 +6,11 @@ import CalendarIcon from '@modrinth/assets/icons/calendar.svg?view'
 import CircleDollarSignIcon from '@modrinth/assets/icons/circle-dollar-sign.svg?view'
 import ClientIcon from '@modrinth/assets/icons/client.svg?view'
 import CodeIcon from '@modrinth/assets/icons/code.svg?view'
+import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
 import CrownIcon from '@modrinth/assets/icons/crown.svg?view'
 import CurrencyIcon from '@modrinth/assets/icons/currency.svg?view'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
+import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import GitForkIcon from '@modrinth/assets/icons/git-fork.svg?view'
@@ -41,6 +43,7 @@ import { defineMessages, type VIntl } from '../../composables/i18n.ts'
 import { useRelativeTime } from '../../composables/how-ago.ts'
 import { useFormatDateTime } from '../../composables/format-date-time.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
+import { SERVER_LANGUAGES } from '../../utils/server-search.ts'
 import { formatTag } from '../../utils/tag-messages.ts'
 import { Avatar } from '../base/Avatar.ts'
 import { BasicMarkdownText } from '../base/BasicMarkdownText.ts'
@@ -48,6 +51,7 @@ import { IntlFormatted } from '../base/IntlFormatted.ts'
 import { getLoaderIcon } from '../base/TagIcon.ts'
 import { TagItem } from '../base/TagItem.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
+import { ServerPing, ServerRegion } from './server/ServerCardParts.ts'
 
 const messages = defineMessages({
 	compatibility: { id: 'project.about.compatibility.title', defaultMessage: 'Compatibility' },
@@ -101,6 +105,29 @@ const messages = defineMessages({
 	creators: { id: 'project.about.creators.title', defaultMessage: 'Creators' },
 	owner: { id: 'project.about.creators.owner', defaultMessage: 'Project owner' },
 	organization: { id: 'project.about.creators.organization', defaultMessage: 'Organization' },
+	serverDetails: { id: 'project.about.server.title', defaultMessage: 'Server details' },
+	serverAddressTooltip: {
+		id: 'project.about.server.address.tooltip',
+		defaultMessage: 'Copy Java server address',
+	},
+	requiredContent: {
+		id: 'project.about.server.requiredContent',
+		defaultMessage: 'Required content',
+	},
+	recommendedVersion: {
+		id: 'project.about.server.recommendedVersion',
+		defaultMessage: '(Recommended)',
+	},
+	region: { id: 'project.about.server.region', defaultMessage: 'Region' },
+	languages: { id: 'project.about.server.languages', defaultMessage: 'Languages' },
+	customModpack: {
+		id: 'project.server.customModpackTooltip',
+		defaultMessage: 'This project uses a custom modpack',
+	},
+	downloadModpack: {
+		id: 'project.about.server.downloadModpack',
+		defaultMessage: 'Download modpack',
+	},
 	licensed: { id: 'project.about.details.licensed', defaultMessage: 'Licensed {license}' },
 	advertising: {
 		id: 'project.disclosure.advertising.title',
@@ -868,5 +895,211 @@ export const ProjectSidebarDetails = <M>(
 						),
 				),
 			),
+		)
+}
+
+/** The modpack a server project requires, as the old sidebar's card showed it. */
+export type RequiredContent = {
+	readonly name: string
+	readonly versionNumber: string
+	readonly icon?: string | null | undefined
+	/** The server project is its own modpack: no links, and a tooltip says so. */
+	readonly custom: boolean
+	readonly downloadUrl?: string | undefined
+}
+
+/** A server project's address, required modpack, Minecraft versions, region, ping and languages. */
+export const ProjectSidebarServerInfo = <M>(
+	h: Html.H<M>,
+	{
+		intl,
+		address,
+		requiredContent,
+		versions,
+		loaders,
+		ping,
+		statusOnline,
+		showPing,
+		region,
+		languages,
+		onCopy,
+		onContentName,
+		onContentVersion,
+	}: {
+		readonly intl: VIntl
+		readonly address: string
+		readonly requiredContent: RequiredContent | null
+		/** Recommended first, each as the tag reads. */
+		readonly versions: ReadonlyArray<{ readonly label: string; readonly recommended: boolean }>
+		readonly loaders: ReadonlyArray<string>
+		readonly ping: number | undefined
+		readonly statusOnline: boolean
+		readonly showPing: boolean
+		readonly region: string | null | undefined
+		readonly languages: ReadonlyArray<string>
+		readonly onCopy: M
+		readonly onContentName: M | undefined
+		readonly onContentVersion: M | undefined
+	},
+) => {
+	const title = (text: string) => h.h3.class('m-0 text-base text-primary').children(text)
+	const line = (className: string, tooltip: string, text: string, message: M | undefined) =>
+		message === undefined
+			? h.div.class(className).attr('title', tooltip).children(text)
+			: h.div
+					.class(className, 'cursor-pointer hover:underline')
+					.attr('title', tooltip)
+					.on('click', message)
+					.children(text)
+	const hasVersions = versions.length > 0
+	if (
+		address === '' &&
+		requiredContent === null &&
+		!hasVersions &&
+		languages.length === 0 &&
+		ping === undefined
+	)
+		return false
+	return section(h)
+		.class('gap-3')
+		.children(
+			heading(h, intl.formatMessage(messages.serverDetails)),
+			address !== '' &&
+				Tooltip(h, {
+					key: 'address',
+					text: intl.formatMessage(messages.serverAddressTooltip),
+					trigger: h.button
+						.attr('type', 'button')
+						.on('click', onCopy)
+						.class(
+							'm-0 flex h-12 w-full cursor-pointer items-center justify-between gap-2 rounded-2xl border-0 bg-button-bg px-3 pr-1.5 font-[inherit] text-[inherit] text-primary transition-all hover:bg-button-bg-hover hover:brightness-125 active:scale-95',
+						)
+						.children(
+							h.div.class('truncate font-semibold').children(address),
+							h.div
+								.class('grid h-9 w-9 place-content-center')
+								.children(CopyIcon(h).class('shrink-0')),
+						),
+				}),
+			requiredContent !== null &&
+				h.section
+					.key('required')
+					.class('flex flex-col gap-2')
+					.children(
+						title(intl.formatMessage(messages.requiredContent)),
+						h.div
+							.class(
+								'flex items-center justify-between gap-1.5 rounded-2xl bg-bg px-3 py-1.5 pr-1.5',
+							)
+							.children(
+								h.div.class('grid grid-cols-[auto_1fr] items-center gap-1.5').children(
+									Avatar(h, {
+										key: 'required-icon',
+										props: {
+											src: requiredContent.icon ?? null,
+											alt: '',
+											size: '34px',
+											raised: true,
+										},
+									}),
+									h.div
+										.class('flex flex-col items-start overflow-hidden')
+										.children(
+											line(
+												'max-w-full truncate text-sm font-semibold',
+												requiredContent.custom
+													? intl.formatMessage(messages.customModpack)
+													: requiredContent.name,
+												requiredContent.name,
+												onContentName,
+											),
+											requiredContent.versionNumber !== '' &&
+												line(
+													'max-w-full truncate text-sm font-medium',
+													requiredContent.versionNumber,
+													requiredContent.versionNumber,
+													onContentVersion,
+												),
+										),
+								),
+								requiredContent.downloadUrl !== undefined &&
+									Tooltip(h, {
+										key: 'required-download',
+										text: intl.formatMessage(messages.downloadModpack),
+										trigger: h.a
+											.attrs({
+												href: requiredContent.downloadUrl,
+												target: '_blank',
+												rel: 'noopener noreferrer',
+												'aria-label': intl.formatMessage(messages.downloadModpack),
+											})
+											.class(
+												'flex size-9 items-center justify-center rounded-full text-primary hover:bg-button-bg',
+											)
+											.children(DownloadIcon(h)),
+									}),
+							),
+					),
+			hasVersions &&
+				h.section
+					.key('versions')
+					.class('flex flex-col gap-2')
+					.children(
+						title(intl.formatMessage(messages.minecraftJava)),
+						h.div.class('flex flex-wrap gap-1.5').children(
+							versions.map((version) =>
+								TagItem(h)
+									.key(`version-${version.label}`)
+									.children(
+										version.label,
+										version.recommended && ` ${intl.formatMessage(messages.recommendedVersion)}`,
+									),
+							),
+							loaders.map((loader) =>
+								TagItem(h)
+									.key(`loader-${loader}`)
+									.class('border !border-solid border-surface-5')
+									.style({ '--_color': `var(--color-platform-${loader})` })
+									.children(
+										getLoaderIcon(loader)?.(h),
+										formatTag(intl.formatMessage, loader, 'loader'),
+									),
+							),
+						),
+					),
+			(ping !== undefined || statusOnline || region) &&
+				h.section
+					.key('region')
+					.class('flex flex-col gap-2')
+					.children(
+						title(intl.formatMessage(messages.region)),
+						h.div
+							.class('flex flex-wrap items-center gap-1.5')
+							.children(
+								showPing &&
+									ServerPing(h, { intl, statusOnline, ...(ping === undefined ? {} : { ping }) }),
+								region && ServerRegion(h, { intl, region }),
+							),
+					),
+			languages.length > 0 &&
+				h.section
+					.key('languages')
+					.class('flex flex-col gap-2')
+					.children(
+						title(intl.formatMessage(messages.languages)),
+						h.div.class('flex flex-wrap gap-1.5').children(
+							languages.map((language) =>
+								TagItem(h)
+									.key(`language-${language}`)
+									.children(
+										language in SERVER_LANGUAGES
+											? intl.formatMessage(
+													SERVER_LANGUAGES[language as keyof typeof SERVER_LANGUAGES],
+												)
+											: language,
+									),
+							),
+						),
+					),
 		)
 }

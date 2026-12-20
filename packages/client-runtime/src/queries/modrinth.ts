@@ -15,6 +15,7 @@ import {
 	UserNotFound,
 	Version,
 	VersionNotFound,
+	VersionV3,
 } from '@amberite/contracts/modrinth'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -133,6 +134,25 @@ export class GetVersion extends Query.Service<GetVersion>()('modrinth/GetVersion
 			(modrinth) =>
 				({ id }) =>
 					modrinth.getVersion(id),
+		),
+	)
+}
+
+/** Versions as v3 has them, for what v2 lacks: where each runs, and what a modpack runs on. */
+export class GetVersionsV3 extends Query.Service<GetVersionsV3>()('modrinth/GetVersionsV3', {
+	args: { ids: Schema.Array(Schema.String) },
+	success: Schema.Array(VersionV3),
+	error: Schema.Union(Unreachable),
+	staleTime: '5 minutes',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ ids }) =>
+					ids.length === 0
+						? Effect.succeed([])
+						: modrinth.api.versionsV3.getVersions({ query: { ids } }),
 		),
 	)
 }

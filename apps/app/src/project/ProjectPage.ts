@@ -12,6 +12,8 @@ import {
 	GetProjectVersions,
 	GetTags,
 	GetTeamMembers,
+	GetVersion,
+	GetVersionsV3,
 } from '@amberite/client-runtime/queries/modrinth'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
@@ -36,6 +38,7 @@ import {
 	ProjectSidebarDetails,
 	licenseHasText,
 	ProjectSidebarLinks,
+	ProjectSidebarServerInfo,
 	ProjectSidebarTags,
 } from '@amberite/ui/components/project/ProjectSidebar'
 import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
@@ -78,6 +81,7 @@ import {
 } from '../content/install.ts'
 import { JoinServerProject, playsServerProject, StopInstance } from '../playing/commands.ts'
 import { AddServerToInstanceModal, ServerToAdd } from '../browse/AddServerToInstance.ts'
+import { ServerPings } from '../playing/components/InstanceWorlds.ts'
 import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
 import { InstallToInstanceModal, Picking, pickingOf } from '../browse/InstallToInstanceModal.ts'
 import { CopyText } from '../CopyText.ts'
@@ -111,6 +115,11 @@ const messages = defineMessages({
 	noChangelog: { id: 'project.version.no-changelog', defaultMessage: 'No changelog provided.' },
 	installFailed: { id: 'project.install-failed', defaultMessage: 'Could not install {project}' },
 	installed: { id: 'project.installed', defaultMessage: 'Installed {project}' },
+	copied: { id: 'project.about.server.copied', defaultMessage: 'Copied!' },
+	copiedText: {
+		id: 'project.about.server.copiedText',
+		defaultMessage: 'Server address copied to clipboard',
+	},
 	licenseTitle: { id: 'project.license.title', defaultMessage: 'License' },
 	licenseError: {
 		id: 'project.license.error',
@@ -159,6 +168,7 @@ const Message = UiSchema.TaggedEnum({
 	HoveredLicense: {},
 	ClosedLicense: {},
 	ToggledDerivative: {},
+	CopiedAddress: {},
 })
 
 /** Opens an app path, as a click on a table row does. */
@@ -250,6 +260,37 @@ export const ProjectPage = Html.component({
 				AsyncResult.isSuccess(queries.project) && queries.project.value.organization
 					? [{ id: queries.project.value.organization }]
 					: [],
+		},
+		pings: {
+			query: ServerPings,
+			args: ({ queries }) => ({
+				addresses: AsyncResult.isSuccess(queries.projectV3)
+					? [queries.projectV3.value.minecraftJavaServer?.address ?? ''].filter(
+							(address) => address !== '',
+						)
+					: [],
+			}),
+		},
+		modpackVersion: {
+			queryMany: GetVersion,
+			args: ({ queries }) => {
+				const content = valueOf(queries.projectV3)?.minecraftJavaServer?.content
+				return content?.kind === 'modpack' ? [{ id: content.versionId }] : []
+			},
+		},
+		modpackVersionV3: {
+			queryMany: GetVersionsV3,
+			args: ({ queries }) => {
+				const content = valueOf(queries.projectV3)?.minecraftJavaServer?.content
+				return content?.kind === 'modpack' ? [{ ids: [content.versionId] }] : []
+			},
+		},
+		modpackProject: {
+			queryMany: GetProject,
+			args: ({ queries }) => {
+				const content = valueOf(queries.projectV3)?.minecraftJavaServer?.content
+				return content?.kind === 'modpack' ? [{ id: content.projectId }] : []
+			},
 		},
 		license: {
 			queryMany: GetLicenseText,
@@ -410,6 +451,21 @@ export const ProjectPage = Html.component({
 			ShowedLicense: ($) => $.evolve({ licenseOpen: true, licenseWanted: true }),
 			HoveredLicense: ($) => $.evolve({ licenseWanted: true }),
 			ClosedLicense: ($) => $.evolve({ licenseOpen: false }),
+			CopiedAddress: ($) => {
+				const address = AsyncResult.isSuccess($.queries.projectV3)
+					? ($.queries.projectV3.value.minecraftJavaServer?.address ?? '')
+					: ''
+				return $.send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(messages.copied),
+							text: $.reads.intl.formatMessage(messages.copiedText),
+							type: 'success',
+						},
+					}),
+				).run(CopyText.make({ text: address }).pipe(Command.map(() => Message.Navigated())))
+			},
 			ToggledDerivative: ($) => $.evolve({ derivativeExpanded: !$.model.derivativeExpanded }),
 			NeededMinecraftAccount: ($) => $.evolve({ minecraftRequired: true }),
 			ClosedMinecraftRequired: ($) => $.evolve({ minecraftRequired: false }),
@@ -523,6 +579,63 @@ export const ProjectPage = Html.component({
 						AsyncResult.isSuccess(h.queries.processes) &&
 						h.queries.processes.value.some((process) => process.instanceId === serverInstance.id)
 					const serverAddress = projectV3?.minecraftJavaServer?.address
+					const serverContent = projectV3?.minecraftJavaServer?.content ?? null
+					const modpackVersion = valueOf(h.queries.modpackVersion[0]?.result)
+					const modpackProject = valueOf(h.queries.modpackProject[0]?.result)
+					const modpackV3 = valueOf(h.queries.modpackVersionV3[0]?.result)?.[0]
+					const pingOf = serverAddress ? valueOf(h.queries.pings)?.[serverAddress] : undefined
+					const ownModpack = modpackProject?.id === project.id
+					const modpackLinks =
+						modpackProject !== undefined && modpackVersion !== undefined && !ownModpack
+							? {
+									project: AppRoute.Description.href({
+										params: { id: modpackProject.id },
+										search: {},
+									}),
+									version: AppRoute.Version.href({
+										params: { id: modpackProject.id, version: modpackVersion.id },
+										search: {},
+									}),
+								}
+							: undefined
+					const required =
+						serverContent?.kind === 'modpack' && modpackProject !== undefined
+							? {
+									name: modpackProject.title,
+									versionNumber: modpackVersion?.versionNumber ?? '',
+									icon: modpackProject.iconUrl,
+									custom: ownModpack,
+									...(modpackVersion === undefined
+										? {}
+										: {
+												downloadUrl: (
+													modpackVersion.files.find((file) => file.primary) ??
+													modpackVersion.files[0]
+												)?.url,
+											}),
+								}
+							: null
+					const serverVersions =
+						serverContent?.kind === 'modpack'
+							? versionLabelsOf(modpackVersion?.gameVersions.slice(0, 1) ?? [], gameVersions).map(
+									(label) => ({ label, recommended: false }),
+								)
+							: serverContent?.kind === 'vanilla'
+								? [
+										...versionLabelsOf(
+											serverContent.recommendedGameVersion
+												? [serverContent.recommendedGameVersion]
+												: [],
+											gameVersions,
+										).map((label) => ({
+											label,
+											recommended: serverContent.supportedGameVersions.length > 0,
+										})),
+										...versionLabelsOf(serverContent.supportedGameVersions, gameVersions).map(
+											(label) => ({ label, recommended: false }),
+										),
+									]
+								: []
 					const serverButton = () =>
 						running
 							? Button(h, { type: 'colored', color: 'red', size: 'xl' })
@@ -858,7 +971,23 @@ export const ProjectPage = Html.component({
 						sidebar: h.div.class('contents').children(
 							OnboardingSidebar(h, {}),
 							server
-								? false
+								? ProjectSidebarServerInfo(h, {
+										intl,
+										address: serverAddress ?? '',
+										requiredContent: required,
+										versions: serverVersions,
+										loaders: modpackV3?.mrpackLoaders ?? [],
+										ping: pingOf?.ping ?? undefined,
+										statusOnline: pingOf != null,
+										showPing: projectV3?.status !== 'draft' && pingOf != null,
+										region: projectV3?.minecraftServer?.region,
+										languages: projectV3?.minecraftServer?.languages ?? [],
+										onCopy: Message.CopiedAddress(),
+										onContentName:
+											modpackLinks && Message.OpenedHref({ href: modpackLinks.project }),
+										onContentVersion:
+											modpackLinks && Message.OpenedHref({ href: modpackLinks.version }),
+									})
 								: ProjectSidebarCompatibility(h, {
 										intl,
 										project,
@@ -911,6 +1040,9 @@ export const ProjectPage = Html.component({
 				GetTeamMembers.layer,
 				GetDisclosures.layer,
 				GetOrganization.layer,
+				GetVersion.layer,
+				GetVersionsV3.layer,
+				ServerPings.layer,
 				GetLicenseText.layer,
 				InstanceInfo.layer,
 				InstanceContent.layer,

@@ -236,11 +236,14 @@ export const Environment = Schema.Literals([
 export const VersionV3 = Schema.Struct({
 	id: Schema.String,
 	files: Schema.Array(VersionFile),
+	/** What a modpack's `.mrpack` runs on, which its `loaders` (just `mrpack`) do not say. */
+	mrpackLoaders: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
 	minecraftMod: Schema.optionalKey(
 		Schema.NullOr(Schema.Struct({ environment: Schema.optionalKey(Schema.NullOr(Environment)) })),
 	),
 }).pipe(
 	Schema.encodeKeys({
+		mrpackLoaders: 'mrpack_loaders',
 		minecraftMod: 'minecraft_mod',
 	}),
 )
@@ -288,6 +291,15 @@ export const ProjectV3 = Schema.Struct({
 	linkUrls: Schema.optionalKey(
 		Schema.Record(Schema.String, Schema.NullOr(Schema.Struct({ url: Schema.String }))),
 	),
+	status: Schema.optionalKey(Schema.String),
+	minecraftServer: Schema.optionalKey(
+		Schema.NullOr(
+			Schema.Struct({
+				region: Schema.optionalKey(Schema.NullOr(Schema.String)),
+				languages: Schema.optionalKey(Schema.Array(Schema.String)),
+			}),
+		),
+	),
 	minecraftJavaServer: Schema.optionalKey(
 		Schema.NullOr(Schema.Struct({ address: Schema.String, content: ServerContent })),
 	),
@@ -298,6 +310,7 @@ export const ProjectV3 = Schema.Struct({
 		mrpackLoaders: 'mrpack_loaders',
 		linkUrls: 'link_urls',
 		minecraftJavaServer: 'minecraft_java_server',
+		minecraftServer: 'minecraft_server',
 	}),
 )
 export type ProjectV3 = typeof ProjectV3.Type
