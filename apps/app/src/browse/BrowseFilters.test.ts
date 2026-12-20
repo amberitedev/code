@@ -4,6 +4,7 @@ import {
 	clausesOf,
 	DEPENDS_ON,
 	formatDependencyOption,
+	linkedDependency,
 	LINKED,
 	parseDependencyOption,
 	serverClausesOf,
@@ -95,4 +96,13 @@ it('a dependency pick matches the kinds ticked, and a modpack matches what it in
 	expect(clausesOf([{ type: DEPENDS_ON, option: 'abc', negative: true }], 'modpack')).toEqual([
 		'compatible_dependency_project_ids != `abc`',
 	])
+})
+
+it("a link's dep value picks a project the way the old App read it", () => {
+	expect(linkedDependency('abc')).toEqual({ type: DEPENDS_ON, option: 'abc' })
+	expect(linkedDependency('required,optional:abc')).toEqual({
+		type: DEPENDS_ON,
+		option: 'required,optional:abc',
+	})
+	expect(linkedDependency('abc!=')).toEqual({ type: DEPENDS_ON, option: 'abc:', negative: true })
 })

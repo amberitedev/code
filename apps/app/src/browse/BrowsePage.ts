@@ -71,6 +71,7 @@ import {
 	DEPENDENCY_TYPES,
 	DEPENDS_ON,
 	type DependencyType,
+	linkedDependency,
 	formatDependencyOption,
 	parseDependencyOption,
 	FilterSection,
@@ -204,6 +205,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedCopyLink: { url: Schema.String },
 	Copied: {},
 	ToggledAllVersions: { all: Schema.Boolean },
+	ChangedDependsOpen: { open: Schema.Boolean },
 	TypedDependsOn: { text: Schema.String },
 	SettledDependsOn: { text: Schema.String },
 	PickedDependsOn: { id: Schema.String },
@@ -259,6 +261,10 @@ export const BrowsePage = Html.component({
 		coreId: Schema.optional(Schema.String),
 		/** Options a link picked, in the old query's `categories:fabric` form. */
 		filters: Schema.optional(Schema.Array(Schema.String)),
+		/** Projects a link asked to depend on (the old `dep`). */
+		dependencies: Schema.optional(Schema.Array(Schema.String)),
+		/** A link hid what the instance has (the old `ai=true`). */
+		hideInstalled: Schema.optional(Schema.Boolean),
 	}),
 	model: Schema.Struct({
 		query: Schema.String,
@@ -269,6 +275,7 @@ export const BrowsePage = Html.component({
 		/** What each searchable section's search box holds. */
 		searches: Schema.Record(Schema.String, Schema.String),
 		/** What the "Depends on" search box holds, and the part of it the search has caught up to. */
+		dependsOpen: Schema.Boolean,
 		dependsText: Schema.String,
 		dependsQuery: Schema.String,
 		/** The dependency kinds ticked in the open menu; the menu is open while `typesOpen`. */
@@ -327,10 +334,18 @@ export const BrowsePage = Html.component({
 					),
 				].map((id) => ({ id })),
 		},
+		// A project id typed in the search finds that project, as the old box did.
+		dependsById: {
+			queryMany: GetProject,
+			args: ({ model }) =>
+				model.dependsOpen && /^[A-Za-z0-9]{8}$/.test(model.dependsQuery)
+					? [{ id: model.dependsQuery }]
+					: [],
+		},
 		dependsMatches: {
 			queryMany: SearchProjects,
 			args: ({ model }) =>
-				model.dependsQuery === ''
+				!model.dependsOpen
 					? []
 					: [
 							{
@@ -414,21 +429,25 @@ export const BrowsePage = Html.component({
 			selected:
 				props.projectType === 'server'
 					? [{ type: 'server_status', option: 'online' }]
-					: (props.filters ?? []).length > 0
-						? (props.filters ?? []).map((option) => ({ type: LINKED, option }))
-						: // A page opened without a link keeps the exclusions saved from the last one.
-							advancedIds(props.projectType)
-								.filter((id) => readAdvancedPrefs().includes(id))
-								.map((option) => ({ type: 'advanced', option, negative: true })),
+					: [
+							...((props.filters ?? []).length > 0 || (props.dependencies ?? []).length > 0
+								? (props.filters ?? []).map((option) => ({ type: LINKED, option }))
+								: // A page opened without a link keeps the exclusions saved from the last one.
+									advancedIds(props.projectType)
+										.filter((id) => readAdvancedPrefs().includes(id))
+										.map((option) => ({ type: 'advanced', option, negative: true }))),
+							...(props.dependencies ?? []).map(linkedDependency),
+						],
 			allVersions: false,
 			searches: {},
+			dependsOpen: false,
 			dependsText: '',
 			dependsQuery: '',
 			draftTypes: [],
 			typesOpen: false,
 			opened: {},
 			unlocked: [],
-			hideInstalled: false,
+			hideInstalled: props.hideInstalled === true,
 			menu: null,
 			warning: false,
 			installing: [],
@@ -488,6 +507,7 @@ export const BrowsePage = Html.component({
 						offered: advancedIds($.props.projectType),
 					}).pipe(Command.map(() => Message.Copied())),
 				),
+			ChangedDependsOpen: ($, { open }) => $.evolve({ dependsOpen: open }),
 			TypedDependsOn: ($, { text }) =>
 				text === ''
 					? $.evolve({ dependsText: '', dependsQuery: '' })
@@ -512,7 +532,13 @@ export const BrowsePage = Html.component({
 									: [{ type: DEPENDS_ON, option: id }]),
 							]
 						: [...others, { type: DEPENDS_ON, option: formatDependencyOption(id, ['required']) }]
-				return $.evolve({ selected: next, page: 0, dependsText: '', dependsQuery: '' })
+				return $.evolve({
+					selected: next,
+					page: 0,
+					dependsOpen: false,
+					dependsText: '',
+					dependsQuery: '',
+				})
 			},
 			RemovedDependsOn: ($, { id }) =>
 				$.evolve({
@@ -789,6 +815,9 @@ export const BrowsePage = Html.component({
 				instanceId === undefined
 					? {}
 					: { i: instanceId, ...(coreId === undefined ? {} : { core: coreId }) }
+			// The tabs also keep whether the instance's content is hidden, as the old links did.
+			const tabSearch =
+				model.hideInstalled && instanceId !== undefined ? { ...search, ai: 'true' } : search
 			const typeLabel = intl.formatMessage(getProjectTypeCategoryMessage(projectType)).toLowerCase()
 			const tags = AsyncResult.isSuccess(h.queries.tags) ? h.queries.tags.value : undefined
 			const selected = settle(model.selected, projectType, tags)
@@ -836,18 +865,25 @@ export const BrowsePage = Html.component({
 			const dependencyTitle = (id: string) =>
 				[...dependencyProjects.entries()].find(([key]) => key === id)?.[1].title ?? id
 			const dependsMatch = h.queries.dependsMatches[0]?.result
+			const byId = h.queries.dependsById[0]?.result
+			const idHit =
+				byId !== undefined && AsyncResult.isSuccess(byId)
+					? [{ id: byId.value.id, title: byId.value.title, iconUrl: byId.value.iconUrl }]
+					: []
 			const dependsResults =
 				dependsMatch !== undefined && AsyncResult.isSuccess(dependsMatch)
-					? dependsMatch.value.hits
-							.filter(
-								(hit) =>
-									!selected.some(
-										(s) =>
-											s.type === DEPENDS_ON &&
-											parseDependencyOption(s.option).projectId === hit.projectId,
-									),
-							)
-							.map((hit) => ({ id: hit.projectId, title: hit.title, iconUrl: hit.iconUrl }))
+					? [
+							...idHit,
+							...dependsMatch.value.hits
+								.map((hit) => ({ id: hit.projectId, title: hit.title, iconUrl: hit.iconUrl }))
+								.filter((hit) => !idHit.some((found) => found.id === hit.id)),
+						].filter(
+							(hit) =>
+								!selected.some(
+									(s) =>
+										s.type === DEPENDS_ON && parseDependencyOption(s.option).projectId === hit.id,
+								),
+						)
 					: undefined
 			const currentHref = AppRoute.Browse.href({ params: { projectType }, search })
 			return PageLayout(h, {
@@ -919,10 +955,12 @@ export const BrowsePage = Html.component({
 													modpack: projectType === 'modpack',
 													selected,
 													projects: dependencyProjects,
+													open: model.dependsOpen,
 													text: model.dependsText,
 													results: dependsResults,
 													draft: model.draftTypes,
 													typesOpen: model.typesOpen,
+													onOpenChange: (open) => Message.ChangedDependsOpen({ open }),
 													onInput: (text) => Message.TypedDependsOn({ text }),
 													onPick: (id) => Message.PickedDependsOn({ id }),
 													onRemove: (id) => Message.RemovedDependsOn({ id }),
@@ -983,7 +1021,7 @@ export const BrowsePage = Html.component({
 						props: {
 							links: tabs.map((tab) => ({
 								label: intl.formatMessage(getProjectTypeCategoryMessage(tab)),
-								href: AppRoute.Browse.href({ params: { projectType: tab }, search }),
+								href: AppRoute.Browse.href({ params: { projectType: tab }, search: tabSearch }),
 							})),
 							route: currentHref,
 							replace: true,

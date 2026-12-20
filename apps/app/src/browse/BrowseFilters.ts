@@ -604,6 +604,16 @@ export const parseDependencyOption = (
 		: { projectId: option.slice(split + 1), types }
 }
 
+/** What a link's `dep` value picks: `ID`, `kinds:ID`, or `ID!=` form to leave one out, as the old App read it. */
+export const linkedDependency = (value: string): FilterValue => {
+	const negative = !value.includes(':') && value.includes('!=')
+	return {
+		type: DEPENDS_ON,
+		option: value.replace('!=', ':'),
+		...(negative ? { negative } : {}),
+	}
+}
+
 /** A value in a v3 filter expression, quoted the way Modrinth's search reads it. */
 const quoted = (value: string) => `\`${value}\``
 

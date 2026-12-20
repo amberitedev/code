@@ -102,10 +102,12 @@ export const DependsOn = <M>(
 		modpack,
 		selected,
 		projects,
+		open,
 		text,
 		results,
 		draft,
 		typesOpen,
+		onOpenChange,
 		onInput,
 		onPick,
 		onRemove,
@@ -117,12 +119,14 @@ export const DependsOn = <M>(
 		readonly modpack: boolean
 		readonly selected: ReadonlyArray<FilterValue>
 		readonly projects: ReadonlyMap<string, DependencyProject>
+		readonly open: boolean
 		readonly text: string
 		/** Matches for `text`, without the picked ones; `undefined` while they load. */
 		readonly results: ReadonlyArray<ProjectComboboxItem> | undefined
 		/** The kinds ticked in the open menu. */
 		readonly draft: ReadonlyArray<DependencyType>
 		readonly typesOpen: boolean
+		readonly onOpenChange: (open: boolean) => M
 		readonly onInput: (text: string) => M
 		readonly onPick: (id: string) => M
 		readonly onRemove: (id: string) => M
@@ -137,13 +141,14 @@ export const DependsOn = <M>(
 	const combobox = (placeholder: string) =>
 		ProjectCombobox(h, {
 			key: 'depends-search',
+			open,
 			value: text,
 			results,
 			placeholder,
 			loadingLabel: intl.formatMessage(messages.loading),
 			noResultsLabel: intl.formatMessage(messages.noResults),
+			onOpenChange,
 			onInput,
-			onClear: onInput(''),
 			onPick,
 		})
 	if (modpack)

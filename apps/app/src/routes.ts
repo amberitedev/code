@@ -14,6 +14,10 @@ const project = { params: { id: Schema.String }, search: target }
 const browseFilters = {
 	f: Schema.optional(Schema.Array(Schema.String)),
 	g: Schema.optional(Schema.Array(Schema.String)),
+	/** Projects to depend on, as `ID` or `required,optional:ID`; `!=` leaves one out. */
+	dep: Schema.optional(Schema.Array(Schema.String)),
+	/** `true` hides what the instance already has, as the old App kept it in the link. */
+	ai: Schema.optional(Schema.String),
 }
 
 /** Projects the old `/:projectType/:id` links named, now under `/project/:id`. */
