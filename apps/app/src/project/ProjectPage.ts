@@ -15,6 +15,7 @@ import {
 	GetVersion,
 	GetVersionsV3,
 } from '@amberite/client-runtime/queries/modrinth'
+import { ClientSettings } from '@amberite/client-runtime/queries/settings/ClientSettings'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { renderString } from '@amberite/shared/markdown'
@@ -137,7 +138,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedInstall: { versionId: Schema.NullOr(Schema.String) },
 	ClosedPicker: {},
 	SetFilter: {
-		type: Schema.Literals(['channel', 'gameVersion', 'platform']),
+		type: Schema.Literals(['channel', 'gameVersion', 'platform', 'environment']),
 		values: Schema.Array(Schema.String),
 	},
 	ClearedFilters: {},
@@ -204,7 +205,7 @@ const instanceFilters = (
 		if (instance.loader === 'vanilla' || project.loaders.includes('datapack'))
 			platform.push('datapack')
 	}
-	return { channel: [], gameVersion: [instance.gameVersion], platform }
+	return { channel: [], gameVersion: [instance.gameVersion], platform, environment: [] }
 }
 
 /**
@@ -237,6 +238,7 @@ export const ProjectPage = Html.component({
 				channel: Schema.Array(Schema.String),
 				gameVersion: Schema.Array(Schema.String),
 				platform: Schema.Array(Schema.String),
+				environment: Schema.Array(Schema.String),
 			}),
 		),
 		showSnapshots: Schema.Boolean,
@@ -292,6 +294,12 @@ export const ProjectPage = Html.component({
 				return content?.kind === 'modpack' ? [{ id: content.projectId }] : []
 			},
 		},
+		versionsV3: {
+			queryMany: GetVersionsV3,
+			args: ({ queries }) =>
+				AsyncResult.isSuccess(queries.project) ? [{ ids: queries.project.value.versions }] : [],
+		},
+		settings: { query: ClientSettings, args: () => ({}) },
 		license: {
 			queryMany: GetLicenseText,
 			args: ({ model, queries }) =>
@@ -803,6 +811,19 @@ export const ProjectPage = Html.component({
 												intl,
 												project,
 												versions: value,
+												extras: new Map(
+													(valueOf(h.queries.versionsV3[0]?.result) ?? []).map((version) => [
+														version.id,
+														{
+															environment: version.minecraftMod?.environment,
+															mrpackLoaders: version.mrpackLoaders,
+														},
+													]),
+												),
+												showEnvironment:
+													valueOf(h.queries.settings)?.featureFlags[
+														'show_version_environment_column'
+													] === true,
 												gameVersions,
 												filters: model.filters ?? instanceFilters(instance, project),
 												page: model.page,
@@ -1042,6 +1063,7 @@ export const ProjectPage = Html.component({
 				GetOrganization.layer,
 				GetVersion.layer,
 				GetVersionsV3.layer,
+				ClientSettings.layer,
 				ServerPings.layer,
 				GetLicenseText.layer,
 				InstanceInfo.layer,

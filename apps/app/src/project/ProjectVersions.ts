@@ -20,6 +20,9 @@ import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { useRelativeTime } from '@amberite/ui/composables/how-ago'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { formatTag } from '@amberite/ui/utils/tag-messages'
+import ClientIcon from '@modrinth/assets/icons/client.svg?view'
+import ServerIcon from '@modrinth/assets/icons/server.svg?view'
+import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import ChevronLeftIcon from '@modrinth/assets/icons/chevron-left.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
@@ -44,6 +47,49 @@ const messages = defineMessages({
 		id: 'project.versions.filter.toggle-tooltip',
 		defaultMessage: 'Toggle filter for {filter}',
 	},
+	clientSideOnly: {
+		id: 'project.settings.environment.client_only.title',
+		defaultMessage: 'Client-side only',
+	},
+	serverSideOnly: {
+		id: 'project.settings.environment.server_only.title',
+		defaultMessage: 'Server-side only',
+	},
+	clientAndServer: {
+		id: 'project.settings.environment.client_and_server.title',
+		defaultMessage: 'Client and server',
+	},
+	singleplayerOnly: {
+		id: 'project.settings.environment.singleplayer.title',
+		defaultMessage: 'Singleplayer only',
+	},
+	environment: { id: 'project.settings.environment.title', defaultMessage: 'Environment' },
+	clientSide: {
+		id: 'project.about.compatibility.environments.client-side',
+		defaultMessage: 'Client-side',
+	},
+	serverSide: {
+		id: 'project.about.compatibility.environments.server-side',
+		defaultMessage: 'Server-side',
+	},
+	dedicatedServersOnly: {
+		id: 'project.about.compatibility.environments.dedicated-servers-only',
+		defaultMessage: 'Dedicated servers only',
+	},
+	singleplayerTag: {
+		id: 'project.about.compatibility.environments.singleplayer-only',
+		defaultMessage: 'Singleplayer only',
+	},
+	singleplayer: {
+		id: 'project.about.compatibility.environments.singleplayer',
+		defaultMessage: 'Singleplayer',
+	},
+	clientAndServerTag: {
+		id: 'project.about.compatibility.environments.client-and-server',
+		defaultMessage: 'Client and server',
+	},
+	unknownEnvironment: { id: 'project.environment.tag.unknown', defaultMessage: 'Unknown' },
+	notApplicable: { id: 'project.environment.tag.not-applicable', defaultMessage: 'N/A' },
 	modloaderShort: { id: 'project.versions.platform.modloader.short', defaultMessage: 'ModLoader' },
 	alreadyInstalled: {
 		id: 'app.project.versions.already-installed',
@@ -51,10 +97,10 @@ const messages = defineMessages({
 	},
 })
 
-export type FilterType = 'channel' | 'gameVersion' | 'platform'
+export type FilterType = 'channel' | 'gameVersion' | 'platform' | 'environment'
 export type Filters = Readonly<Record<FilterType, ReadonlyArray<string>>>
 
-export const NO_FILTERS: Filters = { channel: [], gameVersion: [], platform: [] }
+export const NO_FILTERS: Filters = { channel: [], gameVersion: [], platform: [], environment: [] }
 
 /** Versions shown per page, as the old table paged them. */
 const PAGE_SIZE = 20
@@ -84,30 +130,127 @@ export const versionLabelsOf = (
 	gameVersions: ReadonlyArray<GameVersion>,
 ) => getVersionGroupsForDisplay([...versions], tagsOf(gameVersions)).map((group) => group.label)
 
-type Row = {
+type Row = Shown & {
 	readonly id: string
-	readonly version: Version
-	readonly loaders: ReadonlyArray<string>
-	readonly noModLoader: boolean
 	readonly groups: ReadonlyArray<VersionDisplayGroup>
 } & Record<string, unknown>
+
+/** What a version says about where it runs, and what a modpack's `.mrpack` runs on. */
+export type VersionExtras = {
+	readonly environment?: string | null | undefined
+	readonly mrpackLoaders?: ReadonlyArray<string> | null | undefined
+}
+
+const ENVIRONMENT_FILTERS = ['client', 'server', 'client_and_server', 'singleplayer'] as const
+
+const environmentFilterOf = (environment: string | null | undefined) => {
+	switch (environment) {
+		case 'client_only':
+			return 'client'
+		case 'server_only':
+		case 'dedicated_server_only':
+			return 'server'
+		case 'client_and_server':
+		case 'client_only_server_optional':
+		case 'server_only_client_optional':
+		case 'client_or_server':
+		case 'client_or_server_prefers_both':
+			return 'client_and_server'
+		case 'singleplayer_only':
+			return 'singleplayer'
+		default:
+			return undefined
+	}
+}
+
+const environmentTagsOf = (environment: string | null | undefined) => {
+	const client = { icon: ClientIcon }
+	const server = { icon: ServerIcon }
+	switch (environment) {
+		case 'client_only':
+			return [{ ...client, label: messages.clientSide }]
+		case 'server_only':
+			return [
+				{ ...server, label: messages.serverSide },
+				{ icon: UserIcon, label: messages.singleplayer },
+			]
+		case 'singleplayer_only':
+			return [{ icon: UserIcon, label: messages.singleplayerTag }]
+		case 'dedicated_server_only':
+			return [{ ...server, label: messages.dedicatedServersOnly }]
+		case 'client_and_server':
+			return [{ ...client, label: messages.clientAndServerTag }]
+		case 'client_only_server_optional':
+			return [
+				{ ...client, label: messages.clientSide },
+				{ ...client, label: messages.clientAndServerTag },
+			]
+		case 'server_only_client_optional':
+			return [
+				{ ...server, label: messages.serverSide },
+				{ ...client, label: messages.clientAndServerTag },
+			]
+		case 'client_or_server':
+			return [
+				{ ...client, label: messages.clientSide },
+				{ ...server, label: messages.serverSide },
+			]
+		case 'client_or_server_prefers_both':
+			return [
+				{ ...client, label: messages.clientSide },
+				{ ...server, label: messages.serverSide },
+				{ ...client, label: messages.clientAndServerTag },
+			]
+		case 'unknown':
+			return [{ icon: undefined, label: messages.unknownEnvironment }]
+		default:
+			return [{ icon: undefined, label: messages.notApplicable }]
+	}
+}
 
 const hasAny = (values: ReadonlyArray<string>, selected: ReadonlyArray<string>) =>
 	selected.length === 0 || selected.some((value) => values.includes(value))
 
-/** The versions that pass `filters`, in their order. */
-const filterVersions = (versions: ReadonlyArray<Version>, filters: Filters) =>
-	versions.filter(
-		(version) =>
-			hasAny(version.gameVersions, filters.gameVersion) &&
-			hasAny(version.loaders, filters.platform) &&
-			(filters.channel.length === 0 || filters.channel.includes(version.versionType)),
-	)
+type Shown = {
+	readonly version: Version
+	readonly loaders: ReadonlyArray<string>
+	readonly noModLoader: boolean
+	readonly environment: string | null | undefined
+}
 
-const loadersOf = (version: Version, projectType: string) =>
-	projectType === 'modpack'
-		? version.loaders.filter((loader) => loader !== 'mrpack')
-		: version.loaders
+/** A modpack shows what its `.mrpack` runs on, not the `mrpack` loader; none means no mod loader. */
+const shownOf = (
+	version: Version,
+	projectType: string,
+	extras: VersionExtras | undefined,
+): Shown => {
+	const loaders =
+		projectType !== 'modpack'
+			? version.loaders
+			: extras?.mrpackLoaders?.length
+				? extras.mrpackLoaders
+				: version.loaders.filter((loader) => loader !== 'mrpack')
+	const noModLoader =
+		(projectType === 'modpack' && loaders.length === 1 && loaders[0] === 'minecraft') ||
+		loaders.length === 0
+	return {
+		version,
+		loaders: noModLoader ? [] : loaders,
+		noModLoader,
+		environment: extras?.environment,
+	}
+}
+
+/** The versions that pass `filters`, in their order. */
+const filterShown = (shown: ReadonlyArray<Shown>, filters: Filters) =>
+	shown.filter(
+		(entry) =>
+			hasAny(entry.version.gameVersions, filters.gameVersion) &&
+			hasAny(entry.loaders, filters.platform) &&
+			(filters.channel.length === 0 || filters.channel.includes(entry.version.versionType)) &&
+			(filters.environment.length === 0 ||
+				filters.environment.includes(environmentFilterOf(entry.environment) ?? '')),
+	)
 
 const dropdownTrigger =
 	'm-0 flex h-[34px] min-w-0 max-w-full cursor-pointer items-center rounded-xl border border-solid px-3 text-sm font-medium shadow-[0_1px_1.5px_rgba(0,0,0,0.15)] transition-all duration-100 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-shadow [&>svg]:size-5'
@@ -135,6 +278,8 @@ export const ProjectVersions = <M>(
 		intl,
 		project,
 		versions,
+		extras,
+		showEnvironment,
 		gameVersions,
 		filters,
 		page,
@@ -153,6 +298,10 @@ export const ProjectVersions = <M>(
 			readonly id: string
 		}
 		readonly versions: ReadonlyArray<Version>
+		/** Each version's environment and modpack loaders, by id, once v3 has answered. */
+		readonly extras: ReadonlyMap<string, VersionExtras>
+		/** The old `show_version_environment_column` flag. */
+		readonly showEnvironment: boolean
 		readonly gameVersions: ReadonlyArray<GameVersion>
 		readonly filters: Filters
 		readonly page: number
@@ -172,23 +321,18 @@ export const ProjectVersions = <M>(
 		notation: 'compact',
 		maximumFractionDigits: 1,
 	})
-	const filtered = filterVersions(versions, filters)
+	const shown = versions.map((version) =>
+		shownOf(version, project.projectType, extras.get(version.id)),
+	)
+	const filtered = filterShown(shown, filters)
 	const count = Math.ceil(filtered.length / PAGE_SIZE)
 	const rows: ReadonlyArray<Row> = filtered
 		.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
-		.map((version) => {
-			const loaders = loadersOf(version, project.projectType)
-			const noModLoader =
-				(project.projectType === 'modpack' && loaders.length === 1 && loaders[0] === 'minecraft') ||
-				loaders.length === 0
-			return {
-				id: version.id,
-				version,
-				loaders: noModLoader ? [] : loaders,
-				noModLoader,
-				groups: getVersionGroupsForDisplay([...version.gameVersions], tags),
-			}
-		})
+		.map((entry) => ({
+			...entry,
+			id: entry.version.id,
+			groups: getVersionGroupsForDisplay([...entry.version.gameVersions], tags),
+		}))
 
 	const filterTooltip = (filter: string) =>
 		intl.formatMessage(messages.toggleFilterTooltip, { filter })
@@ -272,7 +416,20 @@ export const ProjectVersions = <M>(
 	]
 	const hasReleases = allGameVersions.some((version) => releaseSet.has(version))
 	const hasNonReleases = allGameVersions.some((version) => !releaseSet.has(version))
-	const platformOptions = [...new Set(versions.flatMap((version) => version.loaders))]
+	const platformOptions = [...new Set(shown.flatMap((entry) => entry.loaders))]
+	const environmentOptions = ENVIRONMENT_FILTERS.filter((environment) =>
+		shown.some((entry) => environmentFilterOf(entry.environment) === environment),
+	)
+	const environmentLabel = (environment: (typeof ENVIRONMENT_FILTERS)[number]) =>
+		intl.formatMessage(
+			environment === 'client'
+				? messages.clientSideOnly
+				: environment === 'server'
+					? messages.serverSideOnly
+					: environment === 'client_and_server'
+						? messages.clientAndServer
+						: messages.singleplayerOnly,
+		)
 
 	const dropdowns = (
 		[
@@ -296,6 +453,11 @@ export const ProjectVersions = <M>(
 					label: formatTag(intl.formatMessage, value, 'loader'),
 				})),
 			},
+			{
+				key: 'environment',
+				label: intl.formatMessage(messages.environment),
+				options: environmentOptions.map((value) => ({ value, label: environmentLabel(value) })),
+			},
 		] as const
 	).filter(
 		(dropdown) =>
@@ -303,7 +465,9 @@ export const ProjectVersions = <M>(
 				? channelOptions.length
 				: dropdown.key === 'gameVersion'
 					? allGameVersions.length
-					: platformOptions.length) > 1 || filters[dropdown.key].length > 0,
+					: dropdown.key === 'platform'
+						? platformOptions.length
+						: environmentOptions.length) > 1 || filters[dropdown.key].length > 0,
 	)
 	const hasFilters = Object.values(filters).some((values) => values.length > 0)
 
@@ -455,6 +619,15 @@ export const ProjectVersions = <M>(
 							label: intl.formatMessage(commonMessages.platformLabel),
 							cellClass: '!overflow-visible py-3 align-middle pr-2.5 min-w-0 max-w-[12rem]',
 						},
+						...(showEnvironment
+							? [
+									{
+										key: 'environment',
+										label: 'Environment',
+										cellClass: '!overflow-visible py-3 align-middle pr-2.5 min-w-0 max-w-[12rem]',
+									},
+								]
+							: []),
 						{
 							key: 'published',
 							label: 'Published',
@@ -572,6 +745,31 @@ export const ProjectVersions = <M>(
 														),
 												),
 										],
+							),
+						],
+						environment: ({ row }) => [
+							h.div.class('flex w-full min-w-0 max-w-[12rem] flex-wrap gap-1').children(
+								environmentTagsOf(row.environment).map((tag, index) => {
+									const label = intl.formatMessage(tag.label)
+									return Tooltip(h, {
+										key: `environment:${row.id}:${index}`,
+										text: filterTooltip(label),
+										trigger: TagItem(h, {
+											onClick: toggle(
+												'environment',
+												[environmentFilterOf(row.environment)].filter(
+													(value) => value !== undefined,
+												),
+											),
+										})
+											.attr('data-no-row-click', '')
+											.class('w-fit max-w-full truncate text-center')
+											.children(
+												tag.icon?.(h),
+												h.span.class('min-w-0 truncate').children(label.replace('and', '&')),
+											),
+									})
+								}),
 							),
 						],
 						published: ({ row }) => [
