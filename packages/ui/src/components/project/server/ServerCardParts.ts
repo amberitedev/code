@@ -38,12 +38,15 @@ export const ServerOnlinePlayers = <M>(
 		intl,
 		online,
 		statusOnline,
+		labeled = false,
 	}: {
 		/** Tells this card's tooltip from another card's. */
 		readonly key: string
 		readonly intl: VIntl
 		readonly online: number
 		readonly statusOnline: boolean
+		/** Writes "21 online", as the project page header does, instead of the bare count. */
+		readonly labeled?: boolean
 	},
 ) => {
 	const { formatCompactNumber, formatCompactNumberPlural } = useCompactNumber(intl)
@@ -61,7 +64,9 @@ export const ServerOnlinePlayers = <M>(
 					? 'var(--color-green-highlight)'
 					: 'var(--color-red-highlight)',
 			}),
-			useFormatNumber(intl)(online),
+			labeled
+				? intl.formatMessage(commonMessages.projectOnlinePlayerCount, { count: online })
+				: useFormatNumber(intl)(online),
 		],
 	})
 }
@@ -73,11 +78,14 @@ export const ServerRecentPlays = <M>(
 		key,
 		intl,
 		recentPlays,
+		labeled = false,
 	}: {
 		/** Tells this card's tooltip from another card's. */
 		readonly key: string
 		readonly intl: VIntl
 		readonly recentPlays: number
+		/** Writes "3.8K recent plays", as the project page header does, instead of the bare count. */
+		readonly labeled?: boolean
 	},
 ) => {
 	const { formatCompactNumber, formatCompactNumberPlural } = useCompactNumber(intl)
@@ -88,7 +96,15 @@ export const ServerRecentPlays = <M>(
 			countPlural: formatCompactNumberPlural(recentPlays),
 		}),
 		class: 'flex items-center gap-1 smart-clickable:allow-pointer-events w-max',
-		children: [PlayIcon(h), formatCompactNumber(recentPlays)],
+		children: [
+			PlayIcon(h),
+			labeled
+				? intl.formatMessage(commonMessages.projectRecentPlays, {
+						count: formatCompactNumber(recentPlays),
+						countPlural: formatCompactNumberPlural(recentPlays),
+					})
+				: formatCompactNumber(recentPlays),
+		],
 	})
 }
 

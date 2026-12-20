@@ -308,13 +308,6 @@ export const ProjectPage = Html.component({
 				return content?.kind === 'modpack' ? [{ id: content.versionId }] : []
 			},
 		},
-		modpackVersionV3: {
-			queryMany: GetVersionsV3,
-			args: ({ queries }) => {
-				const content = valueOf(queries.projectV3)?.minecraftJavaServer?.content
-				return content?.kind === 'modpack' ? [{ ids: [content.versionId] }] : []
-			},
-		},
 		modpackProject: {
 			queryMany: GetProject,
 			args: ({ queries }) => {
@@ -349,18 +342,6 @@ export const ProjectPage = Html.component({
 						}),
 					]),
 				].map((id) => ({ id })),
-		},
-		uploader: {
-			queryMany: GetUser,
-			args: ({ props, queries }) => {
-				const version = versionOf(props.versionId, valueOf(queries.versions))
-				const team = valueOf(queries.team[0]?.result)
-				return version === undefined ||
-					team === undefined ||
-					team.some((member) => member.user.id === version.authorId)
-					? []
-					: [{ id: version.authorId }]
-			},
 		},
 		license: {
 			queryMany: GetLicenseText,
@@ -666,7 +647,6 @@ export const ProjectPage = Html.component({
 					const serverContent = projectV3?.minecraftJavaServer?.content ?? null
 					const modpackVersion = valueOf(h.queries.modpackVersion[0]?.result)
 					const modpackProject = valueOf(h.queries.modpackProject[0]?.result)
-					const modpackV3 = valueOf(h.queries.modpackVersionV3[0]?.result)?.[0]
 					const pingOf = serverAddress ? valueOf(h.queries.pings)?.[serverAddress] : undefined
 					const ownModpack = modpackProject?.id === project.id
 					const modpackLinks =
@@ -739,8 +719,6 @@ export const ProjectPage = Html.component({
 								(candidate) => candidate.id === dependency.versionId,
 							),
 						}))
-						const member = team?.find((candidate) => candidate.user.id === version.authorId)?.user
-						const uploader = member ?? valueOf(h.queries.uploader[0]?.result)
 						const primaryFile = version.files.find((file) => file.primary) ?? version.files[0]
 						const current = installed && installedRow?.version_id === version.id
 						const formatBytes = useFormatBytes(intl)
@@ -765,20 +743,11 @@ export const ProjectPage = Html.component({
 							intl,
 							version,
 							gameVersions: versionLabelsOf(version.gameVersions, gameVersions),
-							environment: extra?.minecraftMod?.environment,
 							mrpackLoaders: extra?.mrpackLoaders,
 							dependencies,
 							enrichmentLoading: h.queries.dependencyProjects.some((entry) =>
 								AsyncResult.isInitial(entry.result),
 							),
-							author: uploader,
-							authorLink:
-								uploader === undefined
-									? undefined
-									: AppRoute.User.href({ params: { user: uploader.username } }),
-							authorLoading:
-								uploader === undefined &&
-								!h.queries.uploader.every((entry) => !AsyncResult.isInitial(entry.result)),
 							changelogHtml:
 								version.changelog === undefined ||
 								version.changelog === null ||
@@ -967,6 +936,16 @@ export const ProjectPage = Html.component({
 											ProjectPageHeader(h, {
 												intl,
 												project,
+												server:
+													projectV3?.minecraftServer != null && projectV3.status !== 'draft'
+														? {
+																onlinePlayers:
+																	projectV3.minecraftJavaServer?.ping?.data?.playersOnline ?? 0,
+																statusOnline:
+																	projectV3.minecraftJavaServer?.ping?.data !== undefined,
+																recentPlays: projectV3.minecraftJavaServer?.verifiedPlays2w ?? 0,
+															}
+														: undefined,
 												onCategory: (category) =>
 													Message.OpenedHref({
 														href: AppRoute.Browse.href({
@@ -1167,11 +1146,10 @@ export const ProjectPage = Html.component({
 									key: 'license',
 									props: {
 										open: model.licenseOpen,
-										header: project.license.name ?? intl.formatMessage(messages.licenseTitle),
 									},
 									onEmit: { Hide: () => Message.ClosedLicense(), AfterHide: () => undefined },
 									slots: {
-										title: h.div.class('flex items-center gap-2').children(
+										title: [
 											Avatar(h, {
 												key: 'license-icon',
 												props: { src: project.iconUrl ?? null, alt: project.title, size: '32px' },
@@ -1181,7 +1159,7 @@ export const ProjectPage = Html.component({
 												.children(
 													project.license.name ?? intl.formatMessage(messages.licenseTitle),
 												),
-										),
+										],
 										body: licenseBody(h, intl, h.queries.license[0]?.result),
 									},
 								}),
@@ -1216,7 +1194,7 @@ export const ProjectPage = Html.component({
 												address: serverAddress ?? '',
 												requiredContent: required,
 												versions: serverVersions,
-												loaders: modpackV3?.mrpackLoaders ?? [],
+												loaders: modpackVersion?.mrpackLoaders ?? [],
 												ping: pingOf?.ping ?? undefined,
 												statusOnline: pingOf != null,
 												showPing: projectV3?.status !== 'draft' && pingOf != null,

@@ -11,6 +11,7 @@ import { PageHeaderMetadata } from '../base/page-header/metadata/index.ts'
 import { PageHeaderMetadataItem } from '../base/page-header/metadata/page-header-metadata-item.ts'
 import { PageHeaderActions } from '../base/page-header/page-header-actions.ts'
 import { TagItem } from '../base/TagItem.ts'
+import { ServerOnlinePlayers, ServerRecentPlays } from './server/ServerCardParts.ts'
 
 const messages = defineMessages({
 	downloadsStat: {
@@ -67,6 +68,7 @@ export const ProjectPageHeader = <M, R = never>(
 		intl,
 		project,
 		onCategory,
+		server,
 		actions,
 	}: {
 		readonly intl: VIntl
@@ -81,6 +83,14 @@ export const ProjectPageHeader = <M, R = never>(
 			readonly categories: ReadonlyArray<string>
 		}
 		readonly onCategory: (category: string) => M
+		/** A server project shows its live players and plays where downloads and followers go. */
+		readonly server?:
+			| {
+					readonly onlinePlayers: number
+					readonly statusOnline: boolean
+					readonly recentPlays: number
+			  }
+			| undefined
 		readonly actions: View.Children<M, R>
 	},
 ) =>
@@ -101,20 +111,38 @@ export const ProjectPageHeader = <M, R = never>(
 		],
 		metadata: [
 			PageHeaderMetadata(h).children(
-				numberItem(h, {
-					intl,
-					key: 'downloads',
-					icon: DownloadIcon,
-					value: project.downloads,
-					label: intl.formatMessage(messages.downloadsStat, { count: project.downloads }),
-				}),
-				numberItem(h, {
-					intl,
-					key: 'followers',
-					icon: HeartIcon,
-					value: project.followers,
-					label: intl.formatMessage(messages.followersStat, { count: project.followers }),
-				}),
+				server === undefined
+					? [
+							numberItem(h, {
+								intl,
+								key: 'downloads',
+								icon: DownloadIcon,
+								value: project.downloads,
+								label: intl.formatMessage(messages.downloadsStat, { count: project.downloads }),
+							}),
+							numberItem(h, {
+								intl,
+								key: 'followers',
+								icon: HeartIcon,
+								value: project.followers,
+								label: intl.formatMessage(messages.followersStat, { count: project.followers }),
+							}),
+						]
+					: h.div.class('flex flex-wrap items-center gap-2 gap-y-1').children(
+							ServerOnlinePlayers(h, {
+								key: 'header',
+								intl,
+								online: server.onlinePlayers,
+								statusOnline: server.statusOnline,
+								labeled: true,
+							}),
+							ServerRecentPlays(h, {
+								key: 'header',
+								intl,
+								recentPlays: server.recentPlays,
+								labeled: true,
+							}),
+						),
 				project.categories.length > 0 &&
 					PageHeaderMetadataItem(h, {
 						key: 'categories',

@@ -968,146 +968,145 @@ export const ProjectSidebarServerInfo = <M>(
 		ping === undefined
 	)
 		return false
-	return section(h)
-		.class('gap-3')
-		.children(
-			heading(h, intl.formatMessage(messages.serverDetails)),
-			address !== '' &&
-				Tooltip(h, {
-					key: 'address',
-					text: intl.formatMessage(messages.serverAddressTooltip),
-					trigger: h.button
-						.attr('type', 'button')
-						.on('click', onCopy)
-						.class(
-							'm-0 flex h-12 w-full cursor-pointer items-center justify-between gap-2 rounded-2xl border-0 bg-button-bg px-3 pr-1.5 font-[inherit] text-[inherit] text-primary transition-all hover:bg-button-bg-hover hover:brightness-125 active:scale-95',
-						)
-						.children(
-							h.div.class('truncate font-semibold').children(address),
-							h.div
-								.class('grid h-9 w-9 place-content-center')
-								.children(CopyIcon(h).class('shrink-0')),
-						),
-				}),
-			requiredContent !== null &&
-				h.section
-					.key('required')
-					.class('flex flex-col gap-2')
-					.children(
-						title(intl.formatMessage(messages.requiredContent)),
-						h.div
+	return section(h).children(
+		heading(h, intl.formatMessage(messages.serverDetails)),
+		address !== '' &&
+			h.div
+				.key('address')
+				.on('click', onCopy)
+				.class(
+					'flex h-12 cursor-pointer items-center justify-between gap-2 rounded-2xl bg-button-bg px-3 pr-1.5 transition-all hover:bg-button-bg-hover hover:brightness-125 active:scale-95',
+				)
+				.children(
+					Tooltip(h, {
+						key: 'address',
+						text: intl.formatMessage(messages.serverAddressTooltip),
+						trigger: h.button
+							.attr('type', 'button')
 							.class(
-								'flex items-center justify-between gap-1.5 rounded-2xl bg-bg px-3 py-1.5 pr-1.5',
+								'm-0 min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[length:inherit] font-semibold text-primary',
 							)
-							.children(
-								h.div.class('grid grid-cols-[auto_1fr] items-center gap-1.5').children(
-									Avatar(h, {
-										key: 'required-icon',
-										props: {
-											src: requiredContent.icon ?? null,
-											alt: '',
-											size: '34px',
-											raised: true,
-										},
-									}),
-									h.div
-										.class('flex flex-col items-start overflow-hidden')
-										.children(
-											line(
-												'max-w-full truncate text-sm font-semibold',
-												requiredContent.custom
-													? intl.formatMessage(messages.customModpack)
-													: requiredContent.name,
-												requiredContent.name,
-												onContentName,
-											),
-											requiredContent.versionNumber !== '' &&
-												line(
-													'max-w-full truncate text-sm font-medium',
-													requiredContent.versionNumber,
-													requiredContent.versionNumber,
-													onContentVersion,
-												),
+							.children(address),
+					}),
+					h.div.class('grid h-9 w-9 place-content-center').children(CopyIcon(h).class('shrink-0')),
+				),
+		requiredContent !== null &&
+			h.section
+				.key('required')
+				.class('flex flex-col gap-2')
+				.children(
+					title(intl.formatMessage(messages.requiredContent)),
+					h.div
+						.class('flex items-center justify-between gap-1.5 rounded-2xl bg-bg px-3 py-1.5 pr-1.5')
+						.children(
+							h.div.class('grid grid-cols-[auto_1fr] items-center gap-1.5').children(
+								Avatar(h, {
+									key: 'required-icon',
+									props: {
+										src: requiredContent.icon ?? null,
+										alt: '',
+										size: '34px',
+										raised: true,
+									},
+								}),
+								h.div
+									.class('flex flex-col items-start overflow-hidden')
+									.children(
+										line(
+											'max-w-full truncate text-sm font-semibold',
+											requiredContent.custom
+												? intl.formatMessage(messages.customModpack)
+												: requiredContent.name,
+											requiredContent.name,
+											onContentName,
 										),
+										requiredContent.versionNumber !== '' &&
+											line(
+												'max-w-full truncate text-sm font-medium',
+												requiredContent.versionNumber,
+												requiredContent.versionNumber,
+												onContentVersion,
+											),
+									),
+							),
+							requiredContent.downloadUrl !== undefined &&
+								Tooltip(h, {
+									key: 'required-download',
+									text: intl.formatMessage(messages.downloadModpack),
+									trigger: h.a
+										.attrs({
+											href: requiredContent.downloadUrl,
+											target: '_blank',
+											rel: 'noopener noreferrer',
+											'aria-label': intl.formatMessage(messages.downloadModpack),
+										})
+										.class(
+											'flex size-9 items-center justify-center rounded-full text-primary hover:bg-button-bg',
+										)
+										.children(DownloadIcon(h)),
+								}),
+						),
+				),
+		hasVersions &&
+			h.section
+				.key('versions')
+				.class('flex flex-col gap-2')
+				.children(
+					title(intl.formatMessage(messages.minecraftJava)),
+					h.div.class('flex flex-wrap gap-1.5').children(
+						versions.map((version) =>
+							TagItem(h)
+								.key(`version-${version.label}`)
+								.children(
+									version.label,
+									version.recommended && ` ${intl.formatMessage(messages.recommendedVersion)}`,
 								),
-								requiredContent.downloadUrl !== undefined &&
-									Tooltip(h, {
-										key: 'required-download',
-										text: intl.formatMessage(messages.downloadModpack),
-										trigger: h.a
-											.attrs({
-												href: requiredContent.downloadUrl,
-												target: '_blank',
-												rel: 'noopener noreferrer',
-												'aria-label': intl.formatMessage(messages.downloadModpack),
-											})
-											.class(
-												'flex size-9 items-center justify-center rounded-full text-primary hover:bg-button-bg',
+						),
+						loaders.map((loader) =>
+							TagItem(h)
+								.key(`loader-${loader}`)
+								.class('border !border-solid border-surface-5')
+								.style({ '--_color': `var(--color-platform-${loader})` })
+								.children(
+									getLoaderIcon(loader)?.(h),
+									formatTag(intl.formatMessage, loader, 'loader'),
+								),
+						),
+					),
+				),
+		(ping !== undefined || statusOnline || region) &&
+			h.section
+				.key('region')
+				.class('flex flex-col gap-2')
+				.children(
+					title(intl.formatMessage(messages.region)),
+					h.div
+						.class('flex flex-wrap items-center gap-1.5')
+						.children(
+							showPing &&
+								ServerPing(h, { intl, statusOnline, ...(ping === undefined ? {} : { ping }) }),
+							region && ServerRegion(h, { intl, region }),
+						),
+				),
+		languages.length > 0 &&
+			h.section
+				.key('languages')
+				.class('flex flex-col gap-2')
+				.children(
+					title(intl.formatMessage(messages.languages)),
+					h.div.class('flex flex-wrap gap-1.5').children(
+						languages.map((language) =>
+							TagItem(h)
+								.key(`language-${language}`)
+								.children(
+									language in SERVER_LANGUAGES
+										? intl.formatMessage(
+												SERVER_LANGUAGES[language as keyof typeof SERVER_LANGUAGES],
 											)
-											.children(DownloadIcon(h)),
-									}),
-							),
-					),
-			hasVersions &&
-				h.section
-					.key('versions')
-					.class('flex flex-col gap-2')
-					.children(
-						title(intl.formatMessage(messages.minecraftJava)),
-						h.div.class('flex flex-wrap gap-1.5').children(
-							versions.map((version) =>
-								TagItem(h)
-									.key(`version-${version.label}`)
-									.children(
-										version.label,
-										version.recommended && ` ${intl.formatMessage(messages.recommendedVersion)}`,
-									),
-							),
-							loaders.map((loader) =>
-								TagItem(h)
-									.key(`loader-${loader}`)
-									.class('border !border-solid border-surface-5')
-									.style({ '--_color': `var(--color-platform-${loader})` })
-									.children(
-										getLoaderIcon(loader)?.(h),
-										formatTag(intl.formatMessage, loader, 'loader'),
-									),
-							),
+										: language,
+								),
 						),
 					),
-			(ping !== undefined || statusOnline || region) &&
-				h.section
-					.key('region')
-					.class('flex flex-col gap-2')
-					.children(
-						title(intl.formatMessage(messages.region)),
-						h.div
-							.class('flex flex-wrap items-center gap-1.5')
-							.children(
-								showPing &&
-									ServerPing(h, { intl, statusOnline, ...(ping === undefined ? {} : { ping }) }),
-								region && ServerRegion(h, { intl, region }),
-							),
-					),
-			languages.length > 0 &&
-				h.section
-					.key('languages')
-					.class('flex flex-col gap-2')
-					.children(
-						title(intl.formatMessage(messages.languages)),
-						h.div.class('flex flex-wrap gap-1.5').children(
-							languages.map((language) =>
-								TagItem(h)
-									.key(`language-${language}`)
-									.children(
-										language in SERVER_LANGUAGES
-											? intl.formatMessage(
-													SERVER_LANGUAGES[language as keyof typeof SERVER_LANGUAGES],
-												)
-											: language,
-									),
-							),
-						),
-					),
-		)
+				),
+	)
 }

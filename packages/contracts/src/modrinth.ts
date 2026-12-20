@@ -228,10 +228,12 @@ export const Version = Schema.Struct({
 	gameVersions: Schema.Array(Schema.String),
 	dependencies: Schema.Array(Dependency),
 	files: Schema.Array(VersionFile),
+	mrpackLoaders: Schema.optionalKey(Schema.Array(Schema.String)),
 }).pipe(
 	Schema.encodeKeys({
 		projectId: 'project_id',
 		authorId: 'author_id',
+		mrpackLoaders: 'mrpack_loaders',
 		versionNumber: 'version_number',
 		versionType: 'version_type',
 		datePublished: 'date_published',
@@ -300,6 +302,21 @@ export const ServerContent = Schema.Union([
 ])
 export type ServerContent = typeof ServerContent.Type
 
+/** Present when the server answered Modrinth's last ping. */
+const ServerPingData = Schema.optionalKey(
+	Schema.NullOr(
+		Schema.Struct({
+			data: Schema.optionalKey(
+				Schema.NullOr(
+					Schema.Struct({ playersOnline: Schema.optionalKey(Schema.Int) }).pipe(
+						Schema.encodeKeys({ playersOnline: 'players_online' }),
+					),
+				),
+			),
+		}),
+	),
+)
+
 /** A project as v3 has it, trimmed to what v2 lacks: a Java server project, and where it runs. */
 export const ProjectV3 = Schema.Struct({
 	id: Schema.String,
@@ -322,7 +339,14 @@ export const ProjectV3 = Schema.Struct({
 		),
 	),
 	minecraftJavaServer: Schema.optionalKey(
-		Schema.NullOr(Schema.Struct({ address: Schema.String, content: ServerContent })),
+		Schema.NullOr(
+			Schema.Struct({
+				address: Schema.String,
+				content: ServerContent,
+				verifiedPlays2w: Schema.optionalKey(Schema.Int),
+				ping: ServerPingData,
+			}).pipe(Schema.encodeKeys({ verifiedPlays2w: 'verified_plays_2w' })),
+		),
 	),
 }).pipe(
 	Schema.encodeKeys({
@@ -383,20 +407,7 @@ export const SearchHit = Schema.Struct({
 				address: Schema.optionalKey(Schema.NullOr(Schema.String)),
 				content: Schema.optionalKey(Schema.NullOr(ServerContent)),
 				verifiedPlays2w: Schema.optionalKey(Schema.Int),
-				/** Present when the server answered Modrinth's last ping. */
-				ping: Schema.optionalKey(
-					Schema.NullOr(
-						Schema.Struct({
-							data: Schema.optionalKey(
-								Schema.NullOr(
-									Schema.Struct({ playersOnline: Schema.optionalKey(Schema.Int) }).pipe(
-										Schema.encodeKeys({ playersOnline: 'players_online' }),
-									),
-								),
-							),
-						}),
-					),
-				),
+				ping: ServerPingData,
 			}).pipe(Schema.encodeKeys({ verifiedPlays2w: 'verified_plays_2w' })),
 		),
 	),

@@ -25,7 +25,6 @@ import { Table } from '../base/Table.ts'
 import { TagItem } from '../base/TagItem.ts'
 import { TagTagItem } from '../base/TagTagItem.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
-import { environmentTagsOf } from '../project/ProjectSidebar.ts'
 
 const messages = defineMessages({
 	compatibility: { id: 'version.section.compatibility', defaultMessage: 'Compatibility' },
@@ -77,7 +76,6 @@ const messages = defineMessages({
 		defaultMessage:
 			'The required version may have been deleted or is being reviewed by moderators.',
 	},
-	uploadedBy: { id: 'version.uploaded-by', defaultMessage: 'Uploaded by' },
 })
 
 /** A dependency of a version, with the project and version it names once those have loaded. */
@@ -140,13 +138,9 @@ export const VersionPage = <M, R = never>(
 		intl,
 		version,
 		gameVersions,
-		environment,
 		mrpackLoaders,
 		dependencies,
 		enrichmentLoading,
-		author,
-		authorLink,
-		authorLoading,
 		changelogHtml,
 		contentSearch,
 		onContentSearch,
@@ -166,15 +160,9 @@ export const VersionPage = <M, R = never>(
 		}
 		/** The version's game versions as they read, grouped. */
 		readonly gameVersions: ReadonlyArray<string>
-		readonly environment: string | null | undefined
 		readonly mrpackLoaders: ReadonlyArray<string> | null | undefined
 		readonly dependencies: ReadonlyArray<DependencyContext>
 		readonly enrichmentLoading: boolean
-		readonly author:
-			| { readonly username: string; readonly avatarUrl?: string | null | undefined }
-			| undefined
-		readonly authorLink: string | undefined
-		readonly authorLoading: boolean
 		/** The changelog already rendered, or '' for none. */
 		readonly changelogHtml: View.Content<M, R> | null
 		readonly contentSearch: string
@@ -350,7 +338,7 @@ export const VersionPage = <M, R = never>(
 					dot(h).class('hidden sm:block'),
 					h.span.class('flex items-center gap-2').children(
 						Tooltip(h, {
-							key: 'published',
+							key: 'version-published',
 							text: full(published),
 							trigger: h.button
 								.attr('type', 'button')
@@ -359,7 +347,7 @@ export const VersionPage = <M, R = never>(
 						}),
 						dot(h),
 						Tooltip(h, {
-							key: 'downloads',
+							key: 'version-downloads',
 							text:
 								downloads !== formatNumber(version.downloads)
 									? capitalize(
@@ -377,21 +365,6 @@ export const VersionPage = <M, R = never>(
 						}),
 					),
 				),
-				((author !== undefined && authorLink !== undefined) || authorLoading) &&
-					h.div.class('flex items-center gap-1 text-secondary').children(
-						intl.formatMessage(messages.uploadedBy),
-						author !== undefined && authorLink !== undefined
-							? AutoLink(h, { to: authorLink })
-									.class('flex items-center gap-1 hover:underline')
-									.children(
-										Avatar(h, {
-											key: 'author',
-											props: { src: author.avatarUrl ?? null, size: '1.5rem', circle: true },
-										}),
-										author.username,
-									)
-							: h.div.class('flex h-6 w-32 animate-pulse rounded-md bg-surface-3'),
-					),
 			),
 			h.div.class('flex flex-wrap items-center gap-2').children(headerActions),
 		),
@@ -401,7 +374,7 @@ export const VersionPage = <M, R = never>(
 			h.div
 				.class(
 					'grid gap-3 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 md:gap-4 md:border-0 md:bg-transparent md:p-0',
-					environment ? 'md:grid-cols-3' : 'md:grid-cols-2',
+					'md:grid-cols-2',
 				)
 				.children(
 					h.div
@@ -434,23 +407,6 @@ export const VersionPage = <M, R = never>(
 											),
 								),
 						),
-					environment
-						? h.div
-								.key('environment')
-								.class(card)
-								.children(
-									intl.formatMessage(projectCompatibilityMessages.environments),
-									h.div
-										.class('mt-2 flex flex-wrap gap-1')
-										.children(
-											environmentTagsOf(environment).map((tag) =>
-												TagItem(h)
-													.key(`environment-${tag.message.id}`)
-													.children(tag.icon(h), intl.formatMessage(tag.message)),
-											),
-										),
-								)
-						: false,
 				),
 		),
 		dependencySection('dependencies', intl.formatMessage(messages.required), required, 'required'),
