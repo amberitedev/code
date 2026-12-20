@@ -69,15 +69,18 @@ export const defaultState = (now: DateTime.Utc, survival = 'survival'): FixtureS
 	const ago = (minutes: number) => DateTime.subtract(now, { minutes })
 	const iso = (minutes: number) => DateTime.formatIso(ago(minutes))
 	const seconds = (minutes: number) => Math.floor(DateTime.toEpochMillis(ago(minutes)) / 1000)
-	/** A file the real engine writes when it installs the instance. */
-	const file = (name: string, size: number) => ({
+	/**
+	 * What the real engine puts in the instance's folder when it installs it. The options files are
+	 * links into the App's synced options, which the engine lists with no size.
+	 */
+	const entry = (name: string, type: 'directory' | 'symlink', count: number | null) => ({
 		name,
-		type: 'file' as const,
+		type,
 		path: name,
 		modified: seconds(2),
 		created: seconds(2),
-		size,
-		count: null,
+		size: null,
+		count,
 		readOnly: false,
 	})
 	const account = (id: string) => ({
@@ -186,10 +189,10 @@ export const defaultState = (now: DateTime.Utc, survival = 'survival'): FixtureS
 				],
 				worlds: [],
 				files: [
-					{ ...file('mods', 0), type: 'directory', size: null, count: 1 },
-					file('command_history.txt', 0),
-					file('hotbar.nbt', 184),
-					file('servers.dat', 19),
+					entry('mods', 'directory', 1),
+					entry('command_history.txt', 'symlink', null),
+					entry('hotbar.nbt', 'symlink', null),
+					entry('servers.dat', 'symlink', null),
 				],
 				sharedWith: {
 					user_ids: ['bob'],
