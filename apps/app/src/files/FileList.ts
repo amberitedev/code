@@ -53,7 +53,7 @@ import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { FileDrop } from 'effect/ui/kit'
 import { Opener } from '@rsfx/platform-tauri'
@@ -196,6 +196,26 @@ const Editing = Schema.Struct({
 	readOnly: Schema.Boolean,
 })
 
+/** A row held down: it drags once the pointer has moved a few pixels, and `target` is the folder row under it. */
+const Drag = Schema.Struct({
+	item: InstanceFileItem,
+	startX: Schema.Number,
+	startY: Schema.Number,
+	x: Schema.Number,
+	y: Schema.Number,
+	started: Schema.Boolean,
+	target: Schema.NullOr(Schema.String),
+})
+type Drag = typeof Drag.Type
+
+const DRAG_THRESHOLD = 5
+
+/** The path of the folder row under the point, if one is. */
+const folderAt = (x: number, y: number) => {
+	const row = document.elementFromPoint(x, y)?.closest('[data-file-type="directory"]')
+	return row instanceof HTMLElement ? (row.dataset.filePath ?? null) : null
+}
+
 const Message = UiSchema.TaggedEnum({
 	Opened: { path: Schema.String },
 	Searched: { search: Schema.String },
@@ -207,6 +227,10 @@ const Message = UiSchema.TaggedEnum({
 	ConfirmedDelete: {},
 	ConfirmedOverwrite: {},
 	ClickedItem: { item: InstanceFileItem },
+	PressedRow: { item: InstanceFileItem, x: Schema.Number, y: Schema.Number },
+	MovedPointer: { x: Schema.Number, y: Schema.Number, target: Schema.NullOr(Schema.String) },
+	ReleasedPointer: {},
+	CanceledPointer: {},
 	ClickedDownload: { item: InstanceFileItem },
 	ClickedExtract: { item: InstanceFileItem },
 	CheckedExtract: { item: InstanceFileItem, conflicts: Schema.Array(Schema.String) },
@@ -519,6 +543,9 @@ export const FileList = Html.component({
 		selected: Schema.Array(Schema.String),
 		/** The Refresh button spins for a second after a click. */
 		refreshing: Schema.Boolean,
+		drag: Schema.NullOr(Drag),
+		/** A drag just ended, so the click that follows its release is not a click on the row. */
+		dragged: Schema.Boolean,
 	}),
 	message: Message,
 	reads: { intl: I18n },
@@ -543,6 +570,8 @@ export const FileList = Html.component({
 			editing: null,
 			selected: [],
 			refreshing: false,
+			drag: null,
+			dragged: false,
 		}),
 		update: {
 			Opened: ($, { path }) => $.evolve({ path, search: '', editing: null, selected: [] }),
@@ -621,27 +650,64 @@ export const FileList = Html.component({
 				if (dialog._tag !== 'Conflicts') return $.model
 				return $.evolve({ dialog: { _tag: 'None' } }).run(extract($.props, dialog.item))
 			},
+			PressedRow: ($, { item, x, y }) =>
+				$.evolve({
+					drag: { item, startX: x, startY: y, x, y, started: false, target: null },
+					dragged: false,
+				}),
+			MovedPointer: ($, { x, y, target }) => {
+				const { drag } = $.model
+				if (drag === null) return $.model
+				const started =
+					drag.started ||
+					Math.abs(x - drag.startX) >= DRAG_THRESHOLD ||
+					Math.abs(y - drag.startY) >= DRAG_THRESHOLD
+				return started ? $.evolve({ drag: { ...drag, started, x, y, target } }) : $.model
+			},
+			ReleasedPointer: ($) => {
+				const { drag } = $.model
+				if (drag === null) return $.model
+				const { item, target } = drag
+				const next = $.evolve({ drag: null, dragged: drag.started })
+				const into =
+					drag.started &&
+					target !== null &&
+					target !== item.path &&
+					!(item.type === 'directory' && target.startsWith(`${item.path}/`))
+				return into
+					? next.run(
+							ChangeFiles.make({
+								where: $.props.where,
+								instanceId: $.props.instanceId,
+								action: { _tag: 'Move', source: item.path, destination: join(target, item.name) },
+							}),
+						)
+					: next
+			},
+			CanceledPointer: ($) => $.evolve({ drag: null, dragged: $.model.drag?.started ?? false }),
 			ClickedItem: ($, { item }) =>
-				item.type === 'directory'
-					? $.evolve({ path: item.path, search: '', selected: [] })
-					: opensAsText(item.name)
-						? $.run(
-								ReadTextFile.make({
-									where: $.props.where,
-									instanceId: $.props.instanceId,
-									path: item.path,
-									name: item.name,
-									readOnly: item.readOnly,
-								}),
-							)
-						: $.run(
-								DownloadFile.make({
-									where: $.props.where,
-									instanceId: $.props.instanceId,
-									path: item.path,
-									name: item.name,
-								}),
-							),
+				$.model.dragged
+					? $.evolve({ dragged: false })
+					: item.type === 'directory'
+						? $.evolve({ path: item.path, search: '', selected: [] })
+						: opensAsText(item.name)
+							? $.run(
+									ReadTextFile.make({
+										where: $.props.where,
+										instanceId: $.props.instanceId,
+										path: item.path,
+										name: item.name,
+										readOnly: item.readOnly,
+									}),
+								)
+							: $.run(
+									DownloadFile.make({
+										where: $.props.where,
+										instanceId: $.props.instanceId,
+										path: item.path,
+										name: item.name,
+									}),
+								),
 			ClickedDownload: ($, { item }) =>
 				$.run(
 					DownloadFile.make({
@@ -889,6 +955,7 @@ export const FileList = Html.component({
 																		model.selected.includes(item.path),
 																		index,
 																		h.props.where._tag === 'Local',
+																		model.drag,
 																	),
 																),
 															),
@@ -896,6 +963,19 @@ export const FileList = Html.component({
 									),
 						}),
 				model.editing === null && selected.length > 0 && SelectionBar(h, intl, selected),
+				model.drag !== null &&
+					model.drag.started &&
+					h.div
+						.key('drag-ghost')
+						.class(
+							'pointer-events-none fixed z-[99999] flex max-w-[500px] items-center gap-3 truncate rounded-lg bg-bg-raised p-3 font-bold text-contrast shadow-lg',
+						)
+						.style({
+							left: `${model.drag.x}px`,
+							top: `${model.drag.y - 10}px`,
+							transform: 'translate(-50%, -100%)',
+						})
+						.children(model.drag.item.name),
 				CreateOrRename(h, intl, dialog, model.name),
 				ConfirmModal(h, {
 					key: 'delete',
@@ -941,6 +1021,67 @@ export const FileList = Html.component({
 
 type H = Html.H<typeof Message.Type>
 
+/**
+ * Breadcrumbs too long for the bar fade at the edges, and drift to the end and back while the
+ * pointer is over them. After the pointer leaves, the drift finishes its round first. The state
+ * sits in data attributes (`data-overflowing`, `data-scrolling`) that FileList.css reads.
+ */
+export const BreadcrumbMarquee = Mount.make('BreadcrumbMarquee', {}, (outer: HTMLElement) =>
+	Effect.suspend(() => {
+		const inner = outer.firstElementChild
+		if (!(inner instanceof HTMLElement)) return Effect.never.pipe(Effect.as(Component.noop))
+		let hovered = false
+		let stopping = false
+		const measure = () => {
+			const overflow = inner.scrollWidth - outer.clientWidth
+			if (overflow > 0) {
+				outer.dataset.overflowing = ''
+				outer.style.setProperty('--scroll-distance', `-${overflow + 12}px`)
+			} else {
+				delete outer.dataset.overflowing
+				outer.style.removeProperty('--scroll-distance')
+			}
+		}
+		const enter = () => {
+			hovered = true
+			stopping = false
+			if ('overflowing' in outer.dataset) outer.dataset.scrolling = ''
+		}
+		const leave = () => {
+			hovered = false
+			if ('scrolling' in outer.dataset) stopping = true
+		}
+		const iteration = () => {
+			if (stopping && !hovered) {
+				delete outer.dataset.scrolling
+				stopping = false
+			}
+		}
+		const resize = new ResizeObserver(measure)
+		resize.observe(outer)
+		resize.observe(inner)
+		// A folder opened or left changes the width after the next frame.
+		const children = new MutationObserver(() => requestAnimationFrame(measure))
+		children.observe(inner, { childList: true })
+		outer.addEventListener('mouseenter', enter)
+		outer.addEventListener('mouseleave', leave)
+		inner.addEventListener('animationiteration', iteration)
+		measure()
+		return Effect.never.pipe(
+			Effect.as(Component.noop),
+			Effect.ensuring(
+				Effect.sync(() => {
+					resize.disconnect()
+					children.disconnect()
+					outer.removeEventListener('mouseenter', enter)
+					outer.removeEventListener('mouseleave', leave)
+					inner.removeEventListener('animationiteration', iteration)
+				}),
+			),
+		)
+	}),
+)
+
 /** Home, the folders down to the one open, search and the create menu. */
 const Navbar = (
 	h: H,
@@ -957,19 +1098,28 @@ const Navbar = (
 				.class('mr-2 bg-surface-4')
 				.on('click', Message.Opened({ path: '' }))
 				.children(HomeIcon(h)),
-			segments.map((segment, index) =>
-				h.span
-					.key(`${index}:${segment}`)
-					.class('breadcrumb flex shrink-0 items-center')
-					.children(
-						Button(h, { type: 'quiet' })
-							.class(index === segments.length - 1 && editing === undefined && '!text-contrast')
-							.on('click', Message.Opened({ path: segments.slice(0, index + 1).join('/') }))
-							.children(segment),
-						(index < segments.length - 1 || editing !== undefined) &&
-							ChevronRightIcon(h).class('size-4 text-secondary'),
+			h.div
+				.class('breadcrumbs flex min-w-0 flex-shrink items-center overflow-hidden')
+				.onMount(BreadcrumbMarquee())
+				.children(
+					h.div.class('relative flex w-fit items-center').children(
+						segments.map((segment, index) =>
+							h.span
+								.key(`${index}:${segment}`)
+								.class('breadcrumb flex shrink-0 items-center')
+								.children(
+									Button(h, { type: 'quiet' })
+										.class(
+											index === segments.length - 1 && editing === undefined && '!text-contrast',
+										)
+										.on('click', Message.Opened({ path: segments.slice(0, index + 1).join('/') }))
+										.children(segment),
+									(index < segments.length - 1 || editing !== undefined) &&
+										ChevronRightIcon(h).class('size-4 text-secondary'),
+								),
+						),
 					),
-			),
+				),
 			editing !== undefined && h.span.class('px-2 font-semibold').children(editing),
 		),
 		editing === undefined &&
@@ -1093,7 +1243,11 @@ const Row = (
 	selected: boolean,
 	index: number,
 	local: boolean,
+	drag: Drag | null,
 ) => {
+	const dragging = drag?.started === true
+	const isSource = dragging && drag.item.path === item.path
+	const isDropTarget = dragging && item.type === 'directory' && drag.target === item.path
 	const formatBytes = useFormatBytes(intl)
 	const zip = item.name.toLowerCase().endsWith('.zip')
 	const opens = item.type === 'directory' || opensAsText(item.name)
@@ -1157,9 +1311,17 @@ const Row = (
 		.attr('role', 'button')
 		.attr('tabindex', '0')
 		.attr('data-file-path', item.path)
+		.attr('data-file-type', item.type)
 		.class(
 			'group m-0 flex w-full select-none items-center justify-between gap-4 overflow-hidden border-0 border-t border-solid border-surface-4 py-3 pl-3 pr-4 transition-colors duration-100 focus:!outline-none',
-			selected ? 'bg-surface-2.5' : index % 2 === 0 ? 'bg-surface-2' : 'bg-surface-1.5',
+			isDropTarget
+				? '!bg-brand-highlight'
+				: selected
+					? 'bg-surface-2.5'
+					: index % 2 === 0
+						? 'bg-surface-2'
+						: 'bg-surface-1.5',
+			isSource && 'opacity-50',
 			opens && 'cursor-pointer hover:bg-surface-2.5',
 		)
 		.on('keydown', ({ key }) => (key === 'Enter' ? Message.ClickedItem({ item }) : undefined))
@@ -1173,6 +1335,17 @@ const Row = (
 			h.div
 				.class('-ml-1 flex min-w-0 flex-1 items-center justify-between gap-4 pl-1')
 				.on('click', Message.ClickedItem({ item }))
+				.on(
+					'pointerdown',
+					({ button, x, y }) =>
+						button === 0 && !item.readOnly ? Message.PressedRow({ item, x, y }) : undefined,
+					{ capturePointer: true },
+				)
+				.on('pointermove', ({ x, y }) =>
+					drag === null ? undefined : Message.MovedPointer({ x, y, target: folderAt(x, y) }),
+				)
+				.on('pointerup', () => (drag === null ? undefined : Message.ReleasedPointer()))
+				.on('pointercancel', () => (drag === null ? undefined : Message.CanceledPointer()))
 				.children(
 					h.div
 						.class(NAME_CELL, 'pointer-events-none truncate')

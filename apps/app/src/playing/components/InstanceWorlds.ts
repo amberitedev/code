@@ -445,17 +445,18 @@ export const InstanceWorldsNoDeps = Html.component({
 			}).children(CompassIcon(h).class('size-5'), intl.formatMessage(messages.browseServers)),
 		]
 		const empty = worlds !== null && worlds.length === 0
-		const instanceName = AsyncResult.isSuccess(h.queries.instances)
-			? h.queries.instances.value.find((instance) => instance.id === h.props.instanceId)?.name
+		const instance = AsyncResult.isSuccess(h.queries.instances)
+			? h.queries.instances.value.find((candidate) => candidate.id === h.props.instanceId)
 			: undefined
 		return h.div.class('flex flex-col gap-2').children(
-			instanceName !== undefined &&
+			instance !== undefined &&
 				CreateServerFromInstanceView(h, {
 					key: 'create-server',
 					props: {
 						open: model.creatingServer,
 						instanceId: h.props.instanceId,
-						instanceName,
+						instanceName: instance.name,
+						shared: instance.sharedInstance !== null,
 					},
 					onEmit: { Hide: () => Message.ClosedCreateServer() },
 				}),

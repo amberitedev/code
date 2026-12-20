@@ -126,7 +126,7 @@ export const ServersPage = Html.component({
 					AddCore(h, {
 						key: 'add-core',
 						props: { open: model.open === 'addCore' },
-						onEmit: { Hide: () => Message.Opened({ open: 'none' }) },
+						onEmit: { Added: () => undefined, Hide: () => Message.Opened({ open: 'none' }) },
 					}),
 					NewServer(h, {
 						key: 'new-server',

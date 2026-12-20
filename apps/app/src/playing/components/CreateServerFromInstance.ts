@@ -11,6 +11,7 @@ import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { notifyHomeAddressOnce } from '@amberite/ui/utils/home-address-notice'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import LeftArrowIcon from '@modrinth/assets/icons/left-arrow.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
@@ -191,6 +192,8 @@ const initialWorld: World = {
 
 const Message = UiSchema.TaggedEnum({
 	PickedCore: { coreId: Schema.String },
+	AddedCore: {},
+	HidAddCore: {},
 	ChangedWorld: { world: World },
 	ClickedSetup: {},
 	ClickedBack: {},
@@ -315,9 +318,13 @@ const CreateServerFromInstanceNoDeps = Html.component({
 		open: Schema.Boolean,
 		instanceId: Schema.String,
 		instanceName: Schema.String,
+		/** Shared instances tell the user once that players see their home address. */
+		shared: Schema.Boolean,
 	}),
 	model: Schema.Struct({
 		coreId: Schema.NullOr(Schema.String),
+		/** A Core was just added from here, so the setup goes on to its steps. */
+		addedCore: Schema.Boolean,
 		world: World,
 		/** The EULA's link, while the Core waits for it to be accepted. */
 		eula: Schema.NullOr(Schema.String),
@@ -327,7 +334,7 @@ const CreateServerFromInstanceNoDeps = Html.component({
 	reads: { intl: I18n },
 	queries: { cores: { query: AccountCores, args: () => ({}) } },
 }).make({
-	init: () => ({ coreId: null, world: initialWorld, eula: null }),
+	init: () => ({ coreId: null, addedCore: false, world: initialWorld, eula: null }),
 	update: ($, message) => {
 		const intl = $.reads.intl
 		const notify = (title: string, text: string | undefined) =>
@@ -340,10 +347,18 @@ const CreateServerFromInstanceNoDeps = Html.component({
 		const submit = ($.model.coreId ?? onlyCore($.queries.cores)) as string | null
 		return Message.match(message, {
 			PickedCore: ({ coreId }) => $.evolve({ coreId }),
+			AddedCore: () => $.evolve({ addedCore: true }),
+			HidAddCore: () =>
+				$.model.addedCore
+					? $.model
+					: $.evolve({ coreId: null, eula: null }).emit(CreateServerFromInstanceEvents.Hide()),
 			ChangedWorld: ({ world }) => $.evolve({ world }),
 			ClickedBack: () =>
 				$.evolve({ coreId: null, eula: null }).emit(CreateServerFromInstanceEvents.Hide()),
-			Hid: () => $.evolve({ coreId: null, eula: null }).emit(CreateServerFromInstanceEvents.Hide()),
+			Hid: () =>
+				$.evolve({ coreId: null, eula: null, addedCore: false }).emit(
+					CreateServerFromInstanceEvents.Hide(),
+				),
 			ClickedSetup: () =>
 				submit === null
 					? $.model
@@ -369,12 +384,24 @@ const CreateServerFromInstanceNoDeps = Html.component({
 							}),
 						),
 			NeedsEula: ({ url }) => $.evolve({ eula: url }),
-			Created: () =>
-				$.evolve({ coreId: null, eula: null, world: initialWorld }).emit(
-					CreateServerFromInstanceEvents.Hide(),
-				),
+			Created: () => {
+				const next = $.evolve({
+					coreId: null,
+					eula: null,
+					addedCore: false,
+					world: initialWorld,
+				}).emit(CreateServerFromInstanceEvents.Hide())
+				if (!$.props.shared) return next
+				let notification: Parameters<Parameters<typeof notifyHomeAddressOnce>[0]>[0] | undefined
+				notifyHomeAddressOnce((added) => {
+					notification = added
+				}, intl.formatMessage)
+				return notification === undefined
+					? next
+					: next.send(Notifications, NotificationChange.Added({ notification }))
+			},
 			NotSetUp: () =>
-				$.evolve({ coreId: null, eula: null, world: initialWorld })
+				$.evolve({ coreId: null, eula: null, addedCore: false, world: initialWorld })
 					.emit(CreateServerFromInstanceEvents.Hide())
 					.send(
 						Notifications,
@@ -395,7 +422,11 @@ const CreateServerFromInstanceNoDeps = Html.component({
 		const t = intl.formatMessage
 		const cores = AsyncResult.isSuccess(h.queries.cores) ? (h.queries.cores.value ?? []) : []
 		const creating = h.isRunning(CreateServerFromInstance)
-		const needsCore = h.props.open && cores.length === 0 && AsyncResult.isSuccess(h.queries.cores)
+		const needsCore =
+			h.props.open &&
+			!model.addedCore &&
+			cores.length === 0 &&
+			AsyncResult.isSuccess(h.queries.cores)
 		const choosing = h.props.open && cores.length > 1 && model.coreId === null
 		const configuring = h.props.open && cores.length > 0 && !choosing
 		const world = model.world
@@ -431,7 +462,7 @@ const CreateServerFromInstanceNoDeps = Html.component({
 			AddCore(h, {
 				key: 'add-core',
 				props: { open: needsCore },
-				onEmit: { Hide: () => Message.Hid() },
+				onEmit: { Added: () => Message.AddedCore(), Hide: () => Message.HidAddCore() },
 			}),
 			NewModal(h, {
 				key: 'choose-core',
