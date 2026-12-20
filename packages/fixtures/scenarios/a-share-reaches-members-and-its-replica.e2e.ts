@@ -7,17 +7,7 @@ import * as Stream from 'effect/Stream'
 import { expect } from 'e2e'
 
 import { finished } from '../kit/instance.ts'
-import {
-	engine,
-	friends,
-	instance,
-	onCore,
-	patch,
-	sql,
-	stack,
-	test,
-	until,
-} from './amberite.ts'
+import { engine, friends, instance, onCore, patch, sql, stack, test, until } from './amberite.ts'
 
 const FILE = 'config/greeting.txt'
 

@@ -3,6 +3,7 @@ import { Engine } from '@amberite/client-runtime/engine'
 import { ImportLauncherType, ModLoader } from '@amberite/contracts/engine'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
+import { BigOptionButton } from '@amberite/ui/components/base/BigOptionButton'
 import { Chips } from '@amberite/ui/components/base/Chips'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
@@ -11,6 +12,10 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
+import BoxesIcon from '@modrinth/assets/icons/boxes.svg?view'
+import BoxImportIcon from '@modrinth/assets/icons/box-import.svg?view'
+import LeftArrowIcon from '@modrinth/assets/icons/left-arrow.svg?view'
+import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import { Dialog } from '@rsfx/platform-tauri'
@@ -27,10 +32,37 @@ import { defaultInstanceName, newInstanceLoaders, offeredGameVersions } from '..
 import { GameVersions, LoaderGameVersions } from '../versions.ts'
 
 const messages = defineMessages({
-	header: { id: 'app.new-instance.header', defaultMessage: 'New instance' },
-	custom: { id: 'app.new-instance.tab.custom', defaultMessage: 'Custom' },
-	file: { id: 'app.new-instance.tab.file', defaultMessage: 'From file' },
-	launcher: { id: 'app.new-instance.tab.launcher', defaultMessage: 'Import from launcher' },
+	header: { id: 'creation-flow.title.create-instance', defaultMessage: 'Create instance' },
+	importHeader: { id: 'creation-flow.title.import-instance', defaultMessage: 'Import instance' },
+	or: { id: 'label.or', defaultMessage: 'or' },
+	typeTitle: {
+		id: 'creation-flow.modal.setup-type.title.instance',
+		defaultMessage: 'Choose instance type',
+	},
+	customTitle: {
+		id: 'creation-flow.modal.setup-type.option.custom-setup.title',
+		defaultMessage: 'Custom setup',
+	},
+	customDescription: {
+		id: 'creation-flow.modal.setup-type.option.custom-setup.description',
+		defaultMessage: 'Start from scratch by picking a loader and game version.',
+	},
+	uploadTitle: {
+		id: 'creation-flow.modal.setup-type.option.upload-modpack.title',
+		defaultMessage: 'Upload a modpack',
+	},
+	uploadDescription: {
+		id: 'creation-flow.modal.setup-type.option.upload-modpack.description',
+		defaultMessage: 'Install a modpack from an .mrpack file on your device.',
+	},
+	importTitle: {
+		id: 'creation-flow.modal.setup-type.option.import-instance.title',
+		defaultMessage: 'Import instance',
+	},
+	importDescription: {
+		id: 'creation-flow.modal.setup-type.option.import-instance.description',
+		defaultMessage: 'Import an instance from Prism, CurseForge, or similar.',
+	},
 	name: { id: 'app.new-instance.name', defaultMessage: 'Name' },
 	loader: { id: 'app.new-instance.loader', defaultMessage: 'Loader' },
 	gameVersion: { id: 'app.new-instance.game-version', defaultMessage: 'Game version' },
@@ -43,12 +75,7 @@ const messages = defineMessages({
 		id: 'app.new-instance.versions-failed',
 		defaultMessage: 'Could not load the game versions. Check your connection.',
 	},
-	create: { id: 'app.new-instance.create', defaultMessage: 'Create' },
-	pickFile: { id: 'app.new-instance.pick-file', defaultMessage: 'Choose a .mrpack file' },
-	fileDescription: {
-		id: 'app.new-instance.file.description',
-		defaultMessage: 'Creates an instance from a Modrinth modpack file on this computer.',
-	},
+	create: { id: 'creation-flow.button.create-instance', defaultMessage: 'Create instance' },
 	launcherFolder: { id: 'app.new-instance.launcher-folder', defaultMessage: 'Launcher folder' },
 	browse: { id: 'app.new-instance.browse', defaultMessage: 'Browse' },
 	noLauncherFolder: {
@@ -60,7 +87,7 @@ const messages = defineMessages({
 		defaultMessage: 'No instances found in this folder.',
 	},
 	importCount: {
-		id: 'app.new-instance.import-count',
+		id: 'creation-flow.button.import-instances',
 		defaultMessage: 'Import {count, plural, one {# instance} other {# instances}}',
 	},
 	started: { id: 'app.new-instance.started', defaultMessage: 'Installing {name}' },
@@ -70,7 +97,7 @@ const messages = defineMessages({
 	},
 })
 
-export const NewInstanceTab = Schema.Literals(['custom', 'file', 'launcher'])
+export const NewInstanceTab = Schema.Literals(['setup-type', 'import-instance', 'custom-setup'])
 export type NewInstanceTab = typeof NewInstanceTab.Type
 
 const launchers = ImportLauncherType.literals.filter((launcher) => launcher !== 'Unknown')
@@ -210,7 +237,7 @@ class ImportInstances extends Command.Service<ImportInstances>()('playing/Import
 }
 
 const Message = UiSchema.TaggedEnum({
-	PickedTab: { tab: NewInstanceTab },
+	WentTo: { tab: NewInstanceTab },
 	ChangedName: { name: Schema.String },
 	PickedLoader: { loader: ModLoader },
 	PickedGameVersion: { gameVersion: Schema.String },
@@ -274,10 +301,8 @@ const NewInstanceModalNoDeps = Html.component({
 		},
 		defaultPath: {
 			query: DefaultLauncherPath,
-			args: ({ model, props }) =>
-				props.tab === 'launcher' || model.tab === 'launcher'
-					? { launcherType: model.launcherType }
-					: undefined,
+			args: ({ model }) =>
+				model.tab === 'import-instance' ? { launcherType: model.launcherType } : undefined,
 		},
 		importable: {
 			query: ImportableInstances,
@@ -290,7 +315,7 @@ const NewInstanceModalNoDeps = Html.component({
 }).make({
 	init: ({ props }) => fresh(props.tab),
 	update: {
-		PickedTab: ($, { tab }) => $.evolve({ tab }),
+		WentTo: ($, { tab }) => $.evolve({ tab }),
 		ChangedName: ($, { name }) => $.evolve({ name }),
 		PickedLoader: ($, { loader }) => $.evolve({ loader, gameVersion: null }),
 		PickedGameVersion: ($, { gameVersion }) => $.evolve({ gameVersion }),
@@ -475,46 +500,58 @@ const NewInstanceModalNoDeps = Html.component({
 								)),
 			)
 		}
+		const typeBody = () =>
+			h.div.class('flex flex-col gap-4').children(
+				h.span
+					.class('font-semibold text-contrast')
+					.children(intl.formatMessage(messages.typeTitle)),
+				h.div.class('flex flex-col gap-3').children(
+					BigOptionButton(h, {
+						icon: BoxesIcon,
+						title: intl.formatMessage(messages.customTitle),
+						description: intl.formatMessage(messages.customDescription),
+					}).on('click', Message.WentTo({ tab: 'custom-setup' })),
+					BigOptionButton(h, {
+						icon: UploadIcon,
+						title: intl.formatMessage(messages.uploadTitle),
+						description: intl.formatMessage(messages.uploadDescription),
+						disabled: h.isRunning(CreateFromFile),
+					}).on('click', Message.ClickedPickFile()),
+					BigOptionButton(h, {
+						icon: BoxImportIcon,
+						title: intl.formatMessage(messages.importTitle),
+						description: intl.formatMessage(messages.importDescription),
+					}).on('click', Message.WentTo({ tab: 'import-instance' })),
+				),
+			)
+
+		const back = Button(h, { type: 'outlined' })
+			.on('click', Message.WentTo({ tab: 'setup-type' }))
+			.children(LeftArrowIcon(h), intl.formatMessage(commonMessages.backButton))
+
 		return NewModal(h, {
 			props: {
 				open: h.props.open,
-				header: intl.formatMessage(messages.header),
+				header:
+					model.tab === 'import-instance'
+						? intl.formatMessage(messages.importHeader)
+						: intl.formatMessage(messages.header),
 				width: '560px',
-				hasActions: model.tab !== 'file',
+				scrollable: true,
+				maxContentHeight: '72vh',
+				hasActions: model.tab !== 'setup-type',
 			},
 			onEmit: { Hide: () => Message.RequestedHide(), AfterHide: () => undefined },
 			slots: {
-				body: h.div.class('flex flex-col gap-5').children(
-					Chips(h, {
-						items: NewInstanceTab.literals,
-						selected: model.tab,
-						capitalize: false,
-						hideCheckmarkIcon: true,
-						formatLabel: (tab) => intl.formatMessage(messages[tab]),
-						onInput: (tab) => Message.PickedTab({ tab: tab ?? 'custom' }),
-					}),
-					model.tab === 'custom'
-						? customBody()
-						: model.tab === 'file'
-							? h.div.class('flex flex-col items-start gap-3').children(
-									h.p
-										.class('m-0 text-secondary')
-										.children(intl.formatMessage(messages.fileDescription)),
-									Button(h, {
-										type: 'colored',
-										color: 'brand',
-										disabled: h.isRunning(CreateFromFile),
-									})
-										.on('click', Message.ClickedPickFile())
-										.children(FolderOpenIcon(h), intl.formatMessage(messages.pickFile)),
-								)
+				body:
+					model.tab === 'setup-type'
+						? typeBody()
+						: model.tab === 'custom-setup'
+							? customBody()
 							: launcherBody(),
-				),
-				actions: h.div.class('flex justify-end gap-2').children(
-					Button(h, {})
-						.on('click', Message.RequestedHide())
-						.children(intl.formatMessage(commonMessages.cancelButton)),
-					model.tab === 'custom'
+				actions: h.div.class('flex items-center justify-between gap-2').children(
+					back,
+					model.tab === 'custom-setup'
 						? Button(h, {
 								type: 'colored',
 								color: 'brand',

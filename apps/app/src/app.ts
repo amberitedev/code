@@ -199,7 +199,7 @@ const ShellView = Html.component({
 				NavRail(h, {
 					route,
 					intl,
-					onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'custom' }),
+					onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'setup-type' }),
 					onOpenSettings: ShellMessage.OpenedSettings({ tab: 'appearance' }),
 					account: AccountButton(h, {
 						onEmit: {
@@ -227,8 +227,8 @@ const ShellView = Html.component({
 				AppRoute.match(route, {
 					Home: () =>
 						HomePage(h, {
-							onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'custom' }),
-							onImport: ShellMessage.OpenedNewInstance({ tab: 'launcher' }),
+							onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'setup-type' }),
+							onImport: ShellMessage.OpenedNewInstance({ tab: 'import-instance' }),
 						}),
 					Servers: () =>
 						ServersPage(h, {
@@ -304,7 +304,7 @@ const ShellView = Html.component({
 				key: `new-instance:${h.reads.newInstance.run}`,
 				props: {
 					open: h.reads.newInstance.tab !== null,
-					tab: h.reads.newInstance.tab ?? 'custom',
+					tab: h.reads.newInstance.tab ?? 'setup-type',
 				},
 				onEmit: { Closed: () => ShellMessage.ClosedNewInstance() },
 			}),

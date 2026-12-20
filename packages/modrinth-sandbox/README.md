@@ -45,13 +45,15 @@ Sandboxing aims to be minimally invasive to the game, so most mods should contin
 # Architecture
 
 We use OS-specific primitives to perform sandboxing, that is:
+
 - Windows [AppContainers]
 - macOS [Seatbelt]
 - Linux
-	- In Flatpak: the [`org.freedesktop.portal.Flatpak`] portal
-	- Outside of Flatpak: [Bubblewrap]
+  - In Flatpak: the [`org.freedesktop.portal.Flatpak`] portal
+  - Outside of Flatpak: [Bubblewrap]
 
 Each platform has its own specific capabilities, but we abstract over that using the `SandboxCommand`, which is a platform-independent way to configure:
+
 - What command you want to run in a sandbox
 - What capabilities you allow inside the sandbox
 - What files are exposed inside the sandbox
@@ -60,19 +62,19 @@ The general flow of spawning a sandboxed process is:
 
 - Call `helper::run_default`
 
-	This handles sandbox setup when the application is relaunched as a helper process. If it returns `true`, exit without continuing normal application startup.
+  This handles sandbox setup when the application is relaunched as a helper process. If it returns `true`, exit without continuing normal application startup.
 
 - Create a `SandboxEnv`
 
-	This ensures that we have the right dependencies to actually perform sandboxing. On most platforms this should always be successful, but on Linux we may be missing `bwrap` - this is our chance to inform the user that they're missing dependencies.
+  This ensures that we have the right dependencies to actually perform sandboxing. On most platforms this should always be successful, but on Linux we may be missing `bwrap` - this is our chance to inform the user that they're missing dependencies.
 
 - Create a `SandboxCommand`
 
-	This sets up the sandboxing configuration and describes what we actually want to run.
+  This sets up the sandboxing configuration and describes what we actually want to run.
 
 - Run `SandboxEnv::spawn`
 
-	This starts the sandboxed process, and gives us back a `SandboxChild`, which we can use to wait for process termination, or kill the process, or anything else we need to do.
+  This starts the sandboxed process, and gives us back a `SandboxChild`, which we can use to wait for process termination, or kill the process, or anything else we need to do.
 
 # License
 

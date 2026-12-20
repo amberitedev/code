@@ -139,7 +139,7 @@ export const OnboardingSidebarNoDeps = Html.component({
 }).make({
 	init: () => ({ failure: null }),
 	update: {
-		ClickedCreateInstance: ($) => $.send(NewInstance, OpenedNewInstance({ tab: 'custom' })),
+		ClickedCreateInstance: ($) => $.send(NewInstance, OpenedNewInstance({ tab: 'setup-type' })),
 		ClickedSignInToMinecraft: ($) =>
 			$.run(
 				SignInToMinecraft.make().pipe(
