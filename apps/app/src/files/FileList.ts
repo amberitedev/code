@@ -42,7 +42,7 @@ import FileIcon from '@modrinth/assets/icons/file.svg?view'
 import FolderArchiveIcon from '@modrinth/assets/icons/folder-archive.svg?view'
 import FolderIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import HomeIcon from '@modrinth/assets/icons/home.svg?view'
-import MoreHorizontalIcon from '@modrinth/assets/icons/more-horizontal.svg?view'
+import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SaveIcon from '@modrinth/assets/icons/save.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
@@ -1401,7 +1401,7 @@ const Row = (
 							'button-frame--quiet col-start-1 row-start-1 inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-primary hover:bg-button-bg',
 					},
 					slots: {
-						default: MoreHorizontalIcon(h).class('size-5'),
+						default: MoreVerticalIcon(h).class('size-5'),
 						popper: h.div.class('flex min-w-48 flex-col gap-1 p-1').children(actions),
 					},
 				}),

@@ -4,6 +4,7 @@ import { type ShareStorage, ShareStorage as ShareStorageSchema } from '@amberite
 import { SharedHistorySettings } from '@amberite/contracts/engine'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { SegmentedBar } from '@amberite/ui/components/base/SegmentedBar'
+import { Slider } from '@amberite/ui/components/base/Slider'
 import { Table } from '@amberite/ui/components/base/Table'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
@@ -370,33 +371,21 @@ export const SharingTabNoDeps = Html.component({
 				.class('flex flex-col gap-2.5')
 				.attr('aria-labelledby', 'sharing-kept-title')
 				.children(
-					h.div
-						.class('flex items-baseline justify-between gap-4')
-						.children(
-							h.h2
-								.id('sharing-kept-title')
-								.class('m-0 text-lg font-semibold text-contrast')
-								.children(t(messages.versionsKept)),
-							h.span
-								.class('font-semibold tabular-nums text-contrast')
-								.children(kept >= MAX_KEPT ? t(messages.all) : String(kept)),
-						),
+					h.h2
+						.id('sharing-kept-title')
+						.class('m-0 text-lg font-semibold text-contrast')
+						.children(t(messages.versionsKept)),
 					// Saves when released, so dragging past a value deletes nothing.
-					h.input
-						.attrs({
-							type: 'range',
-							min: '1',
-							max: String(MAX_KEPT),
-							step: '1',
-							'aria-labelledby': 'sharing-kept-title',
-						})
-						.prop('value', String(kept))
-						.prop('disabled', model.saving || !AsyncResult.isSuccess(history))
-						.class(
-							'h-5! min-h-0! w-full cursor-pointer appearance-auto! bg-transparent! p-0! shadow-none! accent-brand disabled:cursor-not-allowed',
-						)
-						.on('input', ({ value }) => Message.Slid({ value: Number(value) }))
-						.on('change', ({ value }) => Message.Released({ value: Number(value) })),
+					Slider(h, {
+						value: kept,
+						min: 1,
+						max: MAX_KEPT,
+						maxLabel: t(messages.all),
+						label: t(messages.versionsKept),
+						disabled: model.saving || !AsyncResult.isSuccess(history),
+						onInput: (value) => Message.Slid({ value }),
+						onChange: (value) => Message.Released({ value }),
+					}),
 				),
 		)
 	},

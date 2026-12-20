@@ -162,6 +162,26 @@ export const BreadcrumbsNoDeps = Html.component({
 			visual: { icon },
 		})
 
+		const discover = (projectType: string) =>
+			projectType === 'server'
+				? t(messages.discoverServers)
+				: t(messages.discover, { projectType: formatProjectTypeSentence(t, projectType, 2) })
+		// The old trail kept the instance's Browse page, where its projects are found, under them.
+		const browseCrumbs: ReadonlyArray<Crumb> =
+			inInstance === undefined || inProject === undefined || project === undefined
+				? []
+				: [
+						root(
+							`browse:${project.projectType}`,
+							discover(project.projectType),
+							AppRoute.Browse.href({
+								params: { projectType: project.projectType },
+								search: { i: inProject.search.i, core: inProject.search.core },
+							}),
+							CompassIcon,
+						),
+					]
+
 		const trail: ReadonlyArray<Crumb> = (() => {
 			switch (route._tag) {
 				case 'Home':
@@ -177,15 +197,14 @@ export const BreadcrumbsNoDeps = Html.component({
 					return [root('servers', t(messages.servers), AppRoute.Servers.href({}), ServerStackIcon)]
 				case 'Browse': {
 					const { projectType } = route.params
-					const label =
-						projectType === 'server'
-							? t(messages.discoverServers)
-							: t(messages.discover, {
-									projectType: formatProjectTypeSentence(t, projectType, 2),
-								})
 					return [
 						...instanceCrumbs,
-						root(`browse:${projectType}`, label, AppRoute.print(route), CompassIcon),
+						root(
+							`browse:${projectType}`,
+							discover(projectType),
+							AppRoute.print(route),
+							CompassIcon,
+						),
 					]
 				}
 				case 'Skins':
@@ -207,10 +226,11 @@ export const BreadcrumbsNoDeps = Html.component({
 				case 'Description':
 				case 'Versions':
 				case 'Gallery':
-					return [...instanceCrumbs, ...projectCrumbs]
+					return [...instanceCrumbs, ...browseCrumbs, ...projectCrumbs]
 				case 'Version':
 					return [
 						...instanceCrumbs,
+						...browseCrumbs,
 						...projectCrumbs,
 						root(
 							`version:${route.params.version}`,

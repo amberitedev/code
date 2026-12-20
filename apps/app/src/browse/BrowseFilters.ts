@@ -1,4 +1,5 @@
 import type { Category, GameVersion, Loader } from '@amberite/contracts/modrinth'
+import { sortedCategories } from '@amberite/shared/categories'
 import { Accordion } from '@amberite/ui/components/base/Accordion'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
@@ -12,8 +13,8 @@ import type { Icon } from '@amberite/ui/icons/Icon'
 import {
 	DEFAULT_MOD_LOADERS,
 	DEFAULT_SHADER_LOADERS,
+	formatCategory,
 	getCategoryHeaderMessage,
-	getCategoryMessage,
 	getLoaderMessage,
 } from '@amberite/ui/utils/tag-messages'
 import { getProjectTypeIcon } from '@amberite/ui/utils/auto-icons'
@@ -51,6 +52,7 @@ import RadioTowerIcon from '@modrinth/assets/icons/radio-tower.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
 import SparklesIcon from '@modrinth/assets/icons/sparkles.svg?view'
+import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -114,6 +116,7 @@ const messages = defineMessages({
 		defaultMessage: 'Unlocking this filter may allow you to install incompatible content.',
 	},
 	unlock: { id: 'search.filter.locked.default.unlock', defaultMessage: 'Unlock filter' },
+	sync: { id: 'search.filter.locked.instance.sync', defaultMessage: 'Sync with instance' },
 	dependsOn: {
 		id: 'search.filter_type.compatible_dependency_project_ids',
 		defaultMessage: 'Depends on',
@@ -282,8 +285,13 @@ const advancedGroup = (intl: VIntl, projectType: string): FilterGroup | undefine
 /** The loaders each project type can be filtered by. */
 const LOADER_TYPES = ['mod', 'modpack', 'shader'] as const
 
-/** Category headers in the order Modrinth lists them; any other follows. */
-const HEADER_ORDER = ['categories', 'features', 'performance impact', 'resolutions']
+/** A project type's categories in Modrinth's order. */
+const categoriesOf = (intl: VIntl, categories: ReadonlyArray<Category>, projectType: string) =>
+	sortedCategories(
+		categories.filter((c) => c.projectType === projectType),
+		(name) => formatCategory(intl.formatMessage, name),
+		intl.locale,
+	)
 
 /** The filter sections the sidebar shows for a project type: version, loader, then categories. */
 export const filterGroups = (
@@ -303,9 +311,8 @@ export const filterGroups = (
 		? tags.loaders.filter((loader) => loader.supportedProjectTypes.includes(projectType))
 		: []
 	const advanced = advancedGroup(intl, projectType)
-	const headers = [
-		...new Set(tags.categories.filter((c) => c.projectType === categoryType).map((c) => c.header)),
-	].sort((a, b) => HEADER_ORDER.indexOf(a) - HEADER_ORDER.indexOf(b))
+	const categories = categoriesOf(intl, tags.categories, categoryType)
+	const headers = [...new Set(categories.map((c) => c.header))]
 	const dependsOn = {
 		id: DEPENDS_ON,
 		title: intl.formatMessage(
@@ -357,21 +364,18 @@ export const filterGroups = (
 				id: `category:${header}`,
 				title: message ? intl.formatMessage(message) : header,
 				modes: 'both' as const,
-				options: tags.categories
-					.filter((c) => c.projectType === categoryType && c.header === header)
-					.map((c) => {
-						const label = getCategoryMessage(c.name)
-						return {
-							id: c.name,
-							label: label ? intl.formatMessage(label) : c.name,
-							icon: getCategoryIcon(c.name),
-							color: undefined,
-						}
-					}),
+				options: categories
+					.filter((c) => c.header === header)
+					.map((c) => ({
+						id: c.name,
+						label: formatCategory(intl.formatMessage, c.name),
+						icon: getCategoryIcon(c.name),
+						color: undefined,
+					})),
 			}
 		}),
-		// The App lists it after the categories, whatever the type.
-		dependsOn,
+		// A modpack's "Included content" follows the categories; every other type's "Depends on" comes last.
+		...(projectType === 'modpack' ? [dependsOn] : []),
 		...(projectType === 'mod' || projectType === 'modpack'
 			? [
 					{
@@ -412,6 +416,7 @@ export const filterGroups = (
 						],
 					},
 				]),
+		...(projectType === 'modpack' ? [] : [dependsOn]),
 		...(advanced === undefined ? [] : [advanced]),
 	]
 }
@@ -452,6 +457,7 @@ export const serverFilterGroups = (
 		icon,
 		color: undefined,
 	})
+	const categories = categoriesOf(intl, tags.categories, 'minecraft_java_server')
 	return [
 		{
 			id: 'server_content_type',
@@ -468,20 +474,14 @@ export const serverFilterGroups = (
 				id: `server_category_${header}`,
 				title: message ? intl.formatMessage(message) : header,
 				modes: 'include' as const,
-				options: tags.categories
-					.filter((c) => c.projectType === 'minecraft_java_server' && c.header === header)
-					.map((c) => {
-						const label = getCategoryMessage(c.name)
-						return option(
+				options: categories
+					.filter((c) => c.header === header)
+					.map((c) =>
+						option(
 							c.name,
-							label ? intl.formatMessage(label) : c.name,
+							formatCategory(intl.formatMessage, c.name),
 							getCategoryIcon(SERVER_CATEGORY_ICON_MAP[c.name] ?? c.name),
-						)
-					})
-					.sort(
-						(a, b) =>
-							Number(b.id === 'pokemon') - Number(a.id === 'pokemon') ||
-							a.label.localeCompare(b.label, intl.locale, { numeric: true }),
+						),
 					),
 			}
 		}),
@@ -873,6 +873,7 @@ export const FilterSection = <M>(
 		onOpened,
 		onClosed,
 		onUnlock,
+		onSync,
 		content,
 	}: {
 		readonly intl: VIntl
@@ -898,6 +899,8 @@ export const FilterSection = <M>(
 		readonly onOpened: M
 		readonly onClosed: M
 		readonly onUnlock: M
+		/** Locks an unlocked section to the instance again, for a section the instance provides. */
+		readonly onSync?: M | undefined
 		/** Fills the section in place of its options, as "Depends on" does. */
 		readonly content?: View.Content<M, never> | undefined
 	},
@@ -1072,7 +1075,7 @@ export const FilterSection = <M>(
 							allVersions !== undefined &&
 								h.div
 									.key('all-versions')
-									.class('ml-2 mr-3 mt-1')
+									.class('ml-2 mr-3')
 									.children(
 										Checkbox(h, {
 											key: `all-versions:${group.id}`,
@@ -1081,6 +1084,16 @@ export const FilterSection = <M>(
 											onInput: allVersions.onInput,
 											label: intl.formatMessage(messages.allVersions),
 										}),
+									),
+							onSync !== undefined &&
+								h.div
+									.key('sync')
+									.class('mt-2 ml-3 mr-4')
+									.children(
+										Button(h)
+											.class('w-fit')
+											.on('click', onSync)
+											.children(UpdatedIcon(h), intl.formatMessage(messages.sync)),
 									),
 						),
 		},

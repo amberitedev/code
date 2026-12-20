@@ -179,7 +179,8 @@ async function capture(oldUrl: string, names: ReadonlyArray<string>, seeded: num
 /** Starts this checkout's new App on its fixture, and stops it when `work` ends. */
 async function withNewApp<T>(work: (url: string) => Promise<T>): Promise<T> {
 	const port = 5400 + Math.floor(Math.random() * 500)
-	const server = NodeChildProcess.spawn(`vp dev --port ${port} --strictPort`, {
+	// A dev stack in this checkout holds Vite's lock; this server has its own port, so it can share.
+	const server = NodeChildProcess.spawn(`vp dev --port ${port} --strictPort --bypass-lock`, {
 		cwd: NodePath.join(REPO, 'apps/app'),
 		shell: true,
 		stdio: ['ignore', 'pipe', 'pipe'],

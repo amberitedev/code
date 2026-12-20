@@ -6,6 +6,7 @@ import {
 	ScreenshotGroup,
 	ScreenshotKey,
 } from '@amberite/contracts/desktop'
+import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
@@ -49,7 +50,6 @@ import * as Stream from 'effect/Stream'
 import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { Picker } from '../../components/Picker.ts'
 import { AppRoute } from '../../routes.ts'
 import {
 	ScreenshotGroupBy,
@@ -843,24 +843,31 @@ const toolbar = (
 			onInput: (value) => Message.ChangedSearch({ search: String(value ?? '') }),
 			onClear: Message.ChangedSearch({ search: '' }),
 		}),
-		Picker(h, {
+		Combobox(h, {
 			key: 'sort',
-			icon: ArrowUpDownIcon,
+			prefix: ArrowUpDownIcon(h).class('size-5 text-primary'),
 			label: intl.formatMessage(messages.sortBy),
+			class: 'w-max',
+			menuClass: 'min-w-40',
 			value: model.sortBy,
-			options: ScreenshotSort.literals.map((sort) => [sort, intl.formatMessage(sortLabels[sort])]),
-			onPick: (sortBy) => Message.PickedSort({ sortBy }),
+			options: ScreenshotSort.literals.map((sort) => ({
+				value: sort,
+				label: intl.formatMessage(sortLabels[sort]),
+			})),
+			onSelect: (sortBy) => Message.PickedSort({ sortBy }),
 		}),
-		Picker(h, {
+		Combobox(h, {
 			key: 'group-by',
-			icon: LayoutGridIcon,
+			prefix: LayoutGridIcon(h).class('size-5 text-primary'),
 			label: intl.formatMessage(messages.groupBy),
+			class: 'w-max',
+			menuClass: 'min-w-40',
 			value: model.groupBy,
-			options: ScreenshotGroupBy.literals.map((groupBy) => [
-				groupBy,
-				intl.formatMessage(groupByLabels[groupBy]),
-			]),
-			onPick: (groupBy) => Message.PickedGroupBy({ groupBy }),
+			options: ScreenshotGroupBy.literals.map((groupBy) => ({
+				value: groupBy,
+				label: intl.formatMessage(groupByLabels[groupBy]),
+			})),
+			onSelect: (groupBy) => Message.PickedGroupBy({ groupBy }),
 		}),
 	)
 

@@ -187,9 +187,13 @@ export const DropdownFilterBar = Html.component({
 		// The old bar's icon and add button sat in 40px boxes, so its row is that tall.
 		return h.div.class('flex min-h-10 flex-wrap items-center gap-2').children(
 			h.props.showIcon !== false &&
-				FilterIcon(h)
-					.class('size-5 shrink-0 text-primary')
-					.attrs({ role: 'img', 'aria-label': h.props.label }),
+				h.span
+					.class('flex h-10 items-center')
+					.children(
+						FilterIcon(h)
+							.class('size-5 shrink-0 text-primary')
+							.attrs({ role: 'img', 'aria-label': h.props.label }),
+					),
 			...applied.map((category) => {
 				const values = picked(category.key)
 				const summary =

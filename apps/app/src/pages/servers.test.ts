@@ -36,12 +36,6 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof ServersPage>) => void) =>
 			scene
 				.shared(I18n, englishIntl)
 				.expectMount(
-					OverlayScrollbarsMount({
-						fade: true,
-						options: { overflow: { x: 'hidden', y: 'scroll' } },
-					}),
-				)
-				.expectMount(
 					OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } }),
 				),
 		),

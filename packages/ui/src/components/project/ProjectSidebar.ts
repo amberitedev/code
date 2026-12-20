@@ -438,7 +438,7 @@ export const ProjectSidebarTags = <M>(
 
 type Member = {
 	readonly role: string
-	readonly accepted: boolean
+	readonly accepted?: boolean | undefined
 	readonly isOwner?: boolean | undefined
 	readonly user: {
 		readonly id: string
@@ -472,7 +472,7 @@ export const ProjectSidebarCreators = <M>(
 		readonly orgLink: (slug: string) => string
 	},
 ) => {
-	const accepted = members.filter((member) => member.accepted)
+	const accepted = members.filter((member) => member.accepted !== false)
 	const owner = accepted.find((member) =>
 		organization
 			? (organization.members ?? []).some(
@@ -496,7 +496,7 @@ export const ProjectSidebarCreators = <M>(
 						h.a
 							.key('organization')
 							.attrs({ href: orgLink(organization.slug), target: '_blank', rel: 'noopener' })
-							.class('group flex w-fit items-center gap-2 leading-[1.2] text-primary')
+							.class('group/creator flex w-fit items-center gap-2 leading-[1.2] text-primary')
 							.children(
 								Avatar(h, {
 									key: 'organization-avatar',
@@ -509,7 +509,9 @@ export const ProjectSidebarCreators = <M>(
 								h.div
 									.class('flex flex-col flex-nowrap justify-center')
 									.children(
-										h.span.class('font-medium group-hover:underline').children(organization.name),
+										h.span
+											.class('font-medium group-hover/creator:underline')
+											.children(organization.name),
 										h.span
 											.class('flex items-center gap-1 text-sm font-normal text-secondary')
 											.children(OrganizationIcon(h), intl.formatMessage(messages.organization)),
@@ -523,7 +525,7 @@ export const ProjectSidebarCreators = <M>(
 				h.a
 					.key(member.user.id)
 					.attr('href', userLink(member.user.username))
-					.class('group flex w-fit items-center gap-2 leading-[1.2] text-primary')
+					.class('group/creator flex w-fit items-center gap-2 leading-[1.2] text-primary')
 					.children(
 						Avatar(h, {
 							key: `member:${member.user.id}`,
@@ -536,10 +538,10 @@ export const ProjectSidebarCreators = <M>(
 						}),
 						h.div.class('flex flex-col').children(
 							h.span
-								.class('flex w-full flex-nowrap items-center gap-1 group-hover:underline')
+								.class('flex w-full flex-nowrap items-center gap-1 group-hover/creator:underline')
 								.children(
 									h.span.class('min-w-0 overflow-hidden truncate').children(member.user.username),
-									member === owner &&
+									member.isOwner === true &&
 										Tooltip(h, {
 											key: 'owner',
 											text: intl.formatMessage(messages.owner),

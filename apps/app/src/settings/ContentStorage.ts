@@ -301,6 +301,7 @@ export const ContentStorage = Html.component({
 							input: (input) => input.on('change', Message.CommittedLimit()),
 						}),
 					),
+					h.hr.class('m-0 w-full border-0 border-t border-solid border-surface-5'),
 				)
 		},
 	})

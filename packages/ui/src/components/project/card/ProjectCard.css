@@ -31,6 +31,9 @@
 	grid-area: tags;
 }
 @container (width < 850px) {
+	.project-card__icon {
+		--_override-size: 64px;
+	}
 	.grid-project-card-list {
 		grid-template:
 			'icon info stats'
@@ -69,7 +72,11 @@
 		align-items: flex-start;
 		width: 100%;
 	}
+	.grid-project-card-list__info {
+		gap: 0.125rem;
+	}
 	.project-card-summary {
 		font-size: 0.875rem;
+		line-height: 1.25rem;
 	}
 }

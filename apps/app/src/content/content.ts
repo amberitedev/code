@@ -22,9 +22,9 @@ export interface Names {
 	readonly teams: ReadonlyMap<string, ReadonlyArray<TeamMember>>
 }
 
-/** The member who owns a team: its `Owner`, else its first member. */
+/** The member who owns a team, else its first member. */
 const ownerOf = (members: ReadonlyArray<TeamMember> | undefined) =>
-	members?.find((member) => member.role === 'Owner') ?? members?.[0]
+	members?.find((member) => member.isOwner === true) ?? members?.[0]
 
 export const toEntry = (row: ContentRow, names: Names): ContentEntry => {
 	const project = row.project_id === null ? undefined : names.projects.get(row.project_id)

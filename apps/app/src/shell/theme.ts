@@ -14,6 +14,8 @@ const ThemeValue = Schema.Struct({
 	preferred: ColorTheme,
 	/** The theme on `<html>`: `preferred`, or for `system` light or cocoa as the system is. */
 	active: Schema.Literals(['dark', 'cocoa', 'light', 'oled', 'retro']),
+	/** What `system` shows now: light, or cocoa while the system is dark. */
+	system: Schema.Literals(['light', 'cocoa']),
 })
 
 const ThemeMessage = UiSchema.TaggedEnum({
@@ -47,8 +49,10 @@ export const storedTheme = themeStore.pipe(
 	Effect.orElseSucceed((): ColorTheme => 'cocoa'),
 )
 
+const systemOf = (dark: boolean): 'cocoa' | 'light' => (dark ? 'cocoa' : 'light')
+
 const activeOf = (preferred: ColorTheme, dark: boolean): ActiveTheme =>
-	preferred !== 'system' ? preferred : dark ? 'cocoa' : 'light'
+	preferred !== 'system' ? preferred : systemOf(dark)
 
 /**
  * Puts the theme's class on `<html>`, where `variables.css` reads it, and keeps the pick. Whoever
@@ -82,6 +86,7 @@ export const ProvideTheme = Html.component({
 		value: ({ model }) => ({
 			preferred: model.preferred,
 			active: activeOf(model.preferred, model.systemDark),
+			system: systemOf(model.systemDark),
 		}),
 		schema: ThemeValue,
 		receives: ['PickedTheme'],
