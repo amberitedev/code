@@ -68,6 +68,11 @@ import {
 	serverFilterGroups,
 	type FilterValue,
 } from './BrowseFilters.ts'
+import {
+	AddServerToInstance,
+	AddServerToInstanceModal,
+	ServerToAdd,
+} from './AddServerToInstance.ts'
 import { InstallToInstanceModal, Picking } from './InstallToInstanceModal.ts'
 
 /** The results per page the View menu offers. */
@@ -90,6 +95,7 @@ const messages = defineMessages({
 	followers: { id: 'browse.sort.followers', defaultMessage: 'Followers' },
 	datePublished: { id: 'browse.sort.date-published', defaultMessage: 'Date Published' },
 	dateUpdated: { id: 'browse.sort.date-updated', defaultMessage: 'Date Updated' },
+	addServerFailed: { id: 'app.browse.add-server.failed', defaultMessage: 'Could not add {server}' },
 	alreadyAdded: { id: 'app.browse.already-added', defaultMessage: 'Already added' },
 	playFailed: { id: 'browse.server.play-failed', defaultMessage: 'Could not start the game' },
 	installFailed: { id: 'browse.install-failed', defaultMessage: 'Could not install {project}' },
@@ -175,6 +181,10 @@ const Message = UiSchema.TaggedEnum({
 	NeededMinecraftAccount: { projectId: Schema.String },
 	FailedPlay: { projectId: Schema.String, reason: Schema.String },
 	ClosedMinecraftRequired: {},
+	ClickedAddServer: { server: ServerToAdd },
+	ClosedAddServer: {},
+	AddedServer: { projectId: Schema.String },
+	FailedAddServer: { name: Schema.String, reason: Schema.String },
 	ClickedBack: {},
 	ClosedPicker: {},
 	Installed: { projectId: Schema.String },
@@ -209,6 +219,10 @@ export const BrowsePage = Html.component({
 		hideInstalled: Schema.Boolean,
 		installing: Schema.Array(Schema.String),
 		minecraftRequired: Schema.Boolean,
+		/** The server waiting for an instance to go into. */
+		addingServer: Schema.NullOr(ServerToAdd),
+		/** Servers added to an instance since the page opened. */
+		addedServers: Schema.Array(Schema.String),
 		/** Servers installed to be played, once the install finishes. */
 		playing: Schema.Record(Schema.String, Schema.Struct(ServerInstall.fields)),
 		/** The title of each project an install was asked for, to name it if the install fails. */
@@ -301,6 +315,8 @@ export const BrowsePage = Html.component({
 			installing: [],
 			minecraftRequired: false,
 			playing: {},
+			addingServer: null,
+			addedServers: [],
 			titles: {},
 			picking: null,
 			duplicating: null,
@@ -381,6 +397,32 @@ export const BrowsePage = Html.component({
 						},
 					}),
 				),
+			// With an instance open the server goes straight into it, otherwise the user picks one.
+			ClickedAddServer: ($, { server }) =>
+				$.props.instanceId === undefined || $.props.coreId !== undefined
+					? $.evolve({ addingServer: server })
+					: $.run(
+							AddServerToInstance.make({ instanceId: $.props.instanceId, ...server }).pipe(
+								Command.match({
+									onSuccess: () => Message.AddedServer({ projectId: server.projectId }),
+									onFailure: (error) =>
+										Message.FailedAddServer({ name: server.name, reason: error.reason }),
+								}),
+							),
+						),
+			FailedAddServer: ($, { name, reason }) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(messages.addServerFailed, { server: name }),
+							text: reason,
+							type: 'error',
+						},
+					}),
+				),
+			ClosedAddServer: ($) => $.evolve({ addingServer: null }),
+			AddedServer: ($, { projectId }) => $.evolve({ addedServers: (ids) => [...ids, projectId] }),
 			ClickedBack: ($) =>
 				$.props.instanceId === undefined
 					? $.model
@@ -702,7 +744,9 @@ export const BrowsePage = Html.component({
 																	params: { id: hit.slug ?? hit.projectId },
 																	search,
 																}),
-																installed: [...serverProjectIds].includes(hit.projectId),
+																installed:
+																	serverProjectIds.has(hit.projectId) ||
+																	model.addedServers.includes(hit.projectId),
 																busy: model.installing.includes(hit.projectId),
 																ping:
 																	pings?.[hit.minecraftJavaServer?.address ?? '']?.ping ??
@@ -733,6 +777,14 @@ export const BrowsePage = Html.component({
 						props: { picking: model.picking },
 						onEmit: { Closed: () => Message.ClosedPicker() },
 					}),
+					AddServerToInstanceModal(h, {
+						key: 'add-server',
+						props: { adding: model.addingServer },
+						onEmit: {
+							Closed: () => Message.ClosedAddServer(),
+							Added: ({ projectId }) => Message.AddedServer({ projectId }),
+						},
+					}),
 					MinecraftRequiredModal(h, {
 						key: 'minecraft-required',
 						props: { open: model.minecraftRequired },
@@ -762,6 +814,7 @@ export const BrowsePage = Html.component({
 				InstallModpack.layer,
 				InstallServerProject.layer,
 				JoinServerProject.layer,
+				AddServerToInstance.layer,
 				ServerPings.layer,
 			),
 		),
@@ -892,8 +945,20 @@ const ServerCard = (
 				),
 				trigger: IconButton(h, {
 					label: intl.formatMessage(commonMessages.addServerToInstanceButton),
-					disabled: installed,
-				}).children(installed ? CheckIcon(h) : PlusIcon(h)),
+					disabled: installed || address == null,
+				})
+					.on(
+						'click',
+						Message.ClickedAddServer({
+							server: {
+								projectId: hit.projectId,
+								name: hit.title,
+								address: address ?? '',
+								contentKind: content?.kind ?? null,
+							},
+						}),
+					)
+					.children(installed ? CheckIcon(h) : PlusIcon(h)),
 			}),
 			Button(h, { disabled: busy || address == null || content == null })
 				.key('play')
