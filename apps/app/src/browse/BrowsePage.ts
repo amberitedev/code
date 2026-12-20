@@ -50,7 +50,6 @@ import * as Stream from 'effect/Stream'
 import { Command, Component, Head, Router, Subscription, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { OnboardingSidebar } from '../account/components/Onboarding.ts'
 import { causeMessage } from '../causeMessage.ts'
 import { CopyText } from '../CopyText.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
@@ -973,92 +972,89 @@ export const BrowsePage = Html.component({
 						: loaded.hits
 			return PageLayout(h, {
 				loading: AsyncResult.isInitial(results),
-				sidebar: h.div.class('flex flex-col').children(
-					OnboardingSidebar(h, {}),
-					h.div.class('flex flex-col').children(
-						hideable &&
-							HideInstalled(h, {
-								label:
-									projectType === 'server' && instanceId !== undefined
-										? intl.formatMessage(messages.hideAddedServers)
-										: instanceId === undefined
-											? intl.formatMessage(messages.hideInstalledModpacks)
-											: undefined,
+				sidebar: [
+					hideable &&
+						HideInstalled(h, {
+							label:
+								projectType === 'server' && instanceId !== undefined
+									? intl.formatMessage(messages.hideAddedServers)
+									: instanceId === undefined
+										? intl.formatMessage(messages.hideInstalledModpacks)
+										: undefined,
+							intl,
+							value: hideInstalled,
+							onInput: (hide) => Message.HidInstalled({ hide }),
+						}),
+					// Advanced exclusions open as the settings last left them, so it waits for them.
+					...groups
+						.filter((group) => group.id !== 'advanced' || settings !== undefined)
+						.map((group) =>
+							FilterSection(h, {
 								intl,
-								value: hideInstalled,
-								onInput: (hide) => Message.HidInstalled({ hide }),
-							}),
-						// Advanced exclusions open as the settings last left them, so it waits for them.
-						groups
-							.filter((group) => group.id !== 'advanced' || settings !== undefined)
-							.map((group) =>
-								FilterSection(h, {
-									intl,
-									group,
-									selected: selected.filter((s) => s.type === group.id),
-									expanded: group.options
-										.filter((option) => model.opened[`${group.id}/${option.id}`])
-										.map((option) => option.id),
-									open:
-										model.opened[group.id] ??
-										(projectType === 'server'
-											? !CLOSED_SERVER_GROUPS.includes(group.id)
-											: group.id === 'advanced'
-												? settings?.advancedFiltersCollapsed === false
-												: lockedGroup(group.id) ||
-													group.id === DEPENDS_ON ||
-													group.id.startsWith('category:') ||
-													group.id === 'environment' ||
-													group.id === 'license'),
-									locked: lockedGroup(group.id),
-									provided: optionLabel(groups, {
-										type: group.id,
-										option: providedOf(group.id) ?? '',
-									}),
-									...(group.id === 'game_version' || group.id === 'server_game_version'
-										? {
-												allVersions: {
-													value: model.allVersions,
-													onInput: (all: boolean) => Message.ToggledAllVersions({ all }),
-												},
-											}
-										: {}),
-									query: model.searches[group.id] ?? '',
-									showMore: model.opened[`more/${group.id}`] === true,
-									onQuery: (query) => Message.SearchedOptions({ id: group.id, query }),
-									onShowMore: Message.ToggledSubOptions({ id: `more/${group.id}` }),
-									onToggle: (option, negative) =>
-										Message.ToggledFilter({ type: group.id, option, negative }),
-									onExpand: (option) => Message.ToggledSubOptions({ id: `${group.id}/${option}` }),
-									onOpened: Message.OpenedGroup({ id: group.id }),
-									onClosed: Message.ClosedGroup({ id: group.id }),
-									onUnlock: Message.Unlocked({ id: group.id }),
-									...(group.id === DEPENDS_ON
-										? {
-												content: DependsOn(h, {
-													intl,
-													modpack: projectType === 'modpack',
-													selected,
-													projects: dependencyProjects,
-													open: model.dependsOpen,
-													text: model.dependsText,
-													results: dependsResults,
-													draft: model.draftTypes,
-													typesOpen: model.typesOpen,
-													onOpenChange: (open) => Message.ChangedDependsOpen({ open }),
-													onInput: (text) => Message.TypedDependsOn({ text }),
-													onPick: (id) => Message.PickedDependsOn({ id }),
-													onRemove: (id) => Message.RemovedDependsOn({ id }),
-													onToggleExcluded: (id) => Message.ExcludedDependsOn({ id }),
-													onTypesOpenChange: (open) => Message.ChangedDependencyTypes({ open }),
-													onToggleType: (type) => Message.ToggledDependencyType({ type }),
-												}),
-											}
-										: {}),
+								group,
+								selected: selected.filter((s) => s.type === group.id),
+								expanded: group.options
+									.filter((option) => model.opened[`${group.id}/${option.id}`])
+									.map((option) => option.id),
+								open:
+									model.opened[group.id] ??
+									(projectType === 'server'
+										? !CLOSED_SERVER_GROUPS.includes(group.id)
+										: group.id === 'advanced'
+											? settings?.advancedFiltersCollapsed === false
+											: lockedGroup(group.id) ||
+												group.id === DEPENDS_ON ||
+												group.id.startsWith('category:') ||
+												group.id === 'environment' ||
+												group.id === 'license'),
+								locked: lockedGroup(group.id),
+								provided: optionLabel(groups, {
+									type: group.id,
+									option: providedOf(group.id) ?? '',
 								}),
-							),
-					),
-				),
+								...(group.id === 'game_version' || group.id === 'server_game_version'
+									? {
+											allVersions: {
+												value: model.allVersions,
+												onInput: (all: boolean) => Message.ToggledAllVersions({ all }),
+											},
+										}
+									: {}),
+								query: model.searches[group.id] ?? '',
+								showMore: model.opened[`more/${group.id}`] === true,
+								onQuery: (query) => Message.SearchedOptions({ id: group.id, query }),
+								onShowMore: Message.ToggledSubOptions({ id: `more/${group.id}` }),
+								onToggle: (option, negative) =>
+									Message.ToggledFilter({ type: group.id, option, negative }),
+								onExpand: (option) => Message.ToggledSubOptions({ id: `${group.id}/${option}` }),
+								onOpened: Message.OpenedGroup({ id: group.id }),
+								onClosed: Message.ClosedGroup({ id: group.id }),
+								onUnlock: Message.Unlocked({ id: group.id }),
+								...(group.id === DEPENDS_ON
+									? {
+											content: DependsOn(h, {
+												intl,
+												modpack: projectType === 'modpack',
+												selected,
+												projects: dependencyProjects,
+												open: model.dependsOpen,
+												text: model.dependsText,
+												results: dependsResults,
+												draft: model.draftTypes,
+												typesOpen: model.typesOpen,
+												onOpenChange: (open) => Message.ChangedDependsOpen({ open }),
+												onInput: (text) => Message.TypedDependsOn({ text }),
+												onPick: (id) => Message.PickedDependsOn({ id }),
+												onRemove: (id) => Message.RemovedDependsOn({ id }),
+												onToggleExcluded: (id) => Message.ExcludedDependsOn({ id }),
+												onTypesOpenChange: (open) => Message.ChangedDependencyTypes({ open }),
+												onToggleType: (type) => Message.ToggledDependencyType({ type }),
+											}),
+										}
+									: {}),
+							}),
+						),
+				],
 				main: h.div.class('flex flex-col gap-2 p-6').children(
 					target !== undefined &&
 						h.div

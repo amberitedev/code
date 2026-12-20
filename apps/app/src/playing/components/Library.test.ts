@@ -13,7 +13,7 @@ import { englishIntl } from '../../i18n.ts'
 import { CreateInstanceGroup, PlayInstance, SetInstanceGroupOrder } from '../commands.ts'
 import { defaultLibraryDisplay } from '../library.ts'
 import { instance } from '../testInstance.ts'
-import { LibraryEvents, LibraryNoDeps, LoadLibraryDisplay, SaveLibraryDisplay } from './Library.ts'
+import { LibraryEvents, LibraryNoDeps, SaveLibraryDisplay } from './Library.ts'
 
 /** Instances on screen: the search field focuses its input on click. */
 const listed = (s: HtmlScene.Steps<typeof LibraryNoDeps>, instances: ReadonlyArray<Instance>) =>
@@ -46,7 +46,7 @@ const scene = (
 		steps(
 			scene
 				.shared(I18n, englishIntl)
-				.resolve(LoadLibraryDisplay, display)
+				.loaded('display', display)
 				.loaded('processes', [])
 				.loaded('launching', [])
 				.loaded('hidden', ['Hidden'])

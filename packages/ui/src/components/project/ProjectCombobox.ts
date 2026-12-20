@@ -89,40 +89,42 @@ export const ProjectCombobox = <M>(
 							input: (input) => combobox.input(input).attr('autofocus', autofocus ? '' : undefined),
 						}),
 					),
-					combobox.positioner(h.div.class('z-[9999]')).children(
-						combobox
-							.popup(
-								h.div
-									.class(
-										'floating-menu flex max-h-72 flex-col gap-0.5 overflow-y-auto rounded-xl bg-surface-3 p-1 shadow-lg ring-1 ring-surface-5',
-									)
-									.style({ width: 'var(--anchor-width)' }),
-							)
-							.children(
-								combobox
-									.empty(h.div.class('px-3 py-2 text-center text-sm text-secondary'))
-									.children(results === undefined ? loadingLabel : noResultsLabel),
-								combobox.list(h.div.class('flex flex-col gap-0.5')).children(
-									combobox.items.map((item) => {
-										const project = results?.find((result) => result.id === item.value)
-										return combobox
-											.item({ element: h.div.key(item.value), value: item.value })
-											.class(
-												'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left font-medium text-contrast data-[highlighted]:bg-surface-4',
-											)
-											.children(
-												project?.iconUrl
-													? h.img
-															.attr('src', project.iconUrl)
-															.attr('alt', '')
-															.class('size-6 shrink-0 rounded-md object-cover')
-															.key('icon')
-													: PackageIcon(h).class('size-6 shrink-0 text-secondary'),
-												h.span.class('min-w-0 truncate').children(item.label),
-											)
-									}),
+					combobox
+						.positioner(h.div.class('z-[9999] m-0 overflow-visible border-0 bg-transparent p-0'))
+						.children(
+							combobox
+								.popup(
+									h.div
+										.class(
+											'floating-menu flex max-h-72 flex-col gap-0.5 overflow-y-auto rounded-xl bg-surface-3 p-1 shadow-lg ring-1 ring-surface-5',
+										)
+										.style({ width: 'var(--anchor-width)' }),
+								)
+								.children(
+									combobox
+										.empty(h.div.class('px-3 py-2 text-center text-sm text-secondary'))
+										.children(results === undefined ? loadingLabel : noResultsLabel),
+									combobox.list(h.div.class('flex flex-col gap-0.5')).children(
+										combobox.items.map((item) => {
+											const project = results?.find((result) => result.id === item.value)
+											return combobox
+												.item({ element: h.div.key(item.value), value: item.value })
+												.class(
+													'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left font-medium text-contrast data-[highlighted]:bg-surface-4',
+												)
+												.children(
+													project?.iconUrl
+														? h.img
+																.attr('src', project.iconUrl)
+																.attr('alt', '')
+																.class('size-6 shrink-0 rounded-md object-cover')
+																.key('icon')
+														: PackageIcon(h).class('size-6 shrink-0 text-secondary'),
+													h.span.class('min-w-0 truncate').children(item.label),
+												)
+										}),
+									),
 								),
-							),
-					),
+						),
 				),
 	})

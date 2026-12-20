@@ -13,6 +13,7 @@ import { Locator } from 'effect/ui/testing'
 import { englishIntl } from '../i18n.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { ProjectPage } from './ProjectPage.ts'
+import { IntoSidebar } from '../shell/sidebar.ts'
 
 const published = DateTime.makeUnsafe(0)
 
@@ -128,16 +129,7 @@ const quiet = (s: Steps) =>
 		.keepPending('tags')
 		.keepPending('team')
 		.expectMount(OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } }))
-		.expectMount(
-			OverlayScrollbarsMount({ fade: true, options: { overflow: { x: 'hidden', y: 'scroll' } } }),
-		)
-		.expectMount(
-			OverlayScrollbarsMount({
-				self: true,
-				fade: true,
-				options: { overflow: { x: 'hidden', y: 'scroll' } },
-			}),
-		)
+		.expectMount(IntoSidebar())
 
 const scene = (
 	props: Schema.Schema.Type<typeof ProjectPage.props>,
