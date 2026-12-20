@@ -28,6 +28,7 @@ import { ProjectCard } from '@amberite/ui/components/project/card/ProjectCard'
 import { ProjectCardList } from '@amberite/ui/components/project/ProjectCardList'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { useGhostReveal } from '@amberite/ui/composables/use-ghost-reveal'
+import { StickyObserverMount } from '@amberite/ui/composables/sticky-observer'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages, getProjectTypeCategoryMessage } from '@amberite/ui/utils/common-messages'
@@ -41,16 +42,27 @@ import LockIcon from '@modrinth/assets/icons/lock.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, Component, Head, Router, Subscription, UiSchema, type View } from 'effect/ui'
+import {
+	Command,
+	Component,
+	Head,
+	Mount,
+	Router,
+	Subscription,
+	UiSchema,
+	type View,
+} from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../causeMessage.ts'
+import { InstanceIcon } from '../components/InstanceIcon.ts'
 import { CopyText } from '../CopyText.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import {
@@ -146,6 +158,25 @@ const VIEW_SIZES = [5, 10, 15, 20, 50, 100] as const
 /** The project types Browse has tabs for, in the old order. */
 const TABS = ['modpack', 'mod', 'resourcepack', 'datapack', 'shader', 'server'] as const
 
+/**
+ * The filters an instance decides until they are unlocked, as the old Browse gave them: none for
+ * resource packs, which fit any version, and the vanilla shader loader in place of the version.
+ */
+export const providedBy = (
+	projectType: string,
+	target: { readonly gameVersion: string; readonly loader: string } | undefined,
+) => {
+	if (target === undefined || projectType === 'resourcepack') return []
+	if (projectType === 'shader' && target.loader === 'vanilla')
+		return [{ id: 'loader', option: 'vanilla' }]
+	return [
+		{ id: 'game_version', option: target.gameVersion },
+		...(projectType === 'mod' && ['fabric', 'forge', 'quilt', 'neoforge'].includes(target.loader)
+			? [{ id: 'loader', option: target.loader }]
+			: []),
+	]
+}
+
 const messages = defineMessages({
 	searchPlaceholder: { id: 'browse.search.placeholder', defaultMessage: 'Search {projectType}...' },
 	noResults: { id: 'browse.no-results', defaultMessage: 'No results found for your query!' },
@@ -175,6 +206,7 @@ const messages = defineMessages({
 	},
 	projectActions: { id: 'app.browse.project-actions.label', defaultMessage: 'Project actions' },
 	backToInstance: { id: 'app.browse.back-to-instance', defaultMessage: 'Back to instance' },
+	installing: { id: 'app.browse.server.installing', defaultMessage: 'Installing' },
 	installingContent: { id: 'label.installing-content', defaultMessage: 'Installing content' },
 	dependsOnPill: { id: 'search.filter.dependent_project', defaultMessage: 'Depends on: {project}' },
 	includesPill: { id: 'search.filter.included_projects', defaultMessage: 'Includes: {projects}' },
@@ -239,6 +271,7 @@ const Message = UiSchema.TaggedEnum({
 	Searched: { query: Schema.String },
 	SettledSearch: { text: Schema.String },
 	ShowedGhosts: {},
+	StuckHeader: { stuck: Schema.Boolean },
 	Sorted: { sort: SearchIndex },
 	Viewed: { size: Schema.Number },
 	Paged: { page: Schema.Number },
@@ -264,6 +297,7 @@ const Message = UiSchema.TaggedEnum({
 	OpenedGroup: { id: Schema.String },
 	ClosedGroup: { id: Schema.String },
 	Unlocked: { id: Schema.String },
+	Relocked: { id: Schema.String },
 	HidInstalled: { hide: Schema.Boolean },
 	ClickedInstall: {
 		projectId: Schema.String,
@@ -315,6 +349,8 @@ export const BrowsePage = Html.component({
 		text: Schema.String,
 		/** Ghost cards have stood in for the results, so the results fade in when they land. */
 		hadGhosts: Schema.Boolean,
+		/** The instance header has scrolled to the top and sticks there. */
+		headerStuck: Schema.Boolean,
 		query: Schema.String,
 		sort: SearchIndex,
 		size: Schema.Number,
@@ -427,7 +463,6 @@ export const BrowsePage = Html.component({
 				const instance = queries.instance[0]?.result
 				const target =
 					instance !== undefined && AsyncResult.isSuccess(instance) ? instance.value : undefined
-				const locked = (id: string) => target !== undefined && !model.unlocked.includes(id)
 				const selected = settle(
 					model.selected,
 					props.projectType,
@@ -451,15 +486,11 @@ export const BrowsePage = Html.component({
 					limit: model.size,
 					filters: [
 						anyOf('project_types', [props.projectType]),
-						...(target !== undefined && locked('game_version')
-							? [anyOf('game_versions', [target.gameVersion])]
-							: []),
-						...(target !== undefined &&
-						locked('loader') &&
-						target.loader !== 'vanilla' &&
-						props.projectType === 'mod'
-							? [anyOf('categories', [target.loader])]
-							: []),
+						...providedBy(props.projectType, target)
+							.filter(({ id }) => !model.unlocked.includes(id))
+							.map(({ id, option }) =>
+								anyOf(id === 'game_version' ? 'game_versions' : 'categories', [option]),
+							),
 						...clausesOf(selected, props.projectType),
 					],
 				}
@@ -471,6 +502,7 @@ export const BrowsePage = Html.component({
 		init: ({ props }) => ({
 			text: '',
 			hadGhosts: false,
+			headerStuck: false,
 			query: '',
 			sort: 'relevance',
 			size: 20,
@@ -522,6 +554,7 @@ export const BrowsePage = Html.component({
 			SettledSearch: ($, { text }) =>
 				text === $.model.text ? $.evolve({ query: text, page: 0 }) : $.model,
 			ShowedGhosts: ($) => $.evolve({ hadGhosts: true }),
+			StuckHeader: ($, { stuck }) => $.evolve({ headerStuck: stuck }),
 			Sorted: ($, { sort }) => $.evolve({ sort, page: 0 }),
 			Viewed: ($, { size }) => $.evolve({ size, page: 0 }),
 			Paged: ($, { page }) => $.evolve({ page }),
@@ -683,7 +716,20 @@ export const BrowsePage = Html.component({
 						)
 					: next
 			},
-			Unlocked: ($, { id }) => $.evolve({ unlocked: (ids) => [...ids, id], page: 0 }),
+			// The section stays open on its options, as the old one did around its unlock button.
+			Unlocked: ($, { id }) =>
+				$.evolve({
+					unlocked: (ids) => [...ids, id],
+					opened: (opened) => ({ ...opened, [id]: true }),
+					page: 0,
+				}),
+			Relocked: ($, { id }) =>
+				$.evolve({
+					unlocked: (ids) => ids.filter((unlocked) => unlocked !== id),
+					selected: (selected) => selected.filter((s) => s.type !== id),
+					opened: (opened) => ({ ...opened, [id]: false }),
+					page: 0,
+				}),
 			// Modpacks keep the choice in the settings, as the old App did; an instance's is this page's.
 			HidInstalled: ($, { hide }) =>
 				$.props.projectType === 'modpack'
@@ -895,16 +941,10 @@ export const BrowsePage = Html.component({
 					: projectType === 'server'
 						? serverFilterGroups(intl, tags, versions)
 						: filterGroups(intl, projectType, tags, versions)
+			const provided = providedBy(projectType, target)
+			const providedOf = (id: string) => provided.find((filter) => filter.id === id)?.option
 			const lockedGroup = (id: string) =>
-				target !== undefined &&
-				!model.unlocked.includes(id) &&
-				(id === 'game_version' || (id === 'loader' && projectType === 'mod'))
-			const providedOf = (id: string) =>
-				id === 'game_version'
-					? target?.gameVersion
-					: id === 'loader' && target?.loader !== 'vanilla'
-						? target?.loader
-						: undefined
+				providedOf(id) !== undefined && !model.unlocked.includes(id)
 			const tabs = TABS.filter((tab) => target === undefined || tab !== 'modpack').filter(
 				(tab) => target === undefined || tab !== 'server',
 			)
@@ -1031,6 +1071,9 @@ export const BrowsePage = Html.component({
 								onOpened: Message.OpenedGroup({ id: group.id }),
 								onClosed: Message.ClosedGroup({ id: group.id }),
 								onUnlock: Message.Unlocked({ id: group.id }),
+								...(providedOf(group.id) === undefined
+									? {}
+									: { onSync: Message.Relocked({ id: group.id }) }),
 								...(group.id === DEPENDS_ON
 									? {
 											content: DependsOn(h, {
@@ -1060,7 +1103,13 @@ export const BrowsePage = Html.component({
 					target !== undefined &&
 						h.div
 							.class(
-								'sticky top-0 z-20 -mx-6 -mt-6 mb-4 border-0 border-b border-solid border-surface-5 bg-surface-1 px-6 py-4',
+								'sticky top-0 z-20 -mx-6 -mt-6 mb-4 rounded-tl-[--radius-xl] border-0 border-b border-solid border-surface-5 bg-surface-1 px-6 py-4',
+								model.headerStuck && 'border-t',
+							)
+							.onMount(
+								StickyObserverMount({ label: 'BrowseInstallHeader' }).pipe(
+									Mount.map((stuck) => Message.StuckHeader({ stuck })),
+								),
 							)
 							.children(
 								PageHeader(h, {
@@ -1070,13 +1119,28 @@ export const BrowsePage = Html.component({
 									mainClass: 'items-center',
 									titleClass: 'leading-8',
 									leading: [
-										IconButton(h, {
-											label: intl.formatMessage(messages.backToInstance),
-											size: 'xl',
-										})
-											.attr('title', intl.formatMessage(messages.backToInstance))
-											.on('click', Message.ClickedBack())
-											.children(LeftArrowIcon(h)),
+										Tooltip(h, {
+											key: 'back',
+											text: intl.formatMessage(messages.backToInstance),
+											trigger: IconButton(h, {
+												label: intl.formatMessage(messages.backToInstance),
+												size: 'xl',
+											})
+												.on('click', Message.ClickedBack())
+												.children(LeftArrowIcon(h)),
+										}),
+										// The old header showed an instance's own icon, and no placeholder.
+										target.iconPath !== null &&
+											InstanceIcon(h, {
+												key: 'icon',
+												props: {
+													instanceId: target.id,
+													name: target.name,
+													iconPath: target.iconPath,
+													size: '48px',
+													class: 'shrink-0',
+												},
+											}),
 									],
 									metadata: [
 										PageHeaderMetadata(h).children(
@@ -1447,6 +1511,14 @@ const ServerCard = (
 	const server = hit.minecraftJavaServer
 	const content = server?.content
 	const address = server?.address
+	const modpack =
+		content?.kind === 'modpack' && content.projectName
+			? {
+					name: content.projectName,
+					icon: content.projectIcon,
+					custom: content.projectId === hit.projectId,
+				}
+			: undefined
 	return ProjectCard(h, {
 		key: hit.projectId,
 		intl,
@@ -1456,7 +1528,8 @@ const ServerCard = (
 		title: hit.title,
 		summary: hit.description,
 		tags: hit.categories,
-		maxTags: 2,
+		// One pill fewer leaves the modpack's name room, where the old App squeezed it to a letter.
+		maxTags: modpack === undefined ? 2 : 1,
 		excludeLoaders: true,
 		server: {
 			online: server?.ping?.data?.playersOnline ?? 0,
@@ -1464,14 +1537,7 @@ const ServerCard = (
 			recentPlays: server?.verifiedPlays2w ?? 0,
 			ping,
 			region: hit.minecraftServer?.region,
-			modpack:
-				content?.kind === 'modpack' && content.projectName
-					? {
-							name: content.projectName,
-							icon: content.projectIcon,
-							custom: content.projectId === hit.projectId,
-						}
-					: undefined,
+			modpack,
 		},
 		actions: h.div.class('flex gap-2').children(
 			Tooltip(h, {
@@ -1602,9 +1668,14 @@ const Card = (
 							}),
 						)
 						.children(
-							PlusIcon(h),
-							inInstance
-								? intl.formatMessage(commonMessages.installButton)
-								: intl.formatMessage(messages.addToInstance),
+							// Still, where the old App spun it: the App has no endless animations.
+							installing ? SpinnerIcon(h) : PlusIcon(h),
+							intl.formatMessage(
+								installing
+									? messages.installing
+									: inInstance
+										? commonMessages.installButton
+										: messages.addToInstance,
+							),
 						),
 	})
