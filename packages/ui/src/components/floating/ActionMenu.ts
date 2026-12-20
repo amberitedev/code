@@ -78,42 +78,44 @@ export const ActionMenu = <M, R = never>(
 					context: (element) => menu.contextTrigger(element),
 				}),
 				menu.mounted &&
-					menu.positioner(h.div.class('z-[9999]')).children(
-						menu
-							.popup(
-								h.div.class(
-									'floating-expand relative flex flex-col rounded-lg bg-surface-3 p-2 shadow-lg ring-1 ring-surface-5 select-none outline-none [--floating-expand-origin:var(--transform-origin)]',
-								),
-							)
-							.attr('aria-label', label)
-							.children(
-								menu.arrow(h.div.class('action-menu-arrow')),
-								options.flatMap((option) => [
-									option.divided === true &&
-										h.div
-											.key(`${option.id}:divider`)
-											.attr('role', 'separator')
-											.class('my-1 h-px bg-surface-5'),
-									(option.href === undefined
-										? menu.item({ element: h.div.key(option.id), value: option.id })
-										: menu.linkItem({
-												element: h.a.key(option.id).attr('href', option.href),
-												value: option.id,
-											})
-									)
-										.class(
-											'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0',
-											option.danger
-												? 'text-red [&>svg]:text-red'
-												: 'text-contrast [&>svg]:text-primary',
+					menu
+						.positioner(h.div.class('z-[9999] m-0 overflow-visible border-0 bg-transparent p-0'))
+						.children(
+							menu
+								.popup(
+									h.div.class(
+										'floating-expand relative flex flex-col rounded-lg bg-surface-3 p-2 shadow-lg ring-1 ring-surface-5 select-none outline-none [--floating-expand-origin:var(--transform-origin)]',
+									),
+								)
+								.attr('aria-label', label)
+								.children(
+									menu.arrow(h.div.class('action-menu-arrow')),
+									options.flatMap((option) => [
+										option.divided === true &&
+											h.div
+												.key(`${option.id}:divider`)
+												.attr('role', 'separator')
+												.class('my-1 h-px bg-surface-5'),
+										(option.href === undefined
+											? menu.item({ element: h.div.key(option.id), value: option.id })
+											: menu.linkItem({
+													element: h.a.key(option.id).attr('href', option.href),
+													value: option.id,
+												})
 										)
-										.children(
-											option.icon?.(h).attr('aria-hidden', 'true'),
-											option.label,
-											option.external === true && ExternalIcon(h).attr('aria-hidden', 'true'),
-										),
-								]),
-							),
-					),
+											.class(
+												'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0',
+												option.danger
+													? 'text-red [&>svg]:text-red'
+													: 'text-contrast [&>svg]:text-primary',
+											)
+											.children(
+												option.icon?.(h).attr('aria-hidden', 'true'),
+												option.label,
+												option.external === true && ExternalIcon(h).attr('aria-hidden', 'true'),
+											),
+									]),
+								),
+						),
 			),
 	})
