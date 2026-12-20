@@ -1,6 +1,6 @@
 import type { ContentType } from '@amberite/contracts/engine'
 import { type ProjectV3, ServerContent } from '@amberite/contracts/modrinth'
-import { Where } from '@amberite/client-runtime/instances'
+import { type EngineClient, Where } from '@amberite/client-runtime/instances'
 import { uuidV4Unsafe } from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
@@ -88,6 +88,33 @@ const ModpackOutcome = UiSchema.TaggedEnum({
 })
 
 /**
+ * Starts making an instance of this machine from a modpack version. Unless `duplicate`, a pack
+ * this machine already has is answered as `found` and nothing starts; otherwise as the new
+ * instance's id.
+ */
+export const startModpackInstance = Effect.fn('startModpackInstance')(function* (
+	engine: EngineClient,
+	pack: Omit<typeof AlreadyInstalled.Type, 'instanceId' | 'name'>,
+	duplicate: boolean,
+) {
+	if (!duplicate) {
+		const instances = yield* Stream.runHead(engine.WatchInstances())
+		const existing = Option.getOrElse(instances, () => []).find(
+			({ link }) => link?._tag === 'ModrinthModpack' && link.projectId === pack.projectId,
+		)
+		if (existing !== undefined)
+			return { found: { ...pack, instanceId: existing.id, name: existing.name } }
+	}
+	const instanceId = `local:${uuidV4Unsafe()}`
+	yield* engine.CreateModpackInstanceDiscard({
+		instanceId,
+		location: { _tag: 'FromVersionId', ...pack },
+		link: null,
+	})
+	return { instanceId }
+})
+
+/**
  * Starts making a new instance from a modpack version, which the download manager follows. The
  * instance is this machine's. Unless `duplicate`, a pack this machine already has ends as
  * `AlreadyInstalled`, for the page to ask first.
@@ -102,28 +129,13 @@ export class InstallModpack extends Command.Service<InstallModpack>()('content/I
 			(context) =>
 				({ duplicate, ...pack }) =>
 					onEngine({ _tag: 'Local' }, (engine) =>
-						Effect.gen(function* () {
-							if (!duplicate) {
-								const instances = yield* Stream.runHead(engine.WatchInstances())
-								const existing = Option.getOrElse(instances, () => []).find(
-									({ link }) =>
-										link?._tag === 'ModrinthModpack' && link.projectId === pack.projectId,
-								)
-								if (existing !== undefined)
-									return ModpackOutcome.AlreadyInstalled({
-										...pack,
-										instanceId: existing.id,
-										name: existing.name,
-									})
-							}
-							yield* engine.CreateModpackInstanceDiscard({
-								instanceId: `local:${uuidV4Unsafe()}`,
-								location: { _tag: 'FromVersionId', ...pack },
-								link: null,
-							})
-							return ModpackOutcome.Installed({ projectId: pack.projectId })
-						}),
+						startModpackInstance(engine, pack, duplicate),
 					).pipe(
+						Effect.map((started) =>
+							'found' in started
+								? ModpackOutcome.AlreadyInstalled(started.found)
+								: ModpackOutcome.Installed({ projectId: pack.projectId }),
+						),
 						Effect.catchCause((cause) =>
 							Effect.succeed(
 								ModpackOutcome.InstallFailed({

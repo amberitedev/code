@@ -10,7 +10,7 @@ import * as Effect from 'effect/Effect'
 import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Mount, UiSchema } from 'effect/ui'
+import { Mount, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { defineMessages } from '../../composables/i18n.ts'
@@ -47,6 +47,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedTab: { value: Schema.String },
 	ClickedBack: {},
 	PoppedHistory: {},
+	ChangedOpen: { open: Schema.Boolean },
 	ToggledRail: {},
 	Resized: { width: Schema.Number },
 })
@@ -140,6 +141,8 @@ export const TabbedModal = Html.component({
 		tabs: Schema.Array(TabbedModalTab),
 		selected: Schema.String,
 		hasFooter: Schema.optional(Schema.Boolean),
+		/** On a phone, opens onto the selected tab's page instead of the list of tabs. */
+		opensOnPage: Schema.optional(Schema.Boolean),
 	}),
 	model: Schema.Struct({
 		width: Schema.NullOr(Schema.Number),
@@ -152,12 +155,17 @@ export const TabbedModal = Html.component({
 	slots: ['content', 'footer'],
 }).make({
 	init: () => ({ width: null, railExpanded: false, detail: false }),
+	subscriptions: ({ props }) => [
+		Subscription.make('open', props.open, (open) => Stream.make(Message.ChangedOpen({ open }))),
+	],
 	update: {
 		Hid: ($) => $.emit(TabbedModalEvents.Hide()),
 		AfterHid: ($) => $.evolve({ detail: false }).emit(TabbedModalEvents.AfterHide()),
 		ClickedTab: ($, { value }) =>
 			$.evolve({ detail: true }).emit(TabbedModalEvents.Selected({ value })),
 		ClickedBack: ($) => $.evolve({ detail: false }),
+		ChangedOpen: ($, { open }) =>
+			open ? $.evolve({ detail: $.props.opensOnPage === true }) : $.model,
 		// The phone's back gesture steps from a page to the list, then closes.
 		PoppedHistory: ($) =>
 			$.model.detail ? $.evolve({ detail: false }) : $.emit(TabbedModalEvents.Hide()),

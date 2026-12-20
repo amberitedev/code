@@ -1,5 +1,4 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
-import { Engine } from '@amberite/client-runtime/engine'
 import { SearchProjects } from '@amberite/client-runtime/queries/modrinth'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { IconConfig, ImportLauncherType, ModLoader } from '@amberite/contracts/engine'
@@ -48,10 +47,16 @@ import { Html } from 'effect/ui/html'
 
 import { anyOf } from '../../browse/BrowseFilters.ts'
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
-import { ModpackAlreadyInstalledModal } from '../../content/components/ModpackAlreadyInstalledModal.ts'
-import { AlreadyInstalled, InstallModpack, loadersOf } from '../../content/install.ts'
+import { loadersOf } from '../../content/install.ts'
 import { AppRoute } from '../../routes.ts'
-import { ActionFailed, newInstanceId } from '../commands.ts'
+import {
+	ChosenIcon,
+	NewInstanceRequest,
+	NewInstanceTab,
+	PickedProject,
+	Ticked,
+} from '../../shell/new-instance.ts'
+import { ActionFailed } from '../commands.ts'
 import { RecentIcons } from '../icons.ts'
 import { newInstanceLoaders, offeredGameVersions } from '../newInstance.ts'
 import { GameVersions, LoaderGameVersions, LoaderVersions } from '../versions.ts'
@@ -205,20 +210,20 @@ const messages = defineMessages({
 		id: 'creation-flow.button.import-instances',
 		defaultMessage: 'Import {count, plural, one {# instance} other {# instances}}',
 	},
-	started: { id: 'app.new-instance.started', defaultMessage: 'Installing {name}' },
+	noInstancesTitle: {
+		id: 'creation-flow.modal.import-instance.notification.no-instances-found.title',
+		defaultMessage: 'No instances found',
+	},
+	noInstancesText: {
+		id: 'creation-flow.modal.import-instance.notification.no-instances-found.text',
+		defaultMessage: 'No importable instances were found at the specified path.',
+	},
 	couldNotCreate: {
 		id: 'app.new-instance.failed',
 		defaultMessage: 'Could not create the instance',
 	},
 	removeIcon: { id: 'creation-flow.modal.custom-setup.icon.remove', defaultMessage: 'Remove icon' },
 })
-
-/**
- * The creation flow's stages, as the old instance flow had them: choose how to start, import from
- * another launcher, or pick a loader and game version.
- */
-export const NewInstanceTab = Schema.Literals(['setup-type', 'import-instance', 'custom-setup'])
-export type NewInstanceTab = typeof NewInstanceTab.Type
 
 const launchers = ImportLauncherType.literals.filter((launcher) => launcher !== 'Unknown')
 
@@ -289,25 +294,9 @@ class ProjectSearchDebounce extends Command.Service<ProjectSearchDebounce>()(
 	static readonly layer = this.toLayer(Effect.succeed(() => Effect.sleep('250 millis')))
 }
 
-/** What a project picked in the search needs, to be installed into the instance made for it. */
-const PickedProject = Schema.Struct({
-	projectId: Schema.String,
-	versionId: Schema.String,
-	title: Schema.String,
-	iconUrl: Schema.NullOr(Schema.String),
-	projectType: Schema.String,
-	loaders: Schema.Array(ModLoader),
-	gameVersions: Schema.Array(Schema.String),
-})
-type PickedProject = typeof PickedProject.Type
-
 const LoaderVersionType = Schema.Literals(['stable', 'latest', 'other'])
 type LoaderVersionType = typeof LoaderVersionType.Type
 const NO_STABLE: ReadonlyArray<LoaderVersionType> = ['stable']
-
-/** The icon file the new instance gets, and the editor settings when it was generated. */
-const ChosenIcon = Schema.Struct({ path: Schema.String, config: Schema.NullOr(IconConfig) })
-type ChosenIcon = typeof ChosenIcon.Type
 
 /** Draws a generated icon into a file the engine copies as the new instance's icon. */
 const draw = Effect.fn('NewInstance.draw')(function* (
@@ -371,88 +360,7 @@ class PickIcon extends Command.Service<PickIcon>()('playing/PickNewInstanceIcon'
 	)
 }
 
-const contentTypeOf = (projectType: string) =>
-	(['mod', 'plugin', 'datapack', 'resourcepack', 'shader'] as const).find(
-		(type) => type === projectType,
-	) ?? 'mod'
-
-/**
- * Makes the instance. A project picked in the search is installed into it once it exists, which
- * waits for Minecraft and the loader to install first.
- */
-class CreateInstance extends Command.Service<CreateInstance>()('playing/CreateInstance', {
-	args: {
-		name: Schema.String,
-		gameVersion: Schema.String,
-		loader: ModLoader,
-		loaderVersion: Schema.NullOr(Schema.String),
-		icon: Schema.NullOr(ChosenIcon),
-		project: Schema.NullOr(PickedProject),
-	},
-	error: ActionFailed,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Engine,
-			(engine) =>
-				({ name, gameVersion, loader, loaderVersion, icon, project }) => {
-					const instanceId = newInstanceId()
-					const payload = {
-						instanceId,
-						name,
-						gameVersion,
-						loader,
-						loaderVersion,
-						iconPath: icon?.path ?? null,
-						iconConfig: icon?.config ?? null,
-						link: null,
-					}
-					return Effect.gen(function* () {
-						if (project === null) {
-							yield* engine.CreateInstanceDiscard(payload)
-							return
-						}
-						yield* engine.CreateInstance(payload)
-						yield* engine.InstallProjectWithDependencies({
-							instanceId,
-							projectId: project.projectId,
-							versionId: project.versionId,
-							contentType: contentTypeOf(project.projectType),
-						})
-					}).pipe(Effect.mapError(failed))
-				},
-		),
-	)
-}
-
-/** Asks for an `.mrpack` and installs it as a new instance. Answers false when none was picked. */
-class CreateFromFile extends Command.Service<CreateFromFile>()('playing/CreateFromFile', {
-	success: Schema.Boolean,
-	error: ActionFailed,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.gen(function* () {
-			const engine = yield* Engine
-			const dialog = yield* Dialog.Dialog
-			return () =>
-				Effect.gen(function* () {
-					const path = yield* dialog.openFile({
-						filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }],
-					})
-					if (path === undefined) return false
-					yield* engine
-						.CreateModpackInstanceDiscard({
-							instanceId: newInstanceId(),
-							location: { _tag: 'FromFile', path },
-							link: null,
-						})
-						.pipe(Effect.mapError(failed))
-					return true
-				})
-		}),
-	)
-}
-
+/** A folder the user picks, or null when none was picked. */
 class PickFolder extends Command.Service<PickFolder>()('playing/PickFolder', {
 	success: Schema.NullOr(Schema.String),
 }) {
@@ -460,6 +368,40 @@ class PickFolder extends Command.Service<PickFolder>()('playing/PickFolder', {
 		Effect.map(
 			Dialog.Dialog,
 			(dialog) => () => Effect.map(dialog.openDirectory(), (path) => path ?? null),
+		),
+	)
+}
+
+/** An `.mrpack` the user picks, or null when none was picked. */
+class PickModpackFile extends Command.Service<PickModpackFile>()('playing/PickModpackFile', {
+	success: Schema.NullOr(Schema.String),
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Dialog.Dialog,
+			(dialog) => () =>
+				dialog
+					.openFile({ filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }] })
+					.pipe(Effect.map((path) => path ?? null)),
+		),
+	)
+}
+
+/** Whether a launcher folder the user typed holds any instances to import. */
+class CheckLauncherPath extends Command.Service<CheckLauncherPath>()('playing/CheckLauncherPath', {
+	args: { path: Schema.String },
+	success: Schema.Boolean,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) =>
+				({ path }) =>
+					desktop.ListImportableInstances({ launcherType: 'Unknown', basePath: path }).pipe(
+						Effect.map((instances) => instances.length > 0),
+						Effect.catchTags({ LauncherFolderUnreadable: () => Effect.succeed(false) }),
+						Effect.orDie,
+					),
 		),
 	)
 }
@@ -477,47 +419,12 @@ class GoToBrowse extends Command.Service<GoToBrowse>()('playing/GoToBrowse', {})
 	)
 }
 
-/** One instance folder ticked in the import stage. */
-const Ticked = Schema.Struct({
-	basePath: Schema.String,
-	launcherType: ImportLauncherType,
-	folder: Schema.String,
-})
-type Ticked = typeof Ticked.Type
-
-class ImportInstances extends Command.Service<ImportInstances>()('playing/ImportInstances', {
-	args: { picked: Schema.Array(Ticked) },
-	error: ActionFailed,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Engine,
-			(engine) =>
-				({ picked }) =>
-					Effect.forEach(
-						picked,
-						({ launcherType, basePath, folder }) =>
-							engine.ImportInstanceDiscard({
-								instanceId: newInstanceId(),
-								launcherType,
-								basePath,
-								instanceFolder: folder,
-							}),
-						{ discard: true },
-					).pipe(Effect.mapError(failed)),
-		),
-	)
-}
-
 const Message = UiSchema.TaggedEnum({
 	WentTo: { tab: NewInstanceTab },
 	ChangedProjectOpen: { open: Schema.Boolean },
 	TypedProject: { text: Schema.String },
 	SettledProject: { text: Schema.String },
 	PickedProject: { id: Schema.String },
-	FoundDuplicate: { found: AlreadyInstalled },
-	ClickedDuplicate: {},
-	ClosedDuplicate: {},
 	ClickedBrowse: {},
 	ChangedName: { name: Schema.String },
 	PickedLoader: { loader: ModLoader },
@@ -533,7 +440,8 @@ const Message = UiSchema.TaggedEnum({
 	GotIcon: { icon: Schema.NullOr(ChosenIcon) },
 	ClickedCreate: {},
 	ClickedPickFile: {},
-	PickedNoFile: {},
+	PickedFile: { path: Schema.NullOr(Schema.String) },
+	CheckedLauncherPath: { path: Schema.String, found: Schema.Boolean },
 	ClickedBrowseLauncher: {},
 	PickedFolder: { path: Schema.NullOr(Schema.String) },
 	TypedLauncherPath: { text: Schema.String },
@@ -545,20 +453,22 @@ const Message = UiSchema.TaggedEnum({
 	ToggledLauncher: { basePath: Schema.String, on: Schema.Boolean },
 	ClearedImport: {},
 	ClickedImport: {},
-	Started: { name: Schema.String },
 	Failed: { reason: Schema.String },
 	RequestedHide: {},
 	Ignored: {},
 })
 
-const NewInstanceModalEvents = UiSchema.TaggedEnum({ Closed: {} })
+const NewInstanceModalEvents = UiSchema.TaggedEnum({
+	Closed: {},
+	/** What to make. The shell makes it, so it goes on after this dialog closes. */
+	Create: { request: NewInstanceRequest },
+})
 
 const Model = Schema.Struct({
 	tab: NewInstanceTab,
 	projectOpen: Schema.Boolean,
 	projectText: Schema.String,
 	projectQuery: Schema.String,
-	duplicating: Schema.NullOr(AlreadyInstalled),
 	/** The project the search picked, which this instance starts from. */
 	project: Schema.NullOr(PickedProject),
 	name: Schema.String,
@@ -585,7 +495,6 @@ const fresh = (tab: NewInstanceTab): Model => ({
 	projectOpen: false,
 	projectText: '',
 	projectQuery: '',
-	duplicating: null,
 	project: null,
 	name: '',
 	loader: 'fabric',
@@ -773,23 +682,22 @@ const NewInstanceModalNoDeps = Html.component({
 			const projectType = hit.projectTypes[0] ?? 'mod'
 			const cleared = $.evolve({ projectOpen: false, projectText: '', projectQuery: '' })
 			if (projectType === 'modpack')
-				return cleared.run(
-					InstallModpack.make({
-						projectId: hit.projectId,
-						versionId: hit.versionId,
-						title: hit.title,
-						iconUrl,
-						duplicate: false,
-					}).pipe(
-						Command.map((outcome) =>
-							outcome._tag === 'Installed'
-								? Message.Started({ name: hit.title })
-								: outcome._tag === 'InstallFailed'
-									? Message.Failed({ reason: outcome.reason })
-									: Message.FoundDuplicate({ found: outcome }),
-						),
-					),
-				)
+				return cleared
+					.emit(
+						NewInstanceModalEvents.Create({
+							request: {
+								_tag: 'Modpack',
+								pack: {
+									projectId: hit.projectId,
+									versionId: hit.versionId,
+									title: hit.title,
+									iconUrl,
+								},
+								duplicate: false,
+							},
+						}),
+					)
+					.emit(NewInstanceModalEvents.Closed())
 			const project: PickedProject = {
 				projectId: hit.projectId,
 				versionId: hit.versionId,
@@ -816,27 +724,6 @@ const NewInstanceModalNoDeps = Html.component({
 					),
 				)
 		},
-		FoundDuplicate: ($, { found }) => $.evolve({ duplicating: found }),
-		ClickedDuplicate: ($) => {
-			const found = $.model.duplicating
-			if (found === null) return $.model
-			return $.run(
-				InstallModpack.make({
-					projectId: found.projectId,
-					versionId: found.versionId,
-					title: found.title,
-					iconUrl: found.iconUrl,
-					duplicate: true,
-				}).pipe(
-					Command.map((outcome) =>
-						outcome._tag === 'InstallFailed'
-							? Message.Failed({ reason: outcome.reason })
-							: Message.Started({ name: found.title }),
-					),
-				),
-			)
-		},
-		ClosedDuplicate: ($) => $.evolve({ duplicating: null }),
 		ClickedBrowse: ($) => $.run(GoToBrowse.make().pipe(Command.map(() => Message.RequestedHide()))),
 		ChangedName: ($, { name }) => $.evolve({ name }),
 		PickedLoader: ($, { loader }) => $.evolve({ loader, gameVersion: null, loaderVersionId: null }),
@@ -872,44 +759,29 @@ const NewInstanceModalNoDeps = Html.component({
 			const gameVersion = pickedVersion($.model, $.queries)
 			if (gameVersion === undefined) return $.model
 			const name = $.model.name.trim() || autoName($.model, $.queries)
-			return $.run(
-				CreateInstance.make({
-					name,
-					gameVersion,
-					loader: $.model.loader,
-					loaderVersion: loaderVersionArg($.model, $.queries),
-					icon: $.model.icon,
-					project: $.model.project,
-				}).pipe(
-					Command.match({
-						onSuccess: () => Message.Ignored(),
-						onFailure: (error) => Message.Failed({ reason: error.reason }),
-					}),
-				),
-			)
-				.send(
-					Notifications,
-					NotificationChange.Added({
-						notification: {
-							title: $.reads.intl.formatMessage(messages.started, { name }),
-							type: 'success',
-							autoCloseMs: 4000,
-						},
-					}),
-				)
-				.emit(NewInstanceModalEvents.Closed())
+			return $.emit(
+				NewInstanceModalEvents.Create({
+					request: {
+						_tag: 'Custom',
+						name,
+						gameVersion,
+						loader: $.model.loader,
+						loaderVersion: loaderVersionArg($.model, $.queries),
+						icon: $.model.icon,
+						project: $.model.project,
+					},
+				}),
+			).emit(NewInstanceModalEvents.Closed())
 		},
 		Ignored: ($) => $.model,
 		ClickedPickFile: ($) =>
-			$.run(
-				CreateFromFile.make().pipe(
-					Command.match({
-						onSuccess: (picked) => (picked ? Message.RequestedHide() : Message.PickedNoFile()),
-						onFailure: (error) => Message.Failed({ reason: error.reason }),
-					}),
-				),
-			),
-		PickedNoFile: ($) => $.model,
+			$.run(PickModpackFile.make().pipe(Command.map((path) => Message.PickedFile({ path })))),
+		PickedFile: ($, { path }) =>
+			path === null
+				? $.model
+				: $.emit(NewInstanceModalEvents.Create({ request: { _tag: 'ModpackFile', path } })).emit(
+						NewInstanceModalEvents.Closed(),
+					),
 		ClickedBrowseLauncher: ($) =>
 			$.run(PickFolder.make().pipe(Command.map((path) => Message.PickedFolder({ path })))),
 		PickedFolder: ($, { path }) => (path === null ? $.model : $.evolve({ newPath: path })),
@@ -919,8 +791,25 @@ const NewInstanceModalNoDeps = Html.component({
 			const path = $.model.newPath.trim()
 			return path === '' || $.model.customPaths.includes(path)
 				? $.model
-				: $.evolve({ customPaths: [...$.model.customPaths, path], newPath: '', addingPath: false })
+				: $.run(
+						CheckLauncherPath.make({ path }).pipe(
+							Command.map((found) => Message.CheckedLauncherPath({ path, found })),
+						),
+					)
 		},
+		CheckedLauncherPath: ($, { path, found }) =>
+			found
+				? $.evolve({ customPaths: [...$.model.customPaths, path], newPath: '', addingPath: false })
+				: $.send(
+						Notifications,
+						NotificationChange.Added({
+							notification: {
+								title: $.reads.intl.formatMessage(messages.noInstancesTitle),
+								text: $.reads.intl.formatMessage(messages.noInstancesText),
+								type: 'error',
+							},
+						}),
+					),
 		SearchedImport: ($, { text }) => $.evolve({ importSearch: text }),
 		ToggledExpanded: ($, { basePath }) =>
 			$.evolve({
@@ -958,25 +847,11 @@ const NewInstanceModalNoDeps = Html.component({
 		ClickedImport: ($) =>
 			$.model.importing.length === 0
 				? $.model
-				: $.run(
-						ImportInstances.make({ picked: $.model.importing }).pipe(
-							Command.match({
-								onSuccess: () => Message.RequestedHide(),
-								onFailure: (error) => Message.Failed({ reason: error.reason }),
-							}),
-						),
-					),
-		Started: ($, { name }) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: $.reads.intl.formatMessage(messages.started, { name }),
-						type: 'success',
-						autoCloseMs: 4000,
-					},
-				}),
-			).emit(NewInstanceModalEvents.Closed()),
+				: $.emit(
+						NewInstanceModalEvents.Create({
+							request: { _tag: 'Import', picked: $.model.importing },
+						}),
+					).emit(NewInstanceModalEvents.Closed()),
 		Failed: ($, { reason }) =>
 			$.send(
 				Notifications,
@@ -1043,7 +918,7 @@ const NewInstanceModalNoDeps = Html.component({
 						icon: UploadIcon,
 						title: intl.formatMessage(messages.uploadTitle),
 						description: intl.formatMessage(messages.uploadDescription),
-						disabled: h.isRunning(CreateFromFile),
+						disabled: h.isRunning(PickModpackFile),
 					}).on('click', Message.ClickedPickFile()),
 					BigOptionButton(h, {
 						icon: BoxImportIcon,
@@ -1370,14 +1245,6 @@ const NewInstanceModalNoDeps = Html.component({
 							Hide: () => Message.ToggledIconEditor({ open: false }),
 						},
 					}),
-					ModpackAlreadyInstalledModal(h, {
-						key: 'duplicate',
-						props: { found: model.duplicating },
-						onEmit: {
-							Duplicate: () => Message.ClickedDuplicate(),
-							Closed: () => Message.ClosedDuplicate(),
-						},
-					}),
 				),
 				actions: h.div.class('flex items-center justify-between gap-2').children(
 					Button(h, { type: 'outlined' })
@@ -1387,15 +1254,14 @@ const NewInstanceModalNoDeps = Html.component({
 						? Button(h, {
 								type: 'colored',
 								color: 'brand',
-								disabled:
-									pickedVersion(model, h.queries) === undefined || h.isRunning(CreateInstance),
+								disabled: pickedVersion(model, h.queries) === undefined,
 							})
 								.on('click', Message.ClickedCreate())
 								.children(PlusIcon(h), intl.formatMessage(messages.create))
 						: Button(h, {
 								type: 'colored',
 								color: 'brand',
-								disabled: model.importing.length === 0 || h.isRunning(ImportInstances),
+								disabled: model.importing.length === 0,
 							})
 								.on('click', Message.ClickedImport())
 								.children(
@@ -1421,15 +1287,13 @@ export const NewInstanceModal = NewInstanceModalNoDeps.pipe(
 			DetectedLaunchers.layer,
 			RecentIcons.layer,
 			ProjectSearchDebounce.layer,
-			InstallModpack.layer,
 			RandomizeIcon.layer,
 			DrawIcon.layer,
 			PickIcon.layer,
-			CreateInstance.layer,
-			CreateFromFile.layer,
 			PickFolder.layer,
+			PickModpackFile.layer,
+			CheckLauncherPath.layer,
 			GoToBrowse.layer,
-			ImportInstances.layer,
 		),
 	),
 )

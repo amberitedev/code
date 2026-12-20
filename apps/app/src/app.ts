@@ -33,7 +33,8 @@ import { ScreenshotsPage } from './pages/ScreenshotsPage.ts'
 import { ServerPage } from './pages/server.ts'
 import { ServersPage } from './pages/servers.ts'
 import { ShareInvitePage } from './pages/share-invite.ts'
-import { NewInstanceModal, NewInstanceTab } from './playing/components/NewInstanceModal.ts'
+import { NewInstanceModal } from './playing/components/NewInstanceModal.ts'
+import { ModpackAlreadyInstalledModal } from './content/components/ModpackAlreadyInstalledModal.ts'
 import type { ServerTab } from './servers/components/ServerManage.ts'
 import { syncPreferences } from './settings/preferences-sync.ts'
 import { SettingsModal, SettingsTab } from './settings/SettingsModal.ts'
@@ -43,7 +44,13 @@ import { AppRoute } from './routes.ts'
 import { NavRail } from './shell/nav.ts'
 import {
 	ClosedNewInstance,
+	ConfirmedDuplicateInstance,
+	CreateNewInstance,
+	DismissedDuplicateInstance,
 	NewInstance,
+	NewInstanceLayer,
+	NewInstanceRequest,
+	NewInstanceTab,
 	OpenedNewInstance,
 	ProvideNewInstance,
 } from './shell/new-instance.ts'
@@ -70,8 +77,13 @@ const ShellMessage = UiSchema.TaggedEnum({
 	ClickedForward: {},
 	OpenedNewInstance: { tab: NewInstanceTab },
 	ClosedNewInstance: {},
+	RequestedCreate: { request: NewInstanceRequest },
+	ConfirmedDuplicate: {},
+	DismissedDuplicate: {},
 	ChangedAccount: { userId: Schema.NullOr(Schema.String) },
-	OpenedSettings: { tab: SettingsTab },
+	/** `tab` null reopens the tab last shown, on its list of tabs on a phone, as the old App did. */
+	OpenedSettings: { tab: Schema.NullOr(SettingsTab) },
+	SelectedSettingsTab: { tab: SettingsTab },
 	ClosedSettings: {},
 	FailedToSync: {},
 	ChangedHideSidebar: { hidden: Schema.Boolean },
@@ -102,6 +114,8 @@ const ShellView = Html.component({
 		userId: Schema.NullOr(Schema.String),
 		settingsOpen: Schema.Boolean,
 		settingsTab: SettingsTab,
+		/** Whether the settings opened on a given tab, which a phone shows as that tab's page. */
+		settingsPage: Schema.Boolean,
 		/** "Hide right sidebar": the sidebar starts closed, and the title bar can open it. */
 		hideSidebar: Schema.Boolean,
 		sidebarOpen: Schema.Boolean,
@@ -116,6 +130,7 @@ const ShellView = Html.component({
 		userId: null,
 		settingsOpen: false,
 		settingsTab: 'appearance' as const,
+		settingsPage: false,
 		hideSidebar: false,
 		sidebarOpen: true,
 		historyIndex: 0,
@@ -126,8 +141,17 @@ const ShellView = Html.component({
 		ClickedForward: ($) => $.run(Router.Forward.make({}).pipe(Command.asNoop)),
 		OpenedNewInstance: ($, { tab }) => $.send(NewInstance, OpenedNewInstance({ tab })),
 		ClosedNewInstance: ($) => $.send(NewInstance, ClosedNewInstance()),
+		RequestedCreate: ($, { request }) => $.send(NewInstance, CreateNewInstance({ request })),
+		ConfirmedDuplicate: ($) => $.send(NewInstance, ConfirmedDuplicateInstance()),
+		DismissedDuplicate: ($) => $.send(NewInstance, DismissedDuplicateInstance()),
 		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
-		OpenedSettings: ($, { tab }) => $.evolve({ settingsOpen: true, settingsTab: tab }),
+		OpenedSettings: ($, { tab }) =>
+			$.evolve({
+				settingsOpen: true,
+				settingsTab: tab ?? $.model.settingsTab,
+				settingsPage: tab !== null,
+			}),
+		SelectedSettingsTab: ($, { tab }) => $.evolve({ settingsTab: tab }),
 		ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
 		ChangedHideSidebar: ($, { hidden }) => $.evolve({ hideSidebar: hidden, sidebarOpen: !hidden }),
 		ToggledSidebar: ($) => $.evolve({ sidebarOpen: !$.model.sidebarOpen }),
@@ -200,7 +224,7 @@ const ShellView = Html.component({
 					route,
 					intl,
 					onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'setup-type' }),
-					onOpenSettings: ShellMessage.OpenedSettings({ tab: 'appearance' }),
+					onOpenSettings: ShellMessage.OpenedSettings({ tab: null }),
 					account: AccountButton(h, {
 						onEmit: {
 							OpenFeatureFlags: () => ShellMessage.OpenedSettings({ tab: 'featureFlags' }),
@@ -296,10 +320,10 @@ const ShellView = Html.component({
 			ShareInvites(h, {}),
 			windowControls && WindowControls(h, {}),
 			SettingsModal(h, {
-				props: { open: model.settingsOpen, tab: model.settingsTab },
+				props: { open: model.settingsOpen, tab: model.settingsTab, page: model.settingsPage },
 				onEmit: {
 					Hide: () => ShellMessage.ClosedSettings(),
-					Selected: ({ tab }) => ShellMessage.OpenedSettings({ tab }),
+					Selected: ({ tab }) => ShellMessage.SelectedSettingsTab({ tab }),
 				},
 			}),
 			NewInstanceModal(h, {
@@ -308,7 +332,18 @@ const ShellView = Html.component({
 					open: h.reads.newInstance.tab !== null,
 					tab: h.reads.newInstance.tab ?? 'setup-type',
 				},
-				onEmit: { Closed: () => ShellMessage.ClosedNewInstance() },
+				onEmit: {
+					Closed: () => ShellMessage.ClosedNewInstance(),
+					Create: ({ request }) => ShellMessage.RequestedCreate({ request }),
+				},
+			}),
+			ModpackAlreadyInstalledModal(h, {
+				key: 'new-instance-duplicate',
+				props: { found: h.reads.newInstance.duplicate },
+				onEmit: {
+					Duplicate: () => ShellMessage.ConfirmedDuplicate(),
+					Closed: () => ShellMessage.DismissedDuplicate(),
+				},
 			}),
 		)
 	},
@@ -492,6 +527,12 @@ export const App = Html.component({
 	})
 	.pipe(
 		Component.provide(
-			Layer.mergeAll(ApplyTheme.layer, LoadLocale.layer, SetDecorations.layer, Toaster.layer),
+			Layer.mergeAll(
+				ApplyTheme.layer,
+				LoadLocale.layer,
+				SetDecorations.layer,
+				Toaster.layer,
+				NewInstanceLayer,
+			),
 		),
 	)

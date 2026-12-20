@@ -326,7 +326,12 @@ const platformName = (intl: VIntl, info: AppInfo) =>
  */
 export const SettingsModalNoDeps = Html.component({
 	name: 'SettingsModal',
-	props: Schema.Struct({ open: Schema.Boolean, tab: SettingsTab }),
+	props: Schema.Struct({
+		open: Schema.Boolean,
+		tab: SettingsTab,
+		/** Opened onto the tab, which a phone shows as its page instead of the list of tabs. */
+		page: Schema.optional(Schema.Boolean),
+	}),
 	model: Model,
 	message: SettingsMessage,
 	events: SettingsModalEvents,
@@ -504,6 +509,7 @@ export const SettingsModalNoDeps = Html.component({
 				open: h.props.open,
 				header: intl.formatMessage(commonMessages.settingsLabel),
 				hasFooter: true,
+				...(h.props.page === undefined ? {} : { opensOnPage: h.props.page }),
 				selected,
 				tabs: tabs.map((tab) => ({
 					value: tab.value,
