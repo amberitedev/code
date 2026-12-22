@@ -3,6 +3,7 @@ import { InstallCandidates } from '@amberite/client-runtime/queries/content/Inst
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Chips } from '@amberite/ui/components/base/Chips'
+import { ListStatus } from '@amberite/ui/components/base/ListStatus'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
@@ -276,9 +277,6 @@ export const InstallToInstanceModal = Html.component({
 			const unavailableLabel = intl.formatMessage(
 				model.hideUnavailable ? messages.showUnavailable : messages.hideUnavailable,
 			)
-			const centered = (text: string) =>
-				h.div.class('flex items-center justify-center py-12 text-secondary').children(text)
-
 			const row = (candidate: (typeof loaded)[number]) => {
 				const installed = candidate.installed || installedHere(candidate.id)
 				return h.div
@@ -389,11 +387,11 @@ export const InstallToInstanceModal = Html.component({
 								}),
 							),
 							candidates === undefined || AsyncResult.isInitial(candidates)
-								? centered(intl.formatMessage(commonMessages.loadingLabel))
+								? ListStatus(h, { loading: true })
 								: AsyncResult.isFailure(candidates)
 									? h.p.class('m-0 px-6 text-red').children(causeMessage(candidates.cause))
 									: shown.length === 0
-										? centered(intl.formatMessage(messages.noInstances))
+										? ListStatus(h, { empty: intl.formatMessage(messages.noInstances) })
 										: h.div.class('flex flex-col gap-1').children(shown.map(row)),
 						),
 					],

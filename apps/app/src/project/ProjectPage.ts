@@ -37,7 +37,6 @@ import { Card } from '@amberite/ui/components/base/Card'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
-import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { ImageViewerEditor } from '@amberite/ui/components/image-viewer-editor/ImageViewerEditor'
 import { ProjectPageDescription } from '@amberite/ui/components/project/ProjectPageDescription'
@@ -171,6 +170,7 @@ const Message = UiSchema.TaggedEnum({
 	ChangedContextMenu: { open: Schema.Boolean },
 	ClickedCopyLink: {},
 	ChangedFilterMenu: { key: Schema.String, open: Schema.Boolean },
+	SearchedFilter: { value: Schema.String },
 	Installed: { projectId: Schema.String },
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
 	AlreadyInstalled: AlreadyInstalled.fields,
@@ -183,6 +183,7 @@ const Message = UiSchema.TaggedEnum({
 	FailedPlay: { reason: Schema.String },
 	ClickedBack: {},
 	ChangedVersionMenu: { open: Schema.Boolean },
+	ChangedMoreMenu: { open: Schema.Boolean },
 	ClickedStop: { instanceId: Schema.String },
 	Stopped: {},
 	ClickedAddServer: { server: ServerToAdd },
@@ -271,8 +272,10 @@ export const ProjectPage = Html.component({
 		viewing: Schema.NullOr(Schema.String),
 		contextMenu: Schema.Boolean,
 		versionMenu: Schema.Boolean,
+		moreMenu: Schema.Boolean,
 		/** The filter dropdown that is open, for its chevron. */
 		openFilter: Schema.NullOr(Schema.String),
+		filterSearch: Schema.String,
 	}),
 	message: Message,
 	reads: { intl: I18n },
@@ -390,7 +393,9 @@ export const ProjectPage = Html.component({
 			viewing: null,
 			contextMenu: false,
 			versionMenu: false,
+			moreMenu: false,
 			openFilter: null,
+			filterSearch: '',
 		}),
 		update: {
 			SetFilter: ($, { type, values }) =>
@@ -412,6 +417,7 @@ export const ProjectPage = Html.component({
 			ClosedViewer: ($) => $.evolve({ viewing: null }),
 			ChangedContextMenu: ($, { open }) => $.evolve({ contextMenu: open }),
 			ChangedVersionMenu: ($, { open }) => $.evolve({ versionMenu: open }),
+			ChangedMoreMenu: ($, { open }) => $.evolve({ moreMenu: open }),
 			ClickedCopyLink: ($) => {
 				const project = $.queries.project
 				return $.evolve({ contextMenu: false }).run(
@@ -422,10 +428,11 @@ export const ProjectPage = Html.component({
 			},
 			ChangedFilterMenu: ($, { key, open }) =>
 				open
-					? $.evolve({ openFilter: key })
+					? $.evolve({ openFilter: key, filterSearch: '' })
 					: $.model.openFilter === key
 						? $.evolve({ openFilter: null })
 						: $.model,
+			SearchedFilter: ($, { value }) => $.evolve({ filterSearch: value }),
 			ClickedInstall: ($, { versionId }) => {
 				const project = $.queries.project
 				if (!AsyncResult.isSuccess(project)) return $.model
@@ -952,8 +959,12 @@ export const ProjectPage = Html.component({
 														}),
 													}),
 												actions: server
-													? [serverButton(), addServerButton(), moreMenu(h, intl, project, server)]
-													: [installButton(), moreMenu(h, intl, project, server)],
+													? [
+															serverButton(),
+															addServerButton(),
+															moreMenu(h, intl, project, server, model.moreMenu),
+														]
+													: [installButton(), moreMenu(h, intl, project, server, model.moreMenu)],
 											}),
 										),
 								}),
@@ -1015,8 +1026,10 @@ export const ProjectPage = Html.component({
 												installedVersion: installedRow?.version_id ?? null,
 												installing: model.installing,
 												openFilter: model.openFilter,
+												filterSearch: model.filterSearch,
 												on: {
 													changedMenu: (key, open) => Message.ChangedFilterMenu({ key, open }),
+													searchedFilter: (value) => Message.SearchedFilter({ value }),
 													setFilter: (type: FilterType, values) =>
 														Message.SetFilter({ type, values }),
 													clearFilters: Message.ClearedFilters(),
@@ -1346,69 +1359,54 @@ const versionOf = (id: string | undefined, versions: ReadonlyArray<Version> | un
 const dependenciesOf = (id: string | undefined, versions: ReadonlyArray<Version> | undefined) =>
 	versionOf(id, versions)?.dependencies ?? []
 
-const menuItemClass =
-	'flex w-full cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent px-3 py-2 text-left text-primary no-underline hover:bg-button-bg hover:text-contrast'
-
 /** The header's "more" menu: follow and save (not yet), Modrinth's page, and a report. */
-const moreMenu = (h: H, intl: VIntl, project: Project, server: boolean) => {
+const moreMenu = (h: H, intl: VIntl, project: Project, server: boolean, open: boolean) => {
 	const label = intl.formatMessage(messages.moreOptions)
 	const soon = intl.formatMessage(messages.comingSoon)
-	const disabledItem = (key: string, icon: typeof HeartIcon, text: string) =>
-		Tooltip(h, {
-			key,
-			text: soon,
-			trigger: h.button
-				.attrs({ type: 'button', role: 'menuitem', 'aria-disabled': 'true' })
-				.class(menuItemClass, 'cursor-not-allowed opacity-50')
-				.children(icon(h).class('size-5'), text),
-		})
-	return FloatingMenu(h, {
+	return ActionMenu(h, {
 		key: 'more',
-		props: {
-			label,
-			align: 'end',
-			closeOnClick: true,
-			class:
-				'btn-wrapper btn-quiet btn-size-xl flex size-12 cursor-pointer items-center justify-center rounded-full border-none bg-transparent text-primary hover:bg-button-bg',
-		},
-		slots: {
-			default: MoreVerticalIcon(h).class('size-6'),
-			popper: h.div
-				.attr('role', 'menu')
-				.class('flex min-w-48 flex-col p-1')
-				.children(
-					!server && [
-						disabledItem('follow', HeartIcon, intl.formatMessage(commonMessages.followButton)),
-						disabledItem('save', BookmarkIcon, intl.formatMessage(commonMessages.saveButton)),
-					],
-					h.a
-						.key('open')
-						.attrs({
-							role: 'menuitem',
-							href: `https://modrinth.com/${server ? 'project' : project.projectType}/${project.slug ?? project.id}`,
-							target: '_blank',
-							rel: 'noopener noreferrer',
-						})
-						.class(menuItemClass)
-						.children(
-							ExternalIcon(h).class('size-5'),
-							intl.formatMessage(commonMessages.openInModrinthButton),
-						),
-					h.div.key('divider').attr('role', 'separator').class('my-1 h-px bg-surface-5'),
-					h.a
-						.key('report')
-						.attrs({
-							role: 'menuitem',
-							href: `https://modrinth.com/report?item=project&itemID=${project.id}`,
-							target: '_blank',
-							rel: 'noopener noreferrer',
-						})
-						.class(menuItemClass, 'text-red')
-						.children(
-							ReportIcon(h).class('size-5'),
-							intl.formatMessage(commonMessages.reportButton),
-						),
+		label,
+		open,
+		onOpenChange: (open) => Message.ChangedMoreMenu({ open }),
+		options: [
+			...(server
+				? []
+				: [
+						{
+							id: 'follow',
+							label: intl.formatMessage(commonMessages.followButton),
+							icon: HeartIcon,
+							disabled: true,
+							tooltip: soon,
+						},
+						{
+							id: 'save',
+							label: intl.formatMessage(commonMessages.saveButton),
+							icon: BookmarkIcon,
+							disabled: true,
+							tooltip: soon,
+						},
+					]),
+			{
+				id: 'open-in-browser',
+				label: intl.formatMessage(commonMessages.openInModrinthButton),
+				icon: ExternalIcon,
+				href: `https://modrinth.com/${server ? 'project' : project.projectType}/${project.slug ?? project.id}`,
+			},
+			{
+				id: 'report',
+				divided: true,
+				label: intl.formatMessage(commonMessages.reportButton),
+				icon: ReportIcon,
+				danger: true,
+				href: `https://modrinth.com/report?item=project&itemID=${project.id}`,
+			},
+		],
+		view: ({ button }) =>
+			button(
+				IconButton(h, { label, type: 'quiet', size: 'xl' }).children(
+					MoreVerticalIcon(h).attr('aria-hidden', 'true'),
 				),
-		},
+			),
 	})
 }
