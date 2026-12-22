@@ -43,6 +43,12 @@ describe('comparing motion', () => {
 		)
 	})
 
+	it('reads a fade caught a frame in as starting where the old one did', () => {
+		expect(
+			compareMotion([animated({})], [animated({ keyframes: 'opacity 0.0030777 > 1' })]),
+		).toEqual([])
+	})
+
 	it('leaves out visibility, which only flips with a fade', () => {
 		expect(compareMotion([animated({ keyframes: 'visibility hidden > visible' })], [])).toEqual([])
 	})

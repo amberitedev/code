@@ -43,6 +43,8 @@ const values = (animation: Animated) =>
 		.map((part) => (part.startsWith('scale ') ? part.replace(/\bnone\b/g, '1') : part))
 		.join('; ')
 		.replace(/\bblur\(0px\)/g, 'none')
+		// A transition caught a frame in starts a hair off its first value.
+		.replace(/\d+\.\d+/g, (number) => String(Math.round(Number(number) * 100) / 100))
 		.replace(/\s+/g, '')
 
 /**
