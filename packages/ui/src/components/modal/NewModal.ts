@@ -43,6 +43,8 @@ globalThis.addEventListener?.(
 	},
 	{ capture: true },
 )
+/** How the page was last used, for a dialog's `openMethod`. */
+export const lastInputMethod = () => lastInput
 const PRESS_MS = 1000
 const pressOffset = () => {
 	const pressed = performance.now() - lastPress.at < PRESS_MS

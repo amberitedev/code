@@ -234,6 +234,7 @@ export const DependsOn = <M>(
 								MultiSelect(h, {
 									key: 'depends-types',
 									open: typesOpen,
+									minWidth: 220,
 									options: DEPENDENCY_TYPES.map((value) => ({
 										value,
 										label: intl.formatMessage(messages[value]),

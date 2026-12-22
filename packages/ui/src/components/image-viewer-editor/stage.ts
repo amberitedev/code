@@ -3,6 +3,7 @@ import * as FileSystem from 'effect/FileSystem'
 import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
+import { HttpClient, HttpClientResponse } from 'effect/http'
 import { Mount } from 'effect/ui'
 
 import { createImageEditor, type ImageEditorState } from './image-editor.ts'
@@ -430,38 +431,50 @@ const readImage = (fs: FileSystem.FileSystem, path: string) =>
 		Effect.mapError((error) => error.message),
 	)
 
+const fetchImage = (http: HttpClient.HttpClient, src: string) =>
+	http.get(src).pipe(
+		Effect.flatMap(HttpClientResponse.filterStatusOk),
+		Effect.flatMap((response) => response.arrayBuffer),
+		Effect.map((bytes) => new Blob([bytes])),
+		Effect.mapError((error) => error.message),
+	)
+
 /**
- * The viewer's canvas on `[data-viewport]` inside the element. A new `src` or `path` reads that
- * image file; each request in `requests` runs once, in order, and is reported `Handled`.
+ * The viewer's canvas on `[data-viewport]` inside the element. A new `src` or `path` loads that
+ * image, from the file at `path` or else from `src`; each request in `requests` runs once, in
+ * order, and is reported `Handled`.
  */
 export const EditStage = Mount.makeStream(
 	'ImageEditorStage',
 	{
 		args: {
 			src: Schema.String,
-			path: Schema.String,
+			path: Schema.optional(Schema.String),
 			alt: Schema.String,
 			editing: Schema.Boolean,
 			requests: Schema.Array(StageRequest),
 		},
 	},
 	(root: HTMLElement, _args, changes) =>
-		Stream.callback<StageEvent, never, FileSystem.FileSystem>((queue) =>
+		Stream.callback<StageEvent, never, FileSystem.FileSystem | HttpClient.HttpClient>((queue) =>
 			Effect.gen(function* () {
 				const fs = yield* FileSystem.FileSystem
+				const http = yield* HttpClient.HttpClient
 				const emit = (event: StageEvent) => Queue.offerUnsafe(queue, event)
 				const stage = yield* Effect.acquireRelease(
 					Effect.sync(() => openStage(root, emit)),
 					(opened) => Effect.promise(() => opened.dispose()),
 				)
-				let shown: { readonly src: string; readonly path: string } | undefined
+				let shown: { readonly src: string; readonly path?: string | undefined } | undefined
 				let handled = -1
 				yield* Stream.runForEach(changes, (next) =>
 					Effect.gen(function* () {
 						stage.setEditing(next.editing)
 						if (shown?.src !== next.src || shown.path !== next.path) {
 							shown = next
-							yield* readImage(fs, next.path).pipe(
+							yield* (
+								next.path === undefined ? fetchImage(http, next.src) : readImage(fs, next.path)
+							).pipe(
 								Effect.flatMap((source) =>
 									Effect.tryPromise({ try: () => stage.load(source, next.alt), catch: messageOf }),
 								),

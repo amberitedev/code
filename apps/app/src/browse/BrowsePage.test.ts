@@ -3,7 +3,7 @@ import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { I18n } from '@amberite/ui/providers/i18n'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
-import { Checkbox, Combobox, Popover } from 'effect/ui/kit'
+import { Combobox, Popover } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { expect, it } from '@effect/vitest'
@@ -217,7 +217,7 @@ it.effect('the dependency kinds apply when the menu closes', () =>
 					triggerId: null,
 					reason: 'trigger-press',
 				})
-				.childEmit(Checkbox, 'box:optional', { _tag: 'Toggled', checked: true })
+				.click(HtmlLocator.role('option', { name: 'Optional' }))
 				.expect(Locator.text('Required or optional'))
 				.toExist()
 				.childEmit(Popover, 'depends-types', {

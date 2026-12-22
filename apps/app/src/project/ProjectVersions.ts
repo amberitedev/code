@@ -7,6 +7,7 @@ import {
 	type VersionDisplayGroup,
 } from '@amberite/shared/projects'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
+import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { Pagination } from '@amberite/ui/components/base/Pagination'
@@ -15,6 +16,7 @@ import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
 import { TagItem } from '@amberite/ui/components/base/TagItem'
 import { VersionChannelButton } from '@amberite/ui/components/base/VersionChannelIndicator'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
+import { MultiSelect } from '@amberite/ui/components/base/MultiSelect'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { useCompactNumber } from '@amberite/ui/composables/format-number'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
@@ -36,6 +38,7 @@ import type { Html } from 'effect/ui/html'
 
 const messages = defineMessages({
 	channel: { id: 'project.versions.filter.channel', defaultMessage: 'Channel' },
+	noResults: { id: 'multi-select.no-results', defaultMessage: 'No results found' },
 	selectedCount: {
 		id: 'project.versions.filter.selected-count',
 		defaultMessage: '{count, number} selected',
@@ -257,6 +260,7 @@ const dropdownTrigger =
 	'm-0 flex h-[34px] min-w-0 max-w-full cursor-pointer items-center rounded-xl border border-solid px-3 text-sm font-medium shadow-[0_1px_1.5px_rgba(0,0,0,0.15)] transition-all duration-100 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-shadow [&>svg]:size-5'
 const dropdownIdle = 'border-surface-5 bg-transparent text-primary hover:bg-surface-3'
 const dropdownSelected = 'border-brand bg-brand-highlight text-brand [&>svg]:text-brand'
+const DROPDOWN_MIN_WIDTH = { channel: 180, gameVersion: 240, platform: 180, environment: 220 }
 
 /** What the versions tab sends: each is the message the page maps it to. */
 export type VersionsEvents<M> = {
@@ -267,6 +271,7 @@ export type VersionsEvents<M> = {
 	readonly open: (version: Version) => M
 	readonly install: (version: Version) => M
 	readonly changedMenu: (key: string, open: boolean) => M
+	readonly searchedFilter: (value: string) => M
 }
 
 /**
@@ -290,6 +295,7 @@ export const ProjectVersions = <M>(
 		installedVersion,
 		installing,
 		openFilter,
+		filterSearch,
 		on,
 	}: {
 		readonly intl: VIntl
@@ -313,6 +319,8 @@ export const ProjectVersions = <M>(
 		readonly installing: boolean
 		/** The filter dropdown that is open. */
 		readonly openFilter: string | null
+		/** What the game version filter's search box holds. */
+		readonly filterSearch: string
 		readonly on: VersionsEvents<M>
 	},
 ) => {
@@ -475,79 +483,76 @@ export const ProjectVersions = <M>(
 			selected.length === 1
 				? (entry.options.find((option) => option.value === selected[0])?.label ?? selected[0])
 				: intl.formatMessage(messages.selectedCount, { count: selected.length })
-		return FloatingMenu(h, {
+		return MultiSelect(h, {
 			key: entry.key,
-			props: {
-				align: 'start',
-				side: 'bottom',
-				label: entry.label,
-				open: openFilter === entry.key,
-				class: `${dropdownTrigger} ${selected.length > 0 ? dropdownSelected : dropdownIdle}`,
+			open: openFilter === entry.key,
+			options: entry.options,
+			selected,
+			minWidth: DROPDOWN_MIN_WIDTH[entry.key],
+			maxHeight: 500,
+			triggerClass: `${dropdownTrigger} ${selected.length > 0 ? dropdownSelected : dropdownIdle}`,
+			...(entry.key === 'gameVersion'
+				? {
+						search: {
+							value: filterSearch,
+							placeholder: intl.formatMessage(commonMessages.searchVersionPlaceholder),
+							noResults: intl.formatMessage(messages.noResults),
+							onInput: on.searchedFilter,
+						},
+					}
+				: {}),
+			selection: {
+				label: intl.formatMessage(messages.selectedCount, { count: selected.length }),
+				clearLabel: intl.formatMessage(commonMessages.clearButton),
+				onClear: on.setFilter(entry.key, []),
 			},
-			onEmit: {
-				Opened: () => on.changedMenu(entry.key, true),
-				Closed: () => on.changedMenu(entry.key, false),
-			},
-			slots: {
-				default: h.div
-					.class('flex min-h-8 min-w-0 max-w-full items-center gap-2 sm:max-w-80')
-					.children(
-						h.span
-							.class('min-w-0 flex-1 truncate')
-							.children(
-								selected.length > 0
-									? [
-											h.span.class('font-medium').children(`${entry.label}:`),
-											h.span.class('ml-1 font-semibold text-contrast').children(summary ?? ''),
-										]
-									: h.span.class('font-semibold text-inherit').children(entry.label),
-							),
-						h.div.class('flex shrink-0 items-center gap-1.5').children(
-							selected.length > 0 &&
-								h.span
-									.class(
-										'flex cursor-pointer items-center justify-center rounded border-none bg-transparent p-0.5 text-secondary transition-colors hover:text-contrast',
-									)
-									.attrs({
-										role: 'button',
-										'aria-label': intl.formatMessage(messages.clearNamedFilter, {
-											name: entry.label,
-										}),
-									})
-									.on('click', on.setFilter(entry.key, []))
-									.children(XIcon(h).class('size-4 text-primary')),
-							selected.length > 0 && h.div.class('h-5 w-px shrink-0 bg-surface-5'),
-							ChevronLeftIcon(h).class(
-								'size-5 shrink-0 text-secondary transition-transform duration-150',
-								openFilter === entry.key ? 'rotate-90' : '-rotate-90',
-							),
-						),
-					),
-				popper: h.div
-					.class('flex max-h-[500px] min-w-[180px] flex-col overflow-y-auto p-1')
-					.children(
-						entry.options.map((option) =>
+			bottom:
+				entry.key !== 'gameVersion' || !hasNonReleases
+					? undefined
+					: h.div.class('border-0 border-t border-solid border-t-surface-5 px-3 py-3').children(
 							Checkbox(h, {
-								key: `${entry.key}:${option.value}`,
-								value: selected.includes(option.value),
-								label: option.label,
-								class:
-									'w-full flex-row-reverse justify-between rounded-lg px-3 py-2 hover:bg-button-bg',
-								onInput: () => toggle(entry.key, [option.value]),
+								key: 'snapshots',
+								value: showSnapshots,
+								label: intl.formatMessage(commonMessages.showAllVersionsButton),
+								onInput: (value) => on.toggledSnapshots(value),
 							}),
 						),
-						entry.key === 'gameVersion' &&
-							hasNonReleases &&
-							h.div.class('border-0 border-t border-solid border-t-surface-5 px-3 py-3').children(
-								Checkbox(h, {
-									key: 'snapshots',
-									value: showSnapshots,
-									label: intl.formatMessage(commonMessages.showAllVersionsButton),
-									onInput: (value) => on.toggledSnapshots(value),
-								}),
-							),
+			onOpenChange: (open) => on.changedMenu(entry.key, open),
+			onToggle: (value) => toggle(entry.key, [value]),
+			trigger: h.div
+				.class('flex min-h-8 min-w-0 max-w-full items-center gap-2 sm:max-w-80')
+				.children(
+					h.span
+						.class('min-w-0 flex-1 truncate')
+						.children(
+							selected.length > 0
+								? [
+										h.span.class('font-medium').children(`${entry.label}:`),
+										h.span.class('ml-1 font-semibold text-contrast').children(summary ?? ''),
+									]
+								: h.span.class('font-semibold text-inherit').children(entry.label),
+						),
+					h.div.class('flex shrink-0 items-center gap-1.5').children(
+						selected.length > 0 &&
+							h.span
+								.class(
+									'flex cursor-pointer items-center justify-center rounded border-none bg-transparent p-0.5 text-secondary transition-colors hover:text-contrast',
+								)
+								.attrs({
+									role: 'button',
+									'aria-label': intl.formatMessage(messages.clearNamedFilter, {
+										name: entry.label,
+									}),
+								})
+								.on('click', on.setFilter(entry.key, []))
+								.children(XIcon(h).class('size-4 text-primary')),
+						selected.length > 0 && h.div.class('h-5 w-px shrink-0 bg-surface-5'),
+						ChevronLeftIcon(h).class(
+							'size-5 shrink-0 text-secondary transition-transform duration-150',
+							openFilter === entry.key ? 'rotate-90' : '-rotate-90',
+						),
 					),
-			},
+				),
 		})
 	}
 
@@ -581,11 +586,7 @@ export const ProjectVersions = <M>(
 									FilterIcon(h).class('size-5 shrink-0 text-secondary').attr('aria-hidden', 'true'),
 									dropdowns.map(dropdown),
 									hasFilters &&
-										h.button
-											.attr('type', 'button')
-											.class(
-												'btn-wrapper btn-quiet cursor-pointer rounded-xl border-none bg-transparent px-3 py-2 font-semibold text-primary hover:bg-button-bg',
-											)
+										Button(h, { type: 'quiet' })
 											.on('click', on.clearFilters)
 											.children(intl.formatMessage(commonMessages.clearButton)),
 								),

@@ -6,6 +6,7 @@ import type { Html } from 'effect/ui/html'
 import { Menu } from 'effect/ui/kit'
 
 import type { Icon } from '../../icons/Icon.ts'
+import { Tooltip } from './Tooltip.ts'
 
 export interface ActionMenuOption<M> {
 	readonly id: string
@@ -22,6 +23,10 @@ export interface ActionMenuOption<M> {
 	readonly onPick?: M | undefined
 	/** A separator is drawn above this option. */
 	readonly divided?: boolean | undefined
+	/** Shown dimmed, and ignores the pointer and keys. */
+	readonly disabled?: boolean | undefined
+	/** Shown on hover, such as why the option is disabled. */
+	readonly tooltip?: string | undefined
 }
 
 /** The parts `view` draws the menu's openers with. */
@@ -62,7 +67,7 @@ export const ActionMenu = <M, R = never>(
 		key,
 		props: {
 			open,
-			items: options.map(({ id, label }) => ({ value: id, label })),
+			items: options.map(({ id, label, disabled }) => ({ value: id, label, disabled })),
 			side: 'bottom',
 			align,
 			sideOffset: 8,
@@ -76,8 +81,33 @@ export const ActionMenu = <M, R = never>(
 			RequestedQuery: () => undefined,
 			Settled: () => undefined,
 		},
-		view: (menu) =>
-			h.div.class('contents').children(
+		view: (menu) => {
+			// A tooltip needs a link or button to hang on, so an option with one is a link item.
+			const itemOf = (option: ActionMenuOption<M>) => {
+				const children = [
+					option.icon?.(h).attr('aria-hidden', 'true'),
+					option.label,
+					option.external === true && ExternalIcon(h).attr('aria-hidden', 'true'),
+				]
+				if (option.href === undefined && option.tooltip === undefined)
+					return menu
+						.item({ element: h.div.key(option.id), value: option.id })
+						.class(...itemClass(option))
+						.children(children)
+				const link = menu
+					.linkItem({
+						element: h.a
+							.key(option.id)
+							.attrs({ href: option.disabled === true ? undefined : option.href }),
+						value: option.id,
+					})
+					.class(...itemClass(option))
+					.children(children)
+				return option.tooltip === undefined
+					? link
+					: Tooltip(h, { key: `${option.id}:tooltip`, text: option.tooltip, trigger: link })
+			}
+			return h.div.class('contents').children(
 				view({
 					button: (element) => menu.trigger({ element }),
 					context: (element) => menu.contextTrigger(element),
@@ -101,28 +131,19 @@ export const ActionMenu = <M, R = never>(
 												.key(`${option.id}:divider`)
 												.attr('role', 'separator')
 												.class('my-1 h-px bg-surface-5'),
-										(option.href === undefined
-											? menu.item({ element: h.div.key(option.id), value: option.id })
-											: menu.linkItem({
-													element: h.a.key(option.id).attr('href', option.href),
-													value: option.id,
-												})
-										)
-											.class(
-												'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0',
-												option.danger === true
-													? 'text-red [&>svg]:text-red'
-													: option.brand === true
-														? 'text-brand [&>svg]:text-brand'
-														: 'text-contrast [&>svg]:text-primary',
-											)
-											.children(
-												option.icon?.(h).attr('aria-hidden', 'true'),
-												option.label,
-												option.external === true && ExternalIcon(h).attr('aria-hidden', 'true'),
-											),
+										itemOf(option),
 									]),
 								),
 						),
-			),
+			)
+		},
 	})
+
+const itemClass = (option: ActionMenuOption<unknown>) => [
+	'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none hover:bg-surface-4 data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0 [&[aria-disabled=true]]:cursor-not-allowed [&[aria-disabled=true]]:opacity-50',
+	option.danger === true
+		? 'text-red [&>svg]:text-red'
+		: option.brand === true
+			? 'text-brand [&>svg]:text-brand'
+			: 'text-contrast [&>svg]:text-primary',
+]
