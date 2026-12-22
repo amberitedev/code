@@ -357,10 +357,10 @@ const PROGRAMS_WORKFLOW = '.github/workflows/dev-programs.yml'
 const PROGRAMS_BRANCH = 'main'
 
 /**
- * Fetches the programs CI built for this key into the cache, so a checkout whose Rust is on the
- * default branch compiles nothing. False when there are none, or `gh` is missing, signed out or
- * offline. It runs what it downloads, so only a run of the programs workflow that someone with write
- * access started counts, in this repository, for a commit on the default branch.
+ * Fetches the programs CI built for this key into the cache. False when there are none, or `gh` is
+ * missing, signed out or offline. It runs what it downloads, so only a run of the programs workflow
+ * that someone with write access started counts, in this repository, for a commit on the default
+ * branch or one this checkout is built on, whose code it runs anyway.
  */
 async function downloadPrograms(
 	worktree: string,
@@ -430,7 +430,6 @@ async function downloadPrograms(
 				readonly expired: boolean
 				readonly id: number
 				readonly workflow_run?: {
-					readonly head_branch: string
 					readonly head_repository_id: number
 					readonly id: number
 					readonly repository_id: number
@@ -441,13 +440,13 @@ async function downloadPrograms(
 		for (const { expired, id, workflow_run: listing } of artifacts) {
 			if (
 				expired ||
-				listing?.head_branch !== PROGRAMS_BRANCH ||
-				typeof listing.repository_id !== 'number' ||
+				typeof listing?.repository_id !== 'number' ||
 				listing.head_repository_id !== listing.repository_id
 			) {
 				continue
 			}
-			// The listing names a branch, which a tag or a pull request's head can share.
+			// The listing's branch name can be a tag's or a pull request's head, so the run's own
+			// commit, event and workflow decide.
 			const details = await api(`runs/${listing.id}`)
 			if (details === undefined) continue
 			const { event, head_sha, path } = JSON.parse(details) as {
@@ -455,13 +454,13 @@ async function downloadPrograms(
 				readonly head_sha: string
 				readonly path: string
 			}
-			const onBranch = await run(
-				'git',
-				['merge-base', '--is-ancestor', head_sha, `origin/${PROGRAMS_BRANCH}`],
-				30_000,
-			)
+			const within = (commit: string) =>
+				run('git', ['merge-base', '--is-ancestor', head_sha, commit], 30_000)
+			const onBranch =
+				(await within(`origin/${PROGRAMS_BRANCH}`)) !== undefined ||
+				(await within('HEAD')) !== undefined
 			const started = event === 'push' || event === 'workflow_dispatch'
-			if (started && path === PROGRAMS_WORKFLOW && onBranch !== undefined) {
+			if (started && path === PROGRAMS_WORKFLOW && onBranch) {
 				trusted = id
 				break
 			}

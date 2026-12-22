@@ -1,12 +1,14 @@
 name: Dev programs
 
-# Builds the App and Core the way a checkout's dev stack runs them, under the key the dev runner
-# gives that build, so `scripts/dev-runner.ts` downloads them instead of compiling. A checkout
-# whose Rust differs from main's still compiles its own.
+# Builds the App and Core the way a checkout's dev stack runs them, under the key prewarm gives
+# that build, so `scripts/dev-runner.ts` downloads them instead of compiling. It builds main and
+# the newest push of every branch; a checkout takes main's builds and those of its own commits. A
+# checkout whose Rust matches none of them compiles its own.
 
 on:
   push:
-    branches: [main]
+    # Branches only: a tag's build would repeat its commit's.
+    branches: ['**']
     paths:
       - '**/*.rs'
       - '**/Cargo.toml'
@@ -26,20 +28,17 @@ on:
       - scripts/dev-runner.ts
       - packages/prewarm/**
       - .github/workflows/dev-programs.yml
-  # A change to this workflow proves itself. Its artifacts are not on main, so nothing downloads them.
-  pull_request:
-    paths:
-      - .github/workflows/dev-programs.yml
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A build in progress finishes and saves its cache. Of the pushes that arrive meanwhile, only the
-# newest waits its turn.
+# Only a branch's newest push builds: a newer one cancels the build in progress. On main a build in
+# progress finishes and saves its cache, and of the pushes that arrive meanwhile only the newest
+# waits its turn.
 concurrency:
   group: dev-programs-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   windows:
@@ -60,7 +59,7 @@ jobs:
         with:
           # Where the dev runner compiles.
           cache-workspaces: '. -> target/dev'
-          # A pull request's cache would only take room from main's.
+          # A branch's cache would only take room from main's.
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           # The action's default fails on warnings, and a checkout builds with no flags of its own.
           rustflags: ''
@@ -84,4 +83,5 @@ jobs:
           name: ${{ steps.build.outputs.artifact }}
           path: target/dev-bin/${{ steps.build.outputs.key }}/
           if-no-files-found: error
-          retention-days: 90
+          # A branch's build is wanted while the branch is worked on.
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}
