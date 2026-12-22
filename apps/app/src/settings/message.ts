@@ -28,13 +28,13 @@ export const Draft = Schema.Literals(['jvmArgs', 'envVars'])
 export type Draft = typeof Draft.Type
 
 /** A setting a slider sets: shown as it is dragged, saved once it rests. */
-export const Sliding = Schema.Literals([
+const Sliding = Schema.Literals([
 	'quickInstanceCount',
 	'memory',
 	'maxConcurrentDownloads',
 	'maxConcurrentWrites',
 ])
-export type Sliding = typeof Sliding.Type
+type Sliding = typeof Sliding.Type
 export type SlidingValues = { readonly [Field in Sliding]?: number | undefined }
 
 export const SettingsMessage = UiSchema.TaggedEnum({

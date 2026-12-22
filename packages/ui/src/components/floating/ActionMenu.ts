@@ -14,6 +14,8 @@ export interface ActionMenuOption<M> {
 	readonly icon?: Icon | undefined
 	/** Drawn in red, for removing and blocking. */
 	readonly danger?: boolean | undefined
+	/** Drawn in the brand color, for the main action, such as Play. */
+	readonly brand?: boolean | undefined
 	/** A link to follow, in place of a message. */
 	readonly href?: string | undefined
 	/** Marks a link that leaves the App with an external-link icon after the label. */
@@ -49,6 +51,7 @@ export const ActionMenu = <M, R = never>(
 		options,
 		onOpenChange,
 		view,
+		align = 'end',
 	}: {
 		readonly key: string
 		readonly label: string
@@ -56,6 +59,8 @@ export const ActionMenu = <M, R = never>(
 		readonly options: ReadonlyArray<ActionMenuOption<M>>
 		readonly onOpenChange: (open: boolean) => M
 		readonly view: (triggers: ActionMenuTriggers) => View.Content<M, R>
+		/** Which edge lines up with the opener, or with the pointer for a right-click: `end` unless set. */
+		readonly align?: 'start' | 'end'
 	},
 ) =>
 	Menu(h, {
@@ -64,7 +69,7 @@ export const ActionMenu = <M, R = never>(
 			open,
 			items: options.map(({ id, label, disabled }) => ({ value: id, label, disabled })),
 			side: 'bottom',
-			align: 'end',
+			align,
 			sideOffset: 8,
 			collisionPadding: 8,
 		},
@@ -136,5 +141,9 @@ export const ActionMenu = <M, R = never>(
 
 const itemClass = (option: ActionMenuOption<unknown>) => [
 	'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0 [&[aria-disabled=true]]:cursor-not-allowed [&[aria-disabled=true]]:opacity-50',
-	option.danger === true ? 'text-red [&>svg]:text-red' : 'text-contrast [&>svg]:text-primary',
+	option.danger === true
+		? 'text-red [&>svg]:text-red'
+		: option.brand === true
+			? 'text-brand [&>svg]:text-brand'
+			: 'text-contrast [&>svg]:text-primary',
 ]

@@ -1,11 +1,14 @@
 import type { Skin } from '@amberite/contracts/skins'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
+import { ScrollFadesMount } from '@amberite/ui/components/modal/scroll-fades'
 import { expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { RadioGroup } from 'effect/ui/kit'
+import { Locator } from 'effect/ui/testing'
 
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
-import { defaultSkins, EquipSkin, RemoveSkin, SkinsPageNoDeps } from './SkinsPage.ts'
+import { defaultSkins, EquipSkin, RemoveSkin, SaveSkin, SkinsPageNoDeps } from './SkinsPage.ts'
 
 const skin = (textureKey: string, overrides: Partial<Skin> = {}): Skin => ({
 	textureKey,
@@ -22,19 +25,22 @@ const skin = (textureKey: string, overrides: Partial<Skin> = {}): Skin => ({
 const steve = skin('Steve', { isEquipped: true })
 const alex = skin('Alex', { variant: 'SLIM' })
 const mine = skin('Mine', { source: 'custom' })
+const wornMine = { ...mine, isEquipped: true }
 
-const scene = Effect.map(HtmlScene.make(SkinsPageNoDeps, {}), (scene) =>
-	scene
-		.loaded('skins', [steve, alex, mine])
-		.loaded('capes', [])
-		.keepPending('settings')
-		.keepPending('texture')
-		.loaded('accounts', [
-			{ id: '069a79f4-44e9-4726-a5be-fca90e38aaf5', name: 'Notch', active: true },
-		])
-		// The page scrolls with OverlayScrollbars.
-		.expectMount(OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } })),
-)
+const sceneWith = (skins: ReadonlyArray<Skin>) =>
+	Effect.map(HtmlScene.make(SkinsPageNoDeps, {}), (scene) =>
+		scene
+			.loaded('skins', skins)
+			.loaded('capes', [])
+			.keepPending('settings')
+			.keepPending('texture')
+			.loaded('accounts', [
+				{ id: '069a79f4-44e9-4726-a5be-fca90e38aaf5', name: 'Notch', active: true },
+			])
+			// The page scrolls with OverlayScrollbars.
+			.expectMount(OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } })),
+	)
+const scene = sceneWith([steve, alex, mine])
 
 it.effect('a click previews the skin and Apply wears it', () =>
 	Effect.map(scene, (scene) =>
@@ -77,6 +83,33 @@ it.effect('removing a saved skin asks first, and Proceed removes it', () =>
 			.childEmit(ConfirmModal, 'remove', { _tag: 'Proceed' })
 			.expectExact(RemoveSkin.make({ skin: mine }))
 			.resolve(RemoveSkin, { _tag: 'Done' }),
+	),
+)
+
+it.effect('editing a saved skin saves its new arms only once they change', () =>
+	Effect.map(sceneWith([{ ...steve, isEquipped: false }, alex, wornMine]), (scene) =>
+		scene
+			// The preview's own Edit skin, for the skin worn now.
+			.click(
+				Locator.and(
+					HtmlLocator.role('button', { name: 'Edit skin' }),
+					Locator.not(Locator.attr('aria-label')),
+				),
+			)
+			.keepPending('editTexture')
+			.expectMount(ScrollFadesMount({}))
+			// Nothing changed yet, so Save is off.
+			.expect(HtmlLocator.role('button', { name: 'Save skin' }))
+			.toBeDisabled()
+			.childEmit(RadioGroup, 'arm-style', { _tag: 'Picked', value: 'SLIM' })
+			.click(HtmlLocator.role('button', { name: 'Save skin' }))
+			.expectExact(
+				SaveSkin.make({
+					editor: { skin: wornMine, upload: null, variant: 'SLIM', capeId: null, saving: false },
+					cape: null,
+				}),
+			)
+			.resolve(SaveSkin, { _tag: 'Saved' }),
 	),
 )
 

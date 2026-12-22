@@ -189,3 +189,19 @@ export class CopyJavaPath extends Command.Service<CopyJavaPath>()('java/CopyJava
 		),
 	)
 }
+
+/** The Java major version an instance's game version and loader run on. */
+export class RecommendedJava extends Query.Service<RecommendedJava>()('java/RecommendedJava', {
+	args: { instanceId: Schema.String },
+	success: Schema.Number,
+	staleTime: '1 hour',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Engine,
+			(engine) =>
+				({ instanceId }) =>
+					engine.GetRecommendedJavaVersion({ id: instanceId }).pipe(Effect.orDie),
+		),
+	)
+}

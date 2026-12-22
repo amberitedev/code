@@ -130,7 +130,7 @@ export const defaultState = (now: DateTime.Utc, survival = 'survival'): FixtureS
 					gameVersion: '1.21.1',
 					protocolVersion: null,
 					loader: 'fabric',
-					loaderVersion: null,
+					loaderVersion: '0.20.1',
 					link: null,
 					sharedInstance: {
 						id: 'share-survival',

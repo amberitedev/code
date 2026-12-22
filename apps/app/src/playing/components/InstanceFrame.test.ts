@@ -29,7 +29,6 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof InstanceFrameNoDeps>) => vo
 					.loaded('processes', [])
 					.loaded('launching', [])
 					.loaded('hidden', [])
-					.loaded('groups', { groups: [], memberships: {} })
 					.expectMount(TrackRows({})),
 			),
 	)
@@ -71,7 +70,6 @@ it.effect('waits for a new instance to be listed, and goes home once it is delet
 				.loaded('processes', [])
 				.loaded('launching', [])
 				.loaded('hidden', [])
-				.loaded('groups', { groups: [], memberships: {} })
 				.loaded('crashes', [])
 				.loaded('instances', [])
 				.loaded('instances', [instance('Survival')])
