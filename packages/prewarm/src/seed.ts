@@ -488,8 +488,7 @@ function setSourceTimes(
 /**
  * The files and folders under `paths` in a checkout, each by what Cargo would see change: a file's
  * blob, a folder's entries. Files edited, new or removed are there with no content, so they never
- * count as unchanged. The engine's `.env`, which build scripts read but Git ignores, is there by
- * its content.
+ * count as unchanged.
  */
 function checkoutState(
 	checkout: string,
@@ -525,11 +524,5 @@ function checkoutState(
 		state.set(path, undefined)
 	}
 	for (const [folder, names] of folders) state.set(folder, [...names].sort().join('\0'))
-	const env = 'packages/engine/.env'
-	try {
-		state.set(env, NodeFS.readFileSync(NodePath.join(checkout, env), 'utf8'))
-	} catch {
-		// None here: the build scripts see it missing.
-	}
 	return state
 }

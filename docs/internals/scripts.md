@@ -25,8 +25,8 @@ You need:
 This repository is commonly worked on through [T3 Code](https://github.com/pingdotgg/t3code), a
 coding-agent app that gives each task an isolated Git worktree. When T3 Code creates a worktree, it
 runs `node scripts/setup-worktree.ts` from `t3.json`. The script installs dependencies (retrying once,
-because two worktrees set up at the same time can collide on the shared Git config) and copies the
-engine's `.env`. It copies no data: the first dev start applies the default
+because two worktrees set up at the same time can collide on the shared Git config). It copies no
+data: the first dev start applies the default
 [fixture](fixtures.md). It does not overwrite anything already in the worktree, so it is safe to run
 again. `.data/setup.json` records
 whether it is `running` (with its `pid`), `done`, or `failed` (with an `error`). Any exit,
@@ -120,8 +120,9 @@ The key is a hash of everything that goes into the build:
   own files are hashed, edits included.
 - The TypeScript packages that `rsfx::import!` names in those crates, since Rust compiles their
   contracts in.
-- `packages/engine/.env` and the variables named in that file and `.env.prod`, which the engine's
-  build compiles in.
+- `AMBERITE_ENV` and the variables named in the settings file it picks, which the engine's build
+  compiles in. The file is the committed `packages/engine/.env.<AMBERITE_ENV>`, `.env.prod` unless
+  set, so every checkout of a commit builds with the same settings. There is no untracked `.env`.
 - `apps/app/package.json` (the App's version) and `apps/desktop/tauri-local.conf.json`.
 
 Files are hashed by content as Git would store it, including edits and new files that are not
@@ -136,9 +137,8 @@ the key, which `gh` downloads: `main`'s for 90 days, a branch's for 14. So a che
 `main`'s or its pushed branch's compiles nothing, even on a machine that never built it. A downloaded program's backtraces name functions but not lines, which keeps the download small.
 Two traps:
 
-- The key only matches when `packages/engine/.env` is the copy of `.env.prod` that setup makes, and
-  no `.env.local` or environment variable overrides what it sets. Other settings give another key,
-  and that checkout compiles its own.
+- The key only matches CI's when `AMBERITE_ENV` is unset and no `.env.local` or environment
+  variable overrides a setting. Other settings give another key, and that checkout compiles its own.
 - Only an artifact that workflow made in this repository, on a push or a manual run, for a commit
   that is on `main` or in the checkout's own history, is taken. A pull request can upload one under
   any name, and the runner runs what it downloads. A branch's build is as trusted as the branch's

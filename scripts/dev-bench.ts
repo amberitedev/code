@@ -498,11 +498,6 @@ function preparePrimary(root: string, realPrimary: string, snapshot: string): st
 	}
 	git(['checkout', '--detach', '--force', snapshot], primary)
 	git(['worktree', 'prune'], primary)
-	// The engine's settings; a primary still on an older layout keeps them at app-lib.
-	const env = ['packages/engine/.env', 'packages/app-lib/.env']
-		.map((file) => NodePath.join(realPrimary, file))
-		.find((file) => NodeFS.existsSync(file))
-	if (env) NodeFS.copyFileSync(env, NodePath.join(primary, 'packages', 'engine', '.env'))
 	return primary
 }
 

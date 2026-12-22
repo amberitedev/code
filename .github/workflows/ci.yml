@@ -187,6 +187,7 @@ jobs:
     env:
       # With the target folder restored, only crates whose sources changed recompile, and incrementally.
       CARGO_INCREMENTAL: 1
+      AMBERITE_ENV: staging
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -246,8 +247,6 @@ jobs:
       - uses: taiki-e/install-action@b6ff580856c41316412a0b9b60540fbc6f8c82cc # v2.86.7
         with:
           tool: cargo-shear@1.11.2
-      # The engine's and the App's build scripts read it; a restored mtime keeps them from rerunning.
-      - run: cp -p packages/engine/.env.staging packages/engine/.env
       # Tauri only checks that the frontend build folder exists; an empty one is enough to compile,
       # and an old one never looks changed.
       - run: mkdir -p apps/app/dist && touch -d @0 apps/app/dist

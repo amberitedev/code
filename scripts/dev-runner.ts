@@ -21,6 +21,7 @@ import * as Schedule from 'effect/Schedule'
 import * as Stream from 'effect/Stream'
 import {
 	clippyCrates,
+	engineEnvFile,
 	ensureProgram,
 	type ProgramBuild,
 	programFile,
@@ -929,8 +930,7 @@ export function resolveWorktreePaths(): WorktreePaths {
 /** Settings from the env files, overridden by the environment. */
 function readSharedEnv(paths: WorktreePaths): NodeJS.ProcessEnv {
 	return {
-		...readEnv(NodePath.join(paths.worktree, 'packages', 'engine', '.env.prod')),
-		...readEnv(NodePath.join(paths.worktree, 'packages', 'engine', '.env')),
+		...readEnv(NodePath.join(paths.worktree, 'packages', 'engine', engineEnvFile())),
 		...readEnv(NodePath.join(paths.primary, '.env.local')),
 		...readEnv(NodePath.join(paths.primary, 'apps', 'core', '.env.local')),
 		...readEnv(NodePath.join(paths.worktree, '.env.local')),

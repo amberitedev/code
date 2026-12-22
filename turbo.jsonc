@@ -5,7 +5,7 @@
 		"experimentalCargoWorkspaces": true,
 		"experimentalTaskCommand": true,
 	},
-	"globalDependencies": ["packages/engine/.env", "clippy.toml"],
+	"globalDependencies": ["packages/engine/.env.*", "clippy.toml"],
 	"globalEnv": ["MODRINTH_URL", "MODRINTH_API_BASE_URL"],
 	"tasks": {
 		"build": {

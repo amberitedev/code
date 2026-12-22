@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// Prepares a checkout (rsfx submodule, dependencies, engine env file); safe to run again. Plain
+// Prepares a checkout (rsfx submodule, dependencies); safe to run again. Plain
 // Node, not Effect: t3.json runs it before the install, when no package can be imported.
 // Progress goes to .data/setup.json, naming this process's pid while it runs: a pid that no longer
 // exists means setup was killed, so run it again.
@@ -9,8 +9,6 @@ import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 import { recordTiming } from '../packages/prewarm/src/timings.ts'
-
-const ENV_FILE = NodePath.join('packages', 'engine', '.env')
 
 const worktree = git(['rev-parse', '--show-toplevel'], process.cwd())
 const primary = primaryWorktree(worktree)
@@ -48,37 +46,11 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
 
 const installed = timed('install', installDependencies)
 
-try {
-	copyEnvFile()
-} catch (thrown) {
-	// A failed copy must not hide the install result, or stop the install from finishing.
-	error = thrown instanceof Error ? thrown.message : String(thrown)
-	console.error(`[setup] ${error}`)
-	process.exitCode = 1
-}
-
 if (!(await installed)) process.exitCode = 1
 if (cancelled) process.exitCode = 1
 console.log(
 	process.exitCode ? '[setup] failed. Fix the error above, then run: vp run setup' : '[setup] done',
 )
-
-// A copy, not a link: Windows only allows symlinks with Developer Mode or elevation. The primary
-// checkout gets one too, when it has none.
-function copyEnvFile(): void {
-	// A primary checkout still on main keeps the engine at its old path.
-	const from = [
-		...[ENV_FILE, NodePath.join('packages', 'app-lib', '.env')].map((file) =>
-			NodePath.join(primary, file),
-		),
-		// What CI builds the dev programs with. A checkout with other settings compiles its own.
-		NodePath.join(worktree, `${ENV_FILE}.prod`),
-	].find((file) => NodeFS.existsSync(file))
-	const to = NodePath.join(worktree, ENV_FILE)
-	if (from === undefined || NodeFS.existsSync(to)) return
-	NodeFS.copyFileSync(from, to)
-	console.log(`[setup] copied ${ENV_FILE}`)
-}
 
 // rsfx is a submodule, and the install links packages from it, so it is checked out first.
 // Both write the shared .git/config, so two worktrees set up at once can collide. One retry clears
