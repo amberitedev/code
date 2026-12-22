@@ -1,0 +1,94 @@
+import * as NodeChildProcess from 'node:child_process'
+import * as NodeFS from 'node:fs'
+import * as NodeOS from 'node:os'
+import * as NodePath from 'node:path'
+import { describe, expect, it } from 'vite-plus/test'
+
+import { importedPackages } from './crates.ts'
+import { programKey, testBuild } from './programs.ts'
+
+describe('test builds', () => {
+	const paths = { primary: process.cwd(), worktree: process.cwd() }
+
+	it('tests several crates in one Cargo run', () => {
+		const { cargoArgs } = testBuild(paths, {}, ['engine', 'shared'])
+		expect(cargoArgs.filter((arg) => arg === '--lib')).toHaveLength(1)
+		expect(cargoArgs).toEqual(
+			expect.arrayContaining(['--package', 'engine', '--package', 'shared']),
+		)
+	})
+
+	it('tests with the features the programs compile with, so no crate compiles twice', () => {
+		const features = (args: ReadonlyArray<string>) =>
+			args.flatMap((arg, index) => (args[index - 1] === '--features' ? [arg] : []))
+		const { cargoArgs } = testBuild(paths, {}, ['engine', 'copal'])
+		expect(features(cargoArgs)).toEqual([])
+	})
+})
+
+describe('program keys', () => {
+	const build = {
+		cargoArgs: ['build'],
+		cwd: process.cwd(),
+		env: {},
+		ignoredInputs: [],
+		inputs: ['packages/prewarm/src/programs.ts'],
+		programs: ['program'],
+		targetDir: `${process.cwd()}/target`,
+	}
+
+	it('keys a program by its inputs, not by where it is built', () => {
+		const key = programKey(process.cwd(), build)
+		const elsewhere = { ...build, cwd: '/elsewhere', targetDir: '/elsewhere/target' }
+		expect(programKey(process.cwd(), elsewhere)).toBe(key)
+		expect(
+			programKey(process.cwd(), { ...build, inputs: ['packages/prewarm/src/programs.test.ts'] }),
+		).not.toBe(key)
+		expect(programKey(process.cwd(), { ...build, env: { TAURI_CONFIG: '{}' } })).not.toBe(key)
+		expect(programKey(process.cwd(), { ...build, cargoArgs: ['build', '--release'] })).not.toBe(key)
+	})
+
+	it('keys a program by the files in its submodule and the TypeScript it imports', () => {
+		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'prewarm-'))
+		const library = NodePath.join(scratch, 'rsfx')
+		const app = NodePath.join(scratch, 'app')
+		const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+			NodeChildProcess.execFileSync(
+				'git',
+				['-c', 'user.name=a', '-c', 'user.email=a@a', '-c', 'protocol.file.allow=always', ...args],
+				{ cwd, stdio: 'pipe' },
+			)
+		const write = (file: string, content: string) => {
+			NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true })
+			NodeFS.writeFileSync(file, content)
+		}
+		try {
+			write(NodePath.join(library, 'src', 'lib.rs'), 'library')
+			git(scratch, 'init', '-q', library)
+			git(library, 'add', '.')
+			git(library, 'commit', '-q', '-m', 'a')
+			write(
+				NodePath.join(app, 'crate', 'src', 'main.rs'),
+				'import!({ Todo } from "@acme/contracts/todos");',
+			)
+			write(NodePath.join(app, 'contracts', 'package.json'), '{ "name": "@acme/contracts" }')
+			write(NodePath.join(app, 'contracts', 'todos.ts'), 'todos')
+			git(scratch, 'init', '-q', app)
+			git(app, 'submodule', 'add', '-q', library, 'vendor/rsfx')
+			git(app, 'add', '.')
+			git(app, 'commit', '-q', '-m', 'a')
+
+			expect(importedPackages(app, ['crate'])).toEqual(['contracts'])
+			const inputs = ['crate', 'vendor/rsfx', ...importedPackages(app, ['crate'])]
+			const key = programKey(app, { ...build, inputs })
+			write(NodePath.join(app, 'vendor', 'rsfx', 'src', 'lib.rs'), 'library edited')
+			expect(programKey(app, { ...build, inputs })).not.toBe(key)
+			write(NodePath.join(app, 'vendor', 'rsfx', 'src', 'lib.rs'), 'library')
+			expect(programKey(app, { ...build, inputs })).toBe(key)
+			write(NodePath.join(app, 'contracts', 'todos.ts'), 'todos edited')
+			expect(programKey(app, { ...build, inputs })).not.toBe(key)
+		} finally {
+			NodeFS.rmSync(scratch, { recursive: true, force: true })
+		}
+	})
+})

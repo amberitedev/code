@@ -44,6 +44,7 @@
 		"sqlx:prepare": "node scripts/sqlx-prepare.ts"
 	},
 	"devDependencies": {
+		"@amberite/prewarm": "workspace:*",
 		"@coderabbitai/config": "5.4.0",
 		"@crowdin/crowdin-api-client": "^1.60.0",
 		"@effect/platform-node": "4.2.0",

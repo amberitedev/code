@@ -48,6 +48,7 @@ export default defineConfig({
 						'packages/client-runtime/src/**/*.test.ts',
 						'packages/ui/src/**/*.test.ts',
 						'packages/fixtures/src/**/*.test.ts',
+						'packages/prewarm/src/**/*.test.ts',
 						'packages/shared/src/**/*.test.ts',
 					],
 					exclude: [
