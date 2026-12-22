@@ -81,6 +81,10 @@ export function engineEnvFile(env: NodeJS.ProcessEnv = process.env): string {
 	return `.env.${env.AMBERITE_ENV ?? 'prod'}`
 }
 
+export function programFile(name: string): string {
+	return process.platform === 'win32' ? `${name}.exe` : name
+}
+
 export function readEnv(path: string): NodeJS.ProcessEnv {
 	if (!NodeFS.existsSync(path)) return {}
 	return NodeUtil.parseEnv(NodeFS.readFileSync(path, 'utf8'))

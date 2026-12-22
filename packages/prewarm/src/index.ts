@@ -7,10 +7,9 @@ export { importedPackages, submodules } from './crates.ts'
 export {
 	ensureProgram,
 	type ProgramBuild,
-	programFile,
 	programKey,
 	programsArtifact,
 	programsBuild,
 } from './programs.ts'
 export { recordTiming } from './timings.ts'
-export { engineEnvFile } from './util.ts'
+export { engineEnvFile, programFile } from './util.ts'

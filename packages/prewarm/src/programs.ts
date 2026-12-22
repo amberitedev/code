@@ -18,6 +18,7 @@ import {
 	log,
 	processIsRunning,
 	engineEnvFile,
+	programFile,
 	readEnv,
 	type RunSpec,
 } from './util.ts'
@@ -151,10 +152,6 @@ function workspaceBuildDirs(paths: Checkout): Pick<ProgramBuild, 'cacheDir' | 't
 		cacheDir: NodePath.join(paths.primary, 'target', 'dev-bin'),
 		targetDir: NodePath.join(paths.worktree, 'target', 'dev'),
 	}
-}
-
-export function programFile(name: string): string {
-	return process.platform === 'win32' ? `${name}.exe` : name
 }
 
 /**

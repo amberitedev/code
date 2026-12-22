@@ -3,7 +3,7 @@ import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 
 import { localCrates } from './crates.ts'
-import { git, isRecord, log, processIsRunning, samePath } from './util.ts'
+import { git, isRecord, log, processIsRunning, programFile, samePath } from './util.ts'
 
 // In a checkout's build output: rewritten as each Cargo run starts, and one `<name>.<pid>.<id>`
 // file per Cargo run in progress. Another checkout copies the output only while neither changes.
@@ -14,12 +14,15 @@ const SEEDED_FOLDERS = ['deps', 'build', '.fingerprint']
 const SEED_COPIES = 64
 // The checkouts that ran Cargo most recently, of which a new build output takes the closest.
 const SEED_CANDIDATES = 6
+// A checkout that built the App and Core compiled every crate they use, build-time ones such as
+// tauri-codegen included. One that only ran a crate's tests leaves those to compile.
+const PROGRAMS = ['amberite-app', 'copal'].map(programFile)
 const SEED_LOCK = 'seed.lock'
 
 /**
  * Starts a new build output from another checkout's, so only what differs from it compiles. Of
  * the checkouts that ran Cargo most recently, it takes the one that leaves the fewest crates to
- * compile. On a ReFS Dev Drive each copy is a block clone that takes no disk space until one side
+ * compile, preferring those that built the programs. On a ReFS Dev Drive each copy is a block clone that takes no disk space until one side
  * changes. With no source to copy, Cargo compiles everything.
  */
 export async function seedBuildOutput(
@@ -90,12 +93,16 @@ export async function seedBuildOutput(
 			.filter((source) => idleRun(source) && NodeFS.existsSync(NodePath.join(source, 'debug')))
 			.flatMap((source) => {
 				try {
-					return [{ source, at: NodeFS.statSync(NodePath.join(source, CARGO_STARTED)).mtimeMs }]
+					const at = NodeFS.statSync(NodePath.join(source, CARGO_STARTED)).mtimeMs
+					const built = PROGRAMS.every((program) =>
+						NodeFS.existsSync(NodePath.join(source, 'debug', program)),
+					)
+					return [{ source, at, built }]
 				} catch {
 					return []
 				}
 			})
-			.sort((left, right) => right.at - left.at)
+			.sort((left, right) => Number(right.built) - Number(left.built) || right.at - left.at)
 			.slice(0, SEED_CANDIDATES)
 			.flatMap((candidate) => {
 				const from = NodePath.resolve(candidate.source, '..', '..')
@@ -109,7 +116,10 @@ export async function seedBuildOutput(
 			})
 			.sort(
 				(left, right) =>
-					left.compiles - right.compiles || left.differing - right.differing || right.at - left.at,
+					Number(right.built) - Number(left.built) ||
+					left.compiles - right.compiles ||
+					left.differing - right.differing ||
+					right.at - left.at,
 			)
 		for (const { from, source, theirs } of sources) {
 			// Placed by a runner that took over a killed one's lock.
