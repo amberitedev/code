@@ -141,8 +141,8 @@ export const fakeClients = (state: FixtureState) => {
 				WatchLiveLog: () => Stream.make({ _tag: 'Buffered' as const, output: '' }),
 				// No fixture links a modpack yet.
 				GetLinkedModpack: () => Effect.succeed(null),
-				// 16 GiB, in KiB, for the memory slider.
-				GetSystemMemory: () => Effect.succeed(16 * 1024 * 1024),
+				// In KiB: the 15.9 GiB the old App's stack reports on the machine it was recorded on.
+				GetSystemMemory: () => Effect.succeed(Math.round(15.9 * 1024 * 1024)),
 				// A store holding the fixture's game files, with the default 5 GiB kept for later.
 				GetStoreUsage: () =>
 					Effect.succeed({
@@ -157,9 +157,17 @@ export const fakeClients = (state: FixtureState) => {
 					}),
 				// Shares keep their last 10 versions.
 				GetSharedHistorySettings: () => Effect.succeed({ kept: 10, entries: {} }),
-				// The instance's game wants Java 21, and no Java is installed yet.
+				// The instance's game wants Java 21, and the App has already installed it.
 				GetRecommendedJavaVersion: () => Effect.succeed(21),
-				GetJavaVersions: () => Effect.succeed([]),
+				GetJavaVersions: () =>
+					Effect.succeed([
+						{
+							parsedVersion: 21,
+							version: '21.0.8',
+							architecture: 'x86_64',
+							path: 'C:\\Users\\alice\\AppData\\Roaming\\Amberite\\meta\\java_versions\\zulu21\\bin\\javaw.exe',
+						},
+					]),
 			}),
 			auth,
 		]),
