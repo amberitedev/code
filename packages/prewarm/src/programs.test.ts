@@ -5,7 +5,7 @@ import * as NodePath from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 
 import { importedPackages } from './crates.ts'
-import { programKey, testBuild } from './programs.ts'
+import { ensureProgram, programKey, testBuild } from './programs.ts'
 
 describe('test builds', () => {
 	const paths = { primary: process.cwd(), worktree: process.cwd() }
@@ -86,6 +86,55 @@ describe('program keys', () => {
 			expect(programKey(app, { ...build, inputs })).toBe(key)
 			write(NodePath.join(app, 'contracts', 'todos.ts'), 'todos edited')
 			expect(programKey(app, { ...build, inputs })).not.toBe(key)
+		} finally {
+			NodeFS.rmSync(scratch, { recursive: true, force: true })
+		}
+	})
+})
+
+describe('the program cache', () => {
+	it("keeps main's programs however many builds follow", async () => {
+		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'prewarm-'))
+		const app = NodePath.join(scratch, 'app')
+		const cacheDir = NodePath.join(scratch, 'dev-bin')
+		const git = (...args: ReadonlyArray<string>) =>
+			NodeChildProcess.execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@a', ...args], {
+				cwd: app,
+				stdio: 'pipe',
+			})
+		const write = (file: string, content = '') => {
+			NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true })
+			NodeFS.writeFileSync(file, content)
+		}
+		try {
+			write(NodePath.join(app, 'crate', 'src', 'main.rs'), 'main')
+			git('init', '-q')
+			git('add', '.')
+			git('commit', '-q', '-m', 'a')
+			git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+			const build = {
+				cacheDir,
+				cargoArgs: ['build'],
+				cwd: app,
+				env: {},
+				inputs: ['crate'],
+				programs: ['program'],
+				targetDir: NodePath.join(app, 'target'),
+			}
+			const main = programKey(app, build)
+			expect(programKey(app, build, 'origin/main')).toBe(main)
+			write(NodePath.join(app, 'crate', 'src', 'main.rs'), 'main edited')
+			const key = programKey(app, build)
+			// `main`'s is the oldest, behind more builds than the cache keeps.
+			const others = ['a', 'b', 'c', 'd', 'e', 'f']
+			for (const [index, entry] of [main, ...others, key].entries()) {
+				write(NodePath.join(cacheDir, entry, 'program'))
+				const at = new Date(Date.UTC(2026, 0, 1, 0, index))
+				NodeFS.utimesSync(NodePath.join(cacheDir, entry), at, at)
+			}
+
+			await ensureProgram(app, { env: {}, label: 'test' }, build, new Set(), () => false)
+			expect(NodeFS.readdirSync(cacheDir).sort()).toEqual([main, key, ...others.slice(1)].sort())
 		} finally {
 			NodeFS.rmSync(scratch, { recursive: true, force: true })
 		}
