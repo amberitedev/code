@@ -78,14 +78,22 @@ type LocalCrate = {
 	readonly testTargets: ReadonlyArray<string>
 }
 const localCratesResults = new Map<string, ReadonlyMap<string, LocalCrate>>()
-/** The workspace's crates by folder, as Cargo reports them. Empty when the manifests do not read. */
-export function localCrates(worktree: string): ReadonlyMap<string, LocalCrate> {
-	const known = localCratesResults.get(worktree)
+/**
+ * The workspace's crates by folder, as Cargo reports them. Empty when the manifests do not read.
+ * With `outside`, every crate built from a path rather than a registry or Git, such as rsfx's in
+ * its submodule, which takes resolving the whole dependency graph.
+ */
+export function localCrates(
+	worktree: string,
+	options?: { readonly outside: boolean },
+): ReadonlyMap<string, LocalCrate> {
+	const cacheKey = `${worktree}\0${options?.outside === true}`
+	const known = localCratesResults.get(cacheKey)
 	if (known) return known
 	const metadata = NodeChildProcess.spawnSync(
 		'cargo',
-		['metadata', '--no-deps', '--offline', '--format-version', '1'],
-		{ cwd: worktree, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true },
+		['metadata', ...(options?.outside ? [] : ['--no-deps']), '--offline', '--format-version', '1'],
+		{ cwd: worktree, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, windowsHide: true },
 	)
 	const crates = new Map<string, LocalCrate>()
 	if (metadata.status === 0) {
@@ -95,10 +103,12 @@ export function localCrates(worktree: string): ReadonlyMap<string, LocalCrate> {
 				features: Readonly<Record<string, unknown>>
 				manifest_path: string
 				name: string
+				source: string | null
 				targets: ReadonlyArray<{ kind: ReadonlyArray<string>; name: string }>
 			}>
 		}
 		for (const crate of packages) {
+			if (crate.source !== null) continue
 			const folder = NodePath.dirname(crate.manifest_path)
 			const local = (dev: boolean) =>
 				crate.dependencies.flatMap((dependency) =>
@@ -122,6 +132,6 @@ export function localCrates(worktree: string): ReadonlyMap<string, LocalCrate> {
 			})
 		}
 	}
-	localCratesResults.set(worktree, crates)
+	localCratesResults.set(cacheKey, crates)
 	return crates
 }

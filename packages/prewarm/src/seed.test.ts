@@ -32,6 +32,8 @@ describe('seeding a build output', () => {
 			write(NodePath.join(primary, 'engine', 'src', 'lib.rs'), 'lib')
 			write(NodePath.join(primary, 'engine', 'src', 'edited.rs'), 'edited')
 			write(NodePath.join(primary, 'assets', 'model.gltf'), 'model')
+			// Committed, as the repository's is, so reading the crates writes none.
+			NodeChildProcess.execFileSync('cargo', ['generate-lockfile', '--offline'], { cwd: primary })
 			git('add', '.')
 			git('-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '-q', '-m', 'a')
 			git('worktree', 'add', '-q', worktree)
@@ -166,6 +168,8 @@ describe('seeding a build output', () => {
 				`${manifest('app')}\n[dependencies]\nengine = { path = "../engine" }\n`,
 			)
 			write(NodePath.join(primary, 'app', 'src', 'main.rs'), 'main')
+			// Committed, as the repository's is, so reading the crates writes none.
+			NodeChildProcess.execFileSync('cargo', ['generate-lockfile', '--offline'], { cwd: primary })
 			git('add', '.')
 			git('-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '-q', '-m', 'a')
 			for (const checkout of [worktree, near, far, tested]) git('worktree', 'add', '-q', checkout)
@@ -175,6 +179,7 @@ describe('seeding a build output', () => {
 			const built = new Date('2026-01-01T00:00:00Z')
 			const files = [
 				'Cargo.toml',
+				'Cargo.lock',
 				'engine/Cargo.toml',
 				'engine/src/lib.rs',
 				'app/Cargo.toml',
@@ -202,6 +207,69 @@ describe('seeding a build output', () => {
 			expect(
 				NodeFS.readFileSync(NodePath.join(output(worktree), 'debug', 'deps', 'from'), 'utf8'),
 			).toBe('near')
+		} finally {
+			NodeFS.rmSync(scratch, { force: true, recursive: true })
+		}
+	})
+	it("gives a submodule crate's unchanged files the source's times", async () => {
+		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'prewarm-'))
+		const library = NodePath.join(scratch, 'library')
+		const primary = NodePath.join(scratch, 'primary')
+		const worktree = NodePath.join(scratch, 'worktree')
+		const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+			NodeChildProcess.execFileSync(
+				'git',
+				['-c', 'protocol.file.allow=always', '-c', 'user.name=a', '-c', 'user.email=a@a', ...args],
+				{ cwd, stdio: 'ignore' },
+			)
+		const output = (checkout: string) => NodePath.join(checkout, 'target', 'dev')
+		const write = (file: string, content = '') => {
+			NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true })
+			NodeFS.writeFileSync(file, content)
+		}
+		const manifest = (name: string) =>
+			`[package]\nname = "${name}"\nversion = "0.0.0"\nedition = "2024"\n`
+		try {
+			NodeFS.mkdirSync(library)
+			git(library, 'init', '-q')
+			write(NodePath.join(library, 'Cargo.toml'), '[workspace]\nmembers = ["rsfx"]\n')
+			write(NodePath.join(library, 'rsfx', 'Cargo.toml'), manifest('rsfx'))
+			write(NodePath.join(library, 'rsfx', 'src', 'lib.rs'), 'lib')
+			write(NodePath.join(library, 'rsfx', 'src', 'edited.rs'), 'edited')
+			git(library, 'add', '.')
+			git(library, 'commit', '-q', '-m', 'a')
+			NodeFS.mkdirSync(primary)
+			git(primary, 'init', '-q')
+			git(primary, 'submodule', 'add', '-q', library, 'library')
+			write(
+				NodePath.join(primary, 'Cargo.toml'),
+				'[workspace]\nmembers = ["engine"]\nexclude = ["library"]\n',
+			)
+			write(
+				NodePath.join(primary, 'engine', 'Cargo.toml'),
+				`${manifest('engine')}\n[dependencies]\nrsfx = { path = "../library/rsfx" }\n`,
+			)
+			write(NodePath.join(primary, 'engine', 'src', 'lib.rs'), 'lib')
+			// Committed, as the repository's is, so reading the crates writes none.
+			NodeChildProcess.execFileSync('cargo', ['generate-lockfile', '--offline'], { cwd: primary })
+			git(primary, 'add', '.')
+			git(primary, 'commit', '-q', '-m', 'a')
+			git(primary, 'worktree', 'add', '-q', worktree)
+			git(worktree, 'submodule', 'update', '-q', '--init')
+			const built = new Date('2026-01-01T00:00:00Z')
+			for (const file of ['lib.rs', 'edited.rs']) {
+				NodeFS.utimesSync(NodePath.join(primary, 'library', 'rsfx', 'src', file), built, built)
+			}
+			write(NodePath.join(worktree, 'library', 'rsfx', 'src', 'edited.rs'), 'edited here')
+			const debug = NodePath.join(output(primary), 'debug')
+			write(NodePath.join(debug, '.fingerprint', 'rsfx-0123456789abcdef', 'lib-rsfx'))
+			write(NodePath.join(output(primary), 'cargo-started'), 'run')
+
+			await seedBuildOutput(worktree, output(worktree), 'test')
+			const time = (file: string) =>
+				NodeFS.statSync(NodePath.join(worktree, 'library', 'rsfx', 'src', file)).mtimeMs
+			expect(time('lib.rs')).toBe(built.getTime())
+			expect(time('edited.rs')).toBeGreaterThan(built.getTime())
 		} finally {
 			NodeFS.rmSync(scratch, { force: true, recursive: true })
 		}
