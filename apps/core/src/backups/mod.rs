@@ -349,11 +349,14 @@ impl Backups {
         Ok(operation)
     }
 
-    /// Wait until an operation has finished; its error when it failed.
+    /// Wait until an operation has finished, retention and all; its error when it failed.
     pub async fn wait(&self, operation_id: i64) -> Result<(), String> {
         let mut finished = self.finished.subscribe();
         loop {
+            // The worker records the end before its cleanup and drops the progress after it, so
+            // read the record first: an ended operation without progress is fully done.
             match records::operation(&self.db, operation_id).await {
+                Ok(Some(_)) if self.progress(operation_id).is_some() => {}
                 Ok(Some(operation)) => match operation.state {
                     OpState::Done => return Ok(()),
                     OpState::Failed | OpState::Cancelled => {
