@@ -3,23 +3,19 @@
 	height: 100%;
 }
 
+/* Transitions, not keyframes, as the old App's Vue <Transition> ran them. */
 .ready-transition-fade {
 	width: 100%;
-	animation: ready-transition-fade 200ms ease-in-out;
-}
-
-@keyframes ready-transition-fade {
-	from {
+	transition: opacity 200ms ease-in-out;
+	@starting-style {
 		opacity: 0;
 	}
 }
 
 .ready-transition-leave {
-	animation: ready-transition-leave 200ms ease-in-out forwards;
-}
-
-@keyframes ready-transition-leave {
-	to {
-		opacity: 0;
+	opacity: 0;
+	transition: opacity 200ms ease-in-out;
+	@starting-style {
+		opacity: 1;
 	}
 }
