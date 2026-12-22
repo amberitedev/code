@@ -128,7 +128,8 @@ The key is a hash of everything that goes into the build:
 Files are hashed by content as Git would store it, including edits and new files that are not
 committed, so the same Rust in two checkouts gives the same key. When the key already has a program,
 the runner starts it without Cargo. That is the usual case in a worktree that does not touch Rust.
-The six most recently used keys are kept.
+The six most recently used keys are kept, and always the one a checkout of `origin/main` has, so
+edit builds never push out the programs a new checkout starts with.
 
 When the key has no program here, the runner looks for one CI built before it compiles. The
 [Dev programs](../../.github/workflows/dev-programs.yml) workflow builds every Rust change on `main`,

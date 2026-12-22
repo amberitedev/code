@@ -45,7 +45,7 @@ export type ProgramBuild = {
 /** `cargo test` of some crates, compiled into the programs' build output the way they are. */
 export type TestBuild = Omit<ProgramBuild, 'programs'>
 
-// One cached program per distinct set of Rust inputs. Older ones are deleted.
+// One cached program per distinct set of Rust inputs. Older ones are deleted, except `main`'s.
 const CACHED_PROGRAMS = 6
 
 const PROGRAM_PACKAGES = ['--package', 'amberite-app', '--package', 'copal']
@@ -159,11 +159,13 @@ export function programFile(name: string): string {
 
 /**
  * Names a program by everything that goes into building it, wherever the checkout is. Two
- * checkouts with the same key can run the same program.
+ * checkouts with the same key can run the same program. With `commit`, the key of a checkout of
+ * that commit with nothing edited.
  */
 export function programKey(
 	worktree: string,
 	build: Pick<ProgramBuild, 'cargoArgs' | 'env' | 'inputs'>,
+	commit?: string,
 ): string {
 	const hash = NodeCrypto.createHash('sha256')
 	const add = (...parts: ReadonlyArray<string>) => {
@@ -171,7 +173,10 @@ export function programKey(
 	}
 	add(process.platform, process.arch, ...build.cargoArgs)
 	add(JSON.stringify(Object.entries(build.env).sort(([left], [right]) => (left < right ? -1 : 1))))
-	const contents = inputContents(worktree, build)
+	const contents =
+		commit === undefined
+			? inputContents(worktree, build)
+			: committedContents(worktree, build, commit)
 	for (const file of [...contents.keys()].sort()) add(file, contents.get(file)!)
 	return hash.digest('hex').slice(0, 20)
 }
@@ -212,6 +217,32 @@ function inputContents(worktree: string, build: Pick<ProgramBuild, 'inputs'>): M
 	if (present.length > 0) {
 		const hashes = git(['hash-object', '--stdin-paths'], worktree, present.join('\n')).split('\n')
 		present.forEach((file, index) => contents.set(file, hashes[index]!.trim()))
+	}
+	return contents
+}
+
+/** `inputContents` as `commit` has them. */
+function committedContents(
+	worktree: string,
+	build: Pick<ProgramBuild, 'inputs'>,
+	commit: string,
+): Map<string, string> {
+	const tree = (cwd: string, treeish: string, paths: ReadonlyArray<string>) =>
+		git(['ls-tree', '-r', '-z', treeish, '--', ...paths], cwd)
+			.split('\0')
+			.flatMap((entry) => {
+				const { file, object, type } =
+					/^\d+ (?<type>\w+) (?<object>\w+)\t(?<file>.+)$/s.exec(entry)?.groups ?? {}
+				return file && object && type ? [{ file, object, type }] : []
+			})
+	const contents = new Map<string, string>()
+	for (const { file, object, type } of tree(worktree, commit, build.inputs)) {
+		if (type !== 'commit') contents.set(file, object)
+		else {
+			for (const inner of tree(NodePath.join(worktree, file), object, ['.'])) {
+				contents.set(`${file}/${inner.file}`, inner.object)
+			}
+		}
 	}
 	return contents
 }
@@ -308,6 +339,13 @@ async function buildProgram(
 	} catch {
 		// Pruned by another checkout this instant: starting fails, and the next start builds it again.
 	}
+	// Every new checkout starts from `main`'s programs, however many edits were built since.
+	const kept = new Set([key])
+	try {
+		kept.add(programKey(worktree, build, `origin/${PROGRAMS_BRANCH}`))
+	} catch {
+		// No `main` fetched here, or not the submodule commit it names.
+	}
 	// Other checkouts prune this folder too.
 	const keys = NodeFS.readdirSync(cache)
 		.flatMap((entry) => {
@@ -318,7 +356,7 @@ async function buildProgram(
 			}
 		})
 		.sort((left, right) => right.at - left.at)
-	for (const { entry } of keys.slice(CACHED_PROGRAMS).filter(({ entry }) => entry !== key)) {
+	for (const { entry } of keys.slice(CACHED_PROGRAMS).filter(({ entry }) => !kept.has(entry))) {
 		try {
 			NodeFS.rmSync(NodePath.join(cache, entry), { recursive: true })
 		} catch {
