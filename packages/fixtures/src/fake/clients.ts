@@ -8,6 +8,7 @@ import { AccountAuth, CurrentAccount } from '@amberite/contracts/backend'
 import { PROTOCOL_VERSION } from '@amberite/contracts/core'
 import { CoreRpcs } from '@amberite/contracts/core-rpcs'
 import { DesktopRpcs } from '@amberite/contracts/desktop'
+import { NotJava } from '@amberite/contracts/host'
 import { EngineRpcs, HostAccess } from '@amberite/contracts/engine'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -21,6 +22,13 @@ import { renderSkinPreview } from './skin-render.ts'
 import { defaultSkins } from './skins.ts'
 
 const GIB = 1024 ** 3
+
+const java21 = {
+	parsedVersion: 21,
+	version: '21.0.8',
+	architecture: 'x86_64',
+	path: 'C:\\Users\\alice\\AppData\\Roaming\\Amberite\\meta\\java_versions\\zulu21\\bin\\javaw.exe',
+}
 
 // Whoever calls is the fixture's own account, or the engine's owner.
 const auth = Layer.mergeAll(
@@ -41,6 +49,11 @@ export const fakeClients = (state: FixtureState) => {
 		Layer.provide(
 			fakeGroup('Desktop', DesktopRpcs, {
 				WatchStartup: () => Stream.make({ _tag: 'Ready' } as const),
+				// The installed Java is the only one on this machine.
+				GetJavaAt: ({ path }) =>
+					path === java21.path
+						? Effect.succeed(java21)
+						: Effect.fail(new NotJava({ path, detail: 'No Java here.' })),
 				GetAppInfo: () =>
 					Effect.succeed({
 						version: '0.0.0',
@@ -162,15 +175,7 @@ export const fakeClients = (state: FixtureState) => {
 				GetSharedHistorySettings: () => Effect.succeed({ kept: 10, entries: {} }),
 				// The instance's game wants Java 21, and the App has already installed it.
 				GetRecommendedJavaVersion: () => Effect.succeed(21),
-				GetJavaVersions: () =>
-					Effect.succeed([
-						{
-							parsedVersion: 21,
-							version: '21.0.8',
-							architecture: 'x86_64',
-							path: 'C:\\Users\\alice\\AppData\\Roaming\\Amberite\\meta\\java_versions\\zulu21\\bin\\javaw.exe',
-						},
-					]),
+				GetJavaVersions: () => Effect.succeed([java21]),
 			}),
 			auth,
 		]),
