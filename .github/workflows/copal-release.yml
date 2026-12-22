@@ -67,7 +67,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - run: cp packages/engine/.env.prod packages/engine/.env
       - run: cargo build -p copal --release --locked
       - name: Stage the binary
         shell: bash

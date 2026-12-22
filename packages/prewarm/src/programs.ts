@@ -17,6 +17,7 @@ import {
 	git,
 	log,
 	processIsRunning,
+	engineEnvFile,
 	readEnv,
 	type RunSpec,
 } from './util.ts'
@@ -34,8 +35,6 @@ export type ProgramBuild = {
 	readonly cwd: string
 	/** Settings the build reads. They change the program, so they are part of its key. */
 	readonly env: Record<string, string>
-	/** Gitignored files, as absolute paths, that the build reads. */
-	readonly ignoredInputs: ReadonlyArray<string>
 	/** Files and folders, relative to the checkout, that the build reads. */
 	readonly inputs: ReadonlyArray<string>
 	/** The files Cargo writes in `<targetDir>/debug`. */
@@ -59,7 +58,6 @@ const DEV_FEATURES = ['--no-default-features']
  */
 export function programsBuild(paths: Checkout, env: NodeJS.ProcessEnv): ProgramBuild {
 	const appDir = NodePath.join(paths.worktree, 'apps', 'desktop')
-	const engine = engineBuildSettings(paths, env)
 	return {
 		// What `tauri dev` ran. Without `custom-protocol` the App loads its frontend from devUrl.
 		// Core has no default features.
@@ -68,12 +66,11 @@ export function programsBuild(paths: Checkout, env: NodeJS.ProcessEnv): ProgramB
 		cargoArgs: ['build', ...PROGRAM_PACKAGES, ...DEV_FEATURES, '--bins', '--examples'],
 		cwd: paths.worktree,
 		env: {
-			...engine.env,
+			...engineBuildEnv(paths, env),
 			TAURI_CONFIG: JSON.stringify(
 				JSON.parse(NodeFS.readFileSync(NodePath.join(appDir, 'tauri-local.conf.json'), 'utf8')),
 			),
 		},
-		ignoredInputs: engine.ignoredInputs,
 		inputs: [
 			...new Set([...programInputs(paths, 'amberite-app'), ...programInputs(paths, 'copal')]),
 		],
@@ -83,27 +80,21 @@ export function programsBuild(paths: Checkout, env: NodeJS.ProcessEnv): ProgramB
 }
 
 /**
- * The engine's build passes these to the compiler: from its `.env`, or from the environment when
- * that file is missing. Every program that may build the engine takes them.
+ * The engine's build compiles in the settings file `AMBERITE_ENV` names, and the environment's
+ * value of a setting wins over it. Every program that may build the engine takes them.
  */
-function engineBuildSettings(
-	paths: Checkout,
-	env: NodeJS.ProcessEnv,
-): Pick<ProgramBuild, 'env' | 'ignoredInputs'> {
+function engineBuildEnv(paths: Checkout, env: NodeJS.ProcessEnv): Record<string, string> {
 	const engineDir = NodePath.join(paths.worktree, 'packages', 'engine')
-	const names = Object.keys({
-		...readEnv(NodePath.join(engineDir, '.env.prod')),
-		...readEnv(NodePath.join(engineDir, '.env')),
-	})
-	return {
-		env: Object.fromEntries(
-			names.flatMap((name) => {
-				const value = env[name]
-				return value === undefined ? [] : [[name, value] as const]
-			}),
-		),
-		ignoredInputs: [NodePath.join(engineDir, '.env')],
-	}
+	const names = [
+		'AMBERITE_ENV',
+		...Object.keys(readEnv(NodePath.join(engineDir, engineEnvFile(env)))),
+	]
+	return Object.fromEntries(
+		names.flatMap((name) => {
+			const value = env[name]
+			return value === undefined ? [] : [[name, value] as const]
+		}),
+	)
 }
 
 /** What the App's or Core's build reads. Its tests count the same files toward its own crate. */
@@ -172,7 +163,7 @@ export function programFile(name: string): string {
  */
 export function programKey(
 	worktree: string,
-	build: Pick<ProgramBuild, 'cargoArgs' | 'env' | 'ignoredInputs' | 'inputs'>,
+	build: Pick<ProgramBuild, 'cargoArgs' | 'env' | 'inputs'>,
 ): string {
 	const hash = NodeCrypto.createHash('sha256')
 	const add = (...parts: ReadonlyArray<string>) => {
@@ -189,10 +180,7 @@ export function programKey(
  * Every file the build reads, relative to the checkout with `/`, and its content as Git would
  * store it, so the same content gives the same hash whether it is committed, staged, edited, or new.
  */
-function inputContents(
-	worktree: string,
-	build: Pick<ProgramBuild, 'ignoredInputs' | 'inputs'>,
-): Map<string, string> {
+function inputContents(worktree: string, build: Pick<ProgramBuild, 'inputs'>): Map<string, string> {
 	const contents = new Map<string, string>()
 	for (const entry of git(['ls-files', '-s', '-z', '--', ...build.inputs], worktree).split('\0')) {
 		const [details, file] = entry.split('\t')
@@ -217,21 +205,13 @@ function inputContents(
 		const folder = NodePath.join(worktree, submodule)
 		if (!NodeFS.existsSync(NodePath.join(folder, '.git'))) contents.set(submodule, 'missing')
 		else {
-			const files = inputContents(folder, { ignoredInputs: [], inputs: ['.'] })
+			const files = inputContents(folder, { inputs: ['.'] })
 			for (const [file, hash] of files) contents.set(`${submodule}/${file}`, hash)
 		}
 	}
 	if (present.length > 0) {
 		const hashes = git(['hash-object', '--stdin-paths'], worktree, present.join('\n')).split('\n')
 		present.forEach((file, index) => contents.set(file, hashes[index]!.trim()))
-	}
-	for (const file of build.ignoredInputs) {
-		contents.set(
-			NodePath.relative(worktree, file).replaceAll('\\', '/'),
-			NodeFS.existsSync(file)
-				? NodeCrypto.createHash('sha256').update(NodeFS.readFileSync(file)).digest('hex')
-				: 'missing',
-		)
 	}
 	return contents
 }

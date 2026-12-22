@@ -31,7 +31,6 @@ describe('program keys', () => {
 		cargoArgs: ['build'],
 		cwd: process.cwd(),
 		env: {},
-		ignoredInputs: [],
 		inputs: ['packages/prewarm/src/programs.ts'],
 		programs: ['program'],
 		targetDir: `${process.cwd()}/target`,

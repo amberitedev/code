@@ -13,3 +13,4 @@ export {
 	programsBuild,
 } from './programs.ts'
 export { recordTiming } from './timings.ts'
+export { engineEnvFile } from './util.ts'

@@ -63,9 +63,6 @@ jobs:
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           # The action's default fails on warnings, and a checkout builds with no flags of its own.
           rustflags: ''
-      # The settings every checkout's dev programs are built with, so their keys match this one.
-      - run: cp packages/engine/.env.prod packages/engine/.env
-        shell: bash
       - name: Name the build
         id: build
         shell: bash

@@ -76,6 +76,11 @@ export function currentBranch(worktree: string): string {
 	return git(['branch', '--show-current'], worktree) || NodePath.basename(worktree)
 }
 
+/** The committed `packages/engine` settings file the Rust builds compile in, as they pick it. */
+export function engineEnvFile(env: NodeJS.ProcessEnv = process.env): string {
+	return `.env.${env.AMBERITE_ENV ?? 'prod'}`
+}
+
 export function readEnv(path: string): NodeJS.ProcessEnv {
 	if (!NodeFS.existsSync(path)) return {}
 	return NodeUtil.parseEnv(NodeFS.readFileSync(path, 'utf8'))

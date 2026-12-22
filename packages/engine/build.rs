@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
 
 fn main() {
-    println!("cargo::rerun-if-changed=.env");
     println!("cargo::rerun-if-changed=java/gradle");
     println!("cargo::rerun-if-changed=java/src");
     println!("cargo::rerun-if-changed=java/build.gradle.kts");
@@ -36,9 +35,11 @@ fn embed_common_controls_manifest() {
 }
 
 fn set_env() {
-    for (var_name, var_value) in
-        dotenvy::dotenv_iter().into_iter().flatten().flatten()
-    {
+    let file = env_file();
+    println!("cargo::rerun-if-changed={file}");
+    let vars = dotenvy::from_path_iter(&file)
+        .unwrap_or_else(|error| panic!("{file}: {error}"));
+    for (var_name, var_value) in vars.flatten() {
         if var_name == "DATABASE_URL" {
             // The sqlx database URL is a build-time detail that should not be exposed to the crate
             continue;
@@ -46,6 +47,14 @@ fn set_env() {
 
         println!("cargo::rustc-env={var_name}={var_value}");
     }
+}
+
+/// The committed settings file `AMBERITE_ENV` names (`prod` unless set), so every checkout of the
+/// same commit builds the same engine. The App's build reads the same file.
+fn env_file() -> String {
+    println!("cargo::rerun-if-env-changed=AMBERITE_ENV");
+    let name = env::var("AMBERITE_ENV").unwrap_or_else(|_| "prod".to_owned());
+    format!(".env.{name}")
 }
 
 fn build_java_jars() {
