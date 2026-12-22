@@ -5,6 +5,7 @@ import * as NodePath from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 
 import { cargoRunning, seedBuildOutput } from './seed.ts'
+import { programFile } from './util.ts'
 
 describe('seeding a build output', () => {
 	it("starts a build output from another checkout's, never from a running one", async () => {
@@ -134,14 +135,17 @@ describe('seeding a build output', () => {
 			NodeFS.rmSync(scratch, { force: true, recursive: true })
 		}
 	})
-	it('starts from the checkout that leaves the fewest crates to compile, not the latest', async () => {
+	it('starts from the checkout that built the programs and leaves the fewest crates to compile', async () => {
 		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'prewarm-'))
 		const primary = NodePath.join(scratch, 'primary')
 		const worktree = NodePath.join(scratch, 'worktree')
 		// Two of the App's files edited: more files differ, but only the App compiles.
 		const near = NodePath.join(scratch, 'near')
-		// Ran Cargo last, with the engine edited, so the engine and the App above it compile.
+		// With the engine edited, so the engine and the App above it compile.
 		const far = NodePath.join(scratch, 'far')
+		// Ran Cargo last with every file the same, but only a crate's tests: what the programs alone
+		// use never compiled there.
+		const tested = NodePath.join(scratch, 'tested')
 		const git = (...args: ReadonlyArray<string>) =>
 			NodeChildProcess.execFileSync('git', args, { cwd: primary })
 		const output = (checkout: string) => NodePath.join(checkout, 'target', 'dev')
@@ -164,7 +168,7 @@ describe('seeding a build output', () => {
 			write(NodePath.join(primary, 'app', 'src', 'main.rs'), 'main')
 			git('add', '.')
 			git('-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '-q', '-m', 'a')
-			for (const checkout of [worktree, near, far]) git('worktree', 'add', '-q', checkout)
+			for (const checkout of [worktree, near, far, tested]) git('worktree', 'add', '-q', checkout)
 			write(NodePath.join(far, 'engine', 'src', 'lib.rs'), 'lib edited')
 			write(NodePath.join(near, 'app', 'src', 'main.rs'), 'main edited')
 			NodeFS.appendFileSync(NodePath.join(near, 'app', 'Cargo.toml'), '# edited\n')
@@ -179,10 +183,15 @@ describe('seeding a build output', () => {
 			for (const [checkout, ranAt] of [
 				[near, new Date('2026-01-02T00:00:00Z')],
 				[far, new Date('2026-01-03T00:00:00Z')],
+				[tested, new Date('2026-01-04T00:00:00Z')],
 			] as const) {
 				for (const file of files) NodeFS.utimesSync(NodePath.join(checkout, file), built, built)
 				const debug = NodePath.join(output(checkout), 'debug')
 				write(NodePath.join(debug, 'deps', 'from'), NodePath.basename(checkout))
+				if (checkout !== tested) {
+					for (const program of ['amberite-app', 'copal'])
+						write(NodePath.join(debug, programFile(program)))
+				}
 				write(NodePath.join(debug, '.fingerprint', 'engine-0123456789abcdef', 'lib-engine'))
 				const started = NodePath.join(output(checkout), 'cargo-started')
 				write(started, 'run')
