@@ -2,7 +2,7 @@ import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 
-import { localCrates } from './crates.ts'
+import { localCrates, submodules } from './crates.ts'
 import { git, isRecord, log, processIsRunning, programFile, samePath } from './util.ts'
 
 // In a checkout's build output: rewritten as each Cargo run starts, and one `<name>.<pid>.<id>`
@@ -34,7 +34,8 @@ export async function seedBuildOutput(
 	// Through the same links as `checkout`, which Cargo may report unresolved.
 	const relative = (folder: string) =>
 		NodePath.relative(checkout, NodeFS.realpathSync.native(folder)).replaceAll('\\', '/')
-	const crates = [...localCrates(worktree).values()].map((crate) => ({
+	// With the crates outside the workspace too, such as rsfx's in its submodule.
+	const crates = [...localCrates(worktree, { outside: true }).values()].map((crate) => ({
 		folder: relative(crate.folder),
 		name: crate.name,
 		uses: [...crate.dependencies, ...crate.devDependencies].map(relative),
@@ -496,9 +497,9 @@ function setSourceTimes(
 }
 
 /**
- * The files and folders under `paths` in a checkout, each by what Cargo would see change: a file's
- * blob, a folder's entries. Files edited, new or removed are there with no content, so they never
- * count as unchanged.
+ * The files and folders under `paths` in a checkout, submodules' included, each by what Cargo would
+ * see change: a file's blob, a folder's entries. Files edited, new or removed are there with no
+ * content, so they never count as unchanged.
  */
 function checkoutState(
 	checkout: string,
@@ -512,26 +513,50 @@ function checkoutState(
 			folders.set(folder, (folders.get(folder) ?? new Set()).add(NodePath.posix.basename(child)))
 		}
 	}
-	const edited = new Set(
-		git(['ls-files', '-m', '-o', '-d', '--exclude-standard', '-z', '--', ...paths], checkout)
-			.split('\0')
-			.filter(Boolean),
-	)
-	for (const entry of git(['ls-files', '-s', '-z', '--', ...paths], checkout).split('\0')) {
-		const fields = /^(?<mode>\d+) (?<blob>\w+) \d+\t(?<path>.+)$/s.exec(entry)?.groups
-		// Symlinks and submodules have no time of their own.
-		if (!fields?.blob || !fields.path || fields.mode === '120000' || fields.mode === '160000') {
-			continue
+	/** The files under `within` in the repository at `root`, a folder of the checkout or `.`. */
+	const read = (root: string, within: ReadonlyArray<string>) => {
+		if (within.length === 0) return
+		const cwd = NodePath.join(checkout, root)
+		const named = (path: string) => NodePath.posix.join(root, path)
+		const edited = new Set(
+			git(['ls-files', '-m', '-o', '-d', '--exclude-standard', '-z', '--', ...within], cwd)
+				.split('\0')
+				.filter(Boolean),
+		)
+		for (const entry of git(['ls-files', '-s', '-z', '--', ...within], cwd).split('\0')) {
+			const fields = /^(?<mode>\d+) (?<blob>\w+) \d+\t(?<path>.+)$/s.exec(entry)?.groups
+			// Symlinks and submodules have no time of their own.
+			if (!fields?.blob || !fields.path || fields.mode === '120000' || fields.mode === '160000') {
+				continue
+			}
+			if (!edited.has(fields.path)) {
+				list(named(fields.path))
+				state.set(named(fields.path), fields.blob)
+			}
 		}
-		if (!edited.has(fields.path)) {
-			list(fields.path)
-			state.set(fields.path, fields.blob)
+		for (const path of edited) {
+			if (!NodeFS.existsSync(NodePath.join(cwd, path))) continue
+			list(named(path))
+			state.set(named(path), undefined)
 		}
 	}
-	for (const path of edited) {
-		if (!NodeFS.existsSync(NodePath.join(checkout, path))) continue
-		list(path)
-		state.set(path, undefined)
+	// Git in the checkout refuses paths inside a submodule, so its own Git lists them.
+	const nested = submodules(checkout).filter((submodule) =>
+		NodeFS.existsSync(NodePath.join(checkout, submodule, '.git')),
+	)
+	const inside = (submodule: string, path: string) =>
+		path === submodule || path.startsWith(`${submodule}/`)
+	read(
+		'.',
+		paths.filter((path) => !nested.some((submodule) => inside(submodule, path))),
+	)
+	for (const submodule of nested) {
+		read(
+			submodule,
+			paths
+				.filter((path) => inside(submodule, path))
+				.map((path) => NodePath.posix.relative(submodule, path) || '.'),
+		)
 	}
 	for (const [folder, names] of folders) state.set(folder, [...names].sort().join('\0'))
 	return state

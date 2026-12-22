@@ -164,8 +164,9 @@ Each checkout compiles into its own `target/dev`, so builds never wait on each o
 each other's output, and Cargo runs in the checkout itself. They run at below-normal priority, so
 several at once stay behind what the person is doing. A new `target/dev` starts as a copy of the
 build output (`deps`, `build` and `.fingerprint`) of another checkout: of those that ran Cargo
-most recently, the one that leaves the fewest crates to compile. So only what differs from it
-compiles. The compiler's incremental data is not copied: it is tied to the folder it compiled in,
+most recently, the one that leaves the fewest crates to compile. One that built both programs
+wins over one that only ran tests, which never compiled what only the programs use, such as
+tauri's build-time crates. So only what differs from it compiles. The compiler's incremental data is not copied: it is tied to the folder it compiled in,
 so the first edit of a crate in a new checkout compiles all of that crate. On a ReFS Dev Drive each
 copied file is a block clone, which takes no disk space until one side changes. A source that runs Cargo
 during the copy may be half written, so the runner marks each Cargo run in progress
