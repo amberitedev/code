@@ -107,13 +107,14 @@ NodeTest.test(
 
 			// A body over 6 MiB is refused, whether its length is declared or it streams in. The Worker
 			// answers before it reads the body, so the socket may close mid-upload: the client then sees a
-			// reset instead of the 413 (about 1 in 15 runs). Either way the body was refused.
+			// reset, or a broken pipe if it was still writing, instead of the 413 (about 1 in 15 runs).
+			// Either way the body was refused.
 			const tooLarge = new Uint8Array(6 * 1024 * 1024 + 1)
 			const refusedAsTooLarge = async (init) => {
 				const response = await backend
 					.fetch('http://localhost/rpc', { method: 'POST', ...init })
 					.catch((error) => {
-						NodeAssert.equal(error.cause?.code, 'ECONNRESET')
+						NodeAssert.ok(['ECONNRESET', 'EPIPE'].includes(error.cause?.code), String(error))
 					})
 				if (response) NodeAssert.equal(response.status, 413)
 			}
