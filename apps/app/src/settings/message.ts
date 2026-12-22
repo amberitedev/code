@@ -28,7 +28,7 @@ export const Draft = Schema.Literals(['jvmArgs', 'envVars'])
 export type Draft = typeof Draft.Type
 
 /** A setting a slider sets: shown as it is dragged, saved once it rests. */
-export const Sliding = Schema.Literals([
+const Sliding = Schema.Literals([
 	'quickInstanceCount',
 	'memory',
 	'maxConcurrentDownloads',
