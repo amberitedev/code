@@ -860,116 +860,119 @@ export const FileList = Html.component({
 			const deleting = dialog._tag === 'Delete' ? dialog.items : []
 			const [onlyDeleting] = deleting
 			return h.div.class('flex flex-col gap-4 pb-6').children(
-				Navbar(
-					h,
-					intl,
-					model.search,
-					segments,
-					model.editing?.name,
-					h.props.showRefreshButton === true,
-					model.refreshing,
-				),
-				model.editing !== null
-					? Editor(h, intl, model.editing)
-					: FileDrop(h, {
-							key: 'drop',
-							props: { multiple: true },
-							onEmit: {
-								Picked: ({ files }) => Message.ChoseFiles({ files }),
-								Rejected: () => undefined,
-							},
-							view: (drop) =>
-								drop
-									.root(
-										h.div.class(
-											'@container relative flex flex-col overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm data-[drag-over]:border-brand',
-										),
-									)
-									.children(
-										h.div
-											.class(
-												'flex h-12 w-full select-none items-center justify-between gap-4 bg-surface-3 pl-3 pr-4 font-medium',
+				// The old App fades the whole tab in, its bar too, not only the rows.
+				ReadyTransition(h, {
+					key: 'ready',
+					pending: AsyncResult.isInitial(h.queries.files),
+					content: h.div.class('flex flex-col gap-4').children(
+						Navbar(
+							h,
+							intl,
+							model.search,
+							segments,
+							model.editing?.name,
+							h.props.showRefreshButton === true,
+							model.refreshing,
+						),
+						model.editing !== null
+							? Editor(h, intl, model.editing)
+							: FileDrop(h, {
+									key: 'drop',
+									props: { multiple: true },
+									onEmit: {
+										Picked: ({ files }) => Message.ChoseFiles({ files }),
+										Rejected: () => undefined,
+									},
+									view: (drop) =>
+										drop
+											.root(
+												h.div.class(
+													'@container relative flex flex-col overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm data-[drag-over]:border-brand',
+												),
 											)
 											.children(
-												h.div.class(NAME_CELL).children(
-													Checkbox(h, {
-														key: 'select-all',
-														value: allSelected,
-														indeterminate: !allSelected && selected.length > 0,
-														description: intl.formatMessage(commonMessages.selectAllLabel),
-														onInput: (all) =>
-															Message.SelectedAll({
-																paths: all ? shown.map((item) => item.path) : [],
-															}),
-													}),
-													SortHeader(h, intl.formatMessage(messages.name), 'name', model.sort),
-												),
-												SortHeader(
-													h,
-													intl.formatMessage(messages.size),
-													'size',
-													model.sort,
-													SIZE_CELL,
-												),
-												SortHeader(
-													h,
-													intl.formatMessage(messages.created),
-													'created',
-													model.sort,
-													CREATED_CELL,
-												),
-												SortHeader(
-													h,
-													intl.formatMessage(messages.modified),
-													'modified',
-													model.sort,
-													MODIFIED_CELL,
-												),
-												h.span
+												h.div
 													.class(
-														'min-w-[51px] shrink-0 text-nowrap text-right font-semibold text-secondary @[900px]:ml-8',
+														'flex h-12 w-full select-none items-center justify-between gap-4 bg-surface-3 pl-3 pr-4 font-medium',
 													)
-													.children(intl.formatMessage(commonMessages.actionsLabel)),
-											),
-										ReadyTransition(h, {
-											key: 'ready',
-											pending: AsyncResult.isInitial(h.queries.files),
-											content: AsyncResult.match(h.queries.files, {
-												onInitial: () => h.div.class('h-24'),
-												onFailure: ({ cause }) =>
-													LoadFailed(
-														h,
-														intl,
-														h.props.where,
-														intl.formatMessage(messages.errorTitle),
-														cause,
+													.children(
+														h.div.class(NAME_CELL).children(
+															Checkbox(h, {
+																key: 'select-all',
+																value: allSelected,
+																indeterminate: !allSelected && selected.length > 0,
+																description: intl.formatMessage(commonMessages.selectAllLabel),
+																onInput: (all) =>
+																	Message.SelectedAll({
+																		paths: all ? shown.map((item) => item.path) : [],
+																	}),
+															}),
+															SortHeader(h, intl.formatMessage(messages.name), 'name', model.sort),
+														),
+														SortHeader(
+															h,
+															intl.formatMessage(messages.size),
+															'size',
+															model.sort,
+															SIZE_CELL,
+														),
+														SortHeader(
+															h,
+															intl.formatMessage(messages.created),
+															'created',
+															model.sort,
+															CREATED_CELL,
+														),
+														SortHeader(
+															h,
+															intl.formatMessage(messages.modified),
+															'modified',
+															model.sort,
+															MODIFIED_CELL,
+														),
+														h.span
+															.class(
+																'min-w-[51px] shrink-0 text-nowrap text-right font-semibold text-secondary @[900px]:ml-8',
+															)
+															.children(intl.formatMessage(commonMessages.actionsLabel)),
 													),
-												onSuccess: () =>
-													shown.length === 0
-														? EmptyState(h, {
-																type: 'empty-inbox',
-																heading: intl.formatMessage(messages.emptyTitle),
-																description: intl.formatMessage(messages.emptyDescription),
-															})
-														: h.div
-																.class('flex flex-col')
-																.children(
-																	shown.map((item, index) =>
-																		Row(
-																			h,
-																			intl,
-																			item,
-																			model.selected.includes(item.path),
-																			index,
-																			h.props.where._tag === 'Local',
-																			model.drag,
+												AsyncResult.match(h.queries.files, {
+													onInitial: () => h.div.class('h-24'),
+													onFailure: ({ cause }) =>
+														LoadFailed(
+															h,
+															intl,
+															h.props.where,
+															intl.formatMessage(messages.errorTitle),
+															cause,
+														),
+													onSuccess: () =>
+														shown.length === 0
+															? EmptyState(h, {
+																	type: 'empty-inbox',
+																	heading: intl.formatMessage(messages.emptyTitle),
+																	description: intl.formatMessage(messages.emptyDescription),
+																})
+															: h.div
+																	.class('flex flex-col')
+																	.children(
+																		shown.map((item, index) =>
+																			Row(
+																				h,
+																				intl,
+																				item,
+																				model.selected.includes(item.path),
+																				index,
+																				h.props.where._tag === 'Local',
+																				model.drag,
+																			),
 																		),
 																	),
-																),
-											}),
-										}),
-									),
-						}),
+												}),
+											),
+								}),
+					),
+				}),
 				model.editing === null && selected.length > 0 && SelectionBar(h, intl, selected),
 				model.drag !== null &&
 					model.drag.started &&
