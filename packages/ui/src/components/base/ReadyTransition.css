@@ -13,3 +13,13 @@
 		opacity: 0;
 	}
 }
+
+.ready-transition-leave {
+	animation: ready-transition-leave 200ms ease-in-out forwards;
+}
+
+@keyframes ready-transition-leave {
+	to {
+		opacity: 0;
+	}
+}

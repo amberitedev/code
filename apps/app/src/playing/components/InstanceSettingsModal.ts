@@ -969,6 +969,11 @@ const InstanceSettingsModalNoDeps = Html.component({
 		}
 
 		const javaTab = () => {
+			// The old Java tab puts each control 12px under its heading, not the settings rows' 10px.
+			const javaSection = <R = never>(title: string, control: View.Content<Message, R>) =>
+				h.section
+					.class('flex flex-col')
+					.children(heading(title), h.div.class('pt-3').children(control))
 			const memory = model.memory ?? instance.memory?.maximum ?? shared?.memory.maximum ?? 512
 			const recommended = AsyncResult.isSuccess(h.queries.recommendedJava)
 				? h.queries.recommendedJava.value
@@ -981,9 +986,9 @@ const InstanceSettingsModalNoDeps = Html.component({
 			return sourced(
 				'java',
 				t(messages.javaHeading),
-				SettingsFieldRow(h, {
-					title: t(messages.memory),
-					control: AsyncResult.isSuccess(h.queries.systemMemory)
+				javaSection(
+					t(messages.memory),
+					AsyncResult.isSuccess(h.queries.systemMemory)
 						? memorySlider(h, {
 								systemKiB: h.queries.systemMemory.value,
 								value: memory,
@@ -994,7 +999,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 						: h.div
 								.attrs({ role: 'status', 'aria-label': t(commonMessages.loadingLabel) })
 								.class('h-10 rounded-lg bg-surface-3'),
-				}),
+				),
 				h.section.class('flex flex-col').children(
 					h.div
 						.class('flex flex-col gap-1')
@@ -1020,17 +1025,16 @@ const InstanceSettingsModalNoDeps = Html.component({
 						}),
 					),
 				),
-				SettingsFieldRow(h, {
-					title: t(messages.javaArgs),
-					control: draftInput(
-						'javaArgs',
-						formatArgs(instance.extraLaunchArgs ?? shared?.jvmArgs ?? []),
-						{ label: t(messages.javaArgs), placeholder: t(messages.javaArgsPlaceholder) },
-					),
-				}),
-				SettingsFieldRow(h, {
-					title: t(messages.envVars),
-					control: draftInput(
+				javaSection(
+					t(messages.javaArgs),
+					draftInput('javaArgs', formatArgs(instance.extraLaunchArgs ?? shared?.jvmArgs ?? []), {
+						label: t(messages.javaArgs),
+						placeholder: t(messages.javaArgsPlaceholder),
+					}),
+				),
+				javaSection(
+					t(messages.envVars),
+					draftInput(
 						'envVars',
 						formatEnvVars(
 							instance.customEnvVars ??
@@ -1038,7 +1042,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 						),
 						{ label: t(messages.envVars), placeholder: t(messages.envVarsPlaceholder) },
 					),
-				}),
+				),
 			)
 		}
 
