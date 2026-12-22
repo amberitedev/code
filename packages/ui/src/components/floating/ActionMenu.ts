@@ -140,7 +140,7 @@ export const ActionMenu = <M, R = never>(
 	})
 
 const itemClass = (option: ActionMenuOption<unknown>) => [
-	'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0 [&[aria-disabled=true]]:cursor-not-allowed [&[aria-disabled=true]]:opacity-50',
+	'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none hover:bg-surface-4 data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0 [&[aria-disabled=true]]:cursor-not-allowed [&[aria-disabled=true]]:opacity-50',
 	option.danger === true
 		? 'text-red [&>svg]:text-red'
 		: option.brand === true

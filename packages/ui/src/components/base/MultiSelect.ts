@@ -61,7 +61,15 @@ export const MultiSelect = <M, V extends string, R = never>(
 		query === '' ? options : options.filter((option) => option.label.toLowerCase().includes(query))
 	return Popover(h, {
 		key,
-		props: { open, side: 'bottom', align: 'start', sideOffset: 8, collisionPadding: 8 },
+		props: {
+			open,
+			side: 'bottom',
+			align: 'start',
+			sideOffset: 8,
+			collisionPadding: 8,
+			// Below or above the button, never beside it, as the old dropdown opened.
+			collisionAvoidance: { fallbackAxisSide: 'none' },
+		},
 		onEmit: {
 			RequestedOpen: () => onOpenChange(true),
 			RequestedClose: () => onOpenChange(false),
@@ -79,7 +87,7 @@ export const MultiSelect = <M, V extends string, R = never>(
 							.popup(
 								h.div
 									.class(
-										'floating-expand flex w-[var(--anchor-width)] flex-col overflow-hidden rounded-lg border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none',
+										'floating-expand flex max-h-[var(--available-height)] w-[var(--anchor-width)] flex-col overflow-hidden rounded-lg border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none',
 									)
 									.style({ minWidth: `${minWidth}px` }),
 							)
@@ -124,7 +132,9 @@ export const MultiSelect = <M, V extends string, R = never>(
 											.key('options')
 											.attr('role', 'listbox')
 											.attr('aria-multiselectable', 'true')
-											.class('flex flex-col overflow-y-auto overscroll-contain select-none')
+											.class(
+												'flex min-h-0 shrink flex-col overflow-y-auto overscroll-contain select-none',
+											)
 											.style({ maxHeight: `${maxHeight}px` })
 											.children(
 												shown.map((option) => {

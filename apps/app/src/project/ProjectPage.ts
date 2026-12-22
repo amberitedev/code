@@ -1072,11 +1072,8 @@ export const ProjectPage = Html.component({
 													slots: {
 														default: [
 															h.a
-																.attr('href', image.rawUrl)
 																.class('cursor-pointer')
-																.on('click', Message.ViewedImage({ id: image.url }), {
-																	preventDefault: true,
-																})
+																.on('click', Message.ViewedImage({ id: image.url }))
 																.children(
 																	h.img
 																		.attrs({
@@ -1112,7 +1109,6 @@ export const ProjectPage = Html.component({
 												id: image.url,
 												src: image.rawUrl,
 												alt: image.title || 'Gallery image',
-												path: image.url,
 												...(image.title ? { title: image.title } : {}),
 												...(image.description ? { description: image.description } : {}),
 											})),

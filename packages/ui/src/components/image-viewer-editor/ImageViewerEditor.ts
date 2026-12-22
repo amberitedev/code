@@ -35,6 +35,7 @@ import { ButtonGroup } from '../base/buttons/ButtonGroup.ts'
 import { IconButton } from '../base/buttons/IconButton.ts'
 import { Chips } from '../base/Chips.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
+import { lastInputMethod } from '../modal/NewModal.ts'
 import { imageViewerEditorMessages as messages } from './image-viewer-editor-messages.ts'
 import {
 	EditStage,
@@ -59,8 +60,8 @@ export const ImageViewerItem = Schema.Struct({
 	alt: Schema.String,
 	title: Schema.optional(Schema.String),
 	description: Schema.optional(Schema.String),
-	/** The file it shows and edits. */
-	path: Schema.String,
+	/** The file it shows and edits. Without one, the viewer fetches `src`. */
+	path: Schema.optional(Schema.String),
 })
 export type ImageViewerItem = typeof ImageViewerItem.Type
 
@@ -230,7 +231,11 @@ export const ImageViewerEditor = Html.component({
 		const viewZoom = viewZoomOf(stage)
 		const viewZoomed = viewZoom > 1.001
 		return Dialog(h, {
-			props: { open: active !== undefined, disablePointerDismissal: true },
+			props: {
+				open: active !== undefined,
+				disablePointerDismissal: true,
+				openMethod: active === undefined ? undefined : lastInputMethod(),
+			},
 			onEmit: {
 				RequestedOpen: () => undefined,
 				RequestedClose: ({ reason }) => Message.DialogRequestedClose({ reason }),
@@ -281,7 +286,7 @@ export const ImageViewerEditor = Html.component({
 											.onMount(
 												EditStage({
 													src: active.src,
-													path: active.path,
+													...(active.path === undefined ? {} : { path: active.path }),
 													alt: active.alt,
 													editing,
 													requests: model.requests,
