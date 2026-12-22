@@ -17,6 +17,7 @@ import { RpcTest } from 'effect/rpc'
 
 import type { FixtureState } from '../state.ts'
 import { fakeGroup } from './rpcs.ts'
+import { renderSkinPreview } from './skin-render.ts'
 import { defaultSkins } from './skins.ts'
 
 const GIB = 1024 ** 3
@@ -85,6 +86,8 @@ export const fakeClients = (state: FixtureState) => {
 					Effect.succeed(
 						Uint8Array.from(atob(url?.split(',')[1] ?? ''), (char) => char.charCodeAt(0)),
 					),
+				RenderSkinPreview: ({ skin, capeTexture }) =>
+					Effect.promise(() => renderSkinPreview(skin, capeTexture)),
 			}),
 		),
 	)

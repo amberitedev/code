@@ -34,7 +34,7 @@ const Sliding = Schema.Literals([
 	'maxConcurrentDownloads',
 	'maxConcurrentWrites',
 ])
-export type Sliding = typeof Sliding.Type
+type Sliding = typeof Sliding.Type
 export type SlidingValues = { readonly [Field in Sliding]?: number | undefined }
 
 export const SettingsMessage = UiSchema.TaggedEnum({

@@ -1,5 +1,5 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
-import { Cape, InvalidSkinTexture, Skin, SkinVariant } from '@amberite/contracts/skins'
+import { Cape, InvalidSkinTexture, Skin } from '@amberite/contracts/skins'
 import {
 	WatchClientSettings,
 	WatchMinecraftAccounts,
@@ -12,7 +12,6 @@ import { SkinPreviewRenderer } from '@amberite/ui/components/skin/SkinPreviewRen
 import { SkinButton } from '@amberite/ui/components/skin/SkinButton'
 import { SkinLikeTextButton } from '@amberite/ui/components/skin/SkinLikeTextButton'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
-import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import WindowsIcon from '@modrinth/assets/external/windows.svg?view'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
@@ -36,6 +35,7 @@ import { Html } from 'effect/ui/html'
 import { SignInToMinecraft } from '../account/components/MinecraftAccounts.ts'
 import { causeMessage } from '../causeMessage.ts'
 import { PageLayout } from '../shell/page-layout.ts'
+import { Editor, EditSkinModal } from './EditSkinModal.ts'
 
 const RpcError = Schema.instanceOf(RpcClientError.RpcClientError)
 
@@ -105,15 +105,21 @@ const Message = UiSchema.TaggedEnum({
 	ClickedApply: {},
 	ClickedEdit: { skin: Skin },
 	HidEdit: {},
+	EditHidden: {},
 	ClickedAdd: {},
 	DroppedSkin: { file: Schema.instanceOf(File) },
+	DraggedSkin: { over: Schema.Boolean },
+	ClickedReplaceTexture: {},
+	PickedTexture: { texture: Schema.String, variant: Schema.Literals(['CLASSIC', 'SLIM']) },
+	PickedVariant: { variant: Schema.Literals(['CLASSIC', 'SLIM']) },
+	PickedCape: { capeId: Schema.NullOr(Schema.String) },
+	ClickedSave: {},
+	Saved: {},
 	ClickedRemove: { skin: Skin },
 	ConfirmedRemove: {},
 	HidRemove: {},
 	ToggledSection: { key: Schema.String, open: Schema.Boolean },
 	ClickedSignIn: {},
-	PickedVariant: { skin: Skin, variant: Schema.Literals(['CLASSIC', 'SLIM']) },
-	PickedCape: { skin: Skin, cape: Schema.NullOr(Cape) },
 	Failed: { title: Schema.String, detail: Schema.String },
 	Done: {},
 })
@@ -158,16 +164,39 @@ export class EquipSkin extends Command.Service<EquipSkin>()('skins/EquipSkin', {
 	)
 }
 
-/** Keeps a PNG, from the file picker or dropped on the tile, as a new skin and wears it, with the cape worn now. */
-class AddSkin extends Command.Service<AddSkin>()('skins/AddSkin', {
-	args: { cape: Schema.NullOr(Cape), file: Schema.NullOr(Schema.instanceOf(File)) },
+/** The arms a texture is drawn for: a slim one leaves the arm's outer columns clear. */
+const armsOf = (texture: string) =>
+	Effect.tryPromise({
+		try: async () => {
+			const image = new Image()
+			image.src = texture
+			await image.decode()
+			const canvas = document.createElement('canvas')
+			canvas.width = image.width
+			canvas.height = image.height
+			const context = canvas.getContext('2d')
+			if (context === null) return 'CLASSIC' as const
+			context.drawImage(image, 0, 0)
+			const { data } = context.getImageData(54, 20, 2, 12)
+			for (let alpha = 3; alpha < data.length; alpha += 4) {
+				if (data[alpha] !== 0) return 'CLASSIC' as const
+			}
+			return 'SLIM' as const
+		},
+		// An image the browser cannot read keeps the usual arms.
+		catch: () => 'unreadable',
+	}).pipe(Effect.orElseSucceed(() => 'CLASSIC' as const))
+
+/** Reads a skin PNG, from the file picker or dropped on the page, for the edit dialog. */
+class PickSkinTexture extends Command.Service<PickSkinTexture>()('skins/PickSkinTexture', {
+	args: { file: Schema.NullOr(Schema.instanceOf(File)) },
 	success: Message,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Effect.all([Desktop, Dialog.Dialog]),
 			([desktop, dialog]) =>
-				({ cape, file }) =>
+				({ file }) =>
 					Effect.gen(function* () {
 						const source =
 							file === null
@@ -184,55 +213,66 @@ class AddSkin extends Command.Service<AddSkin>()('skins/AddSkin', {
 										path: null,
 									}
 						if (source.url === null && source.path === undefined) return Message.Done()
-						const texture = yield* desktop.NormalizeSkinTexture({
+						const png = yield* desktop.NormalizeSkinTexture({
 							url: source.url,
 							path: source.path ?? null,
 						})
-						yield* desktop.AddCustomSkin({ texture, cape })
-						return Message.Done()
-					}).pipe(Effect.catch((error) => Effect.succeed(failed('Could not add the skin')(error)))),
+						const texture = `data:image/png;base64,${Base64.encode(png)}`
+						return Message.PickedTexture({ texture, variant: yield* armsOf(texture) })
+					}).pipe(Effect.catch((error) => Effect.succeed(failed('Error processing file')(error)))),
 		),
 	)
 }
 
 /**
- * Changes a skin's arms or cape, keeping its texture, and wears it again if it was worn. A default
- * skin cannot change, so its edit keeps a copy as the account's own skin and wears that.
+ * Keeps what the edit dialog holds, as the old dialog saved it: a new skin joins the saved ones
+ * without being worn, and an edited one is worn again if it was worn.
  */
-class RestyleSkin extends Command.Service<RestyleSkin>()('skins/RestyleSkin', {
-	args: { skin: Skin, variant: SkinVariant, cape: Schema.NullOr(Cape) },
+export class SaveSkin extends Command.Service<SaveSkin>()('skins/SaveSkin', {
+	args: { editor: Editor, cape: Schema.NullOr(Cape) },
 	success: Message,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Desktop,
 			(desktop) =>
-				({ skin, variant, cape }) =>
+				({ editor: { skin, upload, variant }, cape }) =>
 					Effect.gen(function* () {
-						const texture = yield* desktop.NormalizeSkinTexture({ url: skin.texture, path: null })
-						if (skin.source === 'default') {
-							const added = yield* desktop.AddCustomSkin({ texture, cape })
-							if (added.variant === variant) return
-							const saved = yield* desktop.SaveCustomSkin({
-								skin: added,
-								replaceTexture: false,
+						const url = upload ?? skin?.texture
+						if (url === undefined) return Message.Done()
+						const texture = yield* desktop.NormalizeSkinTexture({ url, path: null })
+						if (skin === null) {
+							yield* desktop.SaveCustomSkin({
+								skin: {
+									textureKey: '',
+									name: null,
+									section: null,
+									variant,
+									capeId: cape?.id ?? null,
+									texture: url,
+									source: 'custom',
+									isEquipped: false,
+								},
+								replaceTexture: true,
 								texture,
 								variant,
 								cape,
 							})
-							yield* desktop.EquipSkin({ skin: saved })
-							return
+							return Message.Saved()
 						}
 						const saved = yield* desktop.SaveCustomSkin({
 							skin,
-							replaceTexture: false,
+							replaceTexture: upload !== null,
 							texture,
 							variant,
 							cape,
 						})
 						// Mojang hears of a change only through an equip.
 						if (skin.isEquipped) yield* desktop.EquipSkin({ skin: saved })
-					}).pipe(settle('Could not change the skin')),
+						return Message.Saved()
+					}).pipe(
+						Effect.catch((error) => Effect.succeed(failed('Could not save the skin')(error))),
+					),
 		),
 	)
 }
@@ -360,8 +400,11 @@ export const SkinsPageNoDeps = Html.component({
 		removing: Schema.NullOr(Skin),
 		/** The skin being previewed, none while the worn one shows. */
 		previewing: Schema.NullOr(Skin),
-		/** The saved skin the edit dialog is open for. */
-		editing: Schema.NullOr(Skin),
+		/** What the edit dialog holds; it outlives `editOpen` while the dialog closes. */
+		editor: Schema.NullOr(Editor),
+		editOpen: Schema.Boolean,
+		/** A file is dragged over the Add skin tile. */
+		dragging: Schema.Boolean,
 		closedSections: Schema.Array(Schema.String),
 	}),
 	message: Message,
@@ -379,9 +422,22 @@ export const SkinsPageNoDeps = Html.component({
 				return shown === undefined ? [] : [{ skin: shown }]
 			},
 		},
+		// The texture of the skin in the edit dialog, until one is picked there.
+		editTexture: {
+			queryMany: SkinTexture,
+			args: ({ model }) =>
+				model.editor?.skin && model.editor.upload === null ? [{ skin: model.editor.skin }] : [],
+		},
 	},
 }).make({
-	init: () => ({ removing: null, previewing: null, editing: null, closedSections: [] }),
+	init: () => ({
+		removing: null,
+		previewing: null,
+		editor: null,
+		editOpen: false,
+		dragging: false,
+		closedSections: [],
+	}),
 	update: {
 		PickedSkin: ($, { skin }) => {
 			const worn = AsyncResult.isSuccess($.queries.skins)
@@ -394,18 +450,37 @@ export const SkinsPageNoDeps = Html.component({
 			$.model.previewing === null
 				? $.model
 				: $.evolve({ previewing: null }).run(EquipSkin.make({ skin: $.model.previewing })),
-		ClickedEdit: ($, { skin }) => $.evolve({ editing: skin }),
-		HidEdit: ($) => $.evolve({ editing: null }),
-		ClickedAdd: ($) => {
+		ClickedEdit: ($, { skin }) =>
+			$.evolve({
+				editor: { skin, upload: null, variant: skin.variant, capeId: skin.capeId, saving: false },
+				editOpen: true,
+			}),
+		HidEdit: ($) => $.evolve({ editOpen: false }),
+		EditHidden: ($) => ($.model.editOpen ? $.model : $.evolve({ editor: null })),
+		ClickedAdd: ($) => $.run(PickSkinTexture.make({ file: null })),
+		DroppedSkin: ($, { file }) => $.evolve({ dragging: false }).run(PickSkinTexture.make({ file })),
+		DraggedSkin: ($, { over }) => $.evolve({ dragging: over }),
+		ClickedReplaceTexture: ($) => $.run(PickSkinTexture.make({ file: null })),
+		PickedTexture: ($, { texture, variant }) =>
+			$.model.editOpen && $.model.editor?.skin
+				? $.evolve({ editor: { ...$.model.editor, upload: texture } })
+				: $.evolve({
+						editor: { skin: null, upload: texture, variant, capeId: null, saving: false },
+						editOpen: true,
+					}),
+		PickedVariant: ($, { variant }) =>
+			$.model.editor === null ? $.model : $.evolve({ editor: { ...$.model.editor, variant } }),
+		PickedCape: ($, { capeId }) =>
+			$.model.editor === null ? $.model : $.evolve({ editor: { ...$.model.editor, capeId } }),
+		ClickedSave: ($) => {
+			const editor = $.model.editor
+			if (editor === null || editor.saving) return $.model
 			const capes = AsyncResult.isSuccess($.queries.capes) ? $.queries.capes.value : []
-			return $.run(
-				AddSkin.make({ cape: capes.find(({ isEquipped }) => isEquipped) ?? null, file: null }),
+			return $.evolve({ editor: { ...editor, saving: true } }).run(
+				SaveSkin.make({ editor, cape: capes.find(({ id }) => id === editor.capeId) ?? null }),
 			)
 		},
-		DroppedSkin: ($, { file }) => {
-			const capes = AsyncResult.isSuccess($.queries.capes) ? $.queries.capes.value : []
-			return $.run(AddSkin.make({ cape: capes.find(({ isEquipped }) => isEquipped) ?? null, file }))
-		},
+		Saved: ($) => $.evolve({ editOpen: false }),
 		ClickedRemove: ($, { skin }) => $.evolve({ removing: skin }),
 		HidRemove: ($) => $.evolve({ removing: null }),
 		ConfirmedRemove: ($) =>
@@ -428,15 +503,10 @@ export const SkinsPageNoDeps = Html.component({
 					}),
 				),
 			),
-		PickedVariant: ($, { skin, variant }) => {
-			const capes = AsyncResult.isSuccess($.queries.capes) ? $.queries.capes.value : []
-			const cape = capes.find(({ id }) => id === skin.capeId) ?? null
-			return $.run(RestyleSkin.make({ skin, variant, cape }))
-		},
-		PickedCape: ($, { skin, cape }) =>
-			$.run(RestyleSkin.make({ skin, variant: skin.variant, cape })),
 		Failed: ($, { title, detail }) =>
-			$.send(
+			$.evolve({
+				editor: $.model.editor === null ? null : { ...$.model.editor, saving: false },
+			}).send(
 				Notifications,
 				NotificationChange.Added({ notification: { title, text: detail, type: 'error' } }),
 			),
@@ -450,6 +520,7 @@ export const SkinsPageNoDeps = Html.component({
 		const worn = skins.find(({ isEquipped }) => isEquipped)
 		const shown = model.previewing ?? worn
 		const textureResult = h.queries.texture[0]?.result
+		const editTextureResult = h.queries.editTexture[0]?.result
 		const settings = AsyncResult.isSuccess(h.queries.settings)
 			? h.queries.settings.value
 			: undefined
@@ -561,6 +632,9 @@ export const SkinsPageNoDeps = Html.component({
 									SkinLikeTextButton(h, {
 										key: 'add',
 										dropzone: true,
+										dragActive: model.dragging,
+										onDragEnter: Message.DraggedSkin({ over: true }),
+										onDragLeave: Message.DraggedSkin({ over: false }),
 										icon: PlusIcon(h).class('size-8'),
 										label: 'Add skin',
 										subtitle: 'Drag and drop',
@@ -570,7 +644,9 @@ export const SkinsPageNoDeps = Html.component({
 												({ name, type }) =>
 													type === 'image/png' || name.toLowerCase().endsWith('.png'),
 											)
-											return file === undefined ? undefined : Message.DroppedSkin({ file })
+											return file === undefined
+												? Message.DraggedSkin({ over: false })
+												: Message.DroppedSkin({ file })
 										},
 									}),
 								),
@@ -616,55 +692,6 @@ export const SkinsPageNoDeps = Html.component({
 							)
 							.children(EditIcon(h), 'Edit skin'),
 			)
-		const restyleChoice = (label: string, selected: boolean, message: typeof Message.Type) =>
-			Button(h, { type: selected ? 'colored' : 'base', color: selected ? 'brand' : undefined })
-				.attr('aria-pressed', selected ? 'true' : 'false')
-				.on('click', message)
-				.children(label)
-		// The skin as the list has it now, after a change.
-		const editing =
-			model.editing === null
-				? undefined
-				: (skins.find(({ textureKey }) => textureKey === model.editing?.textureKey) ??
-					model.editing)
-		const editBody =
-			editing !== undefined
-				? h.div
-						.class('flex flex-col gap-3')
-						.children(
-							h.div
-								.class('flex flex-wrap gap-2')
-								.children(
-									restyleChoice(
-										'Wide arms',
-										editing.variant !== 'SLIM',
-										Message.PickedVariant({ skin: editing, variant: 'CLASSIC' }),
-									),
-									restyleChoice(
-										'Slim arms',
-										editing.variant === 'SLIM',
-										Message.PickedVariant({ skin: editing, variant: 'SLIM' }),
-									),
-								),
-							capes.length > 0 &&
-								h.div
-									.class('flex flex-wrap gap-2')
-									.children(
-										restyleChoice(
-											'No cape',
-											editing.capeId === null,
-											Message.PickedCape({ skin: editing, cape: null }),
-										),
-										...capes.map((cape) =>
-											restyleChoice(
-												cape.name,
-												editing.capeId === cape.id,
-												Message.PickedCape({ skin: editing, cape }),
-											),
-										),
-									),
-						)
-				: h.div
 		return h.div.class('contents').children(
 			PageLayout(h, {
 				main: h.div.class('contents').children(
@@ -681,6 +708,10 @@ export const SkinsPageNoDeps = Html.component({
 								h.div
 									.class(
 										'ml-5 mt-4 flex h-[calc(80vh-1rem)] items-center justify-center max-[700px]:h-[calc(50vh-1rem)]',
+										// The demo banner covers Edit skin in a short window, or a narrow one where its text
+										// wraps, so there the preview stops above the banner.
+										demo &&
+											'[@media(max-width:1199px),(max-height:764px)]:max-h-[calc(100vh-15rem)]',
 									)
 									.children(
 										SkinPreviewRenderer(h, {
@@ -744,11 +775,24 @@ export const SkinsPageNoDeps = Html.component({
 							),
 				),
 			}),
-			NewModal(h, {
-				key: 'edit',
-				props: { open: model.editing !== null, header: 'Edit skin', maxWidth: '548px' },
-				onEmit: { Hide: () => Message.HidEdit(), AfterHide: () => Message.Done() },
-				slots: { body: editBody },
+			EditSkinModal(h, {
+				open: model.editOpen,
+				editor: model.editor,
+				capes,
+				demo,
+				textureSrc:
+					model.editor?.upload ??
+					(editTextureResult !== undefined && AsyncResult.isSuccess(editTextureResult)
+						? editTextureResult.value
+						: ''),
+				on: {
+					hide: Message.HidEdit(),
+					afterHide: Message.EditHidden(),
+					replaceTexture: Message.ClickedReplaceTexture(),
+					pickVariant: (variant) => Message.PickedVariant({ variant }),
+					pickCape: (capeId) => Message.PickedCape({ capeId }),
+					save: Message.ClickedSave(),
+				},
 			}),
 			ConfirmModal(h, {
 				key: 'remove',
@@ -779,8 +823,8 @@ export const SkinsPage = SkinsPageNoDeps.pipe(
 			SkinPreview.layer,
 			SkinTexture.layer,
 			EquipSkin.layer,
-			AddSkin.layer,
-			RestyleSkin.layer,
+			PickSkinTexture.layer,
+			SaveSkin.layer,
 			RemoveSkin.layer,
 			SignInToMinecraft.layer,
 		),
