@@ -123,6 +123,7 @@ export const PageGap = Html.component({
 export const Pagination = <M>(
 	h: Html.H<M>,
 	{
+		key,
 		intl,
 		page,
 		count,
@@ -130,6 +131,8 @@ export const Pagination = <M>(
 		animateWidth = false,
 		class: className,
 	}: {
+		/** Tells the pagers of one page apart, such as `top` and `bottom`. */
+		readonly key: string
 		readonly intl: VIntlFormatters
 		readonly page: number
 		readonly count: number
@@ -156,7 +159,7 @@ export const Pagination = <M>(
 			items.map((item, index) =>
 				item === '-'
 					? PageGap(h, {
-							key: `gap:${index}`,
+							key: `${key}:gap:${index}`,
 							props: { count, label: intl.formatMessage(messages.goToPage) },
 							onEmit: {
 								Picked: (picked) => (picked.page === page ? undefined : onPage(picked.page)),

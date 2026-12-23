@@ -463,7 +463,7 @@ export const commonMessages = defineMessages({
 	},
 	hideInstalledContentLabel: {
 		id: 'label.hide-installed-content',
-		defaultMessage: 'Hide content already installed',
+		defaultMessage: 'Hide already installed',
 	},
 	hideSelectedContentLabel: {
 		id: 'label.hide-selected-content',

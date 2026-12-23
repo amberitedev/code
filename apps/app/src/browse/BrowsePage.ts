@@ -354,6 +354,8 @@ export const BrowsePage = Html.component({
 		/** The photosensitivity warning is showing. */
 		warning: Schema.Boolean,
 		installing: Schema.Array(Schema.String),
+		/** Installed into the instance since the page opened, which its content lists only later. */
+		justInstalled: Schema.Array(Schema.String),
 		minecraftRequired: Schema.Boolean,
 		/** The server waiting for an instance to go into. */
 		addingServer: Schema.NullOr(ServerToAdd),
@@ -515,6 +517,7 @@ export const BrowsePage = Html.component({
 			menu: null,
 			warning: false,
 			installing: [],
+			justInstalled: [],
 			minecraftRequired: false,
 			playing: {},
 			addingServer: null,
@@ -876,7 +879,11 @@ export const BrowsePage = Html.component({
 			Installed: ($, { projectId }) => {
 				const server = $.model.playing[projectId]
 				return server === undefined
-					? $.evolve({ installing: (ids) => ids.filter((id) => id !== projectId) })
+					? $.evolve({
+							installing: (ids) => ids.filter((id) => id !== projectId),
+							justInstalled: (ids) =>
+								$.props.instanceId === undefined ? ids : [...ids, projectId],
+						})
 					: $.run(join(server))
 			},
 			InstallFailed: ($, { projectId, reason }) =>
@@ -906,11 +913,12 @@ export const BrowsePage = Html.component({
 			const instanceInfo = AsyncResult.isSuccess(instance) ? instance.value : undefined
 			const target = targetOf(instance)
 			const content = h.queries.content[0]?.result
-			const installed = new Set(
-				content !== undefined && AsyncResult.isSuccess(content)
+			const installed = new Set([
+				...model.justInstalled,
+				...(content !== undefined && AsyncResult.isSuccess(content)
 					? content.value.flatMap((row) => (row.project_id === null ? [] : [row.project_id]))
-					: [],
-			)
+					: []),
+			])
 			const instances = h.queries.instances
 			const installedModpacks = new Set(
 				AsyncResult.isSuccess(instances)
@@ -1233,7 +1241,9 @@ export const BrowsePage = Html.component({
 														),
 													),
 												),
-							h.div.class('mt-3 flex justify-end').children(Pagination(h, { ...pager, intl })),
+							h.div
+								.class('mt-3 flex justify-end')
+								.children(Pagination(h, { ...pager, key: 'bottom', intl })),
 						),
 					PhotosensitivityWarningModal(h, {
 						key: 'photosensitivity',

@@ -823,6 +823,15 @@ export const ProjectVersions = <M>(
 			),
 		h.div
 			.class('mt-3 flex')
-			.children(Pagination(h, { intl, page, count, onPage: on.switchPage, class: 'ml-auto' })),
+			.children(
+				Pagination(h, {
+					key: 'bottom',
+					intl,
+					page,
+					count,
+					onPage: on.switchPage,
+					class: 'ml-auto',
+				}),
+			),
 	)
 }

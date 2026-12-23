@@ -220,12 +220,17 @@ it.effect(
 					.loaded('instances', [])
 					.loaded('pings', {})
 					.loaded('settings', clientSettings)
-					.loaded('results', { hits: [mod], hitsPerPage: 20, totalHits: 1 })
+					// Enough for page numbers above and below, each with a gap.
+					.loaded('results', { hits: [mod], hitsPerPage: 20, totalHits: 200 })
 					.expectMount(
 						HtmlLocator.role('button', { name: 'Results per page: 20' }),
 						AnimateWidth({}),
 					)
 					.expectMount(HtmlLocator.role('button', { name: 'Sort: Relevance' }), AnimateWidth({}))
+					.expectMount(
+						Locator.and(Locator.tag('nav'), Locator.className('overflow-hidden')),
+						AnimateWidth({}),
+					)
 					.expectMount(AnimateHeight({}))
 					.expectMount(RevealOpened({}))
 					.click(Locator.inside(loaderSection, HtmlLocator.role('button', { name: 'Unlock' })))
@@ -249,7 +254,10 @@ it.effect(
 							projectType: 'mod',
 						}),
 					)
-					.resolve(InstallProject, { _tag: 'Installed', projectId: 'sodium' }),
+					.resolve(InstallProject, { _tag: 'Installed', projectId: 'sodium' })
+					// The instance's content does not list it yet.
+					.expect(HtmlLocator.role('button', { name: 'Installed' }))
+					.toExist(),
 		)
 	},
 )
