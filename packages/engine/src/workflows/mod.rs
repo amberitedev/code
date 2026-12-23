@@ -18,7 +18,7 @@ mod runs;
 #[cfg(any(test, feature = "testing"))]
 pub mod stub;
 
-use std::future::Future;
+use std::future::{Future, ready};
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -42,7 +42,8 @@ use crate::install::control::CURRENT_INSTALL;
 rsfx::import!({
     ApplyShare, BulkUpdateContent, CreateInstance, CreateModpackInstance, CreateSharedInstance,
     CopyInstance, ImportInstance, InstallExistingInstance, InstallFailed,
-    InstallPackToExistingInstance, ServerProjectLink, WorkflowName, WorkflowRun
+    InstallPackToExistingInstance, ServerProjectLink, WorkflowName, WorkflowRun,
+    WorkflowStatus
 } from "@amberite/contracts/engine");
 
 /// The link a new instance starts with: the server project it plays, or none.
@@ -68,6 +69,8 @@ fn link(link: Option<ServerProjectLink>) -> crate::state::InstanceLink {
 pub(crate) struct Workflows {
     pub(crate) engine: WorkflowEngine,
     pub(crate) runs: Runs,
+    /// Whether `runs` holds the runs a stopped process left, which wake before all are listed.
+    listed: watch::Sender<bool>,
     /// Dropped with the engine, which ends the task that follows rsfx's runs.
     open: watch::Sender<()>,
 }
@@ -77,6 +80,7 @@ impl Workflows {
         Ok(Self {
             engine: WorkflowEngine::make(pool.clone()).await?,
             runs: Runs::default(),
+            listed: watch::Sender::new(false),
             open: watch::Sender::new(()),
         })
     }
@@ -99,6 +103,7 @@ impl Workflows {
             .runs
             .follow(&engine.workflows.engine, &live)
             .await;
+        engine.workflows.listed.send_replace(true);
         if let Err(error) =
             crate::install::recovery::reset_orphaned_install_stages(engine)
                 .await
@@ -195,36 +200,70 @@ async fn register<K: Kind>(engine: &Arc<Engine>) {
                     rsfx::die("the engine closed while an install ran")
                 };
                 let instance_id = payload.instance_id().to_owned();
-                let locks = &engine.instance_locks;
-                locks
-                    .install(&instance_id, async {
-                        let execution_id = workflow.execution_id().to_owned();
-                        let runs = engine.workflows.runs.clone();
-                        runs.begin(payload.row(&execution_id));
-                        let steps = Steps { runs, execution_id };
-                        steps
-                            .step(backup::refuse_other(
-                                &engine,
-                                &instance_id,
-                                workflow.execution_id(),
-                            ))
-                            .await?;
-                        // Boxed, as install stages are: their futures outgrow a test thread's stack.
-                        Box::pin(payload.run(
-                            Arc::clone(&engine),
-                            workflow.clone(),
-                            steps.clone(),
-                        ))
-                        .await?;
-                        let installed = installed(&engine, &instance_id);
-                        workflow
-                            .activity("installed", steps.step(installed))
-                            .await
-                    })
-                    .await
+                let execution_id = workflow.execution_id().to_owned();
+                let runs = engine.workflows.runs.clone();
+                runs.begin(payload.row(&execution_id));
+                let steps = Steps { runs, execution_id };
+                let mut listed = engine.workflows.listed.subscribe();
+                let _ = listed.wait_for(|listed| *listed).await;
+                loop {
+                    let turn = engine.instance_locks.install(
+                        &instance_id,
+                        take_turn(&engine, &workflow, &steps, &payload),
+                    );
+                    let Some(first) = turn.await? else {
+                        return Ok(());
+                    };
+                    let settled = |runs: &Runs| {
+                        let status = runs.status(&first);
+                        (!matches!(status, Some(WorkflowStatus::Running {})))
+                            .then_some(())
+                    };
+                    steps.runs.until(settled).await;
+                }
             }
         })
         .await;
+}
+
+/// Runs `payload`, holding its instance's install lock, or answers the run that must end first.
+async fn take_turn<K: Kind>(
+    engine: &Arc<Engine>,
+    workflow: &WorkflowInstance<K>,
+    steps: &Steps,
+    payload: &K,
+) -> Result<Option<String>, InstallFailed> {
+    let (instance_id, owner) = (payload.instance_id(), &steps.execution_id);
+    let begin = backup::begin(engine, instance_id, owner);
+    if let Some(first) = steps.step(begin).await? {
+        return Ok(Some(first));
+    }
+    // Registered first, so it runs once every other cleanup has.
+    let (undo, id) = (Arc::clone(engine), owner.clone());
+    workflow
+        .with_compensation(
+            ready(Ok::<_, InstallFailed>(())),
+            |(), _| async move {
+                cleanup("end a cancelled install", || backup::end(&undo, &id))
+                    .await;
+            },
+        )
+        .await?;
+    // Boxed, as install stages are: their futures outgrow a test thread's stack.
+    Box::pin(payload.clone().run(
+        Arc::clone(engine),
+        workflow.clone(),
+        steps.clone(),
+    ))
+    .await?;
+    let installed = installed(engine, instance_id);
+    workflow
+        .activity("installed", steps.step(installed))
+        .await?;
+    if let Err(error) = backup::end(engine, owner).await {
+        tracing::warn!("Could not remove an install's mark: {error:#}");
+    }
+    Ok(None)
 }
 
 /// Every install ends here: Minecraft's install leaves the

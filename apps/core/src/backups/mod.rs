@@ -548,15 +548,14 @@ impl Backups {
             // until it is done.
             Some(Phase::Installing) => (false, None),
             None => {
-                let hold =
-                    self.servers.hold(server_id).map_err(
-                        |error| match error {
-                            ServerError::AlreadyRunning => Error::Conflict(
-                                "The server started; back it up again.".into(),
-                            ),
-                            error => error.into(),
-                        },
-                    )?;
+                let hold = self.servers.hold_for_backup(server_id).map_err(
+                    |error| match error {
+                        ServerError::AlreadyRunning => Error::Conflict(
+                            "The server started; back it up again.".into(),
+                        ),
+                        error => error.into(),
+                    },
+                )?;
                 (false, Some(hold))
             }
             Some(Phase::Unmanaged(_)) => {

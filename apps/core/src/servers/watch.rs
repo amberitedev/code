@@ -181,7 +181,11 @@ impl Servers {
             {
                 // Under the lock starts and owner actions take.
                 let live = self.live();
-                if live.contains_key(id) || self.generation(id) != generation {
+                // A backup may hold the server meanwhile; the restart waits for it.
+                let started = live
+                    .get(id)
+                    .is_some_and(|live| live.phase != Phase::Installing);
+                if started || self.generation(id) != generation {
                     return;
                 }
                 if !may_restart_after_crash(recent) {
@@ -479,6 +483,35 @@ mod tests {
             .or_default() += 1;
         assert!(matches!(servers.retry(&server, &run).await, Some(Ok(()))));
         assert!(servers.retries().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_backup_after_a_crash_keeps_the_restart() {
+        let (dir, servers) = servers().await;
+        let server = servers.create("A").await.unwrap().id;
+        let world = servers.paths().server(&server).join("world");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), "level").unwrap();
+        let backups = crate::backups::Backups::open(
+            servers.paths().clone(),
+            servers.db.clone(),
+            Arc::clone(&servers),
+            rsfx::reactivity::Reactivity::new(),
+        )
+        .await
+        .unwrap();
+        let run = crashed(&servers.db, &server, now()).await;
+        servers
+            .after_crash(&server, &run, servers.generation(&server))
+            .await;
+
+        let zip = dir.path().join("backup.zip");
+        backups.snapshot(&server, &zip, |_| {}).await.unwrap();
+        // The EULA stops the start, so it tried.
+        assert!(matches!(
+            servers.retry(&server, &run).await,
+            Some(Err(ServerError::Eula))
+        ));
     }
 
     #[tokio::test]

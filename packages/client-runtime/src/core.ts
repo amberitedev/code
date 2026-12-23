@@ -209,10 +209,15 @@ export const renewing = <C extends object>(
 	})
 
 /**
- * One RPC client per Core, opened on first use and kept 5 minutes once no scope holds it. A call
- * refused because the session ended signs in again on a new socket and is made once more. While
- * held, a socket that dropped or failed to open goes on reopening. A reopened socket or a new session
- * invalidates `coreKeys`. `reachable` holds the client while read: a page that shows a Core reads it.
+ * How often a Core that is off is tried when no page watches it. A try can cost two backend
+ * requests, and the library asks every Core on each visit.
+ */
+const UNWATCHED_TRIES = 4
+
+/**
+ * One RPC client per Core, kept 5 minutes once unheld. A call refused because the session ended signs
+ * in again and is made once more. A socket that dropped or did not open is tried again while
+ * `reachable` is read, else `UNWATCHED_TRIES` times per ask. Reopened, it invalidates `coreKeys`.
  */
 export class Cores extends Context.Service<
 	Cores,
@@ -234,10 +239,26 @@ export class Cores extends Context.Service<
 			const clients = yield* RcMap.make({
 				lookup: Effect.fnUntraced(function* (coreId: string) {
 					const reach = yield* SubscriptionRef.make<Reach>('online')
+					const tries = yield* SubscriptionRef.make({ left: UNWATCHED_TRIES, watching: 0 })
+					const mayTry = SubscriptionRef.changes(tries).pipe(
+						Stream.filter(({ left, watching }) => left > 0 || watching > 0),
+						Stream.runHead,
+						Effect.andThen(
+							SubscriptionRef.update(tries, (now) => ({ ...now, left: Math.max(0, now.left - 1) })),
+						),
+					)
+					const askAgain = SubscriptionRef.update(tries, (now) => ({
+						...now,
+						left: UNWATCHED_TRIES,
+					}))
+					const watch = Effect.acquireRelease(
+						SubscriptionRef.update(tries, (now) => ({ ...now, watching: now.watching + 1 })),
+						() => SubscriptionRef.update(tries, (now) => ({ ...now, watching: now.watching - 1 })),
+					)
 					// Every try that ends, failed to open or dropped, runs `onDisconnect`.
 					const hooks = Layer.succeed(RpcClient.ConnectionHooks)({
 						onConnect: Effect.andThen(
-							SubscriptionRef.set(reach, 'online'),
+							Effect.andThen(askAgain, SubscriptionRef.set(reach, 'online')),
 							Effect.suspend(() =>
 								dropped.delete(coreId) ? reactivity.invalidate(coreKeys(coreId)) : Effect.void,
 							),
@@ -249,8 +270,10 @@ export class Cores extends Context.Service<
 					})
 					const open = Effect.map(socket.open(coreId), (opened) =>
 						Socket.make({
-							reader: Effect.tapError(opened.reader, (error) =>
-								hopeless(error) ? SubscriptionRef.set(reach, 'notOnAccount') : Effect.void,
+							reader: Effect.andThen(mayTry, opened.reader).pipe(
+								Effect.tapError((error) =>
+									hopeless(error) ? SubscriptionRef.set(reach, 'notOnAccount') : Effect.void,
+								),
 							),
 							writer: opened.writer,
 						}),
@@ -259,7 +282,7 @@ export class Cores extends Context.Service<
 						socketProtocol(open, { failFast: true }).pipe(Layer.provide(hooks)),
 					)
 					const core = yield* RpcClient.make(CoreRpcs).pipe(Effect.provide(protocol))
-					return { core, reach }
+					return { core, reach, askAgain, watch }
 				}),
 				idleTimeToLive: '5 minutes',
 			})
@@ -278,7 +301,10 @@ export class Cores extends Context.Service<
 						)
 					}),
 				)
-			const client = (coreId: string) => Effect.map(RcMap.get(clients, coreId), ({ core }) => core)
+			const client = (coreId: string) =>
+				Effect.flatMap(RcMap.get(clients, coreId), ({ core, askAgain }) =>
+					Effect.as(askAgain, core),
+				)
 			return Cores.of({
 				client: Effect.fn('Cores.client')(function* (coreId: string) {
 					const core = yield* client(coreId)
@@ -286,8 +312,8 @@ export class Cores extends Context.Service<
 				}),
 				reachable: (coreId) =>
 					Stream.unwrap(
-						Effect.map(RcMap.get(clients, coreId), ({ reach }) =>
-							SubscriptionRef.changes(reach).pipe(Stream.changes),
+						Effect.flatMap(RcMap.get(clients, coreId), ({ reach, watch }) =>
+							Effect.as(watch, SubscriptionRef.changes(reach).pipe(Stream.changes)),
 						),
 					),
 			})

@@ -40,8 +40,11 @@ it.effect('a Core client opens the socket its layer was given, not its caller', 
 	}),
 )
 
-/** How often a held Core client tries a socket that fails with `cause` in an hour, and its reach. */
-const triesInAnHour = (cause: unknown) =>
+/**
+ * How often a held Core client tries a socket that fails with `cause` in an hour, with a page
+ * watching it or not, then once a client is asked for again, and its reach.
+ */
+const triesInAnHour = (cause: unknown, watched: boolean) =>
 	Effect.gen(function* () {
 		let tries = 0
 		const failing = CoreSocket.of({
@@ -61,12 +64,17 @@ const triesInAnHour = (cause: unknown) =>
 				),
 			ended: () => Effect.void,
 		})
-		const reach = yield* Effect.scoped(
+		return yield* Effect.scoped(
 			Effect.gen(function* () {
 				const cores = yield* Cores
 				yield* cores.client('core-1')
+				if (watched) yield* Effect.forkScoped(Stream.runDrain(cores.reachable('core-1')))
 				yield* TestClock.adjust('1 hour')
-				return yield* Stream.runHead(cores.reachable('core-1'))
+				const inAnHour = tries
+				yield* cores.client('core-1')
+				yield* TestClock.adjust('1 hour')
+				const reach = yield* Stream.runHead(cores.reachable('core-1'))
+				return { tries: inAnHour, again: tries - inAnHour, reach: Option.getOrUndefined(reach) }
 			}),
 		).pipe(
 			Effect.provide(
@@ -76,17 +84,25 @@ const triesInAnHour = (cause: unknown) =>
 				),
 			),
 		)
-		return { tries, reach: Option.getOrUndefined(reach) }
 	})
 
 it.effect('a Core not on the account is tried once, not forever', () =>
 	Effect.gen(function* () {
-		const gone = yield* triesInAnHour(new CoreNotOnAccount({ coreId: 'core-1' }))
-		expect(gone).toEqual({ tries: 1, reach: 'notOnAccount' })
-		const offline = yield* triesInAnHour(new Error('offline'))
-		expect(offline.tries).toBeGreaterThan(100)
-		expect(offline.reach).toBe('offline')
+		const gone = yield* triesInAnHour(new CoreNotOnAccount({ coreId: 'core-1' }), true)
+		expect(gone).toEqual({ tries: 1, again: 0, reach: 'notOnAccount' })
 	}),
+)
+
+it.effect(
+	'a Core that is off is tried for as long as a page watches it, and else a few times',
+	() =>
+		Effect.gen(function* () {
+			const watched = yield* triesInAnHour(new Error('offline'), true)
+			expect(watched.tries).toBeGreaterThan(100)
+			expect(watched.reach).toBe('offline')
+			const unwatched = yield* triesInAnHour(new Error('offline'), false)
+			expect(unwatched).toEqual({ tries: 4, again: 4, reach: 'offline' })
+		}),
 )
 
 interface Fake {
