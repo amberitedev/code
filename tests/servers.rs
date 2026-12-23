@@ -141,20 +141,28 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
     server.resume_saving().unwrap();
     assert!(already_on(&mut server), "{name}");
 
-    // A chunk is written when everybody leaves it, unless saving is paused.
+    // A chunk and its animals are written when everybody leaves it, and a workstation at once,
+    // unless saving is paused. Versions without one of these answer with an error.
     let player = player::join(test.port, "Steve");
     test.wait(&mut server, "show who is online", |server| {
         server.stats().unwrap().players == ["Steve"]
     });
     server.run("tp Steve 3000 100 3000").unwrap();
     sleep(Duration::from_secs(2));
+    server.run("summon minecraft:pig 3000 100 3000").unwrap();
     server.pause_saving(Duration::from_mins(1)).unwrap();
     let before = test.regions();
     let answer = server.run("setblock 3000 90 3000 minecraft:stone").unwrap();
     assert!(!answer.contains("not loaded"), "{name}: {answer}");
+    server.run("setblock 3001 90 3000 minecraft:composter").unwrap();
     drop(player);
     sleep(Duration::from_secs(5));
-    assert_eq!(test.regions(), before, "{name}");
+    let changed: Vec<_> = test
+        .regions()
+        .into_iter()
+        .filter(|file| !before.contains(file))
+        .collect();
+    assert!(changed.is_empty(), "{name}: {changed:?}");
     server.resume_saving().unwrap();
 
     server.pause_saving(Duration::from_secs(1)).unwrap();
@@ -187,8 +195,19 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
         .expect("found again");
     assert_eq!(found.pid(), server.pid());
     assert_eq!(found.run("list").unwrap(), players);
+    // Minecraft only stops once it could write everything, also what waited for a pause to end.
+    let player = player::join(test.port, "Steve");
+    test.wait(&mut server, "show who is online", |server| {
+        server.stats().unwrap().players == ["Steve"]
+    });
+    sleep(Duration::from_secs(2));
+    found.pause_saving(LIMIT * 2).unwrap();
+    found
+        .run("setblock 3002 90 3000 minecraft:composter")
+        .unwrap();
     found.stop().unwrap();
     test.wait(&mut server, "stop", |server| !server.is_running());
+    drop(player);
     assert_eq!(server.exit_code(), Some(0));
     assert_eq!(test.ended(), End::Stopped);
     assert!(Server::find(&test.run_folder()).unwrap().is_none());

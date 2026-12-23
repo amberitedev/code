@@ -124,7 +124,7 @@ final class ServerTransformer implements ClassFileTransformer {
         return constant instanceof String && ((String) constant).startsWith(LOGGED);
     }
 
-    private static boolean contains(byte[] bytes, byte[] wanted) {
+    static boolean contains(byte[] bytes, byte[] wanted) {
         outer:
         for (int start = 0; start <= bytes.length - wanted.length; start++) {
             for (int offset = 0; offset < wanted.length; offset++) {

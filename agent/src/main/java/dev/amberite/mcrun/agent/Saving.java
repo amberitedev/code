@@ -3,19 +3,29 @@ package dev.amberite.mcrun.agent;
 /** Keeps Minecraft from writing its world while a program copies it, and never for too long. */
 final class Saving {
     private static Thread resuming;
+    private static volatile String misfit;
 
     private Saving() {}
+
+    static void misfit(String reason) {
+        misfit = reason;
+        System.err.println("[mcrun] Saving cannot be paused in this Minecraft version: " + reason);
+    }
 
     /** Returns once everything is on disk. Saving goes on by itself this many milliseconds later. */
     static synchronized String pause(long millis) throws Throwable {
         if (resuming != null) {
             throw new IllegalStateException("Saving is paused already");
         }
-        Minecraft.run("save-off");
+        if (misfit != null) {
+            throw new IllegalStateException("Saving cannot be paused in this Minecraft version: " + misfit);
+        }
+        System.setProperty(SavingTransformer.PAUSED, "true");
         try {
+            Minecraft.run("save-off");
             Minecraft.run("save-all flush");
         } catch (Throwable error) {
-            Minecraft.run("save-on");
+            turnOn();
             throw error;
         }
         resuming = Remote.thread("mcrun saving", () -> {
@@ -47,6 +57,11 @@ final class Saving {
         if (pause != Thread.currentThread()) {
             pause.interrupt();
         }
+        return turnOn();
+    }
+
+    private static String turnOn() throws Throwable {
+        System.clearProperty(SavingTransformer.PAUSED);
         return Minecraft.run("save-on");
     }
 }
