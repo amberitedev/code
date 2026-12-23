@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT shared_instance_pushed_version FROM instance_links WHERE instance_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "shared_instance_pushed_version",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instance_links",
+            "name": "shared_instance_pushed_version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "8f772225ef232690f0e65888fc4fd6da226e509a424a5af7b4efdd2ddd36715a"
+}

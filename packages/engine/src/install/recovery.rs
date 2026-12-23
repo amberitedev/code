@@ -140,6 +140,8 @@ pub(crate) async fn prepare_instance_update_backup(
                     .join(&metadata.instance.path);
                 let backup_path =
                     staging_dir.join(SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR);
+                // A restore needs it, even when the instance has none of the paths yet.
+                crate::util::io::create_dir_all(&backup_path).await?;
                 match &scoped_paths {
                     Some(paths) => {
                         for path in paths {

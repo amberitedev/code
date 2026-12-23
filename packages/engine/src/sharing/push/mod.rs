@@ -54,7 +54,7 @@ use backend_rpcs::{
 const CONCURRENCY: usize = 4;
 /// The Core confirms a stored version to the backend on its own, so a push waits up to a minute.
 const CONFIRM_INTERVAL: Duration = Duration::from_secs(2);
-const CONFIRM_ATTEMPTS: u32 = 30;
+const CONFIRM_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum PushError {
@@ -109,6 +109,11 @@ pub struct PushFile {
 pub type LocateConfig = dyn Fn(String) -> BoxFuture<'static, std::io::Result<Option<PathBuf>>>
     + Send
     + Sync;
+
+/// Called with a version's number and files once the backend has it, before they are uploaded:
+/// from here on it can become the latest version even if the push fails.
+pub type OnCreated =
+    dyn Fn(i32, &[ExternalFile]) -> BoxFuture<'static, ()> + Send + Sync;
 
 /// How a push keeps the configs the latest version carries and it does not send again.
 #[derive(Clone, Copy)]
@@ -174,6 +179,7 @@ pub async fn push(
     files: Vec<PushFile>,
     kept: KeptConfigs<'_>,
     scratch: &Path,
+    on_created: &OnCreated,
     on_event: &mut (dyn FnMut(PushEvent<'_>) + Send),
 ) -> Result<Pushed, PushError> {
     let previous = previous_versions(backend, share_id).await?;
@@ -208,6 +214,7 @@ pub async fn push(
         &previous,
         &hashed,
         &folder,
+        on_created,
         on_event,
     )
     .await;
@@ -242,6 +249,7 @@ async fn push_hashed(
     previous: &[InstanceVersion],
     hashed: &[HashedFile],
     folder: &Path,
+    on_created: &OnCreated,
     on_event: &mut (dyn FnMut(PushEvent<'_>) + Send),
 ) -> Result<(i32, Vec<ExternalFile>), PushError> {
     let keys = file_keys(previous, hashed);
@@ -297,6 +305,7 @@ async fn push_hashed(
     )
     .await
     .map_err(refusal)?;
+    on_created(created.version, &external_files).await;
     on_event(PushEvent::Created(created.version));
     if created.ready {
         return Ok((created.version, external_files));
@@ -333,18 +342,27 @@ async fn push_hashed(
             {
                 Ok(false)
             }
+            // The version is made and stored, so a check that got no answer is made again.
+            Err(
+                error @ (BackendCallError::Unreachable(_)
+                | BackendCallError::Defect(_)),
+            ) => {
+                tracing::warn!(share_id, %error, "Could not check a pushed version");
+                Ok(false)
+            }
             Err(error) => Err(PushError::from(error)),
         }
     };
     let polls = Options::new()
         .schedule(Schedule::spaced(CONFIRM_INTERVAL))
-        .times(CONFIRM_ATTEMPTS - 1)
         .until(|ready| *ready);
-    let confirmed =
-        rsfx::delay(CONFIRM_INTERVAL, rsfx::repeat(ready, polls)).await?;
-    if !confirmed {
-        return Err(PushError::Unconfirmed);
-    }
+    // The backend's calls have no timeout of their own here, so this also ends one that hangs.
+    rsfx::clock::timeout(
+        CONFIRM_TIMEOUT,
+        rsfx::delay(CONFIRM_INTERVAL, rsfx::repeat(ready, polls)),
+    )
+    .await
+    .map_err(|_| PushError::Unconfirmed)??;
     on_event(PushEvent::Confirmed);
     Ok((created.version, external_files))
 }

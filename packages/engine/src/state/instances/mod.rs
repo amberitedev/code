@@ -12,8 +12,9 @@ pub use self::commands::{
 };
 pub(crate) use self::commands::{
     attach_shared_instance, clear_shared_instance,
-    set_shared_instance_quarantined, set_shared_instance_restored_from_remote,
-    set_shared_instance_sync_status,
+    set_shared_instance_pushed_version, set_shared_instance_quarantined,
+    set_shared_instance_restored_from_remote, set_shared_instance_sync_status,
+    shared_instance_pushed_version,
 };
 pub(crate) use self::commands::{
     count_linked_modpack_content, dependencies_to_content_items,

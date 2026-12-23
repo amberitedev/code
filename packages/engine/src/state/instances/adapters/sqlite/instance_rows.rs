@@ -1133,7 +1133,11 @@ pub(crate) async fn set_shared_instance_attachment(
 			shared_instance_server_manager_name = excluded.shared_instance_server_manager_name,
 			shared_instance_server_manager_icon_url = excluded.shared_instance_server_manager_icon_url,
 			shared_instance_linked_user_id = excluded.shared_instance_linked_user_id,
-			shared_instance_restored_from_remote = excluded.shared_instance_restored_from_remote
+			shared_instance_restored_from_remote = excluded.shared_instance_restored_from_remote,
+			shared_instance_pushed_version = CASE
+				WHEN excluded.shared_instance_id IS instance_links.shared_instance_id
+					THEN instance_links.shared_instance_pushed_version
+			END
 		",
         instance_id,
         shared_instance_id,
@@ -1162,6 +1166,37 @@ pub(crate) async fn set_shared_instance_restored_from_remote(
 		WHERE instance_id = ?
 		",
         restored_from_remote,
+        instance_id,
+    )
+    .execute(exec)
+    .await?;
+
+    Ok(())
+}
+
+/// The last version of its share this instance made, as `api::instance` names it. The backend may
+/// not have confirmed it.
+pub(crate) async fn shared_instance_pushed_version(
+    instance_id: &str,
+    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+) -> crate::Result<Option<String>> {
+    Ok(sqlx::query_scalar!(
+        "SELECT shared_instance_pushed_version FROM instance_links WHERE instance_id = ?",
+        instance_id,
+    )
+    .fetch_optional(exec)
+    .await?
+    .flatten())
+}
+
+pub(crate) async fn set_shared_instance_pushed_version(
+    instance_id: &str,
+    version: &str,
+    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+) -> crate::Result<()> {
+    sqlx::query!(
+        "UPDATE instance_links SET shared_instance_pushed_version = ? WHERE instance_id = ?",
+        version,
         instance_id,
     )
     .execute(exec)

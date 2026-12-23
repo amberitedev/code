@@ -9,9 +9,9 @@ use rsfx::rpc::RpcClient;
 use rsfx::workflow::WorkflowRun as LiveRun;
 
 use super::super::engine_rpcs::{
-    ApplyShareDiscard, BulkUpdateContentDiscard, BulkUpdateContentResume,
-    CancelWorkflow, CopyInstanceDiscard, CreateInstanceDiscard,
-    CreateInstanceResume, CreateModpackInstanceDiscard,
+    ApplyShareDiscard, ApplyShareResume, BulkUpdateContentDiscard,
+    BulkUpdateContentResume, CancelWorkflow, CopyInstanceDiscard,
+    CreateInstanceDiscard, CreateInstanceResume, CreateModpackInstanceDiscard,
     CreateSharedInstanceDiscard, ImportInstanceDiscard,
     InstallExistingInstanceDiscard, InstallPackToExistingInstanceDiscard,
     InstallPackToExistingInstanceResume, SyncContentFiles, WatchWorkflows,
@@ -1118,6 +1118,48 @@ async fn a_cancelled_share_update_restores_its_backup() {
     assert_eq!(read("config/a.txt").as_deref(), Some("mine"));
     assert_eq!(read("saves/world/level.dat").as_deref(), Some("world"));
     assert!(!backup.exists());
+}
+
+/// A server that never started has none of the folders its backup holds.
+#[tokio::test]
+async fn a_failed_update_of_an_empty_instance_is_retried_and_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = signed_in(dir.path(), &share_backend().await).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:bare";
+    stub::installs(id, [Install::Succeed, Install::Fail, Install::Fail]);
+    let joined = client.call(CreateSharedInstanceDiscard(join(id))).await;
+    watch_until(&client, gone(&joined.unwrap())).await;
+    let instance = engine.directories.instances_dir().join("Friends");
+    assert!(file_names(&instance).is_empty());
+
+    let apply = ApplyShare {
+        run_id: "bare".into(),
+        instance_id: id.into(),
+        share: ShareVersion::Latest {},
+    };
+    let execution_id = client.call(ApplyShareDiscard(apply)).await.unwrap();
+    let failed = |rows: &BTreeMap<String, WorkflowRun>| {
+        failed_with(rows, &execution_id).is_some()
+    };
+    watch_until(&client, failed).await;
+
+    client
+        .call(ApplyShareResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, |rows| stub::left(id) == 0 && failed(rows)).await;
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!engine.workflows.runs.paused(id));
 }
 
 #[tokio::test]

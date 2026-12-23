@@ -7,6 +7,7 @@ use super::*;
 use crate::self_hosted::pool;
 use crate::sharing::push;
 use futures::{StreamExt, TryStreamExt};
+use sha2::{Digest, Sha256};
 
 rsfx::import!({ MAX_SHARE_BYTES } from "@amberite/contracts/limits");
 
@@ -57,7 +58,7 @@ pub async fn leave_remote_shared_instance(
         bail!(crate::ErrorKind::NotLoggedIn);
     };
 
-    remove_remote_users(shared_instance_id, vec![user_id], state).await
+    leave_remote_share(shared_instance_id, user_id, state).await
 }
 
 #[tracing::instrument(skip(state))]
@@ -218,7 +219,7 @@ pub async fn get_shared_instance_publish_preview(
     state
         .instance_locks
         .shared(instance_id, async {
-            let Some(attachment) = shared_attachment(instance_id, state)
+            let Some(mut attachment) = shared_attachment(instance_id, state)
                 .await?
                 .filter(|current| current.id == attachment.id)
             else {
@@ -233,8 +234,8 @@ pub async fn get_shared_instance_publish_preview(
             }
             ensure_owner_up_to_date(
                 instance_id,
-                &attachment,
-                version.version,
+                &mut attachment,
+                &version,
                 state,
             )
             .await?;
@@ -672,7 +673,7 @@ async fn publish_shared_instance_reported(
     state: &Engine,
 ) -> crate::Result<()> {
     let publishing_account = linked_amberite_user_id(state).await?;
-    let attachment = shared_attachment(instance_id, state).await?.ok_or(
+    let mut attachment = shared_attachment(instance_id, state).await?.ok_or(
         crate::ErrorKind::InputError(
             "instance is not attached to a shared instance".to_string(),
         ),
@@ -689,13 +690,8 @@ async fn publish_shared_instance_reported(
             )
             .await?
     {
-        ensure_owner_up_to_date(
-            instance_id,
-            &attachment,
-            version.version,
-            state,
-        )
-        .await?;
+        ensure_owner_up_to_date(instance_id, &mut attachment, &version, state)
+            .await?;
     }
     tracing::info!(
         instance_id,
@@ -885,6 +881,7 @@ pub(super) async fn publish_current_content(
             locate: &locate,
         },
         &state.directories.caches_dir().join("pool"),
+        &remember_pushed_version(instance_id, &content, state),
         &mut |event| report_push_event(report, on_progress, event),
     )
     .await;
@@ -940,6 +937,58 @@ fn locate_config(
                 .await
                 .is_ok_and(|metadata| metadata.is_file())
                 .then_some(path))
+        })
+    }
+}
+
+/// A version and what it holds. The number alone is not enough: the backend gives an unfinished
+/// version's number to another push of the same bytes, whose content and file names then replace
+/// the first's.
+fn pushed_version(
+    version: i32,
+    content: &VersionContent,
+    files: &[ExternalFile],
+) -> String {
+    let mut files = files
+        .iter()
+        .map(|file| (&file.file_type, &file.file_name, &file.sha256.0))
+        .collect::<Vec<_>>();
+    files.sort_unstable();
+    let holds =
+        serde_json::to_vec(&(content, files)).expect("a version is plain data");
+    format!("{version} {}", hex::encode(Sha256::digest(holds)))
+}
+
+/// Records a version as this computer's as soon as the backend has it.
+fn remember_pushed_version(
+    instance_id: &str,
+    content: &VersionContent,
+    state: &Engine,
+) -> impl Fn(i32, &[ExternalFile]) -> futures::future::BoxFuture<'static, ()>
++ Send
++ Sync
++ use<> {
+    let (instance_id, content, pool) =
+        (instance_id.to_owned(), content.clone(), state.pool.clone());
+    move |version, files| {
+        let (instance_id, pool) = (instance_id.clone(), pool.clone());
+        let pushed = pushed_version(version, &content, files);
+        Box::pin(async move {
+            if let Err(error) =
+                crate::state::set_shared_instance_pushed_version(
+                    &instance_id,
+                    &pushed,
+                    &pool,
+                )
+                .await
+            {
+                tracing::warn!(
+                    instance_id,
+                    version,
+                    error = %error,
+                    "Could not record a pushed version"
+                );
+            }
         })
     }
 }
@@ -1298,16 +1347,41 @@ pub(super) async fn attach_new_shared_instance(
     Ok(())
 }
 
+/// Fails when the instance is behind `latest`. A version this computer made counts as applied, even
+/// when its push stopped waiting before the Core confirmed it.
 async fn ensure_owner_up_to_date(
     instance_id: &str,
-    attachment: &SharedInstanceAttachment,
-    latest_version: i32,
+    attachment: &mut SharedInstanceAttachment,
+    latest: &InstanceVersion,
     state: &Engine,
 ) -> crate::Result<()> {
+    let latest_version = latest.version;
     if attachment
         .applied_version
         .is_none_or(|applied| applied >= latest_version)
     {
+        return Ok(());
+    }
+    if crate::state::shared_instance_pushed_version(instance_id, &state.pool)
+        .await?
+        == Some(pushed_version(
+            latest_version,
+            &latest.manifest.content,
+            &latest.manifest.external_files,
+        ))
+    {
+        attachment.applied_version = Some(latest_version);
+        attachment.latest_version = Some(latest_version);
+        crate::state::set_shared_instance_sync_status(
+            instance_id,
+            attachment.status,
+            attachment.applied_version,
+            attachment.latest_version,
+            &state.pool,
+        )
+        .await?;
+        crate::changes::instance(state, instance_id);
+        crate::changes::share(state, instance_id);
         return Ok(());
     }
 

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE instance_links SET shared_instance_pushed_version = ? WHERE instance_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "1047e61a25e0e87a54c266d2c383f61c91e85ef14fecb276e2fc62af9cc0757a"
+}
