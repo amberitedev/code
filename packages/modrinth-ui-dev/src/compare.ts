@@ -25,6 +25,9 @@ const SIZES = [
 	{ width: 1920, height: 1080 },
 ]
 
+/** How many screens to photograph at once. Three starve a computer with 16 GB. */
+const LANES = 2
+
 /** What `fixtures/modrinth.ts` and Modrinth's side both have. */
 const NAMES = ['Cozy survival', 'Plain vanilla', 'Fabulously Optimized', 'Running server']
 
@@ -53,14 +56,29 @@ const picture = (of: Side, screen: Screen, size: (typeof SIZES)[number]) =>
 const app = side === 'modrinth' ? await modrinth() : amberite()
 const browser = await chromium.launch({ channel: 'chrome' })
 try {
-	const page = await browser.newPage({ viewport: SIZES[1] })
-	page.setDefaultTimeout(10_000)
-	const ids = await namedIds(page, side)
+	const first = await browser.newPage({ viewport: SIZES[1] })
+	const ids = await namedIds(first, side)
+	await first.close()
 	NodeFS.mkdirSync(NodePath.join(output, side), { recursive: true })
-	for (const screen of screens) {
-		const problem = await photograph(page, screen, side, ids)
-		console.log(problem === undefined ? `  ${screen.name}` : `! ${screen.name}: ${problem}`)
+	const [last, ...rest] = screens.toReversed()
+	const queue = rest.toReversed()
+	const work = async (waiting: Array<Screen>) => {
+		// Its own storage, where both apps remember filters and folded groups.
+		const context = await browser.newContext({ viewport: SIZES[1] })
+		for (let screen = waiting.shift(); screen; screen = waiting.shift()) {
+			// A page each, so one that hangs, as Modrinth's skins can, does not take the next with it.
+			const page = await context.newPage()
+			page.setDefaultTimeout(15_000)
+			page.setDefaultNavigationTimeout(60_000)
+			const problem = await photograph(page, screen, side, ids)
+			await page.close()
+			console.log(problem === undefined ? `  ${screen.name}` : `! ${screen.name}: ${problem}`)
+		}
+		await context.close()
 	}
+	await Promise.all(Array.from({ length: LANES }, () => work(queue)))
+	// `library-installing` changes our side, so nothing may run beside it.
+	if (last) await work([last])
 } finally {
 	await browser.close()
 	await app.close()
@@ -79,7 +97,7 @@ async function modrinth() {
 		cacheFolder: NodePath.join(shared, 'api'),
 		report: () => undefined,
 	})
-	return { origin: server.origin, close: () => server.close() }
+	return { origin: server.origin, origins: [server.origin], close: () => server.close() }
 }
 
 /** The first App of the stack `vp run dev` started here. */
@@ -88,9 +106,10 @@ function amberite() {
 	const stack: { apps?: ReadonlyArray<{ tabUrl: string }> } = NodeFS.existsSync(file)
 		? JSON.parse(NodeFS.readFileSync(file, 'utf8'))
 		: {}
-	const url = stack.apps?.[0]?.tabUrl
-	if (url === undefined) throw new Error('No stack runs here. Start one: vp run dev modrinth')
-	return { origin: new URL(url).origin, close: async () => undefined }
+	const origins = (stack.apps ?? []).map(({ tabUrl }) => new URL(tabUrl).origin)
+	const [origin] = origins
+	if (origin === undefined) throw new Error('No stack runs here. Start one: vp run dev modrinth')
+	return { origin, origins, close: async () => undefined }
 }
 
 /** The ids of the instances and servers by name. Modrinth's never change, and Amberite makes its own. */
@@ -125,20 +144,22 @@ async function namedIds(page: Page, of: Side) {
 	return ids
 }
 
-/** Answers what went wrong, having taken the pictures all the same. */
+/** Answers what went wrong, having taken the pictures all the same where the page still can. */
 async function photograph(page: Page, screen: Screen, of: Side, ids: ReadonlyMap<string, string>) {
 	const path = typeof screen.path === 'string' ? screen.path : screen.path[of]
 	const shows = typeof screen.shows === 'string' ? screen.shows : screen.shows[of]
 	let problem: string | undefined
 	try {
-		await page.setViewportSize(SIZES[1]!)
+		const origin = (of === 'amberite' && app.origins[screen.amberiteApp ?? 0]) || app.origin
+		if (of === 'modrinth') await changeAnswers(page, screen)
+		await page.goto(origin, { waitUntil: 'commit' })
 		// Both apps remember filters and folded groups, which the screen before may have set.
 		await page.evaluate(() => {
 			localStorage.clear()
 			sessionStorage.clear()
 		})
 		const named = path.replace(/\{(.+?)\}/, (_, name: string) => ids.get(name) ?? name)
-		await page.goto(app.origin + named, { waitUntil: 'domcontentloaded' })
+		await page.goto(origin + named, { waitUntil: 'domcontentloaded' })
 		await page.locator('.app-viewport').getByText(shows).first().waitFor()
 		await page.waitForLoadState('networkidle', { timeout: 1500 }).catch(() => undefined)
 		// Modrinth's side starts with the checklist done.
@@ -148,15 +169,33 @@ async function photograph(page: Page, screen: Screen, of: Side, ids: ReadonlyMap
 	} catch (error) {
 		problem = String(error).split('\n')[0]
 	}
-	for (const size of SIZES) {
-		await page.setViewportSize(size)
-		await page.evaluate(() => new Promise((done) => setTimeout(done, 350)))
-		await page.screenshot({
-			path: NodePath.join(output, picture(of, screen, size)),
-			animations: 'disabled',
-		})
+	try {
+		for (const size of SIZES) {
+			await page.setViewportSize(size)
+			await page.evaluate(() => new Promise((done) => setTimeout(done, 350)))
+			await page.screenshot({
+				path: NodePath.join(output, picture(of, screen, size)),
+				animations: 'disabled',
+			})
+		}
+	} catch (error) {
+		problem ??= String(error).split('\n')[0]
 	}
 	return problem
+}
+
+async function changeAnswers(page: Page, { modrinthAnswers = {} }: Screen) {
+	await Promise.all(
+		Object.entries(modrinthAnswers).map(([end, change]) =>
+			page.route(
+				(url) => decodeURIComponent(url.pathname).endsWith(end),
+				async (request) => {
+					const response = await request.fetch()
+					await request.fulfill({ response, json: change(await response.json()) })
+				},
+			),
+		),
+	)
 }
 
 function pairs() {

@@ -10,6 +10,10 @@ export type Screen = {
 	readonly shows: string | Readonly<Record<Side, string>>
 	/** Brings the screen into the state to compare, such as a menu open. */
 	readonly act?: (page: Page, side: Side) => Promise<void>
+	/** Which App of the stack to look at, the first by default. */
+	readonly amberiteApp?: number
+	/** Other answers for Modrinth's side, by the end of the address asked for. */
+	readonly modrinthAnswers?: Readonly<Record<string, (answer: unknown) => unknown>>
 }
 
 const button = (page: Page, name: string | RegExp) =>
@@ -26,6 +30,20 @@ const select = (page: Page, count: number) =>
 		const boxes = [...document.querySelectorAll<HTMLElement>('.app-viewport [role=checkbox]')]
 		for (const box of boxes.slice(1, wanted + 1)) box.click()
 	}, count)
+/** Presses the round selection buttons of the first `count` cards. */
+const selectCards = (page: Page, count: number) =>
+	page.evaluate((wanted) => {
+		const buttons = document.querySelectorAll<HTMLElement>(
+			'.app-viewport button[aria-label^="Select "]',
+		)
+		for (const each of [...buttons].slice(0, wanted)) each.click()
+	}, count)
+const cloudTab = async (page: Page) => {
+	await page.getByRole('tab', { name: 'Cloud' }).first().click()
+	await page.mouse.move(0, 0)
+}
+const INSTANCES = 'instance_list'
+const SHARES = '/v1/instances'
 
 const content = '/instance/{Cozy survival}'
 const files = '/instance/{Cozy survival}/files'
@@ -64,6 +82,51 @@ export const SCREENS: ReadonlyArray<Screen> = [
 		path: '/',
 		shows: 'Plain vanilla',
 		act: (page) => search(page, 'zzzz'),
+	},
+	{
+		name: 'library-selected',
+		path: '/',
+		shows: 'Plain vanilla',
+		act: (page) => selectCards(page, 2),
+	},
+	{
+		name: 'library-empty',
+		path: '/',
+		shows: 'Library',
+		amberiteApp: 1,
+		modrinthAnswers: { [INSTANCES]: () => [], [SHARES]: () => [] },
+	},
+	{ name: 'library-cloud', path: '/', shows: 'Plain vanilla', act: cloudTab },
+	{
+		name: 'library-cloud-card-menu',
+		path: '/',
+		shows: 'Plain vanilla',
+		act: async (page) => {
+			await cloudTab(page)
+			await page
+				.locator('.app-viewport')
+				.getByText('Weekend adventure')
+				.last()
+				.click({ button: 'right' })
+		},
+	},
+	{
+		name: 'library-cloud-selected',
+		path: '/',
+		shows: 'Plain vanilla',
+		act: async (page) => {
+			await cloudTab(page)
+			await page.locator('.app-viewport').getByText('Weekend adventure').first().waitFor()
+			await selectCards(page, 2)
+		},
+	},
+	{
+		name: 'library-cloud-empty',
+		path: '/',
+		shows: 'Library',
+		amberiteApp: 1,
+		modrinthAnswers: { [SHARES]: () => [] },
+		act: cloudTab,
 	},
 	{
 		name: 'create-instance',
@@ -169,11 +232,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
 		name: 'screenshots-selected',
 		path: '/screenshots',
 		shows: 'Cozy survival',
-		act: async (page) => {
-			const boxes = page.getByRole('button', { name: /^select /i })
-			await boxes.nth(0).click()
-			await boxes.nth(1).click()
-		},
+		act: (page) => selectCards(page, 2),
 	},
 	{
 		name: 'screenshots-search-empty',
@@ -187,7 +246,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
 	{
 		name: 'profile',
 		path: { modrinth: '/user/ui-dev', amberite: '/user/alice' },
-		shows: 'Profile',
+		shows: 'Joined',
 	},
 
 	{ name: 'servers', path: '/hosting/manage', shows: 'Running server' },
@@ -204,5 +263,23 @@ export const SCREENS: ReadonlyArray<Screen> = [
 		path: '/',
 		shows: 'Plain vanilla',
 		act: (page) => button(page, /^settings$/i),
+	},
+	// Last, as it leaves an instance behind on our side.
+	{
+		name: 'library-installing',
+		path: '/',
+		shows: 'Plain vanilla',
+		modrinthAnswers: {
+			[INSTANCES]: (answer) =>
+				(answer as ReadonlyArray<{ name: string }>).map((instance) =>
+					instance.name === 'Cozy survival'
+						? { ...instance, install_stage: 'pack_installing' }
+						: instance,
+				),
+		},
+		act: async (page, side) => {
+			if (side === 'modrinth') return
+			await button(page, /new instance/i)
+		},
 	},
 ]

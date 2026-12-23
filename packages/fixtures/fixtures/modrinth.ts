@@ -1,19 +1,20 @@
 // What `vp run modrinth:dev` shows, in Amberite: the same instances, mods, screenshots and server.
 // For comparing the two, by hand or with `vp run modrinth:compare`.
 
-import { engine, instance, onCore, server, stack } from '@amberite/fixtures'
+import { engine, friends, instance, onCore, server, stack } from '@amberite/fixtures'
+import * as Stream from 'effect/Stream'
 import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 
 import { finished } from '../kit/instance.ts'
 
-const GALLERY = 'https://cdn.modrinth.com/data/AANobbMI/images'
-
 const {
 	alice,
+	bob,
 	cores: [machine],
-} = await stack({ apps: ['alice'], cores: [{ owner: 'alice' }] })
+} = await stack({ apps: ['alice', 'bob'], cores: [{ owner: 'alice' }] })
+await friends(alice, bob)
 
 await instance(alice, { name: 'Plain vanilla', gameVersion: '1.21.1' })
 const survival = await instance(alice, {
@@ -35,14 +36,11 @@ const survival = await instance(alice, {
 })
 NodeFS.mkdirSync(NodePath.join(survival.dir, 'saves/New World'), { recursive: true })
 NodeFS.mkdirSync(NodePath.join(survival.dir, 'screenshots'), { recursive: true })
+const sodium = await fetch('https://api.modrinth.com/v2/project/sodium')
+const { gallery } = (await sodium.json()) as { gallery: ReadonlyArray<{ url: string }> }
 await Promise.all(
-	[
-		'd84313e6f57dc9e7896961dbd2dfc2689d482758_350.webp',
-		'6b0e58705156ba67a6d97a74b9f9ac05da69f502_350.webp',
-		'b681a9e87daa53a0e85336a894db70427007149b_350.webp',
-		'56c4599efcb529a19aed0e118caad4178d7fd540.webp',
-	].map(async (image, index) => {
-		const bytes = new Uint8Array(await (await fetch(`${GALLERY}/${image}`)).arrayBuffer())
+	gallery.slice(0, 4).map(async ({ url }, index) => {
+		const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer())
 		const name = `2026-01-0${index + 1}_12.00.00.png`
 		NodeFS.writeFileSync(NodePath.join(survival.dir, 'screenshots', name), bytes)
 	}),
@@ -62,6 +60,30 @@ await finished(
 			},
 			link: null,
 		}),
+	),
+)
+
+// One share of each kind for Alice's Cloud tab: Bob's, and one of hers. Bob's own Cloud is empty.
+await instance(bob, {
+	name: 'Weekend adventure',
+	loader: 'fabric',
+	gameVersion: '1.21.1',
+	sharedWith: [alice],
+})
+const old = {
+	instanceId: (await instance(alice, { name: 'Old laptop', gameVersion: '1.21.1' })).id,
+}
+await engine(alice, (rpc) => rpc.EnsureSharedInstance(old))
+await engine(alice, (rpc) =>
+	rpc.PublishSharedInstance({ ...old, filePaths: [], removedPaths: [], serverCoreId: null }),
+)
+await engine(alice, (rpc) =>
+	rpc.WatchInstances().pipe(
+		Stream.take(1),
+		Stream.flatMap((instances) =>
+			Stream.fromIterable(instances.filter(({ sharedInstance }) => sharedInstance != null)),
+		),
+		Stream.runForEach(({ id }) => rpc.RemoveInstance({ id })),
 	),
 )
 
