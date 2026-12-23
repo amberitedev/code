@@ -74,8 +74,9 @@ pub struct Remote {
 impl Remote {
     pub fn connect(port: u16, password: &str) -> Result<Self> {
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let stream = TcpStream::connect_timeout(&address, Duration::from_secs(2))
-            .map_err(|_| Error::Unreachable)?;
+        let stream =
+            TcpStream::connect_timeout(&address, Duration::from_secs(2))
+                .map_err(|_| Error::Unreachable)?;
         stream.set_nodelay(true)?;
         // Another program may have the port by now, and may never answer.
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
@@ -93,7 +94,11 @@ impl Remote {
 
     /// Runs `command` as the console and returns what Minecraft answers. Waits as long as the
     /// server takes, unless `timeout` is given.
-    pub fn run(&mut self, command: &str, timeout: Option<Duration>) -> Result<String> {
+    pub fn run(
+        &mut self,
+        command: &str,
+        timeout: Option<Duration>,
+    ) -> Result<String> {
         self.ask(COMMAND, command, timeout)
     }
 
@@ -113,11 +118,18 @@ impl Remote {
 
     pub fn stats(&mut self) -> Result<Stats> {
         let text = self.ask(STATS, "", Some(Duration::from_secs(5)))?;
-        Stats::from_text(&text)
-            .ok_or_else(|| io::Error::other(format!("not the stats of a server: {text}")).into())
+        Stats::from_text(&text).ok_or_else(|| {
+            io::Error::other(format!("not the stats of a server: {text}"))
+                .into()
+        })
     }
 
-    fn ask(&mut self, kind: i32, body: &str, timeout: Option<Duration>) -> Result<String> {
+    fn ask(
+        &mut self,
+        kind: i32,
+        body: &str,
+        timeout: Option<Duration>,
+    ) -> Result<String> {
         self.stream.set_read_timeout(timeout)?;
         self.send(2, kind, body)?;
         // Answered after the command, so it marks the end of an answer in several packets.
@@ -156,7 +168,8 @@ impl Remote {
     }
 
     fn send(&mut self, id: i32, kind: i32, body: &str) -> io::Result<()> {
-        let length = i32::try_from(body.len() + 10).map_err(io::Error::other)?;
+        let length =
+            i32::try_from(body.len() + 10).map_err(io::Error::other)?;
         let mut packet = Vec::with_capacity(body.len() + 14);
         for number in [length, id, kind] {
             packet.extend(number.to_le_bytes());
@@ -169,7 +182,9 @@ impl Remote {
     fn receive(&mut self) -> io::Result<(i32, i32, Vec<u8>)> {
         let mut head = [0; 12];
         self.stream.read_exact(&mut head)?;
-        let number = |at: usize| i32::from_le_bytes(head[at..at + 4].try_into().unwrap());
+        let number = |at: usize| {
+            i32::from_le_bytes(head[at..at + 4].try_into().unwrap())
+        };
         let length = usize::try_from(number(0))
             .ok()
             .and_then(|length| length.checked_sub(8))

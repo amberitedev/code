@@ -1,20 +1,22 @@
-//! Downloads real Javas, so these run only when asked: `cargo test --test java -- --ignored`
+//! Downloads real Javas, so these run only when asked: `cargo test -p mcrun --test java`
 
 use std::{env, fs, thread};
 
 use mcrun::Java;
 
 #[test]
-#[ignore = "downloads Java"]
 fn installs_each_java_minecraft_needs() {
-    let folder = env::temp_dir().join(format!("mcrun-java-{}", std::process::id()));
+    let folder =
+        env::temp_dir().join(format!("mcrun-java-{}", std::process::id()));
     thread::scope(|scope| {
         for major in [8, 17, 21, 25] {
             let folder = &folder;
             scope.spawn(move || {
                 let mut last = (0, 0);
-                let java =
-                    Java::install(major, folder, |done, total| last = (done, total)).unwrap();
+                let java = Java::install(major, folder, |done, total| {
+                    last = (done, total)
+                })
+                .unwrap();
                 assert_eq!(java.major, major);
                 assert_eq!(last.0, last.1);
                 assert!(last.0 > 10_000_000, "{last:?}");
@@ -33,7 +35,8 @@ fn installs_each_java_minecraft_needs() {
     };
     assert_eq!(ours(Java::find(&folder)), [8, 17, 21, 25]);
 
-    let again = Java::install(8, &folder, |_, _| panic!("it is already there")).unwrap();
+    let again = Java::install(8, &folder, |_, _| panic!("it is already there"))
+        .unwrap();
     let home = again
         .path
         .ancestors()

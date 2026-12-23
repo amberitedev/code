@@ -1,32 +1,26 @@
 //! A real game, for a computer with a screen. `MCRUN_GAME` names its folder, made by `get.sh`.
-//! `cargo test --test game -- --ignored`
+//! `cargo test -p mcrun --test game`
 
-use std::{
-    env, fs,
-    path::PathBuf,
-    thread::sleep,
-    time::{Duration, Instant},
-};
+mod waiting;
+
+use std::{env, fs, path::PathBuf, time::Duration};
 
 use mcrun::{End, Error, Output, Server, Start, State};
 
-fn wait(what: &str, mut done: impl FnMut() -> bool) {
-    let started = Instant::now();
-    while !done() {
-        assert!(started.elapsed() < Duration::from_mins(3), "never {what}");
-        sleep(Duration::from_millis(100));
-    }
+fn wait(what: &str, done: impl FnMut() -> bool) {
+    assert!(waiting::until(Duration::from_mins(3), done), "never {what}");
 }
 
 #[test]
-#[ignore = "needs MCRUN_GAME"]
 fn runs_a_game() {
-    let folder = PathBuf::from(env::var_os("MCRUN_GAME").expect("MCRUN_GAME is set"));
+    let folder =
+        PathBuf::from(env::var_os("MCRUN_GAME").expect("MCRUN_GAME is set"));
     let run_folder = folder.join("run");
     let launch = fs::read_to_string(folder.join("launch.txt")).unwrap();
     let start = || {
         let mut lines = launch.lines();
-        let game = Start::game(lines.next().unwrap(), &folder, &run_folder).args(lines);
+        let game = Start::game(lines.next().unwrap(), &folder, &run_folder)
+            .args(lines);
         let mut game = game.start().unwrap();
         let mut output = Output::last(&run_folder, 0).unwrap();
         let mut printed = String::new();

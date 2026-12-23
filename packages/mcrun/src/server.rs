@@ -78,7 +78,10 @@ impl Start {
     }
 
     /// Everything after `java`, such as `-Xmx4G -jar server.jar nogui`.
-    pub fn args(mut self, args: impl IntoIterator<Item = impl Into<OsString>>) -> Self {
+    pub fn args(
+        mut self,
+        args: impl IntoIterator<Item = impl Into<OsString>>,
+    ) -> Self {
         self.args.extend(args.into_iter().map(Into::into));
         self
     }
@@ -135,7 +138,10 @@ impl Start {
     /// allowed to see and end it, which on Windows takes more than a normal user when it runs as
     /// another one.
     /// `exit_code` stays `None`, as only you can know.
-    pub fn start_with(self, spawn: impl FnOnce(Launch) -> io::Result<u32>) -> Result<Server> {
+    pub fn start_with(
+        self,
+        spawn: impl FnOnce(Launch) -> io::Result<u32>,
+    ) -> Result<Server> {
         fs::create_dir_all(&self.run_folder)?;
         let run_folder = std::path::absolute(&self.run_folder)?;
         if !java_can_read(&run_folder) {
@@ -296,7 +302,11 @@ impl Server {
     }
 
     /// Like [`run`](Self::run), giving up after `timeout`. A frozen server never answers.
-    pub fn run_within(&mut self, command: &str, timeout: Duration) -> Result<String> {
+    pub fn run_within(
+        &mut self,
+        command: &str,
+        timeout: Duration,
+    ) -> Result<String> {
         self.with_remote(|remote| remote.run(command, Some(timeout)))
     }
 
@@ -342,7 +352,10 @@ impl Server {
         Ok(self.process.kill()?)
     }
 
-    fn with_remote<T>(&mut self, ask: impl FnOnce(&mut Remote) -> Result<T>) -> Result<T> {
+    fn with_remote<T>(
+        &mut self,
+        ask: impl FnOnce(&mut Remote) -> Result<T>,
+    ) -> Result<T> {
         if self.remote.is_none() {
             self.remote = Some(self.connect()?);
         }
@@ -477,9 +490,14 @@ fn spawn_detached(command: &mut Command) -> io::Result<Child> {
     use std::{os::windows::process::CommandExt, sync::Mutex};
 
     use windows_sys::Win32::{
-        Foundation::{GetHandleInformation, HANDLE_FLAG_INHERIT, SetHandleInformation},
+        Foundation::{
+            GetHandleInformation, HANDLE_FLAG_INHERIT, SetHandleInformation,
+        },
         System::{
-            Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
+            Console::{
+                GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+                STD_OUTPUT_HANDLE,
+            },
             Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW},
         },
     };
@@ -496,7 +514,8 @@ fn spawn_detached(command: &mut Command) -> io::Result<Child> {
         .map(|which| unsafe { GetStdHandle(which) })
         .filter(|&handle| {
             let mut flags = 0;
-            let known = unsafe { GetHandleInformation(handle, &raw mut flags) } != 0;
+            let known =
+                unsafe { GetHandleInformation(handle, &raw mut flags) } != 0;
             known && flags & HANDLE_FLAG_INHERIT != 0
         })
         .collect();
@@ -520,13 +539,16 @@ mod tests {
 
     #[test]
     fn a_relative_java_is_not_looked_for_in_the_folder_of_the_server() {
-        let folder = std::env::temp_dir().join(format!("mcrun-start-{}", std::process::id()));
+        let folder = std::env::temp_dir()
+            .join(format!("mcrun-start-{}", std::process::id()));
         let asked_to_run = |java: &str| {
             let mut asked = None;
-            let _ = Start::new(java, &folder, folder.join("run")).start_with(|launch| {
-                asked = Some(launch.java);
-                Err(io::Error::other("not this time"))
-            });
+            let _ = Start::new(java, &folder, folder.join("run")).start_with(
+                |launch| {
+                    asked = Some(launch.java);
+                    Err(io::Error::other("not this time"))
+                },
+            );
             asked.unwrap()
         };
         assert_eq!(

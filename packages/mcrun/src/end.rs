@@ -13,7 +13,8 @@ pub const JAVA_CRASH: &str = "java-crash.log";
 
 /// Everything one run may leave behind. The process goes first: without it, nobody takes the rest
 /// for a server that ended.
-pub const LEFTOVERS: [&str; 5] = ["process", "port", "end", JAVA_CRASH, EARLIER];
+pub const LEFTOVERS: [&str; 5] =
+    ["process", "port", "end", JAVA_CRASH, EARLIER];
 
 /// How much of the output counts as its end.
 const LAST_BYTES: u64 = 1024 * 1024;
@@ -122,7 +123,8 @@ fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
         output.seek(SeekFrom::End(-(length as i64)))?;
         let mut end = Vec::new();
         output.take(length).read_to_end(&mut end)?;
-        if String::from_utf8_lossy(&end).contains("java.lang.OutOfMemoryError") {
+        if String::from_utf8_lossy(&end).contains("java.lang.OutOfMemoryError")
+        {
             return Ok(true);
         }
         last -= length;
@@ -136,13 +138,15 @@ mod tests {
 
     #[test]
     fn a_server_that_recovered_did_not_run_out_of_memory() {
-        let folder = std::env::temp_dir().join(format!("mcrun-end-{}", std::process::id()));
+        let folder = std::env::temp_dir()
+            .join(format!("mcrun-end-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("end"), "crashed\nreport.txt").unwrap();
         fs::write(folder.join(EARLIER), "java.lang.OutOfMemoryError").unwrap();
         fs::write(folder.join(OUTPUT), "went on for a bit").unwrap();
         assert_eq!(End::read(&folder).unwrap(), End::OutOfMemory);
-        fs::write(folder.join(OUTPUT), vec![b' '; LAST_BYTES as usize]).unwrap();
+        fs::write(folder.join(OUTPUT), vec![b' '; LAST_BYTES as usize])
+            .unwrap();
         let report = "report.txt".into();
         assert_eq!(End::read(&folder).unwrap(), End::Crashed { report });
         fs::remove_dir_all(&folder).unwrap();

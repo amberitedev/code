@@ -74,7 +74,10 @@ type LocalCrate = {
 	readonly features: ReadonlyArray<string>
 	readonly folder: string
 	readonly name: string
-	/** Cargo target flags that select its tests: its library, programs and integration tests. */
+	/**
+	 * Cargo target flags that select its tests: its library, programs and integration tests, without
+	 * those with `test = false`.
+	 */
 	readonly testTargets: ReadonlyArray<string>
 }
 const localCratesResults = new Map<string, ReadonlyMap<string, LocalCrate>>()
@@ -104,7 +107,7 @@ export function localCrates(
 				manifest_path: string
 				name: string
 				source: string | null
-				targets: ReadonlyArray<{ kind: ReadonlyArray<string>; name: string }>
+				targets: ReadonlyArray<{ kind: ReadonlyArray<string>; name: string; test: boolean }>
 			}>
 		}
 		for (const crate of packages) {
@@ -125,7 +128,7 @@ export function localCrates(
 						? ['--lib']
 						: target.kind.includes('bin')
 							? ['--bin', target.name]
-							: target.kind.includes('test')
+							: target.kind.includes('test') && target.test
 								? ['--test', target.name]
 								: [],
 				),

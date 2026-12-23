@@ -287,24 +287,29 @@ jobs:
       - run: cargo fmt --all --check
       - run: node scripts/check-rust-tests.ts
       - run: cargo shear
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # mcrun.yml runs mcrun's, on every system it supports.
+      - run: cargo clippy --workspace --exclude mcrun --all-targets --locked -- -D warnings
       # No doc tests: rustdoc rebuilds them every run, and their one example is a README's.
-      - run: cargo test --workspace --lib --bins --tests --locked --no-fail-fast
+      - run: cargo test --workspace --exclude mcrun --lib --bins --tests --locked --no-fail-fast
       - run: sh -n apps/core/scripts/install.sh
       # Built with the App, Copal gets the App's `os-sandbox`. Alone it gets what a release does.
       - run: cargo check -p copal --locked
       # A cargo error fails the step, and amberite-app proves the pattern matches tauri.
-      - name: Copal does not depend on Tauri, the engine on no desktop crate, and the store on neither the engine nor Copal
+      - name: Copal does not depend on Tauri, the engine on no desktop crate, the store on neither the engine nor Copal, and mcrun on none of our crates
         run: |
           gui=$(cargo tree --locked -e normal -p amberite-app --prefix none -f '{p}')
           copal=$(cargo tree --locked -e normal -p copal --prefix none -f '{p}')
           engine=$(cargo tree --locked -e normal -p engine --target all --prefix none -f '{p}')
           store=$(cargo tree --locked -e normal -p sharing-storage --prefix none -f '{p}')
+          # A crate from this repository shows its folder. mcrun's tests and build count too.
+          mcrun=$(cargo tree --locked -e normal,build,dev -p mcrun --target all --prefix none -f '{p}')
           grep -q '^tauri v' <<< "$gui"
           grep -q '^shared v' <<< "$store"
+          grep -q '^mcrun v.* (/' <<< "$mcrun"
           if grep '^tauri v' <<< "$copal"; then echo '::error::copal depends on tauri'; exit 1; fi
           if grep -E '^(tauri|discord-rich-presence|async-tungstenite|p256|zbus|cidre) v' <<< "$engine"; then echo '::error::engine depends on a desktop crate'; exit 1; fi
           if grep -E '^(engine|copal) v' <<< "$store"; then echo '::error::sharing-storage depends on the engine or copal'; exit 1; fi
+          if grep -v '^mcrun v' <<< "$mcrun" | grep ' (/'; then echo '::error::mcrun depends on one of our crates; it has to stand alone'; exit 1; fi
       # rustc keeps the session it started from beside the new one until the next build; drop it so
       # the saved build doesn't carry both.
       - name: Keep each crate's newest incremental session

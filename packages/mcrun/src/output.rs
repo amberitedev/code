@@ -90,7 +90,11 @@ impl Output {
     }
 
     /// Whether there may be more.
-    fn read_part(&mut self, file: &mut File, lines: &mut Vec<String>) -> io::Result<bool> {
+    fn read_part(
+        &mut self,
+        file: &mut File,
+        lines: &mut Vec<String>,
+    ) -> io::Result<bool> {
         let part = read_at(file, self.offset, PART_BYTES)?;
         for piece in part.split_inclusive(|byte| *byte == b'\n') {
             let room = LINE_BYTES.saturating_sub(self.unfinished.len());
@@ -178,7 +182,8 @@ mod tests {
 
     #[test]
     fn follows_a_file_that_starts_over_without_losing_a_line() {
-        let folder = std::env::temp_dir().join(format!("mcrun-output-{}", std::process::id()));
+        let folder = std::env::temp_dir()
+            .join(format!("mcrun-output-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         print(&folder, "one\ntwo\r\nthree\nhal");
 
@@ -188,7 +193,8 @@ mod tests {
         print(&folder, "f\nunread\n");
         fs::copy(folder.join(OUTPUT), folder.join(EARLIER)).unwrap();
         // Longer than the place we stopped at, so its length does not give it away.
-        fs::write(folder.join(OUTPUT), "a new file, longer than the old one\n").unwrap();
+        fs::write(folder.join(OUTPUT), "a new file, longer than the old one\n")
+            .unwrap();
         let mut last = Output::last(&folder, 3).unwrap();
         assert_eq!(last.read().unwrap(), ["half", "unread"]);
         let mut all = Output::last(&folder, usize::MAX).unwrap();

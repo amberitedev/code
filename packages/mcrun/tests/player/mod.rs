@@ -24,9 +24,9 @@ pub fn join(port: u16, name: &str) -> Player {
         _ => {}
     }
     player.send(0, &hello).unwrap();
-    player
-        .log_in(protocol)
-        .unwrap_or_else(|error| panic!("could not join (protocol {protocol}): {error}"));
+    player.log_in(protocol).unwrap_or_else(|error| {
+        panic!("could not join (protocol {protocol}): {error}")
+    });
     player
 }
 
@@ -61,7 +61,9 @@ impl Player {
         loop {
             match self.receive()? {
                 Some((0, reason)) => {
-                    return Err(io::Error::other(String::from_utf8_lossy(&reason)));
+                    return Err(io::Error::other(String::from_utf8_lossy(
+                        &reason,
+                    )));
                 }
                 Some((2, _)) => break,
                 Some((3, _)) => {
@@ -71,7 +73,11 @@ impl Player {
                 }
                 // A mod loader asks for something only its own clients know.
                 Some((4, question)) => {
-                    let id = question.iter().position(|byte| byte & 0x80 == 0).unwrap() + 1;
+                    let id = question
+                        .iter()
+                        .position(|byte| byte & 0x80 == 0)
+                        .unwrap()
+                        + 1;
                     self.send(2, &[&question[..id], &[0]].concat())?;
                 }
                 _ => {}
@@ -90,9 +96,13 @@ impl Player {
                 Some((id, _)) if id == finish => return self.send(finish, &[]),
                 // NeoForge waits for this one's answer.
                 Some((id, ping)) if id == finish + 2 => self.send(id, &ping)?,
-                Some((id, _)) if id == known_packs && protocol >= 766 => self.send(7, &[0])?,
+                Some((id, _)) if id == known_packs && protocol >= 766 => {
+                    self.send(7, &[0])?
+                }
                 Some((id, reason)) if id == finish - 1 => {
-                    return Err(io::Error::other(String::from_utf8_lossy(&reason)));
+                    return Err(io::Error::other(String::from_utf8_lossy(
+                        &reason,
+                    )));
                 }
                 _ => {}
             }

@@ -1,33 +1,44 @@
 [package]
 name = "mcrun"
 version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
 description = "Run Minecraft servers and games: start, find again, send commands, stop."
-edition = "2024"
-rust-version = "1.95"
-license = "MIT OR Apache-2.0"
 repository = "https://github.com/amberitedev/mcrun"
-include = ["src", "agent/mcrun-agent.jar", "agent/src", "agent/*.kts", "README.md", "LICENSE-*"]
+license = "MIT OR Apache-2.0"
+# What `cargo package` packs. CI builds and tests that copy by itself, so the tests belong in it.
+include = ["LICENSE-*", "README.md", "agent/*.kts", "agent/mcrun-agent.jar", "agent/src", "src", "tests"]
 
+# These run real servers, a real game and real downloads, so only `--test <name>` starts them.
+[[test]]
+name = "game"
+test = false
+
+[[test]]
+name = "java"
+test = false
+
+[[test]]
+name = "servers"
+test = false
+
+# mcrun stands alone: it imports none of our crates, and reads no file outside this folder. CI checks both.
 [dependencies]
-getrandom = "0.4"
-serde = { version = "1", features = ["derive"] }
-sha2 = "0.11"
-thiserror = "2"
-ureq = { version = "3", default-features = false, features = ["json", "platform-verifier", "rustls"] }
+getrandom = "0.4.3"
+serde = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+ureq = { version = "3.4.2", default-features = false, features = ["json", "platform-verifier", "rustls"] }
 
-[target.'cfg(unix)'.dependencies]
-flate2 = "1"
-libc = "0.2"
-tar = "0.4"
+[target."cfg(unix)".dependencies]
+flate2 = { workspace = true }
+libc = { workspace = true }
+tar = { workspace = true }
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Console", "Win32_System_Threading"] }
-winreg = "0.56"
-zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Console", "Win32_System_Threading"] }
+winreg = { workspace = true }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
-[lints.clippy]
-dbg_macro = "warn"
-manual_let_else = "warn"
-redundant_clone = "warn"
-todo = "warn"
-uninlined_format_args = "warn"
+[lints]
+workspace = true

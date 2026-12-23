@@ -1,0 +1,170 @@
+name: mcrun
+
+# packages/mcrun's own checks, with real Minecraft servers and a real game. They run when mcrun or a
+# crate it is built from changes, on manual runs, and weekly, when they read what Mojang and the mod
+# loaders have released since. CI's Rust job checks its formatting, unused crates and boundary.
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - packages/mcrun/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .github/workflows/mcrun.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+  schedule:
+    - cron: '0 7 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcrun-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      mcrun: ${{ steps.compare.outcome == 'skipped' || steps.compare.outputs.mcrun == 'true' }}
+    env:
+      # Only reads manifests, so the image's Rust saves installing ours.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: true
+          persist-credentials: false
+          # The first parent is what this changes.
+          fetch-depth: 2
+      # Most changes to Cargo.lock are to crates that mcrun is not built from.
+      - id: compare
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        run: |
+          crates() { cargo tree --locked -p mcrun --target all -e normal,build,dev --prefix none -f '{p} {f}' | sort -u; }
+          changed=true
+          if git diff --quiet HEAD^1 HEAD -- packages/mcrun rust-toolchain.toml .github/workflows/mcrun.yml; then
+            after=$(crates)
+            git checkout --quiet HEAD^1
+            git submodule --quiet update --init
+            before=$(crates)
+            if [ "$before" = "$after" ]; then changed=false; fi
+          fi
+          echo "mcrun=$changed" >> "$GITHUB_OUTPUT"
+
+  check:
+    name: Check (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.mcrun == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: cargo clippy -p mcrun --all-targets --locked -- -D warnings
+      # The ones with `test = false`, which --all-targets leaves out.
+      - run: cargo clippy -p mcrun --test '*' --locked -- -D warnings
+      - run: cargo test -p mcrun --locked
+      - run: cargo test -p mcrun --test java --locked
+
+  alone:
+    name: Stands alone
+    needs: changes
+    if: needs.changes.outputs.mcrun == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Outside the repository there is no rust-toolchain.toml.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: 21
+      # Outside the repository, so a file or a crate of ours that it uses is not there.
+      - name: Build and test the packed crate by itself
+        run: |
+          cargo package -p mcrun --locked --no-verify
+          tar -xzf target/package/mcrun-*.crate -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"/mcrun-*/
+          cargo test --locked
+          cargo check --test '*' --locked
+      - name: The committed agent is what its source builds
+        run: |
+          cp -r packages/mcrun/agent "$RUNNER_TEMP/agent"
+          rm "$RUNNER_TEMP/agent/mcrun-agent.jar"
+          (cd "$RUNNER_TEMP/agent" && sh ./gradlew shadowJar)
+          cmp "$RUNNER_TEMP/agent/mcrun-agent.jar" packages/mcrun/agent/mcrun-agent.jar
+
+  servers:
+    name: Servers (${{ matrix.os }}, ${{ matrix.servers }})
+    needs: changes
+    if: needs.changes.outputs.mcrun == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            servers: vanilla-1.8.9 vanilla-1.20.1 vanilla-1.21.11
+          - os: ubuntu-latest
+            servers: vanilla-26.4.1 paper-1.21.1 fabric-1.21.1 neoforge-21.1
+          - os: macos-latest
+            servers: vanilla-1.21.11 paper-1.21.1 vanilla-26.4.1
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            17
+            21
+            25
+      - run: packages/mcrun/tests/get.sh "$RUNNER_TEMP/servers" ${{ matrix.servers }}
+      - run: |
+          export MCRUN_SERVERS="$RUNNER_TEMP/servers"
+          filters=()
+          for server in ${{ matrix.servers }}; do filters+=("${server//[-.]/_}::"); done
+          cargo test -p mcrun --locked --test servers -- --test-threads=2 "${filters[@]}"
+
+  game:
+    name: Game
+    needs: changes
+    if: needs.changes.outputs.mcrun == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: zulu
+          java-version: 21
+      - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libglx-mesa0 libegl1
+      - run: packages/mcrun/tests/get.sh "$RUNNER_TEMP" game-1.21.1
+      - run: MCRUN_GAME="$RUNNER_TEMP/game-1.21.1" xvfb-run -a cargo test -p mcrun --locked --test game

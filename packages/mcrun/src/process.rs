@@ -68,7 +68,8 @@ mod platform {
             return None;
         }
         let ticks = fields.nth(1)?;
-        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+        let boot =
+            std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
         Some(format!("{}:{ticks}", boot.trim()))
     }
 }
@@ -92,8 +93,10 @@ mod platform {
                 size,
             )
         };
-        (written == size && info.pbi_status != libc::SZOMB)
-            .then(|| (info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec).to_string())
+        (written == size && info.pbi_status != libc::SZOMB).then(|| {
+            (info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+                .to_string()
+        })
     }
 }
 
@@ -126,8 +129,9 @@ mod platform {
     use windows_sys::Win32::{
         Foundation::{FILETIME, WAIT_TIMEOUT},
         System::Threading::{
-            CREATE_NO_WINDOW, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-            PROCESS_SYNCHRONIZE, WaitForSingleObject,
+            CREATE_NO_WINDOW, GetProcessTimes, OpenProcess,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+            WaitForSingleObject,
         },
     };
 
@@ -148,16 +152,28 @@ mod platform {
         let process = unsafe { OwnedHandle::from_raw_handle(process) };
         // An ended process stays openable while anyone, such as its parent, has a handle to it.
         // SAFETY: a valid process handle.
-        if unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } != WAIT_TIMEOUT {
+        if unsafe { WaitForSingleObject(process.as_raw_handle(), 0) }
+            != WAIT_TIMEOUT
+        {
             return None;
         }
         let mut times = [FILETIME::default(); 4];
         let [created, exited, kernel, user] = &mut times;
         // SAFETY: a valid process handle and four FILETIMEs.
-        if unsafe { GetProcessTimes(process.as_raw_handle(), created, exited, kernel, user) } == 0 {
+        if unsafe {
+            GetProcessTimes(
+                process.as_raw_handle(),
+                created,
+                exited,
+                kernel,
+                user,
+            )
+        } == 0
+        {
             return None;
         }
-        let created = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+        let created = (u64::from(created.dwHighDateTime) << 32)
+            | u64::from(created.dwLowDateTime);
         Some(created.to_string())
     }
 

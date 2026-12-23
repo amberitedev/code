@@ -1,6 +1,8 @@
 # mcrun
 
-Runs Minecraft servers and games from Rust, and does the hard parts for you.
+A Rust library for running Minecraft from your own program: a launcher, a server panel, a Discord bot, a script that hosts a world for your friends.
+
+Starting Minecraft is one line in any language. The rest is hard: getting the right Java, still having the server after your program restarts, sending a command and getting its answer, knowing that it froze or why it crashed, and copying a world while people play on it. mcrun does those parts, the same way for every Minecraft version and mod loader.
 
 ```rust
 use std::time::Duration;
@@ -30,8 +32,10 @@ let server = Server::find(run_folder)?;
 let how = Server::ended(run_folder)?; // stopped, crashed, out of memory, ...
 ```
 
+## Why use it
+
 - **It holds nothing.** Your program can exit, crash or update. The server keeps running, and `find` picks it up again. A systemd service needs `KillMode=process` for that, or systemd ends the servers along with it.
-- **Commands get their own answers**, over RCON that is on before Minecraft loads. It needs no settings, listens on this computer only and has a new random password every start.
+- **Commands get their own answers**, over [a real RCON](#a-real-rcon) that needs no setting up.
 - **Live players and lag**, read straight from Minecraft. It costs the server next to nothing, prints nothing, and still answers while the server is frozen. `stack_trace` then says what it is stuck on.
 - **How it ended**, even when nobody was watching: stopped, crashed and where the report is, never got ready, out of memory, or killed.
 - **All output, in a file that stays small.** `Output` reads the last lines and every new one.
@@ -41,6 +45,17 @@ let how = Server::ended(run_folder)?; // stopped, crashed, out of memory, ...
 - **Games too.** `Start::game` runs one, finds it again and closes it.
 - **Your sandbox.** With `start_with` you start Java yourself, such as in a sandbox or as another user, and the rest works the same.
 - **Any version.** If Minecraft changes so much that commands no longer work, the server still runs and `state` says why. If only the stats no longer work, everything else does.
+
+## A real RCON
+
+RCON is how other programs send a Minecraft server commands. Minecraft's own is off until somebody sets a port and a password, comes on only once the server is ready, and can be open to the whole network. mcrun brings its own:
+
+- **Always there.** It is on before Minecraft loads, so you can follow a server that is still starting, and stop one safely.
+- **Nothing to set up.** It picks a free port and a new random password at every start. `server.properties` stays as it is.
+- **Only for this computer.** It listens on 127.0.0.1.
+- **Whole answers.** A long answer arrives complete, and never mixed with the next one.
+- **More than commands.** Online players, ticks per second, memory, stack traces and safe backups go over the same connection.
+- **Still RCON.** Other RCON clients work too. The port is in `port` and the password in `agent.properties`, both in the run folder.
 
 ## How it works
 
@@ -54,13 +69,23 @@ let how = Server::ended(run_folder)?; // stopped, crashed, out of memory, ...
 | Forge    | 1.12.2, 1.20.1, 1.21.1                                 |
 | NeoForge | 21.1, 26.4.1                                           |
 
-The agent speaks normal RCON, so other RCON clients work too: the port is in `port` and the password in `agent.properties`, both in the run folder.
+## Where it lives
+
+mcrun is for anyone, and becomes its own tool later. For now it is developed in the repository of [Amberite](https://github.com/amberitedev/code), a Minecraft launcher that will be just one of its users. It is not on crates.io yet.
+
+So that it can move out at any time, it stands alone:
+
+- It uses no crate from that repository, not even in its tests or build.
+- It reads no file outside this folder. Only its manifest takes versions and lints from the workspace, and Cargo writes those out when it packs the crate.
+- Nothing in it is about Amberite: not a name, not an option, not a behavior.
+
+CI checks the first two by building and testing the packed crate outside the repository.
 
 ## Developing
 
 `agent/mcrun-agent.jar` is committed, so using mcrun needs no JDK. After changing the agent, run `./gradlew shadowJar` in `agent/` and commit the jar.
 
-`tests/servers.rs` and `tests/game.rs` run real servers and a real game. `tests/get.sh` downloads them, and CI runs some on Linux and macOS.
+`tests/servers.rs` and `tests/game.rs` run real servers and a real game, so they start only by name: `cargo test -p mcrun --test servers`. `tests/get.sh` downloads them, and CI runs some on Linux and macOS.
 
 ## License
 

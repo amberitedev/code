@@ -60,7 +60,8 @@ impl Java {
             reason,
         };
         let program = if path.is_dir() {
-            program_in(path, depth).ok_or_else(|| not_java("it has no bin/java".to_owned()))?
+            program_in(path, depth)
+                .ok_or_else(|| not_java("it has no bin/java".to_owned()))?
         } else {
             path.to_owned()
         };
@@ -69,13 +70,17 @@ impl Java {
             .args(["-XshowSettings:properties", "-version"])
             .stdin(Stdio::null());
         // Meant for the programs somebody runs, and enough to make this one fail.
-        for options in ["_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS"] {
+        for options in
+            ["_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS"]
+        {
             command.env_remove(options);
         }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+            command.creation_flags(
+                windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+            );
         }
         let output = command
             .output()
@@ -85,18 +90,24 @@ impl Java {
             answer
                 .lines()
                 .filter_map(|line| line.trim().split_once(" = "))
-                .find_map(|(key, value)| (key == name).then(|| value.to_owned()))
+                .find_map(|(key, value)| {
+                    (key == name).then(|| value.to_owned())
+                })
         };
         // `1.8` up to Java 8, then `9`.
         let major = property("java.specification.version")
             .and_then(|version| version.trim_start_matches("1.").parse().ok());
         match (major, property("java.version"), property("os.arch")) {
-            (Some(major), Some(version), Some(arch)) if output.status.success() => Ok(Self {
-                path: program,
-                major,
-                version,
-                arch,
-            }),
+            (Some(major), Some(version), Some(arch))
+                if output.status.success() =>
+            {
+                Ok(Self {
+                    path: program,
+                    major,
+                    version,
+                    arch,
+                })
+            }
             _ => Err(not_java(format!(
                 "it ended with {}: {}",
                 output.status,
@@ -123,12 +134,17 @@ impl Java {
         programs.extend(homes.filter_map(|home| program_in(&home, JAVA_DEPTH)));
         // Last, as these may be links to one of the others.
         let path = env::var_os("PATH").unwrap_or_default();
-        programs.extend(env::split_paths(&path).map(|folder| folder.join(PROGRAM)));
+        programs
+            .extend(env::split_paths(&path).map(|folder| folder.join(PROGRAM)));
         // This one only asks the user to install Java when there is none.
-        programs.retain(|program| !cfg!(target_os = "macos") || program != "/usr/bin/java");
+        programs.retain(|program| {
+            !cfg!(target_os = "macos") || program != "/usr/bin/java"
+        });
 
         let mut seen = HashSet::new();
-        programs.retain(|program| fs::canonicalize(program).is_ok_and(|real| seen.insert(real)));
+        programs.retain(|program| {
+            fs::canonicalize(program).is_ok_and(|real| seen.insert(real))
+        });
         let mut found = Vec::new();
         // A few at a time, as each starts a Java.
         for programs in programs.chunks(8) {
@@ -150,10 +166,15 @@ impl Java {
     /// Installs the newest update of Java `major` in a folder of its own inside `folder`, or
     /// returns the one already there. Asks [Azul](https://www.azul.com) either way, so look with
     /// [`Java::find`] first. Earlier updates stay. `progress` gets the bytes downloaded so far and in total.
-    pub fn install(major: u32, folder: &Path, mut progress: impl FnMut(u64, u64)) -> Result<Self> {
+    pub fn install(
+        major: u32,
+        folder: &Path,
+        mut progress: impl FnMut(u64, u64),
+    ) -> Result<Self> {
         let web = web();
         let package = Package::newest(&web, major)?;
-        let version: Vec<_> = package.java_version.iter().map(u32::to_string).collect();
+        let version: Vec<_> =
+            package.java_version.iter().map(u32::to_string).collect();
         let home = folder.join(format!("java-{}", version.join(".")));
         let incomplete = incomplete(&home);
 
@@ -162,7 +183,8 @@ impl Java {
         let lock = File::create(folder.join(format!("java-{major}.lock")))?;
         lock.lock()?;
         // One that fails now may still run a server, so it is not replaced.
-        if !incomplete.exists() && program_in(&home, INSTALLED_DEPTH).is_some() {
+        if !incomplete.exists() && program_in(&home, INSTALLED_DEPTH).is_some()
+        {
             return Self::check_within(&home, INSTALLED_DEPTH);
         }
         let archive = package.download(&web, &mut progress)?;
@@ -257,12 +279,16 @@ fn registered_homes() -> Vec<PathBuf> {
 fn registered_homes() -> Vec<PathBuf> {
     use winreg::{
         RegKey,
-        enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY},
+        enums::{
+            HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+        },
     };
 
     fn collect(key: &RegKey, depth: u32, homes: &mut Vec<PathBuf>) {
         for name in ["JavaHome", "InstallationPath", "Path"] {
-            homes.extend(key.get_value::<String, _>(name).ok().map(PathBuf::from));
+            homes.extend(
+                key.get_value::<String, _>(name).ok().map(PathBuf::from),
+            );
         }
         if depth > 0 {
             for name in key.enum_keys().flatten() {
@@ -283,7 +309,9 @@ fn registered_homes() -> Vec<PathBuf> {
             r"SOFTWARE\Azul Systems",
         ] {
             let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
-            if let Ok(key) = machine.open_subkey_with_flags(vendor, KEY_READ | view) {
+            if let Ok(key) =
+                machine.open_subkey_with_flags(vendor, KEY_READ | view)
+            {
                 // As in `Eclipse Adoptium\JDK\21.0.8.9\hotspot\MSI`.
                 collect(&key, 4, &mut homes);
             }
@@ -353,7 +381,11 @@ impl Package {
         Err(Error::NoJava(major))
     }
 
-    fn download(&self, web: &Agent, progress: &mut dyn FnMut(u64, u64)) -> Result<Vec<u8>> {
+    fn download(
+        &self,
+        web: &Agent,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<Vec<u8>> {
         let answer = web.get(&self.download_url).call()?;
         let total = answer.body().content_length().unwrap_or(self.size);
         let mut body = answer.into_body().into_reader();
