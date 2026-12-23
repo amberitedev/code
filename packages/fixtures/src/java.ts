@@ -12,26 +12,39 @@ import type { App } from './context.ts'
 import { engine } from './engine.ts'
 
 const folder = (app: App) => NodePath.join(app.dir, 'meta', 'java_versions')
-/** What the App said its Java installs were when the last fixture finished. */
-const record = (app: App) => NodePath.join(app.dir, 'meta', '.java-installs.json')
+/**
+ * In a Java's own folder: what an App said the install is, its path from that folder. It is one of
+ * the game files, so every checkout's Apps get it with the Java.
+ */
+const NOTE = 'amberite-install.json'
 
-function kept(app: App, install: JavaVersion): boolean {
-	const inside = NodePath.resolve(install.path)
-		.toLowerCase()
-		.startsWith(NodePath.resolve(folder(app)).toLowerCase())
-	return inside && NodeFS.existsSync(install.path)
+/** The folder in `java_versions` an install is in, or `undefined` for one from elsewhere. */
+function keptIn(app: App, install: JavaVersion): string | undefined {
+	const inside = NodePath.relative(folder(app), install.path)
+	const [name, ...rest] = inside.split(NodePath.sep)
+	// Absolute for a Java on another drive.
+	if (NodePath.isAbsolute(inside) || !name || name === '..' || rest.length === 0) return undefined
+	return NodeFS.existsSync(install.path) ? NodePath.join(folder(app), name) : undefined
 }
 
 /** Points a newly started App at the Java installs it kept. */
 export async function useKeptJava(app: App): Promise<void> {
 	if (!NodeFS.existsSync(folder(app))) return
-	// Without a record the App searches the whole computer for Java, which takes seconds.
-	const known: ReadonlyArray<JavaVersion> = NodeFS.existsSync(record(app))
-		? JSON.parse(NodeFS.readFileSync(record(app), 'utf8'))
-		: await engine(app, (rpc) => rpc.FindJavaInstalls({}))
+	const noted = NodeFS.readdirSync(folder(app)).flatMap((name): ReadonlyArray<JavaVersion> => {
+		const file = NodePath.join(folder(app), name, NOTE)
+		if (!NodeFS.existsSync(file)) return []
+		const install: JavaVersion = JSON.parse(NodeFS.readFileSync(file, 'utf8'))
+		return [{ ...install, path: NodePath.join(folder(app), name, install.path) }]
+	})
+	// Without a note the App searches the whole computer for Java, which takes seconds.
+	const known = noted.length > 0 ? noted : await engine(app, (rpc) => rpc.FindJavaInstalls({}))
+	note(app, known)
 	const majors = new Set<number>()
-	for (const install of known) {
-		if (!kept(app, install) || majors.has(install.parsedVersion)) continue
+	// The newest of each major version first.
+	for (const install of [...known].sort((left, right) =>
+		right.path.localeCompare(left.path, 'en', { numeric: true }),
+	)) {
+		if (!keptIn(app, install) || majors.has(install.parsedVersion)) continue
 		majors.add(install.parsedVersion)
 		await engine(app, (rpc) => rpc.SetJavaVersion({ java: install }))
 	}
@@ -39,8 +52,15 @@ export async function useKeptJava(app: App): Promise<void> {
 
 /** Notes which Java installs the App ended up with, for the next apply. */
 export async function rememberJava(app: App): Promise<void> {
-	const installs = (await engine(app, (rpc) => rpc.GetJavaVersions())).filter((install) =>
-		kept(app, install),
-	)
-	if (installs.length > 0) NodeFS.writeFileSync(record(app), JSON.stringify(installs))
+	note(app, await engine(app, (rpc) => rpc.GetJavaVersions()))
+}
+
+function note(app: App, installs: ReadonlyArray<JavaVersion>): void {
+	for (const install of installs) {
+		const kept = keptIn(app, install)
+		// One already there is shared with other checkouts, and says the same.
+		if (!kept || NodeFS.existsSync(NodePath.join(kept, NOTE))) continue
+		const path = NodePath.relative(kept, install.path)
+		NodeFS.writeFileSync(NodePath.join(kept, NOTE), JSON.stringify({ ...install, path }))
+	}
 }

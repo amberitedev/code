@@ -3,6 +3,8 @@ import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 
+import workflow from '../.github/workflows/dev-programs.yml?raw'
+import { programsBuild } from '../packages/prewarm/src/index.ts'
 import {
 	appTabUrl,
 	createRuntimeEnvironment,
@@ -118,6 +120,17 @@ describe('dev runner environment', () => {
 })
 
 describe('dev runner programs', () => {
+	it('are built by CI again when anything their build reads changes', () => {
+		const watched = [...workflow.matchAll(/^ +- '?([^'\s]+)'?$/gm)].map(([, path]) => path)
+		const missing = programsBuild(
+			{ primary: process.cwd(), worktree: process.cwd() },
+			{},
+		).inputs.filter(
+			(input) => ![input, `${input}/**`, `**/${input}`].some((path) => watched.includes(path)),
+		)
+		expect(missing).toEqual([])
+	})
+
 	it('checks the ports of the frontend, the backend and the first Core', async () => {
 		const checked: number[] = []
 		await findFirstAvailableOffset({
@@ -216,27 +229,10 @@ describe('dev runner stack', () => {
 				backendUrl: 'http://127.0.0.1:8787',
 				devUrl: `http://${name}.localhost:1420`,
 			})
-			expect(JSON.stringify(app.program)).not.toContain('1420')
 		}
-		// One Cargo run builds both programs.
 		const cores = specs.filter((spec) => spec.label.startsWith('core:'))
-		for (const spec of [...apps, ...cores])
-			expect(spec.program?.build).toBe(cores[0]!.program?.build)
-		expect(apps[0]!.program?.file).toMatch(/^amberite-app/)
-		expect(cores[0]!.program?.file).toMatch(/^copal/)
-		// Core compiles this crate from outside its own folder.
-		expect(cores[0]!.program?.build.inputs).toEqual(
-			expect.arrayContaining([
-				'apps/desktop',
-				'apps/core',
-				'Cargo.lock',
-				'packages/engine',
-				'packages/minecraft-meta-manifest',
-			]),
-		)
-		expect(cores[0]!.program?.build.env).toMatchObject({
-			MODRINTH_API_URL: 'https://api.example/v2/',
-		})
+		expect(apps[0]!.program).toMatch(/^amberite-app/)
+		expect(cores[0]!.program).toMatch(/^copal/)
 		const cwd = process.cwd().replaceAll('\\', '/')
 		// A folder is numbered by place in the stack, whatever the fixture calls its account.
 		expect(apps.map((spec) => spec.env.AMBERITE_CONFIG_DIR?.replaceAll('\\', '/'))).toEqual([
