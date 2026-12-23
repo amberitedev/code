@@ -10,6 +10,7 @@ import {
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
 import { Chips } from '@amberite/ui/components/base/Chips'
+import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { SearchableCombobox } from '@amberite/ui/components/base/SearchableCombobox'
@@ -894,13 +895,14 @@ const InstanceSettingsModalNoDeps = Html.component({
 						.children(
 							field(
 								t(commonMessages.platformLabel),
-								Chips(h, {
-									items: newInstanceLoaders,
-									selected: install.loader,
-									capitalize: false,
-									neverEmpty: true,
-									formatLabel: formatLoaderLabel,
-									onInput: (loader) => edit({ loader: loader ?? 'vanilla', loaderVersion: null }),
+								SegmentedControl(h, {
+									label: t(commonMessages.platformLabel),
+									items: newInstanceLoaders.map((value) => ({
+										value,
+										label: formatLoaderLabel(value),
+									})),
+									value: install.loader,
+									onSelect: (loader) => edit({ loader, loaderVersion: null }),
 								}),
 							),
 							field(

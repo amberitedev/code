@@ -1,6 +1,7 @@
 import { WatchFriends } from '@amberite/client-runtime/queries/friends'
 import { ShareMembers } from '@amberite/client-runtime/queries/sharing'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { ScrollFade } from '@amberite/ui/components/base/ScrollFade'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -83,27 +84,33 @@ const InviteFriendsModalNoDeps = Html.component({
 			h.span.class('font-semibold text-contrast').children(t(messages.friends)),
 			friends.length === 0
 				? h.p.class('m-0 text-secondary').children(t(messages.noFriends))
-				: h.ul.class('m-0 flex max-h-72 list-none flex-col gap-1 overflow-y-auto p-0').children(
-						friends.map((friend) => {
-							const member = members.find((each) => each.id === friend.userId)
-							return h.li
-								.key(friend.userId)
-								.class('flex items-center gap-3 rounded-xl px-2 py-1.5')
-								.children(
-									UserAvatar(h, { key: friend.userId, src: friend.avatarUrl }),
-									h.span
-										.class('min-w-0 flex-1 truncate font-medium text-contrast')
-										.children(friend.username),
-									member === undefined
-										? Button(h, { size: 'sm', disabled: busy })
-												.on('click', Message.ClickedInvite({ userId: friend.userId }))
-												.children(UserPlusIcon(h), t(messages.invite))
-										: h.span
-												.class('text-sm text-secondary')
-												.children(t(member.joinedAt !== null ? messages.joined : messages.invited)),
-								)
-						}),
-					),
+				: ScrollFade(h, {
+						key: 'friends',
+						maxHeight: '25rem',
+						content: h.ul.class('m-0 flex list-none flex-col gap-1 p-0').children(
+							friends.map((friend) => {
+								const member = members.find((each) => each.id === friend.userId)
+								return h.li
+									.key(friend.userId)
+									.class('flex items-center gap-3 rounded-xl px-2 py-1.5')
+									.children(
+										UserAvatar(h, { key: friend.userId, src: friend.avatarUrl }),
+										h.span
+											.class('min-w-0 flex-1 truncate font-medium text-contrast')
+											.children(friend.username),
+										member === undefined
+											? Button(h, { size: 'sm', disabled: busy })
+													.on('click', Message.ClickedInvite({ userId: friend.userId }))
+													.children(UserPlusIcon(h), t(messages.invite))
+											: h.span
+													.class('text-sm text-secondary')
+													.children(
+														t(member.joinedAt !== null ? messages.joined : messages.invited),
+													),
+									)
+							}),
+						),
+					}),
 			model.error !== null && h.p.attr('role', 'alert').class('m-0 text-red').children(model.error),
 			h.div
 				.class('flex flex-col gap-3 border-t border-divider pt-4')
