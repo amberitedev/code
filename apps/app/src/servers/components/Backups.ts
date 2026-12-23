@@ -83,13 +83,10 @@ const match = (title: string) =>
 		(message) => Message.Failed({ title, message }),
 	)
 
-export class CreateServerBackup extends Command.Service<CreateServerBackup>()(
-	'servers/CreateBackup',
-	{
-		args: { ...target, name: Schema.String },
-		success: Message,
-	},
-) {
+class CreateServerBackup extends Command.Service<CreateServerBackup>()('servers/CreateBackup', {
+	args: { ...target, name: Schema.String },
+	success: Message,
+}) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Cores,
@@ -102,13 +99,10 @@ export class CreateServerBackup extends Command.Service<CreateServerBackup>()(
 	)
 }
 
-export class RenameServerBackup extends Command.Service<RenameServerBackup>()(
-	'servers/RenameBackup',
-	{
-		args: { ...target, backupId: Schema.String, name: Schema.String },
-		success: Message,
-	},
-) {
+class RenameServerBackup extends Command.Service<RenameServerBackup>()('servers/RenameBackup', {
+	args: { ...target, backupId: Schema.String, name: Schema.String },
+	success: Message,
+}) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Cores,

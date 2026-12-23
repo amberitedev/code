@@ -20,7 +20,7 @@ const untilNext = (minutes: number, full: boolean) => {
 }
 
 /** When the schedule makes its next backup, and whether that one takes the oldest one's place. */
-export const NextBackup = Html.component({
+const NextBackup = Html.component({
 	name: 'NextBackup',
 	props: Schema.Struct({ at: Schema.Number, full: Schema.Boolean }),
 	model: Schema.Struct({ now: Schema.NullOr(Schema.Number) }),
