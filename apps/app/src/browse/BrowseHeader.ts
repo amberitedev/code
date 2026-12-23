@@ -1,44 +1,29 @@
+import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { Instance } from '@amberite/contracts/engine'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { PageHeader } from '@amberite/ui/components/base/page-header/index'
 import { PageHeaderMetadata } from '@amberite/ui/components/base/page-header/metadata/index'
 import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header/metadata/page-header-metadata-item'
-import { PageHeaderBadgeItem } from '@amberite/ui/components/base/page-header/page-header-badge-item'
-import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
-import { formatRelativeTime } from '@amberite/ui/composables/how-ago'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { StickyObserverMount } from '@amberite/ui/composables/sticky-observer'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
-import ClockIcon from '@modrinth/assets/icons/clock.svg?view'
 import LeftArrowIcon from '@modrinth/assets/icons/left-arrow.svg?view'
-import LockIcon from '@modrinth/assets/icons/lock.svg?view'
-import TimerIcon from '@modrinth/assets/icons/timer.svg?view'
-import UnknownIcon from '@modrinth/assets/icons/unknown.svg?view'
 import * as Effect from 'effect/Effect'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { InstanceIcon } from '../components/InstanceIcon.ts'
-import { loaderLabel, playtimeLabel, timePlayed } from '../playing/instance.ts'
+import { instanceBadge, loaderItem, playedItems } from '../playing/components/instanceHeader.ts'
 import { PENDING_PAGE } from '../shell/page-hold.ts'
 
 const messages = defineMessages({
 	addingServer: {
 		id: 'app.browse.add-servers-to-instance',
 		defaultMessage: 'Adding server to instance',
-	},
-	neverPlayed: { id: 'instance.playtime.never-played', defaultMessage: 'Never played' },
-	lastPlayed: { id: 'instance.last-played', defaultMessage: 'Last played' },
-	memberTooltip: {
-		id: 'instance.shared-instance.tooltip',
-		defaultMessage: "This instance's content is being managed by someone else.",
-	},
-	ownerTooltip: {
-		id: 'instance.shared-instance.owner-tooltip',
-		defaultMessage: "This instance's content is being shared to other users.",
 	},
 })
 
@@ -96,6 +81,7 @@ export const BrowseHeader = Html.component({
 	message: Message,
 	events: BrowseHeaderEvents,
 	reads: { intl: I18n },
+	queries: { settings: { query: WatchClientSettings, args: () => ({}) } },
 }).make({
 	init: () => ({ stuck: false }),
 	update: {
@@ -105,31 +91,9 @@ export const BrowseHeader = Html.component({
 	view: (h, { stuck }) => {
 		const intl = h.reads.intl
 		const { instance, server, addingServer, glides } = h.props
+		const showPlayTime =
+			AsyncResult.isSuccess(h.queries.settings) && h.queries.settings.value.showPlayTime
 		const back = intl.formatMessage(commonMessages.backButton)
-		const playtime = playtimeLabel(timePlayed(instance))
-		const badge = instance.launchBlocked
-			? PageHeaderBadgeItem(h, {
-					icon: LockIcon,
-					ariaLabel: 'Locked instance information',
-					class: '!border-orange !bg-highlight-orange !text-orange',
-					children: ['Locked'],
-				})
-			: instance.sharedInstance !== null &&
-				!instance.quarantined &&
-				PageHeaderBadgeItem(h, {
-					key: 'shared',
-					class: '!border-blue !bg-highlight-blue !text-blue',
-					tooltip: intl.formatMessage(
-						instance.sharedInstance.role === 'owner'
-							? messages.ownerTooltip
-							: messages.memberTooltip,
-					),
-					ariaLabel: 'Shared instance information',
-					children: [
-						'Shared',
-						UnknownIcon(h).class('block size-4 shrink-0 text-current').attr('aria-hidden', 'true'),
-					],
-				})
 		const header = PageHeader(h, {
 			title: instance.name,
 			divider: false,
@@ -160,37 +124,11 @@ export const BrowseHeader = Html.component({
 						},
 					}),
 			],
-			badges: server ? [] : [badge],
+			badges: server ? [] : [instanceBadge(h, intl, instance)],
 			metadata: [
 				PageHeaderMetadata(h).children(
-					PageHeaderMetadataItem(h, {
-						key: 'loader',
-						icon: getLoaderIcon(instance.loader),
-						tooltip: 'Mod loader and Minecraft version',
-						children: [loaderLabel(instance)],
-					}),
-					!server &&
-						playtime !== undefined &&
-						PageHeaderMetadataItem(h, {
-							key: 'playtime',
-							icon: TimerIcon,
-							tooltip: 'Total playtime',
-							children: [playtime],
-						}),
-					!server &&
-						PageHeaderMetadataItem(h, {
-							key: 'last-played',
-							icon: ClockIcon,
-							tooltip: intl.formatMessage(messages.lastPlayed),
-							children: [
-								instance.lastPlayed === null
-									? intl.formatMessage(messages.neverPlayed)
-									: formatRelativeTime(
-											instance.lastPlayed.epochMilliseconds,
-											new Intl.RelativeTimeFormat(intl.locale, { numeric: 'auto' }),
-										),
-							],
-						}),
+					loaderItem(h, intl, instance),
+					!server && playedItems(h, intl, instance, { showPlayTime }),
 					PageHeaderMetadataItem(h, {
 						key: 'heading',
 						children: [

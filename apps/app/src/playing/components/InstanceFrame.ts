@@ -1,9 +1,9 @@
 import { Crashes } from '@amberite/client-runtime/queries/playing/Crashes'
-import { HiddenInstances } from '@amberite/client-runtime/queries/playing/HiddenInstances'
+import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
-import type { Instance } from '@amberite/contracts/engine'
+import { IconConfig, type Instance } from '@amberite/contracts/engine'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
@@ -12,40 +12,30 @@ import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
 import { PageHeader } from '@amberite/ui/components/base/page-header/index'
 import { PageHeaderMetadata } from '@amberite/ui/components/base/page-header/metadata/index'
-import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header/metadata/page-header-metadata-item'
 import { PageHeaderActions } from '@amberite/ui/components/base/page-header/page-header-actions'
-import { PageHeaderBadgeItem } from '@amberite/ui/components/base/page-header/page-header-badge-item'
-import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
+import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
-import { formatRelativeTime } from '@amberite/ui/composables/how-ago'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import BoxesIcon from '@modrinth/assets/icons/boxes.svg?view'
-import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
-import ClockIcon from '@modrinth/assets/icons/clock.svg?view'
+import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
-import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
-import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import GlobeIcon from '@modrinth/assets/icons/globe.svg?view'
 import HistoryIcon from '@modrinth/assets/icons/history.svg?view'
 import ImageIcon from '@modrinth/assets/icons/image.svg?view'
-import LockIcon from '@modrinth/assets/icons/lock.svg?view'
 import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import PackageIcon from '@modrinth/assets/icons/package.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
-import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import TerminalSquareIcon from '@modrinth/assets/icons/terminal-square.svg?view'
-import TimerIcon from '@modrinth/assets/icons/timer.svg?view'
-import UnknownIcon from '@modrinth/assets/icons/unknown.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
 import { FileUrls } from '@rsfx/platform-tauri'
 import * as DateTime from 'effect/DateTime'
@@ -54,32 +44,29 @@ import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Command, Component, Head, Router, UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
-import {
-	isInstalling,
-	isListed,
-	isPlaying,
-	loaderLabel,
-	playtimeLabel,
-	timePlayed,
-} from '../instance.ts'
+import { isInstalling, isListed, isPlaying } from '../instance.ts'
 import {
 	type ActionFailed,
 	DismissCrash,
+	ChangeInstanceIcon,
 	CreateShortcut,
-	DuplicateInstance,
 	PlayInstance,
 	RemoveInstance,
 	RepairInstance,
-	SetInstanceHidden,
 	StopInstance,
 	UseInstanceFolder,
 } from '../commands.ts'
+import { RecentIcons, SaveEditedIcon } from '../icons.ts'
+import { messages as libraryMessages } from '../libraryText.ts'
+import { DuplicateInstanceModal } from './DuplicateInstanceModal.ts'
 import { ExportModpackModal } from './ExportModpackModal.ts'
 import { SettingsTab } from '../../settings/message.ts'
+import { instanceBadge, loaderItem, playedItems } from './instanceHeader.ts'
+import { folderOption, iconOptions } from './instanceMenu.ts'
 import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
@@ -93,14 +80,9 @@ const messages = defineMessages({
 	historyTab: { id: 'app.instance.tab.history', defaultMessage: 'History' },
 	instanceSettings: { id: 'instance.action.settings', defaultMessage: 'Instance settings' },
 	moreActions: { id: 'instance.action.more-actions', defaultMessage: 'More actions' },
-	neverPlayed: { id: 'instance.playtime.never-played', defaultMessage: 'Never played' },
-	lastPlayed: { id: 'instance.last-played', defaultMessage: 'Last played' },
-	openFolder: { id: 'instance.action.open-folder', defaultMessage: 'Open folder' },
-	copyPath: { id: 'app.instance.action.copy-path', defaultMessage: 'Copy path' },
 	instanceActions: { id: 'app.instance.actions-label', defaultMessage: 'Instance actions' },
 	play: { id: 'app.instance.action.play', defaultMessage: 'Play' },
 	stop: { id: 'app.instance.action.stop', defaultMessage: 'Stop' },
-	addContent: { id: 'app.instance.action.add-content', defaultMessage: 'Add content' },
 	edit: { id: 'app.instance.action.edit', defaultMessage: 'Edit' },
 	repair: { id: 'instance.action.repair', defaultMessage: 'Repair' },
 	lockedPlayTooltip: {
@@ -109,19 +91,6 @@ const messages = defineMessages({
 	},
 	starting: { id: 'instance.action.starting', defaultMessage: 'Starting...' },
 	stopping: { id: 'instance.action.stopping', defaultMessage: 'Stopping...' },
-	sharedInstanceTooltip: {
-		id: 'instance.shared-instance.tooltip',
-		defaultMessage: "This instance's content is being managed by someone else.",
-	},
-	sharedInstanceOwnerTooltip: {
-		id: 'instance.shared-instance.owner-tooltip',
-		defaultMessage: "This instance's content is being shared to other users.",
-	},
-	showInLibrary: { id: 'app.library.instance.show-in-library', defaultMessage: 'Show in library' },
-	hideFromLibrary: {
-		id: 'app.library.instance.hide-from-library',
-		defaultMessage: 'Hide from library',
-	},
 	instanceNotFound: { id: 'app.instance.not-found', defaultMessage: 'Instance not found' },
 	crashed: { id: 'app.instance.crashed', defaultMessage: 'Minecraft crashed' },
 	crashedBody: {
@@ -129,14 +98,12 @@ const messages = defineMessages({
 		defaultMessage: 'The game closed with an error. Its log and crash report say why.',
 	},
 	viewLogs: { id: 'app.instance.crashed.view-logs', defaultMessage: 'View logs' },
-	duplicate: { id: 'app.library.instance.action.duplicate', defaultMessage: 'Duplicate instance' },
 	exportModpack: { id: 'app.instance.action.export-modpack', defaultMessage: 'Export modpack' },
 	createShortcut: { id: 'app.instance.action.create-shortcut', defaultMessage: 'Create shortcut' },
 	shortcutCreated: {
 		id: 'app.instance.action.shortcut-created',
 		defaultMessage: 'Shortcut created',
 	},
-	duplicated: { id: 'app.instance.duplicated', defaultMessage: 'Copying {name}' },
 	deleteInstance: {
 		id: 'instance.settings.tabs.general.delete',
 		defaultMessage: 'Delete instance',
@@ -167,13 +134,16 @@ const Message = UiSchema.TaggedEnum({
 	ClickedOpenSettings: {},
 	/** Which header menu is open: the More button's, or the one a right-click opens. */
 	ToggledMenu: { menu: Schema.NullOr(Schema.Literals(['more', 'context'])) },
+	ToggledIconMenu: { open: Schema.Boolean },
+	HeldShift: { held: Schema.Boolean },
 	ClosedSettings: {},
 	ClickedRepair: {},
-	ClickedOpenFolder: {},
-	ClickedCopyPath: {},
-	ClickedToggleHidden: {},
+	UsedFolder: { use: Schema.Literals(['open', 'copy']) },
+	ClickedIcon: { change: Schema.Literals(['pick', 'remove']) },
+	ToggledIconEditor: { open: Schema.Boolean },
+	SavedIcon: { config: IconConfig, symbolAsset: Schema.String },
 	ClickedDuplicate: {},
-	Duplicated: { name: Schema.String },
+	ClosedDuplicate: {},
 	ClickedExport: {},
 	ClosedExport: {},
 	ClickedCreateShortcut: {},
@@ -230,6 +200,14 @@ export const InstanceFrameNoDeps = Html.component({
 	model: Schema.Struct({
 		minecraftRequired: Schema.Boolean,
 		menu: Schema.NullOr(Schema.Literals(['more', 'context'])),
+		/** The menu beside "Edit icon" is open. */
+		iconMenu: Schema.Boolean,
+		/** Shift is held, followed only while a menu is open. */
+		shift: Schema.Boolean,
+		iconEditor: Schema.Boolean,
+		duplicating: Schema.Boolean,
+		/** Counts each copy, so the dialog starts from the instance each time. */
+		duplicateRun: Schema.Number,
 		deleting: Schema.Boolean,
 		settingsOpen: Schema.Boolean,
 		/** Counts each opening, so the settings start from the instance each time. */
@@ -252,13 +230,19 @@ export const InstanceFrameNoDeps = Html.component({
 		},
 		processes: { query: Processes, args: () => ({}) },
 		launching: { query: Launching, args: () => ({}) },
-		hidden: { query: HiddenInstances, args: () => ({}) },
+		settings: { query: WatchClientSettings, args: () => ({}) },
+		recentIcons: { query: RecentIcons, args: ({ model }) => (model.iconEditor ? {} : undefined) },
 		crashes: { query: Crashes, args: () => ({}) },
 	},
 }).make({
 	init: () => ({
 		minecraftRequired: false,
 		menu: null,
+		iconMenu: false,
+		shift: false,
+		iconEditor: false,
+		duplicating: false,
+		duplicateRun: 0,
 		deleting: false,
 		settingsOpen: false,
 		settingsRun: 0,
@@ -285,40 +269,34 @@ export const InstanceFrameNoDeps = Html.component({
 		ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
 		ClickedRepair: ($) =>
 			$.run(RepairInstance.make({ instanceId: $.props.instanceId }).pipe(finished)),
-		ClickedOpenFolder: ($) =>
-			$.run(UseInstanceFolder.make({ instanceId: $.props.instanceId, use: 'open' }).pipe(finished)),
-		ClickedCopyPath: ($) =>
-			$.run(UseInstanceFolder.make({ instanceId: $.props.instanceId, use: 'copy' }).pipe(finished)),
-		ClickedToggleHidden: ($) =>
+		UsedFolder: ($, { use }) =>
+			$.run(UseInstanceFolder.make({ instanceId: $.props.instanceId, use }).pipe(finished)),
+		ClickedIcon: ($, { change }) =>
 			$.run(
-				SetInstanceHidden.make({
-					instanceId: $.props.instanceId,
-					hidden: !isListed($.queries.hidden, $.props.instanceId),
-				}).pipe(finished),
-			),
-		ClickedDuplicate: ($) => {
-			const instance = findInstance($.queries.instances, $.props.instanceId)
-			if (instance === undefined) return $.model
-			return $.run(
-				DuplicateInstance.make({ instanceId: instance.id, name: instance.name }).pipe(
+				ChangeInstanceIcon.make({ instanceId: $.props.instanceId, change }).pipe(
 					Command.match({
-						onSuccess: () => Message.Duplicated({ name: instance.name }),
-						onFailure: (error) => Message.FailedAction({ reason: error.reason }),
+						onSuccess: () => Message.FinishedAction(),
+						onFailure: ({ reason }) => Message.FailedAction({ reason }),
 					}),
 				),
-			)
-		},
-		Duplicated: ($, { name }) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: $.reads.intl.formatMessage(messages.duplicated, { name }),
-						type: 'success',
-						autoCloseMs: 4000,
-					},
-				}),
 			),
+		ToggledIconEditor: ($, { open }) => $.evolve({ iconEditor: open }),
+		SavedIcon: ($, { config, symbolAsset }) =>
+			$.run(
+				SaveEditedIcon.make({ instanceId: $.props.instanceId, config, symbolAsset }).pipe(
+					Command.match({
+						onSuccess: () => Message.ToggledIconEditor({ open: false }),
+						onFailure: ({ reason }) => Message.FailedAction({ reason }),
+					}),
+				),
+			),
+		ClickedDuplicate: ($) =>
+			$.evolve({
+				settingsOpen: false,
+				duplicating: true,
+				duplicateRun: $.model.duplicateRun + 1,
+			}),
+		ClosedDuplicate: ($) => $.evolve({ duplicating: false }),
 		ClickedExport: ($) => $.evolve({ exporting: true, exportRun: $.model.exportRun + 1 }),
 		ClosedExport: ($) => $.evolve({ exporting: false }),
 		ClickedCreateShortcut: ($) => {
@@ -347,7 +325,9 @@ export const InstanceFrameNoDeps = Html.component({
 							},
 						}),
 					),
-		ToggledMenu: ($, { menu }) => $.evolve({ menu }),
+		ToggledMenu: ($, { menu }) => $.evolve({ menu, iconMenu: false, shift: false }),
+		ToggledIconMenu: ($, { open }) => $.evolve({ iconMenu: open }),
+		HeldShift: ($, { held }) => (held === $.model.shift ? $.model : $.evolve({ shift: held })),
 		ClickedDelete: ($) => $.evolve({ deleting: true }),
 		DeletedFromSettings: ($) => $.evolve({ settingsOpen: false, deleting: true }),
 		OpenedAppSettings: ($, { tab }) =>
@@ -393,6 +373,18 @@ export const InstanceFrameNoDeps = Html.component({
 			return $.model.listed ? $.run(GoHome.make()) : $.model
 		},
 	},
+	subscriptions: ({ model }) =>
+		model.menu === null
+			? []
+			: [
+					HtmlSubscription.onDocument('keydown', ({ key }) =>
+						key === 'Shift' ? Message.HeldShift({ held: true }) : undefined,
+					),
+					HtmlSubscription.onDocument('keyup', ({ key }) =>
+						key === 'Shift' ? Message.HeldShift({ held: false }) : undefined,
+					),
+					HtmlSubscription.onWindow('blur', () => Message.HeldShift({ held: false })),
+				],
 	head: (h) => {
 		const instance = findInstance(h.queries.instances, h.props.instanceId)
 		return instance === undefined ? [] : [Head.title(instance.name)]
@@ -412,7 +404,6 @@ export const InstanceFrameNoDeps = Html.component({
 		const playing =
 			AsyncResult.isSuccess(h.queries.processes) &&
 			isPlaying(h.queries.processes.value, instance.id)
-		const hidden = isListed(h.queries.hidden, instance.id)
 		const starting = isListed(h.queries.launching, instance.id) || h.isRunning(PlayInstance)
 		const crash = AsyncResult.isSuccess(h.queries.crashes)
 			? h.queries.crashes.value.find((each) => each.instanceId === instance.id)
@@ -467,6 +458,8 @@ export const InstanceFrameNoDeps = Html.component({
 		]
 		// The logs' console needs a bounded height, so only that tab's body scrolls.
 		const fixed = h.props.tab === 'logs'
+		const showPlayTime =
+			AsyncResult.isSuccess(h.queries.settings) && h.queries.settings.value.showPlayTime
 		return h.div.class(fixed && 'flex h-full flex-col').children(
 			ActionMenu(h, {
 				key: 'context',
@@ -475,79 +468,59 @@ export const InstanceFrameNoDeps = Html.component({
 				open: model.menu === 'context',
 				onOpenChange: (open) => Message.ToggledMenu({ menu: open ? 'context' : null }),
 				options: [
-					playing
-						? {
-								id: 'stop',
-								label: intl.formatMessage(messages.stop),
-								icon: StopCircleIcon,
-								danger: true,
-								onPick: Message.ClickedStop(),
-							}
-						: {
-								id: 'play',
-								label: intl.formatMessage(messages.play),
-								icon: PlayIcon,
-								brand: true,
-								onPick: Message.ClickedPlay(),
-							},
-					...(instance.contentLocked
-						? []
-						: [
+					...(playing
+						? [
 								{
-									id: 'add-content',
-									label: intl.formatMessage(messages.addContent),
-									icon: PlusIcon,
-									href: AppRoute.Browse.href({
-										params: { projectType: instance.loader === 'vanilla' ? 'datapack' : 'mod' },
-										search: { i: id },
-									}),
+									id: 'stop',
+									label: intl.formatMessage(messages.stop),
+									icon: StopCircleIcon,
+									danger: true,
+									onPick: Message.ClickedStop(),
 								},
-							]),
+							]
+						: instance.contentLocked
+							? []
+							: [
+									{
+										id: 'play',
+										label: intl.formatMessage(messages.play),
+										icon: PlayIcon,
+										brand: true,
+										onPick: Message.ClickedPlay(),
+									},
+								]),
 					{
 						id: 'edit',
 						label: intl.formatMessage(messages.edit),
 						icon: EditIcon,
-						divided: !instance.contentLocked,
+						divided: playing || !instance.contentLocked,
 						onPick: Message.ClickedOpenSettings(),
 					},
-					{
-						id: 'open-folder',
-						label: intl.formatMessage(messages.openFolder),
-						icon: FolderOpenIcon,
-						onPick: Message.ClickedOpenFolder(),
-					},
-					{
-						id: 'copy-path',
-						label: intl.formatMessage(messages.copyPath),
-						icon: ClipboardCopyIcon,
-						onPick: Message.ClickedCopyPath(),
-					},
+					folderOption(intl, model.shift, (use) => Message.UsedFolder({ use })),
 				],
 				view: ({ context }) =>
 					context(h.div)
-						.class('p-6 pr-2 pb-4', fixed && 'shrink-0')
-						.children(
-							header(h, intl, instance, { playing, starting, hidden, menu: model.menu }),
-							crash !== undefined &&
-								Admonition(h, {
-									type: 'critical',
-									header: intl.formatMessage(messages.crashed),
-									body: intl.formatMessage(messages.crashedBody),
-									timestamp: DateTime.toEpochMillis(crash.at),
-									dismissible: true,
-									onDismiss: Message.DismissedCrash(),
-									actions: [
-										ButtonLink(h, {
-											href: AppRoute.InstanceLogs.href({ params: { id } }),
-										}).children(TerminalSquareIcon(h), intl.formatMessage(messages.viewLogs)),
-									],
-								}).class('mt-4'),
-						),
+						.class('p-6 pb-4', fixed && 'shrink-0')
+						.children(header(h, intl, instance, { playing, starting, showPlayTime, model })),
 			}),
-			h.div
-				.class('px-6', fixed && 'shrink-0')
-				.children(NavTabs(h, { props: { links: tabs, route: h.props.path } })),
-			h.div.class('p-6 pt-4', fixed && 'min-h-0 flex-1 overflow-y-auto').children(h.slots.default),
+			h.div.class('px-6', fixed && 'shrink-0').children(
+				h.div.class('pb-4').children(NavTabs(h, { props: { links: tabs, route: h.props.path } })),
+				crash !== undefined &&
+					Admonition(h, {
+						type: 'critical',
+						header: intl.formatMessage(messages.crashed),
+						body: intl.formatMessage(messages.crashedBody),
+						timestamp: DateTime.toEpochMillis(crash.at),
+						dismissible: true,
+						onDismiss: Message.DismissedCrash(),
+						actions: [
+							ButtonLink(h, {
+								href: AppRoute.InstanceLogs.href({ params: { id } }),
+							}).children(TerminalSquareIcon(h), intl.formatMessage(messages.viewLogs)),
+						],
+					}).class('mb-4'),
+			),
+			h.div.class('px-6 pb-6', fixed && 'min-h-0 flex-1 overflow-y-auto').children(h.slots.default),
 			MinecraftRequiredModal(h, {
 				props: { open: model.minecraftRequired },
 				onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
@@ -560,6 +533,24 @@ export const InstanceFrameNoDeps = Html.component({
 					Duplicate: () => Message.ClickedDuplicate(),
 					Delete: () => Message.DeletedFromSettings(),
 					OpenAppSettings: ({ tab }) => Message.OpenedAppSettings({ tab }),
+				},
+			}),
+			DuplicateInstanceModal(h, {
+				key: `duplicate:${model.duplicateRun}`,
+				props: { open: model.duplicating, instance },
+				onEmit: { Closed: () => Message.ClosedDuplicate() },
+			}),
+			IconEditorModal(h, {
+				key: 'icon-editor',
+				props: {
+					open: model.iconEditor,
+					config: instance.iconConfig,
+					recents: AsyncResult.isSuccess(h.queries.recentIcons) ? h.queries.recentIcons.value : [],
+					saving: h.isRunning(SaveEditedIcon),
+				},
+				onEmit: {
+					Save: ({ config, symbolAsset }) => Message.SavedIcon({ config, symbolAsset }),
+					Hide: () => Message.ToggledIconEditor({ open: false }),
 				},
 			}),
 			model.exporting &&
@@ -603,16 +594,19 @@ const header = (
 	{
 		playing,
 		starting,
-		hidden,
-		menu,
+		showPlayTime,
+		model,
 	}: {
 		readonly playing: boolean
 		readonly starting: boolean
-		readonly hidden: boolean
-		readonly menu: 'more' | 'context' | null
+		readonly showPlayTime: boolean
+		readonly model: {
+			readonly menu: 'more' | 'context' | null
+			readonly iconMenu: boolean
+			readonly shift: boolean
+		}
 	},
 ) => {
-	const playtime = playtimeLabel(timePlayed(instance))
 	const stopping = h.isRunning(StopInstance)
 	const playButton = playing
 		? Button(h, { type: 'colored', color: 'red', size: 'xl', disabled: stopping })
@@ -654,6 +648,7 @@ const header = (
 	const moreLabel = intl.formatMessage(messages.moreActions)
 	return PageHeader<Message, FileUrls.FileUrls>(h, {
 		title: instance.name,
+		rowClass: 'md:items-center',
 		leading: [
 			InstanceIcon(h, {
 				props: {
@@ -664,61 +659,11 @@ const header = (
 				},
 			}),
 		],
-		badges: [
-			instance.launchBlocked
-				? PageHeaderBadgeItem(h, {
-						icon: LockIcon,
-						ariaLabel: 'Locked instance information',
-						class: '!border-orange !bg-highlight-orange !text-orange',
-						children: ['Locked'],
-					})
-				: instance.sharedInstance !== null &&
-					!instance.quarantined &&
-					PageHeaderBadgeItem(h, {
-						key: 'shared',
-						class: '!border-blue !bg-highlight-blue !text-blue',
-						tooltip: intl.formatMessage(
-							instance.sharedInstance.role === 'owner'
-								? messages.sharedInstanceOwnerTooltip
-								: messages.sharedInstanceTooltip,
-						),
-						ariaLabel: 'Shared instance information',
-						children: [
-							'Shared',
-							UnknownIcon(h)
-								.class('block size-4 shrink-0 text-current')
-								.attr('aria-hidden', 'true'),
-						],
-					}),
-		],
+		badges: [instanceBadge(h, intl, instance)],
 		metadata: [
 			PageHeaderMetadata(h).children(
-				PageHeaderMetadataItem(h, {
-					key: 'loader',
-					icon: getLoaderIcon(instance.loader),
-					tooltip: 'Mod loader and Minecraft version',
-					children: [loaderLabel(instance)],
-				}),
-				playtime !== undefined &&
-					PageHeaderMetadataItem(h, {
-						key: 'playtime',
-						icon: TimerIcon,
-						tooltip: 'Total playtime',
-						children: [playtime],
-					}),
-				PageHeaderMetadataItem(h, {
-					key: 'last-played',
-					icon: ClockIcon,
-					tooltip: intl.formatMessage(messages.lastPlayed),
-					children: [
-						instance.lastPlayed === null
-							? intl.formatMessage(messages.neverPlayed)
-							: formatRelativeTime(
-									instance.lastPlayed.epochMilliseconds,
-									new Intl.RelativeTimeFormat(intl.locale, { numeric: 'auto' }),
-								),
-					],
-				}),
+				loaderItem(h, intl, instance),
+				playedItems(h, intl, instance, { showPlayTime }),
 			),
 		],
 		actions: [
@@ -734,14 +679,29 @@ const header = (
 				ActionMenu(h, {
 					key: 'more',
 					label: moreLabel,
-					open: menu === 'more',
+					open: model.menu === 'more',
 					onOpenChange: (open) => Message.ToggledMenu({ menu: open ? 'more' : null }),
 					options: [
+						folderOption(intl, model.shift, (use) => Message.UsedFolder({ use })),
 						{
-							id: 'open-folder',
-							label: intl.formatMessage(messages.openFolder),
-							icon: FolderOpenIcon,
-							onPick: Message.ClickedOpenFolder(),
+							id: 'edit-icon',
+							label: intl.formatMessage(libraryMessages.editIcon),
+							icon: EditIcon,
+							submenu: {
+								open: model.menu === 'more' && model.iconMenu,
+								onOpenChange: (open) => Message.ToggledIconMenu({ open }),
+								options: iconOptions<Message>(intl, instance, {
+									onChange: (change) => Message.ClickedIcon({ change }),
+									onEdit: Message.ToggledIconEditor({ open: true }),
+								}),
+							},
+						},
+						{
+							id: 'duplicate',
+							label: intl.formatMessage(libraryMessages.duplicate),
+							icon: CopyIcon,
+							disabled: instance.installStage !== 'installed' || instance.quarantined,
+							onPick: Message.ClickedDuplicate(),
 						},
 						...(instance.quarantined
 							? []
@@ -763,12 +723,6 @@ const header = (
 										onPick: Message.ClickedCreateShortcut(),
 									},
 								]),
-						{
-							id: hidden ? 'show-in-library' : 'hide-from-library',
-							label: intl.formatMessage(hidden ? messages.showInLibrary : messages.hideFromLibrary),
-							icon: hidden ? EyeIcon : EyeOffIcon,
-							onPick: Message.ClickedToggleHidden(),
-						},
 					],
 					view: ({ button }) =>
 						Tooltip(h, {
@@ -794,17 +748,18 @@ export const InstanceFrame = InstanceFrameNoDeps.pipe(
 			LocalInstances.layer,
 			Processes.layer,
 			Launching.layer,
-			HiddenInstances.layer,
+			WatchClientSettings.layer,
+			RecentIcons.layer,
+			SaveEditedIcon.layer,
+			ChangeInstanceIcon.layer,
 			Crashes.layer,
 			DismissCrash.layer,
-			DuplicateInstance.layer,
 			CreateShortcut.layer,
 			RemoveInstance.layer,
 			RepairInstance.layer,
 			PlayInstance.layer,
 			StopInstance.layer,
 			UseInstanceFolder.layer,
-			SetInstanceHidden.layer,
 			GoHome.layer,
 		),
 	),

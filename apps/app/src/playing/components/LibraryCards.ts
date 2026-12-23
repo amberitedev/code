@@ -13,16 +13,13 @@ import type { VIntl } from '@amberite/ui/composables/i18n'
 import type { Icon } from '@amberite/ui/icons/Icon'
 import { commonMessages, groupingMessages } from '@amberite/ui/utils/common-messages'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
-import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
-import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
 import MinusIcon from '@modrinth/assets/icons/minus.svg?view'
-import PaletteIcon from '@modrinth/assets/icons/palette.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
@@ -33,7 +30,6 @@ import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import CloudIcon from '@modrinth/assets/icons/tags/categories/cloud.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
-import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -45,6 +41,7 @@ import { isPicked, type LibrarySelection, pickKey, UNGROUPED } from '../library.
 import { LibraryMessage } from '../libraryMessage.ts'
 import { giveUpLabel, messages } from '../libraryText.ts'
 import { drawnIcon } from './DrawnIcon.ts'
+import { folderOption, iconOptions } from './instanceMenu.ts'
 import { LibraryCard } from './LibraryCard.ts'
 
 const SHOWN_ON_HOVER =
@@ -255,7 +252,6 @@ export const instanceMenu = (
 		onOpenChange: (open: boolean) => LibraryMessage.ToggledSubmenu({ id, open }),
 		options: options.filter((option) => option !== false),
 	})
-	const hasIcon = instance.iconPath !== null
 	const options: ReadonlyArray<ActionMenuOption<LibraryMessage> | false> = [
 		playing
 			? {
@@ -284,43 +280,29 @@ export const instanceMenu = (
 			),
 		},
 		{
-			id: 'folder',
-			label: t(state.shift ? messages.copyPath : commonMessages.openFolderButton),
-			icon: state.shift ? ClipboardCopyIcon : FolderOpenIcon,
+			...folderOption(state.intl, state.shift, (use) =>
+				LibraryMessage.UsedFolder({ instanceId: id, use }),
+			),
 			divided: true,
-			onPick: LibraryMessage.UsedFolder({ instanceId: id, use: state.shift ? 'copy' : 'open' }),
 		},
 		{
 			id: 'edit-icon',
 			label: t(messages.editIcon),
 			icon: EditIcon,
-			submenu: submenu('edit-icon', [
-				{
-					id: 'pick',
-					label: t(hasIcon ? messages.replaceIcon : messages.selectIcon),
-					icon: UploadIcon,
-					onPick: LibraryMessage.ClickedIcon({ instanceId: id, change: 'pick' }),
-				},
-				{
-					id: 'create',
-					label: t(instance.iconConfig === null ? messages.createIcon : messages.editCreatedIcon),
-					icon: PaletteIcon,
-					onPick: LibraryMessage.ClickedEditIcon({ instanceId: id }),
-				},
-				hasIcon && {
-					id: 'remove',
-					label: t(messages.removeIcon),
-					icon: TrashIcon,
-					onPick: LibraryMessage.ClickedIcon({ instanceId: id, change: 'remove' }),
-				},
-			]),
+			submenu: submenu(
+				'edit-icon',
+				iconOptions<LibraryMessage>(state.intl, instance, {
+					onChange: (change) => LibraryMessage.ClickedIcon({ instanceId: id, change }),
+					onEdit: LibraryMessage.ClickedEditIcon({ instanceId: id }),
+				}),
+			),
 		},
 		{
 			id: 'duplicate',
 			label: t(messages.duplicate),
 			icon: CopyIcon,
 			disabled: !installed || instance.quarantined,
-			onPick: LibraryMessage.ClickedDuplicate({ instance: { id, name } }),
+			onPick: LibraryMessage.ClickedDuplicate({ instanceId: id }),
 		},
 		{
 			id: 'create-shortcut',

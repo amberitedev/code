@@ -24,12 +24,14 @@ import {
 	type InstanceGroups as Groups,
 	type MinecraftAccountRequired,
 } from '@amberite/contracts/playing'
+import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
+import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
@@ -40,6 +42,7 @@ import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
+import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -56,7 +59,6 @@ import {
 	CreateInstanceGroup,
 	CreateShortcut,
 	DeleteInstanceGroup,
-	DuplicateInstance,
 	GiveUpShare,
 	PlayInstance,
 	RemoveInstance,
@@ -107,6 +109,7 @@ import { LibraryMessage } from '../libraryMessage.ts'
 import { GameVersions } from '../versions.ts'
 import { CopyText } from '../../CopyText.ts'
 import { giveUpLabel, messages } from '../libraryText.ts'
+import { DuplicateInstanceModal } from './DuplicateInstanceModal.ts'
 import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
 import { GroupEditor, LibraryGroupEditor, selectGroupName } from './LibraryGroupEditor.ts'
 import { JumpIn } from './JumpIn.ts'
@@ -267,6 +270,9 @@ const Model = Schema.Struct({
 		Schema.Struct({ instanceId: Schema.String, open: Schema.Boolean, run: Schema.Number }),
 	),
 	/** The instance whose icon is being drawn. */
+	duplicating: Schema.NullOr(
+		Schema.Struct({ instanceId: Schema.String, open: Schema.Boolean, run: Schema.Number }),
+	),
 	iconEditor: Schema.NullOr(Schema.Struct({ instanceId: Schema.String, open: Schema.Boolean })),
 	/** The group whose name is being typed over. */
 	renaming: Schema.NullOr(Schema.String),
@@ -285,6 +291,7 @@ const atRest = {
 	minecraftRequired: false,
 	groupEditor: null,
 	settings: null,
+	duplicating: null,
 	iconEditor: null,
 	renaming: null,
 	deletingGroup: null,
@@ -474,25 +481,13 @@ export const LibraryNoDeps = Html.component({
 		ClickedStop: ($, { instanceId }) => $.run(StopInstance.make({ instanceId }).pipe(finished)),
 		UsedFolder: ($, { instanceId, use }) =>
 			$.run(UseInstanceFolder.make({ instanceId, use }).pipe(finished)),
-		ClickedDuplicate: ($, { instance: { id, name } }) =>
-			$.run(
-				DuplicateInstance.make({ instanceId: id, name }).pipe(
-					Command.match({
-						onSuccess: () => Message.Duplicated({ name }),
-						onFailure: ({ reason }) => Message.FailedAction({ reason }),
-					}),
-				),
-			),
-		Duplicated: ($, { name }) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: $.reads.intl.formatMessage(messages.duplicated, { name }),
-						type: 'info',
-					},
-				}),
-			),
+		ClickedDuplicate: ($, { instanceId }) =>
+			$.evolve({
+				duplicating: { instanceId, open: true, run: ($.model.duplicating?.run ?? 0) + 1 },
+				settings: $.model.settings && { ...$.model.settings, open: false },
+			}),
+		ClosedDuplicate: ($) =>
+			$.evolve({ duplicating: $.model.duplicating && { ...$.model.duplicating, open: false } }),
 		ClickedCreateShortcut: ($, { instance }) =>
 			$.run(
 				CreateShortcut.make({ instanceId: instance.id, instanceName: instance.name }).pipe(
@@ -838,6 +833,7 @@ export const LibraryNoDeps = Html.component({
 		const groups = libraryGroups(all, view, userGroups)
 		const instanceOf = (id: string | undefined) => instances.find((instance) => instance.id === id)
 		const configured = instanceOf(model.settings?.instanceId)
+		const duplicated = instanceOf(model.duplicating?.instanceId)
 		const drawn = instanceOf(model.iconEditor?.instanceId)
 		return h.div.children(
 			ActionMenu(h, {
@@ -954,10 +950,16 @@ export const LibraryNoDeps = Html.component({
 					props: { open: model.settings?.open === true, instance: configured },
 					onEmit: {
 						Closed: () => Message.ClosedSettings(),
-						Duplicate: () => Message.ClickedDuplicate({ instance: configured }),
+						Duplicate: () => Message.ClickedDuplicate({ instanceId: configured.id }),
 						Delete: () => Message.ClickedDelete({ instances: [configured] }),
 						OpenAppSettings: ({ tab }) => Message.OpenedAppSettings({ tab }),
 					},
+				}),
+			duplicated !== undefined &&
+				DuplicateInstanceModal(h, {
+					key: `duplicate:${model.duplicating?.run}`,
+					props: { open: model.duplicating?.open === true, instance: duplicated },
+					onEmit: { Closed: () => Message.ClosedDuplicate() },
 				}),
 			drawn !== undefined &&
 				IconEditorModal(h, {
@@ -988,22 +990,7 @@ export const LibraryNoDeps = Html.component({
 					AfterHide: () => undefined,
 				},
 			}),
-			ConfirmModal(h, {
-				key: 'give-up-share',
-				props: {
-					open: model.givingUp.length > 0,
-					title: t(giveUpLabel(model.givingUp), { count: model.givingUp.length }),
-					description: giveUpDescription(intl, model.givingUp),
-					proceedIcon: model.givingUp.some(({ owned }) => owned) ? UnlinkIcon : LogOutIcon,
-					proceedLabel: t(giveUpLabel(model.givingUp), { count: model.givingUp.length }),
-					danger: true,
-				},
-				onEmit: {
-					Proceed: () => Message.ConfirmedGiveUp(),
-					Hide: () => Message.CancelledGiveUp(),
-					AfterHide: () => undefined,
-				},
-			}),
+			giveUpModal(h, intl, model.givingUp),
 			ConfirmModal(h, {
 				key: 'delete-group',
 				props: {
@@ -1035,6 +1022,7 @@ const hasDialog = (model: typeof Model.Type) =>
 	model.groupEditor?.open === true ||
 	model.settings?.open === true ||
 	model.iconEditor?.open === true ||
+	model.duplicating?.open === true ||
 	model.minecraftRequired
 
 const failure = (
@@ -1079,6 +1067,42 @@ const giveUpDescription = (intl: VIntl, shares: ReadonlyArray<AccessibleShare>) 
 				]
 	}
 	return [...about(true), ...about(false)].join(' ')
+}
+
+/** Asks before leaving shares, or before the owner stops sharing them. */
+const giveUpModal = (h: Html.H<Message>, intl: VIntl, shares: ReadonlyArray<AccessibleShare>) => {
+	const t = intl.formatMessage
+	const values = { count: shares.length }
+	const stops = shares.some(({ owned }) => owned)
+	return NewModal(h, {
+		key: 'give-up-share',
+		props: {
+			open: shares.length > 0,
+			header: t(giveUpLabel(shares), values),
+			fade: 'warning',
+			maxWidth: '500px',
+			hasActions: true,
+		},
+		onEmit: { Hide: () => Message.CancelledGiveUp(), AfterHide: () => undefined },
+		slots: {
+			body: Admonition(h, {
+				type: 'warning',
+				header: t(stops ? messages.stoppingSharing : messages.leavingShare, values),
+				body: giveUpDescription(intl, shares),
+			}).class('shadow-none'),
+			actions: h.div.class('flex justify-end gap-2').children(
+				Button(h, { type: 'outlined' })
+					.on('click', Message.CancelledGiveUp())
+					.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
+				Button(h, { type: 'colored', color: 'orange' })
+					.on('click', Message.ConfirmedGiveUp())
+					.children(
+						(stops ? UnlinkIcon : LogOutIcon)(h).attr('aria-hidden', 'true'),
+						t(giveUpLabel(shares), values),
+					),
+			),
+		},
+	})
 }
 
 /** A tab with nothing on it, whatever the search and the filters say. */
@@ -1169,7 +1193,6 @@ export const Library = LibraryNoDeps.pipe(
 			PlayInstance.layer,
 			StopInstance.layer,
 			UseInstanceFolder.layer,
-			DuplicateInstance.layer,
 			CreateShortcut.layer,
 			SetInstanceHidden.layer,
 			SetGroupMemberships.layer,

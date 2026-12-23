@@ -6,7 +6,6 @@ import { FAVORITES_GROUP_ID, MinecraftAccountRequired } from '@amberite/contract
 import { GroupedRows, GroupedRowsEvents } from '@amberite/ui/components/base/GroupedRows'
 import { GroupHeader, GroupHeaderEvents } from '@amberite/ui/components/base/GroupHeader'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
-import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
 import { AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { I18n } from '@amberite/ui/providers/i18n'
 import * as DateTime from 'effect/DateTime'
@@ -67,7 +66,7 @@ const openModal = (description: string, title?: string) =>
 			(node) =>
 				node.tag === undefined &&
 				node.props?.['open'] === true &&
-				(title === undefined || node.props['title'] === title),
+				(title === undefined || [node.props['title'], node.props['header']].includes(title)),
 		)
 	})
 
@@ -348,7 +347,7 @@ it.effect('asks before leaving a share it has not installed', () =>
 				.childEmit(Menu, 'menu:none::Skyblock', { _tag: 'Picked', value: 'give-up' })
 				.expect(openModal('the leave prompt', 'Leave shared instance'))
 				.toExist()
-				.childEmit(ConfirmModal, 'give-up-share', ConfirmModalEvents.Proceed())
+				.click(button('Leave shared instance'))
 				.expectExact(GiveUpShare)
 				.resolve(GiveUpShare, Component.noop),
 		onCloud,

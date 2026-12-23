@@ -13,6 +13,7 @@ import {
 	randomIcon,
 } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { renderIcon } from '@amberite/ui/components/base/icon-editor-modal/render-icon'
+import { InstanceIconPicker } from '@amberite/ui/components/base/InstanceIconPicker'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { SearchableCombobox } from '@amberite/ui/components/base/SearchableCombobox'
 import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
@@ -30,12 +31,9 @@ import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import FolderSearchIcon from '@modrinth/assets/icons/folder-search.svg?view'
 import LeftArrowIcon from '@modrinth/assets/icons/left-arrow.svg?view'
-import PaletteIcon from '@modrinth/assets/icons/palette.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
-import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
-import XIcon from '@modrinth/assets/icons/x.svg?view'
 import { Dialog } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
@@ -115,15 +113,6 @@ const messages = defineMessages({
 	importDescription: {
 		id: 'creation-flow.modal.setup-type.option.import-instance.description',
 		defaultMessage: 'Import an instance from Prism, CurseForge, or similar.',
-	},
-	uploadIcon: { id: 'creation-flow.modal.custom-setup.icon.select', defaultMessage: 'Upload' },
-	randomizeIcon: {
-		id: 'creation-flow.modal.custom-setup.icon.randomize',
-		defaultMessage: 'Randomize',
-	},
-	customizeIcon: {
-		id: 'creation-flow.modal.custom-setup.icon.customize',
-		defaultMessage: 'Customize',
 	},
 	nameLabel: { id: 'creation-flow.modal.custom-setup.name.label', defaultMessage: 'Name' },
 	namePlaceholder: {
@@ -982,41 +971,23 @@ const NewInstanceModalNoDeps = Html.component({
 							),
 						label(project.title),
 					),
-				h.div.class('flex items-center gap-2.5').children(
-					h.div.class('group relative size-[7.75rem] shrink-0').children(
-						InstanceIcon(h, {
-							props: {
-								instanceId: 'new-instance',
-								name: '',
-								iconPath: icon?.path ?? null,
-								size: '100%',
-							},
-						}),
-						icon !== null &&
-							h.div
-								.class(
-									'pointer-events-none absolute right-1.5 top-1.5 opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100',
-								)
-								.children(
-									Button(h, { size: 'sm' })
-										.class('!p-2')
-										.attr('aria-label', intl.formatMessage(commonMessages.removeImageButton))
-										.on('click', Message.ClickedRemoveIcon())
-										.children(XIcon(h)),
-								),
-					),
-					h.div.class('flex flex-col gap-1.5').children(
-						Button(h, { type: 'outlined' })
-							.on('click', Message.ClickedUploadIcon())
-							.children(UploadIcon(h), intl.formatMessage(messages.uploadIcon)),
-						Button(h, { type: 'outlined', disabled: h.isRunning(RandomizeIcon) })
-							.on('click', Message.ClickedRandomizeIcon())
-							.children(RefreshCwIcon(h), intl.formatMessage(messages.randomizeIcon)),
-						Button(h, { type: 'outlined' })
-							.on('click', Message.ToggledIconEditor({ open: true }))
-							.children(PaletteIcon(h), intl.formatMessage(messages.customizeIcon)),
-					),
-				),
+				InstanceIconPicker(h, {
+					intl,
+					picture: InstanceIcon(h, {
+						props: {
+							instanceId: 'new-instance',
+							name: '',
+							iconPath: icon?.path ?? null,
+							size: '100%',
+							noShadow: true,
+						},
+					}),
+					randomizing: h.isRunning(RandomizeIcon),
+					onUpload: Message.ClickedUploadIcon(),
+					onRemove: icon === null ? undefined : Message.ClickedRemoveIcon(),
+					onRandomize: Message.ClickedRandomizeIcon(),
+					onCustomize: Message.ToggledIconEditor({ open: true }),
+				}),
 				h.div.class('flex flex-col gap-2').children(
 					label(intl.formatMessage(messages.nameLabel)),
 					Input(h, {
