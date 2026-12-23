@@ -44,8 +44,8 @@ const notBlank = (name: string) => name.trim() !== ''
 
 /**
  * The row above a group of items: a chevron that folds it, its name and count. An `editable` group
- * is renamed by its name, and gets buttons to move, rename and delete it while hovered. The owner
- * keeps the name, the order and `collapsed`.
+ * is renamed by its name, and gets buttons to move, rename and delete it while hovered, with the
+ * `actions` slot between the last two. The owner keeps the name, the order and `collapsed`.
  */
 export const GroupHeader = Html.component({
 	name: 'GroupHeader',
@@ -64,6 +64,7 @@ export const GroupHeader = Html.component({
 	model: Schema.Struct({ editing: Schema.Boolean }),
 	message: Message,
 	events: GroupHeaderEvents,
+	slots: ['actions'],
 	reads: { intl: I18n },
 }).make({
 	init: () => ({ editing: false }),
@@ -166,19 +167,22 @@ export const GroupHeader = Html.component({
 					.attrs({ type: 'button', tabindex: '-1', 'aria-hidden': 'true' })
 					.class('h-full min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0')
 					.on('click', Message.ClickedToggle()),
-				editable &&
-					h.div
-						.class(
-							'flex shrink-0 items-center opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/group-header:opacity-100',
-						)
-						.children(
+				h.div
+					.class(
+						'flex shrink-0 items-center opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/group-header:opacity-100',
+					)
+					.children(
+						editable && [
 							up.draw(up.button.on('click', Message.ClickedMove({ up: true }))),
 							down.draw(down.button.on('click', Message.ClickedMove({ up: false }))),
 							rename.draw(rename.button.on('click', Message.SetEditing({ editing: true }))),
+						],
+						h.slots.actions,
+						editable &&
 							remove.draw(
 								remove.button.on('click', ({ shift }) => Message.ClickedDelete({ shift })),
 							),
-						),
+					),
 			)
 	},
 })

@@ -29,7 +29,12 @@ export const ShareInvitePage = Html.component({
 			main: JoinShare(h, {
 				key: h.props.inviteId,
 				props: { source: { _tag: 'Link', inviteId: h.props.inviteId } },
-				onEmit: { Closed: () => Message.Closed(), Joined: () => undefined },
+				onEmit: {
+					Closed: () => Message.Closed(),
+					Joined: () => undefined,
+					Accepted: () => undefined,
+					Skipped: () => undefined,
+				},
 			}),
 		}),
 })

@@ -3,6 +3,7 @@ import { Cores } from '@amberite/client-runtime/core'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
+import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
 import { AccessibleShares, AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
 import { InstanceLink, InstanceUpdate } from '@amberite/contracts/engine'
 import { MinecraftAccountRequired, QuickPlay } from '@amberite/contracts/playing'
@@ -17,6 +18,7 @@ import * as Stream from 'effect/Stream'
 import { Command } from 'effect/ui'
 
 import { joinAddress } from '../servers/servers.ts'
+import { GroupMembership } from './library.ts'
 
 /** Why an action on an instance did not happen, as the user reads it. */
 export class ActionFailed extends Schema.TaggedError<ActionFailed>()('ActionFailed', {
@@ -230,17 +232,58 @@ export class SetInstanceGroups extends Command.Service<SetInstanceGroups>()(
 	)
 }
 
-/** A new library group, first after Favorites. */
-export class CreateInstanceGroup extends Command.Service<CreateInstanceGroup>()(
-	'playing/CreateInstanceGroup',
-	{ args: { name: Schema.String }, error: ActionFailed },
+/** Replaces the groups of several instances at once. It shows right away, and goes back if it fails. */
+export class SetGroupMemberships extends Command.Service<SetGroupMemberships>()(
+	'playing/SetGroupMemberships',
+	{
+		args: { updates: Schema.Array(GroupMembership) },
+		error: ActionFailed,
+		optimistic: ({ updates }) => [
+			InstanceGroups.patch({}, ({ groups, memberships }) => ({
+				groups,
+				memberships: {
+					...memberships,
+					...Object.fromEntries(updates.map(({ instanceId, groupIds }) => [instanceId, groupIds])),
+				},
+			})),
+		],
+	},
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Desktop,
 			(desktop) =>
-				({ name }) =>
-					desktop.CreateInstanceGroup({ name }).pipe(Effect.asVoid, Effect.mapError(failed)),
+				({ updates }) =>
+					desktop.SetInstanceGroupMemberships({ updates }).pipe(Effect.mapError(failed)),
+		),
+	)
+}
+
+/**
+ * A new library group, first after Favorites, with `members` added to it on top of the groups they
+ * list. Answers its id.
+ */
+export class CreateInstanceGroup extends Command.Service<CreateInstanceGroup>()(
+	'playing/CreateInstanceGroup',
+	{
+		args: {
+			name: Schema.String,
+			members: Schema.Array(GroupMembership),
+		},
+		success: Schema.String,
+		error: ActionFailed,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(Desktop, (desktop) =>
+			Effect.fn('CreateInstanceGroup')(function* ({ name, members }) {
+				const { id } = yield* desktop.CreateInstanceGroup({ name })
+				if (members.length > 0)
+					yield* desktop.SetInstanceGroupMemberships({
+						updates: members.map((member) => ({ ...member, groupIds: [...member.groupIds, id] })),
+					})
+				return id
+			}, Effect.mapError(failed)),
 		),
 	)
 }

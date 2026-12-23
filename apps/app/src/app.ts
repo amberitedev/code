@@ -244,6 +244,7 @@ const ShellView = Html.component({
 					HomePage(h, {
 						onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'setup-type' }),
 						onImport: ShellMessage.OpenedNewInstance({ tab: 'import-instance' }),
+						onOpenAppSettings: instanceSettingsTab,
 					}),
 				Servers: () =>
 					ServersPage(h, {

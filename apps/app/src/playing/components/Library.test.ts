@@ -1,27 +1,35 @@
 import { CoreOffline } from '@amberite/client-runtime/instances'
+import type { AccessibleShare, JoinPreview } from '@amberite/client-runtime/queries/sharing'
 import type { ListedCore } from '@amberite/contracts/backend'
 import type { Instance } from '@amberite/contracts/engine'
 import { FAVORITES_GROUP_ID, MinecraftAccountRequired } from '@amberite/contracts/playing'
+import { GroupedRows, GroupedRowsEvents } from '@amberite/ui/components/base/GroupedRows'
+import { GroupHeader, GroupHeaderEvents } from '@amberite/ui/components/base/GroupHeader'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
+import { AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { I18n } from '@amberite/ui/providers/i18n'
 import * as Effect from 'effect/Effect'
-import { Component } from 'effect/ui'
+import { Command, Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { SortableList, SortableListEvents } from 'effect/ui/kit'
+import { Menu, SortableList, SortableListEvents, Tabs, TabsEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
+import { InstallShare, JoinShare, JoinShareEvents } from '../../sharing/components/JoinShare.ts'
 import {
 	CreateInstanceGroup,
 	GiveUpShare,
 	PlayInstance,
+	SetGroupMemberships,
 	SetInstanceGroupOrder,
 } from '../commands.ts'
-import { defaultLibraryDisplay } from '../library.ts'
+import { SaveLibraryView } from '../keptLibraryView.ts'
+import { defaultLibraryView, type LibraryView, UNGROUPED } from '../library.ts'
+import { LibraryMessage } from '../libraryMessage.ts'
 import { instance, onCore, share } from '../testInstance.ts'
-import { LibraryEvents, LibraryNoDeps, SaveLibraryDisplay } from './Library.ts'
+import { LibraryEvents, LibraryNoDeps } from './Library.ts'
 
 const home: ListedCore = {
 	id: 'home',
@@ -34,9 +42,15 @@ const home: ListedCore = {
 	lastSeen: '2026-12-01T00:00:00Z',
 }
 
-/** Instances on screen: the search field focuses its input on click. */
+/** The toolbar over a tab with entries: its search field and menus each run a mount. */
+const withToolbar = (s: HtmlScene.Steps<typeof LibraryNoDeps>) =>
+	s
+		.expectMount(FocusInputOnClick({}))
+		.expectMount(HtmlLocator.role('button', { name: /^Sort:/ }), AnimateWidth({}))
+		.expectMount(HtmlLocator.role('button', { name: /^Group by/ }), AnimateWidth({}))
+
 const listed = (s: HtmlScene.Steps<typeof LibraryNoDeps>, instances: ReadonlyArray<Instance>) =>
-	s.loaded('instances', instances)
+	withToolbar(s.loaded('instances', instances))
 
 /** An open child modal. A Scene draws a child component as a node of its props. */
 const openModal = (description: string, title?: string) =>
@@ -59,13 +73,27 @@ const card = (name: string) => HtmlLocator.role('link', { name: `Open ${name}` }
 
 const scene = (
 	steps: (scene: HtmlScene.Steps<typeof LibraryNoDeps>) => void,
-	display = defaultLibraryDisplay,
+	{
+		createdInstance = true,
+		view = defaultLibraryView,
+	}: Partial<{
+		readonly createdInstance: boolean
+		readonly view: LibraryView
+	}> = {},
 ) =>
 	Effect.map(HtmlScene.make(LibraryNoDeps, {}), (scene) =>
 		steps(
 			scene
 				.shared(I18n, englishIntl)
-				.loaded('display', display)
+				.loaded('view', view)
+				.loaded('friends', { userId: 'me', friends: [], blocked: [], connection: 'online' })
+				.loaded('runs', [])
+				.loaded('onboarding', {
+					createdInstance,
+					signedIntoMinecraft: true,
+					signedIntoAccount: true,
+					showChecklist: false,
+				})
 				.loaded('processes', [])
 				.loaded('launching', [])
 				.loaded('hidden', ['Hidden'])
@@ -73,40 +101,58 @@ const scene = (
 				.loaded('cores', [home])
 				.loaded('servers', { coreId: 'home' }, [])
 				.loaded('shares', [])
-				.loaded('groups', { groups: [], memberships: {} })
-				.expectMount(FocusInputOnClick({})),
+				.loaded('groups', { groups: [], memberships: {} }),
 		),
 	)
 
 it.effect('welcomes a user with no instances and asks to create one', () =>
+	scene(
+		(s) =>
+			s
+				.loaded('instances', [])
+				.expect(HtmlLocator.role('heading', { name: 'Welcome to Amberite' }))
+				.toExist()
+				.click(HtmlLocator.role('button', { name: 'Create an instance' }))
+				.emitted(LibraryEvents.RequestedNewInstance()),
+		{ createdInstance: false },
+	),
+)
+
+it.effect('says each tab is empty once the user has had an instance', () =>
 	scene((s) =>
 		s
 			.loaded('instances', [])
-			.expect(HtmlLocator.role('heading', { name: 'Welcome to Amberite' }))
+			.expect(HtmlLocator.role('heading', { name: 'No instances yet' }))
 			.toExist()
-			.click(HtmlLocator.role('button', { name: 'Create an instance' }))
-			.emitted(LibraryEvents.RequestedNewInstance()),
+			.expect(HtmlLocator.role('button', { name: 'New instance' }))
+			.toHaveCount(1)
+			.childEmit(
+				Tabs,
+				'tabs',
+				TabsEvents.Selected({ value: 'cloud', activationDirection: 'right' }),
+			)
+			.resolve(SaveLibraryView, Component.noop)
+			.expect(HtmlLocator.role('heading', { name: 'No shared instances available' }))
+			.toExist(),
 	),
 )
 
 it.effect('moves a group of the user', () =>
-	scene(
-		(s) =>
-			listed(s, [instance('Survival')])
-				.loaded('groups', {
-					groups: [
-						{ id: FAVORITES_GROUP_ID, name: 'Favorites' },
-						{ id: 'building', name: 'Building' },
-						{ id: 'farming', name: 'Farming' },
-					],
-					memberships: {},
-				})
-				.expect(HtmlLocator.role('button', { name: 'Move Farming' }))
-				.toExist()
-				.childEmit(SortableList, SortableListEvents.Reordered({ from: 1, to: 0 }))
-				.expectExact(SetInstanceGroupOrder)
-				.resolve(SetInstanceGroupOrder, Component.noop),
-		{ ...defaultLibraryDisplay, groupBy: 'group' },
+	scene((s) =>
+		listed(s, [instance('Survival')])
+			.loaded('groups', {
+				groups: [
+					{ id: FAVORITES_GROUP_ID, name: 'Favorites' },
+					{ id: 'building', name: 'Building' },
+					{ id: 'farming', name: 'Farming' },
+				],
+				memberships: {},
+			})
+			.expect(HtmlLocator.role('button', { name: 'Move Farming' }))
+			.toExist()
+			.childEmit(SortableList, SortableListEvents.Reordered({ from: 1, to: 0 }))
+			.expectExact(SetInstanceGroupOrder)
+			.resolve(SetInstanceGroupOrder, Component.noop),
 	),
 )
 
@@ -124,7 +170,8 @@ it.effect('shows the visible instances that match the search', () =>
 			.toBeAbsent()
 			.type(HtmlLocator.role('textbox'), 'nothing')
 			.expect(Locator.text('No instances match your search.'))
-			.toExist(),
+			.toExist()
+			.resolve(SaveLibraryView, Component.noop),
 	),
 )
 
@@ -149,11 +196,15 @@ it.effect('makes a group, groups the library by them, and asks before deleting o
 				Locator.inside(Locator.tag('form'), Locator.className('self-stretch')),
 				FocusInputOnClick({}),
 			)
+			.expectMount(
+				Locator.inside(Locator.className('h-[400px]'), Locator.className('self-stretch')),
+				FocusInputOnClick({}),
+			)
 			.type(HtmlLocator.role('textbox', { name: 'Group name' }), 'Building')
-			.click(HtmlLocator.role('button', { name: 'Save' }))
-			.expectExact(SaveLibraryDisplay, CreateInstanceGroup)
-			.resolve(SaveLibraryDisplay, Component.noop)
-			.resolve(CreateInstanceGroup, Component.noop)
+			.click(HtmlLocator.role('button', { name: 'Create group' }))
+			.expectExact(CreateInstanceGroup)
+			.resolve(CreateInstanceGroup, 'building')
+			.resolve(SaveLibraryView, Component.noop)
 			.loaded('groups', {
 				groups: [
 					{ id: FAVORITES_GROUP_ID, name: 'Favorites' },
@@ -161,11 +212,52 @@ it.effect('makes a group, groups the library by them, and asks before deleting o
 				],
 				memberships: { Survival: ['building'] },
 			})
-			.expect(HtmlLocator.role('button', { name: 'Collapse group' }))
-			.toHaveCount(2)
-			.click(HtmlLocator.role('button', { name: 'Delete group' }))
+			.childEmit(
+				GroupHeader,
+				'header:building',
+				GroupHeaderEvents.RequestedDelete({ shift: false }),
+			)
 			.expect(openModal('the delete group prompt', 'Delete group'))
 			.toExist(),
+	),
+)
+
+it.effect('moves the dropped cards to the group, all in one go', () =>
+	scene(
+		(s) =>
+			listed(s, [instance('Survival'), instance('Creative')])
+				.loaded('groups', { groups: [{ id: 'building', name: 'Building' }], memberships: {} })
+				.childEmit(
+					GroupedRows,
+					'groups',
+					GroupedRowsEvents.Moved({
+						ids: [`${UNGROUPED}:Survival`, `${UNGROUPED}:Creative`],
+						group: 'building',
+					}),
+				)
+				.expectExact(
+					SetGroupMemberships.make({
+						updates: [
+							{ instanceId: 'Survival', groupIds: ['building'] },
+							{ instanceId: 'Creative', groupIds: ['building'] },
+						],
+					}).pipe(
+						Command.match({
+							onSuccess: LibraryMessage.PlacedCards,
+							onFailure: LibraryMessage.FailedAction,
+						}),
+					),
+				)
+				.resolve(SetGroupMemberships, Component.noop),
+		{
+			view: {
+				...defaultLibraryView,
+				displays: {
+					...defaultLibraryView.displays,
+					installed: { ...defaultLibraryView.displays.installed, groupBy: 'group' },
+				},
+			},
+		},
 	),
 )
 
@@ -182,16 +274,78 @@ it.effect("shows a Core's servers as last seen while the Core is off", () =>
 )
 
 const skyblock = share('Skyblock')
+const oneblock = share('Oneblock')
+
+/** The library on its Cloud tab, with these shares to install. */
+const cloud = (s: HtmlScene.Steps<typeof LibraryNoDeps>, shares: ReadonlyArray<AccessibleShare>) =>
+	withToolbar(s.loaded('instances', [instance('Survival')]).loaded('shares', shares))
+const onCloud = { view: { ...defaultLibraryView, tab: 'cloud' as const } }
+
+const button = (name: string) => HtmlLocator.role('button', { name })
+
+/** The line on a card that says its share waits. */
+const pending = Locator.attr('title', 'Pending install')
+
+/** The circle that picks the card at `index`. */
+const circle = (index: number) =>
+	Locator.make(`the circle of card ${index}`, (root) =>
+		Locator.all(root, button('Select instance')).slice(index, index + 1),
+	)
+
+const previewOf = ({ id, name, loader, gameVersion }: AccessibleShare): JoinPreview => ({
+	sharedInstanceId: id,
+	name,
+	loader,
+	gameVersion,
+	modCount: 3,
+	inviter: null,
+	managerId: null,
+	serverManagerName: null,
+	serverManagerIconUrl: null,
+	instanceIconUrl: null,
+	instanceIconConfig: null,
+	installed: null,
+})
+
+it.effect('marks every picked share as pending from the click on Install', () =>
+	scene(
+		(s) =>
+			cloud(s, [skyblock, oneblock, share('Left alone')])
+				.click(circle(2))
+				.click(button('Select Oneblock'))
+				.click(button('Install'))
+				.expect(pending)
+				.toHaveCount(2)
+				// Accepting one starts its install and asks about the next.
+				.childEmit(
+					JoinShare,
+					'install:Skyblock',
+					JoinShareEvents.Accepted({ preview: previewOf(skyblock) }),
+				)
+				.expectExact(InstallShare)
+				.resolve(InstallShare, 'local:1')
+				.childEmit(JoinShare, 'install:Oneblock', JoinShareEvents.Skipped())
+				.expect(pending)
+				.toHaveCount(1)
+				// The second one is back to what it installs.
+				.click(button('Deselect Skyblock'))
+				.click(button('Deselect Oneblock'))
+				.expect(button('Install Oneblock'))
+				.toExist(),
+		onCloud,
+	),
+)
 
 it.effect('asks before leaving a share it has not installed', () =>
-	scene((s) =>
-		listed(s, [instance('Survival')])
-			.loaded('shares', [skyblock])
-			.click(HtmlLocator.role('menuitem', { name: 'Leave shared instance' }))
-			.expect(openModal('the leave prompt', 'Leave shared instance'))
-			.toExist()
-			.childEmit(ConfirmModal, 'give-up-share', ConfirmModalEvents.Proceed())
-			.expectExact(GiveUpShare)
-			.resolve(GiveUpShare, Component.noop),
+	scene(
+		(s) =>
+			cloud(s, [skyblock])
+				.childEmit(Menu, 'menu:none::Skyblock', { _tag: 'Picked', value: 'give-up' })
+				.expect(openModal('the leave prompt', 'Leave shared instance'))
+				.toExist()
+				.childEmit(ConfirmModal, 'give-up-share', ConfirmModalEvents.Proceed())
+				.expectExact(GiveUpShare)
+				.resolve(GiveUpShare, Component.noop),
+		onCloud,
 	),
 )

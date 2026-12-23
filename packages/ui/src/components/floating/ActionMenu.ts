@@ -1,5 +1,6 @@
 import './ActionMenu.css'
 
+import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -34,6 +35,14 @@ export interface ActionMenuOption<M> {
 	readonly disabled?: boolean | undefined
 	/** Shown on hover, such as why the option is disabled. */
 	readonly tooltip?: string | undefined
+	/** Opens these options in a menu beside this one, in place of a message or link. */
+	readonly submenu?:
+		| {
+				readonly open: boolean
+				readonly onOpenChange: (open: boolean) => M
+				readonly options: ReadonlyArray<ActionMenuOption<M>>
+		  }
+		| undefined
 }
 
 /** The parts `view` draws the menu's openers with. */
@@ -52,13 +61,9 @@ export interface ActionMenuTriggers {
 export const ActionMenu = <M, R = never>(
 	h: Html.H<M>,
 	{
-		key,
-		label,
-		open,
-		options,
-		onOpenChange,
 		view,
 		align = 'end',
+		...menu
 	}: {
 		readonly key: string
 		readonly label: string
@@ -70,15 +75,51 @@ export const ActionMenu = <M, R = never>(
 		readonly align?: 'start' | 'end'
 	},
 ) =>
+	optionsMenu(h, {
+		...menu,
+		position: { side: 'bottom', align, sideOffset: 8 },
+		opener: view,
+	})
+
+type Openers = ActionMenuTriggers & {
+	/** The parent menu's option that opens this one. */
+	readonly item: <B extends View.PartTarget<'div'>>(element: B) => ReturnType<B['attr']>
+}
+
+/** The menu itself, and each submenu in it. */
+const optionsMenu = <M, R>(
+	h: Html.H<M>,
+	{
+		key,
+		label,
+		open,
+		options,
+		onOpenChange,
+		position,
+		opener,
+	}: {
+		readonly key: string
+		readonly label: string
+		readonly open: boolean
+		readonly options: ReadonlyArray<ActionMenuOption<M>>
+		readonly onOpenChange: (open: boolean) => M
+		readonly position:
+			| { readonly side: 'bottom'; readonly align: 'start' | 'end'; readonly sideOffset: number }
+			| {
+					readonly parentItem: string
+					readonly sideOffset: number
+					readonly alignOffset: number
+			  }
+		readonly opener: (parts: Openers) => View.Content<M, R>
+	},
+): View.Content<M, R> =>
 	Menu(h, {
 		key,
 		props: {
 			open,
 			items: options.map(({ id, label, disabled }) => ({ value: id, label, disabled })),
-			side: 'bottom',
-			align,
-			sideOffset: 8,
 			collisionPadding: 8,
+			...position,
 		},
 		onEmit: {
 			RequestedOpen: () => onOpenChange(true),
@@ -90,12 +131,28 @@ export const ActionMenu = <M, R = never>(
 		},
 		view: (menu) => {
 			// A tooltip needs a link or button to hang on, so an option with one is a link item.
-			const itemOf = (option: ActionMenuOption<M>) => {
+			const itemOf = (option: ActionMenuOption<M>): View.Content<M> => {
+				const { submenu } = option
 				const children = [
 					option.icon?.(h).attr('aria-hidden', 'true'),
 					option.label,
 					option.external === true && ExternalIcon(h).attr('aria-hidden', 'true'),
 				]
+				if (submenu !== undefined)
+					return optionsMenu<M, never>(h, {
+						key: `submenu:${option.id}`,
+						label: option.label,
+						...submenu,
+						position: { parentItem: option.id, sideOffset: 10, alignOffset: -8 },
+						opener: ({ item }) =>
+							menu
+								.item({ element: item(h.div), value: option.id })
+								.class(menuItemClass, 'data-[popup-open]:bg-surface-4', toneClass(option))
+								.children(
+									...children,
+									ChevronRightIcon(h).class('ml-auto !text-secondary').attr('aria-hidden', 'true'),
+								),
+					})
 				if (option.href === undefined && option.tooltip === undefined)
 					return menu
 						.item({ element: h.div.key(option.id), value: option.id })
@@ -114,24 +171,31 @@ export const ActionMenu = <M, R = never>(
 					? link
 					: Tooltip(h, { key: `${option.id}:tooltip`, text: option.tooltip, trigger: link })
 			}
+			const nested = 'parentItem' in position
 			return h.div.class('contents').children(
-				view({
+				opener({
 					button: (element) => menu.trigger({ element }),
 					context: (element) => menu.contextTrigger(element),
+					item: (element) => menu.submenuTrigger(element),
 				}),
 				menu.mounted &&
 					menu.positioner(h.div.class(menuPositionerClass)).children(
 						menu
-							.popup(h.div.class(menuPopupClass))
+							.popup(
+								h.div.class(
+									menuPopupClass,
+									nested && 'max-h-[min(24rem,var(--available-height))] overflow-y-auto',
+								),
+							)
 							.attr('aria-label', label)
 							.children(
-								menu.arrow(h.div.class('action-menu-arrow')),
+								!nested && menu.arrow(h.div.class('action-menu-arrow')),
 								options.flatMap((option) => [
 									option.divided === true &&
 										h.div
 											.key(`${option.id}:divider`)
 											.attr('role', 'separator')
-											.class('my-1 h-px bg-surface-5'),
+											.class('my-1 h-px shrink-0 bg-surface-5'),
 									itemOf(option),
 								]),
 							),

@@ -1,12 +1,13 @@
-import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
-import type { Icon } from '@amberite/ui/icons/Icon'
-import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
+import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import type { View } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import type { Html } from 'effect/ui/html'
 
 /**
  * A card of the library, whatever it shows: a square picture over a name and a line about it, or
- * beside them when `compact`. With `link` the whole card opens it; `action` sits on the picture.
+ * beside them when `compact`. `press` is what the whole card does, and `action` sits on the
+ * picture. With `select` it can be picked by the circle in its corner, by a shift-click, and once
+ * something is picked by a click anywhere on it.
  */
 export const LibraryCard = <M, R = never>(
 	h: Html.H<M>,
@@ -16,71 +17,72 @@ export const LibraryCard = <M, R = never>(
 		readonly about: string
 		readonly compact: boolean
 		readonly picture: View.Content<M, R>
-		readonly link?: { readonly href: string; readonly label: string }
+		readonly press?:
+			| { readonly label: string; readonly href: string }
+			| { readonly label: string; readonly onClick: M | undefined }
+			| undefined
 		readonly action?: View.Content<M, R> | undefined
-		readonly menu?: {
-			readonly label: string
-			readonly items: ReadonlyArray<{
-				readonly icon: Icon
-				readonly label: string
-				readonly danger?: boolean
-				readonly onClick: M
-			}>
-		}
+		readonly select?:
+			| {
+					readonly selected: boolean
+					/** Something is picked, so a click on the card picks too. */
+					readonly selecting: boolean
+					/** Names the circle, and the whole card while `selecting`. */
+					readonly label: string
+					readonly cardLabel: string
+					readonly onToggle: (range: boolean) => M
+			  }
+			| undefined
+		/** Dimmed and dead, such as while other cards are being picked. */
+		readonly inert?: boolean
 	},
-) =>
-	h.div
+) => {
+	const { press, select } = card
+	const selected = select?.selected === true
+	const overlayClass = 'absolute inset-0 z-[1] rounded-xl -outline-offset-2'
+	const button = () =>
+		h.button
+			.attr('type', 'button')
+			.class(overlayClass, 'cursor-pointer border-0 bg-transparent p-0')
+	const overlay = () => {
+		if (card.inert === true) return undefined
+		if (select?.selecting === true)
+			return button()
+				.key('select')
+				.attrs({ 'aria-label': select.cardLabel, 'aria-pressed': selected ? 'true' : 'false' })
+				.on('click', ({ shift }) => select.onToggle(shift))
+		if (press === undefined) return undefined
+		if ('href' in press)
+			return h.a
+				.key('open')
+				.attrs({ href: press.href, 'aria-label': press.label, draggable: 'false' })
+				.class(overlayClass)
+				.on('click', ({ shift }) => (shift ? select?.onToggle(true) : undefined), {
+					preventDefault: true,
+				})
+		return button()
+			.key('press')
+			.attr('aria-label', press.label)
+			.on('click', ({ shift }) =>
+				shift && select !== undefined ? select.onToggle(true) : press.onClick,
+			)
+	}
+	return h.div
 		.key(card.key)
 		.class(
-			'group/card card-shadow relative flex w-full min-w-0 select-none overflow-clip border border-solid border-divider bg-surface-3 text-left',
-			card.link !== undefined && 'transition-[filter] hover:brightness-110',
+			'group/card card-shadow relative flex w-full min-w-0 select-none overflow-clip border border-solid bg-surface-3 text-left transition-[border-color,filter]',
+			selected
+				? '[border-color:color-mix(in_srgb,var(--color-text-primary)_40%,transparent)] brightness-110'
+				: 'border-divider',
+			card.inert === true
+				? 'cursor-default opacity-50'
+				: (press !== undefined || select?.selecting === true) && 'hover:brightness-110',
 			card.compact
 				? 'flex-row items-center gap-2.5 rounded-xl p-2.5'
-				: 'flex-col items-start justify-end gap-3 rounded-xl p-3',
+				: 'flex-col items-start justify-end gap-3 rounded-[20px] p-3',
 		)
 		.children(
-			card.link !== undefined &&
-				h.a
-					.attrs({ href: card.link.href, 'aria-label': card.link.label })
-					.class('absolute inset-0 z-[1] rounded-xl -outline-offset-2'),
-			card.menu !== undefined &&
-				h.div
-					.class(
-						'absolute right-1.5 top-1.5 z-[2] opacity-0 transition-opacity group-hover/card:opacity-100 group-focus-within/card:opacity-100',
-					)
-					.children(
-						FloatingMenu(h, {
-							key: `more:${card.key}`,
-							props: {
-								label: card.menu.label,
-								align: 'end',
-								closeOnClick: true,
-								class:
-									'flex size-8 cursor-pointer items-center justify-center rounded-full border-none bg-surface-4 text-primary hover:text-contrast',
-							},
-							slots: {
-								default: MoreVerticalIcon(h).class('size-5'),
-								popper: h.div
-									.attr('role', 'menu')
-									.class('flex min-w-44 flex-col p-1')
-									.children(
-										card.menu.items.map(({ icon, label, danger, onClick }) =>
-											h.button
-												.key(label)
-												.attrs({ type: 'button', role: 'menuitem' })
-												.class(
-													'flex w-full cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent px-3 py-2 text-left',
-													danger
-														? 'text-red hover:bg-highlight-red'
-														: 'text-primary hover:bg-surface-5 hover:text-contrast',
-												)
-												.on('click', onClick)
-												.children(icon(h).class('size-5'), label),
-										),
-									),
-							},
-						}),
-					),
+			overlay(),
 			h.div
 				.class(
 					'relative flex max-w-full shrink-0 items-center overflow-clip',
@@ -92,12 +94,15 @@ export const LibraryCard = <M, R = never>(
 						h.div
 							.class(
 								'absolute z-[2] flex items-center justify-center',
-								card.compact ? 'inset-0' : 'bottom-1.5 right-1.5 size-12',
+								card.compact ? 'inset-0' : 'bottom-1.5 right-1.5',
 							)
 							.children(card.action),
 				),
 			h.div
-				.class('flex w-full min-w-0 flex-col items-start justify-center gap-1 px-0.5')
+				.class(
+					'flex w-full min-w-0 flex-col items-start justify-center gap-1 px-0.5',
+					card.compact && 'pr-10',
+				)
 				.children(
 					h.p
 						.class('m-0 w-full truncate text-base font-semibold leading-5 text-contrast')
@@ -108,4 +113,36 @@ export const LibraryCard = <M, R = never>(
 						.attr('title', card.about)
 						.children(card.about),
 				),
+			select !== undefined &&
+				Tooltip(h, {
+					key: `pick:${card.key}`,
+					text: select.label,
+					trigger: h.button
+						.attrs({
+							type: 'button',
+							tabindex: '-1',
+							'aria-label': select.label,
+							'aria-pressed': selected ? 'true' : 'false',
+						})
+						.class(
+							'group/selection absolute z-[2] flex size-[50px] cursor-pointer items-start justify-center border-0 bg-transparent p-0 pt-4',
+							card.compact ? '-right-1 -top-1' : 'right-2 top-1.5',
+						)
+						.on('click', ({ shift }) => select.onToggle(shift))
+						.children(
+							h.span
+								.class(
+									'relative flex items-center justify-center rounded-full transition-opacity duration-200 ease-out group-hover/selection:brightness-125',
+									card.compact ? 'size-[20px]' : 'size-[24px]',
+									selected
+										? 'bg-contrast text-surface-4'
+										: 'border-2 border-solid border-primary bg-transparent opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100',
+								)
+								.children(
+									selected &&
+										CheckIcon(h).attr('aria-hidden', 'true').class('size-4 [stroke-width:3]'),
+								),
+						),
+				}),
 		)
+}

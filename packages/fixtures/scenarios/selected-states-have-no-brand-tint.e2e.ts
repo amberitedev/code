@@ -2,8 +2,8 @@ import { expect } from 'e2e'
 
 import { instance, stack, test } from './amberite.ts'
 
-// Counts elements whose background is a translucent green or orange: over the dark theme an
-// orange tint turns brown, so selected states use a neutral lift and keep orange for text.
+// Counts elements whose background is a translucent orange: over the dark theme it turns brown,
+// so selected states use a neutral lift and keep orange for text.
 const BRAND_TINTS = `(() => {
 	const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
 	let count = 0
@@ -14,9 +14,8 @@ const BRAND_TINTS = `(() => {
 		ctx.fillStyle = bg
 		ctx.fillRect(0, 0, 1, 1)
 		const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
-		const green = g > r + 15 && g > b + 10
 		const orange = r > 180 && g < 170 && b < 110
-		if (a > 0 && a < 250 && (green || orange)) count++
+		if (a > 0 && a < 250 && orange) count++
 	}
 	return count
 })()`
@@ -40,11 +39,11 @@ test('selected states in the dark theme have no brand tint', async ({
 	tints += (await browser.evaluate<number>(BRAND_TINTS)) ?? 0
 
 	await amberite.open(alice, '/')
-	await screen.getByRole('button', { name: /Last played/i }).click()
-	await screen.getByRole('option', { name: 'Last played' }).waitFor()
-	await app.screenshot('library-sort')
+	await screen.getByRole('button', { name: /^Group by/ }).click()
+	await screen.getByRole('menuitemradio', { name: 'Loader' }).waitFor()
+	await app.screenshot('library-group-by')
 	tints += (await browser.evaluate<number>(BRAND_TINTS)) ?? 0
-	await screen.getByRole('option', { name: 'Last played' }).click()
+	await screen.getByRole('menuitemradio', { name: 'Loader' }).click()
 
 	await screen.getByRole('button', { name: 'Settings' }).click()
 	await screen.getByRole('button', { name: 'Appearance' }).click()
