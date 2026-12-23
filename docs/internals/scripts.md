@@ -31,8 +31,13 @@ data: the first dev start applies the default
 again. `.data/setup.json` records
 whether it is `running` (with its `pid`), `done`, or `failed` (with an `error`). Any exit,
 including Ctrl+C, writes the final state; a hard kill cannot, so a `running` file whose `pid` is
-gone means setup died. Rust is not built here: `dev` builds what it needs, and with the shared program
-cache that is usually nothing.
+gone means setup died. Once it is `done`, the same process downloads the App and Core CI built for
+this Rust, which the first `dev` then finds or waits for. Setup never compiles Rust.
+
+An agent often checks out a branch while setup is still installing for the commit the worktree was
+made from. So setup installs again when `HEAD` names another lockfile or rsfx commit than the one it
+installed, and `dev` checks the same before it starts. `dev` leaves rsfx alone when it is on a
+branch, because setup never puts it on one.
 
 ## Dev
 
@@ -202,7 +207,8 @@ shared version manifests persist in `.data/backend`. Shared files themselves are
 store, `.data/cores/<n>/store`.
 A fixture gives the Worker a database with every migration applied and no rows, made once per
 schema by `wrangler d1 migrations apply` and kept in the primary checkout's
-`target/dev-shared/fixtures`; a start on existing data applies the migrations to it instead. The
+`target/dev-shared/fixtures`; a start on existing data applies the migrations to it instead, when
+they changed since that data last had them. The
 runner generates a persistent secret in
 `.data/backend/dev-secret` and passes it through `.data/backend/.dev.vars`, never command-line
 arguments. It also makes a local ticket key in `.data/backend/ticket-key.json`, passes it as

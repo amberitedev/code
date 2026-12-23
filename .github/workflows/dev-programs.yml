@@ -19,10 +19,15 @@ on:
       - apps/core/**
       - apps/app/package.json
       - packages/async-minecraft-ping/**
+      - packages/connect/**
       - packages/contracts/**
+      # rsfx, a submodule: a push that moves it changes this one path.
+      - packages/effect-rs
       - packages/engine/**
       - packages/minecraft-meta-manifest/**
       - packages/modrinth-content-management/**
+      - packages/modrinth-sandbox/**
+      - packages/modrinth-skin-rendering/**
       - packages/shared/**
       - packages/sharing-storage/**
       - scripts/dev-runner.ts
