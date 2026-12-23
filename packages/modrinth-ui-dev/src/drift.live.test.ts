@@ -1,0 +1,209 @@
+import * as NodeNet from 'node:net'
+import * as NodePath from 'node:path'
+
+import { afterAll, beforeAll, expect, it } from 'vite-plus/test'
+import { WebSocket } from 'ws'
+
+import { prepareCheckout, sharedFolder } from './checkout.ts'
+import { apiVariables, startServer } from './server.ts'
+
+// Starts the real server on Modrinth's latest source and asks it what the app asks. It runs as
+// `vp run test:live`, not with the unit tests: it needs the network, and it fails when Modrinth
+// changes something we depend on, not when we do.
+
+/** Asked for by Tauri's own packages, so no `invoke` in Modrinth's source names them. */
+const TAURI_COMMANDS = ['plugin:app|version']
+
+const PORT = 1477
+const ID = 'survival'
+const WORLD = '/v1/servers/running/worlds/running-world'
+
+const worktree = NodePath.resolve(import.meta.dirname, '../../..')
+const reports: Array<string> = []
+let server: Awaited<ReturnType<typeof startServer>>
+
+// Vite works in this process, and Node gives up on `::1` if that keeps it busy for 250 ms.
+NodeNet.setDefaultAutoSelectFamilyAttemptTimeout(10_000)
+
+beforeAll(async () => {
+	const shared = sharedFolder(worktree)
+	server = await startServer({
+		checkout: await prepareCheckout('main', NodePath.join(shared, 'checkouts')),
+		port: PORT,
+		dataFolder: NodePath.join(worktree, '.data/modrinth-ui', String(PORT)),
+		cacheFolder: NodePath.join(shared, 'api'),
+		report: (message) => reports.push(message),
+	})
+})
+afterAll(() => server?.close())
+
+/** What the server said about its own answers since the last look, except which have no handler. */
+const wrongAnswers = () =>
+	reports.splice(0).filter((message) => !message.startsWith('No handler for'))
+
+async function ask(path: string, init?: RequestInit) {
+	const response = await fetch(`${server.origin}/__dev/${path}`, init)
+	const text = await response.text()
+	expect(response.ok, `${path} answered ${response.status}: ${text}`).toBe(true)
+	return text ? JSON.parse(text) : undefined
+}
+const post = (path: string, body: unknown, method = 'POST') =>
+	ask(path, {
+		method,
+		body: JSON.stringify(body),
+		headers: { 'content-type': 'application/json' },
+	})
+const invoke = (command: string, args: object = {}) =>
+	post(`invoke/${encodeURIComponent(command)}`, args)
+const instance = (command: string, args: object = {}) =>
+	invoke(`plugin:instance|instance_${command}`, args)
+
+it('answers only what the app still asks for', () => {
+	const asked = new Set(
+		server.contract.requests.map(({ method, api, path }) => `${method} ${api} ${path}`),
+	)
+	const gone = [
+		...Object.keys(server.commands).filter(
+			(name) => !server.contract.commands[name] && !TAURI_COMMANDS.includes(name),
+		),
+		...server.routes
+			.map(({ method, api, path }) => `${method} ${api} ${path.replace(/:\w+/g, '*')}`)
+			.filter((key) => !asked.has(key)),
+	]
+	expect(gone).toEqual([])
+})
+
+it('reads the arguments and answers the shapes the app uses', async () => {
+	const project = await invoke('plugin:cache|get_project', { id: 'sodium' })
+	const [version] = await invoke('plugin:cache|get_project_versions', { projectId: project.id })
+	const cached = {
+		project: project.id,
+		project_v3: project.id,
+		version: version.id,
+		team: project.team,
+		organization: project.organization,
+		user: 'jellysquid3',
+	}
+	await Promise.all(
+		Object.entries(cached).flatMap(([kind, id]) => [
+			invoke(`plugin:cache|get_${kind}`, { id }),
+			invoke(`plugin:cache|get_${kind}_many`, { ids: [id] }),
+		]),
+	)
+
+	const args = {
+		instanceId: ID,
+		instanceIds: [ID],
+		userId: 'uiDevUsr',
+		projectId: project.id,
+		projectType: 'mod',
+		targets: [{ game_version: '1.21.1', loader: 'fabric' }],
+		loader: 'fabric',
+		limit: 5,
+		path: '/',
+		query: 'jellysquid3',
+	}
+	const reads = Object.keys(server.commands).filter(
+		(name) =>
+			/[|_](?:get|list|check|search)(?:_|$)/.test(name) &&
+			!/^plugin:cache|install_job_get|modpack_preview|output_by_filename/.test(name),
+	)
+	expect(reads.length).toBeGreaterThan(30)
+	await Promise.all(reads.map((name) => invoke(name, args)))
+	await invoke('plugin:cache|get_search_results_v3', { id: '?query=sodium&limit=5' })
+	expect(wrongAnswers()).toEqual([])
+})
+
+it('keeps what the app changes about an instance', async () => {
+	const request = { name: 'Drift', gameVersion: '1.21.1', loader: 'fabric', loaderVersion: null }
+	const job = await invoke('plugin:install|install_create_instance', { request })
+	const instanceId = job.instance_id
+	const plan = await instance('install_project_with_dependencies', {
+		instanceId,
+		request: { project_id: 'modmenu', content_type: 'mod' },
+	})
+	expect(plan.dependencies.length).toBeGreaterThan(0)
+
+	const [added] = await instance('get_content_items', { instanceId })
+	const projectPath = await instance('toggle_disable_project', {
+		instanceId,
+		projectPath: added.file_path,
+	})
+	const [disabled] = await instance('get_content_items', { instanceId })
+	expect(disabled).toMatchObject({ enabled: false, file_path: projectPath })
+	await instance('remove_project', { instanceId, projectPath })
+
+	await instance('edit', { instanceId, editInstance: { name: 'Renamed' } })
+	expect(await instance('get', { instanceId })).toMatchObject({ name: 'Renamed' })
+	await instance('run', { instanceId })
+	expect(await invoke('plugin:process|process_get_all')).toHaveLength(1)
+	await instance('kill', { instanceId })
+	await instance('remove', { instanceId })
+	expect(await instance('get', { instanceId })).toBeNull()
+	expect(wrongAnswers()).toEqual([])
+})
+
+it('answers the hosting pages', async () => {
+	const pages = server.routes.filter(({ method, api }) => method === 'GET' && api === 'archon')
+	await Promise.all(
+		pages.map(({ path }) =>
+			ask(
+				`archon${path.replace(':id', 'running').replace(':world', 'running-world').replace(':name', 'free')}`,
+			),
+		),
+	)
+	const { url } = await ask('archon/modrinth/v0/servers/running/fs')
+	const files = url.replace(`${server.origin}/__dev/`, '')
+	await fetch(`${server.origin}/__dev/${files}/create?path=/a.txt&type=file`, { method: 'POST' })
+	const { items } = await ask(`${files}/list?path=/`)
+	expect(items.map((item: { name: string }) => item.name)).toContain('a.txt')
+
+	const backup = await post(`archon${WORLD}/backups-queue`, { name: 'Drift' })
+	const { backups } = await ask(`archon${WORLD}/backups-queue/with-options`)
+	expect(backups).toContainEqual(expect.objectContaining({ id: backup.id, name: 'Drift' }))
+	expect(wrongAnswers()).toEqual([])
+})
+
+it('follows a server over its socket and its stream of changes', async () => {
+	const stream = await fetch(`${server.origin}/__dev/archon/v1/sync?scope=server:running`)
+	const reader = stream.body?.pipeThrough(new TextDecoderStream()).getReader()
+	await reader?.read()
+
+	const { url, token } = await ask('archon/modrinth/v0/servers/running/ws')
+	const socket = new WebSocket(url)
+	const stopped = new Promise<void>((resolve) => {
+		socket.on('message', (data) => {
+			const event = JSON.parse(String(data))
+			if (event.event === 'auth-ok') {
+				void post('archon/modrinth/v0/servers/running/power', { action: 'Stop' })
+			}
+			if (event.event === 'state' && event.power_variant === 'idle') resolve()
+		})
+	})
+	socket.on('open', () => socket.send(JSON.stringify({ event: 'auth', jwt: token })))
+	await stopped
+	socket.close()
+
+	expect((await reader?.read())?.value).toContain('protocol.reset')
+	await reader?.cancel()
+	expect(wrongAnswers()).toEqual([])
+})
+
+it('still fits the seams of the page', async () => {
+	const load = async (path: string) => (await fetch(server.origin + path)).text()
+	const [page, codec, config, http] = await Promise.all([
+		load('/'),
+		load('/src/providers/setup/app-event-codec.ts'),
+		load('/src/config.ts'),
+		load('/@fs/' + NodePath.join(import.meta.dirname, 'plugin-http.ts').replaceAll('\\', '/')),
+	])
+	expect(page.indexOf('bridge.ts')).toBeLessThan(page.indexOf('/src/main.js'))
+	expect(page).toContain('/src/main.js')
+	expect(codec).toContain('decodeAppEvent = (event) => event')
+	for (const [name, url] of Object.entries(apiVariables(server.origin))) {
+		expect(config).toContain(`import.meta.env.${name}`)
+		expect(config).toContain(url)
+	}
+	expect(http).toContain('/__dev/other')
+	expect((await fetch(`${server.origin}/src/App.vue`)).status).toBe(200)
+})

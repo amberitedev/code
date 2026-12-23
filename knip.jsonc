@@ -37,6 +37,10 @@
 				"src/run.ts",
 			],
 		},
+		"packages/modrinth-ui-dev": {
+			// The server hands these two to the browser by path.
+			"entry": ["src/bridge.ts", "src/plugin-http.ts"],
+		},
 		"packages/ui": {
 			// `require` inside `ace.define` is ace's module loader, not a package import.
 			"ignoreDependencies": ["ace"],

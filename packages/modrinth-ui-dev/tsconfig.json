@@ -1,0 +1,36 @@
+{
+	"extends": "../../tsconfig.effect.json",
+	"compilerOptions": {
+		"target": "ES2023",
+		"module": "Preserve",
+		"moduleResolution": "Bundler",
+		"lib": ["ES2024", "DOM", "DOM.Iterable"],
+		"types": ["node", "vite/client"],
+		"strict": true,
+		"noUncheckedIndexedAccess": true,
+		"verbatimModuleSyntax": true,
+		"erasableSyntaxOnly": true,
+		"isolatedModules": true,
+		"moduleDetection": "force",
+		"allowImportingTsExtensions": true,
+		"skipLibCheck": true,
+		"noEmit": true,
+		"plugins": [
+			{
+				"name": "@effect/language-service",
+				// Plain Node, and a browser script: the global, Node API and native error rules are off.
+				"diagnosticSeverity": {
+					"nodeBuiltinImport": "off",
+					"globalDate": "off",
+					"globalConsole": "off",
+					"globalRandom": "off",
+					"globalTimers": "off",
+					"globalFetch": "off",
+					"cryptoRandomUUID": "off",
+					"extendsNativeError": "off"
+				}
+			}
+		]
+	},
+	"include": ["src"]
+}

@@ -48,6 +48,7 @@ export default defineConfig({
 						'packages/client-runtime/src/**/*.test.ts',
 						'packages/ui/src/**/*.test.ts',
 						'packages/fixtures/src/**/*.test.ts',
+						'packages/modrinth-ui-dev/src/**/*.test.ts',
 						'packages/prewarm/src/**/*.test.ts',
 						'packages/shared/src/**/*.test.ts',
 					],
@@ -69,6 +70,8 @@ export default defineConfig({
 					name: 'live',
 					environment: 'node',
 					include: ['packages/*/src/**/*.live.test.ts'],
+					// Modrinth's source is downloaded and installed the first time.
+					hookTimeout: 600_000,
 					testTimeout: 120_000,
 				},
 			},

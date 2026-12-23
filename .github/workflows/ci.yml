@@ -84,6 +84,7 @@ jobs:
         packages/shared/node_modules/.cache/typecheck.tsbuildinfo
         packages/fixtures/node_modules/.cache/typecheck.tsbuildinfo
         packages/prewarm/node_modules/.cache/typecheck.tsbuildinfo
+        packages/modrinth-ui-dev/node_modules/.cache/typecheck.tsbuildinfo
         packages/ui/node_modules/.cache/typecheck.tsbuildinfo
         packages/client-runtime/node_modules/.cache/typecheck.tsbuildinfo
         apps/app/node_modules/.cache/typecheck.tsbuildinfo
@@ -132,7 +133,7 @@ jobs:
             name=$1; shift
             if "$@" > "$RUNNER_TEMP/$name.log" 2>&1; then echo 0; else echo $?; fi > "$RUNNER_TEMP/$name.status"
           }
-          lane typecheck sh -c "pnpm --filter @amberite/backend --filter @amberite/contracts --filter @amberite/shared --filter @amberite/fixtures --filter @amberite/prewarm --filter @amberite/ui --filter @amberite/client-runtime --filter @amberite/app typecheck && pnpm --filter @amberite/backend test" &
+          lane typecheck sh -c "pnpm --filter @amberite/backend --filter @amberite/contracts --filter @amberite/shared --filter @amberite/fixtures --filter @amberite/prewarm --filter @amberite/modrinth-ui-dev --filter @amberite/ui --filter @amberite/client-runtime --filter @amberite/app typecheck && pnpm --filter @amberite/backend test" &
           lane unit pnpm test:unit &
           wait
           tail --pid="$(cat "$RUNNER_TEMP/text.pid")" -f /dev/null
@@ -154,8 +155,9 @@ jobs:
           path: ${{ env.TYPECHECK_CACHE }}
           key: typecheck-${{ github.sha }}
 
-  # Our Modrinth contract against Modrinth's live spec. It fails when Modrinth changes, not when we
-  # do, so it is its own job. To run it only on a schedule: `if: github.event_name == 'schedule'`.
+  # Our Modrinth contract against Modrinth's live spec, and modrinth-ui-dev against the App on
+  # Modrinth's main. It fails when Modrinth changes, not when we do, so it is its own job. To run it
+  # only on a schedule: `if: github.event_name == 'schedule'`.
   live:
     name: Modrinth spec
     runs-on: ubuntu-latest

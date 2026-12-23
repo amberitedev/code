@@ -1,0 +1,45 @@
+# Modrinth UI dev
+
+`vp run modrinth:dev [ref]` serves `apps/app-frontend` of any Modrinth version in a browser, signed in,
+with a few instances and hosted servers. Nothing in Modrinth's source is edited, and no Rust is built.
+[`packages/modrinth-ui-dev`](../../packages/modrinth-ui-dev/src/server.ts) answers what the Rust side
+and the paid APIs would.
+
+## Modrinth's types are the contract
+
+Modrinth adds commands and routes every week, so a list of them kept here would always be behind.
+The package reads them, with their argument and answer types, from the chosen version's own source
+each time ([`contract.ts`](../../packages/modrinth-ui-dev/src/contract.ts)). That gives three things:
+
+- Anything without a handler answers with an empty value of the right type, so a new screen opens.
+- A handler returns only the fields that matter; the rest are filled in from the type.
+- An answer that no longer fits its type, or a handler reading an argument the app stopped sending,
+  is printed in the terminal and fails the live test.
+
+So write no full responses, and never copy a type of Modrinth's here.
+
+## Who answers
+
+- **Public content** comes from Modrinth's real API, without credentials, cached on disk.
+- **Writes, and anything of the signed-in account's**, never leave the machine.
+- **Account, instances and hosting** are small stateful handlers in
+  [`handlers`](../../packages/modrinth-ui-dev/src/handlers/index.ts). They cover what a person does on
+  a screen, not every command.
+
+## Reaching something new
+
+The terminal names each command or route the UI used that has no handler. If its empty answer is not
+enough, add an entry under that name in the matching file of `handlers`. Look at the frontend's use
+of it in `.repos/modrinth`, return only what the screen needs, and keep changes in the state that is
+already there.
+
+## When Modrinth changes
+
+`vp test run --project live packages/modrinth-ui-dev` runs the real app at Modrinth's `main` and
+names every handler that no longer fits. Beyond handlers, the package relies on three seams: the
+script injected before the app's entry, the replaced `@tauri-apps/plugin-http` and event decoder, and
+the environment variables Modrinth reads its API addresses from. The same test covers those.
+
+Versions and API answers are kept in the primary checkout's `.data/modrinth-ui`, shared by all
+worktrees. The state of a running app is in the worktree's `.data/modrinth-ui/<port>`; delete that
+folder to start over.
