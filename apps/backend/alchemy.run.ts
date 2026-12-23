@@ -51,6 +51,8 @@ export default Alchemy.Stack(
 			main: fromHere(worker.main),
 			compatibility: { date: worker.compatibilityDate, flags: [...worker.compatibilityFlags] },
 			assets: fromHere(assets),
+			// Workers parse the whole script before an isolate's first request.
+			build: { output: { minify: true } },
 			workersDev: true,
 			// Off, as before Alchemy, to stay within the free plan.
 			observability: {

@@ -34,7 +34,7 @@ import {
 	preferences,
 	withDefaults,
 } from './preferences'
-import { friendsStatuses, notifyUser } from './socket'
+import { notifyUser } from './socket'
 import { nowIso } from '../common/time'
 
 type FriendRow = { user_id: string; friend_id: string; accepted: number; created: string }
@@ -281,7 +281,6 @@ export const socialHandlers = {
 			yield* all<FriendRow>`SELECT * FROM friends WHERE user_id = ${user.id} OR friend_id = ${user.id} ORDER BY created`
 		return rows.map(friendResponse)
 	}),
-	ListFriendStatuses: () => Effect.flatMap(CurrentAccount, (user) => friendsStatuses(user.id)),
 	AddFriend: Effect.fn('social.AddFriend')(function* ({ id }) {
 		const user = yield* CurrentAccount
 		yield* addFriend(user, yield* requireTarget(id))

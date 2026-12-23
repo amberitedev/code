@@ -187,7 +187,7 @@ fn mods(folder: &Path, count: usize) -> Vec<PushFile> {
 }
 
 #[tokio::test]
-async fn a_push_too_large_for_one_request_sends_whole_batches_first() {
+async fn a_push_sends_its_files_in_batches_sorted_by_object() {
     let folder = tempfile::tempdir().unwrap();
     let created = json!({ "version": 1, "ready": true });
     for caller in [Caller::Account, Caller::Core] {
@@ -200,29 +200,27 @@ async fn a_push_too_large_for_one_request_sends_whole_batches_first() {
         push_against(caller, &fake, files).await.unwrap();
 
         let calls = fake.calls();
-        let [_, first, second, last] = calls.as_slice() else {
+        let [_, batches @ .., version] = calls.as_slice() else {
             panic!("{:?}", fake.tags());
         };
-        let count = |call: &crate::sharing::backend::fake::Call| {
-            call.payload["files"].as_array().unwrap().len()
+        let files = |call: &crate::sharing::backend::fake::Call| {
+            call.payload["files"].as_array().unwrap().clone()
         };
-        assert_eq!(
-            (first.payload["batch"].as_u64(), count(first)),
-            (Some(0), PUSH_BATCH_FILES as usize)
-        );
-        assert_eq!(
-            (second.payload["batch"].as_u64(), count(second)),
-            (Some(1), PUSH_BATCH_FILES as usize)
-        );
-        assert_eq!(
-            (last.payload["batches"].as_u64(), count(last)),
-            (Some(2), 1)
-        );
+        let sent = batches
+            .iter()
+            .map(|call| (call.payload["batch"].as_u64(), files(call).len()))
+            .collect::<Vec<_>>();
+        let full = PUSH_BATCH_FILES as usize;
+        assert_eq!(sent, [(Some(0), full), (Some(1), full), (Some(2), 1)]);
+        assert_eq!(version.payload["batches"], 3);
+        assert!(batches.iter().all(|batch| batch.payload["versionHash"]
+            == version.payload["versionHash"]));
         assert!(
-            [first, second]
+            batches
                 .iter()
-                .all(|batch| batch.payload["versionHash"]
-                    == last.payload["versionHash"])
+                .flat_map(files)
+                .map(|file| file["object"].as_str().unwrap().to_owned())
+                .is_sorted()
         );
     }
 }

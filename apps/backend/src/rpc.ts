@@ -1,23 +1,34 @@
 import { Paths } from '@amberite/contracts/backend'
-import * as ByteSize from 'effect/ByteSize'
+import { env } from 'cloudflare:workers'
 import * as Cause from 'effect/Cause'
+import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as ErrorReporter from 'effect/ErrorReporter'
 import * as Exit from 'effect/Exit'
+import { Headers } from 'effect/http'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
+import * as References from 'effect/References'
 import * as Schema from 'effect/Schema'
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
-import { Rpc, RpcSerialization, RpcServer } from 'effect/rpc'
+import * as Scope from 'effect/Scope'
+import { Rpc, RpcMessage, type RpcMiddleware, RpcSerialization } from 'effect/rpc'
 
 import { accountHandlers } from './accounts'
 import { authLayer } from './common/auth'
-import { ReportedPath } from './common/sentry'
-import { first } from './common/services'
+import { around } from './common/r2'
+import { ReportedPath, sentryReporter } from './common/sentry'
+import { first, isolateServices } from './common/services'
+import type { Env } from './common/types'
 import { coreHandlers } from './cores'
+import { TicketKey } from './cores/tickets'
 import { devHandlers } from './dev'
-import { Reported, Served } from './served'
+import { Served, StoredManifest } from './served'
 import { sharingHandlers } from './sharing'
 import { socialHandlers } from './social'
+
+// The RPC endpoint. It speaks the protocol of Effect's `RpcServer` with JSON, one call per
+// request, but runs a call without that server's queues and fibers, which cost more CPU than most
+// calls do. The contract, its codecs, the credential checks and the handlers are Effect's own.
 
 const handlers = Served.toLayer({
 	CheckHealth: () => first`SELECT 1 FROM users LIMIT 1`.pipe(Effect.asVoid),
@@ -28,76 +39,181 @@ const handlers = Served.toLayer({
 	...socialHandlers,
 })
 
-// Compiles every call's payload decoder and answer encoders as the isolate starts, which Workers
-// don't bill, so no call's first request pays for it. Effect caches what it compiles by schema, and
-// the server's codecs are built from the same schemas. Each input is wrong on purpose: reaching the
-// check compiles it.
-for (const rpc of Served.requests.values()) {
-	Schema.decodeExit(RpcSerialization.json.codecFor(rpc.payloadSchema))(undefined as never)
-	const encode = Schema.encodeUnknownExit(RpcSerialization.json.codecFor(Rpc.exitSchema(rpc)))
-	encode(Exit.succeed(undefined))
-	encode(Exit.fail(undefined))
-}
+/** Everything a request may use that outlives it, handlers included, with `env`'s bindings. */
+export const isolate = (env: Env) =>
+	Layer.mergeAll(handlers, authLayer, ErrorReporter.layer([sentryReporter])).pipe(
+		Layer.provideMerge(TicketKey.layer),
+		Layer.provideMerge(isolateServices(env)),
+		Layer.build,
+		Scope.provide(Scope.makeUnsafe()),
+		Effect.runSync,
+		Context.add(References.TracerEnabled, false),
+	)
+type Isolate = ReturnType<typeof isolate>
 
-// What a call that died answers: nothing of what went wrong. It is marked so the server's own report
-// of it is skipped, since `reported` reported the defect it replaces.
-const internalError = () =>
-	Object.assign(new Error('An internal error occurred'), { [ErrorReporter.ignore]: true })
+/** Built as the isolate starts, which no request pays for. It must not do I/O or start a timer. */
+export const services = isolate(env as Env)
 
-/**
- * A call that died is reported with the call's name, never its payload or headers, and answered as
- * a defect that says nothing of what went wrong.
- */
-const reported = Layer.succeed(Reported)((effect, { rpc }) =>
-	Effect.catchCauseIf(
-		effect,
-		(cause) => Cause.hasDies(cause) && !Cause.hasInterrupts(cause),
-		(cause) =>
-			ErrorReporter.report(cause).pipe(
-				Effect.provideService(ReportedPath, `/rpc/${rpc._tag}`),
-				Effect.andThen(Effect.die(internalError())),
-			),
-	),
+const { codecFor } = RpcSerialization.json
+
+const calls = new Map(
+	Array.from(Served.requests.values() as Iterable<Rpc.AnyWithProps>, (rpc) => {
+		const decode = Schema.decodeUnknownExit(codecFor(rpc.payloadSchema) as Schema.Codec<unknown>)
+		const encode = Schema.encodeUnknownExit(
+			codecFor(Rpc.exitSchema(rpc as never)) as Schema.Codec<unknown>,
+		)
+		// Compiles the codecs as the isolate starts, so no call's first request pays for it. Each
+		// input is wrong on purpose: reaching the check compiles it.
+		decode(undefined)
+		encode(Exit.succeed(undefined))
+		encode(Exit.fail(undefined))
+		return [rpc._tag, { rpc, decode, encode }]
+	}),
 )
 
-/** One request over 6 MiB is refused unread: no call takes more, a version manifest least of all. */
-const MAX_RPC_BODY = ByteSize.mebibytes(6)
-
-/**
- * JSON, one call per request. Cloudflare's limits (D1 queries, subrequests, CPU) are per request,
- * so calls batched into one would share one call's budget and could pass it together.
- */
-const serialization = Layer.succeed(RpcSerialization.RpcSerialization)({
-	...RpcSerialization.json,
-	makeUnsafe: () => {
-		const parser = RpcSerialization.json.makeUnsafe()
-		return {
-			...parser,
-			decode: (data) => {
-				const messages = parser.decode(data)
-				if (messages.length > 1) throw new Error('A request carries one call')
-				return messages
-			},
-		}
-	},
-})
-
-/**
- * The RPC endpoint, served by one server for the isolate. Each call's handler runs with its
- * request's context, which holds what that request set (`Origin`, `CallerIp`, `WaitUntil`).
- */
-export const rpcRoute = HttpRouter.use((router) =>
-	Effect.gen(function* () {
-		const answer = yield* RpcServer.toHttpEffect(Served, { disableFatalDefects: true })
-		yield* router.add(
-			'POST',
-			Paths.rpc,
-			Effect.gen(function* () {
-				// Read before the server does, which reuses it: a body too large fails here, as a 413.
-				yield* (yield* HttpServerRequest.HttpServerRequest).arrayBuffer
-				const response = yield* answer
-				return HttpServerResponse.setHeader(response, 'cache-control', 'no-store')
-			}).pipe(Effect.scoped, Effect.provideService(HttpServerRequest.MaxBodySize, MAX_RPC_BODY)),
-		)
+const decodeMessage = Schema.decodeUnknownOption(
+	Schema.TaggedStruct('Request', {
+		id: Schema.Union([Schema.String, Schema.Number]),
+		tag: Schema.String,
+		payload: Schema.optionalKey(Schema.Unknown),
+		headers: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
 	}),
-).pipe(Layer.provide(Layer.mergeAll(handlers, authLayer, reported, serialization)))
+)
+const encodeDefect = Schema.encodeSync(codecFor(Schema.Defect()))
+
+/** What a call that died answers: nothing of what went wrong, which is reported instead. */
+const internalError = Exit.die(new Error('An internal error occurred'))
+
+/** An answer's text, and the stored manifest that goes where the text says `StoredManifest.PLACE`. */
+type Answer = { text: string; manifest?: StoredManifest }
+
+/**
+ * Refuses a request before its handler. With the call's `id` only that call fails; a client
+ * takes a bare defect to mean that everything it is waiting for did.
+ */
+const refused = (message: string, id?: string | number): Answer => {
+	const encodedDefect = encodeDefect(new Error(message))
+	return {
+		text: JSON.stringify([
+			id === undefined
+				? RpcMessage.ResponseDefectEncoded(encodedDefect)
+				: RpcMessage.ResponseExitDieEncoded({ requestId: RpcMessage.RequestId(id), encodedDefect }),
+		]),
+	}
+}
+
+const parse = (text: string): unknown => {
+	try {
+		return JSON.parse(text)
+	} catch {
+		return undefined
+	}
+}
+
+/** Any of the contract's errors. */
+type Refusal = { readonly _tag: string; readonly message: string }
+/** A credential check, as the calls it guards run it. */
+type Guard = (
+	effect: Effect.Effect<unknown, Refusal>,
+	options: Parameters<RpcMiddleware.RpcMiddleware<never, never, never>>[1],
+) => Effect.Effect<unknown, Refusal>
+
+/** Answers the call in `text`, which came with the HTTP headers `http`. */
+export async function answer(context: Isolate, text: string, http: Iterable<[string, string]>) {
+	const body = parse(text)
+	// Cloudflare's limits (D1 queries, subrequests, CPU) are per request, so calls batched into one
+	// would share one call's budget and could pass it together.
+	if (Array.isArray(body) && body.length > 1) return refused('A request carries one call')
+	const message = Option.getOrUndefined(decodeMessage(Array.isArray(body) ? body[0] : body))
+	if (!message) return refused('Not an RPC request')
+	const call = calls.get(message.tag)
+	if (!call) return refused(`Unknown request tag: ${message.tag}`, message.id)
+	const { rpc, decode, encode } = call
+	const reply = (exit: unknown, manifest?: StoredManifest): Answer => ({
+		text: JSON.stringify([{ _tag: 'Exit', exit, requestId: message.id }]),
+		...(manifest && { manifest }),
+	})
+
+	const payload = decode(message.payload)
+	if (Exit.isFailure(payload)) return refused(Cause.pretty(payload.cause), message.id)
+	const options = {
+		rpc,
+		payload: payload.value,
+		// The call's own headers win over the HTTP request's.
+		headers: Headers.setAll(Headers.fromInput(http), message.headers),
+		requestId: RpcMessage.RequestId(message.id),
+		client: new Rpc.ServerClient(0),
+		remoteParentSpan: undefined,
+	}
+	// The handler and what guards it are in `context` under keys whose types the call erased.
+	const run = Effect.suspend(() => {
+		const { handler } = Context.getUnsafe(context, rpc as never) as Rpc.Handler<string>
+		let effect = handler(payload.value, options) as Effect.Effect<unknown, Refusal>
+		for (const key of rpc.middlewares)
+			effect = (Context.getUnsafe(context, key as never) as Guard)(effect, options)
+		return effect
+	})
+	return Effect.runPromiseWith(context)(
+		Effect.gen(function* () {
+			const exit: Exit.Exit<unknown, Refusal> = yield* Effect.exit(run)
+			if (Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+				return yield* Effect.failCause(exit.cause)
+			const encoded = yield* Effect.orDie(encode(exit))
+			const value = Exit.isSuccess(exit) ? exit.value : undefined
+			const manifest =
+				typeof value === 'object' && value !== null && 'manifest' in value ? value.manifest : null
+			return reply(encoded, manifest instanceof StoredManifest ? manifest : undefined)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				// Reported with the call's name, never its payload or headers.
+				ErrorReporter.report(cause).pipe(
+					Effect.provideService(ReportedPath, `${Paths.rpc}/${rpc._tag}`),
+					Effect.andThen(Effect.orDie(encode(internalError))),
+					Effect.map((encoded) => reply(encoded)),
+				),
+			),
+		),
+	)
+}
+
+/** One request over 6 MiB is refused unread: no call takes more. */
+const MAX_BODY = 6 * 1024 * 1024
+
+/** The request's body, or undefined for one over `MAX_BODY`. */
+async function readBody(request: Request) {
+	const length = request.headers.get('content-length')
+	if (length !== null) return Number(length) > MAX_BODY ? undefined : request.text()
+	const decoder = new TextDecoder()
+	let text = ''
+	let size = 0
+	for await (const chunk of request.body ?? []) {
+		size += chunk.byteLength
+		if (size > MAX_BODY) return undefined
+		text += decoder.decode(chunk, { stream: true })
+	}
+	return text + decoder.decode()
+}
+
+/** `POST` to `Paths.rpc`. `context` holds what this request set (`Origin`, `CallerIp`, `WaitUntil`). */
+export async function answerRpc(
+	request: Request,
+	context: Isolate,
+	waitUntil: (promise: Promise<unknown>) => void,
+): Promise<Response> {
+	const body = await readBody(request)
+	if (body === undefined) return new Response(null, { status: 413 })
+	const { text, manifest } = await answer(context, body, request.headers)
+	const headers = { 'content-type': 'application/json', 'cache-control': 'no-store' }
+	if (!manifest) return new Response(text, { headers })
+	// The first one: a version's manifest comes before anything in it a user named.
+	const place = JSON.stringify(StoredManifest.PLACE)
+	const at = text.indexOf(place)
+	const { readable, sent } = around(
+		text.slice(0, at),
+		manifest.object,
+		text.slice(at + place.length),
+	)
+	// It fails only when the caller hangs up, which the response already shows.
+	waitUntil(sent.catch(() => {}))
+	return new Response(readable, { headers })
+}

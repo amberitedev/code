@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-rsfx::import!({ MAX_SHARE_BYTES, PUSH_BATCH_FILES } from "@amberite/contracts/limits");
+rsfx::import!({ MAX_SHARE_BYTES, MAX_VERSION_FILES, PUSH_BATCH_FILES } from "@amberite/contracts/limits");
 use futures::future::BoxFuture;
 use futures::{StreamExt, TryStreamExt};
 use rsfx::import;
@@ -70,7 +70,7 @@ pub enum PushError {
     PushInFlight,
     #[error("nothing changed since the latest version")]
     Unchanged,
-    /// A limit the backend names in its own words.
+    /// A limit in the words the user is shown.
     #[error("{0}")]
     Refused(String),
     #[error(transparent)]
@@ -188,6 +188,11 @@ pub async fn push(
         .fold(0_u64, |total, file| total.saturating_add(file.size));
     if total_size > MAX_SHARE_BYTES as u64 {
         return Err(PushError::TooLarge);
+    }
+    if hashed.len() > MAX_VERSION_FILES as usize {
+        return Err(PushError::Refused(format!(
+            "A shared instance can hold at most {MAX_VERSION_FILES} files"
+        )));
     }
     if unchanged(&previous, content, &hashed) {
         return Err(PushError::Unchanged);
@@ -344,8 +349,8 @@ async fn push_hashed(
     Ok((created.version, external_files))
 }
 
-/// Creates the version on the backend, in as few requests as its files fit in: the files past
-/// the last request's go first, [`PUSH_BATCH_FILES`] at a time.
+/// Creates the version on the backend: its files go first, [`PUSH_BATCH_FILES`] at a time and
+/// sorted by object, so the backend adds each batch to the last without reading either again.
 async fn create_version(
     backend: &ShareBackend,
     share_id: &str,
@@ -354,10 +359,11 @@ async fn create_version(
     version_hash: Hash,
     files: &[ExternalFile],
 ) -> Result<CreatedVersion, BackendCallError> {
-    let mut batches =
-        files.chunks(PUSH_BATCH_FILES as usize).collect::<Vec<_>>();
-    let last = batches.pop().unwrap_or_default();
-    for (batch, files) in batches.iter().enumerate() {
+    let mut files = files.to_vec();
+    files.sort_by(|a, b| a.object.0.cmp(&b.object.0));
+    let batches = files.chunks(PUSH_BATCH_FILES as usize);
+    let count = batches.len();
+    for (batch, files) in batches.enumerate() {
         let (id, version_hash, files) =
             (share_id.to_owned(), version_hash.into(), files.to_vec());
         match backend.caller {
@@ -381,12 +387,11 @@ async fn create_version(
             }
         }
     }
-    let (id, content, version_hash, files, batches, server_core) = (
+    let (id, content, version_hash, batches, server_core) = (
         share_id.to_owned(),
         content.clone(),
         version_hash.into(),
-        last.to_vec(),
-        batches.len() as _,
+        count as _,
         server_core.map(str::to_owned),
     );
     match backend.caller {
@@ -395,7 +400,6 @@ async fn create_version(
                 id,
                 content,
                 version_hash,
-                files,
                 batches,
                 server_core,
             };
@@ -406,7 +410,6 @@ async fn create_version(
                 id,
                 content,
                 version_hash,
-                files,
                 batches,
                 server_core,
             };

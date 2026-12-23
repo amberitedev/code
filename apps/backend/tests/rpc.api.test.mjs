@@ -105,6 +105,16 @@ NodeTest.test(
 				{ user_id: 'right', ip: '198.51.100.2' },
 			])
 
+			// A page at an origin the backend knows may call it, and no other.
+			const from = async (origin, method = 'POST') => {
+				const response = await fetch('http://localhost/rpc', { method, headers: { origin } })
+				return [response.status, response.headers.get('access-control-allow-origin')]
+			}
+			const app = 'http://tauri.localhost'
+			NodeAssert.deepEqual(await from(app, 'OPTIONS'), [204, app])
+			NodeAssert.deepEqual(await from(app), [200, app])
+			NodeAssert.deepEqual(await from('https://elsewhere.example'), [200, null])
+
 			// A body over 6 MiB is refused, whether its length is declared or it streams in. The Worker
 			// answers before it reads the body, so the socket may close mid-upload: the client then sees a
 			// reset, or a broken pipe if it was still writing, instead of the 413 (about 1 in 15 runs).
