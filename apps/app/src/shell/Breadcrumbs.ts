@@ -6,7 +6,6 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import type { Icon } from '@amberite/ui/icons/Icon'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { commonMessages, formatProjectTypeSentence } from '@amberite/ui/utils/common-messages'
-import BoxIcon from '@modrinth/assets/icons/box.svg?view'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
 import ImageIcon from '@modrinth/assets/icons/image.svg?view'
@@ -21,6 +20,7 @@ import * as Schema from 'effect/Schema'
 import { Component } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { InstanceIcon } from '../components/InstanceIcon.ts'
 import { AppRoute } from '../routes.ts'
 
 const messages = defineMessages({
@@ -39,7 +39,14 @@ type Crumb = {
 	readonly href: string | null
 	readonly visual:
 		| { readonly icon: Icon }
-		| { readonly image: string | null; readonly circle?: boolean }
+		| { readonly image: string | null }
+		| {
+				readonly instance: {
+					readonly instanceId: string
+					readonly name: string
+					readonly iconPath: string | null
+				}
+		  }
 }
 
 /** The instance a route is in, or installs to with `?i=`. */
@@ -135,7 +142,14 @@ export const BreadcrumbsNoDeps = Html.component({
 								inInstance.where._tag === 'Local'
 									? AppRoute.InstanceContent.href({ params: { id: inInstance.instanceId } })
 									: null,
-							visual: { icon: BoxIcon },
+							visual: {
+								instance: {
+									instanceId: inInstance.instanceId,
+									name: '',
+									// A Core's icon files are not on this computer.
+									iconPath: inInstance.where._tag === 'Local' ? (instance?.iconPath ?? null) : null,
+								},
+							},
 						},
 					]
 		const inProject = projectOf(route)
@@ -270,16 +284,21 @@ export const BreadcrumbsNoDeps = Html.component({
 									.icon(h)
 									.class('size-5 shrink-0 text-primary')
 									.attr('aria-hidden', 'true')
-							: Avatar(h, {
-									key: `avatar:${crumb.key}`,
-									props: {
-										src: crumb.visual.image,
-										size: '20px',
-										noShadow: true,
-										raised: true,
-										tintBy: crumb.key,
-									},
-								})
+							: 'instance' in crumb.visual
+								? InstanceIcon(h, {
+										key: `icon:${crumb.key}`,
+										props: { ...crumb.visual.instance, size: '20px', noShadow: true },
+									})
+								: Avatar(h, {
+										key: `avatar:${crumb.key}`,
+										props: {
+											src: crumb.visual.image,
+											size: '20px',
+											noShadow: true,
+											raised: true,
+											tintBy: crumb.key,
+										},
+									})
 					const body = [visual, h.span.class('truncate').children(crumb.label)]
 					const item =
 						last || crumb.href === null

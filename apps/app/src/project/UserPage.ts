@@ -490,7 +490,7 @@ export const UserPage = Html.component({
 					const full = (value: number) => new Intl.NumberFormat(intl.locale).format(value)
 					const others = user.id !== viewer
 					const sidebarSection =
-						'border-0 border-b-[1px] border-solid border-[--brand-gradient-border] p-4'
+						'border-0 border-b border-solid border-(--brand-gradient-border) p-4'
 					const showProjectsEmpty =
 						selected !== 'collection' &&
 						filtered.length === 0 &&
@@ -500,11 +500,53 @@ export const UserPage = Html.component({
 							DateTime.toEpochMillis(second.updated) - DateTime.toEpochMillis(first.updated) ||
 							DateTime.toEpochMillis(second.created) - DateTime.toEpochMillis(first.created),
 					)
+					const organizationSection =
+						organizations.length > 0 &&
+						h.div.class(sidebarSection).children(
+							h.h2
+								.class('m-0 mb-2 text-lg font-semibold text-contrast')
+								.children(intl.formatMessage(messages.organizations)),
+							h.div.class('flex flex-wrap gap-2').children(
+								organizations
+									.toSorted((a, b) => compare(a.name, b.name))
+									.map((organization) =>
+										AutoLink(h, {
+											to: `${SITE}/organization/${encodeURIComponent(organization.slug)}`,
+											linkClass: 'inline-flex!',
+										})
+											.attr('title', organization.name)
+											.key(organization.id)
+											.children(
+												Avatar(h, {
+													key: `org:${organization.id}`,
+													props: {
+														src: organization.iconUrl ?? null,
+														alt: `Icon for ${organization.name}`,
+														size: '3rem',
+													},
+												}),
+											),
+									),
+							),
+						)
+					const badges = UserBadges(h, {
+						intl,
+						class: sidebarSection,
+						facts: {
+							role: user.role,
+							badges: user.badges ?? 0,
+							hasMidas: ((user.badges ?? 0) & 1) !== 0,
+							downloads,
+							joinedAt: DateTime.toEpochMillis(user.created),
+							earliestProjectByType: earliest,
+						},
+					})
 					return PageLayout(h, {
+						// Friends stay beside a profile that has nothing to put there.
+						...(organizationSection || badges ? { sidebar: [organizationSection, badges] } : {}),
 						main: h.div.class('w-full p-2').children(
 							blockModal(h, intl, model.blocking, user),
 							NormalPage(h, {
-								sidebar: 'right',
 								fullWidth: true,
 								header: [
 									PageHeader(h, {
@@ -758,50 +800,6 @@ export const UserPage = Html.component({
 														]
 													: undefined,
 											}),
-									),
-								],
-								sidebarContent: [
-									h.div.class('flex flex-col').children(
-										organizations.length > 0 &&
-											h.div.class(sidebarSection).children(
-												h.h2
-													.class('m-0 mb-2 text-lg font-semibold text-contrast')
-													.children(intl.formatMessage(messages.organizations)),
-												h.div.class('flex flex-wrap gap-2').children(
-													organizations
-														.toSorted((a, b) => compare(a.name, b.name))
-														.map((organization) =>
-															AutoLink(h, {
-																to: `${SITE}/organization/${encodeURIComponent(organization.slug)}`,
-																linkClass: 'inline-flex!',
-															})
-																.attr('title', organization.name)
-																.key(organization.id)
-																.children(
-																	Avatar(h, {
-																		key: `org:${organization.id}`,
-																		props: {
-																			src: organization.iconUrl ?? null,
-																			alt: `Icon for ${organization.name}`,
-																			size: '3rem',
-																		},
-																	}),
-																),
-														),
-												),
-											),
-										UserBadges(h, {
-											intl,
-											class: sidebarSection,
-											facts: {
-												role: user.role,
-												badges: user.badges ?? 0,
-												hasMidas: ((user.badges ?? 0) & 1) !== 0,
-												downloads,
-												joinedAt: DateTime.toEpochMillis(user.created),
-												earliestProjectByType: earliest,
-											},
-										}),
 									),
 								],
 							}),

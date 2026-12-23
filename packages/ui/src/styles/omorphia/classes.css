@@ -965,7 +965,7 @@ html:is(.dark-mode, .oled-mode, .cocoa-mode, .retro-mode)
 }
 .markdown-body hr {
 	margin: 20px 0;
-	color: var(--color-button-bg);
+	border-color: var(--color-divider);
 }
 .markdown-body table {
 	display: block;
