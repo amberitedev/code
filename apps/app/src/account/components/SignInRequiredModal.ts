@@ -9,6 +9,7 @@ import { NotificationChange, Notifications } from '@amberite/ui/providers/notifi
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import LogInIcon from '@modrinth/assets/icons/log-in.svg?view'
 import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
@@ -90,52 +91,76 @@ export const SignInRequiredModalEvents = UiSchema.TaggedEnum({
 	SignedIn: {},
 })
 
-const startSignIn = (flow: SignInFlow) =>
-	SignIn.make({ flow, addAccount: false }).pipe(
+const startSignIn = (flow: SignInFlow, addAccount = false) =>
+	SignIn.make({ flow, addAccount }).pipe(
 		Command.match({
 			onSuccess: (signedIn) => (signedIn ? Message.SignedIn() : Message.Canceled()),
 			onFailure: (failure) => Message.Failed({ failure }),
 		}),
 	)
 
+/** Asks again, or with `started` keeps what it shows while it fades out. */
+const ended = ({
+	props,
+	model,
+}: {
+	readonly props: { readonly started?: unknown }
+	readonly model: { readonly flow: SignInFlow | null }
+}) => (props.started === undefined ? { flow: null } : model)
+
 const SUPPORT_LINK =
 	'inline cursor-pointer border-0 bg-transparent p-0 text-base font-medium leading-6 text-blue hover:underline'
 
 /**
  * Asks to sign into Modrinth before a feature that needs an account, then waits while the browser
- * signs in. The parent owns `open`.
+ * signs in. The parent owns `open`. With `started` it skips asking: it opens the browser as it
+ * mounts, and hides when that sign-in ends.
  */
 export const SignInRequiredModalNoDeps = Html.component({
 	name: 'SignInRequiredModal',
-	props: Schema.Struct({ open: Schema.Boolean }),
+	props: Schema.Struct({
+		open: Schema.Boolean,
+		started: Schema.optional(Schema.Struct({ addAccount: Schema.Boolean })),
+	}),
 	/** The flow the browser is on, while it is. */
 	model: Schema.Struct({ flow: Schema.NullOr(SignInFlow) }),
 	message: Message,
 	events: SignInRequiredModalEvents,
 	reads: { intl: I18n },
 }).make({
-	init: () => ({ flow: null }),
+	init: ($) => {
+		const { open, started } = $.props
+		return open && started !== undefined
+			? $.set({ flow: 'signIn' as const }).run(startSignIn('signIn', started.addAccount))
+			: { flow: null }
+	},
 	update: {
 		ClickedSignIn: ($, { flow }) => $.evolve({ flow }).run(startSignIn(flow)),
-		ClickedOpenAgain: ($) => ($.model.flow === null ? $.model : $.run(startSignIn($.model.flow))),
+		ClickedOpenAgain: ($) =>
+			$.model.flow === null
+				? $.model
+				: $.run(startSignIn($.model.flow, $.props.started?.addAccount)),
 		Hid: ($) => {
-			const closed = $.evolve({ flow: null }).emit(SignInRequiredModalEvents.Hide())
+			const closed = $.set(ended($)).emit(SignInRequiredModalEvents.Hide())
 			return $.model.flow === null ? closed : closed.run(CancelSignIn.make())
 		},
 		// It signed in only while the modal still waited on it.
 		SignedIn: ($) =>
-			$.model.flow === null
-				? $.model
-				: $.evolve({ flow: null }).emit(SignInRequiredModalEvents.SignedIn()),
+			$.model.flow === null ? $.model : $.set(ended($)).emit(SignInRequiredModalEvents.SignedIn()),
 		// Another sign-in took over the browser, so this one asks again.
-		Canceled: ($) => $.evolve({ flow: null }),
-		Failed: ($, { failure }) =>
-			$.evolve({ flow: null }).send(
-				Notifications,
-				NotificationChange.Added({
-					notification: signInFailedNotification($.reads.intl, failure),
-				}),
+		Canceled: ($) =>
+			$.set(ended($)).emit(
+				...($.props.started === undefined ? [] : [SignInRequiredModalEvents.Hide()]),
 			),
+		Failed: ($, { failure }) =>
+			$.set(ended($))
+				.emit(...($.props.started === undefined ? [] : [SignInRequiredModalEvents.Hide()]))
+				.send(
+					Notifications,
+					NotificationChange.Added({
+						notification: signInFailedNotification($.reads.intl, failure),
+					}),
+				),
 		Ignored: ($) => $.model,
 	},
 	view: (h, { flow }) => {
@@ -195,9 +220,14 @@ export const SignInRequiredModalNoDeps = Html.component({
 										intl.formatMessage(messages.continueInBrowserHeading),
 										intl.formatMessage(messages.browserDescription),
 									),
-									h.p
-										.class('m-0 text-base leading-6 text-secondary')
-										.children(intl.formatMessage(messages.waitingForBrowser)),
+									h.div
+										.class('flex items-center gap-1.5 text-primary')
+										.children(
+											SpinnerIcon(h).class('size-5 shrink-0').attr('aria-hidden', 'true'),
+											h.span
+												.class('text-base leading-6')
+												.children(intl.formatMessage(messages.waitingForBrowser)),
+										),
 								),
 							h.div
 								.class('grid grid-cols-1 gap-2 sm:grid-cols-2')

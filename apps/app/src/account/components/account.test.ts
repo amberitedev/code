@@ -1,16 +1,19 @@
 import { MinecraftSignInFailed, SignInFailed } from '@amberite/contracts/accounts'
 import type { User } from '@amberite/contracts/backend'
+import { TrailingKeys } from '@amberite/ui/components/floating/ActionMenu'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
+import { Menu, MenuEvents } from 'effect/ui/kit'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { signInFailedNotification } from '../sign-in-failure.ts'
-import { AccountMenu, SignIn, SignOut, SwitchAccount } from './AccountButton.ts'
+import { BrowserSignIn, StartedBrowserSignIn } from '../browser-sign-in.ts'
+import { AccountMenu, RemoveAccount, SignIn, SignOut, SwitchAccount } from './AccountButton.ts'
 import {
 	MinecraftAccountsCardNoDeps,
 	MinecraftSignInErrorModal,
@@ -38,6 +41,16 @@ const user = (id: string, username: string): User => ({
 	allowFriendRequests: null,
 })
 
+const picked = (value: string) => MenuEvents.Picked({ value })
+
+const rowOf = (name: string) =>
+	Locator.and(
+		Locator.className('group/button-menu-item'),
+		Locator.make(`the row of ${name}`, (root) =>
+			Locator.elements(root).filter((element) => Locator.textOf(element).includes(name)),
+		),
+	)
+
 it.effect('signs in from the rail when no account is kept', () =>
 	Effect.map(
 		HtmlScene.make(AccountMenu, { signedIn: null, saved: [], developerMode: false }),
@@ -46,47 +59,64 @@ it.effect('signs in from the rail when no account is kept', () =>
 				.shared(I18n, englishIntl)
 				.loaded('users', [])
 				.click(HtmlLocator.role('button', { name: 'Sign into Modrinth' }))
-				.expectExact(SignIn)
-				.resolve(SignIn, false),
+				.sent(BrowserSignIn, StartedBrowserSignIn({ addAccount: false })),
+	),
+)
+
+it.effect("the signed-in account's menu switches between, adds and removes accounts", () =>
+	Effect.map(
+		HtmlScene.make(AccountMenu, { signedIn: 'me', saved: ['me', 'alt'], developerMode: false }),
+		(scene) =>
+			scene
+				.shared(I18n, englishIntl)
+				.loaded('users', [user('me', 'steve'), user('alt', 'alex')])
+				.childEmit(
+					Menu,
+					'account',
+					MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null }),
+				)
+				.childEmit(
+					Menu,
+					'submenu:switch-account',
+					MenuEvents.RequestedOpen({ reason: 'item-press', triggerId: null }),
+				)
+				.expectMount(rowOf('steve'), TrailingKeys({}))
+				.expectMount(rowOf('alex'), TrailingKeys({}))
+				// The account in use stays as it is.
+				.childEmit(Menu, 'submenu:switch-account', picked('account-me'))
+				.childEmit(Menu, 'submenu:switch-account', picked('account-alt'))
+				.expectExact(SwitchAccount.make({ userId: 'alt' }))
+				.resolve(SwitchAccount, { _tag: 'Done' })
+				.click(HtmlLocator.role('button', { name: 'Remove account alex' }))
+				.expectExact(RemoveAccount.make({ userId: 'alt' }))
+				.resolve(RemoveAccount, { _tag: 'Done' })
+				.childEmit(Menu, 'submenu:switch-account', picked('add-account'))
+				.sent(BrowserSignIn, StartedBrowserSignIn({ addAccount: true }))
+				.childEmit(Menu, 'account', picked('sign-out'))
+				.expectExact(SignOut)
+				.resolve(SignOut, { _tag: 'Done' }),
 	),
 )
 
 const unreachable = new SignInFailed({ reason: 'unreachable', detail: 'connection refused' })
 
-it.effect('says why a sign-in failed', () =>
+it.effect('a sign-in that was asked for goes straight to the browser, and says why it failed', () =>
 	Effect.map(
-		HtmlScene.make(AccountMenu, { signedIn: null, saved: [], developerMode: false }),
+		HtmlScene.make(SignInRequiredModalNoDeps, { open: true, started: { addAccount: true } }),
 		(scene) =>
 			scene
 				.shared(I18n, englishIntl)
-				.loaded('users', [])
-				.click(HtmlLocator.role('button', { name: 'Sign into Modrinth' }))
-				.expectExact(SignIn)
+				.expectExact(SignIn.make({ flow: 'signIn', addAccount: true }))
+				.expect(Locator.text('Continue in your browser'))
+				.toExist()
 				.fail(SignIn, unreachable)
 				.sent(
 					Notifications,
 					NotificationChange.Added({
 						notification: signInFailedNotification(englishIntl, unreachable),
 					}),
-				),
-	),
-)
-
-it.effect("the signed-in account's menu switches accounts and signs out", () =>
-	Effect.map(
-		HtmlScene.make(AccountMenu, { signedIn: 'me', saved: ['alt'], developerMode: false }),
-		(scene) =>
-			scene
-				.shared(I18n, englishIntl)
-				.loaded('users', [user('me', 'steve'), user('alt', 'alex')])
-				.expect(HtmlLocator.role('link', { name: 'View profile' }))
-				.toHaveAttributes({ href: '/user/steve' })
-				.click(HtmlLocator.role('button', { name: 'alex' }))
-				.expectExact(SwitchAccount)
-				.resolve(SwitchAccount, { _tag: 'Done' })
-				.click(HtmlLocator.role('button', { name: 'Sign out' }))
-				.expectExact(SignOut)
-				.resolve(SignOut, { _tag: 'Done' }),
+				)
+				.emitted(SignInRequiredModalEvents.Hide()),
 	),
 )
 
