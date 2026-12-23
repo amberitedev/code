@@ -67,7 +67,7 @@ const Message = UiSchema.TaggedEnum({
 	Hid: {},
 })
 
-export const IncompatibleContentModalEvents = UiSchema.TaggedEnum({
+const IncompatibleContentModalEvents = UiSchema.TaggedEnum({
 	Picked: { change: ContentChange },
 	Reset: {},
 	Cancelled: {},

@@ -111,7 +111,7 @@ class MakeBackup extends Command.Service<MakeBackup>()('installation/MakeBackup'
 	)
 }
 
-export const InlineBackupEvents = UiSchema.TaggedEnum({
+const InlineBackupEvents = UiSchema.TaggedEnum({
 	/** While a backup is made, the change it is for waits. */
 	Busy: { busy: Schema.Boolean },
 })

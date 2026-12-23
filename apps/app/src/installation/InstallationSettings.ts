@@ -118,7 +118,7 @@ const messages = defineMessages({
 	loaderVersion: { id: 'installation-settings.loader-version', defaultMessage: '{loader} version' },
 	searchGameVersion: {
 		id: 'installation-settings.search-game-version',
-		defaultMessage: 'Search game version',
+		defaultMessage: 'Search game version...',
 	},
 	reinstalling: {
 		id: 'installation-settings.reinstalling-modpack',
@@ -189,7 +189,7 @@ const Message = UiSchema.TaggedEnum({
 })
 type Message = typeof Message.Type
 
-export const InstallationSettingsEvents = UiSchema.TaggedEnum({
+const InstallationSettingsEvents = UiSchema.TaggedEnum({
 	/** `content` says what to turn off first, on a server. */
 	Saved: { installation: Installation, content: ContentChange },
 	Repaired: {},

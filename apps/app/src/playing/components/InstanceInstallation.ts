@@ -46,7 +46,7 @@ const Message = UiSchema.TaggedEnum({
 	Failed: { reason: Schema.String },
 })
 
-export const InstanceInstallationEvents = UiSchema.TaggedEnum({
+const InstanceInstallationEvents = UiSchema.TaggedEnum({
 	/** An install started, which the download manager shows. */
 	Started: {},
 })

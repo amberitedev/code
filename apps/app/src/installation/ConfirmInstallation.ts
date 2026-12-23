@@ -96,7 +96,7 @@ const Message = UiSchema.TaggedEnum({
 	Hid: {},
 })
 
-export const ConfirmInstallationEvents = UiSchema.TaggedEnum({
+const ConfirmInstallationEvents = UiSchema.TaggedEnum({
 	Confirmed: { action: InstallationAction },
 	/** The user backed out. The parent clears `action`. */
 	Cancelled: {},
