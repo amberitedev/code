@@ -36,7 +36,12 @@ export type SectionTitle =
 	/** A custom group, or the screenshots in none when `group` is null. */
 	| { readonly _tag: 'Group'; readonly group: ScreenshotGroup | null }
 	| { readonly _tag: 'Instance'; readonly instanceId: string; readonly name: string }
-	| { readonly _tag: 'Recent'; readonly when: 'today' | 'yesterday' | 'thisWeek' | 'thisMonth' }
+	| { readonly _tag: 'Recent'; readonly when: 'today' | 'yesterday' }
+	| {
+			readonly _tag: 'Recent'
+			readonly when: 'thisWeek' | 'thisMonth'
+			readonly firstDay: DateTime.Zoned
+	  }
 	| { readonly _tag: 'Month'; readonly firstDay: DateTime.Zoned }
 
 export interface ScreenshotSection<S extends Screenshot = Screenshot> {
@@ -58,9 +63,12 @@ const dateTitle = (taken: DateTime.Utc, now: DateTime.Zoned): SectionTitle => {
 	if (isSame('day')) return { _tag: 'Recent', when: 'today' }
 	if (isSame('day', DateTime.subtract(now, { days: 1 })))
 		return { _tag: 'Recent', when: 'yesterday' }
-	if (isSame('week')) return { _tag: 'Recent', when: 'thisWeek' }
-	if (isSame('month')) return { _tag: 'Recent', when: 'thisMonth' }
-	return { _tag: 'Month', firstDay: DateTime.startOf(local, 'month') }
+	if (isSame('week'))
+		return { _tag: 'Recent', when: 'thisWeek', firstDay: DateTime.startOf(local, 'week') }
+	const firstDay = DateTime.startOf(local, 'month')
+	return isSame('month')
+		? { _tag: 'Recent', when: 'thisMonth', firstDay }
+		: { _tag: 'Month', firstDay }
 }
 
 const titleKey = (title: SectionTitle) => {
@@ -72,7 +80,9 @@ const titleKey = (title: SectionTitle) => {
 		case 'Instance':
 			return `instance:${title.instanceId}`
 		case 'Recent':
-			return title.when
+			if (!('firstDay' in title)) return title.when
+			// Folded sections are remembered by key, and next week is another "This week".
+			return `${title.when === 'thisWeek' ? 'week' : 'month'}:${DateTime.toEpochMillis(title.firstDay)}`
 		case 'Month':
 			return `month:${DateTime.toEpochMillis(title.firstDay)}`
 	}

@@ -442,7 +442,7 @@ async fn a_servers_data_pack_is_switched_off_and_on_and_removed() {
     std::fs::create_dir_all(&packs).unwrap();
     std::fs::write(packs.join("a.zip"), b"not a pack").unwrap();
     client
-        .call(RefreshContentUpdates {
+        .call(SyncContentFiles {
             instance_id: "mine".into(),
         })
         .await
@@ -460,7 +460,7 @@ async fn a_servers_data_pack_is_switched_off_and_on_and_removed() {
 }
 
 #[tokio::test]
-async fn refresh_shows_the_updates_it_finds_in_the_content_list() {
+async fn refresh_lists_new_files_and_the_updates_it_finds() {
     use sha1::Digest;
 
     let dir = tempfile::tempdir().unwrap();
@@ -483,6 +483,7 @@ async fn refresh_shows_the_updates_it_finds_in_the_content_list() {
         200,
         json!({ hash.clone(): [newer] }),
     );
+    modrinth.answer("/v2/version_files", 200, json!({}));
     let mut config = config(dir.path().to_path_buf()).await;
     config.modrinth_api = Some(modrinth.serve().await);
     let engine = Engine::new(config).await.unwrap();
@@ -511,6 +512,7 @@ async fn refresh_shows_the_updates_it_finds_in_the_content_list() {
     let first = list_until(&mut rows, |rows| !rows.is_empty()).await;
     assert_eq!(row(&first, "mods/a.jar").unwrap().update_version_id, None);
 
+    std::fs::write(mods.join("copied.jar"), b"by hand").unwrap();
     client
         .call(RefreshContentUpdates {
             instance_id: "mine".into(),
@@ -520,6 +522,7 @@ async fn refresh_shows_the_updates_it_finds_in_the_content_list() {
     list_until(&mut rows, |rows| {
         row(rows, "mods/a.jar")
             .is_some_and(|row| row.update_version_id.as_deref() == Some("v2"))
+            && row(rows, "mods/copied.jar").is_some()
     })
     .await;
 }

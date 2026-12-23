@@ -57,7 +57,8 @@ describe('screenshotSections', () => {
 			],
 			{ ...options, groupBy: 'date' },
 		)
-		expect(sections.map(({ key }) => key)).toEqual(['thisWeek', 'thisMonth'])
+		const from = (day: number) => DateTime.toEpochMillis(tokyo({ year: 2026, month: 12, day }))
+		expect(sections.map(({ key }) => key)).toEqual([`week:${from(13)}`, `month:${from(1)}`])
 	})
 
 	it('puts custom groups in their order, the ungrouped last, hiding empty ones when searched', () => {

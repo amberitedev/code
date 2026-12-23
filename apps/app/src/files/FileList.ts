@@ -1030,8 +1030,11 @@ export const FileList = Html.component({
 				? intl.formatMessage(messages.managedContent)
 				: undefined
 			const { opened } = model
+			// The listing says whether the file can change, so nothing is typed before it is there.
 			const openedReadOnly =
-				refused !== undefined || items.some((item) => item.path === opened && item.readOnly)
+				refused !== undefined ||
+				!AsyncResult.isSuccess(h.queries.files) ||
+				items.some((item) => item.path === opened && item.readOnly)
 			const selected = shown.filter((item) => model.selected.includes(item.path))
 			const allSelected = shown.length > 0 && selected.length === shown.length
 			const { dialog } = model
