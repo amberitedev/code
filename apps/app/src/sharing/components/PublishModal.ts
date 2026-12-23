@@ -1,16 +1,25 @@
 import { Engine } from '@amberite/client-runtime/engine'
 import { AccountShareStorage, PublishPreview } from '@amberite/client-runtime/queries/sharing'
 import type { SharedInstancePublishPreview } from '@amberite/contracts/engine'
+import { MAX_SHARE_BYTES } from '@amberite/contracts/limits'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { Checkbox } from '@amberite/ui/components/base/Checkbox'
-import { SegmentedBar } from '@amberite/ui/components/base/SegmentedBar'
+import { SplitButton } from '@amberite/ui/components/base/buttons/SplitButton'
+import { FileTreeSelect } from '@amberite/ui/components/base/FileTreeSelect'
+import { Tabs } from '@amberite/ui/components/base/Tabs'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
+import { SharedFilesStorageMeter } from '@amberite/ui/components/sharing/SharedFilesStorageMeter'
 import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
-import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { defineMessages } from '@amberite/ui/composables/i18n'
+import { ContentDiffList } from '@amberite/ui/layouts/shared/installation-settings/components/ContentDiffList'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { Notifications } from '@amberite/ui/providers/notifications'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
+import CircleAlertIcon from '@modrinth/assets/icons/circle-alert.svg?view'
+import RotateCounterClockwiseIcon from '@modrinth/assets/icons/rotate-counter-clockwise.svg?view'
+import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
-import * as Cause from 'effect/Cause'
+import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
@@ -18,57 +27,128 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { causeMessage } from '../../causeMessage.ts'
 import { OpenedSettings, Settings } from '../../shell/open-settings.ts'
-import { isChecked, pushStorage } from '../push-storage.ts'
-import { DiffList } from './DiffList.ts'
+import { isBehind, LinkedServer } from '../linked-servers.ts'
+import { accountStorage } from '../push-storage.ts'
+import { Pushes, StartedPush } from '../pushes.ts'
+import { shareDiffItems } from '../share-diff.ts'
+import { ShareFailed, shareFailed, shareFailedNotification } from '../share-errors.ts'
 
 const messages = defineMessages({
-	header: { id: 'sharing.publish.header', defaultMessage: 'Push update' },
-	description: {
-		id: 'sharing.publish.description',
-		defaultMessage: 'Your friends get these changes the next time they update.',
+	header: {
+		id: 'instance.shared-instance.publish-review.header',
+		defaultMessage: 'Push update',
 	},
-	files: { id: 'sharing.publish.files', defaultMessage: 'Files to share' },
-	blocked: { id: 'sharing.publish.blocked', defaultMessage: 'A share cannot carry this file' },
-	loading: { id: 'sharing.publish.loading', defaultMessage: 'Comparing with the shared version…' },
-	push: { id: 'sharing.publish.push', defaultMessage: 'Push update' },
-	cancel: { id: 'sharing.publish.cancel', defaultMessage: 'Cancel' },
-	thisPush: { id: 'sharing.publish.storage.push', defaultMessage: 'This push' },
-	yourStorage: { id: 'sharing.publish.storage.account', defaultMessage: 'Your storage' },
-	usedOf: { id: 'sharing.publish.storage.used-of', defaultMessage: '{used} of {limit}' },
-	otherShares: { id: 'sharing.publish.storage.others', defaultMessage: 'Your other shares' },
-	thisShare: { id: 'sharing.publish.storage.share', defaultMessage: 'This share, once pushed' },
-	overShare: {
-		id: 'sharing.publish.storage.over-share',
+	changesTab: {
+		id: 'instance.shared-instance.publish-review.changes-tab',
+		defaultMessage: 'Changes',
+	},
+	filesTab: { id: 'instance.shared-instance.publish-review.files-tab', defaultMessage: 'Files' },
+	changesDescription: {
+		id: 'instance.shared-instance.publish-review.changes-description',
 		defaultMessage:
-			'This push may be over the {limit} one shared instance can hold. Untick some files if it is refused.',
+			"Review the changes we've detected since your last update. These will automatically be included when you push.",
 	},
+	filesDescription: {
+		id: 'instance.shared-instance.publish-review.files-description',
+		defaultMessage:
+			"You can also include individual files alongside the detected changes. Select any additional files you'd like to publish.",
+	},
+	publishButton: {
+		id: 'instance.shared-instance.publish-review.publish-button',
+		defaultMessage: 'Push update',
+	},
+	pushAndRestartButton: {
+		id: 'instance.shared-instance.publish-review.push-and-restart-button',
+		defaultMessage: 'Push and restart',
+	},
+	pushOnlyButton: {
+		id: 'instance.shared-instance.publish-review.push-only-button',
+		defaultMessage: 'Push update only',
+	},
+	restartWarning: {
+		id: 'instance.shared-instance.publish-review.restart-warning',
+		defaultMessage: 'These changes require a server restart to take effect.',
+	},
+	moreOptions: {
+		id: 'instance.shared-instance.publish-review.more-options',
+		defaultMessage: 'More push options',
+	},
+	addedLabel: {
+		id: 'instance.shared-instance.publish-review.added-label',
+		defaultMessage: 'Added',
+	},
+	removedLabel: {
+		id: 'instance.shared-instance.publish-review.removed-label',
+		defaultMessage: 'Removed',
+	},
+	fileTypeNotAllowed: {
+		id: 'instance.shared-instance.publish-review.file-type-not-allowed',
+		defaultMessage: "You're not allowed to push this file type.",
+	},
+	refreshingChanges: {
+		id: 'servers.play.refreshing-preview',
+		defaultMessage: 'Refreshing changes…',
+	},
+	changesError: {
+		id: 'servers.play.preview-error',
+		defaultMessage: 'Could not refresh the changes. Retry before publishing.',
+	},
+	retry: { id: 'servers.play.retry', defaultMessage: 'Retry' },
 	overAccount: {
 		id: 'sharing.publish.storage.over-account',
 		defaultMessage:
 			'This push may need more than your {limit} of shared storage. Untick some files, or free space in Settings > Sharing.',
 	},
-	failed: { id: 'sharing.publish.failed', defaultMessage: 'Could not push the update' },
 	openSettings: {
 		id: 'sharing.publish.open-settings',
 		defaultMessage: 'Open Settings > Sharing',
 	},
+	playersHeader: {
+		id: 'instance.linked-servers.players-online.header',
+		defaultMessage: 'Players are online',
+	},
+	playersBody: {
+		id: 'instance.linked-servers.players-online.body',
+		defaultMessage:
+			'{count, plural, one {# player is} other {# players are}} on the server. Restarting now disconnects them.',
+	},
+	restartNow: {
+		id: 'instance.linked-servers.players-online.restart-now',
+		defaultMessage: 'Restart now',
+	},
+	applyOnNextStop: {
+		id: 'instance.linked-servers.players-online.apply-on-next-stop',
+		defaultMessage: 'Apply on next stop',
+	},
 })
 
+const Tab = Schema.Literals(['changes', 'files'])
+
 const Message = UiSchema.TaggedEnum({
-	ClickedPush: {},
-	ToggledFile: { path: Schema.String },
+	SelectedTab: { tab: Tab },
+	SelectedFiles: { selected: Schema.Array(Schema.String) },
+	ToggledMenu: { open: Schema.Boolean },
+	ClickedRetry: {},
+	ClickedPush: { restart: Schema.Boolean },
+	/** Whether to restart with players on; null goes back to the review. */
+	AnsweredPlayers: { restart: Schema.NullOr(Schema.Boolean) },
 	Hid: {},
-	Pushed: { sharedInstanceId: Schema.String },
-	/** `limit` when a storage limit refused it, which `reason` names. */
-	FailedPush: { reason: Schema.String, limit: Schema.Boolean },
+	Pushed: { sharedInstanceId: Schema.String, restart: Schema.Boolean },
+	FailedPush: { failed: ShareFailed },
 	ClickedSettings: {},
 })
 
-/** `pushed` is the share's id once a push went through. */
-const PublishModalEvents = UiSchema.TaggedEnum({ Closed: { pushed: Schema.NullOr(Schema.String) } })
+/**
+ * `pushed` is the share's id once a push went through, and `restart` whether the servers that
+ * follow it are to restart for it.
+ */
+const PublishModalEvents = UiSchema.TaggedEnum({
+	Closed: { pushed: Schema.NullOr(Schema.String), restart: Schema.optional(Schema.Boolean) },
+})
 
-/** Pushes a new version of the instance's share, with the files chosen. */
+/** Pushes a new version of the instance's share with the files chosen, and answers the share's id. */
 export class PublishShare extends Command.Service<PublishShare>()('sharing/PublishShare', {
 	args: {
 		instanceId: Schema.String,
@@ -76,261 +156,353 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 		removedPaths: Schema.Array(Schema.String),
 		serverCoreId: Schema.NullOr(Schema.String),
 	},
-	success: Message,
+	success: Schema.String,
+	error: ShareFailed,
 	invalidates: ({ instanceId }) => [PublishPreview.entry({ instanceId }), AccountShareStorage],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Engine,
-			(engine) =>
-				({ instanceId, filePaths, removedPaths, serverCoreId }) =>
-					engine.PublishSharedInstance({ instanceId, filePaths, removedPaths, serverCoreId }).pipe(
-						Effect.catchTags({ RpcClientError: Effect.die }),
-						Effect.match({
-							onSuccess: (share) => Message.Pushed({ sharedInstanceId: share.id }),
-							onFailure: (error) =>
-								Message.FailedPush({
-									reason: error.message,
-									limit:
-										error._tag === 'PublishFailed' &&
-										(error.kind === 'tooLarge' || error.kind === 'limitReached'),
-								}),
-						}),
-					),
+			(engine) => (push) =>
+				engine.PublishSharedInstance(push).pipe(
+					Effect.catchTags({ RpcClientError: Effect.die }),
+					Effect.map((share) => share.id),
+					Effect.mapError(shareFailed),
+				),
 		),
 	)
 }
 
-/** Nothing differs from the latest version and no file was toggled, so a push has nothing to add. */
-const unchanged = (
-	preview: {
-		diffs: ReadonlyArray<unknown>
-		files: ReadonlyArray<{ path: string; blocked: boolean }>
-	},
-	toggled: ReadonlyArray<string>,
-) =>
-	preview.diffs.length === 0 &&
-	!preview.files.some((file) => !file.blocked && toggled.includes(file.path))
+class RetryPreview extends Command.Service<RetryPreview>()('sharing/RetryPreview', {
+	args: { instanceId: Schema.String },
+	invalidates: ({ instanceId }) => [PublishPreview.entry({ instanceId })],
+}) {
+	static readonly layer = this.toLayer(Effect.succeed(() => Effect.void))
+}
 
-const settingsButton = (h: Html.H<typeof Message.Type>, intl: VIntl) =>
-	Button(h, { size: 'sm' })
-		.on('click', Message.ClickedSettings())
-		.children(intl.formatMessage(messages.openSettings))
+/** What a member's push carries: nothing, as only the owner makes versions. */
+const memberPreview = (sharedInstanceId: string): SharedInstancePublishPreview => ({
+	sharedInstanceId,
+	latestVersion: 0,
+	diffs: [],
+	files: [],
+})
 
-/**
- * What the push would hold against each storage limit, and a warning when it goes over one, unless
- * the push was `refused` for it already and says so itself.
- */
-const storageMeters = (
-	h: Html.H<typeof Message.Type>,
-	intl: VIntl,
-	preview: SharedInstancePublishPreview,
-	toggled: ReadonlyArray<string>,
-	storage: AsyncResult.AsyncResult<typeof AccountShareStorage.success.Type, string>,
-	refused: boolean,
-) => {
-	const t = intl.formatMessage
-	const formatBytes = useFormatBytes(intl)
-	const { version, account } = pushStorage(
-		preview,
-		toggled,
-		AsyncResult.isSuccess(storage) ? storage.value : null,
+/** The files the owner picked: newly for this version, and the shared ones it stops sharing. */
+const picked = (preview: SharedInstancePublishPreview, selected: ReadonlyArray<string> | null) => {
+	const files = preview.files.filter((file) => !file.blocked)
+	const chosen = files.filter((file) =>
+		selected === null ? file.shared : selected.includes(file.path),
 	)
-	const meter = (
-		label: string,
-		used: number,
-		limit: number,
-		segments: Parameters<typeof SegmentedBar>[1]['segments'],
-	) =>
-		h.div
-			.class('flex flex-col gap-2')
-			.children(
-				h.div
-					.class('flex items-baseline justify-between gap-4')
-					.children(
-						h.span.class('font-semibold text-contrast').children(label),
-						h.span
-							.class('font-semibold tabular-nums', used > limit ? 'text-red' : 'text-contrast')
-							.children(
-								t(messages.usedOf, { used: formatBytes(used, 1), limit: formatBytes(limit, 0) }),
-							),
-					),
-				SegmentedBar(h, { segments, legend: segments.length > 1, max: limit }),
-			)
-	return h.div.class('flex flex-col gap-4').children(
-		meter(t(messages.thisPush), version.bytes, version.limit, [
-			{
-				id: 'push',
-				label: t(messages.thisPush),
-				value: version.bytes,
-				color: version.over ? 'bg-red' : 'bg-brand',
-				display: formatBytes(version.bytes, 1),
-			},
-		]),
-		account !== null &&
-			meter(t(messages.yourStorage), account.others + account.share, account.allowance, [
-				{
-					id: 'others',
-					label: t(messages.otherShares),
-					value: account.others,
-					color: 'bg-gray',
-					display: formatBytes(account.others, 1),
-				},
-				{
-					id: 'share',
-					label: t(messages.thisShare),
-					value: account.share,
-					color: account.over ? 'bg-red' : 'bg-brand',
-					display: formatBytes(account.share, 1),
-				},
-			]),
-		!refused &&
-			version.over &&
-			Admonition(h, {
-				type: 'warning',
-				body: t(messages.overShare, { limit: formatBytes(version.limit, 0) }),
-			}).class('shadow-none'),
-		!refused &&
-			account?.over === true &&
-			Admonition(h, {
-				type: 'warning',
-				body: t(messages.overAccount, { limit: formatBytes(account.allowance, 0) }),
-				actions: [settingsButton(h, intl)],
-			}).class('shadow-none'),
-	)
+	return {
+		chosen: chosen.map((file) => file.path),
+		added: chosen.filter((file) => !file.shared).map((file) => file.path),
+		removed: files.filter((file) => file.shared && !chosen.includes(file)).map((file) => file.path),
+		bytes: chosen.reduce((total, file) => total + file.size, 0),
+	}
 }
 
 /**
- * What a push would change for the share's members, and which of the instance's own files go with
- * it. `serverCoreId` is the Core of a linked server the push comes from, which keeps the share's
- * home copy. The parent draws it while it is wanted and drops it on `Closed`.
+ * The review every push of an instance goes through: what changed for the share's members, and
+ * which of the instance's own files go with it. It closes at the push, which runs on while this
+ * stays mounted; the parent drops it on `Closed`.
  */
 export const PublishModalNoDeps = Html.component({
 	name: 'PublishModal',
-	props: Schema.Struct({ instanceId: Schema.String, serverCoreId: Schema.NullOr(Schema.String) }),
+	props: Schema.Struct({
+		instanceId: Schema.String,
+		/** The Core of a linked server the push comes from, which keeps the share's home copy. */
+		serverCoreId: Schema.NullOr(Schema.String),
+		/** The servers to have apply the push. With any, it asks about restarting them. */
+		servers: Schema.optional(Schema.Array(LinkedServer)),
+		/** A member's share: nothing is published, and only their servers apply its latest version. */
+		memberOf: Schema.optional(Schema.String),
+	}),
 	model: Schema.Struct({
-		toggled: Schema.Array(Schema.String),
-		closing: Schema.Boolean,
-		error: Schema.NullOr(Schema.Struct({ reason: Schema.String, limit: Schema.Boolean })),
+		phase: Schema.Literals(['review', 'players', 'closed']),
+		tab: Tab,
+		/** Null until the owner picks; the files shared already are in. */
+		selected: Schema.NullOr(Schema.Array(Schema.String)),
+		menuOpen: Schema.Boolean,
 	}),
 	message: Message,
 	events: PublishModalEvents,
 	reads: { intl: I18n },
 	queries: {
-		preview: { query: PublishPreview, args: ({ props }) => ({ instanceId: props.instanceId }) },
-		storage: { query: AccountShareStorage, args: () => ({}) },
+		preview: {
+			query: PublishPreview,
+			args: ({ props }) =>
+				props.memberOf === undefined ? { instanceId: props.instanceId } : undefined,
+		},
+		storage: {
+			query: AccountShareStorage,
+			args: ({ props }) => (props.memberOf === undefined ? {} : undefined),
+		},
 	},
 }).make({
-	init: () => ({ toggled: [], closing: false, error: null }),
-	update: {
-		ToggledFile: ($, { path }) =>
-			$.evolve({
-				error: null,
-				toggled: $.model.toggled.includes(path)
-					? $.model.toggled.filter((each) => each !== path)
-					: [...$.model.toggled, path],
-			}),
-		ClickedPush: ($) => {
+	init: () => ({ phase: 'review', tab: 'changes', selected: null, menuOpen: false }),
+	update: ($, message) => {
+		const { props, model } = $
+		const servers = props.servers ?? []
+		const push = (restart: boolean) => {
+			if (props.memberOf !== undefined) {
+				return $.evolve({ phase: 'closed' }).emit(
+					PublishModalEvents.Closed({ pushed: props.memberOf, restart }),
+				)
+			}
 			const preview = $.queries.preview
 			if (!AsyncResult.isSuccess(preview) || preview.value === null) return $.model
-			const files = preview.value.files.filter((file) => !file.blocked)
-			return $.evolve({ error: null }).run(
-				PublishShare.make({
-					instanceId: $.props.instanceId,
-					serverCoreId: $.props.serverCoreId,
-					filePaths: files
-						.filter((file) => !file.shared && isChecked(file, $.model.toggled))
-						.map((file) => file.path),
-					removedPaths: files
-						.filter((file) => file.shared && !isChecked(file, $.model.toggled))
-						.map((file) => file.path),
-				}),
-			)
-		},
-		Hid: ($) => $.evolve({ closing: true }).emit(PublishModalEvents.Closed({ pushed: null })),
-		Pushed: ($, { sharedInstanceId }) =>
-			$.evolve({ closing: true }).emit(PublishModalEvents.Closed({ pushed: sharedInstanceId })),
-		FailedPush: ($, { reason, limit }) => $.evolve({ error: { reason, limit } }),
-		// Settings take the review's place, so two modals never stack.
-		ClickedSettings: ($) =>
-			$.evolve({ closing: true })
-				.send(Settings, OpenedSettings({ tab: 'sharing' }))
-				.emit(PublishModalEvents.Closed({ pushed: null })),
+			const { diffs, sharedInstanceId } = preview.value
+			const { added, removed } = picked(preview.value, model.selected)
+			// Nothing new for the share, so only the servers behind it have something to do.
+			if (diffs.length === 0 && added.length === 0 && removed.length === 0) {
+				return $.evolve({ phase: 'closed' }).emit(
+					PublishModalEvents.Closed({ pushed: sharedInstanceId, restart }),
+				)
+			}
+			return $.evolve({ phase: 'closed' })
+				.send(Pushes, StartedPush({ instanceId: props.instanceId }))
+				.run(
+					PublishShare.make({
+						instanceId: props.instanceId,
+						serverCoreId: props.serverCoreId,
+						filePaths: added,
+						removedPaths: removed,
+					}).pipe(
+						Command.match({
+							onSuccess: (sharedInstanceId) => Message.Pushed({ sharedInstanceId, restart }),
+							onFailure: (failed) => Message.FailedPush({ failed }),
+						}),
+					),
+				)
+		}
+		return Message.match(message, {
+			SelectedTab: ({ tab }) => $.evolve({ tab }),
+			SelectedFiles: ({ selected }) => $.evolve({ selected }),
+			ToggledMenu: ({ open }) => $.evolve({ menuOpen: open }),
+			ClickedRetry: () =>
+				$.run(RetryPreview.make({ instanceId: props.instanceId }).pipe(Command.asNoop)),
+			ClickedPush: ({ restart }) =>
+				restart && servers.some((server) => server.players > 0)
+					? $.evolve({ phase: 'players' })
+					: push(restart),
+			AnsweredPlayers: ({ restart }) =>
+				restart === null ? $.evolve({ phase: 'review' }) : push(restart),
+			Hid: () => $.evolve({ phase: 'closed' }).emit(PublishModalEvents.Closed({ pushed: null })),
+			Pushed: ({ sharedInstanceId, restart }) =>
+				$.emit(PublishModalEvents.Closed({ pushed: sharedInstanceId, restart })),
+			FailedPush: ({ failed }) =>
+				$.send(Notifications, shareFailedNotification($.reads.intl, failed, true)).emit(
+					PublishModalEvents.Closed({ pushed: null }),
+				),
+			// Settings take the review's place, so two modals never stack.
+			ClickedSettings: () =>
+				$.evolve({ phase: 'closed' })
+					.send(Settings, OpenedSettings({ tab: 'sharing' }))
+					.emit(PublishModalEvents.Closed({ pushed: null })),
+		})
 	},
 	view: (h, model) => {
-		const t = h.reads.intl.formatMessage
-		const pushing = h.isRunning(PublishShare)
-		const body = AsyncResult.match(h.queries.preview, {
-			onInitial: () => h.p.class('m-0 text-secondary').children(t(messages.loading)),
-			onFailure: ({ cause }) =>
-				h.p.attr('role', 'alert').class('m-0 text-red').children(Cause.pretty(cause)),
-			onSuccess: ({ value }) =>
-				h.div.class('flex flex-col gap-4').children(
-					h.p.class('m-0 text-secondary').children(t(messages.description)),
-					DiffList(h, { diffs: value?.diffs ?? [], intl: h.reads.intl }),
-					value !== null &&
-						value.files.length > 0 &&
-						h.div.class('flex flex-col gap-2').children(
-							h.span.class('font-semibold text-contrast').children(t(messages.files)),
-							h.div.class('flex max-h-48 flex-col gap-2 overflow-y-auto').children(
-								value.files.map((file) =>
-									Checkbox(h, {
-										key: file.path,
-										value: !file.blocked && isChecked(file, model.toggled),
-										disabled: file.blocked || pushing,
-										label: file.path,
-										...(file.blocked ? { description: t(messages.blocked) } : {}),
-										onInput: () => Message.ToggledFile({ path: file.path }),
-									}),
-								),
-							),
-						),
-					value !== null &&
-						storageMeters(
-							h,
-							h.reads.intl,
-							value,
-							model.toggled,
-							h.queries.storage,
-							model.error?.limit === true,
-						),
-					model.error !== null &&
+		const { intl } = h.reads
+		const t = intl.formatMessage
+		const { servers = [], memberOf } = h.props
+		const { preview: loaded, storage } = h.queries
+		const failed = memberOf === undefined && AsyncResult.isFailure(loaded)
+		const preview =
+			memberOf !== undefined
+				? memberPreview(memberOf)
+				: AsyncResult.isSuccess(loaded)
+					? loaded.value
+					: null
+		const { chosen, added, removed, bytes } =
+			preview === null
+				? { chosen: [], added: [], removed: [], bytes: 0 }
+				: picked(preview, model.selected)
+		const restarts = servers.length > 0
+		// A member's server can always be told to apply the latest version.
+		const behind =
+			memberOf !== undefined ||
+			(preview !== null && servers.some((server) => isBehind(server, preview)))
+		const disabled =
+			preview === null ||
+			bytes > MAX_SHARE_BYTES ||
+			(!behind && preview.diffs.length === 0 && added.length === 0 && removed.length === 0)
+		const account =
+			preview !== null && AsyncResult.isSuccess(storage)
+				? accountStorage(preview, chosen, storage.value)
+				: null
+		const changes = model.tab === 'changes'
+
+		const body = h.div.children(
+			h.div.class('flex flex-col gap-4 px-6 py-4').children(
+				Tabs(h, {
+					value: model.tab,
+					size: 'large',
+					tabs: [
+						{ value: 'changes', label: t(messages.changesTab) },
+						{ value: 'files', label: t(messages.filesTab) },
+					],
+					onChange: ({ value }) =>
+						Message.SelectedTab({ tab: value === 'files' ? 'files' : 'changes' }),
+				}),
+				h.p
+					.class('m-0 text-base text-primary')
+					.children(t(changes ? messages.changesDescription : messages.filesDescription)),
+				failed &&
+					(loaded.waiting
+						? h.p.class('m-0').children(t(messages.refreshingChanges))
+						: Admonition(h, {
+								type: 'critical',
+								header: t(messages.changesError),
+								body: causeMessage(loaded.cause),
+								actions: [
+									Button(h).on('click', Message.ClickedRetry()).children(t(messages.retry)),
+								],
+							}).attr('role', 'alert')),
+			),
+			h.div.class(!changes && 'hidden').children(
+				ContentDiffList(h, {
+					props: {
+						diffs: shareDiffItems(preview?.diffs ?? []),
+						addedLabel: t(messages.addedLabel),
+						removedLabel: t(messages.removedLabel),
+					},
+				}),
+			),
+			h.div.class(changes && 'hidden').children(
+				FileTreeSelect(h, {
+					props: {
+						items: (preview?.files ?? []).map(({ path, size, blocked }) => ({
+							path,
+							size,
+							disabled: blocked,
+							disabledTooltip: blocked ? t(messages.fileTypeNotAllowed) : undefined,
+						})),
+						selected: chosen,
+						class:
+							'max-h-[clamp(120px,calc(100vh-470px),336px)] overflow-y-auto border-0 border-y border-solid border-surface-5',
+					},
+					onEmit: { Changed: ({ selected }) => Message.SelectedFiles({ selected }) },
+				}),
+				h.div.class('flex flex-col gap-4 px-6 pt-4').children(
+					SharedFilesStorageMeter(h, { intl, used: bytes, limit: MAX_SHARE_BYTES }),
+					account?.over === true &&
 						Admonition(h, {
-							type: 'critical',
-							header: t(messages.failed),
-							body: model.error.reason,
-							...(model.error.limit ? { actions: [settingsButton(h, h.reads.intl)] } : {}),
-						})
-							.class('shadow-none')
-							.attr('role', 'alert'),
-					h.div.class('flex justify-end gap-2').children(
-						Button(h, {}).on('click', Message.Hid()).children(t(messages.cancel)),
-						Button(h, {
-							type: 'colored',
-							color: 'brand',
-							loading: pushing,
-							disabled: value !== null && unchanged(value, model.toggled),
-						})
-							.on('click', Message.ClickedPush())
-							.children(UploadIcon(h), t(messages.push)),
-					),
+							type: 'warning',
+							body: t(messages.overAccount, {
+								limit: useFormatBytes(intl)(account.allowance, 0),
+							}),
+							actions: [
+								Button(h, { size: 'sm' })
+									.on('click', Message.ClickedSettings())
+									.children(t(messages.openSettings)),
+							],
+						}).class('shadow-none'),
 				),
-		})
-		return NewModal(h, {
-			props: {
-				open: !model.closing,
-				header: t(messages.header),
-				maxWidth: '544px',
-				width: '544px',
-			},
-			onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
-			slots: { body },
-		})
+			),
+		)
+
+		const actions = h.div.class('flex flex-col gap-4 p-2').children(
+			restarts &&
+				h.div
+					.class('flex flex-row items-start gap-2 text-primary')
+					.children(
+						CircleAlertIcon(h).class('size-6 shrink-0 text-orange'),
+						h.span.class('leading-6').children(t(messages.restartWarning)),
+					),
+			h.div.class('flex flex-row justify-end gap-2').children(
+				Button(h, { type: 'outlined' })
+					.class('!border')
+					.on('click', Message.Hid())
+					.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
+				restarts
+					? SplitButton(h, {
+							key: 'push',
+							type: 'colored',
+							color: 'orange',
+							disabled,
+							primary: Button(h, { type: 'colored', color: 'orange', disabled })
+								.on('click', Message.ClickedPush({ restart: true }))
+								.children(
+									RotateCounterClockwiseIcon(h).attr('aria-hidden', 'true'),
+									t(messages.pushAndRestartButton),
+								),
+							menuLabel: t(messages.moreOptions),
+							options: [
+								{
+									id: 'push-only',
+									label: t(messages.pushOnlyButton),
+									icon: UploadIcon,
+									onPick: Message.ClickedPush({ restart: false }),
+								},
+							],
+							open: model.menuOpen,
+							onOpenChange: (open) => Message.ToggledMenu({ open }),
+						})
+					: Button(h, { type: 'colored', color: 'brand', disabled })
+							.on('click', Message.ClickedPush({ restart: false }))
+							.children(UploadIcon(h).attr('aria-hidden', 'true'), t(messages.publishButton)),
+			),
+		)
+
+		return h.div.class('contents').children(
+			NewModal(h, {
+				key: 'review',
+				props: {
+					// It opens once there is something to review.
+					open: model.phase === 'review' && (preview !== null || failed),
+					header: t(messages.header),
+					...(restarts ? { fade: 'warning' as const } : {}),
+					maxWidth: '544px',
+					width: '544px',
+					noPadding: true,
+					scrollable: true,
+					hasActions: true,
+				},
+				onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
+				slots: { body, actions },
+			}),
+			NewModal(h, {
+				key: 'players',
+				props: { open: model.phase === 'players', header: t(messages.playersHeader) },
+				onEmit: {
+					Hide: () => Message.AnsweredPlayers({ restart: null }),
+					AfterHide: () => undefined,
+				},
+				slots: {
+					body: h.div.class('flex max-w-[30rem] flex-col gap-6').children(
+						h.p.class('m-0').children(
+							t(messages.playersBody, {
+								count: servers.reduce((total, server) => total + server.players, 0),
+							}),
+						),
+						h.div.class('flex flex-wrap justify-end gap-2').children(
+							Button(h, { type: 'outlined' })
+								.class('!border')
+								.on('click', Message.AnsweredPlayers({ restart: null }))
+								.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
+							Button(h, { type: 'outlined' })
+								.class('!border')
+								.on('click', Message.AnsweredPlayers({ restart: false }))
+								.children(t(messages.applyOnNextStop)),
+							Button(h, { type: 'colored', color: 'brand' })
+								.on('click', Message.AnsweredPlayers({ restart: true }))
+								.children(UpdatedIcon(h).attr('aria-hidden', 'true'), t(messages.restartNow)),
+						),
+					),
+				},
+			}),
+		)
 	},
 })
 
 export const PublishModal = PublishModalNoDeps.pipe(
 	Component.provide(
-		Layer.mergeAll(PublishPreview.layer, AccountShareStorage.layer, PublishShare.layer),
+		Layer.mergeAll(
+			PublishPreview.layer,
+			AccountShareStorage.layer,
+			PublishShare.layer,
+			RetryPreview.layer,
+		),
 	),
 )

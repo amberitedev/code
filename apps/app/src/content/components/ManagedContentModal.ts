@@ -1,6 +1,9 @@
 import { Where } from '@amberite/client-runtime/instances'
-import { LinkedModpackContent } from '@amberite/client-runtime/queries/content/InstanceContent'
-import type { ContentItem } from '@amberite/contracts/engine'
+import {
+	LinkedModpackContent,
+	type ManagedContentItem,
+} from '@amberite/client-runtime/queries/content/InstanceContent'
+import { JoinPreview, ShareContents } from '@amberite/client-runtime/queries/sharing'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import { ListToolbar } from '@amberite/ui/components/base/ListToolbar'
@@ -10,6 +13,7 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { getProjectTypeIcon } from '@amberite/ui/utils/auto-icons'
 import { commonMessages, getProjectTypeTitleMessage } from '@amberite/ui/utils/common-messages'
+import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Component, UiSchema } from 'effect/ui'
@@ -53,13 +57,22 @@ const ManagedContentModalEvents = UiSchema.TaggedEnum({ Closed: {} })
 
 const COLUMNS = 'grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-center gap-x-4 px-6'
 
-/** The files the instance's modpack brings, by type. The parent sets `open` false on `Closed`. */
+const Source = Schema.TaggedUnion({
+	/** The modpack this instance follows. */
+	Modpack: { where: Where, instanceId: Schema.String },
+	/** A share nobody installed here yet. */
+	Share: {
+		contentVersionIds: JoinPreview.fields.contentVersionIds,
+		externalFiles: JoinPreview.fields.externalFiles,
+	},
+})
+
+/** The files a modpack or a share brings, by type. The parent sets `open` false on `Closed`. */
 export const ManagedContentModal = Html.component({
 	name: 'ManagedContentModal',
 	props: Schema.Struct({
 		open: Schema.Boolean,
-		where: Where,
-		instanceId: Schema.String,
+		source: Source,
 		title: Schema.String,
 		sourceName: Schema.String,
 		sourceIconUrl: Schema.NullOr(Schema.String),
@@ -69,9 +82,19 @@ export const ManagedContentModal = Html.component({
 	events: ManagedContentModalEvents,
 	reads: { intl: I18n },
 	queries: {
-		content: {
+		modpack: {
 			query: LinkedModpackContent,
-			args: ({ props: { open, where, instanceId } }) => (open ? { where, instanceId } : undefined),
+			args: ({ props: { open, source } }) =>
+				open && source._tag === 'Modpack'
+					? { where: source.where, instanceId: source.instanceId }
+					: undefined,
+		},
+		share: {
+			query: ShareContents,
+			args: ({ props: { open, source } }) =>
+				open && source._tag === 'Share'
+					? { contentVersionIds: source.contentVersionIds, externalFiles: source.externalFiles }
+					: undefined,
 		},
 	},
 })
@@ -86,17 +109,24 @@ export const ManagedContentModal = Html.component({
 			const intl = h.reads.intl
 			const t = intl.formatMessage
 			const { props, queries } = h
+			const { source } = props
+			const content: AsyncResult.AsyncResult<
+				ReadonlyArray<ManagedContentItem>,
+				unknown
+			> = source._tag === 'Modpack' ? queries.modpack : queries.share
 			const search =
-				props.where._tag === 'Core'
-					? { i: props.instanceId, core: props.where.coreId }
-					: { i: props.instanceId }
+				source._tag === 'Share'
+					? {}
+					: source.where._tag === 'Core'
+						? { i: source.instanceId, core: source.where.coreId }
+						: { i: source.instanceId }
 			const summarize = ({
 				project,
 				version,
 				owner,
 				embedded_metadata: embedded,
 				...item
-			}: ContentItem): SummarizedContent => ({
+			}: ManagedContentItem): SummarizedContent => ({
 				type: item.project_type === 'shaderpack' ? 'shader' : item.project_type,
 				title: project?.title ?? embedded?.name ?? item.file_name,
 				iconUrl: project?.icon_url ?? null,
@@ -126,8 +156,8 @@ export const ManagedContentModal = Html.component({
 						: AppRoute.Version.href({ params: { id: project.id, version: version.id }, search }),
 				fileName: item.file_name,
 			})
-			const all = AsyncResult.isSuccess(queries.content)
-				? queries.content.value
+			const all = AsyncResult.isSuccess(content)
+				? content.value
 						.map((item) => ({ id: item.id, content: summarize(item) }))
 						.toSorted((a, b) => a.content.title.localeCompare(b.content.title))
 				: []
@@ -187,9 +217,9 @@ export const ManagedContentModal = Html.component({
 									},
 								}),
 							),
-						AsyncResult.isFailure(queries.content)
-							? centered.key('failed').children(causeMessage(queries.content.cause))
-							: AsyncResult.isInitial(queries.content)
+						AsyncResult.isFailure(content)
+							? centered.key('failed').children(causeMessage(content.cause))
+							: AsyncResult.isInitial(content)
 								? centered.key('loading').children(t(messages.loading))
 								: all.length === 0
 									? centered
@@ -265,4 +295,4 @@ export const ManagedContentModal = Html.component({
 			})
 		},
 	})
-	.pipe(Component.provide(LinkedModpackContent.layer))
+	.pipe(Component.provide(Layer.mergeAll(LinkedModpackContent.layer, ShareContents.layer)))

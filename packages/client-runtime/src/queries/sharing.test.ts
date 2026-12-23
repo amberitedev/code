@@ -1,4 +1,5 @@
 import { Forbidden, type SharedInstanceSummary } from '@amberite/contracts/backend'
+import { ProjectNotFound, VersionNotFound } from '@amberite/contracts/modrinth'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -10,8 +11,9 @@ import { Query } from 'effect/ui'
 import { expect } from 'vite-plus/test'
 
 import { Backend } from '../backend.ts'
+import { Modrinth } from '../modrinth.ts'
 import { Session } from '../session.ts'
-import { AccessibleShares } from './sharing.ts'
+import { AccessibleShares, ShareContents } from './sharing.ts'
 
 const share = (id: string, ownerId: string): SharedInstanceSummary => ({
 	id,
@@ -68,5 +70,42 @@ it.effect('follows who is signed in, also after the backend refused one account'
 		expect(yield* Queue.take(lists)).toEqual([])
 		yield* signIn('me')
 		expect(yield* Queue.take(lists)).toEqual(mine)
+	}).pipe(Effect.provide(layer))
+})
+
+it.effect("lists a share's files, without the versions Modrinth no longer has", () => {
+	const modrinth = Layer.succeed(Modrinth, {
+		getVersion: (id: string) =>
+			id === 'gone'
+				? Effect.fail(new VersionNotFound())
+				: Effect.succeed({
+						id,
+						projectId: `project-${id}`,
+						name: `Release ${id}`,
+						versionNumber: '1.0',
+						files: [{ filename: `${id}.zip` }],
+					}),
+		getProject: (id: string) =>
+			id === 'project-shader'
+				? Effect.succeed({ id, title: 'Complementary', projectType: 'shader', iconUrl: null })
+				: Effect.fail(new ProjectNotFound()),
+	} as unknown as Modrinth['Service'])
+	const layer = Layer.merge(ShareContents.layer, Query.layer()).pipe(Layer.provideMerge(modrinth))
+	return Effect.gen(function* () {
+		const contents = yield* ShareContents.changes({
+			contentVersionIds: ['shader', 'gone', 'private'],
+			externalFiles: [{ fileName: 'homemade.jar', fileType: 'mod' }],
+		}).pipe(Stream.filter(AsyncResult.isSuccess), Stream.runHead, Effect.flatMap(Effect.fromOption))
+		expect(
+			contents.value.map(({ file_name, project_type, project }) => [
+				file_name,
+				project_type,
+				project?.title,
+			]),
+		).toEqual([
+			['homemade.jar', 'mod', undefined],
+			['shader.zip', 'shaderpack', 'Complementary'],
+			['private.zip', 'mod', 'Release private'],
+		])
 	}).pipe(Effect.provide(layer))
 })

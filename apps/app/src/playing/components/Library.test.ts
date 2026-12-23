@@ -303,6 +303,7 @@ const previewOf = ({ id, name, loader, gameVersion }: AccessibleShare): JoinPrev
 	gameVersion,
 	iconUrl: null,
 	modCount: 3,
+	contentVersionIds: [],
 	externalFiles: [],
 	inviter: null,
 	managerId: null,
@@ -325,12 +326,12 @@ it.effect('marks every picked share as pending from the click on Install', () =>
 				// Accepting one starts its install and asks about the next.
 				.childEmit(
 					JoinShare,
-					'install:Skyblock',
+					'install',
 					JoinShareEvents.Accepted({ preview: previewOf(skyblock), sandbox: false }),
 				)
 				.expectExact(InstallShare)
 				.resolve(InstallShare, 'local:1')
-				.childEmit(JoinShare, 'install:Oneblock', JoinShareEvents.Skipped())
+				.childEmit(JoinShare, 'install', JoinShareEvents.Skipped())
 				.expect(pending)
 				.toHaveCount(1)
 				// The second one is back to what it installs.

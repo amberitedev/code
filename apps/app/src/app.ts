@@ -5,6 +5,7 @@ import { JoinSource, ShareJoinPreview } from '@amberite/client-runtime/queries/s
 import * as queryCache from '@amberite/client-runtime/queryCache'
 import { Session } from '@amberite/client-runtime/session'
 import { NotificationPanel } from '@amberite/ui/components/nav/NotificationPanel'
+import { PopupNotificationPanel } from '@amberite/ui/components/nav/PopupNotificationPanel'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { ProvideI18n, I18n, VIntlSchema } from '@amberite/ui/providers/i18n'
 import { ProvideModalBehavior } from '@amberite/ui/providers/modal-behavior'
@@ -41,8 +42,11 @@ import type { ServerTab } from './servers/components/ServerManage.ts'
 import { syncPreferences } from './settings/preferences-sync.ts'
 import { SettingsModal, SettingsTab } from './settings/SettingsModal.ts'
 import { SkinsPage } from './skins/SkinsPage.ts'
-import { failedShareInstall, InstallShare } from './sharing/components/JoinShare.ts'
+import { InstallShare } from './sharing/components/JoinShare.ts'
+import { ShareFailed, shareFailedNotification } from './sharing/share-errors.ts'
+import { AppPushes } from './sharing/components/AppPushes.ts'
 import { ShareInvites } from './sharing/components/ShareInvites.ts'
+import { ProvidePushes } from './sharing/pushes.ts'
 import { AppRoute } from './routes.ts'
 import { NavRail } from './shell/nav.ts'
 import { pageOf, PageReady, PENDING_PAGE } from './shell/page-hold.ts'
@@ -68,6 +72,7 @@ import {
 	Settings,
 } from './shell/open-settings.ts'
 import { OpenedLinks } from './shell/opened-links.ts'
+import { AppPopups, ProvidePopups } from './shell/popups.ts'
 import { Startup } from './shell/startup.ts'
 import { ApplyTheme, ColorTheme, ProvideTheme } from './shell/theme.ts'
 import { TitleBar } from './shell/title-bar.ts'
@@ -95,7 +100,7 @@ const ShellMessage = UiSchema.TaggedEnum({
 	ConfirmedDuplicate: {},
 	DismissedDuplicate: {},
 	AcceptedShare: { source: JoinSource, preview: ShareJoinPreview.success, sandbox: Schema.Boolean },
-	FailedShare: { reason: Schema.String },
+	FailedShare: { failed: ShareFailed },
 	Ignored: {},
 	ChangedAccount: { userId: Schema.NullOr(Schema.String) },
 	/** `tab` null reopens the tab last shown, on its list of tabs on a phone, as the old App did. */
@@ -168,11 +173,12 @@ const ShellView = Html.component({
 				InstallShare.make({ source, preview, sandbox }).pipe(
 					Command.match({
 						onSuccess: () => ShellMessage.Ignored(),
-						onFailure: ({ reason }) => ShellMessage.FailedShare({ reason }),
+						onFailure: (failed) => ShellMessage.FailedShare({ failed }),
 					}),
 				),
 			),
-		FailedShare: ($, { reason }) => $.send(Notifications, failedShareInstall($.reads.intl, reason)),
+		FailedShare: ($, { failed }) =>
+			$.send(Notifications, shareFailedNotification($.reads.intl, failed)),
 		Ignored: ($) => $.model,
 		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
 		OpenedSettings: ($, { tab }) => $.send(Settings, OpenedSettings({ tab })),
@@ -578,13 +584,24 @@ export const App = Html.component({
 																					view: () =>
 																						ProvideDebugExports(h, {
 																							view: () =>
-																								h.div.class('contents').children(
-																									Shell(h, {
-																										props: { route: model.route, windowControls },
-																									}),
-																									OpenedLinks(h, {}),
-																									Warnings(h, {}),
-																								),
+																								ProvidePopups(h, {
+																									view: () =>
+																										ProvidePushes(h, {
+																											view: () =>
+																												h.div.class('contents').children(
+																													Shell(h, {
+																														props: {
+																															route: model.route,
+																															windowControls,
+																														},
+																													}),
+																													OpenedLinks(h, {}),
+																													Warnings(h, {}),
+																													AppPopups(h, {}),
+																													AppPushes(h, {}),
+																												),
+																										}),
+																								}),
 																						}),
 																				}),
 																		}),
@@ -594,6 +611,7 @@ export const App = Html.component({
 														NotificationPanel(h, toastProvider, notifications, {
 															hasSidebar: true,
 														}),
+														PopupNotificationPanel(h),
 													),
 											}),
 									}),

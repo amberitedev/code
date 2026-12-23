@@ -53,6 +53,7 @@ import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { SettingsTab } from '../../settings/message.ts'
 import { InstallShare, JoinShare } from '../../sharing/components/JoinShare.ts'
+import { shareFailedNotification } from '../../sharing/share-errors.ts'
 import {
 	type ActionFailed,
 	ChangeInstanceIcon,
@@ -500,7 +501,7 @@ export const LibraryNoDeps = Html.component({
 				CreateShortcut.make({ instanceId: instance.id, instanceName: instance.name }).pipe(
 					Command.match({
 						onSuccess: (path) => Message.CreatedShortcut({ path }),
-						onFailure: ({ reason }) => Message.FailedAction({ reason }),
+						onFailure: ({ reason }) => Message.FailedShortcut({ reason }),
 					}),
 				),
 			),
@@ -516,6 +517,11 @@ export const LibraryNoDeps = Html.component({
 							},
 						}),
 					),
+		FailedShortcut: ($, { reason }) =>
+			$.send(
+				Notifications,
+				failure($.reads.intl, reason, $.reads.intl.formatMessage(messages.shortcutFailed)),
+			),
 		ClickedHide: ($, { instanceId }) =>
 			$.run(SetInstanceHidden.make({ instanceId, hidden: true }).pipe(finished)),
 		ClickedIcon: ($, { instanceId, change }) =>
@@ -719,7 +725,7 @@ export const LibraryNoDeps = Html.component({
 				InstallShare.make({ source: { _tag: 'Joined', share }, preview, sandbox }).pipe(
 					Command.match({
 						onSuccess: (instanceId) => Message.StartedInstall({ shareId, instanceId }),
-						onFailure: ({ reason }) => Message.FailedInstall({ shareId, reason }),
+						onFailure: (failed) => Message.FailedInstall({ shareId, failed }),
 					}),
 				),
 			)
@@ -735,10 +741,10 @@ export const LibraryNoDeps = Html.component({
 					heldOr($.queries.runs, []),
 				),
 			}),
-		FailedInstall: ($, { shareId, reason }) =>
+		FailedInstall: ($, { shareId, failed }) =>
 			$.evolve({
 				installs: $.model.installs.filter((install) => install.shareId !== shareId),
-			}).send(Notifications, failure($.reads.intl, reason)),
+			}).send(Notifications, shareFailedNotification($.reads.intl, failed)),
 		ChangedRuns: ($) =>
 			$.evolve({ installs: installsAfter($.model.installs, heldOr($.queries.runs, [])) }),
 		ClickedGiveUp: ($, { shares }) => $.evolve({ givingUp: shares }),
@@ -928,7 +934,7 @@ export const LibraryNoDeps = Html.component({
 				}),
 			reviewed !== undefined &&
 				JoinShare(h, {
-					key: `install:${reviewed.id}`,
+					key: 'install',
 					props: {
 						source: { _tag: 'Joined', share: reviewed },
 						review: { current: model.queued - model.queue.length + 1, total: model.queued },
