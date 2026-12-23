@@ -395,6 +395,10 @@ pub(crate) async fn check_shared_instance_availability_before_launch(
             {
                 return Ok(());
             }
+            // What is installed stays playable after the share is deleted.
+            if reason == SharedInstanceUnavailableReason::Deleted {
+                return Ok(());
+            }
             return Err(shared_instance_unavailable_error(reason));
         }
     };

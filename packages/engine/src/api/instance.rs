@@ -14,6 +14,8 @@ mod projects;
 mod run;
 mod shared;
 
+#[cfg(test)]
+pub(crate) use self::shared::check_shared_instance_availability_before_launch;
 pub(crate) use self::shared::shared_install_data;
 
 pub use self::content::{

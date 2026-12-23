@@ -128,6 +128,26 @@ pub(crate) async fn set_shared_instance_restored_from_remote(
     .await
 }
 
+pub(crate) async fn shared_instance_pushed_version(
+    instance_id: &str,
+    pool: &SqliteClient,
+) -> crate::Result<Option<String>> {
+    instance_rows::shared_instance_pushed_version(instance_id, pool).await
+}
+
+pub(crate) async fn set_shared_instance_pushed_version(
+    instance_id: &str,
+    version: &str,
+    pool: &SqliteClient,
+) -> crate::Result<()> {
+    instance_rows::set_shared_instance_pushed_version(
+        instance_id,
+        version,
+        pool,
+    )
+    .await
+}
+
 pub(crate) async fn set_shared_instance_sync_status(
     instance_id: &str,
     status: ContentSetSyncStatus,

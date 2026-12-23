@@ -12,6 +12,8 @@ use crate::sharing::shares::{
 use crate::state::{BackendSessionKind, Sessions};
 use rsfx::rpc::{Member, Rpc, Unary};
 
+rsfx::import!({ BackendError, ForbiddenReason } from "@amberite/contracts/backend");
+
 use backend_rpcs::{
     AcceptInvite, AcceptPendingInvite, CreateInvite, CreateServerShare,
     CreateSharedInstance, DeclinePendingInvite, DeleteInvite, GetInvite,
@@ -371,6 +373,33 @@ pub(super) async fn remove_remote_users(
 ) -> crate::Result<()> {
     let id = shared_instance_id.to_owned();
     call(state, RemoveInstanceUsers { id, user_ids }).await
+}
+
+/// Takes `user_id`, the caller, off the share. A share that is gone, or that they were removed
+/// from, is left already.
+pub(super) async fn leave_remote_share(
+    shared_instance_id: &str,
+    user_id: String,
+    state: &Engine,
+) -> crate::Result<()> {
+    let shares = share_backend(&state.sessions)?;
+    let leave = RemoveInstanceUsers {
+        id: shared_instance_id.to_owned(),
+        user_ids: vec![user_id],
+    };
+    match send(state, &shares.backend, leave).await? {
+        Err(error)
+            if Unavailable::of(&error).is_none()
+                && !matches!(
+                    error.refused(),
+                    Some(BackendError::Forbidden(forbidden))
+                        if forbidden.reason == ForbiddenReason::AccessRevoked
+                ) =>
+        {
+            Err(backend_error(error))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Accepts the caller's pending invite. False when there is none.

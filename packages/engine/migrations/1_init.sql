@@ -68,6 +68,7 @@ CREATE TABLE instance_links (
 	shared_instance_server_manager_name TEXT NULL,
 	shared_instance_server_manager_icon_url TEXT NULL,
 	shared_instance_restored_from_remote INTEGER NOT NULL DEFAULT 0,
+	shared_instance_pushed_version TEXT NULL,
 
 	PRIMARY KEY (instance_id),
 	FOREIGN KEY (instance_id) REFERENCES instances(id) ON DELETE CASCADE

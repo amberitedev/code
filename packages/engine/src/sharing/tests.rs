@@ -71,7 +71,13 @@ async fn push_against(
     fake: &FakeBackend,
     files: Vec<PushFile>,
 ) -> Result<i32, PushError> {
-    let backend = serve(caller, fake).await;
+    push_to(&serve(caller, fake).await, files).await
+}
+
+async fn push_to(
+    backend: &ShareBackend,
+    files: Vec<PushFile>,
+) -> Result<i32, PushError> {
     let locate: &LocateConfig = &|_| Box::pin(async { Ok(None) });
     let kept = KeptConfigs {
         scope: ShareScope::Server,
@@ -88,7 +94,7 @@ async fn push_against(
         loader_version: String::new(),
     };
     push::push(
-        &backend,
+        backend,
         &StoreClient::new("token"),
         "share",
         &content,
@@ -96,6 +102,7 @@ async fn push_against(
         files,
         kept,
         scratch.path(),
+        &|_, _| Box::pin(async {}),
         &mut |_| {},
     )
     .await
@@ -234,6 +241,48 @@ async fn the_pool_refuses_a_version_by_its_error() {
         }));
     let result = push_against(Caller::Account, &fake, Vec::new()).await;
     assert!(matches!(result, Err(PushError::NoStorage)), "{result:?}");
+}
+
+/// The backend restarts while the push waits for its version.
+#[tokio::test]
+async fn a_failed_status_check_does_not_fail_the_push() {
+    let fake = FakeBackend::default();
+    fake.fail::<GetLatestVersion>(not_found())
+        .succeed::<CreateVersion>(json!({ "version": 1, "ready": false }));
+    let checks = std::sync::atomic::AtomicU32::new(0);
+    let server = fake
+        .server::<AccountPush>()
+        .handle(fake.handler::<GetLatestVersion>())
+        .handle(move |_: GetVersion, _| {
+            let first =
+                checks.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0;
+            std::future::ready(if first {
+                Err(rsfx::rpc::Failure::die("the backend is restarting"))
+            } else {
+                Ok(serde_json::from_value(json!({
+                    "manifest": {
+                        "content": {
+                            "modrinthIds": [],
+                            "modpackId": null,
+                            "removedFiles": [],
+                            "gameVersion": "1.21.1",
+                            "loader": "fabric",
+                            "loaderVersion": "",
+                        },
+                        "versionHash": "0".repeat(64),
+                        "externalFiles": [],
+                    },
+                    "version": 1,
+                    "ready": true,
+                }))
+                .unwrap())
+            })
+        })
+        .handle(fake.handler::<AddVersionFiles>())
+        .handle(fake.handler::<CreateVersion>())
+        .build();
+    let backend = share_backend(Caller::Account, server.unwrap()).await;
+    assert_eq!(push_to(&backend, Vec::new()).await.unwrap(), 1);
 }
 
 async fn shares(caller: Caller, fake: &FakeBackend) -> ShareBackend {

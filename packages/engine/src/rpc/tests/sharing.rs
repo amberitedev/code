@@ -31,7 +31,8 @@ rsfx::import!({
     NotFoundResource
 } from "@amberite/contracts/backend");
 use backend_rpcs::{
-    GetInvite, GetLatestVersion, GetSharedInstance, ListInstanceUsers,
+    CreateVersion, GetInvite, GetLatestVersion, GetSharedInstance, GetVersion,
+    ListInstanceUsers, RemoveInstanceUsers, UpdateSharedInstance,
 };
 rsfx::rpc::rpc_group!(struct Share { ListInstanceUsers, GetSharedInstance, GetInvite });
 
@@ -499,4 +500,156 @@ async fn a_preview_during_a_publish_never_finds_the_owner_behind() {
         .unwrap();
     assert_eq!(attachment.applied_version, Some(2));
     assert_ne!(attachment.status, ContentSetSyncStatus::UpdateAvailable);
+}
+
+rsfx::rpc::rpc_group!(struct Left { GetSharedInstance, RemoveInstanceUsers });
+
+/// A share the owner stopped sharing answers `NotFound`, and one the member was removed from
+/// `Forbidden`.
+#[tokio::test]
+async fn a_member_plays_and_leaves_a_share_that_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let gone = BackendError::NotFound(BackendNotFound {
+        resource: NotFoundResource::Share,
+        message: "gone".into(),
+    });
+    let fake = FakeBackend::default();
+    fake.fail::<GetSharedInstance>(gone.clone())
+        .fail::<RemoveInstanceUsers>(gone)
+        .fail::<RemoveInstanceUsers>(BackendError::Forbidden(
+            BackendForbidden {
+                reason: ForbiddenReason::AccessRevoked,
+                message: "revoked".into(),
+            },
+        ))
+        .fail::<RemoveInstanceUsers>(BackendError::Forbidden(
+            BackendForbidden {
+                reason: ForbiddenReason::OwnerCannotLeave,
+                message: "owner".into(),
+            },
+        ));
+    let server = fake
+        .server::<Left>()
+        .handle(fake.handler::<GetSharedInstance>())
+        .handle(fake.handler::<RemoveInstanceUsers>())
+        .build()
+        .unwrap();
+    let url = FakeBackend::serve(server).await;
+    let (engine, client) = host(dir.path(), Some(&url), true).await;
+    attach(&engine, SharedInstanceRole::Member).await;
+
+    crate::api::instance::check_shared_instance_availability_before_launch(
+        "mine", &engine,
+    )
+    .await
+    .unwrap();
+    let leave = || LeaveRemoteSharedInstance {
+        shared_instance_id: "share".into(),
+    };
+    client.call(leave()).await.unwrap();
+    client.call(leave()).await.unwrap();
+    assert_eq!(failed(client.call(leave()).await), "BackendRefused");
+}
+
+/// What `mine` is attached to.
+async fn shared(
+    engine: &Engine,
+) -> Option<crate::state::SharedInstanceAttachment> {
+    crate::state::get_instance("mine", &engine.pool)
+        .await
+        .unwrap()
+        .unwrap()
+        .shared_instance
+}
+
+rsfx::rpc::rpc_group!(struct Publish { GetLatestVersion, UpdateSharedInstance, CreateVersion, GetVersion });
+
+/// The bug this guards: a push that stopped waiting for its version left the owner behind it once
+/// the Core confirmed it, and every later push was refused.
+#[tokio::test]
+async fn a_version_confirmed_after_its_push_failed_is_the_owners() {
+    let dir = tempfile::tempdir().unwrap();
+    let version = |number: i32, game_version: &str| {
+        serde_json::json!({
+            "manifest": {
+                "content": {
+                    "modrinthIds": [],
+                    "modpackId": null,
+                    "removedFiles": [],
+                    "gameVersion": game_version,
+                    "loader": "fabric",
+                    "loaderVersion": "",
+                },
+                "versionHash": "0".repeat(64),
+                "externalFiles": [],
+            },
+            "version": number,
+            "ready": true,
+        })
+    };
+    let missing = || {
+        BackendError::NotFound(BackendNotFound {
+            resource: NotFoundResource::ShareVersion,
+            message: "none".into(),
+        })
+    };
+    let fake = FakeBackend::default();
+    // The first push: over version 1, and its wait for version 2 is refused.
+    fake.succeed::<GetLatestVersion>(version(1, "1.19"))
+        .succeed::<GetLatestVersion>(version(1, "1.19"))
+        .fail::<GetVersion>(missing())
+        .succeed::<CreateVersion>(
+            serde_json::json!({ "version": 2, "ready": false }),
+        )
+        .fail::<GetVersion>(BackendError::Forbidden(BackendForbidden {
+            reason: ForbiddenReason::SharingBlocked,
+            message: "blocked".into(),
+        }));
+    // The owner's other computer resumed version 2 with other content.
+    fake.succeed::<GetLatestVersion>(version(2, "1.19"));
+    // Or this computer's version 2 is confirmed. The second push changes nothing, so it makes no version.
+    fake.succeed::<GetLatestVersion>(version(2, "1.21.1"))
+        .succeed::<GetLatestVersion>(version(2, "1.21.1"))
+        .fail::<GetVersion>(missing());
+    // Last, version 3 comes from the owner's other computer.
+    fake.succeed::<GetLatestVersion>(version(3, "1.21.1"));
+    let server = fake
+        .server::<Publish>()
+        .handle(fake.handler::<GetLatestVersion>())
+        .handle(fake.handler::<UpdateSharedInstance>())
+        .handle(fake.handler::<CreateVersion>())
+        .handle(fake.handler::<GetVersion>())
+        .build()
+        .unwrap();
+    let url = FakeBackend::serve(server).await;
+    let (engine, _) = host(dir.path(), Some(&url), true).await;
+    std::fs::create_dir_all(super::mine(dir.path())).unwrap();
+    attach(&engine, SharedInstanceRole::Owner).await;
+    let publish = async || {
+        crate::api::instance::publish_shared_instance(
+            &engine,
+            "mine",
+            vec![],
+            vec![],
+            None,
+            &|_, _| {},
+        )
+        .await
+        .unwrap_err()
+        .to_string()
+    };
+
+    let refused = publish().await;
+    assert!(refused.contains("blocked"), "{refused}");
+    assert_eq!(shared(&engine).await.unwrap().applied_version, Some(1));
+
+    let resumed = publish().await;
+    assert!(resumed.contains("a newer version"), "{resumed}");
+
+    let unchanged = publish().await;
+    assert!(unchanged.contains("Nothing changed"), "{unchanged}");
+    assert_eq!(shared(&engine).await.unwrap().applied_version, Some(2));
+
+    let behind = publish().await;
+    assert!(behind.contains("a newer version"), "{behind}");
 }
