@@ -63,7 +63,8 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	ClickedNewInstance: {},
 	ClickedImport: {},
 	/** Cards were dropped on the group `to`. */
-	MovedCards: { cards: Schema.Array(LibraryPick), to: Schema.String },
+	/** With `copy` they stay in their own groups too. */
+	MovedCards: { cards: Schema.Array(LibraryPick), to: Schema.String, copy: Schema.Boolean },
 	AddedToGroup: { instanceIds: Schema.Array(Schema.String), to: Schema.String },
 	/** The picked cards are where they were sent. */
 	PlacedCards: {},
@@ -83,6 +84,8 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	ClickedRename: { id: Schema.String },
 	ChangedRenaming: { renaming: Schema.Boolean },
 	RenamedGroup: { id: Schema.String, name: Schema.String },
+	/** The group can't have the name typed for it. */
+	RefusedGroupName: { name: Schema.String },
 	ClickedDeleteGroup: { id: Schema.String, ask: Schema.Boolean },
 	ConfirmedDeleteGroup: {},
 	CancelledDeleteGroup: {},

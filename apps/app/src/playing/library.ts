@@ -430,18 +430,20 @@ export type GroupMembership = typeof GroupMembership.Type
 
 /**
  * What changes when `cards` move to the group `to`, or out of their groups for `UNGROUPED`. An
- * instance leaves only the groups of its moved cards, and one that is in `to` already stays put.
+ * instance leaves only the groups of its moved cards, none when it is a `copy`, and one that is in
+ * `to` already stays put.
  */
 export const moveCards = (
 	memberships: InstanceGroups['memberships'],
 	cards: ReadonlyArray<LibraryPick>,
 	to: string,
+	copy = false,
 ): ReadonlyArray<GroupMembership> =>
 	Array.from(
 		Map.groupBy(cards, ({ id }) => id),
 		([instanceId, moved]) => {
 			const groupIds = memberships[instanceId] ?? []
-			const left = groupIds.filter((id) => !moved.some(({ groupId }) => groupId === id))
+			const left = groupIds.filter((id) => copy || !moved.some(({ groupId }) => groupId === id))
 			if (to === UNGROUPED) return left.length < groupIds.length && { instanceId, groupIds: left }
 			return !groupIds.includes(to) && { instanceId, groupIds: [...left, to] }
 		},

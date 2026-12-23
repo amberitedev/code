@@ -551,9 +551,9 @@ export const LibraryNoDeps = Html.component({
 		ClickedRepair: ($, { instanceId }) => $.run(RepairInstance.make({ instanceId }).pipe(finished)),
 		SetGroups: ($, { instanceId, groupIds }) =>
 			$.run(SetGroupMemberships.make({ updates: [{ instanceId, groupIds }] }).pipe(finished)),
-		MovedCards: ($, { cards, to }) => {
+		MovedCards: ($, { cards, to, copy }) => {
 			const { memberships } = heldOr($.queries.groups, noGroups)
-			return $.run(...place(moveCards(memberships, cards, to), Message.PlacedCards))
+			return $.run(...place(moveCards(memberships, cards, to, copy), Message.PlacedCards))
 		},
 		AddedToGroup: ($, { instanceIds, to }) => {
 			const { memberships } = heldOr($.queries.groups, noGroups)
@@ -692,6 +692,17 @@ export const LibraryNoDeps = Html.component({
 		// The header starts the renaming itself, and only its end takes the group back out.
 		ChangedRenaming: ($, { renaming }) => (renaming ? $.model : $.evolve({ renaming: null })),
 		RenamedGroup: ($, { id, name }) => $.run(RenameInstanceGroup.make({ id, name }).pipe(finished)),
+		RefusedGroupName: ($, { name }) => {
+			const { intl } = $.reads
+			return $.send(
+				Notifications,
+				failure(
+					intl,
+					intl.formatMessage(name === '' ? messages.groupNameEmpty : messages.groupNameReserved),
+					intl.formatMessage(messages.renameGroupFailed),
+				),
+			)
+		},
 		ClickedDeleteGroup: ($, { id, ask }) =>
 			ask
 				? $.evolve({ deletingGroup: id })

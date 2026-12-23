@@ -188,7 +188,7 @@ it.effect('screenshots dropped on a group join it', () =>
 			.childEmit(
 				GroupedRows,
 				'sections',
-				GroupedRowsEvents.Moved({ ids: ['a.png'], group: 'group:trip' }),
+				GroupedRowsEvents.Moved({ ids: ['a.png'], group: 'group:trip', copy: false }),
 			)
 			.expectExact(
 				ChangeScreenshots.make({
