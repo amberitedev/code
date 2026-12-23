@@ -15,7 +15,6 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
-import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
 import UserXIcon from '@modrinth/assets/icons/user-x.svg?view'
@@ -28,9 +27,9 @@ import { Html } from 'effect/ui/html'
 
 import { SignInRequiredModal } from '../../account/components/SignInRequiredModal.ts'
 import { AppRoute } from '../../routes.ts'
+import { InstancePushButton } from './InstancePushButton.ts'
 import { InviteFriendsModal } from './InviteFriendsModal.ts'
 import { InviteLinks } from './InviteLinks.ts'
-import { PublishModal } from './PublishModal.ts'
 import { ShareAction } from './ShareAction.ts'
 import { UpdateButton } from './UpdateButton.ts'
 import { UpdateModal } from './UpdateModal.ts'
@@ -72,7 +71,6 @@ const messages = defineMessages({
 		defaultMessage:
 			"If you revoke {username}'s access to this shared instance, you'll need to invite them again before they can receive updates.",
 	},
-	pushUpdate: { id: 'sharing.tab.push-update', defaultMessage: 'Push update' },
 	inviteFriendsTable: { id: 'app.instance.share.invite-friends', defaultMessage: 'Invite friends' },
 	leave: { id: 'sharing.tab.leave', defaultMessage: 'Leave' },
 	leaveTitle: { id: 'sharing.tab.leave-title', defaultMessage: 'Leave shared instance' },
@@ -84,7 +82,7 @@ const messages = defineMessages({
 	failed: { id: 'sharing.tab.failed', defaultMessage: 'Could not change the shared instance' },
 })
 
-const Modal = Schema.Literals(['invite', 'publish', 'update', 'leave', 'signIn'])
+const Modal = Schema.Literals(['invite', 'update', 'leave', 'signIn'])
 
 /** What the members table shows: its search, sort and invite-method filter. */
 const MembersView = Schema.Struct({
@@ -192,12 +190,6 @@ export const ShareTabNoDeps = Html.component({
 					props: { instanceId: instance.id, name: instance.name },
 					onEmit: { Closed: () => Message.ClosedModal() },
 				}),
-			model.modal === 'publish' &&
-				PublishModal(h, {
-					key: 'publish',
-					props: { instanceId: instance.id, serverCoreId: null },
-					onEmit: { Closed: () => Message.ClosedModal() },
-				}),
 			model.modal === 'update' &&
 				UpdateModal(h, {
 					key: 'update',
@@ -301,9 +293,10 @@ export const ShareTabNoDeps = Html.component({
 					canManage: owner,
 					disabled: busy,
 					inviteLabel: t(messages.inviteFriendsTable),
-					pushUpdate: Button(h, { size: 'lg' })
-						.on('click', Message.Opened({ modal: 'publish' }))
-						.children(UploadIcon(h), t(messages.pushUpdate)),
+					pushUpdate: InstancePushButton(h, {
+						key: 'push',
+						props: { instanceId: instance.id, instanceName: instance.name },
+					}),
 					userHref: (row) => AppRoute.User.href({ params: { user: row.username } }),
 					onView: (view) => Message.ChangedMembersView({ view }),
 					onInvite: Message.Opened({ modal: 'invite' }),

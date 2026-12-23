@@ -1,9 +1,7 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
-import { SearchProjects } from '@amberite/client-runtime/queries/modrinth'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
-import { IconConfig, ImportLauncherType, ModLoader } from '@amberite/contracts/engine'
+import { IconConfig, ImportLauncherType, type ModLoader } from '@amberite/contracts/engine'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
-import { BigOptionButton } from '@amberite/ui/components/base/BigOptionButton'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
@@ -15,25 +13,18 @@ import {
 import { renderIcon } from '@amberite/ui/components/base/icon-editor-modal/render-icon'
 import { InstanceIconPicker } from '@amberite/ui/components/base/InstanceIconPicker'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
-import { SearchableCombobox } from '@amberite/ui/components/base/SearchableCombobox'
-import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
-import { ProjectCombobox } from '@amberite/ui/components/project/ProjectCombobox'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
-import BoxesIcon from '@modrinth/assets/icons/boxes.svg?view'
-import BoxImportIcon from '@modrinth/assets/icons/box-import.svg?view'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
-import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import FolderSearchIcon from '@modrinth/assets/icons/folder-search.svg?view'
 import LeftArrowIcon from '@modrinth/assets/icons/left-arrow.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
-import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import { Dialog } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
@@ -43,9 +34,17 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, Query, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { anyOf } from '../../browse/BrowseFilters.ts'
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
-import { loadersOf } from '../../content/install.ts'
+import {
+	freshChoice,
+	LoaderChoice,
+	LoaderFields,
+	loaderVersionArg,
+	pickedGameVersion,
+} from '../../creation/LoaderFields.ts'
+import { ProjectSearch } from '../../creation/ProjectSearch.ts'
+import { TypeStep } from '../../creation/TypeStep.ts'
+import { PickModpackFile } from '../../installation/modpack.ts'
 import { AppRoute } from '../../routes.ts'
 import {
 	ChosenIcon,
@@ -56,113 +55,16 @@ import {
 } from '../../shell/new-instance.ts'
 import { ActionFailed } from '../commands.ts'
 import { RecentIcons } from '../icons.ts'
-import { newInstanceLoaders, offeredGameVersions } from '../newInstance.ts'
+import { newInstanceLoaders } from '../newInstance.ts'
 import { GameVersions, LoaderGameVersions, LoaderVersions } from '../versions.ts'
 
 const messages = defineMessages({
-	unsupportedLoader: {
-		id: 'instances.content-install.unsupported-loader-tooltip',
-		defaultMessage: 'This project does not support this loader.',
-	},
 	header: { id: 'creation-flow.title.create-instance', defaultMessage: 'Create instance' },
 	importHeader: { id: 'creation-flow.title.import-instance', defaultMessage: 'Import instance' },
-	knownProject: {
-		id: 'creation-flow.modal.project.known-project.prompt',
-		defaultMessage: 'Already know what you want to play?',
-	},
-	searchProject: {
-		id: 'creation-flow.modal.project.search.placeholder',
-		defaultMessage: 'Search mods, modpacks, and more...',
-	},
-	noResults: {
-		id: 'creation-flow.modal.project.search.no-results',
-		defaultMessage: 'No results found',
-	},
-	typeTitle: {
-		id: 'creation-flow.modal.setup-type.title.instance',
-		defaultMessage: 'Choose instance type',
-	},
-	customTitle: {
-		id: 'creation-flow.modal.setup-type.option.custom-setup.title',
-		defaultMessage: 'Custom setup',
-	},
-	customDescription: {
-		id: 'creation-flow.modal.setup-type.option.custom-setup.description',
-		defaultMessage: 'Start from scratch by picking a loader and game version.',
-	},
-	modpackBaseTitle: {
-		id: 'creation-flow.modal.setup-type.option.modpack-base.title',
-		defaultMessage: 'Start from a mod or modpack',
-	},
-	modpackBaseDescription: {
-		id: 'creation-flow.modal.setup-type.option.modpack-base.description',
-		defaultMessage: 'Choose a project and we’ll use its latest version.',
-	},
-	uploadTitle: {
-		id: 'creation-flow.modal.setup-type.option.upload-modpack.title',
-		defaultMessage: 'Upload a modpack',
-	},
-	uploadDescription: {
-		id: 'creation-flow.modal.setup-type.option.upload-modpack.description',
-		defaultMessage: 'Install a modpack from an .mrpack file on your device.',
-	},
-	importTitle: {
-		id: 'creation-flow.modal.setup-type.option.import-instance.title',
-		defaultMessage: 'Import instance',
-	},
-	importDescription: {
-		id: 'creation-flow.modal.setup-type.option.import-instance.description',
-		defaultMessage: 'Import an instance from Prism, CurseForge, or similar.',
-	},
 	nameLabel: { id: 'creation-flow.modal.custom-setup.name.label', defaultMessage: 'Name' },
 	namePlaceholder: {
 		id: 'creation-flow.modal.custom-setup.name.placeholder',
 		defaultMessage: 'Enter instance name',
-	},
-	loaderLabel: { id: 'creation-flow.modal.custom-setup.loader.label', defaultMessage: 'Loader' },
-	noVersions: {
-		id: 'creation-flow.modal.custom-setup.options.no-versions-available',
-		defaultMessage: 'No versions available',
-	},
-	selectGameVersion: {
-		id: 'creation-flow.modal.custom-setup.game-version.placeholder',
-		defaultMessage: 'Select game version',
-	},
-	searchGameVersion: {
-		id: 'creation-flow.modal.custom-setup.game-version.search-placeholder',
-		defaultMessage: 'Search game version...',
-	},
-	loaderVersionLabel: {
-		id: 'creation-flow.modal.custom-setup.loader-version.label',
-		defaultMessage: 'Loader version',
-	},
-	selectLoaderVersion: {
-		id: 'creation-flow.modal.custom-setup.loader-version.placeholder',
-		defaultMessage: 'Select loader version',
-	},
-	searchLoaderVersion: {
-		id: 'creation-flow.modal.custom-setup.loader-version.search-placeholder',
-		defaultMessage: 'Search loader version...',
-	},
-	stable: {
-		id: 'creation-flow.modal.custom-setup.loader-version-type.stable',
-		defaultMessage: 'Stable',
-	},
-	latest: {
-		id: 'creation-flow.modal.custom-setup.loader-version-type.latest',
-		defaultMessage: 'Latest',
-	},
-	other: {
-		id: 'creation-flow.modal.custom-setup.loader-version-type.other',
-		defaultMessage: 'Other',
-	},
-	noStable: {
-		id: 'creation-flow.modal.custom-setup.loader-version-type.none',
-		defaultMessage: 'No such versions available',
-	},
-	versionsFailed: {
-		id: 'app.new-instance.versions-failed',
-		defaultMessage: 'Could not load the game versions. Check your connection.',
 	},
 	create: { id: 'creation-flow.button.create-instance', defaultMessage: 'Create instance' },
 	launcherInstances: {
@@ -279,17 +181,6 @@ class DetectedLaunchers extends Query.Service<DetectedLaunchers>()('playing/Dete
 	)
 }
 
-/** Waits for typing to pause; a newer keystroke cancels the wait. */
-class ProjectSearchDebounce extends Command.Service<ProjectSearchDebounce>()(
-	'playing/ProjectSearchDebounce',
-	{ args: { text: Schema.String }, mode: 'switch' },
-) {
-	static readonly layer = this.toLayer(Effect.succeed(() => Effect.sleep('250 millis')))
-}
-
-const LoaderVersionType = Schema.Literals(['stable', 'latest', 'other'])
-type LoaderVersionType = typeof LoaderVersionType.Type
-
 /** Draws a generated icon into a file the engine copies as the new instance's icon. */
 const draw = Effect.fn('NewInstance.draw')(function* (
 	fs: FileSystem.FileSystem,
@@ -364,21 +255,6 @@ class PickFolder extends Command.Service<PickFolder>()('playing/PickFolder', {
 	)
 }
 
-/** An `.mrpack` the user picks, or null when none was picked. */
-class PickModpackFile extends Command.Service<PickModpackFile>()('playing/PickModpackFile', {
-	success: Schema.NullOr(Schema.String),
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Dialog.Dialog,
-			(dialog) => () =>
-				dialog
-					.openFile({ filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }] })
-					.pipe(Effect.map((path) => path ?? null)),
-		),
-	)
-}
-
 /** Whether a launcher folder the user typed holds any instances to import. */
 class CheckLauncherPath extends Command.Service<CheckLauncherPath>()('playing/CheckLauncherPath', {
 	args: { path: Schema.String },
@@ -413,17 +289,10 @@ class GoToBrowse extends Command.Service<GoToBrowse>()('playing/GoToBrowse', {})
 
 const Message = UiSchema.TaggedEnum({
 	WentTo: { tab: NewInstanceTab },
-	ChangedProjectOpen: { open: Schema.Boolean },
-	TypedProject: { text: Schema.String },
-	SettledProject: { text: Schema.String },
-	PickedProject: { id: Schema.String },
+	PickedProject: { project: PickedProject },
 	ClickedBrowse: {},
 	ChangedName: { name: Schema.String },
-	PickedLoader: { loader: ModLoader },
-	PickedGameVersion: { gameVersion: Schema.String },
-	ToggledSnapshots: {},
-	PickedLoaderVersionType: { type: LoaderVersionType },
-	PickedLoaderVersion: { id: Schema.String },
+	ChangedLoader: { choice: LoaderChoice },
 	ClickedUploadIcon: {},
 	ClickedRandomizeIcon: {},
 	ClickedRemoveIcon: {},
@@ -447,7 +316,6 @@ const Message = UiSchema.TaggedEnum({
 	ClickedImport: {},
 	Failed: { reason: Schema.String },
 	RequestedHide: {},
-	Ignored: {},
 })
 
 const NewInstanceModalEvents = UiSchema.TaggedEnum({
@@ -458,19 +326,10 @@ const NewInstanceModalEvents = UiSchema.TaggedEnum({
 
 const Model = Schema.Struct({
 	tab: NewInstanceTab,
-	projectOpen: Schema.Boolean,
-	projectText: Schema.String,
-	projectQuery: Schema.String,
 	/** The project the search picked, which this instance starts from. */
 	project: Schema.NullOr(PickedProject),
 	name: Schema.String,
-	loader: ModLoader,
-	/** Null picks the newest offered. */
-	gameVersion: Schema.NullOr(Schema.String),
-	snapshots: Schema.Boolean,
-	loaderVersionType: LoaderVersionType,
-	/** Null picks the newest, for "Other". */
-	loaderVersionId: Schema.NullOr(Schema.String),
+	loader: LoaderChoice,
 	icon: Schema.NullOr(ChosenIcon),
 	iconEditor: Schema.Boolean,
 	importSearch: Schema.String,
@@ -484,16 +343,9 @@ type Model = typeof Model.Type
 
 const fresh = (tab: NewInstanceTab): Model => ({
 	tab,
-	projectOpen: false,
-	projectText: '',
-	projectQuery: '',
 	project: null,
 	name: '',
-	loader: 'fabric',
-	gameVersion: null,
-	snapshots: false,
-	loaderVersionType: 'stable',
-	loaderVersionId: null,
+	loader: freshChoice('fabric'),
 	icon: null,
 	iconEditor: false,
 	importSearch: '',
@@ -512,77 +364,30 @@ const loadersFor = (project: PickedProject | null) =>
 		? newInstanceLoaders
 		: newInstanceLoaders.filter((loader) => project.loaders.includes(loader))
 
-type VersionQueries = Pick<Queries, 'gameVersions' | 'loaderGameVersions'>
-
-type Queries = {
-	readonly gameVersions: AsyncResult.AsyncResult<
-		ReadonlyArray<{ readonly version: string; readonly versionType: string }>
-	>
-	readonly loaderGameVersions: AsyncResult.AsyncResult<ReadonlyArray<string>>
-	readonly loaderVersions: AsyncResult.AsyncResult<
-		ReadonlyArray<{ readonly id: string; readonly stable: boolean }>
-	>
-	readonly instances: AsyncResult.AsyncResult<ReadonlyArray<{ readonly name: string }>>
-}
-
-/** The game versions on offer, newest first. `undefined` while they load. */
-const offered = (model: Model, queries: VersionQueries) => {
-	if (!AsyncResult.isSuccess(queries.gameVersions)) return undefined
-	const forLoader =
-		model.loader === 'vanilla'
-			? 'any'
-			: AsyncResult.isSuccess(queries.loaderGameVersions)
-				? new Set(queries.loaderGameVersions.value)
-				: undefined
-	const versions = offeredGameVersions(queries.gameVersions.value, forLoader, model.snapshots)
-	const { project } = model
-	return project === null || project.gameVersions.length === 0
-		? versions
-		: versions?.filter((version) => project.gameVersions.includes(version))
-}
-
-const pickedVersion = (model: Model, queries: VersionQueries) => {
-	const versions = offered(model, queries)
-	if (versions === undefined) return undefined
-	return model.gameVersion !== null && versions.includes(model.gameVersion)
-		? model.gameVersion
-		: versions[0]
-}
+/** What the loader step offers, from this dialog's queries. */
+const offerOf = (
+	{ project }: Pick<Model, 'project'>,
+	queries: Pick<Parameters<typeof pickedGameVersion>[1], 'gameVersions' | 'loaderGameVersions'>,
+) => ({
+	gameVersions: queries.gameVersions,
+	loaderGameVersions: queries.loaderGameVersions,
+	projectVersions: project?.gameVersions ?? [],
+	server: false,
+})
 
 /** "Fabric 1.21.1", with a number after it when an instance already has that name. */
-const autoName = (model: Model, queries: Queries) => {
-	const version = pickedVersion(model, queries)
+const autoName = (
+	loader: ModLoader,
+	version: string | undefined,
+	instances: AsyncResult.AsyncResult<ReadonlyArray<{ readonly name: string }>>,
+) => {
 	if (version === undefined) return ''
-	const base = `${formatLoaderLabel(model.loader)} ${version}`
-	const taken = new Set(
-		AsyncResult.isSuccess(queries.instances)
-			? queries.instances.value.map((each) => each.name)
-			: [],
-	)
+	const base = `${formatLoaderLabel(loader)} ${version}`
+	const taken = new Set(AsyncResult.getOrElse(instances, () => []).map((each) => each.name))
 	if (!taken.has(base)) return base
 	let counter = 1
 	while (taken.has(`${base} (${counter})`)) counter++
 	return `${base} (${counter})`
-}
-
-const loaderVersionsOf = (queries: Queries) =>
-	AsyncResult.isSuccess(queries.loaderVersions) ? queries.loaderVersions.value : []
-
-/** The loader version type in effect: "Stable" gives way to "Latest" when none is stable. */
-const effectiveType = (model: Model, queries: Queries) =>
-	model.loaderVersionType === 'stable' && !loaderVersionsOf(queries).some((each) => each.stable)
-		? 'latest'
-		: model.loaderVersionType
-
-/** What `CreateInstance` takes as the loader version. */
-const loaderVersionArg = (model: Model, queries: Queries) => {
-	if (model.loader === 'vanilla') return null
-	const type = effectiveType(model, queries)
-	if (type !== 'other') return type
-	const versions = loaderVersionsOf(queries)
-	return (
-		versions.find((each) => each.id === model.loaderVersionId)?.id ?? versions[0]?.id ?? 'latest'
-	)
 }
 
 /**
@@ -606,35 +411,20 @@ const NewInstanceModalNoDeps = Html.component({
 		gameVersions: { query: GameVersions, args: () => ({}) },
 		loaderGameVersions: {
 			query: LoaderGameVersions,
-			args: ({ model }) => (model.loader === 'vanilla' ? undefined : { loader: model.loader }),
+			args: ({ model }) =>
+				model.loader.loader === 'vanilla' ? undefined : { loader: model.loader.loader },
 		},
 		loaderVersions: {
 			query: LoaderVersions,
 			args: ({ model, queries }) => {
-				const gameVersion = pickedVersion(model, queries)
-				return model.loader === 'vanilla' || gameVersion === undefined
+				const { loader } = model.loader
+				const gameVersion = pickedGameVersion(model.loader, offerOf(model, queries))
+				return loader === 'vanilla' || gameVersion === undefined
 					? undefined
-					: { loader: model.loader, gameVersion }
+					: { loader, gameVersion }
 			},
 		},
 		instances: { query: LocalInstances, args: () => ({}) },
-		matches: {
-			queryMany: SearchProjects,
-			args: ({ model }) =>
-				!model.projectOpen
-					? []
-					: [
-							{
-								query: model.projectQuery,
-								index: 'relevance' as const,
-								offset: 0,
-								limit: 10,
-								filters: [
-									anyOf('project_types', ['mod', 'modpack', 'resourcepack', 'shader', 'datapack']),
-								],
-							},
-						],
-		},
 		detected: {
 			query: DetectedLaunchers,
 			args: ({ model }) =>
@@ -650,7 +440,7 @@ const NewInstanceModalNoDeps = Html.component({
 			...fresh(tab),
 			project,
 			name: project.title,
-			loader: loadersFor(project)[0] ?? 'vanilla',
+			loader: freshChoice(loadersFor(project)[0] ?? 'vanilla'),
 		}).run(
 			RandomizeIcon.make({ current: null }).pipe(
 				Command.match({
@@ -673,77 +463,36 @@ const NewInstanceModalNoDeps = Html.component({
 						),
 					)
 				: $.evolve({ tab }),
-		ChangedProjectOpen: ($, { open }) => $.evolve({ projectOpen: open }),
-		TypedProject: ($, { text }) =>
-			text === ''
-				? $.evolve({ projectText: '', projectQuery: '' })
-				: $.evolve({ projectText: text }).run(
-						ProjectSearchDebounce.make({ text }).pipe(
-							Command.map(() => Message.SettledProject({ text })),
-						),
-					),
-		SettledProject: ($, { text }) =>
-			text === $.model.projectText ? $.evolve({ projectQuery: text }) : $.model,
-		PickedProject: ($, { id }) => {
-			const result = $.queries.matches[0]?.result
-			const hit =
-				result !== undefined && AsyncResult.isSuccess(result)
-					? result.value.hits.find((each) => each.projectId === id)
-					: undefined
-			if (hit === undefined || hit.versionId === undefined) return $.model
-			const iconUrl = hit.iconUrl ?? null
-			const projectType = hit.projectTypes[0] ?? 'mod'
-			const cleared = $.evolve({ projectOpen: false, projectText: '', projectQuery: '' })
+		PickedProject: ($, { project }) => {
+			const { projectId, versionId, title, iconUrl, projectType } = project
+			if (versionId === null) return $.model
 			if (projectType === 'modpack')
-				return cleared
-					.emit(
-						NewInstanceModalEvents.Create({
-							request: {
-								_tag: 'Modpack',
-								pack: {
-									projectId: hit.projectId,
-									versionId: hit.versionId,
-									title: hit.title,
-									iconUrl,
-								},
-								duplicate: false,
-							},
-						}),
-					)
-					.emit(NewInstanceModalEvents.Closed())
-			const project: PickedProject = {
-				projectId: hit.projectId,
-				versionId: hit.versionId,
-				title: hit.title,
-				iconUrl,
-				projectType,
-				loaders: ModLoader.literals.filter((loader) => loadersOf(hit.loaders).includes(loader)),
-				gameVersions: hit.projectLoaderFields?.gameVersions ?? [],
-			}
-			return cleared
-				.evolve({
-					tab: 'custom-setup',
-					project,
-					name: hit.title,
-					loader: loadersFor(project)[0] ?? 'vanilla',
-					gameVersion: null,
-				})
-				.run(
-					RandomizeIcon.make({ current: null }).pipe(
-						Command.match({
-							onSuccess: (icon) => Message.GotIcon({ icon }),
-							onFailure: (error) => Message.Failed({ reason: error.reason }),
-						}),
-					),
-				)
+				return $.emit(
+					NewInstanceModalEvents.Create({
+						request: {
+							_tag: 'Modpack',
+							pack: { projectId, versionId, title, iconUrl },
+							duplicate: false,
+						},
+					}),
+				).emit(NewInstanceModalEvents.Closed())
+			return $.evolve({
+				tab: 'custom-setup',
+				project,
+				name: title,
+				loader: freshChoice(loadersFor(project)[0] ?? 'vanilla'),
+			}).run(
+				RandomizeIcon.make({ current: null }).pipe(
+					Command.match({
+						onSuccess: (icon) => Message.GotIcon({ icon }),
+						onFailure: (error) => Message.Failed({ reason: error.reason }),
+					}),
+				),
+			)
 		},
 		ClickedBrowse: ($) => $.run(GoToBrowse.make().pipe(Command.map(() => Message.RequestedHide()))),
 		ChangedName: ($, { name }) => $.evolve({ name }),
-		PickedLoader: ($, { loader }) => $.evolve({ loader, gameVersion: null, loaderVersionId: null }),
-		PickedGameVersion: ($, { gameVersion }) => $.evolve({ gameVersion, loaderVersionId: null }),
-		ToggledSnapshots: ($) => $.evolve({ snapshots: !$.model.snapshots }),
-		PickedLoaderVersionType: ($, { type }) => $.evolve({ loaderVersionType: type }),
-		PickedLoaderVersion: ($, { id }) => $.evolve({ loaderVersionId: id }),
+		ChangedLoader: ($, { choice }) => $.evolve({ loader: choice }),
 		ClickedUploadIcon: ($) =>
 			$.run(PickIcon.make().pipe(Command.map((icon) => Message.GotIcon({ icon })))),
 		ClickedRandomizeIcon: ($) =>
@@ -769,24 +518,24 @@ const NewInstanceModalNoDeps = Html.component({
 		// No icon means none was picked, so the current one stays.
 		GotIcon: ($, { icon }) => (icon === null ? $.model : $.evolve({ icon, iconEditor: false })),
 		ClickedCreate: ($) => {
-			const gameVersion = pickedVersion($.model, $.queries)
+			const { loader } = $.model
+			const gameVersion = pickedGameVersion(loader, offerOf($.model, $.queries))
 			if (gameVersion === undefined) return $.model
-			const name = $.model.name.trim() || autoName($.model, $.queries)
+			const name = $.model.name.trim() || autoName(loader.loader, gameVersion, $.queries.instances)
 			return $.emit(
 				NewInstanceModalEvents.Create({
 					request: {
 						_tag: 'Custom',
 						name,
 						gameVersion,
-						loader: $.model.loader,
-						loaderVersion: loaderVersionArg($.model, $.queries),
+						loader: loader.loader,
+						loaderVersion: loaderVersionArg(loader, $.queries.loaderVersions),
 						icon: $.model.icon,
 						project: $.model.project,
 					},
 				}),
 			).emit(NewInstanceModalEvents.Closed())
 		},
-		Ignored: ($) => $.model,
 		ClickedPickFile: ($) =>
 			$.run(PickModpackFile.make().pipe(Command.map((path) => Message.PickedFile({ path })))),
 		PickedFile: ($, { path }) =>
@@ -882,75 +631,30 @@ const NewInstanceModalNoDeps = Html.component({
 		const intl = h.reads.intl
 		const label = (text: string) => h.span.class('font-semibold text-contrast').children(text)
 
-		const typeBody = () => {
-			const match = h.queries.matches[0]?.result
-			const results =
-				match !== undefined && AsyncResult.isSuccess(match)
-					? match.value.hits.map((hit) => ({
-							id: hit.projectId,
-							title: hit.title,
-							iconUrl: hit.iconUrl,
-						}))
-					: undefined
-			return h.div.class('flex flex-col gap-4').children(
-				label(intl.formatMessage(messages.knownProject)),
-				ProjectCombobox(h, {
-					key: 'project',
-					open: model.projectOpen,
-					value: model.projectText,
-					results,
-					placeholder: intl.formatMessage(messages.searchProject),
-					loadingLabel: intl.formatMessage(commonMessages.loadingLabel),
-					noResultsLabel: intl.formatMessage(messages.noResults),
-					onInput: (text) => Message.TypedProject({ text }),
-					onOpenChange: (open) => Message.ChangedProjectOpen({ open }),
-					onPick: (id) => Message.PickedProject({ id }),
-					autofocus: true,
+		const typeBody = () =>
+			TypeStep(h, {
+				intl,
+				title: 'instanceTitle',
+				search: ProjectSearch(h, {
+					key: 'search',
+					props: { server: false },
+					onEmit: { Picked: ({ project }) => Message.PickedProject({ project }) },
 				}),
-				h.div
-					.class('flex items-center gap-3')
-					.children(
-						h.div.class('h-px w-full flex-1 bg-surface-5'),
-						h.span
-							.class('text-sm text-secondary')
-							.children(intl.formatMessage(commonMessages.orLabel)),
-						h.div.class('h-px w-full flex-1 bg-surface-5'),
-					),
-				label(intl.formatMessage(messages.typeTitle)),
-				h.div.class('flex flex-col gap-3').children(
-					BigOptionButton(h, {
-						icon: BoxesIcon,
-						title: intl.formatMessage(messages.customTitle),
-						description: intl.formatMessage(messages.customDescription),
-					}).on('click', Message.WentTo({ tab: 'custom-setup' })),
-					BigOptionButton(h, {
-						icon: CompassIcon,
-						title: intl.formatMessage(messages.modpackBaseTitle),
-						description: intl.formatMessage(messages.modpackBaseDescription),
-					}).on('click', Message.ClickedBrowse()),
-					BigOptionButton(h, {
-						icon: UploadIcon,
-						title: intl.formatMessage(messages.uploadTitle),
-						description: intl.formatMessage(messages.uploadDescription),
-						disabled: h.isRunning(PickModpackFile),
-					}).on('click', Message.ClickedPickFile()),
-					BigOptionButton(h, {
-						icon: BoxImportIcon,
-						title: intl.formatMessage(messages.importTitle),
-						description: intl.formatMessage(messages.importDescription),
-					}).on('click', Message.WentTo({ tab: 'import-instance' })),
-				),
-			)
-		}
+				options: [
+					['custom', Message.WentTo({ tab: 'custom-setup' })],
+					['browse', Message.ClickedBrowse()],
+					['upload', Message.ClickedPickFile()],
+					['import', Message.WentTo({ tab: 'import-instance' })],
+				],
+				picking: h.isRunning(PickModpackFile),
+			})
 
 		const customBody = () => {
-			const versions = offered(model, h.queries)
-			const version = pickedVersion(model, h.queries)
 			const { project, icon } = model
 			const supported = loadersFor(project)
 			const fromInstall = project !== null && project.projectId === h.props.project?.projectId
-			const loaderVersions = loaderVersionsOf(h.queries)
-			const type = effectiveType(model, h.queries)
+			const offer = offerOf(model, h.queries)
+			const version = pickedGameVersion(model.loader, offer)
 			return h.div.class('flex flex-col gap-6').children(
 				project !== null &&
 					h.div.class('flex items-center gap-2.5 rounded-xl bg-surface-2 p-3').children(
@@ -993,112 +697,22 @@ const NewInstanceModalNoDeps = Html.component({
 					Input(h, {
 						key: 'name',
 						value: model.name,
-						placeholder: autoName(model, h.queries) || intl.formatMessage(messages.namePlaceholder),
+						placeholder:
+							autoName(model.loader.loader, version, h.queries.instances) ||
+							intl.formatMessage(messages.namePlaceholder),
 						onInput: (value) => Message.ChangedName({ name: String(value ?? '') }),
 					}),
 				),
-				h.div.class('flex flex-col gap-2').children(
-					label(intl.formatMessage(messages.loaderLabel)),
-					SegmentedControl(h, {
-						label: intl.formatMessage(messages.loaderLabel),
-						// From the install dialog every loader is listed, so it shows which ones the project lacks.
-						items: (fromInstall ? newInstanceLoaders : supported).map((loader) => ({
-							value: loader,
-							label: formatLoaderLabel(loader),
-							disabled: !supported.includes(loader),
-							tooltip: supported.includes(loader)
-								? undefined
-								: intl.formatMessage(messages.unsupportedLoader),
-						})),
-						value: model.loader,
-						onSelect: (loader) => Message.PickedLoader({ loader }),
-					}),
-				),
-				h.div.class('flex flex-col gap-2').children(
-					label(intl.formatMessage(commonMessages.gameVersionLabel)),
-					AsyncResult.isFailure(h.queries.gameVersions) ||
-						AsyncResult.isFailure(h.queries.loaderGameVersions)
-						? h.p.class('m-0 text-red').children(intl.formatMessage(messages.versionsFailed))
-						: h.div.class('max-w-72').children(
-								SearchableCombobox(h, {
-									key: 'game-version',
-									props: {
-										options: (versions ?? []).map((id) => ({ value: id, label: id })),
-										value: version ?? null,
-										placeholder: intl.formatMessage(messages.selectGameVersion),
-										searchPlaceholder: intl.formatMessage(messages.searchGameVersion),
-										emptyLabel:
-											versions === undefined
-												? intl.formatMessage(commonMessages.loadingLabel)
-												: intl.formatMessage(messages.noVersions),
-										footer: {
-											label: intl.formatMessage(
-												model.snapshots
-													? commonMessages.hideSnapshotsButton
-													: commonMessages.showAllVersionsButton,
-											),
-											on: model.snapshots,
-										},
-									},
-									onEmit: {
-										Selected: ({ value }) => Message.PickedGameVersion({ gameVersion: value }),
-										FooterClicked: () => Message.ToggledSnapshots(),
-									},
-								}),
-							),
-				),
-				model.loader !== 'vanilla' &&
-					Collapsible(h, {
-						key: 'loader-version',
-						props: { collapsed: version === undefined, overflowVisible: true },
-						slots: {
-							body: h.div.class('flex flex-col gap-2').children(
-								label(intl.formatMessage(messages.loaderVersionLabel)),
-								SegmentedControl(h, {
-									label: intl.formatMessage(messages.loaderVersionLabel),
-									items: LoaderVersionType.literals.map((each) => {
-										const unavailable =
-											each === 'stable' && !loaderVersions.some(({ stable }) => stable)
-										return {
-											value: each,
-											label: intl.formatMessage(messages[each]),
-											disabled: unavailable,
-											tooltip: unavailable ? intl.formatMessage(messages.noStable) : undefined,
-										}
-									}),
-									value: type,
-									onSelect: (picked) => Message.PickedLoaderVersionType({ type: picked }),
-								}),
-								type === 'other' &&
-									h.div
-										.key('loader-version-id')
-										.class('max-w-72')
-										.children(
-											SearchableCombobox(h, {
-												props: {
-													options: loaderVersions.map((each) => ({
-														value: each.id,
-														label: each.id,
-													})),
-													value:
-														loaderVersions.find((each) => each.id === model.loaderVersionId)?.id ??
-														loaderVersions[0]?.id ??
-														null,
-													placeholder: intl.formatMessage(messages.selectLoaderVersion),
-													searchPlaceholder: intl.formatMessage(messages.searchLoaderVersion),
-													emptyLabel: AsyncResult.isSuccess(h.queries.loaderVersions)
-														? intl.formatMessage(messages.noVersions)
-														: intl.formatMessage(commonMessages.loadingLabel),
-												},
-												onEmit: {
-													Selected: ({ value }) => Message.PickedLoaderVersion({ id: value }),
-													FooterClicked: () => Message.Ignored(),
-												},
-											}),
-										),
-							),
-						},
-					}),
+				LoaderFields(h, {
+					intl,
+					choice: model.loader,
+					offer,
+					// From the install dialog every loader is listed, so it shows which ones the project lacks.
+					loaders: fromInstall ? newInstanceLoaders : supported,
+					supported,
+					loaderVersions: h.queries.loaderVersions,
+					onChange: (choice) => Message.ChangedLoader({ choice }),
+				}),
 			)
 		}
 
@@ -1279,7 +893,8 @@ const NewInstanceModalNoDeps = Html.component({
 							? Button(h, {
 									type: 'colored',
 									color: 'brand',
-									disabled: pickedVersion(model, h.queries) === undefined,
+									disabled:
+										pickedGameVersion(model.loader, offerOf(model, h.queries)) === undefined,
 								})
 									.on('click', Message.ClickedCreate())
 									.children(PlusIcon(h), intl.formatMessage(messages.create))
@@ -1308,10 +923,8 @@ export const NewInstanceModal = NewInstanceModalNoDeps.pipe(
 			LoaderGameVersions.layer,
 			LoaderVersions.layer,
 			LocalInstances.layer,
-			SearchProjects.layer,
 			DetectedLaunchers.layer,
 			RecentIcons.layer,
-			ProjectSearchDebounce.layer,
 			RandomizeIcon.layer,
 			DrawIcon.layer,
 			PickIcon.layer,

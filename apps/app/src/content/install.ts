@@ -20,7 +20,7 @@ const InstallOutcome = UiSchema.TaggedEnum({
 const LOADERS = new Set(['fabric', 'forge', 'neoforge', 'quilt'])
 
 /** Maps a Modrinth project type to the engine's: Modrinth says `shader` and so does the engine. */
-const contentType = (projectType: string): ContentType =>
+export const contentType = (projectType: string): ContentType =>
 	(['mod', 'plugin', 'datapack', 'resourcepack', 'shader', 'modpack'] as const).find(
 		(type) => type === projectType,
 	) ?? 'mod'

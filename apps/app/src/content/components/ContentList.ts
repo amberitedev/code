@@ -331,14 +331,25 @@ export const ContentListNoDeps = Html.component({
 		return {
 			linkedCard:
 				linked !== null &&
-				Component.child(LinkedModpackCard, { props: { where, instanceId, linked, readOnly } }),
+				Component.child(LinkedModpackCard, {
+					props: {
+						where,
+						instanceId,
+						name: AsyncResult.isSuccess($.queries.instance) ? $.queries.instance.value.name : '',
+						linked,
+						readOnly,
+					},
+				}),
 			updateAll: Component.child(UpdateAllModal, {
 				props: { open: $.model.updatingAll, where, instanceId, items: $.model.updateItems },
 				onEmit: { Closed: () => ContentMessage.ClosedUpdateAll() },
 			}),
 			switchVersion: Component.child(SwitchVersionModal, {
 				props: { where, instanceId, target: $.model.switching },
-				onEmit: { Closed: () => ContentMessage.ClosedSwitchVersion() },
+				onEmit: {
+					Closed: () => ContentMessage.ClosedSwitchVersion(),
+					PickedPack: () => undefined,
+				},
 			}),
 		}
 	},
