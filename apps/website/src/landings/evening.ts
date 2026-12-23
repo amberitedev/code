@@ -13,7 +13,7 @@ const code = 'K7Q4XM'
 
 // The clock times are illustrative; the copy never claims how long setup takes.
 const agenda = [
-	{ id: 'app', time: '18:00', text: 'Download the App' },
+	{ id: 'download', time: '18:00', text: 'Download the App' },
 	{ id: 'instance', time: '18:05', text: 'Build an instance' },
 	{ id: 'core', time: '18:20', text: 'Install a Core' },
 	{ id: 'pair', time: '18:24', text: 'Pair it' },
@@ -90,7 +90,7 @@ export const EveningLanding = <M>(h: Html.H<M>) =>
 					.children(
 						h.h2.attr('id', 'evening-h').children('One evening, from nothing to playing'),
 						h.ol.class('line').children(
-							Stop(h, 'app', {
+							Stop(h, 'download', {
 								title: 'Download the App',
 								text: [
 									h.p(

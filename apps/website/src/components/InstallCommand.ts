@@ -16,17 +16,15 @@ const Message = UiSchema.TaggedEnum({
 
 const Code = Html.ref('InstallCommandCode', 'code')
 
-/** A browser may refuse the write, so the command is selected instead, ready for Ctrl+C. */
+/** A browser may refuse the write or have no clipboard, so the command is selected instead, ready for Ctrl+C. */
 const CopyOrSelect = Command.make(
 	'CopyOrSelect',
 	{ args: { text: Schema.String } },
 	Effect.fnUntraced(function* ({ text }) {
-		const copied = yield* Effect.promise(() =>
-			navigator.clipboard.writeText(text).then(
-				() => true,
-				() => false,
-			),
-		)
+		const copied = yield* Effect.tryPromise({
+			try: () => navigator.clipboard.writeText(text),
+			catch: () => 'refused' as const,
+		}).pipe(Effect.isSuccess)
 		if (copied) return Message.FinishedCopy({ label: 'Copied' })
 		const code = yield* Renderer.Refs.use((refs) => refs.lookup(Code))
 		if (Option.isSome(code)) document.getSelection()?.selectAllChildren(code.value)
