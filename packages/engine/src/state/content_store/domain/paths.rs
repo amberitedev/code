@@ -1,4 +1,5 @@
 use crate::ErrorKind;
+use crate::state::instances::adapters::filesystem::server_addon_type;
 use anyhow::{Context, bail};
 use itertools::Itertools;
 use std::path::{Component, Path, PathBuf};
@@ -71,6 +72,14 @@ pub(crate) fn is_managed_content_path(path: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether the file at `path` is content of an instance or a server, whose plugins and world data
+/// packs are content too.
+pub(crate) fn is_content_path(path: &str) -> bool {
+    is_managed_content_path(path)
+        || (validate_relative(path).is_ok()
+            && server_addon_type(path).is_some())
 }
 
 pub(crate) fn relative_link(source: &Path, parent: &Path) -> PathBuf {
