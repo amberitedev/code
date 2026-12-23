@@ -74,19 +74,6 @@ Each group is about one chat.
   is the feature that has to feel effortless.
 - A server behind a router that blocks ports gets a plain explanation and the fix.
 
-**Translations**
-
-- Translations of our own text. Upstream's arrive through merges. Text we add or change needs its
-  own, kept apart from upstream's files so merges stay clean, and the product name is ours in
-  every language.
-
-**Identity**
-
-- One folder of Amberite brand assets replaces every Modrinth icon, logo and illustration. A
-  placeholder mark is enough for the alpha.
-- Stop being Modrinth to other services: the Discord application id and the `modrinth://` link
-  scheme.
-
 **Production**
 
 - Deploy the backend on our domain, check what its cost does as users grow, and build its
@@ -94,8 +81,9 @@ Each group is about one chat.
 - The App's release pipeline: our own update feed and key, Windows and Linux builds.
 - The website.
 - Licence notices, a link to the source, and "not an official Minecraft product".
-- Sync upstream, then freeze the data: clean schemas, a final app identifier and data folder.
-  From the alpha on, changes migrate.
+- Sync upstream, then freeze the data: clean schemas, a final app identifier, data folder and link
+  scheme, so Amberite and Modrinth's App can be installed side by side. From the alpha on, changes
+  migrate.
 
 **Alpha**
 
@@ -108,7 +96,12 @@ Each group is about one chat.
 - Playing without port forwarding: the backend introduces a friend's App to the Core, as it
   already does the owner's, and Minecraft travels over that direct connection. There is no
   relay, so game traffic never reaches the backend. The plan is `.plans/connect.md`.
-- A real logo, and a look over every screen.
+- Our own identity: a real logo, and one folder of Amberite brand assets that replaces every
+  Modrinth icon, logo and illustration. Then a look over every screen.
+- Our own Discord application id, so Discord stops calling us Modrinth.
+- Translations of our own text. Upstream's arrive through merges. Text we add or change needs its
+  own, kept apart from upstream's files so merges stay clean, and the product name is ours in
+  every language.
 - A video, and posts where modded players and self-hosters are.
 
 ## Only ilai
@@ -119,13 +112,13 @@ Each group is about one chat.
 
 ## Order
 
-- **Now, side by side:** accounts, the two-servers fix, identity, the Core's first release, the
-  App's release pipeline, translations.
+- **Now, side by side:** accounts, the two-servers fix, the Core's first release, the App's release
+  pipeline.
 - **After the Core's first release:** setting up a Core from the App.
 - **After accounts:** the whitelist.
 - **After the domain and the card:** deploying the backend, the website.
 - **Last before the alpha:** the freeze, the full pass, friends.
-- **Between the alpha and the release:** playing without port forwarding.
+- **Between the alpha and the release:** playing without port forwarding, identity, translations.
 
 ## Later
 
