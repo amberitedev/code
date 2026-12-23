@@ -40,11 +40,11 @@ test('selected states in the dark theme have no brand tint', async ({
 	tints += (await browser.evaluate<number>(BRAND_TINTS)) ?? 0
 
 	await amberite.open(alice, '/')
-	await screen.getByRole('button', { name: /Last played/i }).click()
-	await screen.getByRole('option', { name: 'Last played' }).waitFor()
-	await app.screenshot('library-sort')
+	await screen.getByRole('button', { name: /^Group by/ }).click()
+	await screen.getByRole('menuitemradio', { name: 'Loader' }).waitFor()
+	await app.screenshot('library-group-by')
 	tints += (await browser.evaluate<number>(BRAND_TINTS)) ?? 0
-	await screen.getByRole('option', { name: 'Last played' }).click()
+	await screen.getByRole('menuitemradio', { name: 'Loader' }).click()
 
 	await screen.getByRole('button', { name: 'Settings' }).click()
 	await screen.getByRole('button', { name: 'Appearance' }).click()

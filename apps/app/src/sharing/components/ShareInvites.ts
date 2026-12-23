@@ -184,7 +184,12 @@ export const ShareInvitesNoDeps = Html.component({
 							name: model.reviewing.name,
 						},
 					},
-					onEmit: { Closed: () => Message.ClosedReview(), Joined: () => Message.JoinedShare() },
+					onEmit: {
+						Closed: () => Message.ClosedReview(),
+						Joined: () => Message.JoinedShare(),
+						Accepted: () => undefined,
+						Skipped: () => undefined,
+					},
 				}),
 		)
 	},

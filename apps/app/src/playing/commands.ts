@@ -230,17 +230,33 @@ export class SetInstanceGroups extends Command.Service<SetInstanceGroups>()(
 	)
 }
 
-/** A new library group, first after Favorites. */
+/**
+ * A new library group, first after Favorites, with `members` added to it on top of the groups they
+ * list. Answers its id.
+ */
 export class CreateInstanceGroup extends Command.Service<CreateInstanceGroup>()(
 	'playing/CreateInstanceGroup',
-	{ args: { name: Schema.String }, error: ActionFailed },
+	{
+		args: {
+			name: Schema.String,
+			members: Schema.Array(
+				Schema.Struct({ instanceId: Schema.String, groupIds: Schema.Array(Schema.String) }),
+			),
+		},
+		success: Schema.String,
+		error: ActionFailed,
+	},
 ) {
 	static readonly layer = this.toLayer(
-		Effect.map(
-			Desktop,
-			(desktop) =>
-				({ name }) =>
-					desktop.CreateInstanceGroup({ name }).pipe(Effect.asVoid, Effect.mapError(failed)),
+		Effect.map(Desktop, (desktop) =>
+			Effect.fn('CreateInstanceGroup')(function* ({ name, members }) {
+				const { id } = yield* desktop.CreateInstanceGroup({ name })
+				if (members.length > 0)
+					yield* desktop.SetInstanceGroupMemberships({
+						updates: members.map((member) => ({ ...member, groupIds: [...member.groupIds, id] })),
+					})
+				return id
+			}, Effect.mapError(failed)),
 		),
 	)
 }

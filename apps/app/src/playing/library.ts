@@ -1,10 +1,15 @@
 import type { ListedInstance } from '@amberite/client-runtime/instanceList'
-import type { Instance } from '@amberite/contracts/engine'
-import type { InstanceGroups } from '@amberite/contracts/playing'
+import type { Instance, WorkflowRun } from '@amberite/contracts/engine'
+import { FAVORITES_GROUP_ID, type InstanceGroups } from '@amberite/contracts/playing'
+import type { SortKind } from '@amberite/ui/components/base/SortMenu'
 import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 import * as Schema from 'effect/Schema'
 
 import { lastActive, timePlayed } from './instance.ts'
+
+/** What is installed, on this computer or a Core, and the shares this computer can install. */
+export const LibraryTab = Schema.Literals(['installed', 'cloud'])
+export type LibraryTab = typeof LibraryTab.Type
 
 export const LibrarySort = Schema.Literals([
 	'name',
@@ -35,24 +40,95 @@ export const LibraryFilter = Schema.Literals([
 ])
 export type LibraryFilter = typeof LibraryFilter.Type
 
-/** How the library lays out its instances, kept between visits. */
+/** How one tab lays out its entries. */
 export const LibraryDisplay = Schema.Struct({
-	sortBy: LibrarySort,
+	sort: Schema.Struct({ field: LibrarySort, direction: Schema.Literals(['asc', 'desc']) }),
 	groupBy: LibraryGroupBy,
 	collapsed: Schema.Array(Schema.String),
-	/** The values each filter keeps, none keeping every instance. */
-	filters: Schema.Record(LibraryFilter, Schema.Array(Schema.String)),
 })
 export type LibraryDisplay = typeof LibraryDisplay.Type
 
-export const defaultLibraryDisplay: LibraryDisplay = {
-	sortBy: 'lastPlayed',
-	groupBy: 'group',
-	collapsed: [],
+/** The values each filter keeps, none keeping every entry. */
+export const LibraryFilters = Schema.Record(LibraryFilter, Schema.Array(Schema.String))
+export type LibraryFilters = typeof LibraryFilters.Type
+
+/** What the library shows and how. The tabs share the search and the filters. */
+export const LibraryView = Schema.Struct({
+	tab: LibraryTab,
+	search: Schema.String,
+	filters: LibraryFilters,
+	displays: Schema.Struct({ installed: LibraryDisplay, cloud: LibraryDisplay }),
+})
+export type LibraryView = typeof LibraryView.Type
+
+export const defaultLibraryView: LibraryView = {
+	tab: 'installed',
+	search: '',
 	filters: { instanceType: [], gameVersion: [], loader: [], sharing: [], owner: [] },
+	displays: {
+		installed: {
+			sort: { field: 'lastPlayed', direction: 'desc' },
+			groupBy: 'group',
+			collapsed: [],
+		},
+		cloud: { sort: { field: 'name', direction: 'asc' }, groupBy: 'none', collapsed: [] },
+	},
 }
 
-type InstanceType = 'custom' | 'modpack' | 'server' | 'notInstalled'
+/** The sorts each tab offers, in order. A share has no dates or playtime on this computer. */
+export const tabSorts: Record<LibraryTab, ReadonlyArray<LibrarySort>> = {
+	installed: LibrarySort.literals,
+	cloud: ['name', 'loader', 'gameVersion'],
+}
+
+export const sortKinds: Record<LibrarySort, SortKind> = {
+	name: 'alphabetical',
+	lastPlayed: 'date',
+	hoursPlayed: 'numeric',
+	created: 'date',
+	modified: 'date',
+	loader: 'alphabetical',
+	gameVersion: 'numeric',
+}
+
+/** The groupings each tab offers, in order. */
+export const tabGroupBys: Record<LibraryTab, ReadonlyArray<LibraryGroupBy>> = {
+	installed: ['none', 'group', 'instanceType', 'loader', 'gameVersion'],
+	cloud: ['none', 'loader', 'gameVersion'],
+}
+
+/** The tab that lists `entry`. */
+const tabOf = (entry: ListedInstance): LibraryTab =>
+	entry._tag === 'Share' ? 'cloud' : 'installed'
+
+export const tabEntries = (entries: ReadonlyArray<ListedInstance>, tab: LibraryTab) =>
+	entries.filter((entry) => tabOf(entry) === tab)
+
+/** Where the library's entries are: `cloud` when nothing is installed and something could be. */
+export const LibraryHoldings = Schema.Literals(['installed', 'cloud', 'nothing'])
+export type LibraryHoldings = typeof LibraryHoldings.Type
+
+export const holdingsOf = (entries: ReadonlyArray<ListedInstance>): LibraryHoldings =>
+	entries.some((entry) => tabOf(entry) === 'installed')
+		? 'installed'
+		: entries.length > 0
+			? 'cloud'
+			: 'nothing'
+
+/**
+ * The tab to show once the holdings go from `was`, null before they were known, to `now`. Cloud
+ * opens while only it has something, and Installed again with the first instance.
+ */
+export const followHoldings = (
+	tab: LibraryTab,
+	was: LibraryHoldings | null,
+	now: LibraryHoldings,
+): LibraryTab => {
+	if (now === 'cloud') return 'cloud'
+	return was === 'cloud' && now === 'installed' ? 'installed' : tab
+}
+
+type InstanceType = 'custom' | 'modpack' | 'server'
 
 const instanceType = ({ link }: Pick<Instance, 'link'>): InstanceType => {
 	if (link === null) return 'custom'
@@ -104,12 +180,12 @@ const factsOf = (entry: ListedInstance) => {
 			const { share } = entry
 			return {
 				name: share.name,
-				type: 'notInstalled' as const,
+				type: 'modpack' as const,
 				loader: share.loader,
 				gameVersion: share.gameVersion,
 				shared: true,
 				mine: share.owned,
-				// This machine has no dates for it, so it comes after what is installed.
+				// This computer has no dates for it, so the Cloud tab does not sort by them.
 				lastActive: 0,
 				timePlayed: 0,
 				created: 0,
@@ -133,18 +209,18 @@ export type LibraryGroup = {
 /** The `group` grouping's group for entries in none of the user's groups. */
 export const UNGROUPED = 'group:none'
 
-const mostFirst =
-	(field: 'lastActive' | 'timePlayed' | 'created' | 'modified') => (a: Facts, b: Facts) =>
-		b[field] - a[field]
+const by = (field: 'lastActive' | 'timePlayed' | 'created' | 'modified') => (a: Facts, b: Facts) =>
+	a[field] - b[field]
 
 const numeric = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
 
+/** Each sort ascending. */
 const sorts: Record<LibrarySort, (a: Facts, b: Facts) => number> = {
 	name: (a, b) => numeric(a.name, b.name),
-	lastPlayed: mostFirst('lastActive'),
-	hoursPlayed: mostFirst('timePlayed'),
-	created: mostFirst('created'),
-	modified: mostFirst('modified'),
+	lastPlayed: by('lastActive'),
+	hoursPlayed: by('timePlayed'),
+	created: by('created'),
+	modified: by('modified'),
 	loader: (a, b) => formatLoaderLabel(a.loader).localeCompare(formatLoaderLabel(b.loader)),
 	gameVersion: (a, b) => numeric(a.gameVersion, b.gameVersion),
 }
@@ -163,7 +239,7 @@ export const filterValues = (entries: ReadonlyArray<ListedInstance>, filter: Lib
 ]
 
 /** Whether the search or a filter narrows the library. */
-export const isNarrowed = (search: string, filters: LibraryDisplay['filters']) =>
+export const isNarrowed = (search: string, filters: LibraryFilters) =>
 	search.trim() !== '' || Object.values(filters).some((values) => values.length > 0)
 
 const loaderPriority: Record<string, number> = { fabric: 0, forge: 1, neoforge: 2 }
@@ -193,30 +269,35 @@ export const visibleEntries = (
 		(entry) => !hidden.has(entry.id) && !(entry._tag === 'Local' && entry.instance.launchBlocked),
 	)
 
+/** The filters that apply on `tab`: what is not installed has no instance type to pick by. */
+export const tabFilters = (filters: LibraryFilters, tab: LibraryTab): LibraryFilters =>
+	tab === 'cloud' ? { ...filters, instanceType: [] } : filters
+
 /**
- * The `visibleEntries` that match `search` and the filters, sorted and grouped as `display` says.
- * By group, an entry shows in each of its groups, the ungrouped come last, and every group shows
- * unless the search or a filter narrows the library.
+ * The entries of the view's tab that match its search and filters, sorted and grouped as the tab
+ * says. By group, an entry shows in each of its groups, the ungrouped come last, and every group
+ * but an empty Favorites shows unless the search or a filter narrows the library.
  */
 export const libraryGroups = (
 	entries: ReadonlyArray<ListedInstance>,
-	search: string,
-	display: Pick<LibraryDisplay, 'sortBy' | 'groupBy' | 'filters'>,
+	view: LibraryView,
 	groups: InstanceGroups,
 ): ReadonlyArray<LibraryGroup> => {
-	const query = search.trim().toLowerCase()
-	const filters = LibraryFilter.literals.filter((filter) => display.filters[filter].length > 0)
-	const shown = entries
+	const { sort, groupBy } = view.displays[view.tab]
+	const picked = tabFilters(view.filters, view.tab)
+	const query = view.search.trim().toLowerCase()
+	const filters = LibraryFilter.literals.filter((filter) => picked[filter].length > 0)
+	const sign = sort.direction === 'asc' ? 1 : -1
+	const shown = tabEntries(entries, view.tab)
 		.map((entry) => ({ entry, facts: factsOf(entry) }))
 		.filter(
 			({ facts }) =>
 				facts.name.toLowerCase().includes(query) &&
-				filters.every((filter) => display.filters[filter].includes(filterValueOf[filter](facts))),
+				filters.every((filter) => picked[filter].includes(filterValueOf[filter](facts))),
 		)
-		.toSorted((a, b) => sorts[display.sortBy](a.facts, b.facts))
-	const { groupBy } = display
+		.toSorted((a, b) => sign * sorts[sort.field](a.facts, b.facts))
 	if (groupBy === 'group') {
-		const narrowed = isNarrowed(search, display.filters)
+		const narrowed = isNarrowed(view.search, picked)
 		const groupsOf = (id: string) => groups.memberships[id] ?? []
 		const members = (keep: (groupIds: ReadonlyArray<string>) => boolean) =>
 			shown.filter(({ entry }) => keep(groupsOf(entry.id))).map(({ entry }) => entry)
@@ -224,7 +305,9 @@ export const libraryGroups = (
 		return [
 			...groups.groups
 				.map(({ id, name }) => ({ id, name, entries: members((ids) => ids.includes(id)) }))
-				.filter((group) => !narrowed || group.entries.length > 0),
+				.filter(
+					(group) => group.entries.length > 0 || (!narrowed && group.id !== FAVORITES_GROUP_ID),
+				),
 			...(ungrouped.length === 0 ? [] : [{ id: UNGROUPED, name: '', entries: ungrouped }]),
 		]
 	}
@@ -237,3 +320,81 @@ export const libraryGroups = (
 		}),
 	).sort((a, b) => groupOrder[groupBy](a.name, b.name))
 }
+
+/** A card picked in the library. An instance in two groups has a card in each. */
+export const LibraryPick = Schema.Struct({ groupId: Schema.String, id: Schema.String })
+export type LibraryPick = typeof LibraryPick.Type
+
+/** The picked cards, and the one a shift-click picks from. */
+export const LibrarySelection = Schema.Struct({
+	picks: Schema.Array(LibraryPick),
+	anchor: Schema.NullOr(LibraryPick),
+})
+export type LibrarySelection = typeof LibrarySelection.Type
+
+export const noSelection: LibrarySelection = { picks: [], anchor: null }
+
+const samePick = (a: LibraryPick | null, b: LibraryPick) =>
+	a !== null && a.groupId === b.groupId && a.id === b.id
+
+export const isPicked = ({ picks }: LibrarySelection, pick: LibraryPick) =>
+	picks.some((other) => samePick(other, pick))
+
+/**
+ * The selection after a click on `pick`, which turns it around. With `range` every one of `cards`,
+ * the pickable cards in order, from the anchor to it goes the same way.
+ */
+export const togglePick = (
+	selection: LibrarySelection,
+	cards: ReadonlyArray<LibraryPick>,
+	pick: LibraryPick,
+	range: boolean,
+): LibrarySelection => {
+	const { picks, anchor } = selection
+	const from = range ? cards.findIndex((card) => samePick(anchor, card)) : -1
+	const to = cards.findIndex((card) => samePick(card, pick))
+	const ranged = from !== -1 && to !== -1
+	const turned = ranged ? cards.slice(Math.min(from, to), Math.max(from, to) + 1) : [pick]
+	const others = picks.filter((other) => !turned.some((card) => samePick(card, other)))
+	const removing = isPicked(selection, pick)
+	return {
+		picks: removing ? others : [...others, ...turned],
+		anchor: ranged || removing ? null : pick,
+	}
+}
+
+/** The selection without the cards whose entry is gone. */
+export const keepListed = (
+	selection: LibrarySelection,
+	entries: ReadonlyArray<ListedInstance>,
+): LibrarySelection => {
+	const ids = new Set(entries.map(({ id }) => id))
+	return {
+		picks: selection.picks.filter(({ id }) => ids.has(id)),
+		anchor: selection.anchor !== null && ids.has(selection.anchor.id) ? selection.anchor : null,
+	}
+}
+
+/** A share on its way in: its instance once the install started, and whether its run was seen. */
+export const ShareInstall = Schema.Struct({
+	shareId: Schema.String,
+	instanceId: Schema.NullOr(Schema.String),
+	seen: Schema.Boolean,
+})
+export type ShareInstall = typeof ShareInstall.Type
+
+/**
+ * The installs still going, from the runs on this computer. The instance is listed only partway
+ * into its run, and the run itself a moment after it starts, so an install ends when its run
+ * failed, or was seen and is gone.
+ */
+export const installsAfter = (
+	installs: ReadonlyArray<ShareInstall>,
+	runs: ReadonlyArray<Pick<WorkflowRun, 'instanceId' | 'status'>>,
+): ReadonlyArray<ShareInstall> =>
+	installs.flatMap((install) => {
+		if (install.instanceId === null) return [install]
+		const run = runs.find(({ instanceId }) => instanceId === install.instanceId)
+		if (run === undefined) return install.seen ? [] : [install]
+		return run.status._tag === 'Running' ? [{ ...install, seen: true }] : []
+	})

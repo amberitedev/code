@@ -1,0 +1,178 @@
+import type { AccessibleShare } from '@amberite/client-runtime/queries/sharing'
+import { defineMessages } from '@amberite/ui/composables/i18n'
+
+/** The library's words. */
+export const messages = defineMessages({
+	library: { id: 'app.library.title', defaultMessage: 'Library' },
+	tabsLabel: { id: 'app.library.tabs.label', defaultMessage: 'Library sections' },
+	cloudTab: { id: 'app.library.tabs.cloud', defaultMessage: 'Cloud' },
+	searchLabel: { id: 'app.library.search.label', defaultMessage: 'Search instances' },
+	searchPlaceholder: {
+		id: 'app.library.search.instances-placeholder',
+		defaultMessage: 'Search {count, plural, one {# instance} other {# instances}}...',
+	},
+	noSearchResults: {
+		id: 'app.library.search.no-results.title',
+		defaultMessage: 'No instances match your search.',
+	},
+	emptyHeading: { id: 'app.library.empty.heading', defaultMessage: 'No instances yet' },
+	emptyDescription: {
+		id: 'app.library.empty.description',
+		defaultMessage: 'Create an instance to start playing.',
+	},
+	emptyCloudHeading: {
+		id: 'app.library.empty.available.heading',
+		defaultMessage: 'No shared instances available',
+	},
+	emptyCloudDescription: {
+		id: 'app.library.empty.available.description',
+		defaultMessage: "Any shared instances that aren't installed on this device will appear here.",
+	},
+	newInstance: { id: 'app.library.context-menu.create-instance', defaultMessage: 'New instance' },
+	sharing: { id: 'app.library.filter.sharing', defaultMessage: 'Sharing' },
+	shared: { id: 'app.library.filter.sharing.shared', defaultMessage: 'Shared' },
+	notShared: { id: 'app.library.filter.sharing.not-shared', defaultMessage: 'Not shared' },
+	owner: { id: 'app.library.filter.owner', defaultMessage: 'Owner' },
+	ownerMe: { id: 'app.library.filter.owner.me', defaultMessage: 'You' },
+	ownerOthers: { id: 'app.library.filter.owner.others', defaultMessage: 'Others' },
+	name: { id: 'app.library.sort.name', defaultMessage: 'Name' },
+	lastPlayed: { id: 'app.library.sort.last-played', defaultMessage: 'Last played' },
+	hoursPlayed: { id: 'app.library.sort.hours-played', defaultMessage: 'Hours played' },
+	created: { id: 'app.library.sort.date-created', defaultMessage: 'Date created' },
+	modified: { id: 'app.library.sort.date-modified', defaultMessage: 'Date modified' },
+	loader: { id: 'app.library.sort.loader', defaultMessage: 'Loader' },
+	gameVersion: { id: 'app.library.sort.game-version', defaultMessage: 'Game version' },
+	instanceType: { id: 'app.library.group-by.instance-type', defaultMessage: 'Instance type' },
+	custom: { id: 'app.library.filter.instance-type.custom', defaultMessage: 'Custom' },
+	modpack: { id: 'app.library.filter.instance-type.modpack', defaultMessage: 'Modpack' },
+	server: { id: 'app.library.filter.instance-type.server', defaultMessage: 'Server' },
+	moveGroup: { id: 'app.library.group.move', defaultMessage: 'Move {name}' },
+	groupPickedUp: {
+		id: 'app.library.group.picked-up',
+		defaultMessage:
+			'{name} picked up, position {position} of {count}. Use the arrow keys to move it, then press Enter to drop it.',
+	},
+	groupMoved: {
+		id: 'app.library.group.moved',
+		defaultMessage: '{name}, position {position} of {count}.',
+	},
+	groupName: { id: 'app.library.group.name', defaultMessage: 'Group name' },
+	save: { id: 'app.library.group.save', defaultMessage: 'Save' },
+	emptyGroup: {
+		id: 'app.library.group.no-instances',
+		defaultMessage: 'No instances in this group yet.',
+	},
+	deleteGroupDescription: {
+		id: 'app.library.group.delete.description',
+		defaultMessage: 'Instances in this group will be ungrouped.',
+	},
+	instanceActions: {
+		id: 'app.library.instance.actions.label',
+		defaultMessage: 'Instance actions',
+	},
+	sharedByYou: { id: 'app.library.instance.shared-by-you', defaultMessage: 'Shared by you' },
+	sharedBy: { id: 'app.library.instance.shared-by', defaultMessage: 'Shared by {name}' },
+	openWithName: { id: 'app.library.instance.open-with-name', defaultMessage: 'Open {name}' },
+	select: { id: 'app.library.instance.select', defaultMessage: 'Select instance' },
+	deselect: { id: 'app.library.instance.deselect', defaultMessage: 'Deselect instance' },
+	selectWithName: {
+		id: 'app.library.instance.select-with-name',
+		defaultMessage: 'Select {name}',
+	},
+	deselectWithName: {
+		id: 'app.library.instance.deselect-with-name',
+		defaultMessage: 'Deselect {name}',
+	},
+	installing: { id: 'app.library.instance.installing', defaultMessage: 'Installing...' },
+	pendingInstall: {
+		id: 'app.library.instance.pending-install',
+		defaultMessage: 'Pending install',
+	},
+	installWithName: { id: 'app.library.share.install-with-name', defaultMessage: 'Install {name}' },
+	addToFavorites: {
+		id: 'app.library.instance.action.add-to-favorites',
+		defaultMessage: 'Add to favorites',
+	},
+	removeFromFavorites: {
+		id: 'app.library.instance.action.remove-from-favorites',
+		defaultMessage: 'Remove from favorites',
+	},
+	duplicate: { id: 'app.library.instance.action.duplicate', defaultMessage: 'Duplicate instance' },
+	duplicated: { id: 'app.instance.duplicated', defaultMessage: 'Copying {name}' },
+	createShortcut: { id: 'app.instance.action.create-shortcut', defaultMessage: 'Create shortcut' },
+	shortcutCreated: {
+		id: 'app.instance.action.shortcut-created',
+		defaultMessage: 'Shortcut created',
+	},
+	removeFromGroup: {
+		id: 'app.library.instance.action.remove-from-group',
+		defaultMessage: 'Remove from group',
+	},
+	hideFromLibrary: {
+		id: 'app.library.instance.hide-from-library',
+		defaultMessage: 'Hide from library',
+	},
+	deleteInstance: {
+		id: 'instance.settings.tabs.general.delete',
+		defaultMessage: 'Delete instance',
+	},
+	deleteInstances: {
+		id: 'app.instance.confirm-delete.bulk-header',
+		defaultMessage: 'Delete {count} instances',
+	},
+	deleteInstanceDescription: {
+		id: 'app.instance.delete.description',
+		defaultMessage:
+			'This permanently deletes {name} from your device, including its worlds, configs and content. It cannot be undone.',
+	},
+	deleteInstancesDescription: {
+		id: 'app.instance.delete.many-description',
+		defaultMessage:
+			'This permanently deletes {names} from your device, including their worlds, configs and content. It cannot be undone.',
+	},
+	coreOffline: { id: 'app.library.server.core-offline', defaultMessage: 'Offline · {name}' },
+	notSetUp: { id: 'app.library.server.not-set-up', defaultMessage: 'Not set up' },
+	leaveShare: {
+		id: 'app.library.share.leave',
+		defaultMessage: '{count, plural, one {Leave shared instance} other {Leave # shared instances}}',
+	},
+	leaveShareDescription: {
+		id: 'app.library.share.leave.description',
+		defaultMessage:
+			'This also removes you from servers that use {names}. You need a new invite to install {count, plural, one {it} other {them}} again.',
+	},
+	stopSharing: { id: 'app.library.share.stop', defaultMessage: 'Stop sharing' },
+	stopSharingDescription: {
+		id: 'app.library.share.stop.description',
+		defaultMessage:
+			'This deletes the shared {names} for everyone. Friends who installed {count, plural, one {it} other {them}} keep their copy but get no more updates.',
+	},
+	stopSharingAndLeave: {
+		id: 'app.library.share.stop-and-leave',
+		defaultMessage: 'Stop sharing and leave',
+	},
+	couldNotStart: { id: 'app.instance.launch.failed', defaultMessage: 'Could not start the game' },
+	welcomeTitle: { id: 'app.welcome-screen.title', defaultMessage: 'Welcome to Amberite' },
+	welcomeDescription: {
+		id: 'app.welcome-screen.description',
+		defaultMessage: 'Ready to start playing?',
+	},
+	createInstance: {
+		id: 'app.welcome-screen.create-instance',
+		defaultMessage: 'Create an instance',
+	},
+	importPrompt: {
+		id: 'app.welcome-screen.import-prompt',
+		defaultMessage: 'Escaping another launcher?',
+	},
+	importFromLauncher: {
+		id: 'app.welcome-screen.import-from-launcher',
+		defaultMessage: 'Import from launcher',
+	},
+})
+
+/** What giving up `shares` does: the owner's stop for everyone, the others are left. */
+export const giveUpLabel = (shares: ReadonlyArray<Pick<AccessibleShare, 'owned'>>) => {
+	if (!shares.some(({ owned }) => owned)) return messages.leaveShare
+	return shares.every(({ owned }) => owned) ? messages.stopSharing : messages.stopSharingAndLeave
+}
