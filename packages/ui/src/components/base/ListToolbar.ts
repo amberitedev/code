@@ -69,7 +69,6 @@ export const ListToolbar = <M, R = never>(
 					readonly page: number
 					readonly count: number
 					readonly onPage: (page: number) => M
-					readonly onGap?: (() => M) | undefined
 			  }
 			| undefined
 		readonly class?: string | undefined
@@ -81,7 +80,7 @@ export const ListToolbar = <M, R = never>(
 	const paged = pager !== undefined && pager.count > 1
 	const pagerBelow = paged && filtersShown && filters.inline === true
 	const pagination = (position?: string) =>
-		pager && Pagination(h, { ...pager, intl, animateWidth: true, class: position })
+		pager && Pagination(h, { ...pager, key: 'toolbar', intl, animateWidth: true, class: position })
 	return h.div
 		.key(key)
 		.class('flex flex-col', className)

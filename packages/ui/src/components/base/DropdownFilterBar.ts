@@ -236,9 +236,11 @@ export const DropdownFilterBar = Html.component({
 				props: {
 					open,
 					items: [
-						...(values.length > 0
-							? [{ value: CLEAR, label: intl.formatMessage(messages.clear) }]
-							: []),
+						{
+							value: CLEAR,
+							label: intl.formatMessage(messages.clear),
+							disabled: values.length === 0,
+						},
 						...options.map((option) => ({
 							value: OPTION + option.value,
 							label: option.label,
@@ -314,17 +316,19 @@ export const DropdownFilterBar = Html.component({
 														.children(
 															intl.formatMessage(messages.selected, { count: values.length }),
 														),
-													values.length > 0 &&
-														menu
-															.item({
-																element: h.div.key(CLEAR),
-																value: CLEAR,
-																closeOnClick: false,
-															})
-															.class(
-																'cursor-pointer text-secondary outline-none hover:text-contrast data-[highlighted]:text-contrast',
-															)
-															.children(intl.formatMessage(messages.clear)),
+													menu
+														.item({
+															element: h.div.key(CLEAR),
+															value: CLEAR,
+															closeOnClick: false,
+														})
+														.class(
+															'text-secondary outline-none',
+															values.length === 0
+																? 'cursor-not-allowed opacity-50'
+																: 'cursor-pointer hover:text-contrast data-[highlighted]:text-contrast',
+														)
+														.children(intl.formatMessage(messages.clear)),
 												),
 											h.div
 												.key('options')

@@ -6,17 +6,17 @@ import {
 	getVersionGroupsForDisplay,
 	type VersionDisplayGroup,
 } from '@amberite/shared/projects'
-import { Checkbox } from '@amberite/ui/components/base/Checkbox'
-import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
+import { EmptyState } from '@amberite/ui/components/base/EmptyState'
+import { ListToolbar } from '@amberite/ui/components/base/ListToolbar'
 import { Pagination } from '@amberite/ui/components/base/Pagination'
+import { SortMenu } from '@amberite/ui/components/base/SortMenu'
 import { Table } from '@amberite/ui/components/base/Table'
 import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
 import { TagItem } from '@amberite/ui/components/base/TagItem'
 import { VersionChannelButton } from '@amberite/ui/components/base/VersionChannelIndicator'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
-import { MultiSelect } from '@amberite/ui/components/base/MultiSelect'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { useCompactNumber } from '@amberite/ui/composables/format-number'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
@@ -27,26 +27,26 @@ import ClientIcon from '@modrinth/assets/icons/client.svg?view'
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
 import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
-import ChevronLeftIcon from '@modrinth/assets/icons/chevron-left.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
-import FilterIcon from '@modrinth/assets/icons/filter.svg?view'
+import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import ArrowLeftRightIcon from '@modrinth/assets/icons/arrow-left-right.svg?view'
-import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as DateTime from 'effect/DateTime'
 import type { Html } from 'effect/ui/html'
 
+import { compareVersions, versionMatches, type VersionSort } from './version-list.ts'
+
 const messages = defineMessages({
 	channel: { id: 'project.versions.filter.channel', defaultMessage: 'Channel' },
-	noResults: { id: 'multi-select.no-results', defaultMessage: 'No results found' },
-	selectedCount: {
-		id: 'project.versions.filter.selected-count',
-		defaultMessage: '{count, number} selected',
+	search: {
+		id: 'project.versions.search-placeholder',
+		defaultMessage: 'Search {count, number} versions...',
 	},
-	clearNamedFilter: {
-		id: 'filter-bar.clear-named-filter',
-		defaultMessage: 'Clear {name} filter',
-	},
+	sortPublished: { id: 'project.versions.sort.published', defaultMessage: 'Date published' },
+	sortDownloads: { id: 'project.versions.sort.downloads', defaultMessage: 'Downloads' },
+	versionNumber: { id: 'label.version-number', defaultMessage: 'Version number' },
+	noVersions: { id: 'label.no-versions-found', defaultMessage: 'No versions found' },
+	refreshing: { id: 'label.refreshing', defaultMessage: 'Refreshing...' },
 	toggleFilterTooltip: {
 		id: 'project.versions.filter.toggle-tooltip',
 		defaultMessage: 'Toggle filter for {filter}',
@@ -245,10 +245,11 @@ const shownOf = (
 	}
 }
 
-/** The versions that pass `filters`, in their order. */
-const filterShown = (shown: ReadonlyArray<Shown>, filters: Filters) =>
+/** The versions that pass `filters` and match `search`, in their order. */
+const filterShown = (shown: ReadonlyArray<Shown>, filters: Filters, search: string) =>
 	shown.filter(
 		(entry) =>
+			versionMatches(entry.version, search.trim()) &&
 			hasAny(entry.version.gameVersions, filters.gameVersion) &&
 			hasAny(entry.loaders, filters.platform) &&
 			(filters.channel.length === 0 || filters.channel.includes(entry.version.versionType)) &&
@@ -256,27 +257,22 @@ const filterShown = (shown: ReadonlyArray<Shown>, filters: Filters) =>
 				filters.environment.includes(environmentFilterOf(entry.environment) ?? '')),
 	)
 
-const dropdownTrigger =
-	'm-0 flex h-[34px] min-w-0 max-w-full cursor-pointer items-center rounded-xl border border-solid px-3 text-sm font-medium shadow-[0_1px_1.5px_rgba(0,0,0,0.15)] transition-all duration-100 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-shadow [&>svg]:size-5'
-const dropdownIdle = 'border-surface-5 bg-transparent text-primary hover:bg-surface-3'
-const dropdownSelected = 'border-brand bg-brand-highlight text-brand [&>svg]:text-brand'
-const DROPDOWN_MIN_WIDTH = { channel: 180, gameVersion: 240, platform: 180, environment: 220 }
-
 /** What the versions tab sends: each is the message the page maps it to. */
 export type VersionsEvents<M> = {
 	readonly setFilter: (type: FilterType, values: ReadonlyArray<string>) => M
-	readonly clearFilters: M
-	readonly toggledSnapshots: (value: boolean) => M
+	/** `gameVersions` are the picked ones to keep: hiding snapshots lets go of those picked. */
+	readonly toggledSnapshots: (value: boolean, gameVersions: ReadonlyArray<string>) => M
+	readonly searched: (search: string) => M
+	readonly sorted: (sort: VersionSort) => M
+	readonly refresh: M
 	readonly switchPage: (page: number) => M
 	readonly open: (version: Version) => M
 	readonly install: (version: Version) => M
-	readonly changedMenu: (key: string, open: boolean) => M
-	readonly searchedFilter: (value: string) => M
 }
 
 /**
- * The versions tab: filter dropdowns, the page buttons, and the table of versions. The page owns
- * `filters`, `page` and `showSnapshots`.
+ * The versions tab: search, sort, refresh and filters over the table of versions. The page owns
+ * `search`, `sort`, `filters`, `page` and `showSnapshots`.
  */
 export const ProjectVersions = <M>(
 	h: Html.H<M>,
@@ -287,15 +283,16 @@ export const ProjectVersions = <M>(
 		extras,
 		showEnvironment,
 		gameVersions,
+		search,
+		sort,
 		filters,
 		page,
-		showSnapshots,
+		showSnapshots: snapshotsChosen,
+		refreshing,
 		versionHref,
 		installed,
 		installedVersion,
 		installing,
-		openFilter,
-		filterSearch,
 		on,
 	}: {
 		readonly intl: VIntl
@@ -310,17 +307,17 @@ export const ProjectVersions = <M>(
 		/** The old `show_version_environment_column` flag. */
 		readonly showEnvironment: boolean
 		readonly gameVersions: ReadonlyArray<GameVersion>
+		readonly search: string
+		readonly sort: VersionSort
 		readonly filters: Filters
 		readonly page: number
-		readonly showSnapshots: boolean
+		/** Null until it is switched: snapshots then show when one is picked. */
+		readonly showSnapshots: boolean | null
+		readonly refreshing: boolean
 		readonly versionHref: (version: Version) => string
 		readonly installed: boolean
 		readonly installedVersion: string | null
 		readonly installing: boolean
-		/** The filter dropdown that is open. */
-		readonly openFilter: string | null
-		/** What the game version filter's search box holds. */
-		readonly filterSearch: string
 		readonly on: VersionsEvents<M>
 	},
 ) => {
@@ -330,7 +327,10 @@ export const ProjectVersions = <M>(
 	const shown = versions.map((version) =>
 		shownOf(version, project.projectType, extras.get(version.id)),
 	)
-	const filtered = filterShown(shown, filters)
+	const compare = compareVersions(sort)
+	const filtered = filterShown(shown, filters, search).toSorted((a, b) =>
+		compare(a.version, b.version),
+	)
 	const count = Math.ceil(filtered.length / PAGE_SIZE)
 	const rows: ReadonlyArray<Row> = filtered
 		.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
@@ -422,6 +422,8 @@ export const ProjectVersions = <M>(
 	]
 	const hasReleases = allGameVersions.some((version) => releaseSet.has(version))
 	const hasNonReleases = allGameVersions.some((version) => !releaseSet.has(version))
+	const showSnapshots =
+		snapshotsChosen ?? filters.gameVersion.some((version) => !releaseSet.has(version))
 	const platformOptions = [...new Set(shown.flatMap((entry) => entry.loaders))]
 	const environmentOptions = ENVIRONMENT_FILTERS.filter((environment) =>
 		shown.some((entry) => environmentFilterOf(entry.environment) === environment),
@@ -437,7 +439,7 @@ export const ProjectVersions = <M>(
 						: messages.singleplayerOnly,
 		)
 
-	const dropdowns = (
+	const categories = (
 		[
 			{
 				key: 'channel',
@@ -450,6 +452,16 @@ export const ProjectVersions = <M>(
 				options: allGameVersions
 					.filter((version) => showSnapshots || !hasReleases || releaseSet.has(version))
 					.map((value) => ({ value, label: value })),
+				searchable: true,
+				searchPlaceholder: intl.formatMessage(commonMessages.searchVersionPlaceholder),
+				...(hasNonReleases
+					? {
+							toggle: {
+								label: intl.formatMessage(commonMessages.showAllVersionsButton),
+								checked: showSnapshots,
+							},
+						}
+					: {}),
 			},
 			{
 				key: 'platform',
@@ -466,105 +478,15 @@ export const ProjectVersions = <M>(
 			},
 		] as const
 	).filter(
-		(dropdown) =>
-			(dropdown.key === 'channel'
+		(category) =>
+			(category.key === 'channel'
 				? channelOptions.length
-				: dropdown.key === 'gameVersion'
+				: category.key === 'gameVersion'
 					? allGameVersions.length
-					: dropdown.key === 'platform'
+					: category.key === 'platform'
 						? platformOptions.length
-						: environmentOptions.length) > 1 || filters[dropdown.key].length > 0,
+						: environmentOptions.length) > 1 || filters[category.key].length > 0,
 	)
-	const hasFilters = Object.values(filters).some((values) => values.length > 0)
-
-	const dropdown = (entry: (typeof dropdowns)[number]) => {
-		const selected = filters[entry.key]
-		const summary =
-			selected.length === 1
-				? (entry.options.find((option) => option.value === selected[0])?.label ?? selected[0])
-				: intl.formatMessage(messages.selectedCount, { count: selected.length })
-		return MultiSelect(h, {
-			key: entry.key,
-			open: openFilter === entry.key,
-			options: entry.options,
-			selected,
-			minWidth: DROPDOWN_MIN_WIDTH[entry.key],
-			maxHeight: 500,
-			triggerClass: `${dropdownTrigger} ${selected.length > 0 ? dropdownSelected : dropdownIdle}`,
-			...(entry.key === 'gameVersion'
-				? {
-						search: {
-							value: filterSearch,
-							placeholder: intl.formatMessage(commonMessages.searchVersionPlaceholder),
-							noResults: intl.formatMessage(messages.noResults),
-							onInput: on.searchedFilter,
-						},
-					}
-				: {}),
-			selection: {
-				label: intl.formatMessage(messages.selectedCount, { count: selected.length }),
-				clearLabel: intl.formatMessage(commonMessages.clearButton),
-				onClear: on.setFilter(entry.key, []),
-			},
-			bottom:
-				entry.key !== 'gameVersion' || !hasNonReleases
-					? undefined
-					: h.div.class('border-0 border-t border-solid border-t-surface-5 px-3 py-3').children(
-							Checkbox(h, {
-								key: 'snapshots',
-								value: showSnapshots,
-								label: intl.formatMessage(commonMessages.showAllVersionsButton),
-								onInput: (value) => on.toggledSnapshots(value),
-							}),
-						),
-			onOpenChange: (open) => on.changedMenu(entry.key, open),
-			onToggle: (value) => toggle(entry.key, [value]),
-			trigger: h.div
-				.class('flex min-h-8 min-w-0 max-w-full items-center gap-2 sm:max-w-80')
-				.children(
-					h.span
-						.class('min-w-0 flex-1 truncate')
-						.children(
-							selected.length > 0
-								? [
-										h.span.class('font-medium').children(`${entry.label}:`),
-										h.span.class('ml-1 font-semibold text-contrast').children(summary ?? ''),
-									]
-								: h.span.class('font-semibold text-inherit').children(entry.label),
-						),
-					h.div.class('flex shrink-0 items-center gap-1.5').children(
-						selected.length > 0 &&
-							h.span
-								.class(
-									'flex cursor-pointer items-center justify-center rounded border-none bg-transparent p-0.5 text-secondary transition-colors hover:text-contrast',
-								)
-								.attrs({
-									role: 'button',
-									'aria-label': intl.formatMessage(messages.clearNamedFilter, {
-										name: entry.label,
-									}),
-								})
-								.on('click', on.setFilter(entry.key, []))
-								.children(XIcon(h).class('size-4 text-primary')),
-						selected.length > 0 && h.div.class('h-5 w-px shrink-0 bg-surface-5'),
-						ChevronLeftIcon(h).class(
-							'size-5 shrink-0 text-secondary transition-transform duration-150',
-							openFilter === entry.key ? 'rotate-90' : '-rotate-90',
-						),
-					),
-				),
-		})
-	}
-
-	const pager = (className: string) =>
-		Pagination(h, {
-			intl,
-			page,
-			count,
-			onPage: on.switchPage,
-			class: className,
-		})
-
 	const installLabel = !installed
 		? intl.formatMessage(commonMessages.installButton)
 		: (version: Version) =>
@@ -572,28 +494,76 @@ export const ProjectVersions = <M>(
 					? intl.formatMessage(commonMessages.switchToVersionButton)
 					: intl.formatMessage(messages.alreadyInstalled)
 
+	const refreshLabel = intl.formatMessage(
+		refreshing ? messages.refreshing : commonMessages.refreshButton,
+	)
+
 	return h.div.children(
-		h.div
-			.class('mb-3 flex flex-col gap-3')
-			.children(
-				h.div
-					.class('flex flex-wrap justify-between gap-2')
-					.children(
-						dropdowns.length > 0 &&
-							h.div
-								.class('flex min-w-0 flex-1 flex-wrap items-center gap-1.5')
-								.children(
-									FilterIcon(h).class('size-5 shrink-0 text-secondary').attr('aria-hidden', 'true'),
-									dropdowns.map(dropdown),
-									hasFilters &&
-										Button(h, { type: 'quiet' })
-											.on('click', on.clearFilters)
-											.children(intl.formatMessage(commonMessages.clearButton)),
-								),
-						pager('mt-auto'),
+		ListToolbar(h, {
+			key: 'toolbar',
+			intl,
+			class: 'mb-4',
+			search: {
+				value: search,
+				placeholder: intl.formatMessage(messages.search, { count: versions.length }),
+				onInput: on.searched,
+			},
+			controls: [
+				SortMenu(h, {
+					key: 'sort',
+					intl,
+					fields: [
+						{
+							value: 'published',
+							label: intl.formatMessage(messages.sortPublished),
+							kind: 'date',
+						},
+						{
+							value: 'downloads',
+							label: intl.formatMessage(messages.sortDownloads),
+							kind: 'numeric',
+						},
+						{
+							value: 'version',
+							label: intl.formatMessage(messages.versionNumber),
+							kind: 'alphabetical',
+						},
+					],
+					value: sort,
+					onSort: on.sorted,
+				}),
+			],
+			actions: [
+				Tooltip(h, {
+					key: 'refresh',
+					text: refreshLabel,
+					trigger: IconButton(h, {
+						label: refreshLabel,
+						type: 'outlined',
+						size: 'lg',
+						disabled: refreshing,
+					})
+						.on('click', on.refresh)
+						.children(RefreshCwIcon(h).attr('aria-hidden', 'true')),
+				}),
+			],
+			filters: {
+				categories,
+				value: filters,
+				inline: true,
+				// The bar only sends back the keys it was given.
+				onChange: (key, values) => on.setFilter(key as FilterType, values),
+				onToggle: (_, checked) =>
+					on.toggledSnapshots(
+						checked,
+						checked || !hasReleases
+							? filters.gameVersion
+							: filters.gameVersion.filter((version) => releaseSet.has(version)),
 					),
-			),
-		rows.length > 0 &&
+			},
+			pager: { page, count, onPage: on.switchPage },
+		}),
+		versions.length > 0 &&
 			h.div.class('hidden sm:block').children(
 				Table(h, {
 					columns: [
@@ -606,7 +576,7 @@ export const ProjectVersions = <M>(
 						{
 							key: 'name',
 							label: 'Version',
-							cellClass: '!overflow-visible py-3 pr-4 min-w-[7rem]',
+							cellClass: '!overflow-visible py-3 pr-4 align-middle min-w-[7rem]',
 						},
 						{
 							key: 'gameVersions',
@@ -653,6 +623,13 @@ export const ProjectVersions = <M>(
 					rowClickable: true,
 					tableLayout: 'auto',
 					onRowClick: (row) => on.open(row.version),
+					emptyState: [
+						EmptyState(h, {
+							type: 'no-search-result',
+							heading: intl.formatMessage(messages.noVersions),
+							hidePattern: true,
+						}),
+					],
 					cells: {
 						channel: ({ row }) => [
 							h.div.class('flex items-center justify-center').children(
@@ -667,8 +644,7 @@ export const ProjectVersions = <M>(
 							),
 						],
 						name: ({ row }) => [
-							// The old cell kept an empty slot under the name, 8px with its gap.
-							h.div.class('flex min-w-0 flex-col pb-2').children(
+							h.div.class('flex min-w-0 flex-col').children(
 								h.a
 									.attr('href', versionHref(row.version))
 									.attr('title', `${row.version.versionNumber} - ${row.version.name}`)
@@ -841,6 +817,15 @@ export const ProjectVersions = <M>(
 					},
 				}),
 			),
-		h.div.class('mt-3 flex').children(pager('ml-auto')),
+		h.div.class('mt-3 flex').children(
+			Pagination(h, {
+				key: 'bottom',
+				intl,
+				page,
+				count,
+				onPage: on.switchPage,
+				class: 'ml-auto',
+			}),
+		),
 	)
 }

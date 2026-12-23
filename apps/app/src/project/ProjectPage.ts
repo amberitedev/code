@@ -75,6 +75,7 @@ import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Command, Component, Head, Router, UiSchema } from 'effect/ui'
@@ -82,6 +83,11 @@ import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../causeMessage.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
+import {
+	SwitchTarget,
+	SwitchVersion,
+	SwitchVersionModal,
+} from '../content/components/SwitchVersionModal.ts'
 import {
 	AlreadyInstalled,
 	InstallModpack,
@@ -104,6 +110,7 @@ import {
 	ProjectVersions,
 	versionLabelsOf,
 } from './ProjectVersions.ts'
+import { NEWEST_FIRST, VersionSort } from './version-list.ts'
 
 const messages = defineMessages({
 	description: { id: 'app.project.tab.description', defaultMessage: 'Description' },
@@ -146,6 +153,10 @@ const messages = defineMessages({
 		defaultMessage: 'License text could not be retrieved.',
 	},
 	licenseLoading: { id: 'project.license.loading', defaultMessage: 'Loading license text...' },
+	refreshFailed: {
+		id: 'app.project.versions.refresh-failed',
+		defaultMessage: 'Could not refresh the versions',
+	},
 	notFound: { id: 'project.not-found', defaultMessage: 'Project not found' },
 	couldNotStart: { id: 'app.instance.launch.failed', defaultMessage: 'Could not start the game' },
 })
@@ -160,8 +171,13 @@ const Message = UiSchema.TaggedEnum({
 		type: Schema.Literals(['channel', 'gameVersion', 'platform', 'environment']),
 		values: Schema.Array(Schema.String),
 	},
-	ClearedFilters: {},
-	ToggledSnapshots: { value: Schema.Boolean },
+	ToggledSnapshots: { value: Schema.Boolean, gameVersions: Schema.Array(Schema.String) },
+	SearchedVersions: { search: Schema.String },
+	SortedVersions: { sort: VersionSort },
+	ClickedRefresh: {},
+	Refreshed: {},
+	ClickedSwitchVersion: { target: SwitchTarget },
+	ClosedSwitchVersion: {},
 	SwitchedPage: { page: Schema.Number },
 	OpenedHref: { href: Schema.String },
 	Navigated: {},
@@ -169,8 +185,6 @@ const Message = UiSchema.TaggedEnum({
 	ClosedViewer: {},
 	ChangedContextMenu: { open: Schema.Boolean },
 	ClickedCopyLink: {},
-	ChangedFilterMenu: { key: Schema.String, open: Schema.Boolean },
-	SearchedFilter: { value: Schema.String },
 	Installed: { projectId: Schema.String },
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
 	AlreadyInstalled: AlreadyInstalled.fields,
@@ -208,11 +222,30 @@ class GoTo extends Command.Service<GoTo>()('project/GoTo', { args: { href: Schem
 	)
 }
 
+/** Asks Modrinth for the project's versions again. */
+class RefreshVersions extends Command.Service<RefreshVersions>()('project/RefreshVersions', {
+	args: { id: Schema.String, versionIds: Schema.Array(Schema.String) },
+	success: Message,
+	invalidates: ({ id, versionIds }) => [
+		GetProjectVersions.entry({ id }),
+		GetVersionsV3.entry({ ids: versionIds }),
+	],
+}) {
+	static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Message.Refreshed())))
+}
+
 const projectLink = (project: Project) =>
 	`https://modrinth.com/${project.projectType}/${project.slug ?? project.id}`
 
 const valueOf = <A, E>(result: AsyncResult.AsyncResult<A, E> | undefined) =>
 	result !== undefined && AsyncResult.isSuccess(result) ? result.value : undefined
+
+/** The last value a query had, which a failed refetch keeps. */
+const lastOf = <A, E>(result: AsyncResult.AsyncResult<A, E>) =>
+	Option.getOrUndefined(AsyncResult.value(result))
+
+const idsOf = (versions: ReadonlyArray<Version> | undefined) =>
+	versions?.map((version) => version.id) ?? []
 
 /**
  * What the versions tab starts filtered by for an instance, as the old page's `g` and `l`
@@ -267,15 +300,16 @@ export const ProjectPage = Html.component({
 				environment: Schema.Array(Schema.String),
 			}),
 		),
-		showSnapshots: Schema.Boolean,
+		/** Null until it is switched. */
+		showSnapshots: Schema.NullOr(Schema.Boolean),
+		search: Schema.String,
+		sort: VersionSort,
+		switching: Schema.NullOr(SwitchTarget),
 		page: Schema.Number,
 		viewing: Schema.NullOr(Schema.String),
 		contextMenu: Schema.Boolean,
 		versionMenu: Schema.Boolean,
 		moreMenu: Schema.Boolean,
-		/** The filter dropdown that is open, for its chevron. */
-		openFilter: Schema.NullOr(Schema.String),
-		filterSearch: Schema.String,
 	}),
 	message: Message,
 	reads: { intl: I18n },
@@ -318,8 +352,11 @@ export const ProjectPage = Html.component({
 		},
 		versionsV3: {
 			queryMany: GetVersionsV3,
-			args: ({ queries }) =>
-				AsyncResult.isSuccess(queries.project) ? [{ ids: queries.project.value.versions }] : [],
+			// Not the project's own list, which a refresh of the versions leaves as it was.
+			args: ({ queries }) => {
+				const versions = lastOf(queries.versions)
+				return versions === undefined ? [] : [{ ids: idsOf(versions) }]
+			},
 		},
 		settings: { query: ClientSettings, args: () => ({}) },
 		dependencyVersions: {
@@ -388,14 +425,15 @@ export const ProjectPage = Html.component({
 			derivativeExpanded: false,
 			contentSearch: '',
 			filters: null,
-			showSnapshots: false,
+			showSnapshots: null,
+			search: '',
+			sort: NEWEST_FIRST,
+			switching: null,
 			page: 1,
 			viewing: null,
 			contextMenu: false,
 			versionMenu: false,
 			moreMenu: false,
-			openFilter: null,
-			filterSearch: '',
 		}),
 		update: {
 			SetFilter: ($, { type, values }) =>
@@ -407,8 +445,40 @@ export const ProjectPage = Html.component({
 					},
 					page: 1,
 				}),
-			ClearedFilters: ($) => $.evolve({ filters: NO_FILTERS, page: 1 }),
-			ToggledSnapshots: ($, { value }) => $.evolve({ showSnapshots: value }),
+			ToggledSnapshots: ($, { value, gameVersions }) =>
+				$.evolve({
+					showSnapshots: value,
+					filters: {
+						...($.model.filters ??
+							instanceFilters(valueOf($.queries.instance[0]?.result), valueOf($.queries.project))),
+						gameVersion: gameVersions,
+					},
+					page: 1,
+				}),
+			SearchedVersions: ($, { search }) => $.evolve({ search, page: 1 }),
+			SortedVersions: ($, { sort }) => $.evolve({ sort, page: 1 }),
+			ClickedRefresh: ($) =>
+				$.run(
+					RefreshVersions.make({
+						id: $.props.id,
+						versionIds: idsOf(lastOf($.queries.versions)),
+					}).pipe(Command.afterRefetch('30 seconds')),
+				),
+			Refreshed: ($) =>
+				AsyncResult.isFailure($.queries.versions)
+					? $.send(
+							Notifications,
+							NotificationChange.Added({
+								notification: {
+									title: $.reads.intl.formatMessage(messages.refreshFailed),
+									text: causeMessage($.queries.versions.cause),
+									type: 'error',
+								},
+							}),
+						)
+					: $.model,
+			ClickedSwitchVersion: ($, { target }) => $.evolve({ switching: target }),
+			ClosedSwitchVersion: ($) => $.evolve({ switching: null }),
 			SwitchedPage: ($, { page }) => $.evolve({ page }),
 			OpenedHref: ($, { href }) =>
 				$.run(GoTo.make({ href }).pipe(Command.map(() => Message.Navigated()))),
@@ -426,18 +496,33 @@ export const ProjectPage = Html.component({
 					}).pipe(Command.map(() => Message.Navigated())),
 				)
 			},
-			ChangedFilterMenu: ($, { key, open }) =>
-				open
-					? $.evolve({ openFilter: key, filterSearch: '' })
-					: $.model.openFilter === key
-						? $.evolve({ openFilter: null })
-						: $.model,
-			SearchedFilter: ($, { value }) => $.evolve({ filterSearch: value }),
 			ClickedInstall: ($, { versionId }) => {
 				const project = $.queries.project
 				if (!AsyncResult.isSuccess(project)) return $.model
 				const { id, title, projectType, iconUrl } = project.value
 				const { instanceId, coreId } = $.props
+				const content = $.queries.content[0]?.result
+				const installed =
+					content !== undefined && AsyncResult.isSuccess(content)
+						? content.value.find((row) => row.project_id === id)
+						: undefined
+				// An install adds a file beside the one there, so another version replaces it instead.
+				if (instanceId !== undefined && installed !== undefined && versionId !== null)
+					return $.evolve({ installing: true }).run(
+						SwitchVersion.make({
+							where: whereOf(coreId),
+							instanceId,
+							projectPath: installed.path,
+							versionId,
+							title,
+						}).pipe(
+							Command.map((outcome) =>
+								outcome._tag === 'Failed'
+									? Message.InstallFailed({ projectId: id, reason: outcome.reason })
+									: Message.Installed({ projectId: id }),
+							),
+						),
+					)
 				if (instanceId !== undefined)
 					return $.evolve({ installing: true }).run(
 						InstallProject.make({
@@ -500,7 +585,7 @@ export const ProjectPage = Html.component({
 					? $.model
 					: $.run(
 							Router.push(AppRoute, {
-								_tag: 'InstanceContent',
+								_tag: $.props.coreId === undefined ? 'InstanceContent' : 'ServerManageContent',
 								params: { id: $.props.instanceId },
 								search: {},
 							}).pipe(Command.asNoop),
@@ -591,6 +676,9 @@ export const ProjectPage = Html.component({
 					? {}
 					: { i: instanceId, ...(coreId === undefined ? {} : { core: coreId }) }
 			const content = h.queries.content[0]?.result
+			const lastVersions = lastOf(h.queries.versions)
+			const shownVersions =
+				lastVersions === undefined ? h.queries.versions : AsyncResult.success(lastVersions)
 			return AsyncResult.match(h.queries.project, {
 				onInitial: () => PageLayout(h, { main: h.div, loading: true }),
 				onFailure: () =>
@@ -606,6 +694,8 @@ export const ProjectPage = Html.component({
 							? content.value.find((row) => row.project_id === project.id)
 							: undefined
 					const installed = installedRow !== undefined
+					const versionsV3 = h.queries.versionsV3[0]?.result
+					const extraVersions = versionsV3 && lastOf(versionsV3)
 					const team = valueOf(h.queries.team[0]?.result)
 					const projectV3 = valueOf(h.queries.projectV3)
 					const instance = valueOf(h.queries.instance[0]?.result)
@@ -706,9 +796,7 @@ export const ProjectPage = Html.component({
 									]
 								: []
 					const versionPage = (version: Version) => {
-						const extra = valueOf(h.queries.versionsV3[0]?.result)?.find(
-							(candidate) => candidate.id === version.id,
-						)
+						const extra = extraVersions?.find((candidate) => candidate.id === version.id)
 						const projects = h.queries.dependencyProjects.flatMap((entry) => {
 							const found = valueOf(entry.result)
 							return found === undefined ? [] : [found]
@@ -862,20 +950,31 @@ export const ProjectPage = Html.component({
 								.children(PlusIcon(h)),
 						})
 					const installButton = () => {
-						if (instance !== undefined && installed)
-							return tab === 'versions'
-								? Tooltip(h, {
-										key: 'installed',
-										text: intl.formatMessage(messages.alreadyInstalled),
-										trigger: Button(h, { size: 'xl', disabled: true }).children(
-											CheckIcon(h),
-											intl.formatMessage(commonMessages.installedLabel),
-										),
-									})
-								: ButtonLink(h, { href: hrefs.versions, size: 'xl' }).children(
-										ArrowLeftRightIcon(h),
-										intl.formatMessage(messages.switchVersion),
+						if (instance !== undefined && installedRow !== undefined)
+							return (
+								tab !== 'versions' &&
+								tab !== 'version' &&
+								Button(h, { size: 'xl' })
+									.key('switch-version')
+									.on(
+										'click',
+										Message.ClickedSwitchVersion({
+											target: {
+												path: installedRow.path,
+												projectId: project.id,
+												versionId: installedRow.version_id ?? '',
+												title: project.title,
+												iconUrl: project.iconUrl ?? null,
+												gameVersion: instance.gameVersion,
+												loader:
+													installedRow.project_type === 'mod' && instance.loader !== 'vanilla'
+														? instance.loader
+														: null,
+											},
+										}),
 									)
+									.children(ArrowLeftRightIcon(h), intl.formatMessage(messages.switchVersion))
+							)
 						const button = Button(h, {
 							type: 'colored',
 							color: 'brand',
@@ -996,7 +1095,7 @@ export const ProjectPage = Html.component({
 										},
 									}),
 								tab === 'versions' &&
-									AsyncResult.match(h.queries.versions, {
+									AsyncResult.match(shownVersions, {
 										onInitial: () => h.div,
 										onFailure: ({ cause }) => h.p.class('text-red').children(causeMessage(cause)),
 										onSuccess: ({ value }) =>
@@ -1005,7 +1104,7 @@ export const ProjectPage = Html.component({
 												project,
 												versions: value,
 												extras: new Map(
-													(valueOf(h.queries.versionsV3[0]?.result) ?? []).map((version) => [
+													(extraVersions ?? []).map((version) => [
 														version.id,
 														{
 															environment: version.minecraftMod?.environment,
@@ -1020,20 +1119,22 @@ export const ProjectPage = Html.component({
 												gameVersions,
 												filters: model.filters ?? instanceFilters(instance, project),
 												page: model.page,
+												search: model.search,
+												sort: model.sort,
 												showSnapshots: model.showSnapshots,
+												refreshing: h.isRunning(RefreshVersions),
 												versionHref,
 												installed,
 												installedVersion: installedRow?.version_id ?? null,
 												installing: model.installing,
-												openFilter: model.openFilter,
-												filterSearch: model.filterSearch,
 												on: {
-													changedMenu: (key, open) => Message.ChangedFilterMenu({ key, open }),
-													searchedFilter: (value) => Message.SearchedFilter({ value }),
 													setFilter: (type: FilterType, values) =>
 														Message.SetFilter({ type, values }),
-													clearFilters: Message.ClearedFilters(),
-													toggledSnapshots: (value) => Message.ToggledSnapshots({ value }),
+													toggledSnapshots: (value, gameVersions) =>
+														Message.ToggledSnapshots({ value, gameVersions }),
+													searched: (search) => Message.SearchedVersions({ search }),
+													sorted: (sort) => Message.SortedVersions({ sort }),
+													refresh: Message.ClickedRefresh(),
 													switchPage: (page) => Message.SwitchedPage({ page }),
 													open: (version) => Message.OpenedHref({ href: versionHref(version) }),
 													install: (version) => Message.ClickedInstall({ versionId: version.id }),
@@ -1041,7 +1142,7 @@ export const ProjectPage = Html.component({
 											}),
 									}),
 								tab === 'version' &&
-									AsyncResult.match(h.queries.versions, {
+									AsyncResult.match(shownVersions, {
 										onInitial: () => h.div,
 										onFailure: ({ cause }) => h.p.class('text-red').children(causeMessage(cause)),
 										onSuccess: ({ value }) => {
@@ -1141,6 +1242,12 @@ export const ProjectPage = Html.component({
 									props: { picking: model.picking },
 									onEmit: { Closed: () => Message.ClosedPicker() },
 								}),
+								instanceId !== undefined &&
+									SwitchVersionModal(h, {
+										key: 'switch-version-modal',
+										props: { where: whereOf(coreId), instanceId, target: model.switching },
+										onEmit: { Closed: () => Message.ClosedSwitchVersion() },
+									}),
 								ModpackAlreadyInstalledModal(h, {
 									key: 'duplicate',
 									props: { found: model.duplicating },
@@ -1262,6 +1369,8 @@ export const ProjectPage = Html.component({
 				InstanceInfo.layer,
 				InstanceContent.layer,
 				InstallProject.layer,
+				SwitchVersion.layer,
+				RefreshVersions.layer,
 				InstallModpack.layer,
 				InstallServerProject.layer,
 				JoinServerProject.layer,

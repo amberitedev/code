@@ -234,7 +234,7 @@ export const SelectMenu = <M, V extends string, T extends string = never>(
 													})
 													.class(
 														tabFrameTabClass('md', picked),
-														'flex-1 data-[highlighted]:ring-2 data-[highlighted]:ring-inset data-[highlighted]:ring-surface-5',
+														'data-[highlighted]:ring-2 data-[highlighted]:ring-inset data-[highlighted]:ring-surface-5',
 													)
 													.children(
 														h.span

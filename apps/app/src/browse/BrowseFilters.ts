@@ -1,14 +1,12 @@
 import type { Category, GameVersion, Loader } from '@amberite/contracts/modrinth'
 import { sortedCategories } from '@amberite/shared/categories'
-import { Accordion } from '@amberite/ui/components/base/Accordion'
-import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { Checkbox } from '@amberite/ui/components/base/Checkbox'
-import { Input } from '@amberite/ui/components/base/inputs/Input'
-import { ScrollablePanel } from '@amberite/ui/components/base/ScrollablePanel'
-import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { getCategoryIcon, getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
-import { Toggle } from '@amberite/ui/components/base/Toggle'
-import { defineMessages, type MessageDescriptor, type VIntl } from '@amberite/ui/composables/i18n'
+import {
+	defineMessages,
+	LOCALES,
+	type MessageDescriptor,
+	type VIntl,
+} from '@amberite/ui/composables/i18n'
 import type { Icon } from '@amberite/ui/icons/Icon'
 import {
 	DEFAULT_MOD_LOADERS,
@@ -19,9 +17,9 @@ import {
 } from '@amberite/ui/utils/tag-messages'
 import { getProjectTypeIcon } from '@amberite/ui/utils/auto-icons'
 import {
-	commonMessages,
 	disclosureAiUsageMessages,
 	disclosureTelemetryConsentMessages,
+	fileTypeMessages,
 	getProjectTypeCategoryMessage,
 } from '@amberite/ui/utils/common-messages'
 import {
@@ -37,24 +35,18 @@ import {
 	SERVER_REGIONS,
 } from '@amberite/ui/utils/server-search'
 import ArchiveIcon from '@modrinth/assets/icons/archive.svg?view'
-import BanIcon from '@modrinth/assets/icons/ban.svg?view'
 import BrainCogIcon from '@modrinth/assets/icons/brain-cog.svg?view'
-import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import CircleDollarSignIcon from '@modrinth/assets/icons/circle-dollar-sign.svg?view'
 import ClientIcon from '@modrinth/assets/icons/client.svg?view'
-import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
+import FilePlusIcon from '@modrinth/assets/icons/file-plus.svg?view'
 import GitForkIcon from '@modrinth/assets/icons/git-fork.svg?view'
-import LockOpenIcon from '@modrinth/assets/icons/lock-open.svg?view'
 import MegaphoneIcon from '@modrinth/assets/icons/megaphone.svg?view'
 import MonitorCogIcon from '@modrinth/assets/icons/monitor-cog.svg?view'
 import RadioTowerIcon from '@modrinth/assets/icons/radio-tower.svg?view'
-import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import ScaleIcon from '@modrinth/assets/icons/scale.svg?view'
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
 import SparklesIcon from '@modrinth/assets/icons/sparkles.svg?view'
-import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
-import type { View } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
 
 /** A picked option; `negative` excludes it instead. */
 export type FilterValue = {
@@ -63,25 +55,29 @@ export type FilterValue = {
 	readonly negative?: boolean | undefined
 }
 
-export interface FilterOption {
+interface FilterOption {
 	readonly id: string
 	readonly label: string
 	readonly icon: Icon | undefined
 	readonly color: string | undefined
-	/** Options shown under this one when it is expanded. */
+	/** Only found by searching with "Show all versions" on, such as a snapshot. */
+	readonly hidden?: boolean
+	/** Narrower options. Picking this one stands for all of them. */
 	readonly subOptions?: ReadonlyArray<FilterOption>
 }
 
 export interface FilterGroup {
 	readonly id: string
 	readonly title: string
-	/** What a section's options can do: be picked, be excluded, or both. */
+	/** Where the sidebar puts it, between dividers. */
+	readonly part: 'compatibility' | 'content' | 'advanced'
+	/** How its options show: chips, chips that unfold, a searchable list, or picked projects. */
+	readonly kind: 'chips' | 'nested' | 'select' | 'project'
+	/** What its options can do: be picked, be excluded, or both. */
 	readonly modes: 'include' | 'both' | 'exclude'
-	/** A search box filters the options. */
-	readonly searchable?: boolean
-	/** The options scroll in a panel once there are ten or more. */
-	readonly scrollable?: boolean
-	/** Only these options show until "Show more". */
+	/** A searchable list sits in even columns, where a shift-click picks a range. */
+	readonly grid?: boolean
+	/** The options shown before "Show more", in place of the first few. */
 	readonly defaults?: ReadonlyArray<string>
 	readonly options: ReadonlyArray<FilterOption>
 }
@@ -93,7 +89,8 @@ const messages = defineMessages({
 	environment: { id: 'search.filter_type.environment', defaultMessage: 'Environment' },
 	client: { id: 'search.filter_type.environment.client', defaultMessage: 'Client' },
 	server: { id: 'search.filter_type.environment.server', defaultMessage: 'Server' },
-	license: { id: 'search.filter_type.license', defaultMessage: 'License' },
+	projectDetails: { id: 'search.filter_type.project_details', defaultMessage: 'Project details' },
+	additionalFiles: { id: 'search.filter_type.file_types', defaultMessage: 'Additional files' },
 	serverType: { id: 'search.filter_type.server_content_type', defaultMessage: 'Type' },
 	vanilla: { id: 'search.server_content_type.vanilla', defaultMessage: 'Vanilla' },
 	modded: { id: 'search.server_content_type.modpack', defaultMessage: 'Modded' },
@@ -102,21 +99,10 @@ const messages = defineMessages({
 	status: { id: 'search.filter_type.server_status', defaultMessage: 'Status' },
 	online: { id: 'project.server.status.online', defaultMessage: 'Online' },
 	offline: { id: 'project.server.status.offline', defaultMessage: 'Offline' },
-	openSource: { id: 'search.filter_type.license.open_source', defaultMessage: 'Open source' },
-	lockedGameVersion: {
-		id: 'search.filter.locked.instance-game-version.title',
-		defaultMessage: 'Game version is provided by the instance',
+	openSource: {
+		id: 'search.filter_type.license.osi_approved',
+		defaultMessage: 'OSI-approved license',
 	},
-	lockedLoader: {
-		id: 'search.filter.locked.instance-loader.title',
-		defaultMessage: 'Loader is provided by the instance',
-	},
-	lockedDescription: {
-		id: 'search.filter.locked.default.description',
-		defaultMessage: 'Unlocking this filter may allow you to install incompatible content.',
-	},
-	unlock: { id: 'search.filter.locked.default.unlock', defaultMessage: 'Unlock filter' },
-	sync: { id: 'search.filter.locked.instance.sync', defaultMessage: 'Sync with instance' },
 	dependsOn: {
 		id: 'search.filter_type.compatible_dependency_project_ids',
 		defaultMessage: 'Depends on',
@@ -125,24 +111,7 @@ const messages = defineMessages({
 		id: 'search.filter_type.included_content',
 		defaultMessage: 'Included content',
 	},
-	searchPlaceholder: { id: 'search.filter.option.search.placeholder', defaultMessage: 'Search...' },
-	noResults: { id: 'search.filter.option.search.no_results', defaultMessage: 'No results found' },
-	showMore: { id: 'search.filter.option.show_more', defaultMessage: 'Show more' },
-	showFewer: { id: 'search.filter.option.show_fewer', defaultMessage: 'Show fewer' },
-	allVersions: {
-		id: 'search.filter_type.game_version.all_versions',
-		defaultMessage: 'Show all versions',
-	},
-	exclude: { id: 'search.filter.option.exclusion.add.tooltip', defaultMessage: 'Exclude' },
-	expand: {
-		id: 'search.filter.option.sub_options.expand.tooltip',
-		defaultMessage: 'Show more options',
-	},
-	collapse: {
-		id: 'search.filter.option.sub_options.collapse.tooltip',
-		defaultMessage: 'Hide more options',
-	},
-	advanced: { id: 'search.filter_type.advanced', defaultMessage: 'Advanced exclusions' },
+	disclosures: { id: 'search.filter_type.disclosures', defaultMessage: 'Disclosures' },
 	aiUsage: {
 		id: 'search.filter_type.advanced.disclosure.ai_content.usage',
 		defaultMessage: 'AI {usage}',
@@ -276,14 +245,50 @@ const advancedGroup = (intl: VIntl, projectType: string): FilterGroup | undefine
 		? undefined
 		: {
 				id: 'advanced',
-				title: intl.formatMessage(messages.advanced),
+				title: intl.formatMessage(messages.disclosures),
+				part: 'advanced' as const,
+				kind: 'nested' as const,
 				modes: 'exclude' as const,
 				options,
 			}
 }
 
-/** The loaders each project type can be filtered by. */
-const LOADER_TYPES = ['mod', 'modpack', 'shader'] as const
+/** The kinds of extra file a version can carry, with the project types that carry them. */
+const ADDITIONAL_FILE_TYPES = [
+	{ id: 'required-resource-pack', projectTypes: ['datapack'] },
+	{ id: 'optional-resource-pack', projectTypes: ['datapack'] },
+	{ id: 'sources-jar', projectTypes: ['mod', 'plugin'] },
+	{ id: 'dev-jar', projectTypes: ['mod', 'plugin'] },
+	{ id: 'javadoc-jar', projectTypes: ['mod', 'plugin'] },
+	{ id: 'signature', projectTypes: undefined },
+] as const
+
+const additionalFileTypes = (projectType: string | undefined) =>
+	ADDITIONAL_FILE_TYPES.filter(
+		({ projectTypes }) =>
+			projectType === undefined ||
+			projectTypes === undefined ||
+			projectTypes.some((type) => type === projectType),
+	).map(({ id }) => id)
+
+/** The loaders a project type can be filtered by. A mod's leave out those that also run plugins or data packs. */
+const loadersFor = (loaders: ReadonlyArray<Loader>, projectType: string) =>
+	['mod', 'modpack', 'shader'].includes(projectType)
+		? loaders.filter(
+				({ supportedProjectTypes: types }) =>
+					types.includes(projectType) &&
+					(projectType !== 'mod' || !(types.includes('plugin') || types.includes('datapack'))),
+			)
+		: []
+
+const versionOptions = (gameVersions: ReadonlyArray<GameVersion>) =>
+	gameVersions.map((version) => ({
+		id: version.version,
+		label: version.version,
+		icon: undefined,
+		color: undefined,
+		hidden: version.versionType !== 'release',
+	}))
 
 /** A project type's categories in Modrinth's order. */
 const categoriesOf = (intl: VIntl, categories: ReadonlyArray<Category>, projectType: string) =>
@@ -293,7 +298,7 @@ const categoriesOf = (intl: VIntl, categories: ReadonlyArray<Category>, projectT
 		intl.locale,
 	)
 
-/** The filter sections the sidebar shows for a project type: version, loader, then categories. */
+/** The filter sections the sidebar shows for a project type, in Modrinth's order. */
 export const filterGroups = (
 	intl: VIntl,
 	projectType: string,
@@ -302,38 +307,22 @@ export const filterGroups = (
 		readonly loaders: ReadonlyArray<Loader>
 		readonly gameVersions: ReadonlyArray<GameVersion>
 	},
-	/** Whether snapshots and other pre-releases are listed, and what is picked (always listed). */
-	versions: { readonly all: boolean; readonly selected: ReadonlyArray<FilterValue> },
 ): ReadonlyArray<FilterGroup> => {
 	// Modrinth files a data pack's categories under mods.
 	const categoryType = projectType === 'datapack' ? 'mod' : projectType
-	const loaders = LOADER_TYPES.some((type) => type === projectType)
-		? tags.loaders.filter((loader) => loader.supportedProjectTypes.includes(projectType))
-		: []
+	const loaders = loadersFor(tags.loaders, projectType)
 	const advanced = advancedGroup(intl, projectType)
 	const categories = categoriesOf(intl, tags.categories, categoryType)
 	const headers = [...new Set(categories.map((c) => c.header))]
-	const dependsOn = {
-		id: DEPENDS_ON,
-		title: intl.formatMessage(
-			projectType === 'modpack' ? messages.includedContent : messages.dependsOn,
-		),
-		modes: 'include' as const,
-		options: [],
-	}
 	return [
 		{
 			id: 'game_version',
 			title: intl.formatMessage(messages.gameVersion),
+			part: 'compatibility' as const,
+			kind: 'select' as const,
 			modes: 'include' as const,
-			searchable: true,
-			scrollable: true,
-			options: shownVersions(tags.gameVersions, versions, 'game_version').map((version) => ({
-				id: version.version,
-				label: version.version,
-				icon: undefined,
-				color: undefined,
-			})),
+			grid: true,
+			options: versionOptions(tags.gameVersions),
 		},
 		...(loaders.length === 0
 			? []
@@ -341,6 +330,8 @@ export const filterGroups = (
 					{
 						id: 'loader',
 						title: intl.formatMessage(messages.loader),
+						part: 'compatibility' as const,
+						kind: 'chips' as const,
 						modes: 'both' as const,
 						...(projectType === 'mod'
 							? { defaults: DEFAULT_MOD_LOADERS }
@@ -358,29 +349,13 @@ export const filterGroups = (
 						}),
 					},
 				]),
-		...headers.map((header) => {
-			const message = getCategoryHeaderMessage(header)
-			return {
-				id: `category:${header}`,
-				title: message ? intl.formatMessage(message) : header,
-				modes: 'both' as const,
-				options: categories
-					.filter((c) => c.header === header)
-					.map((c) => ({
-						id: c.name,
-						label: formatCategory(intl.formatMessage, c.name),
-						icon: getCategoryIcon(c.name),
-						color: undefined,
-					})),
-			}
-		}),
-		// A modpack's "Included content" follows the categories; every other type's "Depends on" comes last.
-		...(projectType === 'modpack' ? [dependsOn] : []),
 		...(projectType === 'mod' || projectType === 'modpack'
 			? [
 					{
 						id: 'environment',
 						title: intl.formatMessage(messages.environment),
+						part: 'compatibility' as const,
+						kind: 'chips' as const,
 						modes: 'include' as const,
 						options: [
 							{
@@ -399,40 +374,67 @@ export const filterGroups = (
 					},
 				]
 			: []),
-		...(projectType === 'server'
-			? []
-			: [
-					{
-						id: 'license',
-						title: intl.formatMessage(messages.license),
-						modes: 'both' as const,
-						options: [
-							{
-								id: 'open_source',
-								label: intl.formatMessage(messages.openSource),
-								icon: undefined,
-								color: undefined,
-							},
-						],
-					},
-				]),
-		...(projectType === 'modpack' ? [] : [dependsOn]),
+		...headers.map((header) => {
+			const message = getCategoryHeaderMessage(header)
+			return {
+				id: `category:${header}`,
+				title: message ? intl.formatMessage(message) : header,
+				part: 'content' as const,
+				kind: 'chips' as const,
+				modes: 'both' as const,
+				options: categories
+					.filter((c) => c.header === header)
+					.map((c) => ({
+						id: c.name,
+						label: formatCategory(intl.formatMessage, c.name),
+						icon: getCategoryIcon(c.name),
+						color: undefined,
+					})),
+			}
+		}),
+		{
+			id: DEPENDS_ON,
+			title: intl.formatMessage(
+				projectType === 'modpack' ? messages.includedContent : messages.dependsOn,
+			),
+			part: 'content' as const,
+			kind: 'project' as const,
+			modes: 'include' as const,
+			options: [],
+		},
+		{
+			id: 'license',
+			title: intl.formatMessage(messages.projectDetails),
+			part: 'advanced' as const,
+			kind: 'nested' as const,
+			modes: 'include' as const,
+			options: [
+				{
+					id: 'open_source',
+					label: intl.formatMessage(messages.openSource),
+					icon: ScaleIcon,
+					color: undefined,
+				},
+				{
+					id: ADDITIONAL_FILES,
+					label: intl.formatMessage(messages.additionalFiles),
+					icon: FilePlusIcon,
+					color: undefined,
+					subOptions: additionalFileTypes(projectType).map((type) => ({
+						id: type,
+						label: intl.formatMessage(fileTypeMessages[type]),
+						icon: undefined,
+						color: undefined,
+					})),
+				},
+			],
+		},
 		...(advanced === undefined ? [] : [advanced]),
 	]
 }
 
-/** The game versions a section lists: releases, and with `all` every other kind too. */
-const shownVersions = (
-	gameVersions: ReadonlyArray<GameVersion>,
-	versions: { readonly all: boolean; readonly selected: ReadonlyArray<FilterValue> },
-	type: string,
-) =>
-	gameVersions.filter(
-		(version) =>
-			version.versionType === 'release' ||
-			versions.all ||
-			versions.selected.some((s) => s.type === type && s.option === version.version),
-	)
+/** The "Project details" option that stands for every kind of extra file. */
+const ADDITIONAL_FILES = 'additional_files'
 
 /** The server types the filter sections for servers follow, in the old order. */
 const SERVER_HEADERS = [
@@ -442,14 +444,17 @@ const SERVER_HEADERS = [
 	'minecraft_server_community',
 ]
 
-/** The filter sections the Servers tab shows: type, categories, game version, region, language, status. */
+/** The code the Language section lists the user's own language under. */
+const userLanguage = (locale: string) =>
+	LOCALES.find((known) => known.code === locale)?.serverLanguageCode ?? locale.split('-')[0]
+
+/** The filter sections the Servers tab shows, in Modrinth's order. */
 export const serverFilterGroups = (
 	intl: VIntl,
 	tags: {
 		readonly categories: ReadonlyArray<Category>
 		readonly gameVersions: ReadonlyArray<GameVersion>
 	},
-	versions: { readonly all: boolean; readonly selected: ReadonlyArray<FilterValue> },
 ): ReadonlyArray<FilterGroup> => {
 	const option = (id: string, label: string, icon?: Icon) => ({
 		id,
@@ -457,12 +462,29 @@ export const serverFilterGroups = (
 		icon,
 		color: undefined,
 	})
+	const section = {
+		part: 'content',
+		kind: 'chips',
+		modes: 'include',
+	} as const
 	const categories = categoriesOf(intl, tags.categories, 'minecraft_java_server')
+	const advanced = advancedGroup(intl, 'server')
+	const own = userLanguage(intl.locale)
+	const languageRank = (id: string) => (id === 'en' ? 0 : id === own ? 1 : 2)
 	return [
 		{
+			id: 'server_game_version',
+			title: intl.formatMessage(messages.gameVersion),
+			part: 'compatibility',
+			kind: 'select',
+			modes: 'include',
+			grid: true,
+			options: versionOptions(tags.gameVersions),
+		},
+		{
+			...section,
 			id: 'server_content_type',
 			title: intl.formatMessage(messages.serverType),
-			modes: 'include' as const,
 			options: [
 				option('vanilla', intl.formatMessage(messages.vanilla)),
 				option('modpack', intl.formatMessage(messages.modded)),
@@ -471,9 +493,10 @@ export const serverFilterGroups = (
 		...SERVER_HEADERS.map((header) => {
 			const message = getCategoryHeaderMessage(header)
 			return {
+				...section,
 				id: `server_category_${header}`,
 				title: message ? intl.formatMessage(message) : header,
-				modes: 'include' as const,
+				modes: 'both' as const,
 				options: categories
 					.filter((c) => c.header === header)
 					.map((c) =>
@@ -486,44 +509,36 @@ export const serverFilterGroups = (
 			}
 		}),
 		{
-			id: 'server_game_version',
-			title: intl.formatMessage(messages.gameVersion),
-			modes: 'include' as const,
-			searchable: true,
-			scrollable: true,
-			options: shownVersions(tags.gameVersions, versions, 'server_game_version').map((version) =>
-				option(version.version, version.version),
-			),
-		},
-		{
+			...section,
 			id: 'server_region',
 			title: intl.formatMessage(messages.region),
-			modes: 'include' as const,
+			modes: 'both',
 			options: Object.entries(SERVER_REGIONS)
 				.map(([code, name]) => option(code, intl.formatMessage(name)))
 				.sort((a, b) => a.label.localeCompare(b.label, intl.locale)),
 		},
 		{
+			...section,
 			id: 'server_language',
 			title: intl.formatMessage(messages.language),
-			modes: 'include' as const,
+			kind: 'select',
 			options: Object.entries(SERVER_LANGUAGES)
 				.map(([code, name]) => option(code, intl.formatMessage(name)))
 				.sort(
 					(a, b) =>
-						Number(b.id === 'en') - Number(a.id === 'en') ||
-						a.label.localeCompare(b.label, intl.locale),
+						languageRank(a.id) - languageRank(b.id) || a.label.localeCompare(b.label, intl.locale),
 				),
 		},
 		{
+			...section,
 			id: 'server_status',
 			title: intl.formatMessage(messages.status),
-			modes: 'include' as const,
 			options: [
 				option('online', intl.formatMessage(messages.online)),
 				option('offline', intl.formatMessage(messages.offline)),
 			],
 		},
+		...(advanced === undefined ? [] : [advanced]),
 	]
 }
 
@@ -539,15 +554,20 @@ const SERVER_FIELDS: Readonly<Record<string, string>> = {
 export const serverClausesOf = (selected: ReadonlyArray<FilterValue>): Array<string> => {
 	const types = [...new Set(selected.map((s) => s.type))]
 	return types.flatMap((type) => {
-		const options = selected.filter((s) => s.type === type).map((s) => s.option)
+		const picked = selected.filter((s) => s.type === type)
+		const options = picked.filter((s) => !s.negative).map((s) => s.option)
+		const excluded = picked.filter((s) => s.negative).map((s) => s.option)
+		if (type === 'advanced') return noneOf('disclosure_types', excluded)
 		if (type === 'server_status') {
 			// Modrinth lists a server as online when its last ping answered.
-			return [
-				`minecraft_java_server.ping.data ${options[0] === 'online' ? 'EXISTS' : 'NOT EXISTS'}`,
-			]
+			return options.length === 1
+				? [`minecraft_java_server.ping.data ${options[0] === 'online' ? 'EXISTS' : 'NOT EXISTS'}`]
+				: []
 		}
 		const field = type.startsWith('server_category_') ? 'categories' : SERVER_FIELDS[type]
-		return field === undefined ? [] : [anyOf(field, options)]
+		return field === undefined
+			? []
+			: [...(options.length === 0 ? [] : [anyOf(field, options)]), ...noneOf(field, excluded)]
 	})
 }
 
@@ -604,7 +624,7 @@ export const parseDependencyOption = (
 		: { projectId: option.slice(split + 1), types }
 }
 
-/** What a link's `dep` value picks: `ID`, `kinds:ID`, or `ID!=` form to leave one out, as the old App read it. */
+/** What a link's `dep` value picks: `ID`, `kinds:ID`, or `kinds!=ID` to leave one out, as the old App wrote it. */
 export const linkedDependency = (value: string): FilterValue => {
 	const negative = !value.includes(':') && value.includes('!=')
 	return {
@@ -651,6 +671,13 @@ export const clausesOf = (
 	const server = environments.includes('server')
 	const advanced = optionsOf(excluded, (type) => type === 'advanced')
 	const alternatives = [...loaders, ...resolutions]
+	const fileTypes = (list: ReadonlyArray<FilterValue>) => {
+		const options = optionsOf(list, (type) => type === 'license')
+		return additionalFileTypes(projectType).filter(
+			(type) => options.includes(ADDITIONAL_FILES) || options.includes(type),
+		)
+	}
+	const includedFiles = fileTypes(included)
 	// A modpack asks for what it includes; any other type, for what it depends on, by kind.
 	const dependencies = selected
 		.filter((s) => s.type === DEPENDS_ON)
@@ -683,7 +710,12 @@ export const clausesOf = (
 		...(included.some((s) => s.type === 'license' && s.option === 'open_source')
 			? ['open_source = true']
 			: []),
-		...noneOf('open_source', excluded.some((s) => s.type === 'license') ? ['true'] : []),
+		...noneOf(
+			'open_source',
+			excluded.some((s) => s.type === 'license' && s.option === 'open_source') ? ['true'] : [],
+		),
+		...(includedFiles.length === 0 ? [] : [anyOf('file_types', includedFiles)]),
+		...noneOf('file_types', fileTypes(excluded)),
 		...noneOf(
 			'disclosure_types',
 			advanced.filter((option) => !EXCLUDABLE_TYPES.has(option)),
@@ -713,9 +745,7 @@ export const settle = (
 		if (value.type !== LINKED) return [value]
 		const negative = value.option.startsWith('categories!=')
 		const name = value.option.replace(/^categories(:|!=)/, '')
-		const loader = tags.loaders.some(
-			(l) => l.name === name && l.supportedProjectTypes.includes(projectType),
-		)
+		const loader = loadersFor(tags.loaders, projectType).some((l) => l.name === name)
 		const category = tags.categories.find((c) => c.name === name && c.projectType === categoryType)
 		const type = loader ? 'loader' : category ? `category:${category.header}` : undefined
 		return type === undefined ? [] : [{ type, option: name, ...(negative ? { negative } : {}) }]
@@ -725,405 +755,38 @@ export const settle = (
 /** The `type` of an option a link named, until `settle` files it in a section. */
 export const LINKED = 'linked'
 
-/** The label of a picked option, for its pill. */
-export const optionLabel = (groups: ReadonlyArray<FilterGroup>, value: FilterValue) => {
-	const find = (options: ReadonlyArray<FilterOption>): string | undefined => {
-		for (const option of options) {
-			if (option.id === value.option) return option.label
-			const nested = find(option.subOptions ?? [])
-			if (nested !== undefined) return nested
-		}
-		return undefined
-	}
-	return find(groups.find((g) => g.id === value.type)?.options ?? []) ?? value.option
+/** A filter the instance or server that content is added to decides, until it is unlocked. */
+export const providedBy = (
+	projectType: string,
+	target:
+		| {
+				readonly gameVersion: string
+				readonly loader: string
+				/** The instance plays a server, so what goes in only has to run on the client. */
+				readonly playsServer?: boolean
+		  }
+		| undefined,
+): ReadonlyArray<FilterValue> => {
+	if (target === undefined || projectType === 'server') return []
+	if (projectType === 'shader')
+		return target.loader === 'vanilla' ? [{ type: 'loader', option: 'vanilla' }] : []
+	return [
+		{ type: 'game_version', option: target.gameVersion },
+		...(projectType === 'mod' && ['fabric', 'forge', 'quilt', 'neoforge'].includes(target.loader)
+			? [{ type: 'loader', option: target.loader }]
+			: []),
+		...(projectType === 'mod' && target.playsServer === true
+			? [{ type: 'environment', option: 'client' }]
+			: []),
+	]
 }
 
-const buttonClass =
-	'button-animation flex flex-col gap-1 px-3 py-3 w-full bg-transparent cursor-pointer border-none hover:bg-button-bg'
-
-/**
- * One option: a button that picks it, one that excludes it where the section allows, and one that
- * shows the options under it. Hovering or focusing the row shows the buttons.
- */
-const OptionRow = <M>(
-	h: Html.H<M>,
-	{
-		intl,
-		group,
-		option,
-		state,
-		expanded,
-		onToggle,
-		onExpand,
-		nested,
-	}: {
-		readonly intl: VIntl
-		readonly group: FilterGroup
-		readonly option: FilterOption
-		readonly state: 'included' | 'excluded' | undefined
-		readonly expanded: boolean
-		readonly onToggle: (option: string, negative: boolean) => M
-		readonly onExpand: (option: string) => M
-		/** An option under another one has no options of its own. */
-		readonly nested?: boolean
-	},
-) => {
-	const included = state === 'included'
-	const excluded = state === 'excluded'
-	const primaryExclude = group.modes === 'exclude'
-	const canExclude = group.modes === 'both' && !excluded
-	const hasSub = !nested && (option.subOptions?.length ?? 0) > 0
-	const rowKey = `${group.id}:${option.id}`
-	return h.div
-		.key(option.id)
-		.class('search-filter-option group flex gap-1 items-center')
-		.children(
-			h.button
-				.attr('type', 'button')
-				.class(
-					'flex border-none cursor-pointer flex-1 min-w-0 items-center gap-2 truncate rounded-xl px-2 py-2 [@media(hover:hover)]:py-1 text-sm font-semibold transition-all hover:text-contrast focus-visible:text-contrast active:scale-[0.98]',
-					included
-						? 'bg-brand-highlight text-contrast hover:brightness-125'
-						: excluded
-							? 'bg-highlight-red text-contrast hover:brightness-125'
-							: 'bg-transparent text-secondary hover:bg-button-bg focus-visible:bg-button-bg [&>svg.check-icon]:hover:text-brand [&>svg.check-icon]:focus-visible:text-brand [&>svg.ban-icon]:hover:text-red [&>svg.ban-icon]:focus-visible:text-red',
-				)
-				.on('click', onToggle(option.id, primaryExclude))
-				.children(
-					option.icon &&
-						h.span
-							.class('inline-flex items-center justify-center shrink-0 h-4 w-4')
-							.style(option.color === undefined ? {} : { color: option.color })
-							.children(option.icon(h).class('h-4 w-4')),
-					h.span
-						.class('truncate text-sm')
-						.style(option.color === undefined ? {} : { color: option.color })
-						.children(option.label),
-					excluded || primaryExclude
-						? BanIcon(h).class(
-								'filter-action-icon ban-icon ml-auto h-4 w-4 shrink-0 transition-opacity group-hover:opacity-100 group-has-[button:focus-visible]:opacity-100',
-								!excluded && '[@media(hover:hover)]:opacity-0',
-							)
-						: CheckIcon(h).class(
-								'filter-action-icon check-icon ml-auto h-4 w-4 shrink-0 transition-opacity group-hover:opacity-100 group-has-[button:focus-visible]:opacity-100',
-								!included && '[@media(hover:hover)]:opacity-0',
-							),
-				),
-			canExclude &&
-				h.div
-					.key('divider')
-					.class(
-						'w-px h-[1.75rem] bg-button-bg [@media(hover:hover)]:contents',
-						included && 'opacity-0',
-					),
-			canExclude &&
-				Tooltip(h, {
-					key: `exclude:${rowKey}`,
-					text: intl.formatMessage(messages.exclude),
-					trigger: h.button
-						.attr('type', 'button')
-						.class(
-							'flex border-none cursor-pointer items-center justify-center gap-2 rounded-xl bg-transparent px-2 py-1 text-sm font-semibold text-secondary [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-has-[button:focus-visible]:opacity-100 transition-all hover:bg-button-bg hover:text-red focus-visible:bg-button-bg focus-visible:text-red active:scale-[0.96]',
-						)
-						.on('click', onToggle(option.id, true))
-						.children(BanIcon(h).class('filter-action-icon h-4 w-4')),
-				}),
-			hasSub &&
-				Tooltip(h, {
-					key: `expand:${rowKey}`,
-					text: intl.formatMessage(expanded ? messages.collapse : messages.expand),
-					trigger: h.button
-						.attr('type', 'button')
-						.attr('aria-expanded', expanded ? 'true' : 'false')
-						.class(
-							'flex border-none cursor-pointer items-center justify-center gap-2 rounded-xl bg-transparent px-2 py-1 text-sm font-semibold text-secondary transition-all hover:bg-button-bg hover:text-contrast focus-visible:bg-button-bg focus-visible:text-contrast active:scale-[0.96]',
-						)
-						.on('click', onExpand(option.id))
-						.children(
-							DropdownIcon(h).class(
-								'h-4 w-4 transition-transform duration-200',
-								expanded && 'rotate-180',
-							),
-						),
-				}),
-		)
+/** The filters in force: the picks, with what is provided in place of those in a locked section. */
+export const inForce = (
+	selected: ReadonlyArray<FilterValue>,
+	provided: ReadonlyArray<FilterValue>,
+	unlocked: ReadonlyArray<string>,
+): ReadonlyArray<FilterValue> => {
+	const locked = provided.filter(({ type }) => !unlocked.includes(type))
+	return [...locked, ...selected.filter(({ type }) => !locked.some((each) => each.type === type))]
 }
-
-/**
- * One collapsible section of options. `locked` replaces the options with "provided by the
- * instance" and an unlock button. `summary` shows the picked options while it is closed.
- */
-export const FilterSection = <M>(
-	h: Html.H<M>,
-	{
-		intl,
-		group,
-		selected,
-		expanded,
-		open,
-		locked,
-		provided,
-		allVersions,
-		query,
-		showMore,
-		onQuery,
-		onShowMore,
-		onToggle,
-		onExpand,
-		onOpened,
-		onClosed,
-		onUnlock,
-		onSync,
-		content,
-	}: {
-		readonly intl: VIntl
-		readonly group: FilterGroup
-		/** What is picked in this section. */
-		readonly selected: ReadonlyArray<FilterValue>
-		/** The options whose sub-options are showing. */
-		readonly expanded: ReadonlyArray<string>
-		readonly open: boolean
-		readonly locked: boolean
-		/** The label of the option a locked section is fixed to. */
-		readonly provided?: string | undefined
-		/** The "Show all versions" checkbox, for a game version section. */
-		readonly allVersions?: { readonly value: boolean; readonly onInput: (value: boolean) => M }
-		/** What the search box holds, for a searchable section. */
-		readonly query: string
-		/** An expandable section lists all its options, not only its defaults. */
-		readonly showMore: boolean
-		readonly onQuery: (query: string) => M
-		readonly onShowMore: M
-		readonly onToggle: (option: string, negative: boolean) => M
-		readonly onExpand: (option: string) => M
-		readonly onOpened: M
-		readonly onClosed: M
-		readonly onUnlock: M
-		/** Locks an unlocked section to the instance again, for a section the instance provides. */
-		readonly onSync?: M | undefined
-		/** Fills the section in place of its options, as "Depends on" does. */
-		readonly content?: View.Content<M, never> | undefined
-	},
-) => {
-	const label = (id: string) => optionLabel([group], { type: group.id, option: id })
-	const stateOf = (id: string) => {
-		const found = selected.find((s) => s.option === id)
-		return found === undefined ? undefined : found.negative ? 'excluded' : 'included'
-	}
-	const needle = query.toLowerCase()
-	const picked = (option: FilterOption): boolean =>
-		stateOf(option.id) !== undefined || (option.subOptions ?? []).some(picked)
-	const visible = group.options
-		.filter(
-			(option) =>
-				((needle === '' || option.label.toLowerCase().includes(needle)) &&
-					(group.defaults === undefined || showMore || group.defaults.includes(option.id))) ||
-				picked(option),
-		)
-		.sort(
-			(a, b) =>
-				Number(group.defaults?.includes(b.id) ?? false) -
-				Number(group.defaults?.includes(a.id) ?? false),
-		)
-	const scrollable = group.scrollable === true && visible.length >= 10
-	const rows = h.div
-		.key('options')
-		.class('ml-2 mr-3 flex flex-col gap-1')
-		.children(
-			visible.flatMap((option) => [
-				OptionRow(h, {
-					intl,
-					group,
-					option,
-					state: stateOf(option.id),
-					expanded: expanded.includes(option.id),
-					onToggle,
-					onExpand,
-				}),
-				(expanded.includes(option.id) || picked(option)) &&
-					(option.subOptions?.length ?? 0) > 0 &&
-					h.div
-						.key(`sub:${option.id}`)
-						.class('ml-4 flex flex-col gap-1')
-						.children(
-							(option.subOptions ?? []).map((sub) =>
-								OptionRow(h, {
-									intl,
-									group,
-									option: sub,
-									state: stateOf(sub.id),
-									expanded: false,
-									onToggle,
-									onExpand,
-									nested: true,
-								}),
-							),
-						),
-			]),
-			visible.length === 0 &&
-				h.p
-					.key('none')
-					.class('offline text-center text-sm')
-					.children(intl.formatMessage(messages.noResults)),
-			group.defaults !== undefined &&
-				h.button
-					.key('more')
-					.attr('type', 'button')
-					.class(
-						'flex bg-transparent text-secondary border-none cursor-pointer !w-full items-center gap-2 truncate rounded-xl px-2 py-1 text-sm font-semibold transition-all hover:text-contrast focus-visible:text-contrast active:scale-[0.98]',
-					)
-					.on('click', onShowMore)
-					.children(
-						DropdownIcon(h).class('h-4 w-4 transition-transform', showMore && 'rotate-180'),
-						h.span
-							.class('truncate text-sm')
-							.children(intl.formatMessage(showMore ? messages.showFewer : messages.showMore)),
-					),
-		)
-	const pill = (id: string, text: string, ban: boolean) =>
-		h.div
-			.key(`${ban ? 'ban' : 'pick'}:${id}`)
-			.class(
-				'flex gap-1 text-xs bg-button-bg px-2 py-0.5 rounded-full font-bold text-secondary w-fit shrink-0 items-center',
-			)
-			.children(ban && BanIcon(h).class('text-brand-red'), text)
-	return Accordion(h, {
-		key: `filter:${group.id}`,
-		props: {
-			openByDefault: open,
-			hasButton: true,
-			class:
-				'border-0 border-b border-solid border-(--brand-gradient-border) last:border-b-0 [&:first-child>button]:pt-4',
-			buttonClass,
-			contentClass: 'mt-2 mb-3',
-		},
-		onEmit: { OnOpen: () => onOpened, OnClose: () => onClosed },
-		slots: {
-			button: h.div
-				.class('flex items-center gap-1 w-full text-contrast')
-				.children(
-					h.h3.class('text-base m-0').children(group.title),
-					DropdownIcon(h).class(
-						'ml-auto size-5 transition-transform duration-300 shrink-0 text-primary',
-						open && 'rotate-180',
-					),
-				),
-			summary:
-				(locked && provided !== undefined) ||
-				(!open && selected.length > 0 && group.id !== DEPENDS_ON)
-					? h.div
-							.class('flex gap-1 flex-wrap')
-							.children(
-								locked
-									? [pill('provided', provided ?? '', false)]
-									: [
-											...selected
-												.filter((s) => !s.negative)
-												.map((s) => pill(s.option, label(s.option), false)),
-											...selected
-												.filter((s) => s.negative)
-												.map((s) => pill(s.option, label(s.option), true)),
-										],
-							)
-					: undefined,
-			body: locked
-				? h.div
-						.class('flex flex-col gap-2 p-3 border-dashed border-2 rounded-2xl border-divider')
-						.children(
-							h.p
-								.class('m-0 font-bold items-center')
-								.children(
-									intl.formatMessage(
-										group.id === 'game_version'
-											? messages.lockedGameVersion
-											: messages.lockedLoader,
-									),
-								),
-							h.p
-								.class('m-0 text-secondary text-sm')
-								.children(intl.formatMessage(messages.lockedDescription)),
-							Button(h)
-								.class('w-fit')
-								.on('click', onUnlock)
-								.children(LockOpenIcon(h), intl.formatMessage(messages.unlock)),
-						)
-				: content !== undefined
-					? h.div.class('mx-2 flex flex-col').children(content)
-					: h.div.class('flex flex-col').children(
-							group.searchable === true &&
-								Input(h, {
-									key: `search:${group.id}`,
-									value: query,
-									onInput: (value) => onQuery(String(value ?? '')),
-									onClear: onQuery(''),
-									icon: SearchIcon,
-									type: 'text',
-									placeholder: intl.formatMessage(messages.searchPlaceholder),
-									autocomplete: 'off',
-									clearable: true,
-									size: 'small',
-									appearance: 'button',
-									wrapperClass: 'mx-2 my-1 w-[calc(100%-1rem)]',
-								}),
-							scrollable
-								? ScrollablePanel(h, {
-										key: `panel:${group.id}`,
-										props: { class: 'h-[16rem]' },
-										slots: { default: rows },
-									})
-								: rows,
-							allVersions !== undefined &&
-								h.div
-									.key('all-versions')
-									.class('ml-2 mr-3')
-									.children(
-										Checkbox(h, {
-											key: `all-versions:${group.id}`,
-											class: 'mx-2',
-											value: allVersions.value,
-											onInput: allVersions.onInput,
-											label: intl.formatMessage(messages.allVersions),
-										}),
-									),
-							onSync !== undefined &&
-								h.div
-									.key('sync')
-									.class('mt-2 ml-3 mr-4')
-									.children(
-										Button(h)
-											.class('w-fit')
-											.on('click', onSync)
-											.children(UpdatedIcon(h), intl.formatMessage(messages.sync)),
-									),
-						),
-		},
-	})
-}
-
-/** "Hide content already installed", for browsing into an instance. */
-export const HideInstalled = <M>(
-	h: Html.H<M>,
-	{
-		intl,
-		label,
-		value,
-		onInput,
-	}: {
-		readonly intl: VIntl
-		readonly label?: string | undefined
-		readonly value: boolean
-		readonly onInput: (value: boolean) => M
-	},
-) =>
-	h.div
-		.class(
-			'flex flex-col gap-3 border-0 border-b border-solid p-4 border-(--brand-gradient-border)',
-		)
-		.children(
-			h.label
-				.class('flex cursor-pointer items-center justify-between gap-3 text-contrast font-medium')
-				.children(
-					label ?? intl.formatMessage(commonMessages.hideInstalledContentLabel),
-					Toggle(h, { key: 'hide-installed', value, onInput, small: true }),
-				),
-		)

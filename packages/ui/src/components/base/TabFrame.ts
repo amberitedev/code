@@ -26,7 +26,7 @@ export interface TabFrameOptions<M, V extends string> {
 	readonly label: string
 	readonly size?: TabFrameSize
 	readonly color?: 'brand' | 'neutral'
-	/** `equal` gives every tab the widest one's width, `full` fills the parent. */
+	/** `equal` gives every tab the widest one's width, `full` also fills the parent. */
 	readonly layout?: 'fit' | 'equal' | 'full'
 	readonly disabled?: boolean
 	readonly class?: string | undefined
@@ -48,7 +48,7 @@ const tabSize = {
 const layouts = {
 	fit: 'inline-flex w-fit max-w-full',
 	equal: 'inline-grid w-fit max-w-full auto-cols-fr grid-flow-col',
-	full: 'flex w-full',
+	full: 'grid w-full auto-cols-fr grid-flow-col',
 }
 
 /** The frame's look, for a row of choices that isn't the kit's `Tabs`. */
@@ -121,7 +121,6 @@ export const TabFrame = <M, V extends string>(
 						const picked = tab.value === active
 						const look = [
 							tabFrameTabClass(size, picked, color),
-							layout === 'full' && 'flex-1',
 							!disabled && tab.disabled === true && 'opacity-50',
 						]
 						const idle = picked ? undefined : ''

@@ -1,15 +1,17 @@
-import type { Instance } from '@amberite/contracts/engine'
+import type { ContentRow, Instance } from '@amberite/contracts/engine'
 import type { Project, ProjectV3, Version } from '@amberite/contracts/modrinth'
 import { TrackRows } from '@amberite/ui/components/base/page-header/metadata/index'
 import { InnerHtml } from '@amberite/ui/directives/html'
 import { I18n } from '@amberite/ui/providers/i18n'
-import { it } from '@effect/vitest'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { expect, it } from '@effect/vitest'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import { SwitchVersion } from '../content/components/SwitchVersionModal.ts'
 import { englishIntl } from '../i18n.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { ProjectPage } from './ProjectPage.ts'
@@ -124,7 +126,6 @@ const quiet = (s: Steps) =>
 		.keepPending('processes')
 		.keepPending('disclosures')
 		.keepPending('pings')
-		.keepPending('versionsV3')
 		.keepPending('settings')
 		.keepPending('tags')
 		.keepPending('team')
@@ -140,6 +141,7 @@ const scene = (
 it.effect('a version opens its own page under a link back to all versions', () =>
 	scene({ id: 'sodium', tab: 'version', versionId: 'v1' }, (s) =>
 		quiet(s.keepPending('projectV3').loaded('project', project).loaded('versions', [version]))
+			.keepPending('versionsV3')
 			.expectMount(InnerHtml({ html: '<p>Fixes constraints.</p>\n' }))
 			.expectMount(TrackRows())
 			.expect(HtmlLocator.role('heading', { name: 'mc1.21.1-0.8.15-fabric' }))
@@ -187,4 +189,99 @@ it.effect('a project opened for an instance shows the instance above it', () =>
 			.expect(Locator.text('Survival'))
 			.toExist(),
 	),
+)
+
+const installedFile: ContentRow = {
+	path: 'mods/sodium.jar',
+	file_name: 'sodium.jar',
+	hash: 'hash',
+	size: 1,
+	enabled: true,
+	locked: false,
+	project_type: 'mod',
+	project_id: 'sodium',
+	version_id: 'v1',
+	update_version_id: null,
+	modified: null,
+	source_kind: 'local',
+	embedded_metadata: null,
+}
+
+/** What the page hands the child component keyed `key`, as the page draws it. */
+const propsOf = (node: unknown, key: string): unknown => {
+	if (typeof node !== 'object' || node === null) return undefined
+	if ('_tag' in node && node._tag === 'Child' && 'key' in node && node.key === key)
+		return 'props' in node ? node.props : undefined
+	const children = 'children' in node && Array.isArray(node.children) ? node.children : []
+	for (const child of children) {
+		const props = propsOf(child, key)
+		if (props !== undefined) return props
+	}
+	return undefined
+}
+
+it.effect('Switch version opens the version window on the installed file', () =>
+	scene({ id: 'sodium', tab: 'description', instanceId: instance.id }, (s) => {
+		const args = { where: { _tag: 'Local' as const }, instanceId: instance.id }
+		quiet(
+			s
+				.keepPending('versions')
+				.loadedMany('content', [{ args, value: [installedFile] }])
+				.loadedMany('instance', [{ args, value: instance }])
+				.loaded('project', project)
+				.loaded('projectV3', { id: 'sodium', name: 'Sodium' }),
+		)
+			.expectMount(InnerHtml({ html: '<p>Body</p>\n' }))
+			.expectMount(installRows, TrackRows())
+			.expectMount(
+				Locator.className('page-header-metadata').pipe(Locator.and(Locator.not(installRows))),
+				TrackRows(),
+			)
+			.click(HtmlLocator.role('button', { name: 'Switch version' }))
+			.check((current) =>
+				expect(propsOf(current.view(), 'switch-version-modal')).toMatchObject({
+					target: {
+						path: 'mods/sodium.jar',
+						versionId: 'v1',
+						gameVersion: '1.21.1',
+						loader: 'fabric',
+					},
+				}),
+			)
+	}),
+)
+
+it.effect('another version of an installed project replaces its file', () =>
+	scene({ id: 'sodium', tab: 'version', versionId: 'v2', instanceId: instance.id }, (s) => {
+		const args = { where: { _tag: 'Local' as const }, instanceId: instance.id }
+		quiet(
+			s
+				.keepPending('projectV3')
+				.loadedMany('content', [{ args, value: [installedFile] }])
+				.loadedMany('instance', [{ args, value: instance }])
+				.loaded('project', project)
+				.loaded('versions', [{ ...version, id: 'v2' }, version]),
+		)
+			.keepPending('versionsV3')
+			.expectMount(InnerHtml({ html: '<p>Fixes constraints.</p>\n' }))
+			.expectMount(installRows, TrackRows())
+			.expectMount(
+				Locator.className('page-header-metadata').pipe(Locator.and(Locator.not(installRows))),
+				TrackRows(),
+			)
+			.click(HtmlLocator.role('button', { name: 'Switch to version' }))
+			.expectExact(
+				SwitchVersion.make({
+					...args,
+					projectPath: installedFile.path,
+					versionId: 'v2',
+					title: 'Sodium',
+				}),
+			)
+			.resolve(SwitchVersion, { _tag: 'Switched' })
+			.sent(
+				Notifications,
+				NotificationChange.Added({ notification: { title: 'Installed Sodium', type: 'success' } }),
+			)
+	}),
 )

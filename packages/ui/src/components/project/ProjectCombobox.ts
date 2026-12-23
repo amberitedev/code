@@ -4,6 +4,7 @@ import type { Html } from 'effect/ui/html'
 import { Combobox } from 'effect/ui/kit'
 
 import { Input } from '../base/inputs/Input.ts'
+import type { InputSize } from '../base/inputs/types.ts'
 
 export interface ProjectComboboxItem {
 	readonly id: string
@@ -30,6 +31,8 @@ export const ProjectCombobox = <M>(
 		onInput,
 		onPick,
 		autofocus = false,
+		side = 'bottom',
+		size = 'standard',
 	}: {
 		readonly key: string
 		readonly open: boolean
@@ -42,6 +45,9 @@ export const ProjectCombobox = <M>(
 		readonly onInput: (text: string) => M
 		readonly onPick: (id: string) => M
 		readonly autofocus?: boolean
+		/** Where the list opens while there is room for it. */
+		readonly side?: 'top' | 'bottom'
+		readonly size?: InputSize
 	},
 ) =>
 	Combobox(h, {
@@ -53,7 +59,7 @@ export const ProjectCombobox = <M>(
 			items: (results ?? []).map((item) => ({ value: item.id, label: item.title })),
 			filter: 'none',
 			autoHighlight: true,
-			side: 'bottom',
+			side,
 			align: 'start',
 			sideOffset: 4,
 		},
@@ -85,6 +91,7 @@ export const ProjectCombobox = <M>(
 							autocomplete: 'off',
 							clearable: true,
 							appearance: 'button',
+							size,
 							wrapperClass: 'w-full',
 							input: (input) => combobox.input(input).attr('autofocus', autofocus ? '' : undefined),
 						}),
